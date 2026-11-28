@@ -40,6 +40,9 @@ pub struct IgesXdePartEvidence {
     pub color: Option<[u8; 3]>,
     pub exact: super::StepImportEvidence,
     pub rejected_shapes: Vec<super::ImportRejectedShape>,
+    /// Shapes kept only after a repair, each `reason` saying what was wrong
+    /// and what was done.
+    pub repaired_shapes: Vec<super::ImportRejectedShape>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +79,24 @@ impl IgesXdeImportEvidence {
                     part.index,
                     part.name.as_str(),
                     part.rejected_shapes.as_slice(),
+                )
+            }),
+            |index| self.placements(index),
+        )
+    }
+
+    /// Each shape kept only after a repair, as "root: shape repaired: ..."
+    /// lines, like [`Self::refusals`].
+    #[must_use]
+    pub fn repairs(&self) -> Vec<String> {
+        super::placed_refusal_lines(
+            super::IGES_ENTITY,
+            &[],
+            self.parts.iter().map(|part| {
+                (
+                    part.index,
+                    part.name.as_str(),
+                    part.repaired_shapes.as_slice(),
                 )
             }),
             |index| self.placements(index),
@@ -523,6 +544,17 @@ pub fn plan_iges_xde_import(
                 .parts
                 .iter()
                 .map(|part| (part.name.as_str(), part.rejected_shapes.as_slice())),
+        )
+        .map_err(IgesImportPlanError::InvalidDiagnostic)?,
+    );
+    diagnostics.extend(
+        super::repair_diagnostics(
+            "iges",
+            super::IGES_ENTITY,
+            evidence
+                .parts
+                .iter()
+                .map(|part| (part.name.as_str(), part.repaired_shapes.as_slice())),
         )
         .map_err(IgesImportPlanError::InvalidDiagnostic)?,
     );

@@ -2817,6 +2817,18 @@ fn import_part_reply(
 /// Inspects every XDE part of a verified source and returns the whole manifest.
 /// A part that cannot be read is named with its reason instead of failing the
 /// others; only a source none of whose parts can be read fails.
+fn worker_shapes(shapes: &[ketchup_exact::RejectedShape]) -> Vec<StepXdeRejectedShape> {
+    shapes
+        .iter()
+        .map(|shape| StepXdeRejectedShape {
+            ordinal: shape.ordinal,
+            kind: shape.kind.clone(),
+            source_entity: shape.source_entity,
+            reason: shape.reason.clone(),
+        })
+        .collect()
+}
+
 fn xde_evidence_reply(
     source: &SourceFile,
     source_byte_len: u64,
@@ -2854,16 +2866,8 @@ fn xde_evidence_reply(
             bounds_mm: bounds_mm(&output),
             backend: output.backend_fingerprint.to_owned(),
             tolerance: output.tolerance_report.profile.to_owned(),
-            rejected_shapes: output
-                .rejected_shapes
-                .iter()
-                .map(|shape| StepXdeRejectedShape {
-                    ordinal: shape.ordinal,
-                    kind: shape.kind.clone(),
-                    source_entity: shape.source_entity,
-                    reason: shape.reason.clone(),
-                })
-                .collect(),
+            rejected_shapes: worker_shapes(&output.rejected_shapes),
+            repaired_shapes: worker_shapes(&output.repaired_shapes),
         });
     }
     if parts.is_empty()
@@ -3708,9 +3712,18 @@ mod tests {
                 ordinal: 1,
                 kind: "solid".to_owned(),
                 source_entity: Some(1756),
-                reason: "fails the exact-shape validity check (BRepCheck_SelfIntersectingWire)"
+                reason: "fails the exact-shape validity check (BRepCheck_SelfIntersectingWire); \
+                         shape healing could not repair it (ShapeFix applied, it still fails \
+                         the exact-shape validity check (BRepCheck_SelfIntersectingWire)); \
+                         export it again from its CAD program"
                     .to_owned(),
             }]
+        );
+        assert!(
+            evidence
+                .parts
+                .iter()
+                .all(|part| part.repaired_shapes.is_empty())
         );
         assert_eq!(evidence.rejected_parts.len(), 2);
         let rejected = &evidence.rejected_parts[0];
@@ -3721,7 +3734,7 @@ mod tests {
         assert!(
             rejected
                 .reason
-                .ends_with("solid 1 (entity #1077) encloses no volume"),
+                .contains("solid 1 (entity #1077) encloses no volume; shape healing could not"),
             "{}",
             rejected.reason
         );

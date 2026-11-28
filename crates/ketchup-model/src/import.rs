@@ -545,16 +545,42 @@ fn refusal_diagnostics<'a>(
     rejected_parts: &[ImportRejectedPart],
     parts: impl Iterator<Item = (&'a str, &'a [ImportRejectedShape])>,
 ) -> Result<Vec<ImportDiagnostic>, ImportContractError> {
-    let mut counts = BTreeMap::<(String, Option<String>), u32>::new();
-    for (line, subject) in refusal_lines(entity_prefix, rejected_parts, parts)
+    let lines = refusal_lines(entity_prefix, rejected_parts, parts)
         .into_iter()
         .enumerate()
-    {
-        let code = if line < rejected_parts.len() {
-            format!("{prefix}_part_refused")
-        } else {
-            format!("{prefix}_shape_refused")
-        };
+        .map(|(line, subject)| {
+            let code = if line < rejected_parts.len() {
+                format!("{prefix}_part_refused")
+            } else {
+                format!("{prefix}_shape_refused")
+            };
+            (code, subject)
+        });
+    counted_diagnostics(ImportDiagnosticSeverity::Warning, lines)
+}
+
+/// One note per shape an import kept only after repairing it, naming the
+/// part, the shape and the repair; counted like [`refusal_diagnostics`].
+fn repair_diagnostics<'a>(
+    prefix: &str,
+    entity_prefix: char,
+    parts: impl Iterator<Item = (&'a str, &'a [ImportRejectedShape])>,
+) -> Result<Vec<ImportDiagnostic>, ImportContractError> {
+    let code = format!("{prefix}_shape_repaired");
+    let lines = refusal_lines(entity_prefix, &[], parts)
+        .into_iter()
+        .map(|subject| (code.clone(), subject));
+    counted_diagnostics(ImportDiagnosticSeverity::Info, lines)
+}
+
+/// One diagnostic per (code, subject), equal ones counted together, and past
+/// `MAX_NAMED_REFUSALS` the rest of a code counted without a subject.
+fn counted_diagnostics(
+    severity: ImportDiagnosticSeverity,
+    lines: impl Iterator<Item = (String, String)>,
+) -> Result<Vec<ImportDiagnostic>, ImportContractError> {
+    let mut counts = BTreeMap::<(String, Option<String>), u32>::new();
+    for (code, subject) in lines {
         let subject = Some(diagnostic_subject(&subject)).filter(|subject| !subject.is_empty());
         let key = if counts.len() < MAX_NAMED_REFUSALS
             || counts.contains_key(&(code.clone(), subject.clone()))
@@ -567,9 +593,7 @@ fn refusal_diagnostics<'a>(
     }
     counts
         .into_iter()
-        .map(|((code, subject), count)| {
-            ImportDiagnostic::new(ImportDiagnosticSeverity::Warning, code, subject, count)
-        })
+        .map(|((code, subject), count)| ImportDiagnostic::new(severity, code, subject, count))
         .collect()
 }
 
@@ -594,6 +618,9 @@ pub struct StepXdePartEvidence {
     pub color: Option<[u8; 3]>,
     pub exact: StepImportEvidence,
     pub rejected_shapes: Vec<ImportRejectedShape>,
+    /// Shapes kept only after a repair, each `reason` saying what was wrong
+    /// and what was done.
+    pub repaired_shapes: Vec<ImportRejectedShape>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -644,6 +671,24 @@ impl StepXdeImportEvidence {
                     part.index,
                     part.name.as_str(),
                     part.rejected_shapes.as_slice(),
+                )
+            }),
+            |index| self.placements(index),
+        )
+    }
+
+    /// Each shape kept only after a repair, as "part: shape repaired: what
+    /// was wrong; what was done" lines, like [`Self::refusals`].
+    #[must_use]
+    pub fn repairs(&self) -> Vec<String> {
+        placed_refusal_lines(
+            STEP_ENTITY,
+            &[],
+            self.parts.iter().map(|part| {
+                (
+                    part.index,
+                    part.name.as_str(),
+                    part.repaired_shapes.as_slice(),
                 )
             }),
             |index| self.placements(index),
@@ -1388,6 +1433,17 @@ pub fn plan_step_xde_import(
                 .parts
                 .iter()
                 .map(|part| (part.name.as_str(), part.rejected_shapes.as_slice())),
+        )
+        .map_err(StepImportPlanError::InvalidDiagnostic)?,
+    );
+    diagnostics.extend(
+        repair_diagnostics(
+            "step",
+            STEP_ENTITY,
+            evidence
+                .parts
+                .iter()
+                .map(|part| (part.name.as_str(), part.repaired_shapes.as_slice())),
         )
         .map_err(StepImportPlanError::InvalidDiagnostic)?,
     );

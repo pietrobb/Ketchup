@@ -350,6 +350,7 @@ impl ExactWorkerClient {
                 name_from_source: part.name_from_source,
                 color: part.color,
                 rejected_shapes: rejected_shapes(&part.rejected_shapes),
+                repaired_shapes: rejected_shapes(&part.repaired_shapes),
                 exact: xde_part_evidence(part, source_sha256, source_byte_len, source_unit),
             })
             .collect();
@@ -401,6 +402,7 @@ impl ExactWorkerClient {
                 name_from_source: part.name_from_source,
                 color: part.color,
                 rejected_shapes: rejected_shapes(&part.rejected_shapes),
+                repaired_shapes: rejected_shapes(&part.repaired_shapes),
                 exact: xde_part_evidence(part, source_sha256, source_byte_len, source_unit),
             })
             .collect();

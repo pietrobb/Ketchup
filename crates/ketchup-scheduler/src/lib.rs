@@ -355,6 +355,9 @@ pub struct StepXdeWorkerPart {
     pub backend: String,
     pub tolerance: String,
     pub rejected_shapes: Vec<StepXdeRejectedShape>,
+    /// Shapes kept only after a repair, each `reason` saying what was wrong
+    /// and what was done.
+    pub repaired_shapes: Vec<StepXdeRejectedShape>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

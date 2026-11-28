@@ -792,8 +792,8 @@ std::string first_validity_defect(const BRepCheck_Analyzer& analyzer, const Topo
 }
 
 // Why a shape read from a file cannot be kept, or empty when it can: it
-// has no face, fails the validity check, or it is a solid that encloses no
-// volume.
+// has no face, fails the validity check, is a solid that is open or encloses
+// no volume.
 std::string shape_defect(const TopoDS_Shape& shape) {
   try {
     // Wires, edges and points are kept by no body: say so rather than let the
@@ -806,6 +806,9 @@ std::string shape_defect(const TopoDS_Shape& shape) {
       const std::string defect = first_validity_defect(analyzer, shape);
       return defect.empty() ? "fails the exact-shape validity check"
                             : "fails the exact-shape validity check (" + defect + ")";
+    }
+    if (const std::uint32_t open = open_solid_edges(shape); open > 0) {
+      return "is not closed: " + std::to_string(open) + " of its edges bound only one face";
     }
     if (shape.ShapeType() == TopAbs_SOLID) {
       GProp_GProps volume;
@@ -842,9 +845,11 @@ std::string describe_rejected(
   return text.str();
 }
 
-// The body of one part. A part some of whose shapes cannot be kept is the
-// compound of the others, each refused shape recorded with its source entity
-// and reason; a part none of whose shapes can be kept fails naming them all.
+// The body of one part. A shape that cannot be kept is repaired if shape
+// healing can (recorded with what was done); a part some of whose shapes
+// still cannot be kept is the compound of the others, each refused shape
+// recorded with its source entity and reason; a part none of whose shapes can
+// be kept fails naming them all.
 std::unique_ptr<NativeOperationResult> xde_part_result(
     const StepXdeData& data, std::uint32_t part_index) {
   if (part_index >= data.parts.size()) {
@@ -900,26 +905,82 @@ std::unique_ptr<NativeOperationResult> xde_part_result(
   // The whole part first: a part sound as a whole is kept as it is, so a
   // document that holds it reads the same body again, and its shapes cost no
   // check apart (review 2026-11-01 EX-102, EX-103).
+  // A part of faces only that sewing closes into solids: its CAD program
+  // wrote solids with their faces apart and the reader could make only faces
+  // of them (#2985 SI-4). It is kept as those solids, the repair named; one
+  // sewing does not close stays the faces it is.
+  if (count_subshapes(shape, TopAbs_SOLID) == 0) {
+    std::uint32_t joined = 0;
+    TopoDS_Shape closed;
+    try {
+      closed = sewn(shape, joined);
+      if (!closed.IsNull()
+          && (count_subshapes(closed, TopAbs_SOLID) == 0 || !shape_defect(closed).empty())) {
+        closed.Nullify();
+      }
+    } catch (const Standard_Failure&) {
+      // Sewing that raises repairs nothing: the part is checked as read.
+      closed.Nullify();
+    }
+    std::string unused;
+    if (!closed.IsNull()) {
+      if (auto result = checked(closed, unused)) {
+        std::ostringstream repair;
+        repair << "repaired: its faces were written apart; sewed " << joined << " free edges into "
+               << count_subshapes(closed, TopAbs_SOLID) << " closed solid"
+               << (count_subshapes(closed, TopAbs_SOLID) == 1 ? "" : "s") << " within "
+               << tolerances().import_repair_mm << " mm";
+        result->impl().repaired.push_back(RejectedShapeRecord{
+            0, shape_kind_name(shape.ShapeType()), shapes.size() == 1 && entities != nullptr
+                ? (*entities)[0] : 0, repair.str()});
+        return result;
+      }
+    }
+  }
   std::string failure;
-  if (auto whole = checked(shape, failure)) return whole;
+  if (open_solid_edges(shape) == 0) {
+    if (auto whole = checked(shape, failure)) return whole;
+  }
   if (shapes.size() == 1) {
     std::string defect = failure.empty() ? shape_defect(shape) : failure;
-    return refuse_part({refused(0, defect.empty() ? "fails the exact-shape validity check" : defect)});
+    if (defect.empty()) defect = "fails the exact-shape validity check";
+    std::string repair;
+    std::string still;
+    const TopoDS_Shape fixed = repaired_shape(shape, defect, shape_defect, repair, still);
+    if (!fixed.IsNull()) {
+      failure.clear();
+      if (auto result = checked(fixed, failure)) {
+        result->impl().repaired.push_back(refused(0, std::move(repair)));
+        return result;
+      }
+      still = defect + "; the repaired shape " + (failure.empty() ? "fails the check" : failure);
+    }
+    return refuse_part({refused(0, std::move(still))});
   }
-  // A part of several shapes that fails as a whole keeps those that pass apart.
+  // A part of several shapes that fails as a whole keeps those that pass
+  // apart and those a repair makes pass.
   std::vector<TopoDS_Shape> kept;
   std::vector<RejectedShapeRecord> rejected;
+  std::vector<RejectedShapeRecord> repaired;
   for (std::size_t index = 0; index < shapes.size(); ++index) {
     ++xde_shapes_checked_apart;
     std::string defect = shape_defect(shapes[index]);
     if (defect.empty()) {
       kept.push_back(shapes[index]);
+      continue;
+    }
+    std::string repair;
+    std::string still;
+    const TopoDS_Shape fixed = repaired_shape(shapes[index], defect, shape_defect, repair, still);
+    if (fixed.IsNull()) {
+      rejected.push_back(refused(index, std::move(still)));
     } else {
-      rejected.push_back(refused(index, std::move(defect)));
+      kept.push_back(fixed);
+      repaired.push_back(refused(index, std::move(repair)));
     }
   }
   if (kept.empty() && !rejected.empty()) return refuse_part(rejected);
-  if (!rejected.empty()) {
+  if (!rejected.empty() || !repaired.empty()) {
     TopoDS_Compound salvaged;
     BRep_Builder builder;
     builder.MakeCompound(salvaged);
@@ -930,6 +991,7 @@ std::unique_ptr<NativeOperationResult> xde_part_result(
     const TopoDS_Shape body = kept.size() == 1 ? kept.front() : TopoDS_Shape(salvaged);
     if (auto result = checked(body, failure)) {
       result->impl().rejected = std::move(rejected);
+      result->impl().repaired = std::move(repaired);
       return result;
     }
   }

@@ -83,6 +83,13 @@ pub const SWEPT_ENVELOPE_MARGIN_MM: f64 = 0.1;
 /// is the same growth swept solids get and far less than parts set apart in a model.
 pub const IMPORTED_BOUNDS_MARGIN_MM: f64 = 0.1;
 
+/// The largest gap the repair of a broken imported part may close, in mm: faces whose
+/// edges lie this close are sewn together, and shape healing may let an edge or vertex
+/// tolerance grow up to it. A hundredth of a millimetre is far coarser than the gaps a CAD
+/// export leaves between faces (about 1e-3 mm) and far below a dimension that matters on
+/// a made part, so a repaired part keeps its shape (#2985 SI-4).
+pub const IMPORT_REPAIR_TOLERANCE_MM: f64 = 1.0e-2;
+
 /// Angle allowed between the normals of a blend surface and the surface it meets with
 /// tangent (G1) or curvature (G2) continuity, in radians, at every sampled point of the
 /// seam. A thousandth of a radian (0.06 degree) shows no crease in reflections and is
