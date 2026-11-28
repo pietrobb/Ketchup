@@ -37,8 +37,9 @@ crates/ketchup-application/src/validation_rules.rs:panel 1
 crates/ketchup-assistant/src/sidecar.rs:weldment 12
 crates/ketchup-assistant/src/sidecar/program_references.rs:weldment 1
 crates/ketchup-manufacturing/src/fabrication.rs:beam 3
-crates/ketchup-manufacturing/src/fabrication.rs:timber 14
+crates/ketchup-manufacturing/src/fabrication.rs:timber 10
 crates/ketchup-manufacturing/src/fabrication.rs:weldment 79
+crates/ketchup-manufacturing/src/fabrication/bom_role.rs:timber 4
 crates/ketchup-manufacturing/src/fabrication/error.rs:timber 6
 crates/ketchup-manufacturing/src/fabrication/error.rs:weldment 1
 crates/ketchup-manufacturing/src/fabrication/taps.rs:timber 1
