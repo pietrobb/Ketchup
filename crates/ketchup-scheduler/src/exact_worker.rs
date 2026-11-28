@@ -2817,18 +2817,6 @@ fn import_part_reply(
 /// Inspects every XDE part of a verified source and returns the whole manifest.
 /// A part that cannot be read is named with its reason instead of failing the
 /// others; only a source none of whose parts can be read fails.
-fn worker_shapes(shapes: &[ketchup_exact::RejectedShape]) -> Vec<StepXdeRejectedShape> {
-    shapes
-        .iter()
-        .map(|shape| StepXdeRejectedShape {
-            ordinal: shape.ordinal,
-            kind: shape.kind.clone(),
-            source_entity: shape.source_entity,
-            reason: shape.reason.clone(),
-        })
-        .collect()
-}
-
 fn xde_evidence_reply(
     source: &SourceFile,
     source_byte_len: u64,
@@ -2866,8 +2854,8 @@ fn xde_evidence_reply(
             bounds_mm: bounds_mm(&output),
             backend: output.backend_fingerprint.to_owned(),
             tolerance: output.tolerance_report.profile.to_owned(),
-            rejected_shapes: worker_shapes(&output.rejected_shapes),
-            repaired_shapes: worker_shapes(&output.repaired_shapes),
+            rejected_shapes: output.rejected_shapes.iter().map(Into::into).collect(),
+            repaired_shapes: output.repaired_shapes.iter().map(Into::into).collect(),
         });
     }
     if parts.is_empty()
@@ -3699,9 +3687,9 @@ mod tests {
             evidence
                 .parts
                 .iter()
-                .map(|part| (part.index, part.solid_count))
+                .map(|part| (part.index, part.solid_count, part.repaired_shapes.len()))
                 .collect::<Vec<_>>(),
-            [(0, 1), (1, 2), (3, 1)]
+            [(0, 1, 0), (1, 2, 0), (3, 1, 0)]
         );
         assert!(evidence.parts[0].rejected_shapes.is_empty());
         // Review 2026-11-01 EX-102: a part sound as a whole is kept whole.
@@ -3718,12 +3706,6 @@ mod tests {
                          export it again from its CAD program"
                     .to_owned(),
             }]
-        );
-        assert!(
-            evidence
-                .parts
-                .iter()
-                .all(|part| part.repaired_shapes.is_empty())
         );
         assert_eq!(evidence.rejected_parts.len(), 2);
         let rejected = &evidence.rejected_parts[0];
