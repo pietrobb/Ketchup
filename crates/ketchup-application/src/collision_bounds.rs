@@ -3,15 +3,19 @@ use ketchup_model::document::{
     DefinitionId, FeatureId, FeatureKind, ImportedExactBodySpec, Snapshot,
 };
 use ketchup_model::exact_brep_graph::{
-    ExactBRepChamferMode, ExactBRepGraph, ExactBRepOperation, ExactBRepPlanarGeometry,
-    ExactBRepPlanarLoop, ExactBRepPlanarSegment, ExactBRepProfileId, ExactBRepSpatialPath,
-    ExactBRepSpatialPathSegment,
+    ExactBRepChamferMode, ExactBRepGraph, ExactBRepNodeId, ExactBRepOperation,
+    ExactBRepPlanarGeometry, ExactBRepPlanarLoop, ExactBRepPlanarSegment, ExactBRepProfileId,
+    ExactBRepSpatialPath, ExactBRepSpatialPathSegment,
 };
 use std::collections::BTreeMap;
 
 /// A profile's position in the graph's profiles and in every per-profile list.
 fn profile_index(profile: ExactBRepProfileId) -> usize {
     profile.0 as usize
+}
+
+fn node_index(node: ExactBRepNodeId) -> usize {
+    node.0 as usize
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -290,22 +294,22 @@ pub(super) fn certified_bounds(graph: &ExactBRepGraph) -> Option<Bounds> {
                     (spatial_path_reach(path)? + 2.0 * scale).max(1.0) * (1.0 + ROUNDING);
                 (magnitude, swept_error(magnitude, slack)?)
             }
-            ExactBRepOperation::ProfileCut { target, .. } => errors[target.0 as usize],
+            ExactBRepOperation::ProfileCut { target, .. } => errors[node_index(*target)],
             ExactBRepOperation::EdgeFinish { target, .. } => {
-                let (magnitude, error) = errors[target.0 as usize];
+                let (magnitude, error) = errors[node_index(*target)];
                 let reach = finish_reach(&node.operation)?;
                 ((magnitude + reach) * (1.0 + ROUNDING), error + reach)
             }
             ExactBRepOperation::Boolean { target, tool, .. } => {
-                let l = errors[target.0 as usize];
-                let r = errors[tool.0 as usize];
+                let l = errors[node_index(*target)];
+                let r = errors[node_index(*tool)];
                 (l.0.max(r.0), l.1.max(r.1))
             }
             ExactBRepOperation::RigidTransform {
                 target,
                 matrix_bits,
             } => {
-                let (magnitude, error) = errors[target.0 as usize];
+                let (magnitude, error) = errors[node_index(*target)];
                 affine_scale(matrix_bits.map(f64::from_bits), magnitude, error)?
             }
             // Reject the entire certification, including unsupported ancestors

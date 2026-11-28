@@ -72,7 +72,7 @@ FROZEN_MODULES = {
     "crates/ketchup-app/src/lib.rs": 2343,
     "crates/ketchup-model/src/document.rs": 380,
     # They kept growing past 3 000 lines (review 2026-11-07 P3).
-    "crates/ketchup-manufacturing/src/fabrication.rs": 4628,
+    "crates/ketchup-manufacturing/src/fabrication.rs": 4593,
     "crates/ketchup-model/src/import/dxf.rs": 4467,
     # Past FREEZE_AT_LINES when the check began to require it (review 2026-11-08 TST-253);
     # live_bridge.rs and exact_worker.rs are the ones that review found growing.
@@ -515,7 +515,7 @@ CASTS_AND_ALLOWS = {
     "ketchup-app casts": 208,
     # One `#[expect(` on the CAM review's export (review 2026-11-20 ac P3), so 9 -> 10.
     "ketchup-application allows": 10,
-    "ketchup-application casts": 27,
+    "ketchup-application casts": 24,
     "ketchup-assistant allows": 3,
     "ketchup-assistant casts": 5,
     "ketchup-exact allows": 4,

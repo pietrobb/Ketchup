@@ -1,3 +1,4 @@
+use super::stock_clip::{rectangle, rectangle_segments};
 use super::*;
 
 fn test_stock_geometry(dimensions: PieceDimensions) -> GeneralMachiningGeometry {

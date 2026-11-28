@@ -102,9 +102,10 @@ fn scene(snapshot: &Snapshot) -> Vec<ketchup_model::document::SceneOccurrence> {
 #[test]
 fn unsupported_envelope_stays_incomplete_despite_clear_native_samples() {
     let _turn = crate::integration_support::file_turn();
-    // An edge finish may grow the solid, so its envelope is never certified.
+    // A shell may grow the solid, so its envelope is never certified (an edge
+    // finish is, by its reach, since the kitchen worktops of 2026-11-28).
     let (_, pair) = pair(
-        "box('moving',(10,2,2))\nfillet('moving',edges=[['x+','y+']],radius=0.5)\nbox('obstacle',(2,2,2),at=(100,0,0))",
+        "box('moving',(10,2,2))\nshell('moving',thickness=0.5,open=['z+'])\nbox('obstacle',(2,2,2),at=(100,0,0))",
         "moving",
         "obstacle",
         slide(),
