@@ -41,17 +41,17 @@ pub(crate) fn inspect_exact_import(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    let mut worker = ExactWorkerSupervisor::spawn_with_cancellation(executable, cancelled)
-        .map_err(|error| failed(error.into()))?;
-    match format {
+    // A pooled worker keeps the parts it read for the evaluation that follows
+    // the confirmed import, which would otherwise read and check them again.
+    ketchup_application::on_pooled_worker(executable, cancelled, |worker| match format {
         ImportFormat::Iges => worker
             .inspect_iges_xde_import_with_cancellation(temporary.path(), &source_sha256, cancelled)
             .map(ExactImportEvidence::Iges),
         _ => worker
             .inspect_step_xde_import_with_cancellation(temporary.path(), &source_sha256, cancelled)
             .map(ExactImportEvidence::Step),
-    }
-    .map_err(|error| failed(error.into()))
+    })
+    .map_err(failed)
 }
 
 /// A STEP or IGES file's bytes and the worker's evidence of them, or why they

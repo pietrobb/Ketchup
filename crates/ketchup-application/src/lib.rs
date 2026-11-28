@@ -80,6 +80,7 @@ pub use rule_program::{
     plan_rule_program, plan_rule_program_cancellable, plan_rule_program_from,
     plan_rule_program_reading,
 };
+pub use worker_pool::on_pooled_worker;
 
 mod session;
 pub use plugin::PluginApplyError;

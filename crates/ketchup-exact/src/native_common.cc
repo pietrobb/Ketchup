@@ -3,6 +3,8 @@
 #include <Message.hxx>
 #include <Message_Messenger.hxx>
 #include <Message_PrinterOStream.hxx>
+#include <OSD_Parallel.hxx>
+#include <cstring>
 
 namespace ketchup::exact {
 
@@ -394,6 +396,78 @@ NativeEdgeEvidence inspect_edge(const TopoDS_Edge& edge, std::uint32_t ordinal) 
       axis_direction_z};
 }
 
+namespace {
+// A test asks for each box to be taken whole too and compared (#2985 SI-3).
+thread_local bool cross_check_bounds = false;
+thread_local std::uint64_t bounds_cross_checked = 0;
+thread_local std::uint64_t bounds_differing = 0;
+
+bool same_box(const Bnd_Box& left, const Bnd_Box& right) {
+  if (left.IsVoid() || right.IsVoid()) return left.IsVoid() == right.IsVoid();
+  double a[6];
+  double b[6];
+  left.Get(a[0], a[1], a[2], a[3], a[4], a[5]);
+  right.Get(b[0], b[1], b[2], b[3], b[4], b[5]);
+  return std::memcmp(a, b, sizeof a) == 0;
+}
+}  // namespace
+
+void cross_check_bounds_on_this_thread_native(bool on) noexcept { cross_check_bounds = on; }
+
+std::uint64_t bounds_cross_checked_on_this_thread_native() noexcept {
+  return bounds_cross_checked;
+}
+
+std::uint64_t bounds_differing_on_this_thread_native() noexcept { return bounds_differing; }
+
+Bnd_Box optimal_bounds(const TopoDS_Shape& shape) {
+  // BRepBndLib::AddOptimal(shape, box, false, false) takes the box of each
+  // face on its own and widens the shape's box to it, then adds the edges
+  // outside faces and the vertices outside edges. The faces' boxes are taken
+  // here side by side, since one part of a large STEP file spent 19 s of its
+  // 23 s check in them; widening a box to the same boxes in any order gives
+  // the same box.
+  std::vector<TopoDS_Shape> faces;
+  for (TopExp_Explorer face(shape, TopAbs_FACE); face.More(); face.Next()) {
+    faces.push_back(face.Current());
+  }
+  std::vector<Bnd_Box> face_bounds(faces.size());
+  std::vector<char> raised(faces.size(), 0);
+  // A worker running beside others takes one thread (review 2026-10-26 EX-40).
+  const bool one_thread = std::getenv("KETCHUP_EXACT_ONE_THREAD") != nullptr;
+  OSD_Parallel::For(
+      0,
+      static_cast<int>(faces.size()),
+      [&](int index) {
+        try {
+          BRepBndLib::AddOptimal(faces[index], face_bounds[index], false, false);
+        } catch (...) {
+          raised[index] = 1;
+        }
+      },
+      one_thread);
+  Bnd_Box bounds;
+  for (std::size_t index = 0; index < faces.size(); ++index) {
+    if (raised[index] != 0) {
+      // Raises here again, on the caller's thread, as the whole-shape call did.
+      Bnd_Box again;
+      BRepBndLib::AddOptimal(faces[index], again, false, false);
+    }
+    if (!face_bounds[index].IsVoid()) {
+      double min_x, min_y, min_z, max_x, max_y, max_z;
+      face_bounds[index].Get(min_x, min_y, min_z, max_x, max_y, max_z);
+      bounds.Update(min_x, min_y, min_z, max_x, max_y, max_z);
+    }
+  }
+  for (TopExp_Explorer edge(shape, TopAbs_EDGE, TopAbs_FACE); edge.More(); edge.Next()) {
+    BRepBndLib::AddOptimal(edge.Current(), bounds, false, false);
+  }
+  for (TopExp_Explorer vertex(shape, TopAbs_VERTEX, TopAbs_EDGE); vertex.More(); vertex.Next()) {
+    BRepBndLib::AddOptimal(vertex.Current(), bounds, false, false);
+  }
+  return bounds;
+}
+
 std::unique_ptr<NativeOperationResult> success_result(
     TopoDS_Shape shape,
     std::vector<HistoryRecord> history,
@@ -440,8 +514,13 @@ std::unique_ptr<NativeOperationResult> success_result(
   TopExp::MapShapes(impl->shape, TopAbs_EDGE, edges);
   TopExp::MapShapes(impl->shape, TopAbs_FACE, faces);
 
-  Bnd_Box bounds;
-  BRepBndLib::AddOptimal(impl->shape, bounds, false, false);
+  const Bnd_Box bounds = optimal_bounds(impl->shape);
+  if (cross_check_bounds) {
+    Bnd_Box whole;
+    BRepBndLib::AddOptimal(impl->shape, whole, false, false);
+    ++bounds_cross_checked;
+    if (!same_box(bounds, whole)) ++bounds_differing;
+  }
   double min_x = 0.0;
   double min_y = 0.0;
   double min_z = 0.0;

@@ -776,6 +776,75 @@ fn step_part_with_a_degenerated_edge_imports_and_reports_it_as_degenerate() {
     assert!(apex.centroid_mm.x.abs() < 1e-9 && apex.centroid_mm.y.abs() < 1e-9);
 }
 
+/// #2985 SI-3: one part of a large STEP spent 19 of its 23 s check taking its
+/// bounding box whole; its faces' boxes are now taken side by side. A saved
+/// document finds its imported bodies by their boxes' bits, so each box must
+/// be the one `BRepBndLib::AddOptimal` gives the whole shape, to the bit.
+#[test]
+fn bounding_boxes_taken_face_by_face_are_the_whole_shapes_to_the_bit() {
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpora/r0/step");
+    let backend = ExactBackend::new();
+    let before = ExactBackend::bounds_cross_checks_on_this_thread();
+    ExactBackend::cross_check_bounds_on_this_thread(true);
+    for name in [
+        "independent-xde-assembly.step",
+        "self-authored-box.step",
+        "self-authored-bspline-pcurve-overshoot.step",
+        "self-authored-cone-apex.step",
+        "self-authored-l-bracket.step",
+        "self-authored-partly-invalid-assembly.step",
+        "self-authored-through-cut.step",
+    ] {
+        let document = backend
+            .open_step_xde(corpus.join(name).to_str().unwrap())
+            .unwrap();
+        for part in document.manifest().unwrap().parts {
+            // The partly-invalid assembly refuses some parts; only the boxes
+            // the accepted ones were checked with matter here.
+            let _built: Result<_, _> = document.part(part.index);
+        }
+    }
+    ExactBackend::cross_check_bounds_on_this_thread(false);
+    let (checked, differing) = ExactBackend::bounds_cross_checks_on_this_thread();
+    assert!(
+        checked - before.0 >= 10,
+        "{} boxes compared",
+        checked - before.0
+    );
+    assert_eq!(differing - before.1, 0);
+}
+
+/// #2985 SI-4: a part the file gives only a placement, as a CAD program writes
+/// an empty component, was refused as "raises Bnd_Box is void", which reads as
+/// a broken part; it is refused as empty.
+#[test]
+fn an_xde_part_with_only_a_placement_is_refused_as_empty() {
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpora/r0/step/self-authored-box.step");
+    let solid = "#10 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#11,#15),#345);";
+    let source = std::fs::read_to_string(corpus).unwrap();
+    assert!(source.contains(solid));
+    let path = std::env::temp_dir().join(format!("ketchup-empty-part-{}.step", std::process::id()));
+    std::fs::write(
+        &path,
+        source.replace(solid, "#10 = SHAPE_REPRESENTATION('',(#11),#345);"),
+    )
+    .unwrap();
+    let document = ExactBackend::new().open_step_xde(path.to_str().unwrap());
+    std::fs::remove_file(&path).unwrap();
+    let document = document.unwrap();
+    let parts = document.manifest().unwrap().parts;
+    assert_eq!(parts.len(), 1);
+    let refused = document.part(parts[0].index).unwrap_err();
+    assert!(
+        refused
+            .diagnostic
+            .contains("part is empty: the file gives it no geometry"),
+        "{}",
+        refused.diagnostic
+    );
+}
+
 /// The fixture (`tests/native/r0-step-corpus.cpp`) holds a sound block, a
 /// part of a sound block and a solid enclosing no volume (STEP `#728`), sound
 /// as a whole, a part of only such a solid (`#1077`), and a part of a sound
