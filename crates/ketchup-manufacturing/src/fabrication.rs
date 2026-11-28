@@ -502,7 +502,8 @@ pub struct GeneralManufacturingProjection {
     /// edge, so the blank itself is not described (review 2026-11-01 MF-103).
     pub free_form_sources: Vec<GeneralBodySource>,
     /// Those of `undescribed_sources` whose machining is described but for
-    /// fillets and chamfers of edges on the top or bottom face, with how many.
+    /// fillets and chamfers of edges on the top or bottom face, with how many,
+    /// or for holes cut by a round Boolean tool, cut as round outlines.
     /// Only Shaper Origin makes such a part, from `edge_finished_operations`,
     /// and names the finishes it leaves to be done (operator kitchen
     /// 2026-11-28); every other format still refuses it.
@@ -2810,8 +2811,7 @@ pub fn project_general_fabrication(
                             source,
                             &package.graph,
                             Some(&mut finishes),
-                        ) && finishes > 0
-                            && !lost_thread(snapshot, &mut operations)
+                        ) && !lost_thread(snapshot, &mut operations)
                         {
                             edge_finished_sources.push((row.source.clone(), finishes));
                             edge_finished_operations.extend(if row.mirrored {
@@ -2987,18 +2987,23 @@ fn graph_manufacturing_operations(
 }
 
 /// Whether `operation` fillets or chamfers only edges where a side of
-/// `target` meets one of its two cap faces: the outline seen along the
-/// extrusion stays as it is.
+/// `target` meets one of its two cap faces (the outline seen along the
+/// extrusion stays as it is), or, by at most [`EDGE_BREAK_MM`], a corner
+/// where two sides meet (the outline is cut with that corner sharp).
 fn finishes_cap_edges(operation: &ExactBRepOperation, target: ExactBRepNodeId) -> bool {
     let ExactBRepOperation::EdgeFinish {
         target: finished,
         edges,
         profile_edges,
+        amount_bits,
+        fillet_radius_stations,
         ..
     } = operation
     else {
         return false;
     };
+    let edge_break =
+        fillet_radius_stations.is_empty() && f64::from_bits(*amount_bits) <= EDGE_BREAK_MM;
     let cap = |face: &ExactBRepProfileFaceReference| {
         matches!(
             face,
@@ -3010,8 +3015,12 @@ fn finishes_cap_edges(operation: &ExactBRepOperation, target: ExactBRepNodeId) -
         && !profile_edges.is_empty()
         && profile_edges
             .iter()
-            .all(|edge| cap(&edge.first) != cap(&edge.second))
+            .all(|edge| edge_break || cap(&edge.first) != cap(&edge.second))
 }
+
+/// The largest fillet or chamfer of a corner between two sides that is left
+/// to finish by hand: an edge break, not a shape of the outline.
+const EDGE_BREAK_MM: f64 = 2.0;
 
 /// The machining of the first `node_count` nodes of `graph`.
 fn machined_nodes(
@@ -3222,11 +3231,22 @@ fn boolean_prism_cut<'graph>(
     }
     let profile = graph.profiles.get(tool_profile.0 as usize)?;
     // A circular Boolean tool does not carry drilling intent (including holes
-    // after other operations or on non-cuboid bodies). Do not infer a machine bore.
-    if circular_profile(&profile.geometry).is_some() {
-        return None;
-    }
-    let mut machining = profile_cut_geometry(profile, tool_interval, false)?;
+    // after other operations or on non-cuboid bodies). Do not infer a machine
+    // bore; with `finishes` (Shaper Origin) it is cut as a round outline.
+    let mut machining = match profile_cut_geometry(profile, tool_interval, false)? {
+        GeneralMachiningGeometry::CircularDrill {
+            frame,
+            center_mm,
+            diameter_mm,
+            start_mm,
+            end_mm,
+            ..
+        } => {
+            finishes.as_ref()?;
+            round_outline_cut(frame, center_mm, diameter_mm / 2.0, start_mm, end_mm)
+        }
+        machining => machining,
+    };
     if let Some((_, matrix)) = placement {
         machining = placed_profile_cut(machining, matrix)?;
     }
@@ -3255,6 +3275,30 @@ fn boolean_prism_cut<'graph>(
         thread: None,
     };
     Some((Some(operation), terminal))
+}
+
+/// A cut along a circle of `radius_mm` around `center_mm`, as two half arcs.
+fn round_outline_cut(
+    frame: GeneralMachiningFrame,
+    center_mm: [f64; 2],
+    radius_mm: f64,
+    start_mm: f64,
+    end_mm: f64,
+) -> GeneralMachiningGeometry {
+    let east = [center_mm[0] + radius_mm, center_mm[1]];
+    let west = [center_mm[0] - radius_mm, center_mm[1]];
+    let arc = |start_mm, end_mm| GeneralMachiningSegment::CircularArc {
+        start_mm,
+        end_mm,
+        center_mm,
+        clockwise: false,
+    };
+    GeneralMachiningGeometry::ProfileCut {
+        frame,
+        segments: vec![arc(east, west), arc(west, east)],
+        start_mm,
+        end_mm,
+    }
 }
 
 /// A profile cut moved by a rigid row-major 4x4 `matrix`: its frame turns and

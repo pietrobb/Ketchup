@@ -398,14 +398,17 @@ fn a_cut_into_the_end_of_a_member_is_named_as_left_to_other_means() {
 
 const FINISH: FeatureId = FeatureId(66);
 
-/// The worktop with a 1 mm chamfer of the `edges` named on its outline.
-fn chamfered_worktop(edges: Vec<(ProfileFaceReference, ProfileFaceReference)>) -> DocumentStore {
+/// The worktop with an `amount` mm chamfer of the `edges` named on its outline.
+fn chamfered_worktop(
+    edges: Vec<(ProfileFaceReference, ProfileFaceReference)>,
+    amount: &str,
+) -> DocumentStore {
     let mut document = worktop_document(upright);
     document
         .apply_batch(&CommandBatch::new(vec![CanonicalCommand::CreateFeature {
             id: FINISH,
             definition_id: GRAPH_DEFINITION,
-            name: "1 mm chamfer".to_owned(),
+            name: format!("{amount} mm chamfer"),
             kind: FeatureKind::EdgeFinish {
                 target: POCKET_CUT,
                 edges: edges
@@ -413,7 +416,7 @@ fn chamfered_worktop(edges: Vec<(ProfileFaceReference, ProfileFaceReference)>) -
                     .map(|(first, second)| EdgeRef::Named(ProfileEdgeReference { first, second }))
                     .collect(),
                 kind: EdgeFinishKind::Chamfer,
-                amount: Dimension::from_decimal("1").unwrap(),
+                amount: Dimension::from_decimal(amount).unwrap(),
                 fillet_radius_stations: Vec::new(),
                 chamfer_mode: ChamferMode::Symmetric,
                 chamfer_edge_sides: Vec::new(),
@@ -438,10 +441,13 @@ fn outline_side(entity_id: u64) -> ProfileFaceReference {
 #[test]
 fn a_worktop_with_chamfered_face_edges_is_cut_and_the_chamfers_are_named() {
     let (snapshot, projection) = exact_graph_document_fabrication_projection(
-        chamfered_worktop(vec![
-            (outline_side(1), ProfileFaceReference::End),
-            (ProfileFaceReference::Start, outline_side(1)),
-        ]),
+        chamfered_worktop(
+            vec![
+                (outline_side(1), ProfileFaceReference::End),
+                (ProfileFaceReference::Start, outline_side(1)),
+            ],
+            "1",
+        ),
         "shaper-chamfered-worktop-result",
         FINISH,
     );
@@ -478,12 +484,36 @@ fn a_worktop_with_chamfered_face_edges_is_cut_and_the_chamfers_are_named() {
     assert!(projection.manufacturing.operations.is_empty());
 }
 
-/// A chamfer of an upright edge (where two sides of the outline meet) cuts
-/// the corner off the outline seen from the face, so the part is not cut.
+/// The kitchen's worktop A breaks the corner where its end meets its front by
+/// 1 mm. Origin cuts that corner sharp and the report says to bevel it
+/// afterwards (operator kitchen 2026-11-28).
+#[test]
+fn a_corner_broken_by_one_millimetre_is_cut_sharp_and_named() {
+    let (snapshot, projection) = exact_graph_document_fabrication_projection(
+        chamfered_worktop(vec![(outline_side(1), outline_side(2))], "1"),
+        "shaper-broken-corner-result",
+        FINISH,
+    );
+    let export = projection.shaper_origin_svgs(&snapshot).unwrap();
+    assert!(export.not_cut.is_empty(), "{:?}", export.not_cut);
+    let top_shapes = shapes(std::str::from_utf8(&export.files[0].svg).unwrap());
+    shape(&top_shapes, "outside", [0.0, 0.0, 600.0, 400.0]);
+    assert_eq!(
+        export
+            .losses
+            .iter()
+            .map(|loss| (loss.part.as_str(), &loss.element))
+            .collect::<Vec<_>>(),
+        [("Worktop", &ShopElement::EdgeFinish(1))]
+    );
+}
+
+/// A larger chamfer of an upright edge (where two sides of the outline meet)
+/// shapes the outline seen from the face, so the part is not cut.
 #[test]
 fn a_chamfered_corner_of_the_outline_leaves_the_part_not_cut() {
     let (snapshot, projection) = exact_graph_document_fabrication_projection(
-        chamfered_worktop(vec![(outline_side(1), outline_side(2))]),
+        chamfered_worktop(vec![(outline_side(1), outline_side(2))], "5"),
         "shaper-chamfered-corner-result",
         FINISH,
     );

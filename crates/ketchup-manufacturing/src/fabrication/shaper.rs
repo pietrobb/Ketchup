@@ -202,6 +202,7 @@ impl GeneralFabricationProjection {
             && let Some(count) = self
                 .manufacturing
                 .edge_finishes(ShopFormat::ShaperSvg, &row.source)
+            && count > 0
         {
             return Err(refuse(
                 ShopElement::EdgeFinish(count),

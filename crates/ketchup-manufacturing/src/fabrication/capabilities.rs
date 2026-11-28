@@ -170,8 +170,6 @@ const WOODWOP_THROUGH_CUT: &str = "this part has an opening cut through it, roun
      BTLx or the production job, which carry the opening";
 const SHAPER_THREAD: &str = "Origin cuts the core hole of the thread only; tap the thread by \
      hand after cutting";
-const SHAPER_OTHER_CUT: &str = "Origin cuts outlines, openings, pockets and holes into a face of \
-     the part; model the cut as a pocket, a through cut or a hole, or make the part from the model";
 pub(super) const SHAPER_NOT_FROM_A_FACE: &str = "Origin stands on a face of the part and cuts \
      straight down, so it makes only a cut that enters through a face square to it; cut this one \
      (into an edge, an end or at an angle) by other means, or model it as a cut from a face";
@@ -212,12 +210,11 @@ pub fn carriage(format: ShopFormat, element: &ShopElement) -> Carriage {
             ShopElement::ShapedBlank
             | ShopElement::ThroughHole
             | ShopElement::HoleToFarFace
-            | ShopElement::Operation(
-                Kind::Stock | Kind::ProfileCut | Kind::ThroughCut | Kind::CircularDrill,
-            ),
+            // A Boolean prism cut is a profile cut too; the face layout
+            // decides whether Origin can make it from a face.
+            | ShopElement::Operation(_),
         ) => Carriage::Carries,
         (ShopFormat::ShaperSvg, ShopElement::Thread(_)) => Carriage::Loses(SHAPER_THREAD),
-        (ShopFormat::ShaperSvg, ShopElement::Operation(_)) => Carriage::Refuses(SHAPER_OTHER_CUT),
         (ShopFormat::ShaperSvg, ShopElement::PinHole(_)) => Carriage::Refuses(UNDRILLED_PIN_HOLE),
         // A worktop is cut with its end groove left to a slot cutter.
         (ShopFormat::ShaperSvg, ShopElement::CutNotFromAFace) => {
@@ -319,12 +316,12 @@ impl GeneralFabricationProjection {
         if self.manufacturing.free_form_sources.contains(&row.source) {
             elements.push(ShopElement::FreeFormBlank);
         } else if self.manufacturing.undescribed_sources.contains(&row.source) {
-            elements.push(
-                match self.manufacturing.edge_finishes(format, &row.source) {
-                    Some(count) => ShopElement::EdgeFinish(count),
-                    None => ShopElement::UndescribedMachining,
-                },
-            );
+            // None left out: Shaper makes the part whole (a round outline cut).
+            match self.manufacturing.edge_finishes(format, &row.source) {
+                Some(0) => {}
+                Some(count) => elements.push(ShopElement::EdgeFinish(count)),
+                None => elements.push(ShopElement::UndescribedMachining),
+            }
         }
         let operations = self.manufacturing.row_operations(format, row);
         let stock = operations
