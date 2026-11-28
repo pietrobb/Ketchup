@@ -199,18 +199,25 @@ impl GeneralFabricationProjection {
                 }
             })?;
         if !layout.drawn_on_face
-            && let Some(count) = self
+            && let Some(finishes) = self
                 .manufacturing
                 .edge_finishes(ShopFormat::ShaperSvg, &row.source)
-            && count > 0
+            && finishes.largest_body_mm > EDGE_BREAK_MM
         {
             return Err(refuse(
-                ShopElement::EdgeFinish(count),
+                ShopElement::EdgeFinish(finishes.count),
                 capabilities::SHAPER_FINISHED_SIDE_PROFILE,
             ));
         }
         let mut faces = [vec![layout.outline(Cut::Outside)], Vec::new()];
         let mut left = Vec::new();
+        if layout.squared_side {
+            left.push(ShopLoss {
+                part: part.to_owned(),
+                element: ShopElement::ShapedBlank,
+                reason: capabilities::SHAPER_ROUNDED_SIDE_PROFILE,
+            });
+        }
         for operation in machining {
             let Some((face, shape)) = layout.cut(&operation.machining) else {
                 left.push(ShopLoss {
@@ -356,10 +363,30 @@ fn file_safe(part: &str) -> String {
     }
 }
 
+/// Whether `cross_section`, bounded by `bounds`, is its bounding rectangle
+/// with corners or ends rounded by at most an edge break: every line lies on
+/// a side of the rectangle and every arc is that small.
+fn edge_broken_rectangle(cross_section: &[GeneralMachiningSegment], bounds: [[f64; 2]; 2]) -> bool {
+    let near = |a: f64, b: f64| (a - b).abs() <= DEFAULT_LINEAR_TOLERANCE_MM;
+    cross_section.iter().all(|segment| match *segment {
+        GeneralMachiningSegment::Line { start_mm, end_mm } => (0..2).any(|axis| {
+            bounds.iter().any(|corner| {
+                near(start_mm[axis], corner[axis]) && near(end_mm[axis], corner[axis])
+            })
+        }),
+        GeneralMachiningSegment::CircularArc {
+            start_mm,
+            center_mm,
+            ..
+        } => (start_mm[0] - center_mm[0]).hypot(start_mm[1] - center_mm[1]) <= EDGE_BREAK_MM,
+    })
+}
+
 enum LayoutRefusal {
     /// The stock is no prism a face can be laid out from.
     Invalid,
-    /// The outline is drawn on an edge of the part and is not a rectangle.
+    /// The outline is drawn on an edge of the part and is not a rectangle
+    /// with at most edge breaks rounded off.
     SideProfile,
 }
 
@@ -378,6 +405,9 @@ struct FaceLayout {
     /// Whether the outline is drawn on face A, so the stock's caps are the
     /// faces Origin stands on.
     drawn_on_face: bool,
+    /// Whether the outline is drawn on an edge with arcs of at most an edge
+    /// break, so its blank is cut square and those arcs are left to finish.
+    squared_side: bool,
 }
 
 impl FaceLayout {
@@ -399,9 +429,15 @@ impl FaceLayout {
         let [minimum, maximum] = profile_bounds(cross_section).ok_or(LayoutRefusal::Invalid)?;
         let drawn_on_face = *length_mm
             <= cross_section_width_mm.min(*cross_section_height_mm) + DEFAULT_LINEAR_TOLERANCE_MM;
+        let squared_side = !drawn_on_face
+            && cross_section
+                .iter()
+                .any(|segment| matches!(segment, GeneralMachiningSegment::CircularArc { .. }));
         let (a, b, t) = if drawn_on_face {
             (frame.x_axis, frame.y_axis, frame.normal)
-        } else if rectangular_stock(stock).is_none() {
+        } else if rectangular_stock(stock).is_none()
+            && !edge_broken_rectangle(cross_section, [minimum, maximum])
+        {
             return Err(LayoutRefusal::SideProfile);
         } else if cross_section_width_mm <= cross_section_height_mm {
             (frame.y_axis, frame.normal, frame.x_axis)
@@ -425,6 +461,7 @@ impl FaceLayout {
             depth: [f64::INFINITY, f64::NEG_INFINITY],
             outline: Vec::new(),
             drawn_on_face,
+            squared_side,
         };
         let start = dot(sub(*start_mm, frame.origin_mm), frame.normal);
         for u in [minimum[0], maximum[0]] {

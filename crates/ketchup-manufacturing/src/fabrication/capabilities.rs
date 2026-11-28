@@ -176,11 +176,17 @@ pub(super) const SHAPER_NOT_FROM_A_FACE: &str = "Origin stands on a face of the 
 const SHAPER_EDGE_FINISH: &str = "Origin cuts the outline and the cuts with square edges; round \
      or bevel those edges afterwards with a roundover or chamfer bit or by hand";
 pub(super) const SHAPER_FINISHED_SIDE_PROFILE: &str = "the outline of this part is drawn on its \
-     edge, so a fillet or chamfer of its ends changes the outline Origin would cut; draw the \
-     outline on the part's face and extrude it by the thickness, or make the part from the model";
+     edge, so a fillet or chamfer larger than 2 mm of its ends changes the outline Origin would \
+     cut; draw the outline on the part's face and extrude it by the thickness, or make the part \
+     from the model";
 pub(super) const SHAPER_SIDE_PROFILE: &str = "the outline of this part is drawn on its edge, not \
-     on the face Origin stands on, and is not a rectangle; draw the outline on the part's face and \
-     extrude it by the thickness, or make the part from the model";
+     on the face Origin stands on, and is not a rectangle with corners or ends rounded by at most \
+     2 mm; draw the outline on the part's face and extrude it by the thickness, or make the part \
+     from the model";
+pub(super) const SHAPER_ROUNDED_SIDE_PROFILE: &str = "the outline of this part is drawn on its \
+     edge with corners or ends rounded by at most 2 mm, which Origin cannot cut from the face; it \
+     cuts the blank square, so round those edges afterwards with a roundover bit or by hand, as \
+     in the model, before fitting the part";
 
 /// The capability table: what `format` does with `element`.
 #[must_use]
@@ -318,8 +324,8 @@ impl GeneralFabricationProjection {
         } else if self.manufacturing.undescribed_sources.contains(&row.source) {
             // None left out: Shaper makes the part whole (a round outline cut).
             match self.manufacturing.edge_finishes(format, &row.source) {
-                Some(0) => {}
-                Some(count) => elements.push(ShopElement::EdgeFinish(count)),
+                Some(finishes) if finishes.count == 0 => {}
+                Some(finishes) => elements.push(ShopElement::EdgeFinish(finishes.count)),
                 None => elements.push(ShopElement::UndescribedMachining),
             }
         }

@@ -524,3 +524,159 @@ fn a_chamfered_corner_of_the_outline_leaves_the_part_not_cut() {
     };
     assert_eq!(element, ShopElement::UndescribedMachining);
 }
+
+/// The kitchen's tongue strip: a 100 x 3 mm slot with R1.5 ends drawn on its
+/// edge, extruded 10 mm, and the long edges of its `sides` (1 the bottom, 3
+/// the top line of the slot) rounded `radius` mm.
+fn tongue_strip(radius: &str, sides: &[u64]) -> DocumentStore {
+    let slot = |entity_id: u64| ProfileFaceReference::Segment {
+        entity_id,
+        source_name: "tongue slot".to_owned(),
+    };
+    let arc = |start_mm, end_mm, center_mm| ProfileSegment::CircularArc {
+        start_mm,
+        end_mm,
+        center_mm,
+        clockwise: false,
+    };
+    let mut document = DocumentStore::new();
+    document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::CreateDefinition {
+                id: GRAPH_DEFINITION,
+                name: "Tongue".to_owned(),
+            },
+            CanonicalCommand::CreateFeature {
+                id: GRAPH_BASE_PROFILE,
+                definition_id: GRAPH_DEFINITION,
+                name: "tongue slot".to_owned(),
+                kind: FeatureKind::Profile {
+                    segments: vec![
+                        line([1.5, 0.0], [98.5, 0.0]),
+                        arc([98.5, 0.0], [98.5, 3.0], [98.5, 1.5]),
+                        line([98.5, 3.0], [1.5, 3.0]),
+                        arc([1.5, 3.0], [1.5, 0.0], [1.5, 1.5]),
+                    ],
+                    closed: true,
+                },
+            },
+            CanonicalCommand::CreateFeature {
+                id: GRAPH_BASE_BODY,
+                definition_id: GRAPH_DEFINITION,
+                name: "tongue".to_owned(),
+                kind: FeatureKind::extrusion(
+                    GRAPH_BASE_PROFILE,
+                    Dimension::from_decimal("10").unwrap(),
+                ),
+            },
+            CanonicalCommand::CreateFeature {
+                id: FINISH,
+                definition_id: GRAPH_DEFINITION,
+                name: format!("{radius} mm rounding"),
+                kind: FeatureKind::EdgeFinish {
+                    target: GRAPH_BASE_BODY,
+                    edges: sides
+                        .iter()
+                        .flat_map(|side| {
+                            [ProfileFaceReference::Start, ProfileFaceReference::End].map(|first| {
+                                EdgeRef::Named(ProfileEdgeReference {
+                                    first,
+                                    second: slot(*side),
+                                })
+                            })
+                        })
+                        .collect(),
+                    kind: EdgeFinishKind::Fillet,
+                    amount: Dimension::from_decimal(radius).unwrap(),
+                    fillet_radius_stations: Vec::new(),
+                    chamfer_mode: ChamferMode::Symmetric,
+                    chamfer_edge_sides: Vec::new(),
+                },
+            },
+            CanonicalCommand::UpsertClassificationDimension {
+                id: FABRICATION_ROLE_DIMENSION,
+                name: FABRICATION_ROLE_DIMENSION_V1.to_owned(),
+                categories: vec![(
+                    MANUFACTURED_ITEM_CATEGORY,
+                    MANUFACTURED_ITEM_ROLE_V1.to_owned(),
+                )],
+            },
+        ]))
+        .unwrap();
+    for (id, x_mm) in [(GRAPH_LEFT, 0.0), (GRAPH_RIGHT, 200.0)] {
+        document
+            .apply_batch(&CommandBatch::new(vec![
+                CanonicalCommand::CreateOccurrence {
+                    id,
+                    definition_id: GRAPH_DEFINITION,
+                    name: format!("Tongue {}", id.0),
+                    transform: upright(x_mm),
+                    parent: None,
+                    tags: Default::default(),
+                    visible: true,
+                },
+                CanonicalCommand::SetOccurrenceClassification {
+                    occurrence_id: id,
+                    dimension_id: FABRICATION_ROLE_DIMENSION,
+                    category_id: Some(MANUFACTURED_ITEM_CATEGORY),
+                },
+            ]))
+            .unwrap();
+    }
+    document.discard_history_before_current();
+    document
+}
+
+/// The kitchen's tongue strips are drawn on their edge with rounded ends and
+/// rounded 0.3 mm along their faces. Origin cuts the blank square from its
+/// face, 10 x 100 mm and 3 mm deep, and the report names the roundings and
+/// the rounded ends as left to finish (operator kitchen 2026-11-28).
+#[test]
+fn a_strip_drawn_on_its_edge_with_rounded_ends_is_cut_square_and_named() {
+    let (snapshot, projection) = exact_graph_document_fabrication_projection(
+        tongue_strip("0.3", &[1, 3]),
+        "shaper-tongue-strip-result",
+        FINISH,
+    );
+    let export = projection.shaper_origin_svgs(&snapshot).unwrap();
+    assert!(export.not_cut.is_empty(), "{:?}", export.not_cut);
+    assert_eq!(export.files.len(), 1);
+    let face = shapes(std::str::from_utf8(&export.files[0].svg).unwrap());
+    assert_eq!(face.len(), 1, "{face:?}");
+    let outline = shape(&face, "outside", [0.0, 0.0, 10.0, 100.0]);
+    assert_eq!(outline.1.as_deref(), Some("3mm"));
+    assert_eq!(
+        export
+            .losses
+            .iter()
+            .map(|loss| (loss.part.as_str(), &loss.element))
+            .collect::<Vec<_>>(),
+        [
+            ("Tongue", &ShopElement::EdgeFinish(1)),
+            ("Tongue", &ShopElement::ShapedBlank)
+        ]
+    );
+    let report = export.report();
+    assert!(
+        report.contains("01 Tongue, 2 pieces, 10 x 100 x 3 mm")
+            && report.contains("- Tongue: a blank that is not a rectangle: the outline"),
+        "{report}"
+    );
+}
+
+/// A rounding larger than an edge break of a strip drawn on its edge may
+/// shape the outline seen from its face, so the strip is not cut.
+#[test]
+fn a_strip_drawn_on_its_edge_with_a_large_rounding_is_not_cut() {
+    let (snapshot, projection) = exact_graph_document_fabrication_projection(
+        tongue_strip("2.5", &[1]),
+        "shaper-rounded-strip-result",
+        FINISH,
+    );
+    let Err(GeneralFabricationError::CannotCarry { element, .. }) =
+        projection.shaper_origin_svgs(&snapshot)
+    else {
+        panic!("a strip with a large rounding of its ends was cut square");
+    };
+    assert_eq!(element, ShopElement::EdgeFinish(1));
+}

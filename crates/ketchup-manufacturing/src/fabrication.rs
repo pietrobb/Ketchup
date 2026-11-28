@@ -9,7 +9,7 @@ use ketchup_model::document::{
 use ketchup_model::exact_brep_graph::{
     ExactBRepBooleanOperation, ExactBRepGraph, ExactBRepGraphError, ExactBRepLinearInterval,
     ExactBRepNode, ExactBRepNodeId, ExactBRepOperation, ExactBRepPlanarGeometry,
-    ExactBRepPlanarLoop, ExactBRepPlanarSegment, ExactBRepProfile, ExactBRepProfileFaceReference,
+    ExactBRepPlanarLoop, ExactBRepPlanarSegment, ExactBRepProfile,
 };
 use ketchup_model::exact_product::{ExactBodyPackage, ExactResultRegistry};
 use ketchup_model::exact_validation::{
@@ -30,6 +30,7 @@ use std::fmt;
 use std::num::TryFromIntError;
 mod btlx;
 mod capabilities;
+mod edge_finish;
 mod error;
 mod openings;
 pub mod production;
@@ -41,6 +42,8 @@ mod woodwop_part;
 pub use btlx::BtlxDrillRefusal;
 use btlx::*;
 pub use capabilities::{Carriage, ShopElement, ShopFormat, ShopLoss, carriage};
+pub use edge_finish::EdgeFinishes;
+use edge_finish::{EDGE_BREAK_MM, cap_edge_finish};
 pub use error::{ExportBlock, GeneralFabricationError};
 use projection_bytes::*;
 pub use shaper::{SHAPER_REPORT, ShaperFace, ShaperOriginExport, ShaperOriginFile};
@@ -509,18 +512,18 @@ pub struct GeneralManufacturingProjection {
     /// Only Shaper Origin makes such a part, from `edge_finished_operations`,
     /// and names the finishes it leaves to be done (operator kitchen
     /// 2026-11-28); every other format still refuses it.
-    pub edge_finished_sources: Vec<(GeneralBodySource, usize)>,
+    pub edge_finished_sources: Vec<(GeneralBodySource, EdgeFinishes)>,
     pub edge_finished_operations: Vec<GeneralManufacturingOperation>,
 }
 
 impl GeneralManufacturingProjection {
-    /// How many edge finishes `format` leaves out of the part of `source`,
-    /// for a part only they keep undescribed and a format that makes it.
+    /// The edge finishes `format` leaves out of the part of `source`, for a
+    /// part only they keep undescribed and a format that makes it.
     pub(crate) fn edge_finishes(
         &self,
         format: ShopFormat,
         source: &GeneralBodySource,
-    ) -> Option<usize> {
+    ) -> Option<EdgeFinishes> {
         (format == ShopFormat::ShaperSvg)
             .then(|| {
                 self.edge_finished_sources
@@ -528,7 +531,7 @@ impl GeneralManufacturingProjection {
                     .find(|(finished, _)| finished == source)
             })
             .flatten()
-            .map(|(_, count)| *count)
+            .map(|(_, finishes)| *finishes)
     }
 
     /// The operations of `row` that `format` makes.
@@ -2807,7 +2810,7 @@ pub fn project_general_fabrication(
                         if has_free_form_blank(&package.graph) {
                             free_form_sources.push(row.source.clone());
                         }
-                        let mut finishes = 0;
+                        let mut finishes = EdgeFinishes::default();
                         if let Some(mut operations) = graph_manufacturing_operations(
                             row,
                             source,
@@ -2950,7 +2953,7 @@ fn graph_manufacturing_operations(
     row: &GeneralBomRow,
     source: &ketchup_model::exact_product::ExactResultKey,
     graph: &ExactBRepGraph,
-    finishes: Option<&mut usize>,
+    finishes: Option<&mut EdgeFinishes>,
 ) -> Option<Vec<GeneralManufacturingOperation>> {
     // A part scaled last is machined as the unscaled part grown evenly: every
     // size and position grows by the factor, so a hole keeps no stale
@@ -2988,49 +2991,13 @@ fn graph_manufacturing_operations(
     machined_nodes(row, source, graph, graph.nodes.len(), finishes)
 }
 
-/// Whether `operation` fillets or chamfers only edges where a side of
-/// `target` meets one of its two cap faces (the outline seen along the
-/// extrusion stays as it is), or, by at most [`EDGE_BREAK_MM`], a corner
-/// where two sides meet (the outline is cut with that corner sharp).
-fn finishes_cap_edges(operation: &ExactBRepOperation, target: ExactBRepNodeId) -> bool {
-    let ExactBRepOperation::EdgeFinish {
-        target: finished,
-        edges,
-        profile_edges,
-        amount_bits,
-        fillet_radius_stations,
-        ..
-    } = operation
-    else {
-        return false;
-    };
-    let edge_break =
-        fillet_radius_stations.is_empty() && f64::from_bits(*amount_bits) <= EDGE_BREAK_MM;
-    let cap = |face: &ExactBRepProfileFaceReference| {
-        matches!(
-            face,
-            ExactBRepProfileFaceReference::Start | ExactBRepProfileFaceReference::End
-        )
-    };
-    *finished == target
-        && edges.is_empty()
-        && !profile_edges.is_empty()
-        && profile_edges
-            .iter()
-            .all(|edge| edge_break || cap(&edge.first) != cap(&edge.second))
-}
-
-/// The largest fillet or chamfer of a corner between two sides that is left
-/// to finish by hand: an edge break, not a shape of the outline.
-const EDGE_BREAK_MM: f64 = 2.0;
-
 /// The machining of the first `node_count` nodes of `graph`.
 fn machined_nodes(
     row: &GeneralBomRow,
     source: &ketchup_model::exact_product::ExactResultKey,
     graph: &ExactBRepGraph,
     node_count: usize,
-    mut finishes: Option<&mut usize>,
+    mut finishes: Option<&mut EdgeFinishes>,
 ) -> Option<Vec<GeneralManufacturingOperation>> {
     let nodes = &graph.nodes[..node_count];
     let stock = nodes.first()?;
@@ -3110,8 +3077,10 @@ fn machined_nodes(
             continue;
         }
         index += 1;
-        if finishes_cap_edges(&node.operation, previous.id) {
-            *finishes.as_deref_mut()? += 1;
+        if let Some(amount) = cap_edge_finish(&node.operation, previous.id) {
+            let finishes = finishes.as_deref_mut()?;
+            finishes.count += 1;
+            finishes.largest_body_mm = finishes.largest_body_mm.max(amount);
             previous = node;
             continue;
         }
@@ -3185,7 +3154,7 @@ fn boolean_prism_cut<'graph>(
     hull: &[[f64; 3]],
     previous: &ExactBRepNode,
     index: usize,
-    mut finishes: Option<&mut usize>,
+    mut finishes: Option<&mut EdgeFinishes>,
 ) -> Option<(Option<GeneralManufacturingOperation>, &'graph ExactBRepNode)> {
     let tool = graph.nodes.get(index)?;
     let ExactBRepOperation::Extrude {
@@ -3211,8 +3180,8 @@ fn boolean_prism_cut<'graph>(
             } if target == placed_tool.id && placement.is_none() => {
                 placement = Some((node, matrix_bits.map(f64::from_bits)));
             }
-            ref operation if finishes_cap_edges(operation, placed_tool.id) => {
-                *finishes.as_deref_mut()? += 1;
+            ref operation if cap_edge_finish(operation, placed_tool.id).is_some() => {
+                finishes.as_deref_mut()?.count += 1;
             }
             _ => break node,
         }
