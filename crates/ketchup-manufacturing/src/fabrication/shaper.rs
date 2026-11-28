@@ -9,6 +9,8 @@ use super::*;
 use ketchup_geometry::linalg::{Affine3, sub};
 use ketchup_model::tolerance::DEFAULT_LINEAR_TOLERANCE_MM;
 
+mod clip;
+
 /// The report the package carries beside the SVGs.
 pub const SHAPER_REPORT: &str = "shaper_report.txt";
 const SHAPER_NAMESPACE: &str = "http://www.shapertools.com/namespaces/shaper";
@@ -632,6 +634,7 @@ impl FaceLayout {
         }
         let opens_a = high >= self.depth[1] - tolerance;
         let opens_b = low <= self.depth[0] + tolerance;
+        let outline = self.within_part(outline)?;
         let (face, cut, depth_mm) = if through || (opens_a && opens_b) {
             (ShaperFace::A, Cut::Inside, self.thickness())
         } else if opens_a {
@@ -649,6 +652,27 @@ impl FaceLayout {
                 outline,
             },
         ))
+    }
+
+    /// `outline` cut only where the part is: a tool drawn past the part's edge
+    /// (a connector pocket across a joint) is clipped to the part's plan
+    /// rectangle. None when nothing of it is on the part.
+    fn within_part(&self, outline: Outline) -> Option<Outline> {
+        let [[x0, y0], [x1, y1]] = self.plan;
+        let segments = match outline {
+            Outline::Circle { center, radius }
+                if center[0] - radius >= x0 - DEFAULT_LINEAR_TOLERANCE_MM
+                    && center[0] + radius <= x1 + DEFAULT_LINEAR_TOLERANCE_MM
+                    && center[1] - radius >= y0 - DEFAULT_LINEAR_TOLERANCE_MM
+                    && center[1] + radius <= y1 + DEFAULT_LINEAR_TOLERANCE_MM =>
+            {
+                return Some(outline);
+            }
+            Outline::Circle { center, radius } => clip::circle(center, radius),
+            Outline::Path(segments) => segments,
+        };
+        let clipped = clip::clip_to_rectangle(&segments, self.plan);
+        (!clipped.is_empty()).then_some(Outline::Path(clipped))
     }
 
     /// A plan point on the sheet of `face`, in SVG millimetres (y down): face

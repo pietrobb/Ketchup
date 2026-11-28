@@ -75,6 +75,15 @@ fn turned(segment: ProfileSegment, degrees: f64) -> ProfileSegment {
 /// The worktop with all its profiles drawn turned by `degrees` in the plane
 /// it is drawn on, as a worktop along a wall that is not square is.
 fn turned_worktop_document(transform: impl Fn(f64) -> Transform, degrees: f64) -> DocumentStore {
+    worktop_with_pocket(transform, degrees, [[400.0, 50.0], [500.0, 100.0]])
+}
+
+/// The worktop with its 5 mm pocket drawn over `pocket` (low and high corner).
+fn worktop_with_pocket(
+    transform: impl Fn(f64) -> Transform,
+    degrees: f64,
+    pocket: [[f64; 2]; 2],
+) -> DocumentStore {
     let profile = |id, name: &str, segments: Vec<ProfileSegment>| CanonicalCommand::CreateFeature {
         id,
         definition_id: GRAPH_DEFINITION,
@@ -157,7 +166,7 @@ fn turned_worktop_document(transform: impl Fn(f64) -> Transform, degrees: f64) -
             profile(
                 POCKET_PROFILE,
                 "hinge pocket",
-                rectangle([400.0, 50.0], [500.0, 100.0]),
+                rectangle(pocket[0], pocket[1]),
             ),
             CanonicalCommand::CreateFeature {
                 id: POCKET_CUT,
@@ -382,6 +391,25 @@ fn a_worktop_drawn_at_a_slant_is_laid_out_along_its_own_edges() {
         "{}",
         export.report()
     );
+}
+
+/// A pocket drawn past the worktop's edge, as a connector pocket drawn across
+/// a joint is, is cut only where the worktop is: its shape ends at the edge
+/// (operator kitchen 2026-11-28: K TOP pockets ran 50 mm off the worktops).
+#[test]
+fn a_pocket_drawn_past_the_edge_is_cut_only_on_the_part() {
+    let (snapshot, projection) = exact_graph_document_fabrication_projection(
+        worktop_with_pocket(upright, 0.0, [[400.0, -30.0], [500.0, 100.0]]),
+        "shaper-edge-pocket-result",
+        POCKET_CUT,
+    );
+    let export = projection.shaper_origin_svgs(&snapshot).unwrap();
+    assert!(export.not_cut.is_empty(), "{:?}", export.not_cut);
+    let top = std::str::from_utf8(&export.files[0].svg).unwrap();
+    let top_shapes = shapes(top);
+    assert_eq!(top_shapes.len(), 4, "{top_shapes:?}");
+    let pocket = shape(&top_shapes, "pocket", [400.0, 300.0, 500.0, 400.0]);
+    assert_eq!(pocket.1.as_deref(), Some("5mm"));
 }
 
 /// The face turned up in the model is face A: a worktop placed upside down
