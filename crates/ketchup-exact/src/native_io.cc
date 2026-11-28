@@ -855,6 +855,16 @@ std::unique_ptr<NativeOperationResult> xde_part_result(
   if (shape.IsNull()) {
     return error_result(STATUS_INVALID_SHAPE, xde_error(data, "part has no exact shape"));
   }
+  // A part the file gives only a placement, as a CAD program writes an empty
+  // component, was refused as "raises Bnd_Box is void", which reads as a
+  // broken part (#2985: Industruino STEP, part 2).
+  if (count_subshapes(shape, TopAbs_VERTEX) == 0) {
+    return error_result(
+        STATUS_INVALID_SHAPE,
+        xde_error(data,
+                  "part is empty: the file gives it no geometry, so nothing of it is lost "
+                  "(export it again from its CAD program if it should have a body)"));
+  }
   std::vector<TopoDS_Shape> shapes;
   collect_part_shapes(shape, shapes);
   const std::vector<std::uint32_t>* entities = part_index < data.part_shape_entities.size()

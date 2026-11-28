@@ -332,6 +332,9 @@ mod ffi {
         fn iges_source_parses_on_this_thread_native() -> u64;
         fn source_entity_scans_on_this_thread_native() -> u64;
         fn xde_shapes_checked_apart_on_this_thread_native() -> u64;
+        fn cross_check_bounds_on_this_thread_native(on: bool);
+        fn bounds_cross_checked_on_this_thread_native() -> u64;
+        fn bounds_differing_on_this_thread_native() -> u64;
         fn shape_maps_built_native() -> u64;
         fn open_step_xde_document_native(path: &str) -> UniquePtr<NativeXdeDocument>;
         fn open_iges_xde_document_native(path: &str) -> UniquePtr<NativeXdeDocument>;
@@ -720,6 +723,23 @@ impl ExactBackend {
     #[must_use]
     pub fn xde_shapes_checked_apart_on_this_thread() -> u64 {
         ffi::xde_shapes_checked_apart_on_this_thread_native()
+    }
+
+    /// Has this thread take the bounding box of every result it checks whole
+    /// too, as `BRepBndLib::AddOptimal` gives it, and compare the two: the box
+    /// is taken face by face side by side, and a saved document reads its
+    /// imported bodies by their boxes' bits (#2985).
+    pub fn cross_check_bounds_on_this_thread(on: bool) {
+        ffi::cross_check_bounds_on_this_thread_native(on);
+    }
+
+    /// How many boxes this thread compared, and how many of them differed.
+    #[must_use]
+    pub fn bounds_cross_checks_on_this_thread() -> (u64, u64) {
+        (
+            ffi::bounds_cross_checked_on_this_thread_native(),
+            ffi::bounds_differing_on_this_thread_native(),
+        )
     }
 
     /// How many times this thread has mapped every face or every edge of a

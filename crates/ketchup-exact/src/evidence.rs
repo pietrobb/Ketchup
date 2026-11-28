@@ -355,6 +355,27 @@ impl ExactOpOutput {
     #[must_use]
     pub fn retained_bytes(&self) -> usize {
         let topology = &self.body.topology;
+        let native = usize::try_from(topology.face_count)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(NATIVE_BYTES_PER_FACE)
+            .saturating_add(
+                usize::try_from(topology.edge_count)
+                    .unwrap_or(usize::MAX)
+                    .saturating_mul(NATIVE_BYTES_PER_EDGE),
+            )
+            .saturating_add(
+                usize::try_from(topology.vertex_count)
+                    .unwrap_or(usize::MAX)
+                    .saturating_mul(NATIVE_BYTES_PER_VERTEX),
+            );
+        self.evidence_bytes().saturating_add(native)
+    }
+
+    /// The memory its evidence takes as allocated, without its native shape:
+    /// what keeping it costs where something else already holds that shape.
+    #[must_use]
+    pub fn evidence_bytes(&self) -> usize {
+        let topology = &self.body.topology;
         let faces: usize = topology
             .faces
             .iter()
@@ -389,27 +410,13 @@ impl ExactOpOutput {
             .iter()
             .map(|diagnostic| size_of::<GeometryDiagnostic>() + diagnostic.message.capacity())
             .sum();
-        let native = usize::try_from(topology.face_count)
-            .unwrap_or(usize::MAX)
-            .saturating_mul(NATIVE_BYTES_PER_FACE)
-            .saturating_add(
-                usize::try_from(topology.edge_count)
-                    .unwrap_or(usize::MAX)
-                    .saturating_mul(NATIVE_BYTES_PER_EDGE),
-            )
-            .saturating_add(
-                usize::try_from(topology.vertex_count)
-                    .unwrap_or(usize::MAX)
-                    .saturating_mul(NATIVE_BYTES_PER_VERTEX),
-            );
-        (size_of::<Self>()
+        size_of::<Self>()
             + self.body.result_fingerprint.capacity()
             + self.input_digest.capacity()
             + faces
             + edges
             + history
-            + diagnostics)
-            .saturating_add(native)
+            + diagnostics
     }
 }
 

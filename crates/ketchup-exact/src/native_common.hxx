@@ -263,6 +263,10 @@ std::string largest_fit_hint(double largest, bool fillet);
 
 NativeFaceEvidence inspect_face(const TopoDS_Face& face, std::uint32_t ordinal);
 
+// The box BRepBndLib::AddOptimal(shape, box, false, false) gives, its faces
+// boxed side by side.
+Bnd_Box optimal_bounds(const TopoDS_Shape& shape);
+
 NativeEdgeEvidence inspect_edge(const TopoDS_Edge& edge, std::uint32_t ordinal);
 
 std::unique_ptr<NativeOperationResult> success_result(
