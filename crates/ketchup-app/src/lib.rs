@@ -57,7 +57,7 @@ use ketchup_manufacturing::blender_export::{MeshGlbInstance, model_glb_export};
 use ketchup_manufacturing::dxf_export::export_visible_plan_dxf;
 use ketchup_manufacturing::fabrication::{
     BtlxExportOptions, BtlxProfileProcessingRequest, GeneralFabricationProjection,
-    project_general_fabrication,
+    project_general_fabrication, project_production_scope_fabrication,
 };
 use ketchup_manufacturing::three_mf_export::{MeshThreeMfInstance, model_three_mf_export};
 use ketchup_model::cam::{CamPlanId, CamPostprocessorDialect};
@@ -902,7 +902,6 @@ struct ArcGeometry {
     center: Vec3,
     clockwise: bool,
 }
-
 type ExactArcProfileGeometry = ([f64; 2], [f64; 2], [f64; 2], bool);
 pub type LoftPreviewParameters = (Vec<(FeatureId, f64)>, [[f64; 3]; 2]);
 
@@ -990,6 +989,7 @@ pub enum AppCommand {
     ReviewLocalPdm,
     ExportHundeggerBtlx,
     ExportWorkshopPackage,
+    ExportShaperOrigin,
     Select,
     Line,
     Rectangle,

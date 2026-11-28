@@ -81,6 +81,7 @@ impl KetchupApp {
             "dwg" => ("file-filter-dwg", "dwg"),
             "zip" => ("file-filter-cnc-dxf-zip", "zip"),
             "workshop-zip" => ("file-filter-workshop-package", "zip"),
+            "shaper-zip" => ("file-filter-shaper-origin", "zip"),
             _ => unreachable!(
                 "the File menu and the takeoff and drawings windows export only DXF, STEP, IGES, STL, 3MF, GLB, DAE, KETCHUP-VIEW, CSV, XLSX, NC, MPR (alone or as a ZIP), BTLx, SVG, PDF, PNG, DWG, ZIP and the workshop package ZIP"
             ),
@@ -531,7 +532,7 @@ impl KetchupApp {
     }
 
     /// Tells the user what a machine file leaves unmade (review 2026-11-09 MF-305).
-    fn show_lost(&mut self, path: &Path, result: &Result<Written, ExportError>) {
+    pub(super) fn show_lost(&mut self, path: &Path, result: &Result<Written, ExportError>) {
         if let Ok(written) = result
             && !written.lost.is_empty()
         {

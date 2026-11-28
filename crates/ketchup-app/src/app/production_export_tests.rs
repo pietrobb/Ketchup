@@ -96,6 +96,70 @@ fn a_production_scope_makes_its_hidden_parts_and_never_the_shown_concept() {
     );
 }
 
+/// Operator kitchen 2026-11-28: the boards production(tags=…) names are made
+/// without a fabrication role of their own, and the bought sink outside the
+/// scope is left out. Without the scope a shown board with no role is still
+/// named rather than left out of the machine files.
+#[test]
+fn a_production_scope_makes_its_boards_without_a_fabrication_role() {
+    let program = |scope: &str| {
+        let mut app = KetchupApp::new();
+        app.apply_program_source(
+            ketchup_model::document::RuleProgramSource {
+                variants: Default::default(),
+                file_name: "kuchyna.star".into(),
+                source: format!(
+                    "box('doska A', (600, 400, 12), at = (0, 0, 0), tags = ['Vyroba HPL'])\n\
+                     box('doska B', (600, 400, 12), at = (0, 1000, 0), tags = ['Vyroba HPL'])\n\
+                     box('drez', (400, 400, 200), at = (2000, 0, 0), tags = ['kupované'])\n\
+                     {scope}"
+                ),
+                overrides: BTreeMap::new(),
+            },
+            true,
+        )
+        .unwrap();
+        crate::drawn_shape::tests::evaluate_exact(&mut app);
+        app
+    };
+    let mut scoped = program("production(tags = ['Vyroba HPL'])\n");
+    let projection = scoped.current_general_fabrication_projection().unwrap();
+    let snapshot = scoped.document.current();
+    let mut made = projection
+        .bom
+        .rows
+        .iter()
+        .flat_map(|row| row.instances.iter().map(move |path| (path, row.item_kind)))
+        .map(|(path, kind)| {
+            let name = ketchup_application::rule_program_part_name(&snapshot, path).unwrap();
+            (name, kind)
+        })
+        .collect::<Vec<_>>();
+    made.sort();
+    assert_eq!(
+        made,
+        [
+            ("doska A".to_owned(), GeneralBomItemKind::Manufactured),
+            ("doska B".to_owned(), GeneralBomItemKind::Manufactured),
+        ]
+    );
+    assert!(
+        projection.bom_export(&snapshot).is_ok(),
+        "{:?}",
+        projection.bom_export(&snapshot).err()
+    );
+
+    let mut unscoped = program("");
+    let refusal = unscoped
+        .current_general_fabrication_projection()
+        .err()
+        .unwrap();
+    assert!(
+        format!("{refusal:?}").contains("has no fabrication role"),
+        "{refusal:?}"
+    );
+}
+
 /// Review 2026-10-21 MF-18: a framed layer from buildup() and a reinforcing bar
 /// had no fabrication role, so the export refused the program; a bought board
 /// was made and a steel post timber. Each creator now sets its role and role=

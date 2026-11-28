@@ -139,7 +139,7 @@ crates/ketchup-app/src/scene_snapping.rs let_else_error 1
 crates/ketchup-app/src/selection_mass_ui.rs or_default 4
 crates/ketchup-app/src/theme.rs dropped_error 1
 crates/ketchup-app/src/transform_operation.rs dropped_error 2
-crates/ketchup-application/src/cam_workflow.rs stringified_variant 8
+crates/ketchup-application/src/cam_workflow.rs stringified_variant 6
 crates/ketchup-application/src/collision.rs debug_formatted 5
 crates/ketchup-application/src/collision.rs dropped_arm 2
 crates/ketchup-application/src/collision.rs dropped_error 1

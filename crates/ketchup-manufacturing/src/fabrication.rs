@@ -8,8 +8,8 @@ use ketchup_model::document::{
 };
 use ketchup_model::exact_brep_graph::{
     ExactBRepBooleanOperation, ExactBRepGraph, ExactBRepGraphError, ExactBRepLinearInterval,
-    ExactBRepNode, ExactBRepOperation, ExactBRepPlanarGeometry, ExactBRepPlanarLoop,
-    ExactBRepPlanarSegment, ExactBRepProfile,
+    ExactBRepNode, ExactBRepNodeId, ExactBRepOperation, ExactBRepPlanarGeometry,
+    ExactBRepPlanarLoop, ExactBRepPlanarSegment, ExactBRepProfile,
 };
 use ketchup_model::exact_product::{ExactBodyPackage, ExactResultRegistry};
 use ketchup_model::exact_validation::{
@@ -28,23 +28,30 @@ use ketchup_model::validation::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::num::TryFromIntError;
-
+mod bom_role;
 mod btlx;
 mod capabilities;
+mod edge_finish;
 mod error;
 mod openings;
 pub mod production;
 mod projection_bytes;
+mod shaper;
+mod stock_clip;
 mod taps;
 mod woodwop_part;
+use bom_role::{BomRole, bom_occurrence_metadata};
+pub use btlx::BtlxDrillRefusal;
 use btlx::*;
+pub use capabilities::{Carriage, ShopElement, ShopFormat, ShopLoss, carriage};
+pub use edge_finish::EdgeFinishes;
+use edge_finish::{EDGE_BREAK_MM, cap_edge_finish};
+pub use error::{ExportBlock, GeneralFabricationError};
 use projection_bytes::*;
+pub use shaper::{SHAPER_REPORT, ShaperFace, ShaperOriginExport, ShaperOriginFile};
+use stock_clip::{box_corners, cuts_stock, extent_along, stock_hull, within_stock};
 pub use woodwop_part::{HOMAG_PACKAGE_REPORT, HomagPartialPackage, NotProgrammed};
 use woodwop_part::{homag_production_program, same_pin_holes, woodwop_part_macros};
-
-pub use btlx::BtlxDrillRefusal;
-pub use capabilities::{Carriage, ShopElement, ShopFormat, ShopLoss, carriage};
-pub use error::{ExportBlock, GeneralFabricationError};
 
 pub const FABRICATION_PROJECTION_V1: &str = "ketchup.fabrication-projection.v1";
 pub const BEAM_FABRICATION_EVALUATOR_V1: &str = "ketchup.beam-fabrication-evaluator.v1";
@@ -501,6 +508,47 @@ pub struct GeneralManufacturingProjection {
     /// Those of `undescribed_sources` whose blank outline has a free-form
     /// edge, so the blank itself is not described (review 2026-11-01 MF-103).
     pub free_form_sources: Vec<GeneralBodySource>,
+    /// Those of `undescribed_sources` whose machining is described but for
+    /// fillets and chamfers of edges on the top or bottom face, with how many,
+    /// or for holes cut by a round Boolean tool, cut as round outlines.
+    /// Only Shaper Origin makes such a part, from `edge_finished_operations`,
+    /// and names the finishes it leaves to be done (operator kitchen
+    /// 2026-11-28); every other format still refuses it.
+    pub edge_finished_sources: Vec<(GeneralBodySource, EdgeFinishes)>,
+    pub edge_finished_operations: Vec<GeneralManufacturingOperation>,
+}
+
+impl GeneralManufacturingProjection {
+    /// The edge finishes `format` leaves out of the part of `source`, for a
+    /// part only they keep undescribed and a format that makes it.
+    pub(crate) fn edge_finishes(
+        &self,
+        format: ShopFormat,
+        source: &GeneralBodySource,
+    ) -> Option<EdgeFinishes> {
+        (format == ShopFormat::ShaperSvg)
+            .then(|| {
+                self.edge_finished_sources
+                    .iter()
+                    .find(|(finished, _)| finished == source)
+            })
+            .flatten()
+            .map(|(_, finishes)| *finishes)
+    }
+
+    /// The operations of `row` that `format` makes.
+    pub(crate) fn row_operations(
+        &self,
+        format: ShopFormat,
+        row: &GeneralBomRow,
+    ) -> Vec<&GeneralManufacturingOperation> {
+        let finished = self.edge_finishes(format, &row.source).is_some();
+        self.operations
+            .iter()
+            .chain(self.edge_finished_operations.iter().filter(|_| finished))
+            .filter(|operation| is_row_operation(row, operation))
+            .collect()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2141,79 +2189,6 @@ fn rectangular_stock_profile(
     )
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct BomOccurrenceMetadata {
-    item_kind: GeneralBomItemKind,
-    material_key: String,
-}
-
-/// The fabrication role of an occurrence that has one: the BOM item it is, or
-/// the role name no fabrication knows.
-enum BomRole {
-    Item(BomOccurrenceMetadata),
-    Unknown(String),
-}
-
-fn bom_occurrence_metadata(
-    snapshot: &Snapshot,
-) -> Result<BTreeMap<OccurrenceId, BomRole>, GeneralFabricationError> {
-    let role_dimension =
-        snapshot.required_classification_dimension(FABRICATION_ROLE_DIMENSION_V1)?;
-    let material_dimension = snapshot.classification_dimension_named(MATERIAL_DIMENSION_V1)?;
-
-    let mut metadata = BTreeMap::new();
-    for occurrence in snapshot.occurrences() {
-        let Some(role_category_id) =
-            snapshot.occurrence_classification(occurrence.id(), role_dimension.id())
-        else {
-            continue;
-        };
-        let Some(role_category) = role_dimension.category(role_category_id) else {
-            return Err(GeneralFabricationError::InvalidBomMetadata);
-        };
-        let item_kind = match role_category.name() {
-            TIMBER_MEMBER_ROLE_V1 => GeneralBomItemKind::Timber,
-            MANUFACTURED_ITEM_ROLE_V1 => GeneralBomItemKind::Manufactured,
-            PURCHASED_ITEM_ROLE_V1 => GeneralBomItemKind::Purchased,
-            SITE_BUILT_ITEM_ROLE_V1 => GeneralBomItemKind::SiteBuilt,
-            unknown => {
-                metadata.insert(occurrence.id(), BomRole::Unknown(unknown.to_owned()));
-                continue;
-            }
-        };
-        let classified = material_dimension
-            .and_then(|material_dimension| {
-                snapshot
-                    .occurrence_classification(occurrence.id(), material_dimension.id())
-                    .map(|category_id| {
-                        material_dimension
-                            .category(category_id)
-                            .map(|category| category.name().to_owned())
-                            .ok_or(GeneralFabricationError::InvalidBomMetadata)
-                    })
-            })
-            .transpose()?;
-        let material_key = classified.unwrap_or_else(|| {
-            if item_kind == GeneralBomItemKind::Timber {
-                TIMBER_MATERIAL_V1.to_owned()
-            } else {
-                UNSPECIFIED_MATERIAL_V1.to_owned()
-            }
-        });
-        if !manufacturing_export_token_is_safe(&material_key) {
-            return Err(GeneralFabricationError::InvalidBomMetadata);
-        }
-        metadata.insert(
-            occurrence.id(),
-            BomRole::Item(BomOccurrenceMetadata {
-                item_kind,
-                material_key,
-            }),
-        );
-    }
-    Ok(metadata)
-}
-
 fn straight_weldment_member(
     snapshot: &Snapshot,
     member_id: FeatureId,
@@ -2507,7 +2482,55 @@ pub fn project_general_fabrication(
     tolerance: TolerancePolicy,
     made: &BTreeSet<InstancePath>,
 ) -> Result<GeneralFabricationProjection, GeneralFabricationError> {
-    let bom_metadata = bom_occurrence_metadata(snapshot)?;
+    project_made(
+        snapshot,
+        registry,
+        validation_cases,
+        validation_report,
+        tolerance,
+        made,
+        false,
+    )
+}
+
+/// [`project_general_fabrication`] of the parts of the program's
+/// `production(tags=…)` scope: a scope part with no fabrication role of its
+/// own is a made item, since the scope already says it is made.
+pub fn project_production_scope_fabrication(
+    snapshot: &Snapshot,
+    registry: &ExactResultRegistry,
+    validation_cases: &[GeneralClearanceCase],
+    validation_report: &ValidationReport,
+    tolerance: TolerancePolicy,
+    scope: &BTreeSet<InstancePath>,
+) -> Result<GeneralFabricationProjection, GeneralFabricationError> {
+    project_made(
+        snapshot,
+        registry,
+        validation_cases,
+        validation_report,
+        tolerance,
+        scope,
+        true,
+    )
+}
+
+fn project_made(
+    snapshot: &Snapshot,
+    registry: &ExactResultRegistry,
+    validation_cases: &[GeneralClearanceCase],
+    validation_report: &ValidationReport,
+    tolerance: TolerancePolicy,
+    made: &BTreeSet<InstancePath>,
+    scoped: bool,
+) -> Result<GeneralFabricationProjection, GeneralFabricationError> {
+    let implied = snapshot
+        .scene_query()
+        .into_iter()
+        .filter(|occurrence| scoped && made.contains(&occurrence.instance_path))
+        .map(|occurrence| occurrence.occurrence_id)
+        .collect();
+    let bom_metadata = bom_occurrence_metadata(snapshot, &implied)?;
     let validation_input = general_body_input_bytes(validation_cases);
     if !validation_report.invocation.is_current(snapshot)
         || validation_report.invocation.contract_id != GENERAL_BODY_VALIDATOR_CONTRACT_V1
@@ -2703,6 +2726,8 @@ pub fn project_general_fabrication(
     let mut unresolved_sources = Vec::new();
     let mut undescribed_sources = Vec::new();
     let mut free_form_sources = Vec::new();
+    let mut edge_finished_sources = Vec::new();
+    let mut edge_finished_operations = Vec::new();
     for row in &bom.rows {
         // A member must be described; a manufactured item is machined
         // (woodWOP, production job) when it can be, and otherwise those exports
@@ -2748,31 +2773,35 @@ pub fn project_general_fabrication(
                 }
                 let row_operations = match package.as_ref() {
                     ExactBodyPackage::Graph(package) => {
-                        graph_manufacturing_operations(row, source, &package.graph)
+                        graph_manufacturing_operations(row, source, &package.graph, None)
                     }
                     ExactBodyPackage::Imported(_) => None,
                 };
                 let Some(mut row_operations) = row_operations else {
-                    if let ExactBodyPackage::Graph(package) = package.as_ref()
-                        && has_free_form_blank(&package.graph)
-                    {
-                        free_form_sources.push(row.source.clone());
+                    if let ExactBodyPackage::Graph(package) = package.as_ref() {
+                        if has_free_form_blank(&package.graph) {
+                            free_form_sources.push(row.source.clone());
+                        }
+                        let mut finishes = EdgeFinishes::default();
+                        if let Some(mut operations) = graph_manufacturing_operations(
+                            row,
+                            source,
+                            &package.graph,
+                            Some(&mut finishes),
+                        ) && !lost_thread(snapshot, &mut operations)
+                        {
+                            edge_finished_sources.push((row.source.clone(), finishes));
+                            edge_finished_operations.extend(if row.mirrored {
+                                operations.into_iter().map(mirrored_operation).collect()
+                            } else {
+                                operations
+                            });
+                        }
                     }
                     unresolved(&row.source);
                     continue;
                 };
-                // The thread goes with the drilling of its hole. A thread on a
-                // cut that is not a drilling has no machining to carry it.
-                let mut lost_thread = false;
-                for operation in &mut row_operations {
-                    operation.thread = snapshot
-                        .hole_threads()
-                        .find(|(id, _)| *id == operation.producer_feature_id)
-                        .map(|(_, thread)| thread.clone());
-                    lost_thread |= operation.thread.is_some()
-                        && operation.kind != GeneralManufacturingKind::CircularDrill;
-                }
-                if lost_thread {
+                if lost_thread(snapshot, &mut row_operations) {
                     unresolved(&row.source);
                     continue;
                 }
@@ -2817,6 +2846,8 @@ pub fn project_general_fabrication(
         unresolved_sources,
         undescribed_sources,
         free_form_sources,
+        edge_finished_sources,
+        edge_finished_operations,
     };
     let drawings = bom
         .rows
@@ -2872,10 +2903,29 @@ fn is_free_form_outline(geometry: &ExactBRepPlanarGeometry) -> bool {
     }
 }
 
+/// Gives each drilling its thread; whether a thread is on a cut that is not
+/// a drilling, which has no machining to carry it.
+fn lost_thread(snapshot: &Snapshot, operations: &mut [GeneralManufacturingOperation]) -> bool {
+    let mut lost = false;
+    for operation in operations {
+        operation.thread = snapshot
+            .hole_threads()
+            .find(|(id, _)| *id == operation.producer_feature_id)
+            .map(|(_, thread)| thread.clone());
+        lost |=
+            operation.thread.is_some() && operation.kind != GeneralManufacturingKind::CircularDrill;
+    }
+    lost
+}
+
+/// The machining of `graph`. With `finishes`, a fillet or chamfer of edges
+/// on a cap face of the stock or of a prism tool is left out and counted;
+/// without it, it leaves the part undescribed.
 fn graph_manufacturing_operations(
     row: &GeneralBomRow,
     source: &ketchup_model::exact_product::ExactResultKey,
     graph: &ExactBRepGraph,
+    finishes: Option<&mut EdgeFinishes>,
 ) -> Option<Vec<GeneralManufacturingOperation>> {
     // A part scaled last is machined as the unscaled part grown evenly: every
     // size and position grows by the factor, so a hole keeps no stale
@@ -2896,7 +2946,7 @@ fn graph_manufacturing_operations(
             return None;
         }
         let translation = [matrix[3], matrix[7], matrix[11]];
-        let mut operations = machined_nodes(row, source, graph, graph.nodes.len() - 1)?;
+        let mut operations = machined_nodes(row, source, graph, graph.nodes.len() - 1, finishes)?;
         for operation in &mut operations {
             operation.machining =
                 scaled_machining(operation.machining.clone(), translation, factor);
@@ -2910,7 +2960,7 @@ fn graph_manufacturing_operations(
         }
         return Some(operations);
     }
-    machined_nodes(row, source, graph, graph.nodes.len())
+    machined_nodes(row, source, graph, graph.nodes.len(), finishes)
 }
 
 /// The machining of the first `node_count` nodes of `graph`.
@@ -2919,6 +2969,7 @@ fn machined_nodes(
     source: &ketchup_model::exact_product::ExactResultKey,
     graph: &ExactBRepGraph,
     node_count: usize,
+    mut finishes: Option<&mut EdgeFinishes>,
 ) -> Option<Vec<GeneralManufacturingOperation>> {
     let nodes = &graph.nodes[..node_count];
     let stock = nodes.first()?;
@@ -2930,8 +2981,8 @@ fn machined_nodes(
     else {
         return None;
     };
-    let stock_bounds =
-        piece_dimensions_from_bounds(graph.node_bounds_mm(stock.id).ok().flatten()?)?;
+    let stock_box = graph.node_bounds_mm(stock.id).ok().flatten()?;
+    let stock_bounds = piece_dimensions_from_bounds(stock_box)?;
     let stock_profile = graph.profiles.get(stock_profile.0 as usize)?;
     let mut operations = vec![GeneralManufacturingOperation {
         stable_operation_id: format!("definition-{}/stock", row.definition_id.0),
@@ -2945,6 +2996,7 @@ fn machined_nodes(
         source: source.clone(),
         thread: None,
     }];
+    let hull = stock_hull(&operations[0].machining, stock_box);
     for (index, (machining, bounds)) in openings::opening_cuts(stock_profile, stock_interval)?
         .into_iter()
         .enumerate()
@@ -2982,14 +3034,28 @@ fn machined_nodes(
     let mut index = 1;
     while let Some(node) = nodes.get(index) {
         if let ExactBRepOperation::Extrude { .. } = node.operation {
-            let (operation, terminal) =
-                boolean_prism_cut(row, source, graph, stock, previous, index)?;
+            let (operation, terminal) = boolean_prism_cut(
+                row,
+                source,
+                graph,
+                &hull,
+                previous,
+                index,
+                finishes.as_deref_mut(),
+            )?;
             operations.extend(operation);
             index = graph.nodes.iter().position(|node| node.id == terminal.id)? + 1;
             previous = terminal;
             continue;
         }
         index += 1;
+        if let Some(amount) = cap_edge_finish(&node.operation, previous.id) {
+            let finishes = finishes.as_deref_mut()?;
+            finishes.count += 1;
+            finishes.largest_body_mm = finishes.largest_body_mm.max(amount);
+            previous = node;
+            continue;
+        }
         let ExactBRepOperation::ProfileCut {
             target,
             profile,
@@ -3005,17 +3071,17 @@ fn machined_nodes(
         }
         let profile = graph.profiles.get(profile.0 as usize)?;
         let mut machining = profile_cut_geometry(profile, interval, depth_bits.is_none())?;
-        if !cuts_stock(&machining, graph.node_bounds_mm(stock.id).ok().flatten()?) {
+        if !cuts_stock(&machining, &hull) {
             previous = node;
             continue;
         }
-        if depth_bits.is_some() && blind_cut_enters_at_end(graph, stock, profile, interval)? {
+        if depth_bits.is_some() && blind_cut_enters_at_end(&hull, profile, interval) {
             machining = entering_from_end(machining);
         }
         // A cut through all runs past both faces; it is machined where the
         // stock is.
         if depth_bits.is_none() {
-            machining = within_stock(machining, graph.node_bounds_mm(stock.id).ok().flatten()?)?;
+            machining = within_stock(machining, &hull)?;
         }
         let kind = if matches!(machining, GeneralMachiningGeometry::CircularDrill { .. }) {
             GeneralManufacturingKind::CircularDrill
@@ -3057,9 +3123,10 @@ fn boolean_prism_cut<'graph>(
     row: &GeneralBomRow,
     source: &ketchup_model::exact_product::ExactResultKey,
     graph: &'graph ExactBRepGraph,
-    stock: &ExactBRepNode,
+    hull: &[[f64; 3]],
     previous: &ExactBRepNode,
     index: usize,
+    mut finishes: Option<&mut EdgeFinishes>,
 ) -> Option<(Option<GeneralManufacturingOperation>, &'graph ExactBRepNode)> {
     let tool = graph.nodes.get(index)?;
     let ExactBRepOperation::Extrude {
@@ -3070,19 +3137,28 @@ fn boolean_prism_cut<'graph>(
     else {
         return None;
     };
-    let placement = graph
-        .nodes
-        .get(index + 1)
-        .and_then(|node| match node.operation {
+    // The tool, at most one rigid placement of it, and with `finishes` the
+    // fillets or chamfers of its cap edges (a groove with rounded ends), in
+    // either order.
+    let mut placed_tool = tool;
+    let mut placement = None;
+    let mut next = index + 1;
+    let terminal = loop {
+        let node = graph.nodes.get(next)?;
+        match node.operation {
             ExactBRepOperation::RigidTransform {
                 target,
                 matrix_bits,
-            } if target == tool.id => Some((node, matrix_bits.map(f64::from_bits))),
-            _ => None,
-        });
-    let (placed_tool, terminal) = match placement {
-        Some((node, _)) => (node, graph.nodes.get(index + 2)?),
-        None => (tool, graph.nodes.get(index + 1)?),
+            } if target == placed_tool.id && placement.is_none() => {
+                placement = Some((node, matrix_bits.map(f64::from_bits)));
+            }
+            ref operation if cap_edge_finish(operation, placed_tool.id).is_some() => {
+                finishes.as_deref_mut()?.count += 1;
+            }
+            _ => break node,
+        }
+        placed_tool = node;
+        next += 1;
     };
     let ExactBRepOperation::Boolean {
         operation: ExactBRepBooleanOperation::Cut,
@@ -3098,19 +3174,29 @@ fn boolean_prism_cut<'graph>(
     }
     let profile = graph.profiles.get(tool_profile.0 as usize)?;
     // A circular Boolean tool does not carry drilling intent (including holes
-    // after other operations or on non-cuboid bodies). Do not infer a machine bore.
-    if circular_profile(&profile.geometry).is_some() {
-        return None;
-    }
-    let mut machining = profile_cut_geometry(profile, tool_interval, false)?;
+    // after other operations or on non-cuboid bodies). Do not infer a machine
+    // bore; with `finishes` (Shaper Origin) it is cut as a round outline.
+    let mut machining = match profile_cut_geometry(profile, tool_interval, false)? {
+        GeneralMachiningGeometry::CircularDrill {
+            frame,
+            center_mm,
+            diameter_mm,
+            start_mm,
+            end_mm,
+            ..
+        } => {
+            finishes.as_ref()?;
+            round_outline_cut(frame, center_mm, diameter_mm / 2.0, start_mm, end_mm)
+        }
+        machining => machining,
+    };
     if let Some((_, matrix)) = placement {
         machining = placed_profile_cut(machining, matrix)?;
     }
-    let bounds = graph.node_bounds_mm(stock.id).ok().flatten()?;
-    if !cuts_stock(&machining, bounds) {
+    if !cuts_stock(&machining, hull) {
         return Some((None, terminal));
     }
-    let machining = within_stock(machining, bounds)?;
+    let machining = within_stock(machining, hull)?;
     let operation = GeneralManufacturingOperation {
         stable_operation_id: format!(
             "definition-{}/feature-{}/{}",
@@ -3132,6 +3218,30 @@ fn boolean_prism_cut<'graph>(
         thread: None,
     };
     Some((Some(operation), terminal))
+}
+
+/// A cut along a circle of `radius_mm` around `center_mm`, as two half arcs.
+fn round_outline_cut(
+    frame: GeneralMachiningFrame,
+    center_mm: [f64; 2],
+    radius_mm: f64,
+    start_mm: f64,
+    end_mm: f64,
+) -> GeneralMachiningGeometry {
+    let east = [center_mm[0] + radius_mm, center_mm[1]];
+    let west = [center_mm[0] - radius_mm, center_mm[1]];
+    let arc = |start_mm, end_mm| GeneralMachiningSegment::CircularArc {
+        start_mm,
+        end_mm,
+        center_mm,
+        clockwise: false,
+    };
+    GeneralMachiningGeometry::ProfileCut {
+        frame,
+        segments: vec![arc(east, west), arc(west, east)],
+        start_mm,
+        end_mm,
+    }
 }
 
 /// A profile cut moved by a rigid row-major 4x4 `matrix`: its frame turns and
@@ -3294,221 +3404,17 @@ fn machining_segments(segments: &[ExactBRepPlanarSegment]) -> Option<Vec<General
 /// A blind cut is machined from the stock face it opens on. Returns whether
 /// that face is at the end of `interval` rather than at its start.
 fn blind_cut_enters_at_end(
-    graph: &ExactBRepGraph,
-    stock: &ExactBRepNode,
+    hull: &[[f64; 3]],
     profile: &ExactBRepProfile,
     interval: ExactBRepLinearInterval,
-) -> Option<bool> {
+) -> bool {
     let (low, high) = extent_along(
-        graph.node_bounds_mm(stock.id).ok().flatten()?,
+        hull,
         profile.frame().origin.to_array(),
         interval.direction(),
     );
     let tolerance = ROUNDING;
-    Some((interval.end_mm() - high).abs() <= tolerance && interval.start_mm() > low + tolerance)
-}
-
-/// The range a box `[minimum, maximum]` covers along `direction`, measured
-/// from `origin`.
-fn extent_along(
-    [minimum, maximum]: [[f64; 3]; 2],
-    origin: [f64; 3],
-    direction: [f64; 3],
-) -> (f64, f64) {
-    (0..8)
-        .map(|corner| {
-            (0..3)
-                .map(|axis| {
-                    let bound = if corner >> axis & 1 == 1 {
-                        maximum[axis]
-                    } else {
-                        minimum[axis]
-                    };
-                    (bound - origin[axis]) * direction[axis]
-                })
-                .sum::<f64>()
-        })
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), along| {
-            (low.min(along), high.max(along))
-        })
-}
-
-/// A Boolean tool may reach past the stock. The cut is machined only where the
-/// stock is (its interval clipped to the stock along the normal), and a cut
-/// that opens only on the far face is described from that face, like a blind
-/// profile cut. A rectangular cut that neither enters nor leaves through a face
-/// along its normal (open only to a side) is described along the profile axis
-/// through whose face it opens, so a notch or a side pocket is machined from
-/// that face. None when nothing of the tool lies in the stock, or when no
-/// description enters through a face (another profile open only to a side, or
-/// a cavity): the tool would have to pass through material that stays.
-/// Whether the profile cut `machining` takes anything from the stock of
-/// `bounds`: a tool beside the stock or past its end removes nothing, so it is
-/// not machined, neither refused nor written beside the part (review
-/// 2026-11-01 MF-105). An arc is taken as its whole circle, so a tool near the
-/// stock is kept.
-fn cuts_stock(machining: &GeneralMachiningGeometry, bounds: [[f64; 3]; 2]) -> bool {
-    let GeneralMachiningGeometry::ProfileCut {
-        frame,
-        segments,
-        start_mm,
-        end_mm,
-    } = machining
-    else {
-        return true;
-    };
-    let mut low = [f64::INFINITY; 2];
-    let mut high = [f64::NEG_INFINITY; 2];
-    let mut take = |point: [f64; 2], reach: f64| {
-        for axis in 0..2 {
-            low[axis] = low[axis].min(point[axis] - reach);
-            high[axis] = high[axis].max(point[axis] + reach);
-        }
-    };
-    for segment in segments {
-        match segment {
-            GeneralMachiningSegment::Line { start_mm, end_mm } => {
-                take(*start_mm, 0.0);
-                take(*end_mm, 0.0);
-            }
-            GeneralMachiningSegment::CircularArc {
-                start_mm,
-                end_mm,
-                center_mm,
-                ..
-            } => {
-                let radius = (start_mm[0] - center_mm[0]).hypot(start_mm[1] - center_mm[1]);
-                take(*center_mm, radius);
-                take(*end_mm, 0.0);
-            }
-        }
-    }
-    let overlaps = |axis: [f64; 3], first: f64, last: f64| {
-        let (low, high) = extent_along(bounds, frame.origin_mm, axis);
-        last.min(high) - first.max(low) > ROUNDING
-    };
-    overlaps(frame.normal, *start_mm, *end_mm)
-        && overlaps(frame.x_axis, low[0], high[0])
-        && overlaps(frame.y_axis, low[1], high[1])
-}
-
-fn within_stock(
-    machining: GeneralMachiningGeometry,
-    bounds: [[f64; 3]; 2],
-) -> Option<GeneralMachiningGeometry> {
-    let GeneralMachiningGeometry::ProfileCut {
-        frame,
-        segments,
-        start_mm,
-        end_mm,
-    } = machining
-    else {
-        return Some(machining);
-    };
-    let (low, high) = extent_along(bounds, frame.origin_mm, frame.normal);
-    let (start_mm, end_mm) = (start_mm.max(low), end_mm.min(high));
-    if end_mm - start_mm <= ROUNDING {
-        return None;
-    }
-    if let Some(cut) = clipped_along(frame, segments.clone(), start_mm, end_mm, bounds) {
-        return Some(cut);
-    }
-    let [[x0, y0], [x1, y1]] = rectangle(&segments)?;
-    let overlaps = |axis: [f64; 3], first: f64, last: f64| {
-        let (low, high) = extent_along(bounds, frame.origin_mm, axis);
-        last.min(high) - first.max(low) > ROUNDING
-    };
-    if !overlaps(frame.x_axis, x0, x1) || !overlaps(frame.y_axis, y0, y1) {
-        return None;
-    }
-    // Right-handed turns of the frame: (y, normal, x) and (normal, x, y).
-    let along_x = GeneralMachiningFrame {
-        x_axis: frame.y_axis,
-        y_axis: frame.normal,
-        normal: frame.x_axis,
-        ..frame
-    };
-    let along_y = GeneralMachiningFrame {
-        x_axis: frame.normal,
-        y_axis: frame.x_axis,
-        normal: frame.y_axis,
-        ..frame
-    };
-    [
-        (along_x, [y0, start_mm], [y1, end_mm], x0, x1),
-        (along_y, [start_mm, x0], [end_mm, x1], y0, y1),
-    ]
-    .into_iter()
-    .find_map(|(frame, low, high, start_mm, end_mm)| {
-        clipped_along(
-            frame,
-            rectangle_segments(low, high),
-            start_mm,
-            end_mm,
-            bounds,
-        )
-    })
-}
-
-/// The cut clipped to the stock along its normal, described from the face it
-/// enters; None when it neither enters nor leaves through a face there.
-fn clipped_along(
-    frame: GeneralMachiningFrame,
-    segments: Vec<GeneralMachiningSegment>,
-    start_mm: f64,
-    end_mm: f64,
-    bounds: [[f64; 3]; 2],
-) -> Option<GeneralMachiningGeometry> {
-    let (low, high) = extent_along(bounds, frame.origin_mm, frame.normal);
-    let (start_mm, end_mm) = (start_mm.max(low), end_mm.min(high));
-    let (enters, leaves) = (start_mm <= low + ROUNDING, end_mm >= high - ROUNDING);
-    if end_mm - start_mm <= ROUNDING || !(enters || leaves) {
-        return None;
-    }
-    let clipped = GeneralMachiningGeometry::ProfileCut {
-        frame,
-        segments,
-        start_mm,
-        end_mm,
-    };
-    Some(if !enters {
-        entering_from_end(clipped)
-    } else {
-        clipped
-    })
-}
-
-/// The corners `[[x0, y0], [x1, y1]]` of a profile that is a rectangle along
-/// its frame axes.
-fn rectangle(segments: &[GeneralMachiningSegment]) -> Option<[[f64; 2]; 2]> {
-    let lines = segments
-        .iter()
-        .map(|segment| match segment {
-            GeneralMachiningSegment::Line { start_mm, end_mm } => Some((*start_mm, *end_mm)),
-            GeneralMachiningSegment::CircularArc { .. } => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-    if lines.len() != 4 {
-        return None;
-    }
-    let points = || lines.iter().flat_map(|(start, end)| [*start, *end]);
-    let low = [0, 1].map(|axis| points().map(|p| p[axis]).fold(f64::INFINITY, f64::min));
-    let high = [0, 1].map(|axis| points().map(|p| p[axis]).fold(f64::NEG_INFINITY, f64::max));
-    let close = |left: f64, right: f64| (left - right).abs() <= ROUNDING;
-    let corner =
-        |p: [f64; 2]| (0..2).all(|axis| close(p[axis], low[axis]) || close(p[axis], high[axis]));
-    let square = lines.iter().all(|(start, end)| {
-        corner(*start) && corner(*end) && (close(start[0], end[0]) != close(start[1], end[1]))
-    });
-    (square && (0..2).all(|axis| high[axis] - low[axis] > ROUNDING)).then_some([low, high])
-}
-
-fn rectangle_segments([x0, y0]: [f64; 2], [x1, y1]: [f64; 2]) -> Vec<GeneralMachiningSegment> {
-    [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
-        .into_iter()
-        .zip([[x1, y0], [x1, y1], [x0, y1], [x0, y0]])
-        .map(|(start_mm, end_mm)| GeneralMachiningSegment::Line { start_mm, end_mm })
-        .collect()
+    (interval.end_mm() - high).abs() <= tolerance && interval.start_mm() > low + tolerance
 }
 
 /// The same machining grown evenly by `factor` and then moved by

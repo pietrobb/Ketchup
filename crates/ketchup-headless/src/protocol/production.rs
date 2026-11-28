@@ -2,7 +2,9 @@ use super::*;
 use ketchup_manufacturing::fabrication::production::{
     HomagWoodwopAdapter, ProductionAdapter, instance_path_value,
 };
-use ketchup_manufacturing::fabrication::{WoodwopMprOptions, project_general_fabrication};
+use ketchup_manufacturing::fabrication::{
+    WoodwopMprOptions, project_general_fabrication, project_production_scope_fabrication,
+};
 use ketchup_model::document::{InstancePathStep, LocalGroupId, LocalOccurrenceId};
 use ketchup_model::exact_validation::GeneralBodyParticipant;
 use std::time::Duration;
@@ -180,7 +182,15 @@ impl Server {
                 remaining,
             )
             .map_err(|error| Error::caused_by("production_blocked", &error))?;
-        let projection = project_general_fabrication(
+        let scoped = evaluated
+            .as_ref()
+            .is_some_and(|(evaluated, _)| !evaluated.model.production_scope.is_empty());
+        let project = if scoped {
+            project_production_scope_fabrication
+        } else {
+            project_general_fabrication
+        };
+        let projection = project(
             &snapshot,
             self.session.exact_results(),
             &collision.cases,

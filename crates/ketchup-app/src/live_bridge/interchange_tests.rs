@@ -345,6 +345,12 @@ fn an_export_refusal_is_named_by_what_repairs_it() {
         Err("export_refused")
     );
     assert!(!package.exists());
+    // Nor any part for Shaper Origin to cut.
+    assert_eq!(
+        bridge.execute(&mut app, export(&package, "shaper_svg"), false),
+        Err("export_refused")
+    );
+    assert!(!package.exists());
 }
 
 /// Jožinko 2026-11-10 U3: an AI that exports the model again to its GLB had to

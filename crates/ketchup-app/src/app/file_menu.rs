@@ -85,6 +85,11 @@ impl KetchupApp {
                 AppCommand::ExportWorkshopPackage,
                 "file-short-workshop-package",
             );
+            self.menu_command_as(
+                ui,
+                AppCommand::ExportShaperOrigin,
+                "file-short-shaper-origin",
+            );
         });
     }
 

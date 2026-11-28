@@ -39,6 +39,7 @@ pub(crate) mod exact_import_activity;
 mod exact_import_activity_tests;
 pub(crate) mod exchange_export;
 mod export;
+mod fabrication_projection;
 mod fea_review;
 pub(crate) mod file_activity;
 mod file_menu;
@@ -94,6 +95,7 @@ mod scale_grips;
 mod scene_tabs_tests;
 mod section;
 mod selection;
+mod shaper_export;
 mod sheet_annotations;
 #[cfg(test)]
 mod sheet_annotations_tests;
