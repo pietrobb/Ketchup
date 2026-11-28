@@ -663,10 +663,10 @@ pub(super) fn btlx_free_contour(
         return None;
     }
     let (low, high) = extent_along(
-        [
+        &box_corners([
             blank.corner_mm,
             std::array::from_fn(|axis| blank.corner_mm[axis] + blank.extents_mm[axis]),
-        ],
+        ]),
         frame.origin_mm,
         frame.normal,
     );

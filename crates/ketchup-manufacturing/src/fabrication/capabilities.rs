@@ -83,6 +83,10 @@ pub enum ShopElement {
     /// A cut that does not enter square through the top or the bottom face
     /// of a part: into an edge or an end, at an angle, or a cavity.
     CutNotFromAFace,
+    /// Fillets or chamfers on edges where a side of the part or of a cut
+    /// meets its top or bottom face, this many: they leave the outline seen
+    /// from the face as it is (operator kitchen 2026-11-28).
+    EdgeFinish(usize),
 }
 
 impl fmt::Display for ShopElement {
@@ -104,6 +108,8 @@ impl fmt::Display for ShopElement {
             Self::CutNotFromAFace => {
                 formatter.write_str("a cut that does not enter through a face of the part")
             }
+            Self::EdgeFinish(1) => formatter.write_str("a fillet or chamfer of an edge"),
+            Self::EdgeFinish(count) => write!(formatter, "{count} fillets or chamfers of edges"),
         }
     }
 }
@@ -169,6 +175,11 @@ const SHAPER_OTHER_CUT: &str = "Origin cuts outlines, openings, pockets and hole
 pub(super) const SHAPER_NOT_FROM_A_FACE: &str = "Origin stands on a face of the part and cuts \
      straight down, so it makes only a cut that enters through a face square to it; cut this one \
      (into an edge, an end or at an angle) by other means, or model it as a cut from a face";
+const SHAPER_EDGE_FINISH: &str = "Origin cuts the outline and the cuts with square edges; round \
+     or bevel those edges afterwards with a roundover or chamfer bit or by hand";
+pub(super) const SHAPER_FINISHED_SIDE_PROFILE: &str = "the outline of this part is drawn on its \
+     edge, so a fillet or chamfer of its ends changes the outline Origin would cut; draw the \
+     outline on the part's face and extrude it by the thickness, or make the part from the model";
 pub(super) const SHAPER_SIDE_PROFILE: &str = "the outline of this part is drawn on its edge, not \
      on the face Origin stands on, and is not a rectangle; draw the outline on the part's face and \
      extrude it by the thickness, or make the part from the model";
@@ -179,10 +190,17 @@ pub fn carriage(format: ShopFormat, element: &ShopElement) -> Carriage {
     use GeneralManufacturingKind as Kind;
     match (format, element) {
         (_, ShopElement::UnmadePinHole(_)) => Carriage::Loses(UNMADE_PIN_HOLE),
-        (ShopFormat::Drawing, ShopElement::UndescribedMachining | ShopElement::FreeFormBlank) => {
-            Carriage::Loses(DRAWING_UNDESCRIBED)
+        (
+            ShopFormat::Drawing,
+            ShopElement::UndescribedMachining
+            | ShopElement::FreeFormBlank
+            | ShopElement::EdgeFinish(_),
+        ) => Carriage::Loses(DRAWING_UNDESCRIBED),
+        (ShopFormat::ShaperSvg, ShopElement::EdgeFinish(_)) => Carriage::Loses(SHAPER_EDGE_FINISH),
+        // The other formats know a finished part as undescribed only.
+        (_, ShopElement::UndescribedMachining | ShopElement::EdgeFinish(_)) => {
+            Carriage::Refuses(UNDESCRIBED)
         }
-        (_, ShopElement::UndescribedMachining) => Carriage::Refuses(UNDESCRIBED),
         (_, ShopElement::FreeFormBlank) => Carriage::Refuses(FREE_FORM_BLANK),
         (ShopFormat::Woodwop { .. }, ShopElement::ShapedBlank) => {
             Carriage::Refuses(WOODWOP_SHAPED_BLANK)
@@ -201,8 +219,9 @@ pub fn carriage(format: ShopFormat, element: &ShopElement) -> Carriage {
         (ShopFormat::ShaperSvg, ShopElement::Thread(_)) => Carriage::Loses(SHAPER_THREAD),
         (ShopFormat::ShaperSvg, ShopElement::Operation(_)) => Carriage::Refuses(SHAPER_OTHER_CUT),
         (ShopFormat::ShaperSvg, ShopElement::PinHole(_)) => Carriage::Refuses(UNDRILLED_PIN_HOLE),
+        // A worktop is cut with its end groove left to a slot cutter.
         (ShopFormat::ShaperSvg, ShopElement::CutNotFromAFace) => {
-            Carriage::Refuses(SHAPER_NOT_FROM_A_FACE)
+            Carriage::Loses(SHAPER_NOT_FROM_A_FACE)
         }
         // Every other format sets a cut into an edge or an end up as it is.
         (_, ShopElement::CutNotFromAFace) => Carriage::Carries,
@@ -300,14 +319,14 @@ impl GeneralFabricationProjection {
         if self.manufacturing.free_form_sources.contains(&row.source) {
             elements.push(ShopElement::FreeFormBlank);
         } else if self.manufacturing.undescribed_sources.contains(&row.source) {
-            elements.push(ShopElement::UndescribedMachining);
+            elements.push(
+                match self.manufacturing.edge_finishes(format, &row.source) {
+                    Some(count) => ShopElement::EdgeFinish(count),
+                    None => ShopElement::UndescribedMachining,
+                },
+            );
         }
-        let operations = self
-            .manufacturing
-            .operations
-            .iter()
-            .filter(|operation| is_row_operation(row, operation))
-            .collect::<Vec<_>>();
+        let operations = self.manufacturing.row_operations(format, row);
         let stock = operations
             .iter()
             .find(|operation| operation.kind == GeneralManufacturingKind::Stock);

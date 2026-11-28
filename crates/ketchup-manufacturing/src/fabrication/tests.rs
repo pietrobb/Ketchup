@@ -386,7 +386,7 @@ fn a_profile_centred_on_its_axis_is_machined_from_its_minimum_corner() {
 
 #[test]
 fn a_boolean_tool_opening_only_the_far_face_is_machined_from_that_face() {
-    let cube = [[0.0; 3], [10.0; 3]];
+    let cube = &box_corners([[0.0; 3], [10.0; 3]]);
     let tool = |start_mm, end_mm| GeneralMachiningGeometry::ProfileCut {
         frame: identity_machining_frame(),
         segments: vec![GeneralMachiningSegment::Line {
@@ -424,7 +424,7 @@ fn a_boolean_tool_opening_only_the_far_face_is_machined_from_that_face() {
 /// deep; the same rectangle inside the cube is a cavity and is refused.
 #[test]
 fn a_rectangular_cut_open_only_to_a_side_is_machined_from_that_side() {
-    let cube = [[0.0; 3], [10.0; 3]];
+    let cube = &box_corners([[0.0; 3], [10.0; 3]]);
     let pocket = |[x0, y0]: [f64; 2], [x1, y1]: [f64; 2]| GeneralMachiningGeometry::ProfileCut {
         frame: identity_machining_frame(),
         segments: rectangle_segments([x0, y0], [x1, y1]),

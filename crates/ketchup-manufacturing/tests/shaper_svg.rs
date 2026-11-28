@@ -11,7 +11,8 @@ use ketchup_manufacturing::fabrication::{
     SHAPER_REPORT, ShaperFace, ShopElement, ShopFormat,
 };
 use ketchup_model::document::{
-    CanonicalCommand, CommandBatch, Dimension, DocumentStore, FeatureId, FeatureKind, OccurrenceId,
+    CanonicalCommand, ChamferMode, CommandBatch, Dimension, DocumentStore, EdgeFinishKind, EdgeRef,
+    FeatureId, FeatureKind, OccurrenceId, ProfileEdgeReference, ProfileFaceReference,
     ProfileSegment, Transform,
 };
 
@@ -372,22 +373,124 @@ fn a_pocket_in_the_face_turned_down_is_cut_from_face_b() {
 }
 
 /// A pocket milled into the end of a 100 x 50 timber enters through no face a
-/// handheld router stands on: the part is named, with the reason, and with no
-/// other part to cut nothing is written.
+/// handheld router stands on: the part's outline is cut, and the report names
+/// the end cut as left to other means, as a worktop's end groove is
+/// (operator kitchen 2026-11-28).
 #[test]
-fn a_cut_into_the_end_of_a_member_is_refused_by_name() {
+fn a_cut_into_the_end_of_a_member_is_named_as_left_to_other_means() {
     let (snapshot, projection) = rectangular_profile_cut_fabrication_projection();
-    let Err(GeneralFabricationError::CannotCarry {
-        format,
-        part,
-        element,
-        reason,
-    }) = projection.shaper_origin_svgs(&snapshot)
+    let export = projection.shaper_origin_svgs(&snapshot).unwrap();
+    assert_eq!(export.files.len(), 1);
+    let svg = std::str::from_utf8(&export.files[0].svg).unwrap();
+    assert_eq!(shapes(svg).len(), 1, "only the outline: {svg}");
+    assert_eq!(export.losses.len(), 1, "{:?}", export.losses);
+    assert_eq!(export.losses[0].part, "Timber with rectangular profile cut");
+    assert_eq!(export.losses[0].element, ShopElement::CutNotFromAFace);
+    let report = export.report();
+    assert!(
+        report.contains(
+            "Cut without:\n- Timber with rectangular profile cut: a cut that does not enter \
+             through a face of the part: Origin stands on a face"
+        ),
+        "{report}"
+    );
+}
+
+const FINISH: FeatureId = FeatureId(66);
+
+/// The worktop with a 1 mm chamfer of the `edges` named on its outline.
+fn chamfered_worktop(edges: Vec<(ProfileFaceReference, ProfileFaceReference)>) -> DocumentStore {
+    let mut document = worktop_document(upright);
+    document
+        .apply_batch(&CommandBatch::new(vec![CanonicalCommand::CreateFeature {
+            id: FINISH,
+            definition_id: GRAPH_DEFINITION,
+            name: "1 mm chamfer".to_owned(),
+            kind: FeatureKind::EdgeFinish {
+                target: POCKET_CUT,
+                edges: edges
+                    .into_iter()
+                    .map(|(first, second)| EdgeRef::Named(ProfileEdgeReference { first, second }))
+                    .collect(),
+                kind: EdgeFinishKind::Chamfer,
+                amount: Dimension::from_decimal("1").unwrap(),
+                fillet_radius_stations: Vec::new(),
+                chamfer_mode: ChamferMode::Symmetric,
+                chamfer_edge_sides: Vec::new(),
+            },
+        }]))
+        .unwrap();
+    document
+}
+
+fn outline_side(entity_id: u64) -> ProfileFaceReference {
+    ProfileFaceReference::Segment {
+        entity_id,
+        source_name: "worktop outline".to_owned(),
+    }
+}
+
+/// The kitchen's island top has its top and bottom edges chamfered 1 mm. The
+/// chamfer leaves the outline seen from the face as it is, so Origin cuts the
+/// part with square edges and the report says to bevel them afterwards; every
+/// other format still refuses the part as undescribed (operator kitchen
+/// 2026-11-28).
+#[test]
+fn a_worktop_with_chamfered_face_edges_is_cut_and_the_chamfers_are_named() {
+    let (snapshot, projection) = exact_graph_document_fabrication_projection(
+        chamfered_worktop(vec![
+            (outline_side(1), ProfileFaceReference::End),
+            (ProfileFaceReference::Start, outline_side(1)),
+        ]),
+        "shaper-chamfered-worktop-result",
+        FINISH,
+    );
+    let export = projection.shaper_origin_svgs(&snapshot).unwrap();
+    assert!(export.not_cut.is_empty(), "{:?}", export.not_cut);
+    let top = std::str::from_utf8(&export.files[0].svg).unwrap();
+    let top_shapes = shapes(top);
+    assert_eq!(top_shapes.len(), 4, "{top_shapes:?}");
+    shape(&top_shapes, "outside", [0.0, 0.0, 600.0, 400.0]);
+    shape(&top_shapes, "inside", [100.0, 150.0, 300.0, 300.0]);
+    shape(&top_shapes, "pocket", [400.0, 300.0, 500.0, 350.0]);
+    assert_eq!(
+        export
+            .losses
+            .iter()
+            .map(|loss| (loss.part.as_str(), &loss.element))
+            .collect::<Vec<_>>(),
+        [("Worktop", &ShopElement::EdgeFinish(1))]
+    );
+    let report = export.report();
+    assert!(
+        report.contains(
+            "Cut without:\n- Worktop: a fillet or chamfer of an edge: Origin cuts the outline \
+             and the cuts with square edges"
+        ),
+        "{report}"
+    );
+    let Err(GeneralFabricationError::CannotCarry { element, .. }) =
+        projection.admit(&snapshot, ShopFormat::ProductionJob)
     else {
-        panic!("a cut into the end of a member was written for Shaper Origin");
+        panic!("the production job took a chamfered part it does not describe");
     };
-    assert_eq!(format, ShopFormat::ShaperSvg);
-    assert_eq!(part, "Timber with rectangular profile cut");
-    assert_eq!(element, ShopElement::CutNotFromAFace);
-    assert!(reason.contains("enters through a face"), "{reason}");
+    assert_eq!(element, ShopElement::UndescribedMachining);
+    assert!(projection.manufacturing.operations.is_empty());
+}
+
+/// A chamfer of an upright edge (where two sides of the outline meet) cuts
+/// the corner off the outline seen from the face, so the part is not cut.
+#[test]
+fn a_chamfered_corner_of_the_outline_leaves_the_part_not_cut() {
+    let (snapshot, projection) = exact_graph_document_fabrication_projection(
+        chamfered_worktop(vec![(outline_side(1), outline_side(2))]),
+        "shaper-chamfered-corner-result",
+        FINISH,
+    );
+    let Err(GeneralFabricationError::CannotCarry { element, .. }) =
+        projection.shaper_origin_svgs(&snapshot)
+    else {
+        panic!("a chamfered corner was cut as a sharp one");
+    };
+    assert_eq!(element, ShopElement::UndescribedMachining);
 }

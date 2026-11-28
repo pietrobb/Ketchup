@@ -230,8 +230,12 @@ impl GeneralBodyParticipant {
             })
             .ok_or(GeneralBodyValidationError::InvalidOrHiddenInstance)?;
         let transform = occurrence.transform;
-        let (source, vertices, exact_box) = if let Some(package) =
-            registry.get(&occurrence.definition_id)
+        // A part cut by tool bodies (subtract) keeps them as hidden bodies of
+        // its definition, each with its own product; the part is the one
+        // shown body (operator kitchen 2026-11-28).
+        let (source, vertices, exact_box) = if let Some(package) = registry
+            .get(&occurrence.definition_id)
+            .or_else(|| registry.get_render(snapshot, occurrence.definition_id))
         {
             if !package.is_current(snapshot) {
                 return Err(GeneralBodyValidationError::StaleExactResult);

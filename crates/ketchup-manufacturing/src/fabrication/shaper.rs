@@ -133,8 +133,9 @@ impl GeneralFabricationProjection {
                 .admit_row(snapshot, format, row, &pin_holes)
                 .and_then(|losses| Ok((losses, self.shaper_part(snapshot, row, &part)?)));
             match cut {
-                Ok((losses, (summary, files))) => {
+                Ok((losses, (summary, files, left))) => {
                     export.losses.extend(losses);
+                    export.losses.extend(left);
                     export.parts.push(summary);
                     export.files.extend(files);
                 }
@@ -153,13 +154,14 @@ impl GeneralFabricationProjection {
         Ok(export)
     }
 
-    /// The summary line and the SVGs of one admitted part.
+    /// The summary line and the SVGs of one admitted part, and the cuts
+    /// Origin leaves to be made otherwise.
     fn shaper_part(
         &self,
         snapshot: &Snapshot,
         row: &GeneralBomRow,
         part: &str,
-    ) -> Result<(String, Vec<ShaperOriginFile>), GeneralFabricationError> {
+    ) -> Result<(String, Vec<ShaperOriginFile>, Vec<ShopLoss>), GeneralFabricationError> {
         let mismatch = || GeneralFabricationError::ExportBlocked(ExportBlock::ResultMismatch);
         let GeneralBodySource::Exact(_) = &row.source else {
             return Err(GeneralFabricationError::ExportBlocked(
@@ -168,10 +170,7 @@ impl GeneralFabricationProjection {
         };
         let operations = self
             .manufacturing
-            .operations
-            .iter()
-            .filter(|operation| is_row_operation(row, operation))
-            .collect::<Vec<_>>();
+            .row_operations(ShopFormat::ShaperSvg, row);
         let [stock, machining @ ..] = operations.as_slice() else {
             return Err(mismatch());
         };
@@ -199,14 +198,27 @@ impl GeneralFabricationProjection {
                     }
                 }
             })?;
+        if !layout.drawn_on_face
+            && let Some(count) = self
+                .manufacturing
+                .edge_finishes(ShopFormat::ShaperSvg, &row.source)
+        {
+            return Err(refuse(
+                ShopElement::EdgeFinish(count),
+                capabilities::SHAPER_FINISHED_SIDE_PROFILE,
+            ));
+        }
         let mut faces = [vec![layout.outline(Cut::Outside)], Vec::new()];
+        let mut left = Vec::new();
         for operation in machining {
-            let (face, shape) = layout.cut(&operation.machining).ok_or_else(|| {
-                refuse(
-                    ShopElement::CutNotFromAFace,
-                    capabilities::SHAPER_NOT_FROM_A_FACE,
-                )
-            })?;
+            let Some((face, shape)) = layout.cut(&operation.machining) else {
+                left.push(ShopLoss {
+                    part: part.to_owned(),
+                    element: ShopElement::CutNotFromAFace,
+                    reason: capabilities::SHAPER_NOT_FROM_A_FACE,
+                });
+                continue;
+            };
             faces[match face {
                 ShaperFace::A => 0,
                 ShaperFace::B => 1,
@@ -252,7 +264,7 @@ impl GeneralFabricationProjection {
                 ),
             });
         }
-        Ok((summary, files))
+        Ok((summary, files, left))
     }
 }
 
@@ -362,6 +374,9 @@ struct FaceLayout {
     /// Depth of face B and of face A along `t`.
     depth: [f64; 2],
     outline: Vec<GeneralMachiningSegment>,
+    /// Whether the outline is drawn on face A, so the stock's caps are the
+    /// faces Origin stands on.
+    drawn_on_face: bool,
 }
 
 impl FaceLayout {
@@ -408,6 +423,7 @@ impl FaceLayout {
             plan: [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]],
             depth: [f64::INFINITY, f64::NEG_INFINITY],
             outline: Vec::new(),
+            drawn_on_face,
         };
         let start = dot(sub(*start_mm, frame.origin_mm), frame.normal);
         for u in [minimum[0], maximum[0]] {

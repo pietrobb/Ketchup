@@ -1080,13 +1080,20 @@ fn general_fabrication_requires_explicit_unambiguous_timber_marking() {
             },
         ]))
         .unwrap();
+    // Without the role dimension no part has a role: the made part is named,
+    // with how to give it one (operator kitchen 2026-11-28).
+    let refused = exact_document_fabrication_projection(&missing_dimension);
     assert_eq!(
-        exact_document_fabrication_projection(&missing_dimension),
-        Err(GeneralFabricationError::Classification(
-            ClassificationError::DimensionMissing {
-                name: FABRICATION_ROLE_DIMENSION_V1.to_owned()
-            }
-        ))
+        refused,
+        Err(GeneralFabricationError::PartWithoutFabricationRole {
+            part: "Occurrence 13".to_owned()
+        })
+    );
+    assert!(
+        refused
+            .unwrap_err()
+            .to_string()
+            .contains("attributes={FABRICATION_ROLE: MANUFACTURED_ITEM}")
     );
 
     let mut ambiguous_dimension = exact_only_document();
