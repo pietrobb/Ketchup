@@ -368,7 +368,8 @@ impl KetchupApp {
             | AppCommand::ReviewSteadyThermal
             | AppCommand::ReviewLocalPdm
             | AppCommand::ExportHundeggerBtlx
-            | AppCommand::ExportWorkshopPackage => {
+            | AppCommand::ExportWorkshopPackage
+            | AppCommand::ExportShaperOrigin => {
                 self.dispatch_file_command(id);
             }
             AppCommand::OpenViewerComments => self.open_viewer_comments(),

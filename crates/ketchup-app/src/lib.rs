@@ -902,7 +902,6 @@ struct ArcGeometry {
     center: Vec3,
     clockwise: bool,
 }
-
 type ExactArcProfileGeometry = ([f64; 2], [f64; 2], [f64; 2], bool);
 pub type LoftPreviewParameters = (Vec<(FeatureId, f64)>, [[f64; 3]; 2]);
 
@@ -990,6 +989,7 @@ pub enum AppCommand {
     ReviewLocalPdm,
     ExportHundeggerBtlx,
     ExportWorkshopPackage,
+    ExportShaperOrigin,
     Select,
     Line,
     Rectangle,

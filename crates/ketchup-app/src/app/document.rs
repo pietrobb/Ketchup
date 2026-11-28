@@ -1297,6 +1297,9 @@ impl KetchupApp {
             AppCommand::ExportWorkshopPackage => {
                 self.export_from_menu("workshop-zip", Self::export_current_workshop_package_to);
             }
+            AppCommand::ExportShaperOrigin => {
+                self.export_from_menu("shaper-zip", Self::export_current_shaper_origin_to);
+            }
             AppCommand::New | AppCommand::Open => {}
             _ => unreachable!("only file commands are routed here"),
         }

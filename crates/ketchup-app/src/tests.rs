@@ -386,6 +386,7 @@ mod mirrored_drawing;
 mod organization;
 mod scale_feature;
 mod scaled_placement;
+mod shaper_export;
 pub(crate) mod shell;
 mod tool_gesture;
 mod transform;

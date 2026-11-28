@@ -239,6 +239,7 @@ impl KetchupApp {
                 | AppCommand::ExportHomagMpr
                 | AppCommand::ExportHundeggerBtlx
                 | AppCommand::ExportWorkshopPackage
+                | AppCommand::ExportShaperOrigin
         ) {
             return false;
         }

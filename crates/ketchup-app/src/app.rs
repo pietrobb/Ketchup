@@ -94,6 +94,7 @@ mod scale_grips;
 mod scene_tabs_tests;
 mod section;
 mod selection;
+mod shaper_export;
 mod sheet_annotations;
 #[cfg(test)]
 mod sheet_annotations_tests;

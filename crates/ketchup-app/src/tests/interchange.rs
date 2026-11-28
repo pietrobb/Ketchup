@@ -6,7 +6,7 @@ use ketchup_assistant::sidecar::AssistantCadEditOperation;
 use ketchup_assistant::sidecar::AssistantCadEntitySelector;
 
 /// Open File, then the submenu `submenu_key` that holds the format (#2689).
-fn open_file_submenu(harness: &mut Harness<'_, KetchupApp>, submenu_key: &str) {
+pub(super) fn open_file_submenu(harness: &mut Harness<'_, KetchupApp>, submenu_key: &str) {
     let file_menu = harness.state().catalog.text("menu-file");
     harness
         .get_by_role_and_label(egui::accesskit::Role::Button, &file_menu)

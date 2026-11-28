@@ -63,7 +63,7 @@ pub(super) fn import_failed(path: &str, error: ImportError) -> &'static str {
 }
 
 /// Every export format of the File menu with the file extensions it writes.
-const EXPORT_FORMATS: [(&str, &[&str], Exporter); 17] = [
+const EXPORT_FORMATS: [(&str, &[&str], Exporter); 18] = [
     (
         "step",
         &["step", "stp"],
@@ -114,6 +114,11 @@ const EXPORT_FORMATS: [(&str, &[&str], Exporter); 17] = [
         "workshop_package",
         &["zip"],
         KetchupApp::export_current_workshop_package_to,
+    ),
+    (
+        "shaper_svg",
+        &["zip"],
+        KetchupApp::export_current_shaper_origin_to,
     ),
     // The program of the CAM plan, written for the controller dialect `export_target`
     // resolves (`export_file`).
