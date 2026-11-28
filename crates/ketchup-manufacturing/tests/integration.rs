@@ -6,6 +6,7 @@ mod collada_export;
 mod dxf_export;
 mod fabrication_validation;
 mod presentation;
+mod shaper_svg;
 mod three_mf_export;
 mod viewer_export;
 

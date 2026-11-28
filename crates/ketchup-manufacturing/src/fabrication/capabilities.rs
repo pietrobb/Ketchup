@@ -15,6 +15,8 @@ pub enum ShopFormat {
     Btlx,
     /// woodWOP MPR 4.0; a profile cut needs the vertical pocket tool.
     Woodwop { vertical_pocket_tool: bool },
+    /// Shaper Origin SVG: each face of a part a handheld router cuts.
+    ShaperSvg,
 }
 
 impl fmt::Display for ShopFormat {
@@ -24,6 +26,7 @@ impl fmt::Display for ShopFormat {
             Self::ProductionJob => "the production job",
             Self::Btlx => "BTLx",
             Self::Woodwop { .. } => "a woodWOP program",
+            Self::ShaperSvg => "a Shaper Origin SVG",
         })
     }
 }
@@ -37,7 +40,7 @@ impl ShopFormat {
         match self {
             Self::Drawing => true,
             Self::Btlx => kind.is_member(),
-            Self::ProductionJob | Self::Woodwop { .. } => kind.is_shop_made(),
+            Self::ProductionJob | Self::Woodwop { .. } | Self::ShaperSvg => kind.is_shop_made(),
         }
     }
 }
@@ -77,6 +80,9 @@ pub enum ShopElement {
     /// its outline, BTLx and woodWOP set a part up on a rectangular blank only
     /// (review 2026-11-02 MF-123).
     ShapedBlank,
+    /// A cut that does not enter square through the top or the bottom face
+    /// of a part: into an edge or an end, at an angle, or a cavity.
+    CutNotFromAFace,
 }
 
 impl fmt::Display for ShopElement {
@@ -95,6 +101,9 @@ impl fmt::Display for ShopElement {
             Self::UndescribedMachining => formatter.write_str("machining that is not described"),
             Self::FreeFormBlank => formatter.write_str("a blank with a free-form outline"),
             Self::ShapedBlank => formatter.write_str("a blank that is not a rectangle"),
+            Self::CutNotFromAFace => {
+                formatter.write_str("a cut that does not enter through a face of the part")
+            }
         }
     }
 }
@@ -153,6 +162,16 @@ const WOODWOP_OTHER_CUT: &str =
 const WOODWOP_THROUGH_CUT: &str = "this part has an opening cut through it, round or not, which \
      a woodWOP program here does not mill; make a round one a drilling of the part, or export \
      BTLx or the production job, which carry the opening";
+const SHAPER_THREAD: &str = "Origin cuts the core hole of the thread only; tap the thread by \
+     hand after cutting";
+const SHAPER_OTHER_CUT: &str = "Origin cuts outlines, openings, pockets and holes into a face of \
+     the part; model the cut as a pocket, a through cut or a hole, or make the part from the model";
+pub(super) const SHAPER_NOT_FROM_A_FACE: &str = "Origin stands on a face of the part and cuts \
+     straight down, so it makes only a cut that enters through a face square to it; cut this one \
+     (into an edge, an end or at an angle) by other means, or model it as a cut from a face";
+pub(super) const SHAPER_SIDE_PROFILE: &str = "the outline of this part is drawn on its edge, not \
+     on the face Origin stands on, and is not a rectangle; draw the outline on the part's face and \
+     extrude it by the thickness, or make the part from the model";
 
 /// The capability table: what `format` does with `element`.
 #[must_use]
@@ -170,6 +189,23 @@ pub fn carriage(format: ShopFormat, element: &ShopElement) -> Carriage {
         }
         (ShopFormat::Btlx, ShopElement::ShapedBlank) => Carriage::Refuses(BTLX_SHAPED_BLANK),
         (ShopFormat::ProductionJob, ShopElement::ShapedBlank) => Carriage::Carries,
+        (
+            ShopFormat::ShaperSvg,
+            ShopElement::ShapedBlank
+            | ShopElement::ThroughHole
+            | ShopElement::HoleToFarFace
+            | ShopElement::Operation(
+                Kind::Stock | Kind::ProfileCut | Kind::ThroughCut | Kind::CircularDrill,
+            ),
+        ) => Carriage::Carries,
+        (ShopFormat::ShaperSvg, ShopElement::Thread(_)) => Carriage::Loses(SHAPER_THREAD),
+        (ShopFormat::ShaperSvg, ShopElement::Operation(_)) => Carriage::Refuses(SHAPER_OTHER_CUT),
+        (ShopFormat::ShaperSvg, ShopElement::PinHole(_)) => Carriage::Refuses(UNDRILLED_PIN_HOLE),
+        (ShopFormat::ShaperSvg, ShopElement::CutNotFromAFace) => {
+            Carriage::Refuses(SHAPER_NOT_FROM_A_FACE)
+        }
+        // Every other format sets a cut into an edge or an end up as it is.
+        (_, ShopElement::CutNotFromAFace) => Carriage::Carries,
         (ShopFormat::Drawing | ShopFormat::Btlx, ShopElement::PinHole(_)) => {
             Carriage::Refuses(UNDRILLED_PIN_HOLE)
         }

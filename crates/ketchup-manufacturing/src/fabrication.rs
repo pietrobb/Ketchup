@@ -28,21 +28,21 @@ use ketchup_model::validation::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::num::TryFromIntError;
-
 mod btlx;
 mod capabilities;
 mod error;
 mod openings;
 pub mod production;
 mod projection_bytes;
+mod shaper;
 mod taps;
 mod woodwop_part;
 use btlx::*;
 use projection_bytes::*;
 pub use woodwop_part::{HOMAG_PACKAGE_REPORT, HomagPartialPackage, NotProgrammed};
 use woodwop_part::{homag_production_program, same_pin_holes, woodwop_part_macros};
-
 pub use btlx::BtlxDrillRefusal;
+pub use shaper::{SHAPER_REPORT, ShaperFace, ShaperOriginExport, ShaperOriginFile};
 pub use capabilities::{Carriage, ShopElement, ShopFormat, ShopLoss, carriage};
 pub use error::{ExportBlock, GeneralFabricationError};
 
