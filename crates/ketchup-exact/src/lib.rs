@@ -64,6 +64,7 @@ const fn native_tolerances() -> ffi::NativeTolerances {
         surface_blend_angle_rad: SURFACE_BLEND_ANGLE_RAD,
         surface_blend_curvature_share: SURFACE_BLEND_CURVATURE_SHARE,
         planar_profile_segments: ketchup_tolerance::limits::PLANAR_PROFILE_SEGMENTS,
+        import_repair_mm: ketchup_tolerance::IMPORT_REPAIR_TOLERANCE_MM,
     }
 }
 
@@ -84,6 +85,7 @@ mod ffi {
         surface_blend_angle_rad: f64,
         surface_blend_curvature_share: f64,
         planar_profile_segments: usize,
+        import_repair_mm: f64,
     }
 
     /// How two surfaces meet along the edges they share: the largest gap,
@@ -673,6 +675,9 @@ mod ffi {
         fn history_evidence(self: &NativeOperationResult) -> Vec<NativeHistoryEvidence>;
         fn edge_history_evidence(self: &NativeOperationResult) -> Vec<NativeEdgeHistoryEvidence>;
         fn rejected_shapes(self: &NativeOperationResult) -> Vec<NativeRejectedShape>;
+        /// The shapes of an imported part repaired before they were kept; the
+        /// reason of each says what was wrong and what was done.
+        fn repaired_shapes(self: &NativeOperationResult) -> Vec<NativeRejectedShape>;
     }
 }
 

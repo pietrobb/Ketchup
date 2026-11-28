@@ -714,19 +714,29 @@ rust::Vec<NativeEdgeHistoryEvidence> NativeOperationResult::edge_history_evidenc
   return output;
 }
 
-rust::Vec<NativeRejectedShape> NativeOperationResult::rejected_shapes() const {
+namespace {
+
+rust::Vec<NativeRejectedShape> shape_records(const std::vector<RejectedShapeRecord>& records) {
   rust::Vec<NativeRejectedShape> output;
-  if (impl_ != nullptr) {
-    output.reserve(impl_->rejected.size());
-    for (const RejectedShapeRecord& record : impl_->rejected) {
-      output.push_back(NativeRejectedShape{
-          record.ordinal,
-          rust::String(record.kind),
-          record.source_entity,
-          rust::String(record.reason)});
-    }
+  output.reserve(records.size());
+  for (const RejectedShapeRecord& record : records) {
+    output.push_back(NativeRejectedShape{
+        record.ordinal,
+        rust::String(record.kind),
+        record.source_entity,
+        rust::String(record.reason)});
   }
   return output;
+}
+
+} // namespace
+
+rust::Vec<NativeRejectedShape> NativeOperationResult::rejected_shapes() const {
+  return impl_ == nullptr ? rust::Vec<NativeRejectedShape>() : shape_records(impl_->rejected);
+}
+
+rust::Vec<NativeRejectedShape> NativeOperationResult::repaired_shapes() const {
+  return impl_ == nullptr ? rust::Vec<NativeRejectedShape>() : shape_records(impl_->repaired);
 }
 
 const NativeOperationResult::Impl& NativeOperationResult::impl() const noexcept {

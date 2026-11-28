@@ -56,6 +56,7 @@ public:
   rust::Vec<NativeHistoryEvidence> history_evidence() const;
   rust::Vec<NativeEdgeHistoryEvidence> edge_history_evidence() const;
   rust::Vec<NativeRejectedShape> rejected_shapes() const;
+  rust::Vec<NativeRejectedShape> repaired_shapes() const;
 
   const Impl& impl() const noexcept;
   Impl& impl() noexcept;

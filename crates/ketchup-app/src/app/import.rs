@@ -737,6 +737,16 @@ impl KetchupApp {
         show_refusal_rows(ui, heading, refusals);
     }
 
+    /// The shapes an exact import keeps only after repairing them, each with
+    /// what was wrong and what was done, under `heading`; nothing when none.
+    fn show_import_repairs(&self, ui: &mut egui::Ui, heading: &str, repairs: &[String]) {
+        if repairs.is_empty() {
+            return;
+        }
+        ui.label(self.catalog.text(heading));
+        show_refusal_rows(ui, heading, repairs);
+    }
+
     pub(crate) fn show_step_import_window(&mut self, context: &egui::Context) {
         let Some(pending) = self.modal.get::<PendingStepImport>() else {
             return;
@@ -752,6 +762,7 @@ impl KetchupApp {
             .map(|part| part.exact.volume_mm3)
             .sum::<f64>();
         let refusals = evidence.refusals();
+        let repairs = evidence.repairs();
         let mut import = false;
         let mut cancel = false;
         egui::Window::new(self.catalog.text("dialog-import-step-title"))
@@ -773,6 +784,7 @@ impl KetchupApp {
                 ui.label(self.catalog.text("dialog-import-step-preserved"));
                 ui.label(self.catalog.text("dialog-import-step-root-warning"));
                 ui.label(self.catalog.text("dialog-import-step-metadata-warning"));
+                self.show_import_repairs(ui, "dialog-import-step-repaired", &repairs);
                 self.show_import_refusals(ui, "dialog-import-step-refused", &refusals);
                 ui.separator();
                 ui.horizontal(|ui| {
@@ -806,6 +818,7 @@ impl KetchupApp {
         let path = pending.plan.source.path.clone();
         let evidence = pending.plan.evidence.clone();
         let refusals = evidence.refusals();
+        let repairs = evidence.repairs();
         let mut import = false;
         let mut cancel = false;
         egui::Window::new(self.catalog.text("dialog-import-iges-title"))
@@ -849,6 +862,7 @@ impl KetchupApp {
                     Color32::YELLOW,
                     self.catalog.text("dialog-import-iges-loss-warning"),
                 );
+                self.show_import_repairs(ui, "dialog-import-iges-repaired", &repairs);
                 self.show_import_refusals(ui, "dialog-import-iges-refused", &refusals);
                 ui.separator();
                 ui.horizontal(|ui| {

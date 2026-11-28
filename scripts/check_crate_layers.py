@@ -94,8 +94,8 @@ FROZEN_MODULES = {
     "crates/ketchup-model/src/persistence/legacy.rs": 4675,
     "crates/ketchup-model/src/shared_change.rs": 3191,
     "crates/ketchup-program/src/eval.rs": 3192,
-    "crates/ketchup-scheduler/src/exact_worker.rs": 4185,
-    "crates/ketchup-scheduler/src/lib.rs": 3051,
+    "crates/ketchup-scheduler/src/exact_worker.rs": 4180,
+    "crates/ketchup-scheduler/src/lib.rs": 3038,
 }
 
 # A production module past this size must be listed in FROZEN_MODULES (review

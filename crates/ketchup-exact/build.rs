@@ -121,6 +121,7 @@ fn main() {
         "TKBRep",
         "TKGeomAlgo",
         "TKTopAlgo",
+        "TKShHealing",
         "TKMesh",
         "TKPrim",
         "TKBool",

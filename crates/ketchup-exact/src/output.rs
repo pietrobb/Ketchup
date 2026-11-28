@@ -315,16 +315,19 @@ pub(super) fn collect_output(
                 output_edge_ordinal: entry.output_present.then_some(entry.output_ordinal),
             }),
     );
-    let rejected_shapes = native_ref
-        .rejected_shapes()
-        .into_iter()
-        .map(|shape| RejectedShape {
-            ordinal: shape.ordinal,
-            kind: shape.kind,
-            source_entity: (shape.source_entity != 0).then_some(shape.source_entity),
-            reason: shape.reason,
-        })
-        .collect();
+    let shape_records = |records: Vec<ffi::NativeRejectedShape>| {
+        records
+            .into_iter()
+            .map(|shape| RejectedShape {
+                ordinal: shape.ordinal,
+                kind: shape.kind,
+                source_entity: (shape.source_entity != 0).then_some(shape.source_entity),
+                reason: shape.reason,
+            })
+            .collect()
+    };
+    let rejected_shapes = shape_records(native_ref.rejected_shapes());
+    let repaired_shapes = shape_records(native_ref.repaired_shapes());
 
     Ok(ExactOpOutput {
         body: ExactBody {
@@ -350,5 +353,6 @@ pub(super) fn collect_output(
         backend_fingerprint: BACKEND_FINGERPRINT,
         history_confidence,
         rejected_shapes,
+        repaired_shapes,
     })
 }

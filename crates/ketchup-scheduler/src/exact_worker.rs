@@ -9,8 +9,8 @@ use crate::{
     CamSimulationWireCollision, CamSimulationWireEvidence, CamSimulationWireRequest,
     EXACT_VOLUME_MESH_WIRE_SCHEMA_V1, ExactVolumeMeshWireOptions,
     MAX_EXACT_BREP_GRAPH_IMPORTED_SOURCES, StepAssemblyManifest, StepXdeRejectedPart,
-    StepXdeRejectedShape, StepXdeWorkerEvidence, StepXdeWorkerNode, StepXdeWorkerPart,
-    WorkerExactBRepGraphEdgeEvidence, WorkerExactBRepGraphFaceEvidence, WorkerExactBRepGraphResult,
+    StepXdeWorkerEvidence, StepXdeWorkerNode, StepXdeWorkerPart, WorkerExactBRepGraphEdgeEvidence,
+    WorkerExactBRepGraphFaceEvidence, WorkerExactBRepGraphResult,
     WorkerExactVolumeBoundaryTriangle, WorkerExactVolumeMesh,
 };
 use ketchup_exact::naming::{NamedBoolean, NamedSegment, valid_name};
@@ -2854,16 +2854,8 @@ fn xde_evidence_reply(
             bounds_mm: bounds_mm(&output),
             backend: output.backend_fingerprint.to_owned(),
             tolerance: output.tolerance_report.profile.to_owned(),
-            rejected_shapes: output
-                .rejected_shapes
-                .iter()
-                .map(|shape| StepXdeRejectedShape {
-                    ordinal: shape.ordinal,
-                    kind: shape.kind.clone(),
-                    source_entity: shape.source_entity,
-                    reason: shape.reason.clone(),
-                })
-                .collect(),
+            rejected_shapes: output.rejected_shapes.iter().map(Into::into).collect(),
+            repaired_shapes: output.repaired_shapes.iter().map(Into::into).collect(),
         });
     }
     if parts.is_empty()
@@ -3695,20 +3687,23 @@ mod tests {
             evidence
                 .parts
                 .iter()
-                .map(|part| (part.index, part.solid_count))
+                .map(|part| (part.index, part.solid_count, part.repaired_shapes.len()))
                 .collect::<Vec<_>>(),
-            [(0, 1), (1, 2), (3, 1)]
+            [(0, 1, 0), (1, 2, 0), (3, 1, 0)]
         );
         assert!(evidence.parts[0].rejected_shapes.is_empty());
         // Review 2026-11-01 EX-102: a part sound as a whole is kept whole.
         assert!(evidence.parts[1].rejected_shapes.is_empty());
         assert_eq!(
             evidence.parts[2].rejected_shapes,
-            [StepXdeRejectedShape {
+            [crate::StepXdeRejectedShape {
                 ordinal: 1,
                 kind: "solid".to_owned(),
                 source_entity: Some(1756),
-                reason: "fails the exact-shape validity check (BRepCheck_SelfIntersectingWire)"
+                reason: "fails the exact-shape validity check (BRepCheck_SelfIntersectingWire); \
+                         shape healing could not repair it (ShapeFix applied, it still fails \
+                         the exact-shape validity check (BRepCheck_SelfIntersectingWire)); \
+                         export it again from its CAD program"
                     .to_owned(),
             }]
         );
@@ -3721,7 +3716,7 @@ mod tests {
         assert!(
             rejected
                 .reason
-                .ends_with("solid 1 (entity #1077) encloses no volume"),
+                .contains("solid 1 (entity #1077) encloses no volume; shape healing could not"),
             "{}",
             rejected.reason
         );

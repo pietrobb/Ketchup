@@ -337,6 +337,10 @@ pub struct ExactOpOutput {
     pub history_confidence: HistoryConfidence,
     /// What an imported part left out; empty for every other operation.
     pub rejected_shapes: Vec<RejectedShape>,
+    /// The shapes of an imported part kept only after a repair, each `reason`
+    /// saying what was wrong and what was done; empty for every other
+    /// operation.
+    pub repaired_shapes: Vec<RejectedShape>,
 }
 
 /// What the native shape of one face is charged in memory: its surface, wires,
@@ -432,6 +436,7 @@ impl fmt::Debug for ExactOpOutput {
             .field("backend_fingerprint", &self.backend_fingerprint)
             .field("history_confidence", &self.history_confidence)
             .field("rejected_shapes", &self.rejected_shapes)
+            .field("repaired_shapes", &self.repaired_shapes)
             .finish()
     }
 }
