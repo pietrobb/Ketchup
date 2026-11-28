@@ -612,3 +612,24 @@ fn only_made_parts_are_drawn_and_a_shape_no_face_drawing_holds_is_named() {
     assert!(csv.contains("Bocnica_lava.dxf") && csv.contains("top.dxf"));
     assert!(csv.contains("parts.csv") && csv.contains("bent,,,,,,"));
 }
+
+/// Operator kitchen 2026-11-28: a flat part production(tags=…) names is drawn
+/// without a fabrication role of its own; the scope already says it is made.
+#[test]
+fn a_production_scope_part_without_a_role_is_drawn() {
+    let source = "doska = extrude('doska', profile = [(0, 0), (600, 0), (600, 400), (0, 400)], distance = 12)\n\
+         tag(doska, 'Vyroba HPL')\n\
+         extrude('drez', profile = [(0, 0), (400, 0), (400, 400), (0, 400)], distance = 200, at = (2000, 0, 0))\n\
+         production(tags = ['Vyroba HPL'])\n";
+    let model = ketchup_program::evaluate("scope.star", source, &BTreeMap::new())
+        .unwrap_or_else(|error| panic!("{error}"))
+        .model;
+    let export = cnc_parts(&model);
+    let drawn = export
+        .parts
+        .iter()
+        .map(|part| part.part.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(drawn, ["doska"], "{export:#?}");
+    assert_eq!(export.not_drawn, [], "the sink is out of the scope");
+}

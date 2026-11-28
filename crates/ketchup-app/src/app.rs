@@ -39,6 +39,7 @@ pub(crate) mod exact_import_activity;
 mod exact_import_activity_tests;
 pub(crate) mod exchange_export;
 mod export;
+mod fabrication_projection;
 mod fea_review;
 pub(crate) mod file_activity;
 mod file_menu;

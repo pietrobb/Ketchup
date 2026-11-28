@@ -57,7 +57,7 @@ use ketchup_manufacturing::blender_export::{MeshGlbInstance, model_glb_export};
 use ketchup_manufacturing::dxf_export::export_visible_plan_dxf;
 use ketchup_manufacturing::fabrication::{
     BtlxExportOptions, BtlxProfileProcessingRequest, GeneralFabricationProjection,
-    project_general_fabrication,
+    project_general_fabrication, project_production_scope_fabrication,
 };
 use ketchup_manufacturing::three_mf_export::{MeshThreeMfInstance, model_three_mf_export};
 use ketchup_model::cam::{CamPlanId, CamPostprocessorDialect};

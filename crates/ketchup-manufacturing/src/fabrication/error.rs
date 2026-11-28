@@ -259,7 +259,7 @@ impl fmt::Display for GeneralFabricationError {
             }
             Self::PartWithoutFabricationRole { part } => write!(
                 formatter,
-                "part \"{part}\" has no fabrication role, so it would be in no BOM row or machine file; make it a member, a manufactured or a purchased item (in a program: member(), or attributes={{FABRICATION_ROLE: MANUFACTURED_ITEM}} on extrude() or box()), hide it, or leave it out of the production scope",
+                "part \"{part}\" has no fabrication role, so it would be in no BOM row or machine file; make it a member, a manufactured or a purchased item (in a program: member(), or attributes={{FABRICATION_ROLE: MANUFACTURED_ITEM}} on extrude() or box()), hide it, or name its tag in production(tags=…), which makes the parts it names",
             ),
             Self::UnknownFabricationRole { part, role } => write!(
                 formatter,

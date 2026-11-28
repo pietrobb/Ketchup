@@ -28,6 +28,7 @@ use ketchup_model::validation::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::num::TryFromIntError;
+mod bom_role;
 mod btlx;
 mod capabilities;
 mod edge_finish;
@@ -39,6 +40,7 @@ mod shaper;
 mod stock_clip;
 mod taps;
 mod woodwop_part;
+use bom_role::{BomRole, bom_occurrence_metadata};
 pub use btlx::BtlxDrillRefusal;
 use btlx::*;
 pub use capabilities::{Carriage, ShopElement, ShopFormat, ShopLoss, carriage};
@@ -2187,84 +2189,6 @@ fn rectangular_stock_profile(
     )
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct BomOccurrenceMetadata {
-    item_kind: GeneralBomItemKind,
-    material_key: String,
-}
-
-/// The fabrication role of an occurrence that has one: the BOM item it is, or
-/// the role name no fabrication knows.
-enum BomRole {
-    Item(BomOccurrenceMetadata),
-    Unknown(String),
-}
-
-fn bom_occurrence_metadata(
-    snapshot: &Snapshot,
-) -> Result<BTreeMap<OccurrenceId, BomRole>, GeneralFabricationError> {
-    // Without the dimension no part has a role: the first made part is named
-    // with how to give it one (operator kitchen 2026-11-28).
-    let Some(role_dimension) =
-        snapshot.classification_dimension_named(FABRICATION_ROLE_DIMENSION_V1)?
-    else {
-        return Ok(BTreeMap::new());
-    };
-    let material_dimension = snapshot.classification_dimension_named(MATERIAL_DIMENSION_V1)?;
-
-    let mut metadata = BTreeMap::new();
-    for occurrence in snapshot.occurrences() {
-        let Some(role_category_id) =
-            snapshot.occurrence_classification(occurrence.id(), role_dimension.id())
-        else {
-            continue;
-        };
-        let Some(role_category) = role_dimension.category(role_category_id) else {
-            return Err(GeneralFabricationError::InvalidBomMetadata);
-        };
-        let item_kind = match role_category.name() {
-            TIMBER_MEMBER_ROLE_V1 => GeneralBomItemKind::Timber,
-            MANUFACTURED_ITEM_ROLE_V1 => GeneralBomItemKind::Manufactured,
-            PURCHASED_ITEM_ROLE_V1 => GeneralBomItemKind::Purchased,
-            SITE_BUILT_ITEM_ROLE_V1 => GeneralBomItemKind::SiteBuilt,
-            unknown => {
-                metadata.insert(occurrence.id(), BomRole::Unknown(unknown.to_owned()));
-                continue;
-            }
-        };
-        let classified = material_dimension
-            .and_then(|material_dimension| {
-                snapshot
-                    .occurrence_classification(occurrence.id(), material_dimension.id())
-                    .map(|category_id| {
-                        material_dimension
-                            .category(category_id)
-                            .map(|category| category.name().to_owned())
-                            .ok_or(GeneralFabricationError::InvalidBomMetadata)
-                    })
-            })
-            .transpose()?;
-        let material_key = classified.unwrap_or_else(|| {
-            if item_kind == GeneralBomItemKind::Timber {
-                TIMBER_MATERIAL_V1.to_owned()
-            } else {
-                UNSPECIFIED_MATERIAL_V1.to_owned()
-            }
-        });
-        if !manufacturing_export_token_is_safe(&material_key) {
-            return Err(GeneralFabricationError::InvalidBomMetadata);
-        }
-        metadata.insert(
-            occurrence.id(),
-            BomRole::Item(BomOccurrenceMetadata {
-                item_kind,
-                material_key,
-            }),
-        );
-    }
-    Ok(metadata)
-}
-
 fn straight_weldment_member(
     snapshot: &Snapshot,
     member_id: FeatureId,
@@ -2558,7 +2482,55 @@ pub fn project_general_fabrication(
     tolerance: TolerancePolicy,
     made: &BTreeSet<InstancePath>,
 ) -> Result<GeneralFabricationProjection, GeneralFabricationError> {
-    let bom_metadata = bom_occurrence_metadata(snapshot)?;
+    project_made(
+        snapshot,
+        registry,
+        validation_cases,
+        validation_report,
+        tolerance,
+        made,
+        false,
+    )
+}
+
+/// [`project_general_fabrication`] of the parts of the program's
+/// `production(tags=…)` scope: a scope part with no fabrication role of its
+/// own is a made item, since the scope already says it is made.
+pub fn project_production_scope_fabrication(
+    snapshot: &Snapshot,
+    registry: &ExactResultRegistry,
+    validation_cases: &[GeneralClearanceCase],
+    validation_report: &ValidationReport,
+    tolerance: TolerancePolicy,
+    scope: &BTreeSet<InstancePath>,
+) -> Result<GeneralFabricationProjection, GeneralFabricationError> {
+    project_made(
+        snapshot,
+        registry,
+        validation_cases,
+        validation_report,
+        tolerance,
+        scope,
+        true,
+    )
+}
+
+fn project_made(
+    snapshot: &Snapshot,
+    registry: &ExactResultRegistry,
+    validation_cases: &[GeneralClearanceCase],
+    validation_report: &ValidationReport,
+    tolerance: TolerancePolicy,
+    made: &BTreeSet<InstancePath>,
+    scoped: bool,
+) -> Result<GeneralFabricationProjection, GeneralFabricationError> {
+    let implied = snapshot
+        .scene_query()
+        .into_iter()
+        .filter(|occurrence| scoped && made.contains(&occurrence.instance_path))
+        .map(|occurrence| occurrence.occurrence_id)
+        .collect();
+    let bom_metadata = bom_occurrence_metadata(snapshot, &implied)?;
     let validation_input = general_body_input_bytes(validation_cases);
     if !validation_report.invocation.is_current(snapshot)
         || validation_report.invocation.contract_id != GENERAL_BODY_VALIDATOR_CONTRACT_V1
