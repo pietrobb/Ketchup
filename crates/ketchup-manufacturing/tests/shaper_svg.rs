@@ -48,12 +48,42 @@ fn circle(center: [f64; 2], radius: f64) -> Vec<ProfileSegment> {
 /// and a 5 mm pocket milled down from its top face; two copies placed by
 /// `transform` 1000 mm apart.
 fn worktop_document(transform: impl Fn(f64) -> Transform) -> DocumentStore {
-    let profile = |id, name: &str, segments| CanonicalCommand::CreateFeature {
+    turned_worktop_document(transform, 0.0)
+}
+
+/// `segment` turned by `degrees` anticlockwise about the profile origin.
+fn turned(segment: ProfileSegment, degrees: f64) -> ProfileSegment {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let turn = |[x, y]: [f64; 2]| [x * cos - y * sin, x * sin + y * cos];
+    match segment {
+        ProfileSegment::Line { start_mm, end_mm } => line(turn(start_mm), turn(end_mm)),
+        ProfileSegment::CircularArc {
+            start_mm,
+            end_mm,
+            center_mm,
+            clockwise,
+        } => ProfileSegment::CircularArc {
+            start_mm: turn(start_mm),
+            end_mm: turn(end_mm),
+            center_mm: turn(center_mm),
+            clockwise,
+        },
+        other => other,
+    }
+}
+
+/// The worktop with all its profiles drawn turned by `degrees` in the plane
+/// it is drawn on, as a worktop along a wall that is not square is.
+fn turned_worktop_document(transform: impl Fn(f64) -> Transform, degrees: f64) -> DocumentStore {
+    let profile = |id, name: &str, segments: Vec<ProfileSegment>| CanonicalCommand::CreateFeature {
         id,
         definition_id: GRAPH_DEFINITION,
         name: name.to_owned(),
         kind: FeatureKind::Profile {
-            segments,
+            segments: segments
+                .into_iter()
+                .map(|segment| turned(segment, degrees))
+                .collect(),
             closed: true,
         },
     };
@@ -318,6 +348,40 @@ fn a_worktop_is_one_svg_of_its_top_face_with_its_cut_types_and_depths() {
             "{name} is not in the package"
         );
     }
+}
+
+/// A worktop drawn at a slant, along a wall that is not square, is laid out
+/// along its own edges: its sheet and reported size are 600 x 400, not the
+/// slanted box around it, and its cuts keep their places on it (operator
+/// kitchen 2026-11-28: worktops 0.54 degrees off the axes).
+#[test]
+fn a_worktop_drawn_at_a_slant_is_laid_out_along_its_own_edges() {
+    let (snapshot, projection) = exact_graph_document_fabrication_projection(
+        turned_worktop_document(upright, 3.0),
+        "shaper-slanted-worktop-result",
+        POCKET_CUT,
+    );
+    let export = projection.shaper_origin_svgs(&snapshot).unwrap();
+    assert!(export.not_cut.is_empty(), "{:?}", export.not_cut);
+    assert_eq!(export.files.len(), 1);
+    let top = std::str::from_utf8(&export.files[0].svg).unwrap();
+    assert!(
+        top.contains("width=\"600mm\" height=\"400mm\" viewBox=\"0 0 600 400\""),
+        "{top}"
+    );
+    let top_shapes = shapes(top);
+    assert_eq!(top_shapes.len(), 4, "{top_shapes:?}");
+    shape(&top_shapes, "outside", [0.0, 0.0, 600.0, 400.0]);
+    shape(&top_shapes, "inside", [100.0, 150.0, 300.0, 300.0]);
+    shape(&top_shapes, "inside", [440.0, 190.0, 460.0, 210.0]);
+    shape(&top_shapes, "pocket", [400.0, 300.0, 500.0, 350.0]);
+    assert!(
+        export
+            .report()
+            .contains("01 Worktop, 2 pieces, 600 x 400 x 18 mm"),
+        "{}",
+        export.report()
+    );
 }
 
 /// The face turned up in the model is face A: a worktop placed upside down

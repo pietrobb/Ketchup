@@ -426,9 +426,16 @@ impl FaceLayout {
         else {
             return Err(LayoutRefusal::Invalid);
         };
-        let [minimum, maximum] = profile_bounds(cross_section).ok_or(LayoutRefusal::Invalid)?;
         let drawn_on_face = *length_mm
             <= cross_section_width_mm.min(*cross_section_height_mm) + DEFAULT_LINEAR_TOLERANCE_MM;
+        let squared;
+        let (frame, cross_section) = if drawn_on_face {
+            squared = along_longest_edge(frame, cross_section);
+            (&squared.0, squared.1.as_slice())
+        } else {
+            (frame, &cross_section[..])
+        };
+        let [minimum, maximum] = profile_bounds(cross_section).ok_or(LayoutRefusal::Invalid)?;
         let squared_side = !drawn_on_face
             && cross_section
                 .iter()
@@ -756,6 +763,63 @@ impl FaceLayout {
         data.push_str(" Z");
         data
     }
+}
+
+/// `frame` and `cross_section` turned about the frame normal, by at most a
+/// quarter turn either way, so the longest straight edge of the outline runs
+/// along an axis: a part drawn at a slant in the model (a worktop along a
+/// wall that is not square) is laid out along its own edges, and its sheet
+/// and reported size are the part's size (operator kitchen 2026-11-28).
+fn along_longest_edge(
+    frame: &GeneralMachiningFrame,
+    cross_section: &[GeneralMachiningSegment],
+) -> (GeneralMachiningFrame, Vec<GeneralMachiningSegment>) {
+    let longest = cross_section
+        .iter()
+        .filter_map(|segment| match *segment {
+            GeneralMachiningSegment::Line { start_mm, end_mm } => {
+                Some([end_mm[0] - start_mm[0], end_mm[1] - start_mm[1]])
+            }
+            GeneralMachiningSegment::CircularArc { .. } => None,
+        })
+        .max_by(|left, right| left[0].hypot(left[1]).total_cmp(&right[0].hypot(right[1])));
+    let Some([du, dv]) = longest else {
+        return (*frame, cross_section.to_vec());
+    };
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let angle = dv.atan2(du);
+    let turn = angle - (angle / quarter).round() * quarter;
+    if turn.abs() <= f64::EPSILON {
+        return (*frame, cross_section.to_vec());
+    }
+    let (sin, cos) = turn.sin_cos();
+    let point = |[u, v]: [f64; 2]| [u * cos + v * sin, v * cos - u * sin];
+    let turned = GeneralMachiningFrame {
+        x_axis: std::array::from_fn(|i| frame.x_axis[i] * cos + frame.y_axis[i] * sin),
+        y_axis: std::array::from_fn(|i| frame.y_axis[i] * cos - frame.x_axis[i] * sin),
+        ..*frame
+    };
+    let segments = cross_section
+        .iter()
+        .map(|segment| match *segment {
+            GeneralMachiningSegment::Line { start_mm, end_mm } => GeneralMachiningSegment::Line {
+                start_mm: point(start_mm),
+                end_mm: point(end_mm),
+            },
+            GeneralMachiningSegment::CircularArc {
+                start_mm,
+                end_mm,
+                center_mm,
+                clockwise,
+            } => GeneralMachiningSegment::CircularArc {
+                start_mm: point(start_mm),
+                end_mm: point(end_mm),
+                center_mm: point(center_mm),
+                clockwise,
+            },
+        })
+        .collect();
+    (turned, segments)
 }
 
 fn distance(left: [f64; 2], right: [f64; 2]) -> f64 {
