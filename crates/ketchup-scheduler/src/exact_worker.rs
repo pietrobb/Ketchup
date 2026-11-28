@@ -9,8 +9,8 @@ use crate::{
     CamSimulationWireCollision, CamSimulationWireEvidence, CamSimulationWireRequest,
     EXACT_VOLUME_MESH_WIRE_SCHEMA_V1, ExactVolumeMeshWireOptions,
     MAX_EXACT_BREP_GRAPH_IMPORTED_SOURCES, StepAssemblyManifest, StepXdeRejectedPart,
-    StepXdeRejectedShape, StepXdeWorkerEvidence, StepXdeWorkerNode, StepXdeWorkerPart,
-    WorkerExactBRepGraphEdgeEvidence, WorkerExactBRepGraphFaceEvidence, WorkerExactBRepGraphResult,
+    StepXdeWorkerEvidence, StepXdeWorkerNode, StepXdeWorkerPart, WorkerExactBRepGraphEdgeEvidence,
+    WorkerExactBRepGraphFaceEvidence, WorkerExactBRepGraphResult,
     WorkerExactVolumeBoundaryTriangle, WorkerExactVolumeMesh,
 };
 use ketchup_exact::naming::{NamedBoolean, NamedSegment, valid_name};
@@ -3696,7 +3696,7 @@ mod tests {
         assert!(evidence.parts[1].rejected_shapes.is_empty());
         assert_eq!(
             evidence.parts[2].rejected_shapes,
-            [StepXdeRejectedShape {
+            [crate::StepXdeRejectedShape {
                 ordinal: 1,
                 kind: "solid".to_owned(),
                 source_entity: Some(1756),
