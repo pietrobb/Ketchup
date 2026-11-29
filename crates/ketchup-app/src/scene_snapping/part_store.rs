@@ -270,9 +270,30 @@ fn dispatch(parts: &Arc<Mutex<Parts>>, store: &mut Parts) {
     let jobs = take_waiting(store);
     if !jobs.is_empty() {
         let parts = Arc::clone(parts);
-        std::thread::spawn(move || build_all(&parts, jobs));
+        std::thread::spawn(move || {
+            lower_priority();
+            build_all(&parts, jobs);
+        });
     }
 }
+
+/// Lets the frames drawn while snaps build go first: right after an edit the
+/// build overlaps the redraw of the edited part, and on a busy machine the
+/// first frame after the edit waited several ms for it (SI-8 A/B 2026-11-29).
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn lower_priority() {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST,
+    };
+    // SAFETY: `GetCurrentThread` is a pseudo handle to the calling thread,
+    // and `SetThreadPriority` only changes how that thread is scheduled.
+    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
+}
+
+/// Elsewhere there is no per-thread priority that works everywhere, so it stays.
+#[cfg(not(windows))]
+fn lower_priority() {}
 
 /// The waiting parts with no build of them running, now running.
 fn take_waiting(store: &mut Parts) -> Vec<(PartSlot, Job)> {
@@ -344,7 +365,10 @@ fn build_all(parts: &Arc<Mutex<Parts>>, mut jobs: Vec<(PartSlot, Job)>) {
     };
     std::thread::scope(|scope| {
         for _ in 1..threads {
-            scope.spawn(build_next);
+            scope.spawn(|| {
+                lower_priority();
+                build_next();
+            });
         }
         build_next();
     });
@@ -428,6 +452,27 @@ mod tests {
     use ketchup_model::document::OccurrenceId;
     use ketchup_model::exact_product::ExactFaceRole;
     use std::collections::BTreeSet;
+
+    /// A thread building snaps gives way to the one drawing frames.
+    #[cfg(windows)]
+    #[test]
+    #[allow(unsafe_code)]
+    fn build_threads_run_below_the_frames() {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_LOWEST,
+        };
+        // SAFETY: both only read the calling thread's scheduling priority.
+        let priority = || unsafe { GetThreadPriority(GetCurrentThread()) };
+        let (normal, lowered) = std::thread::spawn(move || {
+            let normal = priority();
+            lower_priority();
+            (normal, priority())
+        })
+        .join()
+        .expect("the thread runs");
+        assert!(normal > THREAD_PRIORITY_LOWEST);
+        assert_eq!(lowered, THREAD_PRIORITY_LOWEST);
+    }
 
     /// The default box as a body of occurrence 1 placed by `transform`. Its
     /// package has no B-rep edges, so every edge of its mesh gets an
