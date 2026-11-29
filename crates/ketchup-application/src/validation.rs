@@ -3360,14 +3360,11 @@ pub use crate::collision::{
 
 /// Connections through which a supported part carries another: verified
 /// physical pin joints (board to board, and every pin seated in the joint
-/// to both boards), fixed and revolute assembly joints, and the program's
-/// joints (`joint()`, `dowels()`, `hinge()`) whose parts the exact pass
-/// measured within the joint's gap. Prismatic and helical joints are left
-/// out because they may move along gravity.
+/// to both boards) plus fixed and revolute assembly joints. Prismatic and
+/// helical joints are left out because they may move along gravity.
 fn gravity_rigid_connections(
     snapshot: &Snapshot,
     participants: &[GravitySupportParticipant],
-    joined: &[[InstancePath; 2]],
 ) -> Vec<(InstancePath, InstancePath)> {
     const PIN_SEAT_TOLERANCE_MM: f64 = 0.01;
     let bodies_of = |occurrence: OccurrenceId| {
@@ -3432,22 +3429,6 @@ fn gravity_rigid_connections(
             }
             for board in bodies_of(*first).chain(bodies_of(*second)) {
                 connections.push((pin.clone(), board.clone()));
-            }
-        }
-    }
-    let bodies_at = |path: &InstancePath| -> Vec<InstancePath> {
-        participants
-            .iter()
-            .map(|participant| participant.body.instance_path())
-            .filter(|body| *body == path)
-            .cloned()
-            .collect()
-    };
-    for [first, second] in joined {
-        let rights = bodies_at(second);
-        for left in bodies_at(first) {
-            for right in &rights {
-                connections.push((left.clone(), right.clone()));
             }
         }
     }
@@ -3690,13 +3671,8 @@ pub(crate) fn assistant_validation_context_base(
             GravitySupportInput::new(gravity_participants.clone(), vector_m_s2).ok()
         })
         .map(|input| {
-            exact_gravity_contacts
-                .bind(input)
-                .with_rigid_connections(gravity_rigid_connections(
-                    snapshot,
-                    &gravity_participants,
-                    exact_gravity_contacts.joined(),
-                ))
+            let rigid = gravity_rigid_connections(snapshot, &gravity_participants);
+            crate::gravity_program_joints::bind(exact_gravity_contacts, input, rigid)
         });
     // Collision coverage and BRep evidence are independent of the bounded
     // envelope participants used by the remaining structural validators.
