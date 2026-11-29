@@ -26,8 +26,11 @@ pub(crate) use part_store::SnapPartStore;
 /// Exact parts missing from the part store with at least this many
 /// triangles together build their snaps on other threads: on a 19-part,
 /// 655k-triangle import the build took ~0.7 s, and the first hover frame
-/// waited for it.
-pub(super) const BACKGROUND_SNAP_TRIANGLES: usize = 20_000;
+/// waited for it. Mid-size parts go too: turning three parts of 10-19k
+/// triangles together built them on the hover frame, which took about
+/// three times as long as without the part store. A build below this
+/// takes a few milliseconds.
+pub(super) const BACKGROUND_SNAP_TRIANGLES: usize = 2_000;
 
 /// The snap geometry of one interaction cache: the scene's profiles and
 /// mesh bodies, built on first use, and each exact part's, from the part

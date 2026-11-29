@@ -2,6 +2,8 @@
 //! and across moves; only an edited part builds its snaps again.
 
 use super::*;
+use crate::scene_snapping::BACKGROUND_SNAP_TRIANGLES;
+use ketchup_model::exact_product::ExactBodyPackage;
 
 const SECOND: DefinitionId = DefinitionId(100);
 const SECOND_BODY: FeatureId = FeatureId(102);
@@ -27,6 +29,19 @@ fn snaps(app: &KetchupApp, pointers: &[Pos2]) -> Vec<Option<SnapResult>> {
 /// The current revision's exact packages of `bodies`, as an evaluation
 /// publishes them.
 fn install(app: &mut KetchupApp, bodies: &[(DefinitionId, FeatureId)]) {
+    install_with_mid(app, bodies, None);
+}
+
+/// Triangles of a mid-size part: under the 20,000 that alone once built a
+/// part's snaps on other threads, like the reference import's 5,828.
+const MID_TRIANGLES: usize = 6_000;
+
+/// As `install`, with the mesh of `mid`'s body mid-size.
+fn install_with_mid(
+    app: &mut KetchupApp,
+    bodies: &[(DefinitionId, FeatureId)],
+    mid: Option<FeatureId>,
+) {
     let snapshot = app.document.current();
     app.exact.results.clear();
     for (definition, body) in bodies {
@@ -42,11 +57,28 @@ fn install(app: &mut KetchupApp, bodies: &[(DefinitionId, FeatureId)]) {
             ],
         )
         .expect("a box compiles to an exact graph");
+        let package = if mid == Some(*body) {
+            mid_size(package)
+        } else {
+            package
+        };
         app.exact
             .results
             .insert_current(&snapshot, Arc::new(package))
             .unwrap();
     }
+}
+
+/// `package` with its triangles repeated to `MID_TRIANGLES`: the same snaps
+/// from a mid-size mesh.
+fn mid_size(package: ExactBodyPackage) -> ExactBodyPackage {
+    let ExactBodyPackage::Graph(mut graph) = package else {
+        panic!("a box package is a graph package");
+    };
+    let times = MID_TRIANGLES.div_ceil(graph.triangles.len());
+    graph.triangles = graph.triangles.repeat(times).into();
+    graph.triangle_face_ordinals = graph.triangle_face_ordinals.repeat(times).into();
+    ExactBodyPackage::Graph(graph)
 }
 
 /// Snaps the store has, after it is emptied, built from scratch.
@@ -271,5 +303,59 @@ fn quick_edits_of_a_part_build_its_snaps_once_for_the_last_edit() {
         last,
         rebuilt(&app, &pointers),
         "the snaps are the last edit's"
+    );
+}
+
+/// An edited part of a few thousand triangles builds its snaps on another
+/// thread, not on the hover frame: hovers during the build build none, and
+/// once it is done they snap to the edited part as a build from scratch
+/// does.
+#[test]
+fn an_edited_mid_size_part_builds_its_snaps_on_another_thread() {
+    assert!((BACKGROUND_SNAP_TRIANGLES..20_000).contains(&MID_TRIANGLES));
+    let mut app = two_boxes();
+    install_with_mid(&mut app, &BODIES, Some(SECOND_BODY));
+    let pointers = pointers();
+    app.active_tool = ActiveTool::Line;
+    app.wait_for_scene_snaps();
+    let first = snaps(&app, &pointers);
+    assert_eq!(app.hover.snap_parts.started(), (2, 2));
+
+    app.hover.snap_parts.hold_builds();
+    let built = app.hover.snap_parts.built_elsewhere();
+    assert!(
+        app.apply_batch_with_work_recovery(&CommandBatch::new(vec![
+            CanonicalCommand::SetFeatureDimension {
+                id: SECOND_BODY,
+                dimension: Dimension::from_decimal("30").unwrap(),
+            },
+        ]))
+        .is_ok()
+    );
+    install_with_mid(&mut app, &BODIES, Some(SECOND_BODY));
+    app.start_scene_part_snaps();
+    assert_eq!(
+        app.hover.snap_parts.started(),
+        (3, 3),
+        "publishing the edit starts building the edited part's snaps on another thread"
+    );
+    snaps(&app, &pointers);
+    assert_eq!(
+        app.hover.snap_parts.started(),
+        (3, 3),
+        "hovers during the build build no part's snaps"
+    );
+    assert_eq!(app.hover.snap_parts.built_elsewhere(), built);
+
+    app.hover.snap_parts.run_held_builds();
+    assert_eq!(app.hover.snap_parts.built_elsewhere(), built + 1);
+    let edited = snaps(&app, &pointers);
+    assert_eq!(app.hover.snap_parts.started(), (3, 3));
+    assert_ne!(edited, first, "the taller box snaps elsewhere");
+    app.hover.background_snap_triangles = usize::MAX;
+    assert_eq!(
+        edited,
+        rebuilt(&app, &pointers),
+        "once built, the edited part's snaps are the ones built from scratch"
     );
 }
