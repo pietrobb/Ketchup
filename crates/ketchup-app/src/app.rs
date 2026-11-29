@@ -93,6 +93,7 @@ mod scale_grips;
 #[cfg(test)]
 #[path = "app/scene_tabs_tests.rs"]
 mod scene_tabs_tests;
+mod screen_projector;
 mod section;
 mod selection;
 mod shaper_export;

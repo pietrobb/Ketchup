@@ -384,6 +384,7 @@ mod import_framing;
 mod interchange;
 mod mirrored_drawing;
 mod organization;
+mod render_plan_reuse;
 mod scale_feature;
 mod scaled_placement;
 mod shaper_export;

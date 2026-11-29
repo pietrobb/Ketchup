@@ -108,6 +108,7 @@ impl KetchupApp {
         self.hover.overlap_index = 0;
         self.hover.pointer = None;
         self.hover.projection_cache.get_mut().take();
+        self.hover.exact_projection_cache.get_mut().take();
         self.gesture.drag.close::<ZoomWindowDrag>();
         self.active_tool = ActiveTool::Select;
         self.side_effect_receipts.clear();

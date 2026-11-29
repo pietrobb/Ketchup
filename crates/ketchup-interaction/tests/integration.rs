@@ -3,6 +3,7 @@
 
 mod bvh_and_broad_phase;
 mod canonical_projection;
+mod exact_pick_triangle_index;
 mod picking_snapping_and_locales;
 
 #[path = "../../ketchup-model/tests/support/integration_support.rs"]

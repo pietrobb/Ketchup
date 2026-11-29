@@ -115,6 +115,15 @@ pub const CONTACT_FIT_MM: f64 = 0.01;
 /// exact surface, so only rounding separates them.
 pub const PICK_MATCH_MM: f64 = 0.001;
 
+/// Growth of the box a pointer pick's triangle tree puts around each display triangle, as a
+/// share of the triangle's largest extent, on top of [`PICK_TRIANGLE_BOX_MARGIN_MM`]. Far
+/// more than the rounding by which the triangle test lets a hit lie outside its triangle,
+/// so the tree never drops a hit a scan of every triangle reports.
+pub const PICK_TRIANGLE_BOX_MARGIN_SHARE: f64 = 1.0e-4;
+/// The part of [`PICK_TRIANGLE_BOX_MARGIN_SHARE`]'s growth that does not scale with the
+/// triangle, in mm, so a sliver triangle's box is not flat.
+pub const PICK_TRIANGLE_BOX_MARGIN_MM: f64 = 1.0e-6;
+
 /// Distance within which a control point lies at the `from_mm` a move expects, in mm: a
 /// position copied with fewer digits than it has still names its point (R1120ac-EXA-900).
 /// Never more than [`CONTROL_POINT_MATCH_SHARE`] of the shortest distance between

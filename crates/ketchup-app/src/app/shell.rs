@@ -199,6 +199,8 @@ impl KetchupApp {
                 alt_choice: false,
                 pointer: None,
                 projection_cache: RefCell::new(None),
+                background_snap_triangles: scene_snapping::BACKGROUND_SNAP_TRIANGLES,
+                exact_projection_cache: RefCell::new(None),
                 presses: [None, None],
                 press_points: [None, None],
             },

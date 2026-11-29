@@ -80,14 +80,6 @@ impl KetchupApp {
             && self.instanced_scene_triangle_count() <= TRANSLUCENT_TRIANGLE_LIMIT
     }
 
-    pub(crate) fn exact_projection(&self, snapshot: &Snapshot) -> ExactInteractionProjection {
-        ExactInteractionProjection::from_snapshot(
-            snapshot,
-            self.exact_results_for_snapshot(snapshot)
-                .unwrap_or(&self.exact.results),
-        )
-    }
-
     pub(crate) fn topology_projection(&self, snapshot: &Snapshot) -> ExactInteractionProjection {
         ExactInteractionProjection::from_snapshot(
             snapshot,
@@ -129,12 +121,12 @@ impl KetchupApp {
                 .map(|occurrence| occurrence.instance_path)
                 .collect::<BTreeSet<_>>();
             let canonical = CanonicalInteractionProjection::from_snapshot(snapshot);
-            let combined = self.interaction_exact_registry(snapshot);
-            let exact_results = &combined;
+            let exact_results = &self.interaction_exact_registry(snapshot);
             let exact =
                 ExactInteractionProjection::from_snapshot_where(snapshot, exact_results, |path| {
                     active_context_paths.contains(path)
-                });
+                })
+                .with_triangle_index();
             let mesh = MeshInteractionProjection::from_snapshot_where(snapshot, |path| {
                 active_context_paths.contains(path) && !exact.contains_occurrence(path)
             });
@@ -170,7 +162,11 @@ impl KetchupApp {
                     proxies,
                     render_boxes: std::cell::OnceCell::new(),
                     frame_bounds: std::cell::OnceCell::new(),
-                    snap_geometry: std::cell::OnceCell::new(),
+                    snap_geometry: scene_snapping::SnapGeometrySlot::new(
+                        snapshot,
+                        exact_results,
+                        self.hover.background_snap_triangles,
+                    ),
                 });
             }
         }
@@ -2991,40 +2987,46 @@ impl KetchupApp {
                         .copied()
                 })
                 .unwrap_or(occurrence.canonical_world_transform);
-            let overlay_edges = self.overlay_feature_edges(
-                occurrence.body.definition_id,
-                &format!("exact:{}", package.result_fingerprint()),
-                || {
-                    (
-                        package
-                            .vertices()
-                            .iter()
-                            .map(|vertex| vertex.position_mm.map(|value| value as f32))
-                            .collect(),
-                        package
-                            .triangles()
-                            .iter()
-                            .map(|triangle| triangle.vertex_indices)
-                            .collect(),
-                        package
-                            .triangles()
-                            .iter()
-                            .map(|triangle| triangle.face_role)
-                            .collect(),
+            // The render plan already derived the edges of a part it draws.
+            let overlay_edges = self
+                .render
+                .cache
+                .exact_overlay_edges(&package)
+                .unwrap_or_else(|| {
+                    self.overlay_feature_edges(
+                        occurrence.body.definition_id,
+                        &format!("exact:{}", package.result_fingerprint()),
+                        || {
+                            (
+                                package
+                                    .vertices()
+                                    .iter()
+                                    .map(|vertex| vertex.position_mm.map(|value| value as f32))
+                                    .collect(),
+                                package
+                                    .triangles()
+                                    .iter()
+                                    .map(|triangle| triangle.vertex_indices)
+                                    .collect(),
+                                package
+                                    .triangles()
+                                    .iter()
+                                    .map(|triangle| triangle.face_role)
+                                    .collect(),
+                            )
+                        },
                     )
-                },
-            );
+                });
+            let vertices = self.overlay_vertices(&package, transform, rect);
+            let world_mm = |index: u32| vertices.world_mm[index as usize];
             for (edge, uses) in overlay_edges.iter() {
-                let Some(points_mm) = self.section_edge(edge.map(|index| {
-                    let position = package.vertices()[index as usize].position_mm;
-                    transform_model_point(
-                        transform,
-                        Vec3::new(position[0], position[1], position[2]),
-                    )
-                })) else {
+                let Some(points_mm) = self.section_edge(edge.map(world_mm)) else {
                     continue;
                 };
-                let points = points_mm.map(|point| self.project(point, rect));
+                let points = match &vertices.screen {
+                    Some(screen) => edge.map(|index| screen[index as usize]),
+                    None => points_mm.map(|point| self.project(point, rect)),
+                };
                 let mut elements = Vec::new();
                 for triangle in uses
                     .iter()
@@ -3034,14 +3036,9 @@ impl KetchupApp {
                         .face_role
                         .and_then(exact_face_element)
                         .unwrap_or_else(|| {
-                            let points_mm = triangle.vertex_indices.map(|index| {
-                                let position = package.vertices()[index as usize].position_mm;
-                                transform_model_point(
-                                    transform,
-                                    Vec3::new(position[0], position[1], position[2]),
-                                )
-                            });
-                            face_element_from_normal(triangle_normal(points_mm))
+                            face_element_from_normal(triangle_normal(
+                                triangle.vertex_indices.map(world_mm),
+                            ))
                         });
                     if !elements.contains(&element) {
                         elements.push(element);
@@ -3067,13 +3064,7 @@ impl KetchupApp {
             let face_ordinals = planar_push_pull::canonical_face_ordinals(&package);
             let draft_colors = self.draft_face_colors(&package);
             for (triangle_index, triangle) in package.triangles().iter().enumerate() {
-                let points_mm = triangle.vertex_indices.map(|index| {
-                    let position = package.vertices()[index as usize].position_mm;
-                    transform_model_point(
-                        transform,
-                        Vec3::new(position[0], position[1], position[2]),
-                    )
-                });
+                let points_mm = triangle.vertex_indices.map(world_mm);
                 let normal = triangle_normal(points_mm);
                 let element = planar_push_pull::triangle_element(
                     &package,
@@ -3087,12 +3078,38 @@ impl KetchupApp {
                             && hovered.instance_path == occurrence.instance_path
                             && hovered.element == element
                     });
+                // An overlay-only face is painted by `paint_face_feedback` only
+                // when hovered, primary-selected or dimmed out of context;
+                // clipping every other triangle of a hovered 18k-face part cost
+                // ~9 ms per hover frame.
+                if !needs_cpu_fill
+                    && !hovered
+                    && (previewed
+                        || !(out_of_context && !self.selection.edit_context.is_empty())
+                            && !self.selection.primary.as_ref().is_some_and(|primary| {
+                                primary.definition_id == occurrence.body.definition_id
+                                    && primary.instance_path == occurrence.instance_path
+                                    && primary.element == element
+                            }))
+                {
+                    continue;
+                }
                 let front = point_depth(normal, forward) < -ROUNDING;
                 if !front && !hovered && !self.paints_back_faces() {
                     continue;
                 }
-                let Some(polygon) = self.section_polygon(&points_mm, rect) else {
-                    continue;
+                let polygon = match &vertices.screen {
+                    Some(screen) => {
+                        let corners = triangle.vertex_indices.map(|index| screen[index as usize]);
+                        if !projected_polygon_has_area(&corners) {
+                            continue;
+                        }
+                        ProjectedPolygon::Triangle(corners)
+                    }
+                    None => match self.section_polygon(&points_mm, rect) {
+                        Some(polygon) => polygon,
+                        None => continue,
+                    },
                 };
                 if needs_cpu_fill || needs_cpu_overlay {
                     (if needs_cpu_fill {
@@ -4364,27 +4381,7 @@ impl KetchupApp {
     }
 
     pub(crate) fn project(&self, point: Vec3, rect: Rect) -> Pos2 {
-        let (right, up, forward) = self.camera_basis();
-        let centered = point - self.camera_target();
-        let view_x = dot(centered, right);
-        let view_y = dot(centered, up);
-        let scale = match self.camera.projection_mode {
-            ProjectionMode::Parallel => self.view_scale(rect),
-            ProjectionMode::Perspective => {
-                // Depth measured from the eye. Points at or behind the eye have
-                // no on-screen position, so they are clamped to a sliver in
-                // front of it rather than folded through the origin.
-                let depth =
-                    (self.camera_distance() + dot(centered, forward)).max(PERSPECTIVE_NEAR_MM);
-                self.camera_focal(rect) / depth
-            }
-        };
-        // Summed in double precision: far from the origin the pan and the projected point
-        // are both large and cancel.
-        Pos2::new(
-            (f64::from(rect.center().x) + f64::from(self.camera.pan.x) + view_x * scale) as f32,
-            (f64::from(rect.center().y) + f64::from(self.camera.pan.y) - view_y * scale) as f32,
-        )
+        self.screen_projector(rect).project(point)
     }
 
     /// Clip a long world-space line at the eye plane before projecting it.

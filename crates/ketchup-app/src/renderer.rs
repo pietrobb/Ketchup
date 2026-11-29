@@ -7,7 +7,7 @@ use ketchup_model::document::{
     DefinitionId, DocumentId, FeatureId, FeatureKind, InstancePath, Snapshot, Transform,
 };
 use ketchup_model::document::{MeshImage, MeshLook};
-use ketchup_model::exact_product::{ExactBodyPackage, ExactResultRegistry};
+use ketchup_model::exact_product::{ExactBodyPackage, ExactResultKey, ExactResultRegistry};
 use ketchup_model::persistence::Blobs;
 use ketchup_rejection::{Reason, dropped};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,6 +29,8 @@ pub struct RenderCacheStats {
     pub geometry_entries: usize,
     pub geometry_hits: u64,
     pub geometry_misses: u64,
+    /// How many times a definition's geometries were built from its meshes.
+    pub geometry_builds: u64,
 }
 
 #[derive(Default)]
@@ -44,8 +46,54 @@ pub struct DerivedRenderCache {
     /// Set when the cache goes with its document: the thread decodes none of the
     /// pictures still queued.
     cancelled: Arc<AtomicBool>,
+    /// The geometries each definition's exact packages were built into, by what they
+    /// were built from: an edit elsewhere rebinds the packages to the new revision
+    /// and their meshes stay, so the plan reuses them without building them again.
+    exact_definitions: BTreeMap<DefinitionId, (ExactGeometryKey, Vec<String>)>,
+    /// The feature edges of the exact packages those geometries were built from, for
+    /// the overlay of a hovered or selected part: it needs not derive them again.
+    exact_edges: BTreeMap<ExactResultKey, OverlayEdgeTriangles>,
     hits: u64,
     misses: u64,
+    builds: u64,
+}
+
+/// What the geometries of a definition's exact packages are built from, the revision
+/// they are bound to aside.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ExactGeometryKey {
+    packages: Vec<ExactResultKey>,
+    face_colored: bool,
+    lines: Vec<[[u32; 3]; 2]>,
+}
+
+impl ExactGeometryKey {
+    fn new(
+        packages: &[&Arc<ExactBodyPackage>],
+        face_colored: bool,
+        lines: &[[[f32; 3]; 2]],
+    ) -> Self {
+        Self {
+            packages: packages
+                .iter()
+                .map(|package| exact_content_key(package))
+                .collect(),
+            face_colored,
+            lines: lines
+                .iter()
+                .map(|line| line.map(|point| point.map(f32::to_bits)))
+                .collect(),
+        }
+    }
+}
+
+/// What an exact package's mesh is made from, the revision it is bound to aside.
+fn exact_content_key(package: &ExactBodyPackage) -> ExactResultKey {
+    ExactResultKey {
+        source_revision: 0,
+        source_digest: String::new(),
+        ..package.result_key()
+    }
 }
 
 impl Drop for DerivedRenderCache {
@@ -104,6 +152,7 @@ impl DerivedRenderCache {
             geometry_entries: self.geometries.len(),
             geometry_hits: self.hits,
             geometry_misses: self.misses,
+            geometry_builds: self.builds,
         }
     }
 
@@ -211,6 +260,38 @@ impl DerivedRenderCache {
         self.decoder = Some(decoder);
         self.decoded = Some(decoded);
         Ok(())
+    }
+
+    /// The feature edges of `package`'s mesh, when the plan already derived them.
+    pub(crate) fn exact_overlay_edges(
+        &self,
+        package: &ExactBodyPackage,
+    ) -> Option<OverlayEdgeTriangles> {
+        self.exact_edges
+            .get(&exact_content_key(package))
+            .map(Arc::clone)
+    }
+
+    /// The geometries `definition_id`'s exact packages were last built into, while they
+    /// are still built from `key` and kept.
+    fn built_exact_geometries(
+        &mut self,
+        definition_id: DefinitionId,
+        key: &ExactGeometryKey,
+    ) -> Option<Vec<(String, Arc<RenderGeometry>)>> {
+        let (built_from, fingerprints) = self.exact_definitions.get(&definition_id)?;
+        if built_from != key {
+            return None;
+        }
+        let geometries = fingerprints
+            .iter()
+            .map(|fingerprint| {
+                let geometry = self.geometries.get(fingerprint)?;
+                Some((fingerprint.clone(), Arc::clone(geometry)))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        self.hits += u64::try_from(geometries.len()).unwrap_or(u64::MAX);
+        Some(geometries)
     }
 
     fn geometry(&mut self, source: GeometrySource, blobs: &Blobs) -> Arc<RenderGeometry> {
@@ -462,28 +543,51 @@ impl InstancedRenderPlan {
             if let std::collections::btree_map::Entry::Vacant(entry) =
                 definition_geometries.entry(definition_id)
             {
-                let sources = geometry_sources(
-                    snapshot,
-                    exact_by_definition
-                        .get(&definition_id)
-                        .map_or(&[][..], Vec::as_slice),
-                    definition_id,
-                    lines.get(&definition_id).map_or(&[][..], Vec::as_slice),
-                    face_colors,
-                );
-                if sources.is_empty() {
-                    continue;
-                }
-                entry.insert(
-                    sources
+                let packages = exact_by_definition
+                    .get(&definition_id)
+                    .map_or(&[][..], Vec::as_slice);
+                let lines = lines.get(&definition_id).map_or(&[][..], Vec::as_slice);
+                let key = (!packages.is_empty())
+                    .then(|| ExactGeometryKey::new(packages, face_colors.is_some(), lines));
+                let built = key
+                    .as_ref()
+                    .and_then(|key| cache.built_exact_geometries(definition_id, key));
+                if let Some(geometries) = built {
+                    entry.insert(geometries);
+                } else {
+                    let sources =
+                        geometry_sources(snapshot, packages, definition_id, lines, face_colors);
+                    if sources.is_empty() {
+                        continue;
+                    }
+                    cache.builds += 1;
+                    if key.is_some() {
+                        for (package, source) in packages.iter().zip(&sources) {
+                            cache.exact_edges.insert(
+                                exact_content_key(package),
+                                Arc::clone(&source.edge_triangles),
+                            );
+                        }
+                    }
+                    let geometries = sources
                         .into_iter()
                         .map(|source| {
                             let fingerprint = source.fingerprint.clone();
                             let geometry = cache.geometry(source, blobs);
                             (fingerprint, geometry)
                         })
-                        .collect(),
-                );
+                        .collect::<Vec<_>>();
+                    if let Some(key) = key {
+                        let fingerprints = geometries
+                            .iter()
+                            .map(|(_, geometry)| geometry.fingerprint().to_owned())
+                            .collect();
+                        cache
+                            .exact_definitions
+                            .insert(definition_id, (key, fingerprints));
+                    }
+                    entry.insert(geometries);
+                }
             }
             let Some(geometries) = definition_geometries.get(&definition_id) else {
                 continue;
@@ -513,6 +617,18 @@ impl InstancedRenderPlan {
             batches
                 .iter()
                 .any(|batch| batch.geometry.fingerprint() == fingerprint)
+        });
+        let geometries = &cache.geometries;
+        cache.exact_definitions.retain(|_, (_, fingerprints)| {
+            fingerprints
+                .iter()
+                .all(|fingerprint| geometries.contains_key(fingerprint))
+        });
+        let built = &cache.exact_definitions;
+        cache.exact_edges.retain(|package, _| {
+            built
+                .values()
+                .any(|(built_from, _)| built_from.packages.contains(package))
         });
         let shown = cache
             .geometries
@@ -631,7 +747,12 @@ struct GeometrySource {
     edge_vertices: Vec<EdgeVertex>,
     /// The picture its triangles show, decoded only when the geometry is not cached.
     picture: Option<MeshImage>,
+    /// Its feature edges, each with the triangles that use it.
+    edge_triangles: OverlayEdgeTriangles,
 }
+
+/// Feature edges, each with the triangles that use it, as overlay painting names them.
+pub(crate) type OverlayEdgeTriangles = Arc<Vec<([u32; 2], Vec<u32>)>>;
 
 pub(crate) type PlanarProfileMesh = (Vec<[f64; 3]>, Vec<[u32; 3]>);
 
@@ -840,6 +961,7 @@ pub(crate) fn extrude_planar_profile_mesh_along(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn feature_edges<G: Copy + Ord>(
     positions: &[[f32; 3]],
     triangles: &[[u32; 3]],
@@ -912,7 +1034,8 @@ fn build_render_geometry<G: Copy + Ord>(
     triangle_colors: &[Option<[u8; 3]>],
     lines: &[[[f32; 3]; 2]],
 ) -> GeometrySource {
-    let feature_edges = feature_edges(positions, triangles, face_groups);
+    let edge_triangles = Arc::new(feature_edge_triangles(positions, triangles, face_groups));
+    let feature_edges = edge_triangles.iter().map(|(edge, _)| *edge).collect();
     let face_normals = triangles
         .iter()
         .map(|triangle| triangle_normal(positions, *triangle))
@@ -964,6 +1087,7 @@ fn build_render_geometry<G: Copy + Ord>(
         indices,
         edge_vertices,
         picture: None,
+        edge_triangles,
     }
 }
 
@@ -1000,6 +1124,7 @@ fn split_by_picture(geometry: GeometrySource, look: &MeshLook, kind: &str) -> Ve
         groups.entry(image).or_default().extend_from_slice(triangle);
     }
     let mut edge_vertices = geometry.edge_vertices;
+    let edge_triangles = geometry.edge_triangles;
     groups
         .into_iter()
         .map(|(image, vertices)| {
@@ -1016,6 +1141,7 @@ fn split_by_picture(geometry: GeometrySource, look: &MeshLook, kind: &str) -> Ve
                 indices,
                 edge_vertices,
                 picture,
+                edge_triangles: Arc::clone(&edge_triangles),
             }
         })
         .collect()

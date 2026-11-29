@@ -1163,7 +1163,7 @@ struct InteractionProjectionCache {
     proxies: ketchup_interaction::InteractionScene,
     render_boxes: std::cell::OnceCell<Vec<RenderBox>>,
     frame_bounds: std::cell::OnceCell<Vec<(Vec3, Vec3)>>,
-    snap_geometry: std::cell::OnceCell<scene_snapping::SceneSnapGeometry>,
+    snap_geometry: scene_snapping::SnapGeometrySlot,
 }
 
 /// A value typed while the program or an exact solid was still being
