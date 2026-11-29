@@ -37,6 +37,49 @@ impl ScreenProjector {
             (self.origin[1] - view_y * scale) as f32,
         )
     }
+
+    /// Every number the projection is made of, bit for bit.
+    pub(crate) fn bits(&self) -> [u64; 17] {
+        let [right, up, forward, target] =
+            [self.right, self.up, self.forward, self.target].map(|v| [v.x, v.y, v.z]);
+        let mut bits = [0; 17];
+        for (bit, value) in bits.iter_mut().zip(
+            right
+                .into_iter()
+                .chain(up)
+                .chain(forward)
+                .chain(target)
+                .chain([self.distance, self.scale])
+                .chain(self.origin),
+        ) {
+            *bit = value.to_bits();
+        }
+        bits[16] = u64::from(self.perspective);
+        bits
+    }
+
+    /// Screen bounds that contain the projection of the convex hull of
+    /// `points`, or `None` when part of it lies at or behind the eye (where the
+    /// projection is clamped and no longer convex).
+    pub(crate) fn hull_bounds(&self, points: &[Vec3]) -> Option<Rect> {
+        if self.perspective
+            && points.iter().any(|point| {
+                self.distance + dot(*point - self.target, self.forward) <= PERSPECTIVE_NEAR_MM
+            })
+        {
+            return None;
+        }
+        let mut bounds = Rect::NOTHING;
+        for point in points {
+            bounds.extend_with(self.project(*point));
+        }
+        Some(bounds)
+    }
+}
+
+/// A mesh's `u32` vertex or triangle index as a slice index.
+pub(crate) fn mesh_index(index: u32) -> usize {
+    usize::try_from(index).unwrap_or(usize::MAX)
 }
 
 /// One exact body's vertices for this frame's overlay. A large imported part
@@ -46,6 +89,32 @@ pub(crate) struct OverlayVertices {
     /// Screen positions, only while no section is open: a section clips each
     /// edge and triangle in the world first, and the clipped points are projected.
     pub(crate) screen: Option<Vec<Pos2>>,
+}
+
+impl OverlayVertices {
+    /// `package`'s vertices placed by `transform`, and projected by
+    /// `projector` when given.
+    pub(crate) fn new(
+        package: &ExactBodyPackage,
+        transform: Transform,
+        projector: Option<&ScreenProjector>,
+    ) -> Self {
+        let world_mm = package
+            .vertices()
+            .iter()
+            .map(|vertex| {
+                let [x, y, z] = vertex.position_mm;
+                transform_model_point(transform, Vec3::new(x, y, z))
+            })
+            .collect::<Vec<_>>();
+        let screen = projector.map(|projector| {
+            world_mm
+                .iter()
+                .map(|point| projector.project(*point))
+                .collect()
+        });
+        Self { world_mm, screen }
+    }
 }
 
 impl KetchupApp {
@@ -77,21 +146,11 @@ impl KetchupApp {
         transform: Transform,
         rect: Rect,
     ) -> OverlayVertices {
-        let world_mm = package
-            .vertices()
-            .iter()
-            .map(|vertex| {
-                let [x, y, z] = vertex.position_mm;
-                transform_model_point(transform, Vec3::new(x, y, z))
-            })
-            .collect::<Vec<_>>();
-        let screen = self.section.is_none().then(|| {
-            let projector = self.screen_projector(rect);
-            world_mm
-                .iter()
-                .map(|point| projector.project(*point))
-                .collect()
-        });
-        OverlayVertices { world_mm, screen }
+        let projector = self.screen_projector(rect);
+        OverlayVertices::new(
+            package,
+            transform,
+            self.section.is_none().then_some(&projector),
+        )
     }
 }

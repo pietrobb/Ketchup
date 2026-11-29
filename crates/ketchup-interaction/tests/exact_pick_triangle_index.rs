@@ -2,7 +2,7 @@
 //! scan of every triangle picks: the same parts, faces, points and distances,
 //! in the same order, including rays through shared edges and corners.
 
-use ketchup_interaction::exact_projection::ExactInteractionProjection;
+use ketchup_interaction::exact_projection::{ExactInteractionProjection, TriangleIndexStore};
 use ketchup_interaction::{Ray, Vec3};
 use ketchup_model::document::{
     BodyKind, CanonicalCommand, CommandBatch, DefinitionId, Dimension, DocumentStore, FeatureId,
@@ -99,8 +99,12 @@ fn assert_same_picks(
     rays: &[Ray],
 ) -> (usize, usize) {
     let scanned = ExactInteractionProjection::from_snapshot(snapshot, results);
-    let indexed =
-        ExactInteractionProjection::from_snapshot(snapshot, results).with_triangle_index();
+    let indexed = ExactInteractionProjection::from_snapshot(snapshot, results)
+        .with_triangle_index(&TriangleIndexStore::immediate());
+    assert_eq!(
+        indexed.indexed_occurrence_count(),
+        indexed.occurrence_count()
+    );
     let (mut hits, mut ties) = (0, 0);
     for round in 0..2 {
         for ray in rays {
@@ -131,6 +135,17 @@ fn imported(
     topology_counts: [u32; 5],
     placements: &[Transform],
 ) -> (Snapshot, ExactResultRegistry) {
+    let (document, results) = imported_document(mesh, bounds_mm, topology_counts, placements);
+    (document.current(), results)
+}
+
+/// [`imported`], with the document to edit further.
+fn imported_document(
+    mesh: &StepImportMesh,
+    bounds_mm: [[f64; 3]; 2],
+    topology_counts: [u32; 5],
+    placements: &[Transform],
+) -> (DocumentStore, ExactResultRegistry) {
     let source = format!(
         "triangle index fixture with {} triangles",
         mesh.triangles.len()
@@ -181,7 +196,7 @@ fn imported(
     let results =
         ExactResultRegistry::accept(&snapshot, [Arc::new(ExactBodyPackage::Imported(package))])
             .unwrap();
-    (snapshot, results)
+    (document, results)
 }
 
 /// Turned `degrees` about z, scaled by `scale` and moved by `offset`.
@@ -319,6 +334,165 @@ fn indexed_picks_on_a_placed_and_turned_sphere_match_the_full_scan() {
     );
     let (hits, _) = assert_same_picks(&snapshot, &results, &rays);
     assert!(hits * 3 > rays.len(), "{hits} of {} rays hit", rays.len());
+}
+
+/// A background store hands out indices before they are built: the picks
+/// scan meanwhile and are the same before, while and after the build, and a
+/// second projection of the same parts gets the built indices at once.
+#[test]
+fn background_indices_pick_like_the_full_scan_and_are_shared() {
+    let mesh = sphere();
+    let (snapshot, results) = imported(
+        &mesh,
+        [[0.0, 0.0, 0.0], [20.0, 20.0, 20.0]],
+        [2, 48, 48, 1, 1],
+        &[placement(30.0, 1.0, [15.0, 0.0, 0.0])],
+    );
+    let rays = rays(
+        Vec3::new(-2.0, -1.0, 0.0),
+        Vec3::new(29.0, 30.0, 33.0),
+        &mesh_vertices(&mesh, 37),
+        0x5eed_0004,
+    );
+    let scanned = ExactInteractionProjection::from_snapshot(&snapshot, &results);
+    let store = TriangleIndexStore::background();
+    let indexed =
+        ExactInteractionProjection::from_snapshot(&snapshot, &results).with_triangle_index(&store);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    loop {
+        let built = indexed.indexed_occurrence_count() == indexed.occurrence_count();
+        for ray in &rays {
+            assert_eq!(
+                indexed.exact_surface_picks(*ray),
+                scanned.exact_surface_picks(*ray),
+                "built {built}, ray {ray:?}"
+            );
+        }
+        if built {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the indices were never built"
+        );
+    }
+    let again =
+        ExactInteractionProjection::from_snapshot(&snapshot, &results).with_triangle_index(&store);
+    assert_eq!(again.indexed_occurrence_count(), again.occurrence_count());
+}
+
+/// Eight parts built side by side on several threads pick like the full scan.
+#[test]
+fn indices_built_side_by_side_pick_like_the_full_scan() {
+    let mesh = sphere();
+    let placements: Vec<_> = (0..7)
+        .map(|i| {
+            let i = f64::from(i);
+            placement(17.0 * i, 0.5 + 0.25 * i, [25.0 * i, -10.0 * i, 5.0 * i])
+        })
+        .collect();
+    let (snapshot, results) = imported(
+        &mesh,
+        [[0.0, 0.0, 0.0], [20.0, 20.0, 20.0]],
+        [2, 48, 48, 1, 1],
+        &placements,
+    );
+    let scanned = ExactInteractionProjection::from_snapshot(&snapshot, &results);
+    let indexed = ExactInteractionProjection::from_snapshot(&snapshot, &results)
+        .with_triangle_index(&TriangleIndexStore::immediate());
+    assert!(indexed.occurrence_count() >= 8);
+    assert_eq!(
+        indexed.indexed_occurrence_count(),
+        indexed.occurrence_count()
+    );
+    let rays = rays(
+        Vec3::new(-15.0, -105.0, -5.0),
+        Vec3::new(190.0, 40.0, 70.0),
+        &mesh_vertices(&mesh, 37),
+        0x5eed_0006,
+    );
+    let mut hits = 0;
+    for ray in &rays {
+        let expected = scanned.exact_surface_picks(*ray);
+        hits += usize::from(!expected.is_empty());
+        assert_eq!(indexed.exact_surface_picks(*ray), expected, "ray {ray:?}");
+    }
+    assert!(hits > 20, "the rays must reach the parts: {hits}");
+}
+
+/// An edit elsewhere rebinds every imported part to the new revision: the
+/// rebound parts share their meshes and the first projection of the new
+/// revision has every index already built, so no hover scans meanwhile.
+#[test]
+fn an_unrelated_edit_keeps_the_built_indices_of_imported_parts() {
+    let mesh = sphere();
+    let (mut document, results) = imported_document(
+        &mesh,
+        [[0.0, 0.0, 0.0], [20.0, 20.0, 20.0]],
+        [2, 48, 48, 1, 1],
+        &[
+            placement(30.0, 1.0, [15.0, 0.0, 0.0]),
+            placement(-75.0, 1.5, [-5.0, 25.0, 3.0]),
+        ],
+    );
+    let before = document.current();
+    let store = TriangleIndexStore::background();
+    let first =
+        ExactInteractionProjection::from_snapshot(&before, &results).with_triangle_index(&store);
+    let scanned = ExactInteractionProjection::from_snapshot(&before, &results);
+    let rays = rays(
+        Vec3::new(-15.0, -5.0, 0.0),
+        Vec3::new(35.0, 50.0, 35.0),
+        &mesh_vertices(&mesh, 97),
+        0x5eed_0007,
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    // Picks while the background builds run, until they are done.
+    while first.indexed_occurrence_count() < first.occurrence_count() {
+        for ray in &rays {
+            assert_eq!(
+                first.exact_surface_picks(*ray),
+                scanned.exact_surface_picks(*ray)
+            );
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the indices were never built"
+        );
+    }
+
+    document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::CreateDefinition {
+                id: DefinitionId(9_001),
+                name: "Unrelated".to_owned(),
+            },
+        ]))
+        .unwrap();
+    let after = document.current();
+    assert_ne!(after.revision_id(), before.revision_id());
+    let rebound = ExactResultRegistry::carried_forward(&after, &results);
+    let [old] = results.render_values(&before).collect::<Vec<_>>()[..] else {
+        panic!("one imported package before the edit")
+    };
+    let [new] = rebound.render_values(&after).collect::<Vec<_>>()[..] else {
+        panic!("the imported package is not carried forward")
+    };
+    assert!(!Arc::ptr_eq(old, new), "the edit rebinds the package");
+    assert!(
+        std::ptr::eq(old.triangles(), new.triangles())
+            && std::ptr::eq(old.vertices(), new.vertices()),
+        "rebinding copied the mesh"
+    );
+
+    let second =
+        ExactInteractionProjection::from_snapshot(&after, &rebound).with_triangle_index(&store);
+    assert_eq!(second.occurrence_count(), first.occurrence_count());
+    assert_eq!(
+        second.indexed_occurrence_count(),
+        second.occurrence_count(),
+        "the first projection after the edit waits for new indices"
+    );
 }
 
 #[test]

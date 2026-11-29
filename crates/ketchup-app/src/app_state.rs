@@ -187,6 +187,9 @@ pub(crate) struct HoverState {
     /// keyed by that snapshot and the stamp of the results it used.
     pub(crate) exact_projection_cache:
         RefCell<Option<(ExactProjectionKey, ExactInteractionProjection)>>,
+    /// The triangle indices both cached projections pick with, built off the
+    /// UI thread and kept for parts an edit leaves as they were.
+    pub(crate) triangle_indices: ketchup_interaction::exact_projection::TriangleIndexStore,
     /// The parts the last two Select presses hit, the latest last (none for a
     /// press that picked an annotation): a double click opens a part only when
     /// both of its presses hit it.
@@ -457,6 +460,8 @@ pub(crate) struct RenderState {
     /// it shows and the plan itself.
     pub(crate) moved_plan: Option<MovedPlan>,
     pub(crate) overlay_edge_cache: RefCell<BTreeMap<DefinitionId, OverlayEdges>>,
+    /// The overlay edges last projected for a few occurrences.
+    pub(crate) projected_overlay_edges: RefCell<crate::app::overlay_edges::ProjectedOverlayEdges>,
     /// The GPU vertices of the underlays' lines, by the SHA-256 of their blob.
     pub(crate) underlays: BTreeMap<[u8; 32], Arc<crate::renderer::underlay::UnderlayGeometry>>,
     /// The snap indexes of the underlays' lines, by the SHA-256 of their blob.

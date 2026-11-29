@@ -30,12 +30,7 @@ fn moving_a_part_reuses_its_exact_render_geometry_and_resizing_it_rebuilds() {
     let moved = app.document.current();
     app.rebind_exact_results(&moved);
     assert!(
-        app.exact
-            .results
-            .render_values(&moved)
-            .into_iter()
-            .next()
-            .is_some(),
+        app.exact.results.render_values(&moved).next().is_some(),
         "the moved part keeps its exact package"
     );
     let reused = app.rebuild_render_plan(&moved);
@@ -58,13 +53,7 @@ fn moving_a_part_reuses_its_exact_render_geometry_and_resizing_it_rebuilds() {
         reused.batches()[0].geometry.fingerprint(),
         "the reused geometry is the one built from scratch"
     );
-    let package = app
-        .exact
-        .results
-        .render_values(&moved)
-        .into_iter()
-        .next()
-        .unwrap();
+    let package = app.exact.results.render_values(&moved).next().unwrap();
     let positions = package
         .vertices()
         .iter()
@@ -102,4 +91,123 @@ fn moving_a_part_reuses_its_exact_render_geometry_and_resizing_it_rebuilds() {
         first.batches()[0].geometry.fingerprint(),
         resized.batches()[0].geometry.fingerprint()
     );
+}
+
+#[test]
+fn kept_overlay_edges_are_the_ones_projected_again() {
+    let mut app = KetchupApp::new();
+    plan_with_exact_box(&mut app);
+    let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+    let edges = |app: &mut KetchupApp| {
+        app.projected_faces_and_edges(rect)
+            .1
+            .into_iter()
+            .map(|edge| {
+                (
+                    edge.selection,
+                    edge.points,
+                    edge.depth.to_bits(),
+                    edge.dominant_axis,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    // Each frame against the same frame projected with nothing kept.
+    let check = |app: &mut KetchupApp, what: &str| {
+        let shown = edges(app);
+        app.render.projected_overlay_edges.borrow_mut().clear();
+        assert_eq!(shown, edges(app), "{what}");
+        shown
+    };
+    let first = check(&mut app, "first frame");
+    assert!(!first.is_empty());
+    assert!(
+        app.render.projected_overlay_edges.borrow().kept_count() > 0,
+        "the box keeps its projected edges"
+    );
+    assert_eq!(edges(&mut app), first, "a still frame shows the kept edges");
+
+    app.camera.yaw += 0.3;
+    let turned = check(&mut app, "turned camera");
+    assert_ne!(turned, first);
+
+    app.open_section();
+    let cut = check(&mut app, "section");
+    assert_ne!(cut, turned);
+    app.set_section(None);
+
+    app.document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::SetOccurrenceTransform {
+                id: OccurrenceId(1),
+                transform: Transform::from_translation(10.0, -5.0, 3.0).unwrap(),
+            },
+        ]))
+        .unwrap();
+    let snapshot = app.document.current();
+    app.rebind_exact_results(&snapshot);
+    let moved = check(&mut app, "moved part");
+    assert_ne!(moved, turned);
+}
+
+/// A document that goes takes its parts' kept overlay edges along.
+#[test]
+fn closing_the_document_drops_its_kept_overlay_edges() {
+    let mut app = KetchupApp::new();
+    plan_with_exact_box(&mut app);
+    let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+    assert!(!app.projected_faces_and_edges(rect).1.is_empty());
+    assert!(app.render.projected_overlay_edges.borrow().kept_count() > 0);
+    app.reset_document_presentation();
+    assert_eq!(app.render.projected_overlay_edges.borrow().kept_count(), 0);
+}
+
+/// A large part's overlay edges, projected on another thread, are left out
+/// until they arrive and then are the edges projected on this one.
+#[test]
+fn overlay_edges_projected_elsewhere_are_the_ones_projected_here() {
+    let mut app = KetchupApp::new();
+    plan_with_exact_box(&mut app);
+    let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+    let edges = |app: &mut KetchupApp| {
+        app.projected_faces_and_edges(rect)
+            .1
+            .into_iter()
+            .map(|edge| {
+                (
+                    edge.selection,
+                    edge.points,
+                    edge.depth.to_bits(),
+                    edge.dominant_axis,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let here = edges(&mut app);
+    assert!(!here.is_empty());
+    for what in ["first frame", "section"] {
+        if what == "section" {
+            app.open_section();
+        }
+        let here = {
+            app.render.projected_overlay_edges.borrow_mut().clear();
+            edges(&mut app)
+        };
+        let mut kept = app.render.projected_overlay_edges.borrow_mut();
+        kept.clear();
+        kept.project_all_elsewhere();
+        drop(kept);
+        assert!(
+            edges(&mut app).is_empty(),
+            "{what}: drawn before they arrive"
+        );
+        assert!(app.render.projected_overlay_edges.borrow().is_projecting());
+        app.render
+            .projected_overlay_edges
+            .borrow_mut()
+            .wait_for_projections();
+        assert_eq!(edges(&mut app), here, "{what}");
+        assert!(!app.render.projected_overlay_edges.borrow().is_projecting());
+        *app.render.projected_overlay_edges.borrow_mut() = Default::default();
+    }
 }

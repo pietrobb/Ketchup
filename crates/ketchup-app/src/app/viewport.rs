@@ -1,5 +1,7 @@
 //! The 3D viewport: drawing, picking at screen positions, projection, inference and measurement.
 
+use super::overlay_edges::OverlayEdgeJob;
+use super::screen_projector::mesh_index;
 use super::viewport_paint::facing;
 use crate::*;
 
@@ -126,7 +128,7 @@ impl KetchupApp {
                 ExactInteractionProjection::from_snapshot_where(snapshot, exact_results, |path| {
                     active_context_paths.contains(path)
                 })
-                .with_triangle_index();
+                .with_triangle_index(&self.hover.triangle_indices);
             let mesh = MeshInteractionProjection::from_snapshot_where(snapshot, |path| {
                 active_context_paths.contains(path) && !exact.contains_occurrence(path)
             });
@@ -149,7 +151,7 @@ impl KetchupApp {
                 })
                 .expect("canonical visible proxy projections are valid");
             if let Ok(mut cache) = self.hover.projection_cache.try_borrow_mut() {
-                *cache = Some(InteractionProjectionCache {
+                let previous = cache.replace(InteractionProjectionCache {
                     document_id: snapshot.document_id(),
                     revision_id: snapshot.revision_id(),
                     canonical_digest: snapshot.canonical_digest(),
@@ -168,6 +170,12 @@ impl KetchupApp {
                         self.hover.background_snap_triangles,
                     ),
                 });
+                // The snap geometry of a large import is hundreds of thousands of
+                // small allocations: freeing it took ~14 ms of the first frame
+                // after an edit.
+                if let Some(previous) = previous {
+                    std::thread::spawn(move || drop(previous));
+                }
             }
         }
     }
@@ -1707,14 +1715,6 @@ impl KetchupApp {
             || response.dragged_by(egui::PointerButton::Middle)
             || (response.dragged_by(egui::PointerButton::Primary)
                 && matches!(self.active_tool, ActiveTool::Orbit | ActiveTool::Pan));
-        if camera_dragging {
-            self.hover.pick = None;
-            self.hover.target = None;
-            self.hover.snap = None;
-        } else if !preserve_hover {
-            self.update_viewport_inference(response.hover_pos(), response.rect);
-        }
-
         let primary_press = ui.input(|input| {
             input
                 .pointer
@@ -1724,6 +1724,19 @@ impl KetchupApp {
         });
         let primary_release =
             ui.input(|input| input.pointer.button_released(egui::PointerButton::Primary));
+        if camera_dragging {
+            self.hover.pick = None;
+            self.hover.target = None;
+            self.hover.snap = None;
+        } else if !preserve_hover {
+            if response.hovered() && (primary_press.is_some() || primary_release) {
+                // A hover passes over snaps still being built; a click right
+                // after an edit of a large scene must not.
+                self.wait_for_scene_snaps();
+            }
+            self.update_viewport_inference(response.hover_pos(), response.rect);
+        }
+
         if response.hovered()
             && let Some(pointer) = primary_press
         {
@@ -1740,6 +1753,11 @@ impl KetchupApp {
             ui.ctx().request_repaint();
         }
         let scene = self.project_viewport_scene(response.rect, camera_dragging);
+        if self.render.projected_overlay_edges.borrow().is_projecting() {
+            // The frame that receives the edges must be painted.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(10));
+        }
         self.paint_viewport_scene(ui, &response, &painter, scene);
     }
 
@@ -3018,48 +3036,28 @@ impl KetchupApp {
                     )
                 });
             let vertices = self.overlay_vertices(&package, transform, rect);
-            let world_mm = |index: u32| vertices.world_mm[index as usize];
-            for (edge, uses) in overlay_edges.iter() {
-                let Some(points_mm) = self.section_edge(edge.map(world_mm)) else {
-                    continue;
-                };
-                let points = match &vertices.screen {
-                    Some(screen) => edge.map(|index| screen[index as usize]),
-                    None => points_mm.map(|point| self.project(point, rect)),
-                };
-                let mut elements = Vec::new();
-                for triangle in uses
-                    .iter()
-                    .map(|index| &package.triangles()[*index as usize])
-                {
-                    let element = triangle
-                        .face_role
-                        .and_then(exact_face_element)
-                        .unwrap_or_else(|| {
-                            face_element_from_normal(triangle_normal(
-                                triangle.vertex_indices.map(world_mm),
-                            ))
-                        });
-                    if !elements.contains(&element) {
-                        elements.push(element);
-                    }
-                }
-                for element in elements {
-                    edges.push(ProjectedEdge {
-                        selection: SelectionId {
-                            definition_id: occurrence.body.definition_id,
-                            instance_path: occurrence.instance_path.clone(),
-                            element,
-                        },
-                        points,
-                        depth: points_mm
-                            .into_iter()
-                            .map(|point| point_depth(point, forward))
-                            .sum::<f64>()
-                            / 2.0,
-                        dominant_axis: dominant_edge_axis(points_mm),
-                    });
-                }
+            let world_mm = |index: u32| vertices.world_mm[mesh_index(index)];
+            let job = OverlayEdgeJob {
+                definition_id: occurrence.body.definition_id,
+                instance_path: occurrence.instance_path.clone(),
+                package: Arc::clone(&package),
+                feature_edges: overlay_edges,
+                transform,
+                projector: self.screen_projector(rect),
+                section: self.section,
+                forward,
+            };
+            // A previewed part changes every frame: nothing to keep.
+            let projected = if previewed {
+                Some(job.project(&vertices))
+            } else {
+                self.render
+                    .projected_overlay_edges
+                    .borrow_mut()
+                    .get(job, &vertices)
+            };
+            if let Some(projected) = projected {
+                edges.extend_from_slice(&projected);
             }
             let face_ordinals = planar_push_pull::canonical_face_ordinals(&package);
             let draft_colors = self.draft_face_colors(&package);
@@ -3100,7 +3098,9 @@ impl KetchupApp {
                 }
                 let polygon = match &vertices.screen {
                     Some(screen) => {
-                        let corners = triangle.vertex_indices.map(|index| screen[index as usize]);
+                        let corners = triangle
+                            .vertex_indices
+                            .map(|index| screen[mesh_index(index)]);
                         if !projected_polygon_has_area(&corners) {
                             continue;
                         }
@@ -3746,6 +3746,20 @@ impl KetchupApp {
         rect: Rect,
         tolerance_px: f64,
     ) -> Option<PickResult> {
+        self.pick_result_with_scene_snap(pointer, rect, tolerance_px, || {
+            self.scene_snap_at_screen(pointer, rect, tolerance_px as f32, None)
+        })
+    }
+
+    /// [`Self::pick_result_at_screen`] with `scene_snap` giving its
+    /// `scene_snap_at_screen(pointer, rect, tolerance_px, None)`.
+    fn pick_result_with_scene_snap(
+        &self,
+        pointer: Pos2,
+        rect: Rect,
+        tolerance_px: f64,
+        scene_snap: impl FnOnce() -> Option<SnapResult>,
+    ) -> Option<PickResult> {
         let ray = self.view_ray(pointer, rect)?;
         let snapshot = self.document.current();
         self.refresh_interaction_projection_cache(&snapshot);
@@ -3854,8 +3868,7 @@ impl KetchupApp {
                 .proxies
                 .exact_pick(ray, tolerance_px / scale)
                 .and_then(|pick| self.section_kept_pick(pick));
-            let snap = self
-                .scene_snap_at_screen(pointer, rect, tolerance_px as f32, None)
+            let snap = scene_snap()
                 .filter(|snap| snap.reference.instance_path == primary.reference.instance_path)
                 .unwrap_or(SnapResult {
                     kind: SnapKind::Face,
@@ -4108,21 +4121,18 @@ impl KetchupApp {
             .map(|result| result.primary.reference)
     }
 
-    #[cfg(test)]
-    pub(crate) fn interaction_projection_cache_ptrs(
-        &self,
-    ) -> Option<(*const (), *const (), *const ())> {
-        let cache = self.hover.projection_cache.borrow();
-        let cache = cache.as_ref()?;
-        Some((
-            std::ptr::from_ref(&cache.exact).cast(),
-            std::ptr::from_ref(&cache.mesh).cast(),
-            std::ptr::from_ref(&cache.boxes).cast(),
-        ))
-    }
-
     pub(crate) fn update_viewport_inference(&mut self, pointer: Option<Pos2>, rect: Rect) {
-        let mut pick = pointer.and_then(|pointer| self.pick_result_at_screen(pointer, rect, 12.0));
+        // The pick's snap and hover's own, from one search of a large scene's
+        // snap geometry instead of two.
+        let mut scene_snaps = pointer
+            .filter(|_| !self.uses_drawing_plane())
+            .map(|pointer| self.scene_snaps_at_screen(pointer, rect, [12.0, 8.0], None));
+        let mut pick = pointer.and_then(|pointer| match scene_snaps.as_mut() {
+            Some([pick_snap, _]) => {
+                self.pick_result_with_scene_snap(pointer, rect, 12.0, || pick_snap.take())
+            }
+            None => self.pick_result_at_screen(pointer, rect, 12.0),
+        });
         if let Some(pick) = pick.as_mut() {
             self.prioritize_push_pull_profile_pick(pick);
         }
@@ -4168,20 +4178,20 @@ impl KetchupApp {
             if self.uses_drawing_plane() {
                 self.drawing_snap_at_screen(pointer, rect)
             } else {
-                self.scene_snap_at_screen(pointer, rect, 8.0, None)
-                    .or_else(|| {
-                        self.face_workflow
-                            .snaps_enabled()
-                            .then(|| {
-                                pick.as_ref().map(|p| SnapResult {
-                                    kind: SnapKind::Face,
-                                    reference: p.primary.reference.clone(),
-                                    position_mm: p.primary.position_mm,
-                                    distance_mm: 0.0,
-                                })
+                let hover_snap = scene_snaps.take().and_then(|[_, hover_snap]| hover_snap);
+                hover_snap.or_else(|| {
+                    self.face_workflow
+                        .snaps_enabled()
+                        .then(|| {
+                            pick.as_ref().map(|p| SnapResult {
+                                kind: SnapKind::Face,
+                                reference: p.primary.reference.clone(),
+                                position_mm: p.primary.position_mm,
+                                distance_mm: 0.0,
                             })
-                            .flatten()
-                    })
+                        })
+                        .flatten()
+                })
             }
         });
         self.hover.pick = pick;
@@ -4409,29 +4419,6 @@ impl KetchupApp {
             }
         }
         Some(points.map(|point| self.project(point, rect)))
-    }
-
-    /// Screen bounds that contain the projection of the convex hull of
-    /// `points`, or `None` when part of it lies at or behind the eye (where the
-    /// projection is clamped and no longer convex).
-    pub(crate) fn projected_hull_bounds(&self, points: &[Vec3], rect: Rect) -> Option<Rect> {
-        if self.camera.projection_mode == ProjectionMode::Perspective {
-            let (_, _, forward) = self.camera_basis();
-            let target = self.camera_target();
-            let distance = self.camera_distance();
-            if points
-                .iter()
-                .any(|point| distance + dot(*point - target, forward) <= PERSPECTIVE_NEAR_MM)
-            {
-                return None;
-            }
-        }
-        Some(Rect::from_points(
-            &points
-                .iter()
-                .map(|point| self.project(*point, rect))
-                .collect::<Vec<_>>(),
-        ))
     }
 }
 

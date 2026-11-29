@@ -846,13 +846,6 @@ struct ProjectedFace {
     out_of_context: bool,
 }
 
-struct ProjectedEdge {
-    selection: SelectionId,
-    points: [Pos2; 2],
-    depth: f64,
-    dominant_axis: Option<Axis>,
-}
-
 fn definition_mesh_body(snapshot: &Snapshot, definition_id: DefinitionId) -> Option<&MeshBodySpec> {
     snapshot
         .definition(definition_id)?

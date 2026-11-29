@@ -201,6 +201,8 @@ impl KetchupApp {
                 projection_cache: RefCell::new(None),
                 background_snap_triangles: scene_snapping::BACKGROUND_SNAP_TRIANGLES,
                 exact_projection_cache: RefCell::new(None),
+                triangle_indices:
+                    ketchup_interaction::exact_projection::TriangleIndexStore::background(),
                 presses: [None, None],
                 press_points: [None, None],
             },
@@ -274,6 +276,7 @@ impl KetchupApp {
                 plan_awaits_program: false,
                 moved_plan: None,
                 overlay_edge_cache: RefCell::new(BTreeMap::new()),
+                projected_overlay_edges: RefCell::default(),
                 underlays: BTreeMap::new(),
                 underlay_snaps: RefCell::new(BTreeMap::new()),
                 underlay_extents: RefCell::new(BTreeMap::new()),

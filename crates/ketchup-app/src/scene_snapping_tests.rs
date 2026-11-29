@@ -322,6 +322,47 @@ fn grouped_snap_search_finds_what_a_full_scan_finds() {
 }
 
 #[test]
+fn one_search_for_two_tolerances_finds_what_two_searches_find() {
+    let mut app = KetchupApp::new();
+    app.new_document();
+    for i in 0..12 {
+        let origin = Vec3::new(f64::from(i % 4) * 70.0, f64::from(i / 4) * 55.0, 0.0);
+        assert!(app.create_profile_at(
+            origin,
+            vec![[0.0, 0.0], [50.0, 0.0], [50.0, 35.0], [0.0, 35.0]]
+        ));
+    }
+    assert!(app.complete_circle(Vec3::new(150.0, 110.0, 0.0), 30.0, Vec3::new(1.0, 0.0, 0.0)));
+    let rect = viewport();
+    let pointers: Vec<_> = (0..120)
+        .flat_map(|x| (0..90).map(move |y| Pos2::new(x as f32 * 10.0, y as f32 * 10.0)))
+        .collect();
+    // Without a held snap, and holding one so the wider locked reach counts.
+    let held = pointers
+        .iter()
+        .find_map(|pointer| {
+            app.scene_snap_at_screen(*pointer, rect, 8.0, None)
+                .filter(|snap| snap.kind == SnapKind::Endpoint)
+        })
+        .expect("the profiles have corners on screen");
+    let mut differing = 0;
+    for retained in [None, Some(held)] {
+        app.hover.snap = retained;
+        for pointer in &pointers {
+            let wide = app.scene_snap_at_screen(*pointer, rect, 12.0, None);
+            let narrow = app.scene_snap_at_screen(*pointer, rect, 8.0, None);
+            differing += usize::from(wide != narrow);
+            assert_eq!(
+                app.scene_snaps_at_screen(*pointer, rect, [12.0, 8.0], None),
+                [wide, narrow],
+                "at {pointer:?}"
+            );
+        }
+    }
+    assert!(differing > 50, "the tolerances must disagree somewhere");
+}
+
+#[test]
 fn large_scene_builds_its_snaps_off_the_ui_thread() {
     let mut app = KetchupApp::new();
     app.new_document();

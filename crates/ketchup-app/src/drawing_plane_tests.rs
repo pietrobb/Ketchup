@@ -196,6 +196,102 @@ fn drawing_plane_rectangle_headless_preview_commit_repeat_and_history() {
     }
 }
 
+/// A click right after an edit of a large scene, while the scene's snaps
+/// are still being built on another thread, snaps to a corner of the edit
+/// as a click after the build does; the hover before it does not wait.
+#[test]
+fn click_right_after_an_edit_snaps_while_the_snaps_build_elsewhere() {
+    let mut app = source();
+    app.hover.background_snap_triangles = 0;
+    app.dispatch_command(AppCommand::Rectangle);
+    let mut harness = shell(app);
+    let start = Vec3::new(80.0, 60.0, 40.0);
+    click(&mut harness, start);
+    let end = harness
+        .state()
+        .drawing_world_delta(start, Vec3::new(30.0, 25.0, 0.0));
+    let undo = harness.state().undo_step_count();
+    click(&mut harness, end);
+    assert_eq!(harness.state().undo_step_count(), undo + 1);
+    let corner = harness.state().drawing_rectangle_corners(start, end)[1];
+    harness.state().hold_scene_snap_build();
+    let rect = harness.state().camera.viewport_rect.unwrap();
+    let aim = harness.state().project(corner, rect) + Vec2::new(2.0, 1.0);
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(aim));
+    harness.step();
+    assert!(
+        harness
+            .state()
+            .hover
+            .projection_cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|cache| cache.snap_geometry.is_building()),
+        "the hover passed over the snaps being built"
+    );
+    for pressed in [true, false] {
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos: aim,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+    near(harness.state().gesture.sketch.start.unwrap(), corner);
+}
+
+/// Only a click that can snap waits for the snaps being built: a camera
+/// tool's click and a middle or right press move on at once.
+#[test]
+fn presses_that_snap_nothing_do_not_wait_for_the_snaps() {
+    let mut app = source();
+    app.hover.background_snap_triangles = 0;
+    let mut harness = shell(app);
+    harness.state().hold_scene_snap_build();
+    let aim = harness.state().camera.viewport_rect.unwrap().center();
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(aim));
+    harness.step();
+    // The right press goes last: the menu it may open covers the viewport.
+    for (case, (tool, button)) in [
+        (ActiveTool::Orbit, egui::PointerButton::Primary),
+        (ActiveTool::Pan, egui::PointerButton::Primary),
+        (ActiveTool::ZoomWindow, egui::PointerButton::Primary),
+        (ActiveTool::Select, egui::PointerButton::Middle),
+        (ActiveTool::Select, egui::PointerButton::Secondary),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        harness.state_mut().active_tool = tool;
+        for pressed in [true, false] {
+            harness.input_mut().events.push(egui::Event::PointerButton {
+                pos: aim,
+                button,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            harness.step();
+        }
+        assert!(
+            harness
+                .state()
+                .hover
+                .projection_cache
+                .borrow()
+                .as_ref()
+                .is_some_and(|cache| cache.snap_geometry.is_building()),
+            "press {case} waited for the snaps"
+        );
+    }
+}
+
 #[test]
 fn drawing_plane_circle_and_arc_preview_equal_commit_on_all_planes() {
     for (key_code, plane) in planes() {

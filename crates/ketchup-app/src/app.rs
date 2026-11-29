@@ -65,6 +65,7 @@ pub(crate) mod measure_axis;
 pub(crate) mod mesh_export_activity;
 mod mirror;
 mod outliner;
+pub(crate) mod overlay_edges;
 mod patterns;
 pub(crate) mod presentation_dialog;
 pub(crate) mod presentation_export;
@@ -168,6 +169,7 @@ pub(crate) use commands::*;
 pub(crate) use document::SaveFailure;
 pub(crate) use drawing::*;
 pub(crate) use fea_review::FeaReviewDialog;
+pub(crate) use overlay_edges::ProjectedEdge;
 pub(crate) use scale_grips::{ScaleInput, axis_drives};
 #[cfg(test)]
 pub(crate) use section::SECTION_COLOR;

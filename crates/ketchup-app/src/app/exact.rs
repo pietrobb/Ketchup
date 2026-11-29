@@ -631,8 +631,8 @@ impl KetchupApp {
 
     /// Every exact part of `snapshot` for picking. It is kept until the
     /// snapshot or its exact results change, with each part's triangles
-    /// indexed on first use, so the picks of every zoom step or orbit start
-    /// do not test every triangle of a large imported model.
+    /// indexed off the UI thread, so the picks of every zoom step or orbit
+    /// start do not test every triangle of a large imported model.
     pub(crate) fn exact_projection(&self, snapshot: &Snapshot) -> ExactInteractionProjection {
         let results = self
             .exact_results_for_snapshot(snapshot)
@@ -649,8 +649,8 @@ impl KetchupApp {
         {
             return projection.clone();
         }
-        let projection =
-            ExactInteractionProjection::from_snapshot(snapshot, results).with_triangle_index();
+        let projection = ExactInteractionProjection::from_snapshot(snapshot, results)
+            .with_triangle_index(&self.hover.triangle_indices);
         *cache = Some((key, projection.clone()));
         projection
     }

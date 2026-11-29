@@ -161,10 +161,11 @@ pub struct ImportedExactPackage {
     pub topology_counts: Option<[u32; 5]>,
     pub volume_mm3: f64,
     pub bounds_mm: [[f64; 3]; 2],
-    pub vertices: Vec<ExactVertex>,
-    pub triangles: Vec<ExactTriangle>,
-    pub triangle_face_ordinals: Vec<u32>,
-    pub topological_references: Vec<TopologicalElementRef>,
+    // Shared: each edit rebinds every imported part; copying their meshes stalled the frame.
+    pub vertices: Arc<[ExactVertex]>,
+    pub triangles: Arc<[ExactTriangle]>,
+    pub triangle_face_ordinals: Arc<[u32]>,
+    pub topological_references: Arc<[TopologicalElementRef]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -963,14 +964,14 @@ impl ImportedExactPackage {
             topology_counts: spec.topology_counts,
             volume_mm3: spec.volume_mm3,
             bounds_mm: spec.bounds_mm,
-            vertices,
-            triangles,
+            vertices: vertices.into(),
+            triangles: triangles.into(),
             triangle_face_ordinals: mesh
                 .triangles
                 .iter()
                 .map(|triangle| triangle.face_ordinal)
                 .collect(),
-            topological_references,
+            topological_references: topological_references.into(),
         })
     }
 
@@ -1046,35 +1047,34 @@ impl ExactBodyPackage {
 
     #[must_use]
     pub fn result_key(&self) -> ExactResultKey {
-        match self {
-            Self::Graph(package) => ExactResultKey {
-                document_id: package.identity.document_id,
-                source_revision: package.identity.source_revision,
-                source_digest: package.identity.source_digest.clone(),
-                definition_id: package.identity.definition_id,
-                producer_feature_id: package.identity.producer_feature_id,
-                canonical_input_digest: package.identity.canonical_input_digest.clone(),
-                exact_input_digest: package.identity.exact_input_digest.clone(),
-                evaluator: package.identity.evaluator.clone(),
-                backend: package.identity.backend.clone(),
-                tolerance: package.identity.tolerance.clone(),
-                schema: package.identity.schema.clone(),
-                result_fingerprint: package.identity.result_fingerprint.clone(),
-            },
-            Self::Imported(package) => ExactResultKey {
-                document_id: package.identity.document_id,
-                source_revision: package.identity.source_revision,
-                source_digest: package.identity.source_digest.clone(),
-                definition_id: package.identity.definition_id,
-                producer_feature_id: package.identity.producer_feature_id,
-                canonical_input_digest: package.identity.canonical_input_digest.clone(),
-                exact_input_digest: package.identity.exact_input_digest.clone(),
-                evaluator: package.identity.evaluator.clone(),
-                backend: package.identity.backend.clone(),
-                tolerance: package.identity.tolerance.clone(),
-                schema: package.identity.schema.clone(),
-                result_fingerprint: package.identity.result_fingerprint.clone(),
-            },
+        let identity = match self {
+            Self::Graph(package) => &package.identity,
+            Self::Imported(package) => &package.identity,
+        };
+        ExactResultKey {
+            document_id: identity.document_id,
+            source_revision: identity.source_revision,
+            source_digest: identity.source_digest.clone(),
+            definition_id: identity.definition_id,
+            producer_feature_id: identity.producer_feature_id,
+            canonical_input_digest: identity.canonical_input_digest.clone(),
+            exact_input_digest: identity.exact_input_digest.clone(),
+            evaluator: identity.evaluator.clone(),
+            backend: identity.backend.clone(),
+            tolerance: identity.tolerance.clone(),
+            schema: identity.schema.clone(),
+            result_fingerprint: identity.result_fingerprint.clone(),
+        }
+    }
+
+    /// What the mesh is made from, the revision it is bound to aside: equal
+    /// for a package and the same package rebound to a later revision.
+    #[must_use]
+    pub fn content_key(&self) -> ExactResultKey {
+        ExactResultKey {
+            source_revision: 0,
+            source_digest: String::new(),
+            ..self.result_key()
         }
     }
 

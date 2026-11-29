@@ -9,6 +9,7 @@ pub mod profile_surface;
 pub mod projection;
 pub mod spatial;
 mod triangle_index;
+mod triangle_index_store;
 
 use crate::spatial::{
     SPATIAL_INDEX_V1, SnapshotBinding, SpatialBounds, SpatialIndex, SpatialQueryError,

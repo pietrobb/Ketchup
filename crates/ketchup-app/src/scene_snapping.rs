@@ -24,13 +24,16 @@ pub(super) const BACKGROUND_SNAP_TRIANGLES: usize = 20_000;
 
 /// The snap geometry of one interaction cache. A small scene builds it on
 /// first use; a large one starts building it on another thread as soon as
-/// the cache is rebuilt and offers no snaps until it is ready. Dropping the
-/// slot stops a build still running.
+/// the cache is rebuilt and offers hovers no snaps until it is ready; a
+/// click waits for it. Dropping the slot stops a build still running.
 #[derive(Default)]
 pub(super) struct SnapGeometrySlot {
     ready: std::cell::OnceCell<SceneSnapGeometry>,
     building: RefCell<Option<Receiver<SceneSnapGeometry>>>,
     alive: Arc<()>,
+    /// Lets a held build deliver.
+    #[cfg(test)]
+    gate: RefCell<Option<mpsc::Sender<()>>>,
 }
 
 impl SnapGeometrySlot {
@@ -79,14 +82,38 @@ impl SnapGeometrySlot {
         }
     }
 
+    /// A background build that delivers only once `wait_for_build` asks, so
+    /// a test sees it still running however small its scene.
+    #[cfg(test)]
+    pub(super) fn held(snapshot: &Snapshot, results: &ExactResultRegistry) -> Self {
+        let slot = Self::default();
+        let (sender, receiver) = mpsc::channel();
+        let (open, gate) = mpsc::channel::<()>();
+        let (snapshot, results) = (snapshot.clone(), results.clone());
+        std::thread::spawn(move || {
+            let geometry = build_scene_snap_geometry(&snapshot, &results, &|| true);
+            // Without a signal the slot was dropped and wants nothing.
+            if gate.recv().is_ok() {
+                crate::delivery::Deliver::deliver(&sender, geometry);
+            }
+        });
+        *slot.building.borrow_mut() = Some(receiver);
+        *slot.gate.borrow_mut() = Some(open);
+        slot
+    }
+
     #[cfg(test)]
     pub(super) fn is_building(&self) -> bool {
         self.building.borrow().is_some()
     }
 
-    /// Waits for a background build to finish and keeps what it built.
-    #[cfg(test)]
+    /// Waits for a background build still running to finish and keeps what
+    /// it built; returns at once when there is none.
     pub(super) fn wait_for_build(&self) {
+        #[cfg(test)]
+        if let Some(gate) = self.gate.borrow_mut().take() {
+            crate::delivery::Deliver::deliver(&gate, ());
+        }
         let receiver = self.building.borrow_mut().take();
         if let Some(Ok(geometry)) = receiver.map(|receiver| receiver.recv()) {
             self.ready.get_or_init(|| geometry);
@@ -168,6 +195,8 @@ fn members_near(
     rect: Rect,
     reach_px: f32,
 ) -> Vec<[usize; 3]> {
+    // The camera is set up once for the walk, not once per projected corner.
+    let projector = app.screen_projector(rect);
     let mut members = Vec::new();
     let mut pending = if groups.is_empty() {
         Vec::new()
@@ -176,8 +205,8 @@ fn members_near(
     };
     while let Some(group) = pending.pop() {
         let group = &groups[group];
-        if app
-            .projected_hull_bounds(&group.corners, rect)
+        if projector
+            .hull_bounds(&group.corners)
             .is_some_and(|bounds| !bounds.expand(reach_px).contains(pointer))
         {
             continue;
@@ -188,6 +217,21 @@ fn members_near(
         }
     }
     members
+}
+
+/// A snap the pointer is near enough to take.
+struct SnapCandidate {
+    /// The snap hover holds already, which keeps it from farther away.
+    locked: bool,
+    /// From the pointer, in pixels.
+    distance: f32,
+    snap: SnapResult,
+    /// Its place in a full scan (points, edge segments, circles, underlay,
+    /// tangents): it breaks exact ties the same way however the spatial
+    /// groups are visited.
+    order: [usize; 3],
+    /// For an underlay snap, which of the asked tolerances it was searched for.
+    underlay: Option<usize>,
 }
 
 /// Corners of the square in the circle's plane that the circle lies inside.
@@ -724,6 +768,35 @@ impl KetchupApp {
         })
     }
 
+    /// Waits for the current scene's snaps if they are still being built on
+    /// another thread: a click snaps to what the hovers after the build
+    /// would, and only a click within the build's ~0.7 s waits. A camera
+    /// tool's press snaps nothing and moves the camera at once.
+    pub(super) fn wait_for_scene_snaps(&self) {
+        if matches!(
+            self.active_tool,
+            ActiveTool::Orbit | ActiveTool::Pan | ActiveTool::ZoomWindow
+        ) {
+            return;
+        }
+        self.refresh_interaction_projection_cache(&self.document.current());
+        if let Some(cache) = self.hover.projection_cache.borrow().as_ref() {
+            cache.snap_geometry.wait_for_build();
+        }
+    }
+
+    /// Makes the current scene's snaps a build that is still running until
+    /// something waits for it.
+    #[cfg(test)]
+    pub(super) fn hold_scene_snap_build(&self) {
+        let snapshot = self.document.current();
+        self.refresh_interaction_projection_cache(&snapshot);
+        let results = self.interaction_exact_registry(&snapshot);
+        if let Some(cache) = self.hover.projection_cache.borrow_mut().as_mut() {
+            cache.snap_geometry = SnapGeometrySlot::held(&snapshot, &results);
+        }
+    }
+
     /// Regroups the cached snap geometry; `usize::MAX` makes one group, so
     /// every point and segment is tested as before the grouping existed.
     #[cfg(test)]
@@ -859,13 +932,66 @@ impl KetchupApp {
         tolerance_px: f32,
         frame: Option<WorkplaneFrame>,
     ) -> Option<SnapResult> {
+        let [snap] = self.scene_snaps_at_screen(pointer, rect, [tolerance_px], frame);
+        snap
+    }
+
+    /// [`Self::scene_snap_at_screen`] for each of `tolerances_px`, from one
+    /// search of the snap geometry: hover asks for two every frame.
+    pub(super) fn scene_snaps_at_screen<const N: usize>(
+        &self,
+        pointer: Pos2,
+        rect: Rect,
+        tolerances_px: [f32; N],
+        frame: Option<WorkplaneFrame>,
+    ) -> [Option<SnapResult>; N] {
+        self.scene_snap_candidates(pointer, rect, tolerances_px, frame)
+            .map_or_else(
+                || std::array::from_fn(|_| None),
+                |candidates| {
+                    std::array::from_fn(|index| {
+                        let tolerance_px = tolerances_px[index];
+                        candidates
+                            .iter()
+                            .filter(|candidate| {
+                                candidate.underlay.is_none_or(|asked| asked == index)
+                                    && candidate.distance
+                                        <= tolerance_px * if candidate.locked { 1.5 } else { 1.0 }
+                            })
+                            .min_by(|a, b| {
+                                b.locked
+                                    .cmp(&a.locked)
+                                    .then_with(|| {
+                                        a.snap.score().kind_rank.cmp(&b.snap.score().kind_rank)
+                                    })
+                                    .then_with(|| a.distance.total_cmp(&b.distance))
+                                    .then_with(|| a.snap.reference.cmp(&b.snap.reference))
+                                    .then_with(|| a.order.cmp(&b.order))
+                            })
+                            .map(|candidate| candidate.snap.clone())
+                    })
+                },
+            )
+    }
+
+    /// Every snap within the widest of `tolerances_px`, half as far again when
+    /// locked.
+    fn scene_snap_candidates<const N: usize>(
+        &self,
+        pointer: Pos2,
+        rect: Rect,
+        tolerances_px: [f32; N],
+        frame: Option<WorkplaneFrame>,
+    ) -> Option<Vec<SnapCandidate>> {
         if !self.face_workflow.snaps_enabled() {
             return None;
         }
+        let tolerance_px = tolerances_px.into_iter().fold(0.0_f32, f32::max);
         let snapshot = self.document.current();
         self.refresh_interaction_projection_cache(&snapshot);
         let cache = self.hover.projection_cache.borrow();
         let geometry = self.scene_snap_geometry(cache.as_ref()?, &snapshot)?;
+        let projector = self.screen_projector(rect);
         let retained = self.hover.snap.as_ref().filter(|s| {
             self.active_tool != ActiveTool::Rectangle
                 && !matches!(s.kind, SnapKind::Edge | SnapKind::Face)
@@ -889,10 +1015,11 @@ impl KetchupApp {
             return None;
         }
         let mut candidates = Vec::new();
-        // `order` is the candidate's place in a full scan (points, edge
-        // segments, circles, underlay, tangents): it breaks exact ties the
-        // same way however the spatial groups are visited.
-        let mut add = |reference: &SelectionId, kind: SnapKind, point: Vec3, order: [usize; 3]| {
+        let mut add = |reference: &SelectionId,
+                       kind: SnapKind,
+                       point: Vec3,
+                       order: [usize; 3],
+                       underlay: Option<usize>| {
             if line_axis.is_some_and(|(start, axis)| {
                 cross(point - start, axis_direction(axis)).length() > DEFAULT_LINEAR_TOLERANCE_MM
             }) || move_drag
@@ -906,13 +1033,13 @@ impl KetchupApp {
             {
                 return;
             }
-            let distance = self.project(point, rect).distance(pointer);
+            let distance = projector.project(point).distance(pointer);
             let locked = retained.is_some_and(|s| s.reference == *reference && s.kind == kind);
             if distance <= tolerance_px * if locked { 1.5 } else { 1.0 } {
-                candidates.push((
+                candidates.push(SnapCandidate {
                     locked,
                     distance,
-                    SnapResult {
+                    snap: SnapResult {
                         kind,
                         reference: reference.clone(),
                         position_mm: point,
@@ -920,21 +1047,22 @@ impl KetchupApp {
                             .length(),
                     },
                     order,
-                ));
+                    underlay,
+                });
             }
         };
         let reach_px = tolerance_px * 1.5 + 1.0;
         for [index, _, _] in members_near(self, &geometry.point_groups, pointer, rect, reach_px) {
             let (reference, kind, point) = &geometry.points[index];
-            add(reference, *kind, *point, [0, index, 0]);
+            add(reference, *kind, *point, [0, index, 0], None);
         }
         for [edge_index, start, end] in
             members_near(self, &geometry.edge_groups, pointer, rect, reach_px)
         {
             let (reference, points) = &geometry.edges[edge_index];
             for (offset, segment) in points[start..end].windows(2).enumerate() {
-                let from = self.project(segment[0], rect);
-                let to = self.project(segment[1], rect);
+                let from = projector.project(segment[0]);
+                let to = projector.project(segment[1]);
                 let direction = to - from;
                 if direction.length_sq() <= f32::EPSILON {
                     continue;
@@ -964,6 +1092,7 @@ impl KetchupApp {
                     SnapKind::Edge,
                     segment[0] + edge * t,
                     [1, edge_index, start + offset],
+                    None,
                 );
             }
         }
@@ -973,15 +1102,15 @@ impl KetchupApp {
             // than the widest (locked) tolerance from the square's projection
             // cannot snap to it, so skip the ~250 projections of the search.
             let corners = circle_square(*center, *x, *y, *radius);
-            if self
-                .projected_hull_bounds(&corners, rect)
+            if projector
+                .hull_bounds(&corners)
                 .is_some_and(|bounds| !bounds.expand(tolerance_px * 1.5).contains(pointer))
             {
                 continue;
             }
             let at =
                 |angle: f64| *center + *x * (*radius * angle.cos()) + *y * (*radius * angle.sin());
-            let distance = |angle: f64| self.project(at(angle), rect).distance_sq(pointer);
+            let distance = |angle: f64| projector.project(at(angle)).distance_sq(pointer);
             let step = std::f64::consts::TAU / 128.0;
             let best = (0..128)
                 .map(|i| f64::from(i) * step)
@@ -1002,14 +1131,19 @@ impl KetchupApp {
                 SnapKind::Edge,
                 at((low + high) * 0.5),
                 [2, circle, 0],
+                None,
             );
         }
-        for (index, (reference, kind, point)) in self
-            .underlay_snaps_at_screen(pointer, rect, tolerance_px * 1.5)
-            .into_iter()
-            .enumerate()
-        {
-            add(&reference, kind, point, [3, index, 0]);
+        // Underlay snaps are searched for each tolerance: what a wider search
+        // finds is not always a superset of what a narrower one finds.
+        for (asked, tolerance_px) in tolerances_px.into_iter().enumerate() {
+            for (index, (reference, kind, point)) in self
+                .underlay_snaps_at_screen(pointer, rect, tolerance_px * 1.5)
+                .into_iter()
+                .enumerate()
+            {
+                add(&reference, kind, point, [3, index, 0], Some(asked));
+            }
         }
         if self.active_tool == ActiveTool::Arc
             && self.gesture.sketch.end.is_none()
@@ -1038,20 +1172,12 @@ impl KetchupApp {
                         SnapKind::Tangent,
                         *center + *x * p.x + *y * p.y,
                         [4, circle, index],
+                        None,
                     );
                 }
             }
         }
-        candidates
-            .into_iter()
-            .min_by(|a, b| {
-                b.0.cmp(&a.0)
-                    .then_with(|| a.2.score().kind_rank.cmp(&b.2.score().kind_rank))
-                    .then_with(|| a.1.total_cmp(&b.1))
-                    .then_with(|| a.2.reference.cmp(&b.2.reference))
-                    .then_with(|| a.3.cmp(&b.3))
-            })
-            .map(|(_, _, s, _)| s)
+        Some(candidates)
     }
 
     /// The whole visible edge nearest the pointer within `tolerance_px`, as a

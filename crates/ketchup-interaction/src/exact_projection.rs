@@ -4,7 +4,8 @@ use crate::spatial::{
     SPATIAL_INDEX_V1, SnapshotBinding, SpatialBounds, SpatialIndex, SpatialQueryError,
     SpatialQueryStats,
 };
-use crate::triangle_index::TriangleIndex;
+pub use crate::triangle_index_store::TriangleIndexStore;
+use crate::triangle_index_store::{SharedTriangleIndex, world_triangle};
 use crate::{Ray, Vec3};
 use ketchup_geometry::linalg::{cross, dot};
 use ketchup_model::document::{
@@ -22,7 +23,7 @@ use ketchup_model::topology::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 const RAY_EPSILON: f64 = ROUNDING;
 
@@ -247,9 +248,9 @@ struct ExactOccurrence {
     instance_path: InstancePath,
     transform: Transform,
     package: Arc<ExactBodyPackage>,
-    /// Built the first time a ray reaches this part's box, and only on a
-    /// projection that asked for it with `with_triangle_index`.
-    triangle_index: Option<Arc<OnceLock<TriangleIndex>>>,
+    /// Only on a projection that asked for it with `with_triangle_index`;
+    /// picks scan every triangle until it is built.
+    triangle_index: Option<SharedTriangleIndex>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -330,17 +331,36 @@ impl ExactInteractionProjection {
         }
     }
 
-    /// Group each part's triangles into a tree the first time a ray reaches
-    /// the part, so later rays test only the triangles near them. Picks are
-    /// exactly the same as without it. Worth it only for a projection that is
-    /// kept and picked many times, like the viewport's cached projections: a
-    /// one-off pick scans a part faster than it can index it.
+    /// Pick with each part's triangles grouped into a tree from `store`, so
+    /// rays test only the triangles near them. Picks are exactly the same as
+    /// without it. Worth it only for projections that are kept and picked
+    /// many times, like the viewport's cached projections: a one-off pick
+    /// scans a part faster than it can index it.
     #[must_use]
-    pub fn with_triangle_index(mut self) -> Self {
-        for occurrence in &mut self.occurrences {
-            occurrence.triangle_index = Some(Arc::default());
+    pub fn with_triangle_index(mut self, store: &TriangleIndexStore) -> Self {
+        let indices = store.indices(
+            self.occurrences
+                .iter()
+                .map(|occurrence| (&occurrence.package, occurrence.transform)),
+        );
+        for (occurrence, index) in self.occurrences.iter_mut().zip(indices) {
+            occurrence.triangle_index = Some(index);
         }
         self
+    }
+
+    /// How many parts pick through a built triangle index.
+    #[must_use]
+    pub fn indexed_occurrence_count(&self) -> usize {
+        self.occurrences
+            .iter()
+            .filter(|occurrence| {
+                occurrence
+                    .triangle_index
+                    .as_ref()
+                    .is_some_and(|index| index.get().is_some())
+            })
+            .count()
     }
 
     #[must_use]
@@ -526,7 +546,8 @@ fn physical_hits<'a>(ray: Ray, occurrence: &'a ExactOccurrence) -> Vec<PhysicalT
         return Vec::new();
     }
     let hit = |triangle_index: usize| {
-        let [first, second, third] = world_triangle(occurrence, triangle_index);
+        let [first, second, third] =
+            world_triangle(&occurrence.package, occurrence.transform, triangle_index);
         let ray_distance_mm = ray_triangle_distance(ray, first, second, third)?;
         Some(PhysicalTriangleHit {
             occurrence,
@@ -535,32 +556,14 @@ fn physical_hits<'a>(ray: Ray, occurrence: &'a ExactOccurrence) -> Vec<PhysicalT
         })
     };
     let triangle_count = occurrence.package.triangles().len();
-    match &occurrence.triangle_index {
+    match occurrence
+        .triangle_index
+        .as_ref()
+        .and_then(|index| index.get())
+    {
         None => (0..triangle_count).filter_map(hit).collect(),
-        Some(index) => index
-            .get_or_init(|| {
-                TriangleIndex::build(
-                    (0..triangle_count).map(|triangle| world_triangle(occurrence, triangle)),
-                )
-            })
-            .candidates(ray)
-            .into_iter()
-            .filter_map(hit)
-            .collect(),
+        Some(index) => index.candidates(ray).into_iter().filter_map(hit).collect(),
     }
-}
-
-fn world_triangle(occurrence: &ExactOccurrence, triangle_index: usize) -> [Vec3; 3] {
-    occurrence.package.triangles()[triangle_index]
-        .vertex_indices
-        .map(|index| {
-            let position = occurrence.package.vertices()[index as usize].position_mm;
-            occurrence.transform.affine().transform_point(Vec3::new(
-                position[0],
-                position[1],
-                position[2],
-            ))
-        })
 }
 
 fn transformed_bounds(transform: Transform, bounds: [[f64; 3]; 2]) -> [[f64; 3]; 2] {
@@ -1128,9 +1131,12 @@ mod tests {
             Err(TopologicalPickError::Lost)
         );
         let mut duplicated = imported.clone();
-        duplicated
+        duplicated.topological_references = duplicated
             .topological_references
-            .push(selected_edge.target().reference.clone());
+            .iter()
+            .cloned()
+            .chain([selected_edge.target().reference.clone()])
+            .collect();
         let ambiguous_results = ExactResultRegistry::accept(
             &snapshot,
             [Arc::new(ExactBodyPackage::Imported(duplicated))],
@@ -1141,9 +1147,12 @@ mod tests {
             Err(TopologicalPickError::Ambiguous { candidate_count: 2 })
         );
         let mut ordinal_neighbor_only = imported.clone();
-        ordinal_neighbor_only
+        ordinal_neighbor_only.topological_references = ordinal_neighbor_only
             .topological_references
-            .retain(|reference| reference != &selected_edge.target().reference);
+            .iter()
+            .filter(|reference| *reference != &selected_edge.target().reference)
+            .cloned()
+            .collect();
         let ordinal_neighbor_results = ExactResultRegistry::accept(
             &snapshot,
             [Arc::new(ExactBodyPackage::Imported(ordinal_neighbor_only))],
