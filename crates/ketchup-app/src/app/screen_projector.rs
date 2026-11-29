@@ -139,18 +139,4 @@ impl KetchupApp {
             ],
         }
     }
-
-    pub(crate) fn overlay_vertices(
-        &self,
-        package: &ExactBodyPackage,
-        transform: Transform,
-        rect: Rect,
-    ) -> OverlayVertices {
-        let projector = self.screen_projector(rect);
-        OverlayVertices::new(
-            package,
-            transform,
-            self.section.is_none().then_some(&projector),
-        )
-    }
 }

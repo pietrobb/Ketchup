@@ -1752,11 +1752,7 @@ impl KetchupApp {
             ui.ctx().request_repaint();
         }
         let scene = self.project_viewport_scene(response.rect, camera_dragging);
-        if self.render.projected_overlay_edges.borrow().is_projecting() {
-            // The frame that receives the edges must be painted.
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(10));
-        }
+        self.repaint_for_pending_overlays(ui.ctx());
         self.paint_viewport_scene(ui, &response, &painter, scene);
     }
 
@@ -3004,13 +3000,15 @@ impl KetchupApp {
                         .copied()
                 })
                 .unwrap_or(occurrence.canonical_world_transform);
-            let (overlay, projected) = self.occurrence_overlay(
+            let Some((overlay, projected)) = self.occurrence_overlay(
                 occurrence,
                 &package,
                 transform,
                 (rect, forward),
-                previewed,
-            );
+                (previewed, needs_cpu_fill),
+            ) else {
+                continue;
+            };
             let vertices = &overlay.vertices;
             let world_mm = |index: u32| vertices.world_mm[mesh_index(index)];
             if let Some(projected) = projected {
@@ -4673,6 +4671,6 @@ pub(crate) struct ProjectedViewportScene {
     viewport_boxes: Vec<RenderBox>,
     faces: Vec<ProjectedFace>,
     pub(crate) feedback_faces: Vec<ProjectedFace>,
-    edges: Vec<ProjectedEdge>,
+    pub(crate) edges: Vec<ProjectedEdge>,
     hidden_ghost_corners: Vec<[Vec3; 8]>,
 }

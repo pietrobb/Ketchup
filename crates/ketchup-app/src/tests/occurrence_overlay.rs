@@ -141,3 +141,79 @@ fn a_hovered_face_is_painted_from_the_kept_overlay() {
     app.render.projected_overlay_edges.borrow_mut().clear();
     assert_eq!(feedback(&mut app), hovered, "as worked out afresh");
 }
+
+/// The frame right after an edited part's exact result is published works no
+/// overlay of it out here when another thread does: it paints none of the
+/// part's overlay, nor edges of its earlier result, and once the overlay has
+/// arrived paints it and its edges as worked out here.
+#[test]
+fn after_a_publish_a_large_part_s_overlay_is_painted_once_it_arrives() {
+    let mut app = app_with_exact_box();
+    let target = faces(&mut app, VIEWPORT)[0].0.clone();
+    app.enable_headless_instanced_scene();
+    let shown = |app: &mut KetchupApp| {
+        app.hover.target = Some(target.clone());
+        let scene = app.project_viewport_scene(VIEWPORT, false);
+        let edges = scene
+            .edges
+            .into_iter()
+            .filter(|edge| {
+                edge.selection.definition_id == target.definition_id
+                    && edge.selection.instance_path == target.instance_path
+            })
+            .map(|edge| (edge.selection, edge.points, edge.depth.to_bits()))
+            .collect::<Vec<_>>();
+        let faces = scene
+            .feedback_faces
+            .into_iter()
+            .map(face)
+            .collect::<Vec<_>>();
+        (faces, edges)
+    };
+    let before_edit = shown(&mut app);
+    assert!(!before_edit.0.is_empty() && !before_edit.1.is_empty());
+    app.render
+        .occurrence_overlays
+        .borrow_mut()
+        .build_all_elsewhere();
+
+    // An edit, and its exact result published.
+    for visible in [false, true] {
+        app.document
+            .apply_batch(&CommandBatch::new(vec![
+                CanonicalCommand::SetOccurrenceVisibility {
+                    id: OccurrenceId(1),
+                    visible,
+                },
+            ]))
+            .unwrap();
+    }
+    let snapshot = app.document.current();
+    let package = Arc::new(current_box_package(&app));
+    app.exact.results.clear();
+    app.exact
+        .results
+        .insert_current(&snapshot, package)
+        .unwrap();
+    app.rebuild_render_plan(&snapshot);
+
+    let before = builds(&app);
+    let (faces_now, edges_now) = shown(&mut app);
+    assert_eq!(builds(&app), before, "no overlay worked out on this thread");
+    assert!(faces_now.is_empty(), "no overlay of the part yet");
+    assert!(edges_now.is_empty(), "no edges of the earlier result");
+    assert!(app.render.occurrence_overlays.borrow().is_building());
+
+    app.render
+        .occurrence_overlays
+        .borrow_mut()
+        .wait_for_builds();
+    let arrived = shown(&mut app);
+    assert_eq!(builds(&app), before, "received, not worked out here");
+    assert!(!app.render.occurrence_overlays.borrow().is_building());
+    assert!(!arrived.0.is_empty(), "the hovered face is painted");
+    assert!(!arrived.1.is_empty(), "the edges are shown");
+    *app.render.occurrence_overlays.borrow_mut() = Default::default();
+    app.render.projected_overlay_edges.borrow_mut().clear();
+    assert_eq!(shown(&mut app), arrived, "as worked out here");
+}

@@ -2,16 +2,30 @@
 //! projected, the face element of each triangle and the triangles of each
 //! element. It is kept while the camera, the viewport and the part's exact
 //! result stand still: worked out every frame, a large imported part took
-//! ~5 ms of each frame it was hovered.
+//! ~5 ms of each frame it was hovered. A large part's is worked out on another
+//! thread: the frame right after an edit of the largest imported part spent
+//! ~22 ms on it.
 
 use super::overlay_edges::{JobKey, OverlayEdgeJob, ProjectedEdge};
 use super::screen_projector::{OverlayVertices, mesh_index};
+use crate::delivery::Deliver;
 use crate::*;
 use ketchup_interaction::projection::ProjectedOccurrence;
 use ketchup_model::exact_product::ExactResultKey;
+use std::sync::mpsc::{self, Receiver};
 
-/// How many occurrences keep their overlay.
+/// How many occurrences keep their overlay, and how many may be worked out
+/// elsewhere at once.
 const KEPT: usize = 4;
+
+/// A part the GPU scene fills with at least this many triangles has its
+/// overlay worked out on another thread; the frames meanwhile paint no
+/// overlay of it.
+const BACKGROUND_OVERLAY_TRIANGLES: usize = 20_000;
+
+/// An occurrence's overlay and its overlay edges, `None` while projected
+/// elsewhere.
+type PaintedOverlay = (Arc<OccurrenceOverlay>, Option<Arc<[ProjectedEdge]>>);
 
 pub(crate) struct OccurrenceOverlay {
     pub(crate) vertices: OverlayVertices,
@@ -85,60 +99,150 @@ struct OverlayKey {
     viewport: [u32; 4],
 }
 
-/// The overlays kept from earlier frames, newest first.
-#[derive(Default)]
+/// The overlays kept from earlier frames, newest first, and those another
+/// thread is working out.
 pub(crate) struct OccurrenceOverlays {
     kept: Vec<(OverlayKey, Arc<OccurrenceOverlay>)>,
+    building: Vec<(OverlayKey, Receiver<Arc<OccurrenceOverlay>>)>,
+    /// Parts with at least this many triangles are worked out elsewhere.
+    background_triangles: usize,
     #[cfg(test)]
     builds: usize,
 }
 
+impl Default for OccurrenceOverlays {
+    fn default() -> Self {
+        Self {
+            kept: Vec::new(),
+            building: Vec::new(),
+            background_triangles: BACKGROUND_OVERLAY_TRIANGLES,
+            #[cfg(test)]
+            builds: 0,
+        }
+    }
+}
+
 impl OccurrenceOverlays {
+    /// The overlay of `key`: kept, worked out now, or — for a part of
+    /// `triangles` triangles that may be worked out `elsewhere` — `None`
+    /// while another thread works it out.
     fn get(
         &mut self,
         key: OverlayKey,
-        build: impl FnOnce() -> OccurrenceOverlay,
-    ) -> Arc<OccurrenceOverlay> {
+        (elsewhere, triangles): (bool, usize),
+        build: impl FnOnce() -> OccurrenceOverlay + Send + 'static,
+    ) -> Option<Arc<OccurrenceOverlay>> {
+        self.receive();
         if let Some(index) = self.kept.iter().position(|(kept, _)| *kept == key) {
             let kept = self.kept.remove(index);
             let overlay = Arc::clone(&kept.1);
             self.kept.insert(0, kept);
-            return overlay;
+            return Some(overlay);
         }
-        #[cfg(test)]
-        {
-            self.builds += 1;
+        if !elsewhere || triangles < self.background_triangles {
+            #[cfg(test)]
+            {
+                self.builds += 1;
+            }
+            let overlay = Arc::new(build());
+            self.keep(key, Arc::clone(&overlay));
+            return Some(overlay);
         }
-        let overlay = Arc::new(build());
-        self.kept.insert(0, (key, Arc::clone(&overlay)));
-        self.kept.truncate(KEPT);
-        overlay
+        if !self.building.iter().any(|(building, _)| *building == key) {
+            let (sender, receiver) = mpsc::channel();
+            std::thread::spawn(move || {
+                // Nobody waits for the overlay of a camera or part gone meanwhile.
+                Deliver::deliver(&sender, Arc::new(build()));
+            });
+            self.building.insert(0, (key, receiver));
+            self.building.truncate(KEPT);
+        }
+        None
     }
 
-    /// Drops the kept overlays, as when the document goes.
+    /// Whether overlays are still worked out elsewhere: the frame that
+    /// receives them must be painted although nothing else changed.
+    pub(crate) fn is_building(&self) -> bool {
+        !self.building.is_empty()
+    }
+
+    fn receive(&mut self) {
+        let mut index = 0;
+        while index < self.building.len() {
+            match self.building[index].1.try_recv() {
+                Ok(overlay) => {
+                    let (key, _) = self.building.remove(index);
+                    self.keep(key, overlay);
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.building.remove(index);
+                }
+                Err(mpsc::TryRecvError::Empty) => index += 1,
+            }
+        }
+    }
+
+    fn keep(&mut self, key: OverlayKey, overlay: Arc<OccurrenceOverlay>) {
+        self.kept.retain(|(kept, _)| *kept != key);
+        self.kept.insert(0, (key, overlay));
+        self.kept.truncate(KEPT);
+    }
+
+    /// Drops the kept overlays and stops waiting for those worked out
+    /// elsewhere, as when the document goes.
     pub(crate) fn clear(&mut self) {
         self.kept.clear();
+        self.building.clear();
     }
 
-    /// How many overlays were worked out rather than kept.
+    /// How many overlays were worked out on this thread rather than kept or
+    /// received.
     #[cfg(test)]
     pub(crate) fn builds(&self) -> usize {
         self.builds
     }
+
+    /// Works every part's overlay out elsewhere, however few its triangles.
+    #[cfg(test)]
+    pub(crate) fn build_all_elsewhere(&mut self) {
+        self.background_triangles = 0;
+    }
+
+    /// Waits until the overlays worked out elsewhere have arrived.
+    #[cfg(test)]
+    pub(crate) fn wait_for_builds(&mut self) {
+        for (key, receiver) in std::mem::take(&mut self.building) {
+            if let Ok(overlay) = receiver.recv() {
+                self.keep(key, overlay);
+            }
+        }
+    }
 }
 
 impl KetchupApp {
+    /// While overlays or overlay edges are worked out elsewhere, asks for the
+    /// frame that receives them: it must be painted though nothing else changed.
+    pub(crate) fn repaint_for_pending_overlays(&self, ctx: &egui::Context) {
+        if self.render.projected_overlay_edges.borrow().is_projecting()
+            || self.render.occurrence_overlays.borrow().is_building()
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(10));
+        }
+    }
+
     /// `occurrence`'s overlay from `package` placed by `transform`, and its
     /// overlay edges: `None` while another thread projects them. A previewed
-    /// part changes every frame, so nothing of it is kept.
+    /// part changes every frame, so nothing of it is kept. `None` while
+    /// another thread works a large part's overlay out; a part the CPU
+    /// fills (`cpu_fill`) would vanish meanwhile, so its is worked out here.
     pub(crate) fn occurrence_overlay(
         &self,
         occurrence: &ProjectedOccurrence,
         package: &Arc<ExactBodyPackage>,
         transform: Transform,
         (rect, forward): (Rect, Vec3),
-        previewed: bool,
-    ) -> (Arc<OccurrenceOverlay>, Option<Arc<[ProjectedEdge]>>) {
+        (previewed, cpu_fill): (bool, bool),
+    ) -> Option<PaintedOverlay> {
         let definition_id = occurrence.body.definition_id;
         // The render plan already derived the edges of a part it draws.
         let feature_edges = self
@@ -170,34 +274,45 @@ impl KetchupApp {
                     },
                 )
             });
+        let projector = self.screen_projector(rect);
         let job = OverlayEdgeJob {
             definition_id,
             instance_path: occurrence.instance_path.clone(),
             package: Arc::clone(package),
             feature_edges,
             transform,
-            projector: self.screen_projector(rect),
+            projector,
             section: self.section,
             forward,
         };
-        let build =
-            || OccurrenceOverlay::new(package, self.overlay_vertices(package, transform, rect));
+        let build = {
+            let package = Arc::clone(package);
+            let projector = self.section.is_none().then_some(projector);
+            move || {
+                let vertices = OverlayVertices::new(&package, transform, projector.as_ref());
+                OccurrenceOverlay::new(&package, vertices)
+            }
+        };
         if previewed {
             let overlay = build();
             let edges = job.project(&overlay.vertices);
-            return (Arc::new(overlay), Some(edges));
+            return Some((Arc::new(overlay), Some(edges)));
         }
         let key = OverlayKey {
             job: job.key(),
             result: package.result_key(),
             viewport: [rect.min.x, rect.min.y, rect.max.x, rect.max.y].map(f32::to_bits),
         };
-        let overlay = self.render.occurrence_overlays.borrow_mut().get(key, build);
+        let overlay = self.render.occurrence_overlays.borrow_mut().get(
+            key,
+            (!cpu_fill, package.triangles().len()),
+            build,
+        )?;
         let edges = self
             .render
             .projected_overlay_edges
             .borrow_mut()
             .get(job, &overlay.vertices);
-        (overlay, edges)
+        Some((overlay, edges))
     }
 }
