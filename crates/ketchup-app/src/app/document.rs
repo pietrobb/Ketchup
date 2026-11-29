@@ -111,6 +111,7 @@ impl KetchupApp {
         self.hover.exact_projection_cache.get_mut().take();
         // All are of the parts that go, ~15 MB on a large import.
         self.hover.triangle_indices.clear();
+        self.hover.snap_parts.clear();
         self.render.projected_overlay_edges.get_mut().clear();
         self.render.occurrence_overlays.get_mut().clear();
         self.gesture.drag.close::<ZoomWindowDrag>();

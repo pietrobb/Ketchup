@@ -512,7 +512,7 @@ CASTS_AND_ALLOWS = {
     # %APPDATA% names them), so 19 -> 20. `#[cfg_attr(…, allow(…))]` counted too (review
     # 2026-11-21 ac P3): ten on items used on some platforms only, so 20 -> 30.
     "ketchup-app allows": 30,
-    "ketchup-app casts": 205,
+    "ketchup-app casts": 204,
     # One `#[expect(` on the CAM review's export (review 2026-11-20 ac P3), so 9 -> 10.
     "ketchup-application allows": 10,
     "ketchup-application casts": 24,

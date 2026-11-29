@@ -200,6 +200,7 @@ impl KetchupApp {
                 pointer: None,
                 projection_cache: RefCell::new(None),
                 background_snap_triangles: scene_snapping::BACKGROUND_SNAP_TRIANGLES,
+                snap_parts: scene_snapping::SnapPartStore::default(),
                 exact_projection_cache: RefCell::new(None),
                 triangle_indices:
                     ketchup_interaction::exact_projection::TriangleIndexStore::background(),

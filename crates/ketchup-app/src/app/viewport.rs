@@ -166,7 +166,7 @@ impl KetchupApp {
                     snap_geometry: scene_snapping::SnapGeometrySlot::new(
                         snapshot,
                         exact_results,
-                        self.hover.background_snap_triangles,
+                        &self.hover,
                     ),
                 });
                 // The snap geometry of a large import is hundreds of thousands of

@@ -15,110 +15,160 @@ pub(super) struct SceneSnapGeometry {
     point_groups: Vec<SnapGroup>,
     edge_groups: Vec<SnapGroup>,
     circle_groups: Vec<SnapGroup>,
+    /// The first number of `ElementId::Snap` edges and how many there are.
+    index_base: u32,
+    index_limit: u32,
 }
 
-/// A scene with at least this many exact triangles builds its snap geometry
-/// on another thread: on a 19-part, 655k-triangle import the build took
-/// ~0.7 s, and the first hover frame waited for it.
+mod part_store;
+pub(crate) use part_store::SnapPartStore;
+
+/// Exact parts missing from the part store with at least this many
+/// triangles together build their snaps on other threads: on a 19-part,
+/// 655k-triangle import the build took ~0.7 s, and the first hover frame
+/// waited for it.
 pub(super) const BACKGROUND_SNAP_TRIANGLES: usize = 20_000;
 
-/// The snap geometry of one interaction cache. A small scene builds it on
-/// first use; a large one starts building it on another thread as soon as
-/// the cache is rebuilt and offers hovers no snaps until it is ready; a
-/// click waits for it. Dropping the slot stops a build still running.
+/// The snap geometry of one interaction cache: the scene's profiles and
+/// mesh bodies, built on first use, and each exact part's, from the part
+/// store. A part the store builds on another thread offers hovers no snaps
+/// until it is ready; a click waits for it.
 #[derive(Default)]
 pub(super) struct SnapGeometrySlot {
-    ready: std::cell::OnceCell<SceneSnapGeometry>,
-    building: RefCell<Option<Receiver<SceneSnapGeometry>>>,
-    alive: Arc<()>,
-    /// Lets a held build deliver.
+    scene: std::cell::OnceCell<SceneSnapGeometry>,
+    parts: Vec<part_store::PlacedPart>,
+    /// Offers no snaps until something waits for them.
     #[cfg(test)]
-    gate: RefCell<Option<mpsc::Sender<()>>>,
+    held: std::cell::Cell<bool>,
+}
+
+/// One piece of the scene's snaps and the move that takes it to the world:
+/// a part's snaps are built without the move of its placement.
+struct SnapLayer<'a> {
+    geometry: &'a SceneSnapGeometry,
+    offset: Option<Vec3>,
+}
+
+impl SnapLayer<'_> {
+    fn at(&self, point: Vec3) -> Vec3 {
+        moved(point, self.offset)
+    }
+}
+
+fn moved(point: Vec3, offset: Option<Vec3>) -> Vec3 {
+    offset.map_or(point, |offset| point + offset)
 }
 
 impl SnapGeometrySlot {
     pub(super) fn new(
         snapshot: &Snapshot,
         results: &ExactResultRegistry,
-        background_triangles: usize,
+        hover: &crate::app_state::HoverState,
     ) -> Self {
-        let slot = Self::default();
-        let triangles: usize = results
-            .render_values(snapshot)
-            .map(|package| package.triangles().len())
-            .sum();
-        if triangles >= background_triangles {
-            let (sender, receiver) = mpsc::channel();
-            let alive = Arc::downgrade(&slot.alive);
-            let (snapshot, results) = (snapshot.clone(), results.clone());
-            std::thread::spawn(move || {
-                let geometry =
-                    build_scene_snap_geometry(&snapshot, &results, &|| alive.strong_count() > 0);
-                // The slot may have been dropped and want nothing.
-                crate::delivery::Deliver::deliver(&sender, geometry);
-            });
-            *slot.building.borrow_mut() = Some(receiver);
-        }
-        slot
-    }
-
-    /// The geometry, built now by `build` unless a background build was
-    /// started; `None` while that build is still running.
-    fn get(&self, build: impl FnOnce() -> SceneSnapGeometry) -> Option<&SceneSnapGeometry> {
-        if let Some(geometry) = self.ready.get() {
-            return Some(geometry);
-        }
-        let received = self.building.borrow().as_ref().map(Receiver::try_recv);
-        match received {
-            Some(Err(TryRecvError::Empty)) => None,
-            Some(Ok(geometry)) => {
-                self.building.borrow_mut().take();
-                Some(self.ready.get_or_init(|| geometry))
-            }
-            None | Some(Err(TryRecvError::Disconnected)) => {
-                self.building.borrow_mut().take();
-                Some(self.ready.get_or_init(build))
-            }
+        Self {
+            parts: hover.snap_parts.request(
+                part_sources(snapshot, results),
+                hover.background_snap_triangles,
+            ),
+            ..Self::default()
         }
     }
 
-    /// A background build that delivers only once `wait_for_build` asks, so
-    /// a test sees it still running however small its scene.
+    /// The scene's snaps, built now by `build_scene`, and every part's
+    /// that is ready or can be built here.
+    fn layers(
+        &self,
+        build_scene: impl FnOnce() -> SceneSnapGeometry,
+    ) -> Option<Vec<SnapLayer<'_>>> {
+        #[cfg(test)]
+        if self.held.get() {
+            return None;
+        }
+        let scene = SnapLayer {
+            geometry: self.scene.get_or_init(build_scene),
+            offset: None,
+        };
+        Some(
+            std::iter::once(scene)
+                .chain(self.parts.iter().filter_map(|part| {
+                    Some(SnapLayer {
+                        geometry: part.ready()?,
+                        offset: Some(part.offset),
+                    })
+                }))
+                .collect(),
+        )
+    }
+
+    /// Offers no snaps until `wait_for_build`, so a test sees them still
+    /// being built however small its scene.
     #[cfg(test)]
-    pub(super) fn held(snapshot: &Snapshot, results: &ExactResultRegistry) -> Self {
-        let slot = Self::default();
-        let (sender, receiver) = mpsc::channel();
-        let (open, gate) = mpsc::channel::<()>();
-        let (snapshot, results) = (snapshot.clone(), results.clone());
-        std::thread::spawn(move || {
-            let geometry = build_scene_snap_geometry(&snapshot, &results, &|| true);
-            // Without a signal the slot was dropped and wants nothing.
-            if gate.recv().is_ok() {
-                crate::delivery::Deliver::deliver(&sender, geometry);
-            }
-        });
-        *slot.building.borrow_mut() = Some(receiver);
-        *slot.gate.borrow_mut() = Some(open);
-        slot
+    pub(super) fn hold(&self) {
+        self.held.set(true);
     }
 
-    #[cfg(test)]
-    pub(super) fn is_building(&self) -> bool {
-        self.building.borrow().is_some()
-    }
-
-    /// Waits for a background build still running to finish and keeps what
-    /// it built; returns at once when there is none.
+    /// Waits for the parts still being built on other threads and builds
+    /// those nothing built yet; returns at once when all are ready.
     pub(super) fn wait_for_build(&self) {
         #[cfg(test)]
-        if let Some(gate) = self.gate.borrow_mut().take() {
-            crate::delivery::Deliver::deliver(&gate, ());
-        }
-        let receiver = self.building.borrow_mut().take();
-        if let Some(Ok(geometry)) = receiver.map(|receiver| receiver.recv()) {
-            self.ready.get_or_init(|| geometry);
+        self.held.set(false);
+        for part in &self.parts {
+            part.wait();
         }
     }
+}
+
+/// The feature an occurrence's snaps are referred to: its definition's
+/// last one not suppressed.
+fn snap_feature(
+    snapshot: &Snapshot,
+    definition_id: ketchup_model::document::DefinitionId,
+) -> Option<FeatureId> {
+    let definition = snapshot.definition(definition_id)?;
+    let id = *definition
+        .feature_ids()
+        .iter()
+        .rev()
+        .find(|id| !snapshot.feature_is_suppressed(**id))?;
+    snapshot.feature(id).is_some().then_some(id)
+}
+
+/// Every exact body of every visible occurrence, as the part store builds
+/// their snaps.
+fn part_sources(snapshot: &Snapshot, results: &ExactResultRegistry) -> Vec<part_store::PartSource> {
+    // One freshness pass over every package, not one per occurrence.
+    let mut packages_by_definition = BTreeMap::<_, Vec<_>>::new();
+    for package in results.render_values(snapshot) {
+        packages_by_definition
+            .entry(package.definition_id())
+            .or_default()
+            .push(package);
+    }
+    let mut sources = Vec::new();
+    for occurrence in snapshot.scene_query().into_iter().filter(|o| o.visible) {
+        let Some(packages) = packages_by_definition.get(&occurrence.definition_id) else {
+            continue;
+        };
+        if snap_feature(snapshot, occurrence.definition_id).is_none() {
+            continue;
+        }
+        for (ordinal, package) in (0_u32..).zip(packages) {
+            sources.push(part_store::PartSource {
+                package: Arc::clone(package),
+                reference: SelectionId {
+                    definition_id: occurrence.definition_id,
+                    instance_path: occurrence.instance_path.clone(),
+                    element: ElementId::Snap {
+                        feature_id: package.producer_feature_id(),
+                        index: 0,
+                    },
+                },
+                transform: occurrence.transform,
+                ordinal,
+            });
+        }
+    }
+    sources
 }
 
 /// Up to this many points or segment runs share one bounding box.
@@ -187,16 +237,15 @@ fn snap_groups(items: &mut [(Vec3, Vec3, [usize; 3])], size: usize, groups: &mut
 /// Members of the groups whose box may project within `reach_px` of
 /// `pointer`; a box reaching behind the eye is always kept. A half's box lies
 /// inside its parent's, so so does its projection: a parent projecting away
-/// from the pointer rules out its whole subtree.
+/// from the pointer rules out its whole subtree. `hull_bounds` projects
+/// boxes moved by `offset`.
 fn members_near(
-    app: &KetchupApp,
+    hull_bounds: &dyn Fn(&[Vec3]) -> Option<Rect>,
     groups: &[SnapGroup],
+    offset: Option<Vec3>,
     pointer: Pos2,
-    rect: Rect,
     reach_px: f32,
 ) -> Vec<[usize; 3]> {
-    // The camera is set up once for the walk, not once per projected corner.
-    let projector = app.screen_projector(rect);
     let mut members = Vec::new();
     let mut pending = if groups.is_empty() {
         Vec::new()
@@ -205,10 +254,8 @@ fn members_near(
     };
     while let Some(group) = pending.pop() {
         let group = &groups[group];
-        if projector
-            .hull_bounds(&group.corners)
-            .is_some_and(|bounds| !bounds.expand(reach_px).contains(pointer))
-        {
+        let corners = group.corners.map(|corner| moved(corner, offset));
+        if hull_bounds(&corners).is_some_and(|bounds| !bounds.expand(reach_px).contains(pointer)) {
             continue;
         }
         match group.halves {
@@ -227,9 +274,9 @@ struct SnapCandidate {
     distance: f32,
     snap: SnapResult,
     /// Its place in a full scan (points, edge segments, circles, underlay,
-    /// tangents): it breaks exact ties the same way however the spatial
-    /// groups are visited.
-    order: [usize; 3],
+    /// tangents; then the layer and the place in it): it breaks exact ties
+    /// the same way however the spatial groups are visited.
+    order: [usize; 4],
     /// For an underlay snap, which of the asked tolerances it was searched for.
     underlay: Option<usize>,
 }
@@ -349,7 +396,20 @@ impl SceneSnapGeometry {
         };
         let mut reference = reference.clone();
         if let ElementId::Snap { index, .. } = &mut reference.element {
-            *index = self.edges.len() as u32 * 4;
+            // Out of numbers, an edge is left out rather than take another
+            // body's numbers.
+            let number = u32::try_from(self.edges.len())
+                .ok()
+                .and_then(|edges| edges.checked_mul(4))
+                .filter(|number| {
+                    number
+                        .checked_add(4)
+                        .is_some_and(|end| end <= self.index_limit)
+                });
+            let Some(number) = number else {
+                return;
+            };
+            *index = self.index_base + number;
         }
         if endpoints {
             self.points
@@ -384,10 +444,12 @@ impl SceneSnapGeometry {
         self.edges.push((reference, points));
     }
 
+    /// The edges and circles of a mesh whose points `place` maps out of the
+    /// mesh's coordinates.
     fn surface(
         &mut self,
         reference: &SelectionId,
-        transform: Transform,
+        place: &dyn Fn(Vec3) -> Vec3,
         positions: &[[f64; 3]],
         triangles: &[[u32; 3]],
         groups: &[Option<u32>],
@@ -455,7 +517,7 @@ impl SceneSnapGeometry {
                     .iter()
                     .map(|i| {
                         let p = positions[*i as usize];
-                        transform_model_point(transform, Vec3::new(p[0], p[1], p[2]))
+                        place(Vec3::new(p[0], p[1], p[2]))
                     })
                     .collect();
                 let linear = points
@@ -480,9 +542,9 @@ impl SceneSnapGeometry {
             let x = cross(normal, seed);
             let x = x * (1.0 / x.length());
             let y = cross(normal, x);
-            let world_center = transform_model_point(transform, center);
-            let x = transform_model_point(transform, center + x) - world_center;
-            let y = transform_model_point(transform, center + y) - world_center;
+            let world_center = place(center);
+            let x = place(center + x) - world_center;
+            let y = place(center + y) - world_center;
             let mut circle_ref = reference.clone();
             if let ElementId::Snap { feature_id, .. } = reference.element {
                 circle_ref.element = ElementId::TopologicalEdge {
@@ -622,35 +684,24 @@ impl SceneSnapGeometry {
     }
 }
 
-/// Snap points, edges and circles of every visible occurrence. Stops early,
-/// with what it has, once `keep_going` turns false.
+/// Snap points, edges and circles of every visible occurrence's profiles,
+/// and of its mesh body when it has no exact body: the part store has the
+/// snaps of exact bodies.
 fn build_scene_snap_geometry(
     snapshot: &Snapshot,
     results: &ExactResultRegistry,
-    keep_going: &dyn Fn() -> bool,
 ) -> SceneSnapGeometry {
-    let mut geometry = SceneSnapGeometry::default();
+    let mut geometry = SceneSnapGeometry {
+        index_limit: part_store::PART_INDEX_BASE,
+        ..SceneSnapGeometry::default()
+    };
     // One freshness pass over every package, not one per occurrence.
-    let mut packages_by_definition = BTreeMap::<_, Vec<_>>::new();
-    for package in results.render_values(snapshot) {
-        packages_by_definition
-            .entry(package.definition_id())
-            .or_default()
-            .push(package);
-    }
+    let exact: BTreeSet<_> = results
+        .render_values(snapshot)
+        .map(|package| package.definition_id())
+        .collect();
     for occurrence in snapshot.scene_query().into_iter().filter(|o| o.visible) {
-        if !keep_going() {
-            break;
-        }
-        let Some(definition) = snapshot.definition(occurrence.definition_id) else {
-            continue;
-        };
-        let Some(&id) = definition
-            .feature_ids()
-            .iter()
-            .rev()
-            .find(|id| !snapshot.feature_is_suppressed(**id))
-        else {
+        let Some(id) = snap_feature(snapshot, occurrence.definition_id) else {
             continue;
         };
         let reference = SelectionId {
@@ -707,40 +758,13 @@ fn build_scene_snap_geometry(
             }
             _ => geometry.profile(snapshot, id, &reference, occurrence.transform, Vec3::ZERO),
         };
-        if let Some(packages) = packages_by_definition.get(&occurrence.definition_id) {
-            for package in packages {
-                let positions: Vec<_> = package.vertices().iter().map(|v| v.position_mm).collect();
-                let triangles: Vec<_> = package
-                    .triangles()
-                    .iter()
-                    .map(|t| t.vertex_indices)
-                    .collect();
-                let groups: Vec<_> = (0..triangles.len())
-                    .map(|i| match package.as_ref() {
-                        ExactBodyPackage::Graph(p) => p.triangle_face_ordinals.get(i).copied(),
-                        ExactBodyPackage::Imported(p) => p.triangle_face_ordinals.get(i).copied(),
-                    })
-                    .collect();
-                let mut reference = reference.clone();
-                reference.element = ElementId::Snap {
-                    feature_id: package.producer_feature_id(),
-                    index: 0,
-                };
-                geometry.surface(
-                    &reference,
-                    occurrence.transform,
-                    &positions,
-                    &triangles,
-                    &groups,
-                    package.edge_evidence(),
-                );
-            }
+        if exact.contains(&occurrence.definition_id) {
             continue;
         }
         if !semantic && let FeatureKind::MeshBody(mesh) = feature.kind() {
             geometry.surface(
                 &reference,
-                occurrence.transform,
+                &|point: Vec3| transform_model_point(occurrence.transform, point),
                 &mesh.vertices_mm,
                 &mesh.triangles,
                 &vec![None; mesh.triangles.len()],
@@ -758,24 +782,36 @@ thread_local! {
 }
 
 impl KetchupApp {
-    /// The cached scene snap geometry; `None` while a background build runs.
-    fn scene_snap_geometry<'a>(
+    /// The cached scene snap geometry, without the parts still being built
+    /// on other threads.
+    fn scene_snap_layers<'a>(
         &self,
         cache: &'a InteractionProjectionCache,
         snapshot: &Snapshot,
-    ) -> Option<&'a SceneSnapGeometry> {
-        cache.snap_geometry.get(|| {
-            build_scene_snap_geometry(
-                snapshot,
-                &self.interaction_exact_registry(snapshot),
-                &|| true,
-            )
+    ) -> Option<Vec<SnapLayer<'a>>> {
+        cache.snap_geometry.layers(|| {
+            build_scene_snap_geometry(snapshot, &self.interaction_exact_registry(snapshot))
         })
     }
 
-    /// Waits for the current scene's snaps if they are still being built on
-    /// another thread: a click snaps to what the hovers after the build
-    /// would, and only a click within the build's ~0.7 s waits. A camera
+    /// Drops the interaction projection of the earlier exact results and
+    /// starts building the snaps of the current revision's exact parts the
+    /// store does not have, as soon as an evaluation publishes them: a
+    /// large edited part is built from then on, not from the first click.
+    pub(super) fn start_scene_part_snaps(&mut self) {
+        self.hover.projection_cache.get_mut().take();
+        let snapshot = self.document.current();
+        let results = self.interaction_exact_registry(&snapshot);
+        self.hover.snap_parts.request(
+            part_sources(&snapshot, &results),
+            self.hover.background_snap_triangles,
+        );
+    }
+
+    /// Waits for the current scene's parts whose snaps are still being built
+    /// on other threads: a click snaps to what the hovers after the build
+    /// would. Only a click within the build of a large part the store did
+    /// not have waits: after a move or an undo nothing is built. A camera
     /// tool's press snaps nothing and moves the camera at once.
     pub(super) fn wait_for_scene_snaps(&self) {
         if matches!(
@@ -803,11 +839,9 @@ impl KetchupApp {
     /// something waits for it.
     #[cfg(test)]
     pub(super) fn hold_scene_snap_build(&self) {
-        let snapshot = self.document.current();
-        self.refresh_interaction_projection_cache(&snapshot);
-        let results = self.interaction_exact_registry(&snapshot);
-        if let Some(cache) = self.hover.projection_cache.borrow_mut().as_mut() {
-            cache.snap_geometry = SnapGeometrySlot::held(&snapshot, &results);
+        self.refresh_interaction_projection_cache(&self.document.current());
+        if let Some(cache) = self.hover.projection_cache.borrow().as_ref() {
+            cache.snap_geometry.hold();
         }
     }
 
@@ -818,18 +852,21 @@ impl KetchupApp {
         let snapshot = self.document.current();
         self.refresh_interaction_projection_cache(&snapshot);
         if let Some(cache) = self.hover.projection_cache.borrow().as_ref() {
-            self.scene_snap_geometry(cache, &snapshot)
+            self.scene_snap_layers(cache, &snapshot)
                 .expect("a test scene builds its snaps at once");
         }
         let mut cache = self.hover.projection_cache.borrow_mut();
-        cache
+        let slot = &mut cache
             .as_mut()
             .expect("interaction cache was built")
-            .snap_geometry
-            .ready
+            .snap_geometry;
+        slot.scene
             .get_mut()
             .expect("snap geometry was built")
             .index(group_size);
+        for part in &mut slot.parts {
+            *part = part.regrouped(group_size);
+        }
     }
 
     /// World-space polylines of the selected topological edges. A hole mouth
@@ -852,50 +889,57 @@ impl KetchupApp {
         let Some(cache) = cache.as_ref() else {
             return Vec::new();
         };
-        let Some(geometry) = self.scene_snap_geometry(cache, &snapshot) else {
+        let Some(layers) = self.scene_snap_layers(cache, &snapshot) else {
             return Vec::new();
         };
-        let centers: Vec<_> = geometry
-            .points
-            .iter()
-            .filter(|(reference, kind, _)| {
-                *kind == SnapKind::Center && selected.contains(&reference)
-            })
-            .map(|(reference, _, center)| (&reference.instance_path, *center))
-            .collect();
+        let mut centers = Vec::new();
+        for layer in &layers {
+            for (reference, kind, center) in &layer.geometry.points {
+                if *kind == SnapKind::Center && selected.contains(&reference) {
+                    centers.push((&reference.instance_path, layer.at(*center)));
+                }
+            }
+        }
         // Collected once: asking the snap points for every edge of a large
         // scene took seconds.
-        let concentric: BTreeSet<&SelectionId> = geometry
-            .points
-            .iter()
-            .filter(|(candidate, kind, center)| {
-                *kind == SnapKind::Center
+        let mut concentric = BTreeSet::<&SelectionId>::new();
+        for layer in &layers {
+            for (candidate, kind, center) in &layer.geometry.points {
+                let center = layer.at(*center);
+                if *kind == SnapKind::Center
                     && centers.iter().any(|(path, selected_center)| {
                         **path == candidate.instance_path
-                            && (*center - *selected_center).length() <= APPROXIMATION
+                            && (center - *selected_center).length() <= APPROXIMATION
                     })
-            })
-            .map(|(candidate, _, _)| candidate)
-            .collect();
+                {
+                    concentric.insert(candidate);
+                }
+            }
+        }
         let highlighted = |reference: &SelectionId| {
             selected.contains(&reference) || concentric.contains(reference)
         };
-        let mut paths: Vec<Vec<Vec3>> = geometry
-            .edges
-            .iter()
-            .filter(|(reference, _)| highlighted(reference))
-            .map(|(_, points)| points.clone())
-            .collect();
-        for (reference, center, x, y, radius) in &geometry.circles {
-            if highlighted(reference) {
-                paths.push(
-                    (0..=48)
-                        .map(|step| {
-                            let angle = std::f64::consts::TAU * f64::from(step) / 48.0;
-                            *center + (*x * angle.cos() + *y * angle.sin()) * *radius
-                        })
-                        .collect(),
-                );
+        let mut paths: Vec<Vec<Vec3>> = Vec::new();
+        for layer in &layers {
+            for (reference, points) in &layer.geometry.edges {
+                if highlighted(reference) {
+                    paths.push(points.iter().map(|p| layer.at(*p)).collect());
+                }
+            }
+        }
+        for layer in &layers {
+            for (reference, center, x, y, radius) in &layer.geometry.circles {
+                if highlighted(reference) {
+                    let center = layer.at(*center);
+                    paths.push(
+                        (0..=48)
+                            .map(|step| {
+                                let angle = std::f64::consts::TAU * f64::from(step) / 48.0;
+                                center + (*x * angle.cos() + *y * angle.sin()) * *radius
+                            })
+                            .collect(),
+                    );
+                }
             }
         }
         paths
@@ -910,26 +954,46 @@ impl KetchupApp {
         let snapshot = self.document.current();
         self.refresh_interaction_projection_cache(&snapshot);
         let cache = self.hover.projection_cache.borrow();
-        let geometry = self.scene_snap_geometry(cache.as_ref()?, &snapshot)?;
+        let layers = self.scene_snap_layers(cache.as_ref()?, &snapshot)?;
+        // The camera is set up once for the walks, not once per projected corner.
+        let projector = self.screen_projector(rect);
+        let hull_bounds = |corners: &[Vec3]| projector.hull_bounds(corners);
         // In scan order, so an exact tie picks the same centre as a full scan.
-        let mut near = members_near(self, &geometry.point_groups, pointer, rect, 4.0);
+        let mut near: Vec<_> = layers
+            .iter()
+            .enumerate()
+            .flat_map(|(layer, snaps)| {
+                members_near(
+                    &hull_bounds,
+                    &snaps.geometry.point_groups,
+                    snaps.offset,
+                    pointer,
+                    4.0,
+                )
+                .into_iter()
+                .map(move |[index, _, _]| (layer, index))
+            })
+            .collect();
         near.sort_unstable();
         near.into_iter()
-            .map(|[index, _, _]| &geometry.points[index])
+            .map(|(layer, index)| {
+                let (reference, kind, point) = &layers[layer].geometry.points[index];
+                (reference, *kind, layers[layer].at(*point))
+            })
             .filter(|(reference, kind, _)| {
                 *kind == SnapKind::Center
                     && matches!(reference.element, ElementId::TopologicalEdge { .. })
                     && reference.instance_path == hovered.instance_path
             })
             .filter_map(|(reference, kind, position_mm)| {
-                let distance = self.project(*position_mm, rect).distance(pointer);
+                let distance = self.project(position_mm, rect).distance(pointer);
                 (distance <= 3.0).then(|| {
                     (
                         distance,
                         SnapResult {
-                            kind: *kind,
+                            kind,
                             reference: reference.clone(),
-                            position_mm: *position_mm,
+                            position_mm,
                             distance_mm: distance.into(),
                         },
                     )
@@ -1004,7 +1068,7 @@ impl KetchupApp {
         let snapshot = self.document.current();
         self.refresh_interaction_projection_cache(&snapshot);
         let cache = self.hover.projection_cache.borrow();
-        let geometry = self.scene_snap_geometry(cache.as_ref()?, &snapshot)?;
+        let layers = self.scene_snap_layers(cache.as_ref()?, &snapshot)?;
         let projector = self.screen_projector(rect);
         let retained = self.hover.snap.as_ref().filter(|s| {
             self.active_tool != ActiveTool::Rectangle
@@ -1032,7 +1096,7 @@ impl KetchupApp {
         let mut add = |reference: &SelectionId,
                        kind: SnapKind,
                        point: Vec3,
-                       order: [usize; 3],
+                       order: [usize; 4],
                        underlay: Option<usize>| {
             if line_axis.is_some_and(|(start, axis)| {
                 cross(point - start, axis_direction(axis)).length() > DEFAULT_LINEAR_TOLERANCE_MM
@@ -1066,87 +1130,116 @@ impl KetchupApp {
             }
         };
         let reach_px = tolerance_px * 1.5 + 1.0;
-        for [index, _, _] in members_near(self, &geometry.point_groups, pointer, rect, reach_px) {
-            let (reference, kind, point) = &geometry.points[index];
-            add(reference, *kind, *point, [0, index, 0], None);
-        }
-        for [edge_index, start, end] in
-            members_near(self, &geometry.edge_groups, pointer, rect, reach_px)
-        {
-            let (reference, points) = &geometry.edges[edge_index];
-            for (offset, segment) in points[start..end].windows(2).enumerate() {
-                let from = projector.project(segment[0]);
-                let to = projector.project(segment[1]);
-                let direction = to - from;
-                if direction.length_sq() <= f32::EPSILON {
-                    continue;
-                }
-                let factor =
-                    ((pointer - from).dot(direction) / direction.length_sq()).clamp(0.0, 1.0);
-                let screen = from.lerp(to, factor);
-                // A screen interpolation is not affine in perspective. Resolve the world point from its ray.
-                let Some(ray) = self.view_ray(screen, rect) else {
-                    continue;
-                };
-                let edge = segment[1] - segment[0];
-                let w = segment[0] - ray.origin;
-                let b = dot(edge, ray.direction);
-                let a = dot(edge, edge);
-                let denominator = a - b * b;
-                if denominator <= ROUNDING {
-                    continue;
-                }
-                let t = if self.camera.projection_mode == ProjectionMode::Perspective {
-                    ((b * dot(w, ray.direction) - dot(edge, w)) / denominator).clamp(0.0, 1.0)
-                } else {
-                    f64::from(factor)
-                };
+        let hull_bounds = |corners: &[Vec3]| projector.hull_bounds(corners);
+        for (layer, snaps) in layers.iter().enumerate() {
+            let geometry = snaps.geometry;
+            for [index, _, _] in members_near(
+                &hull_bounds,
+                &geometry.point_groups,
+                snaps.offset,
+                pointer,
+                reach_px,
+            ) {
+                let (reference, kind, point) = &geometry.points[index];
                 add(
                     reference,
-                    SnapKind::Edge,
-                    segment[0] + edge * t,
-                    [1, edge_index, start + offset],
+                    *kind,
+                    snaps.at(*point),
+                    [0, layer, index, 0],
                     None,
                 );
             }
-        }
-        for [circle, _, _] in members_near(self, &geometry.circle_groups, pointer, rect, reach_px) {
-            let (reference, center, x, y, radius) = &geometry.circles[circle];
-            // The circle lies inside its bounding square. A pointer farther
-            // than the widest (locked) tolerance from the square's projection
-            // cannot snap to it, so skip the ~250 projections of the search.
-            let corners = circle_square(*center, *x, *y, *radius);
-            if projector
-                .hull_bounds(&corners)
-                .is_some_and(|bounds| !bounds.expand(tolerance_px * 1.5).contains(pointer))
-            {
-                continue;
-            }
-            let at =
-                |angle: f64| *center + *x * (*radius * angle.cos()) + *y * (*radius * angle.sin());
-            let distance = |angle: f64| projector.project(at(angle)).distance_sq(pointer);
-            let step = std::f64::consts::TAU / 128.0;
-            let best = (0..128)
-                .map(|i| f64::from(i) * step)
-                .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
-                .expect("the circle is sampled at 128 angles");
-            let (mut low, mut high) = (best - step, best + step);
-            for _ in 0..24 {
-                let a = low + (high - low) / 3.0;
-                let b = high - (high - low) / 3.0;
-                if distance(a) < distance(b) {
-                    high = b;
-                } else {
-                    low = a;
+            for [edge_index, start, end] in members_near(
+                &hull_bounds,
+                &geometry.edge_groups,
+                snaps.offset,
+                pointer,
+                reach_px,
+            ) {
+                let (reference, points) = &geometry.edges[edge_index];
+                let points: Vec<_> = points[start..end].iter().map(|p| snaps.at(*p)).collect();
+                for (offset, segment) in points.windows(2).enumerate() {
+                    let from = projector.project(segment[0]);
+                    let to = projector.project(segment[1]);
+                    let direction = to - from;
+                    if direction.length_sq() <= f32::EPSILON {
+                        continue;
+                    }
+                    let factor =
+                        ((pointer - from).dot(direction) / direction.length_sq()).clamp(0.0, 1.0);
+                    let screen = from.lerp(to, factor);
+                    // A screen interpolation is not affine in perspective. Resolve the world point from its ray.
+                    let Some(ray) = self.view_ray(screen, rect) else {
+                        continue;
+                    };
+                    let edge = segment[1] - segment[0];
+                    let w = segment[0] - ray.origin;
+                    let b = dot(edge, ray.direction);
+                    let a = dot(edge, edge);
+                    let denominator = a - b * b;
+                    if denominator <= ROUNDING {
+                        continue;
+                    }
+                    let t = if self.camera.projection_mode == ProjectionMode::Perspective {
+                        ((b * dot(w, ray.direction) - dot(edge, w)) / denominator).clamp(0.0, 1.0)
+                    } else {
+                        f64::from(factor)
+                    };
+                    add(
+                        reference,
+                        SnapKind::Edge,
+                        segment[0] + edge * t,
+                        [1, layer, edge_index, start + offset],
+                        None,
+                    );
                 }
             }
-            add(
-                reference,
-                SnapKind::Edge,
-                at((low + high) * 0.5),
-                [2, circle, 0],
-                None,
-            );
+            for [circle, _, _] in members_near(
+                &hull_bounds,
+                &geometry.circle_groups,
+                snaps.offset,
+                pointer,
+                reach_px,
+            ) {
+                let (reference, center, x, y, radius) = &geometry.circles[circle];
+                let center = snaps.at(*center);
+                // The circle lies inside its bounding square. A pointer farther
+                // than the widest (locked) tolerance from the square's projection
+                // cannot snap to it, so skip the ~250 projections of the search.
+                let corners = circle_square(center, *x, *y, *radius);
+                if projector
+                    .hull_bounds(&corners)
+                    .is_some_and(|bounds| !bounds.expand(tolerance_px * 1.5).contains(pointer))
+                {
+                    continue;
+                }
+                let at = |angle: f64| {
+                    center + *x * (*radius * angle.cos()) + *y * (*radius * angle.sin())
+                };
+                let distance = |angle: f64| projector.project(at(angle)).distance_sq(pointer);
+                let step = std::f64::consts::TAU / 128.0;
+                let best = (0..128)
+                    .map(|i| f64::from(i) * step)
+                    .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
+                    .expect("the circle is sampled at 128 angles");
+                let (mut low, mut high) = (best - step, best + step);
+                for _ in 0..24 {
+                    let a = low + (high - low) / 3.0;
+                    let b = high - (high - low) / 3.0;
+                    if distance(a) < distance(b) {
+                        high = b;
+                    } else {
+                        low = a;
+                    }
+                }
+                add(
+                    reference,
+                    SnapKind::Edge,
+                    at((low + high) * 0.5),
+                    [2, layer, circle, 0],
+                    None,
+                );
+            }
         }
         // Underlay snaps are searched for each tolerance: what a wider search
         // finds is not always a superset of what a narrower one finds.
@@ -1156,38 +1249,43 @@ impl KetchupApp {
                 .into_iter()
                 .enumerate()
             {
-                add(&reference, kind, point, [3, index, 0], Some(asked));
+                add(&reference, kind, point, [3, 0, index, 0], Some(asked));
             }
         }
         if self.active_tool == ActiveTool::Arc
             && self.gesture.sketch.end.is_none()
             && let Some(anchor) = self.gesture.sketch.start
         {
-            for (circle, (reference, center, x, y, radius)) in geometry.circles.iter().enumerate() {
-                let xx = dot(*x, *x);
-                let yy = dot(*y, *y);
-                if (xx - yy).abs() > ACCUMULATED_ROUNDING
-                    || dot(*x, *y).abs() > ACCUMULATED_ROUNDING
-                    || xx <= ROUNDING
+            for (layer, snaps) in layers.iter().enumerate() {
+                for (circle, (reference, center, x, y, radius)) in
+                    snaps.geometry.circles.iter().enumerate()
                 {
-                    continue;
-                }
-                let delta = anchor - *center;
-                if dot(delta, cross(*x, *y)).abs() > DEFAULT_LINEAR_TOLERANCE_MM {
-                    continue;
-                }
-                let local = Vec3::new(dot(delta, *x) / xx, dot(delta, *y) / yy, 0.0);
-                for (index, p) in tangent_points(local, Vec3::ZERO, *radius)
-                    .into_iter()
-                    .enumerate()
-                {
-                    add(
-                        reference,
-                        SnapKind::Tangent,
-                        *center + *x * p.x + *y * p.y,
-                        [4, circle, index],
-                        None,
-                    );
+                    let center = snaps.at(*center);
+                    let xx = dot(*x, *x);
+                    let yy = dot(*y, *y);
+                    if (xx - yy).abs() > ACCUMULATED_ROUNDING
+                        || dot(*x, *y).abs() > ACCUMULATED_ROUNDING
+                        || xx <= ROUNDING
+                    {
+                        continue;
+                    }
+                    let delta = anchor - center;
+                    if dot(delta, cross(*x, *y)).abs() > DEFAULT_LINEAR_TOLERANCE_MM {
+                        continue;
+                    }
+                    let local = Vec3::new(dot(delta, *x) / xx, dot(delta, *y) / yy, 0.0);
+                    for (index, p) in tangent_points(local, Vec3::ZERO, *radius)
+                        .into_iter()
+                        .enumerate()
+                    {
+                        add(
+                            reference,
+                            SnapKind::Tangent,
+                            center + *x * p.x + *y * p.y,
+                            [4, layer, circle, index],
+                            None,
+                        );
+                    }
                 }
             }
         }
@@ -1206,12 +1304,14 @@ impl KetchupApp {
         let snapshot = self.document.current();
         self.refresh_interaction_projection_cache(&snapshot);
         let cache = self.hover.projection_cache.borrow();
-        let geometry = self.scene_snap_geometry(cache.as_ref()?, &snapshot)?;
+        let layers = self.scene_snap_layers(cache.as_ref()?, &snapshot)?;
         let ray = self.view_ray(pointer, rect)?;
         let shown = |p: Vec3| dot(p - ray.origin, ray.direction) >= 0.0 && self.section_keeps(p);
-        let screen_distance = |points: &[Vec3]| {
+        // Of `points` moved by `offset`.
+        let screen_distance = |points: &[Vec3], offset: Option<Vec3>| {
             points
                 .windows(2)
+                .map(|s| [moved(s[0], offset), moved(s[1], offset)])
                 .filter(|s| shown(s[0]) && shown(s[1]))
                 .filter_map(|s| {
                     let from = self.project(s[0], rect);
@@ -1227,26 +1327,36 @@ impl KetchupApp {
                 })
                 .min_by(f32::total_cmp)
         };
-        let nearest_edge = geometry
-            .edges
+        let nearest_edge = layers
             .iter()
-            .filter_map(|(_, points)| Some((screen_distance(points)?, points)))
+            .flat_map(|layer| layer.geometry.edges.iter().map(move |edge| (layer, edge)))
+            .filter_map(|(layer, (_, points))| {
+                Some((screen_distance(points, layer.offset)?, layer, points))
+            })
             .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(distance, points)| {
+            .map(|(distance, layer, points)| {
+                let points: Vec<_> = points.iter().map(|p| layer.at(*p)).collect();
                 let length = points.windows(2).map(|s| s[0].distance(s[1])).sum();
-                (distance, points.clone(), length)
+                (distance, points, length)
             });
-        let nearest_circle = geometry
-            .circles
+        let nearest_circle = layers
             .iter()
-            .filter_map(|(_, center, x, y, radius)| {
+            .flat_map(|layer| {
+                layer
+                    .geometry
+                    .circles
+                    .iter()
+                    .map(move |circle| (layer, circle))
+            })
+            .filter_map(|(layer, (_, center, x, y, radius))| {
+                let center = layer.at(*center);
                 let points: Vec<_> = (0..=96)
                     .map(|step| {
                         let angle = std::f64::consts::TAU * f64::from(step) / 96.0;
-                        *center + (*x * angle.cos() + *y * angle.sin()) * *radius
+                        center + (*x * angle.cos() + *y * angle.sin()) * *radius
                     })
                     .collect();
-                let distance = screen_distance(&points)?;
+                let distance = screen_distance(&points, None)?;
                 // The circle's axes carry the occurrence scale.
                 let length = std::f64::consts::TAU * *radius * x.length();
                 Some((distance, points, length))
@@ -1255,7 +1365,7 @@ impl KetchupApp {
         let nearest_underlay = self
             .underlay_pieces_at_screen(pointer, rect, tolerance_px)
             .into_iter()
-            .filter_map(|(points, length)| Some((screen_distance(&points)?, points, length)));
+            .filter_map(|(points, length)| Some((screen_distance(&points, None)?, points, length)));
         nearest_edge
             .into_iter()
             .chain(nearest_circle)

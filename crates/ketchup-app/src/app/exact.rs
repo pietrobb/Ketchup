@@ -441,7 +441,7 @@ impl KetchupApp {
             Ok(report) => {
                 self.exact.published_epochs = Some((before, self.document.mutation_epoch()));
                 self.rebuild_render_plan(snapshot);
-                self.hover.projection_cache.get_mut().take();
+                self.start_scene_part_snaps();
                 self.carry_box_face_selection_to_exact();
                 self.exact.source = (!report.needs_retry()).then(|| source.clone());
                 self.exact.retry_at = report
