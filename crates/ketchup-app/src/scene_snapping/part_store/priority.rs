@@ -5,9 +5,13 @@
 //! part that builds in 10 (SI-8 click-wait probe 2026-11-29). Only a build
 //! lowers its own thread, only while no click waits, and never holding a
 //! lock: a thread lowered holding a lock a click needs can keep it waiting
-//! seconds, until Windows runs the starved thread. A thread a click raised
-//! stays at normal priority until its build ends. Elsewhere there is no
-//! per-thread priority that works everywhere, so they stay.
+//! seconds, until Windows runs the starved thread. A build lowers itself
+//! before it claims its part, so a click builds a part a starved thread has
+//! not begun on itself (SI-8 click-wait trace 2026-11-29: claimed first, the
+//! click waited for the thread to run again after the raise, up to 27 ms).
+//! A thread a click raised stays at normal priority until its build ends.
+//! Elsewhere there is no per-thread priority that works everywhere, so they
+//! stay.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

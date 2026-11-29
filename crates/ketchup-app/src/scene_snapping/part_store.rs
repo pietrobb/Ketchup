@@ -360,16 +360,25 @@ fn build_all(
         while let Some((slot, job)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
             // Nobody holds snaps the store dropped meanwhile: skip them.
             if Arc::strong_count(&job.snaps) > 1 {
-                job.snaps.get_or_init(|| {
-                    #[cfg(test)]
-                    {
-                        parts
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .built_elsewhere += 1;
-                    }
-                    builders.lowered(|| build(&job.source))
+                #[cfg(test)]
+                let built = std::cell::Cell::new(false);
+                // Lowered before it claims the part: a click never waits for
+                // a thread Windows has not run again since it lowered
+                // itself, it builds a part nobody began on itself.
+                builders.lowered(|| {
+                    job.snaps.get_or_init(|| {
+                        #[cfg(test)]
+                        built.set(true);
+                        build(&job.source)
+                    });
                 });
+                #[cfg(test)]
+                if built.get() {
+                    parts
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .built_elsewhere += 1;
+                }
             }
             let jobs = {
                 let mut store = parts.lock().unwrap_or_else(PoisonError::into_inner);
