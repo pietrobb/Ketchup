@@ -277,18 +277,30 @@ impl SnapPartStore {
 /// Starts building on another thread every waiting part with no build of
 /// it running.
 fn dispatch(parts: &Arc<Mutex<Parts>>, store: &mut Parts) {
+    let jobs = to_dispatch(store);
+    spawn_builds(parts, &store.builders, jobs);
+}
+
+/// The waiting parts with no build of them running, now running, unless
+/// builds are held.
+fn to_dispatch(store: &mut Parts) -> Vec<(PartSlot, Job)> {
     #[cfg(test)]
     if store.held {
-        return;
+        return Vec::new();
     }
-    let jobs = take_waiting(store);
+    take_waiting(store)
+}
+
+/// Builds `jobs` on another thread.
+fn spawn_builds(
+    parts: &Arc<Mutex<Parts>>,
+    builders: &priority::Builders,
+    jobs: Vec<(PartSlot, Job)>,
+) {
     if !jobs.is_empty() {
         let parts = Arc::clone(parts);
-        let builders = store.builders.clone();
-        std::thread::spawn(move || {
-            let _lower_guard = builders.lower_current();
-            build_all(&parts, &builders, jobs);
-        });
+        let builders = builders.clone();
+        std::thread::spawn(move || build_all(&parts, &builders, jobs));
     }
 }
 
@@ -356,20 +368,22 @@ fn build_all(
                             .unwrap_or_else(PoisonError::into_inner)
                             .built_elsewhere += 1;
                     }
-                    build(&job.source)
+                    builders.lowered(|| build(&job.source))
                 });
             }
-            let mut store = parts.lock().unwrap_or_else(PoisonError::into_inner);
-            store.running.remove(slot);
-            dispatch(parts, &mut store);
+            let jobs = {
+                let mut store = parts.lock().unwrap_or_else(PoisonError::into_inner);
+                store.running.remove(slot);
+                to_dispatch(&mut store)
+            };
+            // Started with the store unlocked: a frame never waits for a
+            // thread to start.
+            spawn_builds(parts, builders, jobs);
         }
     };
     std::thread::scope(|scope| {
         for _ in 1..threads {
-            scope.spawn(|| {
-                let _lower_guard = builders.lower_current();
-                build_next();
-            });
+            scope.spawn(build_next);
         }
         build_next();
     });

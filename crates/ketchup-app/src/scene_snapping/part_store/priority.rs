@@ -1,90 +1,114 @@
-//! How the threads building parts' snaps are scheduled. On Windows they run
-//! below the frames, so the frames drawn right after an edit go first (SI-8
-//! A/B 2026-11-29), and back at normal priority while a click waits for
+//! How the threads building parts' snaps are scheduled. On Windows they
+//! build below the frames, so the frames drawn right after an edit go first
+//! (SI-8 A/B 2026-11-29), and at normal priority while a click waits for
 //! them: on a busy machine a lowered build kept a click waiting 122 ms for a
-//! part that builds in 10 (SI-8 click-wait probe 2026-11-29). Elsewhere
-//! there is no per-thread priority that works everywhere, so they stay.
+//! part that builds in 10 (SI-8 click-wait probe 2026-11-29). Only a build
+//! lowers its own thread, only while no click waits, and never holding a
+//! lock: a thread lowered holding a lock a click needs can keep it waiting
+//! seconds, until Windows runs the starved thread. A thread a click raised
+//! stays at normal priority until its build ends. Elsewhere there is no
+//! per-thread priority that works everywhere, so they stay.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 #[cfg(not(windows))]
-use elsewhere::{Handle, LOWEST, NORMAL, current_thread, set};
+use elsewhere::{Handle, LOWEST, NORMAL, current_thread, set, set_current};
 #[cfg(windows)]
-use win::{Handle, LOWEST, NORMAL, current_thread, set};
+use win::{Handle, LOWEST, NORMAL, current_thread, set, set_current};
 
 /// The build threads of one store. Clones share them.
 #[derive(Clone, Default)]
-pub(super) struct Builders(Arc<Mutex<Threads>>);
+pub(super) struct Builders(Arc<Shared>);
+
+#[derive(Default)]
+struct Shared {
+    /// How many clicks wait for the builds.
+    raised: AtomicUsize,
+    threads: Mutex<Threads>,
+}
 
 #[derive(Default)]
 struct Threads {
-    running: Vec<(u64, Handle)>,
+    building: Vec<(u64, Handle)>,
     next: u64,
-    /// How many waits for the builds are running.
-    raised: usize,
 }
 
-/// The calling thread, a build thread until this is dropped.
-pub(super) struct Lowered {
-    builders: Builders,
+/// The calling thread back at normal priority, and no longer building, when
+/// this is dropped.
+struct BuildingRestore<'a> {
+    builders: &'a Builders,
     id: u64,
 }
 
-/// The build threads at normal priority until this is dropped.
+/// The build threads at normal priority, and those that start meanwhile,
+/// until this is dropped; those it raised stay there until their build ends.
 pub(super) struct Raised(Builders);
 
 impl Builders {
     fn threads(&self) -> MutexGuard<'_, Threads> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0
+            .threads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Lowers the calling thread, at once unless a wait raised the builds.
-    pub(super) fn lower_current(&self) -> Lowered {
-        let mut threads = self.threads();
-        let id = threads.next;
-        threads.next += 1;
-        if let Some(thread) = current_thread() {
-            set(&thread, if threads.raised > 0 { NORMAL } else { LOWEST });
-            threads.running.push((id, thread));
-        }
-        Lowered {
-            builders: self.clone(),
-            id,
-        }
+    /// Runs `build` on the calling thread lowered, unless a click waits for
+    /// the builds, and back at normal priority after.
+    pub(super) fn lowered<T>(&self, build: impl FnOnce() -> T) -> T {
+        self.lowered_after(|| {}, build)
     }
 
-    /// Runs the build threads, and those that start meanwhile, at normal
-    /// priority while a click waits for them.
-    pub(super) fn raise(&self) -> Raised {
-        let mut threads = self.threads();
-        threads.raised += 1;
-        if threads.raised == 1 {
-            for (_, thread) in &threads.running {
-                set(thread, NORMAL);
+    /// [`Self::lowered`], running `before_lowering` when the thread found no
+    /// click waiting and is about to lower itself.
+    fn lowered_after<T>(&self, before_lowering: impl FnOnce(), build: impl FnOnce() -> T) -> T {
+        let Some(thread) = current_thread() else {
+            return build();
+        };
+        let id = {
+            let mut threads = self.threads();
+            let id = threads.next;
+            threads.next += 1;
+            threads.building.push((id, thread));
+            id
+        };
+        let _building_restore = BuildingRestore { builders: self, id };
+        // Building from here on, so a click counted after this raises it.
+        if self.0.raised.load(Ordering::SeqCst) == 0 {
+            before_lowering();
+            set_current(LOWEST);
+            // A click counted before that may have raised it already.
+            if self.0.raised.load(Ordering::SeqCst) > 0 {
+                set_current(NORMAL);
             }
+        }
+        build()
+    }
+
+    /// Runs the builds at normal priority while a click waits for them.
+    pub(super) fn raise(&self) -> Raised {
+        self.0.raised.fetch_add(1, Ordering::SeqCst);
+        for (_, thread) in &self.threads().building {
+            set(thread, NORMAL);
         }
         Raised(self.clone())
     }
 }
 
-impl Drop for Lowered {
+impl Drop for BuildingRestore<'_> {
     fn drop(&mut self) {
+        // Normal before it takes the lock: no other thread lowers it.
+        set_current(NORMAL);
         self.builders
             .threads()
-            .running
+            .building
             .retain(|(id, _)| *id != self.id);
     }
 }
 
 impl Drop for Raised {
     fn drop(&mut self) {
-        let mut threads = self.0.threads();
-        threads.raised -= 1;
-        if threads.raised == 0 {
-            for (_, thread) in &threads.running {
-                set(thread, LOWEST);
-            }
-        }
+        self.0.0.raised.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -132,6 +156,12 @@ mod win {
         // and `SetThreadPriority` only changes how that thread is scheduled.
         unsafe { SetThreadPriority(thread.as_raw_handle(), priority) };
     }
+
+    pub(super) fn set_current(priority: i32) {
+        if let Some(thread) = current_thread() {
+            set(&thread, priority);
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -145,52 +175,118 @@ mod elsewhere {
     }
 
     pub(super) fn set(_thread: &Handle, _priority: i32) {}
+
+    pub(super) fn set_current(_priority: i32) {}
 }
 
+#[cfg(windows)]
 #[cfg(test)]
 mod tests {
-    /// A build thread runs below the frames, at normal priority while a
-    /// click waits for the builds, and below them again after; one that
-    /// starts during the wait starts at normal priority.
-    #[cfg(windows)]
-    #[test]
+    use super::*;
+    use std::sync::mpsc;
+
     #[allow(unsafe_code)]
-    fn a_click_waiting_for_the_builds_runs_them_at_normal_priority() {
-        use super::*;
-        use std::sync::mpsc;
+    fn current() -> i32 {
         use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority};
-        let builders = Builders::default();
-        let build_thread = |builders: &Builders| {
+        // SAFETY: only reads the calling thread's priority.
+        unsafe { GetThreadPriority(GetCurrentThread()) }
+    }
+
+    /// What the test asks a build thread.
+    enum Ask {
+        Priority,
+        EndBuild,
+    }
+
+    /// A thread running `builds` builds one after another, each until the
+    /// test ends it, telling its priority when asked.
+    struct BuildThread {
+        ask: mpsc::Sender<Ask>,
+        told: mpsc::Receiver<i32>,
+        thread: std::thread::JoinHandle<i32>,
+    }
+
+    impl BuildThread {
+        fn start(builders: &Builders, builds: usize) -> Self {
             let builders = builders.clone();
-            let (ask, asked) = mpsc::channel::<()>();
+            let (ask, asked) = mpsc::channel();
             let (tell, told) = mpsc::channel();
             let thread = std::thread::spawn(move || {
-                let _lower_guard = builders.lower_current();
-                for () in asked {
-                    // SAFETY: only reads the calling thread's priority.
-                    tell.send(unsafe { GetThreadPriority(GetCurrentThread()) })
-                        .expect("the test asks");
+                for _ in 0..builds {
+                    builders.lowered(|| {
+                        for ask in &asked {
+                            match ask {
+                                Ask::Priority => tell.send(current()).expect("the test asks"),
+                                Ask::EndBuild => break,
+                            }
+                        }
+                    });
                 }
+                current()
             });
-            (ask, told, thread)
-        };
-        let priority = |(ask, told, _): &(mpsc::Sender<()>, mpsc::Receiver<i32>, _)| {
-            ask.send(()).expect("the thread runs");
-            told.recv().expect("the thread answers")
-        };
-        let first = build_thread(&builders);
-        assert_eq!(priority(&first), LOWEST);
-        let raised = builders.raise();
-        assert_eq!(priority(&first), NORMAL);
-        let second = build_thread(&builders);
-        assert_eq!(priority(&second), NORMAL);
-        drop(raised);
-        assert_eq!(priority(&first), LOWEST);
-        assert_eq!(priority(&second), LOWEST);
-        for (ask, _, thread) in [first, second] {
-            drop(ask);
-            thread.join().expect("the thread ends");
+            Self { ask, told, thread }
         }
-        assert!(builders.threads().running.is_empty());
+
+        fn priority(&self) -> i32 {
+            self.ask.send(Ask::Priority).expect("the thread builds");
+            self.told.recv().expect("the thread answers")
+        }
+
+        fn end_build(&self) {
+            self.ask.send(Ask::EndBuild).expect("the thread builds");
+        }
+
+        fn join(self) -> i32 {
+            self.thread.join().expect("the thread ends")
+        }
+    }
+
+    /// A build runs below the frames, at normal priority while a click
+    /// waits for the builds, and stays there until it ends; one that starts
+    /// during the wait, also on a thread the click raised, starts at normal
+    /// priority. Once no click waits, a new build is lowered again. A thread
+    /// is at normal priority again once its build is done, so it takes no
+    /// lock lowered.
+    #[test]
+    fn a_click_waiting_for_the_builds_runs_them_at_normal_priority() {
+        let builders = Builders::default();
+        let first = BuildThread::start(&builders, 3);
+        assert_eq!(first.priority(), LOWEST);
+        let raised = builders.raise();
+        assert_eq!(first.priority(), NORMAL);
+        let second = BuildThread::start(&builders, 1);
+        assert_eq!(second.priority(), NORMAL);
+        first.end_build();
+        assert_eq!(first.priority(), NORMAL);
+        drop(raised);
+        assert_eq!(first.priority(), NORMAL);
+        assert_eq!(second.priority(), NORMAL);
+        first.end_build();
+        assert_eq!(first.priority(), LOWEST);
+        first.end_build();
+        second.end_build();
+        assert_eq!(first.join(), NORMAL);
+        assert_eq!(second.join(), NORMAL);
+        assert!(builders.threads().building.is_empty());
+    }
+
+    /// A click counted after a build found none waiting, before it lowers
+    /// itself, still runs that build at normal priority.
+    #[test]
+    fn a_click_counted_as_a_build_lowers_itself_runs_it_at_normal_priority() {
+        let builders = Builders::default();
+        let thread = std::thread::spawn({
+            let builders = builders.clone();
+            move || {
+                let mut raised = None;
+                let priority = builders.lowered_after(|| raised = Some(builders.raise()), current);
+                (raised.is_some(), priority, current())
+            }
+        });
+        let (clicked, building, after) = thread.join().expect("the thread ends");
+        assert!(clicked);
+        assert_eq!(building, NORMAL);
+        assert_eq!(after, NORMAL);
+        assert!(builders.threads().building.is_empty());
     }
 }
