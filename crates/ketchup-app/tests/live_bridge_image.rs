@@ -1,5 +1,5 @@
 //! Real egui_kittest/wgpu isolated CAD pixels, not a rasterizer double.
-//! Run with cargo test -p ketchup-app --test live_bridge_image.
+//! Run with cargo test -p ketchup-app --test integration -- live_bridge_image::
 //! No native window, physical input, production launcher or provider-delivery claim.
 
 use eframe::egui::{self, ColorImage, Event, ViewportCommand, ViewportId, accesskit::Role};
