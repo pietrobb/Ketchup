@@ -8,6 +8,8 @@
 //! builds its snaps again, because they and their groups' boxes are kept
 //! turned and scaled, and only a move can be added to them afterwards.
 
+mod priority;
+
 use super::{SNAP_GROUP_SIZE, SceneSnapGeometry};
 use crate::{ExactBodyPackage, SelectionId, Vec3};
 use ketchup_model::document::{DefinitionId, FeatureId, InstancePath, Transform};
@@ -56,6 +58,7 @@ struct Parts {
     started: usize,
     /// How many of them were to be built on another thread.
     started_elsewhere: usize,
+    builders: priority::Builders,
     /// How many parts the builds for other threads built.
     #[cfg(test)]
     built_elsewhere: usize,
@@ -106,6 +109,19 @@ pub(super) struct PlacedPart {
     /// ready, a click waits for them.
     elsewhere: bool,
     source: PartSource,
+    builders: priority::Builders,
+}
+
+/// Waits for the snaps of `parts` other threads are building, at normal
+/// priority meanwhile, and builds here those they have not begun on yet.
+pub(super) fn wait_for(parts: &[PlacedPart]) {
+    let _raise_guard = parts
+        .iter()
+        .find(|part| part.elsewhere && part.snaps.get().is_none())
+        .map(|part| part.builders.raise());
+    for part in parts {
+        part.snaps.get_or_init(|| build(&part.source));
+    }
 }
 
 impl PlacedPart {
@@ -119,12 +135,6 @@ impl PlacedPart {
         }
     }
 
-    /// Waits for snaps another thread is building; builds them here when
-    /// it has not begun on them yet.
-    pub(super) fn wait(&self) {
-        self.snaps.get_or_init(|| build(&self.source));
-    }
-
     /// The part with its snaps built here again and grouped by `group_size`.
     #[cfg(test)]
     pub(super) fn regrouped(&self, group_size: usize) -> Self {
@@ -135,6 +145,7 @@ impl PlacedPart {
             offset: self.offset,
             elsewhere: false,
             source: self.source.clone(),
+            builders: self.builders.clone(),
         }
     }
 }
@@ -186,6 +197,7 @@ impl SnapPartStore {
                 offset: Vec3::new(matrix[3], matrix[7], matrix[11]),
                 elsewhere: part.elsewhere,
                 source,
+                builders: store.builders.clone(),
             });
         }
         store
@@ -255,8 +267,10 @@ impl SnapPartStore {
     /// Builds the waiting parts here, as another thread would.
     #[cfg(test)]
     pub(crate) fn run_held_builds(&self) {
-        let jobs = take_waiting(&mut self.parts.lock().unwrap_or_else(PoisonError::into_inner));
-        build_all(&self.parts, jobs);
+        let mut store = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
+        let (jobs, builders) = (take_waiting(&mut store), store.builders.clone());
+        drop(store);
+        build_all(&self.parts, &builders, jobs);
     }
 }
 
@@ -270,30 +284,13 @@ fn dispatch(parts: &Arc<Mutex<Parts>>, store: &mut Parts) {
     let jobs = take_waiting(store);
     if !jobs.is_empty() {
         let parts = Arc::clone(parts);
+        let builders = store.builders.clone();
         std::thread::spawn(move || {
-            lower_priority();
-            build_all(&parts, jobs);
+            let _lower_guard = builders.lower_current();
+            build_all(&parts, &builders, jobs);
         });
     }
 }
-
-/// Lets the frames drawn while snaps build go first: right after an edit the
-/// build overlaps the redraw of the edited part, and on a busy machine the
-/// first frame after the edit waited several ms for it (SI-8 A/B 2026-11-29).
-#[cfg(windows)]
-#[allow(unsafe_code)]
-fn lower_priority() {
-    use windows_sys::Win32::System::Threading::{
-        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST,
-    };
-    // SAFETY: `GetCurrentThread` is a pseudo handle to the calling thread,
-    // and `SetThreadPriority` only changes how that thread is scheduled.
-    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
-}
-
-/// Elsewhere there is no per-thread priority that works everywhere, so it stays.
-#[cfg(not(windows))]
-fn lower_priority() {}
 
 /// The waiting parts with no build of them running, now running.
 fn take_waiting(store: &mut Parts) -> Vec<(PartSlot, Job)> {
@@ -337,7 +334,11 @@ fn key(source: &PartSource) -> PartKey {
 /// Builds `jobs` on up to one thread per two cores, the largest part
 /// first, as the triangle indices are built; each part done starts the
 /// newer revision of it that waited.
-fn build_all(parts: &Arc<Mutex<Parts>>, mut jobs: Vec<(PartSlot, Job)>) {
+fn build_all(
+    parts: &Arc<Mutex<Parts>>,
+    builders: &priority::Builders,
+    mut jobs: Vec<(PartSlot, Job)>,
+) {
     jobs.sort_by_key(|(_, job)| std::cmp::Reverse(job.source.package.triangles().len()));
     let next = AtomicUsize::new(0);
     let threads = (std::thread::available_parallelism().map_or(1, std::num::NonZero::get) / 2)
@@ -366,7 +367,7 @@ fn build_all(parts: &Arc<Mutex<Parts>>, mut jobs: Vec<(PartSlot, Job)>) {
     std::thread::scope(|scope| {
         for _ in 1..threads {
             scope.spawn(|| {
-                lower_priority();
+                let _lower_guard = builders.lower_current();
                 build_next();
             });
         }
@@ -452,27 +453,6 @@ mod tests {
     use ketchup_model::document::OccurrenceId;
     use ketchup_model::exact_product::ExactFaceRole;
     use std::collections::BTreeSet;
-
-    /// A thread building snaps gives way to the one drawing frames.
-    #[cfg(windows)]
-    #[test]
-    #[allow(unsafe_code)]
-    fn build_threads_run_below_the_frames() {
-        use windows_sys::Win32::System::Threading::{
-            GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_LOWEST,
-        };
-        // SAFETY: both only read the calling thread's scheduling priority.
-        let priority = || unsafe { GetThreadPriority(GetCurrentThread()) };
-        let (normal, lowered) = std::thread::spawn(move || {
-            let normal = priority();
-            lower_priority();
-            (normal, priority())
-        })
-        .join()
-        .expect("the thread runs");
-        assert!(normal > THREAD_PRIORITY_LOWEST);
-        assert_eq!(lowered, THREAD_PRIORITY_LOWEST);
-    }
 
     /// The default box as a body of occurrence 1 placed by `transform`. Its
     /// package has no B-rep edges, so every edge of its mesh gets an

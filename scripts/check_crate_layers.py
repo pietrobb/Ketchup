@@ -513,7 +513,10 @@ CASTS_AND_ALLOWS = {
     # 2026-11-21 ac P3): ten on items used on some platforms only, so 20 -> 30.
     # SetThreadPriority of scene_snapping::part_store::lower_priority (SI-8 A/B 2026-11-29:
     # snap builds overlapping the first frame after an edit delayed it), so 30 -> 31.
-    "ketchup-app allows": 31,
+    # It moved to part_store::priority, and the handle a click waiting for those builds
+    # raises them back to normal by is one more (SI-8 click-wait probe 2026-11-29: a click
+    # waited 122 ms behind a lowered build on a busy machine), so 31 -> 32.
+    "ketchup-app allows": 32,
     "ketchup-app casts": 204,
     # One `#[expect(` on the CAM review's export (review 2026-11-20 ac P3), so 9 -> 10.
     "ketchup-application allows": 10,
@@ -558,7 +561,9 @@ CASTS_AND_ALLOWS = {
     # callback, the MCP server's checks of its token file and Android's FFI entry points.
     # One block more for the known Startup folders (review 2026-11-20 ac P3), so 18 -> 19.
     # One block more for the snap build threads' priority (SI-8 2026-11-29), so 19 -> 20.
-    "ketchup-app unsafe": 20,
+    # One more for the handle a waiting click raises those threads by (SI-8 click-wait
+    # probe 2026-11-29), so 20 -> 21.
+    "ketchup-app unsafe": 21,
     "ketchup-exact unsafe": 1,
     "ketchup-macos-open unsafe": 7,
     "ketchup-mcp unsafe": 9,
