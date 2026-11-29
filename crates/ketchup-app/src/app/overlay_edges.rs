@@ -251,4 +251,17 @@ impl ProjectedOverlayEdges {
             }
         }
     }
+
+    /// Waits until the edges projected elsewhere are done, but leaves them
+    /// for `poll` to receive.
+    #[cfg(test)]
+    pub(crate) fn let_projections_finish(&mut self) {
+        for (_, receiver) in &mut self.projecting {
+            let (sender, finished) = mpsc::channel();
+            if let Ok(edges) = receiver.recv() {
+                Deliver::deliver(&sender, edges);
+            }
+            *receiver = finished;
+        }
+    }
 }

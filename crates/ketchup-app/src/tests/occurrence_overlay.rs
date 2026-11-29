@@ -269,14 +269,18 @@ fn the_repaints_stop_when_an_overlay_nobody_paints_any_more_arrives() {
 
         // The pointer leaves the part before it arrives: no frame asks for it.
         app.hover.target = None;
-        let started = std::time::Instant::now();
-        while asks_for_repaint(&app, &ctx) {
-            assert!(
-                started.elapsed() < std::time::Duration::from_secs(10),
-                "{elsewhere}: repaints asked for after it arrived"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        app.render
+            .occurrence_overlays
+            .borrow_mut()
+            .let_builds_finish();
+        app.render
+            .projected_overlay_edges
+            .borrow_mut()
+            .let_projections_finish();
+        assert!(
+            asks_for_repaint(&app, &ctx),
+            "{elsewhere}: the frame that receives it"
+        );
         assert!(!app.render.occurrence_overlays.borrow().is_building());
         assert!(!app.render.projected_overlay_edges.borrow().is_projecting());
         for frame in 0..3 {

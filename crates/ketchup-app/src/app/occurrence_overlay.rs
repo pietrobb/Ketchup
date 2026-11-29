@@ -228,6 +228,19 @@ impl OccurrenceOverlays {
             }
         }
     }
+
+    /// Waits until the overlays worked out elsewhere are done, but leaves
+    /// them for `poll` to receive.
+    #[cfg(test)]
+    pub(crate) fn let_builds_finish(&mut self) {
+        for (_, receiver) in &mut self.building {
+            let (sender, finished) = mpsc::channel();
+            if let Ok(overlay) = receiver.recv() {
+                Deliver::deliver(&sender, overlay);
+            }
+            *receiver = finished;
+        }
+    }
 }
 
 impl KetchupApp {
