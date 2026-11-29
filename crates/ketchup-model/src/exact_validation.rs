@@ -1356,7 +1356,7 @@ fn evaluate_gravity_support(
             "gravity uses the explicit typed non-zero vector supplied in the validator input"
                 .to_owned(),
             "only explicitly grounded participants seed support propagation".to_owned(),
-            "a supported part carries every part joined to it by verified joinery or a fixed/revolute joint"
+            "a supported part carries every part joined to it by verified joinery, a fixed/revolute joint, or a program joint (joint(), dowels(), hinge()) of a fastening kind whose parts are exactly measured within its allowed gap; joints that only rest or of a kind the catalogue does not know carry nothing"
                 .to_owned(),
             "support propagation requires same-group positive bearing area proven by native BRep face intersection or exact analytic box contact; OBB-only contact remains unresolved"
                 .to_owned(),

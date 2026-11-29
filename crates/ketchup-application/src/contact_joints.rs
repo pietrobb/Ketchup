@@ -1,7 +1,8 @@
 //! Contact checks for physical declarations; kinematic joints do not imply contact.
 use crate::collision::ExactPairFacts;
-use ketchup_model::document::{InstancePath, Snapshot};
+use ketchup_model::document::{ContactJoint, InstancePath, Snapshot};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
+use ketchup_program::ExactPair;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,6 +31,32 @@ pub(crate) fn candidates<'a>(
     pairs
 }
 
+fn pair_key(joint: &ContactJoint) -> (InstancePath, InstancePath) {
+    let [a, b] = &joint.parts;
+    (a.min(b).clone(), a.max(b).clone())
+}
+
+/// Whether the exact pass measured the joint's parts within its allowed gap,
+/// with the allowance the program's joint check adds (review PRG-5), or
+/// overlapping. `None` when the pair was not measured.
+fn joined(joint: &ContactJoint, fact: Option<&ExactPair>) -> Option<bool> {
+    let fact = fact?;
+    let distance = fact.distance_mm?;
+    Some(distance <= joint.max_gap_mm + CONTACT_FIT_MM || fact.penetrating())
+}
+
+/// The declared fastening joints whose parts the exact pass measured as joined.
+/// A joint that only rests, of a kind the catalogue does not know, that was not
+/// measured, or whose parts are apart, is left out.
+pub(crate) fn verified(snapshot: &Snapshot, facts: &ExactPairFacts) -> Vec<[InstancePath; 2]> {
+    snapshot
+        .contact_joints()
+        .iter()
+        .filter(|joint| joint.fastens && joined(joint, facts.get(&pair_key(joint))) == Some(true))
+        .map(|joint| joint.parts.clone())
+        .collect()
+}
+
 pub(crate) fn append_report(
     snapshot: &Snapshot,
     facts: &ExactPairFacts,
@@ -40,8 +67,7 @@ pub(crate) fn append_report(
         coverage["complete"] == true && coverage["method"] == "worker_brep_common_volume";
     let mut checked = 0;
     for joint in snapshot.contact_joints() {
-        let [a, b] = &joint.parts;
-        let fact = facts.get(&(a.min(b).clone(), a.max(b).clone()));
+        let fact = facts.get(&pair_key(joint));
         let distance = fact.and_then(|fact| fact.distance_mm);
         if !complete || distance.is_none() {
             report["complete"] = json!(false);
@@ -51,10 +77,7 @@ pub(crate) fn append_report(
         }
         checked += 1;
         let distance = distance.expect("checked distance");
-        // The allowance the program's joint check adds (review PRG-5).
-        if distance <= joint.max_gap_mm + CONTACT_FIT_MM
-            || fact.is_some_and(|pair| pair.penetrating())
-        {
+        if joined(joint, fact) == Some(true) {
             continue;
         }
         let names = joint
