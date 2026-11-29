@@ -43,6 +43,10 @@ fn harness() -> Harness<'static, KetchupApp> {
     h.state_mut().enable_live_bridge(&ctx).unwrap();
     h
 }
+/// How long a test waits for an image answer. The window's own image deadline
+/// runs only while frames are stepped, and a debug frame under a full test run
+/// can take seconds, so the socket waits as long as `wait_response` does.
+const RESPONSE_DEADLINE: Duration = Duration::from_secs(60);
 fn send_request_version_mode(
     h: &Harness<'_, KetchupApp>,
     image_protocol_version: u32,
@@ -50,9 +54,7 @@ fn send_request_version_mode(
 ) -> TcpStream {
     let credentials = h.state().live_bridge_credentials().unwrap();
     let mut socket = TcpStream::connect(credentials.address).unwrap();
-    socket
-        .set_read_timeout(Some(Duration::from_secs(8)))
-        .unwrap();
+    socket.set_read_timeout(Some(RESPONSE_DEADLINE)).unwrap();
     let body = serde_json::to_vec(&Envelope {
         version: 1,
         id: 1,
@@ -147,7 +149,7 @@ fn is_pixel_free_rejection(response: &Response) -> bool {
     })
 }
 fn wait_response(h: &mut Harness<'_, KetchupApp>, rx: mpsc::Receiver<Response>) -> Response {
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + RESPONSE_DEADLINE;
     loop {
         h.step();
         assert_no_screenshot_command(h);
