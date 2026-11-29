@@ -240,12 +240,11 @@ fn snap_groups(items: &mut [(Vec3, Vec3, [usize; 3])], size: usize, groups: &mut
 /// Members of the groups whose box may project within `reach_px` of
 /// `pointer`; a box reaching behind the eye is always kept. A half's box lies
 /// inside its parent's, so so does its projection: a parent projecting away
-/// from the pointer rules out its whole subtree. `hull_bounds` projects
-/// boxes moved by `offset`.
+/// from the pointer rules out its whole subtree. `hull_bounds` is the
+/// layer's, which projects the boxes as moved by its offset.
 fn members_near(
-    hull_bounds: &dyn Fn(&[Vec3]) -> Option<Rect>,
+    hull_bounds: impl Fn(&[Vec3]) -> Option<Rect>,
     groups: &[SnapGroup],
-    offset: Option<Vec3>,
     pointer: Pos2,
     reach_px: f32,
 ) -> Vec<[usize; 3]> {
@@ -257,8 +256,9 @@ fn members_near(
     };
     while let Some(group) = pending.pop() {
         let group = &groups[group];
-        let corners = group.corners.map(|corner| moved(corner, offset));
-        if hull_bounds(&corners).is_some_and(|bounds| !bounds.expand(reach_px).contains(pointer)) {
+        if hull_bounds(&group.corners)
+            .is_some_and(|bounds| !bounds.expand(reach_px).contains(pointer))
+        {
             continue;
         }
         match group.halves {
@@ -960,16 +960,15 @@ impl KetchupApp {
         let layers = self.scene_snap_layers(cache.as_ref()?, &snapshot)?;
         // The camera is set up once for the walks, not once per projected corner.
         let projector = self.screen_projector(rect);
-        let hull_bounds = |corners: &[Vec3]| projector.hull_bounds(corners);
         // In scan order, so an exact tie picks the same centre as a full scan.
         let mut near: Vec<_> = layers
             .iter()
             .enumerate()
             .flat_map(|(layer, snaps)| {
+                let moved = projector.moved(snaps.offset);
                 members_near(
-                    &hull_bounds,
+                    |corners| moved.hull_bounds(corners),
                     &snaps.geometry.point_groups,
-                    snaps.offset,
                     pointer,
                     4.0,
                 )
@@ -1133,16 +1132,13 @@ impl KetchupApp {
             }
         };
         let reach_px = tolerance_px * 1.5 + 1.0;
-        let hull_bounds = |corners: &[Vec3]| projector.hull_bounds(corners);
         for (layer, snaps) in layers.iter().enumerate() {
             let geometry = snaps.geometry;
-            for [index, _, _] in members_near(
-                &hull_bounds,
-                &geometry.point_groups,
-                snaps.offset,
-                pointer,
-                reach_px,
-            ) {
+            let moved = projector.moved(snaps.offset);
+            let hull_bounds = |corners: &[Vec3]| moved.hull_bounds(corners);
+            for [index, _, _] in
+                members_near(hull_bounds, &geometry.point_groups, pointer, reach_px)
+            {
                 let (reference, kind, point) = &geometry.points[index];
                 add(
                     reference,
@@ -1152,16 +1148,12 @@ impl KetchupApp {
                     None,
                 );
             }
-            for [edge_index, start, end] in members_near(
-                &hull_bounds,
-                &geometry.edge_groups,
-                snaps.offset,
-                pointer,
-                reach_px,
-            ) {
+            for [edge_index, start, end] in
+                members_near(hull_bounds, &geometry.edge_groups, pointer, reach_px)
+            {
                 let (reference, points) = &geometry.edges[edge_index];
-                let points: Vec<_> = points[start..end].iter().map(|p| snaps.at(*p)).collect();
-                for (offset, segment) in points.windows(2).enumerate() {
+                for (offset, segment) in points[start..end].windows(2).enumerate() {
+                    let segment = [snaps.at(segment[0]), snaps.at(segment[1])];
                     let from = projector.project(segment[0]);
                     let to = projector.project(segment[1]);
                     let direction = to - from;
@@ -1197,13 +1189,9 @@ impl KetchupApp {
                     );
                 }
             }
-            for [circle, _, _] in members_near(
-                &hull_bounds,
-                &geometry.circle_groups,
-                snaps.offset,
-                pointer,
-                reach_px,
-            ) {
+            for [circle, _, _] in
+                members_near(hull_bounds, &geometry.circle_groups, pointer, reach_px)
+            {
                 let (reference, center, x, y, radius) = &geometry.circles[circle];
                 let center = snaps.at(*center);
                 // The circle lies inside its bounding square. A pointer farther

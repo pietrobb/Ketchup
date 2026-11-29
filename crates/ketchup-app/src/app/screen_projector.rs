@@ -38,6 +38,15 @@ impl ScreenProjector {
         )
     }
 
+    /// Projects a point where this projects it moved by `offset`, within
+    /// rounding, without adding the offset to every point.
+    pub(crate) fn moved(&self, offset: Option<Vec3>) -> Self {
+        Self {
+            target: offset.map_or(self.target, |offset| self.target - offset),
+            ..*self
+        }
+    }
+
     /// Every number the projection is made of, bit for bit.
     pub(crate) fn bits(&self) -> [u64; 17] {
         let [right, up, forward, target] =
@@ -137,6 +146,46 @@ impl KetchupApp {
                 f64::from(rect.center().x) + f64::from(self.camera.pan.x),
                 f64::from(rect.center().y) + f64::from(self.camera.pan.y),
             ],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_moved_projector_projects_like_moving_the_point() {
+        let offset = Vec3::new(120_000.0, -35_000.5, 2_400.25);
+        for perspective in [false, true] {
+            let projector = ScreenProjector {
+                right: Vec3::new(1.0, 0.0, 0.0),
+                up: Vec3::new(0.0, 0.6, 0.8),
+                forward: Vec3::new(0.0, 0.8, -0.6),
+                target: Vec3::new(118_000.0, -34_000.0, 2_000.0),
+                distance: 5_000.0,
+                scale: if perspective { 900.0 } else { 0.4 },
+                perspective,
+                origin: [640.0, 360.0],
+            };
+            let moved = projector.moved(Some(offset));
+            let points = [
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(-1_500.0, 800.0, 300.0),
+                Vec3::new(2_200.0, -400.0, -900.0),
+            ];
+            for point in points {
+                let expected = projector.project(point + offset);
+                assert!((moved.project(point) - expected).length() < 1e-3);
+            }
+            let bounds = moved.hull_bounds(&points).expect("in front of the eye");
+            let moved_points = points.map(|point| point + offset);
+            let expected = projector
+                .hull_bounds(&moved_points)
+                .expect("in front of the eye");
+            assert!((bounds.min - expected.min).length() < 1e-3);
+            assert!((bounds.max - expected.max).length() < 1e-3);
+            assert_eq!(projector.moved(None).bits(), projector.bits());
         }
     }
 }
