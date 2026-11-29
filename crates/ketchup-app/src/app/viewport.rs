@@ -1,6 +1,5 @@
 //! The 3D viewport: drawing, picking at screen positions, projection, inference and measurement.
 
-use super::overlay_edges::OverlayEdgeJob;
 use super::screen_projector::mesh_index;
 use super::viewport_paint::facing;
 use crate::*;
@@ -2557,7 +2556,7 @@ impl KetchupApp {
         (scene.faces, scene.edges)
     }
 
-    fn project_viewport_scene(
+    pub(crate) fn project_viewport_scene(
         &mut self,
         rect: Rect,
         camera_dragging: bool,
@@ -3005,71 +3004,38 @@ impl KetchupApp {
                         .copied()
                 })
                 .unwrap_or(occurrence.canonical_world_transform);
-            // The render plan already derived the edges of a part it draws.
-            let overlay_edges = self
-                .render
-                .cache
-                .exact_overlay_edges(&package)
-                .unwrap_or_else(|| {
-                    self.overlay_feature_edges(
-                        occurrence.body.definition_id,
-                        &format!("exact:{}", package.result_fingerprint()),
-                        || {
-                            (
-                                package
-                                    .vertices()
-                                    .iter()
-                                    .map(|vertex| vertex.position_mm.map(|value| value as f32))
-                                    .collect(),
-                                package
-                                    .triangles()
-                                    .iter()
-                                    .map(|triangle| triangle.vertex_indices)
-                                    .collect(),
-                                package
-                                    .triangles()
-                                    .iter()
-                                    .map(|triangle| triangle.face_role)
-                                    .collect(),
-                            )
-                        },
-                    )
-                });
-            let vertices = self.overlay_vertices(&package, transform, rect);
-            let world_mm = |index: u32| vertices.world_mm[mesh_index(index)];
-            let job = OverlayEdgeJob {
-                definition_id: occurrence.body.definition_id,
-                instance_path: occurrence.instance_path.clone(),
-                package: Arc::clone(&package),
-                feature_edges: overlay_edges,
+            let (overlay, projected) = self.occurrence_overlay(
+                occurrence,
+                &package,
                 transform,
-                projector: self.screen_projector(rect),
-                section: self.section,
-                forward,
-            };
-            // A previewed part changes every frame: nothing to keep.
-            let projected = if previewed {
-                Some(job.project(&vertices))
-            } else {
-                self.render
-                    .projected_overlay_edges
-                    .borrow_mut()
-                    .get(job, &vertices)
-            };
+                (rect, forward),
+                previewed,
+            );
+            let vertices = &overlay.vertices;
+            let world_mm = |index: u32| vertices.world_mm[mesh_index(index)];
             if let Some(projected) = projected {
                 edges.extend_from_slice(&projected);
             }
-            let face_ordinals = planar_push_pull::canonical_face_ordinals(&package);
             let draft_colors = self.draft_face_colors(&package);
-            for (triangle_index, triangle) in package.triangles().iter().enumerate() {
+            let painted = [self.painted_hover_target(), self.selection.primary.as_ref()]
+                .into_iter()
+                .flatten()
+                .filter(|target| {
+                    target.definition_id == occurrence.body.definition_id
+                        && target.instance_path == occurrence.instance_path
+                })
+                .map(|target| &target.element)
+                .collect::<Vec<_>>();
+            // Without a fill or a dimmed context only the hovered and the
+            // primary-selected element can be painted.
+            for triangle_index in overlay.triangles(
+                needs_cpu_fill || (out_of_context && !self.selection.edit_context.is_empty()),
+                &painted,
+            ) {
+                let triangle = &package.triangles()[triangle_index];
                 let points_mm = triangle.vertex_indices.map(world_mm);
                 let normal = triangle_normal(points_mm);
-                let element = planar_push_pull::triangle_element(
-                    &package,
-                    &face_ordinals,
-                    triangle_index,
-                    normal,
-                );
+                let element = overlay.element(triangle_index).clone();
                 let hovered = !previewed
                     && self.painted_hover_target().is_some_and(|hovered| {
                         hovered.definition_id == occurrence.body.definition_id
@@ -4702,11 +4668,11 @@ struct ViewportProjectionFrame<'a> {
 }
 
 /// The projected viewport scene of one frame, faces sorted back to front.
-struct ProjectedViewportScene {
+pub(crate) struct ProjectedViewportScene {
     scene_plan: Option<Arc<InstancedRenderPlan>>,
     viewport_boxes: Vec<RenderBox>,
     faces: Vec<ProjectedFace>,
-    feedback_faces: Vec<ProjectedFace>,
+    pub(crate) feedback_faces: Vec<ProjectedFace>,
     edges: Vec<ProjectedEdge>,
     hidden_ghost_corners: Vec<[Vec3; 8]>,
 }

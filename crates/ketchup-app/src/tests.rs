@@ -383,6 +383,7 @@ mod exact_modeling;
 mod import_framing;
 mod interchange;
 mod mirrored_drawing;
+mod occurrence_overlay;
 mod organization;
 mod render_plan_reuse;
 mod scale_feature;

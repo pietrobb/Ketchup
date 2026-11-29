@@ -64,6 +64,7 @@ pub(crate) mod local_time;
 pub(crate) mod measure_axis;
 pub(crate) mod mesh_export_activity;
 mod mirror;
+pub(crate) mod occurrence_overlay;
 mod outliner;
 pub(crate) mod overlay_edges;
 mod patterns;

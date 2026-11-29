@@ -277,6 +277,7 @@ impl KetchupApp {
                 moved_plan: None,
                 overlay_edge_cache: RefCell::new(BTreeMap::new()),
                 projected_overlay_edges: RefCell::default(),
+                occurrence_overlays: RefCell::default(),
                 underlays: BTreeMap::new(),
                 underlay_snaps: RefCell::new(BTreeMap::new()),
                 underlay_extents: RefCell::new(BTreeMap::new()),

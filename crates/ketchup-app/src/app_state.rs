@@ -462,6 +462,8 @@ pub(crate) struct RenderState {
     pub(crate) overlay_edge_cache: RefCell<BTreeMap<DefinitionId, OverlayEdges>>,
     /// The overlay edges last projected for a few occurrences.
     pub(crate) projected_overlay_edges: RefCell<crate::app::overlay_edges::ProjectedOverlayEdges>,
+    /// The overlay vertices and face elements last worked out for a few occurrences.
+    pub(crate) occurrence_overlays: RefCell<crate::app::occurrence_overlay::OccurrenceOverlays>,
     /// The GPU vertices of the underlays' lines, by the SHA-256 of their blob.
     pub(crate) underlays: BTreeMap<[u8; 32], Arc<crate::renderer::underlay::UnderlayGeometry>>,
     /// The snap indexes of the underlays' lines, by the SHA-256 of their blob.

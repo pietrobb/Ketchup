@@ -42,7 +42,7 @@ pub(crate) struct OverlayEdgeJob {
 
 /// [`OverlayEdgeJob`] without the shared data, to tell one from another.
 #[derive(PartialEq)]
-struct JobKey {
+pub(crate) struct JobKey {
     definition_id: DefinitionId,
     instance_path: InstancePath,
     /// The package's mesh, as the triangle index store tells parts apart.
@@ -54,7 +54,7 @@ struct JobKey {
 }
 
 impl OverlayEdgeJob {
-    fn key(&self) -> JobKey {
+    pub(crate) fn key(&self) -> JobKey {
         JobKey {
             definition_id: self.definition_id,
             instance_path: self.instance_path.clone(),
