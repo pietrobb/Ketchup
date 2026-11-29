@@ -115,7 +115,9 @@ impl SnapGeometrySlot {
     pub(super) fn wait_for_build(&self) {
         #[cfg(test)]
         self.held.set(false);
-        part_store::wait_for(&self.parts);
+        for part in &self.parts {
+            part.wait();
+        }
     }
 }
 

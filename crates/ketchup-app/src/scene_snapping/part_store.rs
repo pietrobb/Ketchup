@@ -8,8 +8,6 @@
 //! builds its snaps again, because they and their groups' boxes are kept
 //! turned and scaled, and only a move can be added to them afterwards.
 
-mod priority;
-
 use super::{SNAP_GROUP_SIZE, SceneSnapGeometry};
 use crate::{ExactBodyPackage, SelectionId, Vec3};
 use ketchup_model::document::{DefinitionId, FeatureId, InstancePath, Transform};
@@ -58,7 +56,6 @@ struct Parts {
     started: usize,
     /// How many of them were to be built on another thread.
     started_elsewhere: usize,
-    builders: priority::Builders,
     /// How many parts the builds for other threads built.
     #[cfg(test)]
     built_elsewhere: usize,
@@ -109,19 +106,6 @@ pub(super) struct PlacedPart {
     /// ready, a click waits for them.
     elsewhere: bool,
     source: PartSource,
-    builders: priority::Builders,
-}
-
-/// Waits for the snaps of `parts` other threads are building, at normal
-/// priority meanwhile, and builds here those they have not begun on yet.
-pub(super) fn wait_for(parts: &[PlacedPart]) {
-    let _raise_guard = parts
-        .iter()
-        .find(|part| part.elsewhere && part.snaps.get().is_none())
-        .map(|part| part.builders.raise());
-    for part in parts {
-        part.snaps.get_or_init(|| build(&part.source));
-    }
 }
 
 impl PlacedPart {
@@ -135,6 +119,12 @@ impl PlacedPart {
         }
     }
 
+    /// Waits for snaps another thread is building; builds them here when
+    /// it has not begun on them yet.
+    pub(super) fn wait(&self) {
+        self.snaps.get_or_init(|| build(&self.source));
+    }
+
     /// The part with its snaps built here again and grouped by `group_size`.
     #[cfg(test)]
     pub(super) fn regrouped(&self, group_size: usize) -> Self {
@@ -145,7 +135,6 @@ impl PlacedPart {
             offset: self.offset,
             elsewhere: false,
             source: self.source.clone(),
-            builders: self.builders.clone(),
         }
     }
 }
@@ -197,7 +186,6 @@ impl SnapPartStore {
                 offset: Vec3::new(matrix[3], matrix[7], matrix[11]),
                 elsewhere: part.elsewhere,
                 source,
-                builders: store.builders.clone(),
             });
         }
         store
@@ -267,18 +255,15 @@ impl SnapPartStore {
     /// Builds the waiting parts here, as another thread would.
     #[cfg(test)]
     pub(crate) fn run_held_builds(&self) {
-        let mut store = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
-        let (jobs, builders) = (take_waiting(&mut store), store.builders.clone());
-        drop(store);
-        build_all(&self.parts, &builders, jobs);
+        let jobs = take_waiting(&mut self.parts.lock().unwrap_or_else(PoisonError::into_inner));
+        build_all(&self.parts, jobs);
     }
 }
 
 /// Starts building on another thread every waiting part with no build of
 /// it running.
 fn dispatch(parts: &Arc<Mutex<Parts>>, store: &mut Parts) {
-    let jobs = to_dispatch(store);
-    spawn_builds(parts, &store.builders, jobs);
+    spawn_builds(parts, to_dispatch(store));
 }
 
 /// The waiting parts with no build of them running, now running, unless
@@ -292,15 +277,10 @@ fn to_dispatch(store: &mut Parts) -> Vec<(PartSlot, Job)> {
 }
 
 /// Builds `jobs` on another thread.
-fn spawn_builds(
-    parts: &Arc<Mutex<Parts>>,
-    builders: &priority::Builders,
-    jobs: Vec<(PartSlot, Job)>,
-) {
+fn spawn_builds(parts: &Arc<Mutex<Parts>>, jobs: Vec<(PartSlot, Job)>) {
     if !jobs.is_empty() {
         let parts = Arc::clone(parts);
-        let builders = builders.clone();
-        std::thread::spawn(move || build_all(&parts, &builders, jobs));
+        std::thread::spawn(move || build_all(&parts, jobs));
     }
 }
 
@@ -346,11 +326,7 @@ fn key(source: &PartSource) -> PartKey {
 /// Builds `jobs` on up to one thread per two cores, the largest part
 /// first, as the triangle indices are built; each part done starts the
 /// newer revision of it that waited.
-fn build_all(
-    parts: &Arc<Mutex<Parts>>,
-    builders: &priority::Builders,
-    mut jobs: Vec<(PartSlot, Job)>,
-) {
+fn build_all(parts: &Arc<Mutex<Parts>>, mut jobs: Vec<(PartSlot, Job)>) {
     jobs.sort_by_key(|(_, job)| std::cmp::Reverse(job.source.package.triangles().len()));
     let next = AtomicUsize::new(0);
     let threads = (std::thread::available_parallelism().map_or(1, std::num::NonZero::get) / 2)
@@ -360,25 +336,16 @@ fn build_all(
         while let Some((slot, job)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
             // Nobody holds snaps the store dropped meanwhile: skip them.
             if Arc::strong_count(&job.snaps) > 1 {
-                #[cfg(test)]
-                let built = std::cell::Cell::new(false);
-                // Lowered before it claims the part: a click never waits for
-                // a thread Windows has not run again since it lowered
-                // itself, it builds a part nobody began on itself.
-                builders.lowered(|| {
-                    job.snaps.get_or_init(|| {
-                        #[cfg(test)]
-                        built.set(true);
-                        build(&job.source)
-                    });
+                job.snaps.get_or_init(|| {
+                    #[cfg(test)]
+                    {
+                        parts
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .built_elsewhere += 1;
+                    }
+                    build(&job.source)
                 });
-                #[cfg(test)]
-                if built.get() {
-                    parts
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .built_elsewhere += 1;
-                }
             }
             let jobs = {
                 let mut store = parts.lock().unwrap_or_else(PoisonError::into_inner);
@@ -387,7 +354,7 @@ fn build_all(
             };
             // Started with the store unlocked: a frame never waits for a
             // thread to start.
-            spawn_builds(parts, builders, jobs);
+            spawn_builds(parts, jobs);
         }
     };
     std::thread::scope(|scope| {
