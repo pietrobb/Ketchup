@@ -148,20 +148,31 @@ impl OccurrenceOverlays {
             self.keep(key, Arc::clone(&overlay));
             return Some(overlay);
         }
-        if !self.building.iter().any(|(building, _)| *building == key) {
+        // A wheel zoom asks for a new camera every frame: no more threads than
+        // `KEPT`, the newest camera is started once one of them is done.
+        if self.building.len() < KEPT && !self.building.iter().any(|(building, _)| *building == key)
+        {
             let (sender, receiver) = mpsc::channel();
             std::thread::spawn(move || {
                 // Nobody waits for the overlay of a camera or part gone meanwhile.
                 Deliver::deliver(&sender, Arc::new(build()));
             });
             self.building.insert(0, (key, receiver));
-            self.building.truncate(KEPT);
         }
         None
     }
 
-    /// Whether overlays are still worked out elsewhere: the frame that
-    /// receives them must be painted although nothing else changed.
+    /// Receives the overlays worked out elsewhere; whether any was still
+    /// awaited. The frame after one arrives must be painted although nothing
+    /// else changed; one no frame paints any more is kept all the same, so
+    /// the waiting ends.
+    pub(crate) fn poll(&mut self) -> bool {
+        let waiting = !self.building.is_empty();
+        self.receive();
+        waiting
+    }
+
+    #[cfg(test)]
     pub(crate) fn is_building(&self) -> bool {
         !self.building.is_empty()
     }
@@ -221,10 +232,13 @@ impl OccurrenceOverlays {
 
 impl KetchupApp {
     /// While overlays or overlay edges are worked out elsewhere, asks for the
-    /// frame that receives them: it must be painted though nothing else changed.
+    /// frame that receives them: it must be painted though nothing else
+    /// changed. Once all have arrived it asks no more, even when no frame
+    /// paints their part any more.
     pub(crate) fn repaint_for_pending_overlays(&self, ctx: &egui::Context) {
-        if self.render.projected_overlay_edges.borrow().is_projecting()
-            || self.render.occurrence_overlays.borrow().is_building()
+        // `|`, not `||`: both are received.
+        if self.render.projected_overlay_edges.borrow_mut().poll()
+            | self.render.occurrence_overlays.borrow_mut().poll()
         {
             ctx.request_repaint_after(std::time::Duration::from_millis(10));
         }

@@ -164,10 +164,13 @@ impl ProjectedOverlayEdges {
             self.keep(key, Arc::clone(&edges));
             return Some(edges);
         }
-        if !self
-            .projecting
-            .iter()
-            .any(|(projecting, _)| *projecting == key)
+        // No more threads than `KEPT`: the newest camera is started once one
+        // of them is done.
+        if self.projecting.len() < KEPT
+            && !self
+                .projecting
+                .iter()
+                .any(|(projecting, _)| *projecting == key)
         {
             let (sender, receiver) = mpsc::channel();
             std::thread::spawn(move || {
@@ -180,13 +183,21 @@ impl ProjectedOverlayEdges {
                 Deliver::deliver(&sender, job.project(&vertices));
             });
             self.projecting.insert(0, (key, receiver));
-            self.projecting.truncate(KEPT);
         }
         None
     }
 
-    /// Whether edges are still being projected elsewhere: the frame that
-    /// receives them must be painted although nothing else changed.
+    /// Receives the edges projected elsewhere; whether any were still
+    /// awaited. The frame after they arrive must be painted although nothing
+    /// else changed; edges no frame paints any more are kept all the same, so
+    /// the waiting ends.
+    pub(crate) fn poll(&mut self) -> bool {
+        let waiting = !self.projecting.is_empty();
+        self.receive();
+        waiting
+    }
+
+    #[cfg(test)]
     pub(crate) fn is_projecting(&self) -> bool {
         !self.projecting.is_empty()
     }

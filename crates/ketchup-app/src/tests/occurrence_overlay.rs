@@ -217,3 +217,73 @@ fn after_a_publish_a_large_part_s_overlay_is_painted_once_it_arrives() {
     app.render.projected_overlay_edges.borrow_mut().clear();
     assert_eq!(shown(&mut app), arrived, "as worked out here");
 }
+
+/// One frame of the viewport's repaint check; whether it asked for another.
+fn asks_for_repaint(app: &KetchupApp, ctx: &egui::Context) -> bool {
+    let _frame: egui::FullOutput = ctx.run(egui::RawInput::default(), |ctx| {
+        app.repaint_for_pending_overlays(ctx)
+    });
+    ctx.has_requested_repaint()
+}
+
+/// The hover leaves a large part while its overlay or its overlay edges are
+/// worked out elsewhere: once they have arrived, no more repaints are asked
+/// for, though no frame paints the part any more.
+#[test]
+fn the_repaints_stop_when_an_overlay_nobody_paints_any_more_arrives() {
+    let ctx = egui::Context::default();
+    // A new context asks for more passes at startup of its own.
+    for _ in 0..3 {
+        let _startup: egui::FullOutput = ctx.run(egui::RawInput::default(), |_| {});
+    }
+    for elsewhere in ["overlay", "overlay edges"] {
+        let mut app = app_with_exact_box();
+        let target = faces(&mut app, VIEWPORT)[0].0.clone();
+        app.enable_headless_instanced_scene();
+        assert!(
+            !asks_for_repaint(&app, &ctx),
+            "{elsewhere}: nothing awaited"
+        );
+        *app.render.occurrence_overlays.borrow_mut() = Default::default();
+        app.render.projected_overlay_edges.borrow_mut().clear();
+        if elsewhere == "overlay" {
+            app.render
+                .occurrence_overlays
+                .borrow_mut()
+                .build_all_elsewhere();
+        } else {
+            app.render
+                .projected_overlay_edges
+                .borrow_mut()
+                .project_all_elsewhere();
+        }
+
+        app.hover.target = Some(target.clone());
+        app.project_viewport_scene(VIEWPORT, false);
+        assert!(
+            app.render.occurrence_overlays.borrow().is_building()
+                || app.render.projected_overlay_edges.borrow().is_projecting(),
+            "{elsewhere}: worked out elsewhere"
+        );
+        assert!(asks_for_repaint(&app, &ctx), "{elsewhere}: awaited");
+
+        // The pointer leaves the part before it arrives: no frame asks for it.
+        app.hover.target = None;
+        let started = std::time::Instant::now();
+        while asks_for_repaint(&app, &ctx) {
+            assert!(
+                started.elapsed() < std::time::Duration::from_secs(10),
+                "{elsewhere}: repaints asked for after it arrived"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!app.render.occurrence_overlays.borrow().is_building());
+        assert!(!app.render.projected_overlay_edges.borrow().is_projecting());
+        for frame in 0..3 {
+            assert!(
+                !asks_for_repaint(&app, &ctx),
+                "{elsewhere}: stays idle, frame {frame}"
+            );
+        }
+    }
+}
