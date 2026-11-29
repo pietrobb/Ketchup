@@ -7,7 +7,7 @@ use ketchup_model::document::{
     DefinitionId, DocumentId, FeatureId, FeatureKind, InstancePath, Snapshot, Transform,
 };
 use ketchup_model::document::{MeshImage, MeshLook};
-use ketchup_model::exact_product::{ExactBodyPackage, ExactResultRegistry};
+use ketchup_model::exact_product::{ExactBodyPackage, ExactResultKey, ExactResultRegistry};
 use ketchup_model::persistence::Blobs;
 use ketchup_rejection::{Reason, dropped};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,6 +29,8 @@ pub struct RenderCacheStats {
     pub geometry_entries: usize,
     pub geometry_hits: u64,
     pub geometry_misses: u64,
+    /// How many times a definition's geometries were built from its meshes.
+    pub geometry_builds: u64,
 }
 
 #[derive(Default)]
@@ -44,8 +46,57 @@ pub struct DerivedRenderCache {
     /// Set when the cache goes with its document: the thread decodes none of the
     /// pictures still queued.
     cancelled: Arc<AtomicBool>,
+    /// The geometries each definition's exact packages were built into, by what they
+    /// were built from: an edit elsewhere rebinds the packages to the new revision
+    /// and their meshes stay, so the plan reuses them without building them again.
+    exact_definitions: BTreeMap<DefinitionId, (ExactGeometryKey, Vec<String>)>,
+    /// The feature edges of the exact packages those geometries were built from, for
+    /// the overlay of a hovered or selected part: it needs not derive them again.
+    exact_edges: BTreeMap<ExactEdgesKey, OverlayEdgeTriangles>,
     hits: u64,
     misses: u64,
+    builds: u64,
+}
+
+/// What an exact package's feature edges are derived from: its content and the size
+/// of its mesh, as for its triangle index and its projected overlay edges.
+type ExactEdgesKey = (ExactResultKey, usize, usize);
+
+fn exact_edges_key(package: &ExactBodyPackage) -> ExactEdgesKey {
+    (
+        package.content_key(),
+        package.vertices().len(),
+        package.triangles().len(),
+    )
+}
+
+/// What the geometries of a definition's exact packages are built from, the revision
+/// they are bound to aside.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ExactGeometryKey {
+    packages: Vec<ExactResultKey>,
+    face_colored: bool,
+    lines: Vec<[[u32; 3]; 2]>,
+}
+
+impl ExactGeometryKey {
+    fn new(
+        packages: &[&Arc<ExactBodyPackage>],
+        face_colored: bool,
+        lines: &[[[f32; 3]; 2]],
+    ) -> Self {
+        Self {
+            packages: packages
+                .iter()
+                .map(|package| package.content_key())
+                .collect(),
+            face_colored,
+            lines: lines
+                .iter()
+                .map(|line| line.map(|point| point.map(f32::to_bits)))
+                .collect(),
+        }
+    }
 }
 
 impl Drop for DerivedRenderCache {
@@ -104,6 +155,7 @@ impl DerivedRenderCache {
             geometry_entries: self.geometries.len(),
             geometry_hits: self.hits,
             geometry_misses: self.misses,
+            geometry_builds: self.builds,
         }
     }
 
@@ -211,6 +263,38 @@ impl DerivedRenderCache {
         self.decoder = Some(decoder);
         self.decoded = Some(decoded);
         Ok(())
+    }
+
+    /// The feature edges of `package`'s mesh, when the plan already derived them.
+    pub(crate) fn exact_overlay_edges(
+        &self,
+        package: &ExactBodyPackage,
+    ) -> Option<OverlayEdgeTriangles> {
+        self.exact_edges
+            .get(&exact_edges_key(package))
+            .map(Arc::clone)
+    }
+
+    /// The geometries `definition_id`'s exact packages were last built into, while they
+    /// are still built from `key` and kept.
+    fn built_exact_geometries(
+        &mut self,
+        definition_id: DefinitionId,
+        key: &ExactGeometryKey,
+    ) -> Option<Vec<(String, Arc<RenderGeometry>)>> {
+        let (built_from, fingerprints) = self.exact_definitions.get(&definition_id)?;
+        if built_from != key {
+            return None;
+        }
+        let geometries = fingerprints
+            .iter()
+            .map(|fingerprint| {
+                let geometry = self.geometries.get(fingerprint)?;
+                Some((fingerprint.clone(), Arc::clone(geometry)))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        self.hits += u64::try_from(geometries.len()).unwrap_or(u64::MAX);
+        Some(geometries)
     }
 
     fn geometry(&mut self, source: GeometrySource, blobs: &Blobs) -> Arc<RenderGeometry> {
@@ -462,28 +546,51 @@ impl InstancedRenderPlan {
             if let std::collections::btree_map::Entry::Vacant(entry) =
                 definition_geometries.entry(definition_id)
             {
-                let sources = geometry_sources(
-                    snapshot,
-                    exact_by_definition
-                        .get(&definition_id)
-                        .map_or(&[][..], Vec::as_slice),
-                    definition_id,
-                    lines.get(&definition_id).map_or(&[][..], Vec::as_slice),
-                    face_colors,
-                );
-                if sources.is_empty() {
-                    continue;
-                }
-                entry.insert(
-                    sources
+                let packages = exact_by_definition
+                    .get(&definition_id)
+                    .map_or(&[][..], Vec::as_slice);
+                let lines = lines.get(&definition_id).map_or(&[][..], Vec::as_slice);
+                let key = (!packages.is_empty())
+                    .then(|| ExactGeometryKey::new(packages, face_colors.is_some(), lines));
+                let built = key
+                    .as_ref()
+                    .and_then(|key| cache.built_exact_geometries(definition_id, key));
+                if let Some(geometries) = built {
+                    entry.insert(geometries);
+                } else {
+                    let sources =
+                        geometry_sources(snapshot, packages, definition_id, lines, face_colors);
+                    if sources.is_empty() {
+                        continue;
+                    }
+                    cache.builds += 1;
+                    if key.is_some() {
+                        for (package, source) in packages.iter().zip(&sources) {
+                            cache.exact_edges.insert(
+                                exact_edges_key(package),
+                                Arc::clone(&source.edge_triangles),
+                            );
+                        }
+                    }
+                    let geometries = sources
                         .into_iter()
                         .map(|source| {
                             let fingerprint = source.fingerprint.clone();
                             let geometry = cache.geometry(source, blobs);
                             (fingerprint, geometry)
                         })
-                        .collect(),
-                );
+                        .collect::<Vec<_>>();
+                    if let Some(key) = key {
+                        let fingerprints = geometries
+                            .iter()
+                            .map(|(_, geometry)| geometry.fingerprint().to_owned())
+                            .collect();
+                        cache
+                            .exact_definitions
+                            .insert(definition_id, (key, fingerprints));
+                    }
+                    entry.insert(geometries);
+                }
             }
             let Some(geometries) = definition_geometries.get(&definition_id) else {
                 continue;
@@ -513,6 +620,18 @@ impl InstancedRenderPlan {
             batches
                 .iter()
                 .any(|batch| batch.geometry.fingerprint() == fingerprint)
+        });
+        let geometries = &cache.geometries;
+        cache.exact_definitions.retain(|_, (_, fingerprints)| {
+            fingerprints
+                .iter()
+                .all(|fingerprint| geometries.contains_key(fingerprint))
+        });
+        let built = &cache.exact_definitions;
+        cache.exact_edges.retain(|(package, _, _), _| {
+            built
+                .values()
+                .any(|(built_from, _)| built_from.packages.contains(package))
         });
         let shown = cache
             .geometries
@@ -631,7 +750,12 @@ struct GeometrySource {
     edge_vertices: Vec<EdgeVertex>,
     /// The picture its triangles show, decoded only when the geometry is not cached.
     picture: Option<MeshImage>,
+    /// Its feature edges, each with the triangles that use it.
+    edge_triangles: OverlayEdgeTriangles,
 }
+
+/// Feature edges, each with the triangles that use it, as overlay painting names them.
+pub(crate) type OverlayEdgeTriangles = Arc<Vec<([u32; 2], Vec<u32>)>>;
 
 pub(crate) type PlanarProfileMesh = (Vec<[f64; 3]>, Vec<[u32; 3]>);
 
@@ -840,6 +964,7 @@ pub(crate) fn extrude_planar_profile_mesh_along(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn feature_edges<G: Copy + Ord>(
     positions: &[[f32; 3]],
     triangles: &[[u32; 3]],
@@ -912,7 +1037,8 @@ fn build_render_geometry<G: Copy + Ord>(
     triangle_colors: &[Option<[u8; 3]>],
     lines: &[[[f32; 3]; 2]],
 ) -> GeometrySource {
-    let feature_edges = feature_edges(positions, triangles, face_groups);
+    let edge_triangles = Arc::new(feature_edge_triangles(positions, triangles, face_groups));
+    let feature_edges = edge_triangles.iter().map(|(edge, _)| *edge).collect();
     let face_normals = triangles
         .iter()
         .map(|triangle| triangle_normal(positions, *triangle))
@@ -964,6 +1090,7 @@ fn build_render_geometry<G: Copy + Ord>(
         indices,
         edge_vertices,
         picture: None,
+        edge_triangles,
     }
 }
 
@@ -1000,6 +1127,7 @@ fn split_by_picture(geometry: GeometrySource, look: &MeshLook, kind: &str) -> Ve
         groups.entry(image).or_default().extend_from_slice(triangle);
     }
     let mut edge_vertices = geometry.edge_vertices;
+    let edge_triangles = geometry.edge_triangles;
     groups
         .into_iter()
         .map(|(image, vertices)| {
@@ -1016,6 +1144,7 @@ fn split_by_picture(geometry: GeometrySource, look: &MeshLook, kind: &str) -> Ve
                 indices,
                 edge_vertices,
                 picture,
+                edge_triangles: Arc::clone(&edge_triangles),
             }
         })
         .collect()
@@ -1123,49 +1252,102 @@ pub(crate) fn single_precision(point: [f64; 3]) -> [f32; 3] {
     point.map(|value| value as f32)
 }
 
+/// `kind` and a 128-bit hash of the geometry: short to clone and compare,
+/// where the geometry written out as text took ~100 MB on a 655k-triangle
+/// import and the plan cloned and compared it in every rebuild (~120 ms in
+/// each frame after an edit).
 fn geometry_fingerprint(
     kind: &str,
     vertices: &[RenderVertex],
     indices: &[u32],
     edge_vertices: &[EdgeVertex],
 ) -> String {
-    use std::fmt::Write as _;
-    let mut fingerprint = String::with_capacity(
-        kind.len() + vertices.len() * 54 + indices.len() * 9 + edge_vertices.len() / 6 * 54,
-    );
-    fingerprint.push_str(kind);
+    let mut hash = GeometryHash::new();
+    hash.count(vertices.len());
     for vertex in vertices {
-        for value in vertex.position.into_iter().chain(vertex.normal) {
-            write!(fingerprint, ":{:08x}", value.to_bits()).expect("a String takes every write");
-        }
+        hash.floats(vertex.position.into_iter().chain(vertex.normal));
     }
+    hash.count(indices.len());
     for index in indices {
-        write!(fingerprint, ":{index:08x}").expect("a String takes every write");
+        hash.word(*index);
     }
-    if vertices.iter().any(|vertex| vertex.picture[2] > 0.0) {
-        fingerprint.push_str(":pictures");
+    let pictures = vertices.iter().any(|vertex| vertex.picture[2] > 0.0);
+    hash.count(usize::from(pictures));
+    if pictures {
         for vertex in vertices {
-            for value in vertex.picture {
-                fingerprint.push_str(&format!(":{:08x}", value.to_bits()));
-            }
+            hash.floats(vertex.picture);
         }
     }
-    if vertices.iter().any(|vertex| vertex.color[3] > 0.0) {
-        fingerprint.push_str(":colors");
+    let colors = vertices.iter().any(|vertex| vertex.color[3] > 0.0);
+    hash.count(usize::from(colors));
+    if colors {
         for vertex in vertices.iter().step_by(3) {
-            for value in vertex.color {
-                write!(fingerprint, ":{:08x}", value.to_bits())
-                    .expect("a String takes every write");
-            }
+            hash.floats(vertex.color);
         }
     }
-    fingerprint.push_str(":edges");
+    hash.count(edge_vertices.len());
     for edge in edge_vertices.iter().step_by(6) {
-        for value in edge.start.into_iter().chain(edge.end) {
-            write!(fingerprint, ":{:08x}", value.to_bits()).expect("a String takes every write");
+        hash.floats(edge.start.into_iter().chain(edge.end));
+    }
+    hash.finish(kind)
+}
+
+/// Two SipHashes of the same words, apart by their first byte.
+struct GeometryHash {
+    hashers: [std::hash::DefaultHasher; 2],
+    buffer: Vec<u8>,
+}
+
+impl GeometryHash {
+    const BUFFER: usize = 1 << 16;
+
+    fn new() -> Self {
+        use std::hash::Hasher as _;
+        let mut hashers = [
+            std::hash::DefaultHasher::new(),
+            std::hash::DefaultHasher::new(),
+        ];
+        hashers[0].write_u8(0);
+        hashers[1].write_u8(1);
+        Self {
+            hashers,
+            buffer: Vec::with_capacity(Self::BUFFER),
         }
     }
-    fingerprint
+
+    fn word(&mut self, word: u32) {
+        self.buffer.extend_from_slice(&word.to_le_bytes());
+        if self.buffer.len() >= Self::BUFFER {
+            self.flush();
+        }
+    }
+
+    fn floats(&mut self, values: impl IntoIterator<Item = f32>) {
+        for value in values {
+            self.word(value.to_bits());
+        }
+    }
+
+    fn count(&mut self, count: usize) {
+        for word in (count as u64).to_le_bytes().chunks_exact(4) {
+            self.word(u32::from_le_bytes([word[0], word[1], word[2], word[3]]));
+        }
+    }
+
+    fn flush(&mut self) {
+        use std::hash::Hasher as _;
+        for hasher in &mut self.hashers {
+            hasher.write(&self.buffer);
+        }
+        self.buffer.clear();
+    }
+
+    fn finish(mut self, kind: &str) -> String {
+        use std::hash::Hasher as _;
+        self.flush();
+        let [first, second] = self.hashers.map(|hasher| hasher.finish());
+        format!("{kind}:{first:016x}{second:016x}")
+    }
 }
 
 fn transform_f32(transform: Transform) -> [f32; 16] {
@@ -2163,6 +2345,67 @@ mod tests {
         [0.0, 1.0, 0.0],
     ];
     const TRIANGLES: [[u32; 3]; 2] = [[0, 1, 2], [0, 2, 3]];
+
+    /// The fingerprint tells geometries apart by every vertex position,
+    /// normal, triangle color and edge, and the same geometry built twice
+    /// gets the same one.
+    #[test]
+    fn a_geometry_fingerprint_changes_with_a_vertex_a_color_or_an_edge() {
+        use super::{EdgeVertex, RenderVertex, geometry_fingerprint};
+        let vertices = (0..6)
+            .map(|index| RenderVertex {
+                position: [index as f32, 1.0, 2.0],
+                normal: [0.0, 0.0, 1.0],
+                color: [0.5, 0.25, 0.125, 1.0],
+                picture: [0.0; 4],
+            })
+            .collect::<Vec<_>>();
+        let indices = (0..6).collect::<Vec<u32>>();
+        let edges = (0..12)
+            .map(|index| EdgeVertex {
+                start: [0.0, 0.0, (index / 6) as f32],
+                end: [1.0, 0.0, (index / 6) as f32],
+                corner: [(index % 2) as f32, 1.0],
+            })
+            .collect::<Vec<_>>();
+        let fingerprint = |vertices: &[RenderVertex], edges: &[EdgeVertex]| {
+            geometry_fingerprint("exact", vertices, &indices, edges)
+        };
+        let original = fingerprint(&vertices, &edges);
+        assert_eq!(original, fingerprint(&vertices.clone(), &edges.clone()));
+        assert!(original.starts_with("exact:"));
+
+        let mut moved = vertices.clone();
+        moved[4].position[1] += 1e-3;
+        assert_ne!(fingerprint(&moved, &edges), original, "a moved vertex");
+        let mut turned = vertices.clone();
+        turned[2].normal = [0.0, 1.0, 0.0];
+        assert_ne!(fingerprint(&turned, &edges), original, "a turned normal");
+        let mut recolored = vertices.clone();
+        for vertex in &mut recolored[3..] {
+            vertex.color[0] = 0.75;
+        }
+        assert_ne!(
+            fingerprint(&recolored, &edges),
+            original,
+            "a recolored triangle"
+        );
+        let mut shifted = edges.clone();
+        for vertex in &mut shifted[6..] {
+            vertex.end[1] = 2.0;
+        }
+        assert_ne!(fingerprint(&vertices, &shifted), original, "a moved edge");
+        assert_ne!(
+            fingerprint(&vertices, &edges[..6]),
+            original,
+            "a missing edge"
+        );
+        assert_ne!(
+            geometry_fingerprint("exact", &vertices, &[0, 2, 1, 3, 4, 5], &edges),
+            original,
+            "a flipped triangle"
+        );
+    }
 
     #[test]
     fn instance_color_bytes_keep_transform_stride_and_linear_srgb() {

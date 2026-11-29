@@ -3018,3 +3018,119 @@ fn push_pull_exact_plan_rejects_tamper_drift_stale_and_replay_atomically() {
     assert!(valid.redo());
     assert_eq!(valid.canonical_digest(), committed_digest);
 }
+
+/// The part and the hit position that the cached exact projection (zoom,
+/// orbit pivot) and the hover cache pick under `ray`; both must agree.
+fn cached_exact_pick(app: &KetchupApp, ray: Ray) -> Option<(InstancePath, Vec3)> {
+    let snapshot = app.document.current();
+    let projection = app
+        .exact_projection(&snapshot)
+        .exact_surface_pick(ray)
+        .map(|hit| (hit.instance_path, hit.position_mm));
+    app.refresh_interaction_projection_cache(&snapshot);
+    let hover = app
+        .hover
+        .projection_cache
+        .borrow()
+        .as_ref()
+        .expect("the hover projection is cached")
+        .exact
+        .exact_surface_pick(ray)
+        .map(|hit| (hit.instance_path, hit.position_mm));
+    assert_eq!(
+        projection, hover,
+        "the zoom/orbit and hover caches disagree"
+    );
+    projection
+}
+
+#[test]
+fn cached_exact_pick_follows_a_moved_part_and_its_undo() {
+    let mut app = KetchupApp::new();
+    assert!(app.headless_install_exact_package(current_box_package(&app)));
+    let part = InstancePath::root(OccurrenceId(1));
+    let down = Vec3::new(0.0, 0.0, -1.0);
+    let at_origin = Ray::new(Vec3::new(50.0, 30.0, 100.0), down).unwrap();
+    let at_moved = Ray::new(Vec3::new(550.0, 30.0, 100.0), down).unwrap();
+
+    // (a) Pick the part; this also fills both caches for the current revision.
+    assert_eq!(
+        cached_exact_pick(&app, at_origin),
+        Some((part.clone(), Vec3::new(50.0, 30.0, 20.0)))
+    );
+    assert_eq!(cached_exact_pick(&app, at_moved), None);
+
+    // (b) Move it 500 mm along X: picked at the new place, missed at the old one.
+    let move_part = CommandBatch::new(vec![CanonicalCommand::SetOccurrenceTransform {
+        id: OccurrenceId(1),
+        transform: Transform::from_translation(500.0, 0.0, 0.0).unwrap(),
+    }]);
+    assert!(app.apply_batch_with_work_recovery(&move_part).is_ok());
+    assert_eq!(
+        cached_exact_pick(&app, at_moved),
+        Some((part.clone(), Vec3::new(550.0, 30.0, 20.0))),
+        "the moved part is picked at its new place"
+    );
+    assert_eq!(
+        cached_exact_pick(&app, at_origin),
+        None,
+        "nothing is picked where the part was before the move"
+    );
+
+    // (c) Undo: picked at the original place again, and no longer at the moved one.
+    assert!(app.undo());
+    assert_eq!(
+        cached_exact_pick(&app, at_origin),
+        Some((part, Vec3::new(50.0, 30.0, 20.0))),
+        "Undo puts the pick back on the original place"
+    );
+    assert_eq!(cached_exact_pick(&app, at_moved), None);
+}
+
+#[test]
+fn cached_exact_pick_skips_a_hidden_part_and_follows_a_reloaded_result() {
+    let mut app = KetchupApp::new();
+    assert!(app.headless_install_exact_package(current_box_package(&app)));
+    let ray = Ray::new(Vec3::new(50.0, 30.0, 100.0), Vec3::new(0.0, 0.0, -1.0)).unwrap();
+    let shown = Some((
+        InstancePath::root(OccurrenceId(1)),
+        Vec3::new(50.0, 30.0, 20.0),
+    ));
+    assert_eq!(cached_exact_pick(&app, ray), shown);
+
+    let hide = CommandBatch::new(vec![CanonicalCommand::SetOccurrenceVisibility {
+        id: OccurrenceId(1),
+        visible: false,
+    }]);
+    assert!(app.apply_batch_with_work_recovery(&hide).is_ok());
+    assert_eq!(
+        cached_exact_pick(&app, ray),
+        None,
+        "a hidden part is never picked from the cache"
+    );
+    assert!(app.undo());
+    assert_eq!(cached_exact_pick(&app, ray), shown, "Undo shows it again");
+    assert!(app.redo());
+    assert_eq!(cached_exact_pick(&app, ray), None, "Redo hides it again");
+    assert!(app.undo());
+
+    // The worker publishes again for the same revision: only the result
+    // store changes, and the projection must be rebuilt from it.
+    let stamp = |app: &KetchupApp| {
+        app.hover
+            .exact_projection_cache
+            .borrow()
+            .as_ref()
+            .map(|(key, _)| key.3)
+    };
+    assert_eq!(cached_exact_pick(&app, ray), shown);
+    let before = stamp(&app);
+    assert!(app.headless_install_exact_package(current_box_package(&app)));
+    assert_eq!(cached_exact_pick(&app, ray), shown);
+    assert_ne!(
+        stamp(&app),
+        before,
+        "a reloaded result rebuilds the projection"
+    );
+    assert_eq!(stamp(&app), Some(app.exact.results.contents_stamp()));
+}

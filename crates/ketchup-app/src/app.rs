@@ -64,7 +64,9 @@ pub(crate) mod local_time;
 pub(crate) mod measure_axis;
 pub(crate) mod mesh_export_activity;
 mod mirror;
+pub(crate) mod occurrence_overlay;
 mod outliner;
+pub(crate) mod overlay_edges;
 mod patterns;
 pub(crate) mod presentation_dialog;
 pub(crate) mod presentation_export;
@@ -93,6 +95,7 @@ mod scale_grips;
 #[cfg(test)]
 #[path = "app/scene_tabs_tests.rs"]
 mod scene_tabs_tests;
+mod screen_projector;
 mod section;
 mod selection;
 mod shaper_export;
@@ -167,6 +170,7 @@ pub(crate) use commands::*;
 pub(crate) use document::SaveFailure;
 pub(crate) use drawing::*;
 pub(crate) use fea_review::FeaReviewDialog;
+pub(crate) use overlay_edges::ProjectedEdge;
 pub(crate) use scale_grips::{ScaleInput, axis_drives};
 #[cfg(test)]
 pub(crate) use section::SECTION_COLOR;

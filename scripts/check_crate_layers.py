@@ -69,7 +69,7 @@ OVERSIZED = {}
 # Modules AGENTS.md §6 forbids to grow, with their size: new code goes into new
 # modules, and an entry is lowered whenever its module shrinks (review UI-7).
 FROZEN_MODULES = {
-    "crates/ketchup-app/src/lib.rs": 2343,
+    "crates/ketchup-app/src/lib.rs": 2336,
     "crates/ketchup-model/src/document.rs": 380,
     # They kept growing past 3 000 lines (review 2026-11-07 P3).
     "crates/ketchup-manufacturing/src/fabrication.rs": 4534,
@@ -79,7 +79,7 @@ FROZEN_MODULES = {
     "crates/ketchup-app/src/app/drawing.rs": 3787,
     "crates/ketchup-app/src/app/structure.rs": 3390,
     "crates/ketchup-app/src/app/transform.rs": 3876,
-    "crates/ketchup-app/src/app/viewport.rs": 4728,
+    "crates/ketchup-app/src/app/viewport.rs": 4676,
     "crates/ketchup-app/src/assembly_ui.rs": 3189,
     "crates/ketchup-app/src/feature_history_ui.rs": 3257,
     "crates/ketchup-app/src/live_bridge.rs": 3403,
@@ -512,7 +512,7 @@ CASTS_AND_ALLOWS = {
     # %APPDATA% names them), so 19 -> 20. `#[cfg_attr(…, allow(…))]` counted too (review
     # 2026-11-21 ac P3): ten on items used on some platforms only, so 20 -> 30.
     "ketchup-app allows": 30,
-    "ketchup-app casts": 208,
+    "ketchup-app casts": 205,
     # One `#[expect(` on the CAM review's export (review 2026-11-20 ac P3), so 9 -> 10.
     "ketchup-application allows": 10,
     "ketchup-application casts": 24,

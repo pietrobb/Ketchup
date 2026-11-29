@@ -260,6 +260,142 @@ fn suppressed_extrusion_does_not_offer_phantom_snap_points() {
 }
 
 #[test]
+fn grouped_snap_search_finds_what_a_full_scan_finds() {
+    let mut app = KetchupApp::new();
+    app.new_document();
+    for i in 0..24 {
+        let origin = Vec3::new(f64::from(i % 6) * 70.0, f64::from(i / 6) * 55.0, 0.0);
+        let points = if i % 2 == 0 {
+            vec![[0.0, 0.0], [50.0, 0.0], [50.0, 35.0], [0.0, 35.0]]
+        } else {
+            vec![[0.0, 0.0], [45.0, 5.0], [20.0, 40.0]]
+        };
+        assert!(app.create_profile_at(origin, points));
+    }
+    for (x, y, radius) in [
+        (150.0, 110.0, 30.0),
+        (60.0, 190.0, 12.0),
+        (330.0, 40.0, 20.0),
+    ] {
+        assert!(app.complete_circle(Vec3::new(x, y, 0.0), radius, Vec3::new(1.0, 0.0, 0.0)));
+    }
+    let rect = viewport();
+    let pointers: Vec<_> = (0..80)
+        .flat_map(|x| (0..60).map(move |y| Pos2::new(x as f32 * 15.0, y as f32 * 15.0)))
+        .collect();
+    let snaps = |app: &KetchupApp| -> Vec<_> {
+        pointers
+            .iter()
+            .map(|pointer| app.scene_snap_at_screen(*pointer, rect, 8.0, None))
+            .collect()
+    };
+    // Default view, a turned parallel view and a close perspective
+    // view where some group boxes reach behind the eye.
+    for (projection, yaw, pitch, distance) in [
+        (None, None, None, None),
+        (Some(ProjectionMode::Parallel), Some(0.7), Some(0.4), None),
+        (
+            Some(ProjectionMode::Perspective),
+            Some(-0.3),
+            Some(0.2),
+            Some(60.0),
+        ),
+    ] {
+        if let Some(projection) = projection {
+            app.camera.projection_mode = projection;
+        }
+        app.camera.yaw = yaw.unwrap_or(app.camera.yaw);
+        app.camera.pitch = pitch.unwrap_or(app.camera.pitch);
+        app.camera.distance_mm = distance.unwrap_or(app.camera.distance_mm);
+        app.regroup_scene_snaps(scene_snapping::SNAP_GROUP_SIZE);
+        let grouped = snaps(&app);
+        app.regroup_scene_snaps(usize::MAX);
+        let full = snaps(&app);
+        assert!(
+            full.iter().filter(|snap| snap.is_some()).count() > 50,
+            "the views must reach many snaps"
+        );
+        for ((pointer, grouped), full) in pointers.iter().zip(&grouped).zip(&full) {
+            assert_eq!(grouped, full, "{projection:?} at {pointer:?}");
+        }
+    }
+}
+
+#[test]
+fn one_search_for_two_tolerances_finds_what_two_searches_find() {
+    let mut app = KetchupApp::new();
+    app.new_document();
+    for i in 0..12 {
+        let origin = Vec3::new(f64::from(i % 4) * 70.0, f64::from(i / 4) * 55.0, 0.0);
+        assert!(app.create_profile_at(
+            origin,
+            vec![[0.0, 0.0], [50.0, 0.0], [50.0, 35.0], [0.0, 35.0]]
+        ));
+    }
+    assert!(app.complete_circle(Vec3::new(150.0, 110.0, 0.0), 30.0, Vec3::new(1.0, 0.0, 0.0)));
+    let rect = viewport();
+    let pointers: Vec<_> = (0..120)
+        .flat_map(|x| (0..90).map(move |y| Pos2::new(x as f32 * 10.0, y as f32 * 10.0)))
+        .collect();
+    // Without a held snap, and holding one so the wider locked reach counts.
+    let held = pointers
+        .iter()
+        .find_map(|pointer| {
+            app.scene_snap_at_screen(*pointer, rect, 8.0, None)
+                .filter(|snap| snap.kind == SnapKind::Endpoint)
+        })
+        .expect("the profiles have corners on screen");
+    let mut differing = 0;
+    for retained in [None, Some(held)] {
+        app.hover.snap = retained;
+        for pointer in &pointers {
+            let wide = app.scene_snap_at_screen(*pointer, rect, 12.0, None);
+            let narrow = app.scene_snap_at_screen(*pointer, rect, 8.0, None);
+            differing += usize::from(wide != narrow);
+            assert_eq!(
+                app.scene_snaps_at_screen(*pointer, rect, [12.0, 8.0], None),
+                [wide, narrow],
+                "at {pointer:?}"
+            );
+        }
+    }
+    assert!(differing > 50, "the tolerances must disagree somewhere");
+}
+
+#[test]
+fn large_scene_builds_its_snaps_off_the_ui_thread() {
+    let mut app = KetchupApp::new();
+    app.new_document();
+    let corner = Vec3::new(50.0, 35.0, 0.0);
+    assert!(app.create_profile_at(
+        Vec3::ZERO,
+        vec![[0.0, 0.0], [50.0, 0.0], [50.0, 35.0], [0.0, 35.0]]
+    ));
+    let rect = viewport();
+    let pointer = app.project(corner, rect) + Vec2::new(2.0, 1.0);
+    let built_here = app.scene_snap_at_screen(pointer, rect, 8.0, None);
+    assert_eq!(built_here.as_ref().map(|s| s.position_mm), Some(corner));
+
+    // Every scene counts as large: the rebuilt cache starts the build on
+    // another thread instead of leaving it to the first hover frame.
+    app.hover.background_snap_triangles = 0;
+    *app.hover.projection_cache.borrow_mut() = None;
+    app.refresh_interaction_projection_cache(&app.document.current());
+    assert!(
+        app.hover
+            .projection_cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|cache| cache.snap_geometry.is_building())
+    );
+    if let Some(cache) = app.hover.projection_cache.borrow().as_ref() {
+        cache.snap_geometry.wait_for_build();
+    }
+    let built_there = app.scene_snap_at_screen(pointer, rect, 8.0, None);
+    assert_eq!(built_there, built_here);
+}
+
+#[test]
 fn constrained_circle_snap_uses_solved_geometry_on_yz() {
     use ketchup_geometry::sketch::{
         SketchConstraint, SketchConstraintId, SketchConstraintKind, SketchEntityId,

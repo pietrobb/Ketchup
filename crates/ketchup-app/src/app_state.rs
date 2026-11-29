@@ -180,6 +180,16 @@ pub(crate) struct HoverState {
     pub(crate) alt_choice: bool,
     pub(crate) pointer: Option<Pos2>,
     pub(crate) projection_cache: RefCell<Option<InteractionProjectionCache>>,
+    /// A scene with at least this many exact triangles builds its snap
+    /// geometry off the UI thread.
+    pub(crate) background_snap_triangles: usize,
+    /// Every exact part of the last snapshot `exact_projection` was asked for,
+    /// keyed by that snapshot and the stamp of the results it used.
+    pub(crate) exact_projection_cache:
+        RefCell<Option<(ExactProjectionKey, ExactInteractionProjection)>>,
+    /// The triangle indices both cached projections pick with, built off the
+    /// UI thread and kept for parts an edit leaves as they were.
+    pub(crate) triangle_indices: ketchup_interaction::exact_projection::TriangleIndexStore,
     /// The parts the last two Select presses hit, the latest last (none for a
     /// press that picked an annotation): a double click opens a part only when
     /// both of its presses hit it.
@@ -432,6 +442,7 @@ pub(crate) enum TakeoffError {
 /// Document, revision and exact registry contents stamp that derived exact
 /// data was computed for.
 pub(crate) type ExactCacheKey = (DocumentId, u64, u64);
+pub(crate) type ExactProjectionKey = (DocumentId, u64, String, u64);
 
 pub(crate) struct TopologyByDefinition {
     pub(crate) key: ExactCacheKey,
@@ -449,6 +460,10 @@ pub(crate) struct RenderState {
     /// it shows and the plan itself.
     pub(crate) moved_plan: Option<MovedPlan>,
     pub(crate) overlay_edge_cache: RefCell<BTreeMap<DefinitionId, OverlayEdges>>,
+    /// The overlay edges last projected for a few occurrences.
+    pub(crate) projected_overlay_edges: RefCell<crate::app::overlay_edges::ProjectedOverlayEdges>,
+    /// The overlay vertices and face elements last worked out for a few occurrences.
+    pub(crate) occurrence_overlays: RefCell<crate::app::occurrence_overlay::OccurrenceOverlays>,
     /// The GPU vertices of the underlays' lines, by the SHA-256 of their blob.
     pub(crate) underlays: BTreeMap<[u8; 32], Arc<crate::renderer::underlay::UnderlayGeometry>>,
     /// The snap indexes of the underlays' lines, by the SHA-256 of their blob.

@@ -846,13 +846,6 @@ struct ProjectedFace {
     out_of_context: bool,
 }
 
-struct ProjectedEdge {
-    selection: SelectionId,
-    points: [Pos2; 2],
-    depth: f64,
-    dominant_axis: Option<Axis>,
-}
-
 fn definition_mesh_body(snapshot: &Snapshot, definition_id: DefinitionId) -> Option<&MeshBodySpec> {
     snapshot
         .definition(definition_id)?
@@ -1163,7 +1156,7 @@ struct InteractionProjectionCache {
     proxies: ketchup_interaction::InteractionScene,
     render_boxes: std::cell::OnceCell<Vec<RenderBox>>,
     frame_bounds: std::cell::OnceCell<Vec<(Vec3, Vec3)>>,
-    snap_geometry: std::cell::OnceCell<scene_snapping::SceneSnapGeometry>,
+    snap_geometry: scene_snapping::SnapGeometrySlot,
 }
 
 /// A value typed while the program or an exact solid was still being
