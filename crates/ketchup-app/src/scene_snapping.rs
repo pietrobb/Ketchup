@@ -752,6 +752,11 @@ fn build_scene_snap_geometry(
     geometry
 }
 
+#[cfg(test)]
+thread_local! {
+    static SCENE_SNAP_WAITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl KetchupApp {
     /// The cached scene snap geometry; `None` while a background build runs.
     fn scene_snap_geometry<'a>(
@@ -779,10 +784,19 @@ impl KetchupApp {
         ) {
             return;
         }
+        #[cfg(test)]
+        SCENE_SNAP_WAITS.with(|waits| waits.set(waits.get() + 1));
         self.refresh_interaction_projection_cache(&self.document.current());
         if let Some(cache) = self.hover.projection_cache.borrow().as_ref() {
             cache.snap_geometry.wait_for_build();
         }
+    }
+
+    /// How many presses and releases on this thread took the path that waits
+    /// for the scene's snaps, whether or not a build was still running.
+    #[cfg(test)]
+    pub(super) fn scene_snap_waits() -> usize {
+        SCENE_SNAP_WAITS.with(std::cell::Cell::get)
     }
 
     /// Makes the current scene's snaps a build that is still running until

@@ -221,16 +221,12 @@ fn click_right_after_an_edit_snaps_while_the_snaps_build_elsewhere() {
         .input_mut()
         .events
         .push(egui::Event::PointerMoved(aim));
+    let waits = KetchupApp::scene_snap_waits();
     harness.step();
-    assert!(
-        harness
-            .state()
-            .hover
-            .projection_cache
-            .borrow()
-            .as_ref()
-            .is_some_and(|cache| cache.snap_geometry.is_building()),
-        "the hover passed over the snaps being built"
+    assert_eq!(
+        KetchupApp::scene_snap_waits(),
+        waits,
+        "the hover waited for the snaps being built"
     );
     for pressed in [true, false] {
         harness.input_mut().events.push(egui::Event::PointerButton {
@@ -241,6 +237,11 @@ fn click_right_after_an_edit_snaps_while_the_snaps_build_elsewhere() {
         });
         harness.step();
     }
+    assert_eq!(
+        KetchupApp::scene_snap_waits(),
+        waits + 2,
+        "the click's press and release each took the path that waits for the snaps"
+    );
     near(harness.state().gesture.sketch.start.unwrap(), corner);
 }
 
@@ -279,14 +280,9 @@ fn presses_that_snap_nothing_do_not_wait_for_the_snaps() {
             });
             harness.step();
         }
-        assert!(
-            harness
-                .state()
-                .hover
-                .projection_cache
-                .borrow()
-                .as_ref()
-                .is_some_and(|cache| cache.snap_geometry.is_building()),
+        assert_eq!(
+            KetchupApp::scene_snap_waits(),
+            0,
             "press {case} waited for the snaps"
         );
     }
