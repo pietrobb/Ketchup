@@ -1056,8 +1056,9 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "document.rs: shaft_threads",
     "document.rs: tolerance",
     "document.rs: underlays",
-    "document/entities.rs: inner", // Format 117.
-    "document/entities.rs: keep",  // Format 119.
+    "document/contact_joint.rs: fastens", // Format 123.
+    "document/entities.rs: inner",        // Format 117.
+    "document/entities.rs: keep",         // Format 119.
     "document/entities.rs: logical",
     "document/entities.rs: look",
     "document/entities.rs: modeled",

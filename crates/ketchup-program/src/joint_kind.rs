@@ -123,6 +123,15 @@ pub const FASTENING_JOINT_KINDS: &[&str] = &[
     "cam",
     "cam lock",
     "hinge",
+    // Hardware screwed to both parts that carries one of them (GRAV-1); a lone
+    // "slide" still says only that the parts move (R1110-PG-405).
+    "runner",
+    "runners",
+    "drawer runner",
+    "drawer slide",
+    "drawer slides",
+    "rod holder",
+    "rod support",
     "fixed",
     "clamped",
     "welded",
@@ -152,6 +161,12 @@ pub const FASTENING_JOINT_KINDS: &[&str] = &[
     "čap",
     "rybina",
     "pánt",
+    "výsuv",
+    "výsuvy",
+    "pojazd",
+    "kolajnička",
+    "kolajničky",
+    "držiak tyče",
     // Czech
     "šroub",
     "šrouby",
@@ -165,6 +180,8 @@ pub const FASTENING_JOINT_KINDS: &[&str] = &[
     "čep",
     "rybinový spoj",
     "pant",
+    "kolejnice",
+    "držák tyče",
     // German
     "schraube",
     "schrauben",
@@ -186,6 +203,9 @@ pub const FASTENING_JOINT_KINDS: &[&str] = &[
     "zapfen",
     "schwalbenschwanz",
     "scharnier",
+    "auszug",
+    "schubladenauszug",
+    "stangenhalter",
 ];
 
 /// `kind` as the catalogues write it: in lower case, its words apart by one
@@ -461,6 +481,34 @@ mod tests {
             "screw 80mm",
         ] {
             assert_eq!(fastening(kind), JointFastening::Fastens, "{kind}");
+        }
+    }
+
+    /// GRAV-1: drawer runners and rod holders are screwed to both parts and carry
+    /// one of them; a lone "slide" still only moves.
+    #[test]
+    fn runners_and_rod_holders_fasten_and_a_lone_slide_does_not() {
+        for kind in [
+            "runner",
+            "Drawer_Slide",
+            "drawer slide 500",
+            "rod holder",
+            "rod support left",
+            "výsuv",
+            "výsuvy",
+            "pojazd",
+            "kolajnička",
+            "kolejnice",
+            "držiak tyče",
+            "držák tyče",
+            "Auszug",
+            "Schubladenauszug",
+            "Stangenhalter",
+        ] {
+            assert_eq!(fastening(kind), JointFastening::Fastens, "{kind}");
+        }
+        for kind in ["slide", "slide 500", "lose Auszug"] {
+            assert_eq!(fastening(kind), JointFastening::Unfastened, "{kind}");
         }
     }
 

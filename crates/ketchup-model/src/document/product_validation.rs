@@ -1728,6 +1728,7 @@ mod incremental_equivalence_tests {
             name: "shelf on side".into(),
             parts: [OccurrenceId(1), OccurrenceId(4)].map(InstancePath::root),
             max_gap_mm: 0.5,
+            fastens: true,
         }];
         product.grounded_occurrences = [OccurrenceId(1)].into();
         let collection = Collection {

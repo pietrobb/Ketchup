@@ -13,6 +13,7 @@ pub mod draft_analysis;
 mod drill_holes;
 pub mod evaluation;
 pub mod fea_workflow;
+mod gravity_program_joints;
 mod group_connectivity;
 pub mod mass_properties;
 pub mod measurement;
