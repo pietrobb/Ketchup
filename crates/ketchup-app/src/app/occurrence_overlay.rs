@@ -6,6 +6,8 @@
 //! thread: the frame right after an edit of the largest imported part spent
 //! ~22 ms on it.
 
+#[cfg(test)]
+use super::overlay_edges::{Held, held_back, let_through};
 use super::overlay_edges::{JobKey, OverlayEdgeJob, ProjectedEdge};
 use super::screen_projector::{OverlayVertices, mesh_index};
 use crate::delivery::Deliver;
@@ -108,6 +110,10 @@ pub(crate) struct OccurrenceOverlays {
     background_triangles: usize,
     #[cfg(test)]
     builds: usize,
+    /// While `Some`, the overlays worked out elsewhere reach no frame until
+    /// `let_builds_finish`, however soon their threads are done.
+    #[cfg(test)]
+    held: Option<Vec<Held<Arc<OccurrenceOverlay>>>>,
 }
 
 impl Default for OccurrenceOverlays {
@@ -118,6 +124,8 @@ impl Default for OccurrenceOverlays {
             background_triangles: BACKGROUND_OVERLAY_TRIANGLES,
             #[cfg(test)]
             builds: 0,
+            #[cfg(test)]
+            held: None,
         }
     }
 }
@@ -157,6 +165,8 @@ impl OccurrenceOverlays {
                 // Nobody waits for the overlay of a camera or part gone meanwhile.
                 Deliver::deliver(&sender, Arc::new(build()));
             });
+            #[cfg(test)]
+            let receiver = held_back(&mut self.held, receiver);
             self.building.insert(0, (key, receiver));
         }
         None
@@ -229,17 +239,18 @@ impl OccurrenceOverlays {
         }
     }
 
-    /// Waits until the overlays worked out elsewhere are done, but leaves
-    /// them for `poll` to receive.
+    /// Holds back the overlays worked out elsewhere from now on: no frame
+    /// receives one before `let_builds_finish`.
+    #[cfg(test)]
+    pub(crate) fn hold_builds(&mut self) {
+        self.held = Some(Vec::new());
+    }
+
+    /// Waits until the overlays held back are done, and leaves them for
+    /// `poll` to receive.
     #[cfg(test)]
     pub(crate) fn let_builds_finish(&mut self) {
-        for (_, receiver) in &mut self.building {
-            let (sender, finished) = mpsc::channel();
-            if let Ok(overlay) = receiver.recv() {
-                Deliver::deliver(&sender, overlay);
-            }
-            *receiver = finished;
-        }
+        let_through(&mut self.held);
     }
 }
 

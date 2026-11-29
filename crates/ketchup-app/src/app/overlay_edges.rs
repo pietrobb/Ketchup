@@ -17,6 +17,34 @@ const BACKGROUND_OVERLAY_EDGES: usize = 20_000;
 /// projected elsewhere at once.
 const KEPT: usize = 4;
 
+/// A result a test holds back: the worker's receiver, and the sender of the
+/// receiver the frames poll.
+#[cfg(test)]
+pub(crate) type Held<T> = (Receiver<T>, mpsc::Sender<T>);
+
+/// The receiver the frames poll for `worker`'s result: `worker` itself, or
+/// while `held` is `Some` one fed only when the test lets the result through.
+#[cfg(test)]
+pub(crate) fn held_back<T>(held: &mut Option<Vec<Held<T>>>, worker: Receiver<T>) -> Receiver<T> {
+    let Some(held) = held else {
+        return worker;
+    };
+    let (sender, polled) = mpsc::channel();
+    held.push((worker, sender));
+    polled
+}
+
+/// Waits until the results `held` back are done, and lets them through to
+/// the receivers the frames poll.
+#[cfg(test)]
+pub(crate) fn let_through<T>(held: &mut Option<Vec<Held<T>>>) {
+    for (worker, sender) in held.take().into_iter().flatten() {
+        if let Ok(result) = worker.recv() {
+            Deliver::deliver(&sender, result);
+        }
+    }
+}
+
 /// One edge of an exact part as one face element using it shows it.
 #[derive(Clone)]
 pub(crate) struct ProjectedEdge {
@@ -133,6 +161,10 @@ pub(crate) struct ProjectedOverlayEdges {
     projecting: Vec<(JobKey, Receiver<Arc<[ProjectedEdge]>>)>,
     /// Parts with at least this many feature edges are projected elsewhere.
     background_edges: usize,
+    /// While `Some`, the edges projected elsewhere reach no frame until
+    /// `let_projections_finish`, however soon their threads are done.
+    #[cfg(test)]
+    held: Option<Vec<Held<Arc<[ProjectedEdge]>>>>,
 }
 
 impl Default for ProjectedOverlayEdges {
@@ -141,6 +173,8 @@ impl Default for ProjectedOverlayEdges {
             kept: Vec::new(),
             projecting: Vec::new(),
             background_edges: BACKGROUND_OVERLAY_EDGES,
+            #[cfg(test)]
+            held: None,
         }
     }
 }
@@ -182,6 +216,8 @@ impl ProjectedOverlayEdges {
                 // Nobody waits for edges of a camera or part gone meanwhile.
                 Deliver::deliver(&sender, job.project(&vertices));
             });
+            #[cfg(test)]
+            let receiver = held_back(&mut self.held, receiver);
             self.projecting.insert(0, (key, receiver));
         }
         None
@@ -252,16 +288,17 @@ impl ProjectedOverlayEdges {
         }
     }
 
-    /// Waits until the edges projected elsewhere are done, but leaves them
-    /// for `poll` to receive.
+    /// Holds back the edges projected elsewhere from now on: no frame
+    /// receives them before `let_projections_finish`.
+    #[cfg(test)]
+    pub(crate) fn hold_projections(&mut self) {
+        self.held = Some(Vec::new());
+    }
+
+    /// Waits until the edges held back are done, and leaves them for `poll`
+    /// to receive.
     #[cfg(test)]
     pub(crate) fn let_projections_finish(&mut self) {
-        for (_, receiver) in &mut self.projecting {
-            let (sender, finished) = mpsc::channel();
-            if let Ok(edges) = receiver.recv() {
-                Deliver::deliver(&sender, edges);
-            }
-            *receiver = finished;
-        }
+        let_through(&mut self.held);
     }
 }
