@@ -36,16 +36,29 @@ pub(super) const BACKGROUND_SNAP_TRIANGLES: usize = 2_000;
 /// The snap geometry of one interaction cache: the scene's profiles and
 /// mesh bodies, built on first use, and each exact part's, from the part
 /// store. A part the store builds on another thread offers hovers no snaps
-/// until it is ready; a click waits for it.
+/// until it is ready; a click waits for it, and builds it when that build
+/// stalls.
 #[derive(Default)]
 pub(super) struct SnapGeometrySlot {
     scene: std::cell::OnceCell<SceneSnapGeometry>,
     parts: std::cell::OnceCell<Vec<part_store::PlacedPart>>,
     /// The parts, from the store's thread, until first used.
-    asked: Option<std::sync::mpsc::Receiver<Vec<part_store::PlacedPart>>>,
+    asked: Option<AskedParts>,
     /// Offers no snaps until something waits for them.
     #[cfg(test)]
     held: std::cell::Cell<bool>,
+}
+
+/// The parts a slot asked the store's thread for, and how to place them
+/// on the asking thread instead.
+struct AskedParts {
+    answer: std::sync::mpsc::Receiver<Vec<part_store::PlacedPart>>,
+    /// Set when a click placed the parts itself: an ask not begun by then
+    /// walks no scene and places nothing.
+    placed_here: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// When the slot asked: a click's deadline counts from it.
+    at: std::time::Instant,
+    here: Box<dyn Fn() -> Vec<part_store::PlacedPart> + Send>,
 }
 
 /// One piece of the scene's snaps and the move that takes it to the world:
@@ -88,17 +101,42 @@ impl SnapGeometrySlot {
         results: ExactResultRegistry,
         hover: &crate::app_state::HoverState,
     ) -> Self {
-        let (send, asked) = std::sync::mpsc::channel();
         let snapshot = snapshot.clone();
-        let background = hover.background_snap_triangles;
-        hover.snap_parts.ask(move |store| {
-            store.answer(part_sources(&snapshot, &results), background, |parts| {
+        Self::asking(
+            &hover.snap_parts,
+            hover.background_snap_triangles,
+            move || part_sources(&snapshot, &results),
+        )
+    }
+
+    /// Asks `store` on its thread for the parts of `sources`.
+    fn asking(
+        store: &SnapPartStore,
+        background: usize,
+        sources: impl Fn() -> Vec<part_store::PartSource> + Clone + Send + 'static,
+    ) -> Self {
+        let (send, answer) = std::sync::mpsc::channel();
+        let placed_here = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let skip = std::sync::Arc::clone(&placed_here);
+        let ask = sources.clone();
+        let at = std::time::Instant::now();
+        store.ask(move |store| {
+            if skip.load(std::sync::atomic::Ordering::Acquire) {
+                return;
+            }
+            store.answer(ask(), background, |parts| {
                 // A slot replaced before its parts came wants them no more.
                 dropped(send.send(parts), Reason::NobodyWaiting);
             });
         });
+        let store = store.clone();
         Self {
-            asked: Some(asked),
+            asked: Some(AskedParts {
+                answer,
+                placed_here,
+                at,
+                here: Box::new(move || store.request(sources(), background)),
+            }),
             ..Self::default()
         }
     }
@@ -106,12 +144,36 @@ impl SnapGeometrySlot {
     /// The parts, waiting for the store's thread the first time: it answers
     /// within a fraction of a millisecond unless asks queued before it.
     fn parts(&self) -> &[part_store::PlacedPart] {
+        self.parts_by(None)
+    }
+
+    /// As `parts`, but waiting for the store's thread only until `deadline`:
+    /// then they are placed here, from the same scene in the same order,
+    /// with the snaps the store has.
+    fn parts_by(&self, deadline: Option<std::time::Instant>) -> &[part_store::PlacedPart] {
         self.parts.get_or_init(|| {
             // A slot made without asking has no parts.
             let Some(asked) = &self.asked else {
                 return Vec::new();
             };
-            match asked.recv() {
+            let answer = match deadline {
+                None => asked.answer.recv(),
+                Some(deadline) => {
+                    use std::sync::mpsc::RecvTimeoutError;
+                    let left = deadline.saturating_duration_since(std::time::Instant::now());
+                    match part_store::waited(deadline, || asked.answer.recv_timeout(left)) {
+                        Ok(parts) => Ok(parts),
+                        Err(RecvTimeoutError::Timeout) => {
+                            asked
+                                .placed_here
+                                .store(true, std::sync::atomic::Ordering::Release);
+                            Ok((asked.here)())
+                        }
+                        Err(RecvTimeoutError::Disconnected) => Err(std::sync::mpsc::RecvError),
+                    }
+                }
+            };
+            match answer {
                 Ok(parts) => parts,
                 // The ask panicked on the store's thread: said in the log, and
                 // this slot's parts offer no snaps.
@@ -156,13 +218,23 @@ impl SnapGeometrySlot {
         self.held.set(true);
     }
 
-    /// Waits for the parts still being built on other threads and builds
-    /// those nothing built yet; returns at once when all are ready.
+    /// Builds here the parts nothing built yet; returns at once when all
+    /// are ready. One deadline, `STALL_BUDGET` after the slot asked (or the
+    /// click began, if earlier), holds for all its waits: for the store's
+    /// thread to place the parts and for their builds on other threads.
+    /// Past it the click waits for nothing: it places here the parts not
+    /// placed yet and builds those not built.
     pub(super) fn wait_for_build(&self) {
+        let began = std::time::Instant::now();
+        let deadline = self
+            .asked
+            .as_ref()
+            .map_or(began, |asked| asked.at.min(began))
+            + part_store::STALL_BUDGET;
         #[cfg(test)]
         self.held.set(false);
-        for part in self.parts() {
-            part.wait();
+        for part in self.parts_by(Some(deadline)) {
+            part.build_unless_built(deadline);
         }
     }
 }
@@ -859,10 +931,11 @@ impl KetchupApp {
     }
 
     /// Waits for the current scene's parts whose snaps are still being built
-    /// on other threads: a click snaps to what the hovers after the build
-    /// would. Only a click within the build of a large part the store did
-    /// not have waits: after a move or an undo nothing is built. A camera
-    /// tool's press snaps nothing and moves the camera at once.
+    /// on other threads, and builds those whose build stalls: a click snaps
+    /// to what the hovers after the build would. Only a click within the
+    /// build of a large part the store did not have waits: after a move or
+    /// an undo nothing is built. A camera tool's press snaps nothing and
+    /// moves the camera at once.
     pub(super) fn wait_for_scene_snaps(&self) {
         if matches!(
             self.active_tool,

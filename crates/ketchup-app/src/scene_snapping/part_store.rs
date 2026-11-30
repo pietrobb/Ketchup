@@ -16,10 +16,99 @@ use ketchup_rejection::{Reason, dropped};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
+use std::time::{Duration, Instant};
 
 /// One part's snaps, empty until they are built.
-pub(super) type SharedPartSnaps = Arc<OnceLock<SceneSnapGeometry>>;
+pub(super) type SharedPartSnaps = Arc<PartSnaps>;
+
+/// How long a click waits for other threads, from when it began, before it
+/// does their work itself. In bg160 the largest part, 5,828 triangles,
+/// built in ~11 ms, and a click's own builds took at most 12.2 ms on the
+/// busy machine, while a click behind a build thread that went off the CPU
+/// waited 114 ms: a build that still runs after 15 ms has stalled. The one
+/// deadline holds for the store's thread answering the slot's ask and for
+/// the builds of the parts, so a click never waits 15 ms twice.
+pub(super) const STALL_BUDGET: Duration = Duration::from_millis(15);
+
+/// Runs a click's `wait` for another thread, which ends by `deadline`.
+#[cfg(not(test))]
+pub(super) fn waited<T>(_deadline: Instant, wait: impl FnOnce() -> T) -> T {
+    wait()
+}
+
+/// Runs a click's `wait` for another thread, which ends by `deadline`, and
+/// notes the deadline on this thread.
+#[cfg(test)]
+pub(super) fn waited<T>(deadline: Instant, wait: impl FnOnce() -> T) -> T {
+    CLICK_WAITS.with(|waits| waits.borrow_mut().push(deadline));
+    wait()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The deadline of each wait of a click on this thread.
+    pub(super) static CLICK_WAITS: std::cell::RefCell<Vec<Instant>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A part's snaps and who builds them.
+#[derive(Default)]
+pub(super) struct PartSnaps {
+    built: OnceLock<SceneSnapGeometry>,
+    building: Mutex<Building>,
+    /// Told when a build on another thread ends, built or panicked.
+    ended: Condvar,
+    /// How many times a click built them.
+    #[cfg(test)]
+    built_by_click: std::sync::atomic::AtomicUsize,
+    /// Told each time a click begins to wait for them.
+    #[cfg(test)]
+    click_waits: OnceLock<mpsc::Sender<()>>,
+}
+
+#[derive(Clone, Copy, Default)]
+enum Building {
+    #[default]
+    Nobody,
+    /// On another thread.
+    Elsewhere,
+    /// By a click.
+    Here,
+}
+
+impl PartSnaps {
+    pub(super) fn get(&self) -> Option<&SceneSnapGeometry> {
+        self.built.get()
+    }
+
+    fn building(&self) -> MutexGuard<'_, Building> {
+        self.building.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether a thread is to build them now: not when they are built or a
+    /// click builds them.
+    fn begin_elsewhere(&self) -> bool {
+        let mut building = self.building();
+        if self.built.get().is_some() || matches!(*building, Building::Here) {
+            return false;
+        }
+        *building = Building::Elsewhere;
+        true
+    }
+
+    /// Keeps what the thread's build built, unless a click's build finished
+    /// first, and tells a waiting click.
+    fn end_elsewhere(
+        &self,
+        built: Result<SceneSnapGeometry, BuildPanicked>,
+    ) -> Result<(), BuildPanicked> {
+        let kept = built.map(|built| keep(&self.built, built));
+        *self.building() = Building::Nobody;
+        self.ended.notify_all();
+        kept
+    }
+}
 
 /// A part's snaps are dropped once this many requests that had parts to
 /// build did not ask for them. An edit builds its part once however many
@@ -78,6 +167,10 @@ struct Parts {
     /// The next build on another thread panics.
     #[cfg(test)]
     panic_next: bool,
+    /// The next build on another thread meets a test at the first barrier
+    /// once it has begun, and goes on when the test meets it at the second.
+    #[cfg(test)]
+    stall_next: Option<Arc<[std::sync::Barrier; 2]>>,
     /// Goes when the parts go, after the last thread holding them ended.
     #[cfg(test)]
     ended: Option<mpsc::Sender<()>>,
@@ -132,7 +225,7 @@ pub(super) struct PlacedPart {
     snaps: SharedPartSnaps,
     pub(super) offset: Vec3,
     /// Built on another thread: a hover skips the part until they are
-    /// ready, a click waits for them.
+    /// ready, a click waits for them unless that build stalls.
     elsewhere: bool,
     source: PartSource,
 }
@@ -144,14 +237,46 @@ impl PlacedPart {
         if self.elsewhere {
             self.snaps.get()
         } else {
-            Some(self.snaps.get_or_init(|| build(&self.source)))
+            Some(self.snaps.built.get_or_init(|| build(&self.source)))
         }
     }
 
-    /// Waits for snaps another thread is building; builds them here when
-    /// it has not begun on them yet.
-    pub(super) fn wait(&self) {
-        self.snaps.get_or_init(|| build(&self.source));
+    /// Builds the snaps here unless they are built. A build of them on
+    /// another thread is waited for until `deadline`: on a busy machine
+    /// that thread may not run for a long while. Then they are built here
+    /// as well, and the build that finishes first is kept.
+    pub(super) fn build_unless_built(&self, deadline: Instant) {
+        let snaps = &*self.snaps;
+        let mut building = snaps.building();
+        while snaps.built.get().is_none() {
+            if !matches!(*building, Building::Elsewhere) {
+                *building = Building::Here;
+                break;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            #[cfg(test)]
+            if let Some(waits) = snaps.click_waits.get() {
+                waits.send(()).expect("the test waits");
+            }
+            building = waited(deadline, || {
+                snaps
+                    .ended
+                    .wait_timeout(building, left)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0
+            });
+        }
+        drop(building);
+        if snaps.built.get().is_none() {
+            #[cfg(test)]
+            snaps
+                .built_by_click
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            keep(&snaps.built, build(&self.source));
+        }
     }
 
     /// The part with its snaps built here again and grouped by `group_size`.
@@ -160,7 +285,10 @@ impl PlacedPart {
         let mut snaps = build(&self.source);
         snaps.index(group_size);
         Self {
-            snaps: Arc::new(OnceLock::from(snaps)),
+            snaps: Arc::new(PartSnaps {
+                built: OnceLock::from(snaps),
+                ..PartSnaps::default()
+            }),
             offset: self.offset,
             elsewhere: false,
             source: self.source.clone(),
@@ -661,13 +789,15 @@ fn key_hash(source: &PartSource) -> u64 {
 }
 
 /// Builds `jobs` here, the last first, then the newer revision of each part
-/// that waited for its build, the largest first. A build that panics leaves
+/// that waited for its build, the largest first. A part a click built while
+/// this build stalled keeps the click's snaps. A build that panics leaves
 /// its snaps unbuilt, for the click that wants them to build, and the next
 /// part is built.
 fn build_here(parts: &Mutex<Parts>, mut jobs: Vec<(PartSlot, Job)>) {
     while let Some((slot, job)) = jobs.pop() {
-        // Nobody holds snaps the store dropped meanwhile: skip them.
-        if Arc::strong_count(&job.snaps) > 1 {
+        // Nobody holds snaps the store dropped meanwhile, and a click that
+        // came first builds them: skip them.
+        if Arc::strong_count(&job.snaps) > 1 && job.snaps.begin_elsewhere() {
             let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 #[cfg(test)]
                 if std::mem::take(
@@ -678,24 +808,25 @@ fn build_here(parts: &Mutex<Parts>, mut jobs: Vec<(PartSlot, Job)>) {
                 ) {
                     panic!("a test's snap build panics");
                 }
-                job.snaps.get_or_init(|| {
-                    #[cfg(test)]
-                    {
-                        parts
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .built_elsewhere += 1;
+                #[cfg(test)]
+                {
+                    let stall = {
+                        let mut store = parts.lock().unwrap_or_else(PoisonError::into_inner);
+                        store.built_elsewhere += 1;
+                        store.stall_next.take()
+                    };
+                    if let Some(stall) = stall {
+                        stall[0].wait();
+                        stall[1].wait();
                     }
-                    build(&job.source)
-                });
+                }
+                build(&job.source)
             }));
             // The panic hook reported the panic.
-            dropped(
-                built.map_err(|payload| {
-                    BuildPanicked(crate::bounded_parser::panic_message(payload.as_ref()).to_owned())
-                }),
-                Reason::PanicReported,
-            );
+            let built = built.map_err(|payload| {
+                BuildPanicked(crate::bounded_parser::panic_message(payload.as_ref()).to_owned())
+            });
+            dropped(job.snaps.end_elsewhere(built), Reason::PanicReported);
         }
         let newer = {
             let mut store = parts.lock().unwrap_or_else(PoisonError::into_inner);
@@ -706,6 +837,14 @@ fn build_here(parts: &Mutex<Parts>, mut jobs: Vec<(PartSlot, Job)>) {
             jobs.extend(newer);
             jobs.sort_by_key(|(_, job)| triangles(job));
         }
+    }
+}
+
+/// Makes `built` the part's snaps unless another build of them finished
+/// first; that one is kept, as both are the same snaps.
+fn keep(snaps: &OnceLock<SceneSnapGeometry>, built: SceneSnapGeometry) {
+    if let Err(same) = snaps.set(built) {
+        drop(same);
     }
 }
 
@@ -961,11 +1100,396 @@ mod tests {
             first[0].snaps.get().is_none(),
             "the panicked build built it"
         );
-        first[0].wait();
+        first[0].build_unless_built(Instant::now() + STALL_BUDGET);
         assert!(first[0].snaps.get().is_some(), "the click builds the part");
         assert!(
             second[0].snaps.get().is_some(),
             "the thread built the next part after the panic"
+        );
+    }
+
+    /// A store with one build thread whose build of the part `request`
+    /// places next begins, meets the test at the first barrier and goes on
+    /// when the test meets it at the second.
+    fn stalled_store() -> (SnapPartStore, Arc<[std::sync::Barrier; 2]>) {
+        let store = SnapPartStore::default();
+        assert!(store.builds.set(Builds::start(&store.parts, 1)).is_ok());
+        let stall = Arc::new([std::sync::Barrier::new(2), std::sync::Barrier::new(2)]);
+        store
+            .parts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stall_next = Some(Arc::clone(&stall));
+        (store, stall)
+    }
+
+    /// A click waits for a build of its part on another thread only until
+    /// its deadline: then it builds the part itself,
+    /// and keeps its snaps when the thread's build finishes later.
+    #[test]
+    fn a_click_builds_a_part_whose_build_on_another_thread_stalls() {
+        let (store, stall) = stalled_store();
+        let body = box_body(Transform::from_translation(0.0, 0.0, 0.0).unwrap());
+        let placed = store.request(vec![body], 0);
+        // The thread's build of the part has begun and does not go on.
+        stall[0].wait();
+        placed[0].build_unless_built(Instant::now() + STALL_BUDGET);
+        let clicked: *const SceneSnapGeometry =
+            placed[0].snaps.get().expect("the click built the part");
+        stall[1].wait();
+        assert!(threads_ended(store), "the build thread outlived the store");
+        assert!(
+            std::ptr::eq(placed[0].snaps.get().expect("built"), clicked),
+            "the thread's later build took the place of the click's"
+        );
+        assert_eq!(
+            placed[0]
+                .snaps
+                .built_by_click
+                .load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
+    }
+
+    /// A click that waits for a build of its part on another thread, which
+    /// finishes within the click's budget, takes the thread's snaps: the
+    /// part is built once.
+    #[test]
+    fn a_click_takes_the_snaps_of_a_build_that_finishes_while_it_waits() {
+        let (store, stall) = stalled_store();
+        let body = box_body(Transform::from_translation(0.0, 0.0, 0.0).unwrap());
+        let placed = store.request(vec![body], 0);
+        stall[0].wait();
+        let (send, waits) = mpsc::channel();
+        assert!(placed[0].snaps.click_waits.set(send).is_ok());
+        std::thread::scope(|scope| {
+            let click = scope.spawn(|| {
+                placed[0].build_unless_built(Instant::now() + Duration::from_secs(60));
+            });
+            // The click waits, holding the part's lock until it does, so the
+            // thread's build ends while the click waits.
+            waits
+                .recv()
+                .expect("the click waits for the thread's build");
+            stall[1].wait();
+            click.join().expect("the click ends");
+        });
+        assert!(placed[0].snaps.get().is_some(), "the part is built");
+        assert_eq!(
+            placed[0]
+                .snaps
+                .built_by_click
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "the click built the part as well"
+        );
+        assert_eq!(store.built_elsewhere(), 1, "the thread built it once");
+        assert!(threads_ended(store), "the build thread outlived the store");
+    }
+
+    /// A placed part: its snaps, its move (exactly, as `{:?}` writes it),
+    /// whether another thread builds it, what it is built from and the hash
+    /// of its key.
+    type Placed = (*const PartSnaps, String, bool, SelectionId, u32, u64);
+
+    /// The placed parts, in order.
+    fn placed(parts: &[PlacedPart]) -> Vec<Placed> {
+        parts
+            .iter()
+            .map(|part| {
+                (
+                    Arc::as_ptr(&part.snaps),
+                    format!("{:?}", part.offset),
+                    part.elsewhere,
+                    part.source.reference.clone(),
+                    part.source.ordinal,
+                    key_hash(&part.source),
+                )
+            })
+            .collect()
+    }
+
+    fn built_by_click(part: &PlacedPart) -> usize {
+        part.snaps
+            .built_by_click
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The deadlines of the clicks' waits on this thread so far, taken.
+    fn click_waits() -> Vec<Instant> {
+        CLICK_WAITS.with(std::cell::RefCell::take)
+    }
+
+    /// The deadline of the clicks on `slot`'s parts.
+    fn deadline_of(slot: &super::super::SnapGeometrySlot) -> Instant {
+        slot.asked.as_ref().expect("the slot asked").at + STALL_BUDGET
+    }
+
+    /// A store whose one build thread stalls in the build of a placed part,
+    /// whose own thread is blocked at the returned barrier, and a slot of
+    /// that part asked behind it, with how many times the slot's scene was
+    /// walked.
+    fn ask_and_build_stalled() -> (
+        SnapPartStore,
+        Arc<[std::sync::Barrier; 2]>,
+        Arc<std::sync::Barrier>,
+        super::super::SnapGeometrySlot,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let (store, stall) = stalled_store();
+        let body = box_body(Transform::from_translation(0.0, 0.0, 0.0).unwrap());
+        drop(store.request(vec![body.clone()], 0));
+        // The thread's build of the part has begun and does not go on.
+        stall[0].wait();
+        let blocked = Arc::new(std::sync::Barrier::new(2));
+        let ask_blocked = Arc::clone(&blocked);
+        store.ask(move |_| {
+            ask_blocked.wait();
+        });
+        let walks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let walked = Arc::clone(&walks);
+        let slot = super::super::SnapGeometrySlot::asking(&store, 0, move || {
+            walked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            vec![body.clone()]
+        });
+        (store, stall, blocked, slot, walks)
+    }
+
+    /// A click whose slot's ask waits behind a blocked ask and whose part's
+    /// build on another thread stalls waits for both until one deadline,
+    /// `STALL_BUDGET` after the slot asked; then it places and builds the
+    /// part itself and returns while both are still blocked. The slot's
+    /// ask, run after, walks no scene.
+    #[test]
+    fn a_click_waits_one_deadline_when_the_ask_and_the_build_stall() {
+        let (store, stall, blocked, slot, walks) = ask_and_build_stalled();
+        let deadline = deadline_of(&slot);
+        let (send, clicked) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                slot.wait_for_build();
+                let parts = slot.parts();
+                send.send((
+                    parts.len(),
+                    parts.iter().all(|part| part.snaps.get().is_some()),
+                    parts.iter().map(built_by_click).sum::<usize>(),
+                    click_waits(),
+                ))
+                .expect("the test waits");
+            });
+            // Met only after the click returned, or after it hung that long.
+            let returned = clicked.recv_timeout(Duration::from_secs(10));
+            blocked.wait();
+            stall[1].wait();
+            let (parts, built, by_click, deadlines) =
+                returned.expect("the click waited for the blocked threads");
+            assert_eq!(
+                (parts, built, by_click),
+                (1, true, 1),
+                "the click placed and built its one part itself"
+            );
+            assert!(
+                !deadlines.is_empty(),
+                "the click did not wait for its parts"
+            );
+            assert_eq!(
+                deadlines,
+                vec![deadline; deadlines.len()],
+                "a wait of the click had a deadline of its own"
+            );
+        });
+        store.settled();
+        assert_eq!(
+            walks.load(std::sync::atomic::Ordering::Relaxed),
+            1,
+            "the slot's ask walked the scene again after the click placed its parts"
+        );
+        assert_eq!(store.started(), (1, 1), "the click placed the part again");
+    }
+
+    /// A click whose parts came but whose part's build on another thread
+    /// stalls waits for the build until the deadline it had for the parts,
+    /// `STALL_BUDGET` after the slot asked, then builds the part itself.
+    #[test]
+    fn a_click_waits_for_its_parts_and_a_stalled_build_until_one_deadline() {
+        let (store, stall) = stalled_store();
+        let body = box_body(Transform::from_translation(0.0, 0.0, 0.0).unwrap());
+        drop(store.request(vec![body.clone()], 0));
+        stall[0].wait();
+        let slot = super::super::SnapGeometrySlot::asking(&store, 0, move || vec![body.clone()]);
+        // The store's thread has answered before the click.
+        store.settled();
+        slot.wait_for_build();
+        let deadlines = click_waits();
+        stall[1].wait();
+        // The wait for the build is skipped when the deadline passed first.
+        assert!(
+            !deadlines.is_empty(),
+            "the click did not wait for its parts"
+        );
+        assert_eq!(
+            deadlines,
+            vec![deadline_of(&slot); deadlines.len()],
+            "a wait of the click had a deadline of its own"
+        );
+        assert_eq!(
+            slot.parts().iter().map(built_by_click).sum::<usize>(),
+            1,
+            "the click did not build the stalled part"
+        );
+    }
+
+    /// A click that places its parts itself while the store's thread walks
+    /// the slot's scene takes nothing from that thread's later answer: it
+    /// holds the same parts with the same snaps, and none is placed or built
+    /// again.
+    #[test]
+    fn a_late_answer_places_and_builds_nothing_again() {
+        let store = SnapPartStore::default();
+        let walking = Arc::new([std::sync::Barrier::new(2), std::sync::Barrier::new(2)]);
+        let stalled = Arc::clone(&walking);
+        let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let body = box_body(Transform::from_translation(0.0, 0.0, 0.0).unwrap());
+        let slot = super::super::SnapGeometrySlot::asking(&store, usize::MAX, move || {
+            // The store's thread walks first and stalls; the click does not.
+            if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                stalled[0].wait();
+                stalled[1].wait();
+            }
+            (0..3)
+                .map(|ordinal| PartSource {
+                    ordinal,
+                    transform: Transform::from_translation(f64::from(ordinal) * 50.0, 0.0, 0.0)
+                        .unwrap(),
+                    ..body.clone()
+                })
+                .collect()
+        });
+        walking[0].wait();
+        let (send, clicked) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let click = scope.spawn(move || {
+                slot.wait_for_build();
+                send.send(()).expect("the test waits");
+                slot
+            });
+            // Met only after the click returned, or after it hung that long.
+            let returned = clicked.recv_timeout(Duration::from_secs(10));
+            walking[1].wait();
+            returned.expect("the click waited for the walking store thread");
+            let slot = click.join().expect("the click ends");
+            store.settled();
+            let parts = slot.parts();
+            assert!(
+                parts.iter().all(|part| built_by_click(part) == 1),
+                "a part was built twice"
+            );
+            assert_eq!(
+                store.started(),
+                (3, 0),
+                "the late answer placed a part again"
+            );
+            let late = slot
+                .asked
+                .as_ref()
+                .expect("the slot asked")
+                .answer
+                .try_recv()
+                .expect("the store's thread answered late");
+            assert_eq!(placed(&late), placed(parts));
+        });
+    }
+
+    /// A click whose store thread answered takes that answer: the scene is
+    /// walked once, there, and each part is placed and built once. Placing
+    /// them here gives the same parts in the same order and builds nothing.
+    #[test]
+    fn a_click_takes_the_store_threads_parts_and_builds_each_once() {
+        let store = SnapPartStore::default();
+        let walkers = Arc::new(Mutex::new(Vec::new()));
+        let walked = Arc::clone(&walkers);
+        let body = box_body(Transform::from_translation(0.0, 0.0, 0.0).unwrap());
+        let slot = super::super::SnapGeometrySlot::asking(&store, usize::MAX, move || {
+            walked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(std::thread::current().id());
+            (0..3)
+                .map(|ordinal| PartSource {
+                    ordinal,
+                    transform: Transform::from_translation(f64::from(ordinal) * 50.0, 0.0, 0.0)
+                        .unwrap(),
+                    ..body.clone()
+                })
+                .collect()
+        });
+        // The store's thread has answered before the click.
+        store.settled();
+        slot.wait_for_build();
+        let walkers = walkers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert_eq!(walkers.len(), 1, "the scene was walked again");
+        assert_ne!(
+            walkers[0],
+            std::thread::current().id(),
+            "the click walked the scene itself"
+        );
+        let parts = slot.parts();
+        assert_eq!(
+            parts
+                .iter()
+                .map(|part| part.source.ordinal)
+                .collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+        assert!(parts.iter().all(|part| part.snaps.get().is_some()));
+        assert!(
+            parts.iter().all(|part| built_by_click(part) == 1),
+            "a part was built twice"
+        );
+        assert_eq!(store.started(), (3, 0), "a part was placed twice");
+        let here = (slot.asked.as_ref().expect("the slot asked").here)();
+        assert_eq!(placed(&here), placed(parts));
+        assert_eq!(store.started(), (3, 0), "placing them here started a part");
+    }
+
+    /// The parts a click places from its own copy of a scene are the store
+    /// thread's answer for that scene, in order and with the same snaps.
+    #[test]
+    fn a_click_places_the_parts_the_store_thread_answers() {
+        let snapshot = crate::KetchupApp::new().document.current();
+        let package = ketchup_model::testing::box_package(
+            &snapshot,
+            crate::INITIAL_BOX_DEFINITION,
+            FeatureId(2),
+            "result",
+            &[
+                ExactFaceRole::Top,
+                ExactFaceRole::Bottom,
+                ExactFaceRole::LinearSide,
+            ],
+        )
+        .expect("the default box compiles to an exact graph");
+        let results = crate::ExactResultRegistry::accept(&snapshot, [Arc::new(package)])
+            .expect("the box's package is accepted");
+        let store = SnapPartStore::default();
+        let slot = super::super::SnapGeometrySlot::asking(&store, usize::MAX, move || {
+            super::super::part_sources(&snapshot, &results)
+        });
+        let asked = slot.asked.as_ref().expect("the slot asked");
+        let answered = asked
+            .answer
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the store's thread answers");
+        assert!(!answered.is_empty(), "the scene has a part");
+        let here = (asked.here)();
+        assert_eq!(placed(&here), placed(&answered));
+        assert_eq!(
+            store.started().0,
+            answered.len(),
+            "placing them here started a part"
         );
     }
 
