@@ -23,13 +23,27 @@ use std::time::{Duration, Instant};
 pub(super) type SharedPartSnaps = Arc<PartSnaps>;
 
 /// How long a click waits for other threads, from when it began, before it
-/// does their work itself. In bg160 the largest part, 5,828 triangles,
-/// built in ~11 ms, and a click's own builds took at most 12.2 ms on the
-/// busy machine, while a click behind a build thread that went off the CPU
-/// waited 114 ms: a build that still runs after 15 ms has stalled. The one
-/// deadline holds for the store's thread answering the slot's ask and for
-/// the builds of the parts, so a click never waits 15 ms twice.
+/// does their work itself. In bg160 a part of 5,828 triangles built in
+/// ~11 ms, and a click's own builds took at most 12.2 ms on the busy
+/// machine, while a click behind a build thread that went off the CPU
+/// waited 114 ms. The one deadline holds for the store's thread answering
+/// the slot's ask and for the builds of the parts, so a click never waits
+/// 15 ms twice; a part's build is also waited for while it runs no longer
+/// than `build_budget` of the part.
 pub(super) const STALL_BUDGET: Duration = Duration::from_millis(15);
+
+/// A part's build gets `STALL_BUDGET` for each this many triangles.
+const BUDGET_TRIANGLES: usize = 5_800;
+
+/// How long a build of a part of `triangles` may run before it has
+/// stalled: `STALL_BUDGET` for each `BUDGET_TRIANGLES`, at least one. The
+/// largest part of the reference import, 145,285 triangles, gets 390 ms,
+/// so a click soon after its edit waits for the rest of its build instead
+/// of building it again on the UI thread.
+fn build_budget(triangles: usize) -> Duration {
+    let shares = triangles.div_ceil(BUDGET_TRIANGLES).max(1);
+    STALL_BUDGET * u32::try_from(shares).unwrap_or(u32::MAX)
+}
 
 /// Runs a click's `wait` for another thread, which ends by `deadline`.
 #[cfg(not(test))]
@@ -69,14 +83,17 @@ pub(super) struct PartSnaps {
     /// Told each time a click begins to wait for them.
     #[cfg(test)]
     click_waits: OnceLock<mpsc::Sender<()>>,
+    /// Their `build_budget`, set by a test.
+    #[cfg(test)]
+    budget: OnceLock<Duration>,
 }
 
 #[derive(Clone, Copy, Default)]
 enum Building {
     #[default]
     Nobody,
-    /// On another thread.
-    Elsewhere,
+    /// On another thread, since then.
+    Elsewhere(Instant),
     /// By a click.
     Here,
 }
@@ -97,7 +114,7 @@ impl PartSnaps {
         if self.built.get().is_some() || matches!(*building, Building::Here) {
             return false;
         }
-        *building = Building::Elsewhere;
+        *building = Building::Elsewhere(Instant::now());
         true
     }
 
@@ -274,17 +291,20 @@ impl PlacedPart {
     }
 
     /// Builds the snaps here unless they are built. A build of them on
-    /// another thread is waited for until `deadline`: on a busy machine
-    /// that thread may not run for a long while. Then they are built here
-    /// as well, and the build that finishes first is kept.
+    /// another thread is waited for until `deadline`, or longer while it
+    /// runs within the part's `build_budget`: on a busy machine that thread
+    /// may not run for a long while. Then they are built here as well, and
+    /// the build that finishes first is kept.
     pub(super) fn build_unless_built(&self, deadline: Instant) {
         let snaps = &*self.snaps;
+        let budget = self.build_budget();
         let mut building = snaps.building();
         while snaps.built.get().is_none() {
-            if !matches!(*building, Building::Elsewhere) {
+            let Building::Elsewhere(since) = *building else {
                 *building = Building::Here;
                 break;
-            }
+            };
+            let deadline = deadline.max(since + budget);
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 break;
@@ -309,6 +329,14 @@ impl PlacedPart {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             keep(&snaps.built, build(&self.source));
         }
+    }
+
+    fn build_budget(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(budget) = self.snaps.budget.get() {
+            return *budget;
+        }
+        build_budget(self.source.package.triangles().len())
     }
 
     /// The part with its snaps built here again and grouped by `group_size`.
@@ -1293,9 +1321,57 @@ mod tests {
         CLICK_WAITS.with(std::cell::RefCell::take)
     }
 
-    /// The deadline of the clicks on `slot`'s parts.
-    fn deadline_of(slot: &super::super::SnapGeometrySlot) -> Instant {
-        slot.asked.as_ref().expect("the slot asked").at + STALL_BUDGET
+    /// Whether `deadlines` are one deadline, `STALL_BUDGET` after a click
+    /// that began at `began` and returned at `returned`.
+    fn one_click_deadline(deadlines: &[Instant], began: Instant, returned: Instant) -> bool {
+        deadlines.iter().all(|deadline| *deadline == deadlines[0])
+            && deadlines.first().is_some_and(|deadline| {
+                (began + STALL_BUDGET..=returned + STALL_BUDGET).contains(deadline)
+            })
+    }
+
+    #[test]
+    fn a_parts_build_budget_grows_with_its_triangles() {
+        assert_eq!(build_budget(0), STALL_BUDGET);
+        assert_eq!(build_budget(12), STALL_BUDGET);
+        assert_eq!(build_budget(BUDGET_TRIANGLES), STALL_BUDGET);
+        assert_eq!(build_budget(BUDGET_TRIANGLES + 1), STALL_BUDGET * 2);
+        assert_eq!(
+            build_budget(145_285),
+            Duration::from_millis(390),
+            "the reference import's largest part"
+        );
+    }
+
+    /// A click whose own deadline has passed still waits for a build of
+    /// its part on another thread that runs within the part's budget, as
+    /// the build of a large part does long after an edit, and takes its
+    /// snaps: the UI thread does not build the part again.
+    #[test]
+    fn a_click_waits_for_a_slow_build_within_its_parts_budget() {
+        let (store, stall) = stalled_store();
+        let body = box_body(Transform::from_translation(0.0, 0.0, 0.0).unwrap());
+        let placed = store.request(vec![body], 0);
+        stall[0].wait();
+        assert!(placed[0].snaps.budget.set(Duration::from_secs(60)).is_ok());
+        let (send, waits) = mpsc::channel();
+        assert!(placed[0].snaps.click_waits.set(send).is_ok());
+        std::thread::scope(|scope| {
+            let click = scope.spawn(|| placed[0].build_unless_built(Instant::now()));
+            waits
+                .recv()
+                .expect("the click waits for the thread's build");
+            stall[1].wait();
+            click.join().expect("the click ends");
+        });
+        assert!(placed[0].snaps.get().is_some(), "the part is built");
+        assert_eq!(
+            built_by_click(&placed[0]),
+            0,
+            "the click built the part as well"
+        );
+        assert_eq!(store.built_elsewhere(), 1, "the thread built it once");
+        assert!(threads_ended(store), "the build thread outlived the store");
     }
 
     /// A store whose one build thread stalls in the build of a placed part,
@@ -1330,23 +1406,26 @@ mod tests {
 
     /// A click whose slot's ask waits behind a blocked ask and whose part's
     /// build on another thread stalls waits for both until one deadline,
-    /// `STALL_BUDGET` after the slot asked; then it places and builds the
+    /// `STALL_BUDGET` after the click began; then it places and builds the
     /// part itself and returns while both are still blocked. The slot's
     /// ask, run after, walks no scene.
     #[test]
     fn a_click_waits_one_deadline_when_the_ask_and_the_build_stall() {
         let (store, stall, blocked, slot, walks) = ask_and_build_stalled();
-        let deadline = deadline_of(&slot);
         let (send, clicked) = mpsc::channel();
         std::thread::scope(|scope| {
             scope.spawn(move || {
+                let began = Instant::now();
                 slot.wait_for_build();
+                let returned = Instant::now();
                 let parts = slot.parts();
                 send.send((
                     parts.len(),
                     parts.iter().all(|part| part.snaps.get().is_some()),
                     parts.iter().map(built_by_click).sum::<usize>(),
                     click_waits(),
+                    began,
+                    returned,
                 ))
                 .expect("the test waits");
             });
@@ -1354,7 +1433,7 @@ mod tests {
             let returned = clicked.recv_timeout(Duration::from_secs(10));
             blocked.wait();
             stall[1].wait();
-            let (parts, built, by_click, deadlines) =
+            let (parts, built, by_click, deadlines, began, returned) =
                 returned.expect("the click waited for the blocked threads");
             assert_eq!(
                 (parts, built, by_click),
@@ -1365,9 +1444,8 @@ mod tests {
                 !deadlines.is_empty(),
                 "the click did not wait for its parts"
             );
-            assert_eq!(
-                deadlines,
-                vec![deadline; deadlines.len()],
+            assert!(
+                one_click_deadline(&deadlines, began, returned),
                 "a wait of the click had a deadline of its own"
             );
         });
@@ -1382,7 +1460,7 @@ mod tests {
 
     /// A click whose parts came but whose part's build on another thread
     /// stalls waits for the build until the deadline it had for the parts,
-    /// `STALL_BUDGET` after the slot asked, then builds the part itself.
+    /// `STALL_BUDGET` after the click began, then builds the part itself.
     #[test]
     fn a_click_waits_for_its_parts_and_a_stalled_build_until_one_deadline() {
         let (store, stall) = stalled_store();
@@ -1392,7 +1470,9 @@ mod tests {
         let slot = super::super::SnapGeometrySlot::asking(&store, 0, move || vec![body.clone()]);
         // The store's thread has answered before the click.
         store.settled();
+        let began = Instant::now();
         slot.wait_for_build();
+        let returned = Instant::now();
         let deadlines = click_waits();
         stall[1].wait();
         // The wait for the build is skipped when the deadline passed first.
@@ -1400,9 +1480,8 @@ mod tests {
             !deadlines.is_empty(),
             "the click did not wait for its parts"
         );
-        assert_eq!(
-            deadlines,
-            vec![deadline_of(&slot); deadlines.len()],
+        assert!(
+            one_click_deadline(&deadlines, began, returned),
             "a wait of the click had a deadline of its own"
         );
         assert_eq!(

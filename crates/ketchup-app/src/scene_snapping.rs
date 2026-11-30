@@ -60,8 +60,6 @@ struct AskedParts {
     /// Set when a click placed the parts itself: an ask not begun by then
     /// walks no scene and places nothing.
     placed_here: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// When the slot asked: a click's deadline counts from it.
-    at: std::time::Instant,
     here: Box<dyn Fn() -> Vec<part_store::PlacedPart> + Send>,
 }
 
@@ -123,7 +121,6 @@ impl SnapGeometrySlot {
         let placed_here = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let skip = std::sync::Arc::clone(&placed_here);
         let ask = sources.clone();
-        let at = std::time::Instant::now();
         store.ask(move |store| {
             if skip.load(std::sync::atomic::Ordering::Acquire) {
                 return;
@@ -138,7 +135,6 @@ impl SnapGeometrySlot {
             asked: Some(AskedParts {
                 answer,
                 placed_here,
-                at,
                 here: Box::new(move || store.request(sources(), background)),
             }),
             ..Self::default()
@@ -266,18 +262,13 @@ impl SnapGeometrySlot {
     }
 
     /// Builds here the parts nothing built yet; returns at once when all
-    /// are ready. One deadline, `STALL_BUDGET` after the slot asked (or the
-    /// click began, if earlier), holds for all its waits: for the store's
-    /// thread to place the parts and for their builds on other threads.
-    /// Past it the click waits for nothing: it places here the parts not
-    /// placed yet and builds those not built.
+    /// are ready. One deadline, `STALL_BUDGET` after the click began, holds
+    /// for all its waits: for the store's thread to place the parts and for
+    /// their builds on other threads, a build still within its part's
+    /// budget aside. Past it the click places here the parts not placed
+    /// yet and builds those not built.
     pub(super) fn wait_for_build(&self) {
-        let began = std::time::Instant::now();
-        let deadline = self
-            .asked
-            .as_ref()
-            .map_or(began, |asked| asked.at.min(began))
-            + part_store::STALL_BUDGET;
+        let deadline = std::time::Instant::now() + part_store::STALL_BUDGET;
         #[cfg(test)]
         self.held.set(false);
         for part in self.parts_by(Some(deadline)) {
