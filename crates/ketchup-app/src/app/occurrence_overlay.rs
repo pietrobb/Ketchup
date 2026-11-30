@@ -264,7 +264,9 @@ impl KetchupApp {
         if self.render.projected_overlay_edges.borrow_mut().poll()
             | self.render.occurrence_overlays.borrow_mut().poll()
         {
-            ctx.request_repaint_after(std::time::Duration::from_millis(10));
+            // egui takes a frame off the delay; 10 ms alone would be now.
+            let frame = std::time::Duration::from_secs_f32(ctx.input(|input| input.predicted_dt));
+            ctx.request_repaint_after(frame + std::time::Duration::from_millis(10));
         }
     }
 

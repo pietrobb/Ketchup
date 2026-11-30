@@ -219,11 +219,21 @@ fn after_a_publish_a_large_part_s_overlay_is_painted_once_it_arrives() {
 }
 
 /// One frame of the viewport's repaint check; whether it asked for another.
+/// The frame it asks for comes after a break, not at once: the window must
+/// not repaint without pause while another thread works.
 fn asks_for_repaint(app: &KetchupApp, ctx: &egui::Context) -> bool {
-    let _frame: egui::FullOutput = ctx.run(egui::RawInput::default(), |ctx| {
+    let frame: egui::FullOutput = ctx.run(egui::RawInput::default(), |ctx| {
         app.repaint_for_pending_overlays(ctx)
     });
-    ctx.has_requested_repaint()
+    let asked = ctx.has_requested_repaint();
+    if asked {
+        let delay = frame.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        assert!(
+            delay > std::time::Duration::ZERO,
+            "asks for the next frame at once"
+        );
+    }
+    asked
 }
 
 /// The hover leaves a large part while its overlay or its overlay edges are
