@@ -388,6 +388,7 @@ mod organization;
 mod render_plan_reuse;
 mod scale_feature;
 mod scaled_placement;
+mod scene_part_snaps;
 mod shaper_export;
 pub(crate) mod shell;
 mod tool_gesture;

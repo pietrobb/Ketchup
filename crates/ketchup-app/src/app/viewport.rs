@@ -122,9 +122,9 @@ impl KetchupApp {
                 .map(|occurrence| occurrence.instance_path)
                 .collect::<BTreeSet<_>>();
             let canonical = CanonicalInteractionProjection::from_snapshot(snapshot);
-            let exact_results = &self.interaction_exact_registry(snapshot);
+            let exact_results = self.interaction_exact_registry(snapshot);
             let exact =
-                ExactInteractionProjection::from_snapshot_where(snapshot, exact_results, |path| {
+                ExactInteractionProjection::from_snapshot_where(snapshot, &exact_results, |path| {
                     active_context_paths.contains(path)
                 })
                 .with_triangle_index(&self.hover.triangle_indices);
@@ -166,7 +166,7 @@ impl KetchupApp {
                     snap_geometry: scene_snapping::SnapGeometrySlot::new(
                         snapshot,
                         exact_results,
-                        self.hover.background_snap_triangles,
+                        &self.hover,
                     ),
                 });
                 // The snap geometry of a large import is hundreds of thousands of
@@ -1723,16 +1723,14 @@ impl KetchupApp {
         });
         let primary_release =
             ui.input(|input| input.pointer.button_released(egui::PointerButton::Primary));
+        let click = response.hovered() && (primary_press.is_some() || primary_release);
+        // A click waits for snaps still being built; a hover never does.
+        self.start_snap_frame(click && !camera_dragging && !preserve_hover);
         if camera_dragging {
             self.hover.pick = None;
             self.hover.target = None;
             self.hover.snap = None;
         } else if !preserve_hover {
-            if response.hovered() && (primary_press.is_some() || primary_release) {
-                // A hover passes over snaps still being built; a click right
-                // after an edit of a large scene must not.
-                self.wait_for_scene_snaps();
-            }
             self.update_viewport_inference(response.hover_pos(), response.rect);
         }
 
@@ -1754,6 +1752,7 @@ impl KetchupApp {
         let scene = self.project_viewport_scene(response.rect, camera_dragging);
         self.repaint_for_pending_overlays(ui.ctx());
         self.paint_viewport_scene(ui, &response, &painter, scene);
+        self.end_snap_frame(ui.ctx());
     }
 
     /// A primary press in the viewport: starts a zoom window, places a sketch

@@ -199,7 +199,9 @@ impl KetchupApp {
                 alt_choice: false,
                 pointer: None,
                 projection_cache: RefCell::new(None),
+                answered_parts_only: std::cell::Cell::new(false),
                 background_snap_triangles: scene_snapping::BACKGROUND_SNAP_TRIANGLES,
+                snap_parts: scene_snapping::SnapPartStore::default(),
                 exact_projection_cache: RefCell::new(None),
                 triangle_indices:
                     ketchup_interaction::exact_projection::TriangleIndexStore::background(),

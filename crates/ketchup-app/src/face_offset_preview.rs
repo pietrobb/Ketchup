@@ -379,7 +379,7 @@ impl KetchupApp {
             return false;
         }
         self.clear_ephemeral_edit_state();
-        self.hover.projection_cache.get_mut().take();
+        self.start_scene_part_snaps();
         // The pushed face stays selected, as a box face does: on the exact
         // result it is the face moved by the distance along its normal.
         let moved = face.as_ref().and_then(|(_, face)| {
