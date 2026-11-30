@@ -34,10 +34,10 @@ pub(crate) use part_store::SnapPartStore;
 pub(super) const BACKGROUND_SNAP_TRIANGLES: usize = 2_000;
 
 /// The snap geometry of one interaction cache: the scene's profiles and
-/// mesh bodies, built on first use, and each exact part's, from the part
-/// store. A part the store builds on another thread offers hovers no snaps
+/// mesh bodies and each exact part's, both from the part store's thread.
+/// A part the store builds on another thread offers hovers no snaps
 /// until it is ready; a click waits for it, and builds it when that build
-/// stalls. A hover frame takes no parts until the store's thread answers
+/// stalls. A hover frame takes no snaps until the store's thread answers
 /// them, and they are kept here for every later hover and click.
 #[derive(Default)]
 pub(super) struct SnapGeometrySlot {
@@ -56,7 +56,8 @@ pub(super) struct SnapGeometrySlot {
 /// The parts a slot asked the store's thread for, and how to place them
 /// on the asking thread instead.
 struct AskedParts {
-    answer: std::sync::mpsc::Receiver<Vec<part_store::PlacedPart>>,
+    /// The scene's snaps, built on the store's thread too, and the parts.
+    answer: std::sync::mpsc::Receiver<(SceneSnapGeometry, Vec<part_store::PlacedPart>)>,
     /// Set when a click placed the parts itself: an ask not begun by then
     /// walks no scene and places nothing.
     placed_here: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -103,18 +104,22 @@ impl SnapGeometrySlot {
         results: ExactResultRegistry,
         hover: &crate::app_state::HoverState,
     ) -> Self {
-        let snapshot = snapshot.clone();
+        let scene = Arc::new((snapshot.clone(), results));
+        let parts = Arc::clone(&scene);
         Self::asking(
             &hover.snap_parts,
             hover.background_snap_triangles,
-            move || part_sources(&snapshot, &results),
+            move || build_scene_snap_geometry(&scene.0, &scene.1),
+            move || part_sources(&parts.0, &parts.1),
         )
     }
 
-    /// Asks `store` on its thread for the parts of `sources`.
+    /// Asks `store` on its thread for the snaps `scene` builds and the
+    /// parts of `sources`: the first hover after an edit walks no scene.
     fn asking(
         store: &SnapPartStore,
         background: usize,
+        scene: impl FnOnce() -> SceneSnapGeometry + Send + 'static,
         sources: impl Fn() -> Vec<part_store::PartSource> + Clone + Send + 'static,
     ) -> Self {
         let (send, answer) = std::sync::mpsc::channel();
@@ -126,8 +131,10 @@ impl SnapGeometrySlot {
                 return;
             }
             store.answer(ask(), background, |parts| {
+                // Once the parts' builds have started.
+                let scene = scene();
                 // A slot replaced before its parts came wants them no more.
-                dropped(send.send(parts), Reason::NobodyWaiting);
+                dropped(send.send((scene, parts)), Reason::NobodyWaiting);
             });
         });
         let store = store.clone();
@@ -157,12 +164,13 @@ impl SnapGeometrySlot {
                 return Vec::new();
             };
             let answer = match deadline {
-                None => asked.answer.recv(),
+                None => asked.answer.recv().map(|answer| self.took(answer)),
                 Some(deadline) => {
                     use std::sync::mpsc::RecvTimeoutError;
                     let left = deadline.saturating_duration_since(std::time::Instant::now());
                     match part_store::waited(deadline, || asked.answer.recv_timeout(left)) {
-                        Ok(parts) => Ok(parts),
+                        Ok(answer) => Ok(self.took(answer)),
+                        // `layers` builds the scene's snaps here then.
                         Err(RecvTimeoutError::Timeout) => {
                             asked
                                 .placed_here
@@ -195,11 +203,20 @@ impl SnapGeometrySlot {
             return Some(self.parts());
         };
         match asked.answer.try_recv() {
-            Ok(parts) => Some(self.parts.get_or_init(|| parts)),
+            Ok(answer) => Some(self.parts.get_or_init(|| self.took(answer))),
             Err(std::sync::mpsc::TryRecvError::Empty) => None,
             // The ask panicked: `parts` says so in the log without waiting.
             Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(self.parts()),
         }
+    }
+
+    /// Keeps the scene's snaps of the store thread's answer; its parts.
+    fn took(
+        &self,
+        (scene, parts): (SceneSnapGeometry, Vec<part_store::PlacedPart>),
+    ) -> Vec<part_store::PlacedPart> {
+        self.scene.get_or_init(|| scene);
+        parts
     }
 
     /// Whether the viewport must paint another frame for a hover to snap
@@ -214,10 +231,11 @@ impl SnapGeometrySlot {
             || missed
     }
 
-    /// The scene's snaps, built now by `build_scene`, and every part's
-    /// that is ready or can be built here. Unless `wait`, the parts are
-    /// those the store's thread has answered, none before: a hover frame
-    /// never waits for that thread.
+    /// The scene's snaps and every part's that is ready or can be built
+    /// here. Unless `wait`, both are those the store's thread has answered,
+    /// none before: a hover frame never waits for that thread. The scene's
+    /// snaps are built here by `build_scene` only when that thread did not
+    /// build them: the slot asked nothing, or a click placed its parts.
     fn layers(
         &self,
         build_scene: impl FnOnce() -> SceneSnapGeometry,
@@ -227,17 +245,17 @@ impl SnapGeometrySlot {
         if self.held.get() {
             return None;
         }
+        let parts = if wait {
+            self.parts()
+        } else if let Some(parts) = self.answered_parts() {
+            parts
+        } else {
+            self.missed.set(true);
+            return Some(Vec::new());
+        };
         let scene = SnapLayer {
             geometry: self.scene.get_or_init(build_scene),
             offset: None,
-        };
-        let parts = if wait {
-            self.parts()
-        } else {
-            self.answered_parts().unwrap_or_else(|| {
-                self.missed.set(true);
-                &[]
-            })
         };
         Some(
             std::iter::once(scene)

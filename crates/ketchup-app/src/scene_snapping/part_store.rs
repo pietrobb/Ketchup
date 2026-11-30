@@ -1397,10 +1397,15 @@ mod tests {
         });
         let walks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let walked = Arc::clone(&walks);
-        let slot = super::super::SnapGeometrySlot::asking(&store, 0, move || {
-            walked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            vec![body.clone()]
-        });
+        let slot = super::super::SnapGeometrySlot::asking(
+            &store,
+            0,
+            SceneSnapGeometry::default,
+            move || {
+                walked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                vec![body.clone()]
+            },
+        );
         (store, stall, blocked, slot, walks)
     }
 
@@ -1467,7 +1472,12 @@ mod tests {
         let body = box_body(Transform::from_translation(0.0, 0.0, 0.0).unwrap());
         drop(store.request(vec![body.clone()], 0));
         stall[0].wait();
-        let slot = super::super::SnapGeometrySlot::asking(&store, 0, move || vec![body.clone()]);
+        let slot = super::super::SnapGeometrySlot::asking(
+            &store,
+            0,
+            SceneSnapGeometry::default,
+            move || vec![body.clone()],
+        );
         // The store's thread has answered before the click.
         store.settled();
         let began = Instant::now();
@@ -1502,21 +1512,26 @@ mod tests {
         let stalled = Arc::clone(&walking);
         let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let body = box_body(Transform::from_translation(0.0, 0.0, 0.0).unwrap());
-        let slot = super::super::SnapGeometrySlot::asking(&store, usize::MAX, move || {
-            // The store's thread walks first and stalls; the click does not.
-            if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                stalled[0].wait();
-                stalled[1].wait();
-            }
-            (0..3)
-                .map(|ordinal| PartSource {
-                    ordinal,
-                    transform: Transform::from_translation(f64::from(ordinal) * 50.0, 0.0, 0.0)
-                        .unwrap(),
-                    ..body.clone()
-                })
-                .collect()
-        });
+        let slot = super::super::SnapGeometrySlot::asking(
+            &store,
+            usize::MAX,
+            SceneSnapGeometry::default,
+            move || {
+                // The store's thread walks first and stalls; the click does not.
+                if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                    stalled[0].wait();
+                    stalled[1].wait();
+                }
+                (0..3)
+                    .map(|ordinal| PartSource {
+                        ordinal,
+                        transform: Transform::from_translation(f64::from(ordinal) * 50.0, 0.0, 0.0)
+                            .unwrap(),
+                        ..body.clone()
+                    })
+                    .collect()
+            },
+        );
         walking[0].wait();
         let (send, clicked) = mpsc::channel();
         std::thread::scope(|scope| {
@@ -1548,7 +1563,7 @@ mod tests {
                 .answer
                 .try_recv()
                 .expect("the store's thread answered late");
-            assert_eq!(placed(&late), placed(parts));
+            assert_eq!(placed(&late.1), placed(parts));
         });
     }
 
@@ -1561,20 +1576,25 @@ mod tests {
         let walkers = Arc::new(Mutex::new(Vec::new()));
         let walked = Arc::clone(&walkers);
         let body = box_body(Transform::from_translation(0.0, 0.0, 0.0).unwrap());
-        let slot = super::super::SnapGeometrySlot::asking(&store, usize::MAX, move || {
-            walked
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(std::thread::current().id());
-            (0..3)
-                .map(|ordinal| PartSource {
-                    ordinal,
-                    transform: Transform::from_translation(f64::from(ordinal) * 50.0, 0.0, 0.0)
-                        .unwrap(),
-                    ..body.clone()
-                })
-                .collect()
-        });
+        let slot = super::super::SnapGeometrySlot::asking(
+            &store,
+            usize::MAX,
+            SceneSnapGeometry::default,
+            move || {
+                walked
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(std::thread::current().id());
+                (0..3)
+                    .map(|ordinal| PartSource {
+                        ordinal,
+                        transform: Transform::from_translation(f64::from(ordinal) * 50.0, 0.0, 0.0)
+                            .unwrap(),
+                        ..body.clone()
+                    })
+                    .collect()
+            },
+        );
         // The store's thread has answered before the click.
         store.settled();
         slot.wait_for_build();
@@ -1627,11 +1647,14 @@ mod tests {
         let results = crate::ExactResultRegistry::accept(&snapshot, [Arc::new(package)])
             .expect("the box's package is accepted");
         let store = SnapPartStore::default();
-        let slot = super::super::SnapGeometrySlot::asking(&store, usize::MAX, move || {
-            super::super::part_sources(&snapshot, &results)
-        });
+        let slot = super::super::SnapGeometrySlot::asking(
+            &store,
+            usize::MAX,
+            SceneSnapGeometry::default,
+            move || super::super::part_sources(&snapshot, &results),
+        );
         let asked = slot.asked.as_ref().expect("the slot asked");
-        let answered = asked
+        let (_, answered) = asked
             .answer
             .recv_timeout(Duration::from_secs(60))
             .expect("the store's thread answers");
@@ -1645,8 +1668,8 @@ mod tests {
         );
     }
 
-    /// A hover whose store thread is blocked returns at once with the
-    /// scene's snaps and no part, places, walks and builds nothing, and
+    /// A hover whose store thread is blocked returns at once with no
+    /// snaps, places, walks and builds nothing, and
     /// asks for another frame. Once the thread answers, the next hover
     /// snaps to the part the build thread built, and the click after takes
     /// the parts the hover kept: it waits for nothing, walks no scene and
@@ -1659,10 +1682,15 @@ mod tests {
         let walks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let walked = Arc::clone(&walks);
         let body = box_body(Transform::from_translation(0.0, 0.0, 0.0).unwrap());
-        let slot = super::super::SnapGeometrySlot::asking(&store, 0, move || {
-            walked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            vec![body.clone()]
-        });
+        let slot = super::super::SnapGeometrySlot::asking(
+            &store,
+            0,
+            SceneSnapGeometry::default,
+            move || {
+                walked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                vec![body.clone()]
+            },
+        );
         let (send, hovered) = mpsc::channel();
         let walked = Arc::clone(&walks);
         let slot = std::thread::scope(|scope| {
@@ -1683,8 +1711,8 @@ mod tests {
             blocked.wait();
             assert_eq!(
                 returned.expect("the hover waited for the blocked store thread"),
-                (Some(1), true, 0),
-                "the hover took a part, or asked for no frame, or walked the scene"
+                (Some(0), true, 0),
+                "the hover took snaps, or asked for no frame, or walked the scene"
             );
             hover.join().expect("the hover ends")
         });
@@ -1711,6 +1739,47 @@ mod tests {
         assert_eq!(slot.parts().iter().map(built_by_click).sum::<usize>(), 0);
         assert_eq!(store.built_elsewhere(), 1, "the part was built again");
         assert_eq!(store.started(), (1, 1), "a part was placed again");
+    }
+
+    /// The scene's snaps are built once, on the store's thread with the
+    /// parts: the first hover after the answer builds none of them.
+    #[test]
+    fn the_store_thread_builds_the_scene_snaps_the_hover_takes() {
+        let store = SnapPartStore::default();
+        let builders = Arc::new(Mutex::new(Vec::new()));
+        let built = Arc::clone(&builders);
+        let body = box_body(Transform::from_translation(0.0, 0.0, 0.0).unwrap());
+        let slot = super::super::SnapGeometrySlot::asking(
+            &store,
+            usize::MAX,
+            move || {
+                built
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(std::thread::current().id());
+                SceneSnapGeometry::default()
+            },
+            move || vec![body.clone()],
+        );
+        store.settled();
+        let layers = slot
+            .layers(|| panic!("the hover built the scene's snaps"), false)
+            .map(|layers| layers.len());
+        assert_eq!(
+            layers,
+            Some(2),
+            "the hover lacked the scene's or the part's snaps"
+        );
+        let builders = builders
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert_eq!(builders.len(), 1, "the scene's snaps were built again");
+        assert_ne!(
+            builders[0],
+            std::thread::current().id(),
+            "the hovering thread built the scene's snaps"
+        );
     }
 
     #[test]
