@@ -19,7 +19,7 @@ saved-files = []
 
 [dependencies]
 ciborium = "0.2"
-ed25519-dalek = "2.2.0"
+ed25519-dalek = "3.0.0"
 encoding_rs = "0.8.42"
 epaint_default_fonts = "0.32.3"
 ketchup-geometry = { path = "../ketchup-geometry" }
