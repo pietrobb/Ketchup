@@ -122,9 +122,9 @@ impl KetchupApp {
                 .map(|occurrence| occurrence.instance_path)
                 .collect::<BTreeSet<_>>();
             let canonical = CanonicalInteractionProjection::from_snapshot(snapshot);
-            let exact_results = &self.interaction_exact_registry(snapshot);
+            let exact_results = self.interaction_exact_registry(snapshot);
             let exact =
-                ExactInteractionProjection::from_snapshot_where(snapshot, exact_results, |path| {
+                ExactInteractionProjection::from_snapshot_where(snapshot, &exact_results, |path| {
                     active_context_paths.contains(path)
                 })
                 .with_triangle_index(&self.hover.triangle_indices);

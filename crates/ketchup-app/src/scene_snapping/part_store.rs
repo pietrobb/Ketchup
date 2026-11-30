@@ -11,10 +11,12 @@
 use super::{SNAP_GROUP_SIZE, SceneSnapGeometry};
 use crate::{ExactBodyPackage, SelectionId, Vec3};
 use ketchup_model::document::{DefinitionId, FeatureId, InstancePath, Transform};
-use ketchup_model::exact_product::ExactResultKey;
+use ketchup_model::exact_product::{BodyResultIdentity, ExactResultKey};
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 
 /// One part's snaps, empty until they are built.
 pub(super) type SharedPartSnaps = Arc<OnceLock<SceneSnapGeometry>>;
@@ -40,18 +42,26 @@ const NARROW_BODIES: u32 = 1024;
 #[derive(Clone, Default)]
 pub(crate) struct SnapPartStore {
     parts: Arc<Mutex<Parts>>,
+    /// The store's own thread, which runs `ask`s in order.
+    asks: Arc<OnceLock<mpsc::Sender<Ask>>>,
 }
+
+/// Work with the store, run on its own thread.
+type Ask = Box<dyn FnOnce(&SnapPartStore) + Send>;
 
 #[derive(Default)]
 struct Parts {
     /// How many requests had parts to build.
     edits: u64,
-    by_part: BTreeMap<PartKey, Part>,
+    /// Parts by the hash of their key, so a request finds the parts it has
+    /// without copying their keys. Two keys with the same hash share an
+    /// entry: the newer part replaces the older, built again when asked.
+    by_part: BTreeMap<u64, Part>,
     /// Parts waiting to be built on another thread, one per part: a newer
     /// revision of a part replaces the older one.
     waiting: BTreeMap<PartSlot, Job>,
-    /// The revision of each part being built on another thread.
-    running: BTreeMap<PartSlot, PartKey>,
+    /// The hash of the key of each part being built on another thread.
+    running: BTreeMap<PartSlot, u64>,
     /// How many parts' snaps were asked for that the store did not have.
     started: usize,
     /// How many of them were to be built on another thread.
@@ -76,12 +86,13 @@ type PartSlot = (InstancePath, DefinitionId, FeatureId, u32);
 
 /// A part to build on another thread.
 struct Job {
-    key: PartKey,
+    hash: u64,
     snaps: SharedPartSnaps,
     source: PartSource,
 }
 
 struct Part {
+    key: PartKey,
     snaps: SharedPartSnaps,
     last_request: u64,
     elsewhere: bool,
@@ -140,6 +151,39 @@ impl PlacedPart {
 }
 
 impl SnapPartStore {
+    /// Runs `ask` on the store's own thread, after every ask before it. A
+    /// request walks every part of the scene: in the frame after an edit of
+    /// the reference import it took about as long as the rest of the
+    /// frame's refresh, so the frame asks and goes on.
+    pub(super) fn ask(&self, ask: impl FnOnce(&Self) + Send + 'static) {
+        let asks = self.asks.get_or_init(|| {
+            let (send, receive) = mpsc::channel::<Ask>();
+            // Without the sender, so the thread ends with the last clone.
+            let store = Self {
+                parts: Arc::clone(&self.parts),
+                asks: Arc::default(),
+            };
+            std::thread::spawn(move || {
+                for ask in receive {
+                    ask(&store);
+                }
+            });
+            send
+        });
+        // The thread is gone only if an ask panicked: run it here.
+        if let Err(mpsc::SendError(ask)) = asks.send(Box::new(ask)) {
+            ask(self);
+        }
+    }
+
+    /// Waits until every ask so far has run.
+    #[cfg(test)]
+    fn settled(&self) {
+        let (send, receive) = mpsc::channel();
+        self.ask(move |_| send.send(()).expect("the asker waits"));
+        receive.recv().expect("asks run in order");
+    }
+
     /// Each of `sources` placed, in order. When those the store does not
     /// have reach `background_triangles` together, they start building on
     /// other threads at once, each part after a build of an older revision
@@ -149,36 +193,79 @@ impl SnapPartStore {
         sources: Vec<PartSource>,
         background_triangles: usize,
     ) -> Vec<PlacedPart> {
+        let (placed, unused) = self.place(sources, background_triangles);
+        unused.free();
+        placed
+    }
+
+    /// As `request`, handing the placed parts to `answer` before the snaps
+    /// the store let go of are freed: a frame waiting for the parts does
+    /// not wait for the free. The thread freeing them, if any.
+    pub(super) fn answer(
+        &self,
+        sources: Vec<PartSource>,
+        background_triangles: usize,
+        answer: impl FnOnce(Vec<PlacedPart>),
+    ) -> Option<std::thread::JoinHandle<()>> {
+        let (placed, unused) = self.place(sources, background_triangles);
+        answer(placed);
+        unused.free()
+    }
+
+    fn place(
+        &self,
+        sources: Vec<PartSource>,
+        background_triangles: usize,
+    ) -> (Vec<PlacedPart>, Unused) {
         let mut guard = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
         let store = &mut *guard;
-        let keys: Vec<PartKey> = sources.iter().map(key).collect();
-        let missing_triangles: usize = sources
+        let hashes: Vec<u64> = sources.iter().map(key_hash).collect();
+        let has = |store: &Parts, hash: &u64, source: &PartSource| {
+            store
+                .by_part
+                .get(hash)
+                .is_some_and(|part| is_key_of(&part.key, source))
+        };
+        let missing_triangles: Option<usize> = sources
             .iter()
-            .zip(&keys)
-            .filter(|(_, key)| !store.by_part.contains_key(*key))
+            .zip(&hashes)
+            .filter(|(source, hash)| !has(store, hash, source))
             .map(|(source, _)| source.package.triangles().len())
-            .sum();
-        if keys.iter().any(|key| !store.by_part.contains_key(key)) {
+            .reduce(|sum, triangles| sum + triangles);
+        if missing_triangles.is_some() {
             store.edits += 1;
         }
         let edit = store.edits;
-        let elsewhere = missing_triangles > 0 && missing_triangles >= background_triangles;
+        let elsewhere =
+            missing_triangles.is_some_and(|missing| missing > 0 && missing >= background_triangles);
+        let mut unused = Unused::default();
         let mut missing = Vec::new();
         let mut placed = Vec::with_capacity(sources.len());
-        for (source, key) in sources.into_iter().zip(keys) {
-            let part = store.by_part.entry(key.clone()).or_insert_with(|| {
-                let snaps = SharedPartSnaps::default();
-                missing.push(Job {
-                    key: key.clone(),
-                    snaps: Arc::clone(&snaps),
-                    source: source.clone(),
-                });
-                Part {
-                    snaps,
-                    last_request: edit,
-                    elsewhere,
+        for (source, hash) in sources.into_iter().zip(hashes) {
+            let part = match store.by_part.entry(hash) {
+                Entry::Occupied(entry) if is_key_of(&entry.get().key, &source) => entry.into_mut(),
+                entry => {
+                    let snaps = SharedPartSnaps::default();
+                    missing.push(Job {
+                        hash,
+                        snaps: Arc::clone(&snaps),
+                        source: source.clone(),
+                    });
+                    let part = Part {
+                        key: key(&source),
+                        snaps,
+                        last_request: edit,
+                        elsewhere,
+                    };
+                    match entry {
+                        Entry::Occupied(mut other) => {
+                            unused.let_go(other.insert(part));
+                            other.into_mut()
+                        }
+                        Entry::Vacant(entry) => entry.insert(part),
+                    }
                 }
-            });
+            };
             part.last_request = edit;
             let matrix = source.transform.matrix();
             placed.push(PlacedPart {
@@ -188,33 +275,54 @@ impl SnapPartStore {
                 source,
             });
         }
-        store
+        let old: Vec<u64> = store
             .by_part
-            .retain(|_, part| part.last_request + KEPT_EDITS >= edit);
+            .iter()
+            .filter(|(_, part)| part.last_request + KEPT_EDITS < edit)
+            .map(|(hash, _)| *hash)
+            .collect();
+        for hash in old {
+            unused.remove(store, hash);
+        }
         store.started += missing.len();
         for job in missing {
             // A part's newer revision replaces the older one waiting for its
             // build, and the snaps of one still being built are dropped when
             // done: they never take the newer one's place.
-            let slot = slot(&job.key);
+            let slot = slot(&job.source);
             if let Some(older) = store.waiting.remove(&slot) {
-                store.by_part.remove(&older.key);
+                unused.remove(store, older.hash);
+                unused.jobs.push(older);
             }
-            if let Some(older) = store.running.get(&slot)
-                && *older != job.key
+            if let Some(older) = store.running.get(&slot).copied()
+                && older != job.hash
             {
-                store.by_part.remove(older);
+                unused.remove(store, older);
             }
             if elsewhere {
                 store.started_elsewhere += 1;
                 store.waiting.insert(slot, job);
             }
         }
-        store
+        let dropped: Vec<PartSlot> = store
             .waiting
-            .retain(|_, job| store.by_part.contains_key(&job.key));
-        dispatch(&self.parts, store);
-        placed
+            .iter()
+            .filter(|(_, job)| {
+                !store
+                    .by_part
+                    .get(&job.hash)
+                    .is_some_and(|part| Arc::ptr_eq(&part.snaps, &job.snaps))
+            })
+            .map(|(slot, _)| slot.clone())
+            .collect();
+        unused
+            .jobs
+            .extend(dropped.iter().filter_map(|slot| store.waiting.remove(slot)));
+        let jobs = to_dispatch(store);
+        drop(guard);
+        // Started with the store unlocked, as by a build that finishes.
+        spawn_builds(&self.parts, jobs);
+        (placed, unused)
     }
 
     /// Drops every part's snaps, as when the document goes. Snaps still
@@ -229,6 +337,7 @@ impl SnapPartStore {
     /// thread.
     #[cfg(test)]
     pub(crate) fn started(&self) -> (usize, usize) {
+        self.settled();
         let store = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
         (store.started, store.started_elsewhere)
     }
@@ -236,6 +345,7 @@ impl SnapPartStore {
     /// How many parts the builds on other threads built.
     #[cfg(test)]
     pub(crate) fn built_elsewhere(&self) -> usize {
+        self.settled();
         self.parts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -246,6 +356,7 @@ impl SnapPartStore {
     /// `run_held_builds`.
     #[cfg(test)]
     pub(crate) fn hold_builds(&self) {
+        self.settled();
         self.parts
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -255,15 +366,43 @@ impl SnapPartStore {
     /// Builds the waiting parts here, as another thread would.
     #[cfg(test)]
     pub(crate) fn run_held_builds(&self) {
+        self.settled();
         let jobs = take_waiting(&mut self.parts.lock().unwrap_or_else(PoisonError::into_inner));
         build_all(&self.parts, jobs);
     }
 }
 
-/// Starts building on another thread every waiting part with no build of
-/// it running.
-fn dispatch(parts: &Arc<Mutex<Parts>>, store: &mut Parts) {
-    spawn_builds(parts, to_dispatch(store));
+/// What a request let go of. A large part's snaps are many small
+/// allocations: freeing those of the parts an edit replaced took up to
+/// ~2 ms, so they are freed on a thread of their own, not on the store's,
+/// where the asks after the request, as a slot's for its parts, would wait
+/// for the free.
+#[derive(Default)]
+struct Unused {
+    /// Built snaps. Snaps not built yet are dropped at once: a build of
+    /// them still running then skips them.
+    snaps: Vec<SharedPartSnaps>,
+    jobs: Vec<Job>,
+}
+
+impl Unused {
+    fn let_go(&mut self, part: Part) {
+        if part.snaps.get().is_some() {
+            self.snaps.push(part.snaps);
+        }
+    }
+
+    fn remove(&mut self, store: &mut Parts, hash: u64) {
+        if let Some(part) = store.by_part.remove(&hash) {
+            self.let_go(part);
+        }
+    }
+
+    /// Frees what was let go of on a new thread; the thread, if any.
+    fn free(self) -> Option<std::thread::JoinHandle<()>> {
+        (!self.snaps.is_empty() || !self.jobs.is_empty())
+            .then(|| std::thread::spawn(move || drop(self)))
+    }
 }
 
 /// The waiting parts with no build of them running, now running, unless
@@ -295,32 +434,140 @@ fn take_waiting(store: &mut Parts) -> Vec<(PartSlot, Job)> {
     let mut jobs = Vec::with_capacity(slots.len());
     for slot in slots {
         if let Some(job) = store.waiting.remove(&slot) {
-            store.running.insert(slot.clone(), job.key.clone());
+            store.running.insert(slot.clone(), job.hash);
             jobs.push((slot, job));
         }
     }
     jobs
 }
 
-fn slot(key: &PartKey) -> PartSlot {
+fn slot(source: &PartSource) -> PartSlot {
     (
-        key.0.clone(),
-        key.1.definition_id,
-        key.1.producer_feature_id,
-        key.5,
+        source.reference.instance_path.clone(),
+        source.package.definition_id(),
+        source.package.producer_feature_id(),
+        source.ordinal,
     )
 }
 
 fn key(source: &PartSource) -> PartKey {
-    let m = source.transform.matrix();
     (
         source.reference.instance_path.clone(),
         source.package.content_key(),
         source.package.vertices().len(),
         source.package.triangles().len(),
-        [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]].map(f64::to_bits),
+        turn(source),
         source.ordinal,
     )
+}
+
+/// The bits of the turn and scale of `source`'s placement.
+fn turn(source: &PartSource) -> [u64; 9] {
+    let m = source.transform.matrix();
+    [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]].map(f64::to_bits)
+}
+
+/// A part's key with its texts borrowed, as `key` would make it of a
+/// source and as it is kept.
+type KeyView<'a> = (
+    &'a InstancePath,
+    [u64; 3],
+    [&'a str; 7],
+    usize,
+    usize,
+    [u64; 9],
+    u32,
+);
+
+fn source_view(source: &PartSource) -> KeyView<'_> {
+    let identity: &BodyResultIdentity = match source.package.as_ref() {
+        ExactBodyPackage::Graph(package) => &package.identity,
+        ExactBodyPackage::Imported(package) => &package.identity,
+    };
+    // Every field named: one added to the identity has to be placed here
+    // and in `kept_view`, as `content_key` places it.
+    let BodyResultIdentity {
+        schema,
+        document_id,
+        source_revision: _,
+        source_digest: _,
+        definition_id,
+        profile_feature_id: _,
+        extrusion_feature_id: _,
+        producer_feature_id,
+        canonical_input_digest,
+        exact_input_digest,
+        result_fingerprint,
+        evaluator,
+        backend,
+        tolerance,
+    } = identity;
+    (
+        &source.reference.instance_path,
+        [document_id.0, definition_id.0, producer_feature_id.0],
+        [
+            canonical_input_digest,
+            exact_input_digest,
+            evaluator,
+            backend,
+            tolerance,
+            schema,
+            result_fingerprint,
+        ]
+        .map(String::as_str),
+        source.package.vertices().len(),
+        source.package.triangles().len(),
+        turn(source),
+        source.ordinal,
+    )
+}
+
+fn kept_view(key: &PartKey) -> KeyView<'_> {
+    let (instance_path, content, vertices, triangles, turn, ordinal) = key;
+    let ExactResultKey {
+        document_id,
+        source_revision: _,
+        source_digest: _,
+        definition_id,
+        producer_feature_id,
+        canonical_input_digest,
+        exact_input_digest,
+        evaluator,
+        backend,
+        tolerance,
+        schema,
+        result_fingerprint,
+    } = content;
+    (
+        instance_path,
+        [document_id.0, definition_id.0, producer_feature_id.0],
+        [
+            canonical_input_digest,
+            exact_input_digest,
+            evaluator,
+            backend,
+            tolerance,
+            schema,
+            result_fingerprint,
+        ]
+        .map(String::as_str),
+        *vertices,
+        *triangles,
+        *turn,
+        *ordinal,
+    )
+}
+
+/// Whether `key` is the key of `source`, without making it.
+fn is_key_of(key: &PartKey, source: &PartSource) -> bool {
+    kept_view(key) == source_view(source)
+}
+
+/// The hash of the key of `source`, without making it.
+fn key_hash(source: &PartSource) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    source_view(source).hash(&mut hasher);
+    hasher.finish()
 }
 
 /// Builds `jobs` on up to one thread per two cores, the largest part
@@ -474,6 +721,85 @@ mod tests {
             transform,
             ordinal: 0,
         }
+    }
+
+    #[test]
+    fn a_source_is_found_by_its_key_unless_it_is_turned() {
+        let body = box_body(Transform::from_translation(0.0, 0.0, 0.0).unwrap());
+        let moved = PartSource {
+            transform: Transform::from_translation(5.0, -2.0, 1.0).unwrap(),
+            ..body.clone()
+        };
+        let turned = PartSource {
+            transform: Transform::from_matrix([
+                0.0, -1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+            ])
+            .expect("a quarter turn"),
+            ..body.clone()
+        };
+        let kept = key(&body);
+        assert!(is_key_of(&kept, &body));
+        assert!(is_key_of(&kept, &moved), "a move keeps the key");
+        assert_eq!(key_hash(&body), key_hash(&moved));
+        assert!(!is_key_of(&kept, &turned), "a turn changes the key");
+        let other = PartSource {
+            ordinal: 1,
+            ..body.clone()
+        };
+        assert!(!is_key_of(&kept, &other));
+        assert_ne!(key_hash(&body), key_hash(&other));
+    }
+
+    #[test]
+    fn built_snaps_the_store_lets_go_of_are_freed() {
+        let store = SnapPartStore::default();
+        let body = box_body(Transform::from_translation(0.0, 0.0, 0.0).unwrap());
+        let placed = store.request(vec![body.clone()], usize::MAX);
+        placed[0].ready().expect("a part built here is ready");
+        let snaps = Arc::downgrade(&placed[0].snaps);
+        drop(placed);
+        let mut edit = body;
+        for ordinal in 1..=KEPT_EDITS {
+            edit.ordinal = u32::try_from(ordinal).unwrap();
+            drop(store.request(vec![edit.clone()], usize::MAX));
+        }
+        edit.ordinal = u32::try_from(KEPT_EDITS + 1).unwrap();
+        store
+            .answer(vec![edit], usize::MAX, |_| {
+                assert!(
+                    snaps.strong_count() > 0,
+                    "the parts are answered before the snaps let go of are freed"
+                );
+            })
+            .expect("the store let go of built snaps")
+            .join()
+            .expect("freeing them ends");
+        assert_eq!(
+            snaps.strong_count(),
+            0,
+            "the store still holds the snaps it let go of"
+        );
+    }
+
+    #[test]
+    fn asks_run_in_order_off_the_asking_thread() {
+        let store = SnapPartStore::default();
+        let asker = std::thread::current().id();
+        let (send, receive) = mpsc::channel();
+        for n in 0..20 {
+            let send = send.clone();
+            store.ask(move |_| {
+                send.send((n, std::thread::current().id()))
+                    .expect("the test waits");
+            });
+        }
+        drop(send);
+        let ran: Vec<_> = receive.iter().collect();
+        assert_eq!(
+            ran.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+            (0..20).collect::<Vec<_>>()
+        );
+        assert!(ran.iter().all(|(_, thread)| *thread != asker));
     }
 
     #[test]

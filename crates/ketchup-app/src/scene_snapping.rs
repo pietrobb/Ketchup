@@ -2,6 +2,7 @@ use super::*;
 use ketchup_model::tolerance::{
     ACCUMULATED_ROUNDING, APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, ROUNDING,
 };
+use ketchup_rejection::{Reason, dropped};
 
 #[derive(Default)]
 pub(super) struct SceneSnapGeometry {
@@ -39,7 +40,9 @@ pub(super) const BACKGROUND_SNAP_TRIANGLES: usize = 2_000;
 #[derive(Default)]
 pub(super) struct SnapGeometrySlot {
     scene: std::cell::OnceCell<SceneSnapGeometry>,
-    parts: Vec<part_store::PlacedPart>,
+    parts: std::cell::OnceCell<Vec<part_store::PlacedPart>>,
+    /// The parts, from the store's thread, until first used.
+    asked: Option<std::sync::mpsc::Receiver<Vec<part_store::PlacedPart>>>,
     /// Offers no snaps until something waits for them.
     #[cfg(test)]
     held: std::cell::Cell<bool>,
@@ -62,19 +65,62 @@ fn moved(point: Vec3, offset: Option<Vec3>) -> Vec3 {
     offset.map_or(point, |offset| point + offset)
 }
 
+/// The parts a slot asked for, lost when its ask panicked on the store's
+/// thread.
+struct PartsLost(std::sync::mpsc::RecvError);
+
+impl std::fmt::Display for PartsLost {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "the part store's ask ended without the parts ({}): this interaction \
+             cache offers no part snaps",
+            self.0
+        )
+    }
+}
+
 impl SnapGeometrySlot {
+    /// Asks the store for the parts on its own thread: the frame that makes
+    /// the slot does not walk the scene's parts.
     pub(super) fn new(
         snapshot: &Snapshot,
-        results: &ExactResultRegistry,
+        results: ExactResultRegistry,
         hover: &crate::app_state::HoverState,
     ) -> Self {
+        let (send, asked) = std::sync::mpsc::channel();
+        let snapshot = snapshot.clone();
+        let background = hover.background_snap_triangles;
+        hover.snap_parts.ask(move |store| {
+            store.answer(part_sources(&snapshot, &results), background, |parts| {
+                // A slot replaced before its parts came wants them no more.
+                dropped(send.send(parts), Reason::NobodyWaiting);
+            });
+        });
         Self {
-            parts: hover.snap_parts.request(
-                part_sources(snapshot, results),
-                hover.background_snap_triangles,
-            ),
+            asked: Some(asked),
             ..Self::default()
         }
+    }
+
+    /// The parts, waiting for the store's thread the first time: it answers
+    /// within a fraction of a millisecond unless asks queued before it.
+    fn parts(&self) -> &[part_store::PlacedPart] {
+        self.parts.get_or_init(|| {
+            // A slot made without asking has no parts.
+            let Some(asked) = &self.asked else {
+                return Vec::new();
+            };
+            match asked.recv() {
+                Ok(parts) => parts,
+                // The ask panicked on the store's thread: said in the log, and
+                // this slot's parts offer no snaps.
+                Err(error) => {
+                    dropped(Err::<(), _>(PartsLost(error)), Reason::PanicReported);
+                    Vec::new()
+                }
+            }
+        })
     }
 
     /// The scene's snaps, built now by `build_scene`, and every part's
@@ -93,7 +139,7 @@ impl SnapGeometrySlot {
         };
         Some(
             std::iter::once(scene)
-                .chain(self.parts.iter().filter_map(|part| {
+                .chain(self.parts().iter().filter_map(|part| {
                     Some(SnapLayer {
                         geometry: part.ready()?,
                         offset: Some(part.offset),
@@ -115,7 +161,7 @@ impl SnapGeometrySlot {
     pub(super) fn wait_for_build(&self) {
         #[cfg(test)]
         self.held.set(false);
-        for part in &self.parts {
+        for part in self.parts() {
             part.wait();
         }
     }
@@ -805,10 +851,11 @@ impl KetchupApp {
         self.hover.projection_cache.get_mut().take();
         let snapshot = self.document.current();
         let results = self.interaction_exact_registry(&snapshot);
-        self.hover.snap_parts.request(
-            part_sources(&snapshot, &results),
-            self.hover.background_snap_triangles,
-        );
+        let background = self.hover.background_snap_triangles;
+        self.hover.snap_parts.ask(move |store| {
+            // Only starts the builds: the slots ask for the placed parts.
+            store.request(part_sources(&snapshot, &results), background);
+        });
     }
 
     /// Waits for the current scene's parts whose snaps are still being built
@@ -867,7 +914,8 @@ impl KetchupApp {
             .get_mut()
             .expect("snap geometry was built")
             .index(group_size);
-        for part in &mut slot.parts {
+        slot.parts();
+        for part in slot.parts.get_mut().expect("the parts came") {
             *part = part.regrouped(group_size);
         }
     }
