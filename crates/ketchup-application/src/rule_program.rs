@@ -126,7 +126,7 @@ pub struct RuleProgramApplyResult {
 /// What publishing a rule program changes in a document.
 #[derive(Debug)]
 pub enum RuleProgramChange {
-    /// The document already holds exactly this source.
+    /// The document already holds exactly this source and the contact joints it declares.
     Unchanged,
     /// Only the source changes; geometry and identities stay as they are.
     SourceOnly,
@@ -280,7 +280,14 @@ fn plan_evaluated(
 ) -> Result<RuleProgramPlan, RuleProgramApplyError> {
     read_evaluated(&mut evaluated, &document.current(), files)?;
     let change = match document.current_rule_program() {
-        Some(current) if current == source => RuleProgramChange::Unchanged,
+        // The same program only reads its contact joints again (GRAV-1): one stored
+        // before a joint knew whether it fastens is published anew, nothing else.
+        Some(current) if current == source => {
+            match crate::rule_support::refreshed_joints(document, evaluated.reference_model()) {
+                Some(joints) => RuleProgramChange::Incremental(CommandBatch::new(vec![joints])),
+                None => RuleProgramChange::Unchanged,
+            }
+        }
         Some(current) => {
             let mut old = match current_evaluated {
                 Some(old) => std::borrow::Cow::Borrowed(old),

@@ -1,6 +1,8 @@
 //! Publish support and physical contact declarations with the program's geometry.
 use crate::{RuleProgramApplyError, SessionError, rule_program_part_name};
-use ketchup_model::document::{CanonicalCommand, CommandBatch, ContactJoint, DocumentStore};
+use ketchup_model::document::{
+    CanonicalCommand, CommandBatch, ContactJoint, DocumentStore, InstancePath,
+};
 use ketchup_program::ProgramModel;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -72,27 +74,56 @@ pub(crate) fn append(
         if &paths != snapshot.grounded_instances() {
             commands.push(CanonicalCommand::SetGroundedInstances { paths });
         }
-        let joints = model
-            .joints
-            .iter()
-            .map(|joint| {
-                let parts = [&joint.parts[0], &joint.parts[1]].map(|name| {
-                    by_name
-                        .get(name)
-                        .cloned()
-                        .ok_or(RuleProgramApplyError::IncrementalUnsupported)
-                });
-                let [a, b] = parts;
-                Ok(ContactJoint {
-                    name: joint.name.clone(),
-                    parts: [a?, b?],
-                    max_gap_mm: joint.max_gap_mm,
-                })
-            })
-            .collect::<Result<Vec<_>, RuleProgramApplyError>>()?;
+        let joints =
+            derived_joints(model, &by_name).ok_or(RuleProgramApplyError::IncrementalUnsupported)?;
         if joints != snapshot.contact_joints() {
             commands.push(CanonicalCommand::SetContactJoints { joints });
         }
     }
     Ok(CommandBatch::new(commands))
+}
+
+/// The contact joints `model` declares, read again for a document that already holds
+/// its unchanged program, when they differ from the stored ones: a file saved before
+/// a joint knew whether it fastens stored every joint as one that does not. `None` when
+/// they are equal, or when a part of a joint is no longer in the document, which the
+/// unchanged program left as it was.
+pub(crate) fn refreshed_joints(
+    document: &DocumentStore,
+    model: &ProgramModel,
+) -> Option<CanonicalCommand> {
+    let snapshot = document.current();
+    if model.joints.is_empty() && snapshot.contact_joints().is_empty() {
+        return None;
+    }
+    let by_name = snapshot
+        .scene_query()
+        .into_iter()
+        .filter_map(|leaf| {
+            rule_program_part_name(&snapshot, &leaf.instance_path)
+                .map(|name| (name, leaf.instance_path))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let joints = derived_joints(model, &by_name)?;
+    (joints != snapshot.contact_joints()).then_some(CanonicalCommand::SetContactJoints { joints })
+}
+
+/// The joints of `model` between the parts `by_name` places, `None` when one is missing.
+fn derived_joints(
+    model: &ProgramModel,
+    by_name: &BTreeMap<String, InstancePath>,
+) -> Option<Vec<ContactJoint>> {
+    model
+        .joints
+        .iter()
+        .map(|joint| {
+            let [a, b] = [&joint.parts[0], &joint.parts[1]].map(|name| by_name.get(name).cloned());
+            Some(ContactJoint {
+                name: joint.name.clone(),
+                parts: [a?, b?],
+                max_gap_mm: joint.max_gap_mm,
+                fastens: joint.fastening() == ketchup_program::model::JointFastening::Fastens,
+            })
+        })
+        .collect()
 }

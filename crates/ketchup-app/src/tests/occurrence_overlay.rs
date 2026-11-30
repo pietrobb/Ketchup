@@ -257,6 +257,13 @@ fn the_repaints_stop_when_an_overlay_nobody_paints_any_more_arrives() {
                 .borrow_mut()
                 .project_all_elsewhere();
         }
+        // However soon the other thread is done, no frame receives its
+        // result before the pointer has left.
+        app.render.occurrence_overlays.borrow_mut().hold_builds();
+        app.render
+            .projected_overlay_edges
+            .borrow_mut()
+            .hold_projections();
 
         app.hover.target = Some(target.clone());
         app.project_viewport_scene(VIEWPORT, false);

@@ -3671,9 +3671,8 @@ pub(crate) fn assistant_validation_context_base(
             GravitySupportInput::new(gravity_participants.clone(), vector_m_s2).ok()
         })
         .map(|input| {
-            exact_gravity_contacts
-                .bind(input)
-                .with_rigid_connections(gravity_rigid_connections(snapshot, &gravity_participants))
+            let rigid = gravity_rigid_connections(snapshot, &gravity_participants);
+            crate::gravity_program_joints::bind(exact_gravity_contacts, input, rigid)
         });
     // Collision coverage and BRep evidence are independent of the bounded
     // envelope participants used by the remaining structural validators.

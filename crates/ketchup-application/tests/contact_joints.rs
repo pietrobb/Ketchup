@@ -43,7 +43,237 @@ fn edit(session: &mut DocumentSession, command: CanonicalCommand) {
         .unwrap();
     session.apply_proposal(&proposal).unwrap();
 }
+fn gravity(snapshot: &Snapshot) -> Value {
+    assistant_validation_context_with_worker_cancellation(
+        snapshot,
+        &ExactResultRegistry::default(),
+        &AssistantValidationSelection::only(&["gravity_support"]),
+        &ContainerData::default(),
+        None,
+        Duration::from_secs(60),
+        Arc::new(AtomicBool::new(false)),
+    )["gravity_support"]
+        .clone()
+}
+fn unsupported(gravity: &Value) -> Vec<&str> {
+    gravity["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|issue| issue["code"] == "gravity.unsupported")
+        .map(|issue| issue["name"].as_str().unwrap())
+        .collect()
+}
+/// Two sides stand on the floor; the shelf between them touches them only
+/// from the side, so only a joint can carry it.
+const SIDES: &str =
+    "floor(0)\nl=board('left',(18,400,600))\nr=board('right',(18,400,600),at=(582,0,0))\n";
 const SOURCE: &str = "a=box('a',(10,10,10))\nb=box('b',(10,10,10),at=(30,0,0))\njoint(a,b,kind='fixed',name='physical',max_gap=2)";
+
+#[test]
+fn a_dowelled_shelf_hangs_on_its_sides_and_side_contact_alone_carries_nothing() {
+    let _turn = crate::integration_support::file_turn();
+    let mut session = DocumentSession::default();
+    let shelf = "s=board('shelf',(564,400,18),at=(18,0,300))\n";
+    let dowels =
+        "dowels(l,s,dowel='8x35',count=2,margin=50)\ndowels(r,s,dowel='8x35',count=2,margin=50)";
+    apply(&mut session, &format!("{SIDES}{shelf}{dowels}"));
+    assert_eq!(session.snapshot().contact_joints().len(), 2);
+    let joined = gravity(&session.snapshot());
+    assert_eq!(joined["state"], "passed", "{joined:#}");
+    assert_eq!(joined["unsupported_count"], 0, "{joined:#}");
+    assert_eq!(joined["checked_occurrence_count"], 3, "{joined:#}");
+    // That the dowels fasten is kept in the file.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dowelled.ketchup");
+    session
+        .save(&path, SaveOptions { overwrite: false })
+        .unwrap();
+    let reopened = DocumentSession::open(&path, SessionSettings::default()).unwrap();
+    assert_eq!(gravity(&reopened.snapshot())["state"], "passed");
+    apply(&mut session, &format!("{SIDES}{shelf}"));
+    assert!(session.snapshot().contact_joints().is_empty());
+    let loose = gravity(&session.snapshot());
+    assert_eq!(loose["state"], "failed", "{loose:#}");
+    assert_eq!(unsupported(&loose), ["shelf"], "{loose:#}");
+}
+
+/// GRAV-1: only a joint of a kind the catalogue knows to fasten carries a part;
+/// a joint that rests, or of a kind it does not know, carries nothing, though
+/// group connectivity still checks that its parts meet.
+#[test]
+fn only_a_fastening_kind_carries_a_part() {
+    let _turn = crate::integration_support::file_turn();
+    let mut session = DocumentSession::default();
+    let source = |part: &str, kind: &str| {
+        format!(
+            "{SIDES}s=board('{part}',(564,400,18),at=(18,0,300))\n\
+             joint(l,s,kind='{kind}',name='left')\n\
+             joint(r,s,kind='{kind}',name='right')"
+        )
+    };
+    apply(&mut session, &source("drawer", "runner"));
+    let runner = gravity(&session.snapshot());
+    assert_eq!(runner["state"], "passed", "{runner:#}");
+    assert_eq!(runner["unsupported_count"], 0, "{runner:#}");
+    for kind in ["rests", "spoj"] {
+        apply(&mut session, &source("shelf", kind));
+        assert_eq!(session.snapshot().contact_joints().len(), 2, "{kind}");
+        let carried = gravity(&session.snapshot());
+        assert_eq!(carried["state"], "failed", "{kind}: {carried:#}");
+        assert_eq!(unsupported(&carried), ["shelf"], "{kind}: {carried:#}");
+        let connectivity = check(&session.snapshot(), false);
+        assert_eq!(connectivity["state"], "passed", "{kind}: {connectivity:#}");
+        assert_eq!(
+            connectivity["group_connectivity"]["checked_joint_count"], 2,
+            "{kind}: {connectivity:#}"
+        );
+    }
+}
+
+/// GRAV-1: a file saved before a joint knew whether it fastens stored every joint
+/// as one that does not. Applying its unchanged program again reads the joints
+/// anew as one Undo step: dowel, hinge and runner fasten, rests and kontakt do not.
+/// Applying it once more changes nothing: no Undo step, the same digest.
+#[test]
+fn the_unchanged_program_reads_the_joints_of_an_older_file_again_once() {
+    use ketchup_model::persistence::{self, LoadOutcome};
+    let _turn = crate::integration_support::file_turn();
+    let source = format!(
+        "{SIDES}s=board('shelf',(564,400,18),at=(18,0,300))\n\
+         w=board('drawer',(564,400,18),at=(18,0,100))\n\
+         t=board('top',(600,400,18),at=(0,0,600))\n\
+         d=board('door',(600,18,600),at=(0,-18,0))\n\
+         joint(l,s,kind='dowel',name='dowel')\n\
+         joint(r,d,kind='hinge',name='hinge')\n\
+         joint(l,w,kind='runner',name='runner')\n\
+         joint(l,t,kind='rests',name='rests')\n\
+         joint(r,t,kind='kontakt',name='kontakt')"
+    );
+    let fastening = |snapshot: &Snapshot| {
+        snapshot
+            .contact_joints()
+            .iter()
+            .map(|joint| (joint.name.clone(), joint.fastens))
+            .collect::<Vec<_>>()
+    };
+    let expected = [
+        ("dowel", true),
+        ("hinge", true),
+        ("runner", true),
+        ("rests", false),
+        ("kontakt", false),
+    ]
+    .map(|(name, fastens)| (name.to_owned(), fastens));
+    let mut session = DocumentSession::default();
+    apply(&mut session, &source);
+    assert_eq!(fastening(&session.snapshot()), expected);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("older.ketchup");
+    session
+        .save(&path, SaveOptions { overwrite: false })
+        .unwrap();
+    let format = |snapshot: &Snapshot| {
+        let bytes = persistence::save(snapshot);
+        u16::from_le_bytes([bytes[10], bytes[11]])
+    };
+    assert_eq!(format(&session.snapshot()), 123);
+    let saved = std::fs::read(&path).unwrap();
+    // The same document as the older Kečup saved it: no joint fastens.
+    let LoadOutcome::Editable {
+        mut document,
+        container_data,
+        ..
+    } = persistence::load(&saved).unwrap()
+    else {
+        panic!("the saved file is editable")
+    };
+    let program = document.current_rule_program().unwrap().clone();
+    let mut joints = document.current().contact_joints().to_vec();
+    for joint in &mut joints {
+        joint.fastens = false;
+    }
+    document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::SetContactJoints { joints },
+        ]))
+        .unwrap();
+    document.bind_rule_program(program).unwrap();
+    assert!(format(&document.current()) < 123);
+    let older =
+        persistence::save_document_store_current_snapshot(&document, &container_data).unwrap();
+    std::fs::write(&path, older).unwrap();
+    drop(session);
+
+    let mut session = DocumentSession::open(&path, SessionSettings::default()).unwrap();
+    assert!(
+        fastening(&session.snapshot())
+            .iter()
+            .all(|(_, fastens)| !fastens)
+    );
+    assert_eq!(gravity(&session.snapshot())["state"], "failed");
+    let undo_steps = session.visible_undo_steps();
+    assert!(!session.is_modified());
+    apply(&mut session, &source);
+    assert_eq!(fastening(&session.snapshot()), expected);
+    assert_eq!(session.visible_undo_steps(), undo_steps + 1);
+    assert!(session.is_modified());
+    assert_eq!(session.rule_program().map(|p| &p.source), Some(&source));
+    let refreshed = session.snapshot().canonical_digest();
+
+    apply(&mut session, &source);
+    assert_eq!(session.visible_undo_steps(), undo_steps + 1);
+    assert_eq!(session.snapshot().canonical_digest(), refreshed);
+    assert_eq!(fastening(&session.snapshot()), expected);
+}
+
+/// An unchanged program over joints that already match is no edit at all: the
+/// file stays unmodified, with no Undo step and the same digest.
+#[test]
+fn the_unchanged_program_over_current_joints_is_no_edit() {
+    let _turn = crate::integration_support::file_turn();
+    let source = format!(
+        "{SIDES}s=board('shelf',(564,400,18),at=(18,0,300))\n\
+         joint(l,s,kind='dowel',name='left')\njoint(r,s,kind='rests',name='right')"
+    );
+    let mut session = DocumentSession::default();
+    apply(&mut session, &source);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("current.ketchup");
+    session
+        .save(&path, SaveOptions { overwrite: false })
+        .unwrap();
+    drop(session);
+    let mut session = DocumentSession::open(&path, SessionSettings::default()).unwrap();
+    let digest = session.snapshot().canonical_digest();
+    let undo_steps = session.visible_undo_steps();
+    apply(&mut session, &source);
+    assert_eq!(session.visible_undo_steps(), undo_steps);
+    assert!(!session.is_modified());
+    assert_eq!(session.snapshot().canonical_digest(), digest);
+}
+
+#[test]
+fn a_joint_carries_only_parts_measured_within_its_gap() {
+    let _turn = crate::integration_support::file_turn();
+    let mut session = DocumentSession::default();
+    // 3 mm from each side.
+    let source = |gap: f64| {
+        format!(
+            "{SIDES}s=board('shelf',(558,400,18),at=(21,0,300))\n\
+             joint(l,s,kind='fixed',name='left',max_gap={gap})\n\
+             joint(r,s,kind='fixed',name='right',max_gap={gap})"
+        )
+    };
+    apply(&mut session, &source(1.0));
+    let apart = gravity(&session.snapshot());
+    assert_eq!(apart["state"], "failed", "{apart:#}");
+    assert_eq!(unsupported(&apart), ["shelf"], "{apart:#}");
+    apply(&mut session, &source(4.0));
+    let within = gravity(&session.snapshot());
+    assert_eq!(within["state"], "passed", "{within:#}");
+    assert_eq!(within["unsupported_count"], 0, "{within:#}");
+}
 
 #[test]
 fn physical_joint_survives_detachment_repair_history_reopen_and_endpoint_deletion() {
