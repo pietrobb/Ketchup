@@ -39,7 +39,7 @@ windows = { version = "0.62.2", features = ["Win32_System_Threading"] }
 [dev-dependencies]
 ketchup-test-env = { path = "../ketchup-test-env" }
 ketchup-dwg = { path = "../ketchup-dwg", features = ["testing"] }
-ed25519-dalek = "2.2.0"
+ed25519-dalek = "3.0.0"
 ketchup-model = { path = "../ketchup-model", features = ["testing"] }
 ketchup-manufacturing = { path = "../ketchup-manufacturing" }
 
