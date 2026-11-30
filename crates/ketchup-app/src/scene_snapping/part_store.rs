@@ -12,10 +12,10 @@ use super::{SNAP_GROUP_SIZE, SceneSnapGeometry};
 use crate::{ExactBodyPackage, SelectionId, Vec3};
 use ketchup_model::document::{DefinitionId, FeatureId, InstancePath, Transform};
 use ketchup_model::exact_product::{BodyResultIdentity, ExactResultKey};
+use ketchup_rejection::{Reason, dropped};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 
 /// One part's snaps, empty until they are built.
@@ -44,6 +44,9 @@ pub(crate) struct SnapPartStore {
     parts: Arc<Mutex<Parts>>,
     /// The store's own thread, which runs `ask`s in order.
     asks: Arc<OnceLock<mpsc::Sender<Ask>>>,
+    /// The threads building parts on other threads, started with the first
+    /// such part and ending after the last clone.
+    builds: Arc<OnceLock<Builds>>,
 }
 
 /// Work with the store, run on its own thread.
@@ -72,6 +75,21 @@ struct Parts {
     /// Starts no build on another thread: a test runs them.
     #[cfg(test)]
     held: bool,
+    /// The next build on another thread panics.
+    #[cfg(test)]
+    panic_next: bool,
+    /// Goes when the parts go, after the last thread holding them ended.
+    #[cfg(test)]
+    ended: Option<mpsc::Sender<()>>,
+}
+
+#[cfg(test)]
+impl Drop for Parts {
+    fn drop(&mut self) {
+        if let Some(ended) = self.ended.take() {
+            drop(ended);
+        }
+    }
 }
 
 /// A part by the occurrence it is placed as, what its mesh is made from
@@ -162,6 +180,7 @@ impl SnapPartStore {
             let store = Self {
                 parts: Arc::clone(&self.parts),
                 asks: Arc::default(),
+                builds: Arc::clone(&self.builds),
             };
             std::thread::spawn(move || {
                 for ask in receive {
@@ -320,9 +339,27 @@ impl SnapPartStore {
             .extend(dropped.iter().filter_map(|slot| store.waiting.remove(slot)));
         let jobs = to_dispatch(store);
         drop(guard);
-        // Started with the store unlocked, as by a build that finishes.
-        spawn_builds(&self.parts, jobs);
+        // Sent with the store unlocked, as by a build that finishes.
+        self.dispatch(jobs);
         (placed, unused)
+    }
+
+    /// Hands `jobs` to the build threads, the largest part first, as the
+    /// triangle indices are built.
+    fn dispatch(&self, mut jobs: Vec<(PartSlot, Job)>) {
+        if jobs.is_empty() {
+            return;
+        }
+        let builds = self
+            .builds
+            .get_or_init(|| Builds::start(&self.parts, build_threads()));
+        jobs.sort_by_key(|(_, job)| std::cmp::Reverse(triangles(job)));
+        for job in jobs {
+            // The threads are gone only with the store: build it here.
+            if let Err(mpsc::SendError(job)) = builds.send.send(job) {
+                build_here(&self.parts, vec![job]);
+            }
+        }
     }
 
     /// Drops every part's snaps, as when the document goes. Snaps still
@@ -367,8 +404,9 @@ impl SnapPartStore {
     #[cfg(test)]
     pub(crate) fn run_held_builds(&self) {
         self.settled();
-        let jobs = take_waiting(&mut self.parts.lock().unwrap_or_else(PoisonError::into_inner));
-        build_all(&self.parts, jobs);
+        let mut jobs = take_waiting(&mut self.parts.lock().unwrap_or_else(PoisonError::into_inner));
+        jobs.sort_by_key(|(_, job)| triangles(job));
+        build_here(&self.parts, jobs);
     }
 }
 
@@ -415,12 +453,64 @@ fn to_dispatch(store: &mut Parts) -> Vec<(PartSlot, Job)> {
     take_waiting(store)
 }
 
-/// Builds `jobs` on another thread.
-fn spawn_builds(parts: &Arc<Mutex<Parts>>, jobs: Vec<(PartSlot, Job)>) {
-    if !jobs.is_empty() {
-        let parts = Arc::clone(parts);
-        std::thread::spawn(move || build_all(&parts, jobs));
+/// One thread per two cores that builds the parts sent to it. They are
+/// started once: a thread started for each edit's parts began ~30 ms after
+/// the edit on a busy machine (median of 20, up to 109 ms), after the click
+/// that wanted the parts had built them itself; a thread already waiting
+/// wakes within microseconds. When the store goes, its sender goes and the
+/// threads end after what was sent; nothing waits for them, as the frame
+/// that drops the document's store would wait for a build of a part.
+struct Builds {
+    send: mpsc::Sender<(PartSlot, Job)>,
+}
+
+impl Builds {
+    fn start(parts: &Arc<Mutex<Parts>>, threads: usize) -> Self {
+        let (send, receive) = mpsc::channel::<(PartSlot, Job)>();
+        let receive = Arc::new(Mutex::new(receive));
+        for _ in 0..threads {
+            let parts = Arc::clone(parts);
+            let receive = Arc::clone(&receive);
+            std::thread::spawn(move || {
+                loop {
+                    // One thread waits for the next part and the others for
+                    // the receiver, all of them blocked.
+                    let next = receive
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .recv();
+                    match next {
+                        Ok(job) => build_here(&parts, vec![job]),
+                        // The store is gone.
+                        Err(mpsc::RecvError) => break,
+                    }
+                }
+            });
+        }
+        Self { send }
     }
+}
+
+/// A part's snap build that panicked, with the panic's message.
+struct BuildPanicked(String);
+
+impl std::fmt::Display for BuildPanicked {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "a part's snap build panicked ({}): a click builds it",
+            self.0
+        )
+    }
+}
+
+/// One build thread per two cores.
+fn build_threads() -> usize {
+    (std::thread::available_parallelism().map_or(1, std::num::NonZero::get) / 2).max(1)
+}
+
+fn triangles(job: &Job) -> usize {
+    job.source.package.triangles().len()
 }
 
 /// The waiting parts with no build of them running, now running.
@@ -570,19 +660,24 @@ fn key_hash(source: &PartSource) -> u64 {
     hasher.finish()
 }
 
-/// Builds `jobs` on up to one thread per two cores, the largest part
-/// first, as the triangle indices are built; each part done starts the
-/// newer revision of it that waited.
-fn build_all(parts: &Arc<Mutex<Parts>>, mut jobs: Vec<(PartSlot, Job)>) {
-    jobs.sort_by_key(|(_, job)| std::cmp::Reverse(job.source.package.triangles().len()));
-    let next = AtomicUsize::new(0);
-    let threads = (std::thread::available_parallelism().map_or(1, std::num::NonZero::get) / 2)
-        .max(1)
-        .min(jobs.len());
-    let build_next = || {
-        while let Some((slot, job)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-            // Nobody holds snaps the store dropped meanwhile: skip them.
-            if Arc::strong_count(&job.snaps) > 1 {
+/// Builds `jobs` here, the last first, then the newer revision of each part
+/// that waited for its build, the largest first. A build that panics leaves
+/// its snaps unbuilt, for the click that wants them to build, and the next
+/// part is built.
+fn build_here(parts: &Mutex<Parts>, mut jobs: Vec<(PartSlot, Job)>) {
+    while let Some((slot, job)) = jobs.pop() {
+        // Nobody holds snaps the store dropped meanwhile: skip them.
+        if Arc::strong_count(&job.snaps) > 1 {
+            let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                #[cfg(test)]
+                if std::mem::take(
+                    &mut parts
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .panic_next,
+                ) {
+                    panic!("a test's snap build panics");
+                }
                 job.snaps.get_or_init(|| {
                     #[cfg(test)]
                     {
@@ -593,23 +688,25 @@ fn build_all(parts: &Arc<Mutex<Parts>>, mut jobs: Vec<(PartSlot, Job)>) {
                     }
                     build(&job.source)
                 });
-            }
-            let jobs = {
-                let mut store = parts.lock().unwrap_or_else(PoisonError::into_inner);
-                store.running.remove(slot);
-                to_dispatch(&mut store)
-            };
-            // Started with the store unlocked: a frame never waits for a
-            // thread to start.
-            spawn_builds(parts, jobs);
+            }));
+            // The panic hook reported the panic.
+            dropped(
+                built.map_err(|payload| {
+                    BuildPanicked(crate::bounded_parser::panic_message(payload.as_ref()).to_owned())
+                }),
+                Reason::PanicReported,
+            );
         }
-    };
-    std::thread::scope(|scope| {
-        for _ in 1..threads {
-            scope.spawn(build_next);
+        let newer = {
+            let mut store = parts.lock().unwrap_or_else(PoisonError::into_inner);
+            store.running.remove(&slot);
+            to_dispatch(&mut store)
+        };
+        if !newer.is_empty() {
+            jobs.extend(newer);
+            jobs.sort_by_key(|(_, job)| triangles(job));
         }
-        build_next();
-    });
+    }
 }
 
 /// The first `ElementId::Snap` number of an occurrence's body `ordinal`
@@ -800,6 +897,76 @@ mod tests {
             (0..20).collect::<Vec<_>>()
         );
         assert!(ran.iter().all(|(_, thread)| *thread != asker));
+    }
+
+    /// Drops the store and waits for the build threads, which hold the
+    /// parts, to end.
+    fn threads_ended(store: SnapPartStore) -> bool {
+        let (send, ended) = mpsc::channel();
+        store
+            .parts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .ended = Some(send);
+        drop(store);
+        ended.recv_timeout(std::time::Duration::from_secs(60))
+            == Err(mpsc::RecvTimeoutError::Disconnected)
+    }
+
+    /// Edits' parts go to the threads started with the first, and the
+    /// threads, when the store goes, build what was sent and end.
+    #[test]
+    fn the_build_threads_start_once_and_end_with_the_store() {
+        let store = SnapPartStore::default();
+        let body = box_body(Transform::from_translation(0.0, 0.0, 0.0).unwrap());
+        let mut placed = Vec::new();
+        for ordinal in 0..3 {
+            let edit = PartSource {
+                ordinal,
+                ..body.clone()
+            };
+            placed.extend(store.request(vec![edit], 0));
+            // The store and each build thread hold the parts; no ask ran, so
+            // the store's own thread does not.
+            assert_eq!(
+                Arc::strong_count(&store.parts),
+                1 + build_threads(),
+                "one thread per two cores, however many parts"
+            );
+        }
+        assert!(threads_ended(store), "a build thread outlived the store");
+        assert!(
+            placed.iter().all(|part| part.snaps.get().is_some()),
+            "every part sent was built on the threads"
+        );
+    }
+
+    /// A build that panics leaves its part for the click to build, and the
+    /// thread builds the next part.
+    #[test]
+    fn a_build_that_panics_leaves_its_part_to_the_click_and_the_thread_goes_on() {
+        let store = SnapPartStore::default();
+        assert!(store.builds.set(Builds::start(&store.parts, 1)).is_ok());
+        store
+            .parts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .panic_next = true;
+        let body = box_body(Transform::from_translation(0.0, 0.0, 0.0).unwrap());
+        let first = store.request(vec![body.clone()], 0);
+        let second = store.request(vec![PartSource { ordinal: 1, ..body }], 0);
+        // The one thread builds what was sent, in order, before it ends.
+        assert!(threads_ended(store), "the build thread outlived the store");
+        assert!(
+            first[0].snaps.get().is_none(),
+            "the panicked build built it"
+        );
+        first[0].wait();
+        assert!(first[0].snaps.get().is_some(), "the click builds the part");
+        assert!(
+            second[0].snaps.get().is_some(),
+            "the thread built the next part after the panic"
+        );
     }
 
     #[test]
