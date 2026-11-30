@@ -59,6 +59,10 @@ pub(super) struct PartSnaps {
     building: Mutex<Building>,
     /// Told when a build on another thread ends, built or panicked.
     ended: Condvar,
+    /// Set when no other thread will build them any more: its build ended,
+    /// built or panicked, or the store dropped the build unrun. Read by a
+    /// hover without the lock.
+    settled: std::sync::atomic::AtomicBool,
     /// How many times a click built them.
     #[cfg(test)]
     built_by_click: std::sync::atomic::AtomicUsize,
@@ -136,6 +140,9 @@ pub(crate) struct SnapPartStore {
     /// The threads building parts on other threads, started with the first
     /// such part and ending after the last clone.
     builds: Arc<OnceLock<Builds>>,
+    /// How many asks were sent.
+    #[cfg(test)]
+    sent: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// Work with the store, run on its own thread.
@@ -171,6 +178,10 @@ struct Parts {
     /// once it has begun, and goes on when the test meets it at the second.
     #[cfg(test)]
     stall_next: Option<Arc<[std::sync::Barrier; 2]>>,
+    /// Told each time a build on another thread has ended and let go of
+    /// its part.
+    #[cfg(test)]
+    build_ends: Option<mpsc::Sender<()>>,
     /// Goes when the parts go, after the last thread holding them ended.
     #[cfg(test)]
     ended: Option<mpsc::Sender<()>>,
@@ -200,6 +211,15 @@ struct Job {
     hash: u64,
     snaps: SharedPartSnaps,
     source: PartSource,
+}
+
+impl Drop for Job {
+    /// Run or not, the build is over: a hover asks no frames for it.
+    fn drop(&mut self) {
+        self.snaps
+            .settled
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
 }
 
 struct Part {
@@ -239,6 +259,18 @@ impl PlacedPart {
         } else {
             Some(self.snaps.built.get_or_init(|| build(&self.source)))
         }
+    }
+
+    /// Whether another thread may still build the snaps: a hover that
+    /// skipped them wants the frame after. Builds nothing, takes no lock.
+    pub(super) fn pending(&self) -> bool {
+        // `settled` first: once set, a build that ended has kept its snaps.
+        self.elsewhere
+            && !self
+                .snaps
+                .settled
+                .load(std::sync::atomic::Ordering::Acquire)
+            && self.snaps.built.get().is_none()
     }
 
     /// Builds the snaps here unless they are built. A build of them on
@@ -309,6 +341,8 @@ impl SnapPartStore {
                 parts: Arc::clone(&self.parts),
                 asks: Arc::default(),
                 builds: Arc::clone(&self.builds),
+                #[cfg(test)]
+                sent: Arc::clone(&self.sent),
             };
             std::thread::spawn(move || {
                 for ask in receive {
@@ -317,6 +351,8 @@ impl SnapPartStore {
             });
             send
         });
+        #[cfg(test)]
+        self.sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // The thread is gone only if an ask panicked: run it here.
         if let Err(mpsc::SendError(ask)) = asks.send(Box::new(ask)) {
             ask(self);
@@ -325,10 +361,28 @@ impl SnapPartStore {
 
     /// Waits until every ask so far has run.
     #[cfg(test)]
-    fn settled(&self) {
+    pub(crate) fn settled(&self) {
         let (send, receive) = mpsc::channel();
         self.ask(move |_| send.send(()).expect("the asker waits"));
         receive.recv().expect("asks run in order");
+    }
+
+    /// How many asks were sent, a test's own included.
+    #[cfg(test)]
+    pub(crate) fn asks_sent(&self) -> usize {
+        self.sent.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Blocks the store's thread until a test meets it at the returned
+    /// barrier: the asks after wait for it.
+    #[cfg(test)]
+    pub(crate) fn block_asks(&self) -> Arc<std::sync::Barrier> {
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let blocked = Arc::clone(&barrier);
+        self.ask(move |_| {
+            blocked.wait();
+        });
+        barrier
     }
 
     /// Each of `sources` placed, in order. When those the store does not
@@ -526,6 +580,20 @@ impl SnapPartStore {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .held = true;
+    }
+
+    /// Stalls the next build on another thread once it has begun: it meets
+    /// the test at the first returned barrier and goes on when the test
+    /// meets it at the second. The receiver is told each time a build on
+    /// another thread has ended.
+    #[cfg(test)]
+    pub(crate) fn stall_next_build(&self) -> (Arc<[std::sync::Barrier; 2]>, mpsc::Receiver<()>) {
+        let stall = Arc::new([std::sync::Barrier::new(2), std::sync::Barrier::new(2)]);
+        let (ends, ended) = mpsc::channel();
+        let mut store = self.parts.lock().unwrap_or_else(PoisonError::into_inner);
+        store.stall_next = Some(Arc::clone(&stall));
+        store.build_ends = Some(ends);
+        (stall, ended)
     }
 
     /// Builds the waiting parts here, as another thread would.
@@ -828,9 +896,14 @@ fn build_here(parts: &Mutex<Parts>, mut jobs: Vec<(PartSlot, Job)>) {
             });
             dropped(job.snaps.end_elsewhere(built), Reason::PanicReported);
         }
+        drop(job);
         let newer = {
             let mut store = parts.lock().unwrap_or_else(PoisonError::into_inner);
             store.running.remove(&slot);
+            #[cfg(test)]
+            if let Some(ends) = &store.build_ends {
+                dropped(ends.send(()), Reason::NobodyWaiting);
+            }
             to_dispatch(&mut store)
         };
         if !newer.is_empty() {
@@ -1491,6 +1564,74 @@ mod tests {
             answered.len(),
             "placing them here started a part"
         );
+    }
+
+    /// A hover whose store thread is blocked returns at once with the
+    /// scene's snaps and no part, places, walks and builds nothing, and
+    /// asks for another frame. Once the thread answers, the next hover
+    /// snaps to the part the build thread built, and the click after takes
+    /// the parts the hover kept: it waits for nothing, walks no scene and
+    /// builds nothing.
+    #[test]
+    fn a_hover_takes_its_parts_once_they_come_and_the_click_after_asks_for_none() {
+        let store = SnapPartStore::default();
+        store.hold_builds();
+        let blocked = store.block_asks();
+        let walks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let walked = Arc::clone(&walks);
+        let body = box_body(Transform::from_translation(0.0, 0.0, 0.0).unwrap());
+        let slot = super::super::SnapGeometrySlot::asking(&store, 0, move || {
+            walked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            vec![body.clone()]
+        });
+        let (send, hovered) = mpsc::channel();
+        let walked = Arc::clone(&walks);
+        let slot = std::thread::scope(|scope| {
+            let hover = scope.spawn(move || {
+                let layers = slot
+                    .layers(SceneSnapGeometry::default, false)
+                    .map(|layers| layers.len());
+                send.send((
+                    layers,
+                    slot.parts_to_show(),
+                    walked.load(std::sync::atomic::Ordering::Relaxed),
+                ))
+                .expect("the test waits");
+                slot
+            });
+            // Met only after the hover returned, or after it hung that long.
+            let returned = hovered.recv_timeout(Duration::from_secs(10));
+            blocked.wait();
+            assert_eq!(
+                returned.expect("the hover waited for the blocked store thread"),
+                (Some(1), true, 0),
+                "the hover took a part, or asked for no frame, or walked the scene"
+            );
+            hover.join().expect("the hover ends")
+        });
+        store.settled();
+        assert_eq!(
+            store.started(),
+            (1, 1),
+            "the store's thread placed the part to build on another thread"
+        );
+        store.run_held_builds();
+        let layers = slot
+            .layers(SceneSnapGeometry::default, false)
+            .map(|layers| layers.len());
+        assert_eq!(layers, Some(2), "the hover after the answer has no part");
+        assert!(!slot.parts_to_show(), "the hover asked for another frame");
+        CLICK_WAITS.with(|waits| waits.borrow_mut().clear());
+        slot.wait_for_build();
+        assert!(click_waits().is_empty(), "the click waited");
+        assert_eq!(
+            walks.load(std::sync::atomic::Ordering::Relaxed),
+            1,
+            "the scene was walked again"
+        );
+        assert_eq!(slot.parts().iter().map(built_by_click).sum::<usize>(), 0);
+        assert_eq!(store.built_elsewhere(), 1, "the part was built again");
+        assert_eq!(store.started(), (1, 1), "a part was placed again");
     }
 
     #[test]

@@ -180,6 +180,10 @@ pub(crate) struct HoverState {
     pub(crate) alt_choice: bool,
     pub(crate) pointer: Option<Pos2>,
     pub(crate) projection_cache: RefCell<Option<InteractionProjectionCache>>,
+    /// Set while the viewport's frame searches snaps: the searches take the
+    /// parts the store's thread has answered and wait for none. A click
+    /// waits for them before.
+    pub(crate) answered_parts_only: std::cell::Cell<bool>,
     /// Exact parts missing from `snap_parts` with at least this many
     /// triangles together build their snaps off the UI thread.
     pub(crate) background_snap_triangles: usize,

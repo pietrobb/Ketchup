@@ -67,6 +67,8 @@ fn install_with_mid(
             .insert_current(&snapshot, Arc::new(package))
             .unwrap();
     }
+    // As published: a frame starts no evaluation whose result replaces them.
+    app.exact.source = Some(ketchup_application::evaluation::exact_source(&snapshot));
 }
 
 /// `package` with its triangles repeated to `MID_TRIANGLES`: the same snaps
@@ -303,6 +305,181 @@ fn quick_edits_of_a_part_build_its_snaps_once_for_the_last_edit() {
         last,
         rebuilt(&app, &pointers),
         "the snaps are the last edit's"
+    );
+}
+
+/// A hover frame whose part list the store's thread has not answered snaps
+/// to no part and asks for another frame; once the thread answers, that
+/// frame snaps to the part with the pointer where it was, and the click
+/// after takes the list the hover kept: it sends no ask.
+#[test]
+fn a_hover_frame_snaps_to_a_part_once_its_list_comes_without_a_pointer_move() {
+    let mut app = KetchupApp::new();
+    install(&mut app, &[(INITIAL_BOX_DEFINITION, FeatureId(2))]);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(Vec2::new(1600.0, 1000.0))
+        .build_state(|context, app: &mut KetchupApp| app.ui(context), app);
+    harness.step();
+    let rect = harness
+        .state()
+        .viewport_rect()
+        .expect("the viewport is laid out");
+    // A part's snaps are numbered from 2^30 (`PART_INDEX_BASE`), and the
+    // box's profile has no circle, numbered from 2^31: a pointer whose
+    // snap is numbered so snaps to the part.
+    let of_part = |snap: &SnapResult| matches!(snap.reference.element, ElementId::Snap { index, .. } if index >= 1 << 30);
+    let (pointer, part_snap) = (0..267)
+        .flat_map(|x| (0..167).map(move |y| Pos2::new(x as f32 * 6.0, y as f32 * 6.0)))
+        .filter(|pointer| rect.contains(*pointer))
+        .find_map(|pointer| {
+            harness
+                .state()
+                .scene_snap_at_screen(pointer, rect, 8.0, None)
+                .filter(of_part)
+                .map(|snap| (pointer, snap.reference))
+        })
+        .expect("the part has a snap of its own on screen");
+    let snapped = |harness: &egui_kittest::Harness<'_, KetchupApp>| {
+        harness
+            .state()
+            .hover
+            .snap
+            .as_ref()
+            .map(|snap| snap.reference.clone())
+    };
+    *harness.state().hover.projection_cache.borrow_mut() = None;
+    let blocked = harness.state().hover.snap_parts.block_asks();
+    let (done, finished) = std::sync::mpsc::channel();
+    let release = Arc::clone(&blocked);
+    // Meets the store's thread if the hover frame hangs that long.
+    let watchdog = std::thread::spawn(move || {
+        let hung = finished
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .is_err();
+        if hung {
+            release.wait();
+        }
+        hung
+    });
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(pointer));
+    harness.step();
+    let hung = done.send(()).is_err() || watchdog.join().expect("the watchdog ends");
+    if !hung {
+        blocked.wait();
+    }
+    assert!(!hung, "the hover frame waited for the blocked store thread");
+    assert!(
+        !harness.state().hover.snap.as_ref().is_some_and(of_part),
+        "the hover snapped to a part it had no list for: {:?}",
+        harness.state().hover.snap
+    );
+    harness.state().hover.snap_parts.settled();
+    // No pointer event: the frame asked for comes with the pointer still.
+    harness.step();
+    // What the hover frame asked for, read after the frame that followed.
+    assert!(
+        harness
+            .ctx
+            .repaint_causes()
+            .iter()
+            .any(|cause| cause.file.ends_with("scene_snapping.rs")),
+        "the hover frame asked for no frame to show the parts: {:?}",
+        harness.ctx.repaint_causes()
+    );
+    assert_eq!(
+        snapped(&harness),
+        Some(part_snap),
+        "the frame after the list came snaps to no part"
+    );
+    let asks = harness.state().hover.snap_parts.asks_sent();
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: pointer,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.step();
+    assert_eq!(
+        harness.state().hover.snap_parts.asks_sent(),
+        asks,
+        "the click asked for the parts again"
+    );
+}
+
+/// A hover frame whose part list has come but whose part another thread
+/// still builds snaps to no part and asks for another frame; once the build
+/// ends, that frame snaps to the part with the pointer where it was.
+#[test]
+fn a_hover_frame_snaps_to_a_part_once_its_build_ends_without_a_pointer_move() {
+    let mut app = KetchupApp::new();
+    install(&mut app, &[(INITIAL_BOX_DEFINITION, FeatureId(2))]);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(Vec2::new(1600.0, 1000.0))
+        .build_state(|context, app: &mut KetchupApp| app.ui(context), app);
+    harness.step();
+    let rect = harness
+        .state()
+        .viewport_rect()
+        .expect("the viewport is laid out");
+    // Snaps numbered from 2^30 (`PART_INDEX_BASE`) are the part's.
+    let of_part = |snap: &SnapResult| matches!(snap.reference.element, ElementId::Snap { index, .. } if index >= 1 << 30);
+    let (pointer, part_snap) = (0..267)
+        .flat_map(|x| (0..167).map(move |y| Pos2::new(x as f32 * 6.0, y as f32 * 6.0)))
+        .filter(|pointer| rect.contains(*pointer))
+        .find_map(|pointer| {
+            harness
+                .state()
+                .scene_snap_at_screen(pointer, rect, 8.0, None)
+                .filter(of_part)
+                .map(|snap| (pointer, snap.reference))
+        })
+        .expect("the part has a snap of its own on screen");
+    // The part is built again, on another thread, which stalls.
+    harness.state().hover.snap_parts.clear();
+    *harness.state().hover.projection_cache.borrow_mut() = None;
+    harness.state_mut().hover.background_snap_triangles = 0;
+    let (stall, ended) = harness.state().hover.snap_parts.stall_next_build();
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(pointer));
+    harness.step();
+    // The list has come and the part's build has begun.
+    harness.state().hover.snap_parts.settled();
+    stall[0].wait();
+    harness.step();
+    let stalled = harness.state().hover.snap.clone();
+    stall[1].wait();
+    ended
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the part's build ends");
+    assert!(
+        !stalled.as_ref().is_some_and(of_part),
+        "the hover snapped to a part still being built: {stalled:?}"
+    );
+    // No pointer event: the frame asked for comes with the pointer still.
+    harness.step();
+    assert!(
+        harness
+            .ctx
+            .repaint_causes()
+            .iter()
+            .any(|cause| cause.file.ends_with("scene_snapping.rs")),
+        "the hover frame asked for no frame to show the part: {:?}",
+        harness.ctx.repaint_causes()
+    );
+    assert_eq!(
+        harness
+            .state()
+            .hover
+            .snap
+            .as_ref()
+            .map(|snap| snap.reference.clone()),
+        Some(part_snap),
+        "the frame after the build ended snaps to no part"
     );
 }
 

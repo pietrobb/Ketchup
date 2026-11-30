@@ -37,13 +37,17 @@ pub(super) const BACKGROUND_SNAP_TRIANGLES: usize = 2_000;
 /// mesh bodies, built on first use, and each exact part's, from the part
 /// store. A part the store builds on another thread offers hovers no snaps
 /// until it is ready; a click waits for it, and builds it when that build
-/// stalls.
+/// stalls. A hover frame takes no parts until the store's thread answers
+/// them, and they are kept here for every later hover and click.
 #[derive(Default)]
 pub(super) struct SnapGeometrySlot {
     scene: std::cell::OnceCell<SceneSnapGeometry>,
     parts: std::cell::OnceCell<Vec<part_store::PlacedPart>>,
     /// The parts, from the store's thread, until first used.
     asked: Option<AskedParts>,
+    /// A hover frame went without the parts since `parts_to_show` last
+    /// said whether a frame must follow.
+    missed: std::cell::Cell<bool>,
     /// Offers no snaps until something waits for them.
     #[cfg(test)]
     held: std::cell::Cell<bool>,
@@ -185,11 +189,43 @@ impl SnapGeometrySlot {
         })
     }
 
+    /// The parts if the store's thread has answered them, kept for every
+    /// later hover and click; `None` while it has not.
+    fn answered_parts(&self) -> Option<&[part_store::PlacedPart]> {
+        if let Some(parts) = self.parts.get() {
+            return Some(parts);
+        }
+        let Some(asked) = &self.asked else {
+            return Some(self.parts());
+        };
+        match asked.answer.try_recv() {
+            Ok(parts) => Some(self.parts.get_or_init(|| parts)),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            // The ask panicked: `parts` says so in the log without waiting.
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(self.parts()),
+        }
+    }
+
+    /// Whether the viewport must paint another frame for a hover to snap
+    /// to the parts with the pointer still: the store's thread has not
+    /// answered them yet or another thread still builds one, or a hover
+    /// frame went without them since the last call. Builds nothing and
+    /// takes no lock.
+    pub(super) fn parts_to_show(&self) -> bool {
+        let missed = self.missed.take();
+        self.answered_parts()
+            .is_none_or(|parts| parts.iter().any(part_store::PlacedPart::pending))
+            || missed
+    }
+
     /// The scene's snaps, built now by `build_scene`, and every part's
-    /// that is ready or can be built here.
+    /// that is ready or can be built here. Unless `wait`, the parts are
+    /// those the store's thread has answered, none before: a hover frame
+    /// never waits for that thread.
     fn layers(
         &self,
         build_scene: impl FnOnce() -> SceneSnapGeometry,
+        wait: bool,
     ) -> Option<Vec<SnapLayer<'_>>> {
         #[cfg(test)]
         if self.held.get() {
@@ -199,9 +235,20 @@ impl SnapGeometrySlot {
             geometry: self.scene.get_or_init(build_scene),
             offset: None,
         };
+        let parts = if wait {
+            self.parts()
+        } else {
+            self.answered_parts().unwrap_or_else(|| {
+                self.missed.set(true);
+                &[]
+            })
+        };
         Some(
             std::iter::once(scene)
-                .chain(self.parts().iter().filter_map(|part| {
+                .chain(parts.iter().filter_map(|part| {
+                    if !wait && part.pending() {
+                        self.missed.set(true);
+                    }
                     Some(SnapLayer {
                         geometry: part.ready()?,
                         offset: Some(part.offset),
@@ -904,15 +951,47 @@ thread_local! {
 
 impl KetchupApp {
     /// The cached scene snap geometry, without the parts still being built
-    /// on other threads.
+    /// on other threads, and in the viewport's frame without the parts the
+    /// store's thread has not answered yet.
     fn scene_snap_layers<'a>(
         &self,
         cache: &'a InteractionProjectionCache,
         snapshot: &Snapshot,
     ) -> Option<Vec<SnapLayer<'a>>> {
-        cache.snap_geometry.layers(|| {
-            build_scene_snap_geometry(snapshot, &self.interaction_exact_registry(snapshot))
-        })
+        cache.snap_geometry.layers(
+            || build_scene_snap_geometry(snapshot, &self.interaction_exact_registry(snapshot)),
+            !self.hover.answered_parts_only.get(),
+        )
+    }
+
+    /// Starts a viewport frame: a `click` first waits for the scene's parts;
+    /// from then on the frame's snap searches wait for none, so a hover
+    /// snaps to them once they come. `end_snap_frame` ends the frame.
+    pub(super) fn start_snap_frame(&self, click: bool) {
+        if click {
+            self.wait_for_scene_snaps();
+        }
+        self.hover.answered_parts_only.set(true);
+    }
+
+    /// Ends a viewport frame; asks for another while the current
+    /// interaction cache's parts have not come or a hover went without
+    /// them: the hover snaps to them on the frame after they come, though
+    /// the pointer stays put. Delayed 10 ms past the next frame, so the
+    /// window does not spin while they are built.
+    pub(super) fn end_snap_frame(&self, ctx: &egui::Context) {
+        self.hover.answered_parts_only.set(false);
+        if self
+            .hover
+            .projection_cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|cache| cache.snap_geometry.parts_to_show())
+        {
+            // egui takes a frame off the delay; 10 ms alone would be now.
+            let frame = std::time::Duration::from_secs_f32(ctx.input(|input| input.predicted_dt));
+            ctx.request_repaint_after(frame + std::time::Duration::from_millis(10));
+        }
     }
 
     /// Drops the interaction projection of the earlier exact results and
