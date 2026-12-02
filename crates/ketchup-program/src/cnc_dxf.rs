@@ -194,6 +194,8 @@ pub fn cnc_parts(model: &ProgramModel) -> CncExport {
         match part.attributes.get(ROLE).map(String::as_str) {
             Some(MADE_IN_SHOP) => {}
             Some(_) => continue,
+            // production(tags=…) already says the part is made (operator kitchen 2026-11-28).
+            None if !model.production_scope.is_empty() => {}
             None => {
                 export.not_drawn.push(NotDrawn {
                     part: part.name.clone(),

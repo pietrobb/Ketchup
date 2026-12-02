@@ -52,6 +52,7 @@ fn joint(name: &str, a: u64, b: u64) -> ContactJoint {
             InstancePath::root(OccurrenceId(b)),
         ],
         max_gap_mm: 0.5,
+        fastens: true,
     }
 }
 
@@ -265,6 +266,7 @@ fn a_contact_on_a_nested_part_after_review_makes_repointing_its_owner_stale() {
                 name: "spoj 80".into(),
                 parts: [InstancePath::root(OccurrenceId(20)), inner_path()],
                 max_gap_mm: 0.5,
+                fastens: true,
             }],
         }],
     );
@@ -309,6 +311,7 @@ fn an_unplaced_joint_part_or_grounded_path_is_rejected_by_name_and_path() {
                     name: "spoj 81".into(),
                     parts: [InstancePath::root(OccurrenceId(20)), missing.clone()],
                     max_gap_mm: 0.5,
+                    fastens: true,
                 }],
             },
         ]))

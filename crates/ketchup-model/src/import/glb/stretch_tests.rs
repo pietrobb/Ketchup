@@ -190,7 +190,8 @@ fn stretched_strips(triangles: u32, stretches: &[f64]) -> Vec<u8> {
     let vertices = triangles + 2;
     let mut binary = Vec::new();
     for vertex in 0..vertices {
-        let point = [vertex as f32 * 0.001, (vertex % 2) as f32 * 0.001, 0.0];
+        // A tenth of a millimetre along: a strip of millions stays within the model space.
+        let point = [vertex as f32 * 0.0001, (vertex % 2) as f32 * 0.001, 0.0];
         for value in point {
             binary.extend(value.to_le_bytes());
         }
@@ -268,7 +269,8 @@ fn many_parts_stretched_differently_are_refused_before_their_copies_are_made() {
 /// and refusing afterwards would count every board (R1121ac-TST-1000).
 #[test]
 fn stretched_copies_over_what_one_import_stores_are_refused() {
-    let triangles = 60_000;
+    // A quarter of what one import stores, so four boards cross it.
+    let triangles = MAX_TOTAL_VERTICES / 4;
     let vertices = triangles + 2;
     let boards = MAX_TOTAL_VERTICES / vertices + 1;
     let stretches = (1..=2 * boards)

@@ -112,6 +112,7 @@ impl KetchupApp {
         let Some(plan) = self.file.migration_review_plan.clone() else {
             return false;
         };
+        self.settle_background_checkpoint(true);
         let result = (|| {
             let comparable_path = |path: &Path| {
                 std::fs::canonicalize(path).unwrap_or_else(|_| {

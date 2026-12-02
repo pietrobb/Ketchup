@@ -24,6 +24,8 @@ pub mod plugin;
 pub mod program_worker;
 pub mod protocol;
 mod request_budget;
+mod step_xde_shapes;
+pub use step_xde_shapes::{StepXdeRejectedPart, StepXdeRejectedShape};
 pub mod thermal_setup;
 pub mod underlay_reading;
 pub use pair_query::{
@@ -324,22 +326,6 @@ pub struct StepXdeWorkerEvidence {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct StepXdeRejectedPart {
-    pub index: u32,
-    pub name: String,
-    pub reason: String,
-}
-
-/// A shape a read part left out: see `ketchup_exact::RejectedShape`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct StepXdeRejectedShape {
-    pub ordinal: u32,
-    pub kind: String,
-    pub source_entity: Option<u32>,
-    pub reason: String,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct StepXdeWorkerPart {
     pub index: u32,
     pub name: String,
@@ -355,6 +341,7 @@ pub struct StepXdeWorkerPart {
     pub backend: String,
     pub tolerance: String,
     pub rejected_shapes: Vec<StepXdeRejectedShape>,
+    pub repaired_shapes: Vec<StepXdeRejectedShape>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

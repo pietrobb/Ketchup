@@ -6,7 +6,7 @@ use ketchup_assistant::sidecar::AssistantCadEditOperation;
 use ketchup_assistant::sidecar::AssistantCadEntitySelector;
 
 /// Open File, then the submenu `submenu_key` that holds the format (#2689).
-fn open_file_submenu(harness: &mut Harness<'_, KetchupApp>, submenu_key: &str) {
+pub(super) fn open_file_submenu(harness: &mut Harness<'_, KetchupApp>, submenu_key: &str) {
     let file_menu = harness.state().catalog.text("menu-file");
     harness
         .get_by_role_and_label(egui::accesskit::Role::Button, &file_menu)
@@ -1489,6 +1489,52 @@ endsolid tetrahedron\n";
     let committed = state(&app);
     assert!(app.import_stl_from(&pending).is_err());
     assert_eq!(state(&app), committed);
+}
+
+#[test]
+fn stl_import_confirmation_publishes_the_reviewed_bytes_without_reading_the_file_again() {
+    let source = b"solid tetrahedron\n\
+ facet normal 0 0 -1\n  outer loop\n   vertex 0 0 0\n   vertex 0 1 0\n   vertex 1 0 0\n  endloop\n endfacet\n\
+ facet normal 0 -1 0\n  outer loop\n   vertex 0 0 0\n   vertex 1 0 0\n   vertex 0 0 1\n  endloop\n endfacet\n\
+ facet normal -1 0 0\n  outer loop\n   vertex 0 0 0\n   vertex 0 0 1\n   vertex 0 1 0\n  endloop\n endfacet\n\
+ facet normal 1 1 1\n  outer loop\n   vertex 1 0 0\n   vertex 0 1 0\n   vertex 0 0 1\n  endloop\n endfacet\n\
+endsolid tetrahedron\n";
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("reviewed-once.stl");
+    std::fs::write(&path, source).unwrap();
+    let mut app = KetchupApp::new();
+    let pending = PendingStlImport {
+        plan: app
+            .prepare_stl_import_preview_plan(ImportSourcePlan::seal(
+                ImportFormat::Stl,
+                path.clone(),
+                source.to_vec(),
+                ImportLengthUnit::Millimetre,
+                &app.document.current(),
+            ))
+            .unwrap(),
+        review_error: None,
+        invalidated: false,
+    };
+    let expected = app.document.current();
+    let revision = app.document_revision();
+
+    // Confirmation needs nothing from the file: removed after review, it still imports.
+    std::fs::remove_file(&path).unwrap();
+    assert!(
+        app.import_stl_from(&pending).is_ok(),
+        "{}",
+        app.action_digest()
+    );
+    assert_eq!(app.document_revision(), revision + 1);
+    assert_ne!(app.canonical_digest(), expected.canonical_digest());
+    let published = app
+        .document
+        .current()
+        .import_receipts()
+        .map(|receipt| receipt.source_sha256().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(published, vec![pending.plan.source.source_sha256]);
 }
 
 #[test]

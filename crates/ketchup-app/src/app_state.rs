@@ -60,6 +60,9 @@ pub(crate) struct LiveState {
     /// Holds the request's cancel flag, set once the client's connection ends.
     pub(crate) client_export: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub(crate) client_overwrite: bool,
+    /// Whether a client's export may replace a file it did not write: asked in
+    /// the window after the request is answered, not while it waits.
+    pub(crate) replace_asks: live_bridge::consent::replace_consent::ReplaceAsks,
     /// Plugins the user allowed in this window, each bound to its files' hashes
     /// and the permissions shown; nothing is kept after the window closes.
     pub(crate) plugin_consents: Vec<live_bridge::plugin_consent::PluginConsent>,
@@ -177,6 +180,21 @@ pub(crate) struct HoverState {
     pub(crate) alt_choice: bool,
     pub(crate) pointer: Option<Pos2>,
     pub(crate) projection_cache: RefCell<Option<InteractionProjectionCache>>,
+    /// A scene with at least this many exact triangles builds its snap
+    /// geometry off the UI thread.
+    pub(crate) background_snap_triangles: usize,
+    /// Every exact part of the last snapshot `exact_projection` was asked for,
+    /// keyed by that snapshot and the stamp of the results it used.
+    pub(crate) exact_projection_cache:
+        RefCell<Option<(ExactProjectionKey, ExactInteractionProjection)>>,
+    /// Every mesh part of the last snapshot `mesh_projection` was asked for;
+    /// rebuilding it per zoom step copied and rescanned a 2.6M-triangle STL.
+    pub(crate) mesh_projection_cache: RefCell<Option<MeshInteractionProjection>>,
+    /// The mesh bodies and triangle indices that projection and the hover's share.
+    pub(crate) mesh_share: ketchup_interaction::mesh_projection::MeshShare,
+    /// The triangle indices both cached projections pick with, built off the
+    /// UI thread and kept for parts an edit leaves as they were.
+    pub(crate) triangle_indices: ketchup_interaction::exact_projection::TriangleIndexStore,
     /// The parts the last two Select presses hit, the latest last (none for a
     /// press that picked an annotation): a double click opens a part only when
     /// both of its presses hit it.
@@ -375,6 +393,8 @@ pub(crate) struct DrawingsState {
     /// shown in the window, which asks every frame; found on a worker.
     pub(crate) found_zero:
         std::cell::RefCell<Option<(ExactCacheKey, crate::app::project_drawings::FoundZero)>>,
+    /// The set previewed beside the window.
+    pub(crate) preview: crate::app::sheet_preview::SheetPreviewState,
 }
 
 /// Viewer sharing preparation kept as project companion data, not CAD.
@@ -427,6 +447,7 @@ pub(crate) enum TakeoffError {
 /// Document, revision and exact registry contents stamp that derived exact
 /// data was computed for.
 pub(crate) type ExactCacheKey = (DocumentId, u64, u64);
+pub(crate) type ExactProjectionKey = (DocumentId, u64, String, u64);
 
 pub(crate) struct TopologyByDefinition {
     pub(crate) key: ExactCacheKey,
@@ -444,6 +465,17 @@ pub(crate) struct RenderState {
     /// it shows and the plan itself.
     pub(crate) moved_plan: Option<MovedPlan>,
     pub(crate) overlay_edge_cache: RefCell<BTreeMap<DefinitionId, OverlayEdges>>,
+    /// The overlay edges last projected for a few occurrences.
+    pub(crate) projected_overlay_edges: RefCell<crate::app::overlay_edges::ProjectedOverlayEdges>,
+    /// The overlay vertices and face elements last worked out for a few occurrences.
+    pub(crate) occurrence_overlays: RefCell<crate::app::occurrence_overlay::OccurrenceOverlays>,
+    /// The same of mesh bodies.
+    pub(crate) mesh_overlays: RefCell<
+        crate::app::occurrence_overlay::OccurrenceOverlays<
+            crate::app::mesh_overlay::MeshOverlayKey,
+            crate::app::mesh_overlay::MeshOverlay,
+        >,
+    >,
     /// The GPU vertices of the underlays' lines, by the SHA-256 of their blob.
     pub(crate) underlays: BTreeMap<[u8; 32], Arc<crate::renderer::underlay::UnderlayGeometry>>,
     /// The snap indexes of the underlays' lines, by the SHA-256 of their blob.
@@ -464,6 +496,10 @@ pub(crate) struct RenderState {
     /// picking and painting picked objects does not work them out each frame (UI-62).
     pub(crate) underlay_object_trees:
         RefCell<BTreeMap<[u8; 32], Arc<ketchup_model::underlay::object_query::ObjectTree>>>,
+    /// The decoded images of the raster underlays, by the SHA-256 of their file; none for
+    /// one that cannot be decoded, so it is not decoded again each frame.
+    pub(crate) underlay_rasters:
+        BTreeMap<[u8; 32], Option<Arc<crate::renderer::underlay::raster::RasterImage>>>,
     /// What the viewport paints of them this frame.
     pub(crate) underlay_frame: Vec<crate::renderer::underlay::UnderlayDraw>,
     pub(crate) wgpu_target_format: Option<eframe::wgpu::TextureFormat>,

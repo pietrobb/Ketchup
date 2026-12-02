@@ -3,8 +3,9 @@
 //! or a DXF or DWG per sheet, with the title block and format kept in the
 //! document; with `sheet_id`, a drawing sheet of the document as DXF or DWG.
 
+use super::consent::replace_consent::{ANSWER_HOLDS, Consent, Replacing};
 use super::project_drawings_job::exports_project_drawings;
-use super::{LiveBridge, Request, Stamp, failed_because, failure};
+use super::{LiveBridge, Request, Stamp, failed_because, failure, record_rejection, rejected};
 use crate::KetchupApp;
 use crate::app::drawing_sheet_export::{
     DrawingSheetExportError, ExportedDrawingSheet, SheetFileFormat, drawing_sheet_bytes,
@@ -18,7 +19,7 @@ use crate::app::project_drawings::{
 use crate::app::underlay_export::PublishGate;
 use crate::export_bundle::ExportTransactionError;
 use ketchup_manufacturing::dxf_annotations::MAX_PLAN_SCALE;
-use ketchup_manufacturing::project_drawings::{DrawingSet, StoreyTableProblem};
+use ketchup_manufacturing::project_drawings::{DrawingSet, SheetLabel, StoreyTableProblem};
 use ketchup_manufacturing::revision_table::SheetRevision;
 use ketchup_manufacturing::title_block::{
     SheetFormat, SheetLanguage, SheetSettings, StoreyLevels, TitleField,
@@ -89,6 +90,17 @@ pub struct ExportDrawingsRequest {
     /// of its own; absent keeps the document's (review 2026-11-08 §5.3).
     #[serde(default)]
     pub revisions: Option<Vec<SheetRevision>>,
+    /// The number each sheet's title block writes in place of "n / N" ("C.1"), in
+    /// the set's order, for this export alone; a blank one keeps the sheet's own.
+    #[serde(default)]
+    pub sheet_numbers: Vec<String>,
+    /// The title of each sheet in place of what it shows, as `sheet_numbers`.
+    #[serde(default)]
+    pub sheet_titles: Vec<String>,
+    /// The captions under each sheet's views in their order, as `sheet_numbers`
+    /// (review 2026-11-27 R1127-SH-1).
+    #[serde(default)]
+    pub sheet_view_titles: Vec<Vec<String>>,
 }
 
 fn sheet_format(name: &str) -> Result<Option<SheetFormat>, &'static str> {
@@ -144,6 +156,9 @@ impl LiveBridge {
             zero_altitude_mm,
             north_deg,
             revisions,
+            sheet_numbers,
+            sheet_titles,
+            sheet_view_titles,
         }) = request
         else {
             return Err(failure(
@@ -165,10 +180,13 @@ impl LiveBridge {
             || zero_altitude_mm.is_some()
             || north_deg.is_some()
             || revisions.is_some()
+            || !sheet_numbers.is_empty()
+            || !sheet_titles.is_empty()
+            || !sheet_view_titles.is_empty()
         {
             return Err(failure(
                 "invalid_params",
-                "format, title_block, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
+                "format, title_block, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
                 json!({"sheet_id": id}),
             ));
         }
@@ -247,46 +265,72 @@ fn not_its_own(path: &Path) -> &'static str {
 }
 
 /// The code refusing a client's `replace` or `take_over` of the file at
-/// `path`, which the export did not write, unless the user agrees in the
+/// `path`, which the export did not write, unless the user agreed in the
 /// window (review 2026-11-08 SEC-182). Before, the schema told the AI to ask
-/// and the flag alone replaced the file.
+/// and the flag alone replaced the file. The window asks once this request is
+/// answered, so the client hears at once that it asks (VRAT-8b).
 pub(super) fn replace_declined(app: &mut KetchupApp, path: &Path) -> Option<&'static str> {
-    app.authorize_overwrite(path, path.to_string_lossy().as_bytes())
-        .map_err(|rejection| {
-            failure(
-                "drawings_replace_declined",
-                format!(
-                    "{} {} was not replaced and nothing was written; export to another path, or ask the user again.",
-                    rejection.reason_text(),
-                    path.display()
-                ),
-                json!({"path": path.display().to_string()}),
-            )
-        })
-        .err()
+    let details = json!({"path": path.display().to_string()});
+    match app.client_replace_consent(Replacing::File(path.to_path_buf())) {
+        Consent::Agreed => None,
+        Consent::Asking => Some(asking(
+            format!("{} is not replaced yet", path.display()),
+            details,
+        )),
+        Consent::Declined(reason) => Some(failure(
+            "drawings_replace_declined",
+            format!(
+                "{reason} {} was not replaced and nothing was written; export to another path, or ask the user again.",
+                path.display()
+            ),
+            details,
+        )),
+    }
 }
 
 /// The code refusing a client's `take_over` of the set listed at `list` unless
-/// the user, shown every file of it the export replaces, agrees in the window.
+/// the user, shown every file of it the export replaces, agreed in the window.
 fn take_over_declined(
     app: &mut KetchupApp,
     list: &Path,
     taken: &SetTargets,
 ) -> Option<&'static str> {
-    let replaced: Vec<&Path> = taken.keys().map(PathBuf::as_path).collect();
-    app.authorize_set_take_over(list, &replaced)
-        .map_err(|rejection| {
-            failure(
-                "drawings_replace_declined",
-                format!(
-                    "{} The set listed in {} was not taken over and nothing was written; export to another path, or ask the user again.",
-                    rejection.reason_text(),
-                    list.display()
-                ),
-                json!({"path": list.display().to_string(), "files": replaced.len()}),
-            )
-        })
-        .err()
+    let files: Vec<PathBuf> = taken.keys().cloned().collect();
+    let details = json!({"path": list.display().to_string(), "files": files.len()});
+    let replacing = Replacing::Set {
+        list: list.to_path_buf(),
+        files,
+    };
+    match app.client_replace_consent(replacing) {
+        Consent::Agreed => None,
+        Consent::Asking => Some(asking(
+            format!("The set listed in {} is not taken over yet", list.display()),
+            details,
+        )),
+        Consent::Declined(reason) => Some(failure(
+            "drawings_replace_declined",
+            format!(
+                "{reason} The set listed in {} was not taken over and nothing was written; export to another path, or ask the user again.",
+                list.display()
+            ),
+            details,
+        )),
+    }
+}
+
+/// The answer to a replace the window now asks the user about: `what` is not
+/// done yet.
+fn asking(what: String, mut details: Value) -> &'static str {
+    let minutes = ANSWER_HOLDS.as_secs() / 60;
+    details["asked_in_window"] = json!(true);
+    details["answer_holds_minutes"] = json!(minutes);
+    failure(
+        "awaiting_user_confirmation",
+        format!(
+            "{what}: the window now asks the user whether to, and nothing was written. Tell the user to answer in the Kečup window, then send the same export again within {minutes} minutes; their answer holds for the file as it is now."
+        ),
+        details,
+    )
 }
 
 /// The export transaction's own reason within `error`.
@@ -628,6 +672,46 @@ fn storey_problem(problem: StoreyTableProblem) -> Value {
     }
 }
 
+/// The field and sheet index of the first sheet number, title or view caption
+/// holding a control character. Each is one line of the title block or of a
+/// DXF/DWG TEXT, so a line break among them is refused (review 2026-11-27 LBL-1).
+fn label_with_control(
+    numbers: &[String],
+    titles: &[String],
+    view_titles: &[Vec<String>],
+) -> Option<(&'static str, usize)> {
+    let control = |value: &String| value.chars().any(char::is_control);
+    let single = |field, values: &[String]| Some((field, values.iter().position(control)?));
+    single("sheet_numbers", numbers)
+        .or_else(|| single("sheet_titles", titles))
+        .or_else(|| {
+            let index = view_titles
+                .iter()
+                .position(|captions| captions.iter().any(control))?;
+            Some(("sheet_view_titles", index))
+        })
+}
+
+/// The number, title and view captions of each sheet a client names, in the set's order.
+fn sheet_labels(
+    numbers: Vec<String>,
+    titles: Vec<String>,
+    view_titles: Vec<Vec<String>>,
+) -> Vec<SheetLabel> {
+    let count = numbers.len().max(titles.len()).max(view_titles.len());
+    let mut labels = vec![SheetLabel::default(); count];
+    for (label, number) in labels.iter_mut().zip(numbers) {
+        label.number = number;
+    }
+    for (label, title) in labels.iter_mut().zip(titles) {
+        label.title = title;
+    }
+    for (label, captions) in labels.iter_mut().zip(view_titles) {
+        label.view_titles = captions;
+    }
+    labels
+}
+
 /// The table of storeys as an answer names it, and where its storeys came from.
 fn storeys_answer(settings: &SheetSettings) -> Value {
     if settings.storeys.is_empty() {
@@ -661,15 +745,30 @@ pub(super) fn start_export(
         zero_altitude_mm,
         north_deg,
         revisions,
+        sheet_numbers,
+        sheet_titles,
+        sheet_view_titles,
     }) = request
     else {
         return Err("invalid_request");
     };
     LiveBridge::guard(app, &expected)?;
     LiveBridge::available(app, ui_busy)?;
+    if let Some((field, index)) =
+        label_with_control(&sheet_numbers, &sheet_titles, &sheet_view_titles)
+    {
+        return Err(failure(
+            "invalid_params",
+            format!(
+                "{field} are one line each, without a line break, tab or other control character."
+            ),
+            json!({"field": field, "index": index}),
+        ));
+    }
     let request = SheetRequest {
         plan_only,
         scale: drawing_scale.map(sheet_scale).transpose()?,
+        labels: sheet_labels(sheet_numbers, sheet_titles, sheet_view_titles),
     };
     let path = path.as_str();
     let target = Path::new(path);
@@ -895,6 +994,9 @@ pub(super) fn finish_export(
                 "views": sheet.views,
                 "annotations": sheet.annotations,
                 "underlay_lines": sheet.underlay_lines,
+                "underlay_images": sheet.underlay_images,
+                "underlay_images_left_out": sheet.underlay_images_left_out,
+                "situation": sheet.situation,
                 "path": file.map(|file| file.display().to_string()),
             })
         })
@@ -917,6 +1019,7 @@ pub(super) fn finish_export(
         "sheets": sheets,
         "annotations": set.annotations(),
         "printed_as_question_mark": set.printed_as_question_mark(),
+        "underlay_images_left_out": set.underlay_images_left_out(),
         "format_setting": settings.format.map_or("auto", SheetFormat::name),
         "sheet_language": settings.language.map_or("auto", SheetLanguage::code),
         "zero_level_mm": settings.zero_level_mm.map_or(json!("auto"), |height| json!(height)),
@@ -1042,6 +1145,21 @@ pub(super) fn export_failed(error: ProjectDrawingsError) -> &'static str {
             ),
             json!({"underlay": name}),
         ),
+        ProjectDrawingsError::UnderlayImage(name, cause) => {
+            record_rejection(
+                &rejected("drawings_unavailable")
+                    .reason(format!(
+                        "The image of underlay {name} cannot be read, so the site plan would leave the orthophoto out."
+                    ))
+                    .fix_hint(
+                        "Hide that underlay or import its image again, then export again."
+                            .to_owned(),
+                    )
+                    .caused_by(cause),
+                json!({"underlay": name}),
+            );
+            "drawings_unavailable"
+        }
         ProjectDrawingsError::Dwg(error) => failed_because("dwg_conversion_failed", error),
         ProjectDrawingsError::SetOfAnotherProject {
             list,
@@ -1108,6 +1226,9 @@ mod tests {
                 zero_altitude_mm: None,
                 north_deg: None,
                 revisions: None,
+                sheet_numbers: Vec::new(),
+                sheet_titles: Vec::new(),
+                sheet_view_titles: Vec::new(),
             }),
             false,
         )
@@ -1187,16 +1308,22 @@ mod tests {
             zero_altitude_mm: None,
             north_deg: None,
             revisions: None,
+            sheet_numbers: Vec::new(),
+            sheet_titles: Vec::new(),
+            sheet_view_titles: Vec::new(),
         });
-        assert_eq!(
-            LiveBridge::export_drawings(&mut app, asked.clone(), false),
-            Err("drawings_replace_declined")
-        );
+        // The window asks once the request is answered (VRAT-8b).
+        let answered = |app: &mut KetchupApp| {
+            assert_eq!(
+                LiveBridge::export_drawings(app, asked.clone(), false),
+                Err("awaiting_user_confirmation")
+            );
+            app.ask_client_replace();
+            LiveBridge::export_drawings(app, asked.clone(), false)
+        };
+        assert_eq!(answered(&mut app), Err("drawings_replace_declined"));
         assert_eq!(std::fs::read(&target).unwrap(), b"user file");
-        assert_eq!(
-            LiveBridge::export_drawings(&mut app, asked, false),
-            Err("drawings_unavailable")
-        );
+        assert_eq!(answered(&mut app), Err("drawings_unavailable"));
         assert_eq!(probe.high_risk_prompts().len(), 2);
         assert_eq!(std::fs::read(&target).unwrap(), b"user file");
         assert_eq!(app.stored_sheet_settings().unwrap(), before);

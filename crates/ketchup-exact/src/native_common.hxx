@@ -196,9 +196,20 @@ struct NativeOperationResult::Impl {
   std::vector<HistoryRecord> history;
   std::vector<EdgeHistoryRecord> edge_history;
   std::vector<RejectedShapeRecord> rejected;
+  // Shapes of an imported part kept only after a repair, the reason of each
+  // saying what was wrong and what was done.
+  std::vector<RejectedShapeRecord> repaired;
 };
 
 std::uint32_t count_subshapes(const TopoDS_Shape& shape, TopAbs_ShapeEnum kind);
+
+// Repair of broken imported parts (native_repair.cc, #2985 SI-4).
+std::uint32_t free_edge_count(const TopoDS_Shape& shape);
+std::uint32_t open_solid_edges(const TopoDS_Shape& shape);
+TopoDS_Shape sewn(const TopoDS_Shape& shape, std::uint32_t& joined);
+TopoDS_Shape repaired_shape(const TopoDS_Shape& shape, const std::string& defect,
+                            std::string (*defect_of)(const TopoDS_Shape&), std::string& repair,
+                            std::string& still);
 
 // The faces and edges of one finished shape by ordinal (TopExp::MapShapes
 // order), each mapped once, when first asked. An operation makes one index of
@@ -262,6 +273,10 @@ double largest_fitting_finish(
 std::string largest_fit_hint(double largest, bool fillet);
 
 NativeFaceEvidence inspect_face(const TopoDS_Face& face, std::uint32_t ordinal);
+
+// The box BRepBndLib::AddOptimal(shape, box, false, false) gives, its faces
+// boxed side by side.
+Bnd_Box optimal_bounds(const TopoDS_Shape& shape);
 
 NativeEdgeEvidence inspect_edge(const TopoDS_Edge& edge, std::uint32_t ordinal);
 

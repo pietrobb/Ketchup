@@ -24,6 +24,8 @@ pub(super) struct BatchEdit {
     pub(super) production_anchors: BTreeMap<InstancePath, Option<Vec<DefinitionId>>>,
     /// Coded paths a command made resolve to other definitions.
     pub(super) rebound_production_paths: BTreeSet<InstancePath>,
+    /// Features whose kind a command checked, with the linear tolerance it checked them in.
+    pub(super) checked_features: Vec<(Arc<Feature>, f64)>,
 }
 
 impl BatchEdit {
@@ -206,6 +208,7 @@ mod tests {
             previous_evaluation: None,
             production_anchors: BTreeMap::new(),
             rebound_production_paths: BTreeSet::new(),
+            checked_features: Vec::new(),
         };
         let tag = CanonicalCommand::DeleteTag { id: TagId(1) };
         let recipe = CanonicalCommand::ClearAssemblyRecipe;

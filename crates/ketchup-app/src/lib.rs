@@ -57,7 +57,7 @@ use ketchup_manufacturing::blender_export::{MeshGlbInstance, model_glb_export};
 use ketchup_manufacturing::dxf_export::export_visible_plan_dxf;
 use ketchup_manufacturing::fabrication::{
     BtlxExportOptions, BtlxProfileProcessingRequest, GeneralFabricationProjection,
-    project_general_fabrication,
+    project_general_fabrication, project_production_scope_fabrication,
 };
 use ketchup_manufacturing::three_mf_export::{MeshThreeMfInstance, model_three_mf_export};
 use ketchup_model::cam::{CamPlanId, CamPostprocessorDialect};
@@ -90,7 +90,7 @@ use ketchup_model::import::{
     DxfImportOptions, IgesXdeImportEvidence, ImportDiagnosticSeverity, ImportFormat,
     ImportLengthUnit, ImportUnitAuthority, ImportUnitDecision, ParsedDxf, ParsedSketchupScene,
     ParsedStlMesh, StepXdeImportEvidence, inspect_dxf, parse_stl, plan_dxf_import,
-    plan_iges_xde_import, plan_step_xde_import, plan_stl_import,
+    plan_iges_xde_import, plan_parsed_stl_import, plan_step_xde_import,
 };
 #[cfg(test)]
 use ketchup_model::import::{
@@ -139,7 +139,7 @@ use export_bundle::{
 };
 mod import_source;
 mod migration_review;
-use import_source::{ImportError, ImportFailure, ImportSourcePlan, read_import_source};
+use import_source::{ImportError, ImportFailure, ImportKind, ImportSourcePlan, read_import_source};
 mod face_offset_preview;
 mod keymap;
 pub mod language;
@@ -846,13 +846,6 @@ struct ProjectedFace {
     out_of_context: bool,
 }
 
-struct ProjectedEdge {
-    selection: SelectionId,
-    points: [Pos2; 2],
-    depth: f64,
-    dominant_axis: Option<Axis>,
-}
-
 fn definition_mesh_body(snapshot: &Snapshot, definition_id: DefinitionId) -> Option<&MeshBodySpec> {
     snapshot
         .definition(definition_id)?
@@ -902,7 +895,6 @@ struct ArcGeometry {
     center: Vec3,
     clockwise: bool,
 }
-
 type ExactArcProfileGeometry = ([f64; 2], [f64; 2], [f64; 2], bool);
 pub type LoftPreviewParameters = (Vec<(FeatureId, f64)>, [[f64; 3]; 2]);
 
@@ -990,6 +982,7 @@ pub enum AppCommand {
     ReviewLocalPdm,
     ExportHundeggerBtlx,
     ExportWorkshopPackage,
+    ExportShaperOrigin,
     Select,
     Line,
     Rectangle,
@@ -1163,7 +1156,7 @@ struct InteractionProjectionCache {
     proxies: ketchup_interaction::InteractionScene,
     render_boxes: std::cell::OnceCell<Vec<RenderBox>>,
     frame_bounds: std::cell::OnceCell<Vec<(Vec3, Vec3)>>,
-    snap_geometry: std::cell::OnceCell<scene_snapping::SceneSnapGeometry>,
+    snap_geometry: scene_snapping::SnapGeometrySlot,
 }
 
 /// A value typed while the program or an exact solid was still being

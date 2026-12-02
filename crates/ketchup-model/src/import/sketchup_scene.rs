@@ -21,8 +21,9 @@ pub const SKETCHUP_SCENE_PARSER_ID: &str = "ketchup-sketchup-scene";
 pub const SKETCHUP_SCENE_PARSER_VERSION: &str = "1";
 const MAX_DEFINITIONS: usize = 128;
 const MAX_INSTANCES: usize = 512;
-const MAX_TOTAL_VERTICES: usize = 200_000;
-const MAX_TOTAL_TRIANGLES: usize = 400_000;
+/// What one scene stores: two of the largest meshes.
+const MAX_TOTAL_VERTICES: usize = 2 * limits::MESH_VERTICES;
+const MAX_TOTAL_TRIANGLES: usize = 2 * limits::MESH_TRIANGLES;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParsedSketchupScene {
@@ -316,16 +317,17 @@ impl std::error::Error for SketchupSceneImportError {}
 
 fn classify_json_error(error: &serde_json::Error) -> SketchupSceneImportError {
     let message = error.to_string();
+    let over = |limit: usize| message.contains(&format!("bounded array exceeds limit {limit}"));
     if message.contains("too many definitions") {
         SketchupSceneImportError::TooManyDefinitions
-    } else if message.contains("bounded array exceeds limit 512") {
+    } else if over(MAX_INSTANCES) {
         SketchupSceneImportError::TooManyInstances
-    } else if message.contains("bounded array exceeds limit 100000")
+    } else if over(limits::MESH_VERTICES)
         || message.contains("too many vertices")
         || message.contains("too many total vertices")
     {
         SketchupSceneImportError::TooManyVertices
-    } else if message.contains("bounded array exceeds limit 200000")
+    } else if over(limits::MESH_TRIANGLES)
         || message.contains("too many triangles")
         || message.contains("too many total triangles")
     {

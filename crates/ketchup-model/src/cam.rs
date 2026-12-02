@@ -23,7 +23,7 @@ const MAX_RPM: u32 = 200_000;
 const MAX_FEED_MM_PER_MIN: f64 = 1.0e6;
 const MAX_CAM_OPERATIONS: usize = 1_024;
 /// Most motions one toolpath holds.
-const MAX_CAM_MOTIONS: usize = 100_000;
+pub(crate) const MAX_CAM_MOTIONS: usize = 100_000;
 const MAX_PATH_SEGMENTS: usize = 4_096;
 const MAX_DRILL_POINTS: usize = 4_096;
 const GEOMETRY_TOLERANCE_MM: f64 = ROUNDING;
@@ -568,6 +568,9 @@ pub enum CamPlannerError {
     UnsupportedTool,
     UnsupportedRegion,
     UnsupportedHole,
+    /// A pocket's lanes meet so many walls and islands that planning them would
+    /// take needlessly long, past about a second (R1127-CAM-1).
+    PocketTooFine,
     /// A blind hole's floor is the drill's point; this drill's is not the floor's: the
     /// operation and the hole's centre ([`place_mm`]).
     DrillPointDoesNotFitFloor {
@@ -607,6 +610,10 @@ impl std::fmt::Display for CamPlannerError {
             Self::UnsupportedHole => formatter.write_str(
                 "CAM hole is not a straight round hole along the setup Z axis, \
                  or the drill is not its diameter",
+            ),
+            Self::PocketTooFine => formatter.write_str(
+                "CAM pocket stepover is so fine for its walls and islands that planning \
+                 it would take needlessly long: raise the stepover ratio or split the pocket",
             ),
             Self::DrillPointDoesNotFitFloor { operation, center } => write!(
                 formatter,

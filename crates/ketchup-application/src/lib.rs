@@ -13,6 +13,7 @@ pub mod draft_analysis;
 mod drill_holes;
 pub mod evaluation;
 pub mod fea_workflow;
+mod gravity_program_joints;
 mod group_connectivity;
 pub mod mass_properties;
 pub mod measurement;
@@ -80,6 +81,7 @@ pub use rule_program::{
     plan_rule_program, plan_rule_program_cancellable, plan_rule_program_from,
     plan_rule_program_reading,
 };
+pub use worker_pool::on_pooled_worker;
 
 mod session;
 pub use plugin::PluginApplyError;

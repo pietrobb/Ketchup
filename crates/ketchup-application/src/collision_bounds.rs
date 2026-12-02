@@ -3,14 +3,19 @@ use ketchup_model::document::{
     DefinitionId, FeatureId, FeatureKind, ImportedExactBodySpec, Snapshot,
 };
 use ketchup_model::exact_brep_graph::{
-    ExactBRepGraph, ExactBRepOperation, ExactBRepPlanarGeometry, ExactBRepPlanarLoop,
-    ExactBRepPlanarSegment, ExactBRepProfileId, ExactBRepSpatialPath, ExactBRepSpatialPathSegment,
+    ExactBRepChamferMode, ExactBRepGraph, ExactBRepNodeId, ExactBRepOperation,
+    ExactBRepPlanarGeometry, ExactBRepPlanarLoop, ExactBRepPlanarSegment, ExactBRepProfileId,
+    ExactBRepSpatialPath, ExactBRepSpatialPathSegment,
 };
 use std::collections::BTreeMap;
 
 /// A profile's position in the graph's profiles and in every per-profile list.
 fn profile_index(profile: ExactBRepProfileId) -> usize {
     profile.0 as usize
+}
+
+fn node_index(node: ExactBRepNodeId) -> usize {
+    node.0 as usize
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -185,7 +190,40 @@ fn supported_operation(operation: &ExactBRepOperation) -> bool {
             | ExactBRepOperation::Boolean { .. }
             | ExactBRepOperation::Revolve { .. }
             | ExactBRepOperation::SpatialSweep { .. }
+            | ExactBRepOperation::EdgeFinish { .. }
     )
+}
+
+/// How far a fillet or chamfer may reach past its target's box: a chamfer
+/// face joins two points of the target's faces, so it stays inside the box;
+/// a fillet lies on balls of its radius that touch the target's faces, so
+/// within twice its largest radius of them.
+fn finish_reach(operation: &ExactBRepOperation) -> Option<f64> {
+    let ExactBRepOperation::EdgeFinish {
+        amount_bits,
+        fillet_radius_stations,
+        chamfer_mode,
+        ..
+    } = operation
+    else {
+        return None;
+    };
+    let second = match chamfer_mode {
+        ExactBRepChamferMode::TwoDistance {
+            second_distance_bits,
+        } => Some(*second_distance_bits),
+        ExactBRepChamferMode::Symmetric | ExactBRepChamferMode::DistanceAngle { .. } => None,
+    };
+    let reach = fillet_radius_stations
+        .iter()
+        .map(|station| station.radius_bits)
+        .chain([*amount_bits])
+        .chain(second)
+        .map(f64::from_bits)
+        .try_fold(0.0_f64, |reach, length| {
+            (length.is_finite() && length >= 0.0).then(|| reach.max(length))
+        })?;
+    Some(2.0 * reach * (1.0 + ROUNDING))
 }
 
 pub(super) fn certified_bounds(graph: &ExactBRepGraph) -> Option<Bounds> {
@@ -197,7 +235,8 @@ pub(super) fn certified_bounds(graph: &ExactBRepGraph) -> Option<Bounds> {
         return None;
     }
     // This API validates the entire graph. Its envelopes alone are NOT safe for
-    // every operation: in particular Shell/EdgeFinish/FaceOffset may grow solids.
+    // every operation: Shell/FaceOffset may grow solids, and an EdgeFinish
+    // keeps its target's envelope, so its reach is added below.
     let bounds = graph.producer_bounds_mm().ok()??;
     let scales = graph
         .profiles
@@ -255,17 +294,22 @@ pub(super) fn certified_bounds(graph: &ExactBRepGraph) -> Option<Bounds> {
                     (spatial_path_reach(path)? + 2.0 * scale).max(1.0) * (1.0 + ROUNDING);
                 (magnitude, swept_error(magnitude, slack)?)
             }
-            ExactBRepOperation::ProfileCut { target, .. } => errors[target.0 as usize],
+            ExactBRepOperation::ProfileCut { target, .. } => errors[node_index(*target)],
+            ExactBRepOperation::EdgeFinish { target, .. } => {
+                let (magnitude, error) = errors[node_index(*target)];
+                let reach = finish_reach(&node.operation)?;
+                ((magnitude + reach) * (1.0 + ROUNDING), error + reach)
+            }
             ExactBRepOperation::Boolean { target, tool, .. } => {
-                let l = errors[target.0 as usize];
-                let r = errors[tool.0 as usize];
+                let l = errors[node_index(*target)];
+                let r = errors[node_index(*tool)];
                 (l.0.max(r.0), l.1.max(r.1))
             }
             ExactBRepOperation::RigidTransform {
                 target,
                 matrix_bits,
             } => {
-                let (magnitude, error) = errors[target.0 as usize];
+                let (magnitude, error) = errors[node_index(*target)];
                 affine_scale(matrix_bits.map(f64::from_bits), magnitude, error)?
             }
             // Reject the entire certification, including unsupported ancestors
@@ -464,6 +508,75 @@ mod tests {
             assert!(!world(bounds, 0.0).separated(world(bounds, offset)));
         }
         assert!(world(bounds, 0.0).separated(world(bounds, 10.0 + 4.0 * epsilon)));
+    }
+
+    /// The 10 mm square board with the edges of its top face finished.
+    fn finished(kind: EdgeFinishKind, amount: f64) -> ExactBRepGraph {
+        let points = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+        let length = |value: f64| Dimension::new(value.to_string(), value).unwrap();
+        let mut document = DocumentStore::new();
+        document
+            .apply_batch(&CommandBatch::new(vec![
+                CanonicalCommand::CreateDefinition {
+                    id: DefinitionId(1),
+                    name: "Part".into(),
+                },
+                CanonicalCommand::CreateFeature {
+                    id: FeatureId(1),
+                    definition_id: DefinitionId(1),
+                    name: "Profile".into(),
+                    kind: FeatureKind::polygon(&points),
+                },
+                CanonicalCommand::CreateFeature {
+                    id: FeatureId(2),
+                    definition_id: DefinitionId(1),
+                    name: "Solid".into(),
+                    kind: FeatureKind::extrusion(FeatureId(1), length(10.0)),
+                },
+                CanonicalCommand::CreateFeature {
+                    id: FeatureId(3),
+                    definition_id: DefinitionId(1),
+                    name: "Finish".into(),
+                    kind: FeatureKind::EdgeFinish {
+                        target: FeatureId(2),
+                        edges: vec![EdgeRef::Named(ProfileEdgeReference {
+                            first: ProfileFaceReference::End,
+                            second: ProfileFaceReference::Start,
+                        })],
+                        kind,
+                        amount: length(amount),
+                        fillet_radius_stations: Vec::new(),
+                        chamfer_mode: ChamferMode::Symmetric,
+                        chamfer_edge_sides: Vec::new(),
+                    },
+                },
+            ]))
+            .unwrap();
+        ExactBRepGraph::from_snapshot(&document.current(), DefinitionId(1), FeatureId(3)).unwrap()
+    }
+
+    // Rounded or bevelled boards (a worktop's corners) were paired with every
+    // body of the model, so a 20-part kitchen ran 186 exact checks and its
+    // shop exports ran out of time. A chamfer face joins two points of the
+    // target's faces, so it stays in the target's box; a fillet lies on balls
+    // of its radius touching those faces, so within twice the radius of it.
+    #[test]
+    fn a_filleted_or_chamfered_solid_is_bounded_by_its_target_grown_by_twice_the_finish() {
+        let plain = certified_bounds(&square()).unwrap().coordinates();
+        for (graph, reach) in [
+            (finished(EdgeFinishKind::Fillet, 2.0), 2.0),
+            (finished(EdgeFinishKind::Chamfer, 2.5), 2.5),
+        ] {
+            let bounds = certified_bounds(&graph).expect("a finished solid has bounds");
+            let [lower, upper] = bounds.coordinates();
+            for axis in 0..3 {
+                assert!(lower[axis] <= plain[0][axis] - 2.0 * reach);
+                assert!(upper[axis] >= plain[1][axis] + 2.0 * reach);
+                assert!(lower[axis] > plain[0][axis] - 2.0 * reach - 1e-6);
+            }
+            assert!(world(bounds, 0.0).separated(world(bounds, 10.0 + 4.0 * reach + 1e-3)));
+            assert!(!world(bounds, 0.0).separated(world(bounds, 10.0 + 4.0 * reach)));
+        }
     }
 
     #[test]

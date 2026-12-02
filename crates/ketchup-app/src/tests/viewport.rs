@@ -532,11 +532,23 @@ fn repeated_large_scene_picks_reuse_revision_bound_spatial_indices() {
     let pointer = app.project(Vec3::new(50.0, 30.0, 20.0), rect);
 
     assert!(app.exact_pick_at_screen(pointer, rect).is_some());
-    let cache_ptrs = app.interaction_projection_cache_ptrs().unwrap();
+    let cache_ptrs = interaction_projection_cache_ptrs(&app).unwrap();
     for _ in 0..480 {
         assert!(app.exact_pick_at_screen(pointer, rect).is_some());
-        assert_eq!(app.interaction_projection_cache_ptrs(), Some(cache_ptrs));
+        assert_eq!(interaction_projection_cache_ptrs(&app), Some(cache_ptrs));
     }
+}
+
+fn interaction_projection_cache_ptrs(
+    app: &KetchupApp,
+) -> Option<(*const (), *const (), *const ())> {
+    let cache = app.hover.projection_cache.borrow();
+    let cache = cache.as_ref()?;
+    Some((
+        std::ptr::from_ref(&cache.exact).cast(),
+        std::ptr::from_ref(&cache.mesh).cast(),
+        std::ptr::from_ref(&cache.boxes).cast(),
+    ))
 }
 
 #[test]

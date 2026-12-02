@@ -18,10 +18,11 @@ use crate::title_block::{
     SheetFormat, StoreyLevels, TITLE_BLOCK_MM, TitleValueDoesNotFit, drawing_area,
 };
 use ketchup_geometry::linalg::{Vec3, cross, cross2, dot, dot2, normalize_within, sub};
-use ketchup_model::sheet_pdf::{Anchor, Mark, Page, Stroke};
+use ketchup_model::sheet_pdf::{Anchor, Mark, Page, SheetImage, Stroke};
 use ketchup_model::tolerance::{HIDDEN_LINE_TOUCH_MM, NEGLIGIBLE, ROUNDING};
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 mod annotations;
@@ -33,6 +34,7 @@ mod plan_overlap;
 mod section_marks;
 mod set;
 mod shop;
+mod situation;
 mod storey_table;
 mod table;
 mod threads;
@@ -46,10 +48,13 @@ pub use cutting::{CuttingPiece, CuttingSheet, CuttingStock, CuttingSummary};
 use ketchup_model::annotation::Annotation;
 pub use openings::{DrawingOpening, OpeningSchedule, ScheduleRow};
 pub use set::{
-    DrawingSet, DrawingSetOptions, PlanSheet, SetSheet, SheetKind, SheetTitles, drawing_set,
-    drawing_set_until,
+    DrawingSet, DrawingSetOptions, PlanSheet, SetSheet, SheetKind, SheetLabel, SheetTitles,
+    drawing_set, drawing_set_until,
 };
 pub use shop::{ShopDrawings, ShopPosition, ShopSheet, ShopSummary};
+pub use situation::{
+    SITUATION_SCALES, SituationCross, SituationSheet, SituationSummary, UnderlayImage,
+};
 pub use storey_table::{
     MAX_BUILD_UP_MM, ModelFloors, NEAR_FLOOR_MM, StoreyTableError, StoreyTableProblem,
     sheet_numbers,
@@ -88,6 +93,8 @@ pub enum ProjectView {
     Right,
     /// A shop drawing: its parts seen square on, along their own z.
     Shop,
+    /// The site plan: the model from above on its underlay, with grid crosses.
+    Situation,
 }
 
 impl ProjectView {
@@ -501,6 +508,15 @@ enum Item {
     },
 }
 
+/// An image underlay as a view lays it: its name, its pixels (none in a DXF or
+/// DWG set, which leaves it out) and its upper-left, upper-right and lower-left
+/// corners in view millimetres.
+struct LaidImage {
+    name: String,
+    image: Option<Arc<SheetImage>>,
+    corners: [[f64; 2]; 3],
+}
+
 struct DrawnView {
     view: ProjectView,
     /// The frame it was projected in: a plan's right and up give its world axes.
@@ -519,6 +535,8 @@ struct DrawnView {
     annotations: Option<PlanAnnotations>,
     /// The underlay lines a plan draws beneath the model, cut at its extent.
     underlay: Vec<[[f64; 2]; 2]>,
+    /// The image underlays a site plan or a plan lays beneath everything.
+    images: Vec<LaidImage>,
     /// Boxed marks where they stand: the windows and doors a plan shows, the
     /// position numbers of a shop drawing.
     marks: Vec<([f64; 2], String)>,
@@ -530,6 +548,8 @@ struct DrawnView {
     facing: Option<CompassSide>,
     /// Where the sections cut a plan of the whole set.
     sections: Vec<section_marks::SectionMark>,
+    /// The grid crosses of a site plan.
+    grid: Vec<situation::GridCross>,
     cut_at_mm: Option<f64>,
 }
 
@@ -557,6 +577,39 @@ impl DrawnView {
                 clip_to_box(frame.project(*a), frame.project(*b), self.min, self.max)
             })
             .collect();
+    }
+
+    /// Lays the `images` beneath this view, those that reach into what it draws.
+    fn lay_images(&mut self, frame: &ViewFrame, images: &[situation::UnderlayImage]) {
+        if !self.min[0].is_finite() {
+            return;
+        }
+        self.images = images
+            .iter()
+            .map(|image| (image, image.corners.map(|corner| frame.project(corner))))
+            .filter(|(_, [upper_left, upper_right, lower_left])| {
+                let lower_right =
+                    [0, 1].map(|axis| upper_right[axis] + lower_left[axis] - upper_left[axis]);
+                let corners = [*upper_left, *upper_right, *lower_left, lower_right];
+                (0..2).all(|axis| {
+                    corners.iter().any(|corner| corner[axis] >= self.min[axis])
+                        && corners.iter().any(|corner| corner[axis] <= self.max[axis])
+                })
+            })
+            .map(|(image, corners)| LaidImage {
+                name: image.name.clone(),
+                image: image.image.clone(),
+                corners,
+            })
+            .collect();
+    }
+
+    /// The names of the image underlays this view lays, with whether it prints
+    /// their pixels.
+    fn laid_images(&self) -> impl Iterator<Item = (&str, bool)> {
+        self.images
+            .iter()
+            .map(|laid| (laid.name.as_str(), laid.image.is_some()))
     }
 
     /// Marks the windows and doors standing at `points` in this view.
@@ -687,11 +740,13 @@ fn draw_view(
         solids: min[0].is_finite().then_some((min, max)),
         annotations: None,
         underlay: Vec::new(),
+        images: Vec::new(),
         marks: Vec::new(),
         levels: Vec::new(),
         north: None,
         facing: None,
         sections: Vec::new(),
+        grid: Vec::new(),
         // `cut` is measured along the depth direction, which is ±1 on the
         // world axis the plane is normal to: divide to get that coordinate.
         cut_at_mm: frame.cut.map(|cut| {
@@ -814,11 +869,18 @@ const UNDER_SHARE_OF_TOP: f64 = 0.25;
 /// floor of a basement is a storey below (not a tolerance: a depth, review
 /// 2026-11-06 P3).
 const SUNKEN_GROUND_FLOOR_MM: f64 = 1000.0;
+/// The step the upward levels are found to (not a tolerance: a level is
+/// the whole millimetre its faces round to).
+const LEVEL_STEP_MM: f64 = 1.0;
 /// The widest joint between the strips of one floor, a deck of
 /// planks laid apart (not a tolerance: a gap, review 2026-11-06 P3).
 const FACE_JOINT_MM: f64 = 20.0;
 /// Room around a view for its dimensions and title, in page millimetres.
 const VIEW_PAD_MM: f64 = 22.0;
+/// How far below a view its overall width is drawn, and its title below that.
+const DIMENSION_GAP_MM: f64 = 8.0;
+/// The paper a view draws on below itself: its overall width and its title.
+const BELOW_VIEW_MM: f64 = 2.0 * DIMENSION_GAP_MM + VIEW_TITLE_MM;
 pub const SCALES: [u32; 10] = [10, 20, 25, 50, 75, 100, 200, 250, 500, 1000];
 
 // not a tolerance: the pen width of a visible edge on the sheet.
@@ -851,33 +913,92 @@ fn choose_scale(sheet: &SheetViews, format: SheetFormat) -> Option<u32> {
 
 /// Whether every row fits the drawing area of `format` at 1:`scale`.
 fn fits(SheetViews { views, rows }: &SheetViews, format: SheetFormat, scale: u32) -> bool {
-    let [[left, top], [right, bottom]] = drawing_area(format);
-    let usable_width = right - left;
-    let usable_height = bottom - top - TITLE_BLOCK_MM[1];
-    let scale = f64::from(scale);
-    let widths_fit = rows.iter().all(|row| {
-        row.iter()
-            .map(|index| extent(&views[*index])[0] / scale + 2.0 * VIEW_PAD_MM)
-            .sum::<f64>()
-            <= usable_width
-    });
-    let height = rows
-        .iter()
-        .map(|row| {
-            row.iter()
-                .map(|index| extent(&views[*index])[1] / scale + 2.0 * VIEW_PAD_MM)
-                .fold(0.0, f64::max)
-        })
-        .sum::<f64>();
-    widths_fit && height <= usable_height
+    rows_fit(views, rows, format, scale)
 }
 
-/// The scale of the requested format, or of the smallest format that holds the
-/// views at `preferred` or finer (A0 at whatever fits when none does).
+/// Whether `rows` of `views` fit the drawing area of `format` above its title block at
+/// 1:`scale`: each across, each view with its pad on both sides, and all down, each its
+/// tallest view with its pad above and below, the last only down to what it draws
+/// beneath its views, as all its pad below keeps from is a next row (Vratimov VRAT-9).
+fn rows_fit(views: &[DrawnView], rows: &[Vec<usize>], format: SheetFormat, scale: u32) -> bool {
+    let [[left, top], [right, bottom]] = drawing_area(format);
+    let scale = f64::from(scale);
+    let size =
+        |index: &usize, axis: usize| extent(&views[*index])[axis] / scale + 2.0 * VIEW_PAD_MM;
+    let widths_fit = rows
+        .iter()
+        .all(|row| row.iter().map(|index| size(index, 0)).sum::<f64>() <= right - left);
+    let height = rows
+        .iter()
+        .map(|row| row.iter().map(|index| size(index, 1)).fold(0.0, f64::max))
+        .sum::<f64>();
+    let spare_below = if rows.is_empty() {
+        0.0
+    } else {
+        1.5 * VIEW_PAD_MM - BELOW_VIEW_MM
+    };
+    widths_fit && height - spare_below <= bottom - top - TITLE_BLOCK_MM[1]
+}
+
+/// `rows` with each broken where it runs past the width of `format` at 1:`scale`: as
+/// many of its views on a line as fit, one at least.
+fn wrapped_rows(
+    views: &[DrawnView],
+    rows: &[Vec<usize>],
+    format: SheetFormat,
+    scale: u32,
+) -> Vec<Vec<usize>> {
+    let mut wrapped = Vec::new();
+    for row in rows {
+        let mut line: Vec<usize> = Vec::new();
+        for &index in row {
+            line.push(index);
+            if line.len() > 1 && !rows_fit(views, &[line.clone()], format, scale) {
+                line.pop();
+                wrapped.push(std::mem::replace(&mut line, vec![index]));
+            }
+        }
+        wrapped.extend((!line.is_empty()).then_some(line));
+    }
+    wrapped
+}
+
+/// The rows of `sheet` wrapped to `format` at 1:`scale` ([`wrapped_rows`]) and parted
+/// onto as few sheets of it as hold them, top to bottom; `None` when a row alone does
+/// not fit.
+fn paged_rows(sheet: &SheetViews, format: SheetFormat, scale: u32) -> Option<Vec<Vec<Vec<usize>>>> {
+    let views = &sheet.views;
+    let mut pages = Vec::new();
+    let mut page: Vec<Vec<usize>> = Vec::new();
+    for row in wrapped_rows(views, &sheet.rows, format, scale) {
+        let mut longer = page.clone();
+        longer.push(row.clone());
+        if rows_fit(views, &longer, format, scale) {
+            page = longer;
+        } else if rows_fit(views, std::slice::from_ref(&row), format, scale) {
+            pages.push(std::mem::replace(&mut page, vec![row]));
+        } else {
+            return None;
+        }
+    }
+    pages.extend((!page.is_empty()).then_some(page));
+    Some(pages)
+}
+
+/// The scale of the requested format, its rows wrapped where they run past it, or of
+/// the smallest format that holds the views at `preferred` or finer (A0 at whatever
+/// fits when none does).
 fn choose_layout_scale(sheet: &SheetViews, requested: Option<SheetFormat>, preferred: u32) -> u32 {
     let coarsest = SCALES[SCALES.len() - 1];
     if let Some(format) = requested {
-        return choose_scale(sheet, format).unwrap_or(coarsest);
+        let views = &sheet.views;
+        return SCALES
+            .into_iter()
+            .find(|scale| {
+                let rows = wrapped_rows(views, &sheet.rows, format, *scale);
+                rows_fit(views, &rows, format, *scale)
+            })
+            .unwrap_or(coarsest);
     }
     SheetFormat::ALL
         .into_iter()
@@ -1239,16 +1360,36 @@ fn marked_floor_levels(solids: &[DrawingSolid], stop: &AtomicBool) -> Option<Vec
 /// model with no floor (review 2026-11-04 MF-141).
 #[must_use]
 pub fn ground_floor<'a>(solids: impl IntoIterator<Item = &'a DrawingSolid>) -> f64 {
-    ground_floor_of(&floor_levels(solids))
+    let solids = solids.into_iter().collect::<Vec<_>>();
+    let extent = solids
+        .iter()
+        .filter_map(|solid| bounds(std::slice::from_ref(*solid)))
+        .map(|(low, high)| (low[2], high[2]))
+        .reduce(|(low, high), (other_low, other_high)| (low.min(other_low), high.max(other_high)));
+    ground_floor_of(&floor_levels(solids), extent)
 }
 
-/// [`ground_floor`] among `floors`, lowest first: the one nearest z = 0 of
+/// [`ground_floor`] among `floors`, lowest first, of a model from `extent`
+/// (its bottom and its top) when it is known: the one nearest z = 0 of
 /// those less than [`SUNKEN_GROUND_FLOOR_MM`] below it, so a ground floor
 /// modelled 1 mm or 150 mm under z = 0 is still ±0,000, not the floor above
 /// (review 2026-11-06 P3). A floor at or above z = 0 by less than that comes
 /// first, so with the model's origin on the ground a terrace 150 mm below it
-/// is not ±0,000 under a floor at +450 (r23 MF-203).
-fn ground_floor_of(floors: &[f64]) -> f64 {
+/// is not ±0,000 under a floor at +450 (r23 MF-203). The top of a model that
+/// reaches more than that below it is its top, not its ground floor: the
+/// flat crown of a hall on the ground with no floor was ±0,000 and the
+/// ground -9,990 (Vratimov VRAT-11).
+fn ground_floor_of(floors: &[f64], extent: Option<(f64, f64)>) -> f64 {
+    let model_top = |floor: &f64| {
+        extent.is_some_and(|(bottom, top)| {
+            top - floor < LEVEL_STEP_MM && floor - bottom > SUNKEN_GROUND_FLOOR_MM
+        })
+    };
+    let floors = floors
+        .iter()
+        .copied()
+        .filter(|floor| !model_top(floor))
+        .collect::<Vec<_>>();
     floors
         .iter()
         .copied()
@@ -1348,7 +1489,7 @@ fn finished_floors(table: &[StoreyLevels]) -> Vec<f64> {
 /// chosen among its floors as [`ground_floor`] chooses among those found.
 #[must_use]
 pub fn table_ground_floor(table: &[StoreyLevels]) -> f64 {
-    ground_floor_of(&finished_floors(table))
+    ground_floor_of(&finished_floors(table), None)
 }
 
 /// The storeys of a table of storeys, lowest first, each cut `above_floor_mm`

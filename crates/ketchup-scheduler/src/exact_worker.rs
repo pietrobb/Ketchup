@@ -9,8 +9,8 @@ use crate::{
     CamSimulationWireCollision, CamSimulationWireEvidence, CamSimulationWireRequest,
     EXACT_VOLUME_MESH_WIRE_SCHEMA_V1, ExactVolumeMeshWireOptions,
     MAX_EXACT_BREP_GRAPH_IMPORTED_SOURCES, StepAssemblyManifest, StepXdeRejectedPart,
-    StepXdeRejectedShape, StepXdeWorkerEvidence, StepXdeWorkerNode, StepXdeWorkerPart,
-    WorkerExactBRepGraphEdgeEvidence, WorkerExactBRepGraphFaceEvidence, WorkerExactBRepGraphResult,
+    StepXdeWorkerEvidence, StepXdeWorkerNode, StepXdeWorkerPart, WorkerExactBRepGraphEdgeEvidence,
+    WorkerExactBRepGraphFaceEvidence, WorkerExactBRepGraphResult,
     WorkerExactVolumeBoundaryTriangle, WorkerExactVolumeMesh,
 };
 use ketchup_exact::naming::{NamedBoolean, NamedSegment, valid_name};
@@ -64,7 +64,7 @@ mod surfaces;
 
 use failure::{backend_failure, geometry_failure};
 use loft::exact_brep_loft_node;
-use source_document::{SourceDocument, XdeFormat};
+use source_document::{BuiltPart, SourceDocument, XdeFormat};
 use surfaces::{derived_surface, fill_boundary, planar_face};
 
 pub fn run_stdio() {
@@ -2822,13 +2822,13 @@ fn xde_evidence_reply(
     source_byte_len: u64,
     source_unit: &str,
     manifest: ketchup_exact::StepXdeManifest,
-    import_part: impl Fn(u32) -> Result<ExactOpOutput, ketchup_exact::GeometryError>,
+    mut import_part: impl FnMut(u32) -> Result<BuiltPart, WorkerFailure>,
 ) -> WorkerResult {
     let mut parts = Vec::with_capacity(manifest.parts.len());
     let mut rejected_parts = Vec::new();
     let mut first_failure = None;
     for part in manifest.parts {
-        let output = match import_part(part.index) {
+        let output = match import_part(part.index)? {
             Ok(output) => output,
             Err(error) => {
                 rejected_parts.push(StepXdeRejectedPart {
@@ -2854,16 +2854,8 @@ fn xde_evidence_reply(
             bounds_mm: bounds_mm(&output),
             backend: output.backend_fingerprint.to_owned(),
             tolerance: output.tolerance_report.profile.to_owned(),
-            rejected_shapes: output
-                .rejected_shapes
-                .iter()
-                .map(|shape| StepXdeRejectedShape {
-                    ordinal: shape.ordinal,
-                    kind: shape.kind.clone(),
-                    source_entity: shape.source_entity,
-                    reason: shape.reason.clone(),
-                })
-                .collect(),
+            rejected_shapes: output.rejected_shapes.iter().map(Into::into).collect(),
+            repaired_shapes: output.repaired_shapes.iter().map(Into::into).collect(),
         });
     }
     if parts.is_empty()
@@ -2941,7 +2933,7 @@ fn m21_iges_xde_inspection_response(
         .manifest()
         .map_err(|error| backend_failure("inspect_iges_xde", &error.to_string()))?;
     xde_evidence_reply(source, source_byte_len, source_unit, manifest, |index| {
-        document.part(index)
+        read.part(backend, source, XdeFormat::Iges, index, "inspect_iges_xde")
     })
 }
 
@@ -2952,23 +2944,24 @@ fn m21_iges_part_inspection_response(
     part_index: Option<u32>,
 ) -> WorkerResult {
     const OPERATION: &str = "inspect_iges_part";
-    let (raw_unit, output) = match part_index {
+    match part_index {
         Some(index) => {
             let (document, _) = read.get(backend, source, XdeFormat::Iges, OPERATION)?;
-            (document.length_unit_name(), document.part(index))
+            let source_unit = iges_source_unit(document.length_unit_name(), OPERATION)?;
+            let output = read.built_part(backend, source, XdeFormat::Iges, index, OPERATION)?;
+            Ok(import_part_reply(&source.sha256, &output, source_unit))
         }
         None => {
             let copy = verified_iges_copy(source, OPERATION)?;
             let source_path = temp_path(&copy);
-            (
-                backend.iges_length_unit_name(&source_path),
-                backend.import_iges(&source_path),
-            )
+            let source_unit =
+                iges_source_unit(backend.iges_length_unit_name(&source_path), OPERATION)?;
+            let output = backend
+                .import_iges(&source_path)
+                .map_err(|error| geometry_failure(&error))?;
+            Ok(import_part_reply(&source.sha256, &output, source_unit))
         }
-    };
-    let source_unit = iges_source_unit(raw_unit, OPERATION)?;
-    let output = output.map_err(|error| geometry_failure(&error))?;
-    Ok(import_part_reply(&source.sha256, &output, source_unit))
+    }
 }
 
 /// Tessellates an imported body; the receipt repeats its result fingerprint so the
@@ -2976,7 +2969,7 @@ fn m21_iges_part_inspection_response(
 fn imported_mesh_response(
     backend: &ExactBackend,
     source: &SourceFile,
-    output: ExactOpOutput,
+    output: &ExactOpOutput,
     output_path: &Path,
     label: &str,
     operation: &'static str,
@@ -3005,32 +2998,38 @@ fn imported_mesh_response(
     write_display_mesh(
         mesh,
         output_path,
-        &step_import_result_fingerprint(&source.sha256, &output),
+        &step_import_result_fingerprint(&source.sha256, output),
         operation,
     )
 }
 
-/// The body an import request names: XDE part `part_index` of the source read
-/// once for the worker, or without an index the whole file read on its own.
-fn imported_body(
+/// Answers with the body an import request names: XDE part `part_index` of the
+/// source read once for the worker, or without an index the whole file read on
+/// its own.
+fn with_imported_body(
     backend: &ExactBackend,
     read: &mut SourceDocument,
     source: &SourceFile,
     format: XdeFormat,
     part_index: Option<u32>,
     operation: &'static str,
-) -> Result<ExactOpOutput, WorkerFailure> {
+    answer: impl FnOnce(&ExactOpOutput) -> WorkerResult,
+) -> WorkerResult {
     match part_index {
-        Some(index) => read.get(backend, source, format, operation)?.0.part(index),
+        Some(index) => {
+            let output = read.built_part(backend, source, format, index, operation)?;
+            answer(&output)
+        }
         None => {
             let copy = verified_copy(source, format.label(), operation)?;
-            match format {
+            let output = match format {
                 XdeFormat::Step => backend.import_step(&temp_path(&copy)),
                 XdeFormat::Iges => backend.import_iges(&temp_path(&copy)),
             }
+            .map_err(|error| geometry_failure(&error))?;
+            answer(&output)
         }
     }
-    .map_err(|error| geometry_failure(&error))
 }
 
 fn m21_iges_part_mesh_response(
@@ -3040,21 +3039,15 @@ fn m21_iges_part_mesh_response(
     part_index: Option<u32>,
     output_path: &Path,
 ) -> WorkerResult {
-    let output = imported_body(
+    const OPERATION: &str = "tessellate_iges_part";
+    with_imported_body(
         backend,
         read,
         source,
         XdeFormat::Iges,
         part_index,
-        "tessellate_iges_part",
-    )?;
-    imported_mesh_response(
-        backend,
-        source,
-        output,
-        output_path,
-        "IGES",
-        "tessellate_iges_part",
+        OPERATION,
+        |output| imported_mesh_response(backend, source, output, output_path, "IGES", OPERATION),
     )
 }
 
@@ -3229,7 +3222,7 @@ fn m21_step_xde_inspection_response(
         .manifest()
         .map_err(|error| backend_failure("inspect_step_xde", &error.to_string()))?;
     xde_evidence_reply(source, source_byte_len, &source_unit, manifest, |index| {
-        document.part(index)
+        read.part(backend, source, XdeFormat::Step, index, "inspect_step_xde")
     })
 }
 
@@ -3252,25 +3245,23 @@ fn m21_step_part_inspection_response(
     part_index: Option<u32>,
 ) -> WorkerResult {
     const OPERATION: &str = "inspect_step_part";
-    let (source_unit, output) = match part_index {
+    match part_index {
         Some(index) => {
             let (document, _) = read.get(backend, source, XdeFormat::Step, OPERATION)?;
-            (
-                step_document_unit(document, OPERATION)?,
-                document.part(index),
-            )
+            let source_unit = step_document_unit(document, OPERATION)?;
+            let output = read.built_part(backend, source, XdeFormat::Step, index, OPERATION)?;
+            Ok(import_part_reply(&source.sha256, &output, &source_unit))
         }
         None => {
             let copy = verified_step_copy(source, OPERATION)?;
             let source_path = temp_path(&copy);
-            (
-                step_source_unit(backend, &source_path, OPERATION)?,
-                backend.import_step(&source_path),
-            )
+            let source_unit = step_source_unit(backend, &source_path, OPERATION)?;
+            let output = backend
+                .import_step(&source_path)
+                .map_err(|error| geometry_failure(&error))?;
+            Ok(import_part_reply(&source.sha256, &output, &source_unit))
         }
-    };
-    let output = output.map_err(|error| geometry_failure(&error))?;
-    Ok(import_part_reply(&source.sha256, &output, &source_unit))
+    }
 }
 
 fn read_step_output(path: &str, operation: &str) -> Result<Vec<u8>, WorkerFailure> {
@@ -3302,25 +3293,28 @@ fn m21_step_xde_part_export_response(
     output_path: &Path,
 ) -> WorkerResult {
     let output_path = utf8_path(output_path)?;
-    let output = imported_body(
+    const OPERATION: &str = "export_step_xde_part";
+    with_imported_body(
         backend,
         read,
         source,
         XdeFormat::Step,
         Some(part_index),
-        "export_step_xde_part",
-    )?;
-    if !imported_result_matches(&source.sha256, &output, result_fingerprint) {
-        return Err(WorkerFailure::code("invalid_shape"));
-    }
-    backend
-        .export_step(&output.body, output_path)
-        .map_err(|error| geometry_failure(&error))?;
-    let exported = read_step_output(output_path, "export_step_xde_part")?;
-    Ok(WorkerReply::Exported(ExportReceipt {
-        result_fingerprint: result_fingerprint.to_owned(),
-        sha256: Some(sha256_hex(&exported)),
-    }))
+        OPERATION,
+        |output| {
+            if !imported_result_matches(&source.sha256, output, result_fingerprint) {
+                return Err(WorkerFailure::code("invalid_shape"));
+            }
+            backend
+                .export_step(&output.body, output_path)
+                .map_err(|error| geometry_failure(&error))?;
+            let exported = read_step_output(output_path, OPERATION)?;
+            Ok(WorkerReply::Exported(ExportReceipt {
+                result_fingerprint: result_fingerprint.to_owned(),
+                sha256: Some(sha256_hex(&exported)),
+            }))
+        },
+    )
 }
 
 fn m21_step_part_mesh_response(
@@ -3330,21 +3324,15 @@ fn m21_step_part_mesh_response(
     part_index: Option<u32>,
     output_path: &Path,
 ) -> WorkerResult {
-    let output = imported_body(
+    const OPERATION: &str = "tessellate_step_part";
+    with_imported_body(
         backend,
         read,
         source,
         XdeFormat::Step,
         part_index,
-        "tessellate_step_part",
-    )?;
-    imported_mesh_response(
-        backend,
-        source,
-        output,
-        output_path,
-        "STEP",
-        "tessellate_step_part",
+        OPERATION,
+        |output| imported_mesh_response(backend, source, output, output_path, "STEP", OPERATION),
     )
 }
 
@@ -3490,6 +3478,7 @@ fn m21_step_assembly_response(
 mod tests {
     use super::*;
     mod graph_documents;
+    mod imported_parts;
 
     /// ADR 0010: the drawer example's rail 9117663_3, saved on Windows with
     /// MSVC's libm, evaluates one bit away in volume under CORE-MATH. The
@@ -3698,20 +3687,23 @@ mod tests {
             evidence
                 .parts
                 .iter()
-                .map(|part| (part.index, part.solid_count))
+                .map(|part| (part.index, part.solid_count, part.repaired_shapes.len()))
                 .collect::<Vec<_>>(),
-            [(0, 1), (1, 2), (3, 1)]
+            [(0, 1, 0), (1, 2, 0), (3, 1, 0)]
         );
         assert!(evidence.parts[0].rejected_shapes.is_empty());
         // Review 2026-11-01 EX-102: a part sound as a whole is kept whole.
         assert!(evidence.parts[1].rejected_shapes.is_empty());
         assert_eq!(
             evidence.parts[2].rejected_shapes,
-            [StepXdeRejectedShape {
+            [crate::StepXdeRejectedShape {
                 ordinal: 1,
                 kind: "solid".to_owned(),
                 source_entity: Some(1756),
-                reason: "fails the exact-shape validity check (BRepCheck_SelfIntersectingWire)"
+                reason: "fails the exact-shape validity check (BRepCheck_SelfIntersectingWire); \
+                         shape healing could not repair it (ShapeFix applied, it still fails \
+                         the exact-shape validity check (BRepCheck_SelfIntersectingWire)); \
+                         export it again from its CAD program"
                     .to_owned(),
             }]
         );
@@ -3724,7 +3716,7 @@ mod tests {
         assert!(
             rejected
                 .reason
-                .ends_with("solid 1 (entity #1077) encloses no volume"),
+                .contains("solid 1 (entity #1077) encloses no volume; shape healing could not"),
             "{}",
             rejected.reason
         );

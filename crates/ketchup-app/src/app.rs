@@ -39,6 +39,7 @@ pub(crate) mod exact_import_activity;
 mod exact_import_activity_tests;
 pub(crate) mod exchange_export;
 mod export;
+mod fabrication_projection;
 mod fea_review;
 pub(crate) mod file_activity;
 mod file_menu;
@@ -62,8 +63,11 @@ mod local_outliner;
 pub(crate) mod local_time;
 pub(crate) mod measure_axis;
 pub(crate) mod mesh_export_activity;
+pub(crate) mod mesh_overlay;
 mod mirror;
+pub(crate) mod occurrence_overlay;
 mod outliner;
+pub(crate) mod overlay_edges;
 mod patterns;
 pub(crate) mod presentation_dialog;
 pub(crate) mod presentation_export;
@@ -83,6 +87,7 @@ mod project_drawings_tests;
 #[cfg(test)]
 #[path = "app/push_pull_house_tests.rs"]
 mod push_pull_house_tests;
+pub(crate) mod raster_underlay;
 pub(crate) mod received_comments;
 mod revision_rows;
 mod save_activity;
@@ -91,12 +96,15 @@ mod scale_grips;
 #[cfg(test)]
 #[path = "app/scene_tabs_tests.rs"]
 mod scene_tabs_tests;
+mod screen_projector;
 mod section;
 mod selection;
+mod shaper_export;
 mod sheet_annotations;
 #[cfg(test)]
 mod sheet_annotations_tests;
 mod sheet_annotations_ui;
+pub(crate) mod sheet_preview;
 mod shell;
 pub(crate) mod skp_import;
 pub(crate) mod spaces_ui;
@@ -105,6 +113,10 @@ pub(crate) mod spaces_ui;
 mod spaces_ui_tests;
 pub(crate) mod stale_ai_clients;
 mod startup_arguments;
+pub(crate) mod stl_import_activity;
+#[cfg(test)]
+#[path = "app/stl_import_activity_tests.rs"]
+mod stl_import_activity_tests;
 mod storey_table;
 mod structure;
 #[cfg(test)]
@@ -155,14 +167,16 @@ mod viewer_settings_tests;
 mod viewer_workflow_tests;
 mod viewport;
 mod viewport_paint;
+pub(crate) mod work_recovery_activity;
 mod workshop_export;
 pub(crate) mod written_drawings;
 
-pub(crate) use cam_export::{CamExportDialog, Machining};
+pub(crate) use cam_export::{CamExportDialog, CamProgramRun, Machining};
 pub(crate) use commands::*;
 pub(crate) use document::SaveFailure;
 pub(crate) use drawing::*;
 pub(crate) use fea_review::FeaReviewDialog;
+pub(crate) use overlay_edges::ProjectedEdge;
 pub(crate) use scale_grips::{ScaleInput, axis_drives};
 #[cfg(test)]
 pub(crate) use section::SECTION_COLOR;

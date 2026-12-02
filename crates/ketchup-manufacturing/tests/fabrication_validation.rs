@@ -56,14 +56,14 @@ const MESH_DEFINITION: DefinitionId = DefinitionId(20);
 const MESH_BODY: FeatureId = FeatureId(21);
 const MESH_CLEAR: OccurrenceId = OccurrenceId(22);
 const MESH_COLLIDING: OccurrenceId = OccurrenceId(23);
-const GRAPH_DEFINITION: DefinitionId = DefinitionId(40);
-const GRAPH_BASE_PROFILE: FeatureId = FeatureId(41);
-const GRAPH_BASE_BODY: FeatureId = FeatureId(42);
+pub(crate) const GRAPH_DEFINITION: DefinitionId = DefinitionId(40);
+pub(crate) const GRAPH_BASE_PROFILE: FeatureId = FeatureId(41);
+pub(crate) const GRAPH_BASE_BODY: FeatureId = FeatureId(42);
 const GRAPH_TOOL_PROFILE: FeatureId = FeatureId(43);
 const GRAPH_TOOL_BODY: FeatureId = FeatureId(44);
 const GRAPH_BOOLEAN: FeatureId = FeatureId(45);
-const GRAPH_LEFT: OccurrenceId = OccurrenceId(46);
-const GRAPH_RIGHT: OccurrenceId = OccurrenceId(47);
+pub(crate) const GRAPH_LEFT: OccurrenceId = OccurrenceId(46);
+pub(crate) const GRAPH_RIGHT: OccurrenceId = OccurrenceId(47);
 const SPACE_LEFT: SpaceId = SpaceId(30);
 const SPACE_RIGHT: SpaceId = SpaceId(31);
 const CLEARANCE: ClearanceVolumeId = ClearanceVolumeId(32);
@@ -71,9 +71,11 @@ const SPACE_RULE: NodeId = NodeId(33);
 const ROLE_DIMENSION: ClassificationDimensionId = ClassificationDimensionId(900);
 const ROLE_CATEGORY_SUBJECT: ClassificationCategoryId = ClassificationCategoryId(901);
 const ROLE_CATEGORY_SUPPORT: ClassificationCategoryId = ClassificationCategoryId(902);
-const FABRICATION_ROLE_DIMENSION: ClassificationDimensionId = ClassificationDimensionId(920);
+pub(crate) const FABRICATION_ROLE_DIMENSION: ClassificationDimensionId =
+    ClassificationDimensionId(920);
 const TIMBER_MEMBER_CATEGORY: ClassificationCategoryId = ClassificationCategoryId(921);
-const MANUFACTURED_ITEM_CATEGORY: ClassificationCategoryId = ClassificationCategoryId(922);
+pub(crate) const MANUFACTURED_ITEM_CATEGORY: ClassificationCategoryId =
+    ClassificationCategoryId(922);
 const PURCHASED_ITEM_CATEGORY: ClassificationCategoryId = ClassificationCategoryId(923);
 const MATERIAL_DIMENSION: ClassificationDimensionId = ClassificationDimensionId(940);
 const STEEL_MATERIAL_CATEGORY: ClassificationCategoryId = ClassificationCategoryId(941);
@@ -1078,13 +1080,20 @@ fn general_fabrication_requires_explicit_unambiguous_timber_marking() {
             },
         ]))
         .unwrap();
+    // Without the role dimension no part has a role: the made part is named,
+    // with how to give it one (operator kitchen 2026-11-28).
+    let refused = exact_document_fabrication_projection(&missing_dimension);
     assert_eq!(
-        exact_document_fabrication_projection(&missing_dimension),
-        Err(GeneralFabricationError::Classification(
-            ClassificationError::DimensionMissing {
-                name: FABRICATION_ROLE_DIMENSION_V1.to_owned()
-            }
-        ))
+        refused,
+        Err(GeneralFabricationError::PartWithoutFabricationRole {
+            part: "Occurrence 13".to_owned()
+        })
+    );
+    assert!(
+        refused
+            .unwrap_err()
+            .to_string()
+            .contains("attributes={FABRICATION_ROLE: MANUFACTURED_ITEM}")
     );
 
     let mut ambiguous_dimension = exact_only_document();
@@ -3715,7 +3724,8 @@ fn circular_drill_fabrication_projection() -> (Snapshot, GeneralFabricationProje
     )
 }
 
-fn rectangular_profile_cut_fabrication_projection() -> (Snapshot, GeneralFabricationProjection) {
+pub(crate) fn rectangular_profile_cut_fabrication_projection()
+-> (Snapshot, GeneralFabricationProjection) {
     exact_graph_document_fabrication_projection(
         rectangular_profile_cut_document(),
         "m17-rectangular-profile-cut-result",
@@ -3747,7 +3757,7 @@ fn arc_profile_cut_fabrication_projection() -> (Snapshot, GeneralFabricationProj
     )
 }
 
-fn exact_graph_document_fabrication_projection(
+pub(crate) fn exact_graph_document_fabrication_projection(
     document: DocumentStore,
     result_fingerprint: &str,
     producer_feature_id: FeatureId,

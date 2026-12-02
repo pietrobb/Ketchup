@@ -56,6 +56,7 @@ public:
   rust::Vec<NativeHistoryEvidence> history_evidence() const;
   rust::Vec<NativeEdgeHistoryEvidence> edge_history_evidence() const;
   rust::Vec<NativeRejectedShape> rejected_shapes() const;
+  rust::Vec<NativeRejectedShape> repaired_shapes() const;
 
   const Impl& impl() const noexcept;
   Impl& impl() noexcept;
@@ -92,6 +93,9 @@ std::uint64_t step_source_parses_on_this_thread_native() noexcept;
 std::uint64_t iges_source_parses_on_this_thread_native() noexcept;
 std::uint64_t source_entity_scans_on_this_thread_native() noexcept;
 std::uint64_t xde_shapes_checked_apart_on_this_thread_native() noexcept;
+void cross_check_bounds_on_this_thread_native(bool on) noexcept;
+std::uint64_t bounds_cross_checked_on_this_thread_native() noexcept;
+std::uint64_t bounds_differing_on_this_thread_native() noexcept;
 std::uint64_t shape_maps_built_native() noexcept;
 bool route_kernel_messages_to_stderr_native() noexcept;
 std::unique_ptr<NativeOperationResult> make_box_native(

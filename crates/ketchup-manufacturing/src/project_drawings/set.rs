@@ -1,7 +1,9 @@
 //! The project drawings as a set of sheets: a floor plan of each storey, a
 //! sheet of the longitudinal and the cross section and a sheet of the four
 //! elevations, all at one scale, each sheet on the smallest ISO A format that
-//! holds it (or the format the caller fixes) with its frame and title block.
+//! holds it (or the format the caller fixes, on which views that do not fit side
+//! by side go one under the other and the rest onto a further sheet of the same
+//! kind) with its frame and title block.
 //! The title block of every sheet says what the sheet shows and its number in
 //! the set, "n / N". After the elevations comes a shop drawing of each group
 //! of parts the caller names, at its own scale (see [`super::shop`]), then the
@@ -19,13 +21,14 @@ use super::levels::{level_heights, level_text};
 use super::openings::{OpeningSchedule, draw_schedule, opening_points, schedule_format};
 use super::section_marks::{lettered, section_marks};
 use super::shop::{PlannedShop, ShopDrawings, ShopSummary, plan_shop};
+use super::situation::{self, SituationCross, SituationSheet, SituationSummary, UnderlayImage};
 use super::visible::{VisibleLine, visible_lines};
 use super::{Annotation, AnnotationCounts, PlanAnnotations};
 use super::{
     DrawingSolid, DrawnView, PlacedView, ProjectDrawingError, ProjectView, SheetViews, Storey,
     VIEW_PAD_MM, ViewFrame, ViewSummary, annotation_bounds, bounds, choose_layout_scale, draw_view,
-    draw_view_on_page, extent, finished_floors, floor_levels, format_at_scale, ground_floor_of,
-    lerp, marked_floor_levels, solid_edges, table_ground_floor, view_frames,
+    draw_view_on_page, extent, finished_floors, format_at_scale, ground_floor, lerp,
+    marked_floor_levels, paged_rows, solid_edges, table_ground_floor, view_frames,
 };
 use super::{Point, SolidEdges, StoreyTableError};
 use crate::revision_table::{RevisionCaptions, SheetRevision, draw_revisions};
@@ -90,6 +93,11 @@ pub struct DrawingSetOptions {
     /// their lower end) thin and grey beneath the model, cut at what the plan
     /// draws, which they never grow.
     pub underlay: Vec<[[f64; 3]; 2]>,
+    /// The shown image underlays lying flat, an orthophoto: the site plan lays
+    /// them all, each plan those of its storey (parted like the underlay lines,
+    /// by their lowest corner), beneath everything where they reach into it.
+    /// The PDF prints them; without pixels a sheet names them left out.
+    pub images: Vec<UnderlayImage>,
     /// The windows and doors: each plan marks those of its storey (parted
     /// like the annotations, by their lowest point), and their schedule is
     /// the last sheet.
@@ -128,12 +136,32 @@ pub struct DrawingSetOptions {
     /// beside its title block (review 2026-11-08 §5.3).
     pub revisions: Vec<SheetRevision>,
     pub revision_captions: RevisionCaptions,
+    /// The site plan, the first sheet, when the underlay lies in a national grid;
+    /// it draws every underlay line, of whatever storey.
+    pub situation: Option<SituationSheet>,
+    /// What each sheet, in the set's order, is called in place of its own: its
+    /// number in the title block ("C.1") for "n / N" and its title; a blank or
+    /// missing one keeps the sheet's own (Vratimov VRAT-9).
+    pub sheet_labels: Vec<SheetLabel>,
+}
+
+/// A sheet's number and title as the caller names them, each blank to keep its own.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SheetLabel {
+    pub number: String,
+    pub title: String,
+    /// The captions under the sheet's views in their order, each blank or
+    /// missing to keep its own: a plan drawn as a coordination site plan is
+    /// captioned so, not as a plan cut at a height (Vratimov VRAT-12).
+    pub view_titles: Vec<String>,
 }
 
 /// What a sheet of the set shows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum SheetKind {
+    /// The site plan at its own scale, before the plans.
+    Situation,
     /// The plan of storey `storey` (0 the lowest).
     Plan {
         storey: usize,
@@ -176,12 +204,19 @@ pub struct SetSheet {
     pub annotations: AnnotationCounts,
     /// The underlay lines its plan draws (none on the other sheets).
     pub underlay_lines: usize,
+    /// The names of the image underlays it prints beneath the model.
+    pub underlay_images: Vec<String>,
+    /// The names of those it would print but has no pixels of, as a DXF or DWG
+    /// sheet, which keeps to lines.
+    pub underlay_images_left_out: Vec<String>,
     /// The marks of the windows and doors its plan draws, one per opening.
     pub openings: Vec<String>,
     /// What a shop drawing shows.
     pub shop: Option<ShopSummary>,
     /// What a sheet of a cutting plan shows.
     pub cutting: Option<CuttingSummary>,
+    /// The scale and grid crosses of the site plan.
+    pub situation: Option<SituationSummary>,
 }
 
 /// The sheets, numbered in order, and the scale 1:`scale` of every view.
@@ -266,6 +301,18 @@ impl DrawingSet {
             .into_iter()
             .collect()
     }
+
+    /// The image underlays some sheet would print but has no pixels of, each
+    /// once: what a DXF or DWG set leaves out.
+    #[must_use]
+    pub fn underlay_images_left_out(&self) -> Vec<String> {
+        self.sheets
+            .iter()
+            .flat_map(|sheet| sheet.underlay_images_left_out.iter().cloned())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
 }
 
 /// The layout name of `sheet`: its number and title, without the characters AutoCAD refuses
@@ -311,6 +358,53 @@ fn sheet_views(drawn: Vec<(DrawnView, String)>, per_row: usize) -> (SheetViews, 
     (SheetViews { views, rows }, titles)
 }
 
+/// The sheets of `planned` on `format` at 1:`scale`: the rows of each wrapped where
+/// they run past it, and those it does not hold on further sheets of the same kind
+/// (Vratimov VRAT-9: the four elevations of a 56,6 m hall at 1:200 on A3).
+///
+/// # Errors
+/// [`ProjectDrawingError::DoesNotFit`] when a view alone does not fit.
+fn paged(
+    planned: Vec<Planned>,
+    format: SheetFormat,
+    scale: u32,
+) -> Result<Vec<Planned>, ProjectDrawingError> {
+    let mut paged = Vec::with_capacity(planned.len());
+    for sheet in planned {
+        let pages =
+            paged_rows(&sheet.views, format, scale).ok_or(ProjectDrawingError::DoesNotFit {
+                scale,
+                format: Some(format),
+            })?;
+        let mut views = sheet.views.views.into_iter().map(Some).collect::<Vec<_>>();
+        for page in pages {
+            let (mut page_views, mut titles) = (Vec::new(), Vec::new());
+            let mut rows = Vec::with_capacity(page.len());
+            for row in page {
+                let mut indices = Vec::with_capacity(row.len());
+                for index in row {
+                    if let Some(view) = views[index].take() {
+                        indices.push(page_views.len());
+                        page_views.push(view);
+                        titles.push(sheet.titles[index].clone());
+                    }
+                }
+                rows.push(indices);
+            }
+            paged.push(Planned {
+                kind: sheet.kind,
+                title: sheet.title.clone(),
+                views: SheetViews {
+                    views: page_views,
+                    rows,
+                },
+                titles,
+            });
+        }
+    }
+    Ok(paged)
+}
+
 /// The lowest point of `annotation`, along z.
 fn lowest(annotation: &Annotation) -> f64 {
     annotation
@@ -321,13 +415,15 @@ fn lowest(annotation: &Annotation) -> f64 {
 }
 
 /// Lays the views of `sheet` out on `page` at 1:`scale`, row under row, each
-/// left to right; with `visible`, as visible lines. Returns where each view lies.
+/// left to right; with `visible`, as visible lines, `on_paper` as
+/// [`draw_view_on_page`] takes it. Returns where each view lies.
 fn draw_views(
     page: &mut Page,
     sheet: &Planned,
     format: SheetFormat,
     scale: u32,
     visible: Option<&[Vec<VisibleLine>]>,
+    on_paper: bool,
 ) -> Vec<PlacedView> {
     let scale = f64::from(scale);
     let views = &sheet.views.views;
@@ -350,6 +446,7 @@ fn draw_views(
                 origin,
                 scale,
                 visible.map(|lines| lines[index].as_slice()),
+                on_paper,
             ));
             left += width / scale + 2.0 * VIEW_PAD_MM;
         }
@@ -442,10 +539,19 @@ pub fn drawing_set_until(
                 .unwrap_or(preferred)
         }
     };
-    let formats = planned
+    if let Some(format) = options.format {
+        planned = paged(planned, format, scale)?;
+    }
+    let mut formats = planned
         .iter()
         .map(|sheet| format_at_scale(&sheet.views, options.format, scale))
         .collect::<Result<Vec<_>, _>>()?;
+    let mut scales = vec![scale; planned.len()];
+    if let Some((site, format, site_scale)) = plan_situation(solids, &edges, options)? {
+        planned.insert(0, site);
+        formats.insert(0, format);
+        scales.insert(0, site_scale);
+    }
 
     // The schedule of windows and doors goes with the whole set, not the plans alone.
     let schedule = options.openings.rows();
@@ -501,6 +607,14 @@ pub fn drawing_set_until(
         .get(&TitleField::Drawing)
         .map(|title| title.trim().to_owned())
         .filter(|title| !title.is_empty());
+    let label = |number: usize| options.sheet_labels.get(number - 1);
+    // The title of sheet `number`, `own` unless the caller names it.
+    let titled = |own: String, number: usize| {
+        label(number)
+            .map(|label| label.title.trim())
+            .filter(|title| !title.is_empty())
+            .map_or(own, str::to_owned)
+    };
     let title_values = |title: &str, scale: String, format: SheetFormat, number: usize| {
         let mut values = options.title_block.clone();
         values.insert(
@@ -511,20 +625,35 @@ pub fn drawing_set_until(
         );
         values.insert(TitleField::Scale, scale);
         values.insert(TitleField::Format, format.name().to_owned());
-        values.insert(TitleField::Sheet, format!("{number} / {count}"));
+        let named = label(number)
+            .map(|label| label.number.trim())
+            .filter(|named| !named.is_empty());
+        values.insert(
+            TitleField::Sheet,
+            named.map_or_else(|| format!("{number} / {count}"), str::to_owned),
+        );
         values
     };
     let mut sheets = Vec::with_capacity(count);
-    for (index, (sheet, format)) in planned.into_iter().zip(formats).enumerate() {
+    for (index, ((mut sheet, format), sheet_scale)) in
+        planned.into_iter().zip(formats).zip(scales).enumerate()
+    {
         let number = index + 1;
-        let values = title_values(&sheet.title, format!("1:{scale}"), format, number);
+        let scale = sheet_scale;
+        let title = titled(sheet.title.clone(), number);
+        // The sheet's title names the sheet; each view keeps its caption unless
+        // the caller names that view's (review 2026-11-27 R1127-SH-1).
+        let captions = label(number).map_or(&[][..], |label| label.view_titles.as_slice());
+        for (own, named) in sheet.titles.iter_mut().zip(captions) {
+            if !named.trim().is_empty() {
+                named.trim().clone_into(own);
+            }
+        }
+        let values = title_values(&title, format!("1:{scale}"), format, number);
         let blank = || Page {
             size_mm: format.size_mm(),
             marks: Vec::new(),
         };
-        let mut page = blank();
-        draw_views(&mut page, &sheet, format, scale, None);
-        draw_frame(&mut page, format, options, &values)?;
         let visible = sheet
             .views
             .views
@@ -532,8 +661,16 @@ pub fn drawing_set_until(
             .map(|view| visible_lines(view, stop))
             .collect::<Vec<_>>();
         stopped()?;
+        // A view goes on paper as its visible lines over its cut fills, as in
+        // the DXF: painted far to near in depth slabs, the membrane of a hall
+        // was 755 821 shaded pieces of its mesh on one sheet, 49 MB, and its
+        // plan and site plan 15 MB more (Vratimov VRAT-10).
+        let mut page = blank();
+        let painted = draw_views(&mut page, &sheet, format, scale, Some(&visible), true);
+        let situation = situation_summary(&sheet, &painted, scale);
+        draw_frame(&mut page, format, options, &values)?;
         let mut lines = blank();
-        let placed = draw_views(&mut lines, &sheet, format, scale, Some(&visible));
+        let placed = draw_views(&mut lines, &sheet, format, scale, Some(&visible), false);
         draw_frame(&mut lines, format, options, &values)?;
         let views = sheet
             .views
@@ -568,10 +705,19 @@ pub fn drawing_set_until(
             .iter()
             .flat_map(|view| view.marks.iter().map(|(_, mark)| mark.clone()))
             .collect();
+        let (underlay_images, underlay_images_left_out) = laid_images(&sheet.views);
+        // The site plan has a scale of its own, and a CAD drawing puts every placed view
+        // in model space at the set's: it keeps the site plan on paper alone, as a shop
+        // drawing.
+        let placed = if sheet.kind == SheetKind::Situation {
+            Vec::new()
+        } else {
+            placed
+        };
         sheets.push(SetSheet {
             kind: sheet.kind,
             number,
-            title: sheet.title,
+            title,
             format,
             page,
             lines,
@@ -584,20 +730,19 @@ pub fn drawing_set_until(
                 .iter()
                 .map(|view| view.underlay.len())
                 .sum(),
+            underlay_images,
+            underlay_images_left_out,
             openings,
             shop: None,
             cutting: None,
+            situation,
         });
     }
     for (drawing, shop) in shops {
         let number = sheets.len() + 1;
-        let values = title_values(
-            &shop.title,
-            format!("1:{}", shop.scale),
-            shop.format,
-            number,
-        );
-        sheets.push(shop_sheet(
+        let title = titled(shop.title.clone(), number);
+        let values = title_values(&title, format!("1:{}", shop.scale), shop.format, number);
+        let mut sheet = shop_sheet(
             drawing,
             shop,
             number,
@@ -605,7 +750,9 @@ pub fn drawing_set_until(
             options,
             &values,
             stop,
-        )?);
+        )?;
+        sheet.title = title;
+        sheets.push(sheet);
         stopped()?;
     }
     let mut page_of_plan = 0;
@@ -614,8 +761,9 @@ pub fn drawing_set_until(
             page_of_plan = 0;
         }
         let number = sheets.len() + 1;
+        let title = titled(cutting.title.clone(), number);
         let values = title_values(
-            &cutting.title,
+            &title,
             format!("1:{}", cutting.scale),
             cutting.format,
             number,
@@ -632,7 +780,7 @@ pub fn drawing_set_until(
                 page: page_of_plan,
             },
             number,
-            title: cutting.title.clone(),
+            title,
             format: cutting.format,
             lines: page.clone(),
             page,
@@ -640,18 +788,22 @@ pub fn drawing_set_until(
             views: Vec::new(),
             annotations: AnnotationCounts::default(),
             underlay_lines: 0,
+            underlay_images: Vec::new(),
+            underlay_images_left_out: Vec::new(),
             openings: Vec::new(),
             shop: None,
             cutting: Some(summary),
+            situation: None,
         });
         page_of_plan += 1;
     }
     if let Some(format) = schedule_format {
-        let title = if options.openings.title.trim().is_empty() {
+        let own = if options.openings.title.trim().is_empty() {
             "Windows and doors".to_owned()
         } else {
             options.openings.title.clone()
         };
+        let title = titled(own, count);
         // A table has no scale.
         let values = title_values(&title, "–".to_owned(), format, count);
         let mut page = Page {
@@ -671,9 +823,12 @@ pub fn drawing_set_until(
             views: Vec::new(),
             annotations: AnnotationCounts::default(),
             underlay_lines: 0,
+            underlay_images: Vec::new(),
+            underlay_images_left_out: Vec::new(),
             openings: Vec::new(),
             shop: None,
             cutting: None,
+            situation: None,
         });
     }
     Ok(DrawingSet {
@@ -724,13 +879,9 @@ fn plan_sheets(
                 options.decimal_separator,
             ));
         }
-        let underlay = options
-            .underlay
-            .iter()
-            .filter(|[a, b]| (below..above).contains(&a[2].min(b[2])))
-            .copied()
-            .collect::<Vec<_>>();
+        let (underlay, images) = storey_underlay(options, below..above);
         drawn.lay_underlay(&frame, &underlay);
+        drawn.lay_images(&frame, &images);
         let marks = opening_points
             .iter()
             .filter(|(_, point)| (below..above).contains(&point[2]))
@@ -752,6 +903,99 @@ fn plan_sheets(
         }
     }
     planned
+}
+
+/// The underlay lines and the image underlays of the storey whose plan draws
+/// what lies at `heights`: each by its lowest point, as the annotations.
+fn storey_underlay(
+    options: &DrawingSetOptions,
+    heights: std::ops::Range<f64>,
+) -> (Vec<[[f64; 3]; 2]>, Vec<UnderlayImage>) {
+    let lines = options
+        .underlay
+        .iter()
+        .filter(|[a, b]| heights.contains(&a[2].min(b[2])))
+        .copied()
+        .collect();
+    let images = options
+        .images
+        .iter()
+        .filter(|image| {
+            let lowest = image.corners.iter().map(|corner| corner[2]);
+            heights.contains(&lowest.fold(f64::INFINITY, f64::min))
+        })
+        .cloned()
+        .collect();
+    (lines, images)
+}
+
+/// The names of the image underlays the views lay: those they print, and those
+/// they have no pixels of and leave out.
+fn laid_images(views: &SheetViews) -> (Vec<String>, Vec<String>) {
+    let (printed, left_out): (Vec<_>, Vec<_>) = views
+        .views
+        .iter()
+        .flat_map(DrawnView::laid_images)
+        .partition(|(_, printed)| *printed);
+    let names =
+        |laid: Vec<(&str, bool)>| laid.into_iter().map(|(name, _)| name.to_owned()).collect();
+    (names(printed), names(left_out))
+}
+
+/// The site plan sheet the options ask for, its format and its scale; none with
+/// the plans alone or without a solid to draw.
+fn plan_situation(
+    solids: &[DrawingSolid],
+    edges: &[SolidEdges],
+    options: &DrawingSetOptions,
+) -> Result<Option<(Planned, SheetFormat, u32)>, ProjectDrawingError> {
+    let Some(site) = options.situation.as_ref().filter(|_| !options.plan_only) else {
+        return Ok(None);
+    };
+    Ok(situation::plan(
+        site,
+        solids,
+        edges,
+        (&options.underlay, &options.images),
+        options.format,
+    )?
+    .map(|(views, format, scale)| {
+        let planned = Planned {
+            kind: SheetKind::Situation,
+            title: site.title.clone(),
+            views,
+            titles: vec![site.view_title.clone()],
+        };
+        (planned, format, scale)
+    }))
+}
+
+/// The scale and the crosses of `sheet` when it is the site plan, its views
+/// lying where `placed` puts them at 1:`scale`.
+fn situation_summary(
+    sheet: &Planned,
+    placed: &[PlacedView],
+    scale: u32,
+) -> Option<SituationSummary> {
+    let page_scale = f64::from(scale);
+    (sheet.kind == SheetKind::Situation).then(|| SituationSummary {
+        scale,
+        crosses: sheet
+            .views
+            .views
+            .iter()
+            .zip(placed)
+            .flat_map(|(view, placed)| {
+                view.grid.iter().map(|cross| SituationCross {
+                    coordinates_m: cross.coordinates_m,
+                    at_mm: [
+                        placed.origin[0] + (cross.at[0] - placed.min[0]) / page_scale,
+                        placed.origin[1] - (cross.at[1] - placed.min[1]) / page_scale,
+                    ],
+                })
+            })
+            .collect(),
+    })
 }
 
 /// The sheet of the sections and that of the elevations, those that draw
@@ -875,7 +1119,7 @@ fn named_elevation(
 fn zero_level(solids: &[DrawingSolid], options: &DrawingSetOptions) -> f64 {
     options.zero_level_mm.unwrap_or_else(|| {
         if options.storeys.is_empty() {
-            ground_floor_of(&floor_levels(solids))
+            ground_floor(solids)
         } else {
             table_ground_floor(&options.storeys)
         }
@@ -987,8 +1231,11 @@ fn shop_sheet(
         placed: Vec::new(),
         annotations: AnnotationCounts::default(),
         underlay_lines: 0,
+        underlay_images: Vec::new(),
+        underlay_images_left_out: Vec::new(),
         openings: Vec::new(),
         shop: Some(shop.summary),
         cutting: None,
+        situation: None,
     })
 }

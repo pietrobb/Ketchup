@@ -69,22 +69,22 @@ OVERSIZED = {}
 # Modules AGENTS.md §6 forbids to grow, with their size: new code goes into new
 # modules, and an entry is lowered whenever its module shrinks (review UI-7).
 FROZEN_MODULES = {
-    "crates/ketchup-app/src/lib.rs": 2343,
+    "crates/ketchup-app/src/lib.rs": 2336,
     "crates/ketchup-model/src/document.rs": 380,
     # They kept growing past 3 000 lines (review 2026-11-07 P3).
-    "crates/ketchup-manufacturing/src/fabrication.rs": 4628,
+    "crates/ketchup-manufacturing/src/fabrication.rs": 4534,
     "crates/ketchup-model/src/import/dxf.rs": 4467,
     # Past FREEZE_AT_LINES when the check began to require it (review 2026-11-08 TST-253);
     # live_bridge.rs and exact_worker.rs are the ones that review found growing.
     "crates/ketchup-app/src/app/drawing.rs": 3787,
     "crates/ketchup-app/src/app/structure.rs": 3390,
     "crates/ketchup-app/src/app/transform.rs": 3876,
-    "crates/ketchup-app/src/app/viewport.rs": 4813,
+    "crates/ketchup-app/src/app/viewport.rs": 4664,
     "crates/ketchup-app/src/assembly_ui.rs": 3189,
     "crates/ketchup-app/src/feature_history_ui.rs": 3257,
-    "crates/ketchup-app/src/live_bridge.rs": 3405,
+    "crates/ketchup-app/src/live_bridge.rs": 3403,
     "crates/ketchup-application/src/planner.rs": 4306,
-    "crates/ketchup-application/src/validation.rs": 4053,
+    "crates/ketchup-application/src/validation.rs": 4052,
     "crates/ketchup-assistant/src/sidecar.rs": 3972,
     "crates/ketchup-geometry/src/sketch.rs": 3055,
     "crates/ketchup-headless/src/protocol.rs": 3014,
@@ -94,8 +94,8 @@ FROZEN_MODULES = {
     "crates/ketchup-model/src/persistence/legacy.rs": 4675,
     "crates/ketchup-model/src/shared_change.rs": 3191,
     "crates/ketchup-program/src/eval.rs": 3192,
-    "crates/ketchup-scheduler/src/exact_worker.rs": 4188,
-    "crates/ketchup-scheduler/src/lib.rs": 3051,
+    "crates/ketchup-scheduler/src/exact_worker.rs": 4180,
+    "crates/ketchup-scheduler/src/lib.rs": 3038,
 }
 
 # A production module past this size must be listed in FROZEN_MODULES (review
@@ -114,9 +114,9 @@ LONG_FUNCTIONS = {
     "crates/ketchup-application/src/planner.rs::plan_assistant_cad_edit_program_with_outputs": 1729,
     "crates/ketchup-application/src/validation.rs::assistant_assembly_retention_report": 455,
     "crates/ketchup-application/src/validation.rs::assistant_hardware_manufacturing_report": 431,
-    "crates/ketchup-application/src/validation.rs::assistant_validation_context_base": 606,
+    "crates/ketchup-application/src/validation.rs::assistant_validation_context_base": 605,
     "crates/ketchup-model/src/document/digest_v3.rs::feature_kind": 601,
-    "crates/ketchup-model/src/document/product_validation.rs::validate_features": 616,
+    "crates/ketchup-model/src/document/product_validation.rs::validate_features": 606,
     "crates/ketchup-model/src/document/proposal_analysis.rs::authoritative_dependencies": 755,
     "crates/ketchup-model/src/document/solid_tool.rs::clone_definition_and_repoint": 404,
     "crates/ketchup-model/src/exact_brep_graph/compiler.rs::compile_node": 474,
@@ -512,10 +512,10 @@ CASTS_AND_ALLOWS = {
     # %APPDATA% names them), so 19 -> 20. `#[cfg_attr(…, allow(…))]` counted too (review
     # 2026-11-21 ac P3): ten on items used on some platforms only, so 20 -> 30.
     "ketchup-app allows": 30,
-    "ketchup-app casts": 208,
+    "ketchup-app casts": 197,
     # One `#[expect(` on the CAM review's export (review 2026-11-20 ac P3), so 9 -> 10.
     "ketchup-application allows": 10,
-    "ketchup-application casts": 27,
+    "ketchup-application casts": 24,
     "ketchup-assistant allows": 3,
     "ketchup-assistant casts": 5,
     "ketchup-exact allows": 4,
@@ -535,7 +535,7 @@ CASTS_AND_ALLOWS = {
     "ketchup-mcp casts": 10,
     # One `cfg_attr` allowance of graph counted since review 2026-11-21 ac P3.
     "ketchup-model allows": 17,
-    "ketchup-model casts": 266,
+    "ketchup-model casts": 251,
     "ketchup-pdm casts": 5,
     "ketchup-program allows": 9,
     "ketchup-program casts": 50,

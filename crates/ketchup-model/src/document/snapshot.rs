@@ -382,6 +382,15 @@ impl Snapshot {
             .clone()
     }
 
+    /// Computes and caches [`Self::canonical_digest`] now, so a later caller on
+    /// another thread does not pay for hashing a large model.
+    pub fn precompute_canonical_digest(&self) {
+        self.product
+            .canonical_digest
+            .0
+            .get_or_init(|| digest_snapshot(self));
+    }
+
     /// Whether `value` is a digest as [`Self::canonical_digest`] writes it: one 64-bit
     /// hash as sixteen lower-case hex digits.
     #[must_use]
@@ -621,6 +630,14 @@ impl Snapshot {
     #[must_use]
     pub fn feature(&self, id: FeatureId) -> Option<&Feature> {
         self.product.features.get(&id).map(Arc::as_ref)
+    }
+
+    /// The feature `id` as shared between revisions: an edit that leaves it as
+    /// it was keeps the same `Arc`, so a cache can tell it unchanged without
+    /// reading it.
+    #[must_use]
+    pub fn shared_feature(&self, id: FeatureId) -> Option<&Arc<Feature>> {
+        self.product.features.get(&id)
     }
 
     #[must_use]

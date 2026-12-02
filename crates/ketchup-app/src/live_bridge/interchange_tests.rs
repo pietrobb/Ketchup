@@ -56,6 +56,32 @@ fn export_over(path: &Path, export_format: &str) -> Request {
     request
 }
 
+/// Vratimov VRAT-8c: `request` is answered at once that the window asks the
+/// user whether to replace `file`, with nobody asked while it waits; the window
+/// then asks, as it does once the request was answered.
+fn asked_after(
+    (bridge, app): (&mut LiveBridge, &mut KetchupApp),
+    dialogs: &ScriptedFileDialogs,
+    request: Request,
+    file: &str,
+) {
+    let before = dialogs.high_risk_prompts().len();
+    assert_eq!(
+        bridge.execute(app, request, false),
+        Err("awaiting_user_confirmation")
+    );
+    let answer = take_error_details().unwrap_or_default().to_string();
+    for said in [file, "asks the user"] {
+        assert!(answer.contains(said), "{said:?} missing: {answer}");
+    }
+    assert_eq!(
+        dialogs.high_risk_prompts().len(),
+        before,
+        "not asked while the request waits"
+    );
+    app.ask_client_replace();
+}
+
 /// The entities of the ENTITIES section of a DXF text, each as its type and its
 /// trimmed group pairs.
 fn dxf_entities(dxf: &str) -> Vec<(String, Vec<(i32, String)>)> {
@@ -319,6 +345,12 @@ fn an_export_refusal_is_named_by_what_repairs_it() {
         Err("export_refused")
     );
     assert!(!package.exists());
+    // Nor any part for Shaper Origin to cut.
+    assert_eq!(
+        bridge.execute(&mut app, export(&package, "shaper_svg"), false),
+        Err("export_refused")
+    );
+    assert!(!package.exists());
 }
 
 /// Jožinko 2026-11-10 U3: an AI that exports the model again to its GLB had to
@@ -395,15 +427,20 @@ fn overwrite_asks_before_replacing_a_file_kecup_did_not_write_or_that_was_change
         Err("export_failed")
     );
     assert!(dialogs.high_risk_prompts().is_empty());
-    // With overwrite the user is asked; declined, it is kept.
+    // With overwrite the window asks the user once the request is answered;
+    // declined, it is kept.
+    let over = export_over(&foreign, "glb");
+    asked_after((&mut bridge, &mut app), &dialogs, over, "foreign.glb");
+    assert_eq!(dialogs.high_risk_prompts().len(), 1);
     assert_eq!(
         bridge.execute(&mut app, export_over(&foreign, "glb"), false),
         Err("export_declined")
     );
-    assert_eq!(dialogs.high_risk_prompts().len(), 1);
     assert_eq!(std::fs::read(&foreign).unwrap(), b"someone's model");
     assert!(!foreign.with_extension("glb.loss.txt").exists());
     // Agreed, the export replaces it and writes its loss report beside it.
+    let over = export_over(&foreign, "glb");
+    asked_after((&mut bridge, &mut app), &dialogs, over, "foreign.glb");
     bridge
         .execute(&mut app, export_over(&foreign, "glb"), false)
         .unwrap_or_else(|code| panic!("{code}: {}", app.action_digest()));
@@ -419,30 +456,34 @@ fn overwrite_asks_before_replacing_a_file_kecup_did_not_write_or_that_was_change
         .unwrap_or_else(|code| panic!("{code}: {}", app.action_digest()));
     std::fs::write(&edited, b"edited in Blender").unwrap();
     let report = std::fs::read(edited.with_extension("glb.loss.txt")).unwrap();
+    let over = export_over(&edited, "glb");
+    asked_after((&mut bridge, &mut app), &dialogs, over, "edited.glb");
+    assert_eq!(dialogs.high_risk_prompts().len(), 4, "both asked at once");
     assert_eq!(
         bridge.execute(&mut app, export_over(&edited, "glb"), false),
         Err("export_declined")
     );
-    assert_eq!(dialogs.high_risk_prompts().len(), 4);
     assert_eq!(std::fs::read(&edited).unwrap(), b"edited in Blender");
     assert_eq!(
         std::fs::read(edited.with_extension("glb.loss.txt")).unwrap(),
         report
     );
 
-    // A file changed while the user was being asked is not replaced.
+    // A file changed while the user was being asked is not replaced: the user is
+    // asked again about it as it is now.
     let older = directory.path().join("older.glb");
     std::fs::write(&older, b"older export").unwrap();
-    app.dialogs = Box::new(
-        ScriptedFileDialogs::new().queue_high_risk_approval_after_write(
-            7,
-            &older,
-            b"saved meanwhile".to_vec(),
-        ),
+    let dialogs = ScriptedFileDialogs::new().queue_high_risk_approval_after_write(
+        7,
+        &older,
+        b"saved meanwhile".to_vec(),
     );
+    app.dialogs = Box::new(dialogs.clone());
+    let over = export_over(&older, "glb");
+    asked_after((&mut bridge, &mut app), &dialogs, over, "older.glb");
     assert_eq!(
         bridge.execute(&mut app, export_over(&older, "glb"), false),
-        Err("export_failed")
+        Err("awaiting_user_confirmation")
     );
     assert_eq!(std::fs::read(&older).unwrap(), b"saved meanwhile");
 }
@@ -467,6 +508,8 @@ fn a_plan_replaces_an_existing_dxf_or_dwg_once_the_user_agrees() {
     std::fs::write(&plan, b"architect's plan").unwrap();
 
     // Declined, the architect's plan is kept.
+    let over = export_over(&plan, "dxf");
+    asked_after((&mut bridge, &mut app), &dialogs, over, "plan.dxf");
     assert_eq!(
         bridge.execute(&mut app, export_over(&plan, "dxf"), false),
         Err("export_declined")
@@ -476,6 +519,8 @@ fn a_plan_replaces_an_existing_dxf_or_dwg_once_the_user_agrees() {
     assert!(!plan.with_extension("dxf.loss.txt").exists());
 
     // Agreed, it is the plan; a DWG likewise.
+    let over = export_over(&plan, "dxf");
+    asked_after((&mut bridge, &mut app), &dialogs, over, "plan.dxf");
     bridge
         .execute(&mut app, export_over(&plan, "dxf"), false)
         .unwrap_or_else(|code| panic!("dxf {code}: {}", app.action_digest()));
@@ -485,6 +530,8 @@ fn a_plan_replaces_an_existing_dxf_or_dwg_once_the_user_agrees() {
     assert!(plan.with_extension("dxf.loss.txt").is_file());
     let dwg = directory.path().join("plan.dwg");
     std::fs::write(&dwg, b"architect's plan").unwrap();
+    let over = export_over(&dwg, "dwg");
+    asked_after((&mut bridge, &mut app), &dialogs, over, "plan.dwg");
     bridge
         .execute(&mut app, export_over(&dwg, "dwg"), false)
         .unwrap_or_else(|code| panic!("dwg {code}: {}", app.action_digest()));
@@ -690,6 +737,46 @@ fn a_plan_exports_its_annotations_at_the_drawing_scale_the_client_names() {
 /// once and the document keeps it, `auto` gives the sheets back the window's
 /// language, and a language without sheet texts is refused by name.
 #[test]
+fn a_client_numbers_and_titles_the_sheets_of_one_export() {
+    let (mut app, mut bridge, directory) = window();
+    let program = Request::ApplyProgram {
+        source_folder: None,
+        expected: None,
+        source: "text('S-01', 'S-01', at=(0, 0), height_mm=3.5, tags='plan')\n".into(),
+        overrides: None,
+        file_name: Some("plan.star".into()),
+        replace_document: true,
+    };
+    bridge
+        .execute(&mut app, program, false)
+        .unwrap_or_else(|code| panic!("{code}: {}", app.action_digest()));
+    let request = |path: &Path, labelled: bool| {
+        let mut request = json!({
+            "method": "export_drawings",
+            "path": path.display().to_string(),
+            "plan_only": true,
+            "drawing_scale": 250,
+        });
+        if labelled {
+            request["sheet_numbers"] = json!(["D.1"]);
+            request["sheet_titles"] = json!(["Půdorys 1.NP"]);
+        }
+        serde_json::from_value::<Request>(request).unwrap()
+    };
+    let labelled = directory.path().join("labelled.pdf");
+    let written = bridge
+        .execute(&mut app, request(&labelled, true), false)
+        .unwrap_or_else(|code| panic!("{code}: {}", app.action_digest()));
+    assert_eq!(written["sheets"][0]["title"], "Půdorys 1.NP", "{written}");
+    // For that export alone.
+    let plain = directory.path().join("plain.pdf");
+    let written = bridge
+        .execute(&mut app, request(&plain, false), false)
+        .unwrap_or_else(|code| panic!("{code}: {}", app.action_digest()));
+    assert_ne!(written["sheets"][0]["title"], "Půdorys 1.NP", "{written}");
+}
+
+#[test]
 fn the_sheets_are_titled_in_the_language_the_client_names_and_the_document_keeps_it() {
     let (mut app, mut bridge, directory) = window();
     let program = Request::ApplyProgram {
@@ -720,6 +807,7 @@ fn the_sheets_are_titled_in_the_language_the_client_names_and_the_document_keeps
             .project_drawings_job_for(crate::app::project_drawings::SheetRequest {
                 plan_only: true,
                 scale: Some(250),
+                labels: Vec::new(),
             })
             .unwrap()
             .render(
@@ -1034,6 +1122,9 @@ fn a_plan_of_its_own_is_drawn_as_a_pdf_at_the_scale_the_client_names() {
                 zero_altitude_mm: None,
                 north_deg: None,
                 revisions: None,
+                sheet_numbers: Vec::new(),
+                sheet_titles: Vec::new(),
+                sheet_view_titles: Vec::new(),
             })
         };
 
@@ -1053,6 +1144,7 @@ fn a_plan_of_its_own_is_drawn_as_a_pdf_at_the_scale_the_client_names() {
         .project_drawings_job_for(crate::app::project_drawings::SheetRequest {
             plan_only: true,
             scale: Some(250),
+            labels: Vec::new(),
         })
         .unwrap()
         .render(
@@ -1151,6 +1243,9 @@ fn a_sheet_names_the_letters_it_prints_as_question_marks() {
                 zero_altitude_mm: None,
                 north_deg: None,
                 revisions: None,
+                sheet_numbers: Vec::new(),
+                sheet_titles: Vec::new(),
+                sheet_view_titles: Vec::new(),
             }),
             false,
         )
@@ -1368,4 +1463,93 @@ fn a_client_gives_the_revisions_every_sheet_lists() {
     );
     assert!(!directory.path().join("crowded.pdf").exists());
     assert_eq!(stored(&app).len(), 2, "the document keeps its revisions");
+}
+
+/// Měchenice MECH-10 (c): the client reads the site plan's scale and grid crosses from
+/// the answer of export_drawings; a set without an underlay in a national grid has none.
+#[test]
+fn the_drawings_answer_reports_the_site_plan_and_its_grid_crosses() {
+    let (mut app, mut bridge, directory) = window();
+    bridge
+        .execute(
+            &mut app,
+            super::program_access::apply_source("box('house', (1000, 200, 2500))\n"),
+            false,
+        )
+        .unwrap_or_else(|code| panic!("{code}: {}", app.action_digest()));
+    crate::drawn_shape::tests::evaluate_exact(&mut app);
+    let drawings = |path: &Path| {
+        serde_json::from_value::<Request>(json!({
+            "method": "export_drawings",
+            "path": path.display().to_string(),
+        }))
+        .unwrap()
+    };
+    let written = bridge
+        .execute(
+            &mut app,
+            drawings(&directory.path().join("local.pdf")),
+            false,
+        )
+        .unwrap_or_else(|code| panic!("{code}: {}", app.action_digest()));
+    let sheets = written["sheets"].as_array().unwrap();
+    assert!(
+        sheets
+            .iter()
+            .all(|sheet| sheet.get("situation") == Some(&Value::Null)),
+        "{written}"
+    );
+
+    // A 20 m parcel in S-JTSK metres (EPSG:5514), moved near the origin on import.
+    let cadastre = directory.path().join("cadastre.dxf");
+    std::fs::write(
+        &cadastre,
+        concat!(
+            "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n6\n0\nENDSEC\n",
+            "0\nSECTION\n2\nENTITIES\n",
+            "0\nLWPOLYLINE\n8\nparcel\n90\n4\n70\n1\n",
+            "10\n-742320\n20\n-1045220\n",
+            "10\n-742300\n20\n-1045220\n",
+            "10\n-742300\n20\n-1045200\n",
+            "10\n-742320\n20\n-1045200\n",
+            "0\nENDSEC\n0\nEOF\n",
+        ),
+    )
+    .unwrap();
+    let import = Request::Import {
+        expected: None,
+        path: cadastre.display().to_string(),
+        unit: None,
+        as_underlay: true,
+        revision_of: None,
+        code_page: None,
+    };
+    bridge
+        .execute(&mut app, import, false)
+        .unwrap_or_else(|code| panic!("{code}: {}", app.action_digest()));
+    crate::drawn_shape::tests::evaluate_exact(&mut app);
+    let written = bridge
+        .execute(
+            &mut app,
+            drawings(&directory.path().join("site.pdf")),
+            false,
+        )
+        .unwrap_or_else(|code| panic!("{code}: {}", app.action_digest()));
+    let site = &written["sheets"][0]["situation"];
+    assert_eq!(site["scale"], 250, "{written}");
+    let crosses = site["crosses"].as_array().unwrap();
+    assert!(
+        crosses
+            .iter()
+            .any(|cross| cross["coordinates_m"] == json!([742_300.0, 1_045_200.0])),
+        "{site}"
+    );
+    for cross in crosses {
+        let at = cross["at_mm"].as_array().unwrap();
+        assert!(at.len() == 2 && at.iter().all(Value::is_f64), "{cross}");
+    }
+    assert!(
+        sheets.len() + 1 == written["sheets"].as_array().unwrap().len(),
+        "the site plan comes before the same sheets: {written}"
+    );
 }

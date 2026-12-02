@@ -337,6 +337,10 @@ pub struct ExactOpOutput {
     pub history_confidence: HistoryConfidence,
     /// What an imported part left out; empty for every other operation.
     pub rejected_shapes: Vec<RejectedShape>,
+    /// The shapes of an imported part kept only after a repair, each `reason`
+    /// saying what was wrong and what was done; empty for every other
+    /// operation.
+    pub repaired_shapes: Vec<RejectedShape>,
 }
 
 /// What the native shape of one face is charged in memory: its surface, wires,
@@ -354,6 +358,27 @@ impl ExactOpOutput {
     /// byte budget instead of only a count.
     #[must_use]
     pub fn retained_bytes(&self) -> usize {
+        let topology = &self.body.topology;
+        let native = usize::try_from(topology.face_count)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(NATIVE_BYTES_PER_FACE)
+            .saturating_add(
+                usize::try_from(topology.edge_count)
+                    .unwrap_or(usize::MAX)
+                    .saturating_mul(NATIVE_BYTES_PER_EDGE),
+            )
+            .saturating_add(
+                usize::try_from(topology.vertex_count)
+                    .unwrap_or(usize::MAX)
+                    .saturating_mul(NATIVE_BYTES_PER_VERTEX),
+            );
+        self.evidence_bytes().saturating_add(native)
+    }
+
+    /// The memory its evidence takes as allocated, without its native shape:
+    /// what keeping it costs where something else already holds that shape.
+    #[must_use]
+    pub fn evidence_bytes(&self) -> usize {
         let topology = &self.body.topology;
         let faces: usize = topology
             .faces
@@ -389,27 +414,13 @@ impl ExactOpOutput {
             .iter()
             .map(|diagnostic| size_of::<GeometryDiagnostic>() + diagnostic.message.capacity())
             .sum();
-        let native = usize::try_from(topology.face_count)
-            .unwrap_or(usize::MAX)
-            .saturating_mul(NATIVE_BYTES_PER_FACE)
-            .saturating_add(
-                usize::try_from(topology.edge_count)
-                    .unwrap_or(usize::MAX)
-                    .saturating_mul(NATIVE_BYTES_PER_EDGE),
-            )
-            .saturating_add(
-                usize::try_from(topology.vertex_count)
-                    .unwrap_or(usize::MAX)
-                    .saturating_mul(NATIVE_BYTES_PER_VERTEX),
-            );
-        (size_of::<Self>()
+        size_of::<Self>()
             + self.body.result_fingerprint.capacity()
             + self.input_digest.capacity()
             + faces
             + edges
             + history
-            + diagnostics)
-            .saturating_add(native)
+            + diagnostics
     }
 }
 
@@ -425,6 +436,7 @@ impl fmt::Debug for ExactOpOutput {
             .field("backend_fingerprint", &self.backend_fingerprint)
             .field("history_confidence", &self.history_confidence)
             .field("rejected_shapes", &self.rejected_shapes)
+            .field("repaired_shapes", &self.repaired_shapes)
             .finish()
     }
 }

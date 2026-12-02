@@ -30,7 +30,10 @@
 //! (`SurfaceBodySpec::Blend`); 119 a moved control point of a surface
 //! (`SurfaceBodySpec::ControlPoint`); 120 the point angle of a CAM plan's drill
 //! (`CamTool::point_angle_deg`); 121 where its source assembly places an imported part
-//! (`ImportedExactBodySpec::source_placement`). Older files have no generated ownership and need no
+//! (`ImportedExactBodySpec::source_placement`); 122 the image of an underlay, an
+//! orthophoto laid out by its world file (Měchenice MECH-10(a),
+//! [`crate::underlay::raster`]); 123 a contact joint that fastens its parts
+//! (`ContactJoint::fastens`, GRAV-1). Older files have no generated ownership and need no
 //! conversion; they retain their original encoding and canonical digest. An older
 //! file has none, so it reads
 //! without a conversion, and a document without them is still written as 103 when
@@ -48,7 +51,7 @@ use crate::underlay::drawn::{AddedObject, DrawnShape};
 use std::collections::BTreeMap;
 
 /// The newest format number written after the magic.
-pub(super) const SNAPSHOT_FORMAT: u16 = 121;
+pub(super) const SNAPSHOT_FORMAT: u16 = 123;
 
 /// The oldest format this version writes. A snapshot is written in the oldest format
 /// that holds it ([`format_of`]), so Kečup 0.2.0, which reads 103, opens a document
@@ -57,7 +60,9 @@ pub(super) const SNAPSHOT_FORMAT: u16 = 121;
 /// 103 document with a `program.json`, for damage (review 2026-11-01 DOC-100).
 pub(super) const OLDEST_WRITTEN_FORMAT: u16 = 103;
 
-/// 121 with an imported assembly part's placement in its source, which a Kečup
+/// 123 with a contact joint that fastens its parts, which a Kečup that writes 122 would
+/// keep as one that does not, else 122 with an image underlay, which a Kečup that writes 121 would drop, else 121 with
+/// an imported assembly part's placement in its source, which a Kečup
 /// that writes 120 would drop, else 120 with a drill point angle in a CAM plan,
 /// which a Kečup that writes 119 would drop, else 119 with a moved control point of a surface, which a Kečup that writes 118
 /// does not know, else 118 with a blend between two surfaces, which a Kečup
@@ -109,11 +114,19 @@ fn format_of(product: &ProductModel) -> u16 {
             matches!(feature.kind(), crate::document::FeatureKind::SurfaceBody(spec) if is(spec))
         })
     };
-    if product.features.values().any(|feature| {
+    if product.contact_joints.iter().any(|joint| joint.fastens) {
+        SNAPSHOT_FORMAT
+    } else if product
+        .underlays
+        .values()
+        .any(|underlay| underlay.raster.is_some())
+    {
+        122
+    } else if product.features.values().any(|feature| {
         matches!(feature.kind(), crate::document::FeatureKind::ImportedExactBody(spec)
             if spec.source_placement.is_some())
     }) {
-        SNAPSHOT_FORMAT
+        121
     } else if product
         .cam_plans
         .values()

@@ -442,6 +442,79 @@ fn imported_exact_publication_is_source_bound_best_effort_and_backend_guarded() 
     );
 }
 
+/// An edit elsewhere rebinds an imported part to the new revision without
+/// copying its mesh or its references: the frame after an edit of a large
+/// import copied them all.
+#[test]
+fn rebinding_an_imported_part_shares_its_mesh_and_references() {
+    let source = b"generic shared exact source";
+    let evidence = StepImportEvidence {
+        source_sha256: ketchup_model::graph::sha256_bytes(source),
+        source_byte_len: source.len() as u64,
+        source_unit: ImportLengthUnit::Millimetre,
+        result_fingerprint: "shared-import-result".into(),
+        body_kind: ketchup_model::document::BodyKind::Solid,
+        solid_count: 1,
+        topology_counts: [4, 6, 4, 1, 1],
+        area_mm2: 6.0,
+        volume_mm3: 1.0,
+        bounds_mm: [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]],
+        backend: "occt-import.v1".into(),
+        tolerance: "1e-7-mm".into(),
+    };
+    let mesh = StepImportMesh {
+        vertices_mm: vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ],
+        triangles: vec![StepMeshTriangle {
+            vertex_indices: [0, 1, 2],
+            face_ordinal: 0,
+        }],
+    };
+    let mut document = DocumentStore::new();
+    document
+        .apply_batch(
+            &plan_step_import(&document.current(), source, "shared.step", &evidence).unwrap(),
+        )
+        .unwrap();
+    let imported = ImportedExactPackage::from_snapshot(
+        &document.current(),
+        DEFINITION,
+        source.to_vec(),
+        &mesh,
+    )
+    .unwrap();
+    document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::CreateDefinition {
+                id: DefinitionId(DEFINITION.0 + 1000),
+                name: "Unrelated".into(),
+            },
+        ]))
+        .unwrap();
+    let edited = document.current();
+    assert!(!imported.is_current(&edited));
+    let rebound = imported.rebound_to(&edited).unwrap();
+    assert!(rebound.is_current(&edited));
+    assert!(Arc::ptr_eq(&rebound.vertices, &imported.vertices));
+    assert!(Arc::ptr_eq(&rebound.triangles, &imported.triangles));
+    assert!(Arc::ptr_eq(
+        &rebound.triangle_face_ordinals,
+        &imported.triangle_face_ordinals
+    ));
+    assert!(Arc::ptr_eq(
+        &rebound.topological_references,
+        &imported.topological_references
+    ));
+    assert_eq!(
+        ExactBodyPackage::Imported(rebound).content_key(),
+        ExactBodyPackage::Imported(imported).content_key()
+    );
+}
+
 #[test]
 fn serialized_reference_survives_recompute_undo_redo_and_byte_stable_save_open() {
     let source = b"generic persistent exact source";
@@ -588,9 +661,12 @@ fn serialized_reference_survives_recompute_undo_redo_and_byte_stable_save_open()
         TopologicalReferenceResolution::Lost
     );
     let mut duplicated = imported;
-    duplicated
+    duplicated.topological_references = duplicated
         .topological_references
-        .push(persisted_reference.clone());
+        .iter()
+        .cloned()
+        .chain([persisted_reference.clone()])
+        .collect();
     let ambiguous_registry = ExactResultRegistry::accept(
         &committed,
         [Arc::new(ExactBodyPackage::Imported(duplicated))],

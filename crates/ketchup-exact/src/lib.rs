@@ -64,6 +64,7 @@ const fn native_tolerances() -> ffi::NativeTolerances {
         surface_blend_angle_rad: SURFACE_BLEND_ANGLE_RAD,
         surface_blend_curvature_share: SURFACE_BLEND_CURVATURE_SHARE,
         planar_profile_segments: ketchup_tolerance::limits::PLANAR_PROFILE_SEGMENTS,
+        import_repair_mm: ketchup_tolerance::IMPORT_REPAIR_TOLERANCE_MM,
     }
 }
 
@@ -84,6 +85,7 @@ mod ffi {
         surface_blend_angle_rad: f64,
         surface_blend_curvature_share: f64,
         planar_profile_segments: usize,
+        import_repair_mm: f64,
     }
 
     /// How two surfaces meet along the edges they share: the largest gap,
@@ -332,6 +334,9 @@ mod ffi {
         fn iges_source_parses_on_this_thread_native() -> u64;
         fn source_entity_scans_on_this_thread_native() -> u64;
         fn xde_shapes_checked_apart_on_this_thread_native() -> u64;
+        fn cross_check_bounds_on_this_thread_native(on: bool);
+        fn bounds_cross_checked_on_this_thread_native() -> u64;
+        fn bounds_differing_on_this_thread_native() -> u64;
         fn shape_maps_built_native() -> u64;
         fn open_step_xde_document_native(path: &str) -> UniquePtr<NativeXdeDocument>;
         fn open_iges_xde_document_native(path: &str) -> UniquePtr<NativeXdeDocument>;
@@ -670,6 +675,9 @@ mod ffi {
         fn history_evidence(self: &NativeOperationResult) -> Vec<NativeHistoryEvidence>;
         fn edge_history_evidence(self: &NativeOperationResult) -> Vec<NativeEdgeHistoryEvidence>;
         fn rejected_shapes(self: &NativeOperationResult) -> Vec<NativeRejectedShape>;
+        /// The shapes of an imported part repaired before they were kept; the
+        /// reason of each says what was wrong and what was done.
+        fn repaired_shapes(self: &NativeOperationResult) -> Vec<NativeRejectedShape>;
     }
 }
 
@@ -720,6 +728,23 @@ impl ExactBackend {
     #[must_use]
     pub fn xde_shapes_checked_apart_on_this_thread() -> u64 {
         ffi::xde_shapes_checked_apart_on_this_thread_native()
+    }
+
+    /// Has this thread take the bounding box of every result it checks whole
+    /// too, as `BRepBndLib::AddOptimal` gives it, and compare the two: the box
+    /// is taken face by face side by side, and a saved document reads its
+    /// imported bodies by their boxes' bits (#2985).
+    pub fn cross_check_bounds_on_this_thread(on: bool) {
+        ffi::cross_check_bounds_on_this_thread_native(on);
+    }
+
+    /// How many boxes this thread compared, and how many of them differed.
+    #[must_use]
+    pub fn bounds_cross_checks_on_this_thread() -> (u64, u64) {
+        (
+            ffi::bounds_cross_checked_on_this_thread_native(),
+            ffi::bounds_differing_on_this_thread_native(),
+        )
     }
 
     /// How many times this thread has mapped every face or every edge of a

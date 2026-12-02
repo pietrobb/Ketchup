@@ -2,6 +2,7 @@ use super::*;
 use crate::naming::NamedSegment;
 
 mod tool_tips;
+mod xde_parts;
 
 fn assert_close(actual: f64, expected: f64) {
     assert!(
@@ -776,97 +777,42 @@ fn step_part_with_a_degenerated_edge_imports_and_reports_it_as_degenerate() {
     assert!(apex.centroid_mm.x.abs() < 1e-9 && apex.centroid_mm.y.abs() < 1e-9);
 }
 
-/// The fixture (`tests/native/r0-step-corpus.cpp`) holds a sound block, a
-/// part of a sound block and a solid enclosing no volume (STEP `#728`), sound
-/// as a whole, a part of only such a solid (`#1077`), and a part of a sound
-/// block and a solid failing the validity check (`#1756`), and in a
-/// sub-assembly a part of two wires.
+/// #2985 SI-3: one part of a large STEP spent 19 of its 23 s check taking its
+/// bounding box whole; its faces' boxes are now taken side by side. A saved
+/// document finds its imported bodies by their boxes' bits, so each box must
+/// be the one `BRepBndLib::AddOptimal` gives the whole shape, to the bit.
 #[test]
-fn step_xde_part_keeps_its_sound_solids_and_names_each_one_it_refuses() {
-    let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap();
-    let path = repository.join("corpora/r0/step/self-authored-partly-invalid-assembly.step");
-    let scans = ExactBackend::source_entity_scans_on_this_thread();
-    let apart = ExactBackend::xde_shapes_checked_apart_on_this_thread();
-    let document = ExactBackend::new()
-        .open_step_xde(path.to_str().unwrap())
-        .unwrap();
-    assert_eq!(document.manifest().unwrap().parts.len(), 5);
-    // EX-101: the source entities of the six shapes of its parts are traced
-    // in one pass over the reader's records, not one pass for each.
-    assert_eq!(
-        ExactBackend::source_entity_scans_on_this_thread() - scans,
-        1
-    );
-
-    let sound = document.part(0).unwrap();
-    assert_eq!(sound.body.topology.solid_count, 1);
-    assert!(sound.rejected_shapes.is_empty());
-
-    // Review 2026-11-01 EX-102 and EX-103: a part sound as a whole is kept as
-    // it is, as a document saved with it reads it again, and checked once.
-    let whole = document.part(1).unwrap();
-    assert_eq!(whole.body.topology.solid_count, 2);
-    assert!(whole.rejected_shapes.is_empty());
-    assert_eq!(
-        ExactBackend::xde_shapes_checked_apart_on_this_thread() - apart,
-        0
-    );
-
-    let refused = document.part(2).unwrap_err();
-    assert_eq!(refused.code, GeometryErrorCode::InvalidShape);
-    assert!(
-        refused.diagnostic.ends_with(
-            "part has no shape that can be kept: solid 1 (entity #1077) encloses no volume"
-        ),
-        "{}",
-        refused.diagnostic
-    );
-
-    let mixed = document.part(3).unwrap();
-    assert_eq!(mixed.body.topology.solid_count, 1);
-    assert!((mixed.body.topology.volume_mm3 - 1_000.0).abs() < 1e-6);
-    assert_eq!(
-        mixed.rejected_shapes,
-        vec![RejectedShape {
-            ordinal: 1,
-            kind: "solid".to_owned(),
-            source_entity: Some(1756),
-            reason: "fails the exact-shape validity check (BRepCheck_SelfIntersectingWire)"
-                .to_owned(),
-        }]
-    );
-    assert_eq!(
-        ExactBackend::xde_shapes_checked_apart_on_this_thread() - apart,
-        2
-    );
-
-    // EX-104: a part of wires alone is refused for having no face, each edge
-    // named, not for failing "as a whole" without a reason.
-    let wires = document.part(4).unwrap_err();
-    assert_eq!(wires.code, GeometryErrorCode::InvalidShape);
-    let reason = wires
-        .diagnostic
-        .split_once("part has no shape that can be kept: ")
-        .map(|(_, reason)| reason)
-        .unwrap_or_else(|| panic!("{}", wires.diagnostic));
-    // STEP writes the two triangles as a set of six edges.
-    let lines = reason.split("; ").collect::<Vec<_>>();
-    assert_eq!(lines.len(), 6, "{reason}");
-    for (index, line) in lines.iter().enumerate() {
-        assert!(
-            line.starts_with(&format!("edge {} (entity #", index + 1))
-                && line.ends_with(") has no face, so it is neither a solid nor a surface"),
-            "{line}"
-        );
+fn bounding_boxes_taken_face_by_face_are_the_whole_shapes_to_the_bit() {
+    let corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpora/r0/step");
+    let backend = ExactBackend::new();
+    let before = ExactBackend::bounds_cross_checks_on_this_thread();
+    ExactBackend::cross_check_bounds_on_this_thread(true);
+    for name in [
+        "independent-xde-assembly.step",
+        "self-authored-box.step",
+        "self-authored-bspline-pcurve-overshoot.step",
+        "self-authored-cone-apex.step",
+        "self-authored-l-bracket.step",
+        "self-authored-partly-invalid-assembly.step",
+        "self-authored-through-cut.step",
+    ] {
+        let document = backend
+            .open_step_xde(corpus.join(name).to_str().unwrap())
+            .unwrap();
+        for part in document.manifest().unwrap().parts {
+            // The partly-invalid assembly refuses some parts; only the boxes
+            // the accepted ones were checked with matter here.
+            let _built: Result<_, _> = document.part(part.index);
+        }
     }
-    assert_eq!(
-        ExactBackend::source_entity_scans_on_this_thread() - scans,
-        1
+    ExactBackend::cross_check_bounds_on_this_thread(false);
+    let (checked, differing) = ExactBackend::bounds_cross_checks_on_this_thread();
+    assert!(
+        checked - before.0 >= 10,
+        "{} boxes compared",
+        checked - before.0
     );
+    assert_eq!(differing - before.1, 0);
 }
 
 #[test]

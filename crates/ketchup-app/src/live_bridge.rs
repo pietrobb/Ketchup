@@ -410,8 +410,8 @@ pub enum Request {
     /// a drawing sheet of the document as DXF or DWG.
     ExportDrawings(drawings::ExportDrawingsRequest),
     /// Imports a STEP, IGES, STL, DXF, GLB or SketchUp scene file as one Undo step;
-    /// `as_underlay` keeps a DXF or DWG drawing under the model as an underlay instead, read
-    /// in `code_page`; with `revision_of` it adds only what changed since that underlay's.
+    /// `as_underlay` keeps a DXF/DWG drawing (read in `code_page`) or a PNG/JPEG image (by
+    /// its world file) under the model; with `revision_of`, only what changed since then.
     Import {
         #[serde(default)]
         expected: Option<Stamp>,
@@ -1447,15 +1447,13 @@ impl KetchupApp {
         }
     }
 
-    /// Ends every connection because another client takes the window over;
-    /// each one gets a last frame saying so instead of a bare end of stream,
-    /// and a client whose request was running is told whether the document
-    /// changed while it ran (MCP 16a), after its job put back what it kept
-    /// (review 2026-11-04 MCP-141).
-    pub(crate) fn supersede_live_bridge(&mut self) {
-        let Some(mut bridge) = self.live.bridge.take() else {
-            return;
-        };
+    /// Ends every connection of `bridge`, which the window already let go of,
+    /// because another client takes the window over; each one gets a last
+    /// frame saying so instead of a bare end of stream, and a client whose
+    /// request was running is told whether the document changed while it ran
+    /// (MCP 16a), after its job put back what it kept (review 2026-11-04
+    /// MCP-141).
+    pub(crate) fn supersede_bridge(&mut self, mut bridge: LiveBridge) {
         bridge.abandon_jobs(self);
         bridge.supersede(self.live_bridge_stamp(), &self.file.container_data);
     }

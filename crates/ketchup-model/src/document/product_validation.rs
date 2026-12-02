@@ -41,18 +41,20 @@ pub(super) fn validate_product_with_drawing_sources(
     product: &ProductModel,
     validate_drawing_sources: bool,
 ) -> Result<(), CanonicalError> {
-    validate_product_change(None, product, validate_drawing_sources)
+    validate_product_change(None, product, validate_drawing_sources, &[])
 }
 
 /// Validates `product`, derived from `before`, which passed validation already. A check whose
 /// inputs `product` kept passes again, so only the checks [`ProductChange`] names run; without
-/// `before` every check runs.
+/// `before` every check runs. The kind of a feature in `checked`, checked in that linear
+/// tolerance by the command that made it, is not checked again.
 pub(super) fn validate_product_change(
     before: Option<&ProductModel>,
     product: &ProductModel,
     validate_drawing_sources: bool,
+    checked: &[(Arc<Feature>, f64)],
 ) -> Result<(), CanonicalError> {
-    let change = ProductChange::between(before, product);
+    let change = ProductChange::between(before, product, checked);
     ensure_product_id(product.document_id.0)?;
     // Edits file each entry under its id; a product read whole may not.
     if before.is_none() {
@@ -61,7 +63,7 @@ pub(super) fn validate_product_change(
     validate_document_entries(product, validate_drawing_sources, &change)?;
     if change.definitions {
         validate_definitions(product)?;
-        validate_features(product)?;
+        validate_features(product, &change)?;
         validate_feature_parameters(product)?;
     }
     match change.occurrences_to_check(product) {
@@ -94,10 +96,15 @@ struct ProductChange<'a> {
     /// Whether where a part sits may have changed, which pin joints and the assembly recipe
     /// read; a colour or a name counts too, as an occurrence is compared as a whole.
     placement: bool,
+    checked: &'a [(Arc<Feature>, f64)],
 }
 
 impl<'a> ProductChange<'a> {
-    fn between(before: Option<&'a ProductModel>, product: &ProductModel) -> Self {
+    fn between(
+        before: Option<&'a ProductModel>,
+        product: &ProductModel,
+        checked: &'a [(Arc<Feature>, f64)],
+    ) -> Self {
         let definitions = before.is_none_or(|before| !definition_inputs_unchanged(before, product));
         let groups = before.is_none_or(|before| !same_entries(&before.groups, &product.groups));
         let structure = definitions
@@ -114,7 +121,26 @@ impl<'a> ProductChange<'a> {
             groups,
             structure,
             placement,
+            checked,
         }
+    }
+
+    /// Whether the kind of `feature` passed [`validate_feature_kind`] in the tolerance of
+    /// `product` already: it is the same allocation `before` held in the same tolerance, or
+    /// the one a command of the batch checked. Checking an imported mesh of millions of
+    /// triangles again cost every edit of its document a quarter of a second.
+    fn kind_checked(&self, product: &ProductModel, feature: &Arc<Feature>) -> bool {
+        let tolerance_mm = product.tolerance.linear_mm();
+        self.before.is_some_and(|before| {
+            before.tolerance == product.tolerance
+                && before
+                    .features
+                    .get(&feature.id)
+                    .is_some_and(|kept| Arc::ptr_eq(kept, feature))
+        }) || self.checked.iter().any(|(checked, checked_tolerance_mm)| {
+            Arc::ptr_eq(checked, feature)
+                && checked_tolerance_mm.to_bits() == tolerance_mm.to_bits()
+        })
     }
 
     /// Whether the checks of entries `kept` compares must run: something they resolve
@@ -788,18 +814,30 @@ fn surface_operands_are_earlier(product: &ProductModel, feature: &Feature) -> bo
             .all(|operand| is_earlier_surface(product, feature, operand))
 }
 
-fn validate_features(product: &ProductModel) -> Result<(), CanonicalError> {
+fn validate_features(
+    product: &ProductModel,
+    change: &ProductChange<'_>,
+) -> Result<(), CanonicalError> {
     for feature in product.features.values() {
         ensure_product_id(feature.id.0)?;
         ensure_name(&feature.name)?;
-        validate_feature_kind(&feature.kind, product.tolerance.linear_mm())
-            .map_err(|error| error.of_feature(feature.id))?;
+        if !change.kind_checked(product, feature) {
+            #[cfg(test)]
+            incremental_equivalence_tests::KIND_CHECKS.with(|count| count.set(count.get() + 1));
+            validate_feature_kind(&feature.kind, product.tolerance.linear_mm())
+                .map_err(|error| error.of_feature(feature.id))?;
+        }
         let definition = product
             .definitions
             .get(&feature.definition_id)
             .ok_or(CanonicalError::DefinitionNotFound(feature.definition_id))?;
         if !definition.feature_ids.contains(&feature.id) {
             return Err(CanonicalError::InvalidFeatureOwnership(feature.id));
+        }
+        // Before the copy below, which for an imported mesh is millions of triangles.
+        if let FeatureKind::MeshBody(spec) = &feature.kind {
+            validate_mesh_body_ownership(product, definition, feature, spec)?;
+            continue;
         }
         match feature.kind.clone() {
             FeatureKind::Pad(spec) => {
@@ -1219,30 +1257,8 @@ fn validate_features(product: &ProductModel) -> Result<(), CanonicalError> {
                     return Err(CanonicalError::InvalidFeatureOwnership(feature.id));
                 }
             }
-            FeatureKind::MeshBody(spec) => {
-                let authority_is_invalid = match &spec.authority {
-                    MeshAuthority::ExactConversion(conversion) => {
-                        conversion.destination_definition_id != feature.definition_id
-                            || conversion.destination_feature_id != feature.id
-                    }
-                    MeshAuthority::ImportedStl { import_id } => product
-                        .import_receipts
-                        .get(import_id)
-                        .is_none_or(|receipt| receipt.format() != ImportFormat::Stl),
-                    MeshAuthority::ImportedSketchupScene { import_id } => product
-                        .import_receipts
-                        .get(import_id)
-                        .is_none_or(|receipt| receipt.format() != ImportFormat::SketchupScene),
-                    MeshAuthority::ImportedGlb { import_id } => product
-                        .import_receipts
-                        .get(import_id)
-                        .is_none_or(|receipt| receipt.format() != ImportFormat::Glb),
-                    MeshAuthority::Authored { .. } => false,
-                };
-                if definition.feature_ids.as_slice() != [feature.id] || authority_is_invalid {
-                    return Err(CanonicalError::InvalidFeatureOwnership(feature.id));
-                }
-            }
+            // Checked above, before the copy.
+            FeatureKind::MeshBody(_) => {}
             FeatureKind::Workplane(spec) => match &spec.support {
                 WorkplaneSupport::Free | WorkplaneSupport::Principal(_) => {}
                 WorkplaneSupport::PlanarFace { reference, health } => {
@@ -1401,6 +1417,39 @@ fn validate_features(product: &ProductModel) -> Result<(), CanonicalError> {
             | FeatureKind::ConstructionAxis { .. }
             | FeatureKind::ConstructionPlane { .. } => {}
         }
+    }
+    Ok(())
+}
+
+/// A mesh body is the only feature of its definition, and what it names as its source
+/// exists: the receipt of an import of its format, or the feature it was converted into.
+fn validate_mesh_body_ownership(
+    product: &ProductModel,
+    definition: &Definition,
+    feature: &Feature,
+    spec: &MeshBodySpec,
+) -> Result<(), CanonicalError> {
+    let authority_is_invalid = match &spec.authority {
+        MeshAuthority::ExactConversion(conversion) => {
+            conversion.destination_definition_id != feature.definition_id
+                || conversion.destination_feature_id != feature.id
+        }
+        MeshAuthority::ImportedStl { import_id } => product
+            .import_receipts
+            .get(import_id)
+            .is_none_or(|receipt| receipt.format() != ImportFormat::Stl),
+        MeshAuthority::ImportedSketchupScene { import_id } => product
+            .import_receipts
+            .get(import_id)
+            .is_none_or(|receipt| receipt.format() != ImportFormat::SketchupScene),
+        MeshAuthority::ImportedGlb { import_id } => product
+            .import_receipts
+            .get(import_id)
+            .is_none_or(|receipt| receipt.format() != ImportFormat::Glb),
+        MeshAuthority::Authored { .. } => false,
+    };
+    if definition.feature_ids.as_slice() != [feature.id] || authority_is_invalid {
+        return Err(CanonicalError::InvalidFeatureOwnership(feature.id));
     }
     Ok(())
 }
@@ -1624,6 +1673,8 @@ mod incremental_equivalence_tests {
     thread_local! {
         /// How often validation copied the product into a snapshot on this thread.
         pub(super) static PRODUCT_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// How often the product check checked the kind of a feature on this thread.
+        pub(super) static KIND_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     fn dimension(value: f64) -> Dimension {
@@ -1728,6 +1779,7 @@ mod incremental_equivalence_tests {
             name: "shelf on side".into(),
             parts: [OccurrenceId(1), OccurrenceId(4)].map(InstancePath::root),
             max_gap_mm: 0.5,
+            fastens: true,
         }];
         product.grounded_occurrences = [OccurrenceId(1)].into();
         let collection = Collection {
@@ -1828,6 +1880,19 @@ mod incremental_equivalence_tests {
         ("tolerance change", |p| {
             p.tolerance = TolerancePolicy::default()
         }),
+        ("feature kind no tolerance accepts", |p| {
+            edit(&mut p.features, FeatureId(12), |f| {
+                f.kind = FeatureKind::MeshBody(MeshBodySpec {
+                    schema: MESH_BODY_SCHEMA_V1.into(),
+                    vertices_mm: vec![],
+                    triangles: vec![],
+                    authority: MeshAuthority::Authored {
+                        provenance: "test".into(),
+                    },
+                    look: None,
+                })
+            });
+        }),
         ("rename a tag", |p| {
             edit(&mut p.tags, TagId(2), |t| t.name = "fronts".into());
         }),
@@ -1920,6 +1985,89 @@ mod incremental_equivalence_tests {
         );
     }
 
+    /// A large imported mesh was checked twice by the batch that made it and again by every
+    /// later edit of its document; a feature's kind is checked once, and again only in
+    /// another tolerance.
+    #[test]
+    fn a_feature_kind_is_checked_once_and_again_only_in_another_tolerance() {
+        fn kind_checks(store: &mut DocumentStore, commands: Vec<CanonicalCommand>) -> usize {
+            KIND_CHECKS.with(|count| count.set(0));
+            store.apply_batch(&CommandBatch::new(commands)).unwrap();
+            KIND_CHECKS.with(std::cell::Cell::get)
+        }
+        let mut store = DocumentStore::from_product(0, product()).unwrap();
+        let mesh = MeshBodySpec {
+            schema: MESH_BODY_SCHEMA_V1.into(),
+            vertices_mm: vec![
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [0.0, 10.0, 0.0],
+                [0.0, 0.0, 10.0],
+            ],
+            triangles: vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
+            authority: MeshAuthority::Authored {
+                provenance: "test".into(),
+            },
+            look: None,
+        };
+        let create = vec![
+            CanonicalCommand::CreateDefinition {
+                id: DefinitionId(3),
+                name: "mesh".into(),
+            },
+            CanonicalCommand::CreateFeature {
+                id: FeatureId(30),
+                definition_id: DefinitionId(3),
+                name: "mesh".into(),
+                kind: FeatureKind::MeshBody(mesh.clone()),
+            },
+        ];
+        assert_eq!(
+            kind_checks(&mut store, create),
+            0,
+            "the command checked the mesh"
+        );
+        let rename = CanonicalCommand::RenameDefinition {
+            id: DefinitionId(3),
+            name: "scan".into(),
+        };
+        assert_eq!(
+            kind_checks(&mut store, vec![rename]),
+            0,
+            "the kept features passed"
+        );
+        let coarser = CanonicalCommand::SetTolerance {
+            tolerance: TolerancePolicy::new(1.0e-6).unwrap(),
+        };
+        let checked = kind_checks(&mut store, vec![coarser]);
+        let features = store.current().product.features.len();
+        assert_eq!(
+            checked, features,
+            "every feature is checked in another tolerance"
+        );
+
+        // A mesh checked before a later command of its batch changed the tolerance.
+        let create_then_retolerance = vec![
+            CanonicalCommand::CreateDefinition {
+                id: DefinitionId(4),
+                name: "second mesh".into(),
+            },
+            CanonicalCommand::CreateFeature {
+                id: FeatureId(40),
+                definition_id: DefinitionId(4),
+                name: "second mesh".into(),
+                kind: FeatureKind::MeshBody(mesh),
+            },
+            CanonicalCommand::SetTolerance {
+                tolerance: TolerancePolicy::default(),
+            },
+        ];
+        assert_eq!(
+            kind_checks(&mut store, create_then_retolerance),
+            features + 1
+        );
+    }
+
     /// A damaged file whose tapped feature lists a missing feature or sits in a missing
     /// definition is refused by name instead of crashing on open (NEW-B).
     #[test]
@@ -1968,7 +2116,7 @@ mod incremental_equivalence_tests {
                 let full = validate_product(&product);
                 refused += usize::from(full.is_err());
                 assert_eq!(
-                    validate_product_change(Some(&before), &product, true),
+                    validate_product_change(Some(&before), &product, true, &[]),
                     full,
                     "{first} + {second}"
                 );

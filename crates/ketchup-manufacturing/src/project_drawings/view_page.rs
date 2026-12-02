@@ -4,12 +4,14 @@
 
 use std::ops::Range;
 
+use std::sync::Arc;
+
 use ketchup_model::sheet_pdf::{Anchor, Mark, Page, Stroke};
 
 use super::{
-    CUT_STROKE_MM, DrawnView, EDGE_COLOR, EDGE_STROKE_MM, Item, ProjectView, UNDERLAY_COLOR,
-    UNDERLAY_STROKE_MM, VIEW_PAD_MM, VIEW_TITLE_MM, compass, levels, openings, overall_dimensions,
-    section_marks, visible,
+    CUT_STROKE_MM, DIMENSION_GAP_MM, DrawnView, EDGE_COLOR, EDGE_STROKE_MM, Item, ProjectView,
+    UNDERLAY_COLOR, UNDERLAY_STROKE_MM, VIEW_PAD_MM, VIEW_TITLE_MM, compass, levels, openings,
+    overall_dimensions, section_marks, situation, visible,
 };
 
 /// What a run of a view's marks shows.
@@ -78,8 +80,10 @@ impl Runs<'_> {
 }
 
 /// Draws one view with its lower-left model corner at `origin` (page mm):
-/// painted far to near, or with `visible` its visible lines alone (no face
-/// fill), as a DXF carries it. Returns where the view lies and its runs of marks.
+/// painted far to near, or with `visible` its visible lines (no face fill).
+/// `on_paper` keeps what only paper shows, the pixels of an image underlay
+/// and the white behind a boxed mark; a DXF carries neither. Returns where
+/// the view lies and its runs of marks.
 pub(super) fn draw_view_on_page(
     page: &mut Page,
     view: &DrawnView,
@@ -87,6 +91,7 @@ pub(super) fn draw_view_on_page(
     origin: [f64; 2],
     scale: f64,
     visible: Option<&[visible::VisibleLine]>,
+    on_paper: bool,
 ) -> PlacedView {
     let at = |point: [f64; 2]| {
         [
@@ -113,8 +118,24 @@ pub(super) fn draw_view_on_page(
         page,
         runs: Vec::new(),
     };
-    // First, so the model is drawn over it.
+    // First, so the model is drawn over it; a DXF holds no pixels.
     runs.draw(MarkRole::Underlay, |page| {
+        let [corner, opposite] = [view.min, view.max].map(at);
+        for (image, corners) in view
+            .images
+            .iter()
+            .filter(|_| on_paper)
+            .filter_map(|laid| Some((laid.image.as_ref()?, &laid.corners)))
+        {
+            page.marks.push(Mark::Image {
+                image: Arc::clone(image),
+                corners: corners.map(at),
+                clip: Some([
+                    [corner[0].min(opposite[0]), corner[1].min(opposite[1])],
+                    [corner[0].max(opposite[0]), corner[1].max(opposite[1])],
+                ]),
+            });
+        }
         for [a, b] in &view.underlay {
             page.line(
                 vec![at(*a), at(*b)],
@@ -175,7 +196,10 @@ pub(super) fn draw_view_on_page(
     });
     runs.draw(MarkRole::Mark, |page| {
         for (point, mark) in &view.marks {
-            openings::draw_mark(page, at(*point), mark, visible.is_none());
+            openings::draw_mark(page, at(*point), mark, on_paper);
+        }
+        for cross in &view.grid {
+            situation::draw_cross(page, cross, at(cross.at));
         }
     });
     runs.draw(MarkRole::Level, |page| {
@@ -199,20 +223,20 @@ pub(super) fn draw_view_on_page(
     let [outer_left, outer_bottom] = at(view.min);
     // Overall width below the view and overall height on its left, outside
     // whatever the view draws.
-    let below = outer_bottom + 8.0;
+    let below = outer_bottom + DIMENSION_GAP_MM;
     runs.draw(MarkRole::Dimension, |page| {
         if let Some((low, high)) = view.solids {
             overall_dimensions(
                 page,
                 [at(low), at(high)],
                 [high[0] - low[0], high[1] - low[1]],
-                [below, outer_left - 8.0],
+                [below, outer_left - DIMENSION_GAP_MM],
             );
         }
     });
     runs.draw(MarkRole::Title, |page| {
         page.marks.push(Mark::Text {
-            at: [outer_left, below + 8.0],
+            at: [outer_left, below + DIMENSION_GAP_MM],
             text: title.to_owned(),
             height_mm: VIEW_TITLE_MM,
             anchor: Anchor::Start,

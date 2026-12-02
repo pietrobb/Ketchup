@@ -1087,6 +1087,94 @@ fn a_ground_floor_just_below_zero_is_still_zero() {
     assert_eq!(ground_floor(&house), 200.0, "the basement");
 }
 
+/// Vratimov VRAT-11: an air-supported hall stands on the ground with no floor
+/// of its own; the flat crown of its membrane, the only level looking up as
+/// large as half the largest, was ±0,000, so the sections marked the crown
+/// ±0,000 and the ground -9,990. The top of a model that reaches more than a
+/// storey below it is its roof: ±0,000 is z = 0, the crown +9,990. A slab
+/// alone still has ±0,000 on its top.
+#[test]
+fn the_crown_of_a_hall_with_no_floor_is_not_its_zero() {
+    let hall = vec![
+        cuboid("membrane", [0.0, 0.0, 0.0], [52_800.0, 34_800.0, 9990.0]),
+        cuboid("burner", [-2600.0, 4600.0, 0.0], [-1000.0, 8050.0, 1600.0]),
+    ];
+    assert_eq!(ground_floor(&hall), 0.0);
+    assert_eq!(ModelFloors::of(&hall).unwrap().ground(), 0.0);
+    let options = DrawingSetOptions {
+        decimal_separator: ketchup_model::annotation::DecimalMark::Comma,
+        ..options(&hall, None)
+    };
+    let set = drawing_set(&hall, &options).unwrap();
+    assert_eq!(set.zero_level_mm, 0.0);
+    let levels = &summary(&set, ProjectView::LongitudinalSection).levels;
+    assert_eq!(
+        levels.first().map(String::as_str),
+        Some("±0,000"),
+        "{levels:?}"
+    );
+    assert_eq!(
+        levels.last().map(String::as_str),
+        Some("+9,990"),
+        "{levels:?}"
+    );
+    assert!(
+        levels.iter().all(|level| !level.starts_with('-')),
+        "{levels:?}"
+    );
+    let slab = [cuboid("slab", [0.0, 0.0, 450.0], [6000.0, 3000.0, 650.0])];
+    assert_eq!(ground_floor(&slab), 650.0);
+}
+
+/// Vratimov VRAT-10: the views of a hall painted its membrane piece by piece
+/// of its mesh, 755 821 paths and 49 MB on the sections sheet alone. On paper
+/// a view is its visible lines over the cut fills: the faces of a finely
+/// meshed solid add no fill, and the sheet holds about as many marks as with
+/// a coarse mesh.
+#[test]
+fn a_fine_mesh_does_not_fill_the_views() {
+    fn finer(solid: &DrawingSolid) -> DrawingSolid {
+        let mid = |a: Point, b: Point| lerp(a, b, 0.5);
+        let (mut triangles, mut faces) = (Vec::new(), Vec::new());
+        for (&[a, b, c], &face) in solid.triangles.iter().zip(&solid.faces) {
+            let (ab, bc, ca) = (mid(a, b), mid(b, c), mid(c, a));
+            triangles.extend([[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]);
+            faces.extend([face; 4]);
+        }
+        DrawingSolid {
+            triangles,
+            faces,
+            ..solid.clone()
+        }
+    }
+    let coarse = vec![cuboid("hall", [0.0, 0.0, 0.0], [12_000.0, 8000.0, 6000.0])];
+    let fine = vec![(0..4).fold(coarse[0].clone(), |solid, _| finer(&solid))];
+    assert_eq!(fine[0].triangles.len(), 12 * 256);
+    let marks = |solids: &[DrawingSolid], kind: SheetKind| {
+        let set = drawing_set(solids, &options(solids, None)).unwrap();
+        let page = &sheet_of(&set, kind).page;
+        let faces = page
+            .marks
+            .iter()
+            .filter(|mark| matches!(mark, Mark::Fill { outline: Some(stroke), .. } if stroke.width_mm != CUT_STROKE_MM))
+            .count();
+        (page.marks.len(), faces)
+    };
+    for kind in [
+        SheetKind::Plan { storey: 0 },
+        SheetKind::Sections,
+        SheetKind::Elevations,
+    ] {
+        let (coarse_marks, _) = marks(&coarse, kind);
+        let (fine_marks, faces) = marks(&fine, kind);
+        assert_eq!(faces, 0, "{kind:?}");
+        assert!(
+            fine_marks <= coarse_marks + 10,
+            "{kind:?}: {fine_marks} > {coarse_marks}"
+        );
+    }
+}
+
 /// Měchenice MECH-6: a vertical dimension of the program has no length in plan;
 /// the sections and elevations draw it where they show its true length, a
 /// section only beyond its cut. A horizontal one stays in the plan.
@@ -2308,4 +2396,266 @@ fn a_strip_of_the_sheathing_is_not_a_member() {
         [0.0, 60.0, 470.0, 530.0, 940.0, 1000.0]
     );
     assert_eq!(shop.summary.up, [0.0, 60.0, 2440.0, 2500.0]);
+}
+
+/// Vratimov VRAT-9: the office wants every sheet of a 56,6 × 37,2 × 10 m hall on A3.
+/// With A3 fixed, 1:200 and 1:250 drew no set (its sections and elevations side by side
+/// ran off the sheet), and 1:400 put the site plan on an A1, as 100 mm of paper around
+/// the model never fit an A3.
+#[test]
+fn a_hall_with_a_site_plan_is_drawn_all_on_a_fixed_a3() {
+    let hall = [cuboid(
+        "hall",
+        [0.0, 0.0, 0.0],
+        [56_600.0, 37_200.0, 10_000.0],
+    )];
+    for scale in [200, 250] {
+        let options = DrawingSetOptions {
+            format: Some(SheetFormat::A3),
+            scale: Some(scale),
+            situation: Some(SituationSheet {
+                title: "Site plan".to_owned(),
+                view_title: "Site plan".to_owned(),
+                to_grid_mm: [[1.0, 0.0, -742_000_000.0], [0.0, 1.0, -1_045_000_000.0]],
+            }),
+            ..options(&hall, Some(1200.0))
+        };
+        let set = drawing_set(&hall, &options).unwrap_or_else(|error| panic!("1:{scale}: {error}"));
+        let sheets = set
+            .sheets
+            .iter()
+            .map(|sheet| (sheet.kind, sheet.format))
+            .collect::<Vec<_>>();
+        assert!(
+            sheets.iter().all(|(_, format)| *format == SheetFormat::A3),
+            "1:{scale}: {sheets:?}"
+        );
+        let site = sheet_of(&set, SheetKind::Situation);
+        assert_eq!(site.situation.as_ref().unwrap().scale, 250, "1:{scale}");
+        assert!(texts(&site.page).contains(&"1:250"));
+        // The two sections one under the other; the four elevations, one or two in a
+        // row, on two sheets.
+        let count = |kind: SheetKind| sheets.iter().filter(|(drawn, _)| *drawn == kind).count();
+        assert_eq!(count(SheetKind::Sections), 1, "1:{scale}: {sheets:?}");
+        assert_eq!(count(SheetKind::Elevations), 2, "1:{scale}: {sheets:?}");
+        for sheet in &set.sheets {
+            assert_eq!(
+                marks_in_the_title_block_corner(&sheet.page),
+                Vec::<String>::new(),
+                "1:{scale} {:?}",
+                sheet.kind
+            );
+        }
+        let views = set
+            .sheets
+            .iter()
+            .flat_map(|sheet| sheet.views.iter().map(|view| view.view))
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(views.len(), 8, "every view is drawn once: {views:?}");
+    }
+
+    // A site that an A3 holds at no scale with 20 mm around it is refused on A3,
+    // not put on a larger sheet; without a format it takes one.
+    let site = [cuboid(
+        "site",
+        [0.0, 0.0, 0.0],
+        [190_000.0, 100_000.0, 10_000.0],
+    )];
+    let options = DrawingSetOptions {
+        format: Some(SheetFormat::A3),
+        scale: Some(1000),
+        situation: Some(SituationSheet {
+            title: "Site plan".to_owned(),
+            view_title: "Site plan".to_owned(),
+            to_grid_mm: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        }),
+        ..options(&site, Some(1200.0))
+    };
+    assert_eq!(
+        drawing_set(&site, &options),
+        Err(ProjectDrawingError::DoesNotFit {
+            scale: 500,
+            format: Some(SheetFormat::A3)
+        })
+    );
+    let auto = DrawingSetOptions {
+        format: None,
+        ..options
+    };
+    let set = drawing_set(&site, &auto).unwrap();
+    let site = sheet_of(&set, SheetKind::Situation);
+    assert_eq!(site.format, SheetFormat::A0);
+    assert_eq!(site.situation.as_ref().unwrap().scale, 250);
+}
+
+/// Vratimov VRAT-9: the office's sheets are numbered as the documentation is ("D.1
+/// Půdorys"); the caller names each sheet's number and title, a blank one keeps its own.
+#[test]
+fn the_caller_names_the_number_and_title_of_a_sheet() {
+    let label = |number: &str, title: &str| SheetLabel {
+        number: number.to_owned(),
+        title: title.to_owned(),
+        ..SheetLabel::default()
+    };
+    let options = DrawingSetOptions {
+        sheet_labels: vec![label("D.1", "Půdorys"), label(" ", "")],
+        ..options(&room(), Some(1200.0))
+    };
+    let set = drawing_set(&room(), &options).unwrap();
+    let titled = set
+        .sheets
+        .iter()
+        .map(|sheet| (sheet.title.as_str(), texts(&sheet.page)))
+        .collect::<Vec<_>>();
+    assert_eq!(titled[0].0, "Půdorys");
+    assert!(titled[0].1.contains(&"D.1") && titled[0].1.contains(&"Půdorys"));
+    assert!(!titled[0].1.contains(&"1 / 3"));
+    assert_eq!(titled[1].0, "Sections");
+    assert!(titled[1].1.contains(&"2 / 3"));
+    assert_eq!(titled[2].0, "Elevations");
+    assert!(titled[2].1.contains(&"3 / 3"));
+}
+
+/// Vratimov VRAT-12: the office draws its coordination site plan "C.1 Koordinační
+/// situace" as the plan titled so, and "D.1 Půdorys" as the plan. "Půdorys, řez ve
+/// výšce 1200 mm" belongs under the plan alone: not under the site plan, nor under
+/// a plan the caller titles as another drawing, on paper or in the CAD drawing.
+#[test]
+fn only_a_plan_sheet_is_captioned_as_a_plan_cut_at_a_height() {
+    let hall = [cuboid(
+        "hall",
+        [0.0, 0.0, 0.0],
+        [56_600.0, 37_200.0, 10_000.0],
+    )];
+    let cut = "Půdorys, řez ve výšce 1200 mm";
+    let label = |number: &str, title: &str| SheetLabel {
+        number: number.to_owned(),
+        title: title.to_owned(),
+        ..SheetLabel::default()
+    };
+    let drawn = |plan: SheetLabel| {
+        let options = DrawingSetOptions {
+            format: Some(SheetFormat::A3),
+            scale: Some(250),
+            situation: Some(SituationSheet {
+                title: "Situace".to_owned(),
+                view_title: "Situace stavby".to_owned(),
+                to_grid_mm: [[1.0, 0.0, -742_000_000.0], [0.0, 1.0, -1_045_000_000.0]],
+            }),
+            plans: vec![PlanSheet {
+                storey: Storey {
+                    floor_mm: None,
+                    cut_mm: 1200.0,
+                },
+                view_title: cut.to_owned(),
+                sheet_title: "Půdorys".to_owned(),
+            }],
+            sheet_labels: vec![SheetLabel::default(), plan],
+            ..options(&hall, Some(1200.0))
+        };
+        drawing_set(&hall, &options).unwrap()
+    };
+    let plan = SheetKind::Plan { storey: 0 };
+
+    let set = drawn(SheetLabel {
+        view_titles: vec!["Koordinační situace".to_owned()],
+        ..label("C.1", "Koordinační situace")
+    });
+    let site = sheet_of(&set, SheetKind::Situation);
+    assert!(texts(&site.page).contains(&"Situace stavby"));
+    assert!(!texts(&site.page).contains(&cut), "{:?}", texts(&site.page));
+    let coordination = sheet_of(&set, plan);
+    for page in [&coordination.page, &coordination.lines] {
+        let written = texts(page);
+        assert!(written.contains(&"C.1"), "{written:?}");
+        assert!(!written.contains(&cut), "{written:?}");
+    }
+    assert_eq!(coordination.views[0].title, "Koordinační situace");
+
+    // The plan titled as itself or as another drawing, or left its own title,
+    // keeps the height of its cut when no caption is named for its view.
+    for kept in [
+        label("D.1", "Půdorys"),
+        label("D.1", " "),
+        label("C.1", "Koordinační situace"),
+        SheetLabel {
+            view_titles: vec![" ".to_owned()],
+            ..label("D.1", "Půdorys")
+        },
+    ] {
+        let set = drawn(kept);
+        assert!(!texts(&sheet_of(&set, SheetKind::Situation).page).contains(&cut));
+        let floor = sheet_of(&set, plan);
+        assert!(
+            texts(&floor.page).contains(&cut),
+            "{:?}",
+            texts(&floor.page)
+        );
+        assert!(texts(&floor.lines).contains(&cut));
+        assert_eq!(floor.views[0].title, cut);
+    }
+}
+
+/// Review 2026-11-27 R1127-SH-1: a plan the caller retitles "Půdorys 1.NP" is still
+/// a plan cut at a height; the title names the sheet, and its view keeps its caption.
+#[test]
+fn a_retitled_plan_keeps_the_caption_of_its_cut() {
+    let cut = "Půdorys, řez ve výšce 1200 mm";
+    let options = DrawingSetOptions {
+        plans: vec![PlanSheet {
+            storey: Storey {
+                floor_mm: None,
+                cut_mm: 1200.0,
+            },
+            view_title: cut.to_owned(),
+            sheet_title: "Půdorys".to_owned(),
+        }],
+        sheet_labels: vec![SheetLabel {
+            number: "D.1".to_owned(),
+            title: "Půdorys 1.NP".to_owned(),
+            ..SheetLabel::default()
+        }],
+        ..options(&room(), Some(1200.0))
+    };
+    let set = drawing_set(&room(), &options).unwrap();
+    let plan = sheet_of(&set, SheetKind::Plan { storey: 0 });
+    assert_eq!(plan.title, "Půdorys 1.NP");
+    assert_eq!(plan.views[0].title, cut);
+    for page in [&plan.page, &plan.lines] {
+        let written = texts(page);
+        assert!(written.contains(&"Půdorys 1.NP"), "{written:?}");
+        assert!(written.contains(&cut), "{written:?}");
+    }
+}
+
+/// The marks of `page` outside its frame, or reaching into its title block from
+/// outside it (the title block's own lie wholly in it).
+fn marks_in_the_title_block_corner(page: &Page) -> Vec<String> {
+    use crate::title_block::{FRAME_LEFT_MM, FRAME_MM, TITLE_BLOCK_MM};
+    let [width, height] = page.size_mm;
+    let [right, bottom] = [width - FRAME_MM, height - FRAME_MM];
+    // Strictly inside with `within` > 0, else on its edge too.
+    let in_block = |[x, y]: [f64; 2], within: f64| {
+        (right - TITLE_BLOCK_MM[0] + within..=right - within).contains(&x)
+            && (bottom - TITLE_BLOCK_MM[1] + within..=bottom - within).contains(&y)
+    };
+    let in_frame = |[x, y]: [f64; 2]| {
+        (FRAME_LEFT_MM - 1e-6..=right + 1e-6).contains(&x)
+            && (FRAME_MM - 1e-6..=bottom + 1e-6).contains(&y)
+    };
+    page.marks
+        .iter()
+        .filter_map(|mark| {
+            let points = match mark {
+                Mark::Fill { loops, .. } => loops.concat(),
+                Mark::Line { points, .. } => points.clone(),
+                Mark::Text { at, .. } => vec![*at],
+                Mark::Image { clip, .. } => clip.map_or_else(Vec::new, |clip| clip.to_vec()),
+            };
+            let reaches_in = points.iter().any(|point| in_block(*point, 1e-6))
+                && !points.iter().all(|point| in_block(*point, -1e-6));
+            let astray = !points.iter().all(|point| in_frame(*point)) || reaches_in;
+            astray.then(|| format!("{mark:?}").chars().take(200).collect())
+        })
+        .collect()
 }

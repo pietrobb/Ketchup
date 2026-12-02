@@ -2,11 +2,11 @@
 //! part, and the cutter-centre paths that clear or follow them.
 use crate::cam::{
     CamOperation, CamPath2d, CamPathSegment2d, CamPlan, CamPlannerError, CamSetup, CamTool,
-    CamToolKind, setup_bounds,
+    CamToolKind, MAX_CAM_MOTIONS, setup_bounds,
 };
 use crate::cam_offset::{
     LOOP_TOLERANCE_MM, Point, Segment, degenerate_lane, distance, intersections, lane_crossings,
-    loops_meet, offset_right, oriented, reversed, signed_area,
+    lane_crossings_past, loops_meet, offset_right, oriented, reversed, signed_area,
 };
 use crate::exact_product::{ExactBRepGraphEdgeEvidence, ExactBRepGraphPackage};
 use crate::tolerance::ROUNDING;
@@ -20,6 +20,44 @@ const MAX_POCKET_LANES: u32 = 50_000;
 /// at most the cutter diameter, so the gap stays within the band the wall
 /// pass sweeps.
 const LANE_WALL_GAP_STEPOVERS: f64 = 0.1;
+/// Most boundary segments, an arc counted as [`ARC_WORK`] lines, one pocket's
+/// lanes and links may be tested against. Planning time follows this count, not
+/// the toolpath's motions: a pocket whose lanes meet many islands is slow well
+/// under [`MAX_CAM_MOTIONS`] (a 600 mm plate with 121 holes took 4.7 s at 98 494
+/// motions). Planning runs beside the window, so the limit only spares a
+/// needlessly long run: at about 15 ns a segment on the 121-hole plate in an
+/// optimised build, the slowest pocket planned or refused takes under a second,
+/// and the plate is planned at a tenth of the cutter with 22 M (R1127-CAM-1).
+const MAX_POCKET_WORK: usize = 48_000_000;
+
+/// Counts the boundary segments a pocket's planning tests against, and refuses
+/// the pocket once they pass `limit`.
+struct PocketWork {
+    used: usize,
+    limit: usize,
+}
+
+impl PocketWork {
+    fn charge(&mut self, segments: usize) -> Result<(), CamPlannerError> {
+        self.used = self.used.saturating_add(segments);
+        if self.used > self.limit {
+            return Err(CamPlannerError::PocketTooFine);
+        }
+        Ok(())
+    }
+}
+
+/// How many lines one arc counts as in [`PocketWork`]: testing a move against an
+/// arc took about seven times as long as against a line when measured.
+const ARC_WORK: usize = 7;
+
+fn segment_count(loops: &[Vec<Segment>]) -> usize {
+    loops
+        .iter()
+        .flatten()
+        .map(|segment| if is_line(segment) { 1 } else { ARC_WORK })
+        .sum()
+}
 
 /// A closed region in the setup's XY plane: the outer boundary and the islands
 /// inside it that the cutter must leave standing.
@@ -682,21 +720,83 @@ fn clear_lane(loops: &[Vec<Segment>], y: f64, toward: f64) -> f64 {
 /// Even-odd containment of `point` in the area the loops bound together.
 fn inside(loops: &[Vec<Segment>], point: Point) -> bool {
     let lane = clear_lane(loops, point[1], point[1] + 1.0);
+    // A segment wholly left of the point crosses the lane only left of it.
     loops
         .iter()
-        .flat_map(|segments| lane_crossings(segments, lane))
-        .filter(|x| *x > point[0])
+        .flatten()
+        .filter(|segment| reach(segment)[1][0] > point[0])
+        .flat_map(|segment| {
+            lane_crossings_past(std::slice::from_ref(segment), lane, Some(point[0]))
+        })
         .count()
         % 2
         == 1
 }
 
 fn on_or_inside(loops: &[Vec<Segment>], point: Point) -> bool {
+    loops.iter().flatten().any(|segment| {
+        boxes_meet(reach(segment), [point, point], LOOP_TOLERANCE_MM)
+            && segment.distance_to(point) <= LOOP_TOLERANCE_MM
+    }) || inside(loops, point)
+}
+
+/// A box no point of `segment` lies outside, cheaper than [`Segment::bounds`]:
+/// a line's ends, an arc's whole circle.
+fn reach(segment: &Segment) -> [Point; 2] {
+    match segment {
+        Segment::Line { start, end } => [
+            [start[0].min(end[0]), start[1].min(end[1])],
+            [start[0].max(end[0]), start[1].max(end[1])],
+        ],
+        Segment::Arc { start, center, .. } => {
+            let radius = distance(*start, *center);
+            [
+                [center[0] - radius, center[1] - radius],
+                [center[0] + radius, center[1] + radius],
+            ]
+        }
+    }
+}
+
+/// Whether two boxes come within `margin` of each other on both axes.
+fn boxes_meet([low, high]: [Point; 2], [other_low, other_high]: [Point; 2], margin: f64) -> bool {
+    (0..2).all(|axis| {
+        low[axis] - margin <= other_high[axis] && other_low[axis] - margin <= high[axis]
+    })
+}
+
+/// The segments of `loops` that can decide a lane or a move between heights
+/// `from_y` and `to_y`: those whose height range, an arc's whole circle, comes
+/// within a lane's nudge (16 tenths of the loop tolerance, [`clear_lane`]) and
+/// the loop tolerance of the band. Lanes, crossings and moves come out the same
+/// against them as against all of `loops`, and a lane meets only a few islands.
+fn loops_near(loops: &[Vec<Segment>], from_y: f64, to_y: f64) -> Vec<Vec<Segment>> {
+    let slack = 3.0 * LOOP_TOLERANCE_MM;
+    let low = from_y.min(to_y) - slack;
+    let high = from_y.max(to_y) + slack;
     loops
         .iter()
-        .flatten()
-        .any(|segment| segment.distance_to(point) <= LOOP_TOLERANCE_MM)
-        || inside(loops, point)
+        .map(|segments| {
+            segments
+                .iter()
+                .filter(|segment| {
+                    let [bottom, top] = match segment {
+                        Segment::Line { start, end } => {
+                            [start[1].min(end[1]), start[1].max(end[1])]
+                        }
+                        Segment::Arc { start, center, .. } => {
+                            let radius = distance(*start, *center);
+                            [center[1] - radius, center[1] + radius]
+                        }
+                    };
+                    top >= low && bottom <= high
+                })
+                .copied()
+                .collect::<Vec<_>>()
+        })
+        // Loops are only ever read segment by segment, never as a whole.
+        .filter(|segments| !segments.is_empty())
+        .collect()
 }
 
 /// Whether a straight move between two allowed cutter centres stays allowed.
@@ -705,9 +805,13 @@ fn move_stays_inside(loops: &[Vec<Segment>], from: Point, to: Point) -> bool {
         start: from,
         end: to,
     };
+    // Segments meet the link only within a few loop tolerances of both their
+    // boxes, so those apart from the link's box are not tested.
+    let link_box = reach(&link);
     let mut stops: Vec<f64> = loops
         .iter()
         .flatten()
+        .filter(|segment| boxes_meet(reach(segment), link_box, 4.0 * LOOP_TOLERANCE_MM))
         .flat_map(|segment| intersections(&link, segment))
         .map(|point| distance(point, from))
         .chain([0.0, distance(from, to)])
@@ -760,6 +864,19 @@ pub(crate) fn pocket_paths(
     clearance_mm: f64,
     stepover_mm: f64,
 ) -> Result<Vec<CamPath2d>, CamPlannerError> {
+    let mut work = PocketWork {
+        used: 0,
+        limit: MAX_POCKET_WORK,
+    };
+    pocket_paths_within(region, clearance_mm, stepover_mm, &mut work)
+}
+
+fn pocket_paths_within(
+    region: &CamRegion2d,
+    clearance_mm: f64,
+    stepover_mm: f64,
+    work: &mut PocketWork,
+) -> Result<Vec<CamPath2d>, CamPlannerError> {
     let walls = pocket_boundaries(region, clearance_mm)?;
     // Lanes stop short of the walls, whose own pass finishes them: a lane
     // ending on a wall's offset leaves its cutter touching a curved wall
@@ -776,12 +893,23 @@ pub(crate) fn pocket_paths(
     let lanes = (1..=MAX_POCKET_LANES)
         .find(|&lanes| f64::from(lanes) * stepover_mm >= span)
         .ok_or_else(refused)?;
+    // Each cut costs at least two motions however the lanes are joined (a
+    // path's first cut a plunge and the cut, every later one a link and the
+    // cut), so a pocket whose fewest cuts already pass the cap is refused
+    // before any lane is built (R1127-CAM-1).
+    if fewest_pocket_cuts(&boundaries, stepover_mm).saturating_mul(2) > MAX_CAM_MOTIONS {
+        return Err(CamPlannerError::InvalidOperations);
+    }
     let middle = (minimum[1] + maximum[1]) * 0.5;
     let mut rows: Vec<(f64, Vec<[f64; 2]>)> = Vec::new();
+    let mut cut_spans = 0_usize;
+    let all_segments = segment_count(&boundaries);
     for index in 0..=lanes {
         let nominal = minimum[1] + span * f64::from(index) / f64::from(lanes);
-        let y = clear_lane(&boundaries, nominal, middle);
-        let mut crossings: Vec<f64> = boundaries
+        work.charge(all_segments)?;
+        let near = loops_near(&boundaries, nominal, nominal);
+        let y = clear_lane(&near, nominal, middle);
+        let mut crossings: Vec<f64> = near
             .iter()
             .flat_map(|segments| lane_crossings(segments, y))
             .collect();
@@ -791,16 +919,83 @@ pub(crate) fn pocket_paths(
             match spans.last_mut() {
                 // A lane that only grazes an island, never deeper than the loop
                 // tolerance, is one span and not two cuts a sliver apart.
-                Some(last) if grazes(&boundaries, y, last[1], pair[0]) => last[1] = pair[1],
+                Some(last) if grazes(&near, y, last[1], pair[0]) => last[1] = pair[1],
                 _ => spans.push([pair[0], pair[1]]),
             }
         }
         spans.retain(|span| span[1] - span[0] > LOOP_TOLERANCE_MM);
+        cut_spans += spans.len();
+        // However the spans are joined, each costs at least two motions: a
+        // path's first span is a plunge and a cut (its retract aside), every
+        // later one a link and a cut. Past the cap, joining them could only
+        // be refused, so it is refused before it starts (R1127-CAM-1).
+        if cut_spans.saturating_mul(2) > MAX_CAM_MOTIONS {
+            return Err(CamPlannerError::InvalidOperations);
+        }
         rows.push((y, spans));
     }
-    let mut paths = zigzag(&boundaries, &mut rows);
+    // Joining tests every span but the last row's against the next row, each
+    // look charging all the boundary segments: a pocket whose spans alone pass
+    // the work limit is refused before any is joined.
+    let looked_on = cut_spans - rows.last().map_or(0, |(_, spans)| spans.len());
+    if work
+        .used
+        .saturating_add(looked_on.saturating_mul(all_segments))
+        > work.limit
+    {
+        return Err(CamPlannerError::PocketTooFine);
+    }
+    let mut paths = zigzag(&boundaries, &mut rows, work)?;
     paths.extend(walls.iter().map(|boundary| path_of(boundary)));
     Ok(paths)
+}
+
+/// A lower bound on the cuts the lanes of [`pocket_paths`] make, from the
+/// islands' heights and the stepover alone, before any lane is built.
+///
+/// Lanes are at most `stepover_mm` apart, so at least `height / stepover` of
+/// them cross an island, and each leaves a cut just right of it: the lane is
+/// then inside the outer loop and outside every island until its next
+/// crossing. That cut is kept when the island's segments' boxes stay a few
+/// loop tolerances off every other loop's, so the cut is longer than a sliver,
+/// and the lane does not only graze the island. A lane grazes only within the
+/// loop tolerance of a height where the island's boundary turns up or down
+/// (the boundary is the island grown by the cutter, never thinner than the
+/// cutter there); such heights are at most each vertex and two per arc, and the
+/// lanes near them are not counted.
+fn fewest_pocket_cuts(boundaries: &[Vec<Segment>], stepover_mm: f64) -> usize {
+    let margin = 4.0 * LOOP_TOLERANCE_MM;
+    let boxes: Vec<Vec<[Point; 2]>> = boundaries
+        .iter()
+        .map(|segments| segments.iter().map(Segment::bounds).collect())
+        .collect();
+    let apart = |left: &[[Point; 2]], right: &[[Point; 2]]| {
+        left.iter().all(|[low, high]| {
+            right.iter().all(|[other_low, other_high]| {
+                (0..2).any(|axis| {
+                    low[axis] - margin > other_high[axis] || other_low[axis] - margin > high[axis]
+                })
+            })
+        })
+    };
+    // Lanes within the margin either side of a turn, however the lanes fall.
+    let near_turn = crate::whole_count((2.0 * margin / stepover_mm).ceil()).saturating_add(1);
+    (1..boundaries.len())
+        .filter(|&island| {
+            (0..boundaries.len())
+                .all(|other| other == island || apart(&boxes[island], &boxes[other]))
+        })
+        .map(|island| {
+            let [low, high] = loop_bounds(std::slice::from_ref(&boundaries[island]));
+            let crossing = crate::whole_count(((high[1] - low[1]) / stepover_mm).floor());
+            let arcs = boundaries[island]
+                .iter()
+                .filter(|segment| matches!(segment, Segment::Arc { .. }))
+                .count();
+            let turns = boundaries[island].len() + 2 * arcs;
+            crossing.saturating_sub(turns.saturating_mul(near_turn))
+        })
+        .fold(0, usize::saturating_add)
 }
 
 /// Whether the stretch of lane `y` from `from_x` to `to_x` stays within the
@@ -815,8 +1010,18 @@ fn grazes(boundaries: &[Vec<Segment>], y: f64, from_x: f64, to_x: f64) -> bool {
     })
 }
 
-fn zigzag(boundaries: &[Vec<Segment>], rows: &mut [(f64, Vec<[f64; 2]>)]) -> Vec<CamPath2d> {
+/// Joins the rows' spans into zig-zag paths. Refused as soon as the paths need
+/// more motions than one toolpath may hold, before the rest is joined: each path
+/// is at least a plunge, its cuts and a retract (R1127-CAM-1). Refused, too, once
+/// its links have been tested against more boundary segments than `work` allows.
+fn zigzag(
+    boundaries: &[Vec<Segment>],
+    rows: &mut [(f64, Vec<[f64; 2]>)],
+    work: &mut PocketWork,
+) -> Result<Vec<CamPath2d>, CamPlannerError> {
+    let all_segments = segment_count(boundaries);
     let mut paths = Vec::new();
+    let mut motions = 0_usize;
     for first_row in 0..rows.len() {
         while let Some(span) = rows[first_row].1.pop() {
             let y = rows[first_row].0;
@@ -829,17 +1034,26 @@ fn zigzag(boundaries: &[Vec<Segment>], rows: &mut [(f64, Vec<[f64; 2]>)]) -> Vec
             let mut at_right = true;
             let mut tail = [span[1], y];
             for (next_y, spans) in rows[first_row + 1..].iter_mut() {
+                work.charge(all_segments)?;
+                let near = loops_near(boundaries, tail[1], *next_y);
+                let near_segments = segment_count(&near);
                 let side = usize::from(at_right);
-                let found = spans
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, span)| move_stays_inside(boundaries, tail, [span[side], *next_y]))
-                    .min_by(|(_, left), (_, right)| {
-                        (left[side] - tail[0])
-                            .abs()
-                            .total_cmp(&(right[side] - tail[0]).abs())
-                    })
-                    .map(|(index, _)| index);
+                // The nearest span whose link stays inside, nearer ones checked
+                // first; of equally near spans the earlier, as before.
+                let mut nearest: Vec<usize> = (0..spans.len()).collect();
+                nearest.sort_by(|&left, &right| {
+                    (spans[left][side] - tail[0])
+                        .abs()
+                        .total_cmp(&(spans[right][side] - tail[0]).abs())
+                });
+                let mut found = None;
+                for index in nearest {
+                    work.charge(near_segments)?;
+                    if move_stays_inside(&near, tail, [spans[index][side], *next_y]) {
+                        found = Some(index);
+                        break;
+                    }
+                }
                 let Some(index) = found else { break };
                 let span = spans.remove(index);
                 let entry = [span[side], *next_y];
@@ -849,10 +1063,14 @@ fn zigzag(boundaries: &[Vec<Segment>], rows: &mut [(f64, Vec<[f64; 2]>)]) -> Vec
                 tail = exit;
                 at_right = !at_right;
             }
+            motions += path.segments.len() + 2;
+            if motions > MAX_CAM_MOTIONS {
+                return Err(CamPlannerError::InvalidOperations);
+            }
             paths.push(path);
         }
     }
-    paths
+    Ok(paths)
 }
 
 /// The closed cutter-centre loops of a contour `clearance_mm` off the region's
@@ -917,3 +1135,6 @@ pub(crate) fn paths_bounds(paths: &[CamPath2d]) -> Result<[Point; 2], CamPlanner
     }
     Ok([minimum, maximum])
 }
+
+#[cfg(test)]
+mod tests;

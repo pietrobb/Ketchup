@@ -15,6 +15,8 @@ pub enum ShopFormat {
     Btlx,
     /// woodWOP MPR 4.0; a profile cut needs the vertical pocket tool.
     Woodwop { vertical_pocket_tool: bool },
+    /// Shaper Origin SVG: each face of a part a handheld router cuts.
+    ShaperSvg,
 }
 
 impl fmt::Display for ShopFormat {
@@ -24,6 +26,7 @@ impl fmt::Display for ShopFormat {
             Self::ProductionJob => "the production job",
             Self::Btlx => "BTLx",
             Self::Woodwop { .. } => "a woodWOP program",
+            Self::ShaperSvg => "a Shaper Origin SVG",
         })
     }
 }
@@ -37,7 +40,7 @@ impl ShopFormat {
         match self {
             Self::Drawing => true,
             Self::Btlx => kind.is_member(),
-            Self::ProductionJob | Self::Woodwop { .. } => kind.is_shop_made(),
+            Self::ProductionJob | Self::Woodwop { .. } | Self::ShaperSvg => kind.is_shop_made(),
         }
     }
 }
@@ -77,6 +80,13 @@ pub enum ShopElement {
     /// its outline, BTLx and woodWOP set a part up on a rectangular blank only
     /// (review 2026-11-02 MF-123).
     ShapedBlank,
+    /// A cut that does not enter square through the top or the bottom face
+    /// of a part: into an edge or an end, at an angle, or a cavity.
+    CutNotFromAFace,
+    /// Fillets or chamfers on edges where a side of the part or of a cut
+    /// meets its top or bottom face, this many: they leave the outline seen
+    /// from the face as it is (operator kitchen 2026-11-28).
+    EdgeFinish(usize),
 }
 
 impl fmt::Display for ShopElement {
@@ -95,6 +105,11 @@ impl fmt::Display for ShopElement {
             Self::UndescribedMachining => formatter.write_str("machining that is not described"),
             Self::FreeFormBlank => formatter.write_str("a blank with a free-form outline"),
             Self::ShapedBlank => formatter.write_str("a blank that is not a rectangle"),
+            Self::CutNotFromAFace => {
+                formatter.write_str("a cut that does not enter through a face of the part")
+            }
+            Self::EdgeFinish(1) => formatter.write_str("a fillet or chamfer of an edge"),
+            Self::EdgeFinish(count) => write!(formatter, "{count} fillets or chamfers of edges"),
         }
     }
 }
@@ -153,6 +168,25 @@ const WOODWOP_OTHER_CUT: &str =
 const WOODWOP_THROUGH_CUT: &str = "this part has an opening cut through it, round or not, which \
      a woodWOP program here does not mill; make a round one a drilling of the part, or export \
      BTLx or the production job, which carry the opening";
+const SHAPER_THREAD: &str = "Origin cuts the core hole of the thread only; tap the thread by \
+     hand after cutting";
+pub(super) const SHAPER_NOT_FROM_A_FACE: &str = "Origin stands on a face of the part and cuts \
+     straight down, so it makes only a cut that enters through a face square to it; cut this one \
+     (into an edge, an end or at an angle) by other means, or model it as a cut from a face";
+const SHAPER_EDGE_FINISH: &str = "Origin cuts the outline and the cuts with square edges; round \
+     or bevel those edges afterwards with a roundover or chamfer bit or by hand";
+pub(super) const SHAPER_FINISHED_SIDE_PROFILE: &str = "the outline of this part is drawn on its \
+     edge, so a fillet or chamfer larger than 2 mm of its ends changes the outline Origin would \
+     cut; draw the outline on the part's face and extrude it by the thickness, or make the part \
+     from the model";
+pub(super) const SHAPER_SIDE_PROFILE: &str = "the outline of this part is drawn on its edge, not \
+     on the face Origin stands on, and is not a rectangle with corners or ends rounded by at most \
+     2 mm; draw the outline on the part's face and extrude it by the thickness, or make the part \
+     from the model";
+pub(super) const SHAPER_ROUNDED_SIDE_PROFILE: &str = "the outline of this part is drawn on its \
+     edge with corners or ends rounded by at most 2 mm, which Origin cannot cut from the face; it \
+     cuts the blank square, so round those edges afterwards with a roundover bit or by hand, as \
+     in the model, before fitting the part";
 
 /// The capability table: what `format` does with `element`.
 #[must_use]
@@ -160,16 +194,40 @@ pub fn carriage(format: ShopFormat, element: &ShopElement) -> Carriage {
     use GeneralManufacturingKind as Kind;
     match (format, element) {
         (_, ShopElement::UnmadePinHole(_)) => Carriage::Loses(UNMADE_PIN_HOLE),
-        (ShopFormat::Drawing, ShopElement::UndescribedMachining | ShopElement::FreeFormBlank) => {
-            Carriage::Loses(DRAWING_UNDESCRIBED)
+        (
+            ShopFormat::Drawing,
+            ShopElement::UndescribedMachining
+            | ShopElement::FreeFormBlank
+            | ShopElement::EdgeFinish(_),
+        ) => Carriage::Loses(DRAWING_UNDESCRIBED),
+        (ShopFormat::ShaperSvg, ShopElement::EdgeFinish(_)) => Carriage::Loses(SHAPER_EDGE_FINISH),
+        // The other formats know a finished part as undescribed only.
+        (_, ShopElement::UndescribedMachining | ShopElement::EdgeFinish(_)) => {
+            Carriage::Refuses(UNDESCRIBED)
         }
-        (_, ShopElement::UndescribedMachining) => Carriage::Refuses(UNDESCRIBED),
         (_, ShopElement::FreeFormBlank) => Carriage::Refuses(FREE_FORM_BLANK),
         (ShopFormat::Woodwop { .. }, ShopElement::ShapedBlank) => {
             Carriage::Refuses(WOODWOP_SHAPED_BLANK)
         }
         (ShopFormat::Btlx, ShopElement::ShapedBlank) => Carriage::Refuses(BTLX_SHAPED_BLANK),
         (ShopFormat::ProductionJob, ShopElement::ShapedBlank) => Carriage::Carries,
+        (
+            ShopFormat::ShaperSvg,
+            ShopElement::ShapedBlank
+            | ShopElement::ThroughHole
+            | ShopElement::HoleToFarFace
+            // A Boolean prism cut is a profile cut too; the face layout
+            // decides whether Origin can make it from a face.
+            | ShopElement::Operation(_),
+        ) => Carriage::Carries,
+        (ShopFormat::ShaperSvg, ShopElement::Thread(_)) => Carriage::Loses(SHAPER_THREAD),
+        (ShopFormat::ShaperSvg, ShopElement::PinHole(_)) => Carriage::Refuses(UNDRILLED_PIN_HOLE),
+        // A worktop is cut with its end groove left to a slot cutter.
+        (ShopFormat::ShaperSvg, ShopElement::CutNotFromAFace) => {
+            Carriage::Loses(SHAPER_NOT_FROM_A_FACE)
+        }
+        // Every other format sets a cut into an edge or an end up as it is.
+        (_, ShopElement::CutNotFromAFace) => Carriage::Carries,
         (ShopFormat::Drawing | ShopFormat::Btlx, ShopElement::PinHole(_)) => {
             Carriage::Refuses(UNDRILLED_PIN_HOLE)
         }
@@ -264,14 +322,14 @@ impl GeneralFabricationProjection {
         if self.manufacturing.free_form_sources.contains(&row.source) {
             elements.push(ShopElement::FreeFormBlank);
         } else if self.manufacturing.undescribed_sources.contains(&row.source) {
-            elements.push(ShopElement::UndescribedMachining);
+            // None left out: Shaper makes the part whole (a round outline cut).
+            match self.manufacturing.edge_finishes(format, &row.source) {
+                Some(finishes) if finishes.count == 0 => {}
+                Some(finishes) => elements.push(ShopElement::EdgeFinish(finishes.count)),
+                None => elements.push(ShopElement::UndescribedMachining),
+            }
         }
-        let operations = self
-            .manufacturing
-            .operations
-            .iter()
-            .filter(|operation| is_row_operation(row, operation))
-            .collect::<Vec<_>>();
+        let operations = self.manufacturing.row_operations(format, row);
         let stock = operations
             .iter()
             .find(|operation| operation.kind == GeneralManufacturingKind::Stock);

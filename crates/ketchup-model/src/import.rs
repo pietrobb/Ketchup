@@ -1,6 +1,7 @@
+use crate::mesh_topology::{self, MeshTopologyError, at, numbered};
 use crate::tolerance::{APPROXIMATION, MAX_COORDINATE_MM, ROUNDING};
 use ketchup_tolerance::limits;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use crate::document::{
@@ -545,16 +546,42 @@ fn refusal_diagnostics<'a>(
     rejected_parts: &[ImportRejectedPart],
     parts: impl Iterator<Item = (&'a str, &'a [ImportRejectedShape])>,
 ) -> Result<Vec<ImportDiagnostic>, ImportContractError> {
-    let mut counts = BTreeMap::<(String, Option<String>), u32>::new();
-    for (line, subject) in refusal_lines(entity_prefix, rejected_parts, parts)
+    let lines = refusal_lines(entity_prefix, rejected_parts, parts)
         .into_iter()
         .enumerate()
-    {
-        let code = if line < rejected_parts.len() {
-            format!("{prefix}_part_refused")
-        } else {
-            format!("{prefix}_shape_refused")
-        };
+        .map(|(line, subject)| {
+            let code = if line < rejected_parts.len() {
+                format!("{prefix}_part_refused")
+            } else {
+                format!("{prefix}_shape_refused")
+            };
+            (code, subject)
+        });
+    counted_diagnostics(ImportDiagnosticSeverity::Warning, lines)
+}
+
+/// One note per shape an import kept only after repairing it, naming the
+/// part, the shape and the repair; counted like [`refusal_diagnostics`].
+fn repair_diagnostics<'a>(
+    prefix: &str,
+    entity_prefix: char,
+    parts: impl Iterator<Item = (&'a str, &'a [ImportRejectedShape])>,
+) -> Result<Vec<ImportDiagnostic>, ImportContractError> {
+    let code = format!("{prefix}_shape_repaired");
+    let lines = refusal_lines(entity_prefix, &[], parts)
+        .into_iter()
+        .map(|subject| (code.clone(), subject));
+    counted_diagnostics(ImportDiagnosticSeverity::Info, lines)
+}
+
+/// One diagnostic per (code, subject), equal ones counted together, and past
+/// `MAX_NAMED_REFUSALS` the rest of a code counted without a subject.
+fn counted_diagnostics(
+    severity: ImportDiagnosticSeverity,
+    lines: impl Iterator<Item = (String, String)>,
+) -> Result<Vec<ImportDiagnostic>, ImportContractError> {
+    let mut counts = BTreeMap::<(String, Option<String>), u32>::new();
+    for (code, subject) in lines {
         let subject = Some(diagnostic_subject(&subject)).filter(|subject| !subject.is_empty());
         let key = if counts.len() < MAX_NAMED_REFUSALS
             || counts.contains_key(&(code.clone(), subject.clone()))
@@ -567,9 +594,7 @@ fn refusal_diagnostics<'a>(
     }
     counts
         .into_iter()
-        .map(|((code, subject), count)| {
-            ImportDiagnostic::new(ImportDiagnosticSeverity::Warning, code, subject, count)
-        })
+        .map(|((code, subject), count)| ImportDiagnostic::new(severity, code, subject, count))
         .collect()
 }
 
@@ -594,6 +619,9 @@ pub struct StepXdePartEvidence {
     pub color: Option<[u8; 3]>,
     pub exact: StepImportEvidence,
     pub rejected_shapes: Vec<ImportRejectedShape>,
+    /// Shapes kept only after a repair, each `reason` saying what was wrong
+    /// and what was done.
+    pub repaired_shapes: Vec<ImportRejectedShape>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -644,6 +672,24 @@ impl StepXdeImportEvidence {
                     part.index,
                     part.name.as_str(),
                     part.rejected_shapes.as_slice(),
+                )
+            }),
+            |index| self.placements(index),
+        )
+    }
+
+    /// Each shape kept only after a repair, as "part: shape repaired: what
+    /// was wrong; what was done" lines, like [`Self::refusals`].
+    #[must_use]
+    pub fn repairs(&self) -> Vec<String> {
+        placed_refusal_lines(
+            STEP_ENTITY,
+            &[],
+            self.parts.iter().map(|part| {
+                (
+                    part.index,
+                    part.name.as_str(),
+                    part.repaired_shapes.as_slice(),
                 )
             }),
             |index| self.placements(index),
@@ -1391,6 +1437,17 @@ pub fn plan_step_xde_import(
         )
         .map_err(StepImportPlanError::InvalidDiagnostic)?,
     );
+    diagnostics.extend(
+        repair_diagnostics(
+            "step",
+            STEP_ENTITY,
+            evidence
+                .parts
+                .iter()
+                .map(|part| (part.name.as_str(), part.repaired_shapes.as_slice())),
+        )
+        .map_err(StepImportPlanError::InvalidDiagnostic)?,
+    );
     let mut add_diagnostic = |severity, code, count| {
         diagnostics.push(
             ImportDiagnostic::new(severity, code, None, count)
@@ -1513,7 +1570,6 @@ pub enum StlImportError {
     DuplicateTriangle,
     NonManifoldEdge,
     InconsistentOrientation,
-    DisconnectedShells,
     NonPositiveVolume,
 }
 
@@ -1522,7 +1578,13 @@ impl fmt::Display for StlImportError {
         formatter.write_str(match self {
             Self::Empty => "STL source is empty",
             Self::NoTriangles => "STL source contains no triangles",
-            Self::TooManyLines => "ASCII STL exceeds 8 lines for each of its 200,000 facets",
+            Self::TooManyLines => {
+                return write!(
+                    formatter,
+                    "ASCII STL exceeds {MAX_STL_ASCII_LINES_PER_TRIANGLE} lines for each of its {} facets",
+                    limits::MESH_TRIANGLES
+                );
+            }
             Self::UnrecognizedEncoding => "source is neither a bounded binary nor ASCII STL",
             Self::InvalidBinaryLength => "binary STL triangle count does not match its byte length",
             Self::InvalidAscii => "ASCII STL structure is malformed or contains unsupported text",
@@ -1533,13 +1595,25 @@ impl fmt::Display for StlImportError {
             Self::UnitsMustBeUserDeclared => {
                 "STL has no authoritative units; choose the source length unit explicitly"
             }
-            Self::TooManyTriangles => "STL exceeds the 200,000 triangle limit",
-            Self::TooManyVertices => "STL exceeds the 100,000 unique vertex limit",
+            Self::TooManyTriangles => {
+                return write!(
+                    formatter,
+                    "STL has more than {} triangles, the most one mesh may have",
+                    limits::MESH_TRIANGLES
+                );
+            }
+            Self::TooManyVertices => {
+                return write!(
+                    formatter,
+                    "STL has more than {} distinct vertices, the most one mesh may have",
+                    limits::MESH_VERTICES
+                );
+            }
             Self::CoordinateOutOfRange => {
                 "scaled STL coordinates exceed the canonical ±1,000,000 mm envelope"
             }
             Self::DegenerateTriangle => {
-                "STL contains a zero-area or repeated-vertex triangle; geometry was not repaired"
+                "STL contains a triangle with two corners at one point; geometry was not repaired"
             }
             Self::DuplicateTriangle => "STL contains duplicate facets; geometry was not repaired",
             Self::NonManifoldEdge => {
@@ -1548,13 +1622,24 @@ impl fmt::Display for StlImportError {
             Self::InconsistentOrientation => {
                 "STL facet winding is inconsistent; orientation was not silently changed"
             }
-            Self::DisconnectedShells => {
-                "STL contains disconnected shells; import one solid per file"
-            }
             Self::NonPositiveVolume => {
                 "STL winding does not define a strictly positive enclosed volume"
             }
         })
+    }
+}
+
+impl From<MeshTopologyError> for StlImportError {
+    fn from(error: MeshTopologyError) -> Self {
+        match error {
+            MeshTopologyError::IndexOutOfRange { .. }
+            | MeshTopologyError::RepeatedCorner { .. } => Self::DegenerateTriangle,
+            MeshTopologyError::DuplicateTriangle { .. } => Self::DuplicateTriangle,
+            MeshTopologyError::OpenEdge { .. }
+            | MeshTopologyError::NonManifoldVertex { .. }
+            | MeshTopologyError::UnusedVertex { .. } => Self::NonManifoldEdge,
+            MeshTopologyError::InconsistentOrientation { .. } => Self::InconsistentOrientation,
+        }
     }
 }
 
@@ -1643,7 +1728,27 @@ pub fn plan_stl_import(
     source_name: &str,
     units: ImportUnitDecision,
 ) -> Result<CommandBatch, StlImportPlanError> {
-    let mesh = parse_stl(source, units)?;
+    plan_parsed_stl_import(
+        snapshot,
+        parse_stl(source, units)?,
+        sha256_bytes(source),
+        u64::try_from(source.len()).unwrap_or(u64::MAX),
+        source_name,
+        units,
+    )
+}
+
+/// [`plan_stl_import`] of a `mesh` already parsed with `units` from the source whose SHA-256
+/// and length the caller has verified, so a reviewed import neither parses nor hashes a
+/// large file again.
+pub fn plan_parsed_stl_import(
+    snapshot: &Snapshot,
+    mesh: ParsedStlMesh,
+    source_sha256: [u8; 32],
+    source_byte_len: u64,
+    source_name: &str,
+    units: ImportUnitDecision,
+) -> Result<CommandBatch, StlImportPlanError> {
     let import_id = snapshot
         .next_import_id()
         .ok_or(StlImportPlanError::IdSpaceExhausted)?;
@@ -1661,10 +1766,11 @@ pub fn plan_stl_import(
         ImportOutputRef::Feature(feature_id),
         ImportOutputRef::Occurrence(occurrence_id),
     ];
-    let receipt = ImportReceipt::from_source_bytes(
+    let receipt = ImportReceipt::new(
         import_id,
         ImportFormat::Stl,
-        source,
+        source_sha256,
+        source_byte_len,
         source_name,
         units,
         STL_PARSER_ID,
@@ -1827,12 +1933,19 @@ fn normalize_and_validate_stl(
     scale: f64,
     encoding: &str,
 ) -> Result<ParsedStlMesh, StlImportError> {
-    let mut unique = BTreeMap::<[u64; 3], [f64; 3]>::new();
-    let mut scaled_facets = Vec::with_capacity(facets.len());
+    // Corners at bit-identical scaled coordinates are one vertex. Vertices are numbered
+    // as first seen, then renumbered in coordinate order, so the mesh does not depend
+    // on the order of the facets.
+    let mut seen = HashMap::<[u64; 3], u32>::with_capacity(facets.len() / 2 + 3);
+    let mut points = Vec::<[f64; 3]>::new();
+    let mut corners = Vec::with_capacity(facets.len());
     let mut normal_mismatches = 0_u32;
     for (vertices, normal) in facets {
         let mut scaled = [[0.0; 3]; 3];
-        for (destination, source_vertex) in scaled.iter_mut().zip(vertices) {
+        let mut triangle = [0_u32; 3];
+        for ((destination, corner), source_vertex) in
+            scaled.iter_mut().zip(&mut triangle).zip(vertices)
+        {
             for axis in 0..3 {
                 let value = source_vertex[axis] * scale;
                 if !value.is_finite() || value.abs() > MAX_COORDINATE_MM {
@@ -1840,53 +1953,56 @@ fn normalize_and_validate_stl(
                 }
                 destination[axis] = if value == 0.0 { 0.0 } else { value };
             }
-            unique.insert(destination.map(f64::to_bits), *destination);
-            if unique.len() > limits::MESH_VERTICES {
+            let next = numbered(points.len());
+            *corner = *seen
+                .entry(destination.map(f64::to_bits))
+                .or_insert_with(|| {
+                    points.push(*destination);
+                    next
+                });
+            if points.len() > limits::MESH_VERTICES {
                 return Err(StlImportError::TooManyVertices);
             }
         }
         if facet_normal_disagrees(scaled, normal) {
             normal_mismatches = normal_mismatches.saturating_add(1);
         }
-        scaled_facets.push(scaled);
+        corners.push(triangle);
     }
-    if unique.len() > limits::MESH_VERTICES {
-        return Err(StlImportError::TooManyVertices);
+    drop(seen);
+    let mut order = (0..numbered(points.len())).collect::<Vec<_>>();
+    order.sort_unstable_by_key(|index| points[at(*index)].map(f64::to_bits));
+    let mut renumbered = vec![0_u32; points.len()];
+    for (new, old) in (0_u32..).zip(&order) {
+        renumbered[at(*old)] = new;
     }
-    let vertices_mm = unique.values().copied().collect::<Vec<_>>();
-    let indices = unique
-        .keys()
-        .enumerate()
-        .map(|(index, key)| (*key, index as u32))
-        .collect::<BTreeMap<_, _>>();
-    let mut triangles = Vec::with_capacity(scaled_facets.len());
-    let mut seen = BTreeSet::new();
-    for vertices in scaled_facets {
-        let mut triangle = vertices.map(|vertex| indices[&vertex.map(f64::to_bits)]);
-        if triangle[0] == triangle[1] || triangle[1] == triangle[2] || triangle[0] == triangle[2] {
-            return Err(StlImportError::DegenerateTriangle);
-        }
-        let first = vertices_mm[triangle[0] as usize];
-        let second = vertices_mm[triangle[1] as usize];
-        let third = vertices_mm[triangle[2] as usize];
-        if squared_cross(first, second, third) <= STL_AREA_EPSILON {
-            return Err(StlImportError::DegenerateTriangle);
-        }
-        let mut unordered = triangle;
-        unordered.sort_unstable();
-        if !seen.insert(unordered) {
-            return Err(StlImportError::DuplicateTriangle);
-        }
-        let rotations = [
-            triangle,
-            [triangle[1], triangle[2], triangle[0]],
-            [triangle[2], triangle[0], triangle[1]],
-        ];
-        triangle = *rotations.iter().min().expect("three rotations");
-        triangles.push(triangle);
-    }
+    let vertices_mm = order.iter().map(|old| points[at(*old)]).collect::<Vec<_>>();
+    drop(points);
+    let mut zero_area = 0_u32;
+    let mut triangles = corners
+        .into_iter()
+        .map(|corners| {
+            let triangle = corners.map(|old| renumbered[at(old)]);
+            let [first, second, third] = triangle.map(|index| vertices_mm[at(index)]);
+            if squared_cross(first, second, third) <= STL_AREA_EPSILON {
+                zero_area = zero_area.saturating_add(1);
+            }
+            [
+                triangle,
+                [triangle[1], triangle[2], triangle[0]],
+                [triangle[2], triangle[0], triangle[1]],
+            ]
+            .into_iter()
+            .min()
+            .expect("three rotations")
+        })
+        .collect::<Vec<_>>();
     triangles.sort_unstable();
-    validate_stl_topology(&vertices_mm, &triangles)?;
+    mesh_topology::check_triangles(vertices_mm.len(), &triangles).map_err(StlImportError::from)?;
+    mesh_topology::check_closed(vertices_mm.len(), &triangles).map_err(StlImportError::from)?;
+    if mesh_topology::signed_volume_times_six(&vertices_mm, &triangles) <= STL_VOLUME_EPSILON {
+        return Err(StlImportError::NonPositiveVolume);
+    }
 
     let mut diagnostics = vec![
         ImportDiagnostic::new(
@@ -1897,16 +2013,16 @@ fn normalize_and_validate_stl(
         )
         .expect("built-in STL diagnostic is valid"),
     ];
-    if normal_mismatches > 0 {
-        diagnostics.push(
-            ImportDiagnostic::new(
-                ImportDiagnosticSeverity::Warning,
-                "stl.facet-normal-mismatch",
-                None,
-                normal_mismatches,
-            )
-            .expect("built-in STL diagnostic is valid"),
-        );
+    for (code, count) in [
+        ("stl.facet-normal-mismatch", normal_mismatches),
+        ("stl.zero-area-triangle", zero_area),
+    ] {
+        if count > 0 {
+            diagnostics.push(
+                ImportDiagnostic::new(ImportDiagnosticSeverity::Warning, code, None, count)
+                    .expect("built-in STL diagnostic is valid"),
+            );
+        }
     }
     diagnostics.sort();
     Ok(ParsedStlMesh {
@@ -1914,101 +2030,6 @@ fn normalize_and_validate_stl(
         triangles,
         diagnostics,
     })
-}
-
-fn validate_stl_topology(
-    vertices: &[[f64; 3]],
-    triangles: &[[u32; 3]],
-) -> Result<(), StlImportError> {
-    let mut edges = BTreeMap::<(u32, u32), Vec<(usize, bool)>>::new();
-    let mut incident = vec![BTreeSet::new(); vertices.len()];
-    let origin = vertices[0];
-    let mut volume = 0.0;
-    let mut compensation = 0.0;
-    for (triangle_index, [a, b, c]) in triangles.iter().copied().enumerate() {
-        for vertex in [a, b, c] {
-            incident[vertex as usize].insert(triangle_index);
-        }
-        let shifted = [a, b, c].map(|index| {
-            let point = vertices[index as usize];
-            [
-                point[0] - origin[0],
-                point[1] - origin[1],
-                point[2] - origin[2],
-            ]
-        });
-        let term = shifted[0][0] * (shifted[1][1] * shifted[2][2] - shifted[1][2] * shifted[2][1])
-            + shifted[0][1] * (shifted[1][2] * shifted[2][0] - shifted[1][0] * shifted[2][2])
-            + shifted[0][2] * (shifted[1][0] * shifted[2][1] - shifted[1][1] * shifted[2][0]);
-        let corrected = term - compensation;
-        let next = volume + corrected;
-        compensation = (next - volume) - corrected;
-        volume = next;
-        for (from, to) in [(a, b), (b, c), (c, a)] {
-            edges
-                .entry((from.min(to), from.max(to)))
-                .or_default()
-                .push((triangle_index, from < to));
-        }
-    }
-    if edges.values().any(|uses| uses.len() != 2) {
-        return Err(StlImportError::NonManifoldEdge);
-    }
-    if edges.values().any(|uses| uses[0].1 == uses[1].1) {
-        return Err(StlImportError::InconsistentOrientation);
-    }
-    let mut adjacency = vec![Vec::new(); triangles.len()];
-    let mut vertex_adjacency = vec![BTreeMap::<usize, BTreeSet<usize>>::new(); vertices.len()];
-    for ((first, second), uses) in &edges {
-        adjacency[uses[0].0].push(uses[1].0);
-        adjacency[uses[1].0].push(uses[0].0);
-        for vertex in [*first, *second] {
-            vertex_adjacency[vertex as usize]
-                .entry(uses[0].0)
-                .or_default()
-                .insert(uses[1].0);
-            vertex_adjacency[vertex as usize]
-                .entry(uses[1].0)
-                .or_default()
-                .insert(uses[0].0);
-        }
-    }
-    for (vertex, faces) in incident.iter().enumerate() {
-        let Some(start) = faces.first().copied() else {
-            return Err(StlImportError::NonManifoldEdge);
-        };
-        if faces.iter().any(|face| {
-            vertex_adjacency[vertex]
-                .get(face)
-                .is_none_or(|neighbours| neighbours.len() != 2)
-        }) {
-            return Err(StlImportError::NonManifoldEdge);
-        }
-        let mut fan = BTreeSet::new();
-        let mut pending = vec![start];
-        while let Some(face) = pending.pop() {
-            if fan.insert(face) {
-                pending.extend(vertex_adjacency[vertex][&face].iter().copied());
-            }
-        }
-        if &fan != faces {
-            return Err(StlImportError::NonManifoldEdge);
-        }
-    }
-    let mut visited = BTreeSet::new();
-    let mut pending = VecDeque::from([0_usize]);
-    while let Some(index) = pending.pop_front() {
-        if visited.insert(index) {
-            pending.extend(adjacency[index].iter().copied());
-        }
-    }
-    if visited.len() != triangles.len() {
-        return Err(StlImportError::DisconnectedShells);
-    }
-    if volume <= STL_VOLUME_EPSILON {
-        return Err(StlImportError::NonPositiveVolume);
-    }
-    Ok(())
 }
 
 fn squared_cross(first: [f64; 3], second: [f64; 3], third: [f64; 3]) -> f64 {

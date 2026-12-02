@@ -4,10 +4,10 @@ use ketchup_geometry::linalg;
 use ketchup_interaction::projection::CanonicalInteractionProjection;
 use ketchup_manufacturing::presentation::{PresentationTexture, TextureError};
 use ketchup_model::document::{
-    DefinitionId, DocumentId, FeatureId, FeatureKind, InstancePath, Snapshot, Transform,
+    DefinitionId, DocumentId, Feature, FeatureId, FeatureKind, InstancePath, Snapshot, Transform,
 };
 use ketchup_model::document::{MeshImage, MeshLook};
-use ketchup_model::exact_product::{ExactBodyPackage, ExactResultRegistry};
+use ketchup_model::exact_product::{ExactBodyPackage, ExactResultKey, ExactResultRegistry};
 use ketchup_model::persistence::Blobs;
 use ketchup_rejection::{Reason, dropped};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,6 +29,8 @@ pub struct RenderCacheStats {
     pub geometry_entries: usize,
     pub geometry_hits: u64,
     pub geometry_misses: u64,
+    /// How many times a definition's geometries were built from its meshes.
+    pub geometry_builds: u64,
 }
 
 #[derive(Default)]
@@ -44,8 +46,127 @@ pub struct DerivedRenderCache {
     /// Set when the cache goes with its document: the thread decodes none of the
     /// pictures still queued.
     cancelled: Arc<AtomicBool>,
+    /// The geometries each definition's exact packages were built into, by what they
+    /// were built from: an edit elsewhere rebinds the packages to the new revision
+    /// and their meshes stay, so the plan reuses them without building them again.
+    exact_definitions: BTreeMap<DefinitionId, (ExactGeometryKey, Vec<String>)>,
+    /// The feature edges of the exact packages those geometries were built from, for
+    /// the overlay of a hovered or selected part: it needs not derive them again.
+    exact_edges: BTreeMap<ExactEdgesKey, OverlayEdgeTriangles>,
+    /// Whether large imported meshes are built on a thread of their own (`large_meshes`)
+    /// and drawn once they are, as the viewport does; otherwise they are built at once.
+    background_meshes: bool,
+    /// The geometries of large imported meshes, by definition. Built in the frame, a
+    /// 2.6M-triangle STL froze the window for 2 s after its import and again when its
+    /// exact evaluation came back.
+    large_meshes: BTreeMap<DefinitionId, LargeMesh>,
     hits: u64,
     misses: u64,
+    builds: u64,
+}
+
+/// What an exact package's feature edges are derived from: its content and the size
+/// of its mesh, as for its triangle index and its projected overlay edges.
+type ExactEdgesKey = (ExactResultKey, usize, usize);
+
+fn exact_edges_key(package: &ExactBodyPackage) -> ExactEdgesKey {
+    (
+        package.content_key(),
+        package.vertices().len(),
+        package.triangles().len(),
+    )
+}
+
+/// What the geometries of a definition's exact packages are built from, the revision
+/// they are bound to aside.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ExactGeometryKey {
+    packages: Vec<ExactResultKey>,
+    face_colored: bool,
+    lines: Vec<[[u32; 3]; 2]>,
+}
+
+impl ExactGeometryKey {
+    fn new(
+        packages: &[&Arc<ExactBodyPackage>],
+        face_colored: bool,
+        lines: &[[[f32; 3]; 2]],
+    ) -> Self {
+        Self {
+            packages: packages
+                .iter()
+                .map(|package| package.content_key())
+                .collect(),
+            face_colored,
+            lines: lines
+                .iter()
+                .map(|line| line.map(|point| point.map(f32::to_bits)))
+                .collect(),
+        }
+    }
+}
+
+/// Meshes with at least this many triangles are built into geometry on a thread of
+/// their own, like the snaps and overlays of large parts.
+const BACKGROUND_MESH_TRIANGLES: usize = 20_000;
+
+/// What a large mesh's geometries are built from: its definition's features, compared
+/// by identity (an edit elsewhere keeps them), and the lines it draws.
+struct LargeMeshKey {
+    features: Vec<Arc<Feature>>,
+    lines: Vec<[[u32; 3]; 2]>,
+}
+
+impl PartialEq for LargeMeshKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.lines == other.lines
+            && self.features.len() == other.features.len()
+            && self
+                .features
+                .iter()
+                .zip(&other.features)
+                .all(|(feature, other)| Arc::ptr_eq(feature, other))
+    }
+}
+
+impl LargeMeshKey {
+    /// The key of `definition_id` when it is a mesh large enough to be built elsewhere.
+    fn new(
+        snapshot: &Snapshot,
+        definition_id: DefinitionId,
+        lines: &[[[f32; 3]; 2]],
+    ) -> Option<Self> {
+        let features = snapshot
+            .definition(definition_id)?
+            .feature_ids()
+            .iter()
+            .map(|id| snapshot.shared_feature(*id).cloned())
+            .collect::<Option<Vec<_>>>()?;
+        features
+            .iter()
+            .any(|feature| {
+                matches!(feature.kind(), FeatureKind::MeshBody(mesh)
+                    if mesh.triangles.len() >= BACKGROUND_MESH_TRIANGLES)
+            })
+            .then(|| Self {
+                features,
+                lines: lines
+                    .iter()
+                    .map(|line| line.map(|point| point.map(f32::to_bits)))
+                    .collect(),
+            })
+    }
+}
+
+/// A large mesh's geometries: being built, or built and kept by fingerprint.
+struct LargeMesh {
+    key: LargeMeshKey,
+    state: LargeMeshState,
+}
+
+enum LargeMeshState {
+    Building(mpsc::Receiver<Vec<GeometrySource>>),
+    Built(Vec<String>),
 }
 
 impl Drop for DerivedRenderCache {
@@ -104,7 +225,161 @@ impl DerivedRenderCache {
             geometry_entries: self.geometries.len(),
             geometry_hits: self.hits,
             geometry_misses: self.misses,
+            geometry_builds: self.builds,
         }
+    }
+
+    /// The viewport's cache: a large mesh is drawn once another thread has built it,
+    /// the window meanwhile kept responsive.
+    #[must_use]
+    pub fn for_viewport() -> Self {
+        let mut cache = Self::default();
+        cache.background_meshes = true;
+        cache
+    }
+
+    /// Takes the large meshes built since; whether any was, so a plan drawn without
+    /// them is out of date.
+    pub(crate) fn receive_meshes(&mut self, blobs: &Blobs) -> bool {
+        let mut built = Vec::new();
+        for (definition_id, mesh) in &self.large_meshes {
+            if let LargeMeshState::Building(receiver) = &mesh.state {
+                match receiver.try_recv() {
+                    Ok(sources) => built.push((*definition_id, sources)),
+                    Err(mpsc::TryRecvError::Empty) => {}
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        // Its thread broke; the mesh stays undrawn rather than freeze the frame.
+                        ketchup_rejection::log!(
+                            "the geometry of the large mesh {definition_id:?} could not be built"
+                        );
+                        built.push((*definition_id, Vec::new()));
+                    }
+                }
+            }
+        }
+        let received = !built.is_empty();
+        for (definition_id, sources) in built {
+            self.keep_large_mesh(definition_id, sources, blobs);
+        }
+        received
+    }
+
+    /// Whether a large mesh is still being built.
+    pub(crate) fn building_meshes(&self) -> bool {
+        self.large_meshes
+            .values()
+            .any(|mesh| matches!(mesh.state, LargeMeshState::Building(_)))
+    }
+
+    /// Waits until every large mesh asked for is built.
+    #[cfg(test)]
+    pub(crate) fn wait_for_meshes(&mut self, blobs: &Blobs) {
+        let mut built = Vec::new();
+        for (definition_id, mesh) in &self.large_meshes {
+            if let LargeMeshState::Building(receiver) = &mesh.state {
+                match receiver.recv() {
+                    Ok(sources) => built.push((*definition_id, sources)),
+                    Err(mpsc::RecvError) => {
+                        // As `receive_meshes`: a broken thread leaves the mesh undrawn.
+                        ketchup_rejection::log!(
+                            "the geometry of the large mesh {definition_id:?} could not be built"
+                        );
+                        built.push((*definition_id, Vec::new()));
+                    }
+                }
+            }
+        }
+        for (definition_id, sources) in built {
+            self.keep_large_mesh(definition_id, sources, blobs);
+        }
+    }
+
+    /// Keeps the geometries built from `sources` as `definition_id`'s.
+    fn keep_large_mesh(
+        &mut self,
+        definition_id: DefinitionId,
+        sources: Vec<GeometrySource>,
+        blobs: &Blobs,
+    ) -> Vec<(String, Arc<RenderGeometry>)> {
+        self.builds += 1;
+        let geometries = sources
+            .into_iter()
+            .map(|source| {
+                let geometry = self.geometry(source, blobs);
+                (geometry.fingerprint().to_owned(), geometry)
+            })
+            .collect::<Vec<_>>();
+        if let Some(mesh) = self.large_meshes.get_mut(&definition_id) {
+            mesh.state = LargeMeshState::Built(
+                geometries
+                    .iter()
+                    .map(|(fingerprint, _)| fingerprint.clone())
+                    .collect(),
+            );
+        }
+        geometries
+    }
+
+    /// The geometries of the large mesh `definition_id` of `snapshot`, built from `key`:
+    /// `None` while another thread builds them.
+    fn large_mesh_geometries(
+        &mut self,
+        (definition_id, key): (DefinitionId, LargeMeshKey),
+        snapshot: &Snapshot,
+        lines: &[[[f32; 3]; 2]],
+        blobs: &Blobs,
+    ) -> Option<Vec<(String, Arc<RenderGeometry>)>> {
+        if let Some(mesh) = self.large_meshes.get(&definition_id)
+            && mesh.key == key
+        {
+            match &mesh.state {
+                LargeMeshState::Building(_) => return None,
+                LargeMeshState::Built(fingerprints) => {
+                    let kept = fingerprints
+                        .iter()
+                        .map(|fingerprint| {
+                            let geometry = self.geometries.get(fingerprint)?;
+                            Some((fingerprint.clone(), Arc::clone(geometry)))
+                        })
+                        .collect::<Option<Vec<_>>>();
+                    if let Some(kept) = kept {
+                        self.hits += u64::try_from(kept.len()).unwrap_or(u64::MAX);
+                        return Some(kept);
+                    }
+                }
+            }
+        }
+        let (sender, receiver) = mpsc::channel();
+        let spawned = {
+            let snapshot = snapshot.clone();
+            let lines = lines.to_vec();
+            std::thread::Builder::new()
+                .name("ketchup-mesh-geometry".into())
+                .spawn(move || {
+                    sender.deliver(geometry_sources(
+                        &snapshot,
+                        &[],
+                        definition_id,
+                        &lines,
+                        None,
+                    ));
+                })
+        };
+        let building = spawned.is_ok();
+        self.large_meshes.insert(
+            definition_id,
+            LargeMesh {
+                key,
+                state: LargeMeshState::Building(receiver),
+            },
+        );
+        if let Err(error) = spawned {
+            ketchup_rejection::log!("a large mesh is built in the frame: {error}");
+        }
+        (!building).then(|| {
+            let sources = geometry_sources(snapshot, &[], definition_id, lines, None);
+            self.keep_large_mesh(definition_id, sources, blobs)
+        })
     }
 
     /// Takes the pictures decoded since; whether any was, so a plan drawn without them is
@@ -211,6 +486,38 @@ impl DerivedRenderCache {
         self.decoder = Some(decoder);
         self.decoded = Some(decoded);
         Ok(())
+    }
+
+    /// The feature edges of `package`'s mesh, when the plan already derived them.
+    pub(crate) fn exact_overlay_edges(
+        &self,
+        package: &ExactBodyPackage,
+    ) -> Option<OverlayEdgeTriangles> {
+        self.exact_edges
+            .get(&exact_edges_key(package))
+            .map(Arc::clone)
+    }
+
+    /// The geometries `definition_id`'s exact packages were last built into, while they
+    /// are still built from `key` and kept.
+    fn built_exact_geometries(
+        &mut self,
+        definition_id: DefinitionId,
+        key: &ExactGeometryKey,
+    ) -> Option<Vec<(String, Arc<RenderGeometry>)>> {
+        let (built_from, fingerprints) = self.exact_definitions.get(&definition_id)?;
+        if built_from != key {
+            return None;
+        }
+        let geometries = fingerprints
+            .iter()
+            .map(|fingerprint| {
+                let geometry = self.geometries.get(fingerprint)?;
+                Some((fingerprint.clone(), Arc::clone(geometry)))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        self.hits += u64::try_from(geometries.len()).unwrap_or(u64::MAX);
+        Some(geometries)
     }
 
     fn geometry(&mut self, source: GeometrySource, blobs: &Blobs) -> Arc<RenderGeometry> {
@@ -345,6 +652,13 @@ impl RenderGeometry {
         self.indices.len()
     }
 
+    /// The bytes of its face and edge vertex buffers.
+    #[cfg(test)]
+    pub(crate) fn vertex_bytes_on_gpu(&self) -> u64 {
+        byte_count(self.vertices.len(), RENDER_VERTEX_BYTES)
+            + byte_count(self.edge_vertices.len(), EDGE_VERTEX_BYTES)
+    }
+
     /// The blob of the picture its textured triangles show.
     #[must_use]
     pub fn picture_blob(&self) -> Option<&str> {
@@ -432,6 +746,7 @@ impl InstancedRenderPlan {
         cache: &mut DerivedRenderCache,
     ) -> Self {
         cache.receive_pictures();
+        cache.receive_meshes(blobs);
         let projection = CanonicalInteractionProjection::from_snapshot(snapshot);
         let colors = snapshot
             .scene_query()
@@ -462,28 +777,62 @@ impl InstancedRenderPlan {
             if let std::collections::btree_map::Entry::Vacant(entry) =
                 definition_geometries.entry(definition_id)
             {
-                let sources = geometry_sources(
-                    snapshot,
-                    exact_by_definition
-                        .get(&definition_id)
-                        .map_or(&[][..], Vec::as_slice),
-                    definition_id,
-                    lines.get(&definition_id).map_or(&[][..], Vec::as_slice),
-                    face_colors,
-                );
-                if sources.is_empty() {
-                    continue;
-                }
-                entry.insert(
-                    sources
+                let packages = exact_by_definition
+                    .get(&definition_id)
+                    .map_or(&[][..], Vec::as_slice);
+                let lines = lines.get(&definition_id).map_or(&[][..], Vec::as_slice);
+                let key = (!packages.is_empty())
+                    .then(|| ExactGeometryKey::new(packages, face_colors.is_some(), lines));
+                let built = key
+                    .as_ref()
+                    .and_then(|key| cache.built_exact_geometries(definition_id, key));
+                let large_mesh = (cache.background_meshes && packages.is_empty())
+                    .then(|| LargeMeshKey::new(snapshot, definition_id, lines))
+                    .flatten();
+                if let Some(geometries) = built {
+                    entry.insert(geometries);
+                } else if let Some(key) = large_mesh {
+                    // Drawn from a later plan, once another thread has built it.
+                    let Some(geometries) =
+                        cache.large_mesh_geometries((definition_id, key), snapshot, lines, blobs)
+                    else {
+                        continue;
+                    };
+                    entry.insert(geometries);
+                } else {
+                    let sources =
+                        geometry_sources(snapshot, packages, definition_id, lines, face_colors);
+                    if sources.is_empty() {
+                        continue;
+                    }
+                    cache.builds += 1;
+                    if key.is_some() {
+                        for (package, source) in packages.iter().zip(&sources) {
+                            cache.exact_edges.insert(
+                                exact_edges_key(package),
+                                Arc::clone(&source.edge_triangles),
+                            );
+                        }
+                    }
+                    let geometries = sources
                         .into_iter()
                         .map(|source| {
                             let fingerprint = source.fingerprint.clone();
                             let geometry = cache.geometry(source, blobs);
                             (fingerprint, geometry)
                         })
-                        .collect(),
-                );
+                        .collect::<Vec<_>>();
+                    if let Some(key) = key {
+                        let fingerprints = geometries
+                            .iter()
+                            .map(|(_, geometry)| geometry.fingerprint().to_owned())
+                            .collect();
+                        cache
+                            .exact_definitions
+                            .insert(definition_id, (key, fingerprints));
+                    }
+                    entry.insert(geometries);
+                }
             }
             let Some(geometries) = definition_geometries.get(&definition_id) else {
                 continue;
@@ -513,6 +862,26 @@ impl InstancedRenderPlan {
             batches
                 .iter()
                 .any(|batch| batch.geometry.fingerprint() == fingerprint)
+        });
+        let geometries = &cache.geometries;
+        cache.exact_definitions.retain(|_, (_, fingerprints)| {
+            fingerprints
+                .iter()
+                .all(|fingerprint| geometries.contains_key(fingerprint))
+        });
+        cache
+            .large_meshes
+            .retain(|definition_id, mesh| match &mesh.state {
+                LargeMeshState::Building(_) => snapshot.definition(*definition_id).is_some(),
+                LargeMeshState::Built(fingerprints) => fingerprints
+                    .iter()
+                    .all(|fingerprint| geometries.contains_key(fingerprint)),
+            });
+        let built = &cache.exact_definitions;
+        cache.exact_edges.retain(|(package, _, _), _| {
+            built
+                .values()
+                .any(|(built_from, _)| built_from.packages.contains(package))
         });
         let shown = cache
             .geometries
@@ -631,7 +1000,12 @@ struct GeometrySource {
     edge_vertices: Vec<EdgeVertex>,
     /// The picture its triangles show, decoded only when the geometry is not cached.
     picture: Option<MeshImage>,
+    /// Its feature edges, each with the triangles that use it.
+    edge_triangles: OverlayEdgeTriangles,
 }
+
+/// Feature edges, each with the triangles that use it, as overlay painting names them.
+pub(crate) type OverlayEdgeTriangles = Arc<Vec<([u32; 2], Vec<u32>)>>;
 
 pub(crate) type PlanarProfileMesh = (Vec<[f64; 3]>, Vec<[u32; 3]>);
 
@@ -840,6 +1214,7 @@ pub(crate) fn extrude_planar_profile_mesh_along(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn feature_edges<G: Copy + Ord>(
     positions: &[[f32; 3]],
     triangles: &[[u32; 3]],
@@ -912,7 +1287,8 @@ fn build_render_geometry<G: Copy + Ord>(
     triangle_colors: &[Option<[u8; 3]>],
     lines: &[[[f32; 3]; 2]],
 ) -> GeometrySource {
-    let feature_edges = feature_edges(positions, triangles, face_groups);
+    let edge_triangles = Arc::new(feature_edge_triangles(positions, triangles, face_groups));
+    let feature_edges = edge_triangles.iter().map(|(edge, _)| *edge).collect();
     let face_normals = triangles
         .iter()
         .map(|triangle| triangle_normal(positions, *triangle))
@@ -964,6 +1340,7 @@ fn build_render_geometry<G: Copy + Ord>(
         indices,
         edge_vertices,
         picture: None,
+        edge_triangles,
     }
 }
 
@@ -1000,6 +1377,7 @@ fn split_by_picture(geometry: GeometrySource, look: &MeshLook, kind: &str) -> Ve
         groups.entry(image).or_default().extend_from_slice(triangle);
     }
     let mut edge_vertices = geometry.edge_vertices;
+    let edge_triangles = geometry.edge_triangles;
     groups
         .into_iter()
         .map(|(image, vertices)| {
@@ -1016,6 +1394,7 @@ fn split_by_picture(geometry: GeometrySource, look: &MeshLook, kind: &str) -> Ve
                 indices,
                 edge_vertices,
                 picture,
+                edge_triangles: Arc::clone(&edge_triangles),
             }
         })
         .collect()
@@ -1123,49 +1502,102 @@ pub(crate) fn single_precision(point: [f64; 3]) -> [f32; 3] {
     point.map(|value| value as f32)
 }
 
+/// `kind` and a 128-bit hash of the geometry: short to clone and compare,
+/// where the geometry written out as text took ~100 MB on a 655k-triangle
+/// import and the plan cloned and compared it in every rebuild (~120 ms in
+/// each frame after an edit).
 fn geometry_fingerprint(
     kind: &str,
     vertices: &[RenderVertex],
     indices: &[u32],
     edge_vertices: &[EdgeVertex],
 ) -> String {
-    use std::fmt::Write as _;
-    let mut fingerprint = String::with_capacity(
-        kind.len() + vertices.len() * 54 + indices.len() * 9 + edge_vertices.len() / 6 * 54,
-    );
-    fingerprint.push_str(kind);
+    let mut hash = GeometryHash::new();
+    hash.count(vertices.len());
     for vertex in vertices {
-        for value in vertex.position.into_iter().chain(vertex.normal) {
-            write!(fingerprint, ":{:08x}", value.to_bits()).expect("a String takes every write");
-        }
+        hash.floats(vertex.position.into_iter().chain(vertex.normal));
     }
+    hash.count(indices.len());
     for index in indices {
-        write!(fingerprint, ":{index:08x}").expect("a String takes every write");
+        hash.word(*index);
     }
-    if vertices.iter().any(|vertex| vertex.picture[2] > 0.0) {
-        fingerprint.push_str(":pictures");
+    let pictures = vertices.iter().any(|vertex| vertex.picture[2] > 0.0);
+    hash.count(usize::from(pictures));
+    if pictures {
         for vertex in vertices {
-            for value in vertex.picture {
-                fingerprint.push_str(&format!(":{:08x}", value.to_bits()));
-            }
+            hash.floats(vertex.picture);
         }
     }
-    if vertices.iter().any(|vertex| vertex.color[3] > 0.0) {
-        fingerprint.push_str(":colors");
+    let colors = vertices.iter().any(|vertex| vertex.color[3] > 0.0);
+    hash.count(usize::from(colors));
+    if colors {
         for vertex in vertices.iter().step_by(3) {
-            for value in vertex.color {
-                write!(fingerprint, ":{:08x}", value.to_bits())
-                    .expect("a String takes every write");
-            }
+            hash.floats(vertex.color);
         }
     }
-    fingerprint.push_str(":edges");
+    hash.count(edge_vertices.len());
     for edge in edge_vertices.iter().step_by(6) {
-        for value in edge.start.into_iter().chain(edge.end) {
-            write!(fingerprint, ":{:08x}", value.to_bits()).expect("a String takes every write");
+        hash.floats(edge.start.into_iter().chain(edge.end));
+    }
+    hash.finish(kind)
+}
+
+/// Two SipHashes of the same words, apart by their first byte.
+struct GeometryHash {
+    hashers: [std::hash::DefaultHasher; 2],
+    buffer: Vec<u8>,
+}
+
+impl GeometryHash {
+    const BUFFER: usize = 1 << 16;
+
+    fn new() -> Self {
+        use std::hash::Hasher as _;
+        let mut hashers = [
+            std::hash::DefaultHasher::new(),
+            std::hash::DefaultHasher::new(),
+        ];
+        hashers[0].write_u8(0);
+        hashers[1].write_u8(1);
+        Self {
+            hashers,
+            buffer: Vec::with_capacity(Self::BUFFER),
         }
     }
-    fingerprint
+
+    fn word(&mut self, word: u32) {
+        self.buffer.extend_from_slice(&word.to_le_bytes());
+        if self.buffer.len() >= Self::BUFFER {
+            self.flush();
+        }
+    }
+
+    fn floats(&mut self, values: impl IntoIterator<Item = f32>) {
+        for value in values {
+            self.word(value.to_bits());
+        }
+    }
+
+    fn count(&mut self, count: usize) {
+        for word in (count as u64).to_le_bytes().chunks_exact(4) {
+            self.word(u32::from_le_bytes([word[0], word[1], word[2], word[3]]));
+        }
+    }
+
+    fn flush(&mut self) {
+        use std::hash::Hasher as _;
+        for hasher in &mut self.hashers {
+            hasher.write(&self.buffer);
+        }
+        self.buffer.clear();
+    }
+
+    fn finish(mut self, kind: &str) -> String {
+        use std::hash::Hasher as _;
+        self.flush();
+        let [first, second] = self.hashers.map(|hasher| hasher.finish());
+        format!("{kind}:{first:016x}{second:016x}")
+    }
 }
 
 fn transform_f32(transform: Transform) -> [f32; 16] {
@@ -1180,16 +1612,25 @@ pub struct GpuRenderStats {
     pub instance_uploads: u64,
     pub draw_calls: u64,
     pub instances_drawn: u64,
+    /// Geometries whose vertices are still being written, a frame's budget at a time.
+    pub geometries_uploading: usize,
 }
 
 struct GpuGeometry {
-    vertex_buffer: wgpu::Buffer,
-    index_buffer: wgpu::Buffer,
-    index_count: u32,
-    edge_buffer: Option<wgpu::Buffer>,
-    edge_vertex_count: u32,
+    /// Face triangles and edge quads, each in buffers of whole triangles no larger
+    /// than the device allows: a scanned mesh of millions of triangles needs several.
+    faces: Vec<(wgpu::Buffer, u32)>,
+    edges: Vec<(wgpu::Buffer, u32)>,
     /// The blob of the picture it shows, a key of `GpuInstancedRenderer::pictures`.
     picture: Option<String>,
+    /// What is not yet written into `faces` and `edges`; drawn only once none is.
+    uploading: Option<PendingUpload>,
+}
+
+struct PendingUpload {
+    geometry: Arc<RenderGeometry>,
+    faces_written: usize,
+    edges_written: usize,
 }
 
 struct PreparedBatch {
@@ -1231,6 +1672,11 @@ pub struct GpuInstancedRenderer {
     /// All instances of the prepared plan, one range per batch.
     instance_buffer: Option<wgpu::Buffer>,
     prepared_plan: Option<u64>,
+    /// Vertex bytes written per prepared frame; the window's renderer spreads a
+    /// mesh of hundreds of megabytes over frames instead of freezing in one.
+    frame_upload_bytes: u64,
+    /// Asked for another frame while a geometry is still being written.
+    repaint: Option<eframe::egui::Context>,
     stats: GpuRenderStats,
 }
 
@@ -1535,8 +1981,19 @@ impl GpuInstancedRenderer {
             prepared: Vec::new(),
             instance_buffer: None,
             prepared_plan: None,
+            frame_upload_bytes: u64::MAX,
+            repaint: None,
             stats: GpuRenderStats::default(),
         }
+    }
+
+    /// Write at most `bytes` of new geometry per frame, asking `repaint` for the
+    /// frames that write the rest. Without it a geometry is written whole at once.
+    #[must_use]
+    pub fn with_frame_upload_budget(mut self, bytes: u64, repaint: eframe::egui::Context) -> Self {
+        self.frame_upload_bytes = bytes;
+        self.repaint = Some(repaint);
+        self
     }
 
     pub fn prepare(
@@ -1581,6 +2038,7 @@ impl GpuInstancedRenderer {
         if self.prepared_plan != Some(plan.id) {
             self.upload_plan(device, queue, plan);
         }
+        self.continue_uploads(queue);
         if viewport[2] > 0 && viewport[3] > 0 {
             let mut depth_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Ketchup scene depth preparation"),
@@ -1639,37 +2097,31 @@ impl GpuInstancedRenderer {
             if self.geometries.contains_key(&fingerprint) {
                 self.stats.geometry_cache_hits += 1;
             } else {
-                let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Ketchup derived geometry vertices"),
-                    contents: &vertex_bytes(&batch.geometry.vertices),
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
-                let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Ketchup derived geometry indices"),
-                    contents: &u32_bytes(&batch.geometry.indices),
-                    usage: wgpu::BufferUsages::INDEX,
-                });
-                let edges = &batch.geometry.edge_vertices;
-                let edge_buffer = (!edges.is_empty()).then(|| {
-                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("Ketchup derived geometry edges"),
-                        contents: &edge_vertex_bytes(edges),
-                        usage: wgpu::BufferUsages::VERTEX,
-                    })
-                });
                 self.geometries.insert(
                     fingerprint.clone(),
                     GpuGeometry {
-                        vertex_buffer,
-                        index_buffer,
-                        index_count: batch.geometry.indices.len() as u32,
-                        edge_buffer,
-                        edge_vertex_count: edges.len() as u32,
+                        faces: triangle_buffers(
+                            device,
+                            "Ketchup derived geometry vertices",
+                            batch.geometry.vertices.len(),
+                            RENDER_VERTEX_BYTES,
+                        ),
+                        edges: triangle_buffers(
+                            device,
+                            "Ketchup derived geometry edges",
+                            batch.geometry.edge_vertices.len(),
+                            EDGE_VERTEX_BYTES,
+                        ),
                         picture: batch
                             .geometry
                             .picture
                             .as_ref()
                             .map(|picture| picture.blob.clone()),
+                        uploading: Some(PendingUpload {
+                            geometry: Arc::clone(&batch.geometry),
+                            faces_written: 0,
+                            edges_written: 0,
+                        }),
                     },
                 );
                 self.stats.geometry_uploads += 1;
@@ -1707,22 +2159,79 @@ impl GpuInstancedRenderer {
         self.prepared_plan = Some(plan.id);
     }
 
+    /// Write the frame's budget of the vertices still missing on the GPU.
+    fn continue_uploads(&mut self, queue: &wgpu::Queue) {
+        let mut budget = self.frame_upload_bytes;
+        for geometry in self.geometries.values_mut() {
+            let GpuGeometry {
+                faces,
+                edges,
+                uploading,
+                ..
+            } = geometry;
+            let Some(pending) = uploading else {
+                continue;
+            };
+            write_vertices(
+                queue,
+                faces,
+                &pending.geometry.vertices,
+                &mut pending.faces_written,
+                RENDER_VERTEX_BYTES,
+                vertex_bytes,
+                &mut budget,
+            );
+            write_vertices(
+                queue,
+                edges,
+                &pending.geometry.edge_vertices,
+                &mut pending.edges_written,
+                EDGE_VERTEX_BYTES,
+                edge_vertex_bytes,
+                &mut budget,
+            );
+            if pending.faces_written == pending.geometry.vertices.len()
+                && pending.edges_written == pending.geometry.edge_vertices.len()
+            {
+                *uploading = None;
+            }
+        }
+        self.stats.geometries_uploading = self
+            .geometries
+            .values()
+            .filter(|geometry| geometry.uploading.is_some())
+            .count();
+        if self.stats.geometries_uploading > 0
+            && let Some(repaint) = &self.repaint
+        {
+            repaint.request_repaint();
+        }
+    }
+
+    /// The prepared batches whose geometry is wholly on the GPU.
+    fn drawable(&self) -> impl Iterator<Item = (&PreparedBatch, &GpuGeometry)> {
+        self.prepared.iter().filter_map(|prepared| {
+            let geometry = &self.geometries[&prepared.fingerprint];
+            geometry.uploading.is_none().then_some((prepared, geometry))
+        })
+    }
+
     fn draw_batches(&self, pass: &mut wgpu::RenderPass<'_>) {
         let Some(instance_buffer) = &self.instance_buffer else {
             return;
         };
         pass.set_vertex_buffer(1, instance_buffer.slice(..));
-        for prepared in &self.prepared {
-            let geometry = &self.geometries[&prepared.fingerprint];
+        for (prepared, geometry) in self.drawable() {
             let picture = geometry
                 .picture
                 .as_ref()
                 .and_then(|blob| self.pictures.get(blob))
                 .unwrap_or(&self.no_picture);
             pass.set_bind_group(1, picture, &[]);
-            pass.set_vertex_buffer(0, geometry.vertex_buffer.slice(..));
-            pass.set_index_buffer(geometry.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..geometry.index_count, 0, prepared.instances.clone());
+            for (buffer, count) in &geometry.faces {
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..*count, prepared.instances.clone());
+            }
         }
     }
 
@@ -1736,11 +2245,10 @@ impl GpuInstancedRenderer {
         };
         pass.set_pipeline(&self.edge_pipeline);
         pass.set_vertex_buffer(1, instance_buffer.slice(..));
-        for prepared in &self.prepared {
-            let geometry = &self.geometries[&prepared.fingerprint];
-            if let Some(edge_buffer) = &geometry.edge_buffer {
-                pass.set_vertex_buffer(0, edge_buffer.slice(..));
-                pass.draw(0..geometry.edge_vertex_count, prepared.instances.clone());
+        for (prepared, geometry) in self.drawable() {
+            for (buffer, count) in &geometry.edges {
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..*count, prepared.instances.clone());
             }
         }
     }
@@ -1748,10 +2256,12 @@ impl GpuInstancedRenderer {
     pub fn paint(&mut self, render_pass: &mut wgpu::RenderPass<'_>) {
         self.draw_scene(render_pass);
         if self.instance_buffer.is_some() {
-            for prepared in &self.prepared {
-                self.stats.draw_calls += 1;
-                self.stats.instances_drawn += u64::from(prepared.instances.len() as u32);
-            }
+            let drawn = self
+                .drawable()
+                .map(|(prepared, _)| count_u64(prepared.instances.len()))
+                .collect::<Vec<_>>();
+            self.stats.draw_calls += count_u64(drawn.len());
+            self.stats.instances_drawn += drawn.iter().sum::<u64>();
         }
     }
 
@@ -1846,33 +2356,43 @@ impl CallbackTrait for ScenePaintCallback {
     }
 }
 
+const RENDER_VERTEX_BYTES: u64 = 56;
+const EDGE_VERTEX_BYTES: u64 = 32;
+
+/// A count as a `u64`, saturating where a `usize` is wider.
+fn count_u64(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
+}
+
+/// The bytes of `count` items of `stride` bytes each.
+fn byte_count(count: usize, stride: u64) -> u64 {
+    count_u64(count).saturating_mul(stride)
+}
+
 fn vertex_bytes(vertices: &[RenderVertex]) -> Vec<u8> {
-    vertices
-        .iter()
-        .flat_map(|vertex| {
-            vertex
-                .position
-                .into_iter()
-                .chain(vertex.normal)
-                .chain(vertex.color)
-                .chain(vertex.picture)
-        })
-        .flat_map(f32::to_ne_bytes)
-        .collect()
+    let mut bytes = Vec::with_capacity(std::mem::size_of_val(vertices));
+    for vertex in vertices {
+        for value in vertex
+            .position
+            .iter()
+            .chain(&vertex.normal)
+            .chain(&vertex.color)
+            .chain(&vertex.picture)
+        {
+            bytes.extend_from_slice(&value.to_ne_bytes());
+        }
+    }
+    bytes
 }
 
 fn edge_vertex_bytes(vertices: &[EdgeVertex]) -> Vec<u8> {
-    vertices
-        .iter()
-        .flat_map(|vertex| {
-            vertex
-                .start
-                .into_iter()
-                .chain(vertex.end)
-                .chain(vertex.corner)
-        })
-        .flat_map(f32::to_ne_bytes)
-        .collect()
+    let mut bytes = Vec::with_capacity(std::mem::size_of_val(vertices));
+    for vertex in vertices {
+        for value in vertex.start.iter().chain(&vertex.end).chain(&vertex.corner) {
+            bytes.extend_from_slice(&value.to_ne_bytes());
+        }
+    }
+    bytes
 }
 
 fn instance_bytes(instances: &[RenderInstance]) -> Vec<u8> {
@@ -1922,6 +2442,60 @@ fn u32_bytes(values: &[u32]) -> Vec<u8> {
         .iter()
         .flat_map(|value| value.to_ne_bytes())
         .collect()
+}
+
+/// Empty vertex buffers for a triangle list of `count` vertices of `stride` bytes:
+/// whole triangles, no buffer larger than `device` allows, each with its vertex count.
+fn triangle_buffers(
+    device: &wgpu::Device,
+    label: &str,
+    count: usize,
+    stride: u64,
+) -> Vec<(wgpu::Buffer, u32)> {
+    let fitting = usize::try_from(device.limits().max_buffer_size / stride).unwrap_or(usize::MAX);
+    let per_buffer = (fitting / 3 * 3).max(3);
+    (0..count)
+        .step_by(per_buffer)
+        .map(|first| {
+            let vertices = per_buffer.min(count - first);
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: byte_count(vertices, stride),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            (buffer, u32::try_from(vertices).unwrap_or(u32::MAX))
+        })
+        .collect()
+}
+
+/// Write `vertices` past the `written` first into `buffers` (as [`triangle_buffers`]
+/// made them), as many as `budget` bytes allow, taking those bytes from it.
+fn write_vertices<T>(
+    queue: &wgpu::Queue,
+    buffers: &[(wgpu::Buffer, u32)],
+    vertices: &[T],
+    written: &mut usize,
+    stride: u64,
+    bytes: fn(&[T]) -> Vec<u8>,
+    budget: &mut u64,
+) {
+    let mut first = 0;
+    for (buffer, count) in buffers {
+        let end = first + usize::try_from(*count).unwrap_or(usize::MAX);
+        while *written < end {
+            let affordable = usize::try_from(*budget / stride).unwrap_or(usize::MAX);
+            if affordable == 0 {
+                return;
+            }
+            let take = affordable.min(end - *written);
+            let offset = byte_count(*written - first, stride);
+            queue.write_buffer(buffer, offset, &bytes(&vertices[*written..*written + take]));
+            *written += take;
+            *budget -= byte_count(take, stride);
+        }
+        first = end;
+    }
 }
 
 const INSTANCED_SHADER: &str = r#"
@@ -2163,6 +2737,67 @@ mod tests {
         [0.0, 1.0, 0.0],
     ];
     const TRIANGLES: [[u32; 3]; 2] = [[0, 1, 2], [0, 2, 3]];
+
+    /// The fingerprint tells geometries apart by every vertex position,
+    /// normal, triangle color and edge, and the same geometry built twice
+    /// gets the same one.
+    #[test]
+    fn a_geometry_fingerprint_changes_with_a_vertex_a_color_or_an_edge() {
+        use super::{EdgeVertex, RenderVertex, geometry_fingerprint};
+        let vertices = (0..6)
+            .map(|index| RenderVertex {
+                position: [index as f32, 1.0, 2.0],
+                normal: [0.0, 0.0, 1.0],
+                color: [0.5, 0.25, 0.125, 1.0],
+                picture: [0.0; 4],
+            })
+            .collect::<Vec<_>>();
+        let indices = (0..6).collect::<Vec<u32>>();
+        let edges = (0..12)
+            .map(|index| EdgeVertex {
+                start: [0.0, 0.0, (index / 6) as f32],
+                end: [1.0, 0.0, (index / 6) as f32],
+                corner: [(index % 2) as f32, 1.0],
+            })
+            .collect::<Vec<_>>();
+        let fingerprint = |vertices: &[RenderVertex], edges: &[EdgeVertex]| {
+            geometry_fingerprint("exact", vertices, &indices, edges)
+        };
+        let original = fingerprint(&vertices, &edges);
+        assert_eq!(original, fingerprint(&vertices.clone(), &edges.clone()));
+        assert!(original.starts_with("exact:"));
+
+        let mut moved = vertices.clone();
+        moved[4].position[1] += 1e-3;
+        assert_ne!(fingerprint(&moved, &edges), original, "a moved vertex");
+        let mut turned = vertices.clone();
+        turned[2].normal = [0.0, 1.0, 0.0];
+        assert_ne!(fingerprint(&turned, &edges), original, "a turned normal");
+        let mut recolored = vertices.clone();
+        for vertex in &mut recolored[3..] {
+            vertex.color[0] = 0.75;
+        }
+        assert_ne!(
+            fingerprint(&recolored, &edges),
+            original,
+            "a recolored triangle"
+        );
+        let mut shifted = edges.clone();
+        for vertex in &mut shifted[6..] {
+            vertex.end[1] = 2.0;
+        }
+        assert_ne!(fingerprint(&vertices, &shifted), original, "a moved edge");
+        assert_ne!(
+            fingerprint(&vertices, &edges[..6]),
+            original,
+            "a missing edge"
+        );
+        assert_ne!(
+            geometry_fingerprint("exact", &vertices, &[0, 2, 1, 3, 4, 5], &edges),
+            original,
+            "a flipped triangle"
+        );
+    }
 
     #[test]
     fn instance_color_bytes_keep_transform_stride_and_linear_srgb() {

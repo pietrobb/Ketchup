@@ -75,7 +75,7 @@ impl KetchupApp {
         self.cancel_mesh_conversion();
         // The pictures still queued are the old document's: dropping its cache leaves
         // them undecoded (review 2026-11-13 R1113 P3).
-        self.render.cache = crate::renderer::DerivedRenderCache::default();
+        self.render.cache = crate::renderer::DerivedRenderCache::for_viewport();
         self.tool_preview = None;
         self.drawings = crate::app_state::DrawingsState::default();
         // Its ids are of the document that goes; dropping its run stops it
@@ -108,6 +108,14 @@ impl KetchupApp {
         self.hover.overlap_index = 0;
         self.hover.pointer = None;
         self.hover.projection_cache.get_mut().take();
+        self.hover.exact_projection_cache.get_mut().take();
+        self.hover.mesh_projection_cache.get_mut().take();
+        self.hover.mesh_share.clear();
+        // All are of the parts that go, ~15 MB on a large import.
+        self.hover.triangle_indices.clear();
+        self.render.projected_overlay_edges.get_mut().clear();
+        self.render.occurrence_overlays.get_mut().clear();
+        self.render.mesh_overlays.get_mut().clear();
         self.gesture.drag.close::<ZoomWindowDrag>();
         self.active_tool = ActiveTool::Select;
         self.side_effect_receipts.clear();
@@ -205,6 +213,7 @@ impl KetchupApp {
         if self.refuse_non_document(path) {
             return false;
         }
+        self.settle_background_checkpoint(true);
         let discard_owned = discard_confirmed
             && self.file.work_recovery_lock.is_some()
             && (self.file.path.as_deref() == Some(path)
@@ -506,6 +515,11 @@ impl KetchupApp {
         {
             return Ok(());
         }
+        // Asked while the client's request waited, a user away from the window held it
+        // until the client gave up after 15 minutes; the window asks once it is answered.
+        if self.live.client_export.is_some() && class == HighRiskClass::Overwrite {
+            return self.client_overwrite_consent(path);
+        }
         let scope = HighRiskScope::new(class, None, None, Some(path.display().to_string()))
             .map_err(|error| failed("side_effect.scope", error))?;
         let proposal = self
@@ -651,7 +665,9 @@ impl KetchupApp {
     /// Where the window checkpoints its work and the file the checkpoints are
     /// made from: its own file, or the one a checkpoint was opened for. None in
     /// a read-only folder.
-    fn checkpoint_target(&self) -> Option<(PathBuf, ketchup_model::persistence::FileIdentity)> {
+    pub(super) fn checkpoint_target(
+        &self,
+    ) -> Option<(PathBuf, ketchup_model::persistence::FileIdentity)> {
         if self.file.work_recovery_off {
             return None;
         }
@@ -674,7 +690,7 @@ impl KetchupApp {
         }
     }
 
-    fn acquire_work_recovery_lock(
+    pub(super) fn acquire_work_recovery_lock(
         &mut self,
     ) -> Result<(), ketchup_model::persistence::FilePersistenceError> {
         if self.file.work_recovery_lock.is_none()
@@ -692,6 +708,9 @@ impl KetchupApp {
     }
 
     pub(crate) fn refresh_work_recovery_checkpoint(&mut self) {
+        if !self.settle_background_checkpoint(false) {
+            return;
+        }
         // While a file is read the window's work is on its way out: a checkpoint written
         // now would bring back edits the user discarded, since the read may find it. A
         // cancelled or failed open leaves the work, and the next frame checkpoints it.
@@ -787,6 +806,7 @@ impl KetchupApp {
         if self.native_save_is_writing() || !request_authorized() {
             return Err(SaveFailure::Cancelled);
         }
+        self.settle_background_checkpoint(true);
         if path.is_dir() {
             self.digest = self.catalog.format(
                 "error-save-document",
@@ -930,6 +950,7 @@ impl KetchupApp {
         saved_identity: ketchup_model::persistence::FileIdentity,
         result: Result<(), ketchup_model::persistence::FilePersistenceError>,
     ) -> Result<(), SaveFailure> {
+        self.settle_background_checkpoint(true);
         let (result, publication_error) = match result {
             Err(error) if error.published_identity(path).is_some() => (Ok(()), Some(error)),
             result => (result, None),
@@ -1035,27 +1056,7 @@ impl KetchupApp {
             }
             AppCommand::ImportMeshStl => {
                 if let Some(path) = self.choose_stl_import_path() {
-                    match read_import_source(ImportFormat::Stl, &path).and_then(|source| {
-                        let source_plan = ImportSourcePlan::seal(
-                            ImportFormat::Stl,
-                            path.clone(),
-                            source,
-                            ImportLengthUnit::Millimetre,
-                            &self.document.current(),
-                        );
-                        let plan = self.prepare_stl_import_preview_plan(source_plan)?;
-                        Ok(PendingStlImport {
-                            plan,
-                            review_error: None,
-                            invalidated: false,
-                        })
-                    }) {
-                        Ok(pending) => self.modal.open(pending),
-                        Err(reason) => {
-                            self.modal.close::<PendingStlImport>();
-                            self.report_import_failure(&path, &reason);
-                        }
-                    }
+                    self.start_stl_import_review(path);
                 }
             }
             AppCommand::ImportExactStep => {
@@ -1112,7 +1113,7 @@ impl KetchupApp {
                 }
             }
             AppCommand::ImportDrawingUnderlay => {
-                if let Some(path) = self.choose_dxf_import_path() {
+                if let Some(path) = self.choose_underlay_import_path() {
                     self.file.activity.underlay.revision_of = None;
                     self.start_underlay_read(path, None, None);
                 }
@@ -1191,6 +1192,7 @@ impl KetchupApp {
                                 .map_or_else(String::new, |(id, _)| id.clone()),
                             dialect_choices,
                             review: None,
+                            running: None,
                         });
                     }
                 }
@@ -1290,6 +1292,9 @@ impl KetchupApp {
             }
             AppCommand::ExportWorkshopPackage => {
                 self.export_from_menu("workshop-zip", Self::export_current_workshop_package_to);
+            }
+            AppCommand::ExportShaperOrigin => {
+                self.export_from_menu("shaper-zip", Self::export_current_shaper_origin_to);
             }
             AppCommand::New | AppCommand::Open => {}
             _ => unreachable!("only file commands are routed here"),
@@ -1417,11 +1422,16 @@ impl KetchupApp {
 
     pub(crate) fn mutate_document_with_work_recovery<T, E>(
         &mut self,
+        checkpoint: super::work_recovery_activity::Checkpoint,
         mutate: impl FnOnce(&mut DocumentStore) -> Result<T, E>,
     ) -> Result<
         (T, Option<ketchup_model::persistence::FilePersistenceError>),
         WorkRecoveryMutationError<E>,
     > {
+        // While a checkpoint is written on a thread the edit does not wait for it
+        // (0.5 s for an imported 2.6 million triangles): its own checkpoint is left
+        // due, as while a file is read, and the frame writes it once that one is in.
+        let checkpoint_pending = !self.settle_background_checkpoint(false);
         if let Err(error) = self.acquire_work_recovery_lock() {
             let path = self
                 .checkpoint_target()
@@ -1457,9 +1467,13 @@ impl KetchupApp {
         let reading = self.reading_document();
         let mut next_work_recovery_identity = work_recovery_identity;
         let mut publication_error = None;
+        let mut on_thread = false;
         let result = self.document.try_canonical_transaction(
             |document| mutate(document).map_err(WorkRecoveryMutationError::Mutation),
             |document| {
+                if checkpoint_pending {
+                    return Ok(());
+                }
                 let dirty = recovery_open || document.history_digest() != saved_digest;
                 if !dirty {
                     if let Some(path) = document_path.as_deref() {
@@ -1488,6 +1502,10 @@ impl KetchupApp {
                 {
                     return Ok(());
                 }
+                if checkpoint == super::work_recovery_activity::Checkpoint::OnThread {
+                    on_thread = true;
+                    return Ok(());
+                }
                 match ketchup_model::persistence::publish_work_recovery(
                     path,
                     document,
@@ -1510,18 +1528,23 @@ impl KetchupApp {
                 Ok(())
             },
         );
-        if (result.is_ok() && next_work_recovery_identity.is_none())
-            || (result.is_err() && work_recovery_identity.is_none())
+        if !checkpoint_pending
+            && ((result.is_ok() && next_work_recovery_identity.is_none() && !on_thread)
+                || (result.is_err() && work_recovery_identity.is_none()))
         {
             self.file.work_recovery_lock = None;
         }
         match result {
+            Ok(value) if checkpoint_pending => Ok((value, None)),
             Ok(value) => {
                 self.file.work_recovery_identity = next_work_recovery_identity;
                 // A skipped checkpoint stays due, for the frame after a cancelled open.
                 self.file.work_recovery_digest =
-                    (self.is_dirty() && checkpoint_target.is_some() && !reading)
+                    (self.is_dirty() && checkpoint_target.is_some() && !reading && !on_thread)
                         .then(|| self.document.history_digest());
+                if on_thread {
+                    self.start_background_checkpoint();
+                }
                 if let Some(error) = &publication_error {
                     let path = checkpoint_target
                         .as_ref()
@@ -1550,6 +1573,7 @@ impl KetchupApp {
         mutate: impl FnOnce(&mut DocumentStore) -> Result<T, E>,
     ) -> Result<T, WorkRecoveryMutationError<E>> {
         self.complete_mutation_with_publication(
+            super::work_recovery_activity::Checkpoint::WithEdit,
             |document| mutate(document).map(|value| (value, ())),
             |_, ()| {},
         )

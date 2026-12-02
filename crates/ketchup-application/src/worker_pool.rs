@@ -144,6 +144,26 @@ pub fn checkout_idle(executable: Option<&Path>, workers: usize) -> Option<Pooled
     })
 }
 
+/// What `ask` gets of a pooled worker of `executable`, which returns to the pool
+/// only when it succeeds. The import review asks this way so the evaluation
+/// that follows finds the source and the parts it read still kept (#2985).
+///
+/// # Errors
+/// No worker serves the request, or `ask` failed.
+pub fn on_pooled_worker<T, E>(
+    executable: &Path,
+    cancelled: &AtomicBool,
+    ask: impl FnOnce(&mut ExactWorkerSupervisor) -> Result<T, E>,
+) -> Result<T, Box<dyn std::error::Error + Send + Sync>>
+where
+    E: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    let mut worker = checkout(Some(executable), cancelled)?;
+    let answer = ask(&mut worker).map_err(Into::into)?;
+    worker.release();
+    Ok(answer)
+}
+
 impl PooledExactWorker {
     /// Return the worker to the pool. Call only after a fully successful use.
     pub fn release(mut self) {

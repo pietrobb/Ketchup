@@ -48,15 +48,15 @@ pub(super) fn apply(
             edit.product
                 .definitions
                 .insert(*definition_id, Arc::new(replacement));
-            edit.product.features.insert(
-                *id,
-                Arc::new(Feature {
-                    id: *id,
-                    definition_id: *definition_id,
-                    name: name.clone(),
-                    kind: kind.clone(),
-                }),
-            );
+            let feature = Arc::new(Feature {
+                id: *id,
+                definition_id: *definition_id,
+                name: name.clone(),
+                kind: kind.clone(),
+            });
+            edit.checked_features
+                .push((feature.clone(), edit.product.tolerance.linear_mm()));
+            edit.product.features.insert(*id, feature);
         }
         CanonicalCommand::DeleteFeature { id } => {
             let feature = edit

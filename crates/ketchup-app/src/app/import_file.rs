@@ -153,6 +153,7 @@ impl KetchupApp {
                 let plan = self.step_import_preview_plan_from(source, evidence)?;
                 let parts = plan.evidence.placed_parts().map(|part| &part.exact);
                 let (refused, refused_total) = bounded(&plan.evidence.refusals());
+                let (repaired, repaired_total) = bounded(&plan.evidence.repairs());
                 let summary = json!({
                     "solids": parts.clone().map(|exact| exact.solid_count).sum::<u32>(),
                     "volume_mm3": parts.map(|exact| exact.volume_mm3).sum::<f64>(),
@@ -160,6 +161,8 @@ impl KetchupApp {
                     "left_out": left_out_json(plan.evidence.left_out()),
                     "refused": refused,
                     "refused_total": refused_total,
+                    "repaired": repaired,
+                    "repaired_total": repaired_total,
                 });
                 self.import_step_from(&PendingStepImport {
                     plan,
@@ -171,6 +174,7 @@ impl KetchupApp {
                 let plan = self.iges_import_preview_plan_from(source, evidence)?;
                 let parts = plan.evidence.parts.iter().map(|part| &part.exact);
                 let (refused, refused_total) = bounded(&plan.evidence.refusals());
+                let (repaired, repaired_total) = bounded(&plan.evidence.repairs());
                 let summary = json!({
                     "solids": parts.clone().map(|exact| exact.solid_count).sum::<u32>(),
                     "volume_mm3": parts.map(|exact| exact.volume_mm3).sum::<f64>(),
@@ -178,6 +182,8 @@ impl KetchupApp {
                     "left_out": left_out_json(plan.evidence.left_out()),
                     "refused": refused,
                     "refused_total": refused_total,
+                    "repaired": repaired,
+                    "repaired_total": repaired_total,
                 });
                 self.import_iges_from(&PendingIgesImport {
                     plan,

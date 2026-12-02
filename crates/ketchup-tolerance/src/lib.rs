@@ -83,6 +83,13 @@ pub const SWEPT_ENVELOPE_MARGIN_MM: f64 = 0.1;
 /// is the same growth swept solids get and far less than parts set apart in a model.
 pub const IMPORTED_BOUNDS_MARGIN_MM: f64 = 0.1;
 
+/// The largest gap the repair of a broken imported part may close, in mm: faces whose
+/// edges lie this close are sewn together, and shape healing may let an edge or vertex
+/// tolerance grow up to it. A hundredth of a millimetre is far coarser than the gaps a CAD
+/// export leaves between faces (about 1e-3 mm) and far below a dimension that matters on
+/// a made part, so a repaired part keeps its shape (#2985 SI-4).
+pub const IMPORT_REPAIR_TOLERANCE_MM: f64 = 1.0e-2;
+
 /// Angle allowed between the normals of a blend surface and the surface it meets with
 /// tangent (G1) or curvature (G2) continuity, in radians, at every sampled point of the
 /// seam. A thousandth of a radian (0.06 degree) shows no crease in reflections and is
@@ -107,6 +114,15 @@ pub const CONTACT_FIT_MM: f64 = 0.01;
 /// was built from (a hole's wall or bottom), in mm. The mesh puts its vertices on the
 /// exact surface, so only rounding separates them.
 pub const PICK_MATCH_MM: f64 = 0.001;
+
+/// Growth of the box a pointer pick's triangle tree puts around each display triangle, as a
+/// share of the triangle's largest extent, on top of [`PICK_TRIANGLE_BOX_MARGIN_MM`]. Far
+/// more than the rounding by which the triangle test lets a hit lie outside its triangle,
+/// so the tree never drops a hit a scan of every triangle reports.
+pub const PICK_TRIANGLE_BOX_MARGIN_SHARE: f64 = 1.0e-4;
+/// The part of [`PICK_TRIANGLE_BOX_MARGIN_SHARE`]'s growth that does not scale with the
+/// triangle, in mm, so a sliver triangle's box is not flat.
+pub const PICK_TRIANGLE_BOX_MARGIN_MM: f64 = 1.0e-6;
 
 /// Distance within which a control point lies at the `from_mm` a move expects, in mm: a
 /// position copied with fewer digits than it has still names its point (R1120ac-EXA-900).

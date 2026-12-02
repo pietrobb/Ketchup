@@ -169,6 +169,7 @@ pub fn assistant_validation_context(
     let contacts = ExactGravityContacts {
         contacts: Vec::new(),
         complete: true,
+        joined: Vec::new(),
     };
     validation_context_with_groups(snapshot, exact_results, selection, collision, &contacts)
 }
@@ -179,9 +180,15 @@ pub fn assistant_validation_context(
 pub(crate) struct ExactGravityContacts {
     contacts: Vec<GravitySupportContact>,
     complete: bool,
+    /// The program's declared joints the pass measured as joined.
+    joined: Vec<[InstancePath; 2]>,
 }
 
 impl ExactGravityContacts {
+    pub(crate) fn joined(&self) -> &[[InstancePath; 2]] {
+        &self.joined
+    }
+
     pub(crate) fn bind(&self, input: GravitySupportInput) -> GravitySupportInput {
         input
             .with_exact_contacts(self.contacts.clone())
@@ -985,7 +992,9 @@ fn contact_candidates(
     bodies: &[Body],
     scoped: &BTreeSet<usize>,
 ) -> BTreeSet<(usize, usize)> {
-    if !selection.requested.contains("group_connectivity") {
+    if !selection.requested.contains("group_connectivity")
+        && !selection.requested.contains("gravity_support")
+    {
         return BTreeSet::new();
     }
     crate::contact_joints::candidates(
@@ -1924,17 +1933,20 @@ fn collision_report(
 ) -> Value {
     let started = Instant::now();
     let timeout = worker.as_ref().map(|(_, _, timeout)| *timeout);
+    let collect_gravity_contacts = worker.is_some()
+        && gravity_contacts.is_some()
+        && selection.requested.contains("gravity_support");
     let mut group_facts = ExactPairFacts::new();
-    let (exact_gaps, mut pair_facts) = if selection.requested.contains("group_connectivity") {
+    // Gravity reads the measured joint pairs to know which joints hold.
+    let (exact_gaps, mut pair_facts) = if selection.requested.contains("group_connectivity")
+        || (pair_facts.is_none() && collect_gravity_contacts)
+    {
         (false, Some(&mut group_facts))
     } else {
         (pair_facts.is_some(), pair_facts)
     };
     let tolerance = snapshot.tolerance();
     let mut report = skipped_report(snapshot, worker.is_some());
-    let collect_gravity_contacts = worker.is_some()
-        && gravity_contacts.is_some()
-        && selection.requested.contains("gravity_support");
     if !selection.is_valid()
         || (!selection.requested.contains("collision")
             && !collect_gravity_contacts
@@ -2084,6 +2096,9 @@ fn collision_report(
     }
     if collect_gravity_contacts && let Some(output) = gravity_contacts.take() {
         output.collect(exact_contact_areas, &mut failures);
+        if let Some(facts) = pair_facts.as_deref() {
+            output.joined = crate::contact_joints::verified(snapshot, facts);
+        }
     }
     let checked_occurrences = checked_bodies
         .iter()

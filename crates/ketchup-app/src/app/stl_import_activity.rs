@@ -1,0 +1,329 @@
+//! An STL file is read and reviewed off the window's thread (#2999 LM-6).
+//! Reading, parsing and preparing the review of 2.6 million triangles takes
+//! about 1.9 s, which froze the window; it now shows the work with a Cancel, as
+//! for a STEP or IGES file. Choosing another unit in the review prepares the
+//! new review the same way, and Import verifies and builds the reviewed
+//! proposal on a thread too (1.3 s); the window then only takes its revision,
+//! and a saved model's work-recovery checkpoint of it is written on a thread.
+
+use crate::*;
+use ketchup_model::document::{ProposalCommitError, ProposalStage, StagedProposalCommit};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
+/// The review of an STL file, or why it could not be prepared.
+pub(crate) type StlReview = Result<StlImportPreviewPlan, ImportError>;
+
+/// The review of `source` against `snapshot`: its bytes parsed in `source.unit`,
+/// planned, and the proposal prepared. It needs nothing of the window.
+pub(crate) fn review_stl_source(
+    snapshot: &Snapshot,
+    source: ImportSourcePlan<ImportLengthUnit>,
+) -> StlReview {
+    let units = ImportUnitDecision::new(source.unit, ImportUnitAuthority::UserDeclared);
+    let review =
+        bounded_parser::run_bounded_parser(source.format, || parse_stl(&source.source, units))
+            .map_err(|error| source.failed(error))?
+            .map_err(|error| source.failed(error))?;
+    review_parsed_stl(snapshot, source, review)
+}
+
+/// The review of `source` against `snapshot` from the `review` already parsed
+/// from its bytes.
+pub(crate) fn review_parsed_stl(
+    snapshot: &Snapshot,
+    source: ImportSourcePlan<ImportLengthUnit>,
+    review: ParsedStlMesh,
+) -> StlReview {
+    let source_name = source.verify_seal(snapshot)?;
+    let units = ImportUnitDecision::new(source.unit, ImportUnitAuthority::UserDeclared);
+    let batch = plan_parsed_stl_import(
+        snapshot,
+        review.clone(),
+        source.source_sha256,
+        source.source_byte_len,
+        source_name,
+        units,
+    )
+    .map_err(|error| source.failed(error))?;
+    let proposal = snapshot
+        .prepare_proposal_with_context(batch, ProposalContext::canonical_preview())
+        .map_err(|error| source.failed(error))?;
+    Ok(StlImportPreviewPlan {
+        source,
+        review,
+        proposal,
+    })
+}
+
+/// Whether the reviewed mesh, planned against `snapshot`, gives exactly the
+/// batch the review's proposal carries. The sealed bytes are the reviewed ones
+/// and their parsed mesh stands, so the file is neither read nor parsed again.
+pub(crate) fn check_reviewed_stl_batch(
+    snapshot: &Snapshot,
+    plan: &StlImportPreviewPlan,
+) -> Result<(), ImportError> {
+    let source = &plan.source;
+    let source_name = source.verify_seal(snapshot)?;
+    let units = ImportUnitDecision::new(source.unit, ImportUnitAuthority::UserDeclared);
+    let batch = plan_parsed_stl_import(
+        snapshot,
+        plan.review.clone(),
+        source.source_sha256,
+        source.source_byte_len,
+        source_name,
+        units,
+    )
+    .map_err(|error| source.failed(error))?;
+    if plan.proposal.batch() != &batch {
+        return Err(source.error(ImportFailure::ReviewChanged));
+    }
+    Ok(())
+}
+
+/// The reviewed proposal checked, verified and built on `stage`.
+fn stage_stl_import(
+    stage: ProposalStage,
+    plan: &StlImportPreviewPlan,
+) -> Result<StagedProposalCommit, ImportError> {
+    check_reviewed_stl_batch(&stage.current(), plan)?;
+    stage
+        .commit(&plan.proposal)
+        .map_err(|error| plan.source.failed(error))
+}
+
+/// The Import of a reviewed STL being verified and built on a thread.
+pub(crate) struct StlImportTask {
+    pending: Arc<PendingStlImport>,
+    /// The document or edit context changed since Import: the review is stale.
+    pub(super) invalidated: bool,
+    receiver: Receiver<Result<StagedProposalCommit, ImportError>>,
+}
+
+/// An STL review being prepared on a thread.
+pub(crate) struct StlReviewTask {
+    path: PathBuf,
+    /// The review replaces the open one's unit instead of opening a new one.
+    unit_change: bool,
+    document: DocumentId,
+    revision: u64,
+    receiver: Receiver<StlReview>,
+}
+
+impl KetchupApp {
+    /// Reads the STL file at `path` and prepares its review: on a thread while
+    /// the window shows it, else here.
+    pub(crate) fn start_stl_import_review(&mut self, path: PathBuf) {
+        let snapshot = self.document.current();
+        let review = move |path: &Path| -> StlReview {
+            let source = read_import_source(ImportFormat::Stl, path)?;
+            let source = ImportSourcePlan::seal(
+                ImportFormat::Stl,
+                path.to_owned(),
+                source,
+                ImportLengthUnit::Millimetre,
+                &snapshot,
+            );
+            review_stl_source(&snapshot, source)
+        };
+        match self.file.activity.context.clone() {
+            Some(context) => self.queue_stl_review(path, false, &context, review),
+            None => {
+                let review = review(&path);
+                self.open_stl_review(path, review, true);
+            }
+        }
+    }
+
+    /// Prepares the open review again from its sealed bytes in `source.unit`:
+    /// on a thread while the window shows it, else here.
+    pub(crate) fn start_stl_unit_review(&mut self, source: ImportSourcePlan<ImportLengthUnit>) {
+        let snapshot = self.document.current();
+        let path = source.path.clone();
+        let review = move |_: &Path| review_stl_source(&snapshot, source);
+        match self.file.activity.context.clone() {
+            Some(context) => self.queue_stl_review(path, true, &context, review),
+            None => {
+                let review = review(&path);
+                self.replace_stl_review(review, true);
+            }
+        }
+    }
+
+    /// Runs `review` on a thread; the window picks up its result.
+    pub(crate) fn queue_stl_review(
+        &mut self,
+        path: PathBuf,
+        unit_change: bool,
+        context: &egui::Context,
+        review: impl FnOnce(&Path) -> StlReview + Send + 'static,
+    ) {
+        let snapshot = self.document.current();
+        let (sender, receiver) = channel();
+        let (thread_path, repaint) = (path.clone(), context.clone());
+        std::thread::spawn(move || {
+            if sender.send(review(&thread_path)).is_ok() {
+                repaint.request_repaint();
+            }
+        });
+        self.file.activity.stl_reviewing = Some(StlReviewTask {
+            path,
+            unit_change,
+            document: snapshot.document_id(),
+            revision: snapshot.revision_id(),
+            receiver,
+        });
+    }
+
+    pub(super) fn poll_stl_review(&mut self, context: &egui::Context) {
+        let Some(task) = self.file.activity.stl_reviewing.take() else {
+            return;
+        };
+        let review = match task.receiver.try_recv() {
+            Ok(review) => review,
+            Err(TryRecvError::Empty) => {
+                self.file.activity.stl_reviewing = Some(task);
+                return;
+            }
+            Err(TryRecvError::Disconnected) => Err(ImportError::failed(
+                ImportFormat::Stl,
+                "the thread that reviews the file stopped",
+            )),
+        };
+        let snapshot = self.document.current();
+        // An edit while the review was prepared (by MCP, say) makes it stale.
+        let current =
+            task.document == snapshot.document_id() && task.revision == snapshot.revision_id();
+        if task.unit_change {
+            self.replace_stl_review(review, current);
+        } else {
+            self.open_stl_review(task.path, review, current);
+        }
+        context.request_repaint();
+    }
+
+    /// Stops preparing an STL review; an open review keeps its unit.
+    pub(super) fn cancel_stl_review(&mut self) {
+        // The thread ends on its own; its result has nowhere to go.
+        self.file.activity.stl_reviewing = None;
+    }
+
+    fn open_stl_review(&mut self, path: PathBuf, review: StlReview, current: bool) {
+        let review = review.and_then(|plan| {
+            if current {
+                Ok(plan)
+            } else {
+                Err(plan.source.error(ImportFailure::ReviewStale))
+            }
+        });
+        match review {
+            Ok(plan) => self.modal.open(PendingStlImport {
+                plan,
+                review_error: None,
+                invalidated: false,
+            }),
+            Err(reason) => {
+                self.modal.close::<PendingStlImport>();
+                self.report_import_failure(&path, &reason);
+            }
+        }
+    }
+
+    /// Imports the reviewed STL: verified and built on a thread while the
+    /// window shows it, else here.
+    pub(crate) fn start_stl_import(&mut self, pending: PendingStlImport) {
+        let threaded = !pending.invalidated
+            && pending.review_error.is_none()
+            // A program following the batch extends it: that commit stays here.
+            && matches!(
+                self.plan_underlay_program_update(pending.plan.proposal.batch()),
+                Ok(None)
+            );
+        let context = self.file.activity.context.clone().filter(|_| threaded);
+        let Some(context) = context else {
+            if let Err(error) = self.import_stl_from(&pending) {
+                // The import has shown the refusal; logged with its cause (TST-140).
+                ketchup_rejection::log!("STL import refused: {error}");
+            }
+            return;
+        };
+        let pending = Arc::new(pending);
+        let stage = self.document.proposal_stage();
+        let (sender, receiver) = channel();
+        let thread_pending = Arc::clone(&pending);
+        std::thread::spawn(move || {
+            if sender
+                .send(stage_stl_import(stage, &thread_pending.plan))
+                .is_ok()
+            {
+                context.request_repaint();
+            }
+        });
+        self.file.activity.stl_importing = Some(StlImportTask {
+            pending,
+            invalidated: false,
+            receiver,
+        });
+    }
+
+    pub(super) fn poll_stl_import(&mut self, context: &egui::Context) {
+        let Some(task) = self.file.activity.stl_importing.take() else {
+            return;
+        };
+        let staged = match task.receiver.try_recv() {
+            Ok(staged) => staged,
+            Err(TryRecvError::Empty) => {
+                self.file.activity.stl_importing = Some(task);
+                return;
+            }
+            Err(TryRecvError::Disconnected) => Err(ImportError::failed(
+                ImportFormat::Stl,
+                "the thread that imports the file stopped",
+            )),
+        };
+        context.request_repaint();
+        let source = &task.pending.plan.source;
+        let result = match staged {
+            _ if task.invalidated => Err(source.error(ImportFailure::ReviewStale)),
+            Err(error) => Err(error),
+            Ok(staged) => match self.complete_mutation_checkpointed_on_thread(context, |document| {
+                document.publish_staged_proposal(staged)
+            }) {
+                Ok(_) => Ok(()),
+                // The document changed without the review going stale (an exact
+                // result came in): commit here, verified against it as it is now.
+                Err(WorkRecoveryMutationError::Mutation(ProposalCommitError::Stale(_))) => {
+                    if let Err(error) = self.import_stl_from(&task.pending) {
+                        ketchup_rejection::log!("STL import refused: {error}");
+                    }
+                    return;
+                }
+                Err(error) => Err(source.failed(error)),
+            },
+        };
+        if let Err(error) = self.report_import_outcome(source, result) {
+            // The import has shown the refusal; logged with its cause (TST-140).
+            ketchup_rejection::log!("STL import refused: {error}");
+        }
+        drop(task);
+    }
+
+    /// Stops an Import being verified on a thread: nothing is imported.
+    pub(super) fn cancel_stl_import(&mut self) {
+        self.file.activity.stl_importing = None;
+    }
+
+    fn replace_stl_review(&mut self, review: StlReview, current: bool) {
+        let Some(pending) = self.modal.get_mut::<PendingStlImport>() else {
+            return;
+        };
+        match review {
+            Ok(plan) => {
+                pending.plan = plan;
+                pending.review_error = None;
+            }
+            Err(error) => pending.review_error = Some(error.to_string()),
+        }
+        pending.invalidated |= !current;
+    }
+}

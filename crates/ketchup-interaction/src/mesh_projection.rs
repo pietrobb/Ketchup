@@ -4,15 +4,17 @@ use crate::spatial::{
     SPATIAL_INDEX_V1, SnapshotBinding, SpatialIndex, SpatialQueryError, SpatialQueryStats,
     ray_triangle_distance, transformed_bounds,
 };
+use crate::triangle_index::TriangleIndex;
 use crate::{Ray, Vec3};
 use ketchup_geometry::linalg::{CubicBezier, cross, dot};
 use ketchup_geometry::sketch::SolvedSketchRegionProfile;
 use ketchup_model::document::{
-    DefinitionId, FeatureId, FeatureKind, InstancePath, ProfileSegment, Snapshot, Transform,
+    DefinitionId, Feature, FeatureId, FeatureKind, InstancePath, ProfileSegment, Snapshot,
+    Transform,
 };
 use ketchup_model::tolerance::{ACCUMULATED_ROUNDING, ROUNDING};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 const NORMAL_EPSILON: f64 = ROUNDING;
 
@@ -33,16 +35,87 @@ pub struct MeshSurfaceHit {
 struct MeshGeometry {
     definition_id: DefinitionId,
     feature_id: FeatureId,
-    vertices_mm: Vec<[f64; 3]>,
-    triangles: Vec<[u32; 3]>,
+    source: MeshSource,
     bounds_mm: [[f64; 3]; 2],
 }
+
+/// Where a mesh's vertices and triangles are read from.
+#[derive(Clone, Debug)]
+enum MeshSource {
+    /// A mesh body's own, read from the document's feature instead of copied:
+    /// a 2.6M-triangle STL is ~63 MB.
+    Body(Arc<Feature>),
+    /// Triangulated from a profile.
+    Surface {
+        vertices_mm: Vec<[f64; 3]>,
+        triangles: Vec<[u32; 3]>,
+    },
+}
+
+impl MeshGeometry {
+    /// The vertices and triangles; a body source is only ever made of a mesh
+    /// body, any other feature would hold none.
+    fn parts(&self) -> (&[[f64; 3]], &[[u32; 3]]) {
+        match &self.source {
+            MeshSource::Body(feature) => match feature.kind() {
+                FeatureKind::MeshBody(spec) => (&spec.vertices_mm, &spec.triangles),
+                _ => (&[], &[]),
+            },
+            MeshSource::Surface {
+                vertices_mm,
+                triangles,
+            } => (vertices_mm, triangles),
+        }
+    }
+
+    fn vertices_mm(&self) -> &[[f64; 3]] {
+        self.parts().0
+    }
+
+    fn triangles(&self) -> &[[u32; 3]] {
+        self.parts().1
+    }
+}
+
+/// The mesh bodies and triangle indices that projections built with it share:
+/// the hover's and the surface picks' projections of one large STL held a
+/// copy and an index each. A body is shared while its feature stays the same
+/// `Arc`; an index while a projection still holds it.
+#[derive(Clone, Debug, Default)]
+pub struct MeshShare(Arc<Mutex<BTreeMap<DefinitionId, SharedMesh>>>);
+
+#[derive(Debug)]
+struct SharedMesh {
+    geometry: Arc<MeshGeometry>,
+    /// By the bits of the transform the index places the triangles with.
+    indices: Vec<([u64; 16], Weak<OnceLock<TriangleIndex>>)>,
+}
+
+impl MeshShare {
+    /// Forgets every body and index, as when the document goes.
+    pub fn clear(&self) {
+        self.lock().clear();
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<DefinitionId, SharedMesh>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// A mesh with at least this many triangles gets a triangle index: a pick on
+/// a 2.6M-triangle STL tested every triangle, ~190 ms per hover frame.
+const INDEXED_MESH_TRIANGLES: usize = 4_096;
 
 #[derive(Clone, Debug)]
 struct MeshOccurrence {
     instance_path: InstancePath,
     transform: Transform,
     geometry: Arc<MeshGeometry>,
+    /// Built on another thread; until it is ready picks test every triangle,
+    /// so they pick the same either way.
+    index: Option<Arc<OnceLock<TriangleIndex>>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -71,49 +144,110 @@ impl MeshInteractionProjection {
         snapshot: &Snapshot,
         include: impl Fn(&InstancePath) -> bool,
     ) -> Self {
+        Self::from_snapshot_sharing(snapshot, include, &MeshShare::default())
+    }
+
+    /// The projection of `snapshot`'s `include`d occurrences, with the mesh
+    /// bodies and triangle indices of earlier projections built with `share`
+    /// that are still current.
+    #[must_use]
+    pub fn from_snapshot_sharing(
+        snapshot: &Snapshot,
+        include: impl Fn(&InstancePath) -> bool,
+        share: &MeshShare,
+    ) -> Self {
+        let mut shared = share.lock();
         let geometries = snapshot
             .definitions()
             .filter_map(|definition| {
-                let canonical_mesh = match definition.feature_ids() {
-                    [feature_id] => match snapshot.feature(*feature_id)?.kind() {
-                        FeatureKind::MeshBody(spec) => Some((
-                            *feature_id,
-                            spec.vertices_mm.clone(),
-                            spec.triangles.clone(),
-                        )),
-                        _ => None,
-                    },
+                let id = definition.id();
+                let body = match definition.feature_ids() {
+                    [feature_id] => snapshot.shared_feature(*feature_id).and_then(|feature| {
+                        match feature.kind() {
+                            FeatureKind::MeshBody(spec) => Some((*feature_id, feature, spec)),
+                            _ => None,
+                        }
+                    }),
                     _ => None,
                 };
-                let (feature_id, vertices_mm, triangles) = canonical_mesh.or_else(|| {
-                    crate::profile_surface::canonical_definition_surface(snapshot, definition.id())
-                })?;
+                if let Some((feature_id, feature, spec)) = body {
+                    if let Some(kept) = shared.get(&id).filter(|kept| {
+                        matches!(&kept.geometry.source,
+                            MeshSource::Body(kept) if Arc::ptr_eq(kept, feature))
+                    }) {
+                        return Some((id, Arc::clone(&kept.geometry)));
+                    }
+                    let geometry = Arc::new(MeshGeometry {
+                        definition_id: id,
+                        feature_id,
+                        bounds_mm: mesh_bounds(&spec.vertices_mm)?,
+                        source: MeshSource::Body(Arc::clone(feature)),
+                    });
+                    shared.insert(
+                        id,
+                        SharedMesh {
+                            geometry: Arc::clone(&geometry),
+                            indices: Vec::new(),
+                        },
+                    );
+                    return Some((id, geometry));
+                }
+                let (feature_id, vertices_mm, triangles) =
+                    crate::profile_surface::canonical_definition_surface(snapshot, id)?;
                 let bounds_mm = mesh_bounds(&vertices_mm)?;
                 Some((
-                    definition.id(),
+                    id,
                     Arc::new(MeshGeometry {
-                        definition_id: definition.id(),
+                        definition_id: id,
                         feature_id,
-                        vertices_mm,
-                        triangles,
+                        source: MeshSource::Surface {
+                            vertices_mm,
+                            triangles,
+                        },
                         bounds_mm,
                     }),
                 ))
             })
             .collect::<BTreeMap<_, _>>();
+        shared.retain(|id, kept| {
+            kept.indices.retain(|(_, index)| index.strong_count() > 0);
+            geometries
+                .get(id)
+                .is_some_and(|geometry| Arc::ptr_eq(geometry, &kept.geometry))
+        });
         let occurrences = snapshot
             .scene_query()
             .into_iter()
             .filter(|occurrence| occurrence.visible)
             .filter(|occurrence| include(&occurrence.instance_path))
             .filter_map(|occurrence| {
+                let geometry = Arc::clone(geometries.get(&occurrence.definition_id)?);
+                let index = (geometry.triangles().len() >= INDEXED_MESH_TRIANGLES).then(|| {
+                    let Some(kept) = shared.get_mut(&occurrence.definition_id) else {
+                        return Arc::default();
+                    };
+                    let placed = occurrence.transform.matrix().map(f64::to_bits);
+                    if let Some(index) = kept
+                        .indices
+                        .iter()
+                        .find(|(at, _)| *at == placed)
+                        .and_then(|(_, index)| index.upgrade())
+                    {
+                        return index;
+                    }
+                    let index = Arc::default();
+                    kept.indices.push((placed, Arc::downgrade(&index)));
+                    index
+                });
                 Some(MeshOccurrence {
                     instance_path: occurrence.instance_path,
                     transform: occurrence.transform,
-                    geometry: Arc::clone(geometries.get(&occurrence.definition_id)?),
+                    geometry,
+                    index,
                 })
             })
             .collect::<Vec<_>>();
+        build_mesh_indices(&occurrences);
         let occurrence_paths = occurrences
             .iter()
             .map(|occurrence| occurrence.instance_path.clone())
@@ -217,9 +351,9 @@ impl MeshInteractionProjection {
         let Some(hit) = hit else {
             return (None, stats);
         };
-        let triangle = hit.occurrence.geometry.triangles[hit.triangle_index];
+        let triangle = hit.occurrence.geometry.triangles()[hit.triangle_index];
         let [first, second, third] = triangle.map(|index| {
-            let position = hit.occurrence.geometry.vertices_mm[index as usize];
+            let position = hit.occurrence.geometry.vertices_mm()[index as usize];
             hit.occurrence.transform.affine().transform_point(Vec3::new(
                 position[0],
                 position[1],
@@ -251,9 +385,9 @@ impl MeshInteractionProjection {
             .into_iter()
             .filter_map(|index| {
                 let hit = hit_occurrence(ray, &self.occurrences[index], 0.0)?;
-                let triangle = hit.occurrence.geometry.triangles[hit.triangle_index];
+                let triangle = hit.occurrence.geometry.triangles()[hit.triangle_index];
                 let [a, b, c] = triangle.map(|index| {
-                    let p = hit.occurrence.geometry.vertices_mm[index as usize];
+                    let p = hit.occurrence.geometry.vertices_mm()[index as usize];
                     hit.occurrence
                         .transform
                         .affine()
@@ -566,42 +700,82 @@ fn mesh_bounds(vertices: &[[f64; 3]]) -> Option<[[f64; 3]; 2]> {
     Some([minimum, maximum])
 }
 
+/// Starts building the indices of `occurrences` on another thread; one no
+/// projection holds any more is skipped.
+fn build_mesh_indices(occurrences: &[MeshOccurrence]) {
+    let missing = occurrences
+        .iter()
+        .filter_map(|occurrence| {
+            let index = occurrence.index.as_ref()?;
+            Some((
+                Arc::clone(&occurrence.geometry),
+                occurrence.transform,
+                Arc::clone(index),
+            ))
+        })
+        .collect::<Vec<_>>();
+    if missing.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        for (geometry, transform, index) in missing {
+            if Arc::strong_count(&index) > 1 {
+                index.get_or_init(|| {
+                    TriangleIndex::build(
+                        (0..geometry.triangles().len())
+                            .map(|triangle| world_triangle(&geometry, transform, triangle)),
+                    )
+                });
+            }
+        }
+    });
+}
+
+/// The corners of one of `geometry`'s triangles placed by `transform`.
+fn world_triangle(geometry: &MeshGeometry, transform: Transform, triangle: usize) -> [Vec3; 3] {
+    geometry.triangles()[triangle].map(|index| {
+        let position = geometry.vertices_mm()[index as usize];
+        transform
+            .affine()
+            .transform_point(Vec3::new(position[0], position[1], position[2]))
+    })
+}
+
 fn hit_occurrence<'a>(
     ray: Ray,
     occurrence: &'a MeshOccurrence,
     tolerance_mm: f64,
 ) -> Option<PhysicalMeshHit<'a>> {
-    occurrence
-        .geometry
-        .triangles
-        .iter()
-        .enumerate()
-        .filter_map(|(triangle_index, triangle)| {
-            let [first, second, third] = triangle.map(|index| {
-                let position = occurrence.geometry.vertices_mm[index as usize];
-                occurrence.transform.affine().transform_point(Vec3::new(
-                    position[0],
-                    position[1],
-                    position[2],
-                ))
-            });
-            Some(PhysicalMeshHit {
-                occurrence,
-                triangle_index,
-                ray_distance_mm: ray_triangle_distance_with_tolerance(
-                    ray,
-                    first,
-                    second,
-                    third,
-                    tolerance_mm,
-                )?,
-            })
+    let hit = |triangle_index: usize| {
+        let [first, second, third] =
+            world_triangle(&occurrence.geometry, occurrence.transform, triangle_index);
+        Some(PhysicalMeshHit {
+            occurrence,
+            triangle_index,
+            ray_distance_mm: ray_triangle_distance_with_tolerance(
+                ray,
+                first,
+                second,
+                third,
+                tolerance_mm,
+            )?,
         })
-        .min_by(|left, right| {
-            left.ray_distance_mm
-                .total_cmp(&right.ray_distance_mm)
-                .then_with(|| left.triangle_index.cmp(&right.triangle_index))
-        })
+    };
+    let nearest = |left: &PhysicalMeshHit<'a>, right: &PhysicalMeshHit<'a>| {
+        left.ray_distance_mm
+            .total_cmp(&right.ray_distance_mm)
+            .then_with(|| left.triangle_index.cmp(&right.triangle_index))
+    };
+    match occurrence.index.as_ref().and_then(|index| index.get()) {
+        Some(index) => index
+            .candidates_within(ray, tolerance_mm)
+            .into_iter()
+            .filter_map(hit)
+            .min_by(nearest),
+        None => (0..occurrence.geometry.triangles().len())
+            .filter_map(hit)
+            .min_by(nearest),
+    }
 }
 
 fn ray_triangle_distance_with_tolerance(
@@ -645,4 +819,223 @@ fn point_segment_distance(point: Vec3, start: Vec3, end: Vec3) -> f64 {
     }
     let parameter = (dot(point - start, segment) / length_squared).clamp(0.0, 1.0);
     point.distance(start + segment * parameter)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ketchup_model::document::{
+        CanonicalCommand, CommandBatch, DocumentStore, MESH_SHEET_SCHEMA_V1, MeshAuthority,
+        MeshBodySpec, OccurrenceId,
+    };
+
+    fn wavy_grid() -> MeshInteractionProjection {
+        MeshInteractionProjection::from_snapshot(&wavy_grid_document().current())
+    }
+
+    /// Projections built with one share pick on the document's own mesh body
+    /// and one triangle index; an occurrence moved elsewhere gets an index of
+    /// its own placement on the same body.
+    #[test]
+    fn projections_built_with_one_share_hold_one_body_and_one_index() {
+        let mut document = wavy_grid_document();
+        let snapshot = document.current();
+        let share = MeshShare::default();
+        let first = MeshInteractionProjection::from_snapshot_sharing(&snapshot, |_| true, &share);
+        let second = MeshInteractionProjection::from_snapshot_sharing(&snapshot, |_| true, &share);
+        let (first, second) = (&first.occurrences[0], &second.occurrences[0]);
+        assert!(Arc::ptr_eq(&first.geometry, &second.geometry));
+        assert!(Arc::ptr_eq(
+            first.index.as_ref().unwrap(),
+            second.index.as_ref().unwrap()
+        ));
+        let MeshSource::Body(feature) = &first.geometry.source else {
+            panic!("a mesh body is read from its feature");
+        };
+        assert!(Arc::ptr_eq(
+            feature,
+            snapshot.shared_feature(FeatureId(1)).unwrap()
+        ));
+
+        document
+            .apply_batch(&CommandBatch::new(vec![
+                CanonicalCommand::SetOccurrenceTransform {
+                    id: OccurrenceId(1),
+                    transform: Transform::from_translation(0.0, 0.0, 0.0).unwrap(),
+                },
+            ]))
+            .unwrap();
+        let moved =
+            MeshInteractionProjection::from_snapshot_sharing(&document.current(), |_| true, &share);
+        let moved = &moved.occurrences[0];
+        assert!(
+            Arc::ptr_eq(&moved.geometry, &first.geometry),
+            "the same body"
+        );
+        assert!(!Arc::ptr_eq(
+            moved.index.as_ref().unwrap(),
+            first.index.as_ref().unwrap()
+        ));
+    }
+
+    /// A wavy 80 x 80 grid of 1 mm cells, two triangles each, placed off origin.
+    fn wavy_grid_document() -> DocumentStore {
+        let size = 80_u32;
+        let vertices_mm = (0..=size)
+            .flat_map(|row| (0..=size).map(move |column| (row, column)))
+            .map(|(row, column)| {
+                let (x, y) = (f64::from(column), f64::from(row));
+                [x, y, (x * 0.3).sin() * 2.0 + (y * 0.2).cos()]
+            })
+            .collect();
+        let at = move |row: u32, column: u32| row * (size + 1) + column;
+        let triangles = (0..size)
+            .flat_map(|row| (0..size).map(move |column| (row, column)))
+            .flat_map(|(row, column)| {
+                [
+                    [
+                        at(row, column),
+                        at(row, column + 1),
+                        at(row + 1, column + 1),
+                    ],
+                    [
+                        at(row, column),
+                        at(row + 1, column + 1),
+                        at(row + 1, column),
+                    ],
+                ]
+            })
+            .collect();
+        let mesh = MeshBodySpec {
+            look: None,
+            schema: MESH_SHEET_SCHEMA_V1.to_owned(),
+            vertices_mm,
+            triangles,
+            authority: MeshAuthority::Authored {
+                provenance: "indexed-mesh-fixture".to_owned(),
+            },
+        };
+        let mut document = DocumentStore::new();
+        document
+            .apply_batch(&CommandBatch::new(vec![
+                CanonicalCommand::CreateDefinition {
+                    id: DefinitionId(1),
+                    name: "Grid".to_owned(),
+                },
+                CanonicalCommand::CreateFeature {
+                    id: FeatureId(1),
+                    definition_id: DefinitionId(1),
+                    name: "Mesh".to_owned(),
+                    kind: FeatureKind::MeshBody(mesh),
+                },
+                CanonicalCommand::CreateOccurrence {
+                    id: OccurrenceId(1),
+                    definition_id: DefinitionId(1),
+                    name: "Grid".to_owned(),
+                    transform: Transform::from_translation(100.0, -40.0, 5.0).unwrap(),
+                    parent: None,
+                    tags: Default::default(),
+                    visible: true,
+                },
+            ]))
+            .unwrap();
+        document
+    }
+
+    /// The indexed grid picks the same triangle, point and distance as a
+    /// scan of every triangle, for rays onto it and rays just past its rim.
+    #[test]
+    fn an_indexed_mesh_picks_what_a_scan_of_every_triangle_picks() {
+        let indexed = wavy_grid();
+        let occurrence = &indexed.occurrences[0];
+        let index = occurrence.index.as_ref().expect("a large mesh is indexed");
+        index.get_or_init(|| {
+            TriangleIndex::build((0..occurrence.geometry.triangles().len()).map(|triangle| {
+                world_triangle(&occurrence.geometry, occurrence.transform, triangle)
+            }))
+        });
+        let mut scanned = indexed.clone();
+        scanned.occurrences[0].index = None;
+        let mut hits = 0;
+        for step in 0..60 {
+            let x = 97.0 + 1.43 * f64::from(step);
+            for y in [-42.0, -40.0, -13.7, 0.0, 39.9, 40.0, 41.0] {
+                for ray in [
+                    Ray::new(Vec3::new(x, y, 30.0), Vec3::new(0.0, 0.0, -1.0)),
+                    Ray::new(
+                        Vec3::new(x - 20.0, y - 15.0, 30.0),
+                        Vec3::new(1.0, 0.75, -1.2),
+                    ),
+                ] {
+                    let ray = ray.unwrap();
+                    let picks = scanned.exact_surface_picks(ray);
+                    assert_eq!(indexed.exact_surface_picks(ray), picks, "ray {ray:?}");
+                    let near = scanned.surface_pick_with_tolerance(ray, 1.5);
+                    assert_eq!(
+                        indexed.surface_pick_with_tolerance(ray, 1.5),
+                        near,
+                        "ray {ray:?}"
+                    );
+                    hits += usize::from(!picks.is_empty()) + usize::from(near.is_some());
+                }
+            }
+        }
+        assert!(hits > 500, "the rays must reach the grid: {hits}");
+    }
+
+    /// A projection that reuses the body and index another projection built
+    /// through the share picks exactly what a projection of its own picks,
+    /// also after the occurrence moves.
+    #[test]
+    fn a_shared_projection_picks_what_its_own_projection_picks() {
+        let mut document = wavy_grid_document();
+        let share = MeshShare::default();
+        for moved in [false, true] {
+            if moved {
+                document
+                    .apply_batch(&CommandBatch::new(vec![
+                        CanonicalCommand::SetOccurrenceTransform {
+                            id: OccurrenceId(1),
+                            transform: Transform::from_translation(107.0, -43.0, 7.0).unwrap(),
+                        },
+                    ]))
+                    .unwrap();
+            }
+            let snapshot = document.current();
+            let first =
+                MeshInteractionProjection::from_snapshot_sharing(&snapshot, |_| true, &share);
+            let shared =
+                MeshInteractionProjection::from_snapshot_sharing(&snapshot, |_| true, &share);
+            let own = MeshInteractionProjection::from_snapshot(&snapshot);
+            let mut hits = 0;
+            for step in 0..40 {
+                let x = 95.0 + 2.17 * f64::from(step);
+                for y in [-43.0, -40.0, -11.3, 0.0, 36.6, 40.0, 44.0] {
+                    for ray in [
+                        Ray::new(Vec3::new(x, y, 30.0), Vec3::new(0.0, 0.0, -1.0)),
+                        Ray::new(
+                            Vec3::new(x - 20.0, y - 15.0, 30.0),
+                            Vec3::new(1.0, 0.75, -1.2),
+                        ),
+                    ] {
+                        let ray = ray.unwrap();
+                        let picks = own.exact_surface_picks(ray);
+                        assert_eq!(first.exact_surface_picks(ray), picks, "ray {ray:?}");
+                        assert_eq!(shared.exact_surface_picks(ray), picks, "ray {ray:?}");
+                        let near = own.surface_pick_with_tolerance(ray, 1.5);
+                        assert_eq!(
+                            shared.surface_pick_with_tolerance(ray, 1.5),
+                            near,
+                            "ray {ray:?}"
+                        );
+                        hits += usize::from(!picks.is_empty()) + usize::from(near.is_some());
+                    }
+                }
+            }
+            assert!(
+                hits > 300,
+                "the rays must reach the grid (moved {moved}): {hits}"
+            );
+        }
+    }
 }

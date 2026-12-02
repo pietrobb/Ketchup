@@ -1,4 +1,4 @@
-use ketchup_model::document::{DocumentStore, FeatureKind, MeshAuthority};
+use ketchup_model::document::{DocumentStore, FeatureKind, MeshAuthority, ProposalCommitError};
 use ketchup_model::import::{
     ImportFormat, ImportLengthUnit, ImportUnitAuthority, ImportUnitDecision, StlImportError,
     StlImportPlanError, parse_stl, plan_stl_import,
@@ -34,7 +34,11 @@ fn tetrahedron_facets() -> [([[f32; 3]; 3], [f32; 3]); 4] {
 }
 
 fn binary_tetrahedron() -> Vec<u8> {
-    let facets = tetrahedron_facets();
+    binary_stl(&tetrahedron_facets())
+}
+
+fn binary_stl(facets: &[([[f32; 3]; 3], [f32; 3])]) -> Vec<u8> {
+    let facets = facets.to_vec();
     let mut bytes = vec![0_u8; 80];
     bytes[..21].copy_from_slice(b"deterministic binary ");
     bytes.extend_from_slice(&(facets.len() as u32).to_le_bytes());
@@ -122,7 +126,10 @@ fn empty_binary_and_unbounded_ascii_records_are_typed_refusals_without_panics() 
         Err(StlImportError::InvalidAscii)
     );
 
-    let too_many_blank_lines = format!("solid\n{}endsolid\n", "\n".repeat(1_600_001));
+    let too_many_blank_lines = format!(
+        "solid\n{}endsolid\n",
+        "\n".repeat(ketchup_tolerance::limits::MESH_TRIANGLES * 8 + 1)
+    );
     assert_eq!(
         parse_stl(too_many_blank_lines.as_bytes(), millimetres()),
         Err(StlImportError::TooManyLines)
@@ -162,6 +169,45 @@ fn invalid_topology_and_structure_are_actionable_refusals() {
         parse_stl(&inverted, millimetres()),
         Err(StlImportError::InconsistentOrientation | StlImportError::NonPositiveVolume)
     ));
+}
+
+/// What scanners and joined models give: separate closed shells in one file, and a
+/// sliver of three points on one line. Both import as they are; the sliver is reported.
+#[test]
+fn separate_shells_and_a_zero_area_sliver_import_unrepaired() {
+    let mut two = tetrahedron_facets().to_vec();
+    two.extend(
+        tetrahedron_facets()
+            .map(|(vertices, normal)| (vertices.map(|[x, y, z]| [x + 5.0, y, z]), normal)),
+    );
+    let mesh = parse_stl(&binary_stl(&two), millimetres()).unwrap();
+    assert_eq!((mesh.vertices_mm().len(), mesh.triangles().len()), (8, 8));
+
+    // Edge 0-1 of the tetrahedron split at m on one side only, closed by the sliver 0-1-m.
+    let [o, x, y, z, m] = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.5, 0.0, 0.0],
+    ];
+    let sliver = [
+        [o, y, x],
+        [o, m, z],
+        [m, x, z],
+        [o, z, y],
+        [x, y, z],
+        [o, x, m],
+    ]
+    .map(|vertices| (vertices, [0.0, 0.0, 0.0]));
+    let mesh = parse_stl(&binary_stl(&sliver), millimetres()).unwrap();
+    assert_eq!(mesh.triangles().len(), 6);
+    let reported = mesh
+        .diagnostics()
+        .iter()
+        .find(|diagnostic| diagnostic.code() == "stl.zero-area-triangle")
+        .expect("the sliver is reported");
+    assert_eq!(reported.count(), 1);
 }
 
 #[test]
@@ -238,4 +284,50 @@ fn stl_plan_is_one_reviewed_persistent_undoable_transaction() {
         document.redo().unwrap().canonical_digest(),
         committed_digest
     );
+}
+
+#[test]
+fn stl_proposal_staged_on_a_thread_publishes_as_a_direct_commit_only_on_an_unchanged_store() {
+    let source = binary_tetrahedron();
+    let mut document = DocumentStore::new();
+    let batch = plan_stl_import(
+        &document.current(),
+        &source,
+        "tetrahedron.stl",
+        millimetres(),
+    )
+    .unwrap();
+    let proposal = document.prepare_proposal(batch).unwrap();
+    let mut direct = document.fork_for_planning();
+    let mut changed = document.fork_for_planning();
+    direct.commit_verified_proposal(&proposal).unwrap();
+
+    let stage = document.proposal_stage();
+    assert_eq!(
+        stage.current().canonical_digest(),
+        document.current().canonical_digest()
+    );
+    let staged = std::thread::scope(|scope| scope.spawn(|| stage.commit(&proposal)).join())
+        .unwrap()
+        .unwrap();
+    let epoch = document.mutation_epoch();
+    document.publish_staged_proposal(staged).unwrap();
+    assert_ne!(document.mutation_epoch(), epoch);
+    assert_eq!(document.history_digest(), direct.history_digest());
+    assert_eq!(
+        document.current().canonical_digest(),
+        direct.current().canonical_digest()
+    );
+    assert_eq!(document.visible_undo_steps(), 1);
+
+    // An edit between staging and publishing makes the staged revision stale.
+    let staged = changed.proposal_stage().commit(&proposal).unwrap();
+    changed.commit_verified_proposal(&proposal).unwrap();
+    let history = changed.history_digest();
+    assert!(matches!(
+        changed.publish_staged_proposal(staged),
+        Err(ProposalCommitError::Stale(_))
+    ));
+    assert_eq!(changed.history_digest(), history);
+    assert_eq!(changed.visible_undo_steps(), 1);
 }

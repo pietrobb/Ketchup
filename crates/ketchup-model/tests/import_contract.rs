@@ -444,6 +444,7 @@ fn iges_xde_import_preserves_flat_root_names_colors_and_reports_exact_losses() {
                 color: Some([255, 0, 0]),
                 exact: exact(0, 0.0),
                 rejected_shapes: Vec::new(),
+                repaired_shapes: Vec::new(),
             },
             IgesXdePartEvidence {
                 index: 1,
@@ -452,6 +453,7 @@ fn iges_xde_import_preserves_flat_root_names_colors_and_reports_exact_losses() {
                 color: Some([0, 255, 0]),
                 exact: exact(1, 40.0),
                 rejected_shapes: Vec::new(),
+                repaired_shapes: Vec::new(),
             },
         ],
         nodes: vec![
@@ -578,6 +580,7 @@ fn step_xde_import_preserves_nested_repeated_instances_names_colors_and_round_tr
             color: Some([0, 255, 0]),
             exact,
             rejected_shapes: Vec::new(),
+            repaired_shapes: Vec::new(),
         }],
         nodes: vec![
             StepXdeNodeEvidence {
@@ -729,6 +732,7 @@ fn step_and_iges_xde_imports_keep_the_parts_read_and_name_the_refused() {
             color: None,
             exact: exact(index),
             rejected_shapes,
+            repaired_shapes: Vec::new(),
         };
     let evidence = StepXdeImportEvidence {
         source_sha256: ketchup_model::graph::sha256_bytes(source),
@@ -843,6 +847,36 @@ fn step_and_iges_xde_imports_keep_the_parts_read_and_name_the_refused() {
         "Pair: solid 2 (entity #720) encloses no volume"
     );
     assert!(!evidence.left_out().is_empty());
+    // #2985 SI-4: a shape kept only after a repair is named with the repair
+    // in the review and the receipt, and leaves nothing out.
+    let mut repaired = evidence.clone();
+    repaired.parts[0].repaired_shapes.push(ImportRejectedShape {
+        ordinal: 0,
+        kind: "shell".to_owned(),
+        source_entity: Some(15),
+        reason: "repaired: its faces were written apart; sewed 8 free edges into 1 closed solid \
+                 within 0.01 mm"
+            .to_owned(),
+    });
+    let repair = "Block: shell 1 (entity #15) repaired: its faces were written apart; sewed 8 \
+                  free edges into 1 closed solid within 0.01 mm";
+    assert_eq!(repaired.repairs(), [repair]);
+    assert!(evidence.repairs().is_empty());
+    assert_eq!(repaired.left_out(), evidence.left_out());
+    let mut document = DocumentStore::new();
+    let batch =
+        plan_step_xde_import(&document.current(), source, "partly.step", &repaired).unwrap();
+    document.apply_batch(&batch).unwrap();
+    let current = document.current();
+    let notes = current
+        .import_receipt(ImportId(1))
+        .unwrap()
+        .diagnostics()
+        .iter()
+        .filter(|diagnostic| diagnostic.code() == "step_shape_repaired")
+        .map(|diagnostic| diagnostic.subject().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(notes, [repair]);
     let read_whole = StepXdeImportEvidence {
         parts: vec![part(0, "Block", Vec::new())],
         nodes: vec![node(0, None, Some(0), "Block 1")],
@@ -880,6 +914,7 @@ fn step_and_iges_xde_imports_keep_the_parts_read_and_name_the_refused() {
             color: None,
             exact: exact(0),
             rejected_shapes: vec![left_out],
+            repaired_shapes: Vec::new(),
         }],
         nodes: [(0, "Block 1"), (1, "Crossed prism 1")]
             .into_iter()
