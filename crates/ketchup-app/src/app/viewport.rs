@@ -128,9 +128,11 @@ impl KetchupApp {
                     active_context_paths.contains(path)
                 })
                 .with_triangle_index(&self.hover.triangle_indices);
-            let mesh = MeshInteractionProjection::from_snapshot_where(snapshot, |path| {
-                active_context_paths.contains(path) && !exact.contains_occurrence(path)
-            });
+            let mesh = MeshInteractionProjection::from_snapshot_sharing(
+                snapshot,
+                |path| active_context_paths.contains(path) && !exact.contains_occurrence(path),
+                &self.hover.mesh_share,
+            );
             let boxes = canonical
                 .scene_where(|occurrence| {
                     active_context_paths.contains(&occurrence.instance_path)
@@ -1349,7 +1351,16 @@ impl KetchupApp {
             .into_iter()
             .find(|hit| self.section_keeps(hit.position_mm))
             .map(|hit| (hit.ray_distance_mm, hit.position_mm, hit.outward_normal));
-        let mesh = MeshInteractionProjection::from_snapshot(&snapshot)
+        let mut mesh_cache = self.hover.mesh_projection_cache.borrow_mut();
+        mesh_cache.take_if(|projection| !projection.is_current(&snapshot));
+        let mesh = mesh_cache
+            .get_or_insert_with(|| {
+                MeshInteractionProjection::from_snapshot_sharing(
+                    &snapshot,
+                    |_| true,
+                    &self.hover.mesh_share,
+                )
+            })
             .exact_surface_picks(ray)
             .into_iter()
             .find(|hit| self.section_keeps(hit.position_mm))
@@ -3178,67 +3189,44 @@ impl KetchupApp {
                         .copied()
                 })
                 .unwrap_or(occurrence.canonical_world_transform);
-            let points_mm = mesh
-                .vertices_mm
-                .iter()
-                .map(|point| {
-                    transform_model_point(transform, Vec3::new(point[0], point[1], point[2]))
-                })
-                .collect::<Vec<_>>();
-            let overlay_edges = self.overlay_feature_edges(
-                occurrence.body.definition_id,
-                &format!("mesh:{}", snapshot.canonical_digest()),
-                || {
-                    (
-                        mesh.vertices_mm
-                            .iter()
-                            .map(|point| point.map(|value| value as f32))
-                            .collect(),
-                        mesh.triangles.clone(),
-                        vec![None::<u8>; mesh.triangles.len()],
-                    )
-                },
-            );
-            for (edge, uses) in overlay_edges.iter() {
-                let Some(edge_points_mm) =
-                    self.section_edge(edge.map(|index| points_mm[index as usize]))
-                else {
-                    continue;
-                };
-                let projected = edge_points_mm.map(|point| self.project(point, rect));
-                let element = uses.first().map(|index| {
-                    face_element_from_normal(triangle_normal(
-                        mesh.triangles[*index as usize].map(|index| points_mm[index as usize]),
-                    ))
-                });
-                if let Some(element) = element {
-                    edges.push(ProjectedEdge {
-                        selection: SelectionId {
-                            definition_id: occurrence.body.definition_id,
-                            instance_path: occurrence.instance_path.clone(),
-                            element,
-                        },
-                        points: projected,
-                        depth: edge
-                            .map(|index| point_depth(points_mm[index as usize], forward))
-                            .into_iter()
-                            .sum::<f64>()
-                            / 2.0,
-                        dominant_axis: dominant_edge_axis(edge_points_mm),
-                    });
-                }
-            }
-            if !needs_cpu_fill && !needs_cpu_overlay {
+            let Some(mesh_overlay) = self.mesh_overlay(
+                snapshot,
+                occurrence,
+                transform,
+                (rect, forward),
+                needs_cpu_fill,
+            ) else {
                 continue;
-            }
-            for triangle in &mesh.triangles {
-                let corners = triangle.map(|index| points_mm[index as usize]);
+            };
+            edges.extend_from_slice(&mesh_overlay.edges);
+            let overlay = &mesh_overlay.overlay;
+            let vertices = &overlay.vertices;
+            let world_mm = |index: u32| vertices.world_mm[mesh_index(index)];
+            let dims_all = out_of_context && !self.selection.edit_context.is_empty();
+            let painted = self.painted_mesh_elements(occurrence);
+            for triangle_index in overlay.triangles(needs_cpu_fill || dims_all, &painted) {
+                let triangle = mesh.triangles[triangle_index];
+                let corners = triangle.map(world_mm);
                 let (front, normal) = facing(triangle_normal(corners), forward, mesh.is_sheet());
                 if !front && !self.paints_back_faces() {
                     continue;
                 }
-                let Some(polygon) = self.section_polygon(&corners, rect) else {
+                let element = overlay.element(triangle_index);
+                if !needs_cpu_fill && !dims_all && !painted.contains(&element) {
                     continue;
+                }
+                let polygon = match &vertices.screen {
+                    Some(screen) => {
+                        let corners = triangle.map(|index| screen[mesh_index(index)]);
+                        if !projected_polygon_has_area(&corners) {
+                            continue;
+                        }
+                        ProjectedPolygon::Triangle(corners)
+                    }
+                    None => match self.section_polygon(&corners, rect) {
+                        Some(polygon) => polygon,
+                        None => continue,
+                    },
                 };
                 (if needs_cpu_fill {
                     &mut *faces
@@ -3249,7 +3237,7 @@ impl KetchupApp {
                     selection: SelectionId {
                         definition_id: occurrence.body.definition_id,
                         instance_path: occurrence.instance_path.clone(),
-                        element: face_element_from_normal(normal),
+                        element: element.clone(),
                     },
                     polygon,
                     color: self.section_face_color(

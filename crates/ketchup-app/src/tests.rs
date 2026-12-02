@@ -382,6 +382,7 @@ mod drawing;
 mod exact_modeling;
 mod import_framing;
 mod interchange;
+mod mesh_overlay;
 mod mirrored_drawing;
 mod occurrence_overlay;
 mod organization;

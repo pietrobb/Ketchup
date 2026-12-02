@@ -60,20 +60,23 @@ impl Bounds {
     /// Whether the ray's half-line meets the box. Unlike the part-level box
     /// test it treats only an exactly zero direction component as parallel,
     /// so a nearly parallel ray that drifts into the box is still kept.
-    fn meets(&self, ray: Ray) -> bool {
+    /// `margin_mm` widens the box on every side.
+    fn meets(&self, ray: Ray, margin_mm: f64) -> bool {
         let origin = [ray.origin.x, ray.origin.y, ray.origin.z];
         let direction = [ray.direction.x, ray.direction.y, ray.direction.z];
+        let min = self.min.map(|value| value - margin_mm);
+        let max = self.max.map(|value| value + margin_mm);
         let mut near = f64::NEG_INFINITY;
         let mut far = f64::INFINITY;
         for axis in 0..3 {
             if direction[axis] == 0.0 {
-                if origin[axis] < self.min[axis] || origin[axis] > self.max[axis] {
+                if origin[axis] < min[axis] || origin[axis] > max[axis] {
                     return false;
                 }
                 continue;
             }
-            let first = (self.min[axis] - origin[axis]) / direction[axis];
-            let second = (self.max[axis] - origin[axis]) / direction[axis];
+            let first = (min[axis] - origin[axis]) / direction[axis];
+            let second = (max[axis] - origin[axis]) / direction[axis];
             near = near.max(first.min(second));
             far = far.min(first.max(second));
             if far < near {
@@ -149,6 +152,12 @@ impl TriangleIndex {
 
     /// Every triangle the ray might hit, in ascending triangle order.
     pub(crate) fn candidates(&self, ray: Ray) -> Vec<usize> {
+        self.candidates_within(ray, 0.0)
+    }
+
+    /// Every triangle the ray might pass within `tolerance_mm` of, in
+    /// ascending triangle order.
+    pub(crate) fn candidates_within(&self, ray: Ray, tolerance_mm: f64) -> Vec<usize> {
         let mut candidates = self.unbounded.clone();
         let mut pending = Vec::new();
         if !self.nodes.is_empty() {
@@ -156,7 +165,7 @@ impl TriangleIndex {
         }
         while let Some(index) = pending.pop() {
             let node = self.nodes[index];
-            if !node.bounds.meets(ray) {
+            if !node.bounds.meets(ray, tolerance_mm) {
                 continue;
             }
             if node.count > 0 {

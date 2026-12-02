@@ -51,6 +51,34 @@ fn evaluation_retry_distinguishes_failed_topology_from_unsupported_topology() {
         reason: "render failed".into(),
     };
     assert!(report.needs_retry());
+    let unsupported = EvidenceStatus::NotEvaluated {
+        reason: "unsupported producer".into(),
+    };
+    report.producers[0].render = unsupported.clone();
+    report.producers[0].topology = unsupported;
+    assert!(
+        !report.needs_retry(),
+        "a producer exact geometry does not support (an imported mesh) must not retry every second"
+    );
+    let mut pending = report.producers[0].clone();
+    pending.key.feature_id = FeatureId(3);
+    pending.render = EvidenceStatus::NotEvaluated {
+        reason: "pending".into(),
+    };
+    report.producers.push(pending);
+    assert!(
+        report.needs_retry(),
+        "an unsupported producer must not hide another that is still missing"
+    );
+    report.producers.clear();
+    report.selection = ExactEvaluationSelection::Full;
+    report.not_evaluated = Some("no exact producers selected".into());
+    assert!(
+        !report.needs_retry(),
+        "a document with nothing to evaluate must not retry every second"
+    );
+    report.not_evaluated = Some("worker unavailable".into());
+    assert!(report.needs_retry());
 }
 
 /// A file opens without the Undo history an older Kečup stored in it: a damaged

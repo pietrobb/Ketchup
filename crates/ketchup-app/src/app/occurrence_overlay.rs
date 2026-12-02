@@ -53,6 +53,11 @@ impl OccurrenceOverlay {
                 planar_push_pull::triangle_element(package, &face_ordinals, index, normal)
             })
             .collect::<Vec<_>>();
+        Self::with_elements(vertices, elements)
+    }
+
+    /// The overlay of a mesh whose triangles show `elements`, one each.
+    pub(crate) fn with_elements(vertices: OverlayVertices, elements: Vec<ElementId>) -> Self {
         let mut by_element = BTreeMap::<_, Vec<_>>::new();
         for (index, element) in elements.iter().enumerate() {
             by_element.entry(element.clone()).or_default().push(index);
@@ -92,7 +97,7 @@ impl OccurrenceOverlay {
 
 /// What one occurrence's overlay is worked out from.
 #[derive(PartialEq)]
-struct OverlayKey {
+pub(crate) struct OverlayKey {
     /// The part, its placement, the camera, the section and the view direction.
     job: JobKey,
     /// The exact result with the revision it is bound to: an edit or a rebind
@@ -102,10 +107,10 @@ struct OverlayKey {
 }
 
 /// The overlays kept from earlier frames, newest first, and those another
-/// thread is working out.
-pub(crate) struct OccurrenceOverlays {
-    kept: Vec<(OverlayKey, Arc<OccurrenceOverlay>)>,
-    building: Vec<(OverlayKey, Receiver<Arc<OccurrenceOverlay>>)>,
+/// thread is working out: of exact parts, or (`MeshOverlay`) of mesh bodies.
+pub(crate) struct OccurrenceOverlays<K = OverlayKey, V = OccurrenceOverlay> {
+    kept: Vec<(K, Arc<V>)>,
+    building: Vec<(K, Receiver<Arc<V>>)>,
     /// Parts with at least this many triangles are worked out elsewhere.
     background_triangles: usize,
     #[cfg(test)]
@@ -113,10 +118,10 @@ pub(crate) struct OccurrenceOverlays {
     /// While `Some`, the overlays worked out elsewhere reach no frame until
     /// `let_builds_finish`, however soon their threads are done.
     #[cfg(test)]
-    held: Option<Vec<Held<Arc<OccurrenceOverlay>>>>,
+    held: Option<Vec<Held<Arc<V>>>>,
 }
 
-impl Default for OccurrenceOverlays {
+impl<K, V> Default for OccurrenceOverlays<K, V> {
     fn default() -> Self {
         Self {
             kept: Vec::new(),
@@ -130,16 +135,16 @@ impl Default for OccurrenceOverlays {
     }
 }
 
-impl OccurrenceOverlays {
+impl<K: PartialEq, V: Send + Sync + 'static> OccurrenceOverlays<K, V> {
     /// The overlay of `key`: kept, worked out now, or — for a part of
     /// `triangles` triangles that may be worked out `elsewhere` — `None`
     /// while another thread works it out.
-    fn get(
+    pub(crate) fn get(
         &mut self,
-        key: OverlayKey,
+        key: K,
         (elsewhere, triangles): (bool, usize),
-        build: impl FnOnce() -> OccurrenceOverlay + Send + 'static,
-    ) -> Option<Arc<OccurrenceOverlay>> {
+        build: impl FnOnce() -> V + Send + 'static,
+    ) -> Option<Arc<V>> {
         self.receive();
         if let Some(index) = self.kept.iter().position(|(kept, _)| *kept == key) {
             let kept = self.kept.remove(index);
@@ -203,7 +208,7 @@ impl OccurrenceOverlays {
         }
     }
 
-    fn keep(&mut self, key: OverlayKey, overlay: Arc<OccurrenceOverlay>) {
+    fn keep(&mut self, key: K, overlay: Arc<V>) {
         self.kept.retain(|(kept, _)| *kept != key);
         self.kept.insert(0, (key, overlay));
         self.kept.truncate(KEPT);
@@ -263,6 +268,7 @@ impl KetchupApp {
         // `|`, not `||`: both are received.
         if self.render.projected_overlay_edges.borrow_mut().poll()
             | self.render.occurrence_overlays.borrow_mut().poll()
+            | self.render.mesh_overlays.borrow_mut().poll()
         {
             // egui takes a frame off the delay; 10 ms alone would be now.
             let frame = std::time::Duration::from_secs_f32(ctx.input(|input| input.predicted_dt));

@@ -99,13 +99,21 @@ impl OverlayVertices {
         transform: Transform,
         projector: Option<&ScreenProjector>,
     ) -> Self {
-        let world_mm = package
-            .vertices()
-            .iter()
-            .map(|vertex| {
-                let [x, y, z] = vertex.position_mm;
-                transform_model_point(transform, Vec3::new(x, y, z))
-            })
+        Self::from_points(
+            package.vertices().iter().map(|vertex| vertex.position_mm),
+            transform,
+            projector,
+        )
+    }
+
+    /// `points` placed by `transform`, and projected by `projector` when given.
+    pub(crate) fn from_points(
+        points: impl Iterator<Item = [f64; 3]>,
+        transform: Transform,
+        projector: Option<&ScreenProjector>,
+    ) -> Self {
+        let world_mm = points
+            .map(|[x, y, z]| transform_model_point(transform, Vec3::new(x, y, z)))
             .collect::<Vec<_>>();
         let screen = projector.map(|projector| {
             world_mm

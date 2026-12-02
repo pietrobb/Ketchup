@@ -40,6 +40,9 @@ pub enum ExactEvaluationSelection {
     Scoped(BTreeSet<ProducerKey>),
 }
 
+const NO_EXACT_PRODUCERS_SELECTED: &str = "no exact producers selected";
+pub(super) const UNSUPPORTED_PRODUCER: &str = "unsupported producer";
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EvaluationReport {
     pub source: ExactSource,
@@ -55,12 +58,24 @@ impl EvaluationReport {
         self.selection == ExactEvaluationSelection::Full && self.complete && self.topology_complete
     }
 
+    /// A document without exact producers, or a producer exact geometry does not
+    /// support (e.g. an imported mesh), gets the same answer until it changes,
+    /// and a change starts a new evaluation: retrying it every second replaced
+    /// the result registries each time, which threw away the hover cache of a
+    /// 2.6M-triangle STL and rebuilt it for ~1.7 s.
     pub fn needs_retry(&self) -> bool {
-        !self.complete
-            || self
-                .producers
-                .iter()
-                .any(|entry| matches!(entry.topology, EvidenceStatus::Failed { .. }))
+        if self.producers.is_empty() {
+            return !self.complete
+                && self.not_evaluated.as_deref() != Some(NO_EXACT_PRODUCERS_SELECTED);
+        }
+        self.producers.iter().any(|entry| {
+            let unsupported = matches!(
+                &entry.render,
+                EvidenceStatus::NotEvaluated { reason } if reason == UNSUPPORTED_PRODUCER
+            );
+            !unsupported && !entry.render.is_evaluated()
+                || matches!(entry.topology, EvidenceStatus::Failed { .. })
+        })
     }
 
     pub(super) fn finish(&mut self) {
@@ -83,7 +98,7 @@ impl EvaluationReport {
                     .iter()
                     .all(|entry| entry.topology.is_evaluated());
         if self.producers.is_empty() && !unchanged_geometry && self.not_evaluated.is_none() {
-            self.not_evaluated = Some("no exact producers selected".into());
+            self.not_evaluated = Some(NO_EXACT_PRODUCERS_SELECTED.into());
         }
     }
 }

@@ -201,6 +201,8 @@ impl KetchupApp {
                 projection_cache: RefCell::new(None),
                 background_snap_triangles: scene_snapping::BACKGROUND_SNAP_TRIANGLES,
                 exact_projection_cache: RefCell::new(None),
+                mesh_projection_cache: RefCell::new(None),
+                mesh_share: Default::default(),
                 triangle_indices:
                     ketchup_interaction::exact_projection::TriangleIndexStore::background(),
                 presses: [None, None],
@@ -271,13 +273,14 @@ impl KetchupApp {
                 published_epochs: None,
             },
             render: app_state::RenderState {
-                cache: DerivedRenderCache::default(),
+                cache: DerivedRenderCache::for_viewport(),
                 plan: None,
                 plan_awaits_program: false,
                 moved_plan: None,
                 overlay_edge_cache: RefCell::new(BTreeMap::new()),
                 projected_overlay_edges: RefCell::default(),
                 occurrence_overlays: RefCell::default(),
+                mesh_overlays: RefCell::default(),
                 underlays: BTreeMap::new(),
                 underlay_snaps: RefCell::new(BTreeMap::new()),
                 underlay_extents: RefCell::new(BTreeMap::new()),
@@ -320,11 +323,16 @@ impl KetchupApp {
         if let Some(render_state) = context.wgpu_render_state.as_ref() {
             let mut renderer = render_state.renderer.write();
             let resources = &mut renderer.callback_resources;
-            resources.insert(GpuInstancedRenderer::new(
-                &render_state.device,
-                &render_state.queue,
-                render_state.target_format,
-            ));
+            // 24 MiB a frame: a 2.6M-triangle scan (~440 MB) appears within
+            // seconds of frames that each stay short, instead of one frozen frame.
+            resources.insert(
+                GpuInstancedRenderer::new(
+                    &render_state.device,
+                    &render_state.queue,
+                    render_state.target_format,
+                )
+                .with_frame_upload_budget(24 << 20, context.egui_ctx.clone()),
+            );
             resources.insert(crate::renderer::underlay::GpuUnderlayRenderer::new(
                 &render_state.device,
                 render_state.target_format,
@@ -1556,11 +1564,20 @@ impl KetchupApp {
             // The next frame starts the exact evaluation of what it changed.
             context.request_repaint();
         }
-        // A picture decoded since on its own thread needs a new plan to be shown.
-        if self.render.cache.receive_pictures() {
+        // A picture decoded or a large mesh built since on its own thread needs a
+        // new plan to be shown. `|`, not `||`: both are received.
+        if self.render.cache.receive_pictures()
+            | self
+                .render
+                .cache
+                .receive_meshes(self.file.container_data.blobs())
+        {
             self.render.plan = None;
         }
-        if self.poll_area_click() | self.poll_drawing_edit() | self.render.cache.decoding_pictures()
+        if self.poll_area_click()
+            | self.poll_drawing_edit()
+            | self.render.cache.decoding_pictures()
+            | self.render.cache.building_meshes()
         {
             context.request_repaint_after(std::time::Duration::from_millis(30));
         }

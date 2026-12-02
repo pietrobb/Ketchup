@@ -75,7 +75,7 @@ impl KetchupApp {
         self.cancel_mesh_conversion();
         // The pictures still queued are the old document's: dropping its cache leaves
         // them undecoded (review 2026-11-13 R1113 P3).
-        self.render.cache = crate::renderer::DerivedRenderCache::default();
+        self.render.cache = crate::renderer::DerivedRenderCache::for_viewport();
         self.tool_preview = None;
         self.drawings = crate::app_state::DrawingsState::default();
         // Its ids are of the document that goes; dropping its run stops it
@@ -109,10 +109,13 @@ impl KetchupApp {
         self.hover.pointer = None;
         self.hover.projection_cache.get_mut().take();
         self.hover.exact_projection_cache.get_mut().take();
+        self.hover.mesh_projection_cache.get_mut().take();
+        self.hover.mesh_share.clear();
         // All are of the parts that go, ~15 MB on a large import.
         self.hover.triangle_indices.clear();
         self.render.projected_overlay_edges.get_mut().clear();
         self.render.occurrence_overlays.get_mut().clear();
+        self.render.mesh_overlays.get_mut().clear();
         self.gesture.drag.close::<ZoomWindowDrag>();
         self.active_tool = ActiveTool::Select;
         self.side_effect_receipts.clear();

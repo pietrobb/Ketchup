@@ -187,6 +187,11 @@ pub(crate) struct HoverState {
     /// keyed by that snapshot and the stamp of the results it used.
     pub(crate) exact_projection_cache:
         RefCell<Option<(ExactProjectionKey, ExactInteractionProjection)>>,
+    /// Every mesh part of the last snapshot `mesh_projection` was asked for;
+    /// rebuilding it per zoom step copied and rescanned a 2.6M-triangle STL.
+    pub(crate) mesh_projection_cache: RefCell<Option<MeshInteractionProjection>>,
+    /// The mesh bodies and triangle indices that projection and the hover's share.
+    pub(crate) mesh_share: ketchup_interaction::mesh_projection::MeshShare,
     /// The triangle indices both cached projections pick with, built off the
     /// UI thread and kept for parts an edit leaves as they were.
     pub(crate) triangle_indices: ketchup_interaction::exact_projection::TriangleIndexStore,
@@ -464,6 +469,13 @@ pub(crate) struct RenderState {
     pub(crate) projected_overlay_edges: RefCell<crate::app::overlay_edges::ProjectedOverlayEdges>,
     /// The overlay vertices and face elements last worked out for a few occurrences.
     pub(crate) occurrence_overlays: RefCell<crate::app::occurrence_overlay::OccurrenceOverlays>,
+    /// The same of mesh bodies.
+    pub(crate) mesh_overlays: RefCell<
+        crate::app::occurrence_overlay::OccurrenceOverlays<
+            crate::app::mesh_overlay::MeshOverlayKey,
+            crate::app::mesh_overlay::MeshOverlay,
+        >,
+    >,
     /// The GPU vertices of the underlays' lines, by the SHA-256 of their blob.
     pub(crate) underlays: BTreeMap<[u8; 32], Arc<crate::renderer::underlay::UnderlayGeometry>>,
     /// The snap indexes of the underlays' lines, by the SHA-256 of their blob.

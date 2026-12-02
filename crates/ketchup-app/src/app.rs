@@ -63,6 +63,7 @@ mod local_outliner;
 pub(crate) mod local_time;
 pub(crate) mod measure_axis;
 pub(crate) mod mesh_export_activity;
+pub(crate) mod mesh_overlay;
 mod mirror;
 pub(crate) mod occurrence_overlay;
 mod outliner;

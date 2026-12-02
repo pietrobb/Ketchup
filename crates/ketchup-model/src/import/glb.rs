@@ -85,8 +85,10 @@ const MAX_NODE_DEPTH: usize = limits::INSTANCE_PATH_STEPS;
 /// kilometres away and its placement brings it back. What the import adds stays within
 /// [`MAX_COORDINATE_MM`].
 const MAX_SOURCE_COORDINATE_MM: f64 = 1e10;
-const MAX_TOTAL_VERTICES: usize = 200_000;
-const MAX_TOTAL_TRIANGLES: usize = 400_000;
+/// What one import stores: two of the largest meshes, so a scanned or sculpted model
+/// that fits one mesh imports whole.
+const MAX_TOTAL_VERTICES: usize = 2 * limits::MESH_VERTICES;
+const MAX_TOTAL_TRIANGLES: usize = 2 * limits::MESH_TRIANGLES;
 /// Most triangles the placed parts show together: what an export of them writes.
 const MAX_PLACED_TRIANGLES: usize = limits::EXPORT_TRIANGLES;
 /// Commands of one import, one Undo step: the budget of a drawing import.

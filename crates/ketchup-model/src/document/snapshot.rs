@@ -623,6 +623,14 @@ impl Snapshot {
         self.product.features.get(&id).map(Arc::as_ref)
     }
 
+    /// The feature `id` as shared between revisions: an edit that leaves it as
+    /// it was keeps the same `Arc`, so a cache can tell it unchanged without
+    /// reading it.
+    #[must_use]
+    pub fn shared_feature(&self, id: FeatureId) -> Option<&Arc<Feature>> {
+        self.product.features.get(&id)
+    }
+
     #[must_use]
     pub fn suppressed_feature_ids(
         &self,
