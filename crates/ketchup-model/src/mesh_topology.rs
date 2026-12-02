@@ -19,6 +19,36 @@ fn half_edge(triangle: usize, corner: usize) -> u32 {
     numbered(3 * triangle + corner)
 }
 
+/// The `len` entries `entry(i) = (group, item)` gathered by group with one counting pass,
+/// each group's items sorted: the same order as sorting every `(group, item)` pair, but
+/// linear in the mesh apart from the short per-vertex sorts. Returns the start of each
+/// group (and the end of the last) and the items.
+fn grouped<T: Copy + Default + Ord>(
+    groups: usize,
+    len: usize,
+    entry: impl Fn(usize) -> (u32, T),
+) -> (Vec<u32>, Vec<T>) {
+    let mut starts = vec![0_u32; groups + 1];
+    for index in 0..len {
+        starts[at(entry(index).0) + 1] += 1;
+    }
+    for group in 0..groups {
+        starts[group + 1] += starts[group];
+    }
+    let mut next = starts[..groups].to_vec();
+    let mut items = vec![T::default(); len];
+    for index in 0..len {
+        let (group, item) = entry(index);
+        let slot = &mut next[at(group)];
+        items[at(*slot)] = item;
+        *slot += 1;
+    }
+    for group in starts.windows(2) {
+        items[at(group[0])..at(group[1])].sort_unstable();
+    }
+    (starts, items)
+}
+
 /// Why the triangles do not bound a closed, consistently oriented two-manifold.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MeshTopologyError {
@@ -52,22 +82,23 @@ pub fn check_triangles(
             return Err(MeshTopologyError::RepeatedCorner { triangle });
         }
     }
-    let mut sorted = triangles
-        .iter()
-        .enumerate()
-        .map(|(index, triangle)| {
-            let mut key = *triangle;
-            key.sort_unstable();
-            (key, index)
-        })
-        .collect::<Vec<_>>();
-    sorted.sort_unstable();
-    match sorted.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-        Some(pair) => Err(MeshTopologyError::DuplicateTriangle {
-            triangle: pair[0].1.max(pair[1].1),
-        }),
-        None => Ok(()),
+    // Grouped by the lowest corner, the rest of the corner set and the triangle number.
+    let (starts, sorted) = grouped(vertex_count, triangles.len(), |index| {
+        let mut key = triangles[index];
+        key.sort_unstable();
+        (key[0], ([key[1], key[2]], numbered(index)))
+    });
+    for group in starts.windows(2) {
+        if let Some(pair) = sorted[at(group[0])..at(group[1])]
+            .windows(2)
+            .find(|pair| pair[0].0 == pair[1].0)
+        {
+            return Err(MeshTopologyError::DuplicateTriangle {
+                triangle: at(pair[0].1.max(pair[1].1)),
+            });
+        }
     }
+    Ok(())
 }
 
 /// Every edge shared by exactly two triangles running it in opposite directions, the
@@ -75,39 +106,40 @@ pub fn check_triangles(
 /// closed shells pass. Call after [`check_triangles`].
 pub fn check_closed(vertex_count: usize, triangles: &[[u32; 3]]) -> Result<(), MeshTopologyError> {
     let half_edges = triangles.len() * 3;
-    let mut keyed = Vec::with_capacity(half_edges);
-    for (triangle, corners) in triangles.iter().enumerate() {
-        for corner in 0..3 {
-            let from = corners[corner];
-            let to = corners[(corner + 1) % 3];
-            keyed.push(((from.min(to), from.max(to)), half_edge(triangle, corner)));
-        }
-    }
-    keyed.sort_unstable();
+    // Each half-edge under its lower vertex, keyed by its upper vertex and its number.
+    let (starts, keyed) = grouped(vertex_count, half_edges, |index| {
+        let corners = triangles[index / 3];
+        let from = corners[index % 3];
+        let to = corners[(index % 3 + 1) % 3];
+        (from.min(to), (from.max(to), numbered(index)))
+    });
+    let runs_up = |half_edge: u32| {
+        let triangle = triangles[at(half_edge) / 3];
+        let corner = at(half_edge) % 3;
+        triangle[corner] < triangle[(corner + 1) % 3]
+    };
     let mut twin = vec![0_u32; half_edges];
-    let mut position = 0;
-    while position < keyed.len() {
-        let key = keyed[position].0;
-        let mut end = position + 1;
-        while end < keyed.len() && keyed[end].0 == key {
-            end += 1;
+    for (low, group) in (0_u32..).zip(starts.windows(2)) {
+        let keyed = &keyed[at(group[0])..at(group[1])];
+        let mut position = 0;
+        while position < keyed.len() {
+            let high = keyed[position].0;
+            let mut end = position + 1;
+            while end < keyed.len() && keyed[end].0 == high {
+                end += 1;
+            }
+            let vertices = [low, high];
+            if end - position != 2 {
+                return Err(MeshTopologyError::OpenEdge { vertices });
+            }
+            let [left, right] = [keyed[position].1, keyed[position + 1].1];
+            if runs_up(left) == runs_up(right) {
+                return Err(MeshTopologyError::InconsistentOrientation { vertices });
+            }
+            twin[at(left)] = right;
+            twin[at(right)] = left;
+            position = end;
         }
-        let vertices = [key.0, key.1];
-        if end - position != 2 {
-            return Err(MeshTopologyError::OpenEdge { vertices });
-        }
-        let [left, right] = [keyed[position].1, keyed[position + 1].1];
-        let runs_up = |half_edge: u32| {
-            let triangle = triangles[at(half_edge) / 3];
-            let corner = at(half_edge) % 3;
-            triangle[corner] < triangle[(corner + 1) % 3]
-        };
-        if runs_up(left) == runs_up(right) {
-            return Err(MeshTopologyError::InconsistentOrientation { vertices });
-        }
-        twin[at(left)] = right;
-        twin[at(right)] = left;
-        position = end;
     }
     drop(keyed);
 
@@ -226,6 +258,20 @@ mod tests {
         assert_eq!(
             check_triangles(3, &[[0, 1, 2], [0, 2, 1]]),
             Err(MeshTopologyError::DuplicateTriangle { triangle: 1 })
+        );
+    }
+
+    #[test]
+    fn the_duplicate_and_open_edge_named_are_the_lowest_by_vertex() {
+        // The duplicates on vertices 0..2 come after those on 3..5 by triangle number.
+        assert_eq!(
+            check_triangles(6, &[[3, 4, 5], [0, 1, 2], [5, 4, 3], [2, 1, 0]]),
+            Err(MeshTopologyError::DuplicateTriangle { triangle: 3 })
+        );
+        // Two separate open triangles: the reported edge is the lowest pair of vertices.
+        assert_eq!(
+            check_closed(6, &[[3, 4, 5], [0, 2, 1]]),
+            Err(MeshTopologyError::OpenEdge { vertices: [0, 1] })
         );
     }
 
