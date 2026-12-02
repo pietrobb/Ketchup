@@ -61,7 +61,8 @@ impl KetchupApp {
         let batch = plan_parsed_stl_import(
             &snapshot,
             review.clone(),
-            &source.source,
+            source.source_sha256,
+            source.source_byte_len,
             source_name,
             units,
         )
@@ -89,10 +90,22 @@ impl KetchupApp {
             if pending.review_error.is_some() {
                 return Err(source.error(ImportFailure::ReviewIncomplete));
             }
-            // The bytes are the reviewed ones, so their parsed mesh stands.
-            source.reread_unchanged()?;
-            let review = pending.plan.review.clone();
-            if self.stl_import_preview_plan_from(source.clone(), review)? != pending.plan {
+            // The sealed bytes are the reviewed ones and their parsed mesh stands, so the
+            // file is neither read nor parsed again. The proposal must carry exactly the batch
+            // planned from that mesh; the commit verifies it against the current document.
+            let snapshot = self.document.current();
+            let source_name = source.verify_seal(&snapshot)?;
+            let units = ImportUnitDecision::new(source.unit, ImportUnitAuthority::UserDeclared);
+            let batch = plan_parsed_stl_import(
+                &snapshot,
+                pending.plan.review.clone(),
+                source.source_sha256,
+                source.source_byte_len,
+                source_name,
+                units,
+            )
+            .map_err(|error| source.failed(error))?;
+            if pending.plan.proposal.batch() != &batch {
                 return Err(source.error(ImportFailure::ReviewChanged));
             }
             self.commit_verified_proposal_with_work_recovery(&pending.plan.proposal)

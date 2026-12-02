@@ -1731,18 +1731,21 @@ pub fn plan_stl_import(
     plan_parsed_stl_import(
         snapshot,
         parse_stl(source, units)?,
-        source,
+        sha256_bytes(source),
+        u64::try_from(source.len()).unwrap_or(u64::MAX),
         source_name,
         units,
     )
 }
 
-/// [`plan_stl_import`] of a `mesh` already parsed from `source` with `units`, so a
-/// reviewed import does not parse a large file again.
+/// [`plan_stl_import`] of a `mesh` already parsed with `units` from the source whose SHA-256
+/// and length the caller has verified, so a reviewed import neither parses nor hashes a
+/// large file again.
 pub fn plan_parsed_stl_import(
     snapshot: &Snapshot,
     mesh: ParsedStlMesh,
-    source: &[u8],
+    source_sha256: [u8; 32],
+    source_byte_len: u64,
     source_name: &str,
     units: ImportUnitDecision,
 ) -> Result<CommandBatch, StlImportPlanError> {
@@ -1763,10 +1766,11 @@ pub fn plan_parsed_stl_import(
         ImportOutputRef::Feature(feature_id),
         ImportOutputRef::Occurrence(occurrence_id),
     ];
-    let receipt = ImportReceipt::from_source_bytes(
+    let receipt = ImportReceipt::new(
         import_id,
         ImportFormat::Stl,
-        source,
+        source_sha256,
+        source_byte_len,
         source_name,
         units,
         STL_PARSER_ID,

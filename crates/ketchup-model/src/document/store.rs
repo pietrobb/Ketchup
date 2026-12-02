@@ -832,8 +832,13 @@ impl DocumentStore {
                         }
                     }
                 }
-                if validate_product_change(Some(current.snapshot.product.as_ref()), &product, true)
-                    .is_err()
+                if validate_product_change(
+                    Some(current.snapshot.product.as_ref()),
+                    &product,
+                    true,
+                    &[],
+                )
+                .is_err()
                 {
                     return false;
                 }
@@ -1311,6 +1316,7 @@ impl DocumentStore {
             evaluation_identity: EvaluationIdentity::default(),
             production_anchors,
             rebound_production_paths: BTreeSet::new(),
+            checked_features: Vec::new(),
         };
         for command in &batch.commands {
             if let Err(stopped) = stop() {
@@ -1328,6 +1334,7 @@ impl DocumentStore {
             evaluation_identity,
             previous_evaluation,
             rebound_production_paths,
+            checked_features,
             ..
         } = edit;
         if let Some(path) = rebound_production_paths.first() {
@@ -1348,7 +1355,12 @@ impl DocumentStore {
         if view_only {
             validate_saved_views(&product)?;
         } else {
-            validate_product_change(Some(&current.product), &product, validate_drawing_sources)?;
+            validate_product_change(
+                Some(&current.product),
+                &product,
+                validate_drawing_sources,
+                &checked_features,
+            )?;
         }
         validate_sketch_projections(&product)?;
         validate_assembly_joint_motion_publication(&current, &product, batch)?;

@@ -2336,7 +2336,7 @@ fn file_import_stl_cancel_and_every_refusal_leave_canonical_state_unchanged() {
 }
 
 #[test]
-fn file_import_stl_rejects_source_document_history_and_open_staleness() {
+fn file_import_stl_rejects_document_history_and_open_staleness() {
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("reviewed.stl");
     let replacement = directory.path().join("replacement.ketchup");
@@ -2350,22 +2350,10 @@ fn file_import_stl_rejects_source_document_history_and_open_staleness() {
         .queue_import(ImportFormat::Stl, &source)
         .queue_import(ImportFormat::Stl, &source)
         .queue_import(ImportFormat::Stl, &source)
-        .queue_import(ImportFormat::Stl, &source)
         .queue_open(&replacement)
         .always_discard();
     let mut shell = Shell::with_dialogs(script);
 
-    let before_source_change = canonical_state(&shell);
-    let before_source_history = reachable_history_digests(&mut shell);
-    shell.click_import(AppCommand::ImportMeshStl);
-    let mut same_length_change = valid_ascii_tetrahedron().to_vec();
-    same_length_change[0] = b'S';
-    std::fs::write(&source, same_length_change).unwrap();
-    shell.click_button_label(&shell.catalog().text("dialog-import-stl-confirm"));
-    assert!(digest_starts_like(&shell, "error-import-stl"));
-    assert_state_and_history_unchanged(&mut shell, &before_source_change, &before_source_history);
-
-    std::fs::write(&source, valid_ascii_tetrahedron()).unwrap();
     compose_two_shared_occurrences(&mut shell);
     shell.click_import(AppCommand::ImportMeshStl);
     assert!(shell.app_mut().move_selected(Vec3::new(10.0, 0.0, 0.0)));
