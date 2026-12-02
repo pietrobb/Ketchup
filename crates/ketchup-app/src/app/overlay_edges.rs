@@ -104,54 +104,76 @@ impl OverlayEdgeJob {
     pub(crate) fn project(&self, vertices: &OverlayVertices) -> Arc<[ProjectedEdge]> {
         let world_mm = |index: u32| vertices.world_mm[mesh_index(index)];
         let triangles = self.package.triangles();
-        let mut edges = Vec::new();
-        for (edge, uses) in self.feature_edges.iter() {
-            let points_mm = edge.map(world_mm);
-            let Some(points_mm) = (match &self.section {
-                Some(section) => clip_segment(section, points_mm),
-                None => Some(points_mm),
-            }) else {
-                continue;
-            };
-            let points = match &vertices.screen {
-                Some(screen) => edge.map(|index| screen[mesh_index(index)]),
-                None => points_mm.map(|point| self.projector.project(point)),
-            };
-            // This edge's elements, each once, without a list per edge.
-            let first = edges.len();
-            for triangle in uses.iter().map(|index| &triangles[mesh_index(*index)]) {
-                let element = triangle
+        project_feature_edges(
+            &self.feature_edges,
+            vertices,
+            (&self.projector, self.section.as_ref(), self.forward),
+            (self.definition_id, &self.instance_path),
+            |index| {
+                let triangle = &triangles[mesh_index(index)];
+                triangle
                     .face_role
                     .and_then(exact_face_element)
                     .unwrap_or_else(|| {
                         face_element_from_normal(triangle_normal(
                             triangle.vertex_indices.map(world_mm),
                         ))
-                    });
-                if edges[first..]
-                    .iter()
-                    .any(|edge: &ProjectedEdge| edge.selection.element == element)
-                {
-                    continue;
-                }
-                edges.push(ProjectedEdge {
-                    selection: SelectionId {
-                        definition_id: self.definition_id,
-                        instance_path: self.instance_path.clone(),
-                        element,
-                    },
-                    points,
-                    depth: points_mm
-                        .into_iter()
-                        .map(|point| point_depth(point, self.forward))
-                        .sum::<f64>()
-                        / 2.0,
-                    dominant_axis: dominant_edge_axis(points_mm),
-                });
-            }
-        }
-        edges.into()
+                    })
+            },
+        )
     }
+}
+
+/// `feature_edges`, one per edge and face element using it (`element` of a
+/// triangle), from `vertices` placed and projected by `projector`, clipped by
+/// `section` and with depths along `forward`.
+pub(crate) fn project_feature_edges(
+    feature_edges: &[([u32; 2], Vec<u32>)],
+    vertices: &OverlayVertices,
+    (projector, section, forward): (&ScreenProjector, Option<&SectionPlane>, Vec3),
+    (definition_id, instance_path): (DefinitionId, &InstancePath),
+    element: impl Fn(u32) -> ElementId,
+) -> Arc<[ProjectedEdge]> {
+    let world_mm = |index: u32| vertices.world_mm[mesh_index(index)];
+    let mut edges = Vec::new();
+    for (edge, uses) in feature_edges {
+        let points_mm = edge.map(world_mm);
+        let Some(points_mm) = (match section {
+            Some(section) => clip_segment(section, points_mm),
+            None => Some(points_mm),
+        }) else {
+            continue;
+        };
+        let points = match &vertices.screen {
+            Some(screen) => edge.map(|index| screen[mesh_index(index)]),
+            None => points_mm.map(|point| projector.project(point)),
+        };
+        // This edge's elements, each once, without a list per edge.
+        let first = edges.len();
+        for element in uses.iter().map(|index| element(*index)) {
+            if edges[first..]
+                .iter()
+                .any(|edge: &ProjectedEdge| edge.selection.element == element)
+            {
+                continue;
+            }
+            edges.push(ProjectedEdge {
+                selection: SelectionId {
+                    definition_id,
+                    instance_path: instance_path.clone(),
+                    element,
+                },
+                points,
+                depth: points_mm
+                    .into_iter()
+                    .map(|point| point_depth(point, forward))
+                    .sum::<f64>()
+                    / 2.0,
+                dominant_axis: dominant_edge_axis(points_mm),
+            });
+        }
+    }
+    edges.into()
 }
 
 /// The overlay edges kept from earlier frames, newest first, and those

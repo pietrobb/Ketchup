@@ -90,7 +90,7 @@ use ketchup_model::import::{
     DxfImportOptions, IgesXdeImportEvidence, ImportDiagnosticSeverity, ImportFormat,
     ImportLengthUnit, ImportUnitAuthority, ImportUnitDecision, ParsedDxf, ParsedSketchupScene,
     ParsedStlMesh, StepXdeImportEvidence, inspect_dxf, parse_stl, plan_dxf_import,
-    plan_iges_xde_import, plan_step_xde_import, plan_stl_import,
+    plan_iges_xde_import, plan_parsed_stl_import, plan_step_xde_import,
 };
 #[cfg(test)]
 use ketchup_model::import::{

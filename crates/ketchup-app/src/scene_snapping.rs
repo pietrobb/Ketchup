@@ -46,7 +46,8 @@ impl SnapGeometrySlot {
         let triangles: usize = results
             .render_values(snapshot)
             .map(|package| package.triangles().len())
-            .sum();
+            .sum::<usize>()
+            + visible_mesh_triangles(snapshot);
         if triangles >= background_triangles {
             let (sender, receiver) = mpsc::channel();
             let alive = Arc::downgrade(&slot.alive);
@@ -620,6 +621,28 @@ impl SceneSnapGeometry {
         }
         true
     }
+}
+
+/// Triangles of the imported meshes the snap build walks: a 2.6M-triangle
+/// STL has no exact package, and its ~1.5 s build ran inside a hover frame.
+fn visible_mesh_triangles(snapshot: &Snapshot) -> usize {
+    snapshot
+        .scene_query()
+        .into_iter()
+        .filter(|occurrence| occurrence.visible)
+        .filter_map(|occurrence| {
+            let definition = snapshot.definition(occurrence.definition_id)?;
+            let id = definition
+                .feature_ids()
+                .iter()
+                .rev()
+                .find(|id| !snapshot.feature_is_suppressed(**id))?;
+            match snapshot.feature(*id)?.kind() {
+                FeatureKind::MeshBody(mesh) => Some(mesh.triangles.len()),
+                _ => None,
+            }
+        })
+        .sum()
 }
 
 /// Snap points, edges and circles of every visible occurrence. Stops early,

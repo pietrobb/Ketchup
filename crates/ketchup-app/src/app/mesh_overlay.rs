@@ -1,0 +1,164 @@
+//! One mesh body's CPU overlay — the hover, selection and dimmed-context
+//! feedback the GPU scene does not paint: its vertices placed and projected,
+//! the face element of each triangle and its feature edges projected. It is
+//! kept while the camera, the viewport and the document stand still, and a
+//! large mesh's is worked out on another thread: worked out every frame, a
+//! hovered 2.6M-triangle scan took ~2 s a frame.
+
+use super::occurrence_overlay::OccurrenceOverlay;
+use super::overlay_edges::{ProjectedEdge, project_feature_edges};
+use super::screen_projector::{OverlayVertices, mesh_index};
+use super::viewport_paint::facing;
+use crate::*;
+use ketchup_interaction::projection::ProjectedOccurrence;
+
+pub(crate) struct MeshOverlay {
+    pub(crate) overlay: OccurrenceOverlay,
+    pub(crate) edges: Arc<[ProjectedEdge]>,
+    /// The mesh's feature edges, derived once for every later camera.
+    feature_edges: Arc<Vec<([u32; 2], Vec<u32>)>>,
+}
+
+/// What one occurrence's mesh overlay is worked out from.
+#[derive(PartialEq)]
+pub(crate) struct MeshOverlayKey {
+    definition_id: DefinitionId,
+    instance_path: InstancePath,
+    /// The document the mesh is read from: an edit works the overlay out again.
+    digest: String,
+    transform: [u64; 16],
+    projector: [u64; 17],
+    section: Option<SectionPlane>,
+    viewport: [u32; 4],
+}
+
+impl KetchupApp {
+    /// `occurrence`'s mesh overlay placed by `transform`: `None` while another
+    /// thread works a large mesh's out, or when the body holds no mesh. A
+    /// mesh the CPU fills (`cpu_fill`) would vanish meanwhile, so its is
+    /// worked out here.
+    pub(crate) fn mesh_overlay(
+        &self,
+        snapshot: &Snapshot,
+        occurrence: &ProjectedOccurrence,
+        transform: Transform,
+        (rect, forward): (Rect, Vec3),
+        cpu_fill: bool,
+    ) -> Option<Arc<MeshOverlay>> {
+        let definition_id = occurrence.body.definition_id;
+        let triangles = definition_mesh_body(snapshot, definition_id)?
+            .triangles
+            .len();
+        let digest = snapshot.canonical_digest();
+        let identity = format!("mesh:{digest}");
+        let cached_edges = self
+            .render
+            .overlay_edge_cache
+            .borrow()
+            .get(&definition_id)
+            .filter(|cached| cached.identity == identity)
+            .map(|cached| Arc::clone(&cached.edges));
+        let projector = self.screen_projector(rect);
+        let section = self.section;
+        let key = MeshOverlayKey {
+            definition_id,
+            instance_path: occurrence.instance_path.clone(),
+            digest,
+            transform: transform.matrix().map(f64::to_bits),
+            projector: projector.bits(),
+            section,
+            viewport: [rect.min.x, rect.min.y, rect.max.x, rect.max.y].map(f32::to_bits),
+        };
+        let build = {
+            let snapshot = snapshot.clone();
+            let instance_path = occurrence.instance_path.clone();
+            let feature_edges = cached_edges.clone();
+            move || {
+                // Read from this very snapshot above; were it gone, nothing shows.
+                let Some(mesh) = definition_mesh_body(&snapshot, definition_id) else {
+                    let vertices =
+                        OverlayVertices::from_points(std::iter::empty(), transform, None);
+                    return MeshOverlay {
+                        overlay: OccurrenceOverlay::with_elements(vertices, Vec::new()),
+                        edges: Arc::from(Vec::new()),
+                        feature_edges: Arc::default(),
+                    };
+                };
+                let feature_edges = feature_edges.unwrap_or_else(|| {
+                    let positions = mesh
+                        .vertices_mm
+                        .iter()
+                        .map(|point| point.map(|value| value as f32))
+                        .collect::<Vec<_>>();
+                    Arc::new(renderer::feature_edge_triangles(
+                        &positions,
+                        &mesh.triangles,
+                        &vec![None::<u8>; mesh.triangles.len()],
+                    ))
+                });
+                let vertices = OverlayVertices::from_points(
+                    mesh.vertices_mm.iter().copied(),
+                    transform,
+                    section.is_none().then_some(&projector),
+                );
+                let normal = |index: usize| {
+                    triangle_normal(
+                        mesh.triangles[index].map(|vertex| vertices.world_mm[mesh_index(vertex)]),
+                    )
+                };
+                let edges = project_feature_edges(
+                    &feature_edges,
+                    &vertices,
+                    (&projector, section.as_ref(), forward),
+                    (definition_id, &instance_path),
+                    |index| face_element_from_normal(normal(mesh_index(index))),
+                );
+                // A sheet's triangle shows the side in view.
+                let elements = (0..mesh.triangles.len())
+                    .map(|index| {
+                        face_element_from_normal(facing(normal(index), forward, mesh.is_sheet()).1)
+                    })
+                    .collect();
+                MeshOverlay {
+                    overlay: OccurrenceOverlay::with_elements(vertices, elements),
+                    edges,
+                    feature_edges,
+                }
+            }
+        };
+        let overlay =
+            self.render
+                .mesh_overlays
+                .borrow_mut()
+                .get(key, (!cpu_fill, triangles), build)?;
+        if cached_edges.is_none() {
+            self.render.overlay_edge_cache.borrow_mut().insert(
+                definition_id,
+                OverlayEdges {
+                    identity,
+                    edges: Arc::clone(&overlay.feature_edges),
+                },
+            );
+        }
+        Some(overlay)
+    }
+
+    /// The elements of `occurrence` painted without a fill or a dimmed
+    /// context: the hovered and the primary-selected one. Pushing every
+    /// triangle of a hovered 2.6M-triangle scan cost seconds a frame.
+    pub(crate) fn painted_mesh_elements(
+        &self,
+        occurrence: &ProjectedOccurrence,
+    ) -> Vec<&ElementId> {
+        let is_target = |target: &&SelectionId| {
+            target.definition_id == occurrence.body.definition_id
+                && target.instance_path == occurrence.instance_path
+        };
+        self.painted_hover_target()
+            .into_iter()
+            .chain(self.selection.primary.as_ref())
+            .filter(is_target)
+            .map(|target| &target.element)
+            .collect()
+    }
+}

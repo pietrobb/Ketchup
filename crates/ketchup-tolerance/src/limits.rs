@@ -23,7 +23,7 @@ pub const REGION_SEGMENTS: usize = PATH_SEGMENTS * REGION_HOLES;
 
 /// Most vertices in one mesh: a mesh body, one imported STL, glTF primitive or scene
 /// definition.
-pub const MESH_VERTICES: usize = 100_000;
+pub const MESH_VERTICES: usize = 5_000_000;
 
 /// Most triangles in one mesh, including a tessellated display mesh.
 pub const MESH_TRIANGLES: usize = 2 * MESH_VERTICES;
@@ -51,7 +51,7 @@ pub const INSTANCE_PATH_STEPS: usize = 256;
 pub const EXPORT_INSTANCES: usize = 8_000;
 
 /// Most vertices one mesh export writes.
-pub const EXPORT_VERTICES: usize = 2_000_000;
+pub const EXPORT_VERTICES: usize = 2 * MESH_VERTICES;
 
 /// Most triangles one mesh export writes.
 pub const EXPORT_TRIANGLES: usize = 2 * EXPORT_VERTICES;

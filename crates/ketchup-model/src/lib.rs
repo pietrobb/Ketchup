@@ -22,6 +22,7 @@ pub mod import;
 pub mod mechanical_contract;
 pub mod mechanical_coupling;
 pub mod mesh_recognition;
+mod mesh_topology;
 pub mod persistence;
 pub mod pin_joint;
 pub mod r12_text;

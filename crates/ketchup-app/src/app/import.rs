@@ -41,17 +41,30 @@ impl KetchupApp {
         &self,
         source: ImportSourcePlan<ImportLengthUnit>,
     ) -> Result<StlImportPreviewPlan, ImportError> {
-        let snapshot = self.document.current();
-        let source_name = source.verify_seal(&snapshot)?;
         let units = ImportUnitDecision::new(source.unit, ImportUnitAuthority::UserDeclared);
         let review =
             bounded_parser::run_bounded_parser(source.format, || parse_stl(&source.source, units))
                 .map_err(|error| source.failed(error))?
                 .map_err(|error| source.failed(error))?;
-        let batch = bounded_parser::run_bounded_parser(source.format, || {
-            plan_stl_import(&snapshot, &source.source, source_name, units)
-        })
-        .map_err(|error| source.failed(error))?
+        self.stl_import_preview_plan_from(source, review)
+    }
+
+    /// The review of `source` from the `review` already parsed from its bytes.
+    fn stl_import_preview_plan_from(
+        &self,
+        source: ImportSourcePlan<ImportLengthUnit>,
+        review: ParsedStlMesh,
+    ) -> Result<StlImportPreviewPlan, ImportError> {
+        let snapshot = self.document.current();
+        let source_name = source.verify_seal(&snapshot)?;
+        let units = ImportUnitDecision::new(source.unit, ImportUnitAuthority::UserDeclared);
+        let batch = plan_parsed_stl_import(
+            &snapshot,
+            review.clone(),
+            &source.source,
+            source_name,
+            units,
+        )
         .map_err(|error| source.failed(error))?;
         let proposal = self
             .document
@@ -76,8 +89,10 @@ impl KetchupApp {
             if pending.review_error.is_some() {
                 return Err(source.error(ImportFailure::ReviewIncomplete));
             }
+            // The bytes are the reviewed ones, so their parsed mesh stands.
             source.reread_unchanged()?;
-            if self.prepare_stl_import_preview_plan(source.clone())? != pending.plan {
+            let review = pending.plan.review.clone();
+            if self.stl_import_preview_plan_from(source.clone(), review)? != pending.plan {
                 return Err(source.error(ImportFailure::ReviewChanged));
             }
             self.commit_verified_proposal_with_work_recovery(&pending.plan.proposal)

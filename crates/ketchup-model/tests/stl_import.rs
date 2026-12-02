@@ -34,7 +34,11 @@ fn tetrahedron_facets() -> [([[f32; 3]; 3], [f32; 3]); 4] {
 }
 
 fn binary_tetrahedron() -> Vec<u8> {
-    let facets = tetrahedron_facets();
+    binary_stl(&tetrahedron_facets())
+}
+
+fn binary_stl(facets: &[([[f32; 3]; 3], [f32; 3])]) -> Vec<u8> {
+    let facets = facets.to_vec();
     let mut bytes = vec![0_u8; 80];
     bytes[..21].copy_from_slice(b"deterministic binary ");
     bytes.extend_from_slice(&(facets.len() as u32).to_le_bytes());
@@ -122,7 +126,10 @@ fn empty_binary_and_unbounded_ascii_records_are_typed_refusals_without_panics() 
         Err(StlImportError::InvalidAscii)
     );
 
-    let too_many_blank_lines = format!("solid\n{}endsolid\n", "\n".repeat(1_600_001));
+    let too_many_blank_lines = format!(
+        "solid\n{}endsolid\n",
+        "\n".repeat(ketchup_tolerance::limits::MESH_TRIANGLES * 8 + 1)
+    );
     assert_eq!(
         parse_stl(too_many_blank_lines.as_bytes(), millimetres()),
         Err(StlImportError::TooManyLines)
@@ -162,6 +169,45 @@ fn invalid_topology_and_structure_are_actionable_refusals() {
         parse_stl(&inverted, millimetres()),
         Err(StlImportError::InconsistentOrientation | StlImportError::NonPositiveVolume)
     ));
+}
+
+/// What scanners and joined models give: separate closed shells in one file, and a
+/// sliver of three points on one line. Both import as they are; the sliver is reported.
+#[test]
+fn separate_shells_and_a_zero_area_sliver_import_unrepaired() {
+    let mut two = tetrahedron_facets().to_vec();
+    two.extend(
+        tetrahedron_facets()
+            .map(|(vertices, normal)| (vertices.map(|[x, y, z]| [x + 5.0, y, z]), normal)),
+    );
+    let mesh = parse_stl(&binary_stl(&two), millimetres()).unwrap();
+    assert_eq!((mesh.vertices_mm().len(), mesh.triangles().len()), (8, 8));
+
+    // Edge 0-1 of the tetrahedron split at m on one side only, closed by the sliver 0-1-m.
+    let [o, x, y, z, m] = [
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.5, 0.0, 0.0],
+    ];
+    let sliver = [
+        [o, y, x],
+        [o, m, z],
+        [m, x, z],
+        [o, z, y],
+        [x, y, z],
+        [o, x, m],
+    ]
+    .map(|vertices| (vertices, [0.0, 0.0, 0.0]));
+    let mesh = parse_stl(&binary_stl(&sliver), millimetres()).unwrap();
+    assert_eq!(mesh.triangles().len(), 6);
+    let reported = mesh
+        .diagnostics()
+        .iter()
+        .find(|diagnostic| diagnostic.code() == "stl.zero-area-triangle")
+        .expect("the sliver is reported");
+    assert_eq!(reported.count(), 1);
 }
 
 #[test]

@@ -4,7 +4,7 @@ use ketchup_geometry::linalg;
 use ketchup_interaction::projection::CanonicalInteractionProjection;
 use ketchup_manufacturing::presentation::{PresentationTexture, TextureError};
 use ketchup_model::document::{
-    DefinitionId, DocumentId, FeatureId, FeatureKind, InstancePath, Snapshot, Transform,
+    DefinitionId, DocumentId, Feature, FeatureId, FeatureKind, InstancePath, Snapshot, Transform,
 };
 use ketchup_model::document::{MeshImage, MeshLook};
 use ketchup_model::exact_product::{ExactBodyPackage, ExactResultKey, ExactResultRegistry};
@@ -53,6 +53,13 @@ pub struct DerivedRenderCache {
     /// The feature edges of the exact packages those geometries were built from, for
     /// the overlay of a hovered or selected part: it needs not derive them again.
     exact_edges: BTreeMap<ExactEdgesKey, OverlayEdgeTriangles>,
+    /// Whether large imported meshes are built on a thread of their own (`large_meshes`)
+    /// and drawn once they are, as the viewport does; otherwise they are built at once.
+    background_meshes: bool,
+    /// The geometries of large imported meshes, by definition. Built in the frame, a
+    /// 2.6M-triangle STL froze the window for 2 s after its import and again when its
+    /// exact evaluation came back.
+    large_meshes: BTreeMap<DefinitionId, LargeMesh>,
     hits: u64,
     misses: u64,
     builds: u64,
@@ -97,6 +104,69 @@ impl ExactGeometryKey {
                 .collect(),
         }
     }
+}
+
+/// Meshes with at least this many triangles are built into geometry on a thread of
+/// their own, like the snaps and overlays of large parts.
+const BACKGROUND_MESH_TRIANGLES: usize = 20_000;
+
+/// What a large mesh's geometries are built from: its definition's features, compared
+/// by identity (an edit elsewhere keeps them), and the lines it draws.
+struct LargeMeshKey {
+    features: Vec<Arc<Feature>>,
+    lines: Vec<[[u32; 3]; 2]>,
+}
+
+impl PartialEq for LargeMeshKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.lines == other.lines
+            && self.features.len() == other.features.len()
+            && self
+                .features
+                .iter()
+                .zip(&other.features)
+                .all(|(feature, other)| Arc::ptr_eq(feature, other))
+    }
+}
+
+impl LargeMeshKey {
+    /// The key of `definition_id` when it is a mesh large enough to be built elsewhere.
+    fn new(
+        snapshot: &Snapshot,
+        definition_id: DefinitionId,
+        lines: &[[[f32; 3]; 2]],
+    ) -> Option<Self> {
+        let features = snapshot
+            .definition(definition_id)?
+            .feature_ids()
+            .iter()
+            .map(|id| snapshot.shared_feature(*id).cloned())
+            .collect::<Option<Vec<_>>>()?;
+        features
+            .iter()
+            .any(|feature| {
+                matches!(feature.kind(), FeatureKind::MeshBody(mesh)
+                    if mesh.triangles.len() >= BACKGROUND_MESH_TRIANGLES)
+            })
+            .then(|| Self {
+                features,
+                lines: lines
+                    .iter()
+                    .map(|line| line.map(|point| point.map(f32::to_bits)))
+                    .collect(),
+            })
+    }
+}
+
+/// A large mesh's geometries: being built, or built and kept by fingerprint.
+struct LargeMesh {
+    key: LargeMeshKey,
+    state: LargeMeshState,
+}
+
+enum LargeMeshState {
+    Building(mpsc::Receiver<Vec<GeometrySource>>),
+    Built(Vec<String>),
 }
 
 impl Drop for DerivedRenderCache {
@@ -157,6 +227,159 @@ impl DerivedRenderCache {
             geometry_misses: self.misses,
             geometry_builds: self.builds,
         }
+    }
+
+    /// The viewport's cache: a large mesh is drawn once another thread has built it,
+    /// the window meanwhile kept responsive.
+    #[must_use]
+    pub fn for_viewport() -> Self {
+        let mut cache = Self::default();
+        cache.background_meshes = true;
+        cache
+    }
+
+    /// Takes the large meshes built since; whether any was, so a plan drawn without
+    /// them is out of date.
+    pub(crate) fn receive_meshes(&mut self, blobs: &Blobs) -> bool {
+        let mut built = Vec::new();
+        for (definition_id, mesh) in &self.large_meshes {
+            if let LargeMeshState::Building(receiver) = &mesh.state {
+                match receiver.try_recv() {
+                    Ok(sources) => built.push((*definition_id, sources)),
+                    Err(mpsc::TryRecvError::Empty) => {}
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        // Its thread broke; the mesh stays undrawn rather than freeze the frame.
+                        ketchup_rejection::log!(
+                            "the geometry of the large mesh {definition_id:?} could not be built"
+                        );
+                        built.push((*definition_id, Vec::new()));
+                    }
+                }
+            }
+        }
+        let received = !built.is_empty();
+        for (definition_id, sources) in built {
+            self.keep_large_mesh(definition_id, sources, blobs);
+        }
+        received
+    }
+
+    /// Whether a large mesh is still being built.
+    pub(crate) fn building_meshes(&self) -> bool {
+        self.large_meshes
+            .values()
+            .any(|mesh| matches!(mesh.state, LargeMeshState::Building(_)))
+    }
+
+    /// Waits until every large mesh asked for is built.
+    #[cfg(test)]
+    pub(crate) fn wait_for_meshes(&mut self, blobs: &Blobs) {
+        let mut built = Vec::new();
+        for (definition_id, mesh) in &self.large_meshes {
+            if let LargeMeshState::Building(receiver) = &mesh.state {
+                match receiver.recv() {
+                    Ok(sources) => built.push((*definition_id, sources)),
+                    Err(mpsc::RecvError) => {
+                        // As `receive_meshes`: a broken thread leaves the mesh undrawn.
+                        ketchup_rejection::log!(
+                            "the geometry of the large mesh {definition_id:?} could not be built"
+                        );
+                        built.push((*definition_id, Vec::new()));
+                    }
+                }
+            }
+        }
+        for (definition_id, sources) in built {
+            self.keep_large_mesh(definition_id, sources, blobs);
+        }
+    }
+
+    /// Keeps the geometries built from `sources` as `definition_id`'s.
+    fn keep_large_mesh(
+        &mut self,
+        definition_id: DefinitionId,
+        sources: Vec<GeometrySource>,
+        blobs: &Blobs,
+    ) -> Vec<(String, Arc<RenderGeometry>)> {
+        self.builds += 1;
+        let geometries = sources
+            .into_iter()
+            .map(|source| {
+                let geometry = self.geometry(source, blobs);
+                (geometry.fingerprint().to_owned(), geometry)
+            })
+            .collect::<Vec<_>>();
+        if let Some(mesh) = self.large_meshes.get_mut(&definition_id) {
+            mesh.state = LargeMeshState::Built(
+                geometries
+                    .iter()
+                    .map(|(fingerprint, _)| fingerprint.clone())
+                    .collect(),
+            );
+        }
+        geometries
+    }
+
+    /// The geometries of the large mesh `definition_id` of `snapshot`, built from `key`:
+    /// `None` while another thread builds them.
+    fn large_mesh_geometries(
+        &mut self,
+        (definition_id, key): (DefinitionId, LargeMeshKey),
+        snapshot: &Snapshot,
+        lines: &[[[f32; 3]; 2]],
+        blobs: &Blobs,
+    ) -> Option<Vec<(String, Arc<RenderGeometry>)>> {
+        if let Some(mesh) = self.large_meshes.get(&definition_id)
+            && mesh.key == key
+        {
+            match &mesh.state {
+                LargeMeshState::Building(_) => return None,
+                LargeMeshState::Built(fingerprints) => {
+                    let kept = fingerprints
+                        .iter()
+                        .map(|fingerprint| {
+                            let geometry = self.geometries.get(fingerprint)?;
+                            Some((fingerprint.clone(), Arc::clone(geometry)))
+                        })
+                        .collect::<Option<Vec<_>>>();
+                    if let Some(kept) = kept {
+                        self.hits += u64::try_from(kept.len()).unwrap_or(u64::MAX);
+                        return Some(kept);
+                    }
+                }
+            }
+        }
+        let (sender, receiver) = mpsc::channel();
+        let spawned = {
+            let snapshot = snapshot.clone();
+            let lines = lines.to_vec();
+            std::thread::Builder::new()
+                .name("ketchup-mesh-geometry".into())
+                .spawn(move || {
+                    sender.deliver(geometry_sources(
+                        &snapshot,
+                        &[],
+                        definition_id,
+                        &lines,
+                        None,
+                    ));
+                })
+        };
+        let building = spawned.is_ok();
+        self.large_meshes.insert(
+            definition_id,
+            LargeMesh {
+                key,
+                state: LargeMeshState::Building(receiver),
+            },
+        );
+        if let Err(error) = spawned {
+            ketchup_rejection::log!("a large mesh is built in the frame: {error}");
+        }
+        (!building).then(|| {
+            let sources = geometry_sources(snapshot, &[], definition_id, lines, None);
+            self.keep_large_mesh(definition_id, sources, blobs)
+        })
     }
 
     /// Takes the pictures decoded since; whether any was, so a plan drawn without them is
@@ -429,6 +652,13 @@ impl RenderGeometry {
         self.indices.len()
     }
 
+    /// The bytes of its face and edge vertex buffers.
+    #[cfg(test)]
+    pub(crate) fn vertex_bytes_on_gpu(&self) -> u64 {
+        byte_count(self.vertices.len(), RENDER_VERTEX_BYTES)
+            + byte_count(self.edge_vertices.len(), EDGE_VERTEX_BYTES)
+    }
+
     /// The blob of the picture its textured triangles show.
     #[must_use]
     pub fn picture_blob(&self) -> Option<&str> {
@@ -516,6 +746,7 @@ impl InstancedRenderPlan {
         cache: &mut DerivedRenderCache,
     ) -> Self {
         cache.receive_pictures();
+        cache.receive_meshes(blobs);
         let projection = CanonicalInteractionProjection::from_snapshot(snapshot);
         let colors = snapshot
             .scene_query()
@@ -555,7 +786,18 @@ impl InstancedRenderPlan {
                 let built = key
                     .as_ref()
                     .and_then(|key| cache.built_exact_geometries(definition_id, key));
+                let large_mesh = (cache.background_meshes && packages.is_empty())
+                    .then(|| LargeMeshKey::new(snapshot, definition_id, lines))
+                    .flatten();
                 if let Some(geometries) = built {
+                    entry.insert(geometries);
+                } else if let Some(key) = large_mesh {
+                    // Drawn from a later plan, once another thread has built it.
+                    let Some(geometries) =
+                        cache.large_mesh_geometries((definition_id, key), snapshot, lines, blobs)
+                    else {
+                        continue;
+                    };
                     entry.insert(geometries);
                 } else {
                     let sources =
@@ -627,6 +869,14 @@ impl InstancedRenderPlan {
                 .iter()
                 .all(|fingerprint| geometries.contains_key(fingerprint))
         });
+        cache
+            .large_meshes
+            .retain(|definition_id, mesh| match &mesh.state {
+                LargeMeshState::Building(_) => snapshot.definition(*definition_id).is_some(),
+                LargeMeshState::Built(fingerprints) => fingerprints
+                    .iter()
+                    .all(|fingerprint| geometries.contains_key(fingerprint)),
+            });
         let built = &cache.exact_definitions;
         cache.exact_edges.retain(|(package, _, _), _| {
             built
@@ -1362,16 +1612,25 @@ pub struct GpuRenderStats {
     pub instance_uploads: u64,
     pub draw_calls: u64,
     pub instances_drawn: u64,
+    /// Geometries whose vertices are still being written, a frame's budget at a time.
+    pub geometries_uploading: usize,
 }
 
 struct GpuGeometry {
-    vertex_buffer: wgpu::Buffer,
-    index_buffer: wgpu::Buffer,
-    index_count: u32,
-    edge_buffer: Option<wgpu::Buffer>,
-    edge_vertex_count: u32,
+    /// Face triangles and edge quads, each in buffers of whole triangles no larger
+    /// than the device allows: a scanned mesh of millions of triangles needs several.
+    faces: Vec<(wgpu::Buffer, u32)>,
+    edges: Vec<(wgpu::Buffer, u32)>,
     /// The blob of the picture it shows, a key of `GpuInstancedRenderer::pictures`.
     picture: Option<String>,
+    /// What is not yet written into `faces` and `edges`; drawn only once none is.
+    uploading: Option<PendingUpload>,
+}
+
+struct PendingUpload {
+    geometry: Arc<RenderGeometry>,
+    faces_written: usize,
+    edges_written: usize,
 }
 
 struct PreparedBatch {
@@ -1413,6 +1672,11 @@ pub struct GpuInstancedRenderer {
     /// All instances of the prepared plan, one range per batch.
     instance_buffer: Option<wgpu::Buffer>,
     prepared_plan: Option<u64>,
+    /// Vertex bytes written per prepared frame; the window's renderer spreads a
+    /// mesh of hundreds of megabytes over frames instead of freezing in one.
+    frame_upload_bytes: u64,
+    /// Asked for another frame while a geometry is still being written.
+    repaint: Option<eframe::egui::Context>,
     stats: GpuRenderStats,
 }
 
@@ -1717,8 +1981,19 @@ impl GpuInstancedRenderer {
             prepared: Vec::new(),
             instance_buffer: None,
             prepared_plan: None,
+            frame_upload_bytes: u64::MAX,
+            repaint: None,
             stats: GpuRenderStats::default(),
         }
+    }
+
+    /// Write at most `bytes` of new geometry per frame, asking `repaint` for the
+    /// frames that write the rest. Without it a geometry is written whole at once.
+    #[must_use]
+    pub fn with_frame_upload_budget(mut self, bytes: u64, repaint: eframe::egui::Context) -> Self {
+        self.frame_upload_bytes = bytes;
+        self.repaint = Some(repaint);
+        self
     }
 
     pub fn prepare(
@@ -1763,6 +2038,7 @@ impl GpuInstancedRenderer {
         if self.prepared_plan != Some(plan.id) {
             self.upload_plan(device, queue, plan);
         }
+        self.continue_uploads(queue);
         if viewport[2] > 0 && viewport[3] > 0 {
             let mut depth_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Ketchup scene depth preparation"),
@@ -1821,37 +2097,31 @@ impl GpuInstancedRenderer {
             if self.geometries.contains_key(&fingerprint) {
                 self.stats.geometry_cache_hits += 1;
             } else {
-                let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Ketchup derived geometry vertices"),
-                    contents: &vertex_bytes(&batch.geometry.vertices),
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
-                let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Ketchup derived geometry indices"),
-                    contents: &u32_bytes(&batch.geometry.indices),
-                    usage: wgpu::BufferUsages::INDEX,
-                });
-                let edges = &batch.geometry.edge_vertices;
-                let edge_buffer = (!edges.is_empty()).then(|| {
-                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("Ketchup derived geometry edges"),
-                        contents: &edge_vertex_bytes(edges),
-                        usage: wgpu::BufferUsages::VERTEX,
-                    })
-                });
                 self.geometries.insert(
                     fingerprint.clone(),
                     GpuGeometry {
-                        vertex_buffer,
-                        index_buffer,
-                        index_count: batch.geometry.indices.len() as u32,
-                        edge_buffer,
-                        edge_vertex_count: edges.len() as u32,
+                        faces: triangle_buffers(
+                            device,
+                            "Ketchup derived geometry vertices",
+                            batch.geometry.vertices.len(),
+                            RENDER_VERTEX_BYTES,
+                        ),
+                        edges: triangle_buffers(
+                            device,
+                            "Ketchup derived geometry edges",
+                            batch.geometry.edge_vertices.len(),
+                            EDGE_VERTEX_BYTES,
+                        ),
                         picture: batch
                             .geometry
                             .picture
                             .as_ref()
                             .map(|picture| picture.blob.clone()),
+                        uploading: Some(PendingUpload {
+                            geometry: Arc::clone(&batch.geometry),
+                            faces_written: 0,
+                            edges_written: 0,
+                        }),
                     },
                 );
                 self.stats.geometry_uploads += 1;
@@ -1889,22 +2159,79 @@ impl GpuInstancedRenderer {
         self.prepared_plan = Some(plan.id);
     }
 
+    /// Write the frame's budget of the vertices still missing on the GPU.
+    fn continue_uploads(&mut self, queue: &wgpu::Queue) {
+        let mut budget = self.frame_upload_bytes;
+        for geometry in self.geometries.values_mut() {
+            let GpuGeometry {
+                faces,
+                edges,
+                uploading,
+                ..
+            } = geometry;
+            let Some(pending) = uploading else {
+                continue;
+            };
+            write_vertices(
+                queue,
+                faces,
+                &pending.geometry.vertices,
+                &mut pending.faces_written,
+                RENDER_VERTEX_BYTES,
+                vertex_bytes,
+                &mut budget,
+            );
+            write_vertices(
+                queue,
+                edges,
+                &pending.geometry.edge_vertices,
+                &mut pending.edges_written,
+                EDGE_VERTEX_BYTES,
+                edge_vertex_bytes,
+                &mut budget,
+            );
+            if pending.faces_written == pending.geometry.vertices.len()
+                && pending.edges_written == pending.geometry.edge_vertices.len()
+            {
+                *uploading = None;
+            }
+        }
+        self.stats.geometries_uploading = self
+            .geometries
+            .values()
+            .filter(|geometry| geometry.uploading.is_some())
+            .count();
+        if self.stats.geometries_uploading > 0
+            && let Some(repaint) = &self.repaint
+        {
+            repaint.request_repaint();
+        }
+    }
+
+    /// The prepared batches whose geometry is wholly on the GPU.
+    fn drawable(&self) -> impl Iterator<Item = (&PreparedBatch, &GpuGeometry)> {
+        self.prepared.iter().filter_map(|prepared| {
+            let geometry = &self.geometries[&prepared.fingerprint];
+            geometry.uploading.is_none().then_some((prepared, geometry))
+        })
+    }
+
     fn draw_batches(&self, pass: &mut wgpu::RenderPass<'_>) {
         let Some(instance_buffer) = &self.instance_buffer else {
             return;
         };
         pass.set_vertex_buffer(1, instance_buffer.slice(..));
-        for prepared in &self.prepared {
-            let geometry = &self.geometries[&prepared.fingerprint];
+        for (prepared, geometry) in self.drawable() {
             let picture = geometry
                 .picture
                 .as_ref()
                 .and_then(|blob| self.pictures.get(blob))
                 .unwrap_or(&self.no_picture);
             pass.set_bind_group(1, picture, &[]);
-            pass.set_vertex_buffer(0, geometry.vertex_buffer.slice(..));
-            pass.set_index_buffer(geometry.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..geometry.index_count, 0, prepared.instances.clone());
+            for (buffer, count) in &geometry.faces {
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..*count, prepared.instances.clone());
+            }
         }
     }
 
@@ -1918,11 +2245,10 @@ impl GpuInstancedRenderer {
         };
         pass.set_pipeline(&self.edge_pipeline);
         pass.set_vertex_buffer(1, instance_buffer.slice(..));
-        for prepared in &self.prepared {
-            let geometry = &self.geometries[&prepared.fingerprint];
-            if let Some(edge_buffer) = &geometry.edge_buffer {
-                pass.set_vertex_buffer(0, edge_buffer.slice(..));
-                pass.draw(0..geometry.edge_vertex_count, prepared.instances.clone());
+        for (prepared, geometry) in self.drawable() {
+            for (buffer, count) in &geometry.edges {
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..*count, prepared.instances.clone());
             }
         }
     }
@@ -1930,10 +2256,12 @@ impl GpuInstancedRenderer {
     pub fn paint(&mut self, render_pass: &mut wgpu::RenderPass<'_>) {
         self.draw_scene(render_pass);
         if self.instance_buffer.is_some() {
-            for prepared in &self.prepared {
-                self.stats.draw_calls += 1;
-                self.stats.instances_drawn += u64::from(prepared.instances.len() as u32);
-            }
+            let drawn = self
+                .drawable()
+                .map(|(prepared, _)| count_u64(prepared.instances.len()))
+                .collect::<Vec<_>>();
+            self.stats.draw_calls += count_u64(drawn.len());
+            self.stats.instances_drawn += drawn.iter().sum::<u64>();
         }
     }
 
@@ -2028,33 +2356,43 @@ impl CallbackTrait for ScenePaintCallback {
     }
 }
 
+const RENDER_VERTEX_BYTES: u64 = 56;
+const EDGE_VERTEX_BYTES: u64 = 32;
+
+/// A count as a `u64`, saturating where a `usize` is wider.
+fn count_u64(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
+}
+
+/// The bytes of `count` items of `stride` bytes each.
+fn byte_count(count: usize, stride: u64) -> u64 {
+    count_u64(count).saturating_mul(stride)
+}
+
 fn vertex_bytes(vertices: &[RenderVertex]) -> Vec<u8> {
-    vertices
-        .iter()
-        .flat_map(|vertex| {
-            vertex
-                .position
-                .into_iter()
-                .chain(vertex.normal)
-                .chain(vertex.color)
-                .chain(vertex.picture)
-        })
-        .flat_map(f32::to_ne_bytes)
-        .collect()
+    let mut bytes = Vec::with_capacity(std::mem::size_of_val(vertices));
+    for vertex in vertices {
+        for value in vertex
+            .position
+            .iter()
+            .chain(&vertex.normal)
+            .chain(&vertex.color)
+            .chain(&vertex.picture)
+        {
+            bytes.extend_from_slice(&value.to_ne_bytes());
+        }
+    }
+    bytes
 }
 
 fn edge_vertex_bytes(vertices: &[EdgeVertex]) -> Vec<u8> {
-    vertices
-        .iter()
-        .flat_map(|vertex| {
-            vertex
-                .start
-                .into_iter()
-                .chain(vertex.end)
-                .chain(vertex.corner)
-        })
-        .flat_map(f32::to_ne_bytes)
-        .collect()
+    let mut bytes = Vec::with_capacity(std::mem::size_of_val(vertices));
+    for vertex in vertices {
+        for value in vertex.start.iter().chain(&vertex.end).chain(&vertex.corner) {
+            bytes.extend_from_slice(&value.to_ne_bytes());
+        }
+    }
+    bytes
 }
 
 fn instance_bytes(instances: &[RenderInstance]) -> Vec<u8> {
@@ -2104,6 +2442,60 @@ fn u32_bytes(values: &[u32]) -> Vec<u8> {
         .iter()
         .flat_map(|value| value.to_ne_bytes())
         .collect()
+}
+
+/// Empty vertex buffers for a triangle list of `count` vertices of `stride` bytes:
+/// whole triangles, no buffer larger than `device` allows, each with its vertex count.
+fn triangle_buffers(
+    device: &wgpu::Device,
+    label: &str,
+    count: usize,
+    stride: u64,
+) -> Vec<(wgpu::Buffer, u32)> {
+    let fitting = usize::try_from(device.limits().max_buffer_size / stride).unwrap_or(usize::MAX);
+    let per_buffer = (fitting / 3 * 3).max(3);
+    (0..count)
+        .step_by(per_buffer)
+        .map(|first| {
+            let vertices = per_buffer.min(count - first);
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: byte_count(vertices, stride),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            (buffer, u32::try_from(vertices).unwrap_or(u32::MAX))
+        })
+        .collect()
+}
+
+/// Write `vertices` past the `written` first into `buffers` (as [`triangle_buffers`]
+/// made them), as many as `budget` bytes allow, taking those bytes from it.
+fn write_vertices<T>(
+    queue: &wgpu::Queue,
+    buffers: &[(wgpu::Buffer, u32)],
+    vertices: &[T],
+    written: &mut usize,
+    stride: u64,
+    bytes: fn(&[T]) -> Vec<u8>,
+    budget: &mut u64,
+) {
+    let mut first = 0;
+    for (buffer, count) in buffers {
+        let end = first + usize::try_from(*count).unwrap_or(usize::MAX);
+        while *written < end {
+            let affordable = usize::try_from(*budget / stride).unwrap_or(usize::MAX);
+            if affordable == 0 {
+                return;
+            }
+            let take = affordable.min(end - *written);
+            let offset = byte_count(*written - first, stride);
+            queue.write_buffer(buffer, offset, &bytes(&vertices[*written..*written + take]));
+            *written += take;
+            *budget -= byte_count(take, stride);
+        }
+        first = end;
+    }
 }
 
 const INSTANCED_SHADER: &str = r#"

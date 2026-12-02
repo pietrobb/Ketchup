@@ -5,6 +5,7 @@ use ketchup_model::import::{
 };
 use ketchup_model::persistence;
 use ketchup_model::testing::with_document_id;
+use ketchup_tolerance::limits;
 use serde_json::json;
 
 fn shared_tetrahedron_scene() -> Vec<u8> {
@@ -247,19 +248,24 @@ fn sketchup_scene_parser_reports_bounded_quota_failures() {
         Err(SketchupSceneImportError::TooManyDefinitions)
     ));
 
-    let mut value: serde_json::Value = serde_json::from_slice(&source).unwrap();
-    value["definitions"][0]["vertices"] =
-        serde_json::to_value(vec![[0.0_f64; 3]; 100_001]).unwrap();
+    // One past the mesh limit, written as text: a JSON value of millions of
+    // entries would take gigabytes.
+    let one_past = |field: &str, entry: &str, limit: usize| {
+        let mut value: serde_json::Value = serde_json::from_slice(&source).unwrap();
+        value["definitions"][0][field] = json!("ENTRIES");
+        let entries = format!("[{}]", vec![entry; limit + 1].join(","));
+        serde_json::to_string(&value)
+            .unwrap()
+            .replace("\"ENTRIES\"", &entries)
+    };
     assert!(matches!(
-        inspect_sketchup_scene(&serde_json::to_vec(&value).unwrap()),
+        inspect_sketchup_scene(
+            one_past("vertices", "[0.0,0.0,0.0]", limits::MESH_VERTICES).as_bytes()
+        ),
         Err(SketchupSceneImportError::TooManyVertices)
     ));
-
-    let mut value: serde_json::Value = serde_json::from_slice(&source).unwrap();
-    value["definitions"][0]["triangles"] =
-        serde_json::to_value(vec![[0_u32, 1, 2]; 200_001]).unwrap();
     assert!(matches!(
-        inspect_sketchup_scene(&serde_json::to_vec(&value).unwrap()),
+        inspect_sketchup_scene(one_past("triangles", "[0,1,2]", limits::MESH_TRIANGLES).as_bytes()),
         Err(SketchupSceneImportError::TooManyTriangles)
     ));
 }

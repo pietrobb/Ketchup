@@ -690,8 +690,8 @@ fn prepare_requests(
             }
             Ok(None) => coverage.push(ProducerCoverage {
                 key,
-                render: EvidenceStatus::not_evaluated("unsupported producer"),
-                topology: EvidenceStatus::not_evaluated("unsupported producer"),
+                render: EvidenceStatus::not_evaluated(UNSUPPORTED_PRODUCER),
+                topology: EvidenceStatus::not_evaluated(UNSUPPORTED_PRODUCER),
             }),
             Err(error) => {
                 let reason = error.to_string();
