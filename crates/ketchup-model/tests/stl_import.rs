@@ -1,4 +1,4 @@
-use ketchup_model::document::{DocumentStore, FeatureKind, MeshAuthority};
+use ketchup_model::document::{DocumentStore, FeatureKind, MeshAuthority, ProposalCommitError};
 use ketchup_model::import::{
     ImportFormat, ImportLengthUnit, ImportUnitAuthority, ImportUnitDecision, StlImportError,
     StlImportPlanError, parse_stl, plan_stl_import,
@@ -284,4 +284,50 @@ fn stl_plan_is_one_reviewed_persistent_undoable_transaction() {
         document.redo().unwrap().canonical_digest(),
         committed_digest
     );
+}
+
+#[test]
+fn stl_proposal_staged_on_a_thread_publishes_as_a_direct_commit_only_on_an_unchanged_store() {
+    let source = binary_tetrahedron();
+    let mut document = DocumentStore::new();
+    let batch = plan_stl_import(
+        &document.current(),
+        &source,
+        "tetrahedron.stl",
+        millimetres(),
+    )
+    .unwrap();
+    let proposal = document.prepare_proposal(batch).unwrap();
+    let mut direct = document.fork_for_planning();
+    let mut changed = document.fork_for_planning();
+    direct.commit_verified_proposal(&proposal).unwrap();
+
+    let stage = document.proposal_stage();
+    assert_eq!(
+        stage.current().canonical_digest(),
+        document.current().canonical_digest()
+    );
+    let staged = std::thread::scope(|scope| scope.spawn(|| stage.commit(&proposal)).join())
+        .unwrap()
+        .unwrap();
+    let epoch = document.mutation_epoch();
+    document.publish_staged_proposal(staged).unwrap();
+    assert_ne!(document.mutation_epoch(), epoch);
+    assert_eq!(document.history_digest(), direct.history_digest());
+    assert_eq!(
+        document.current().canonical_digest(),
+        direct.current().canonical_digest()
+    );
+    assert_eq!(document.visible_undo_steps(), 1);
+
+    // An edit between staging and publishing makes the staged revision stale.
+    let staged = changed.proposal_stage().commit(&proposal).unwrap();
+    changed.commit_verified_proposal(&proposal).unwrap();
+    let history = changed.history_digest();
+    assert!(matches!(
+        changed.publish_staged_proposal(staged),
+        Err(ProposalCommitError::Stale(_))
+    ));
+    assert_eq!(changed.history_digest(), history);
+    assert_eq!(changed.visible_undo_steps(), 1);
 }

@@ -113,6 +113,10 @@ pub(crate) mod spaces_ui;
 mod spaces_ui_tests;
 pub(crate) mod stale_ai_clients;
 mod startup_arguments;
+pub(crate) mod stl_import_activity;
+#[cfg(test)]
+#[path = "app/stl_import_activity_tests.rs"]
+mod stl_import_activity_tests;
 mod storey_table;
 mod structure;
 #[cfg(test)]
@@ -163,6 +167,7 @@ mod viewer_settings_tests;
 mod viewer_workflow_tests;
 mod viewport;
 mod viewport_paint;
+pub(crate) mod work_recovery_activity;
 mod workshop_export;
 pub(crate) mod written_drawings;
 

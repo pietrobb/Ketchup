@@ -581,13 +581,14 @@ impl KetchupApp {
 
     pub(crate) fn complete_mutation_with_publication<T, P, E>(
         &mut self,
+        checkpoint: super::work_recovery_activity::Checkpoint,
         mutate: impl FnOnce(&mut DocumentStore) -> Result<(T, P), E>,
         publish: impl FnOnce(&mut Self, P),
     ) -> Result<T, WorkRecoveryMutationError<E>> {
         self.exact.mutation_readiness = MutationReadiness::Pending;
         let owned_before =
             (self.document.current_rule_program().is_some()).then(|| self.document.current());
-        let result = self.mutate_document_with_work_recovery(mutate);
+        let result = self.mutate_document_with_work_recovery(checkpoint, mutate);
         match result {
             Ok(((value, publication), publication_error)) => {
                 if let Some(before) = owned_before

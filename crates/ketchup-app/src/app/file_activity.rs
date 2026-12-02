@@ -20,6 +20,9 @@ pub(crate) struct FileActivity {
     pub(crate) presentation_dialog: Option<super::presentation_dialog::PresentationDialog>,
     pub(super) dwg_reading: Option<super::dwg_import::DwgReadTask>,
     pub(super) exact_import_reading: Option<super::exact_import_activity::ExactImportReadTask>,
+    pub(super) stl_reviewing: Option<super::stl_import_activity::StlReviewTask>,
+    pub(super) stl_importing: Option<super::stl_import_activity::StlImportTask>,
+    pub(super) checkpointing: Option<super::work_recovery_activity::CheckpointTask>,
     pub(crate) underlay: super::underlay::UnderlayImport,
 }
 
@@ -212,6 +215,8 @@ impl KetchupApp {
             || self.file.activity.presentation_export.is_some()
             || self.file.activity.dwg_reading.is_some()
             || self.file.activity.exact_import_reading.is_some()
+            || self.file.activity.stl_reviewing.is_some()
+            || self.file.activity.stl_importing.is_some()
             || self.file.activity.underlay.reading.is_some()
             || self.file.activity.underlay.exporting.is_some()
         {
@@ -280,6 +285,10 @@ impl KetchupApp {
             task.command()
         } else if let Some(task) = &self.file.activity.exact_import_reading {
             task.command()
+        } else if self.file.activity.stl_reviewing.is_some()
+            || self.file.activity.stl_importing.is_some()
+        {
+            AppCommand::ImportMeshStl
         } else if self.file.activity.underlay.reading.is_some() {
             if self.file.activity.underlay.revision_of.is_some() {
                 AppCommand::CompareUnderlayRevision
@@ -349,6 +358,8 @@ impl KetchupApp {
             self.file.activity.opening = None;
             self.cancel_dwg_read();
             self.cancel_exact_import_read();
+            self.cancel_stl_review();
+            self.cancel_stl_import();
             self.cancel_underlay_read();
             self.cancel_underlay_export();
             self.defer_close_until_saved(context);
@@ -386,6 +397,8 @@ impl KetchupApp {
             self.file.activity.opening = None;
             self.cancel_dwg_read();
             self.cancel_exact_import_read();
+            self.cancel_stl_review();
+            self.cancel_stl_import();
             self.cancel_underlay_read();
             self.cancel_underlay_export();
             self.cancel_save_preparation();
@@ -431,6 +444,14 @@ impl KetchupApp {
         }
         if self.file.activity.exact_import_reading.is_some() {
             self.poll_exact_import_read(context);
+            return;
+        }
+        if self.file.activity.stl_reviewing.is_some() {
+            self.poll_stl_review(context);
+            return;
+        }
+        if self.file.activity.stl_importing.is_some() {
+            self.poll_stl_import(context);
             return;
         }
         if self.file.activity.underlay.reading.is_some() {
