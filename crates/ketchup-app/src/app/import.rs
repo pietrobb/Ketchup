@@ -3,6 +3,7 @@
 use crate::app::dwg_import::drawing_dxf;
 #[cfg(test)]
 use crate::app::exact_import_activity::{ExactImportEvidence, inspect_exact_import};
+use crate::app::stl_import_activity;
 use crate::*;
 use ketchup_model::import::{inspect_sketchup_scene, plan_sketchup_scene_import};
 
@@ -26,6 +27,9 @@ impl KetchupApp {
         if let Some(pending) = self.modal.get_mut::<glb_import_ui::PendingGlbImport>() {
             pending.invalidated = true;
         }
+        if let Some(task) = &mut self.file.activity.stl_importing {
+            task.invalidated = true;
+        }
     }
 
     pub(crate) fn choose_stl_import_path(&mut self) -> Option<PathBuf> {
@@ -41,41 +45,7 @@ impl KetchupApp {
         &self,
         source: ImportSourcePlan<ImportLengthUnit>,
     ) -> Result<StlImportPreviewPlan, ImportError> {
-        let units = ImportUnitDecision::new(source.unit, ImportUnitAuthority::UserDeclared);
-        let review =
-            bounded_parser::run_bounded_parser(source.format, || parse_stl(&source.source, units))
-                .map_err(|error| source.failed(error))?
-                .map_err(|error| source.failed(error))?;
-        self.stl_import_preview_plan_from(source, review)
-    }
-
-    /// The review of `source` from the `review` already parsed from its bytes.
-    fn stl_import_preview_plan_from(
-        &self,
-        source: ImportSourcePlan<ImportLengthUnit>,
-        review: ParsedStlMesh,
-    ) -> Result<StlImportPreviewPlan, ImportError> {
-        let snapshot = self.document.current();
-        let source_name = source.verify_seal(&snapshot)?;
-        let units = ImportUnitDecision::new(source.unit, ImportUnitAuthority::UserDeclared);
-        let batch = plan_parsed_stl_import(
-            &snapshot,
-            review.clone(),
-            source.source_sha256,
-            source.source_byte_len,
-            source_name,
-            units,
-        )
-        .map_err(|error| source.failed(error))?;
-        let proposal = self
-            .document
-            .prepare_proposal_with_context(batch, ProposalContext::canonical_preview())
-            .map_err(|error| source.failed(error))?;
-        Ok(StlImportPreviewPlan {
-            source,
-            review,
-            proposal,
-        })
+        stl_import_activity::review_stl_source(&self.document.current(), source)
     }
 
     pub(crate) fn import_stl_from(
@@ -90,24 +60,8 @@ impl KetchupApp {
             if pending.review_error.is_some() {
                 return Err(source.error(ImportFailure::ReviewIncomplete));
             }
-            // The sealed bytes are the reviewed ones and their parsed mesh stands, so the
-            // file is neither read nor parsed again. The proposal must carry exactly the batch
-            // planned from that mesh; the commit verifies it against the current document.
-            let snapshot = self.document.current();
-            let source_name = source.verify_seal(&snapshot)?;
-            let units = ImportUnitDecision::new(source.unit, ImportUnitAuthority::UserDeclared);
-            let batch = plan_parsed_stl_import(
-                &snapshot,
-                pending.plan.review.clone(),
-                source.source_sha256,
-                source.source_byte_len,
-                source_name,
-                units,
-            )
-            .map_err(|error| source.failed(error))?;
-            if pending.plan.proposal.batch() != &batch {
-                return Err(source.error(ImportFailure::ReviewChanged));
-            }
+            // The commit verifies the proposal against the current document.
+            stl_import_activity::check_reviewed_stl_batch(&self.document.current(), &pending.plan)?;
             self.commit_verified_proposal_with_work_recovery(&pending.plan.proposal)
                 .map_err(|error| source.failed(error))?;
             Ok(())
@@ -560,18 +514,7 @@ impl KetchupApp {
             })
         });
         if let Some(source) = updated_source {
-            let result = self.prepare_stl_import_preview_plan(source);
-            let pending = self
-                .modal
-                .get_mut::<PendingStlImport>()
-                .expect("the STL review window still has a pending import");
-            match result {
-                Ok(plan) => {
-                    pending.plan = plan;
-                    pending.review_error = None;
-                }
-                Err(error) => pending.review_error = Some(error.to_string()),
-            }
+            self.start_stl_unit_review(source);
         }
         if cancel {
             self.modal.close::<PendingStlImport>();
@@ -581,10 +524,7 @@ impl KetchupApp {
                 .modal
                 .remove::<PendingStlImport>()
                 .expect("the STL review window has a pending import");
-            if let Err(error) = self.import_stl_from(&pending) {
-                // The import has shown the refusal; logged with its cause (TST-140).
-                ketchup_rejection::log!("STL import refused: {error}");
-            }
+            self.start_stl_import(pending);
         }
     }
 

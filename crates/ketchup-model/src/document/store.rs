@@ -2070,42 +2070,8 @@ impl DocumentStore {
         context: ProposalContext,
         validate_drawing_sources: bool,
     ) -> Result<Proposal, ProposalPrepareError> {
-        validate_confirmation_requirement(&context)?;
-        let snapshot = self.current();
-        let authoritative_dependencies = authoritative_dependencies(&snapshot, &batch);
-        let authoritative_writes = authoritative_writes(&snapshot, &batch);
-        let cost = ProposalCost {
-            commands: batch.commands.len(),
-            read_dependencies: authoritative_dependencies.len(),
-            write_targets: authoritative_writes.len(),
-        };
-        validate_proposal_budget(context.requested_budget, cost)?;
-        let (authoritative_diff, intended_result_digest) = proposal_candidate_with_validation(
-            &snapshot,
-            &batch,
-            &authoritative_writes,
-            context.goal.clone(),
-            validate_drawing_sources,
-        )?;
-        Ok(Proposal {
-            document_id: snapshot.document_id(),
-            provenance_revision: snapshot.revision_id,
-            provenance_digest: snapshot.canonical_digest(),
-            command_digest: batch.digest(),
-            dependency_digest: dependency_digest(&snapshot, &authoritative_dependencies),
-            authoritative_dependencies,
-            authoritative_writes,
-            authoritative_diff,
-            intended_result_digest,
-            principal: context.principal,
-            goal: context.goal,
-            assumptions: context.assumptions,
-            risk: context.risk,
-            confirmation: context.confirmation,
-            requested_budget: context.requested_budget,
-            cost,
-            batch,
-        })
+        self.current()
+            .prepare_proposal_with_validation(batch, context, validate_drawing_sources)
     }
 
     pub fn prepare_high_risk_side_effect(
@@ -2371,6 +2337,143 @@ impl DocumentStore {
             command_digest: proposal.command_digest.clone(),
             result_digest: actual_result_digest,
             verified_writes: proposal.authoritative_writes.clone(),
+        })
+    }
+
+    /// A planning fork of this store to commit a proposal on, on a thread
+    /// (#2999 LM-6): verifying and building 2.6 million triangles takes over a
+    /// second the window should not freeze for.
+    #[must_use]
+    pub fn proposal_stage(&self) -> ProposalStage {
+        ProposalStage {
+            fork: self.fork_for_planning(),
+            base: Arc::clone(&self.revisions[self.cursor]),
+            base_epoch: self.mutation_epoch,
+        }
+    }
+
+    /// Makes the revision `staged` built current, as
+    /// [`Self::commit_verified_proposal`] would have, if this store has not
+    /// changed since its [`Self::proposal_stage`].
+    ///
+    /// # Errors
+    /// [`ProposalCommitError::Stale`]: the store changed; commit the proposal
+    /// here instead, which verifies it against the store as it is now.
+    pub fn publish_staged_proposal(
+        &mut self,
+        staged: StagedProposalCommit,
+    ) -> Result<VerifiedProposalCommit, ProposalCommitError> {
+        let current = &self.revisions[self.cursor];
+        // Evidence an exact result binds replaces the current revision without
+        // a new epoch, so the revision itself must be the one the fork started from.
+        if self.mutation_epoch != staged.base_epoch || !Arc::ptr_eq(current, &staged.base) {
+            return Err(ProposalCommitError::Stale(ProposalValidity::Stale {
+                provenance_revision: staged.base.id,
+                current_revision: current.id,
+            }));
+        }
+        self.mutation_epoch = Self::fresh_mutation_epoch();
+        self.push_revision(Arc::clone(&staged.committed.revision));
+        self.next_revision_id = staged.next_revision_id;
+        Ok(staged.committed)
+    }
+}
+
+/// A planning fork of a store with the revision it started from: what
+/// [`DocumentStore::proposal_stage`] hands to a thread.
+pub struct ProposalStage {
+    fork: DocumentStore,
+    base: Arc<Revision>,
+    base_epoch: u64,
+}
+
+impl ProposalStage {
+    #[must_use]
+    pub fn current(&self) -> Snapshot {
+        self.fork.current()
+    }
+
+    /// [`DocumentStore::commit_verified_proposal`] on the fork.
+    ///
+    /// # Errors
+    /// As [`DocumentStore::commit_verified_proposal`].
+    pub fn commit(
+        mut self,
+        proposal: &Proposal,
+    ) -> Result<StagedProposalCommit, ProposalCommitError> {
+        let committed = self.fork.commit_verified_proposal(proposal)?;
+        // Hashing a large mesh here keeps it off the thread that publishes the revision.
+        committed.revision.snapshot().precompute_canonical_digest();
+        Ok(StagedProposalCommit {
+            base: self.base,
+            base_epoch: self.base_epoch,
+            next_revision_id: self.fork.next_revision_id,
+            committed,
+        })
+    }
+}
+
+/// A proposal verified and built on a [`ProposalStage`], for
+/// [`DocumentStore::publish_staged_proposal`].
+pub struct StagedProposalCommit {
+    base: Arc<Revision>,
+    base_epoch: u64,
+    next_revision_id: u64,
+    committed: VerifiedProposalCommit,
+}
+
+impl Snapshot {
+    /// The proposal of `batch` against this snapshot, exactly as
+    /// [`DocumentStore::prepare_proposal_with_context`] prepares it against the
+    /// current one. It needs no store, so a large import is prepared on a thread.
+    pub fn prepare_proposal_with_context(
+        &self,
+        batch: CommandBatch,
+        context: ProposalContext,
+    ) -> Result<Proposal, ProposalPrepareError> {
+        self.prepare_proposal_with_validation(batch, context, true)
+    }
+
+    fn prepare_proposal_with_validation(
+        &self,
+        batch: CommandBatch,
+        context: ProposalContext,
+        validate_drawing_sources: bool,
+    ) -> Result<Proposal, ProposalPrepareError> {
+        validate_confirmation_requirement(&context)?;
+        let authoritative_dependencies = authoritative_dependencies(self, &batch);
+        let authoritative_writes = authoritative_writes(self, &batch);
+        let cost = ProposalCost {
+            commands: batch.commands.len(),
+            read_dependencies: authoritative_dependencies.len(),
+            write_targets: authoritative_writes.len(),
+        };
+        validate_proposal_budget(context.requested_budget, cost)?;
+        let (authoritative_diff, intended_result_digest) = proposal_candidate_with_validation(
+            self,
+            &batch,
+            &authoritative_writes,
+            context.goal.clone(),
+            validate_drawing_sources,
+        )?;
+        Ok(Proposal {
+            document_id: self.document_id(),
+            provenance_revision: self.revision_id,
+            provenance_digest: self.canonical_digest(),
+            command_digest: batch.digest(),
+            dependency_digest: dependency_digest(self, &authoritative_dependencies),
+            authoritative_dependencies,
+            authoritative_writes,
+            authoritative_diff,
+            intended_result_digest,
+            principal: context.principal,
+            goal: context.goal,
+            assumptions: context.assumptions,
+            risk: context.risk,
+            confirmation: context.confirmation,
+            requested_budget: context.requested_budget,
+            cost,
+            batch,
         })
     }
 }

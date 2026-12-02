@@ -382,6 +382,15 @@ impl Snapshot {
             .clone()
     }
 
+    /// Computes and caches [`Self::canonical_digest`] now, so a later caller on
+    /// another thread does not pay for hashing a large model.
+    pub fn precompute_canonical_digest(&self) {
+        self.product
+            .canonical_digest
+            .0
+            .get_or_init(|| digest_snapshot(self));
+    }
+
     /// Whether `value` is a digest as [`Self::canonical_digest`] writes it: one 64-bit
     /// hash as sixteen lower-case hex digits.
     #[must_use]

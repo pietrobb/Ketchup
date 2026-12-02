@@ -1081,6 +1081,7 @@ impl KetchupApp {
         let mut exact_results = self.exact.results.clone();
         let mut topology_results = self.exact.topology_results.clone();
         self.complete_mutation_with_publication(
+            super::work_recovery_activity::Checkpoint::WithEdit,
             move |document| {
                 let value = mutate(document, &mut exact_results, &mut topology_results)?;
                 Ok((value, (exact_results, topology_results)))
