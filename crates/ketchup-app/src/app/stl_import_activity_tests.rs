@@ -349,3 +349,183 @@ fn an_stl_review_prepared_across_an_edit_is_refused() {
         harness.state().digest
     );
 }
+
+/// A closed torus of `major` × `minor` quads as a binary STL, wound outwards:
+/// 1150 × 1145 gives the 2.6M triangles and 1.3M vertices of the reference scan.
+fn perf_write_torus_stl(path: &std::path::Path, major: u32, minor: u32) {
+    use std::io::Write as _;
+    let point = |i: u32, j: u32| {
+        let u = std::f64::consts::TAU * f64::from(i % major) / f64::from(major);
+        let v = std::f64::consts::TAU * f64::from(j % minor) / f64::from(minor);
+        let ring = 100.0 + 40.0 * v.cos();
+        [ring * u.cos(), ring * u.sin(), 40.0 * v.sin()].map(|c| c as f32)
+    };
+    let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+    out.write_all(&[0; 80]).unwrap();
+    out.write_all(&(2 * major * minor).to_le_bytes()).unwrap();
+    for i in 0..major {
+        for j in 0..minor {
+            let (a, b, c, d) = (
+                point(i, j),
+                point(i + 1, j),
+                point(i + 1, j + 1),
+                point(i, j + 1),
+            );
+            for triangle in [[a, b, c], [a, c, d]] {
+                out.write_all(&[0; 12]).unwrap();
+                for corner in triangle {
+                    for coordinate in corner {
+                        out.write_all(&coordinate.to_le_bytes()).unwrap();
+                    }
+                }
+                out.write_all(&[0; 2]).unwrap();
+            }
+        }
+    }
+    out.flush().unwrap();
+}
+
+/// No frame of a 2.6M-triangle STL import into a saved document reaches the
+/// frame budget: the review, two unit changes and Import (clicked through
+/// AccessKit, so their work starts inside a frame as in the app), the 60 MB
+/// work-recovery copy and drawing the result. `KETCHUP_PERF_STL` swaps the
+/// generated torus for another file, such as the reference scan.
+#[test]
+#[ignore = "perf: release timing budget, runs nightly"]
+fn perf_a_large_stl_import_never_stalls_a_frame() {
+    use egui::accesskit::Role;
+    use std::time::Instant;
+    type Shell = egui_kittest::Harness<'static, KetchupApp>;
+    let directory = tempfile::tempdir().unwrap();
+    let path = std::env::var_os("KETCHUP_PERF_STL").map_or_else(
+        || {
+            let path = directory.path().join("torus.stl");
+            perf_write_torus_stl(&path, 1150, 1145);
+            path
+        },
+        PathBuf::from,
+    );
+    let budget = ketchup_test_env::perf_budget(Duration::from_millis(100));
+    let mut app = KetchupApp::new();
+    app.document = DocumentStore::new();
+    app.enable_headless_instanced_scene();
+    let mut harness = shell(app);
+    harness.step();
+    let saved = directory.path().join("saved.ketchup");
+    assert!(harness.state_mut().save_document_to(&saved), "save failed");
+    harness.step();
+
+    // Each phase's first frame handles the click that starts it.
+    let mut slowest_frames: Vec<(String, Duration)> = Vec::new();
+    let mut phase = |harness: &mut Shell,
+                     name: &str,
+                     action: Box<dyn FnOnce(&mut Shell)>,
+                     done: &dyn Fn(&KetchupApp) -> bool| {
+        let started = Instant::now();
+        let mark = Instant::now();
+        action(harness);
+        harness.step();
+        let mut slowest = mark.elapsed();
+        while !done(harness.state()) {
+            assert!(
+                started.elapsed() < Duration::from_secs(300),
+                "{name} did not end"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+            let mark = Instant::now();
+            harness.step();
+            slowest = slowest.max(mark.elapsed());
+        }
+        eprintln!("{name}: {:?}, slowest frame {slowest:?}", started.elapsed());
+        slowest_frames.push((name.to_owned(), slowest));
+    };
+
+    let review_path = path.clone();
+    phase(
+        &mut harness,
+        "review",
+        Box::new(move |harness| {
+            let context = harness.ctx.clone();
+            let app = harness.state_mut();
+            app.file.activity.context = Some(context);
+            app.start_stl_import_review(review_path);
+        }),
+        &|app: &KetchupApp| app.file.activity.stl_reviewing.is_none(),
+    );
+    assert!(
+        harness.state().modal.get::<PendingStlImport>().is_some(),
+        "{}",
+        harness.state().action_digest()
+    );
+    harness.step();
+    for (unit, key) in [
+        (ImportLengthUnit::Centimetre, "unit-centimetre"),
+        (ImportLengthUnit::Millimetre, "unit-millimetre"),
+    ] {
+        let label = harness.state().catalog.text(key);
+        phase(
+            &mut harness,
+            &format!("unit {unit:?}"),
+            Box::new(move |harness| {
+                harness
+                    .get_by_role_and_label(Role::RadioButton, &label)
+                    .click();
+            }),
+            &|app: &KetchupApp| app.file.activity.stl_reviewing.is_none(),
+        );
+        let reviewed = harness
+            .state()
+            .modal
+            .get::<PendingStlImport>()
+            .expect("review open");
+        assert_eq!(reviewed.plan.source.unit, unit);
+        assert!(reviewed.review_error.is_none());
+        harness.step();
+    }
+    let receipts = harness.state().import_receipt_count();
+    let confirm = harness.state().catalog.text("dialog-import-stl-confirm");
+    phase(
+        &mut harness,
+        "import",
+        Box::new(move |harness| {
+            harness
+                .get_by_role_and_label(Role::Button, &confirm)
+                .click();
+        }),
+        &|app: &KetchupApp| {
+            app.file.activity.stl_importing.is_none()
+                && app.modal.get::<PendingStlImport>().is_none()
+        },
+    );
+    assert_eq!(
+        harness.state().import_receipt_count(),
+        receipts + 1,
+        "{}",
+        harness.state().action_digest()
+    );
+    phase(
+        &mut harness,
+        "work-recovery copy",
+        Box::new(|_| {}),
+        &|app: &KetchupApp| app.file.activity.checkpointing.is_none(),
+    );
+    assert!(
+        ketchup_model::persistence::work_recovery_path(&saved).exists(),
+        "no work-recovery copy"
+    );
+    phase(
+        &mut harness,
+        "draw",
+        Box::new(|harness| harness.state_mut().dispatch_command(AppCommand::ZoomFit)),
+        &|app: &KetchupApp| app.instanced_scene_triangle_count() > 0,
+    );
+    let overall = slowest_frames
+        .iter()
+        .map(|(_, frame)| *frame)
+        .max()
+        .unwrap();
+    assert!(
+        overall < budget,
+        "a frame took {overall:?} (budget {budget:?}): {slowest_frames:?}"
+    );
+}
