@@ -795,7 +795,9 @@ fn glb_of_more_groups_than_one_edit_imports_in_one_undo_step() {
 
 #[test]
 fn glb_placing_more_triangles_than_an_export_writes_is_refused() {
-    let primitives = 64;
+    // Enough mesh parts per group that the groups crossing the triangle limit stay far
+    // under the node limit, which would otherwise refuse the scene first.
+    let primitives = 512;
     let placed_per_group = primitives * inspect_glb(&sample_glb()).unwrap().triangle_count();
     let groups = limits::EXPORT_TRIANGLES / placed_per_group + 1;
     let error = inspect_glb(&grouped_scene(groups, primitives)).unwrap_err();
