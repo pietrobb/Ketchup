@@ -388,8 +388,7 @@ fn perf_write_torus_stl(path: &std::path::Path, major: u32, minor: u32) {
 /// No frame of a 2.6M-triangle STL import into a saved document reaches the
 /// frame budget: the review, two unit changes and Import (clicked through
 /// AccessKit, so their work starts inside a frame as in the app), the 60 MB
-/// work-recovery copy and drawing the result. `KETCHUP_PERF_STL` swaps the
-/// generated torus for another file, such as the reference scan.
+/// work-recovery copy and drawing the result.
 #[test]
 #[ignore = "perf: release timing budget, runs nightly"]
 fn perf_a_large_stl_import_never_stalls_a_frame() {
@@ -397,14 +396,8 @@ fn perf_a_large_stl_import_never_stalls_a_frame() {
     use std::time::Instant;
     type Shell = egui_kittest::Harness<'static, KetchupApp>;
     let directory = tempfile::tempdir().unwrap();
-    let path = std::env::var_os("KETCHUP_PERF_STL").map_or_else(
-        || {
-            let path = directory.path().join("torus.stl");
-            perf_write_torus_stl(&path, 1150, 1145);
-            path
-        },
-        PathBuf::from,
-    );
+    let path = directory.path().join("torus.stl");
+    perf_write_torus_stl(&path, 1150, 1145);
     let budget = ketchup_test_env::perf_budget(Duration::from_millis(100));
     let mut app = KetchupApp::new();
     app.document = DocumentStore::new();
