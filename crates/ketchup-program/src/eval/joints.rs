@@ -388,6 +388,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         #[starlark(require = named, default = false)] bearing: bool,
         #[starlark(require = named)] rating: Option<Value<'v>>,
         #[starlark(require = named)] hardware: Option<Value<'v>>,
+        #[starlark(require = named)] axis: Option<Value<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<NoneType> {
         // An empty kind fastened like a screw (review 2026-11-06 P3).
@@ -416,7 +417,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         if let Some(motion) = given(motion) {
             if bearing
                 || !hardware.is_empty()
-                || [fasteners, fastener, volume, max_gap, links]
+                || [fasteners, fastener, volume, max_gap, links, axis]
                     .into_iter()
                     .any(|v| given(v).is_some())
             {
@@ -441,9 +442,29 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
                 "joint {name:?}: position requires motion=slide(...) or rotate_motion(...)"
             );
         }
+        let slide_axis = given(axis)
+            .map(|axis| {
+                if crate::joint_kind::fastening(kind) != crate::model::JointFastening::Slides {
+                    anyhow::bail!(
+                        "joint {name:?}: axis= is the travel of sliding hardware (kind=\"drawer slide\", \"runner\", \"výsuv\", \"Auszug\"), not of kind {kind:?}"
+                    );
+                }
+                let axis = numbers::<3>(axis, heap, "axis")?;
+                if axis.iter().all(|c| *c == 0.0) || axis.iter().any(|c| !c.is_finite()) {
+                    anyhow::bail!("joint {name:?}: axis must be a finite, non-zero (x, y, z)");
+                }
+                Ok(axis)
+            })
+            .transpose()?;
         let max_gap = given(max_gap).map_or(Ok(0.0), |gap| number(gap, "max_gap"))?;
         if max_gap < 0.0 {
             anyhow::bail!("max_gap must not be negative");
+        }
+        if max_gap > ketchup_tolerance::MAX_JOINT_GAP_MM {
+            anyhow::bail!(
+                "joint {name:?}: max_gap {max_gap} mm is wider than any joint joins across ({} mm); move the parts together, or model the connector between them as a part",
+                ketchup_tolerance::MAX_JOINT_GAP_MM
+            );
         }
         let fasteners = match given(fasteners) {
             None => Vec::new(),
@@ -486,6 +507,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
             bearing,
             rating,
             hardware,
+            slide_axis,
         });
         Ok(NoneType)
     }

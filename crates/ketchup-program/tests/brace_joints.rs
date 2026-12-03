@@ -132,6 +132,78 @@ joint(\"hanger {x}\", \"column {x}\", kind = \"screw\", fasteners = [({}, 140, 2
     }
 }
 
+/// R1202ac §4: a hanger fixed to its column by a drawer runner braced the beam
+/// as if screwed: runners fastened for statics too. A runner lets its part
+/// slide, so it braces nothing.
+#[test]
+fn a_runner_braces_nothing() {
+    let on_runners = beam_with(
+        |x| {
+            format!(
+                "box(\"hanger {x}\", (50, 100, 600), at = ({x}, 80, 2300), material = \"GL24h\", tags = [\"hanger\"])
+box(\"column {x}\", (200, 200, 2900), at = ({}, 100, 0), material = \"GL24h\", grounded = True)
+joint(\"hanger {x}\", \"beam\", kind = \"screw\")
+joint(\"hanger {x}\", \"column {x}\", kind = \"drawer slide\", fasteners = [({}, 140, 2850), ({}, 140, 2750)])
+",
+                x + 50,
+                x + 50,
+                x + 50
+            )
+        },
+        "brace([\"beam\"], by = [\"hanger\"], edge = \"top\")\n",
+    );
+    let braces: Vec<_> = on_runners
+        .loads
+        .members
+        .iter()
+        .flat_map(|load| &load.braced_by)
+        .filter(|brace| brace.part.starts_with("hanger") && brace.anchorage.is_some())
+        .collect();
+    assert!(braces.is_empty(), "{braces:?}");
+    assert_ne!(checked(&on_runners, "beam").status, "pass");
+}
+
+/// A travel axis belongs to sliding hardware alone, and must be a direction.
+#[test]
+fn only_a_runner_takes_an_axis_and_it_is_a_direction() {
+    let joint = |args: &str| {
+        run(
+            "axis.star",
+            &format!("box(\"a\", (10, 10, 10))\nbox(\"b\", (10, 10, 10), at = (10, 0, 0))\njoint(\"a\", \"b\", {args})\n"),
+            &BTreeMap::new(),
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    };
+    assert_eq!(joint("kind = \"Auszug\", axis = (0, 1, 0)"), Ok(()));
+    for args in [
+        "kind = \"screw\", axis = (0, 1, 0)",
+        "kind = \"slide\", axis = (0, 1, 0)",
+        "kind = \"runner\", axis = (0, 0, 0)",
+    ] {
+        let error = joint(args).expect_err(args);
+        assert!(error.contains("axis"), "{args}: {error}");
+    }
+}
+
+/// R1202ac §4: `max_gap` had no bound, so a screw with `max_gap=1000` held a
+/// part a metre away.
+#[test]
+fn a_joint_joins_across_no_wider_gap_than_a_shelf_pin_and_a_shim() {
+    let joint = |gap: &str| {
+        run(
+            "gap.star",
+            &format!("box(\"a\", (10, 10, 10))\nbox(\"b\", (10, 10, 10), at = (510, 0, 0))\njoint(\"a\", \"b\", kind = \"screw\", max_gap = {gap})\n"),
+            &BTreeMap::new(),
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    };
+    assert_eq!(joint("25"), Ok(()));
+    let error = joint("1000").expect_err("a metre-wide gap is refused");
+    assert!(error.contains("max_gap"), "{error}");
+}
+
 /// R1120ac-PG-901: a deck on the beam anchored to grounded blocks on one
 /// grounded lath standing on a single post passed with enough blocks (eight
 /// gave C = 109 N/mm on a post of about 30 alone): anchorages sharing a part on

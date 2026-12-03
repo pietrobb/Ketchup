@@ -1456,6 +1456,7 @@ impl KetchupApp {
     pub(crate) fn supersede_bridge(&mut self, mut bridge: LiveBridge) {
         bridge.abandon_jobs(self);
         bridge.supersede(self.live_bridge_stamp(), &self.file.container_data);
+        self.forget_client_replace_answers();
     }
 
     pub fn live_bridge_stamp(&self) -> Stamp {

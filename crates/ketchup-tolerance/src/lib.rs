@@ -110,6 +110,12 @@ pub const SURFACE_BLEND_CURVATURE_SHARE: f64 = 0.05;
 /// PRG-8).
 pub const CONTACT_FIT_MM: f64 = 0.01;
 
+/// The widest gap, in mm, across which a declared joint still joins its parts: a
+/// shelf pin's reach (12 mm) with room for a shim. A joint's `max_gap` had no bound,
+/// so a screw with `max_gap=1000` held a part a metre away (R1202ac §4); parts
+/// farther apart need the connector modelled as a part of its own.
+pub const MAX_JOINT_GAP_MM: f64 = 25.0;
+
 /// Agreement between a vertex of a picked face's display mesh and the program shape it
 /// was built from (a hole's wall or bottom), in mm. The mesh puts its vertices on the
 /// exact surface, so only rounding separates them.

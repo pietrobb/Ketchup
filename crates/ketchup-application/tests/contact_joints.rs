@@ -100,35 +100,85 @@ fn a_dowelled_shelf_hangs_on_its_sides_and_side_contact_alone_carries_nothing() 
 
 /// GRAV-1: only a joint of a kind the catalogue knows to fasten carries a part;
 /// a joint that rests, or of a kind it does not know, carries nothing, though
-/// group connectivity still checks that its parts meet.
+/// group connectivity still checks that its parts meet. R1202ac §4: a runner
+/// carries its part only while it travels level; upright, or with no axis
+/// declared, the drawer slides down.
 #[test]
-fn only_a_fastening_kind_carries_a_part() {
+fn only_a_fastening_kind_or_a_level_runner_carries_a_part() {
     let _turn = crate::integration_support::file_turn();
     let mut session = DocumentSession::default();
-    let source = |part: &str, kind: &str| {
+    let source = |part: &str, joint: &str| {
         format!(
             "{SIDES}s=board('{part}',(564,400,18),at=(18,0,300))\n\
-             joint(l,s,kind='{kind}',name='left')\n\
-             joint(r,s,kind='{kind}',name='right')"
+             joint(l,s,{joint},name='left')\n\
+             joint(r,s,{joint},name='right')"
         )
     };
-    apply(&mut session, &source("drawer", "runner"));
-    let runner = gravity(&session.snapshot());
-    assert_eq!(runner["state"], "passed", "{runner:#}");
-    assert_eq!(runner["unsupported_count"], 0, "{runner:#}");
-    for kind in ["rests", "spoj"] {
-        apply(&mut session, &source("shelf", kind));
-        assert_eq!(session.snapshot().contact_joints().len(), 2, "{kind}");
+    for runner in [
+        "kind='runner',axis=(0,1,0)",
+        "kind='Auszug',axis=(0,-400,0.5)",
+    ] {
+        apply(&mut session, &source("drawer", runner));
         let carried = gravity(&session.snapshot());
-        assert_eq!(carried["state"], "failed", "{kind}: {carried:#}");
-        assert_eq!(unsupported(&carried), ["shelf"], "{kind}: {carried:#}");
+        assert_eq!(carried["state"], "passed", "{runner}: {carried:#}");
+        assert_eq!(carried["unsupported_count"], 0, "{runner}: {carried:#}");
+    }
+    for joint in [
+        "kind='runner',axis=(0,0,1)",
+        "kind='drawer slide',axis=(0,1,0.1)",
+        "kind='výsuv'",
+        "kind='rests'",
+        "kind='spoj'",
+    ] {
+        apply(&mut session, &source("shelf", joint));
+        assert_eq!(session.snapshot().contact_joints().len(), 2, "{joint}");
+        let carried = gravity(&session.snapshot());
+        assert_eq!(carried["state"], "failed", "{joint}: {carried:#}");
+        assert_eq!(unsupported(&carried), ["shelf"], "{joint}: {carried:#}");
         let connectivity = check(&session.snapshot(), false);
-        assert_eq!(connectivity["state"], "passed", "{kind}: {connectivity:#}");
+        assert_eq!(connectivity["state"], "passed", "{joint}: {connectivity:#}");
         assert_eq!(
             connectivity["group_connectivity"]["checked_joint_count"], 2,
-            "{kind}: {connectivity:#}"
+            "{joint}: {connectivity:#}"
         );
     }
+}
+
+/// R1202ac §4: a fastening joint's `max_gap` had no bound, so a document joint
+/// widened to a metre held a shelf moved 100 mm out in front of its sides.
+#[test]
+fn a_fastening_joint_holds_no_part_beyond_the_widest_joint_gap() {
+    let _turn = crate::integration_support::file_turn();
+    let mut session = DocumentSession::default();
+    apply(
+        &mut session,
+        &format!(
+            "{SIDES}s=board('shelf',(564,400,18),at=(18,0,300))\n\
+             joint(l,s,kind='screw',name='left')\njoint(r,s,kind='screw',name='right')"
+        ),
+    );
+    assert_eq!(gravity(&session.snapshot())["state"], "passed");
+    let mut joints = session.snapshot().contact_joints().to_vec();
+    for joint in &mut joints {
+        joint.max_gap_mm = 1000.0;
+    }
+    edit(&mut session, CanonicalCommand::SetContactJoints { joints });
+    let snapshot = session.snapshot();
+    let shelf = snapshot
+        .occurrences()
+        .find(|part| part.name() == "shelf")
+        .unwrap()
+        .id();
+    edit(
+        &mut session,
+        CanonicalCommand::SetOccurrenceTransform {
+            id: shelf,
+            transform: Transform::from_translation(18., -500., 300.).unwrap(),
+        },
+    );
+    let lifted = gravity(&session.snapshot());
+    assert_eq!(lifted["state"], "failed", "{lifted:#}");
+    assert_eq!(unsupported(&lifted), ["shelf"], "{lifted:#}");
 }
 
 /// GRAV-1: a file saved before a joint knew whether it fastens stored every joint
@@ -146,7 +196,7 @@ fn the_unchanged_program_reads_the_joints_of_an_older_file_again_once() {
          d=board('door',(600,18,600),at=(0,-18,0))\n\
          joint(l,s,kind='dowel',name='dowel')\n\
          joint(r,d,kind='hinge',name='hinge')\n\
-         joint(l,w,kind='runner',name='runner')\n\
+         joint(l,w,kind='runner',name='runner',axis=(0,1,0))\n\
          joint(l,t,kind='rests',name='rests')\n\
          joint(r,t,kind='kontakt',name='kontakt')"
     );

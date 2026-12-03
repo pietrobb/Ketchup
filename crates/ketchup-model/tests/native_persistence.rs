@@ -3295,3 +3295,40 @@ fn a_save_through_a_symbolic_link_writes_the_file_it_points_to() {
         directory.path().join("real.ketchup.recovery")
     );
 }
+
+/// R1202ac §4: a save through a link to a FIFO waited on reading it for ever,
+/// and one through a link to a socket replaced the socket with a file.
+#[cfg(unix)]
+#[test]
+fn a_save_through_a_link_to_a_pipe_or_socket_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let fifo = directory.path().join("pipe");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let socket = directory.path().join("socket");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    for (target, name) in [(fifo, "pipe"), (socket, "socket")] {
+        let link = directory.path().join(format!("{name}.ketchup"));
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let saving = link.clone();
+        std::thread::spawn(move || {
+            let snapshot = graph_document().current();
+            let _ = sender.send(persistence::save_atomic(&saving, &snapshot).is_err());
+        });
+        let refused = receiver
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap_or_else(|_| panic!("the save through a link to a {name} never returned"));
+        assert!(refused, "{name}");
+        assert!(!std::fs::metadata(&target).unwrap().is_file(), "{name}");
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
+}

@@ -291,6 +291,7 @@ mod tests {
             bearing: true,
             rating: Some(rating.clone()),
             hardware: std::collections::BTreeMap::new(),
+            slide_axis: None,
         };
         let load = JointLoad {
             loads_n: Loads::from([

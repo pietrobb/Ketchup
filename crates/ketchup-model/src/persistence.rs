@@ -1257,7 +1257,24 @@ fn bounded_regular_file_identity(
 }
 
 pub fn read_native_document_file(path: impl AsRef<Path>) -> Result<Vec<u8>, FilePersistenceError> {
+    let path = path.as_ref();
+    if fs::metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
+        return Err(not_a_regular_file(path));
+    }
     Ok(fs::read(path)?)
+}
+
+/// A document path, or the file a link at it points to, that is no regular
+/// file: a FIFO, which a read waits on for ever, a socket, a device or a
+/// directory (R1202ac §4).
+fn not_a_regular_file(path: &Path) -> FilePersistenceError {
+    FilePersistenceError::Io(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!(
+            "{} is not a regular file (a pipe, socket, device or folder); save to a file",
+            path.display()
+        ),
+    ))
 }
 
 pub fn read_native_document_identity(
@@ -1294,6 +1311,11 @@ fn publish_bytes(
             return write_atomic_after_prepare(path, bytes, false, before_persist, sync_parent);
         }
     };
+    // A link to a FIFO held the save on reading it for ever, and one to a
+    // socket had it replaced by a file (R1202ac §4).
+    if fs::metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
+        return Err(not_a_regular_file(path));
+    }
     match read_native_document_file(path) {
         Ok(previous)
             if expected.is_some_and(|identity| identity != FileIdentity::from_bytes(&previous)) =>
