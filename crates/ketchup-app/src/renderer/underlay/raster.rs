@@ -8,8 +8,7 @@ use super::SplitPoint;
 use ketchup_model::sheet_pdf::SheetImage;
 use ketchup_model::underlay::raster::{RasterFormat, UnderlayRaster};
 use std::collections::BTreeMap;
-use std::sync::Arc;
-use wgpu::util::DeviceExt as _;
+use std::sync::{Arc, Weak};
 
 /// Bytes of one corner of a quad on the GPU: its point, split, and where in the image.
 const CORNER_STRIDE: u64 = 24;
@@ -17,6 +16,9 @@ const CORNER_STRIDE: u64 = 24;
 /// The JPEG quality an image goes on a sheet with: an orthophoto deflated was
 /// 13 MB of a 14 MB drawing set (Vratimov VRAT-10).
 const SHEET_JPEG_QUALITY: u8 = 85;
+
+/// The longest side of a texture egui-wgpu asks every device for.
+pub(crate) const TEXTURE_SIDE: u32 = 8_192;
 
 /// The pixels of a raster underlay's file, decoded once.
 pub struct RasterImage {
@@ -36,6 +38,25 @@ impl std::fmt::Debug for RasterImage {
 }
 
 impl RasterImage {
+    /// [`Self::decode`] for the viewport: scaled down to [`TEXTURE_SIDE`] where a side is
+    /// longer, here, on the thread that decodes it, so the frame that shows it only uploads
+    /// it (review 2026-12-02 R1202ac-UL-1300: scaling a 16 384 × 4 096 orthophoto in the
+    /// frame froze the window 2.4 s).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::decode`].
+    pub fn decode_for_viewport(
+        bytes: &[u8],
+        raster: &UnderlayRaster,
+    ) -> Result<Self, image::ImageError> {
+        let image = Self::decode(bytes, raster)?;
+        Ok(Self {
+            pixels: fitted(image.pixels, TEXTURE_SIDE),
+            ..image
+        })
+    }
+
     /// Decodes the image file `bytes` of `raster`, which must have its pixels.
     ///
     /// # Errors
@@ -110,6 +131,27 @@ impl RasterImage {
     }
 }
 
+/// `pixels` scaled down until no side is longer than `largest`, whole pixels each.
+fn fitted(pixels: image::RgbaImage, largest: u32) -> image::RgbaImage {
+    let largest = largest.max(1);
+    let [width, height] = [pixels.width(), pixels.height()];
+    let longest = width.max(height);
+    if longest <= largest {
+        return pixels;
+    }
+    // `length <= longest`, so the side never exceeds `largest`.
+    let side = |length: u32| {
+        let fitted = u64::from(length) * u64::from(largest) / u64::from(longest);
+        u32::try_from(fitted).map_or(largest, |fitted| fitted.clamp(1, largest))
+    };
+    image::imageops::resize(
+        &pixels,
+        side(width),
+        side(height),
+        image::imageops::FilterType::Triangle,
+    )
+}
+
 /// `width` × `height` pixels of `image` from `[column, row]`, the part of it a sheet
 /// shows (review 2026-11-27 R1127-IMG-1); `None` when `image` holds fewer pixels
 /// than it says or the part reaches past it.
@@ -180,16 +222,37 @@ impl RasterDraw {
     }
 }
 
+/// An image on the GPU, kept while the app keeps its pixels, drawn or not: Undo of an
+/// underlay's removal does not upload it again. Its rows are written a budget a frame.
+struct GpuImage {
+    image: Weak<RasterImage>,
+    /// Its pixels scaled down for a device that allows less than [`TEXTURE_SIDE`].
+    scaled: Option<image::RgbaImage>,
+    texture: wgpu::Texture,
+    group: wgpu::BindGroup,
+    rows_written: u32,
+}
+
+impl GpuImage {
+    fn is_written(&self) -> bool {
+        self.rows_written >= self.texture.height()
+    }
+}
+
 /// The images of the raster underlays on the GPU and the pipeline that draws them.
 pub(super) struct GpuRasters {
     pipeline: wgpu::RenderPipeline,
     texture_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    /// Per image, the bind group of its texture.
-    textures: BTreeMap<[u8; 32], wgpu::BindGroup>,
+    /// Per image, its texture.
+    textures: BTreeMap<[u8; 32], GpuImage>,
     /// Per draw of the frame, the corners of its quad.
     corners: Vec<wgpu::Buffer>,
     uploads: u64,
+    /// The most bytes of pixels a frame writes, and what asks for the frames that write
+    /// the rest; without it an image is written whole at once.
+    frame_upload_bytes: u64,
+    repaint: Option<eframe::egui::Context>,
 }
 
 impl GpuRasters {
@@ -278,23 +341,30 @@ impl GpuRasters {
             textures: BTreeMap::new(),
             corners: Vec::new(),
             uploads: 0,
+            frame_upload_bytes: u64::MAX,
+            repaint: None,
         }
     }
 
-    /// Writes the corners of each draw's image, uploads images not on the GPU yet and
-    /// releases those no longer drawn.
+    /// Write at most `bytes` of pixels a frame, asking `repaint` for the frames that write
+    /// the rest (review 2026-12-02 R1202ac-UL-1300: an 8 192² orthophoto, 256 MB, written
+    /// at once took a 112 ms frame).
+    pub(super) fn set_frame_upload_budget(&mut self, bytes: u64, repaint: eframe::egui::Context) {
+        self.frame_upload_bytes = bytes;
+        self.repaint = Some(repaint);
+    }
+
+    /// Writes the corners of each draw's image, starts uploading images not on the GPU
+    /// yet, writes the next rows of those uploading and releases those whose pixels
+    /// nothing keeps.
     pub(super) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         rasters: &[Option<&RasterDraw>],
     ) {
-        self.textures.retain(|key, _| {
-            rasters
-                .iter()
-                .flatten()
-                .any(|raster| raster.image.key == *key)
-        });
+        self.textures
+            .retain(|_, texture| texture.image.strong_count() > 0);
         while self.corners.len() < rasters.len() {
             self.corners
                 .push(device.create_buffer(&wgpu::BufferDescriptor {
@@ -310,61 +380,57 @@ impl GpuRasters {
             };
             queue.write_buffer(buffer, 0, &raster.corner_bytes());
             if !self.textures.contains_key(&raster.image.key) {
-                let group = self.upload(device, queue, &raster.image);
-                self.textures.insert(raster.image.key, group);
+                let texture = self.texture_of(device, &raster.image);
+                self.textures.insert(raster.image.key, texture);
                 self.uploads += 1;
             }
         }
+        let mut budget = self.frame_upload_bytes;
+        for texture in self.textures.values_mut() {
+            if budget == 0 {
+                break;
+            }
+            budget = budget.saturating_sub(write_rows(queue, texture, budget));
+        }
+        if self.uploading() > 0
+            && let Some(repaint) = &self.repaint
+        {
+            repaint.request_repaint();
+        }
     }
 
-    /// `image` as a texture no larger than the device allows, scaled down to it.
-    fn upload(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        image: &RasterImage,
-    ) -> wgpu::BindGroup {
-        let largest = device.limits().max_texture_dimension_2d.max(1);
-        let [width, height] = image.dimensions();
-        let scaled;
-        let longest = width.max(height);
-        let pixels = if longest > largest {
-            // Whole pixels: `length <= longest`, so the side never exceeds `largest`.
-            let side = |length: u32| {
-                let fitted = u64::from(length) * u64::from(largest) / u64::from(longest);
-                u32::try_from(fitted).map_or(largest, |fitted| fitted.clamp(1, largest))
-            };
-            scaled = image::imageops::resize(
-                &image.pixels,
-                side(width),
-                side(height),
-                image::imageops::FilterType::Triangle,
-            );
-            &scaled
-        } else {
-            &image.pixels
-        };
-        let texture = device.create_texture_with_data(
-            queue,
-            &wgpu::TextureDescriptor {
-                label: Some("Ketchup raster underlay image"),
-                size: wgpu::Extent3d {
-                    width: pixels.width(),
-                    height: pixels.height(),
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8UnormSrgb,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
+    /// A texture for `image`, its rows not written yet, no larger than the device allows:
+    /// decoding fitted it to [`TEXTURE_SIDE`], which egui-wgpu asks every device for, so
+    /// only a device that allows less scales it here.
+    fn texture_of(&self, device: &wgpu::Device, image: &Arc<RasterImage>) -> GpuImage {
+        let largest = device.limits().max_texture_dimension_2d;
+        let scaled = image
+            .dimensions()
+            .into_iter()
+            .any(|side| side > largest)
+            .then(|| fitted(image.pixels.clone(), largest));
+        let (width, height) = scaled
+            .as_ref()
+            .map_or(image.pixels.dimensions(), image::RgbaImage::dimensions);
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Ketchup raster underlay image"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
             },
-            wgpu::util::TextureDataOrder::LayerMajor,
-            pixels.as_raw(),
-        );
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            // COPY_SRC: its test reads back what the rows wrote.
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Ketchup raster underlay texture"),
             layout: &self.texture_layout,
             entries: &[
@@ -377,10 +443,18 @@ impl GpuRasters {
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
             ],
-        })
+        });
+        GpuImage {
+            image: Arc::downgrade(image),
+            scaled,
+            texture,
+            group,
+            rows_written: 0,
+        }
     }
 
-    /// Draws the image of each draw `rasters` shows, with its placement.
+    /// Draws the image of each draw `rasters` shows, with its placement, once all its rows
+    /// are on the GPU.
     pub(super) fn draw<'a>(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -389,22 +463,89 @@ impl GpuRasters {
         pass.set_pipeline(&self.pipeline);
         for (index, raster, placement) in rasters {
             let (Some(texture), Some(corners)) = (
-                self.textures.get(&raster.image.key),
+                self.textures
+                    .get(&raster.image.key)
+                    .filter(|texture| texture.is_written()),
                 self.corners.get(index),
             ) else {
                 continue;
             };
-            pass.set_bind_group(0, texture, &[]);
+            pass.set_bind_group(0, &texture.group, &[]);
             pass.set_bind_group(1, placement, &[]);
             pass.set_vertex_buffer(0, corners.slice(..));
             pass.draw(0..4, 0..1);
         }
     }
 
+    /// How many images still have rows to write.
+    pub(super) fn uploading(&self) -> usize {
+        self.textures
+            .values()
+            .filter(|texture| !texture.is_written())
+            .count()
+    }
+
     pub(super) fn uploads(&self) -> u64 {
         self.uploads
     }
 }
+
+/// Writes the next rows of `texture`, at most `budget` bytes of them but a row at least;
+/// the bytes it wrote.
+fn write_rows(queue: &wgpu::Queue, texture: &mut GpuImage, budget: u64) -> u64 {
+    let Some(image) = texture.image.upgrade() else {
+        return 0;
+    };
+    let pixels = texture.scaled.as_ref().unwrap_or(&image.pixels);
+    let (width, height) = pixels.dimensions();
+    let left = height.saturating_sub(texture.rows_written);
+    let row_bytes = u64::from(width) * 4;
+    if left == 0 || row_bytes == 0 {
+        return 0;
+    }
+    let rows = u32::try_from(budget / row_bytes)
+        .unwrap_or(u32::MAX)
+        .clamp(1, left);
+    let byte = |row: u32| usize::try_from(u64::from(row) * row_bytes).ok();
+    let (Some(first), Some(end)) = (
+        byte(texture.rows_written),
+        byte(texture.rows_written + rows),
+    ) else {
+        return 0;
+    };
+    let Some(bytes) = pixels.as_raw().get(first..end) else {
+        return 0;
+    };
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &texture.texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d {
+                x: 0,
+                y: texture.rows_written,
+                z: 0,
+            },
+            aspect: wgpu::TextureAspect::All,
+        },
+        bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width * 4),
+            rows_per_image: None,
+        },
+        wgpu::Extent3d {
+            width,
+            height: rows,
+            depth_or_array_layers: 1,
+        },
+    );
+    texture.rows_written += rows;
+    u64::from(rows) * row_bytes
+}
+
+#[cfg(test)]
+#[path = "raster_tests.rs"]
+mod tests;
 
 const RASTER_SHADER: &str = r"
 @group(0) @binding(0)

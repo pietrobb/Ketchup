@@ -2,7 +2,10 @@
 
 #include <BRepCheck.hxx>
 #include <BRepCheck_Result.hxx>
+#include <IGESSolid_ManifoldSolid.hxx>
 #include <Interface_InterfaceModel.hxx>
+#include <StepShape_ClosedShell.hxx>
+#include <StepShape_SolidModel.hxx>
 #include <TCollection_HAsciiString.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS_Iterator.hxx>
@@ -69,6 +72,9 @@ struct StepXdeData {
   // collect_part_shapes order) was read from, 0 when unknown: what a refused
   // shape is traced back by once the reader's records are gone.
   std::vector<std::vector<std::uint32_t>> part_shape_entities;
+  // Per part, whether the file declares any of its faces part of a closed
+  // volume (a solid, or a STEP closed shell); empty when unknown.
+  std::vector<bool> part_declared_closed;
 };
 
 // The shapes a part is made of: its compounds opened down to what they hold.
@@ -182,6 +188,38 @@ std::vector<std::uint32_t> source_entity_numbers(
   } catch (...) {
   }
   return numbers;
+}
+
+// Faces the reader made of entities the file declares closed: solids (STEP
+// solid models, IGES manifold solids) and STEP closed shells. The reader
+// makes a solid whose shell is not closed an open shell, which would be kept
+// as a surface with no volume (review 2026-12-02 R1202ac-STEP-1300).
+TopTools_IndexedMapOfShape faces_declared_closed(
+    const occ::handle<XSControl_TransferReader>& transfer) {
+  TopTools_IndexedMapOfShape faces;
+  if (transfer.IsNull()) return faces;
+  try {
+    const occ::handle<Transfer_TransientProcess> process = transfer->TransientProcess();
+    if (process.IsNull()) return faces;
+    for (int index = 1; index <= process->NbMapped(); ++index) {
+      const occ::handle<Standard_Transient> entity = process->Mapped(index);
+      if (entity.IsNull()
+          || !(entity->IsKind(STANDARD_TYPE(StepShape_SolidModel))
+               || entity->IsKind(STANDARD_TYPE(StepShape_ClosedShell))
+               || entity->IsKind(STANDARD_TYPE(IGESSolid_ManifoldSolid)))) {
+        continue;
+      }
+      const TopoDS_Shape result = TransferBRep::ShapeResult(process, entity);
+      if (result.IsNull()) continue;
+      // Keyed by the face alone: a part may place what the reader made.
+      for (TopExp_Explorer face(result, TopAbs_FACE); face.More(); face.Next()) {
+        faces.Add(face.Current().Located(TopLoc_Location()));
+      }
+    }
+  } catch (...) {
+    faces.Clear();
+  }
+  return faces;
 }
 
 std::string xde_error(const StepXdeData& data, const char* what) {
@@ -435,6 +473,17 @@ bool load_xde(const std::string& path, StepXdeData& data, std::string& error) {
     data.part_shape_entities.emplace_back(numbers.begin() + start, numbers.begin() + end);
     start = end;
   }
+  const TopTools_IndexedMapOfShape closed_faces = faces_declared_closed(transfer);
+  for (const TDF_Label& part : data.parts) {
+    bool declared = false;
+    const TopoDS_Shape shape = XCAFDoc_ShapeTool::GetShape(part);
+    if (!shape.IsNull() && !closed_faces.IsEmpty()) {
+      for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More() && !declared; faces.Next()) {
+        declared = closed_faces.Contains(faces.Current().Located(TopLoc_Location()));
+      }
+    }
+    data.part_declared_closed.push_back(declared);
+  }
   return true;
 }
 
@@ -496,6 +545,7 @@ bool load_iges_xde(const std::string& path, StepXdeData& data, std::string& erro
   data.nodes = std::move(nodes);
   // The source entities were recorded for the root, not for these parts.
   data.part_shape_entities.clear();
+  data.part_declared_closed.clear();
   return true;
 }
 
@@ -910,12 +960,15 @@ std::unique_ptr<NativeOperationResult> xde_part_result(
   // of them (#2985 SI-4). It is kept as those solids, the repair named; one
   // sewing does not close stays the faces it is.
   if (count_subshapes(shape, TopAbs_SOLID) == 0) {
+    const bool declared_closed =
+        part_index < data.part_declared_closed.size() && data.part_declared_closed[part_index];
     std::uint32_t joined = 0;
     TopoDS_Shape closed;
     try {
       closed = sewn(shape, joined);
       if (!closed.IsNull()
-          && (count_subshapes(closed, TopAbs_SOLID) == 0 || !shape_defect(closed).empty())) {
+          && (count_subshapes(closed, TopAbs_SOLID) == 0 || !shape_defect(closed).empty()
+              || (declared_closed && free_edge_count(closed) > 0))) {
         closed.Nullify();
       }
     } catch (const Standard_Failure&) {
@@ -934,6 +987,22 @@ std::unique_ptr<NativeOperationResult> xde_part_result(
             0, shape_kind_name(shape.ShapeType()), shapes.size() == 1 && entities != nullptr
                 ? (*entities)[0] : 0, repair.str()});
         return result;
+      }
+    }
+    // A solid of the file the reader could make only an open shell of, and
+    // sewing does not close: kept, it would be a surface with no volume and
+    // no mass (review 2026-12-02 R1202ac-STEP-1300).
+    if (declared_closed) {
+      if (const std::uint32_t open = free_edge_count(shape); open > 0) {
+        std::ostringstream still;
+        still << "is a solid in the file that is not closed: " << open
+              << " of its edges bound only one face; shape healing could not close it (";
+        if (joined > 0) still << "sewed " << joined << " free edges, ";
+        still << "the solid would be left an open surface with no volume); export it again "
+                 "from its CAD program";
+        return refuse_part({RejectedShapeRecord{
+            0, shape_kind_name(shape.ShapeType()),
+            shapes.size() == 1 && entities != nullptr ? (*entities)[0] : 0, still.str()}});
       }
     }
   }

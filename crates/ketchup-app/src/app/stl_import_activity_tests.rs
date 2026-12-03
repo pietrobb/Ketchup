@@ -42,14 +42,20 @@ fn an_stl_review_being_prepared_leaves_the_window_working_and_cancel_drops_it() 
     let (release, gate) = std::sync::mpsc::channel::<()>();
     let (finished, completion) = std::sync::mpsc::channel();
     let context = harness.ctx.clone();
-    harness
-        .state_mut()
-        .queue_stl_review(PathBuf::from("large.stl"), false, &context, move |_| {
+    harness.state_mut().queue_stl_review(
+        PathBuf::from("large.stl"),
+        false,
+        &context,
+        move |_, cancelled| {
             // Held until the test has pressed Escape, as a large file still parsed.
             gate.recv_timeout(Duration::from_secs(10)).unwrap();
-            finished.send(()).unwrap();
+            // R1202ac-STL-1300: the parse sees the cancel and stops.
+            finished
+                .send(cancelled.load(std::sync::atomic::Ordering::Relaxed))
+                .unwrap();
             Err(ImportError::failed(ImportFormat::Stl, "late"))
-        });
+        },
+    );
     let label = harness.state().file_activity_label().expect("busy");
     for _ in 0..4 {
         harness.step();
@@ -71,7 +77,10 @@ fn an_stl_review_being_prepared_leaves_the_window_working_and_cancel_drops_it() 
     harness.step();
     assert!(harness.state().file.activity.stl_reviewing.is_none());
     release.send(()).unwrap();
-    completion.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(
+        completion.recv_timeout(Duration::from_secs(10)).unwrap(),
+        "Cancel tells the thread to stop"
+    );
     harness.step();
     assert!(harness.state().modal.get::<PendingStlImport>().is_none());
     assert!(!harness.state().digest.contains("late"));
@@ -323,7 +332,7 @@ fn an_stl_review_prepared_across_an_edit_is_refused() {
     let snapshot = harness.state().document.current();
     harness
         .state_mut()
-        .queue_stl_review(path.clone(), false, &context, move |path| {
+        .queue_stl_review(path.clone(), false, &context, move |path, _| {
             gate.recv_timeout(Duration::from_secs(10)).unwrap();
             let source = ImportSourcePlan::seal(
                 ImportFormat::Stl,

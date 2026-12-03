@@ -1,7 +1,7 @@
 use ketchup_model::document::{DocumentStore, FeatureKind, MeshAuthority, ProposalCommitError};
 use ketchup_model::import::{
     ImportFormat, ImportLengthUnit, ImportUnitAuthority, ImportUnitDecision, StlImportError,
-    StlImportPlanError, parse_stl, plan_stl_import,
+    StlImportPlanError, parse_stl, parse_stl_until, plan_stl_import,
 };
 use ketchup_model::persistence;
 
@@ -134,6 +134,54 @@ fn empty_binary_and_unbounded_ascii_records_are_typed_refusals_without_panics() 
         parse_stl(too_many_blank_lines.as_bytes(), millimetres()),
         Err(StlImportError::TooManyLines)
     );
+}
+
+/// Review 2026-12-02 R1202ac-STL-1302: a file of a large tetrahedron and a small one wound
+/// inwards is refused when the small one lies beside it, a solid turned inside out, and
+/// read as a solid with a cavity when it lies inside.
+#[test]
+fn an_inverted_shell_beside_a_sound_one_is_refused_and_inside_it_is_a_cavity() {
+    let placed = |at: f32, size: f32, inwards: bool| {
+        tetrahedron_facets().map(|(mut vertices, normal)| {
+            for vertex in &mut vertices {
+                *vertex = vertex.map(|value| at + size * value);
+            }
+            if inwards {
+                vertices.swap(1, 2);
+                (vertices, normal.map(|value| -value))
+            } else {
+                (vertices, normal)
+            }
+        })
+    };
+    let two = |small_at: f32| {
+        let mut facets = placed(0.0, 10.0, false).to_vec();
+        facets.extend(placed(small_at, 1.0, true));
+        binary_stl(&facets)
+    };
+    assert_eq!(
+        parse_stl(&two(20.0), millimetres()),
+        Err(StlImportError::InvertedShell)
+    );
+    let cavity = parse_stl(&two(1.0), millimetres()).unwrap();
+    assert_eq!(cavity.triangles().len(), 8);
+}
+
+/// Review 2026-12-02 R1202ac-STL-1300: a cancelled parse, binary or ASCII, stops with
+/// `Cancelled` instead of parsing on; one not cancelled reads the mesh.
+#[test]
+fn a_cancelled_stl_parse_stops() {
+    use std::sync::atomic::AtomicBool;
+    for source in [binary_tetrahedron(), ascii_tetrahedron()] {
+        assert_eq!(
+            parse_stl_until(&source, millimetres(), &AtomicBool::new(true)),
+            Err(StlImportError::Cancelled)
+        );
+        assert_eq!(
+            parse_stl_until(&source, millimetres(), &AtomicBool::new(false)),
+            parse_stl(&source, millimetres())
+        );
+    }
 }
 
 #[test]

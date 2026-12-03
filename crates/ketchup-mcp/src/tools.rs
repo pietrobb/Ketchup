@@ -410,6 +410,15 @@ impl Tools {
             "validate" => self.send("validate_program", args, APPLY_PROGRAM_WAIT),
             "from_underlay" => self.send("program_from_underlay", args, APPLY_PROGRAM_WAIT),
             action @ ("apply" | "check") => {
+                // Only this server names the folder, from source_path: one a
+                // client gave would be looked at by the window (review
+                // 2026-11-26 R1126ac-SEC-1200).
+                if args.contains_key("source_folder") {
+                    return Err(ToolError::new(
+                        "invalid_arguments",
+                        "source_folder is not an argument: bought parts' STEP files are read from the folder of source_path; give source_path.",
+                    ));
+                }
                 if let Some(path) = take_text(&mut args, "source_path")? {
                     if args.contains_key("source") {
                         return Err(ToolError::new(

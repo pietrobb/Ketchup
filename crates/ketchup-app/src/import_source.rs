@@ -3,7 +3,10 @@
 //! user reviewed. Every failure names its format and keeps its cause.
 
 use super::*;
+use ketchup_model::import::{StlImportError, max_stl_source_bytes};
 use ketchup_model::underlay::raster::RasterFormat;
+use std::io::{Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The picked source bytes sealed against the document revision they were reviewed for.
 /// `unit` carries the format's own review choice (the declared length unit for STL and DXF).
@@ -85,13 +88,63 @@ impl<U> ImportSourcePlan<U> {
     }
 }
 
-/// Reads the whole file. No format has a size limit: each reader bounds what it allocates
-/// by the bytes the file holds and by its own count limits.
+/// Reads the whole file. Each reader bounds what it allocates by the bytes the file holds
+/// and by its own count limits; an STL larger than any the parser accepts is refused
+/// before it is read (review 2026-12-02 R1202ac-STL-1300).
 pub(crate) fn read_import_source(
     format: ImportFormat,
     path: &Path,
 ) -> Result<Vec<u8>, ImportError> {
-    std::fs::read(path).map_err(|cause| ImportError::failed(format, cause))
+    read_import_source_until(format, path, &AtomicBool::new(false))
+}
+
+/// The bytes read between two looks at whether the read was cancelled.
+const READ_CANCEL_STRIDE: u64 = 16 * 1024 * 1024;
+
+/// [`read_import_source`] that stops soon after `cancelled` is set.
+pub(crate) fn read_import_source_until(
+    format: ImportFormat,
+    path: &Path,
+    cancelled: &AtomicBool,
+) -> Result<Vec<u8>, ImportError> {
+    let failed = |cause: std::io::Error| ImportError::failed(format, cause);
+    let mut file = std::fs::File::open(path).map_err(failed)?;
+    let length = file.metadata().map_err(failed)?.len();
+    let limit = if format == ImportFormat::Stl {
+        let mut head = Vec::new();
+        (&mut file).take(5).read_to_end(&mut head).map_err(failed)?;
+        file.seek(SeekFrom::Start(0)).map_err(failed)?;
+        let limit = max_stl_source_bytes(&head);
+        if length > limit {
+            return Err(ImportError::failed(
+                format,
+                StlImportError::SourceTooLarge {
+                    bytes: length,
+                    limit,
+                },
+            ));
+        }
+        limit
+    } else {
+        u64::MAX
+    };
+    let mut source = Vec::with_capacity(usize::try_from(length).unwrap_or(0));
+    let mut file = file.take(limit);
+    loop {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(ImportError::failed(
+                format,
+                "reading the file was cancelled",
+            ));
+        }
+        let read = (&mut file)
+            .take(READ_CANCEL_STRIDE)
+            .read_to_end(&mut source)
+            .map_err(failed)?;
+        if read == 0 {
+            return Ok(source);
+        }
+    }
 }
 
 pub(crate) type BoxedCause = Box<dyn std::error::Error + Send + Sync>;
@@ -297,5 +350,49 @@ mod tests {
             panic!("a missing file must keep its I/O error, got {error:?}");
         };
         assert!(cause.downcast_ref::<std::io::Error>().is_some());
+    }
+
+    /// Review 2026-12-02 R1202ac-STL-1300: a binary STL one byte past the most any binary
+    /// STL can hold is refused for its size before it is read; a smaller one is read whole;
+    /// a cancelled read stops.
+    #[test]
+    fn an_stl_too_large_to_be_one_is_refused_before_it_is_read_and_a_read_can_be_cancelled() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("huge.stl");
+        // As many bytes as the most triangles a binary STL may hold; an ASCII one (10 GB,
+        // too large to write here) of the most lines of the longest the parser reads.
+        let limit = max_stl_source_bytes(b"\x00");
+        assert_eq!(
+            limit,
+            84 + 50 * ketchup_model::tolerance::limits::MESH_TRIANGLES as u64
+        );
+        assert_eq!(
+            max_stl_source_bytes(b"solid huge"),
+            (ketchup_model::tolerance::limits::MESH_TRIANGLES as u64 * 8 + 2) * 130
+        );
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(limit + 1)
+            .unwrap();
+        let error = read_import_source(ImportFormat::Stl, &path).unwrap_err();
+        let ImportFailure::Failed(cause) = &error.failure else {
+            panic!("{error:?}");
+        };
+        assert_eq!(
+            cause.downcast_ref::<StlImportError>(),
+            Some(&StlImportError::SourceTooLarge {
+                bytes: limit + 1,
+                limit
+            }),
+            "{error}"
+        );
+        std::fs::write(&path, b"solid small\nendsolid small\n").unwrap();
+        assert_eq!(
+            read_import_source(ImportFormat::Stl, &path).unwrap(),
+            b"solid small\nendsolid small\n"
+        );
+        let cancelled = AtomicBool::new(true);
+        let error = read_import_source_until(ImportFormat::Stl, &path, &cancelled).unwrap_err();
+        assert!(error.to_string().contains("cancelled"), "{error}");
     }
 }

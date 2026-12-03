@@ -57,6 +57,42 @@ fn a_part_checked_against_others_is_apart_from_them_without_one_answer_per_pair(
     assert_eq!(serde_json::from_str::<ExactShapes>(&wire).unwrap(), exact);
 }
 
+/// Review 2026-11-26 R1126ac-PG-1200: a joint allowing a gap, between parts the
+/// exact check skipped as apart (no distance), is still without contact when
+/// their boxes are further apart than it allows: solids are no closer.
+#[test]
+fn a_joint_to_a_part_the_exact_check_skipped_as_apart_is_without_contact() {
+    let source = seat_on_leg(120.0).replace("expect_contact(seat, leg)\n", "")
+        + "door = box(\"door\", (30, 30, 400), at = (250, 0, 0))\n\
+           joint(seat, door, kind = \"hinge\", max_gap = 3)\n";
+    let (evaluated, mut report) = checked(&source);
+    assert!(
+        kinds(&report).contains(&"joint_without_contact"),
+        "{:#?}",
+        report.issues
+    );
+    let mut exact = ExactShapes::default();
+    exact.checked_against(
+        ["seat".to_owned()],
+        ["seat", "leg", "door"].map(String::from),
+    );
+    exact.insert(
+        "seat",
+        "leg",
+        ExactPair {
+            distance_mm: Some(0.0),
+            ..ExactPair::default()
+        },
+    );
+    report.apply_refined(ketchup_program::refine(&evaluated.model, &exact));
+    let joint = report
+        .issues
+        .iter()
+        .find(|issue| issue.kind == "joint_without_contact")
+        .unwrap_or_else(|| panic!("{:#?}", report.issues));
+    assert_eq!(joint.parts, ["seat", "door"]);
+}
+
 #[test]
 fn an_exact_gap_at_the_corner_leaves_the_round_seat_floating() {
     let (evaluated, mut report) = checked(&seat_on_leg(120.0));
