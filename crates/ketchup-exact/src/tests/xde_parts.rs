@@ -41,10 +41,126 @@ fn an_xde_part_with_only_a_placement_is_refused_as_empty() {
 fn an_xde_part_whose_faces_were_written_apart_is_sewn_and_kept_exact() {
     let corpus_box = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpora/r0/step/self-authored-box.step");
+    let source = bottom_face_written_apart(std::fs::read_to_string(&corpus_box).unwrap());
+    let path =
+        std::env::temp_dir().join(format!("ketchup-unsewn-part-{}.step", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let document = ExactBackend::new().open_step_xde(path.to_str().unwrap());
+    std::fs::remove_file(&path).unwrap();
+    let document = document.unwrap();
+    let parts = document.manifest().unwrap().parts;
+    assert_eq!(parts.len(), 1);
+    let repaired = document.part(parts[0].index).unwrap();
+    // Read as six faces apart (16 edges), it is the closed box (12 edges).
+    assert_eq!(repaired.body.topology.solid_count, 1);
+    assert_eq!(repaired.body.topology.face_count, 6);
+    assert_eq!(repaired.body.topology.edge_count, 12);
+    assert!(repaired.rejected_shapes.is_empty());
+    assert_eq!(repaired.repaired_shapes.len(), 1);
+    assert_eq!(
+        repaired.repaired_shapes[0].reason,
+        "repaired: its faces were written apart; sewed 8 free edges into 1 closed solid within \
+         0.01 mm"
+    );
+    let sound = ExactBackend::new()
+        .open_step_xde(corpus_box.to_str().unwrap())
+        .unwrap();
+    let sound = sound
+        .part(sound.manifest().unwrap().parts[0].index)
+        .unwrap();
+    assert!(
+        (repaired.body.topology.volume_mm3 - sound.body.topology.volume_mm3).abs() < 1e-6,
+        "{} against {}",
+        repaired.body.topology.volume_mm3,
+        sound.body.topology.volume_mm3
+    );
+}
+
+/// Review 2026-12-02 R1202ac-STEP-1300: a solid with a face truly missing (the
+/// box's top) is one shape healing cannot close: the reader makes it an open
+/// shell and sewing joins nothing. It was kept as that open surface without a
+/// word, with no volume and no mass for manufacturing and statics; it is
+/// refused, saying the solid could not be closed.
+#[test]
+fn an_xde_solid_sewing_cannot_close_is_refused_not_kept_as_a_surface() {
+    let corpus_box = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpora/r0/step/self-authored-box.step");
+    let shell = "#16 = CLOSED_SHELL('',(#17,#137,#237,#284,#331,#338));";
+    let source = std::fs::read_to_string(&corpus_box).unwrap();
+    assert!(source.contains(shell));
+    let source = source.replace(shell, "#16 = CLOSED_SHELL('',(#17,#137,#237,#284,#331));");
+    let path = std::env::temp_dir().join(format!("ketchup-open-solid-{}.step", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let document = ExactBackend::new().open_step_xde(path.to_str().unwrap());
+    std::fs::remove_file(&path).unwrap();
+    let document = document.unwrap();
+    let parts = document.manifest().unwrap().parts;
+    assert_eq!(parts.len(), 1);
+    let refused = match document.part(parts[0].index) {
+        Ok(kept) => panic!(
+            "an open solid was kept: {} solids, {} mm3, repaired {:?}",
+            kept.body.topology.solid_count, kept.body.topology.volume_mm3, kept.repaired_shapes
+        ),
+        Err(refused) => refused,
+    };
+    assert_eq!(refused.code, GeometryErrorCode::InvalidShape);
+    assert!(
+        refused.diagnostic.contains("is not closed")
+            && refused
+                .diagnostic
+                .contains("shape healing could not close it")
+            && refused
+                .diagnostic
+                .contains("the solid would be left an open surface with no volume"),
+        "{}",
+        refused.diagnostic
+    );
+}
+
+/// The same five faces the file gives as an open surface, not as a solid, are
+/// a surface model and are kept as one.
+#[test]
+fn an_xde_part_the_file_gives_as_an_open_surface_is_kept_as_one() {
+    let corpus_box = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpora/r0/step/self-authored-box.step");
     let mut source = std::fs::read_to_string(&corpus_box).unwrap();
-    // Face #331 bounded by copies of the edges and vertices it shares with its
-    // neighbours: the reader joins edges written twice between the same
-    // vertices, not between copies of them.
+    for (solid, surface) in [
+        (
+            "#10 = ADVANCED_BREP_SHAPE_REPRESENTATION(",
+            "#10 = MANIFOLD_SURFACE_SHAPE_REPRESENTATION(",
+        ),
+        (
+            "#15 = MANIFOLD_SOLID_BREP('',#16);",
+            "#15 = SHELL_BASED_SURFACE_MODEL('',(#16));",
+        ),
+        (
+            "#16 = CLOSED_SHELL('',(#17,#137,#237,#284,#331,#338));",
+            "#16 = OPEN_SHELL('',(#17,#137,#237,#284,#331));",
+        ),
+    ] {
+        assert!(source.contains(solid), "{solid}");
+        source = source.replace(solid, surface);
+    }
+    let path =
+        std::env::temp_dir().join(format!("ketchup-open-surface-{}.step", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let document = ExactBackend::new().open_step_xde(path.to_str().unwrap());
+    std::fs::remove_file(&path).unwrap();
+    let document = document.unwrap();
+    let parts = document.manifest().unwrap().parts;
+    assert_eq!(parts.len(), 1);
+    let surface = document.part(parts[0].index).unwrap();
+    assert_eq!(surface.body.topology.solid_count, 0);
+    assert_eq!(surface.body.topology.face_count, 5);
+    assert!(surface.rejected_shapes.is_empty());
+    assert!(surface.repaired_shapes.is_empty());
+}
+
+/// `source` of the self-authored box with its bottom face #331 bounded by
+/// copies of the edges and vertices it shares with its neighbours: the reader
+/// joins edges written twice between the same vertices, not between copies of
+/// them, so the face meets none of its neighbours.
+fn bottom_face_written_apart(mut source: String) -> String {
     let mut copies = String::from(
         "#9022 = VERTEX_POINT('',#9023);\n#9023 = CARTESIAN_POINT('',(0.,0.,0.));\n\
          #9057 = VERTEX_POINT('',#9058);\n#9058 = CARTESIAN_POINT('',(0.,20.,0.));\n\
@@ -78,38 +194,7 @@ fn an_xde_part_whose_faces_were_written_apart_is_sewn_and_kept_exact() {
     }
     let data_end = source.rfind("ENDSEC;").unwrap();
     source.insert_str(data_end, &copies);
-    let path =
-        std::env::temp_dir().join(format!("ketchup-unsewn-part-{}.step", std::process::id()));
-    std::fs::write(&path, source).unwrap();
-    let document = ExactBackend::new().open_step_xde(path.to_str().unwrap());
-    std::fs::remove_file(&path).unwrap();
-    let document = document.unwrap();
-    let parts = document.manifest().unwrap().parts;
-    assert_eq!(parts.len(), 1);
-    let repaired = document.part(parts[0].index).unwrap();
-    // Read as six faces apart (16 edges), it is the closed box (12 edges).
-    assert_eq!(repaired.body.topology.solid_count, 1);
-    assert_eq!(repaired.body.topology.face_count, 6);
-    assert_eq!(repaired.body.topology.edge_count, 12);
-    assert!(repaired.rejected_shapes.is_empty());
-    assert_eq!(repaired.repaired_shapes.len(), 1);
-    assert_eq!(
-        repaired.repaired_shapes[0].reason,
-        "repaired: its faces were written apart; sewed 8 free edges into 1 closed solid within \
-         0.01 mm"
-    );
-    let sound = ExactBackend::new()
-        .open_step_xde(corpus_box.to_str().unwrap())
-        .unwrap();
-    let sound = sound
-        .part(sound.manifest().unwrap().parts[0].index)
-        .unwrap();
-    assert!(
-        (repaired.body.topology.volume_mm3 - sound.body.topology.volume_mm3).abs() < 1e-6,
-        "{} against {}",
-        repaired.body.topology.volume_mm3,
-        sound.body.topology.volume_mm3
-    );
+    source
 }
 
 /// The fixture (`tests/native/r0-step-corpus.cpp`) holds a sound block, a
