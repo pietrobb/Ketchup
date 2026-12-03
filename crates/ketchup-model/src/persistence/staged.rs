@@ -41,6 +41,8 @@ pub(super) fn write_staged(
         .unwrap_or(Path::new("."));
     let mut temporary = staged_file(parent, like)?;
     temporary.write_all(bytes)?;
+    #[cfg(unix)]
+    give_permissions(temporary.as_file(), like)?;
     temporary.as_file_mut().sync_all()?;
     before_persist()?;
     let persisted = if replace {
@@ -60,22 +62,67 @@ pub(super) fn write_staged(
     Ok(())
 }
 
-/// A temporary file in `parent` with the permissions of `like`, else created
-/// as any new file is, under the umask.
+/// A temporary file in `parent`. One that replaces `like` is created for its
+/// owner alone and gets the permissions of `like` only once written
+/// ([`give_permissions`]): created with them, or under the umask and narrowed
+/// after, another user could open a private document's copy while it was
+/// written and read it all (review 2026-11-26 R1126ac-PS-1200). Without
+/// `like` it is created as any new file is, under the umask.
 #[cfg(unix)]
 fn staged_file(parent: &Path, like: Option<&fs::Metadata>) -> io::Result<tempfile::NamedTempFile> {
     use std::os::unix::fs::PermissionsExt;
-    let temporary = tempfile::Builder::new()
-        .permissions(fs::Permissions::from_mode(0o666))
-        .tempfile_in(parent)?;
-    if let Some(like) = like {
-        temporary.as_file().set_permissions(like.permissions())?;
+    let mode = like.map_or(0o666, |like| like.permissions().mode() & 0o600);
+    tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(mode))
+        .tempfile_in(parent)
+}
+
+/// Gives the written temporary `file` the group and permissions of `like`. A
+/// group it cannot take (the user is not in it) leaves the file in the user's
+/// own group, which must not read what only the document's group could.
+#[cfg(unix)]
+fn give_permissions(file: &fs::File, like: Option<&fs::Metadata>) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
+    let Some(like) = like else {
+        return Ok(());
+    };
+    let mut mode = like.permissions().mode();
+    if file.metadata()?.gid() != like.gid() && fchown(file, None, Some(like.gid())).is_err() {
+        mode &= !0o070;
     }
-    Ok(temporary)
+    file.set_permissions(fs::Permissions::from_mode(mode))
 }
 
 /// A temporary file in `parent`; its attributes here are those of any new file.
 #[cfg(not(unix))]
 fn staged_file(parent: &Path, _like: Option<&fs::Metadata>) -> io::Result<tempfile::NamedTempFile> {
     tempfile::NamedTempFile::new_in(parent)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn mode(file: &fs::File) -> u32 {
+        file.metadata().unwrap().permissions().mode() & 0o777
+    }
+
+    /// R1126ac-PS-1200: until its bytes are written, the copy of a document
+    /// is its owner's alone, private (0600) or shared (0664); only then does
+    /// it get the document's permissions.
+    #[test]
+    fn a_temporary_copy_is_the_owners_alone_until_written() {
+        let directory = tempfile::tempdir().unwrap();
+        let document = directory.path().join("document.ketchup");
+        fs::write(&document, b"before").unwrap();
+        for shared in [0o600, 0o640, 0o664, 0o644] {
+            fs::set_permissions(&document, fs::Permissions::from_mode(shared)).unwrap();
+            let like = fs::metadata(&document).unwrap();
+            let temporary = staged_file(directory.path(), Some(&like)).unwrap();
+            assert_eq!(mode(temporary.as_file()) & 0o077, 0, "{shared:o}");
+            give_permissions(temporary.as_file(), Some(&like)).unwrap();
+            assert_eq!(mode(temporary.as_file()), shared, "{shared:o}");
+        }
+    }
 }
