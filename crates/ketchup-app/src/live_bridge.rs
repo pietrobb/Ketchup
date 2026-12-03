@@ -1058,8 +1058,6 @@ fn program_edit_result(
         "removed_total": removed_total,
         "truncated": truncated,
         "report": {
-            // Issues of joints, holes and relations are still missing: not yet `ok`
-            // either way (R1126ac §3 P3).
             "ok": if report.checks_pending() { Value::Null } else { json!(report.ok) },
             "errors": report.errors,
             "warnings": report.warnings,
