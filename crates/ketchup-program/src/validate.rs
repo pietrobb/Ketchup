@@ -818,9 +818,16 @@ fn joints<'a>(
         }
         // `None`: apart by an unknown clearance above the contact tolerance.
         let apart = match exact.decides(a, b) {
-            Some(pair) => pair.gap_mm().map_or(Some(None), |gap| {
-                (gap > joint.max_gap_mm + CONTACT_FIT_MM).then_some(Some(gap))
-            }),
+            Some(pair) => match pair.gap_mm() {
+                Some(gap) => (gap > joint.max_gap_mm + CONTACT_FIT_MM).then_some(Some(gap)),
+                // Solids are no closer than their boxes, so the boxes' gap is
+                // a least clearance: one past the allowed gap is a joint
+                // without contact (review 2026-11-26 R1126ac-PG-1200).
+                None => {
+                    let boxes = gap(a, b);
+                    Some((boxes > joint.max_gap_mm + CONTACT_FIT_MM).then_some(boxes))
+                }
+            },
             // Boxes within the allowed gap settle it before any face is
             // measured.
             None => {

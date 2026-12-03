@@ -5,6 +5,7 @@
 //! viewport draws the lines of every visible layer under the model.
 
 use super::underlay_snapping::UnderlaySnapSlot;
+use crate::delivery::Deliver;
 use crate::import_source::BoxedCause;
 use crate::renderer::underlay::raster::{RasterDraw, RasterImage};
 use crate::renderer::underlay::{UnderlayDraw, UnderlayGeometry, UnderlayPaintCallback};
@@ -48,6 +49,16 @@ pub(crate) struct LayerExtent {
 
 /// One [`LayerExtent`] per layer of an underlay's lines.
 pub(crate) type UnderlayExtent = Arc<[LayerExtent]>;
+
+/// The pixels of an image underlay, by the SHA-256 of its file: decoded on a thread of its
+/// own, never while a frame is drawn, since an orthophoto of 8 192² pixels takes 1.5–3 s
+/// (review 2026-12-02 R1202ac-UL-1300: opening a document with one, or undoing its
+/// removal, froze the window that long); none for one that cannot be decoded, so it is not
+/// decoded again each frame.
+pub(crate) enum RasterSlot {
+    Decoding(Receiver<Result<RasterImage, ::image::ImageError>>),
+    Ready(Option<Arc<RasterImage>>),
+}
 
 /// A layer's lines are the entities that draw lines on it, an arc or a polyline one each
 /// however many straight pieces draw it (review 2026-10-24 UI-30); an underlay saved
@@ -498,7 +509,9 @@ impl KetchupApp {
             .map_err(|error| failed(error.into()))?;
         self.render.underlays.insert(key, geometry);
         if let Some((_, image)) = raster {
-            self.render.underlay_rasters.insert(image.key, Some(image));
+            self.render
+                .underlay_rasters
+                .insert(image.key, RasterSlot::Ready(Some(image)));
         }
         self.render
             .underlay_snaps
@@ -677,13 +690,20 @@ impl KetchupApp {
                 raster,
             });
         }
+        // Kept while the document still holds the file, so Undo of its removal does not
+        // decode it again (R1202ac-UL-1300).
+        let blobs = self.file.container_data.blobs();
         self.render.underlay_rasters.retain(|key, _| {
             snapshot.underlays().any(|underlay| {
                 underlay
                     .raster
                     .as_ref()
                     .is_some_and(|raster| raster.image_sha256 == *key)
-            })
+            }) || blobs.contains_key(
+                &key.iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>(),
+            )
         });
         let named = |key: &[u8; 32]| {
             snapshot
@@ -718,43 +738,79 @@ impl KetchupApp {
         draws
     }
 
-    /// The pixels of the image of `underlay`, decoded from the document's blob the first
-    /// time; none, and the reason in the digest, while the document holds no image it can
-    /// decode: the document's other content stays usable.
+    /// The pixels of the image of `underlay` once a thread decoded them from the document's
+    /// blob; none while it decodes, the first ask starting it, and none, with the reason in
+    /// the digest, when the document holds no image it can decode: the document's other
+    /// content stays usable.
     fn raster_image(
         &mut self,
         underlay: &Underlay,
         raster: &UnderlayRaster,
     ) -> Option<Arc<RasterImage>> {
-        if let Some(image) = self.render.underlay_rasters.get(&raster.image_sha256) {
-            return image.clone();
-        }
-        let decoded = self
-            .file
-            .container_data
-            .blobs()
-            .get(&raster.image_blob())
-            .map(|bytes| RasterImage::decode(bytes, raster));
-        // The typed error stays whole up to here, where it becomes the digest's text.
-        let reason = match decoded {
-            Some(Ok(image)) => {
-                let image = Arc::new(image);
-                self.render
-                    .underlay_rasters
-                    .insert(raster.image_sha256, Some(Arc::clone(&image)));
-                return Some(image);
-            }
-            Some(Err(error)) => error.to_string(),
-            None => format!("the document holds no blob {}", raster.image_blob()),
+        let (image, reason) = match self.render.underlay_rasters.get(&raster.image_sha256) {
+            Some(RasterSlot::Ready(image)) => return image.clone(),
+            Some(RasterSlot::Decoding(receiver)) => match receiver.try_recv() {
+                Ok(Ok(image)) => (Some(Arc::new(image)), None),
+                // The typed error stays whole up to here, where it becomes the digest's text.
+                Ok(Err(error)) => (None, Some(error.to_string())),
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => (
+                    None,
+                    Some("the thread that decodes the image stopped".to_owned()),
+                ),
+            },
+            None => match self.file.container_data.blobs().get(&raster.image_blob()) {
+                Some(bytes) => {
+                    self.decode_raster(Arc::clone(bytes), raster.clone());
+                    return None;
+                }
+                None => (
+                    None,
+                    Some(format!(
+                        "the document holds no blob {}",
+                        raster.image_blob()
+                    )),
+                ),
+            },
         };
+        if let Some(reason) = reason {
+            self.digest = self.catalog.format(
+                "error-underlay-lines",
+                &BTreeMap::from([("name", underlay.name.clone()), ("reason", reason)]),
+            );
+        }
         self.render
             .underlay_rasters
-            .insert(raster.image_sha256, None);
-        self.digest = self.catalog.format(
-            "error-underlay-lines",
-            &BTreeMap::from([("name", underlay.name.clone()), ("reason", reason)]),
-        );
-        None
+            .insert(raster.image_sha256, RasterSlot::Ready(image.clone()));
+        image
+    }
+
+    /// Decodes the image `bytes` of `raster` on a thread of its own, a frame drawn when
+    /// they are there.
+    fn decode_raster(&mut self, bytes: Arc<Vec<u8>>, raster: UnderlayRaster) {
+        let (sender, receiver) = mpsc::channel();
+        let context = self.file.activity.context.clone();
+        let key = raster.image_sha256;
+        std::thread::spawn(move || {
+            sender.deliver(RasterImage::decode_for_viewport(&bytes, &raster));
+            if let Some(context) = context {
+                context.request_repaint();
+            }
+        });
+        self.render
+            .underlay_rasters
+            .insert(key, RasterSlot::Decoding(receiver));
+    }
+
+    /// Waits until the image of every image underlay of the document is decoded.
+    #[cfg(test)]
+    pub(crate) fn wait_for_underlay_rasters(&mut self) {
+        for slot in self.render.underlay_rasters.values_mut() {
+            if let RasterSlot::Decoding(receiver) = slot {
+                let image = receiver.recv().ok().and_then(Result::ok).map(Arc::new);
+                *slot = RasterSlot::Ready(image);
+            }
+        }
     }
 
     /// The world box of what every shown underlay draws on its shown layers, where it is

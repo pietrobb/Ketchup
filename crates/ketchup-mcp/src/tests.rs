@@ -413,6 +413,34 @@ fn program_check_sends_source_file_or_patch_to_the_dry_run() {
     }
 }
 
+/// Review 2026-11-26 R1126ac-SEC-1200: a client cannot name the folder the
+/// window reads bought parts' STEP files from (a share would get the user's
+/// NTLM hash); only source_path's folder is sent.
+#[test]
+fn program_refuses_a_source_folder_given_by_the_client() {
+    let root = tempfile::tempdir().unwrap();
+    let received = stand_in_window(root.path());
+    let mut tools = Tools::new(None, Some(root.path().to_owned()));
+    let path = root.path().join("given.star");
+    std::fs::write(&path, "box(\"a\", (10, 10, 10))\n").unwrap();
+    for action in ["apply", "check"] {
+        for arguments in [
+            json!({"action":action, "source":"box(\"a\", (1, 1, 1))\n",
+                "source_folder":"\\\\attacker.example\\s"}),
+            json!({"action":action, "source_path":path,
+                "source_folder":root.path().display().to_string()}),
+        ] {
+            let result = call(&mut tools, "program", arguments);
+            assert_eq!(result["isError"], true, "{result}");
+            assert_eq!(text(&result)["error"], "invalid_arguments", "{result}");
+        }
+    }
+    assert!(
+        received.try_recv().is_err(),
+        "a refused folder never reaches the window"
+    );
+}
+
 /// Review 2026-10-09 §5.1 (5): pieces of a large program and new parameter
 /// values travel without the whole source.
 #[test]
