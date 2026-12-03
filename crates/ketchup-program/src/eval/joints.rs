@@ -446,7 +446,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
             .map(|axis| {
                 if crate::joint_kind::fastening(kind) != crate::model::JointFastening::Slides {
                     anyhow::bail!(
-                        "joint {name:?}: axis= is the travel of sliding hardware (kind=\"drawer slide\", \"runner\", \"výsuv\", \"Auszug\"), not of kind {kind:?}"
+                        "joint {name:?}: axis= is the travel of a sliding joint kind (see the joint kinds in the program language), not of kind {kind:?}"
                     );
                 }
                 let axis = numbers::<3>(axis, heap, "axis")?;
