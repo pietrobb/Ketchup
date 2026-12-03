@@ -60,18 +60,21 @@ pub(super) fn validate_product_change(
     if before.is_none() {
         entry_keys::validate_entry_keys(product)?;
     }
-    validate_document_entries(product, validate_drawing_sources, &change)?;
-    if change.definitions {
-        validate_definitions(product)?;
-        validate_features(product, &change)?;
-        validate_feature_parameters(product)?;
-    }
+    // The entries' checks (the assembly recipe's audit among them) look up the definition
+    // and group each occurrence names: those must exist first. A format-98 file with an
+    // occurrence of a missing definition panicked here (review 2026-11-26 R1126ac-PS-1201).
     match change.occurrences_to_check(product) {
         Some(changed) => validate_occurrences(product, changed.into_iter())?,
         None => validate_occurrences(product, product.occurrences.values())?,
     }
     if change.groups {
         validate_groups(product)?;
+    }
+    validate_document_entries(product, validate_drawing_sources, &change)?;
+    if change.definitions {
+        validate_definitions(product)?;
+        validate_features(product, &change)?;
+        validate_feature_parameters(product)?;
     }
     if change.definitions {
         validate_local_structure(product)?;
