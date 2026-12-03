@@ -206,15 +206,14 @@ fn sheet_image_of(rgb: Vec<u8>, width: u32, height: u32) -> SheetImage {
 #[must_use]
 pub fn sheet_jpeg(image: &SheetImage) -> Option<Vec<u8>> {
     let mut jpeg = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, SHEET_JPEG_QUALITY)
+    let encoded = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, SHEET_JPEG_QUALITY)
         .encode(
             &image.rgb,
             image.width_px,
             image.height_px,
             image::ExtendedColorType::Rgb8,
-        )
-        .ok()?;
-    Some(jpeg)
+        );
+    encoded.is_ok().then_some(jpeg)
 }
 
 /// The image of a raster underlay this frame: its pixels and its corners in the
