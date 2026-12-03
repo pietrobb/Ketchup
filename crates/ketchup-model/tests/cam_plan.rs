@@ -957,6 +957,25 @@ fn postprocessing_refuses_unsafe_stale_and_tampered_inputs() {
     );
 }
 
+/// R1202ac-CAM-1300: a cancelled plan stops before its next operation instead of
+/// planning on; one not cancelled is the plan [`CamToolpath::plan`] makes.
+#[test]
+fn a_cancelled_toolpath_plan_stops() {
+    use std::sync::atomic::AtomicBool;
+    let document = solid_document();
+    let snapshot = document.current();
+    let canonical = plan(&snapshot).unwrap();
+    let operations = practical_operations();
+    assert_eq!(
+        CamToolpath::plan_until(&snapshot, &canonical, &operations, &AtomicBool::new(true)),
+        Err(CamPlannerError::Cancelled)
+    );
+    assert_eq!(
+        CamToolpath::plan_until(&snapshot, &canonical, &operations, &AtomicBool::new(false)),
+        CamToolpath::plan(&snapshot, &canonical, &operations)
+    );
+}
+
 /// R1120ac-CAM-902: a rectangular pocket is cut to its radial allowance along the
 /// whole of every wall, not only where the zigzag turns. Each wall point is measured
 /// to the nearest cutter-centre move of the last depth pass; the round corners a

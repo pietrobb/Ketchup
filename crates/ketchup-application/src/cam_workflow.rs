@@ -439,7 +439,8 @@ fn plan_toolpath(
     } else {
         operations
     };
-    let toolpath =
-        CamToolpath::plan(snapshot, plan, operations).map_err(CamReviewError::Planning)?;
+    // A cancel stops planning too, not only the worker (R1202ac-CAM-1300).
+    let toolpath = CamToolpath::plan_until(snapshot, plan, operations, cancelled)
+        .map_err(CamReviewError::Planning)?;
     Ok((worker, toolpath))
 }
