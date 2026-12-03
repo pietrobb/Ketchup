@@ -109,6 +109,98 @@ fn an_orthophoto_with_its_world_file_lies_on_the_drawing_in_the_same_coordinates
     assert_eq!(summary["underlays"][0]["raster"], Value::Null, "{summary}");
 }
 
+/// Review 2026-12-02 R1202ac-UL-1300: an image underlay whose pixels the window does not
+/// hold yet, as in a document just opened or after undoing its removal, is decoded on a
+/// thread, never in the frame (an 8 192² orthophoto froze the window 1.5–3 s): the first
+/// frame draws the underlay without its image, a later one with it; removing it and
+/// undoing that keeps the decoded image.
+#[test]
+fn an_orthophoto_is_decoded_off_the_frame_when_opened_or_brought_back_by_undo() {
+    let directory = tempfile::tempdir().unwrap();
+    let ortho = directory.path().join("ortofoto.png");
+    std::fs::write(&ortho, RED_OVER_BLUE_PNG).unwrap();
+    let (mut app, mut bridge) = setup();
+    bridge
+        .execute(&mut app, import_underlay(&ortho), false)
+        .unwrap_or_else(|code| panic!("{code}: {}", app.action_digest()));
+    let image = |app: &mut KetchupApp| {
+        let draws = app.underlay_draws();
+        assert_eq!(draws.len(), 1);
+        draws[0]
+            .raster
+            .as_ref()
+            .map(|raster| raster.image.dimensions())
+    };
+    // The import decoded it on its own thread already.
+    assert_eq!(image(&mut app), Some([4, 2]));
+
+    // As a document opened holding it.
+    app.render.underlay_rasters.clear();
+    assert_eq!(image(&mut app), None, "the frame does not decode it");
+    app.wait_for_underlay_rasters();
+    assert_eq!(image(&mut app), Some([4, 2]));
+
+    let id = app.document.current().underlays().next().unwrap().id;
+    app.remove_underlay(id).unwrap();
+    assert!(app.underlay_draws().is_empty());
+    assert_eq!(
+        app.render.underlay_rasters.len(),
+        1,
+        "kept while the document holds the file"
+    );
+    assert!(app.undo());
+    assert_eq!(
+        image(&mut app),
+        Some([4, 2]),
+        "undo brings it back decoded, not decoded again"
+    );
+}
+
+/// R1202ac-UL-1300: no frame of a document holding an 8 192² JPEG orthophoto, from the
+/// first one after it opens until its image shows, reaches the frame budget.
+#[test]
+#[ignore = "perf: release timing budget, runs nightly"]
+fn perf_a_large_orthophoto_never_stalls_a_frame_while_it_is_decoded() {
+    use std::time::{Duration, Instant};
+    let directory = tempfile::tempdir().unwrap();
+    let ortho = directory.path().join("ortofoto.jpg");
+    let side = 8192_u32;
+    let pixels = ::image::RgbImage::from_fn(side, side, |x, y| {
+        ::image::Rgb([(x % 251) as u8, (y % 241) as u8, ((x ^ y) % 239) as u8])
+    });
+    ::image::DynamicImage::ImageRgb8(pixels)
+        .save_with_format(&ortho, ::image::ImageFormat::Jpeg)
+        .unwrap();
+    let (mut app, mut bridge) = setup();
+    bridge
+        .execute(&mut app, import_underlay(&ortho), false)
+        .unwrap_or_else(|code| panic!("{code}: {}", app.action_digest()));
+    let budget = ketchup_test_env::perf_budget(Duration::from_millis(100));
+
+    // As a document opened holding it.
+    app.render.underlay_rasters.clear();
+    let started = Instant::now();
+    let mut slowest = Duration::ZERO;
+    loop {
+        let mark = Instant::now();
+        let shown = app.underlay_draws()[0].raster.is_some();
+        slowest = slowest.max(mark.elapsed());
+        if shown {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(120),
+            "the image never showed"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    eprintln!(
+        "shown after {:?}, slowest frame {slowest:?}",
+        started.elapsed()
+    );
+    assert!(slowest < budget, "a frame took {slowest:?}");
+}
+
 /// A file named `.png` that holds no image is refused as the image it claims to be: the
 /// refusal and the digest name an image, never a DXF drawing.
 #[test]
