@@ -83,6 +83,9 @@ pub enum ShopElement {
     /// A cut that does not enter square through the top or the bottom face
     /// of a part: into an edge or an end, at an angle, or a cavity.
     CutNotFromAFace,
+    /// A cut from a face deeper than [`SHAPER_MAX_CUT_DEPTH_MM`], all Shaper Origin
+    /// plunges (R1202ac §4).
+    CutDeeperThanOriginReaches,
     /// Fillets or chamfers on edges where a side of the part or of a cut
     /// meets its top or bottom face, this many: they leave the outline seen
     /// from the face as it is (operator kitchen 2026-11-28).
@@ -107,6 +110,9 @@ impl fmt::Display for ShopElement {
             Self::ShapedBlank => formatter.write_str("a blank that is not a rectangle"),
             Self::CutNotFromAFace => {
                 formatter.write_str("a cut that does not enter through a face of the part")
+            }
+            Self::CutDeeperThanOriginReaches => {
+                write!(formatter, "a cut deeper than {SHAPER_MAX_CUT_DEPTH_MM} mm")
             }
             Self::EdgeFinish(1) => formatter.write_str("a fillet or chamfer of an edge"),
             Self::EdgeFinish(count) => write!(formatter, "{count} fillets or chamfers of edges"),
@@ -173,6 +179,10 @@ const SHAPER_THREAD: &str = "Origin cuts the core hole of the thread only; tap t
 pub(super) const SHAPER_NOT_FROM_A_FACE: &str = "Origin stands on a face of the part and cuts \
      straight down, so it makes only a cut that enters through a face square to it; cut this one \
      (into an edge, an end or at an angle) by other means, or model it as a cut from a face";
+/// The deepest Shaper Origin cuts: its plunge.
+pub const SHAPER_MAX_CUT_DEPTH_MM: f64 = 43.0;
+pub(super) const SHAPER_DEEP_CUT: &str = "Origin cuts at most 43 mm deep, so it leaves the rest \
+     of this cut; cut it through from the other face, or by other means";
 const SHAPER_EDGE_FINISH: &str = "Origin cuts the outline and the cuts with square edges; round \
      or bevel those edges afterwards with a roundover or chamfer bit or by hand";
 pub(super) const SHAPER_FINISHED_SIDE_PROFILE: &str = "the outline of this part is drawn on its \
@@ -228,6 +238,10 @@ pub fn carriage(format: ShopFormat, element: &ShopElement) -> Carriage {
         }
         // Every other format sets a cut into an edge or an end up as it is.
         (_, ShopElement::CutNotFromAFace) => Carriage::Carries,
+        (ShopFormat::ShaperSvg, ShopElement::CutDeeperThanOriginReaches) => {
+            Carriage::Loses(SHAPER_DEEP_CUT)
+        }
+        (_, ShopElement::CutDeeperThanOriginReaches) => Carriage::Carries,
         (ShopFormat::Drawing | ShopFormat::Btlx, ShopElement::PinHole(_)) => {
             Carriage::Refuses(UNDRILLED_PIN_HOLE)
         }
