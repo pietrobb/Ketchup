@@ -120,6 +120,19 @@ TopoDS_Shape repaired_shape(const TopoDS_Shape& shape, const std::string& defect
           + ")" + hint;
       return {};
     }
+    // A solid sewing could not close stays a shell, which the check above
+    // passes as a surface: the part would read as repaired with no volume and
+    // no mass (review 2026-12-02 R1202ac-STEP-1300).
+    const std::uint32_t solids = count_subshapes(shape, TopAbs_SOLID);
+    if (const std::uint32_t kept = count_subshapes(working, TopAbs_SOLID); kept < solids) {
+      const std::string open = solids == 1
+          ? std::string("the solid would be left an open surface")
+          : std::to_string(solids - kept) + " of its " + std::to_string(solids)
+              + " solids would be left open surfaces";
+      still = defect + "; shape healing could not close it (" + done.str() + ", " + open
+          + " with no volume)" + hint;
+      return {};
+    }
     done << " within " << gap << " mm";
     repair = "repaired: it " + defect + "; " + done.str();
     return working;
