@@ -101,8 +101,9 @@ pub(crate) fn read_raster_file(
         geo_origin_mm,
     )
     .map_err(|error| failed(error.into()))?;
-    let image =
-        Arc::new(RasterImage::decode(&bytes, &raster).map_err(|error| failed(error.into()))?);
+    let image = Arc::new(
+        RasterImage::decode_for_viewport(&bytes, &raster).map_err(|error| failed(error.into()))?,
+    );
     let lines = UnderlayLines::default();
     let lines_bytes = lines.encode();
     Ok(ReadUnderlay {

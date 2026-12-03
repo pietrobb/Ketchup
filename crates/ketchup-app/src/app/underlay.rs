@@ -792,7 +792,7 @@ impl KetchupApp {
         let context = self.file.activity.context.clone();
         let key = raster.image_sha256;
         std::thread::spawn(move || {
-            sender.deliver(RasterImage::decode(&bytes, &raster));
+            sender.deliver(RasterImage::decode_for_viewport(&bytes, &raster));
             if let Some(context) = context {
                 context.request_repaint();
             }
