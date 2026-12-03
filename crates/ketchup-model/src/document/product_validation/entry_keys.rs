@@ -302,4 +302,54 @@ mod tests {
             assert!(covered.contains(&(name, field)), "{name} has no {field}");
         }
     }
+
+    /// Review 2026-11-26 R1126ac-PS-1201: a file whose first definition is gone,
+    /// sealed again, so an occurrence names a definition it does not hold, is
+    /// refused on opening; the format-98 assembly recipe looked it up and panicked.
+    #[test]
+    fn a_file_missing_a_definition_an_occurrence_names_is_refused() {
+        let fixtures: [(&str, &[u8]); 3] = [
+            (
+                "format98",
+                include_bytes!(
+                    "../../../tests/fixtures/persistence/legacy/joint-records-format98.bin"
+                ),
+            ),
+            (
+                "format112",
+                include_bytes!("../../../tests/fixtures/persistence/format112.bin"),
+            ),
+            (
+                "release-0.3.0",
+                include_bytes!("../../../tests/fixtures/persistence/release-0.3.0.bin"),
+            ),
+        ];
+        for (name, fixture) in fixtures {
+            let mut removed = false;
+            let bytes =
+                crate::persistence::snapshot_codec::rewrite_in_container(fixture, |snapshot| {
+                    let definitions = snapshot
+                        .as_map_mut()
+                        .and_then(|fields| {
+                            fields
+                                .iter_mut()
+                                .find(|(key, _)| key.as_text() == Some("product"))
+                        })
+                        .and_then(|(_, product)| product.as_map_mut())
+                        .and_then(|fields| {
+                            fields
+                                .iter_mut()
+                                .find(|(key, _)| key.as_text() == Some("definitions"))
+                        })
+                        .and_then(|(_, definitions)| definitions.as_map_mut());
+                    if let Some(definitions) = definitions.filter(|entries| !entries.is_empty()) {
+                        definitions.remove(0);
+                        removed = true;
+                    }
+                });
+            assert!(removed, "{name} has no definitions");
+            let opened = std::panic::catch_unwind(|| load(&bytes).map(|_| ()));
+            assert!(matches!(opened, Ok(Err(_))), "{name}: {opened:?}");
+        }
+    }
 }
