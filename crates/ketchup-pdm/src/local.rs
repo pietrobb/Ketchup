@@ -199,13 +199,23 @@ pub enum LocalPdmError {
     ManifestTooLarge,
     InvalidManifest,
     NonUtf8ReleaseEntry(std::ffi::OsString),
+    /// An entry of `releases/` that is neither hidden nor a release manifest.
+    InvalidReleaseEntry(String),
     InvalidRepositoryPath,
     ManifestIdentityMismatch,
     ReleaseAlreadyExists,
-    MissingRelease { release_id: String },
-    MissingObject { sha256: String },
-    ObjectTampered { sha256: String },
-    ObjectConflict { sha256: String },
+    MissingRelease {
+        release_id: String,
+    },
+    MissingObject {
+        sha256: String,
+    },
+    ObjectTampered {
+        sha256: String,
+    },
+    ObjectConflict {
+        sha256: String,
+    },
     DocumentIdentityMismatch,
 }
 
@@ -216,6 +226,10 @@ impl fmt::Display for LocalPdmError {
                 formatter,
                 "release catalog entry {} is not a UTF-8 file name",
                 name.to_string_lossy()
+            ),
+            Self::InvalidReleaseEntry(name) => write!(
+                formatter,
+                "release catalog entry {name} is not a release manifest (<sha256>.json)"
             ),
             Self::Io(error) => write!(formatter, "local PDM I/O failed: {error}"),
             Self::Json(error) => write!(formatter, "local PDM manifest JSON is invalid: {error}"),
@@ -381,6 +395,12 @@ pub fn create_child_release_with_container(
     let parent = open_release(repository, parent_release_id)?.manifest;
     if parent.document.document_id != snapshot.document_id().0 {
         return Err(LocalPdmError::ParentDocumentMismatch);
+    }
+    // A child past the deepest lineage the catalog reads would be written and
+    // then refuse the catalog of the whole repository for good, as releases
+    // are immutable (review 2026-11-26 R1126ac-PDM-1200).
+    if release_ancestry(repository, &parent)?.len() >= MAX_RELEASE_LINEAGE_DEPTH {
+        return Err(LocalPdmError::LineageTooDeep);
     }
     create_release_internal(
         repository,
@@ -553,20 +573,26 @@ pub fn release_catalog(
     let mut release_ids = Vec::new();
     for entry in entries {
         let entry = entry?;
-        if release_ids.len() == MAX_RELEASE_CATALOG_ENTRIES {
-            return Err(LocalPdmError::TooManyReleases);
-        }
-        if !entry.file_type()?.is_file() {
-            return Err(LocalPdmError::InvalidManifest);
-        }
         let name = entry
             .file_name()
             .into_string()
             .map_err(LocalPdmError::NonUtf8ReleaseEntry)?;
-        let release_id = name
+        // What a file manager, a sync service or a save cut short leaves here
+        // (`.DS_Store`, `desktop.ini`, a `.tmp…` file) is no release: one
+        // such file refused the whole repository (review 2026-11-26
+        // R1126ac-PDM-1201).
+        let Some(release_id) = name
             .strip_suffix(".json")
-            .ok_or(LocalPdmError::InvalidManifest)?;
-        validate_sha256(release_id)?;
+            .filter(|_| !name.starts_with('.'))
+        else {
+            continue;
+        };
+        if release_ids.len() == MAX_RELEASE_CATALOG_ENTRIES {
+            return Err(LocalPdmError::TooManyReleases);
+        }
+        if !entry.file_type()?.is_file() || validate_sha256(release_id).is_err() {
+            return Err(LocalPdmError::InvalidReleaseEntry(name));
+        }
         release_ids.push(release_id.to_owned());
     }
     release_ids.sort();
@@ -1044,9 +1070,15 @@ fn write_manifest(repository: &Path, release_id: &str, bytes: &[u8]) -> Result<(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(LocalPdmError::Io(error)),
     }
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    // Written beside `releases/`, not in it: a save cut short leaves its
+    // temporary file where the catalog does not read (review 2026-11-26
+    // R1126ac-PDM-1201).
+    let staging = repository.join("tmp");
+    ensure_repository_directory(repository, &staging, true)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(&staging)?;
     temporary.write_all(bytes)?;
     temporary.as_file_mut().sync_all()?;
+    ensure_repository_directory(repository, &staging, false)?;
     ensure_repository_directory(repository, parent, false)?;
     match temporary.persist_noclobber(path) {
         Ok(_) => Ok(()),

@@ -195,6 +195,7 @@ impl From<PdmWorkflowError> for Error {
                 | LocalPdmError::ManifestTooLarge
                 | LocalPdmError::InvalidManifest
                 | LocalPdmError::NonUtf8ReleaseEntry(_)
+                | LocalPdmError::InvalidReleaseEntry(_)
                 | LocalPdmError::ManifestIdentityMismatch => "pdm_manifest_invalid",
                 LocalPdmError::InvalidRepositoryPath => "pdm_repository_invalid",
                 LocalPdmError::ReleaseAlreadyExists => "pdm_release_exists",
