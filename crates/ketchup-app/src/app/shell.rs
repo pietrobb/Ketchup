@@ -333,10 +333,14 @@ impl KetchupApp {
                 )
                 .with_frame_upload_budget(24 << 20, context.egui_ctx.clone()),
             );
-            resources.insert(crate::renderer::underlay::GpuUnderlayRenderer::new(
-                &render_state.device,
-                render_state.target_format,
-            ));
+            // The same for an orthophoto: 256 MB of an 8 192² one took a 112 ms frame.
+            resources.insert(
+                crate::renderer::underlay::GpuUnderlayRenderer::new(
+                    &render_state.device,
+                    render_state.target_format,
+                )
+                .with_frame_upload_budget(24 << 20, context.egui_ctx.clone()),
+            );
             app.render.wgpu_target_format = Some(render_state.target_format);
             app.render.wgpu_device = Some(render_state.device.clone());
             app.render.wgpu_queue = Some(render_state.queue.clone());

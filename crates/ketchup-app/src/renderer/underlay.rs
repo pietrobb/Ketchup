@@ -863,6 +863,14 @@ impl GpuUnderlayRenderer {
         }
     }
 
+    /// Write at most `bytes` of an image underlay's pixels a frame, asking `repaint` for
+    /// the frames that write the rest; without it an image is written whole at once.
+    #[must_use]
+    pub fn with_frame_upload_budget(mut self, bytes: u64, repaint: eframe::egui::Context) -> Self {
+        self.rasters.set_frame_upload_budget(bytes, repaint);
+        self
+    }
+
     #[must_use]
     pub fn uploads(&self) -> u64 {
         self.uploads
