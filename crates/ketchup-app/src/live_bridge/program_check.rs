@@ -388,12 +388,21 @@ impl LiveBridge {
         else {
             return Err("invalid_params");
         };
-        // The folder of the program's STEP files: absolute and a folder.
-        let folder = source_folder.map(PathBuf::from);
-        if folder
-            .as_ref()
-            .is_some_and(|folder| !folder.is_absolute() || !folder.is_dir())
+        // The folder of the program's STEP files: a folder on a local drive,
+        // judged by its text before anything touches it, since looking at a
+        // share sends it the user's NTLM hash (review 2026-11-26 R1126ac-SEC-1200).
+        if source_folder
+            .as_deref()
+            .is_some_and(|folder| !drawings::local_absolute_path(folder))
         {
+            return Err(program_access::invalid(
+                "source_folder",
+                "The program's folder must be an absolute folder on a local drive, not a network share or device.",
+                "Apply the program from its file (source_path) on a local drive.",
+            ));
+        }
+        let folder = source_folder.map(PathBuf::from);
+        if folder.as_ref().is_some_and(|folder| !folder.is_dir()) {
             return Err("invalid_params");
         }
         Self::guard(app, &expected)?;
