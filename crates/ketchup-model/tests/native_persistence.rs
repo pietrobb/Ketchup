@@ -3269,6 +3269,52 @@ fn a_save_keeps_the_permissions_of_the_file_and_its_recovery() {
     );
 }
 
+/// R1126ac-PS-1200: the checkpoint of unsaved work holds the whole document,
+/// yet the first one took the permissions of the checkpoint itself, which was
+/// not there yet, so a private (0600) document's work was left readable by
+/// everyone (0644 under umask 022). It has the document's permissions, the
+/// first time and after.
+#[cfg(unix)]
+#[test]
+fn a_work_checkpoint_has_the_permissions_of_its_document() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode =
+        |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let directory = tempfile::tempdir().unwrap();
+    let container_data = persistence::ContainerData::default();
+    for document_mode in [0o600, 0o664] {
+        let path = directory
+            .path()
+            .join(format!("private-{document_mode:o}.ketchup"));
+        let mut store = graph_document();
+        publish(
+            &path,
+            &store,
+            &container_data,
+            persistence::Publish::Replace,
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(document_mode)).unwrap();
+        let base_identity = persistence::read_native_document_identity(&path).unwrap();
+        let work_recovery = persistence::work_recovery_path(&path);
+        assert!(!work_recovery.exists());
+        let mut identity = None;
+        for value in [17.0, 18.0] {
+            store
+                .apply_batch(&CommandBatch::new(vec![
+                    CanonicalCommand::SetEvaluatorDimension {
+                        id: NodeId(1),
+                        dimension: Dimension::new(value.to_string(), value).unwrap(),
+                    },
+                ]))
+                .unwrap();
+            identity =
+                Some(checkpoint(&path, &store, &container_data, base_identity, identity).unwrap());
+            assert_eq!(mode(&work_recovery), document_mode, "{document_mode:o}");
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_save_through_a_symbolic_link_writes_the_file_it_points_to() {
