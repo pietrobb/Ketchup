@@ -7,7 +7,7 @@ use ketchup_application::evaluation::{
 };
 use ketchup_application::fea_workflow::FeaReviewWorkflow;
 use ketchup_application::pdm_workflow::{
-    LocalPdmWorkflow, PdmCreateReleaseRequest, PdmDocumentState, PdmWorkflowError,
+    LocalPdmWorkflow, PdmCreateReleaseRequest, PdmDocumentState,
 };
 use ketchup_application::thermal_workflow::ThermalReviewWorkflow;
 use ketchup_application::validation_rules::ValidationRules;
@@ -16,6 +16,7 @@ use ketchup_rejection::{Reason, dropped};
 mod cam_input;
 mod fea_input;
 mod model_tools;
+mod pdm_error;
 mod production;
 mod program_check;
 mod thermal_input;
@@ -39,7 +40,7 @@ use ketchup_model::document::{
 };
 use ketchup_model::exact_product::{ExactBodyPackage, ExactResultRegistry};
 use ketchup_pdm::local::{
-    DependencyChangeKind, LocalPdmError, ReleaseAudit, ReleaseCatalogEntry, ReleaseComparison,
+    DependencyChangeKind, ReleaseAudit, ReleaseCatalogEntry, ReleaseComparison,
     ReleaseConflictVerdict, ReleaseDependencyInput, ReleaseManifest, ReleaseRelationship,
     VerifiedRelease,
 };
@@ -170,46 +171,6 @@ impl Error {
         Self::caused_by("invalid_params", error)
     }
 }
-impl From<PdmWorkflowError> for Error {
-    fn from(error: PdmWorkflowError) -> Self {
-        let code = match &error {
-            PdmWorkflowError::ConfirmationRequired => "confirmation_required",
-            PdmWorkflowError::Cancelled => "cancelled",
-            PdmWorkflowError::StaleState => "stale_state",
-            PdmWorkflowError::Core(error) => match error {
-                LocalPdmError::Io(_) | LocalPdmError::Json(_) | LocalPdmError::Persistence(_) => {
-                    "pdm_io_error"
-                }
-                LocalPdmError::StaleSnapshot => "stale_state",
-                LocalPdmError::InvalidAudit => "pdm_audit_invalid",
-                LocalPdmError::TooManyDependencies
-                | LocalPdmError::DependencyTooLarge
-                | LocalPdmError::DependenciesTooLarge => "pdm_dependency_limit",
-                LocalPdmError::TooManyReleases | LocalPdmError::LineageTooDeep => "pdm_limit",
-                LocalPdmError::ParentDocumentMismatch => "pdm_parent_document_mismatch",
-                LocalPdmError::NoChangesAgainstParent => "pdm_no_changes",
-                LocalPdmError::InvalidLogicalPath | LocalPdmError::DuplicateLogicalPath => {
-                    "pdm_dependency_invalid"
-                }
-                LocalPdmError::InvalidReleaseId
-                | LocalPdmError::ManifestTooLarge
-                | LocalPdmError::InvalidManifest
-                | LocalPdmError::NonUtf8ReleaseEntry(_)
-                | LocalPdmError::InvalidReleaseEntry(_)
-                | LocalPdmError::ManifestIdentityMismatch => "pdm_manifest_invalid",
-                LocalPdmError::InvalidRepositoryPath => "pdm_repository_invalid",
-                LocalPdmError::ReleaseAlreadyExists => "pdm_release_exists",
-                LocalPdmError::MissingRelease { .. } => "pdm_release_missing",
-                LocalPdmError::MissingObject { .. }
-                | LocalPdmError::ObjectTampered { .. }
-                | LocalPdmError::ObjectConflict { .. }
-                | LocalPdmError::DocumentIdentityMismatch => "pdm_verification_failed",
-            },
-        };
-        Self::caused_by(code, &error)
-    }
-}
-
 impl From<RuleProgramApplyError> for Error {
     fn from(error: RuleProgramApplyError) -> Self {
         match error {
@@ -1744,6 +1705,8 @@ mod tests {
 
     #[test]
     fn invalid_pdm_repository_path_has_a_stable_protocol_code() {
+        use ketchup_application::pdm_workflow::PdmWorkflowError;
+        use ketchup_pdm::local::LocalPdmError;
         let error = Error::from(PdmWorkflowError::Core(LocalPdmError::InvalidRepositoryPath));
         assert_eq!(error.code, "pdm_repository_invalid");
     }
