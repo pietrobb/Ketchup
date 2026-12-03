@@ -3,6 +3,7 @@ use crate::tolerance::{APPROXIMATION, MAX_COORDINATE_MM, ROUNDING};
 use ketchup_tolerance::limits;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::document::{
     BodyKind, CanonicalCommand, CommandBatch, DefinitionId, FeatureId, FeatureKind, GroupId,
@@ -1525,6 +1526,8 @@ const MAX_STL_ASCII_LINES_PER_TRIANGLE: usize = 8;
 // Each facet requires seven structural lines; the ASCII subset permits one
 // additional blank line per facet.
 const MAX_STL_ASCII_LINES: usize = (limits::MESH_TRIANGLES * MAX_STL_ASCII_LINES_PER_TRIANGLE) + 2;
+/// The facets parsed between two looks at whether the parse was cancelled.
+const STL_CANCEL_STRIDE: usize = 1 << 16;
 const STL_AREA_EPSILON: f64 = ROUNDING * ROUNDING;
 const STL_VOLUME_EPSILON: f64 = APPROXIMATION;
 
@@ -1576,6 +1579,31 @@ pub enum StlImportError {
     /// So many shells wound inwards, in so many others, that telling cavities from solids
     /// turned inside out would take too long.
     TooManyShells,
+    /// The file holds more bytes than any STL the parser accepts.
+    SourceTooLarge {
+        bytes: u64,
+        limit: u64,
+    },
+    Cancelled,
+}
+
+/// The most bytes an STL the parser accepts can hold, by its first bytes `head`: one that
+/// begins `solid` may be ASCII, of [`MAX_STL_ASCII_LINES`] lines of at most
+/// [`MAX_STL_ASCII_LINE_BYTES`] and their line breaks; any other is binary, of at most
+/// [`limits::MESH_TRIANGLES`] records. Review 2026-12-02 R1202ac-STL-1300: a 5 GB file
+/// that can be no STL was read whole (5.1 GB) before it was refused.
+#[must_use]
+pub fn max_stl_source_bytes(head: &[u8]) -> u64 {
+    let wide = |count: usize| u64::try_from(count).unwrap_or(u64::MAX);
+    let binary = wide(limits::MESH_TRIANGLES)
+        .saturating_mul(50)
+        .saturating_add(84);
+    if head.starts_with(b"solid") {
+        let ascii = wide(MAX_STL_ASCII_LINES).saturating_mul(wide(MAX_STL_ASCII_LINE_BYTES) + 2);
+        ascii.max(binary)
+    } else {
+        binary
+    }
 }
 
 impl fmt::Display for StlImportError {
@@ -1638,6 +1666,14 @@ impl fmt::Display for StlImportError {
                 "STL has so many shells wound inwards inside others that telling its cavities \
                  from solids turned inside out would take too long"
             }
+            Self::SourceTooLarge { bytes, limit } => {
+                return write!(
+                    formatter,
+                    "the file holds {bytes} bytes, more than the {limit} any STL it may be \
+                     can hold; it was not read"
+                );
+            }
+            Self::Cancelled => "reading the STL was cancelled",
         })
     }
 }
@@ -1671,6 +1707,24 @@ pub fn parse_stl(
     source: &[u8],
     units: ImportUnitDecision,
 ) -> Result<ParsedStlMesh, StlImportError> {
+    parse_stl_until(source, units, &AtomicBool::new(false))
+}
+
+/// [`parse_stl`] that stops with [`StlImportError::Cancelled`] soon after `cancelled` is
+/// set, so a cancelled import of millions of facets does not parse on and hold their
+/// memory (review 2026-12-02 R1202ac-STL-1300).
+pub fn parse_stl_until(
+    source: &[u8],
+    units: ImportUnitDecision,
+    cancelled: &AtomicBool,
+) -> Result<ParsedStlMesh, StlImportError> {
+    let stride = |done: usize| {
+        if done.is_multiple_of(STL_CANCEL_STRIDE) && cancelled.load(Ordering::Relaxed) {
+            Err(StlImportError::Cancelled)
+        } else {
+            Ok(())
+        }
+    };
     if source.is_empty() {
         return Err(StlImportError::Empty);
     }
@@ -1689,9 +1743,9 @@ pub fn parse_stl(
     });
     let (facets, encoding) = match expected_binary_len {
         Some((count, Some(expected))) if expected == source.len() => {
-            (parse_binary_stl(source, count)?, "binary")
+            (parse_binary_stl(source, count, &stride)?, "binary")
         }
-        _ if source.starts_with(b"solid") => (parse_ascii_stl(source)?, "ascii"),
+        _ if source.starts_with(b"solid") => (parse_ascii_stl(source, &stride)?, "ascii"),
         Some((_, Some(_))) => return Err(StlImportError::InvalidBinaryLength),
         _ => return Err(StlImportError::UnrecognizedEncoding),
     };
@@ -1701,8 +1755,11 @@ pub fn parse_stl(
     if facets.len() > limits::MESH_TRIANGLES {
         return Err(StlImportError::TooManyTriangles);
     }
-    normalize_and_validate_stl(facets, units.millimetres_per_unit(), encoding)
+    normalize_and_validate_stl(facets, units.millimetres_per_unit(), encoding, &stride)
 }
+
+/// Whether the parse goes on after `done` facets: an error once cancelled.
+type StlStride<'a> = dyn Fn(usize) -> Result<(), StlImportError> + 'a;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StlImportPlanError {
@@ -1838,12 +1895,17 @@ fn next_product_id(ids: impl Iterator<Item = u64>) -> Result<u64, StlImportPlanE
 
 type StlFacet = ([[f64; 3]; 3], [f64; 3]);
 
-fn parse_binary_stl(source: &[u8], count: usize) -> Result<Vec<StlFacet>, StlImportError> {
+fn parse_binary_stl(
+    source: &[u8],
+    count: usize,
+    stride: &StlStride<'_>,
+) -> Result<Vec<StlFacet>, StlImportError> {
     if count > limits::MESH_TRIANGLES {
         return Err(StlImportError::TooManyTriangles);
     }
     let mut facets = Vec::with_capacity(count);
-    for record in source[84..].chunks_exact(50) {
+    for (done, record) in source[84..].chunks_exact(50).enumerate() {
+        stride(done)?;
         let mut values = [0.0; 12];
         for (index, value) in values.iter_mut().enumerate() {
             let start = index * 4;
@@ -1868,13 +1930,14 @@ fn parse_binary_stl(source: &[u8], count: usize) -> Result<Vec<StlFacet>, StlImp
     Ok(facets)
 }
 
-fn parse_ascii_stl(source: &[u8]) -> Result<Vec<StlFacet>, StlImportError> {
+fn parse_ascii_stl(source: &[u8], stride: &StlStride<'_>) -> Result<Vec<StlFacet>, StlImportError> {
     let text = std::str::from_utf8(source).map_err(StlImportError::InvalidUtf8)?;
     if !text.is_ascii() {
         return Err(StlImportError::InvalidAscii);
     }
     let mut source_line_count = 0_usize;
     for line in text.lines() {
+        stride(source_line_count)?;
         source_line_count += 1;
         if source_line_count > MAX_STL_ASCII_LINES {
             return Err(StlImportError::TooManyLines);
@@ -1900,6 +1963,7 @@ fn parse_ascii_stl(source: &[u8]) -> Result<Vec<StlFacet>, StlImportError> {
         if facets.len() == limits::MESH_TRIANGLES {
             return Err(StlImportError::TooManyTriangles);
         }
+        stride(facets.len())?;
         let normal = parse_ascii_vector(line, "facet normal")?;
         if lines.next() != Some("outer loop") {
             return Err(StlImportError::InvalidAscii);
@@ -1945,6 +2009,7 @@ fn normalize_and_validate_stl(
     facets: Vec<StlFacet>,
     scale: f64,
     encoding: &str,
+    stride: &StlStride<'_>,
 ) -> Result<ParsedStlMesh, StlImportError> {
     // Corners at bit-identical scaled coordinates are one vertex. Vertices are numbered
     // as first seen, then renumbered in coordinate order, so the mesh does not depend
@@ -1953,7 +2018,8 @@ fn normalize_and_validate_stl(
     let mut points = Vec::<[f64; 3]>::new();
     let mut corners = Vec::with_capacity(facets.len());
     let mut normal_mismatches = 0_u32;
-    for (vertices, normal) in facets {
+    for (done, (vertices, normal)) in facets.into_iter().enumerate() {
+        stride(done)?;
         let mut scaled = [[0.0; 3]; 3];
         let mut triangle = [0_u32; 3];
         for ((destination, corner), source_vertex) in
@@ -2010,12 +2076,15 @@ fn normalize_and_validate_stl(
             .expect("three rotations")
         })
         .collect::<Vec<_>>();
+    stride(0)?;
     triangles.sort_unstable();
+    stride(0)?;
     mesh_topology::check_triangles(vertices_mm.len(), &triangles).map_err(StlImportError::from)?;
     mesh_topology::check_closed(vertices_mm.len(), &triangles).map_err(StlImportError::from)?;
     if mesh_topology::signed_volume_times_six(&vertices_mm, &triangles) <= STL_VOLUME_EPSILON {
         return Err(StlImportError::NonPositiveVolume);
     }
+    stride(0)?;
     match mesh_topology::inverted_free_shell(&vertices_mm, &triangles) {
         mesh_topology::ShellCheck::Sound => {}
         mesh_topology::ShellCheck::Inverted(_) => return Err(StlImportError::InvertedShell),

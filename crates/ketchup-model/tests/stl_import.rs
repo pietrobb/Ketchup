@@ -1,7 +1,7 @@
 use ketchup_model::document::{DocumentStore, FeatureKind, MeshAuthority, ProposalCommitError};
 use ketchup_model::import::{
     ImportFormat, ImportLengthUnit, ImportUnitAuthority, ImportUnitDecision, StlImportError,
-    StlImportPlanError, parse_stl, plan_stl_import,
+    StlImportPlanError, parse_stl, parse_stl_until, plan_stl_import,
 };
 use ketchup_model::persistence;
 
@@ -165,6 +165,23 @@ fn an_inverted_shell_beside_a_sound_one_is_refused_and_inside_it_is_a_cavity() {
     );
     let cavity = parse_stl(&two(1.0), millimetres()).unwrap();
     assert_eq!(cavity.triangles().len(), 8);
+}
+
+/// Review 2026-12-02 R1202ac-STL-1300: a cancelled parse, binary or ASCII, stops with
+/// `Cancelled` instead of parsing on; one not cancelled reads the mesh.
+#[test]
+fn a_cancelled_stl_parse_stops() {
+    use std::sync::atomic::AtomicBool;
+    for source in [binary_tetrahedron(), ascii_tetrahedron()] {
+        assert_eq!(
+            parse_stl_until(&source, millimetres(), &AtomicBool::new(true)),
+            Err(StlImportError::Cancelled)
+        );
+        assert_eq!(
+            parse_stl_until(&source, millimetres(), &AtomicBool::new(false)),
+            parse_stl(&source, millimetres())
+        );
+    }
 }
 
 #[test]

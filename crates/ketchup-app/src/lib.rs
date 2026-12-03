@@ -89,8 +89,8 @@ use ketchup_model::graph::{EvaluationStatus, EvaluatorNodeKind, sha256_bytes};
 use ketchup_model::import::{
     DxfImportOptions, IgesXdeImportEvidence, ImportDiagnosticSeverity, ImportFormat,
     ImportLengthUnit, ImportUnitAuthority, ImportUnitDecision, ParsedDxf, ParsedSketchupScene,
-    ParsedStlMesh, StepXdeImportEvidence, inspect_dxf, parse_stl, plan_dxf_import,
-    plan_iges_xde_import, plan_parsed_stl_import, plan_step_xde_import,
+    ParsedStlMesh, StepXdeImportEvidence, inspect_dxf, plan_dxf_import, plan_iges_xde_import,
+    plan_parsed_stl_import, plan_step_xde_import,
 };
 #[cfg(test)]
 use ketchup_model::import::{
@@ -139,7 +139,10 @@ use export_bundle::{
 };
 mod import_source;
 mod migration_review;
-use import_source::{ImportError, ImportFailure, ImportKind, ImportSourcePlan, read_import_source};
+use import_source::{
+    ImportError, ImportFailure, ImportKind, ImportSourcePlan, read_import_source,
+    read_import_source_until,
+};
 mod face_offset_preview;
 mod keymap;
 pub mod language;
