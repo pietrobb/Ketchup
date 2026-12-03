@@ -56,7 +56,7 @@ pub(crate) type UnderlayExtent = Arc<[LayerExtent]>;
 /// removal, froze the window that long); none for one that cannot be decoded, so it is not
 /// decoded again each frame.
 pub(crate) enum RasterSlot {
-    Decoding(Receiver<Result<RasterImage, String>>),
+    Decoding(Receiver<Result<RasterImage, ::image::ImageError>>),
     Ready(Option<Arc<RasterImage>>),
 }
 
@@ -747,36 +747,38 @@ impl KetchupApp {
         underlay: &Underlay,
         raster: &UnderlayRaster,
     ) -> Option<Arc<RasterImage>> {
-        let decoded = match self.render.underlay_rasters.get(&raster.image_sha256) {
+        let (image, reason) = match self.render.underlay_rasters.get(&raster.image_sha256) {
             Some(RasterSlot::Ready(image)) => return image.clone(),
             Some(RasterSlot::Decoding(receiver)) => match receiver.try_recv() {
-                Ok(decoded) => decoded,
+                Ok(Ok(image)) => (Some(Arc::new(image)), None),
+                // The typed error stays whole up to here, where it becomes the digest's text.
+                Ok(Err(error)) => (None, Some(error.to_string())),
                 Err(TryRecvError::Empty) => return None,
-                Err(TryRecvError::Disconnected) => {
-                    Err("the thread that decodes the image stopped".to_owned())
-                }
+                Err(TryRecvError::Disconnected) => (
+                    None,
+                    Some("the thread that decodes the image stopped".to_owned()),
+                ),
             },
             None => match self.file.container_data.blobs().get(&raster.image_blob()) {
                 Some(bytes) => {
                     self.decode_raster(Arc::clone(bytes), raster.clone());
                     return None;
                 }
-                None => Err(format!(
-                    "the document holds no blob {}",
-                    raster.image_blob()
-                )),
+                None => (
+                    None,
+                    Some(format!(
+                        "the document holds no blob {}",
+                        raster.image_blob()
+                    )),
+                ),
             },
         };
-        let image = match decoded {
-            Ok(image) => Some(Arc::new(image)),
-            Err(reason) => {
-                self.digest = self.catalog.format(
-                    "error-underlay-lines",
-                    &BTreeMap::from([("name", underlay.name.clone()), ("reason", reason)]),
-                );
-                None
-            }
-        };
+        if let Some(reason) = reason {
+            self.digest = self.catalog.format(
+                "error-underlay-lines",
+                &BTreeMap::from([("name", underlay.name.clone()), ("reason", reason)]),
+            );
+        }
         self.render
             .underlay_rasters
             .insert(raster.image_sha256, RasterSlot::Ready(image.clone()));
@@ -790,8 +792,7 @@ impl KetchupApp {
         let context = self.file.activity.context.clone();
         let key = raster.image_sha256;
         std::thread::spawn(move || {
-            // The typed error stays whole up to here, where it becomes the digest's text.
-            sender.deliver(RasterImage::decode(&bytes, &raster).map_err(|error| error.to_string()));
+            sender.deliver(RasterImage::decode(&bytes, &raster));
             if let Some(context) = context {
                 context.request_repaint();
             }

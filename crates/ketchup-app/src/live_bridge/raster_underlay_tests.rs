@@ -192,7 +192,6 @@ fn perf_a_large_orthophoto_never_stalls_a_frame_while_it_is_decoded() {
             started.elapsed() < Duration::from_secs(120),
             "the image never showed"
         );
-        std::thread::sleep(Duration::from_millis(5));
     }
     eprintln!(
         "shown after {:?}, slowest frame {slowest:?}",
