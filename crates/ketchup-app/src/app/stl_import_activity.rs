@@ -6,6 +6,7 @@
 //! proposal on a thread too (1.3 s); the window then only takes its revision,
 //! and a saved model's work-recovery checkpoint of it is written on a thread.
 
+use crate::import_source::read_import_source_until;
 use crate::*;
 use ketchup_model::document::{ProposalCommitError, ProposalStage, StagedProposalCommit};
 use ketchup_model::import::{StlImportError, parse_stl_until};

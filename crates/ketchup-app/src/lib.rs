@@ -139,10 +139,7 @@ use export_bundle::{
 };
 mod import_source;
 mod migration_review;
-use import_source::{
-    ImportError, ImportFailure, ImportKind, ImportSourcePlan, read_import_source,
-    read_import_source_until,
-};
+use import_source::{ImportError, ImportFailure, ImportKind, ImportSourcePlan, read_import_source};
 mod face_offset_preview;
 mod keymap;
 pub mod language;
