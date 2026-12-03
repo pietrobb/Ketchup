@@ -454,9 +454,12 @@ impl ProjectDrawingsJob {
         format: SetFileFormat,
         cancelled: &AtomicBool,
     ) -> Result<(DrawingSet, Vec<Vec<u8>>), ProjectDrawingsError> {
-        let (set, info) = self.set(format == SetFileFormat::Pdf, cancelled)?;
+        let (mut set, info) = self.set(format == SetFileFormat::Pdf, cancelled)?;
         let files = match format {
-            SetFileFormat::Pdf => vec![set.pdf(&info)],
+            SetFileFormat::Pdf => {
+                cropped_images::encode_jpegs(&mut set);
+                vec![set.pdf(&info)]
+            }
             SetFileFormat::Dxf => set.dxf().map_err(ProjectDrawingsError::Dwg)?,
             SetFileFormat::Dwg => set.dwg().map_err(ProjectDrawingsError::Dwg)?,
         };

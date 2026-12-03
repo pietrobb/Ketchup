@@ -6,7 +6,9 @@
 
 use super::SplitPoint;
 use ketchup_model::sheet_pdf::SheetImage;
-use ketchup_model::underlay::raster::{RasterFormat, UnderlayRaster};
+use ketchup_model::underlay::raster::{
+    MAX_RASTER_DECODED_BYTES, RasterFormat, UnderlayRaster, jpeg_is_whole,
+};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 
@@ -61,16 +63,28 @@ impl RasterImage {
     ///
     /// # Errors
     ///
-    /// When the bytes are no image of that format or have other pixels than `raster` says.
+    /// When the bytes are no image of that format, a JPEG cut short or holding too few
+    /// bytes for its pixels, an image that decodes to more than
+    /// [`MAX_RASTER_DECODED_BYTES`], or one of other pixels than `raster` says.
     pub fn decode(bytes: &[u8], raster: &UnderlayRaster) -> Result<Self, image::ImageError> {
         let format = match raster.format {
             RasterFormat::Png => image::ImageFormat::Png,
             RasterFormat::Jpeg => image::ImageFormat::Jpeg,
         };
+        let pixels = u64::from(raster.width_px) * u64::from(raster.height_px);
+        if raster.format == RasterFormat::Jpeg && !jpeg_is_whole(bytes, pixels) {
+            return Err(image::ImageError::Decoding(
+                image::error::DecodingError::new(
+                    format.into(),
+                    "the JPEG is cut short or holds too few bytes for its pixels",
+                ),
+            ));
+        }
         let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
         let mut limits = image::Limits::default();
         limits.max_image_width = Some(raster.width_px);
         limits.max_image_height = Some(raster.height_px);
+        limits.max_alloc = Some(MAX_RASTER_DECODED_BYTES);
         reader.limits(limits);
         let pixels = reader.decode()?.into_rgba8();
         if pixels.dimensions() != (raster.width_px, raster.height_px) {
@@ -175,17 +189,32 @@ pub fn cropped_sheet_image(
     Some(sheet_image_of(part.into_raw(), width, height))
 }
 
-/// `rgb` as a sheet prints it, with the JPEG a PDF embeds in its place.
+/// `rgb` as a sheet prints it, without the JPEG: only a PDF needs that, of only the
+/// part a view shows ([`sheet_jpeg`]). Encoding the whole orthophoto before its crop
+/// took 4.85 s and peaked at 563 MB for 8 192² pixels, for the preview too (R1202ac §4).
 fn sheet_image_of(rgb: Vec<u8>, width: u32, height: u32) -> SheetImage {
-    let mut jpeg = Vec::new();
-    let encoded = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, SHEET_JPEG_QUALITY)
-        .encode(&rgb, width, height, image::ExtendedColorType::Rgb8);
     SheetImage {
         width_px: width,
         height_px: height,
         rgb,
-        jpeg: encoded.is_ok().then_some(jpeg),
+        jpeg: None,
     }
+}
+
+/// The JPEG of `image`'s pixels a PDF embeds in their place, or none when they do not
+/// encode.
+#[must_use]
+pub fn sheet_jpeg(image: &SheetImage) -> Option<Vec<u8>> {
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, SHEET_JPEG_QUALITY)
+        .encode(
+            &image.rgb,
+            image.width_px,
+            image.height_px,
+            image::ExtendedColorType::Rgb8,
+        )
+        .ok()?;
+    Some(jpeg)
 }
 
 /// The image of a raster underlay this frame: its pixels and its corners in the
