@@ -827,10 +827,11 @@ fn a_resting_move_preview_keeps_the_uploaded_plan() {
         &mut app.render.cache,
     ));
     let at = |x| {
-        BTreeMap::from([(
+        let moved = BTreeMap::from([(
             InstancePath::root(part),
             Transform::from_translation(x, 0.0, 0.0).unwrap(),
-        )])
+        )]);
+        (moved, BTreeMap::new())
     };
     let first = app.render.moved_plan(&plan, at(100.0));
     let resting = app.render.moved_plan(&plan, at(100.0));
