@@ -1571,6 +1571,11 @@ pub enum StlImportError {
     NonManifoldEdge,
     InconsistentOrientation,
     NonPositiveVolume,
+    /// A shell wound inwards that lies in no other shell (R1202ac-STL-1302).
+    InvertedShell,
+    /// So many shells wound inwards, in so many others, that telling cavities from solids
+    /// turned inside out would take too long.
+    TooManyShells,
 }
 
 impl fmt::Display for StlImportError {
@@ -1624,6 +1629,14 @@ impl fmt::Display for StlImportError {
             }
             Self::NonPositiveVolume => {
                 "STL winding does not define a strictly positive enclosed volume"
+            }
+            Self::InvertedShell => {
+                "STL has a shell wound inwards that lies in no other shell: a solid turned \
+                 inside out, not a cavity; orientation was not silently changed"
+            }
+            Self::TooManyShells => {
+                "STL has so many shells wound inwards inside others that telling its cavities \
+                 from solids turned inside out would take too long"
             }
         })
     }
@@ -2002,6 +2015,11 @@ fn normalize_and_validate_stl(
     mesh_topology::check_closed(vertices_mm.len(), &triangles).map_err(StlImportError::from)?;
     if mesh_topology::signed_volume_times_six(&vertices_mm, &triangles) <= STL_VOLUME_EPSILON {
         return Err(StlImportError::NonPositiveVolume);
+    }
+    match mesh_topology::inverted_free_shell(&vertices_mm, &triangles) {
+        mesh_topology::ShellCheck::Sound => {}
+        mesh_topology::ShellCheck::Inverted(_) => return Err(StlImportError::InvertedShell),
+        mesh_topology::ShellCheck::TooManyShells => return Err(StlImportError::TooManyShells),
     }
 
     let mut diagnostics = vec![

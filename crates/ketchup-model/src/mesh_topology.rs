@@ -198,6 +198,152 @@ pub fn signed_volume_times_six(vertices: &[[f64; 3]], triangles: &[[u32; 3]]) ->
     volume
 }
 
+/// The shell of each triangle, the triangles joined by their shared vertices, and the
+/// number of shells.
+fn shell_of_triangles(vertex_count: usize, triangles: &[[u32; 3]]) -> (Vec<u32>, usize) {
+    let mut parent = (0..numbered(vertex_count)).collect::<Vec<_>>();
+    let root = |parent: &mut [u32], mut vertex: u32| {
+        while parent[at(vertex)] != vertex {
+            let up = parent[at(parent[at(vertex)])];
+            parent[at(vertex)] = up;
+            vertex = up;
+        }
+        vertex
+    };
+    for [a, b, c] in triangles.iter().copied() {
+        let a = root(&mut parent, a);
+        for other in [b, c] {
+            let other = root(&mut parent, other);
+            if other != a {
+                parent[at(other)] = a;
+            }
+        }
+    }
+    let mut number = vec![u32::MAX; vertex_count];
+    let mut shells = 0;
+    let shell = triangles
+        .iter()
+        .map(|triangle| {
+            let slot = &mut number[at(root(&mut parent, triangle[0]))];
+            if *slot == u32::MAX {
+                *slot = numbered(shells);
+                shells += 1;
+            }
+            *slot
+        })
+        .collect();
+    (shell, shells)
+}
+
+/// Whether the ray from `point` along `direction` crosses the triangle `corners`
+/// (Möller–Trumbore), ahead of the point.
+fn ray_crosses(point: [f64; 3], direction: [f64; 3], corners: [[f64; 3]; 3]) -> bool {
+    let first = sub(corners[1], corners[0]);
+    let second = sub(corners[2], corners[0]);
+    let normal = cross(direction, second);
+    let determinant = dot(first, normal);
+    if determinant == 0.0 {
+        return false;
+    }
+    let offset = sub(point, corners[0]);
+    let u = dot(offset, normal) / determinant;
+    if !(0.0..=1.0).contains(&u) {
+        return false;
+    }
+    let lever = cross(offset, first);
+    let v = dot(direction, lever) / determinant;
+    if v < 0.0 || u + v > 1.0 {
+        return false;
+    }
+    dot(second, lever) / determinant > 0.0
+}
+
+/// What [`inverted_free_shell`] found.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShellCheck {
+    /// Every shell wound inwards lies in another: a cavity.
+    Sound,
+    /// A shell, by its first triangle, wound inwards that lies in no other shell.
+    Inverted(usize),
+    /// So many shells wound inwards, in so many others, that telling where each lies would
+    /// take past about a second.
+    TooManyShells,
+}
+
+/// The most ray-triangle tests and shells looked at [`inverted_free_shell`] makes.
+const MAX_SHELL_WORK: usize = 8 * ketchup_tolerance::limits::MESH_TRIANGLES;
+
+/// The first shell of a closed mesh, by its first triangle, that is wound inwards and lies
+/// in no other shell: no cavity of a solid but a solid turned inside out. Review
+/// 2026-12-02 R1202ac-STL-1302: only the volume of all shells together was checked, so a
+/// small inverted shell beside a larger sound one passed. Call after [`check_closed`].
+#[must_use]
+pub fn inverted_free_shell(vertices: &[[f64; 3]], triangles: &[[u32; 3]]) -> ShellCheck {
+    let (shell, shells) = shell_of_triangles(vertices.len(), triangles);
+    if shells < 2 {
+        return ShellCheck::Sound;
+    }
+    let mut volume = vec![0.0; shells];
+    let mut low = vec![[f64::INFINITY; 3]; shells];
+    let mut high = vec![[f64::NEG_INFINITY; 3]; shells];
+    let mut first = vec![usize::MAX; shells];
+    let origin = vertices[0];
+    for (index, (triangle, &number)) in triangles.iter().zip(&shell).enumerate() {
+        let number = at(number);
+        let corners = triangle.map(|corner| vertices[at(corner)]);
+        let [p, q, r] = corners.map(|corner| sub(corner, origin));
+        volume[number] += dot(p, cross(q, r));
+        for corner in corners {
+            for axis in 0..3 {
+                low[number][axis] = low[number][axis].min(corner[axis]);
+                high[number][axis] = high[number][axis].max(corner[axis]);
+            }
+        }
+        first[number] = first[number].min(index);
+    }
+    let (starts, members) = grouped(shells, triangles.len(), |index| {
+        (shell[index], numbered(index))
+    });
+    // A generic direction, so the ray meets no edge of a gridded mesh.
+    let direction = [1.0, 0.003_141_592_7, 0.002_718_281_8];
+    let mut work = 0_usize;
+    for inner in (0..shells).filter(|&inner| volume[inner] < 0.0) {
+        let point = vertices[at(triangles[first[inner]][0])];
+        let mut inside = false;
+        work = work.saturating_add(shells);
+        if work > MAX_SHELL_WORK {
+            return ShellCheck::TooManyShells;
+        }
+        for outer in (0..shells).filter(|&outer| {
+            outer != inner
+                && (0..3).all(|axis| {
+                    low[outer][axis] <= low[inner][axis] && high[inner][axis] <= high[outer][axis]
+                })
+        }) {
+            let own = &members[at(starts[outer])..at(starts[outer + 1])];
+            work = work.saturating_add(own.len());
+            if work > MAX_SHELL_WORK {
+                return ShellCheck::TooManyShells;
+            }
+            let crossings = own
+                .iter()
+                .filter(|&&index| {
+                    let corners = triangles[at(index)].map(|corner| vertices[at(corner)]);
+                    ray_crosses(point, direction, corners)
+                })
+                .count();
+            if crossings % 2 == 1 {
+                inside = true;
+                break;
+            }
+        }
+        if !inside {
+            return ShellCheck::Inverted(first[inner]);
+        }
+    }
+    ShellCheck::Sound
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,6 +418,74 @@ mod tests {
         assert_eq!(
             check_closed(6, &[[3, 4, 5], [0, 2, 1]]),
             Err(MeshTopologyError::OpenEdge { vertices: [0, 1] })
+        );
+    }
+
+    /// R1202ac-STL-1302: an inverted tetrahedron inside a sound one is its cavity; beside
+    /// it, a solid turned inside out, named by its first triangle.
+    #[test]
+    fn an_inverted_shell_is_a_cavity_inside_another_and_refused_beside_it() {
+        let corners = |at: [f64; 3], size: f64| {
+            [
+                at,
+                [at[0] + size, at[1], at[2]],
+                [at[0], at[1] + size, at[2]],
+                [at[0], at[1], at[2] + size],
+            ]
+        };
+        let inverted = tetrahedron()
+            .into_iter()
+            .map(|[a, b, c]| [a + 4, c + 4, b + 4]);
+        let mut triangles = tetrahedron();
+        triangles.extend(inverted);
+        let mut cavity = corners([0.0; 3], 10.0).to_vec();
+        cavity.extend(corners([1.0; 3], 1.0));
+        assert!(signed_volume_times_six(&cavity, &triangles) > 0.0);
+        assert_eq!(inverted_free_shell(&cavity, &triangles), ShellCheck::Sound);
+
+        let mut beside = corners([0.0; 3], 10.0).to_vec();
+        beside.extend(corners([20.0; 3], 1.0));
+        assert!(signed_volume_times_six(&beside, &triangles) > 0.0);
+        assert_eq!(
+            inverted_free_shell(&beside, &triangles),
+            ShellCheck::Inverted(4)
+        );
+        assert_eq!(
+            inverted_free_shell(&beside, &tetrahedron()),
+            ShellCheck::Sound
+        );
+    }
+
+    /// Telling where shells wound inwards lie is bounded: a block holding as many cavities
+    /// as it takes to pass the work is refused, not checked for minutes.
+    #[test]
+    fn telling_where_many_inverted_shells_lie_is_bounded() {
+        let cavities = (MAX_SHELL_WORK as f64).sqrt() as usize + 2;
+        let mut vertices = vec![
+            [0.0, 0.0, 0.0],
+            [1e6, 0.0, 0.0],
+            [0.0, 1e6, 0.0],
+            [0.0, 0.0, 1e6],
+        ];
+        let mut triangles = tetrahedron();
+        for cavity in 0..cavities {
+            let at = [1.0 + cavity as f64 * 2.0, 1.0, 1.0];
+            let first = numbered(vertices.len());
+            vertices.extend([
+                at,
+                [at[0] + 1.0, at[1], at[2]],
+                [at[0], at[1] + 1.0, at[2]],
+                [at[0], at[1], at[2] + 1.0],
+            ]);
+            triangles.extend(
+                tetrahedron()
+                    .into_iter()
+                    .map(|[a, b, c]| [a + first, c + first, b + first]),
+            );
+        }
+        assert_eq!(
+            inverted_free_shell(&vertices, &triangles),
+            ShellCheck::TooManyShells
         );
     }
 
