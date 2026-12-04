@@ -4,6 +4,7 @@
 //! a frame.
 
 use super::*;
+use crate::app::occurrence_overlay::OverlayBytes;
 
 type Face = (SelectionId, Vec<Pos2>, Color32, u64);
 
@@ -148,6 +149,64 @@ fn a_large_mesh_s_overlay_is_painted_once_another_thread_worked_it_out() {
     app.render.mesh_overlays.borrow_mut().wait_for_builds();
     assert_eq!(feedback(&mut app), hovered);
     assert_eq!(builds(&app), before, "the frames worked none of it out");
+}
+
+/// Review 2026-12-02 R1202ac-STL-1301: a mesh's overlays, kept for earlier cameras
+/// and being worked out for new ones, hold at most its byte budget together, and the
+/// newest camera's is still painted. Counted by number, a wheel zoom over a
+/// 10M-triangle scan kept four overlays of some 0.6 GB and worked four more out.
+#[test]
+fn a_mesh_s_overlays_kept_and_worked_out_stay_within_its_byte_budget() {
+    let (mut app, _) = hovered_sphere();
+    assert!(!feedback(&mut app).is_empty());
+    let one = app.render.mesh_overlays.borrow().resident_bytes();
+    assert!(one > 0);
+    let budget = one * 5 / 2;
+    {
+        let mut overlays = app.render.mesh_overlays.borrow_mut();
+        overlays.set_occurrence_bytes(budget);
+        overlays.build_all_elsewhere();
+        overlays.hold_builds();
+    }
+    for turn in 0..4 {
+        app.camera.yaw += 0.3;
+        feedback(&mut app);
+        let held = app.render.mesh_overlays.borrow().resident_bytes();
+        assert!(
+            held <= budget,
+            "turn {turn}: {held} of {budget} bytes while worked out"
+        );
+    }
+    app.render.mesh_overlays.borrow_mut().let_builds_finish();
+    app.render.mesh_overlays.borrow_mut().wait_for_builds();
+    for turn in 0..4 {
+        app.camera.yaw += 0.3;
+        assert!(feedback(&mut app).is_empty(), "worked out elsewhere");
+        app.render.mesh_overlays.borrow_mut().wait_for_builds();
+        let held = app.render.mesh_overlays.borrow().resident_bytes();
+        assert!(held <= budget, "turn {turn}: {held} of {budget} bytes kept");
+        assert!(
+            !feedback(&mut app).is_empty(),
+            "turn {turn}: the newest camera's is painted"
+        );
+    }
+}
+
+/// The bytes an overlay is reckoned to hold before it is worked out are no fewer than
+/// it holds: the budget above charges a mesh's first overlay so.
+#[test]
+fn a_mesh_overlay_holds_no_more_than_it_was_reckoned_to() {
+    let (mut app, _) = hovered_sphere();
+    assert!(!feedback(&mut app).is_empty());
+    let held = app.render.mesh_overlays.borrow().resident_bytes();
+    let snapshot = app.document.current();
+    let definition = snapshot.definitions().next().unwrap().id();
+    let mesh = crate::definition_mesh_body(&snapshot, definition).unwrap();
+    let reckoned = <crate::app::mesh_overlay::MeshOverlay as OverlayBytes>::reckoned_bytes(
+        mesh.triangles.len(),
+        mesh.vertices_mm.len(),
+    );
+    assert!(held <= reckoned, "{held} held, {reckoned} reckoned");
 }
 
 /// R1202ac-MESH-1300: Rotate's copy of a mesh body is previewed as one more GPU

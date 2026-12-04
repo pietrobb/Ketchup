@@ -97,7 +97,16 @@ impl OverlayEdgeJob {
             forward: [self.forward.x, self.forward.y, self.forward.z].map(f64::to_bits),
         }
     }
+}
 
+impl JobKey {
+    /// The occurrence projected.
+    pub(crate) fn occurrence(&self) -> (DefinitionId, &InstancePath) {
+        (self.definition_id, &self.instance_path)
+    }
+}
+
+impl OverlayEdgeJob {
     /// The edges, one per edge and face element using it, from `vertices`:
     /// the package's vertices placed by the job's transform and projected by
     /// its projector.
