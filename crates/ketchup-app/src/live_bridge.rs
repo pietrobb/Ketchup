@@ -1492,25 +1492,7 @@ impl KetchupApp {
             if queued.cancelled.load(Ordering::Acquire) {
                 continue;
             }
-            if !matches!(
-                queued.request,
-                Request::Status {}
-                    | Request::Summary {}
-                    | Request::ListValidators {}
-                    | Request::Operations { .. }
-                    | Request::EditContext { .. }
-                    | Request::Query { .. }
-                    | Request::Detail { .. }
-                    | Request::Mass { .. }
-                    | Request::SurfaceControlNet(_)
-                    | Request::WorksetStatus { .. }
-                    | Request::BatchJobStatus { .. }
-                    | Request::Program { .. }
-                    | Request::ProgramContext { .. }
-                    | Request::ProgramPiece { .. }
-                    | Request::ProgramReport { .. }
-                    | Request::Hello { .. }
-            ) {
+            if !program_check::edits_nothing(&queued.request) {
                 bridge.supersede_answered_check();
             }
             if bridge.session != queued.session
