@@ -16,7 +16,7 @@ zlúčenie), **ponechané** (s dôvodom).
 | R1202ac-UL-1300 | opravené | #304 | Ortofoto sa dekóduje na vlastnom vlákne a ukáže sa, keď je hotové; nikdy počas vykresľovania snímky. Obrázok, ktorý sa nedá dekódovať, si okno pamätá s dôvodom a dekódovaný ostane, kým ho dokument drží, takže Späť ho nedekóduje znova. |
 | R1202ac-STL-1300 | opravené | #306 | Veľkosť súboru sa porovná s najväčším STL, ktoré parser prijme, skôr ako sa čokoľvek prečíta; čítanie, parsovanie aj kontrola sa po zrušení čoskoro zastavia. |
 | R1202ac-STL-1301 | PR otvorený | #329, #334 | Po úplnom nahraní siete do GPU okno zahodí svoju kópiu vrcholov v CPU; snímka pre AI použije buffery okna na tom istom zariadení. Test: 24 000 trojuholníkov predtým držalo 6 580 800 B (~2,7 GB pri 10 M), teraz 0. Prekrytia jedného výskytu (držané pre staršie kamery aj rozpracované) majú rozpočet v bajtoch `OCCURRENCE_OVERLAY_BYTES` (1 GiB) namiesto počtu 4 + 4. Buffery v GPU ostávajú bez indexov: každý roh nesie normálu plochy, farbu a súradnice obrázka, takže zdieľaných vrcholov je málo. Limit 10 M trojuholníkov ostáva. |
-| R1202ac-STL-1302 | opravené, PR otvorený | #306, #320 | #306: znamienkový objem pre každú súvislú škrupinu, prevrátená škrupina, ktorú nič neobsahuje, sa odmietne. #320: prevrátená škrupina v dutine iného telesa (guľa naruby v dutine kvádra) leží mimo materiálu a tiež sa odmietne. |
+| R1202ac-STL-1302 | opravené | #306, #320 | #306: znamienkový objem pre každú súvislú škrupinu, prevrátená škrupina, ktorú nič neobsahuje, sa odmietne. #320: prevrátená škrupina v dutine iného telesa (guľa naruby v dutine kvádra) leží mimo materiálu a tiež sa odmietne. |
 | R1202ac-CAM-1300 | opravené | #307 | Celý plán CAM má jeden rozpočet práce pre všetky kapsy a po zrušení sa zastaví (príznak kontrolovaný v `PocketWork` aj medzi operáciami). |
 | R1202ac-MESH-1300 | opravené | #308 | Jeden index výberu na sieť v jej súradniciach (lúč sa premietne do nich), normála zrkadlenej kópie ukazuje von a náhľad kópie pri Otočiť kreslí GPU, nie vlákno okna. |
 
@@ -32,19 +32,19 @@ zlúčenie), **ponechané** (s dôvodom).
 | `Asking` a `Declined` pri dvoch súboroch | opravené | #323 | Odmietnutie jedného súboru uzavrie otázku pre celý export. |
 | CAM: limit pohybov cez všeobecné `InvalidOperations` | opravené | #317 | Vlastná chyba `CamPlannerError::TooManyMotions` menuje limit a radí zväčšiť krok alebo rozdeliť operáciu. |
 | JAF: `"edges": null` | opravené | #310 | Python SDK takú úlohu odmietne pri validácii ako chybu výroby, nie `AttributeError`. |
-| STL: odmietnutia bez miesta a počtov | PR otvorený | #315 | `MeshTopologyError` menuje trojuholník, `InvalidBinaryLength` očakávané a skutočné bajty, `TooManyTriangles` počet zo súboru. |
+| STL: odmietnutia bez miesta a počtov | opravené | #315 | `MeshTopologyError` menuje trojuholník, `InvalidBinaryLength` očakávané a skutočné bajty, `TooManyTriangles` počet zo súboru. |
 | STL: zastaraný výsledok sa pri potvrdení prerobí na vlákne okna | opravené | #326 | Import STL, ktorý dokument predbehol, sa znovu overí na vlákne. |
 | Kľúč prekrytia siete obsahuje digest dokumentu | opravené | #325 | Kľúč je vlastný kľúč siete; nesúvisiaca úprava prekrytie neprerobí. |
 | STEP: správa o oprave „within 0.01 mm“ a „ShapeFix applied“ | opravené | #321 | Správa menuje, čo ShapeFix prestaval, a zmeranú medzeru opravených hrán (zaokrúhlenú nahor na 4 desatinné miesta). |
 | STEP: opravený diel bez značky pre výrobu a statiku | PR otvorený | #331 | Telo importovaného dielu nesie, čo import opravil (`repairs`, formát 124); `not_made.txt` balíka pre dielňu a kontroly pre AI (`repaired_parts`) taký diel menujú. |
 | STEP: pevná tolerancia opravy | ponechané | — | Tolerancia šitia ostáva 0,01 mm. Je to hranica, po ktorú Kečup diel ešte považuje za nakreslený zdrojom; správa po #321 uvádza skutočnú medzeru a po #331 diel nesie značku opravy. Tolerancia podľa veľkosti dielu by menila, ktoré súbory sa prijmú, bez testu, ktorý by bez nej padol. |
-| Rozpočet ponechaných dielov počíta len bajty dôkazov (S) | PR otvorený | #330 | Opravený diel sa účtuje aj s natívnym tvarom (`part_retained_bytes`); šitá kocka z testu predtým 5 351 B, teraz 130 279 B. Diel prečítaný ako nakreslený len dôkazy, ako predtým. |
+| Rozpočet ponechaných dielov počíta len bajty dôkazov (S) | opravené | #330 | Opravený diel sa účtuje aj s natívnym tvarom (`part_retained_bytes`); šitá kocka z testu predtým 5 351 B, teraz 130 279 B. Diel prečítaný ako nakreslený len dôkazy, ako predtým. |
 | Limit STEP na požiadavku prekročiteľný o 256 MiB | opravené | #322 | Čítanie je obmedzené na to, čo z limitu požiadavky zostáva; súbor, ktorý medzitým narástol, sa odmietne. |
 | Posuvné kovanie ako upevnenie | PR otvorený | #309 | Posuvné kovanie (výsuv, kľzák, Auszug…) je vlastná trieda spoja: diel drží len pri vodorovnej osi `axis=` (do 0,5°) a nikdy nespevňuje prút. |
 | `max_gap` upevňujúceho spoja bez hranice | PR otvorený | #309 | `max_gap` upevňujúceho spoja má hornú hranicu; veľká medzera už neplatí ako upevnenie. |
 | #273 a #269 bez bežného testu | opravené | #317 | Testy bežia pri každom builde: pred odmietnutím odhadom sa neúčtuje práca a jeden vysoký ostrov sa odmietne pri stavbe pruhov. |
 | Testy výkonu v `cam_region/tests.rs` s holým `Duration` | opravené | #317 | Používajú `perf_budget`. |
-| CHANGELOG 0.4.0: formát 120 len vetou | PR otvorený | #327 | Poznámky 0.4.0 uvádzajú pri každom doplnku číslo formátu súboru (113 až 122), uhol hrotu vrtáka je formát 120. |
+| CHANGELOG 0.4.0: formát 120 len vetou | opravené | #327 | Poznámky 0.4.0 uvádzajú pri každom doplnku číslo formátu súboru (113 až 122), uhol hrotu vrtáka je formát 120. |
 
 ## Stav nálezov z review 11-26 (§3)
 
