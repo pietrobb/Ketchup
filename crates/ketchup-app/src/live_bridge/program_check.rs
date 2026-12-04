@@ -344,6 +344,37 @@ const EXACT_CHECK_RUNNING_NEXT: &str = "program action=report with this stamp an
     while the check runs, then pages its exact_collisions; the next request that edits or \
     starts a job ends the check, and the report then names exact_check_superseded.";
 
+/// Whether `request` leaves the document as it is, so a check an apply answered before
+/// runs on: reads, and a picture, view, selection, section or save, which an AI commonly
+/// asks for right after an apply (review R1126ac §4 P3).
+pub(super) const fn edits_nothing(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Status {}
+            | Request::Summary {}
+            | Request::ListValidators {}
+            | Request::Operations { .. }
+            | Request::EditContext { .. }
+            | Request::Query { .. }
+            | Request::Detail { .. }
+            | Request::Mass { .. }
+            | Request::SurfaceControlNet(_)
+            | Request::WorksetStatus { .. }
+            | Request::BatchJobStatus { .. }
+            | Request::Program { .. }
+            | Request::ProgramContext { .. }
+            | Request::ProgramPiece { .. }
+            | Request::ProgramReport { .. }
+            | Request::Hello { .. }
+            | Request::Image(_)
+            | Request::Selection { .. }
+            | Request::View { .. }
+            | Request::SavedViews { .. }
+            | Request::Section { .. }
+            | Request::Save { .. }
+    )
+}
+
 impl LiveBridge {
     /// Ends a check whose apply already answered, so the request that needs the
     /// window gets it instead of busy. The report's own checks stop with it,

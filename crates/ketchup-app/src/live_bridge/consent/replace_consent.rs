@@ -151,6 +151,19 @@ impl KetchupApp {
         self.live.replace_asks = ReplaceAsks::default();
     }
 
+    /// How many questions wait for the window, to withdraw those a request
+    /// leaves after this with [`Self::withdraw_client_replace_asks`].
+    pub(crate) fn client_replace_asks_mark(&self) -> usize {
+        self.live.replace_asks.waiting.len()
+    }
+
+    /// Withdraws the questions left since `mark`: a request refused because the
+    /// user declined another of its files writes nothing, so the window does not
+    /// ask about the rest (review R1202ac §4: it asked all the same).
+    pub(crate) fn withdraw_client_replace_asks(&mut self, mark: usize) {
+        self.live.replace_asks.waiting.truncate(mark);
+    }
+
     /// Asks the user the questions clients' requests left, after those
     /// requests were answered.
     pub(crate) fn ask_client_replace(&mut self) {

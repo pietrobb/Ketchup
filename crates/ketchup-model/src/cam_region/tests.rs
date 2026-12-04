@@ -33,9 +33,16 @@ fn a_pocket_whose_lanes_pass_the_motion_cap_is_refused_while_they_are_joined() {
     let refused = pocket_paths(&region, 1.0, 0.01);
     assert_eq!(
         refused.as_ref().map(Vec::len).err(),
-        Some(&CamPlannerError::InvalidOperations),
+        Some(&CamPlannerError::TooManyMotions),
         "{} paths under a cap of {MAX_CAM_MOTIONS} motions",
         refused.as_ref().map_or(0, Vec::len)
+    );
+    // Review 2026-12-02 R1202ac §4 P3: the refusal is its own, with the cap and what to
+    // change, not the general one for malformed operations.
+    let message = CamPlannerError::TooManyMotions.to_string();
+    assert!(
+        message.contains(&MAX_CAM_MOTIONS.to_string()) && message.contains("stepover"),
+        "{message}"
     );
 }
 
@@ -73,7 +80,7 @@ fn a_pocket_whose_cuts_pass_the_motion_cap_is_refused_before_its_lanes_are_joine
     assert!(
         matches!(
             refused,
-            Err(CamPlannerError::InvalidOperations | CamPlannerError::PocketTooFine)
+            Err(CamPlannerError::TooManyMotions | CamPlannerError::PocketTooFine)
         ),
         "{:?}",
         refused.map(|paths| paths.len())
@@ -91,7 +98,7 @@ fn perf_a_pocket_whose_cuts_pass_the_motion_cap_is_refused_within_half_a_second(
     let elapsed = started.elapsed();
     assert!(refused.is_err());
     assert!(
-        elapsed < std::time::Duration::from_millis(500),
+        elapsed < ketchup_test_env::perf_budget(std::time::Duration::from_millis(500)),
         "refused after {elapsed:.2?}"
     );
 }
@@ -243,6 +250,43 @@ fn a_pocket_whose_spans_pass_the_work_limit_is_refused_before_they_are_joined() 
     assert!(work.used <= MAX_POCKET_WORK, "used {}", work.used);
 }
 
+/// Review 2026-12-02 R1202ac §4 P3: #273 was guarded only by an ignored perf test. The
+/// plate's estimated cuts pass the motion cap, so it is refused before any lane is built,
+/// with no work charged.
+#[test]
+fn a_pocket_whose_estimated_cuts_pass_the_motion_cap_charges_no_work() {
+    let mut work = PocketWork::new(usize::MAX);
+    let refused = pocket_paths_within(&plate_of_121_holes(), 3.0, 0.06, &mut work);
+    assert_eq!(refused, Err(CamPlannerError::TooManyMotions));
+    assert_eq!(work.used, 0);
+}
+
+/// Review 2026-12-02 R1202ac §4 P3: #269's own test passed without it, refused by the
+/// estimate or the work limit instead. One tall island at 0.01 mm: its estimated cuts are
+/// under the motion cap, but each lane beside it has two spans, so the spans pass the cap
+/// while the lanes are built, before any is joined: less work than building them all.
+#[test]
+fn a_pocket_whose_spans_pass_the_motion_cap_is_refused_before_all_its_lanes_are_built() {
+    let region = CamRegion2d {
+        outer: rectangle([[0.0, 0.0], [400.0, 400.0]], false),
+        islands: vec![rectangle([[120.0, 20.0], [140.0, 380.0]], true)],
+    };
+    let (clearance, stepover) = (1.0, 0.01);
+    let boundaries = pocket_boundaries(&region, clearance + stepover * LANE_WALL_GAP_STEPOVERS)
+        .expect("the lanes' boundaries");
+    assert!(fewest_pocket_cuts(&boundaries, stepover) * 2 <= MAX_CAM_MOTIONS);
+    let [minimum, maximum] = loop_bounds(&boundaries[..1]);
+    let lanes = crate::whole_count(((maximum[1] - minimum[1]) / stepover).ceil());
+    let mut work = PocketWork::new(usize::MAX);
+    let refused = pocket_paths_within(&region, clearance, stepover, &mut work);
+    assert_eq!(refused, Err(CamPlannerError::TooManyMotions));
+    assert!(
+        work.used < (lanes + 1) * segment_count(&boundaries),
+        "used {} for {lanes} lanes",
+        work.used
+    );
+}
+
 /// The same refusal within 0.5 s in release (0.09 s measured).
 #[test]
 #[ignore = "perf: release timing budget, runs nightly"]
@@ -268,10 +312,10 @@ fn perf_a_pocket_whose_estimated_cuts_pass_the_motion_cap_is_refused_before_any_
     let elapsed = started.elapsed();
     assert_eq!(
         refused.as_ref().map(Vec::len).err(),
-        Some(&CamPlannerError::InvalidOperations)
+        Some(&CamPlannerError::TooManyMotions)
     );
     assert!(
-        elapsed < std::time::Duration::from_millis(50),
+        elapsed < ketchup_test_env::perf_budget(std::time::Duration::from_millis(50)),
         "refused after {elapsed:.2?}"
     );
 }

@@ -572,6 +572,9 @@ pub enum CamPlannerError {
     /// A pocket's lanes meet so many walls and islands that planning them would
     /// take needlessly long, past about a second (R1127-CAM-1).
     PocketTooFine,
+    /// The toolpath would need more than [`MAX_CAM_MOTIONS`] motions (review 2026-12-02
+    /// R1202ac §4 P3: this was the general `InvalidOperations`).
+    TooManyMotions,
     /// The plan's pockets together would take needlessly long, past a few seconds,
     /// though each alone is planned (review 2026-12-02 R1202ac-CAM-1300).
     PlanTooMuchWork,
@@ -620,6 +623,12 @@ impl std::fmt::Display for CamPlannerError {
             Self::PocketTooFine => formatter.write_str(
                 "CAM pocket stepover is so fine for its walls and islands that planning \
                  it would take needlessly long: raise the stepover ratio or split the pocket",
+            ),
+            Self::TooManyMotions => write!(
+                formatter,
+                "CAM toolpath would need more than {MAX_CAM_MOTIONS} motions, the most one \
+                 program may hold: raise the pocket's stepover ratio, split the operation or \
+                 plan fewer operations at a time"
             ),
             Self::PlanTooMuchWork => formatter.write_str(
                 "CAM plan's pockets together would take needlessly long to plan: raise their \
@@ -1812,7 +1821,7 @@ impl MotionBuilder {
 
     fn ensure_capacity(&self) -> Result<(), CamPlannerError> {
         if self.motions.len() >= MAX_CAM_MOTIONS {
-            Err(CamPlannerError::InvalidOperations)
+            Err(CamPlannerError::TooManyMotions)
         } else {
             Ok(())
         }

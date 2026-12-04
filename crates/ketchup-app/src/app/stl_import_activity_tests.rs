@@ -282,6 +282,57 @@ fn an_edit_during_a_threaded_checkpoint_does_not_wait_for_it() {
     assert!(harness.state().file.work_recovery_identity.is_some());
 }
 
+/// Review R1202ac §4: a document changed while Import is verified, as by an
+/// exact result, without the review going stale has the Import verified again
+/// on a thread; the window verified and built it itself, as long as the first time.
+#[test]
+fn an_stl_import_the_document_outran_is_verified_again_on_a_thread() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut harness = shell(KetchupApp::new());
+    harness.step();
+    let context = harness.ctx.clone();
+    let app = harness.state_mut();
+    assert!(app.create_box());
+    let pending = reviewed_tetrahedron(app, directory.path());
+    let receipts = app.import_receipt_count();
+    app.file.activity.context = Some(context.clone());
+    app.start_stl_import(pending);
+    app.file.activity.context = None;
+    // A checkpoint named meanwhile replaces the current revision without a
+    // new one, as the evidence an exact result binds does: the review stands.
+    let current = app.document.current();
+    app.document
+        .create_checkpoint(
+            current.revision_id(),
+            &current.canonical_digest(),
+            "while importing",
+        )
+        .unwrap();
+    let restaged = |app: &KetchupApp| {
+        app.file
+            .activity
+            .stl_importing
+            .as_ref()
+            .map(|task| task.restaged)
+    };
+    for _ in 0..60_000 {
+        if restaged(app) != Some(0) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        app.poll_stl_import(&context);
+    }
+    assert_eq!(
+        app.import_receipt_count(),
+        receipts,
+        "the window imported it: {}",
+        app.digest
+    );
+    assert_eq!(restaged(app), Some(1));
+    publish_import(app, &context);
+    assert_eq!(app.import_receipt_count(), receipts + 1, "{}", app.digest);
+}
+
 /// An Undo while Import is verified makes the review stale, so nothing is
 /// imported; a cancelled Import imports nothing either.
 #[test]

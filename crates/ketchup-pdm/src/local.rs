@@ -994,8 +994,25 @@ fn read_bounded_file(
     limit: usize,
     limit_error: LocalPdmError,
 ) -> Result<Vec<u8>, LocalPdmError> {
-    let file = fs::File::open(path)?;
-    if file.metadata()?.len() > limit as u64 {
+    // A FIFO named as a dependency kept the window waiting for a writer for
+    // ever, on opening it and on reading it (review 2026-11-26 R1126ac §3 P3):
+    // the open does not wait, and only a regular file is read.
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(LocalPdmError::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a regular file", path.display()),
+        )));
+    }
+    if metadata.len() > limit as u64 {
         return Err(limit_error);
     }
     let mut bytes = Vec::new();

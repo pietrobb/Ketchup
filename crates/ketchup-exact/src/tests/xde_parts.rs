@@ -59,8 +59,8 @@ fn an_xde_part_whose_faces_were_written_apart_is_sewn_and_kept_exact() {
     assert_eq!(repaired.repaired_shapes.len(), 1);
     assert_eq!(
         repaired.repaired_shapes[0].reason,
-        "repaired: its faces were written apart; sewed 8 free edges into 1 closed solid within \
-         0.01 mm"
+        "repaired: its faces were written apart; sewed 8 free edges into 1 closed solid; its \
+         edges now meet within 0.0001 mm (repair limit 0.01 mm)"
     );
     let sound = ExactBackend::new()
         .open_step_xde(corpus_box.to_str().unwrap())
@@ -74,6 +74,47 @@ fn an_xde_part_whose_faces_were_written_apart_is_sewn_and_kept_exact() {
         repaired.body.topology.volume_mm3,
         sound.body.topology.volume_mm3
     );
+    // Review 2026-12-02 ac P3: a part kept beside its source document was
+    // charged only its evidence, its shape being the document's own; the
+    // sewn shape is a new one the document does not hold, so it is charged.
+    assert_eq!(repaired.part_retained_bytes(), repaired.retained_bytes());
+    assert!(repaired.part_retained_bytes() > repaired.evidence_bytes());
+    assert_eq!(sound.part_retained_bytes(), sound.evidence_bytes());
+}
+
+/// Review 2026-12-02 §4 P3: the repair report said "within 0.01 mm", the limit,
+/// whatever gap sewing closed. The bottom face written 0.004 mm below its
+/// neighbours is reported with the gap measured on the repaired edges, which
+/// manufacturing can weigh, not with the limit.
+#[test]
+fn an_xde_repair_reports_the_gap_it_closed_not_the_limit() {
+    let corpus_box = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpora/r0/step/self-authored-box.step");
+    let mut source = bottom_face_written_apart(std::fs::read_to_string(&corpus_box).unwrap());
+    for corner in ["#9023", "#9058", "#9143", "#9173"] {
+        let point = format!("{corner} = CARTESIAN_POINT('',(");
+        let start = source.find(&point).unwrap() + point.len();
+        let end = start + source[start..].find(",0.));").unwrap();
+        source.replace_range(end..end + ",0.));".len(), ",-0.004));");
+    }
+    assert_eq!(source.matches(",-0.004));").count(), 4);
+    let path = std::env::temp_dir().join(format!("ketchup-gap-part-{}.step", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let document = ExactBackend::new().open_step_xde(path.to_str().unwrap());
+    std::fs::remove_file(&path).unwrap();
+    let document = document.unwrap();
+    let repaired = document
+        .part(document.manifest().unwrap().parts[0].index)
+        .unwrap();
+    assert_eq!(repaired.body.topology.solid_count, 1);
+    let reason = &repaired.repaired_shapes[0].reason;
+    let within = reason
+        .split("its edges now meet within ")
+        .nth(1)
+        .and_then(|rest| rest.split(" mm (repair limit 0.01 mm)").next())
+        .and_then(|gap| gap.parse::<f64>().ok())
+        .unwrap_or_else(|| panic!("no measured gap: {reason}"));
+    assert!((0.001..0.01).contains(&within), "{reason}");
 }
 
 /// Review 2026-12-02 R1202ac-STEP-1300: a solid with a face truly missing (the
@@ -242,7 +283,8 @@ fn step_xde_part_keeps_its_sound_solids_and_names_each_one_it_refuses() {
     assert!(
         refused.diagnostic.ends_with(
             "part has no shape that can be kept: solid 1 (entity #1077) encloses no volume; \
-             shape healing could not repair it (ShapeFix applied, it still encloses no volume); \
+             shape healing could not repair it (ShapeFix rebuilt 1 solid, 1 shell, 2 faces, \
+             2 wires, it still encloses no volume); \
              export it again from its CAD program"
         ),
         "{}",
@@ -260,7 +302,8 @@ fn step_xde_part_keeps_its_sound_solids_and_names_each_one_it_refuses() {
             source_entity: Some(1756),
             // SI-4: refused only after a repair was tried, saying so.
             reason: "fails the exact-shape validity check (BRepCheck_SelfIntersectingWire); \
-                     shape healing could not repair it (ShapeFix applied, it still fails the \
+                     shape healing could not repair it (ShapeFix rebuilt 1 solid, 1 shell, \
+                     2 faces, it still fails the \
                      exact-shape validity check (BRepCheck_SelfIntersectingWire)); export it \
                      again from its CAD program"
                 .to_owned(),

@@ -328,3 +328,42 @@ fn an_agreement_holds_while_the_other_file_is_asked_about_again() {
     assert!(std::fs::read(&target).unwrap().starts_with(b"PK"));
     assert!(std::fs::read(&takeoff).unwrap().starts_with(b"PK"));
 }
+
+/// Review R1202ac §4: with one table still to be asked about and the other
+/// declined, the request was refused, yet the window asked the user about the
+/// first table all the same, for an export that writes nothing.
+#[test]
+fn a_request_refused_for_one_table_leaves_no_question_about_the_other() {
+    let (app, mut bridge) = cabinet_with_variants();
+    let declining = crate::dialogs::ScriptedFileDialogs::new();
+    let asked = declining.clone();
+    let mut app = app.with_dialogs(Box::new(declining));
+    let folder = tempfile::tempdir().unwrap();
+    let target = folder.path().join("cabinet.xlsx");
+    let takeoff = folder.path().join("cabinet.takeoff.xlsx");
+    std::fs::write(&takeoff, b"user takeoff").unwrap();
+    let request = export_replacing(&app, &target);
+    assert_eq!(
+        bridge.execute(&mut app, request, false),
+        Err("awaiting_user_confirmation")
+    );
+    app.ask_client_replace();
+    assert_eq!(
+        asked.high_risk_prompts().len(),
+        1,
+        "the takeoff is declined"
+    );
+    std::fs::write(&target, b"user cut list").unwrap();
+    let request = export_replacing(&app, &target);
+    assert_eq!(
+        bridge.execute(&mut app, request, false),
+        Err("export_replace_declined")
+    );
+    app.ask_client_replace();
+    assert_eq!(
+        asked.high_risk_prompts().len(),
+        1,
+        "the cut list of a refused export is not asked about"
+    );
+    assert_eq!(std::fs::read(&target).unwrap(), b"user cut list");
+}

@@ -264,10 +264,9 @@ impl StepFiles {
                 "it holds {length} bytes, more than the {MAX_STEP_BYTES} a bought part's file may"
             )));
         }
-        within_request(&self.read_now, length, MAX_CACHED_BYTES)?;
         let file = std::fs::File::open(path)
             .map_err(|io| unreadable("its bytes cannot be read").caused_by(io))?;
-        let bytes = read_step_bytes(file, MAX_STEP_BYTES)?;
+        let bytes = read_within_request(&self.read_now, file, length, MAX_CACHED_BYTES)?;
         if bytes.is_empty() {
             return Err(unreadable("the file is empty"));
         }
@@ -645,27 +644,40 @@ fn read_step_bytes(source: impl Read, limit: u64) -> Result<Vec<u8>, Rejection> 
         .map_err(|io| unreadable("its bytes cannot be read").caused_by(io))?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limit {
         return Err(unreadable(format!(
-            "it grew past the {limit} bytes a bought part's file may hold while it was read"
+            "it grew past the {limit} bytes it may hold here while it was read"
         )));
     }
     Ok(bytes)
 }
 
+/// The bytes of a file of `length` bytes when its size was checked, read from
+/// `source` no further than the request has room for: a file that grew since
+/// is refused, not read past the request's cap (review 2026-12-02 §4 P3).
+fn read_within_request(
+    read_now: &BTreeMap<PathBuf, CachedFile>,
+    source: impl Read,
+    length: u64,
+    limit: u64,
+) -> Result<Vec<u8>, Rejection> {
+    let room = within_request(read_now, length, limit)?;
+    read_step_bytes(source, MAX_STEP_BYTES.min(room))
+}
+
 /// Refuses a file of `length` bytes when it and the files this request
 /// already read would hold more than `limit` bytes together
-/// (R1127-STEP-1).
+/// (R1127-STEP-1); otherwise the most bytes the request has left for it.
 fn within_request(
     read_now: &BTreeMap<PathBuf, CachedFile>,
     length: u64,
     limit: u64,
-) -> Result<(), Rejection> {
+) -> Result<u64, Rejection> {
     let held: u64 = read_now.values().map(|file| file.length).sum();
     if held.saturating_add(length) > limit {
         return Err(unreadable(format!(
             "with the files read before it, it would hold more than the {limit} bytes one program's bought parts may"
         )));
     }
-    Ok(())
+    Ok(limit - held)
 }
 
 #[cfg(test)]
@@ -705,5 +717,18 @@ mod tests {
         ]);
         assert!(within_request(&read_now, 100, 1000).is_ok());
         assert!(within_request(&read_now, 101, 1000).is_err());
+    }
+
+    /// Review 2026-12-02 §4 P3: a file checked against what the request had
+    /// left was read up to a file's own cap, so one that grew after its size
+    /// was read passed the request's cap by up to 256 MiB.
+    #[test]
+    fn a_step_file_that_grows_past_what_the_request_has_left_is_refused() {
+        let read_now = BTreeMap::from([(PathBuf::from("a.step"), read(900))]);
+        let grown = std::io::repeat(b'x').take(150);
+        assert!(read_within_request(&read_now, grown, 100, 1000).is_err());
+        let as_checked = std::io::repeat(b'x').take(100);
+        let bytes = read_within_request(&read_now, as_checked, 100, 1000);
+        assert_eq!(bytes.map(|bytes| bytes.len()).ok(), Some(100));
     }
 }

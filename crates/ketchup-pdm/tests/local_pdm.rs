@@ -460,6 +460,44 @@ fn released_document_tampering_fails_before_reopen() {
     ));
 }
 
+/// Review 2026-11-26 R1126ac §3 P3: a FIFO named as a dependency kept the
+/// release waiting for a writer for ever, and with it the window; it is
+/// refused as no regular file, and nothing is released.
+#[cfg(unix)]
+#[test]
+fn a_fifo_named_as_a_dependency_is_refused_without_waiting_for_a_writer() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = directory.path().join("pdm");
+    let fifo = directory.path().join("part.step");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let releasing = repository.clone();
+    std::thread::spawn(move || {
+        let snapshot = released_document().current();
+        let released = create_release(
+            &releasing,
+            &snapshot,
+            snapshot.revision_id(),
+            &snapshot.canonical_digest(),
+            &[ReleaseDependencyInput::new("vendor/part.step", &fifo)],
+            audit(),
+        );
+        sender
+            .send(released.map(|_| ()).map_err(|error| error.to_string()))
+            .unwrap();
+    });
+    let released = receiver
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the release waited for a writer to the FIFO");
+    let error = released.unwrap_err();
+    assert!(error.contains("is not a regular file"), "{error}");
+    assert!(release_catalog(&repository).unwrap_or_default().is_empty());
+}
+
 #[test]
 fn dependency_paths_are_canonical_unique_and_release_is_never_overwritten() {
     let directory = tempfile::tempdir().unwrap();

@@ -976,7 +976,7 @@ fn pocket_paths_within(
     // cut), so a pocket whose fewest cuts already pass the cap is refused
     // before any lane is built (R1127-CAM-1).
     if fewest_pocket_cuts(&boundaries, stepover_mm).saturating_mul(2) > MAX_CAM_MOTIONS {
-        return Err(CamPlannerError::InvalidOperations);
+        return Err(CamPlannerError::TooManyMotions);
     }
     let middle = (minimum[1] + maximum[1]) * 0.5;
     let mut rows: Vec<(f64, Vec<[f64; 2]>)> = Vec::new();
@@ -1008,7 +1008,7 @@ fn pocket_paths_within(
         // later one a link and a cut. Past the cap, joining them could only
         // be refused, so it is refused before it starts (R1127-CAM-1).
         if cut_spans.saturating_mul(2) > MAX_CAM_MOTIONS {
-            return Err(CamPlannerError::InvalidOperations);
+            return Err(CamPlannerError::TooManyMotions);
         }
         rows.push((y, spans));
     }
@@ -1143,7 +1143,7 @@ fn zigzag(
             }
             motions += path.segments.len() + 2;
             if motions > MAX_CAM_MOTIONS {
-                return Err(CamPlannerError::InvalidOperations);
+                return Err(CamPlannerError::TooManyMotions);
             }
             paths.push(path);
         }
