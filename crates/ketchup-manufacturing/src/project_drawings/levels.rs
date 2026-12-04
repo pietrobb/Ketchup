@@ -69,18 +69,23 @@ pub(super) fn draw_levels(page: &mut Page, right: f64, view: [f64; 2], levels: &
     let bottom = view[0].max(view[1]) + MARK_MM;
     let mut order = (0..levels.len()).collect::<Vec<_>>();
     order.sort_by(|a, b| levels[*b].0.total_cmp(&levels[*a].0));
-    let fit = (((bottom - top) / LEVEL_TEXT_MM).floor() as usize + 1).max(2);
+    // How many marks fit their text's height apart; the lowest and the top always.
+    let fit = (1..order.len())
+        .take_while(|gaps| count(*gaps) * LEVEL_TEXT_MM <= bottom - top)
+        .count()
+        .max(1)
+        + 1;
     if order.len() > fit {
         let last = order.len() - 1;
-        let step = last as f64 / (fit - 1) as f64;
+        // Evenly through the levels, each kept one the nearest to its share.
         order = (0..fit)
-            .map(|kept| order[((kept as f64 * step).round() as usize).min(last)])
+            .map(|kept| order[((kept * last + (fit - 1) / 2) / (fit - 1)).min(last)])
             .collect();
         order.dedup();
     }
     let pitch = match order.len() {
         0 | 1 => MARK_MM,
-        count => MARK_MM.min((bottom - top) / (count - 1) as f64),
+        marks => MARK_MM.min((bottom - top) / count(marks - 1)),
     };
     let ys = order
         .iter()
@@ -167,6 +172,11 @@ fn within(mut marks: Vec<f64>, top: f64, bottom: f64, pitch: f64) -> Vec<f64> {
 /// `count` marks `pitch` apart up the page from `low`.
 fn stacked(low: f64, count: usize, pitch: f64) -> impl Iterator<Item = f64> {
     std::iter::successors(Some(low), move |y| Some(y - pitch)).take(count)
+}
+
+/// A count of levels as a length factor; a drawing has far fewer than 2³² levels.
+fn count(levels: usize) -> f64 {
+    f64::from(u32::try_from(levels).unwrap_or(u32::MAX))
 }
 
 #[cfg(test)]
