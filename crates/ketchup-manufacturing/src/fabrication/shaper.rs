@@ -235,6 +235,16 @@ impl GeneralFabricationProjection {
             }]
             .push(shape);
         }
+        let too_deep = faces.iter().flatten().filter(|shape| {
+            shape.cut != Cut::Guide
+                && shape.depth_mm
+                    > capabilities::SHAPER_MAX_CUT_DEPTH_MM + DEFAULT_LINEAR_TOLERANCE_MM
+        });
+        left.extend(too_deep.map(|_| ShopLoss {
+            part: part.to_owned(),
+            element: ShopElement::CutDeeperThanOriginReaches,
+            reason: capabilities::SHAPER_DEEP_CUT,
+        }));
         if !faces[1].is_empty() {
             faces[1].insert(0, layout.outline(Cut::Guide));
         }
