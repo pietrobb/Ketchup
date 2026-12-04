@@ -74,6 +74,12 @@ fn an_xde_part_whose_faces_were_written_apart_is_sewn_and_kept_exact() {
         repaired.body.topology.volume_mm3,
         sound.body.topology.volume_mm3
     );
+    // Review 2026-12-02 ac P3: a part kept beside its source document was
+    // charged only its evidence, its shape being the document's own; the
+    // sewn shape is a new one the document does not hold, so it is charged.
+    assert_eq!(repaired.part_retained_bytes(), repaired.retained_bytes());
+    assert!(repaired.part_retained_bytes() > repaired.evidence_bytes());
+    assert_eq!(sound.part_retained_bytes(), sound.evidence_bytes());
 }
 
 /// Review 2026-12-02 R1202ac-STEP-1300: a solid with a face truly missing (the
