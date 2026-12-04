@@ -1058,7 +1058,7 @@ fn program_edit_result(
         "removed_total": removed_total,
         "truncated": truncated,
         "report": {
-            "ok": report.ok,
+            "ok": if report.checks_pending() { Value::Null } else { json!(report.ok) },
             "errors": report.errors,
             "warnings": report.warnings,
             "issues": issues,

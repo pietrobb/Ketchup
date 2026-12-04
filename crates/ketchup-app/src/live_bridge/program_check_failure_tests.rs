@@ -229,7 +229,13 @@ fn a_report_left_for_the_exact_check_answers_whole_when_the_check_does_not() {
         let answered = answer(&mut app, &mut bridge, &response);
         assert_eq!(answered, expected, "{reason}");
         assert_eq!(answered["report"]["checks_pending"], true, "{reason}");
-        // With its checks still running the answer claims no pass.
+        // With its checks still running the answer claims no pass (R1126ac §3 P3: it
+        // said `ok: true` and joints and holes `checked`, though their issues were missing).
+        assert_eq!(answered["report"]["ok"], Value::Null, "{reason}");
+        assert_eq!(
+            answered["validation"]["joints_and_holes"]["state"], "pending",
+            "{reason}"
+        );
         assert_ne!(answered["validation"]["state"], "passed", "{reason}");
         assert_ne!(
             answered["validation"]["collisions"]["state"], "passed",

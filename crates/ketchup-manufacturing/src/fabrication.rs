@@ -4154,13 +4154,11 @@ fn weldment_envelope_is_current(
         && envelope.is_current(snapshot)
 }
 
+/// `value` as XML text: the five markup characters escaped, and a character XML 1.0
+/// does not allow (a control character such as `\x01`, U+FFFE) as U+FFFD, which a
+/// reader shows; written as it was, it made the whole SVG unreadable (R1202ac §4).
 fn xml_escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+    ketchup_model::drawing_export::xml_escape(value)
 }
 
 fn general_envelope_is_current(

@@ -288,6 +288,11 @@ def test_jaf_edges_without_mapping_or_beyond_template_are_refused():
         assign_edges(job(), {"000000000000": {"front": ""}})
     with pytest.raises(ManufacturingError, match="edge_mapping"):
         JafWebCutAdapter({"oak": "DTDL"}, allow_rotation=False, edge_mapping=["veneer"])
+    # R1202ac §4: "edges": null failed in the adapter on AttributeError.
+    unbanded = job()
+    unbanded["parts"][0]["edges"] = None
+    with pytest.raises(ManufacturingError, match="part edges must map"):
+        JafWebCutAdapter({"oak": "DTDL"}, allow_rotation=False).render(unbanded)
 
 
 def test_jaf_configuration_limits_and_capacity():
