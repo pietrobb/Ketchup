@@ -333,6 +333,7 @@ impl KetchupApp {
     pub fn revoke_live_consent(&mut self) {
         self.live.consent_attached = false;
         self.disable_live_bridge();
+        self.forget_client_replace_answers();
     }
 
     fn live_consent_document(&self) -> String {

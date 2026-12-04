@@ -174,6 +174,9 @@ fn instance_joint(joint: &Joint, instance: &ProgramInstance) -> Joint {
         std::array::from_fn(|axis| rotated[axis] + instance.at_mm[axis])
     };
     joint.fasteners_mm = joint.fasteners_mm.into_iter().map(point).collect();
+    joint.slide_axis = joint
+        .slide_axis
+        .map(|axis| frame::apply(&instance.rotation, axis));
     joint.volume_mm = joint.volume_mm.map(|(min, max)| {
         frame::Obb::new(instance.at_mm, &instance.rotation, min, max).world_bounds()
     });
