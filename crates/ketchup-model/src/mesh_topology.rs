@@ -261,9 +261,9 @@ fn ray_crosses(point: [f64; 3], direction: [f64; 3], corners: [[f64; 3]; 3]) -> 
 /// What [`inverted_free_shell`] found.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShellCheck {
-    /// Every shell wound inwards lies in another: a cavity.
+    /// Every shell wound inwards lies in the material of others: a cavity.
     Sound,
-    /// A shell, by its first triangle, wound inwards that lies in no other shell.
+    /// A shell, by its first triangle, wound inwards that lies in no material of others.
     Inverted(usize),
     /// So many shells wound inwards, in so many others, that telling where each lies would
     /// take past about a second.
@@ -274,9 +274,11 @@ pub enum ShellCheck {
 const MAX_SHELL_WORK: usize = 8 * ketchup_tolerance::limits::MESH_TRIANGLES;
 
 /// The first shell of a closed mesh, by its first triangle, that is wound inwards and lies
-/// in no other shell: no cavity of a solid but a solid turned inside out. Review
-/// 2026-12-02 R1202ac-STL-1302: only the volume of all shells together was checked, so a
-/// small inverted shell beside a larger sound one passed. Call after [`check_closed`].
+/// in the material of no other shell: no cavity of a solid but a solid turned inside out.
+/// Review 2026-12-02 R1202ac-STL-1302: only the volume of all shells together was checked,
+/// so a small inverted shell beside a larger sound one passed; and lying in another shell
+/// is not lying in material, as a ball turned inside out in a cavity does not. Call after
+/// [`check_closed`].
 #[must_use]
 pub fn inverted_free_shell(vertices: &[[f64; 3]], triangles: &[[u32; 3]]) -> ShellCheck {
     let (shell, shells) = shell_of_triangles(vertices.len(), triangles);
@@ -309,7 +311,9 @@ pub fn inverted_free_shell(vertices: &[[f64; 3]], triangles: &[[u32; 3]]) -> She
     let mut work = 0_usize;
     for inner in (0..shells).filter(|&inner| volume[inner] < 0.0) {
         let point = vertices[at(triangles[first[inner]][0])];
-        let mut inside = false;
+        // How many times the other shells wind about the point: at least once in material,
+        // and none in a cavity or outside every solid.
+        let mut winding = 0_i64;
         work = work.saturating_add(shells);
         if work > MAX_SHELL_WORK {
             return ShellCheck::TooManyShells;
@@ -333,11 +337,10 @@ pub fn inverted_free_shell(vertices: &[[f64; 3]], triangles: &[[u32; 3]]) -> She
                 })
                 .count();
             if crossings % 2 == 1 {
-                inside = true;
-                break;
+                winding += if volume[outer] < 0.0 { -1 } else { 1 };
             }
         }
-        if !inside {
+        if winding < 1 {
             return ShellCheck::Inverted(first[inner]);
         }
     }
@@ -454,6 +457,52 @@ mod tests {
             inverted_free_shell(&beside, &tetrahedron()),
             ShellCheck::Sound
         );
+    }
+
+    /// Cubes from `low` to `low + side`, wound outwards or, when `inward`, inwards.
+    fn cubes(cubes: &[([f64; 3], f64, bool)]) -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
+        let faces = [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ];
+        let (mut vertices, mut triangles) = (Vec::new(), Vec::new());
+        for &(low, side, inward) in cubes {
+            let first = numbered(vertices.len());
+            vertices.extend((0..8).map(|corner: u32| {
+                std::array::from_fn(|axis| low[axis] + f64::from(corner >> axis & 1) * side)
+            }));
+            triangles.extend(faces.iter().flat_map(|&[a, b, c, d]| {
+                [[a, b, c], [a, c, d]].map(|triangle| {
+                    let [a, b, c] = triangle.map(|corner| corner + first);
+                    if inward { [a, c, b] } else { [a, b, c] }
+                })
+            }));
+        }
+        (vertices, triangles)
+    }
+
+    /// Review 2026-12-02 R1202ac-STL-1302 follow-up: a captive ball turned inside out in
+    /// the cavity of a hollow block lies in other shells but in no material, so it is
+    /// refused; wound outwards it is a solid, and a cavity in it lies in its material.
+    #[test]
+    fn an_inverted_shell_in_a_cavity_lies_in_no_material_and_is_refused() {
+        let block = ([0.0; 3], 30.0, false);
+        let cavity = ([5.0; 3], 20.0, true);
+        let (vertices, triangles) = cubes(&[block, cavity, ([10.0; 3], 10.0, true)]);
+        assert!(signed_volume_times_six(&vertices, &triangles) > 0.0);
+        assert_eq!(
+            inverted_free_shell(&vertices, &triangles),
+            ShellCheck::Inverted(24)
+        );
+        let ball = ([10.0; 3], 10.0, false);
+        let (vertices, triangles) = cubes(&[block, cavity, ball]);
+        assert_eq!(inverted_free_shell(&vertices, &triangles), ShellCheck::Sound);
+        let (vertices, triangles) = cubes(&[block, cavity, ball, ([12.0; 3], 6.0, true)]);
+        assert_eq!(inverted_free_shell(&vertices, &triangles), ShellCheck::Sound);
     }
 
     /// Telling where shells wound inwards lie is bounded: a block holding as many cavities
