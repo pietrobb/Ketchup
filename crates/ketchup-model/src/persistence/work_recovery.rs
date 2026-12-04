@@ -273,7 +273,18 @@ pub(super) fn write_work_recovery(
     );
     bytes.extend_from_slice(payload);
     let recovery = work_recovery_path(path);
-    write_atomic_after_prepare(&recovery, &bytes, true, unchanged, sync_parent_directory)?;
+    // The work of the document gets its permissions, not those of a new file:
+    // the first checkpoint of a private document was readable by everyone
+    // (review 2026-11-26 R1126ac-PS-1200).
+    let like = fs::metadata(path).ok();
+    staged::write_staged(
+        &recovery,
+        &bytes,
+        true,
+        unchanged,
+        sync_parent_directory,
+        like.as_ref(),
+    )?;
     Ok(record_written(&recovery, observed_of(&bytes)))
 }
 
