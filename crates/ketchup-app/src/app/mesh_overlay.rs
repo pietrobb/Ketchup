@@ -5,7 +5,7 @@
 //! large mesh's is worked out on another thread: worked out every frame, a
 //! hovered 2.6M-triangle scan took ~2 s a frame.
 
-use super::occurrence_overlay::OccurrenceOverlay;
+use super::occurrence_overlay::{OccurrenceKey, OccurrenceOverlay, OverlayBytes};
 use super::overlay_edges::{ProjectedEdge, project_feature_edges};
 use super::screen_projector::{OverlayVertices, mesh_index};
 use super::viewport_paint::facing;
@@ -44,6 +44,27 @@ pub(crate) struct MeshOverlayKey {
     viewport: [u32; 4],
 }
 
+impl OccurrenceKey for MeshOverlayKey {
+    fn occurrence(&self) -> (DefinitionId, &InstancePath) {
+        (self.definition_id, &self.instance_path)
+    }
+}
+
+impl OverlayBytes for MeshOverlay {
+    /// Its overlay and projected edges; the feature edges are the mesh's, shared by
+    /// every camera's.
+    fn bytes(&self) -> usize {
+        self.overlay.bytes() + self.edges.len() * size_of::<ProjectedEdge>()
+    }
+
+    /// At most: each of a triangle's three edges, shared by two triangles, projected
+    /// once for each of their elements.
+    fn reckoned_bytes(triangles: usize, vertices: usize) -> usize {
+        OccurrenceOverlay::reckoned_bytes(triangles, vertices)
+            + 3 * triangles * size_of::<ProjectedEdge>()
+    }
+}
+
 impl KetchupApp {
     /// `occurrence`'s mesh overlay placed by `transform`: `None` while another
     /// thread works a large mesh's out, or when the body holds no mesh. A
@@ -58,9 +79,8 @@ impl KetchupApp {
         cpu_fill: bool,
     ) -> Option<Arc<MeshOverlay>> {
         let definition_id = occurrence.body.definition_id;
-        let triangles = definition_mesh_body(snapshot, definition_id)?
-            .triangles
-            .len();
+        let mesh = definition_mesh_body(snapshot, definition_id)?;
+        let size = (mesh.triangles.len(), mesh.vertices_mm.len());
         let mesh_feature = Arc::clone(mesh_feature(snapshot, definition_id)?);
         let cached_edges = self
             .render
@@ -146,7 +166,7 @@ impl KetchupApp {
             self.render
                 .mesh_overlays
                 .borrow_mut()
-                .get(key, (!cpu_fill, triangles), build)?;
+                .get(key, (!cpu_fill, size.0, size.1), build)?;
         if cached_edges.is_none() {
             self.render.overlay_edge_cache.borrow_mut().insert(
                 definition_id,
