@@ -3701,7 +3701,8 @@ mod tests {
                 kind: "solid".to_owned(),
                 source_entity: Some(1756),
                 reason: "fails the exact-shape validity check (BRepCheck_SelfIntersectingWire); \
-                         shape healing could not repair it (ShapeFix applied, it still fails \
+                         shape healing could not repair it (ShapeFix rebuilt 1 solid, 1 shell, \
+                         2 faces, it still fails \
                          the exact-shape validity check (BRepCheck_SelfIntersectingWire)); \
                          export it again from its CAD program"
                     .to_owned(),

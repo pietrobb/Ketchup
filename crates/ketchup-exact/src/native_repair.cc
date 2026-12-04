@@ -1,9 +1,12 @@
 #include "native_common.hxx"
 
 #include <BRepBuilderAPI_Sewing.hxx>
+#include <ShapeAnalysis_ShapeTolerance.hxx>
+#include <ShapeBuild_ReShape.hxx>
 #include <ShapeFix_Shape.hxx>
 #include <ShapeFix_Solid.hxx>
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
 
 // Repair of broken parts read from STEP and IGES files (#2985 SI-4).
 
@@ -32,7 +35,62 @@ TopoDS_Shape solids_of_closed_shells(const TopoDS_Shape& sewed) {
   return compound;
 }
 
+// What ShapeFix changed of `before`, read from its history: "ShapeFix rebuilt
+// 2 faces, 4 edges, removed 1 edge" (review 2026-12-02 §4 P3: every repair
+// read "ShapeFix applied").
+std::string healing_done(const TopoDS_Shape& before, const ShapeFix_Shape& fix) {
+  struct Kind {
+    TopAbs_ShapeEnum type;
+    const char* one;
+    const char* many;
+  };
+  static const Kind kinds[] = {
+      {TopAbs_SOLID, "solid", "solids"}, {TopAbs_SHELL, "shell", "shells"},
+      {TopAbs_FACE, "face", "faces"},    {TopAbs_WIRE, "wire", "wires"},
+      {TopAbs_EDGE, "edge", "edges"},    {TopAbs_VERTEX, "vertex", "vertices"}};
+  const occ::handle<ShapeBuild_ReShape> history = fix.Context();
+  std::string rebuilt;
+  std::string removed;
+  for (const Kind& kind : kinds) {
+    TopTools_IndexedMapOfShape shapes;
+    TopExp::MapShapes(before, kind.type, shapes);
+    std::uint32_t changed = 0;
+    std::uint32_t gone = 0;
+    for (int index = 1; index <= shapes.Extent() && !history.IsNull(); ++index) {
+      TopoDS_Shape now;
+      const int status = history->Status(shapes(index), now, true);
+      if (status > 0) ++changed;
+      if (status < 0) ++gone;
+    }
+    const auto add = [&kind](std::string& list, std::uint32_t count) {
+      if (count == 0) return;
+      list += (list.empty() ? "" : ", ") + std::to_string(count) + " "
+          + (count == 1 ? kind.one : kind.many);
+    };
+    add(rebuilt, changed);
+    add(removed, gone);
+  }
+  if (rebuilt.empty() && removed.empty()) return "ShapeFix adjusted it in place";
+  std::string done = "ShapeFix";
+  if (!rebuilt.empty()) done += " rebuilt " + rebuilt;
+  if (!removed.empty()) done += (rebuilt.empty() ? " removed " : ", removed ") + removed;
+  return done;
+}
+
 } // namespace
+
+// How near the edges of a repaired shape meet: its largest tolerance, which
+// sewing and ShapeFix raise to cover each gap they close, rounded up to a
+// ten-thousandth of a millimetre (review 2026-12-02 §4 P3: the report gave
+// the repair limit, never the gap closed).
+std::string repaired_closeness(const TopoDS_Shape& repaired) {
+  const double widest = ShapeAnalysis_ShapeTolerance().Tolerance(repaired, 1);
+  const double shown = std::max(1.0, std::ceil(std::round(widest * 1e8) / 1e4)) / 1e4;
+  std::ostringstream text;
+  text << "its edges now meet within " << std::fixed << std::setprecision(4) << shown
+       << " mm (repair limit " << std::defaultfloat << tolerances().import_repair_mm << " mm)";
+  return text.str();
+}
 
 // Edges of `shape` bounding only one face: where faces that should meet were
 // written apart.
@@ -106,8 +164,8 @@ TopoDS_Shape repaired_shape(const TopoDS_Shape& shape, const std::string& defect
     fix->SetMaxTolerance(gap);
     fix->Perform();
     if (fix->Status(ShapeExtend_DONE) && !fix->Shape().IsNull()) {
+      done << (done.tellp() > 0 ? ", " : "") << healing_done(working, *fix);
       working = fix->Shape();
-      done << (done.tellp() > 0 ? ", " : "") << "ShapeFix applied";
     }
     const std::string hint = "; export it again from its CAD program";
     if (done.tellp() == 0) {
@@ -133,8 +191,7 @@ TopoDS_Shape repaired_shape(const TopoDS_Shape& shape, const std::string& defect
           + " with no volume)" + hint;
       return {};
     }
-    done << " within " << gap << " mm";
-    repair = "repaired: it " + defect + "; " + done.str();
+    repair = "repaired: it " + defect + "; " + done.str() + "; " + repaired_closeness(working);
     return working;
   } catch (const Standard_Failure& failure) {
     still = defect + "; repair raises " + standard_failure_message(failure);
