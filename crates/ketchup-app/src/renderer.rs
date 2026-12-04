@@ -909,13 +909,16 @@ impl InstancedRenderPlan {
         }
     }
 
-    /// This plan with the instances at `transform_overrides` placed there, for
-    /// the live preview of a Move, Rotate or Scale. The geometry stays shared,
-    /// so a preview frame does not rebuild the meshes of the whole document.
+    /// This plan with the instances at `transform_overrides` placed there and one
+    /// more instance of each at `copies`, for the live preview of a Move, Rotate or
+    /// Scale and of Rotate's copy. The geometry stays shared, so a preview frame
+    /// neither rebuilds the meshes of the whole document nor projects a copy's on
+    /// the CPU (review 2026-12-02 R1202ac-MESH-1300).
     #[must_use]
     pub fn with_transform_overrides(
         &self,
         transform_overrides: &BTreeMap<InstancePath, Transform>,
+        copies: &BTreeMap<InstancePath, Transform>,
     ) -> Self {
         let mut plan = self.clone();
         plan.id = next_plan_id();
@@ -925,6 +928,18 @@ impl InstancedRenderPlan {
                     instance.transform = transform_f32(*transform);
                 }
             }
+            let copied = batch
+                .instances
+                .iter()
+                .zip(paths)
+                .filter_map(|(instance, path)| {
+                    copies.get(path).map(|transform| RenderInstance {
+                        transform: transform_f32(*transform),
+                        color: instance.color,
+                    })
+                })
+                .collect::<Vec<_>>();
+            batch.instances.extend(copied);
         }
         plan
     }
