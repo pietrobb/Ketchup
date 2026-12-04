@@ -1328,7 +1328,7 @@ fn write_atomic(path: &Path, bytes: &[u8], like: &Path) -> Result<(), FilePersis
 }
 
 /// Writes `bytes` to a temporary file beside `path` and moves it there, over an
-/// existing file (keeping its permissions) only when `replace`; without it an
+/// existing file (keeping its permissions on Unix) only when `replace`; without it an
 /// existing `path` is a conflict.
 fn write_atomic_after_prepare(
     path: &Path,
