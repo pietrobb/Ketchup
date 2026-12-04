@@ -684,7 +684,7 @@ impl RenderGeometry {
         let colors = self.vertices.in_memory(|faces, _| {
             let first_corners = faces.iter().flat_map(|part| {
                 let corners = part.indices.iter().step_by(3);
-                corners.map(|index| &part.vertices[*index as usize])
+                corners.map(|index| &part.vertices[usize::try_from(*index).unwrap_or(usize::MAX)])
             });
             first_corners
                 .map(|vertex| (vertex.color[3] > 0.0).then_some(vertex.color))
