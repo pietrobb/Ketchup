@@ -423,6 +423,35 @@ fn a_pocket_drawn_past_the_edge_is_cut_only_on_the_part() {
     assert_eq!(pocket.1.as_deref(), Some("5mm"));
 }
 
+/// Review R1202ac §4: a pocket drawn round the worktop's R50 corner is cut
+/// only to the rounding; clipped to the plan rectangle, it ran on into the
+/// corner the rounding takes away.
+#[test]
+fn a_pocket_drawn_round_a_rounded_corner_ends_at_the_rounding() {
+    let (snapshot, projection) = exact_graph_document_fabrication_projection(
+        worktop_with_pocket(upright, 0.0, [[560.0, 300.0], [620.0, 420.0]]),
+        "shaper-corner-pocket-result",
+        POCKET_CUT,
+    );
+    let export = projection.shaper_origin_svgs(&snapshot).unwrap();
+    assert!(export.not_cut.is_empty(), "{:?}", export.not_cut);
+    let top = std::str::from_utf8(&export.files[0].svg).unwrap();
+    let pocket = shapes(top)
+        .into_iter()
+        .find(|(kind, _, _)| kind == "pocket")
+        .unwrap_or_else(|| panic!("no pocket in {top}"));
+    assert_eq!(pocket.1.as_deref(), Some("5mm"));
+    // Seen from above (y down from the top edge at 400 mm), the rounding
+    // leaves the pocket's corner at x 560 at 400 - (350 + sqrt(50² - 10²)).
+    let top_edge = 400.0 - (350.0 + (50.0_f64 * 50.0 - 10.0 * 10.0).sqrt());
+    let [x0, y0, x1, y1] = pocket.2;
+    assert!(
+        (x0 - 560.0).abs() < 1e-3 && (x1 - 600.0).abs() < 1e-3 && (y1 - 100.0).abs() < 1e-3,
+        "{pocket:?}"
+    );
+    assert!((y0 - top_edge).abs() < 1e-3, "{pocket:?} {top}");
+}
+
 /// The face turned up in the model is face A: a worktop placed upside down
 /// has its pocket in the face turned down, which face B holds, seen from
 /// below, with the outline as a guide to line the part up.

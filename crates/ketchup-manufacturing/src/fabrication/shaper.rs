@@ -10,6 +10,7 @@ use ketchup_geometry::linalg::{Affine3, sub};
 use ketchup_model::tolerance::DEFAULT_LINEAR_TOLERANCE_MM;
 
 mod clip;
+mod clip_outline;
 
 /// The report the package carries beside the SVGs.
 pub const SHAPER_REPORT: &str = "shaper_report.txt";
@@ -666,12 +667,15 @@ impl FaceLayout {
 
     /// `outline` cut only where the part is: a tool drawn past the part's edge
     /// (a connector pocket across a joint) is clipped to the part's plan
-    /// rectangle. None when nothing of it is on the part.
+    /// rectangle, and on a part of another outline (an L, a rounded corner)
+    /// to that outline. None when nothing of it is on the part.
     fn within_part(&self, outline: Outline) -> Option<Outline> {
         let [[x0, y0], [x1, y1]] = self.plan;
-        let segments = match outline {
+        let shaped = self.shaped_outline();
+        let segments = match outline.clone() {
             Outline::Circle { center, radius }
-                if center[0] - radius >= x0 - DEFAULT_LINEAR_TOLERANCE_MM
+                if shaped.is_none()
+                    && center[0] - radius >= x0 - DEFAULT_LINEAR_TOLERANCE_MM
                     && center[0] + radius <= x1 + DEFAULT_LINEAR_TOLERANCE_MM
                     && center[1] - radius >= y0 - DEFAULT_LINEAR_TOLERANCE_MM
                     && center[1] + radius <= y1 + DEFAULT_LINEAR_TOLERANCE_MM =>
@@ -682,7 +686,29 @@ impl FaceLayout {
             Outline::Path(segments) => segments,
         };
         let clipped = clip::clip_to_rectangle(&segments, self.plan);
+        let clipped = match shaped {
+            Some(part) => clip_outline::clip_to_outline(&clipped, part).unwrap_or(clipped),
+            None => clipped,
+        };
+        if clipped == segments {
+            return Some(outline);
+        }
         (!clipped.is_empty()).then_some(Outline::Path(clipped))
+    }
+
+    /// The part's outline when it is one loop that is not its plan rectangle.
+    fn shaped_outline(&self) -> Option<&[GeneralMachiningSegment]> {
+        let [[x0, y0], [x1, y1]] = self.plan;
+        let near = |a: f64, b: f64| (a - b).abs() <= DEFAULT_LINEAR_TOLERANCE_MM;
+        let on_a_side = |start: [f64; 2], end: [f64; 2]| {
+            (near(start[0], end[0]) && (near(start[0], x0) || near(start[0], x1)))
+                || (near(start[1], end[1]) && (near(start[1], y0) || near(start[1], y1)))
+        };
+        let rectangle = self.outline.iter().all(|segment| {
+            matches!(*segment, GeneralMachiningSegment::Line { start_mm, end_mm }
+                if on_a_side(start_mm, end_mm))
+        });
+        (!rectangle && clip::loops(&self.outline).len() == 1).then_some(self.outline.as_slice())
     }
 
     /// A plan point on the sheet of `face`, in SVG millimetres (y down): face
