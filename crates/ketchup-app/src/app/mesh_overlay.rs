@@ -1,7 +1,7 @@
 //! One mesh body's CPU overlay — the hover, selection and dimmed-context
 //! feedback the GPU scene does not paint: its vertices placed and projected,
 //! the face element of each triangle and its feature edges projected. It is
-//! kept while the camera, the viewport and the document stand still, and a
+//! kept while the camera, the viewport and the mesh stand still, and a
 //! large mesh's is worked out on another thread: worked out every frame, a
 //! hovered 2.6M-triangle scan took ~2 s a frame.
 
@@ -11,6 +11,7 @@ use super::screen_projector::{OverlayVertices, mesh_index};
 use super::viewport_paint::facing;
 use crate::*;
 use ketchup_interaction::projection::ProjectedOccurrence;
+use ketchup_model::document::Feature;
 
 pub(crate) struct MeshOverlay {
     pub(crate) overlay: OccurrenceOverlay,
@@ -19,13 +20,24 @@ pub(crate) struct MeshOverlay {
     feature_edges: Arc<Vec<([u32; 2], Vec<u32>)>>,
 }
 
+/// The mesh feature an overlay is worked out from. It stays the same while
+/// edits leave the mesh alone, and is held, so it cannot change in place.
+pub(crate) struct SameMesh(Arc<Feature>);
+
+impl PartialEq for SameMesh {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// What one occurrence's mesh overlay is worked out from.
 #[derive(PartialEq)]
 pub(crate) struct MeshOverlayKey {
     definition_id: DefinitionId,
     instance_path: InstancePath,
-    /// The document the mesh is read from: an edit works the overlay out again.
-    digest: String,
+    /// The mesh, not the whole document: an edit elsewhere kept nothing of a
+    /// large mesh's overlay and worked its edges out again (review R1202ac §4).
+    mesh: SameMesh,
     transform: [u64; 16],
     projector: [u64; 17],
     section: Option<SectionPlane>,
@@ -49,21 +61,25 @@ impl KetchupApp {
         let triangles = definition_mesh_body(snapshot, definition_id)?
             .triangles
             .len();
-        let digest = snapshot.canonical_digest();
-        let identity = format!("mesh:{digest}");
+        let mesh_feature = Arc::clone(mesh_feature(snapshot, definition_id)?);
         let cached_edges = self
             .render
             .overlay_edge_cache
             .borrow()
             .get(&definition_id)
-            .filter(|cached| cached.identity == identity)
+            .filter(|cached| {
+                cached
+                    .mesh
+                    .as_ref()
+                    .is_some_and(|mesh| Arc::ptr_eq(mesh, &mesh_feature))
+            })
             .map(|cached| Arc::clone(&cached.edges));
         let projector = self.screen_projector(rect);
         let section = self.section;
         let key = MeshOverlayKey {
             definition_id,
             instance_path: occurrence.instance_path.clone(),
-            digest,
+            mesh: SameMesh(Arc::clone(&mesh_feature)),
             transform: transform.matrix().map(f64::to_bits),
             projector: projector.bits(),
             section,
@@ -135,7 +151,8 @@ impl KetchupApp {
             self.render.overlay_edge_cache.borrow_mut().insert(
                 definition_id,
                 OverlayEdges {
-                    identity,
+                    identity: "mesh".to_owned(),
+                    mesh: Some(mesh_feature),
                     edges: Arc::clone(&overlay.feature_edges),
                 },
             );
@@ -185,4 +202,15 @@ impl KetchupApp {
             .map(|target| &target.element)
             .collect()
     }
+}
+
+/// The feature holding the mesh body of `definition_id`, the one
+/// `definition_mesh_body` reads.
+fn mesh_feature(snapshot: &Snapshot, definition_id: DefinitionId) -> Option<&Arc<Feature>> {
+    snapshot
+        .definition(definition_id)?
+        .feature_ids()
+        .iter()
+        .filter_map(|feature_id| snapshot.shared_feature(*feature_id))
+        .find(|feature| matches!(feature.kind(), FeatureKind::MeshBody(_)))
 }

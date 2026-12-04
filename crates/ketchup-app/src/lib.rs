@@ -1134,12 +1134,12 @@ enum EditContext {
     },
 }
 
-/// Feature edges of one body, kept between frames.
-///
-/// `identity` names the geometry the edges were derived from, so a recomputed
-/// body invalidates them without a document-wide cache flush.
+/// Feature edges of one body, kept between frames. `identity` names the geometry
+/// they were derived from, so a recomputed body invalidates them without a
+/// document-wide cache flush; a mesh's is its feature, held so it cannot change.
 struct OverlayEdges {
     identity: String,
+    mesh: Option<Arc<ketchup_model::document::Feature>>,
     edges: Arc<Vec<([u32; 2], Vec<u32>)>>,
 }
 
