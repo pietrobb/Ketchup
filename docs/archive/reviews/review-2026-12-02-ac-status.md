@@ -29,7 +29,7 @@ zlúčenie), **ponechané** (s dôvodom).
 | Riadiace znaky v mene dielu v SVG pre Shaper | opravené | #310 | Znaky, ktoré XML nepovoľuje, `xml_escape` nahradí. |
 | Shaper: hĺbka nad 43 mm, užší otvor ako fréza, orez kapsy len na obdĺžnik | opravené, PR otvorený | #310, #324 | #310: rez hlbší, ako Origin dosiahne (43 mm), správa nahlási. #324: kapsa sa oreže na obrys dielu (úsečky a oblúky) a správa menuje najužší otvor každého dielu. |
 | Odpoveď na prepis prežije AI | PR otvorený | #309 | Odpovede na „nahradiť súbor?“ sa vyčistia pri odpojení aj prevzatí okna inou AI. |
-| `Asking` a `Declined` pri dvoch súboroch | PR otvorený | #323 | Odmietnutie jedného súboru uzavrie otázku pre celý export. |
+| `Asking` a `Declined` pri dvoch súboroch | opravené | #323 | Odmietnutie jedného súboru uzavrie otázku pre celý export. |
 | CAM: limit pohybov cez všeobecné `InvalidOperations` | opravené | #317 | Vlastná chyba `CamPlannerError::TooManyMotions` menuje limit a radí zväčšiť krok alebo rozdeliť operáciu. |
 | JAF: `"edges": null` | opravené | #310 | Python SDK takú úlohu odmietne pri validácii ako chybu výroby, nie `AttributeError`. |
 | STL: odmietnutia bez miesta a počtov | PR otvorený | #315 | `MeshTopologyError` menuje trojuholník, `InvalidBinaryLength` očakávané a skutočné bajty, `TooManyTriangles` počet zo súboru. |
