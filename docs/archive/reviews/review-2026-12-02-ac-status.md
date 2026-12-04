@@ -49,7 +49,8 @@ zlúčenie), **čiastočne** (časť opravy čaká, v riadku je čo ostáva), **
 ## Stav nálezov z review 11-26 (§3)
 
 Všetkých šesť P2 a šesť bodov P3, ktoré §3 znovu overil ako otvorené, je opravených alebo v
-otvorenom PR s testom; podrobne v `review-2026-11-26-ac-status.md`.
+otvorenom PR s testom. Ostatné body P3 a štrukturálne body 1 a 4 z review 11-26 sú v práci v
+tejto vetve, zoradené podľa rizika; podrobne v `review-2026-11-26-ac-status.md`.
 
 ## Štrukturálne návrhy (§6)
 

@@ -6,7 +6,8 @@ Review (`docs/archive/reviews/review-2026-11-26-ac.md`) bol robený na `342f7642
 v poradí review 12-02 §7, každá v samostatnom PR s testom, ktorý bez opravy padne.
 
 Stavy: **opravené** (zlúčené na `main`), **PR otvorený** (oprava s testom, čaká na CI a
-zlúčenie), **otvorené** (nespracované, s dôvodom), **odložené** (s dôvodom).
+zlúčenie), **v práci** (oprava sa robí v tejto vetve, ešte bez PR), **ponechané** (s technickým
+dôvodom).
 
 ## P2
 
@@ -32,26 +33,25 @@ Body, ktoré review 12-02 §3 znovu overil ako otvorené, a ďalšie z §4 sprac
 | PDM na vlákne okna, FIFO ako zdroj závislosti | opravené | #318 | Závislosť vydania sa otvorí bez čakania (`O_NONBLOCK` na Unixe) a číta sa len obyčajný súbor; FIFO, socket či zariadenie sa odmietne ako „not a regular file“ a okno nezamrzne. Presun PDM z vlákna okna je v §6 bode 4. |
 | Fuzzer `load.rs` bez seedu bez kontrolného súčtu | opravené | #313 | Fuzz job seeduje cieľ `load` holým snímkom `KETCHUPDOC` bez súčtu (`format113-hole-callouts.bin`), takže mutácie siahnu na validáciu triedy PS-1100. |
 
-Ostatné body P3 z §4 review 12-02 znovu neoveroval a do poradia §7 ich nezaradil. V tejto vetve
-(opravy review 12-02 a nezlúčených nálezov 11-26) ostali **otvorené**, na rozhodnutie vlastníka,
-či ich zaradiť:
+Ostatné body P3 z §4 review 12-02 znovu neoveroval a do poradia §7 ich nezaradil. Patria do
+„oprav všetko“ rovnako ako ostatné, preto sa opravujú v tejto vetve v poradí podľa rizika (prvý
+riadok prvý), každý s testom, ktorý bez opravy padne:
 
-| Bod | Stav | Dôvod |
-|---|---|---|
-| Kúpené diely: dva názvy `part=` pre ten istý diel; diel na nenačítanom importe (`floating_part`, `member_not_carried`); `canonicalize` cez junction, `CON.step`, `fs::read` bez limitu po kontrole dĺžky | otvorené | Mimo zoznamu review 12-02 §3 a §7. Množstvo čítaných dát obmedzuje #271 a #322. |
-| Kontrola na pozadí po zatvorení dokumentu žije ~300 s; spoj dvoch kociek len cez hranu; nezrušiteľné `plan_rule_model_batch` (S) | otvorené | Mimo zoznamu review 12-02 §3 a §7. |
-| Ukladanie: bity setuid/setgid, `like` na Windows (atribút len na čítanie, ACL) | otvorené | Odkaz na nie-súbor je opravený v #309; maska práv a ACL na Windows sú samostatná zmena. |
-| MCP: kvadratická dávka so zrušeniami, zrušené volanie v dávke beží ďalej, limit vnorenia v `docs/program-language.md` | otvorené | Mimo zoznamu review 12-02 §3 a §7. |
-| Načítanie: duplicitný kľúč CBOR, zle zaradený `overrides`, správa pri posunutom `joints` | otvorené | Mimo zoznamu review 12-02 §3 a §7; seed fuzzera z #313 túto triedu teraz pokrýva v noci. |
-| PDM: `pdm_release_create` v `ketchup-headless` kopíruje ľubovoľný čitateľný súbor (S); okno medzi kontrolou ciest a zápisom (S) | otvorené | Mimo zoznamu review 12-02 §3 a §7. |
-| DWG: deklarovaná veľkosť sekcie v `acadrust` | odložené | Zdokumentovaná trieda; worker s limitom pamäte okno chráni (review §4). |
-| CI: `test_ci_root_tests.py` ďalšie vzory, rezerva `check_no_named_products.py`, dĺžka CHANGELOG Unreleased | otvorené | Dnešný `ci.yml` je v poriadku (review §4); CHANGELOG 0.4.0 bol medzitým vydaný. |
+| Poradie | Bod | Stav | Poznámka |
+|---|---|---|---|
+| 1 | PDM: `pdm_release_create` v `ketchup-headless` kopíruje ľubovoľný čitateľný súbor (S); okno medzi kontrolou ciest a zápisom (S) | v práci | Zdroj vydania len z povoleného priečinka, zápis cez raz otvorený súbor. |
+| 2 | Ukladanie: bity setuid/setgid, `like` na Windows (atribút len na čítanie, ACL) | v práci | Odkaz na nie-súbor je opravený v #309; zostáva maska práv 0o777 a Windows. |
+| 3 | Načítanie: duplicitný kľúč CBOR, zle zaradený `overrides`, správa pri posunutom `joints` | v práci | Seed fuzzera z #313 triedu pokrýva v noci; oprava ju odmietne priamo. |
+| 4 | MCP: kvadratická dávka so zrušeniami, zrušené volanie v dávke beží ďalej, limit vnorenia v `docs/program-language.md` | v práci | Spolu so štrukturálnym bodom 1. |
+| 5 | Kúpené diely: dva názvy `part=` pre ten istý diel; diel na nenačítanom importe (`floating_part`, `member_not_carried`); `canonicalize` cez junction, `CON.step`, `fs::read` bez limitu po kontrole dĺžky | v práci | Množstvo čítaných dát už obmedzujú #271 a #322. |
+| 6 | Kontrola na pozadí po zatvorení dokumentu žije ~300 s; spoj dvoch kociek len cez hranu; nezrušiteľné `plan_rule_model_batch` (S) | v práci | Spolu so štrukturálnym bodom 4. |
+| 7 | CI: `test_ci_root_tests.py` ďalšie vzory, rezerva `check_no_named_products.py`, dĺžka CHANGELOG Unreleased; DWG: deklarovaná veľkosť sekcie v `acadrust` | v práci | DWG: odmietnutie veľkosti nad násobok dĺžky súboru namiesto pádu workera. |
 
 ## Štrukturálne návrhy (§6)
 
 | Bod | Stav | PR | Čo |
 |---|---|---|---|
-| 1. Argumenty MCP podľa schémy | čiastočne | #301 | `source_folder` od klienta sa odmieta a priečinok prechádza kontrolou lokálnej cesty. Všeobecné odmietanie argumentov mimo schémy každého nástroja postavené nie je. |
+| 1. Argumenty MCP podľa schémy | čiastočne | #301 | `source_folder` od klienta sa odmieta a priečinok prechádza kontrolou lokálnej cesty. Všeobecné odmietanie argumentov mimo schémy každého nástroja je v práci (poradie 4 v P3). |
 | 2. Práva od začiatku | opravené | #300, #316 | Súbor s obsahom dokumentu vzniká len pre vlastníka a rozširuje sa po zápise. |
 | 3. Neznáma vzdialenosť nie je dôkaz | opravené | #305, #314 | Spoj bez vzdialenosti sa meria medzerou obalov; nedokončená kontrola je `pending`, nie `ok`. |
-| 4. PDM ako služba vo workeri | čiastočne | #305, #318 | Katalóg je tolerantný k cudzím súborom a FIFO okno nezamrazí; presun PDM z vlákna okna do workera postavený nie je. |
+| 4. PDM ako služba vo workeri | čiastočne | #305, #318 | Katalóg je tolerantný k cudzím súborom a FIFO okno nezamrazí; presun PDM z vlákna okna do workera je v práci (poradie 6 v P3). |
