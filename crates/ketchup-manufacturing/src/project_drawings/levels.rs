@@ -56,24 +56,44 @@ pub(super) fn level_text(above_datum_mm: f64, separator: DecimalMark) -> String 
 /// from `y` with a triangle standing on it, the text after the triangle. Marks
 /// nearer together than a mark is high (review VRAT-8) are spread apart about
 /// where they belong, each line bending from its own height up or down to its
-/// mark.
-pub(super) fn draw_levels(page: &mut Page, right: f64, levels: &[(f64, String)]) {
+/// mark. The marks stay within a mark of the view's top and bottom (`view`,
+/// page y of both): many levels close together are marked nearer than
+/// [`MARK_MM`], down to their text's height, and when even that does not fit,
+/// fewer of them are, the lowest and the top always (review 2026-12-02 §4 P3:
+/// 30 floors 3 mm apart were marked 14.5 mm past both).
+pub(super) fn draw_levels(page: &mut Page, right: f64, view: [f64; 2], levels: &[(f64, String)]) {
     let stroke = Stroke::solid(STROKE_MM);
     let start = right + GAP_MM;
     let tip = start + KINK_MM * 2.0 + TRIANGLE_MM;
+    let top = view[0].min(view[1]) - MARK_MM;
+    let bottom = view[0].max(view[1]) + MARK_MM;
     let mut order = (0..levels.len()).collect::<Vec<_>>();
     order.sort_by(|a, b| levels[*b].0.total_cmp(&levels[*a].0));
-    let marks = spread(
-        &order
-            .iter()
-            .map(|index| levels[*index].0)
-            .collect::<Vec<_>>(),
-    );
-    let mut at = vec![0.0; levels.len()];
-    for (index, mark) in order.into_iter().zip(marks) {
-        at[index] = mark;
+    // How many marks fit their text's height apart; the lowest and the top always.
+    let fit = (1..order.len())
+        .take_while(|gaps| count(*gaps) * LEVEL_TEXT_MM <= bottom - top)
+        .count()
+        .max(1)
+        + 1;
+    if order.len() > fit {
+        let last = order.len() - 1;
+        // Evenly through the levels, each kept one the nearest to its share.
+        order = (0..fit)
+            .map(|kept| order[((kept * last + (fit - 1) / 2) / (fit - 1)).min(last)])
+            .collect();
+        order.dedup();
     }
-    for ((y, text), mark) in levels.iter().zip(at) {
+    let pitch = match order.len() {
+        0 | 1 => MARK_MM,
+        marks => MARK_MM.min((bottom - top) / count(marks - 1)),
+    };
+    let ys = order
+        .iter()
+        .map(|index| levels[*index].0)
+        .collect::<Vec<_>>();
+    let marks = within(spread(&ys, pitch), top, bottom, pitch);
+    for (index, mark) in order.into_iter().zip(marks) {
+        let (y, text) = &levels[index];
         page.line(
             vec![
                 [start, *y],
@@ -103,23 +123,23 @@ pub(super) fn draw_levels(page: &mut Page, right: f64, levels: &[(f64, String)])
 }
 
 /// Where the marks of levels at page `ys` (lowest first, so `y` falling)
-/// stand so that each is at least [`MARK_MM`] above the one below: a run of
-/// marks too near together is spaced [`MARK_MM`] apart about the mean of where
-/// its levels are, the runs merged until none crowds the next.
-fn spread(ys: &[f64]) -> Vec<f64> {
+/// stand so that each is at least `pitch` above the one below: a run of marks
+/// too near together is spaced `pitch` apart about the mean of where its
+/// levels are, the runs merged until none crowds the next.
+fn spread(ys: &[f64], pitch: f64) -> Vec<f64> {
     // Each run: its levels `ys[first..end]`, and where its lowest mark stands.
     let mut runs: Vec<(usize, usize, f64)> = Vec::new();
     for (index, y) in ys.iter().enumerate() {
         runs.push((index, index + 1, *y));
         while let [.., (first, middle, low), (_, end, next)] = runs[..] {
-            let top = stacked(low, middle - first).last().unwrap_or(low);
-            if top - next >= MARK_MM {
+            let top = stacked(low, middle - first, pitch).last().unwrap_or(low);
+            if top - next >= pitch {
                 break;
             }
             // The mean of each level less the step its mark is above the lowest.
             let (sum, count) = ys[first..end]
                 .iter()
-                .zip(stacked(0.0, end - first))
+                .zip(stacked(0.0, end - first, pitch))
                 .fold((0.0, 0.0), |(sum, count), (y, step)| {
                     (sum + y - step, count + 1.0)
                 });
@@ -128,13 +148,35 @@ fn spread(ys: &[f64]) -> Vec<f64> {
         }
     }
     runs.into_iter()
-        .flat_map(|(first, end, low)| stacked(low, end - first))
+        .flat_map(|(first, end, low)| stacked(low, end - first, pitch))
         .collect()
 }
 
-/// `count` marks [`MARK_MM`] apart up the page from `low`.
-fn stacked(low: f64, count: usize) -> impl Iterator<Item = f64> {
-    std::iter::successors(Some(low), |y| Some(y - MARK_MM)).take(count)
+/// `marks` (lowest first, at least `pitch` apart) moved up from below
+/// `bottom` and down from above `top`, still `pitch` apart; they fit, as
+/// `pitch` was chosen so.
+fn within(mut marks: Vec<f64>, top: f64, bottom: f64, pitch: f64) -> Vec<f64> {
+    let mut below = bottom + pitch;
+    for mark in &mut marks {
+        *mark = mark.min(below - pitch);
+        below = *mark;
+    }
+    let mut above = top - pitch;
+    for mark in marks.iter_mut().rev() {
+        *mark = mark.max(above + pitch);
+        above = *mark;
+    }
+    marks
+}
+
+/// `count` marks `pitch` apart up the page from `low`.
+fn stacked(low: f64, count: usize, pitch: f64) -> impl Iterator<Item = f64> {
+    std::iter::successors(Some(low), move |y| Some(y - pitch)).take(count)
+}
+
+/// A count of levels as a length factor; a drawing has far fewer than 2³² levels.
+fn count(levels: usize) -> f64 {
+    f64::from(u32::try_from(levels).unwrap_or(u32::MAX))
 }
 
 #[cfg(test)]
@@ -169,7 +211,12 @@ mod tests {
     #[test]
     fn each_level_draws_a_line_a_triangle_and_its_height() {
         let mut page = Page::default();
-        draw_levels(&mut page, 100.0, &[(50.0, "±0,000".to_owned())]);
+        draw_levels(
+            &mut page,
+            100.0,
+            [0.0, 200.0],
+            &[(50.0, "±0,000".to_owned())],
+        );
         let texts = page
             .marks
             .iter()
@@ -207,7 +254,7 @@ mod tests {
             (98.5, "+0,300".to_owned()),
             (60.0, "+8,000".to_owned()),
         ];
-        draw_levels(&mut page, 10.0, &levels);
+        draw_levels(&mut page, 10.0, [0.0, 200.0], &levels);
         let mut texts = page
             .marks
             .iter()
@@ -264,7 +311,7 @@ mod tests {
         let heights = [0.0, 40.0, 140.0, 1370.0, 1520.0, 2222.0, 2792.0, 9990.0];
         let levels = heights.map(|height| (200.0 - height / 400.0, String::new()));
         let mut page = Page::default();
-        draw_levels(&mut page, 10.0, &levels);
+        draw_levels(&mut page, 10.0, [175.0, 200.0], &levels);
         let mut tips = page
             .marks
             .iter()
@@ -282,5 +329,69 @@ mod tests {
         for pair in tips.windows(2) {
             assert!(pair[1] - pair[0] >= 4.0 - 1e-9, "{tips:?}");
         }
+    }
+
+    fn tips(page: &Page) -> Vec<f64> {
+        let mut tips = page
+            .marks
+            .iter()
+            .filter_map(|mark| match mark {
+                Mark::Line {
+                    points,
+                    closed: true,
+                    ..
+                } => Some(points[0][1]),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        tips.sort_by(f64::total_cmp);
+        tips
+    }
+
+    /// Review 2026-12-02 §4 P3: 30 floors 3 mm apart on the page were marked
+    /// 4 mm apart about their middle, 14.5 mm past the top and the bottom of
+    /// the view, over whatever stands there. They stay within a mark of the
+    /// view, as near together as their text allows.
+    #[test]
+    fn levels_too_many_for_four_mm_stay_by_the_view() {
+        let levels = (0..30)
+            .map(|floor| (100.0 - 3.0 * f64::from(floor), String::new()))
+            .collect::<Vec<_>>();
+        let mut page = Page::default();
+        draw_levels(&mut page, 10.0, [13.0, 100.0], &levels);
+        let tips = tips(&page);
+        assert_eq!(tips.len(), 30);
+        assert!(tips[0] >= 13.0 - MARK_MM - 1e-9, "{tips:?}");
+        assert!(tips[29] <= 100.0 + MARK_MM + 1e-9, "{tips:?}");
+        for pair in tips.windows(2) {
+            assert!(pair[1] - pair[0] >= LEVEL_TEXT_MM - 1e-9, "{tips:?}");
+        }
+    }
+
+    /// More levels than their text fits beside the view: every one marked
+    /// would write over the next, so fewer are, the lowest and the top kept.
+    #[test]
+    fn levels_beyond_what_their_text_fits_are_thinned_keeping_both_ends() {
+        let levels = (0..60)
+            .map(|floor| (100.0 - f64::from(floor), format!("{floor}")))
+            .collect::<Vec<_>>();
+        let mut page = Page::default();
+        draw_levels(&mut page, 10.0, [41.0, 100.0], &levels);
+        let tips = tips(&page);
+        assert!(tips.len() < 60 && tips.len() > 20, "{}", tips.len());
+        assert!(tips[0] >= 41.0 - MARK_MM - 1e-9, "{tips:?}");
+        assert!(tips[tips.len() - 1] <= 100.0 + MARK_MM + 1e-9, "{tips:?}");
+        for pair in tips.windows(2) {
+            assert!(pair[1] - pair[0] >= LEVEL_TEXT_MM - 1e-9, "{tips:?}");
+        }
+        let texts = page
+            .marks
+            .iter()
+            .filter_map(|mark| match mark {
+                Mark::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(texts.contains(&"0") && texts.contains(&"59"), "{texts:?}");
     }
 }
