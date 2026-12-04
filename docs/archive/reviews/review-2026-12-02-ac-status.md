@@ -36,7 +36,7 @@ zlúčenie), **čiastočne** (časť opravy čaká, v riadku je čo ostáva), **
 | STL: zastaraný výsledok sa pri potvrdení prerobí na vlákne okna | opravené | #326 | Import STL, ktorý dokument predbehol, sa znovu overí na vlákne. |
 | Kľúč prekrytia siete obsahuje digest dokumentu | opravené | #325 | Kľúč je vlastný kľúč siete; nesúvisiaca úprava prekrytie neprerobí. |
 | STEP: správa o oprave „within 0.01 mm“ a „ShapeFix applied“ | opravené | #321 | Správa menuje, čo ShapeFix prestaval, a zmeranú medzeru opravených hrán (zaokrúhlenú nahor na 4 desatinné miesta). |
-| STEP: opravený diel bez značky pre výrobu a statiku | PR otvorený | #331 | Telo importovaného dielu nesie, čo import opravil (`repairs`, formát 124); `not_made.txt` balíka pre dielňu a kontroly pre AI (`repaired_parts`) taký diel menujú. |
+| STEP: opravený diel bez značky pre výrobu a statiku | opravené | #331 | Telo importovaného dielu nesie, čo import opravil (`repairs`, formát 124); `not_made.txt` balíka pre dielňu a kontroly pre AI (`repaired_parts`) taký diel menujú. |
 | STEP: pevná tolerancia opravy | ponechané | — | Tolerancia šitia ostáva 0,01 mm. Je to hranica, po ktorú Kečup diel ešte považuje za nakreslený zdrojom; správa po #321 uvádza skutočnú medzeru a po #331 diel nesie značku opravy. Tolerancia podľa veľkosti dielu by menila, ktoré súbory sa prijmú, bez testu, ktorý by bez nej padol. |
 | Rozpočet ponechaných dielov počíta len bajty dôkazov (S) | opravené | #330 | Opravený diel sa účtuje aj s natívnym tvarom (`part_retained_bytes`); šitá kocka z testu predtým 5 351 B, teraz 130 279 B. Diel prečítaný ako nakreslený len dôkazy, ako predtým. |
 | Limit STEP na požiadavku prekročiteľný o 256 MiB | opravené | #322 | Čítanie je obmedzené na to, čo z limitu požiadavky zostáva; súbor, ktorý medzitým narástol, sa odmietne. |
@@ -58,5 +58,5 @@ otvorenom PR s testom; podrobne v `review-2026-11-26-ac-status.md`.
 | 1. Review na `main` s jeho stavom | opravené | tento PR | Oba review a ich stav sú v `docs/archive/reviews/`. |
 | 2. Ťažké dekódovanie a parsovanie nikdy vo vykresľovaní snímky | opravené | #304, #306, #308, #326 | Ortofoto na vlákne, STL s limitom veľkosti a zrušením, index výberu na sieť a náhľad kópie na GPU, zastaraný import STL na vlákne. |
 | 3. Rozpočet pamäte okna podľa bajtov | čiastočne, PR otvorený | #329, #330, #334, #335 | Kópia vrcholov v CPU sa po nahraní zahodí; ponechané opravené diely sa účtujú s tvarom; prekrytia jedného výskytu majú rozpočet `OCCURRENCE_OVERLAY_BYTES` v bajtoch; buffery v GPU sú indexované (#335). Všeobecné účtovanie bajtov na sieť postavené nie je; limit 10 M trojuholníkov ostáva. |
-| 4. Oprava geometrie nesmie meniť druh telesa potichu | opravené, PR otvorený | #303, #306, #320, #331 | Neuzavreté teleso a škrupina otočená dnu sa odmietnu; opravený diel nesie značku pre výrobu a statiku. |
+| 4. Oprava geometrie nesmie meniť druh telesa potichu | opravené | #303, #306, #320, #331 | Neuzavreté teleso a škrupina otočená dnu sa odmietnu; opravený diel nesie značku pre výrobu a statiku. |
 | 5. Posuvné spoje ako vlastná trieda | PR otvorený | #309 | Pozri P3 vyššie. |
