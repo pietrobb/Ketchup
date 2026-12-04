@@ -111,6 +111,26 @@ fn a_hovered_mesh_paints_only_the_hovered_element_from_the_kept_overlay() {
     assert_eq!(feedback(&mut app), turned, "as worked out afresh");
 }
 
+/// Review R1202ac §4: the overlay was keyed on the whole document's digest, so
+/// any edit elsewhere worked a large selected mesh's overlay and edges out again.
+#[test]
+fn an_edit_that_leaves_the_mesh_alone_keeps_its_overlay() {
+    let (mut app, _) = hovered_sphere();
+    let hovered = feedback(&mut app);
+    let before = builds(&app);
+    let definition = app.document.current().definitions().next().unwrap().id();
+    app.document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::RenameDefinition {
+                id: definition,
+                name: "Scan".to_owned(),
+            },
+        ]))
+        .unwrap();
+    assert_eq!(feedback(&mut app), hovered);
+    assert_eq!(builds(&app), before, "the renamed mesh keeps its overlay");
+}
+
 #[test]
 fn a_large_mesh_s_overlay_is_painted_once_another_thread_worked_it_out() {
     let (mut app, _) = hovered_sphere();
