@@ -24,13 +24,13 @@ zlúčenie), **ponechané** (s dôvodom).
 
 | Bod | Stav | PR | Oprava |
 |---|---|---|---|
-| Ortofoto: JPEG celého obrázka pred orezom, skrátené JPEG, prázdny orez otočeného ortofota, `max_alloc`, svetový súbor (veľkosť písmen, BOM) | PR otvorený | #312 | JPEG sa kóduje len pre PDF, po oreze, z pixelov, ktoré pohľad ukazuje; JPEG bez EOI alebo s príliš málo bajtmi na pixel sa odmietne; pohľad mimo otočeného ortofota obrázok vynechá; obrázok väčší, ako podklad drží (16-bit PNG 8 192²), sa odmietne pred alokáciou; svetový súbor sa nájde bez ohľadu na veľkosť písmen a BOM UTF-8 prečíta. |
+| Ortofoto: JPEG celého obrázka pred orezom, skrátené JPEG, prázdny orez otočeného ortofota, `max_alloc`, svetový súbor (veľkosť písmen, BOM) | opravené | #312 | JPEG sa kóduje len pre PDF, po oreze, z pixelov, ktoré pohľad ukazuje; JPEG bez EOI alebo s príliš málo bajtmi na pixel sa odmietne; pohľad mimo otočeného ortofota obrázok vynechá; obrázok väčší, ako podklad drží (16-bit PNG 8 192²), sa odmietne pred alokáciou; svetový súbor sa nájde bez ohľadu na veľkosť písmen a BOM UTF-8 prečíta. |
 | 30 podlaží 3 mm od seba: výškové kóty za pohľadom | PR otvorený | #319 | Kóty sa rozložia len vo výške pohľadu, v prípade potreby hustejšie a nakoniec preriedené; najnižšia a najvyššia ostanú vždy. |
 | Riadiace znaky v mene dielu v SVG pre Shaper | opravené | #310 | Znaky, ktoré XML nepovoľuje, `xml_escape` nahradí. |
 | Shaper: hĺbka nad 43 mm, užší otvor ako fréza, orez kapsy len na obdĺžnik | opravené, PR otvorený | #310, #324 | #310: rez hlbší, ako Origin dosiahne (43 mm), správa nahlási. #324: kapsa sa oreže na obrys dielu (úsečky a oblúky) a správa menuje najužší otvor každého dielu. |
 | Odpoveď na prepis prežije AI | PR otvorený | #309 | Odpovede na „nahradiť súbor?“ sa vyčistia pri odpojení aj prevzatí okna inou AI. |
 | `Asking` a `Declined` pri dvoch súboroch | PR otvorený | #323 | Odmietnutie jedného súboru uzavrie otázku pre celý export. |
-| CAM: limit pohybov cez všeobecné `InvalidOperations` | PR otvorený | #317 | Vlastná chyba `CamPlannerError::TooManyMotions` menuje limit a radí zväčšiť krok alebo rozdeliť operáciu. |
+| CAM: limit pohybov cez všeobecné `InvalidOperations` | opravené | #317 | Vlastná chyba `CamPlannerError::TooManyMotions` menuje limit a radí zväčšiť krok alebo rozdeliť operáciu. |
 | JAF: `"edges": null` | opravené | #310 | Python SDK takú úlohu odmietne pri validácii ako chybu výroby, nie `AttributeError`. |
 | STL: odmietnutia bez miesta a počtov | PR otvorený | #315 | `MeshTopologyError` menuje trojuholník, `InvalidBinaryLength` očakávané a skutočné bajty, `TooManyTriangles` počet zo súboru. |
 | STL: zastaraný výsledok sa pri potvrdení prerobí na vlákne okna | PR otvorený | #326 | Import STL, ktorý dokument predbehol, sa znovu overí na vlákne. |
@@ -42,8 +42,8 @@ zlúčenie), **ponechané** (s dôvodom).
 | Limit STEP na požiadavku prekročiteľný o 256 MiB | PR otvorený | #322 | Čítanie je obmedzené na to, čo z limitu požiadavky zostáva; súbor, ktorý medzitým narástol, sa odmietne. |
 | Posuvné kovanie ako upevnenie | PR otvorený | #309 | Posuvné kovanie (výsuv, kľzák, Auszug…) je vlastná trieda spoja: diel drží len pri vodorovnej osi `axis=` (do 0,5°) a nikdy nespevňuje prút. |
 | `max_gap` upevňujúceho spoja bez hranice | PR otvorený | #309 | `max_gap` upevňujúceho spoja má hornú hranicu; veľká medzera už neplatí ako upevnenie. |
-| #273 a #269 bez bežného testu | PR otvorený | #317 | Testy bežia pri každom builde: pred odmietnutím odhadom sa neúčtuje práca a jeden vysoký ostrov sa odmietne pri stavbe pruhov. |
-| Testy výkonu v `cam_region/tests.rs` s holým `Duration` | PR otvorený | #317 | Používajú `perf_budget`. |
+| #273 a #269 bez bežného testu | opravené | #317 | Testy bežia pri každom builde: pred odmietnutím odhadom sa neúčtuje práca a jeden vysoký ostrov sa odmietne pri stavbe pruhov. |
+| Testy výkonu v `cam_region/tests.rs` s holým `Duration` | opravené | #317 | Používajú `perf_budget`. |
 | CHANGELOG 0.4.0: formát 120 len vetou | PR otvorený | #327 | Poznámky 0.4.0 uvádzajú pri každom doplnku číslo formátu súboru (113 až 122), uhol hrotu vrtáka je formát 120. |
 
 ## Stav nálezov z review 11-26 (§3)
