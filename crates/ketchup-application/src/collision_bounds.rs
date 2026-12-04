@@ -649,6 +649,7 @@ mod tests {
             backend: "occt-test".into(),
             tolerance: "test-tolerance".into(),
             source_placement: None,
+            repairs: Vec::new(),
         };
         let part = imported_bounds(&graph, &spec).unwrap();
         assert!(part.coordinates()[0].iter().all(|value| *value <= 0.0));

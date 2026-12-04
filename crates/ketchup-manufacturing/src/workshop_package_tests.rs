@@ -16,7 +16,43 @@ fn package() -> WorkshopPackage {
             element: "a tapped hole (M8)".to_owned(),
             reason: "no tapping".to_owned(),
         }],
+        repaired: Vec::new(),
     }
+}
+
+/// Review 2026-12-02 ac P3: a bought part its import repaired is named with
+/// the repair in the report the workshop reads, after what was not made.
+#[test]
+fn the_report_names_each_part_its_import_repaired() {
+    let mut repaired = package();
+    repaired.repaired = vec![RepairedPart {
+        definition_id: ketchup_model::document::DefinitionId(7),
+        name: "Hinge\nplate".to_owned(),
+        repairs: vec![
+            "shell 1 (entity #15) repaired: sewed 8 free edges into 1 closed solid".to_owned(),
+            "solid 2 repaired: ShapeFix rebuilt 2 wires".to_owned(),
+        ],
+    }];
+    let reason = GeneralFabricationError::NoPieceToProgram.to_string();
+    assert_eq!(
+        check_workshop_package(&repaired.zip().unwrap())
+            .unwrap()
+            .not_made,
+        format!(
+            "Not made:\n- woodWOP: {reason}\n\nRepaired on import, so not exactly as their \
+             source drew them; check them before making or relying on them:\n\
+             - Hinge plate: shell 1 (entity #15) repaired: sewed 8 free edges into 1 closed \
+             solid\n- Hinge plate: solid 2 repaired: ShapeFix rebuilt 2 wires\n"
+        )
+    );
+    repaired.not_made.clear();
+    let report = check_workshop_package(&repaired.zip().unwrap())
+        .unwrap()
+        .not_made;
+    assert!(
+        report.starts_with("Every output was made.\n\nRepaired on import"),
+        "{report}"
+    );
 }
 
 /// Review 2026-11-10 MF-400, MF-401: what the made files lose is a list a

@@ -56,6 +56,7 @@ fn kit() -> ProgramModel {
                 part_index: Some(u32::try_from(index).unwrap()),
                 evidence: evidence([[-20.0, -20.0, -10.0], [20.0, 20.0, 10.0]]),
                 placement: Some(placement),
+                repairs: Vec::new(),
             },
         );
     }
@@ -250,6 +251,7 @@ fn a_bought_part_not_read_yet_has_its_contacts_and_collisions_unchecked() {
             part_index: None,
             evidence: evidence([[-20.0, -20.0, -5.0], [20.0, 20.0, 5.0]]),
             placement: None,
+            repairs: Vec::new(),
         },
     );
     let issues = crate::validate::validate(&model);
@@ -280,6 +282,7 @@ fn a_bought_part_weighs_its_own_volume_not_its_box() {
                 ..evidence([[0.0; 3], [100.0, 80.0, 100.0]])
             },
             placement: None,
+            repairs: Vec::new(),
         },
     );
     // The statics finds no face of a read body to stand on and says so with

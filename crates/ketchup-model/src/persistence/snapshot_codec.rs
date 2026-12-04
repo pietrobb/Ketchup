@@ -33,7 +33,8 @@
 //! (`ImportedExactBodySpec::source_placement`); 122 the image of an underlay, an
 //! orthophoto laid out by its world file (Měchenice MECH-10(a),
 //! [`crate::underlay::raster`]); 123 a contact joint that fastens its parts
-//! (`ContactJoint::fastens`, GRAV-1). Older files have no generated ownership and need no
+//! (`ContactJoint::fastens`, GRAV-1); 124 what its import repaired in an imported part
+//! (`ImportedExactBodySpec::repairs`, review 2026-12-02 ac P3). Older files have no generated ownership and need no
 //! conversion; they retain their original encoding and canonical digest. An older
 //! file has none, so it reads
 //! without a conversion, and a document without them is still written as 103 when
@@ -51,7 +52,7 @@ use crate::underlay::drawn::{AddedObject, DrawnShape};
 use std::collections::BTreeMap;
 
 /// The newest format number written after the magic.
-pub(super) const SNAPSHOT_FORMAT: u16 = 123;
+pub(super) const SNAPSHOT_FORMAT: u16 = 124;
 
 /// The oldest format this version writes. A snapshot is written in the oldest format
 /// that holds it ([`format_of`]), so Kečup 0.2.0, which reads 103, opens a document
@@ -60,7 +61,8 @@ pub(super) const SNAPSHOT_FORMAT: u16 = 123;
 /// 103 document with a `program.json`, for damage (review 2026-11-01 DOC-100).
 pub(super) const OLDEST_WRITTEN_FORMAT: u16 = 103;
 
-/// 123 with a contact joint that fastens its parts, which a Kečup that writes 122 would
+/// 124 with an imported part its import repaired, which a Kečup that writes 123 would
+/// keep as one read as drawn, else 123 with a contact joint that fastens its parts, which a Kečup that writes 122 would
 /// keep as one that does not, else 122 with an image underlay, which a Kečup that writes 121 would drop, else 121 with
 /// an imported assembly part's placement in its source, which a Kečup
 /// that writes 120 would drop, else 120 with a drill point angle in a CAM plan,
@@ -114,8 +116,13 @@ fn format_of(product: &ProductModel) -> u16 {
             matches!(feature.kind(), crate::document::FeatureKind::SurfaceBody(spec) if is(spec))
         })
     };
-    if product.contact_joints.iter().any(|joint| joint.fastens) {
+    if product.features.values().any(|feature| {
+        matches!(feature.kind(), crate::document::FeatureKind::ImportedExactBody(spec)
+            if !spec.repairs.is_empty())
+    }) {
         SNAPSHOT_FORMAT
+    } else if product.contact_joints.iter().any(|joint| joint.fastens) {
+        123
     } else if product
         .underlays
         .values()

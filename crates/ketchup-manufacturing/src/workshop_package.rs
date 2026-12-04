@@ -9,6 +9,7 @@ use crate::fabrication::{
 use ketchup_model::document::Snapshot;
 use ketchup_model::exact_product::ExactProductError;
 use ketchup_model::graph::sha256_hex;
+use ketchup_model::import::{RepairedPart, repaired_parts};
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::Utf8Error;
 use std::sync::Arc;
@@ -53,6 +54,9 @@ pub struct WorkshopPackage {
     pub files: Vec<(String, Vec<u8>)>,
     pub not_made: Vec<NotMade>,
     pub losses: Vec<Lost>,
+    /// Parts whose imported body its import repaired, named in
+    /// [`WORKSHOP_REPORT`]: not exactly what their source drew.
+    pub repaired: Vec<RepairedPart>,
 }
 
 /// What the workshop received: every file the list names, checked, and the
@@ -200,7 +204,7 @@ impl WorkshopPackage {
                 return Err(WorkshopPackageError::DuplicateName(name.clone()));
             }
         }
-        let report = report_text(&self.not_made);
+        let report = report_text(&self.not_made, &self.repaired);
         let losses = losses_csv(&self.losses);
         let mut entries = self
             .files
@@ -322,6 +326,7 @@ impl GeneralFabricationProjection {
             Err(error) => add("woodWOP", Err(error)),
         }
         package.losses = losses;
+        package.repaired = repaired_parts(snapshot);
         package
     }
 }
@@ -371,20 +376,39 @@ fn btlx_losses(
     Ok(losses)
 }
 
-fn report_text(not_made: &[NotMade]) -> String {
-    if not_made.is_empty() {
-        return "Every output was made.\n".to_owned();
-    }
+/// What was not made and why, then each part its import repaired, with what
+/// was repaired (review 2026-12-02 ac P3).
+fn report_text(not_made: &[NotMade], repaired: &[RepairedPart]) -> String {
     let one_line = |text: &str| text.replace(['\r', '\n'], " ");
-    std::iter::once("Not made:\n".to_owned())
-        .chain(not_made.iter().map(|item| {
-            format!(
-                "- {}: {}\n",
-                one_line(&item.output),
-                one_line(&item.reason.to_string())
-            )
-        }))
-        .collect()
+    let mut report = if not_made.is_empty() {
+        "Every output was made.\n".to_owned()
+    } else {
+        std::iter::once("Not made:\n".to_owned())
+            .chain(not_made.iter().map(|item| {
+                format!(
+                    "- {}: {}\n",
+                    one_line(&item.output),
+                    one_line(&item.reason.to_string())
+                )
+            }))
+            .collect()
+    };
+    if !repaired.is_empty() {
+        report.push_str(
+            "\nRepaired on import, so not exactly as their source drew them; check them before \
+             making or relying on them:\n",
+        );
+        for part in repaired {
+            for repair in &part.repairs {
+                report.push_str(&format!(
+                    "- {}: {}\n",
+                    one_line(&part.name),
+                    one_line(repair)
+                ));
+            }
+        }
+    }
+    report
 }
 
 /// The losses as CSV with a header, every field quoted. A field a spreadsheet
