@@ -6,9 +6,7 @@ use ketchup_application::evaluation::{
     ExactEvaluationTask, ExactSource, ProducerKey, exact_worker_candidates,
 };
 use ketchup_application::fea_workflow::FeaReviewWorkflow;
-use ketchup_application::pdm_workflow::{
-    LocalPdmWorkflow, PdmCreateReleaseRequest, PdmDocumentState, PdmWorkflowError,
-};
+use ketchup_application::pdm_workflow::{LocalPdmWorkflow, PdmDocumentState};
 use ketchup_application::thermal_workflow::ThermalReviewWorkflow;
 use ketchup_application::validation_rules::ValidationRules;
 use ketchup_model::tolerance::limits;
@@ -17,6 +15,7 @@ mod cam_input;
 mod fea_input;
 mod model_tools;
 mod pdm_error;
+mod pdm_request;
 mod production;
 mod program_check;
 mod thermal_input;
@@ -40,9 +39,8 @@ use ketchup_model::document::{
 };
 use ketchup_model::exact_product::{ExactBodyPackage, ExactResultRegistry};
 use ketchup_pdm::local::{
-    DependencyChangeKind, LocalPdmError, ReleaseAudit, ReleaseCatalogEntry, ReleaseComparison,
-    ReleaseConflictVerdict, ReleaseDependencyInput, ReleaseManifest, ReleaseRelationship,
-    VerifiedRelease, dependency_source_in_folder,
+    DependencyChangeKind, ReleaseCatalogEntry, ReleaseComparison, ReleaseConflictVerdict,
+    ReleaseManifest, ReleaseRelationship, VerifiedRelease,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -50,7 +48,7 @@ use std::{
     collections::{BTreeSet, VecDeque, hash_map::RandomState},
     hash::BuildHasher,
     io::{self, BufRead, Write},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, atomic::AtomicBool},
     time::Instant,
 };
@@ -317,21 +315,6 @@ struct Request {
     id: Value,
     method: String,
     params: Value,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PdmDependencyInput {
-    logical_path: String,
-    source_path: PathBuf,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PdmAuditInput {
-    actor: String,
-    created_unix_ms: u64,
-    note: String,
 }
 
 struct BatchJob {
@@ -901,7 +884,7 @@ impl Server {
                     self.session.mutation_epoch(),
                 );
                 let source = current.source_identity();
-                let request = pdm_create_request(p, self.session.path())?;
+                let request = pdm_request::pdm_create_request(p, self.session.path())?;
                 let manifest = self.pdm.create(
                     &current,
                     self.session.container_data(),
@@ -1171,58 +1154,6 @@ fn ids(p: &Map<String, Value>, key: &str, empty: bool) -> Result<Vec<u64>> {
     }
     Ok(ids)
 }
-/// The request with each dependency's file resolved in the folder of
-/// `document`, the saved document: a client copies no file from elsewhere.
-fn pdm_create_request(
-    p: &Map<String, Value>,
-    document: Option<&Path>,
-) -> Result<PdmCreateReleaseRequest> {
-    let dependencies: Vec<PdmDependencyInput> = serde_json::from_value(
-        p.get("dependencies")
-            .cloned()
-            .unwrap_or_else(|| Value::Array(Vec::new())),
-    )
-    .map_err(|error| Error::invalid_because(&error))?;
-    let audit: PdmAuditInput = serde_json::from_value(
-        p.get("audit")
-            .cloned()
-            .ok_or_else(|| Error::invalid("missing audit"))?,
-    )
-    .map_err(|error| Error::invalid_because(&error))?;
-    let parent_release_id = match p.get("parent_release_id") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(value)) if !value.is_empty() => Some(value.clone()),
-        _ => {
-            return Err(Error::invalid(
-                "parent_release_id must be null or nonempty string",
-            ));
-        }
-    };
-    let folder = document
-        .and_then(Path::parent)
-        .map(std::path::absolute)
-        .transpose()
-        .map_err(|error| Error::from(PdmWorkflowError::Core(LocalPdmError::Io(error))))?;
-    let dependencies = dependencies
-        .into_iter()
-        .map(|dependency| {
-            let outside = || LocalPdmError::DependencyOutsideFolder(dependency.source_path.clone());
-            folder
-                .as_deref()
-                .ok_or_else(outside)
-                .and_then(|folder| dependency_source_in_folder(folder, &dependency.source_path))
-                .map(|source| ReleaseDependencyInput::new(dependency.logical_path, source))
-                .map_err(|error| Error::from(PdmWorkflowError::Core(error)))
-        })
-        .collect::<Result<_>>()?;
-    Ok(PdmCreateReleaseRequest {
-        repository: PathBuf::from(string(p, "repository")?),
-        parent_release_id,
-        dependencies,
-        audit: ReleaseAudit::new(audit.actor, audit.created_unix_ms, audit.note),
-    })
-}
-
 fn pdm_manifest_value(manifest: &ReleaseManifest) -> Value {
     json!({
         "schema":manifest.schema,
@@ -1471,6 +1402,7 @@ mod tests {
     use super::*;
     mod cam_faces;
     mod fea_assembly;
+    mod pdm_release_source;
     mod thermal;
 
     #[test]
@@ -2978,87 +2910,6 @@ mod tests {
         );
         assert_eq!(rejected["error"]["code"], "pdm_manifest_invalid");
         assert_eq!(server.state(), child_state);
-    }
-
-    // A client could copy any file it names, a private key too, into a
-    // repository it chooses (review 2026-11-26 R1126ac P3 PDM). A release's
-    // files now come from the document's folder only.
-    #[test]
-    fn a_release_copies_files_only_from_the_documents_folder() {
-        let directory = tempfile::tempdir().unwrap();
-        let project = directory.path().join("project");
-        std::fs::create_dir_all(project.join("supplier")).unwrap();
-        std::fs::write(
-            project.join("supplier/bearing.step"),
-            b"ISO-10303-21; bearing",
-        )
-        .unwrap();
-        let secret = directory.path().join("id_ed25519");
-        std::fs::write(&secret, b"PRIVATE KEY").unwrap();
-        let repository = directory.path().join("repository");
-        let mut server = Server::new(SessionSettings::default());
-        let release = |server: &mut Server, source_path: Value| {
-            let state = server.state();
-            request(
-                server,
-                "pdm_release_create",
-                json!({
-                    "expected_revision":state["revision"],
-                    "expected_digest":state["canonical_digest"],
-                    "repository":repository,
-                    "parent_release_id":null,
-                    "dependencies":[{"logical_path":"supplier/part.step","source_path":source_path}],
-                    "audit":{"actor":"designer","created_unix_ms":1700000000000_u64,"note":"root"},
-                    "confirmed":true,
-                }),
-            )
-        };
-
-        // Unsaved, the document has no folder to read from.
-        let unsaved = release(&mut server, json!("supplier/bearing.step"));
-        assert_eq!(
-            unsaved["error"]["code"], "pdm_dependency_outside_folder",
-            "{unsaved}"
-        );
-
-        let state = server.state();
-        let saved = request(
-            &mut server,
-            "save",
-            json!({"expected_revision":state["revision"],"expected_digest":state["canonical_digest"],
-                "path":project.join("bracket.ketchup")}),
-        );
-        assert!(saved.get("error").is_none(), "{saved}");
-        let refused = [
-            json!(secret),
-            json!("../id_ed25519"),
-            json!(project.join("supplier/../../id_ed25519")),
-            json!(""),
-            #[cfg(windows)]
-            json!("\\\\attacker\\share\\part.step"),
-            #[cfg(windows)]
-            json!("C:id_ed25519"),
-        ];
-        for source_path in refused {
-            let answer = release(&mut server, source_path.clone());
-            assert_eq!(
-                answer["error"]["code"], "pdm_dependency_outside_folder",
-                "{source_path}: {answer}"
-            );
-        }
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(&secret, project.join("key.step")).unwrap();
-            let answer = release(&mut server, json!("key.step"));
-            assert_eq!(
-                answer["error"]["code"], "pdm_dependency_outside_folder",
-                "{answer}"
-            );
-        }
-        assert!(!repository.exists());
-
-        let inside = release(&mut server, json!("supplier/bearing.step"));
-        assert!(inside.get("error").is_none(), "{inside}");
     }
 
     #[test]
