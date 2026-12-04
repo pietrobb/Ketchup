@@ -6,7 +6,7 @@ use crate::spatial::{
 };
 use crate::triangle_index::TriangleIndex;
 use crate::{Ray, Vec3};
-use ketchup_geometry::linalg::{CubicBezier, cross, dot};
+use ketchup_geometry::linalg::{Affine3, CubicBezier, cross, dot};
 use ketchup_geometry::sketch::SolvedSketchRegionProfile;
 use ketchup_model::document::{
     DefinitionId, Feature, FeatureId, FeatureKind, InstancePath, ProfileSegment, Snapshot,
@@ -14,7 +14,7 @@ use ketchup_model::document::{
 };
 use ketchup_model::tolerance::{ACCUMULATED_ROUNDING, ROUNDING};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock};
 
 const NORMAL_EPSILON: f64 = ROUNDING;
 
@@ -37,6 +37,12 @@ struct MeshGeometry {
     feature_id: FeatureId,
     source: MeshSource,
     bounds_mm: [[f64; 3]; 2],
+    /// Of the mesh's own triangles, so every placement of the definition and
+    /// a moved one use the same index (review 2026-12-02 R1202ac-MESH-1300:
+    /// one index per placement, dropped on every move). Built on another
+    /// thread; until it is ready picks test every triangle, so they pick the
+    /// same either way.
+    index: Option<OnceLock<TriangleIndex>>,
 }
 
 /// Where a mesh's vertices and triangles are read from.
@@ -77,19 +83,12 @@ impl MeshGeometry {
     }
 }
 
-/// The mesh bodies and triangle indices that projections built with it share:
-/// the hover's and the surface picks' projections of one large STL held a
-/// copy and an index each. A body is shared while its feature stays the same
-/// `Arc`; an index while a projection still holds it.
+/// The mesh bodies and their triangle indices that projections built with it
+/// share: the hover's and the surface picks' projections of one large STL
+/// held a copy and an index each. A body and its index are shared while its
+/// feature stays the same `Arc`.
 #[derive(Clone, Debug, Default)]
-pub struct MeshShare(Arc<Mutex<BTreeMap<DefinitionId, SharedMesh>>>);
-
-#[derive(Debug)]
-struct SharedMesh {
-    geometry: Arc<MeshGeometry>,
-    /// By the bits of the transform the index places the triangles with.
-    indices: Vec<([u64; 16], Weak<OnceLock<TriangleIndex>>)>,
-}
+pub struct MeshShare(Arc<Mutex<BTreeMap<DefinitionId, Arc<MeshGeometry>>>>);
 
 impl MeshShare {
     /// Forgets every body and index, as when the document goes.
@@ -97,7 +96,7 @@ impl MeshShare {
         self.lock().clear();
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<DefinitionId, SharedMesh>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<DefinitionId, Arc<MeshGeometry>>> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -113,9 +112,12 @@ struct MeshOccurrence {
     instance_path: InstancePath,
     transform: Transform,
     geometry: Arc<MeshGeometry>,
-    /// Built on another thread; until it is ready picks test every triangle,
-    /// so they pick the same either way.
-    index: Option<Arc<OnceLock<TriangleIndex>>>,
+    /// The inverse of `transform` and how much it can stretch a distance at
+    /// most, to ask the mesh's own index; `None` for a singular placement,
+    /// whose picks test every triangle.
+    to_mesh: Option<(Affine3, f64)>,
+    /// Placed mirrored, which turns its triangles' winding inside out.
+    mirrored: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -123,6 +125,35 @@ struct PhysicalMeshHit<'a> {
     occurrence: &'a MeshOccurrence,
     triangle_index: usize,
     ray_distance_mm: f64,
+}
+
+impl PhysicalMeshHit<'_> {
+    /// The hit with the placed triangle's normal, `None` on a degenerate
+    /// triangle. A mirrored placement turns the winding inside out, so its
+    /// normal is turned back to point out (R1202ac-MESH-1300).
+    fn surface_hit(&self, ray: Ray) -> Option<MeshSurfaceHit> {
+        let occurrence = self.occurrence;
+        let [first, second, third] = world_triangle(
+            &occurrence.geometry,
+            occurrence.transform,
+            self.triangle_index,
+        );
+        let normal = cross(second - first, third - first);
+        let length = normal.length();
+        if length <= NORMAL_EPSILON {
+            return None;
+        }
+        let outward = if occurrence.mirrored { -1.0 } else { 1.0 };
+        Some(MeshSurfaceHit {
+            definition_id: occurrence.geometry.definition_id,
+            feature_id: occurrence.geometry.feature_id,
+            instance_path: occurrence.instance_path.clone(),
+            triangle_index: self.triangle_index,
+            position_mm: ray.at(self.ray_distance_mm),
+            outward_normal: normal * (outward / length),
+            ray_distance_mm: self.ray_distance_mm,
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -172,24 +203,18 @@ impl MeshInteractionProjection {
                 };
                 if let Some((feature_id, feature, spec)) = body {
                     if let Some(kept) = shared.get(&id).filter(|kept| {
-                        matches!(&kept.geometry.source,
-                            MeshSource::Body(kept) if Arc::ptr_eq(kept, feature))
+                        matches!(&kept.source, MeshSource::Body(kept) if Arc::ptr_eq(kept, feature))
                     }) {
-                        return Some((id, Arc::clone(&kept.geometry)));
+                        return Some((id, Arc::clone(kept)));
                     }
                     let geometry = Arc::new(MeshGeometry {
                         definition_id: id,
                         feature_id,
                         bounds_mm: mesh_bounds(&spec.vertices_mm)?,
                         source: MeshSource::Body(Arc::clone(feature)),
+                        index: unbuilt_index(spec.triangles.len()),
                     });
-                    shared.insert(
-                        id,
-                        SharedMesh {
-                            geometry: Arc::clone(&geometry),
-                            indices: Vec::new(),
-                        },
-                    );
+                    shared.insert(id, Arc::clone(&geometry));
                     return Some((id, geometry));
                 }
                 let (feature_id, vertices_mm, triangles) =
@@ -200,6 +225,7 @@ impl MeshInteractionProjection {
                     Arc::new(MeshGeometry {
                         definition_id: id,
                         feature_id,
+                        index: unbuilt_index(triangles.len()),
                         source: MeshSource::Surface {
                             vertices_mm,
                             triangles,
@@ -210,11 +236,11 @@ impl MeshInteractionProjection {
             })
             .collect::<BTreeMap<_, _>>();
         shared.retain(|id, kept| {
-            kept.indices.retain(|(_, index)| index.strong_count() > 0);
             geometries
                 .get(id)
-                .is_some_and(|geometry| Arc::ptr_eq(geometry, &kept.geometry))
+                .is_some_and(|geometry| Arc::ptr_eq(geometry, kept))
         });
+        drop(shared);
         let occurrences = snapshot
             .scene_query()
             .into_iter()
@@ -222,28 +248,23 @@ impl MeshInteractionProjection {
             .filter(|occurrence| include(&occurrence.instance_path))
             .filter_map(|occurrence| {
                 let geometry = Arc::clone(geometries.get(&occurrence.definition_id)?);
-                let index = (geometry.triangles().len() >= INDEXED_MESH_TRIANGLES).then(|| {
-                    let Some(kept) = shared.get_mut(&occurrence.definition_id) else {
-                        return Arc::default();
-                    };
-                    let placed = occurrence.transform.matrix().map(f64::to_bits);
-                    if let Some(index) = kept
-                        .indices
-                        .iter()
-                        .find(|(at, _)| *at == placed)
-                        .and_then(|(_, index)| index.upgrade())
-                    {
-                        return index;
-                    }
-                    let index = Arc::default();
-                    kept.indices.push((placed, Arc::downgrade(&index)));
-                    index
-                });
+                let placement = occurrence.transform.affine();
                 Some(MeshOccurrence {
                     instance_path: occurrence.instance_path,
                     transform: occurrence.transform,
                     geometry,
-                    index,
+                    to_mesh: placement.invert().ok().map(|inverse| {
+                        let stretch = inverse
+                            .linear
+                            .rows
+                            .iter()
+                            .flatten()
+                            .map(|entry| entry * entry)
+                            .sum::<f64>()
+                            .sqrt();
+                        (inverse, stretch)
+                    }),
+                    mirrored: placement.determinant() < 0.0,
                 })
             })
             .collect::<Vec<_>>();
@@ -351,32 +372,7 @@ impl MeshInteractionProjection {
         let Some(hit) = hit else {
             return (None, stats);
         };
-        let triangle = hit.occurrence.geometry.triangles()[hit.triangle_index];
-        let [first, second, third] = triangle.map(|index| {
-            let position = hit.occurrence.geometry.vertices_mm()[index as usize];
-            hit.occurrence.transform.affine().transform_point(Vec3::new(
-                position[0],
-                position[1],
-                position[2],
-            ))
-        });
-        let normal = cross(second - first, third - first);
-        let normal_length = normal.length();
-        if normal_length <= NORMAL_EPSILON {
-            return (None, stats);
-        }
-        (
-            Some(MeshSurfaceHit {
-                definition_id: hit.occurrence.geometry.definition_id,
-                feature_id: hit.occurrence.geometry.feature_id,
-                instance_path: hit.occurrence.instance_path.clone(),
-                triangle_index: hit.triangle_index,
-                position_mm: ray.at(hit.ray_distance_mm),
-                outward_normal: normal * (1.0 / normal_length),
-                ray_distance_mm: hit.ray_distance_mm,
-            }),
-            stats,
-        )
+        (hit.surface_hit(ray), stats)
     }
 
     pub fn exact_surface_picks(&self, ray: Ray) -> Vec<MeshSurfaceHit> {
@@ -384,26 +380,7 @@ impl MeshInteractionProjection {
         let mut hits = candidates
             .into_iter()
             .filter_map(|index| {
-                let hit = hit_occurrence(ray, &self.occurrences[index], 0.0)?;
-                let triangle = hit.occurrence.geometry.triangles()[hit.triangle_index];
-                let [a, b, c] = triangle.map(|index| {
-                    let p = hit.occurrence.geometry.vertices_mm()[index as usize];
-                    hit.occurrence
-                        .transform
-                        .affine()
-                        .transform_point(Vec3::new(p[0], p[1], p[2]))
-                });
-                let normal = cross(b - a, c - a);
-                let length = normal.length();
-                (length > NORMAL_EPSILON).then(|| MeshSurfaceHit {
-                    definition_id: hit.occurrence.geometry.definition_id,
-                    feature_id: hit.occurrence.geometry.feature_id,
-                    instance_path: hit.occurrence.instance_path.clone(),
-                    triangle_index: hit.triangle_index,
-                    position_mm: ray.at(hit.ray_distance_mm),
-                    outward_normal: normal * (1.0 / length),
-                    ray_distance_mm: hit.ray_distance_mm,
-                })
+                hit_occurrence(ray, &self.occurrences[index], 0.0)?.surface_hit(ray)
             })
             .collect::<Vec<_>>();
         hits.sort_by(|a, b| {
@@ -700,35 +677,50 @@ fn mesh_bounds(vertices: &[[f64; 3]]) -> Option<[[f64; 3]; 2]> {
     Some([minimum, maximum])
 }
 
-/// Starts building the indices of `occurrences` on another thread; one no
-/// projection holds any more is skipped.
+/// An index to build for a mesh of `triangles`, none for a small one.
+fn unbuilt_index(triangles: usize) -> Option<OnceLock<TriangleIndex>> {
+    (triangles >= INDEXED_MESH_TRIANGLES).then(OnceLock::new)
+}
+
+/// Starts building the unbuilt indices of `occurrences`' meshes on another
+/// thread, each mesh once however many times it is placed; one no projection
+/// or share holds any more is skipped.
 fn build_mesh_indices(occurrences: &[MeshOccurrence]) {
-    let missing = occurrences
+    let mut missing = occurrences
         .iter()
-        .filter_map(|occurrence| {
-            let index = occurrence.index.as_ref()?;
-            Some((
-                Arc::clone(&occurrence.geometry),
-                occurrence.transform,
-                Arc::clone(index),
-            ))
+        .filter(|occurrence| {
+            occurrence
+                .geometry
+                .index
+                .as_ref()
+                .is_some_and(|index| index.get().is_none())
         })
+        .map(|occurrence| Arc::clone(&occurrence.geometry))
         .collect::<Vec<_>>();
+    missing.sort_unstable_by_key(Arc::as_ptr);
+    missing.dedup_by(|left, right| Arc::ptr_eq(left, right));
     if missing.is_empty() {
         return;
     }
     std::thread::spawn(move || {
-        for (geometry, transform, index) in missing {
-            if Arc::strong_count(&index) > 1 {
-                index.get_or_init(|| {
-                    TriangleIndex::build(
-                        (0..geometry.triangles().len())
-                            .map(|triangle| world_triangle(&geometry, transform, triangle)),
-                    )
-                });
+        for geometry in missing {
+            if Arc::strong_count(&geometry) > 1
+                && let Some(index) = &geometry.index
+            {
+                index.get_or_init(|| mesh_index(&geometry));
             }
         }
     });
+}
+
+/// The index of `geometry`'s own triangles.
+fn mesh_index(geometry: &MeshGeometry) -> TriangleIndex {
+    TriangleIndex::build(geometry.triangles().iter().map(|triangle| {
+        triangle.map(|index| {
+            let [x, y, z] = geometry.vertices_mm()[index as usize];
+            Vec3::new(x, y, z)
+        })
+    }))
 }
 
 /// The corners of one of `geometry`'s triangles placed by `transform`.
@@ -766,9 +758,25 @@ fn hit_occurrence<'a>(
             .total_cmp(&right.ray_distance_mm)
             .then_with(|| left.triangle_index.cmp(&right.triangle_index))
     };
-    match occurrence.index.as_ref().and_then(|index| index.get()) {
-        Some(index) => index
-            .candidates_within(ray, tolerance_mm)
+    let index = occurrence
+        .geometry
+        .index
+        .as_ref()
+        .and_then(OnceLock::get)
+        .zip(occurrence.to_mesh);
+    match index {
+        // The same half-line in the mesh's own coordinates, its direction
+        // left unscaled; the margin grows by the most the inverse stretches a
+        // distance, plus rounding of the moved ray, so it keeps every
+        // triangle the placed ray passes within `tolerance_mm` of.
+        Some((index, (to_mesh, stretch))) => index
+            .candidates_within(
+                Ray {
+                    origin: to_mesh.transform_point(ray.origin),
+                    direction: to_mesh.transform_vector(ray.direction),
+                },
+                tolerance_mm * stretch + ACCUMULATED_ROUNDING,
+            )
             .into_iter()
             .filter_map(hit)
             .min_by(nearest),
@@ -829,13 +837,10 @@ mod tests {
         MeshBodySpec, OccurrenceId,
     };
 
-    fn wavy_grid() -> MeshInteractionProjection {
-        MeshInteractionProjection::from_snapshot(&wavy_grid_document().current())
-    }
-
     /// Projections built with one share pick on the document's own mesh body
-    /// and one triangle index; an occurrence moved elsewhere gets an index of
-    /// its own placement on the same body.
+    /// and its one triangle index, which an occurrence moved elsewhere keeps
+    /// (R1202ac-MESH-1300: each placement had an index of its own, and a move
+    /// dropped it).
     #[test]
     fn projections_built_with_one_share_hold_one_body_and_one_index() {
         let mut document = wavy_grid_document();
@@ -845,10 +850,7 @@ mod tests {
         let second = MeshInteractionProjection::from_snapshot_sharing(&snapshot, |_| true, &share);
         let (first, second) = (&first.occurrences[0], &second.occurrences[0]);
         assert!(Arc::ptr_eq(&first.geometry, &second.geometry));
-        assert!(Arc::ptr_eq(
-            first.index.as_ref().unwrap(),
-            second.index.as_ref().unwrap()
-        ));
+        assert!(first.geometry.index.is_some(), "a large mesh is indexed");
         let MeshSource::Body(feature) = &first.geometry.source else {
             panic!("a mesh body is read from its feature");
         };
@@ -870,12 +872,8 @@ mod tests {
         let moved = &moved.occurrences[0];
         assert!(
             Arc::ptr_eq(&moved.geometry, &first.geometry),
-            "the same body"
+            "the same body and the same index"
         );
-        assert!(!Arc::ptr_eq(
-            moved.index.as_ref().unwrap(),
-            first.index.as_ref().unwrap()
-        ));
     }
 
     /// A wavy 80 x 80 grid of 1 mm cells, two triangles each, placed off origin.
@@ -906,6 +904,19 @@ mod tests {
                 ]
             })
             .collect();
+        mesh_document(
+            vertices_mm,
+            triangles,
+            Transform::from_translation(100.0, -40.0, 5.0).unwrap(),
+        )
+    }
+
+    /// A document of one mesh body placed once by `transform`.
+    fn mesh_document(
+        vertices_mm: Vec<[f64; 3]>,
+        triangles: Vec<[u32; 3]>,
+        transform: Transform,
+    ) -> DocumentStore {
         let mesh = MeshBodySpec {
             look: None,
             schema: MESH_SHEET_SCHEMA_V1.to_owned(),
@@ -932,7 +943,7 @@ mod tests {
                     id: OccurrenceId(1),
                     definition_id: DefinitionId(1),
                     name: "Grid".to_owned(),
-                    transform: Transform::from_translation(100.0, -40.0, 5.0).unwrap(),
+                    transform,
                     parent: None,
                     tags: Default::default(),
                     visible: true,
@@ -942,32 +953,45 @@ mod tests {
         document
     }
 
-    /// The indexed grid picks the same triangle, point and distance as a
-    /// scan of every triangle, for rays onto it and rays just past its rim.
-    #[test]
-    fn an_indexed_mesh_picks_what_a_scan_of_every_triangle_picks() {
-        let indexed = wavy_grid();
-        let occurrence = &indexed.occurrences[0];
-        let index = occurrence.index.as_ref().expect("a large mesh is indexed");
-        index.get_or_init(|| {
-            TriangleIndex::build((0..occurrence.geometry.triangles().len()).map(|triangle| {
-                world_triangle(&occurrence.geometry, occurrence.transform, triangle)
-            }))
+    /// The projection of `snapshot` with its mesh's index built, and a copy
+    /// that scans every triangle.
+    fn indexed_and_scanned(
+        snapshot: &Snapshot,
+    ) -> (MeshInteractionProjection, MeshInteractionProjection) {
+        let indexed = MeshInteractionProjection::from_snapshot(snapshot);
+        let geometry = &indexed.occurrences[0].geometry;
+        let index = geometry.index.as_ref().expect("a large mesh is indexed");
+        index.get_or_init(|| mesh_index(geometry));
+        let unindexed = Arc::new(MeshGeometry {
+            index: None,
+            ..MeshGeometry::clone(geometry)
         });
         let mut scanned = indexed.clone();
-        scanned.occurrences[0].index = None;
+        for occurrence in &mut scanned.occurrences {
+            occurrence.geometry = Arc::clone(&unindexed);
+        }
+        (indexed, scanned)
+    }
+
+    /// `indexed` picks the same triangle, point, normal and distance as
+    /// `scanned` for rays aimed at the grid placed by `placement` and just
+    /// past its rim; how many picks hit.
+    fn picks_match(
+        indexed: &MeshInteractionProjection,
+        scanned: &MeshInteractionProjection,
+        placement: Transform,
+    ) -> usize {
         let mut hits = 0;
         for step in 0..60 {
-            let x = 97.0 + 1.43 * f64::from(step);
-            for y in [-42.0, -40.0, -13.7, 0.0, 39.9, 40.0, 41.0] {
-                for ray in [
-                    Ray::new(Vec3::new(x, y, 30.0), Vec3::new(0.0, 0.0, -1.0)),
-                    Ray::new(
-                        Vec3::new(x - 20.0, y - 15.0, 30.0),
-                        Vec3::new(1.0, 0.75, -1.2),
-                    ),
-                ] {
-                    let ray = ray.unwrap();
+            let x = -1.7 + 1.43 * f64::from(step);
+            for y in [-2.0, 0.0, 26.3, 40.0, 79.9, 80.0, 81.0] {
+                let target = placement.affine().transform_point(Vec3::new(
+                    x,
+                    y,
+                    (x * 0.3).sin() * 2.0 + (y * 0.2).cos(),
+                ));
+                for direction in [Vec3::new(0.0, 0.0, -1.0), Vec3::new(1.0, 0.75, -1.2)] {
+                    let ray = Ray::new(target - direction * 30.0, direction).unwrap();
                     let picks = scanned.exact_surface_picks(ray);
                     assert_eq!(indexed.exact_surface_picks(ray), picks, "ray {ray:?}");
                     let near = scanned.surface_pick_with_tolerance(ray, 1.5);
@@ -980,7 +1004,106 @@ mod tests {
                 }
             }
         }
+        hits
+    }
+
+    /// The indexed grid picks the same triangle, point and distance as a
+    /// scan of every triangle, for rays onto it and rays just past its rim.
+    #[test]
+    fn an_indexed_mesh_picks_what_a_scan_of_every_triangle_picks() {
+        let snapshot = wavy_grid_document().current();
+        let (indexed, scanned) = indexed_and_scanned(&snapshot);
+        let placement = indexed.occurrences[0].transform;
+        let hits = picks_match(&indexed, &scanned, placement);
         assert!(hits > 500, "the rays must reach the grid: {hits}");
+    }
+
+    /// The index of the mesh's own triangles picks what a scan picks also for
+    /// a placement that turns, stretches and mirrors it: the ray is moved
+    /// into the mesh and the pick margin stretched with it.
+    #[test]
+    fn a_turned_stretched_mirrored_placement_picks_what_a_scan_picks() {
+        let (cos, sin) = (30_f64.to_radians().cos(), 30_f64.to_radians().sin());
+        let placement = Transform::from_matrix([
+            1.5 * cos,
+            sin,
+            0.0,
+            100.0,
+            1.5 * sin,
+            -cos,
+            0.0,
+            -40.0,
+            0.0,
+            0.0,
+            0.8,
+            5.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+        ])
+        .unwrap();
+        let mut document = wavy_grid_document();
+        document
+            .apply_batch(&CommandBatch::new(vec![
+                CanonicalCommand::SetOccurrenceTransform {
+                    id: OccurrenceId(1),
+                    transform: placement,
+                },
+            ]))
+            .unwrap();
+        let (indexed, scanned) = indexed_and_scanned(&document.current());
+        assert!(indexed.occurrences[0].mirrored);
+        let hits = picks_match(&indexed, &scanned, placement);
+        assert!(hits > 500, "the rays must reach the grid: {hits}");
+    }
+
+    /// A box placed mirrored still reports its faces' normals pointing out
+    /// of it (R1202ac-MESH-1300: they pointed in).
+    #[test]
+    fn a_mirrored_box_picks_normals_pointing_out() {
+        let vertices_mm = (0..8)
+            .map(|corner| [0, 1, 2].map(|axis| f64::from((corner >> axis) & 1) * 10.0))
+            .collect();
+        let triangles = vec![
+            [0, 2, 3],
+            [0, 3, 1],
+            [4, 5, 7],
+            [4, 7, 6],
+            [0, 1, 5],
+            [0, 5, 4],
+            [2, 6, 7],
+            [2, 7, 3],
+            [0, 4, 6],
+            [0, 6, 2],
+            [1, 3, 7],
+            [1, 7, 5],
+        ];
+        let mut mirror = *Transform::from_translation(50.0, 0.0, 0.0)
+            .unwrap()
+            .matrix();
+        mirror[0] = -1.0;
+        let document = mesh_document(
+            vertices_mm,
+            triangles,
+            Transform::from_matrix(mirror).unwrap(),
+        );
+        let projection = MeshInteractionProjection::from_snapshot(&document.current());
+        for (origin, direction, outward) in [
+            ([45.0, 5.0, 30.0], [0.0, 0.0, -1.0], [0.0, 0.0, 1.0]),
+            ([60.0, 5.0, 5.0], [-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+            ([30.0, 5.0, 5.0], [1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+        ] {
+            let ray = Ray::new(Vec3::from(origin), Vec3::from(direction)).unwrap();
+            let hit = projection
+                .exact_surface_pick(ray)
+                .expect("the ray hits the box");
+            assert!(
+                dot(hit.outward_normal, Vec3::from(outward)) > 0.999,
+                "ray {ray:?}: {:?}",
+                hit.outward_normal
+            );
+        }
     }
 
     /// A projection that reuses the body and index another projection built

@@ -143,6 +143,30 @@ impl KetchupApp {
         Some(overlay)
     }
 
+    /// The `copies` of Rotate's preview the GPU scene draws as one more instance of
+    /// their mesh body, so no frame projects them: projected on the CPU every
+    /// pointer move, a 10M-triangle copy took seconds a frame (review 2026-12-02
+    /// R1202ac-MESH-1300). Without an interaction cache none: the CPU draws them.
+    pub(crate) fn gpu_mesh_copies(
+        &self,
+        copies: &BTreeMap<InstancePath, Transform>,
+        use_wgpu_scene: bool,
+    ) -> BTreeMap<InstancePath, Transform> {
+        if !use_wgpu_scene {
+            return BTreeMap::new();
+        }
+        let cache = self.hover.projection_cache.borrow();
+        let Some(cache) = cache.as_ref() else {
+            return BTreeMap::new();
+        };
+        let mesh = &cache.mesh;
+        copies
+            .iter()
+            .filter(|(path, _)| mesh.contains_occurrence(path))
+            .map(|(path, transform)| (path.clone(), *transform))
+            .collect()
+    }
+
     /// The elements of `occurrence` painted without a fill or a dimmed
     /// context: the hovered and the primary-selected one. Pushing every
     /// triangle of a hovered 2.6M-triangle scan cost seconds a frame.

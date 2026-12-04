@@ -79,7 +79,7 @@ FROZEN_MODULES = {
     "crates/ketchup-app/src/app/drawing.rs": 3787,
     "crates/ketchup-app/src/app/structure.rs": 3390,
     "crates/ketchup-app/src/app/transform.rs": 3876,
-    "crates/ketchup-app/src/app/viewport.rs": 4664,
+    "crates/ketchup-app/src/app/viewport.rs": 4662,
     "crates/ketchup-app/src/assembly_ui.rs": 3189,
     "crates/ketchup-app/src/feature_history_ui.rs": 3257,
     "crates/ketchup-app/src/live_bridge.rs": 3403,
@@ -523,7 +523,7 @@ CASTS_AND_ALLOWS = {
     "ketchup-geometry allows": 1,
     "ketchup-geometry casts": 5,
     "ketchup-headless casts": 4,
-    "ketchup-interaction casts": 21,
+    "ketchup-interaction casts": 20,
     # Objective-C callback for Finder open-file events (application:openURLs:).
     "ketchup-macos-open allows": 1,
     "ketchup-manufacturing allows": 9,
