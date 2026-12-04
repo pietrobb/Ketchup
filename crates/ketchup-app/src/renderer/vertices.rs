@@ -47,12 +47,15 @@ impl FacePart {
             .map(|corners| {
                 let mut known = HashMap::<[u32; 14], u32>::with_capacity(corners.len() / 2);
                 let mut vertices = Vec::new();
+                // A part has at most 3 * PART_TRIANGLES corners, so its count fits a u32.
+                let mut next = 0_u32;
                 let indices = corners
                     .iter()
                     .map(|corner| {
                         *known.entry(bits(corner)).or_insert_with(|| {
                             vertices.push(*corner);
-                            u32::try_from(vertices.len() - 1).expect("a part's corners")
+                            next += 1;
+                            next - 1
                         })
                     })
                     .collect();
