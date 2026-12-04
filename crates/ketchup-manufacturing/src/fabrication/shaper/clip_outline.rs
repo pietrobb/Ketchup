@@ -373,7 +373,7 @@ fn counter_clockwise(ring: &[Segment]) -> Vec<Segment> {
         .collect()
 }
 
-fn point_along(start: [f64; 2], direction: [f64; 2], fraction: f64) -> [f64; 2] {
+pub(super) fn point_along(start: [f64; 2], direction: [f64; 2], fraction: f64) -> [f64; 2] {
     [
         start[0] + direction[0] * fraction,
         start[1] + direction[1] * fraction,

@@ -452,6 +452,28 @@ fn a_pocket_drawn_round_a_rounded_corner_ends_at_the_rounding() {
     assert!((y0 - top_edge).abs() < 1e-3, "{pocket:?} {top}");
 }
 
+/// Review R1202ac §4: Origin cuts an opening only with a bit narrower than
+/// it, and which bit Origin holds is not known here, so the report names each
+/// part's narrowest opening: a 2.5 mm slot needs a bit under 2.5 mm.
+#[test]
+fn a_part_s_narrowest_opening_is_named_in_the_report() {
+    let (snapshot, projection) = exact_graph_document_fabrication_projection(
+        worktop_with_pocket(upright, 0.0, [[400.0, 50.0], [402.5, 100.0]]),
+        "shaper-slot-pocket-result",
+        POCKET_CUT,
+    );
+    let report = projection.shaper_origin_svgs(&snapshot).unwrap().report();
+    assert!(report.contains("; narrowest opening 2.5 mm\n"), "{report}");
+    // The 20 mm tap hole is narrower than the sink and the 100 x 50 pocket.
+    let (snapshot, projection) = exact_graph_document_fabrication_projection(
+        worktop_document(upright),
+        "shaper-worktop-opening-result",
+        POCKET_CUT,
+    );
+    let report = projection.shaper_origin_svgs(&snapshot).unwrap().report();
+    assert!(report.contains("; narrowest opening 20 mm\n"), "{report}");
+}
+
 /// The face turned up in the model is face A: a worktop placed upside down
 /// has its pocket in the face turned down, which face B holds, seen from
 /// below, with the outline as a guide to line the part up.

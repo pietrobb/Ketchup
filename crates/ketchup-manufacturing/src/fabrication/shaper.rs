@@ -11,6 +11,7 @@ use ketchup_model::tolerance::DEFAULT_LINEAR_TOLERANCE_MM;
 
 mod clip;
 mod clip_outline;
+mod opening;
 
 /// The report the package carries beside the SVGs.
 pub const SHAPER_REPORT: &str = "shaper_report.txt";
@@ -53,7 +54,9 @@ impl ShaperOriginExport {
         let mut report = String::from(
             "Shaper Origin SVG files from Ketchup\n\nEach file is one face of a part at 1:1 in \
              millimetres, seen from that face. Every shape carries its cut type and depth \
-             (shaper:cutType, shaper:cutDepth); Origin offsets the bit itself. Cut face A with \
+             (shaper:cutType, shaper:cutDepth); Origin offsets the bit itself, and cuts an \
+             inside cut or a pocket only with a bit narrower than its narrowest opening, which \
+             each part names. Cut face A with \
              the part's top face up. Face B, when a part has one, holds what is cut into the \
              bottom face, with the outline as a guide to line the part up.\n\nParts:\n",
         );
@@ -246,6 +249,15 @@ impl GeneralFabricationProjection {
             element: ShopElement::CutDeeperThanOriginReaches,
             reason: capabilities::SHAPER_DEEP_CUT,
         }));
+        let narrowest = faces
+            .iter()
+            .flatten()
+            .filter(|shape| matches!(shape.cut, Cut::Inside | Cut::Pocket))
+            .filter_map(|shape| match &shape.outline {
+                Outline::Circle { radius, .. } => Some(2.0 * radius),
+                Outline::Path(segments) => opening::narrowest_opening(segments),
+            })
+            .reduce(f64::min);
         if !faces[1].is_empty() {
             faces[1].insert(0, layout.outline(Cut::Guide));
         }
@@ -284,6 +296,9 @@ impl GeneralFabricationProjection {
                     &format!("{:02} {part}, face {letter}", row.position),
                 ),
             });
+        }
+        if let Some(width) = narrowest {
+            summary.push_str(&format!("; narrowest opening {} mm", format_number(width)));
         }
         Ok((summary, files, left))
     }
