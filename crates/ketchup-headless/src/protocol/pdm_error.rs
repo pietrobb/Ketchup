@@ -24,7 +24,7 @@ impl From<PdmWorkflowError> for Error {
                 LocalPdmError::InvalidLogicalPath | LocalPdmError::DuplicateLogicalPath => {
                     "pdm_dependency_invalid"
                 }
-                LocalPdmError::DependencyOutsideFolder(_) => "pdm_dependency_outside_folder",
+                LocalPdmError::DependencyOutsideFolder(..) => "pdm_dependency_outside_folder",
                 LocalPdmError::InvalidReleaseId
                 | LocalPdmError::ManifestTooLarge
                 | LocalPdmError::InvalidManifest
