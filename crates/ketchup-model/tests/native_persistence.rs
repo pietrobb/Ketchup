@@ -3317,7 +3317,9 @@ fn a_save_through_a_link_to_a_pipe_or_socket_is_refused() {
         let saving = link.clone();
         std::thread::spawn(move || {
             let snapshot = graph_document().current();
-            let _ = sender.send(persistence::save_atomic(&saving, &snapshot).is_err());
+            sender
+                .send(persistence::save_atomic(&saving, &snapshot).is_err())
+                .unwrap();
         });
         let refused = receiver
             .recv_timeout(std::time::Duration::from_secs(30))

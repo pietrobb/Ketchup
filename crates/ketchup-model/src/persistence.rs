@@ -20,6 +20,7 @@ mod container;
 pub(crate) mod history_chunks;
 mod legacy;
 mod pipeline;
+mod regular_file;
 use container::{
     ContainerEntry, EntryFlag, container_directory, container_entries, encode_container,
 };
@@ -1190,7 +1191,7 @@ fn remove_regular_file_if_unchanged_after_check(
     maximum_bytes: u64,
     after_check: impl FnOnce(),
 ) -> io::Result<bool> {
-    if bounded_regular_file_identity(path, maximum_bytes)? != Some(expected) {
+    if regular_file::bounded_identity(path, maximum_bytes)? != Some(expected) {
         return Ok(false);
     }
     after_check();
@@ -1210,7 +1211,7 @@ fn remove_regular_file_if_unchanged_after_check(
         Err(error) => return Err(error),
     }
 
-    if bounded_regular_file_identity(&claimed_path, maximum_bytes)? == Some(expected) {
+    if regular_file::bounded_identity(&claimed_path, maximum_bytes)? == Some(expected) {
         fs::remove_file(claimed_path)?;
         return Ok(true);
     }
@@ -1230,51 +1231,9 @@ fn remove_regular_file_if_unchanged_after_check(
     }
 }
 
-fn bounded_regular_file_identity(
-    path: &Path,
-    maximum_bytes: u64,
-) -> io::Result<Option<FileIdentity>> {
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    if !metadata.file_type().is_file() || metadata.len() > maximum_bytes {
-        return Ok(None);
-    }
-    let file = fs::File::open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.len() > maximum_bytes {
-        return Ok(None);
-    }
-    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
-    file.take(maximum_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > maximum_bytes {
-        return Ok(None);
-    }
-    Ok(Some(FileIdentity::from_bytes(&bytes)))
-}
-
 pub fn read_native_document_file(path: impl AsRef<Path>) -> Result<Vec<u8>, FilePersistenceError> {
-    let path = path.as_ref();
-    if fs::metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
-        return Err(not_a_regular_file(path));
-    }
+    regular_file::require(path.as_ref())?;
     Ok(fs::read(path)?)
-}
-
-/// A document path, or the file a link at it points to, that is no regular
-/// file: a FIFO, which a read waits on for ever, a socket, a device or a
-/// directory (R1202ac §4).
-fn not_a_regular_file(path: &Path) -> FilePersistenceError {
-    FilePersistenceError::Io(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        format!(
-            "{} is not a regular file (a pipe, socket, device or folder); save to a file",
-            path.display()
-        ),
-    ))
 }
 
 pub fn read_native_document_identity(
@@ -1311,11 +1270,8 @@ fn publish_bytes(
             return write_atomic_after_prepare(path, bytes, false, before_persist, sync_parent);
         }
     };
-    // A link to a FIFO held the save on reading it for ever, and one to a
-    // socket had it replaced by a file (R1202ac §4).
-    if fs::metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
-        return Err(not_a_regular_file(path));
-    }
+    // A FIFO held the save for ever, a socket was replaced (R1202ac §4).
+    regular_file::require(path)?;
     match read_native_document_file(path) {
         Ok(previous)
             if expected.is_some_and(|identity| identity != FileIdentity::from_bytes(&previous)) =>
