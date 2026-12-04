@@ -80,6 +80,15 @@ def test_every_target_has_seeds_and_is_run():
     assert "fuzz list" in job, "the job runs every target cargo fuzz lists"
 
 
+def test_the_load_target_has_a_seed_with_no_checksum():
+    # R1126ac §3 P3: load() also decodes a bare KETCHUPDOC snapshot that no checksum guards,
+    # yet both load seeds were containers, so the fuzzer seldom got past the checksum.
+    copy = next(line for line in fuzz_job().splitlines() if line.rstrip().endswith(" fuzz/seeds/load/"))
+    seeds = [ROOT / name for name in copy.split()[1:-1]]
+    assert all(seed.is_file() for seed in seeds), seeds
+    assert any(seed.read_bytes().startswith(b"KETCHUPDOC") for seed in seeds), seeds
+
+
 def every_target_step():
     step = next(step for step in fuzz_job().split("\n      - ") if step.startswith("name: every target"))
     assert "shell:" not in step, "the probe below runs the step the way GitHub does without shell:"
