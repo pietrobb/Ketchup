@@ -44,7 +44,7 @@ pub(super) fn circle(center: [f64; 2], radius: f64) -> Vec<Segment> {
         .collect()
 }
 
-fn ends(segment: &Segment) -> ([f64; 2], [f64; 2]) {
+pub(super) fn ends(segment: &Segment) -> ([f64; 2], [f64; 2]) {
     match *segment {
         Segment::Line { start_mm, end_mm }
         | Segment::CircularArc {
@@ -53,7 +53,7 @@ fn ends(segment: &Segment) -> ([f64; 2], [f64; 2]) {
     }
 }
 
-fn loops(segments: &[Segment]) -> Vec<Vec<Segment>> {
+pub(super) fn loops(segments: &[Segment]) -> Vec<Vec<Segment>> {
     let mut rings: Vec<Vec<Segment>> = Vec::new();
     for segment in segments {
         let continues = rings
@@ -160,7 +160,7 @@ fn split(segment: &Segment, axis: usize, bound: f64) -> Vec<Segment> {
     }
 }
 
-fn midpoint(segment: &Segment) -> [f64; 2] {
+pub(super) fn midpoint(segment: &Segment) -> [f64; 2] {
     match *segment {
         Segment::Line { start_mm, end_mm } => {
             std::array::from_fn(|i| (start_mm[i] + end_mm[i]) / 2.0)
@@ -175,7 +175,7 @@ fn midpoint(segment: &Segment) -> [f64; 2] {
 }
 
 /// A loop still worth cutting: wider and longer than the tolerance.
-fn has_area(ring: &[Segment]) -> bool {
+pub(super) fn has_area(ring: &[Segment]) -> bool {
     let points = ring
         .iter()
         .flat_map(|segment| [ends(segment).0, midpoint(segment)]);
@@ -190,16 +190,16 @@ fn has_area(ring: &[Segment]) -> bool {
 }
 
 /// An arc in plan, measured as the turn from its start in its own sense.
-struct Arc {
-    center: [f64; 2],
-    radius: f64,
+pub(super) struct Arc {
+    pub(super) center: [f64; 2],
+    pub(super) radius: f64,
     start_angle: f64,
     sense: f64,
-    sweep: f64,
+    pub(super) sweep: f64,
 }
 
 impl Arc {
-    fn of(start: [f64; 2], end: [f64; 2], center: [f64; 2], clockwise: bool) -> Self {
+    pub(super) fn of(start: [f64; 2], end: [f64; 2], center: [f64; 2], clockwise: bool) -> Self {
         let angle = |point: [f64; 2]| (point[1] - center[1]).atan2(point[0] - center[0]);
         let mut arc = Self {
             center,
@@ -215,12 +215,12 @@ impl Arc {
     }
 
     /// How far round from the start, in its sense, `point` lies (0..TAU).
-    fn offset_of(&self, point: [f64; 2]) -> f64 {
+    pub(super) fn offset_of(&self, point: [f64; 2]) -> f64 {
         let angle = (point[1] - self.center[1]).atan2(point[0] - self.center[0]);
         ((angle - self.start_angle) * self.sense).rem_euclid(TAU)
     }
 
-    fn at(&self, fraction: f64) -> [f64; 2] {
+    pub(super) fn at(&self, fraction: f64) -> [f64; 2] {
         let angle = self.start_angle + self.sense * self.sweep * fraction;
         [
             self.center[0] + self.radius * angle.cos(),
