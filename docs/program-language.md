@@ -440,7 +440,7 @@ sits where that assembly places it. The part is listed in `bom.hardware` as
 `"<supplier> <article>"` with `article` and `supplier` attributes, counted once
 per call (`qty` pieces), so five calls with one article are one row of 5; it is
 never in the cut list, CNC or BTLx output. An empty `article` or `supplier`, or
-a `qty` below 1, stops the program. On apply the host reads each file once,
+a `qty` below 1 or above 2147483647, stops the program. On apply the host reads each file once,
 however many parts use it; a file it cannot read stops the apply with
 `program_import_failed` naming the part, the file and why. Applying by source
 alone, without the program's file, reuses the bodies the document already
