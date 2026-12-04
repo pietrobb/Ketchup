@@ -332,3 +332,106 @@ fn a_large_geometry_is_written_to_the_gpu_over_frames_and_drawn_whole() {
     device.poll(wgpu::PollType::Wait).expect("GPU finishes");
     assert!(pollster::block_on(device.pop_error_scope()).is_none());
 }
+
+/// Once a geometry is wholly on the GPU the window keeps no copy of its vertices: kept,
+/// a 10M-triangle STL held 1.7 GB in memory besides the GPU's (review 2026-12-02
+/// R1202ac-STL-1301). Another renderer on the device, as the AI's picture of the
+/// window makes, draws it from the same buffers.
+#[test]
+fn a_geometry_on_the_gpu_keeps_no_copy_of_its_vertices() {
+    let app = app_with_imported_stl(jagged_sphere_binary_stl(100, 120));
+    let mut cache = renderer::DerivedRenderCache::default();
+    let plan = renderer::InstancedRenderPlan::from_snapshot(
+        &app.document.current(),
+        &app.exact.results,
+        &mut cache,
+    );
+    let geometry = Arc::clone(&plan.batches()[0].geometry);
+    let triangles = geometry.index_count() / 3;
+    assert!(triangles >= 20_000);
+    assert!(
+        geometry.cpu_bytes() >= 168 * u64::try_from(triangles).unwrap(),
+        "built in memory"
+    );
+    let (device, queue) = ketchup_test_gpu::gpu_device();
+    device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("release test target"),
+        size: wgpu::Extent3d {
+            width: 16,
+            height: 16,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let frame = |renderer: &mut renderer::GpuInstancedRenderer| {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.prepare(
+            &device,
+            &queue,
+            &mut encoder,
+            &plan,
+            renderer::GpuFrameDescriptor {
+                world_to_clip: [
+                    0.01, 0.0, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.5,
+                    1.0,
+                ],
+                view_depth: [0.0, 0.0, 1.0, 0.0],
+                section: [0.0; 4],
+                framebuffer_size: [16, 16],
+                viewport: [0, 0, 16, 16],
+            },
+        );
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("release test pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            renderer.paint(&mut pass);
+        }
+        queue.submit([encoder.finish()]);
+        renderer.stats()
+    };
+
+    let mut window = renderer::GpuInstancedRenderer::new(&device, &queue, format)
+        .with_frame_upload_budget(1 << 20, eframe::egui::Context::default());
+    let mut frames = 0;
+    while frames == 0 || window.stats().geometries_uploading > 0 {
+        frame(&mut window);
+        frames += 1;
+        assert!(frames <= 1000, "the upload finishes");
+    }
+    assert_eq!(window.stats().draw_calls, 1);
+    assert_eq!(
+        geometry.cpu_bytes(),
+        0,
+        "no vertices kept in memory once on the GPU"
+    );
+    assert_eq!(geometry.index_count() / 3, triangles, "still counted");
+
+    let mut picture = renderer::GpuInstancedRenderer::new(&device, &queue, format);
+    let drawn = frame(&mut picture);
+    assert_eq!(drawn.geometry_uploads, 0, "drawn from the window's buffers");
+    assert_eq!(drawn.draw_calls, 1);
+    let again = frame(&mut window);
+    assert_eq!(again.draw_calls, 2, "the window still draws it");
+    device.poll(wgpu::PollType::Wait).expect("GPU finishes");
+    assert!(pollster::block_on(device.pop_error_scope()).is_none());
+}
