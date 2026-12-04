@@ -27,8 +27,8 @@ zlúčenie), **čiastočne** (časť opravy čaká, v riadku je čo ostáva), **
 | Ortofoto: JPEG celého obrázka pred orezom, skrátené JPEG, prázdny orez otočeného ortofota, `max_alloc`, svetový súbor (veľkosť písmen, BOM) | opravené | #312 | JPEG sa kóduje len pre PDF, po oreze, z pixelov, ktoré pohľad ukazuje; JPEG bez EOI alebo s príliš málo bajtmi na pixel sa odmietne; pohľad mimo otočeného ortofota obrázok vynechá; obrázok väčší, ako podklad drží (16-bit PNG 8 192²), sa odmietne pred alokáciou; svetový súbor sa nájde bez ohľadu na veľkosť písmen a BOM UTF-8 prečíta. |
 | 30 podlaží 3 mm od seba: výškové kóty za pohľadom | opravené | #319 | Kóty sa rozložia len vo výške pohľadu, v prípade potreby hustejšie a nakoniec preriedené; najnižšia a najvyššia ostanú vždy. |
 | Riadiace znaky v mene dielu v SVG pre Shaper | opravené | #310 | Znaky, ktoré XML nepovoľuje, `xml_escape` nahradí. |
-| Shaper: hĺbka nad 43 mm, užší otvor ako fréza, orez kapsy len na obdĺžnik | opravené, PR otvorený | #310, #324 | #310: rez hlbší, ako Origin dosiahne (43 mm), správa nahlási. #324: kapsa sa oreže na obrys dielu (úsečky a oblúky) a správa menuje najužší otvor každého dielu. |
-| Odpoveď na prepis prežije AI | PR otvorený | #309 | Odpovede na „nahradiť súbor?“ sa vyčistia pri odpojení aj prevzatí okna inou AI. |
+| Shaper: hĺbka nad 43 mm, užší otvor ako fréza, orez kapsy len na obdĺžnik | opravené | #310, #324 | #310: rez hlbší, ako Origin dosiahne (43 mm), správa nahlási. #324: kapsa sa oreže na obrys dielu (úsečky a oblúky) a správa menuje najužší otvor každého dielu. |
+| Odpoveď na prepis prežije AI | opravené | #309 | Odpovede na „nahradiť súbor?“ sa vyčistia pri odpojení aj prevzatí okna inou AI. |
 | `Asking` a `Declined` pri dvoch súboroch | opravené | #323 | Odmietnutie jedného súboru uzavrie otázku pre celý export. |
 | CAM: limit pohybov cez všeobecné `InvalidOperations` | opravené | #317 | Vlastná chyba `CamPlannerError::TooManyMotions` menuje limit a radí zväčšiť krok alebo rozdeliť operáciu. |
 | JAF: `"edges": null` | opravené | #310 | Python SDK takú úlohu odmietne pri validácii ako chybu výroby, nie `AttributeError`. |
@@ -40,8 +40,8 @@ zlúčenie), **čiastočne** (časť opravy čaká, v riadku je čo ostáva), **
 | STEP: pevná tolerancia opravy | ponechané | — | Tolerancia šitia ostáva 0,01 mm. Je to hranica, po ktorú Kečup diel ešte považuje za nakreslený zdrojom; správa po #321 uvádza skutočnú medzeru a po #331 diel nesie značku opravy. Tolerancia podľa veľkosti dielu by menila, ktoré súbory sa prijmú, bez testu, ktorý by bez nej padol. |
 | Rozpočet ponechaných dielov počíta len bajty dôkazov (S) | opravené | #330 | Opravený diel sa účtuje aj s natívnym tvarom (`part_retained_bytes`); šitá kocka z testu predtým 5 351 B, teraz 130 279 B. Diel prečítaný ako nakreslený len dôkazy, ako predtým. |
 | Limit STEP na požiadavku prekročiteľný o 256 MiB | opravené | #322 | Čítanie je obmedzené na to, čo z limitu požiadavky zostáva; súbor, ktorý medzitým narástol, sa odmietne. |
-| Posuvné kovanie ako upevnenie | PR otvorený | #309 | Posuvné kovanie (výsuv, kľzák, Auszug…) je vlastná trieda spoja: diel drží len pri vodorovnej osi `axis=` (do 0,5°) a nikdy nespevňuje prút. |
-| `max_gap` upevňujúceho spoja bez hranice | PR otvorený | #309 | `max_gap` upevňujúceho spoja má hornú hranicu; veľká medzera už neplatí ako upevnenie. |
+| Posuvné kovanie ako upevnenie | opravené | #309 | Posuvné kovanie (výsuv, kľzák, Auszug…) je vlastná trieda spoja: diel drží len pri vodorovnej osi `axis=` (do 0,5°) a nikdy nespevňuje prút. |
+| `max_gap` upevňujúceho spoja bez hranice | opravené | #309 | `max_gap` upevňujúceho spoja má hornú hranicu; veľká medzera už neplatí ako upevnenie. |
 | #273 a #269 bez bežného testu | opravené | #317 | Testy bežia pri každom builde: pred odmietnutím odhadom sa neúčtuje práca a jeden vysoký ostrov sa odmietne pri stavbe pruhov. |
 | Testy výkonu v `cam_region/tests.rs` s holým `Duration` | opravené | #317 | Používajú `perf_budget`. |
 | CHANGELOG 0.4.0: formát 120 len vetou | opravené | #327 | Poznámky 0.4.0 uvádzajú pri každom doplnku číslo formátu súboru (113 až 122), uhol hrotu vrtáka je formát 120. |
@@ -59,4 +59,4 @@ otvorenom PR s testom; podrobne v `review-2026-11-26-ac-status.md`.
 | 2. Ťažké dekódovanie a parsovanie nikdy vo vykresľovaní snímky | opravené | #304, #306, #308, #326 | Ortofoto na vlákne, STL s limitom veľkosti a zrušením, index výberu na sieť a náhľad kópie na GPU, zastaraný import STL na vlákne. |
 | 3. Rozpočet pamäte okna podľa bajtov | čiastočne, PR otvorený | #329, #330, #334, #335 | Kópia vrcholov v CPU sa po nahraní zahodí; ponechané opravené diely sa účtujú s tvarom; prekrytia jedného výskytu majú rozpočet `OCCURRENCE_OVERLAY_BYTES` v bajtoch; buffery v GPU sú indexované (#335). Všeobecné účtovanie bajtov na sieť postavené nie je; limit 10 M trojuholníkov ostáva. |
 | 4. Oprava geometrie nesmie meniť druh telesa potichu | opravené | #303, #306, #320, #331 | Neuzavreté teleso a škrupina otočená dnu sa odmietnu; opravený diel nesie značku pre výrobu a statiku. |
-| 5. Posuvné spoje ako vlastná trieda | PR otvorený | #309 | Pozri P3 vyššie. |
+| 5. Posuvné spoje ako vlastná trieda | opravené | #309 | Pozri P3 vyššie. |
