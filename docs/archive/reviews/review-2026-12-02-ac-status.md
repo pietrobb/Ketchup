@@ -15,7 +15,7 @@ zlúčenie), **ponechané** (s dôvodom).
 | R1202ac-STEP-1300 | opravené | #303 | Diel, ktorý súbor vyhlasuje za uzavretý (teleso, uzavretá škrupina STEP, manifold solid IGES), sa po šití s otvorenými hranami odmietne s dôvodom; oprava musí zachovať každé teleso, ktoré dostala. Plošné modely sa importujú ako predtým. |
 | R1202ac-UL-1300 | opravené | #304 | Ortofoto sa dekóduje na vlastnom vlákne a ukáže sa, keď je hotové; nikdy počas vykresľovania snímky. Obrázok, ktorý sa nedá dekódovať, si okno pamätá s dôvodom a dekódovaný ostane, kým ho dokument drží, takže Späť ho nedekóduje znova. |
 | R1202ac-STL-1300 | opravené | #306 | Veľkosť súboru sa porovná s najväčším STL, ktoré parser prijme, skôr ako sa čokoľvek prečíta; čítanie, parsovanie aj kontrola sa po zrušení čoskoro zastavia. |
-| R1202ac-STL-1301 | PR otvorený | #329 | Po úplnom nahraní siete do GPU okno zahodí svoju kópiu vrcholov v CPU; snímka pre AI použije buffery okna na tom istom zariadení. Test: 24 000 trojuholníkov predtým držalo 6 580 800 B (~2,7 GB pri 10 M), teraz 0. Limit 10 M trojuholníkov ostáva. |
+| R1202ac-STL-1301 | opravené | #329 | Po úplnom nahraní siete do GPU okno zahodí svoju kópiu vrcholov v CPU; snímka pre AI použije buffery okna na tom istom zariadení. Test: 24 000 trojuholníkov predtým držalo 6 580 800 B (~2,7 GB pri 10 M), teraz 0. Limit 10 M trojuholníkov ostáva. |
 | R1202ac-STL-1302 | opravené, PR otvorený | #306, #320 | #306: znamienkový objem pre každú súvislú škrupinu, prevrátená škrupina, ktorú nič neobsahuje, sa odmietne. #320: prevrátená škrupina v dutine iného telesa (guľa naruby v dutine kvádra) leží mimo materiálu a tiež sa odmietne. |
 | R1202ac-CAM-1300 | opravené | #307 | Celý plán CAM má jeden rozpočet práce pre všetky kapsy a po zrušení sa zastaví (príznak kontrolovaný v `PocketWork` aj medzi operáciami). |
 | R1202ac-MESH-1300 | opravené | #308 | Jeden index výberu na sieť v jej súradniciach (lúč sa premietne do nich), normála zrkadlenej kópie ukazuje von a náhľad kópie pri Otočiť kreslí GPU, nie vlákno okna. |
@@ -57,6 +57,6 @@ otvorenom PR s testom; podrobne v `review-2026-11-26-ac-status.md`.
 |---|---|---|---|
 | 1. Review na `main` s jeho stavom | opravené | tento PR | Oba review a ich stav sú v `docs/archive/reviews/`. |
 | 2. Ťažké dekódovanie a parsovanie nikdy vo vykresľovaní snímky | opravené | #304, #306, #308, #326 | Ortofoto na vlákne, STL s limitom veľkosti a zrušením, index výberu na sieť a náhľad kópie na GPU, zastaraný import STL na vlákne. |
-| 3. Rozpočet pamäte okna podľa bajtov | PR otvorený | #329, #330 | Kópia vrcholov v CPU sa po nahraní zahodí; ponechané opravené diely sa účtujú s tvarom. Všeobecné účtovanie bajtov na sieť postavené nie je; limit počtov ostáva. |
+| 3. Rozpočet pamäte okna podľa bajtov | opravené, PR otvorený | #329, #330 | Kópia vrcholov v CPU sa po nahraní zahodí; ponechané opravené diely sa účtujú s tvarom. Všeobecné účtovanie bajtov na sieť postavené nie je; limit počtov ostáva. |
 | 4. Oprava geometrie nesmie meniť druh telesa potichu | opravené, PR otvorený | #303, #306, #320, #331 | Neuzavreté teleso a škrupina otočená dnu sa odmietnu; opravený diel nesie značku pre výrobu a statiku. |
 | 5. Posuvné spoje ako vlastná trieda | PR otvorený | #309 | Pozri P3 vyššie. |

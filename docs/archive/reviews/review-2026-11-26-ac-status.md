@@ -26,10 +26,10 @@ Body, ktoré review 12-02 §3 znovu overil ako otvorené, a ďalšie z §4 sprac
 | Bod | Stav | PR | Oprava |
 |---|---|---|---|
 | `apply` s nedokončenými kontrolami vráti `report.ok=true` | opravené | #314 | Kým kontroly nedobehnú, `report.ok` je `null` a `validation.joints_and_holes.state` je `"pending"`; odpoveď netvrdí ani v poriadku, ani skontrolované spoje. |
-| Požiadavky len na čítanie ukončia kontrolu na pozadí | PR otvorený | #328 | Požiadavka, ktorá dokument nemení (snímka, pohľad, výber, rez, uloženie, čítanie), nechá presnú kontrolu po `apply` dobehnúť (`edits_nothing`); `exact_check_superseded` dá len požiadavka, ktorá dokument mení. |
+| Požiadavky len na čítanie ukončia kontrolu na pozadí | opravené | #328 | Požiadavka, ktorá dokument nemení (snímka, pohľad, výber, rez, uloženie, čítanie), nechá presnú kontrolu po `apply` dobehnúť (`edits_nothing`); `exact_check_superseded` dá len požiadavka, ktorá dokument mení. |
 | Uloženie cez odkaz na niečo, čo nie je obyčajný súbor (FIFO, socket, zariadenie) | PR otvorený | #309 | Cieľ odkazu, ktorý nie je obyčajný súbor, sa odmietne s dôvodom; uloženie sa nezasekne na FIFO ani nenahradí socket. |
 | `purchased(qty=)` nad počet | opravené | #311 | `qty` má rovnaké hranice ako počet `hardware=` spoja (1 až 2 147 483 647); `10**31` zastaví program namiesto 1 kusa v zozname kovania a dve najväčšie položky sa sčítajú bez pretečenia. |
-| PDM na vlákne okna, FIFO ako zdroj závislosti | PR otvorený | #318 | Závislosť vydania sa otvorí bez čakania (`O_NONBLOCK` na Unixe) a číta sa len obyčajný súbor; FIFO, socket či zariadenie sa odmietne ako „not a regular file“ a okno nezamrzne. Presun PDM z vlákna okna je v §6 bode 4. |
+| PDM na vlákne okna, FIFO ako zdroj závislosti | opravené | #318 | Závislosť vydania sa otvorí bez čakania (`O_NONBLOCK` na Unixe) a číta sa len obyčajný súbor; FIFO, socket či zariadenie sa odmietne ako „not a regular file“ a okno nezamrzne. Presun PDM z vlákna okna je v §6 bode 4. |
 | Fuzzer `load.rs` bez seedu bez kontrolného súčtu | opravené | #313 | Fuzz job seeduje cieľ `load` holým snímkom `KETCHUPDOC` bez súčtu (`format113-hole-callouts.bin`), takže mutácie siahnu na validáciu triedy PS-1100. |
 
 Ostatné body P3 z §4 review 12-02 znovu neoveroval a do poradia §7 ich nezaradil. V tejto vetve
