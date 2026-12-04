@@ -208,7 +208,12 @@ pub(super) fn draw_view_on_page(
             .iter()
             .map(|(height, text)| (at([view.min[0], *height])[1], text.clone()))
             .collect::<Vec<_>>();
-        levels::draw_levels(page, at(view.max)[0], &levels);
+        levels::draw_levels(
+            page,
+            at(view.max)[0],
+            [at(view.max)[1], at(view.min)[1]],
+            &levels,
+        );
     });
     runs.draw(MarkRole::Mark, |page| {
         if let Some(arrow) = &view.north {
