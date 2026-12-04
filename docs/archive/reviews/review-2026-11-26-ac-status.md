@@ -39,7 +39,7 @@ riadok prvý), každý s testom, ktorý bez opravy padne:
 
 | Poradie | Bod | Stav | Poznámka |
 |---|---|---|---|
-| 1 | PDM: `pdm_release_create` v `ketchup-headless` kopíruje ľubovoľný čitateľný súbor (S); okno medzi kontrolou ciest a zápisom (S) | v práci | Zdroj vydania len z povoleného priečinka, zápis cez raz otvorený súbor. |
+| 1 | PDM: `pdm_release_create` v `ketchup-headless` kopíruje ľubovoľný čitateľný súbor (S); okno medzi kontrolou ciest a zápisom (S) | kopírovanie: PR otvorený (#336); okno: ponechané | Headless berie súbor vydania len z priečinka uloženého dokumentu (relatívne alebo absolútne pod ním, bez `..`, odkazu, junction a zdieľania; text sa overí pred prístupom na disk), inak `pdm_dependency_outside_folder`; neuložený dokument závislosti nemá. Test `a_release_copies_files_only_from_the_documents_folder`. Okno medzi kontrolou ciest a zápisom ponechané: využije ho len ten, kto už smie zapisovať do repozitára; zápis je no-clobber, takže podvrhnutý odkaz vytvorí nanajvýš nový súbor s menom SHA-256 a nič neprepíše; úplné uzavretie potrebuje zápis cez handle priečinka (`openat`/`renameat`, `NtCreateFile` s koreňovým handle), ktorý std nemá. |
 | 2 | Ukladanie: bity setuid/setgid, `like` na Windows (atribút len na čítanie, ACL) | v práci | Odkaz na nie-súbor je opravený v #309; zostáva maska práv 0o777 a Windows. |
 | 3 | Načítanie: duplicitný kľúč CBOR, zle zaradený `overrides`, správa pri posunutom `joints` | v práci | Seed fuzzera z #313 triedu pokrýva v noci; oprava ju odmietne priamo. |
 | 4 | MCP: kvadratická dávka so zrušeniami, zrušené volanie v dávke beží ďalej, limit vnorenia v `docs/program-language.md` | v práci | Spolu so štrukturálnym bodom 1. |
