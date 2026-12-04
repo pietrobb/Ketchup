@@ -56,6 +56,71 @@ pub const MAX_RASTER_PIXELS: u64 = 8_192 * 8_192;
 /// The largest file read as a raster underlay.
 pub const MAX_RASTER_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
+/// The most a raster underlay's pixels take while decoded: [`MAX_RASTER_PIXELS`] of four
+/// bytes. An image of 16 bits a channel decodes to twice its pixels' bytes first, so the
+/// largest of those is refused before it allocates (R1202ac §4).
+pub const MAX_RASTER_DECODED_BYTES: u64 = MAX_RASTER_PIXELS * 4;
+
+/// Whether the JPEG `bytes` of an image of `pixels` pixels is whole: its markers, its
+/// segments by their lengths and each scan's coded data, lead to the end-of-image marker,
+/// and it has at least a bit for each 8 × 8 block, the least any JPEG codes one in.
+/// A JPEG cut short or a header that claims far more pixels than its bytes hold decodes
+/// "Ok" to grey otherwise (R1202ac §4).
+#[must_use]
+pub fn jpeg_is_whole(bytes: &[u8], pixels: u64) -> bool {
+    let at_least_a_bit_a_block =
+        u64::try_from(bytes.len()).is_ok_and(|length| length.saturating_mul(8 * 64) >= pixels);
+    at_least_a_bit_a_block && bytes.starts_with(&[0xFF, 0xD8]) && jpeg_reaches_its_end(bytes, 2)
+}
+
+fn jpeg_reaches_its_end(bytes: &[u8], mut at: usize) -> bool {
+    loop {
+        if bytes.get(at) != Some(&0xFF) {
+            return false;
+        }
+        while bytes.get(at + 1) == Some(&0xFF) {
+            at += 1;
+        }
+        let Some(&marker) = bytes.get(at + 1) else {
+            return false;
+        };
+        at += 2;
+        match marker {
+            0xD9 => return true,
+            0x01 | 0xD0..=0xD7 => {}
+            _ => {
+                let Some(&[high, low]) = bytes.get(at..at + 2) else {
+                    return false;
+                };
+                let length = usize::from(u16::from_be_bytes([high, low]));
+                if length < 2 {
+                    return false;
+                }
+                at += length;
+                if marker == 0xDA {
+                    // Coded data runs to the next marker other than a stuffed zero or a
+                    // restart.
+                    loop {
+                        let Some(offset) = bytes
+                            .get(at..)
+                            .and_then(|rest| rest.iter().position(|&byte| byte == 0xFF))
+                        else {
+                            return false;
+                        };
+                        at += offset;
+                        match bytes.get(at + 1) {
+                            None => return false,
+                            Some(0x00 | 0xD0..=0xD7) => at += 2,
+                            Some(0xFF) => at += 1,
+                            Some(_) => break,
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Where the pixels of a raster underlay lie in its own coordinates: the outer corner of
 /// its upper-left pixel, and the steps of one pixel to the right (a column) and one down
 /// (a row), in millimetres. A world file's map, with its origin moved from the middle of
@@ -139,7 +204,8 @@ pub struct WorldFile {
 
 impl WorldFile {
     /// Reads the text of a world file, its numbers in units of `unit_mm` millimetres:
-    /// six lines A, D, B, E, C, F, blank lines and spaces around them aside.
+    /// six lines A, D, B, E, C, F, blank lines, spaces around them and a byte order mark
+    /// before them aside.
     ///
     /// # Errors
     ///
@@ -147,6 +213,7 @@ impl WorldFile {
     /// folds the image flat.
     pub fn parse(text: &str, unit_mm: f64) -> Result<Self, RasterError> {
         let numbers = text
+            .trim_start_matches('\u{feff}')
             .split_whitespace()
             .map(|word| word.parse::<f64>().ok().filter(|value| value.is_finite()))
             .collect::<Option<Vec<_>>>()
@@ -329,6 +396,39 @@ mod tests {
                 "{text:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_jpeg_is_whole_only_when_its_scan_reaches_the_end_of_image_marker() {
+        // A thumbnail's end marker inside APP1, a scan whose coded data has a stuffed zero,
+        // fill bytes and a restart marker.
+        let head = [
+            &[0xFF, 0xD8][..],
+            &[0xFF, 0xE1, 0x00, 0x06, 0xFF, 0xD8, 0xFF, 0xD9],
+            &[0xFF, 0xDA, 0x00, 0x03, 0x00],
+            &[0x12, 0xFF, 0x00, 0x34, 0xFF, 0xD0, 0x56, 0xFF, 0xFF],
+        ]
+        .concat();
+        let whole = [&head[..], &[0xFF, 0xD9]].concat();
+        assert!(jpeg_is_whole(&whole, 64));
+        assert!(
+            jpeg_is_whole(&[&whole[..], b"trailer \xFF\xDA"].concat(), 64),
+            "what follows the end is no part of the image"
+        );
+        assert!(!jpeg_is_whole(&head, 64), "cut short");
+        assert!(!jpeg_is_whole(&whole[..12], 64), "cut in the thumbnail");
+        assert!(
+            !jpeg_is_whole(&whole, 8_192 * 8_192),
+            "{} bytes cannot hold a million blocks",
+            whole.len()
+        );
+    }
+
+    #[test]
+    fn a_world_file_saved_with_a_byte_order_mark_reads_its_first_number() {
+        // R1202ac §4: Notepad saves UTF-8 with a BOM before A.
+        let world = WorldFile::parse("\u{feff}0.5\r\n0\r\n0\r\n-0.5\r\n10\r\n20\r\n", 1.0);
+        assert_eq!(world.map(|world| world.column_mm), Ok([0.5, 0.0]));
     }
 
     #[test]
