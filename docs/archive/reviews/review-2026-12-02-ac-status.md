@@ -33,7 +33,7 @@ zlúčenie), **ponechané** (s dôvodom).
 | CAM: limit pohybov cez všeobecné `InvalidOperations` | opravené | #317 | Vlastná chyba `CamPlannerError::TooManyMotions` menuje limit a radí zväčšiť krok alebo rozdeliť operáciu. |
 | JAF: `"edges": null` | opravené | #310 | Python SDK takú úlohu odmietne pri validácii ako chybu výroby, nie `AttributeError`. |
 | STL: odmietnutia bez miesta a počtov | PR otvorený | #315 | `MeshTopologyError` menuje trojuholník, `InvalidBinaryLength` očakávané a skutočné bajty, `TooManyTriangles` počet zo súboru. |
-| STL: zastaraný výsledok sa pri potvrdení prerobí na vlákne okna | PR otvorený | #326 | Import STL, ktorý dokument predbehol, sa znovu overí na vlákne. |
+| STL: zastaraný výsledok sa pri potvrdení prerobí na vlákne okna | opravené | #326 | Import STL, ktorý dokument predbehol, sa znovu overí na vlákne. |
 | Kľúč prekrytia siete obsahuje digest dokumentu | PR otvorený | #325 | Kľúč je vlastný kľúč siete; nesúvisiaca úprava prekrytie neprerobí. |
 | STEP: správa o oprave „within 0.01 mm“ a „ShapeFix applied“ | opravené | #321 | Správa menuje, čo ShapeFix prestaval, a zmeranú medzeru opravených hrán (zaokrúhlenú nahor na 4 desatinné miesta). |
 | STEP: opravený diel bez značky pre výrobu a statiku | PR otvorený | #331 | Telo importovaného dielu nesie, čo import opravil (`repairs`, formát 124); `not_made.txt` balíka pre dielňu a kontroly pre AI (`repaired_parts`) taký diel menujú. |
@@ -56,7 +56,7 @@ otvorenom PR s testom; podrobne v `review-2026-11-26-ac-status.md`.
 | Bod | Stav | PR | Čo |
 |---|---|---|---|
 | 1. Review na `main` s jeho stavom | opravené | tento PR | Oba review a ich stav sú v `docs/archive/reviews/`. |
-| 2. Ťažké dekódovanie a parsovanie nikdy vo vykresľovaní snímky | opravené, PR otvorený | #304, #306, #308, #326 | Ortofoto na vlákne, STL s limitom veľkosti a zrušením, index výberu na sieť a náhľad kópie na GPU, zastaraný import STL na vlákne. |
+| 2. Ťažké dekódovanie a parsovanie nikdy vo vykresľovaní snímky | opravené | #304, #306, #308, #326 | Ortofoto na vlákne, STL s limitom veľkosti a zrušením, index výberu na sieť a náhľad kópie na GPU, zastaraný import STL na vlákne. |
 | 3. Rozpočet pamäte okna podľa bajtov | PR otvorený | #329, #330 | Kópia vrcholov v CPU sa po nahraní zahodí; ponechané opravené diely sa účtujú s tvarom. Všeobecné účtovanie bajtov na sieť postavené nie je; limit počtov ostáva. |
 | 4. Oprava geometrie nesmie meniť druh telesa potichu | opravené, PR otvorený | #303, #306, #320, #331 | Neuzavreté teleso a škrupina otočená dnu sa odmietnu; opravený diel nesie značku pre výrobu a statiku. |
 | 5. Posuvné spoje ako vlastná trieda | PR otvorený | #309 | Pozri P3 vyššie. |
