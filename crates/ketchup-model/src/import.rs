@@ -1579,25 +1579,25 @@ pub enum StlImportError {
     CoordinateOutOfRange,
     /// Two corners of a facet at `at`.
     DegenerateTriangle {
-        at: StlPointUm,
+        at: StlPoint,
     },
     /// Two facets on the same three corners.
     DuplicateTriangle {
-        corners: [StlPointUm; 3],
+        corners: [StlPoint; 3],
     },
     /// An edge with one facet, or more than two.
     NonManifoldEdge {
-        from: StlPointUm,
-        to: StlPointUm,
+        from: StlPoint,
+        to: StlPoint,
     },
     /// The facets around the vertex `at` form more than one fan, or none.
     NonManifoldVertex {
-        at: StlPointUm,
+        at: StlPoint,
     },
     /// The two facets of the edge run it in the same direction.
     InconsistentOrientation {
-        from: StlPointUm,
-        to: StlPointUm,
+        from: StlPoint,
+        to: StlPoint,
     },
     NonPositiveVolume,
     /// A shell wound inwards that lies in no other shell (R1202ac-STL-1302).
@@ -1613,20 +1613,15 @@ pub enum StlImportError {
     Cancelled,
 }
 
-/// A point of an imported mesh in whole micrometres, so a refusal can name where it lies
-/// (review 2026-12-02 R1202ac §4 P3) and stay comparable.
-pub type StlPointUm = [i64; 3];
+/// A point of an imported mesh in millimetres, as the bits of its coordinates, so a
+/// refusal can name where it lies (review 2026-12-02 R1202ac §4 P3) and stay comparable.
+pub type StlPoint = [u64; 3];
 
-fn point_um(point_mm: [f64; 3]) -> StlPointUm {
-    // Coordinates are within ±MAX_COORDINATE_MM, so the micrometres fit an i64.
-    point_mm.map(|value| (value * 1000.0).round() as i64)
-}
-
-struct ShownPoint(StlPointUm);
+struct ShownPoint(StlPoint);
 
 impl fmt::Display for ShownPoint {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let [x, y, z] = self.0.map(|value| value as f64 / 1000.0);
+        let [x, y, z] = self.0.map(f64::from_bits);
         write!(formatter, "({x:.3}, {y:.3}, {z:.3}) mm")
     }
 }
@@ -1774,16 +1769,15 @@ impl fmt::Display for StlImportError {
 }
 
 impl StlImportError {
-    /// `error` of the mesh `vertices_mm`, `triangles`, at the points it concerns.
+    /// `error` of the mesh `vertices_mm`, `triangles`, at the points it concerns. The
+    /// parser numbers every corner from the vertices it keeps, so each triangle and
+    /// vertex an error names is in the mesh, and no corner is out of range.
     fn located(error: MeshTopologyError, vertices_mm: &[[f64; 3]], triangles: &[[u32; 3]]) -> Self {
-        let point =
-            |vertex: u32| point_um(vertices_mm.get(at(vertex)).copied().unwrap_or_default());
-        let corners = |triangle: usize| triangles.get(triangle).copied().unwrap_or_default();
+        let point = |vertex: u32| vertices_mm[at(vertex)].map(f64::to_bits);
+        let corners = |triangle: usize| triangles[triangle];
         match error {
-            MeshTopologyError::IndexOutOfRange { triangle } => Self::DegenerateTriangle {
-                at: point(corners(triangle)[0]),
-            },
-            MeshTopologyError::RepeatedCorner { triangle } => {
+            MeshTopologyError::RepeatedCorner { triangle }
+            | MeshTopologyError::IndexOutOfRange { triangle } => {
                 let [a, b, c] = corners(triangle);
                 Self::DegenerateTriangle {
                     at: point(if a == b || a == c { a } else { b }),
