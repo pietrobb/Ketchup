@@ -1,30 +1,100 @@
 //! The vertices of a geometry the scene draws: in memory until they are wholly on the
 //! GPU, then only there. Kept in memory as well, a 10M-triangle STL held 1.7 GB in the
 //! window besides the GPU's copy (review 2026-12-02 R1202ac-STL-1301).
+//!
+//! A corner its triangles share is one vertex, which they name by index: three vertices
+//! a triangle, the GPU held 1.68 GB of that STL's, its 5M corners once with the indices
+//! some 0.4 GB.
 
 use super::{EDGE_VERTEX_BYTES, EdgeVertex, RENDER_VERTEX_BYTES, RenderVertex, byte_count};
+use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Vertex buffers of whole triangles, each with its vertex count.
 pub(super) type Buffers = Vec<(wgpu::Buffer, u32)>;
 
+/// The face buffers of a geometry, a vertex and an index buffer for each of its parts.
+pub(super) type FaceBuffers = Vec<FaceBuffer>;
+
+/// A part of a geometry's triangles on the GPU: its vertices, and three indices into
+/// them a triangle.
+#[derive(Clone)]
+pub(super) struct FaceBuffer {
+    pub(super) vertices: wgpu::Buffer,
+    pub(super) indices: wgpu::Buffer,
+    pub(super) index_count: u32,
+}
+
+/// Most triangles in one part of a geometry: its corners, even none shared, fit in a
+/// 256 MiB buffer, the size every GPU allows.
+const PART_TRIANGLES: usize = 1 << 20;
+
+const INDEX_BYTES: u64 = 4;
+
+/// A part of a geometry's triangles: each different corner once, and three indices into
+/// them a triangle.
+pub(super) struct FacePart {
+    pub(super) vertices: Vec<RenderVertex>,
+    pub(super) indices: Vec<u32>,
+}
+
+impl FacePart {
+    /// The parts of `corners`, three a triangle, each corner the same in every value
+    /// kept once.
+    fn of(corners: &[RenderVertex]) -> Vec<Self> {
+        corners
+            .chunks(3 * PART_TRIANGLES)
+            .map(|corners| {
+                let mut known = HashMap::<[u32; 14], u32>::with_capacity(corners.len() / 2);
+                let mut vertices = Vec::new();
+                let indices = corners
+                    .iter()
+                    .map(|corner| {
+                        *known.entry(bits(corner)).or_insert_with(|| {
+                            vertices.push(*corner);
+                            u32::try_from(vertices.len() - 1).expect("a part's corners")
+                        })
+                    })
+                    .collect();
+                vertices.shrink_to_fit();
+                Self { vertices, indices }
+            })
+            .collect()
+    }
+}
+
+fn bits(vertex: &RenderVertex) -> [u32; 14] {
+    let mut bits = [0; 14];
+    let values = vertex
+        .position
+        .iter()
+        .chain(&vertex.normal)
+        .chain(&vertex.color)
+        .chain(&vertex.picture);
+    for (bit, value) in bits.iter_mut().zip(values) {
+        *bit = value.to_bits();
+    }
+    bits
+}
+
 /// A geometry's face and edge vertices, and where they are.
 pub(super) struct GeometryVertices {
-    faces: usize,
+    /// The vertices and indices of each part of its faces.
+    parts: Vec<(usize, usize)>,
     edges: usize,
     place: Mutex<Place>,
 }
 
 enum Place {
     Memory {
-        faces: Vec<RenderVertex>,
+        faces: Vec<FacePart>,
         edges: Vec<EdgeVertex>,
     },
     /// Written whole into these buffers of `device`; every renderer on it draws from
     /// them, the window's and the one that makes the AI's picture of it.
     Gpu {
         device: wgpu::Device,
-        faces: Buffers,
+        faces: FaceBuffers,
         edges: Buffers,
     },
 }
@@ -33,24 +103,40 @@ impl std::fmt::Debug for GeometryVertices {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("GeometryVertices")
-            .field("faces", &self.faces)
+            .field("parts", &self.parts)
             .field("edges", &self.edges)
             .finish_non_exhaustive()
     }
 }
 
 impl GeometryVertices {
-    pub(super) fn new(faces: Vec<RenderVertex>, edges: Vec<EdgeVertex>) -> Self {
+    /// Of `corners`, three a triangle, and `edges`.
+    pub(super) fn new(corners: &[RenderVertex], edges: Vec<EdgeVertex>) -> Self {
+        let faces = FacePart::of(corners);
         Self {
-            faces: faces.len(),
+            parts: faces
+                .iter()
+                .map(|part| (part.vertices.len(), part.indices.len()))
+                .collect(),
             edges: edges.len(),
             place: Mutex::new(Place::Memory { faces, edges }),
         }
     }
 
-    /// How many face vertices it has, three a triangle.
-    pub(super) const fn faces(&self) -> usize {
-        self.faces
+    /// How many corners its triangles have, three a triangle.
+    pub(super) fn corners(&self) -> usize {
+        self.parts.iter().map(|(_, indices)| indices).sum()
+    }
+
+    /// The bytes of its face vertices and indices.
+    #[cfg(test)]
+    pub(super) fn face_bytes(&self) -> u64 {
+        self.parts
+            .iter()
+            .map(|(vertices, indices)| {
+                byte_count(*vertices, RENDER_VERTEX_BYTES) + byte_count(*indices, INDEX_BYTES)
+            })
+            .sum()
     }
 
     /// How many edge vertices it has, six a line.
@@ -65,10 +151,10 @@ impl GeometryVertices {
         self.place.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What `read` makes of the vertices while they are in memory.
+    /// What `read` makes of the face parts and edge vertices while they are in memory.
     pub(super) fn in_memory<R>(
         &self,
-        read: impl FnOnce(&[RenderVertex], &[EdgeVertex]) -> R,
+        read: impl FnOnce(&[FacePart], &[EdgeVertex]) -> R,
     ) -> Option<R> {
         match &*self.place() {
             Place::Memory { faces, edges } => Some(read(faces, edges)),
@@ -77,7 +163,7 @@ impl GeometryVertices {
     }
 
     /// Its buffers on `device`, once written whole there.
-    pub(super) fn on_gpu(&self, device: &wgpu::Device) -> Option<(Buffers, Buffers)> {
+    pub(super) fn on_gpu(&self, device: &wgpu::Device) -> Option<(FaceBuffers, Buffers)> {
         match &*self.place() {
             Place::Gpu {
                 device: on,
@@ -89,14 +175,36 @@ impl GeometryVertices {
     }
 
     /// Empty face and edge buffers on `device` for all its vertices.
-    pub(super) fn buffers(&self, device: &wgpu::Device) -> (Buffers, Buffers) {
+    pub(super) fn buffers(&self, device: &wgpu::Device) -> (FaceBuffers, Buffers) {
+        let buffer = |label, count, stride, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: byte_count(count, stride),
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let faces = self
+            .parts
+            .iter()
+            .map(|(vertices, indices)| FaceBuffer {
+                vertices: buffer(
+                    "Ketchup derived geometry vertices",
+                    *vertices,
+                    RENDER_VERTEX_BYTES,
+                    wgpu::BufferUsages::VERTEX,
+                ),
+                indices: buffer(
+                    "Ketchup derived geometry indices",
+                    *indices,
+                    INDEX_BYTES,
+                    wgpu::BufferUsages::INDEX,
+                ),
+                index_count: u32::try_from(*indices).unwrap_or(u32::MAX),
+            })
+            .collect();
         (
-            triangle_buffers(
-                device,
-                "Ketchup derived geometry vertices",
-                self.faces,
-                RENDER_VERTEX_BYTES,
-            ),
+            faces,
             triangle_buffers(
                 device,
                 "Ketchup derived geometry edges",
@@ -107,21 +215,21 @@ impl GeometryVertices {
     }
 
     /// Writes into `faces` and `edges`, made by [`Self::buffers`] on `device`, the
-    /// vertices past the `written` ones that `budget` bytes allow, taking those bytes
-    /// from it. Whether all of them are on the GPU then: once they are, those buffers
-    /// are where the vertices stay and none is kept in memory. Written whole by another
-    /// renderer meanwhile, `faces` and `edges` become its buffers.
+    /// vertices and indices past the `written` ones that `budget` bytes allow, taking
+    /// those bytes from it. Whether all of them are on the GPU then: once they are,
+    /// those buffers are where they stay and none is kept in memory. Written whole by
+    /// another renderer meanwhile, `faces` and `edges` become its buffers.
     pub(super) fn write(
         &self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
-        faces: &mut Buffers,
+        faces: &mut FaceBuffers,
         edges: &mut Buffers,
         written: &mut [usize; 2],
         budget: &mut u64,
     ) -> bool {
         let mut place = self.place();
         let Place::Memory {
-            faces: face_vertices,
+            faces: face_parts,
             edges: edge_vertices,
         } = &*place
         else {
@@ -143,15 +251,35 @@ impl GeometryVertices {
             return true;
         };
         let [faces_written, edges_written] = written;
-        write_vertices(
-            queue,
-            faces,
-            face_vertices,
-            faces_written,
-            RENDER_VERTEX_BYTES,
-            vertex_bytes,
-            budget,
-        );
+        // The parts' vertices and indices one after another, counted together, each
+        // written whole before the next.
+        let mut first = 0;
+        for (part, buffer) in face_parts.iter().zip(faces.iter()) {
+            let vertices = (queue, &buffer.vertices);
+            if !write_part(
+                vertices,
+                &part.vertices,
+                first,
+                faces_written,
+                vertex_bytes,
+                budget,
+            ) {
+                break;
+            }
+            first += part.vertices.len();
+            let indices = (queue, &buffer.indices);
+            if !write_part(
+                indices,
+                &part.indices,
+                first,
+                faces_written,
+                index_bytes,
+                budget,
+            ) {
+                break;
+            }
+            first += part.indices.len();
+        }
         write_vertices(
             queue,
             edges,
@@ -161,7 +289,11 @@ impl GeometryVertices {
             edge_vertex_bytes,
             budget,
         );
-        let whole = *faces_written == face_vertices.len() && *edges_written == edge_vertices.len();
+        let corners = face_parts
+            .iter()
+            .map(|part| part.vertices.len() + part.indices.len())
+            .sum::<usize>();
+        let whole = *faces_written == corners && *edges_written == edge_vertices.len();
         if whole {
             // The queue keeps its own copy of what it was given to write.
             *place = Place::Gpu {
@@ -172,6 +304,35 @@ impl GeometryVertices {
         }
         whole
     }
+}
+
+/// Writes into `buffer` the `items`, counted from `first` on, past the `written` that
+/// `budget` bytes allow, taking those bytes from it. Whether all of them are written.
+fn write_part<T>(
+    (queue, buffer): (&wgpu::Queue, &wgpu::Buffer),
+    items: &[T],
+    first: usize,
+    written: &mut usize,
+    bytes: fn(&[T]) -> Vec<u8>,
+    budget: &mut u64,
+) -> bool {
+    let stride = u64::try_from(std::mem::size_of::<T>()).unwrap_or(u64::MAX);
+    let end = first + items.len();
+    if *written < end {
+        let at = *written - first;
+        let affordable = usize::try_from(*budget / stride).unwrap_or(usize::MAX);
+        let take = affordable.min(items.len() - at);
+        if take > 0 {
+            queue.write_buffer(
+                buffer,
+                byte_count(at, stride),
+                &bytes(&items[at..at + take]),
+            );
+            *written += take;
+            *budget -= byte_count(take, stride);
+        }
+    }
+    *written >= end
 }
 
 fn vertex_bytes(vertices: &[RenderVertex]) -> Vec<u8> {
@@ -188,6 +349,13 @@ fn vertex_bytes(vertices: &[RenderVertex]) -> Vec<u8> {
         }
     }
     bytes
+}
+
+fn index_bytes(indices: &[u32]) -> Vec<u8> {
+    indices
+        .iter()
+        .flat_map(|index| index.to_ne_bytes())
+        .collect()
 }
 
 fn edge_vertex_bytes(vertices: &[EdgeVertex]) -> Vec<u8> {

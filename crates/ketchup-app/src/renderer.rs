@@ -550,7 +550,7 @@ impl DerivedRenderCache {
         let geometry = Arc::new(RenderGeometry {
             fingerprint: fingerprint.clone(),
             index_count: source.indices.len(),
-            vertices: vertices::GeometryVertices::new(vertices, source.edge_vertices),
+            vertices: vertices::GeometryVertices::new(&vertices, source.edge_vertices),
             picture,
         });
         if !awaiting {
@@ -629,7 +629,7 @@ struct EdgeVertex {
 #[derive(Debug)]
 pub struct RenderGeometry {
     fingerprint: String,
-    /// Its vertices drawn in order, three a triangle.
+    /// The corners of its triangles, three a triangle.
     index_count: usize,
     vertices: vertices::GeometryVertices,
     /// The picture the triangles with a picture weight show.
@@ -644,7 +644,7 @@ impl RenderGeometry {
 
     #[must_use]
     pub fn vertex_count(&self) -> usize {
-        self.vertices.faces()
+        self.vertices.corners()
     }
 
     #[must_use]
@@ -655,8 +655,13 @@ impl RenderGeometry {
     /// The bytes of its face and edge vertex buffers.
     #[cfg(test)]
     pub(crate) fn vertex_bytes_on_gpu(&self) -> u64 {
-        byte_count(self.vertices.faces(), RENDER_VERTEX_BYTES)
-            + byte_count(self.vertices.edges(), EDGE_VERTEX_BYTES)
+        self.face_bytes_on_gpu() + byte_count(self.vertices.edges(), EDGE_VERTEX_BYTES)
+    }
+
+    /// The bytes of its face vertex and index buffers.
+    #[cfg(test)]
+    pub(crate) fn face_bytes_on_gpu(&self) -> u64 {
+        self.vertices.face_bytes()
     }
 
     /// The bytes of the vertices it keeps in memory: none once they are on the GPU.
@@ -677,8 +682,11 @@ impl RenderGeometry {
     /// its vertices are only on the GPU.
     pub fn triangle_colors(&self) -> impl Iterator<Item = Option<[f32; 4]>> {
         let colors = self.vertices.in_memory(|faces, _| {
-            let colors = faces.iter().step_by(3);
-            colors
+            let first_corners = faces.iter().flat_map(|part| {
+                let corners = part.indices.iter().step_by(3);
+                corners.map(|index| &part.vertices[*index as usize])
+            });
+            first_corners
                 .map(|vertex| (vertex.color[3] > 0.0).then_some(vertex.color))
                 .collect::<Vec<_>>()
         });
@@ -1339,21 +1347,19 @@ fn build_render_geometry<G: Copy + Ord>(
     }
 
     let mut vertices = Vec::with_capacity(triangles.len() * 3);
-    for (triangle_index, ((triangle, face_group), face_normal)) in triangles
-        .iter()
-        .zip(face_groups)
-        .zip(&face_normals)
-        .enumerate()
-    {
+    for (triangle_index, (triangle, face_group)) in triangles.iter().zip(face_groups).enumerate() {
         let color = triangle_colors
             .get(triangle_index)
             .copied()
             .flatten()
             .map_or([0.0; 4], linear_rgba);
         for index in triangle {
+            // A triangle of no face is lit by its own facing, which the shader finds
+            // where it lies: none named here, its corners are shared with its
+            // neighbours' on the GPU.
             let normal = face_group
                 .and_then(|group| grouped_vertex_normals.get(&(*index, group)).copied())
-                .map_or(*face_normal, normalize);
+                .map_or([0.0; 3], normalize);
             vertices.push(RenderVertex {
                 position: positions[*index as usize],
                 normal,
@@ -1647,10 +1653,11 @@ pub struct GpuRenderStats {
 }
 
 struct GpuGeometry {
-    /// Face triangles and edge quads, each in buffers of whole triangles no larger
-    /// than the device allows: a scanned mesh of millions of triangles needs several.
-    faces: Vec<(wgpu::Buffer, u32)>,
-    edges: Vec<(wgpu::Buffer, u32)>,
+    /// Face triangles, indexed, in parts of whole triangles; edge quads in buffers of
+    /// whole triangles no larger than the device allows: a scanned mesh of millions of
+    /// triangles needs several of each.
+    faces: vertices::FaceBuffers,
+    edges: vertices::Buffers,
     /// The blob of the picture it shows, a key of `GpuInstancedRenderer::pictures`.
     picture: Option<String>,
     /// What is not yet written into `faces` and `edges`; drawn only once none is.
@@ -1659,7 +1666,7 @@ struct GpuGeometry {
 
 struct PendingUpload {
     geometry: Arc<RenderGeometry>,
-    /// Face and edge vertices written so far.
+    /// Face vertices and indices, and edge vertices, written so far.
     written: [usize; 2],
 }
 
@@ -2234,9 +2241,10 @@ impl GpuInstancedRenderer {
                 .and_then(|blob| self.pictures.get(blob))
                 .unwrap_or(&self.no_picture);
             pass.set_bind_group(1, picture, &[]);
-            for (buffer, count) in &geometry.faces {
-                pass.set_vertex_buffer(0, buffer.slice(..));
-                pass.draw(0..*count, prepared.instances.clone());
+            for part in &geometry.faces {
+                pass.set_vertex_buffer(0, part.vertices.slice(..));
+                pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..part.index_count, 0, prepared.instances.clone());
             }
         }
     }
@@ -2477,7 +2485,9 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     let world_position = model * vec4<f32>(input.position, 1.0);
     var output: VertexOutput;
     output.clip_position = camera.world_to_clip * world_position;
-    output.world_normal = normalize((model * vec4<f32>(input.normal, 0.0)).xyz);
+    // Zero where the triangle names no normal: the fragment finds its facing.
+    let normal = (model * vec4<f32>(input.normal, 0.0)).xyz;
+    output.world_normal = select(vec3<f32>(0.0), normalize(normal), dot(normal, normal) > 0.0);
     output.color = select(input.color, input.face_color, input.face_color.a > 0.0);
     output.view_depth = dot(camera.view_depth, world_position);
     output.world_position = world_position.xyz;
@@ -2543,6 +2553,10 @@ fn fs_depth(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> @
 
 @fragment
 fn fs_main(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    // The facing of the triangle here, towards the eye: screen x runs right and y down,
+    // so their cross product points away from it. Found before any pixel leaves, as
+    // its neighbours on the triangle take part.
+    let facing = cross(dpdy(input.world_position), dpdx(input.world_position));
     if hidden(input, front_facing) {
         discard;
     }
@@ -2555,7 +2569,9 @@ fn fs_main(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> @l
         return vec4<f32>(0.84, 0.29, 0.25, 1.0);
     }
     let light_direction = normalize(vec3<f32>(-0.35, -0.45, 0.82));
-    let diffuse = 0.62 + 0.38 * max(dot(normalize(input.world_normal), light_direction), 0.0);
+    let named = dot(input.world_normal, input.world_normal) > 0.0;
+    let normal = normalize(select(facing, input.world_normal, named));
+    let diffuse = 0.62 + 0.38 * max(dot(normal, light_direction), 0.0);
     let own_color = mix(vec3<f32>(0.36, 0.42, 0.50) * diffuse, input.color.rgb, input.color.a);
     let texel = textureSampleLevel(picture, picture_sampler, input.picture.xy, 0.0).rgb;
     let face_color = mix(own_color, texel * diffuse, input.picture.z);
