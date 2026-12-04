@@ -41,6 +41,10 @@ pub struct ImportedBody {
     /// None when that is no move, and for the whole file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placement: Option<Transform>,
+    /// What reading the part repaired to keep it, one line per shape
+    /// (`ketchup_model::import::repair_record`); empty when read as it was.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repairs: Vec<String>,
 }
 
 impl ProgramImport {

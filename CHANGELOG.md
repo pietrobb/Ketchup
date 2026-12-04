@@ -6,6 +6,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 ## Unreleased
 
 - Fixed: the gravity check took a part that a program hangs on its neighbours by dowels, hinges, screws, runners or rod holders for unsupported, because it did not read the program's joints. A program joint of such a kind now holds the part up in the gravity check; one that only rests on or touches its neighbour (`rests`, `kontakt`, `voľne`, a plain `slide`), or whose kind Kečup does not know, holds nothing. A file saved before this keeps its joints as not holding, so its gravity check shows those parts unsupported until its program is applied again; applying the unchanged program then updates only its joints, in one step that can be undone, and changes nothing when they already agree. A document with a joint that holds is saved in the new format 123, which Kečup 0.4.0 and older refuse to open as newer instead of losing what the joint holds.
+- A STEP or IGES part that its import kept only after repairing it, such as a shell sewn shut, now carries what was repaired in the document, so it is no longer passed on as if read as drawn. The workshop package's `not_made.txt` names each such part with its repair, and the checks an AI reads (`repaired_parts`) name it too, since their geometry rests on a body that is not exactly what its source drew. A document with a repaired part is saved in the new format 124, which older Kečup refuses to open as newer instead of dropping the repair (review 2026-12-02 ac P3).
 
 ## 0.4.0 — 2026-11-28
 

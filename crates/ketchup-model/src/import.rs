@@ -529,6 +529,59 @@ fn diagnostic_subject(text: &str) -> String {
     subject
 }
 
+/// Repair lines an imported body keeps at most; past them one line counts
+/// the rest.
+pub const MAX_REPAIR_LINES: usize = 32;
+
+/// What an import repaired in a part to keep it, as the body records it
+/// (`ImportedExactBodySpec::repairs`): one line per shape, each within the
+/// text limit, and past [`MAX_REPAIR_LINES`] one line counting the rest.
+#[must_use]
+pub fn repair_record(shapes: &[ImportRejectedShape], entity_prefix: char) -> Vec<String> {
+    let mut lines = shapes
+        .iter()
+        .take(MAX_REPAIR_LINES)
+        .map(|shape| diagnostic_subject(&shape.describe(entity_prefix)))
+        .collect::<Vec<_>>();
+    if shapes.len() > MAX_REPAIR_LINES {
+        lines.push(format!(
+            "and {} more shapes repaired",
+            shapes.len() - MAX_REPAIR_LINES
+        ));
+    }
+    lines
+}
+
+/// A part of the document its import repaired: the part's name and what was
+/// repaired, as production and statics name it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepairedPart {
+    pub definition_id: DefinitionId,
+    pub name: String,
+    pub repairs: Vec<String>,
+}
+
+/// Every part of `snapshot` whose imported body its import repaired, by
+/// definition.
+#[must_use]
+pub fn repaired_parts(snapshot: &Snapshot) -> Vec<RepairedPart> {
+    snapshot
+        .features()
+        .filter_map(|feature| match feature.kind() {
+            FeatureKind::ImportedExactBody(spec) if !spec.repairs.is_empty() => {
+                Some(RepairedPart {
+                    definition_id: feature.definition_id(),
+                    name: snapshot
+                        .definition(feature.definition_id())
+                        .map_or_else(|| feature.name().to_owned(), |d| d.name().to_owned()),
+                    repairs: spec.repairs.clone(),
+                })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// What a STEP entity number is written after: "#720".
 pub const STEP_ENTITY: char = '#';
 /// What an IGES directory entry number is written after: "D720".
@@ -1080,6 +1133,7 @@ pub fn plan_step_import(
                 backend: evidence.backend.clone(),
                 tolerance: evidence.tolerance.clone(),
                 source_placement: None,
+                repairs: Vec::new(),
             }),
         },
         CanonicalCommand::CreateOccurrence {
@@ -1330,6 +1384,7 @@ pub fn plan_step_xde_import(
                 backend: part.exact.backend.clone(),
                 tolerance: part.exact.tolerance.clone(),
                 source_placement: None,
+                repairs: repair_record(&part.repaired_shapes, STEP_ENTITY),
             }),
         });
         outputs.push(ImportOutputRef::Definition(definition_id));

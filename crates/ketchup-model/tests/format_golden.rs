@@ -1062,8 +1062,9 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "document/entities.rs: logical",
     "document/entities.rs: look",
     "document/entities.rs: modeled",
-    "document/entities.rs: rail", // Format 116.
-    "document/entities.rs: rail", // Format 116.
+    "document/entities.rs: rail",    // Format 116.
+    "document/entities.rs: rail",    // Format 116.
+    "document/entities.rs: repairs", // Format 124.
     "document/entities.rs: section",
     "document/entities.rs: source_placement", // Format 121.
     "document/entities.rs: up",

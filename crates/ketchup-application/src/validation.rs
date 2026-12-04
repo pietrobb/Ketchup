@@ -4024,11 +4024,7 @@ pub(crate) fn assistant_validation_context_base(
                     && gravity_issue_count <= MAX_ASSISTANT_VALIDATION_ISSUES,
                 "gravity_axis": "-Z",
                 "floor_z_mm": snapshot.floor_z_mm().unwrap_or(0.0),
-                "checked_occurrence_count": if selection.requested.contains("gravity_support") {
-                    gravity_participants.len()
-                } else {
-                    0
-                },
+                "checked_occurrence_count": if selection.requested.contains("gravity_support") { gravity_participants.len() } else { 0 },
                 "unsupported_count": gravity_unsupported_count,
                 "unproven_contact_count": gravity_unproven_count,
                 "issues_complete": gravity_issue_count <= MAX_ASSISTANT_VALIDATION_ISSUES,
@@ -4043,6 +4039,7 @@ pub(crate) fn assistant_validation_context_base(
             "passage_clearance": passage_clearance,
             "clearance_occupancy": clearance_occupancy,
             "static_load": static_load,
+            "repaired_parts": coverage::repaired_parts(snapshot),
             "unavailable_occurrences": if selection.requested.iter().all(|id| *id == "collision") {
                 collision["unavailable_occurrences"].clone()
             } else { serde_json::json!(unavailable) },

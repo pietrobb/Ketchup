@@ -2052,3 +2052,80 @@ fn cuboid_part(
         rotation,
     }
 }
+
+/// Review 2026-12-02 ac P3: the checks name each part its import repaired,
+/// with what was repaired, since their geometry rests on a body that is not
+/// exactly what its source drew; a document without one names none.
+#[test]
+fn the_checks_name_each_part_its_import_repaired() {
+    use ketchup_model::import::{
+        ImportLengthUnit, ImportRejectedShape, StepImportEvidence, StepXdeImportEvidence,
+        StepXdeNodeEvidence, StepXdePartEvidence, plan_step_xde_import,
+    };
+    let source = b"an assembly with one part sewn shut";
+    let part = |index: u32, name: &str, repaired_shapes| StepXdePartEvidence {
+        index,
+        name: name.to_owned(),
+        name_from_source: true,
+        color: None,
+        exact: StepImportEvidence {
+            source_sha256: ketchup_model::graph::sha256_bytes(source),
+            source_byte_len: source.len() as u64,
+            source_unit: ImportLengthUnit::Millimetre,
+            result_fingerprint: format!("fnv1a64:part-{index}"),
+            body_kind: BodyKind::Solid,
+            solid_count: 1,
+            topology_counts: [8, 12, 6, 1, 1],
+            area_mm2: 600.0,
+            volume_mm3: 1_000.0,
+            bounds_mm: [[0.0; 3], [10.0; 3]],
+            backend: "occt-xde-test".to_owned(),
+            tolerance: "test-tolerance".to_owned(),
+        },
+        rejected_shapes: Vec::new(),
+        repaired_shapes,
+    };
+    let node = |id: u32, part_index: u32, name: &str| StepXdeNodeEvidence {
+        id,
+        parent_id: None,
+        part_index: Some(part_index),
+        name: name.to_owned(),
+        name_from_source: true,
+        color: None,
+        transform: Transform::identity(),
+    };
+    let sewn = ImportRejectedShape {
+        ordinal: 0,
+        kind: "shell".to_owned(),
+        source_entity: Some(15),
+        reason: "repaired: sewed 8 free edges into 1 closed solid".to_owned(),
+    };
+    let evidence = StepXdeImportEvidence {
+        source_sha256: ketchup_model::graph::sha256_bytes(source),
+        source_byte_len: source.len() as u64,
+        parts: vec![part(0, "Bracket", vec![sewn]), part(1, "Plate", Vec::new())],
+        nodes: vec![node(0, 0, "Bracket 1"), node(1, 1, "Plate 1")],
+        rejected_parts: Vec::new(),
+    };
+    let context = |evidence: &StepXdeImportEvidence| {
+        let mut document = DocumentStore::new();
+        let batch =
+            plan_step_xde_import(&document.current(), source, "kit.step", evidence).unwrap();
+        document.apply_batch(&batch).unwrap();
+        assistant_validation_context(
+            &document.current(),
+            &ExactResultRegistry::default(),
+            &AssistantValidationSelection::only(&["static_load"]),
+        )
+    };
+    assert_eq!(
+        context(&evidence)["repaired_parts"],
+        serde_json::json!([{
+            "part": "Bracket",
+            "repairs": ["shell 1 (entity #15) repaired: sewed 8 free edges into 1 closed solid"],
+        }])
+    );
+    let mut as_drawn = evidence;
+    as_drawn.parts[0].repaired_shapes.clear();
+    assert_eq!(context(&as_drawn)["repaired_parts"], serde_json::json!([]));
+}

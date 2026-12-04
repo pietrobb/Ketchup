@@ -6,8 +6,8 @@ use ketchup_application::program_imports::{ImportFiles, placed_part_name, unread
 use ketchup_model::document::{FeatureKind, Snapshot, Transform};
 use ketchup_model::graph::sha256_bytes;
 use ketchup_model::import::{
-    ImportFormat, STEP_PARSER_VERSION, STEP_XDE_PARSER_VERSION, StepImportEvidence,
-    StepXdeImportEvidence, StepXdeNodeEvidence,
+    ImportFormat, STEP_ENTITY, STEP_PARSER_VERSION, STEP_XDE_PARSER_VERSION, StepImportEvidence,
+    StepXdeImportEvidence, StepXdeNodeEvidence, repair_record,
 };
 use ketchup_program::imported::ImportedBody;
 use ketchup_rejection::Rejection;
@@ -225,7 +225,7 @@ impl StepFiles {
             if let Some(named) = named {
                 known_parts.insert(
                     (spec.source_sha256, named.to_owned()),
-                    (index, evidence, spec.source_placement),
+                    (index, evidence, spec.source_placement, spec.repairs.clone()),
                 );
             }
         }
@@ -415,6 +415,7 @@ impl StepFiles {
             first.index,
             first.exact.clone(),
             placements.first().copied().flatten(),
+            repair_record(&first.repaired_shapes, STEP_ENTITY),
         ))
     }
 
@@ -467,8 +468,9 @@ fn not_step(error: ketchup_scheduler::WorkerError) -> Rejection {
 }
 
 /// An assembly part read: its index among the file's parts, its body in its
-/// own frame, and where the assembly places it (none when nowhere else).
-type Placed = (u32, StepImportEvidence, Option<Transform>);
+/// own frame, where the assembly places it (none when nowhere else) and what
+/// reading it repaired.
+type Placed = (u32, StepImportEvidence, Option<Transform>, Vec<String>);
 
 /// The nodes from the assembly's root down to `id`, the root first.
 fn path_to(assembly: &StepXdeImportEvidence, id: u32) -> Vec<&StepXdeNodeEvidence> {
@@ -551,7 +553,12 @@ fn placed_part(assembly: &StepXdeImportEvidence, name: &str) -> Result<Placed, R
                         leaves.len()
                     )));
                 };
-                return Ok((part.index, part.exact.clone(), placement(assembly, *leaf)));
+                return Ok((
+                    part.index,
+                    part.exact.clone(),
+                    placement(assembly, *leaf),
+                    repair_record(&part.repaired_shapes, STEP_ENTITY),
+                ));
             }
             let reason = assembly
                 .rejected_parts
@@ -614,22 +621,25 @@ impl ImportFiles for StepFiles {
             None => self.cached(&path)?,
         };
         let read = match part {
-            None => self.whole(&mut cached).map(|whole| (None, whole, None)),
+            None => self
+                .whole(&mut cached)
+                .map(|whole| (None, whole, None, Vec::new())),
             Some(name) => self
                 .part(&mut cached, name)
-                .map(|(index, body, placement)| (Some(index), body, placement)),
+                .map(|(index, body, placement, repairs)| (Some(index), body, placement, repairs)),
         };
         // What the worker read stays known, a file it refused too.
         let (sha, bytes) = (cached.sha, Arc::clone(&cached.bytes));
         lock(&self.cache).keep(path.clone(), cached.clone());
         self.read_now.insert(path, cached);
-        let (part_index, evidence, placement) = read?;
+        let (part_index, evidence, placement, repairs) = read?;
         self.sources.insert(sha, bytes);
         Ok(Some(ImportedBody {
             file_name,
             part_index,
             evidence,
             placement,
+            repairs,
         }))
     }
 }
