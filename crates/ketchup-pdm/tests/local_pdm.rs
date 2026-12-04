@@ -460,6 +460,44 @@ fn released_document_tampering_fails_before_reopen() {
     ));
 }
 
+/// Review 2026-11-26 R1126ac §3 P3: a FIFO named as a dependency kept the
+/// release waiting for a writer for ever, and with it the window; it is
+/// refused as no regular file, and nothing is released.
+#[cfg(unix)]
+#[test]
+fn a_fifo_named_as_a_dependency_is_refused_without_waiting_for_a_writer() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = directory.path().join("pdm");
+    let fifo = directory.path().join("part.step");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let releasing = repository.clone();
+    std::thread::spawn(move || {
+        let snapshot = released_document().current();
+        let released = create_release(
+            &releasing,
+            &snapshot,
+            snapshot.revision_id(),
+            &snapshot.canonical_digest(),
+            &[ReleaseDependencyInput::new("vendor/part.step", &fifo)],
+            audit(),
+        );
+        sender
+            .send(released.map(|_| ()).map_err(|error| error.to_string()))
+            .unwrap();
+    });
+    let released = receiver
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the release waited for a writer to the FIFO");
+    let error = released.unwrap_err();
+    assert!(error.contains("is not a regular file"), "{error}");
+    assert!(release_catalog(&repository).unwrap_or_default().is_empty());
+}
+
 #[test]
 fn dependency_paths_are_canonical_unique_and_release_is_never_overwritten() {
     let directory = tempfile::tempdir().unwrap();
@@ -741,4 +779,90 @@ fn lineage_comparison_fails_when_parent_manifest_is_removed() {
         compare_releases(&repository, &child.release_id, &root.release_id),
         Err(LocalPdmError::MissingRelease { release_id }) if release_id == root.release_id
     ));
+}
+
+/// Review 2026-11-26 R1126ac-PDM-1200: a release past the deepest lineage the
+/// catalog reads is refused before it is written; written, it refused the
+/// catalog of the whole repository for good.
+#[test]
+fn a_release_past_the_deepest_lineage_is_refused_before_it_is_written() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = directory.path().join("pdm");
+    let part = directory.path().join("part.step");
+    let snapshot = released_document().current();
+    let release = |parent: Option<&str>, number: u64| {
+        fs::write(&part, format!("part-v{number}")).unwrap();
+        let dependencies = [ReleaseDependencyInput::new("vendor/part.step", &part)];
+        let audit = ReleaseAudit::new("designer", 100 + number, "Next");
+        let (revision, digest) = (snapshot.revision_id(), snapshot.canonical_digest());
+        match parent {
+            None => create_release(
+                &repository,
+                &snapshot,
+                revision,
+                &digest,
+                &dependencies,
+                audit,
+            ),
+            Some(parent) => create_child_release(
+                &repository,
+                parent,
+                &snapshot,
+                revision,
+                &digest,
+                &dependencies,
+                audit,
+            ),
+        }
+    };
+    let mut head = release(None, 0).unwrap().release_id;
+    for number in 1..256 {
+        head = release(Some(&head), number).unwrap().release_id;
+    }
+    assert!(matches!(
+        release(Some(&head), 256),
+        Err(LocalPdmError::LineageTooDeep)
+    ));
+    assert_eq!(release_catalog(&repository).unwrap().len(), 256);
+    compare_releases(&repository, &head, &head).unwrap();
+}
+
+/// Review 2026-11-26 R1126ac-PDM-1201: what a file manager, a sync service or a
+/// save cut short leaves among the releases is passed over; an entry that
+/// looks like a release but is not one is refused by its name.
+#[test]
+fn stray_files_among_the_releases_leave_the_catalog_readable() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = directory.path().join("pdm");
+    let snapshot = released_document().current();
+    let root = create_release(
+        &repository,
+        &snapshot,
+        snapshot.revision_id(),
+        &snapshot.canonical_digest(),
+        &[],
+        audit(),
+    )
+    .unwrap();
+    let releases = release_manifest_path(&repository, &root.release_id)
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned();
+    for stray in [".DS_Store", "desktop.ini", ".tmpA1b2C3", "._hidden.json"] {
+        fs::write(releases.join(stray), b"stray").unwrap();
+    }
+    fs::create_dir(releases.join(".sync")).unwrap();
+    let catalog = release_catalog(&repository).unwrap();
+    assert_eq!(catalog.len(), 1);
+    assert_eq!(catalog[0].release_id, root.release_id);
+
+    let conflicted = format!("{} (conflicted copy).json", root.release_id);
+    fs::write(releases.join(&conflicted), b"{}").unwrap();
+    let error = release_catalog(&repository).unwrap_err();
+    assert!(
+        matches!(&error, LocalPdmError::InvalidReleaseEntry(name) if *name == conflicted),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains(&conflicted), "{error}");
 }

@@ -111,6 +111,26 @@ fn a_hovered_mesh_paints_only_the_hovered_element_from_the_kept_overlay() {
     assert_eq!(feedback(&mut app), turned, "as worked out afresh");
 }
 
+/// Review R1202ac §4: the overlay was keyed on the whole document's digest, so
+/// any edit elsewhere worked a large selected mesh's overlay and edges out again.
+#[test]
+fn an_edit_that_leaves_the_mesh_alone_keeps_its_overlay() {
+    let (mut app, _) = hovered_sphere();
+    let hovered = feedback(&mut app);
+    let before = builds(&app);
+    let definition = app.document.current().definitions().next().unwrap().id();
+    app.document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::RenameDefinition {
+                id: definition,
+                name: "Scan".to_owned(),
+            },
+        ]))
+        .unwrap();
+    assert_eq!(feedback(&mut app), hovered);
+    assert_eq!(builds(&app), before, "the renamed mesh keeps its overlay");
+}
+
 #[test]
 fn a_large_mesh_s_overlay_is_painted_once_another_thread_worked_it_out() {
     let (mut app, _) = hovered_sphere();
@@ -128,6 +148,49 @@ fn a_large_mesh_s_overlay_is_painted_once_another_thread_worked_it_out() {
     app.render.mesh_overlays.borrow_mut().wait_for_builds();
     assert_eq!(feedback(&mut app), hovered);
     assert_eq!(builds(&app), before, "the frames worked none of it out");
+}
+
+/// R1202ac-MESH-1300: Rotate's copy of a mesh body is previewed as one more GPU
+/// instance of its geometry, not projected on the CPU in the frame. Projected, the
+/// copy of a 10M-triangle scan took seconds of every pointer move.
+#[test]
+fn rotate_s_copy_of_a_mesh_is_one_more_gpu_instance_not_projected_in_the_frame() {
+    let mut app = app_with_imported_sphere();
+    app.enable_headless_instanced_scene();
+    let snapshot = app.document.current();
+    let path = InstancePath::root(snapshot.occurrences().next().unwrap().id());
+    app.select_from_outliner(path.clone(), false);
+    // The selected mesh's own overlay, kept for the frames below.
+    app.project_viewport_scene(VIEWPORT, false);
+    let occurrence_paths = app.selected_instance_paths();
+    let drag = RotateDrag {
+        source_document_id: snapshot.document_id(),
+        source_revision: snapshot.revision_id(),
+        selection: app.selected_move_reference().unwrap(),
+        centre_mm: app
+            .rotation_centre_for(&|candidate| occurrence_paths.contains(candidate))
+            .unwrap(),
+        occurrence_paths,
+        group_id: None,
+        axis: Axis::Z,
+        reference_mm: None,
+        angle_degrees: 90.0,
+        copy: true,
+    };
+    app.set_rotate_session(ToolSessionPhase::Anchor, drag);
+    let copy = app.rotation_preview_transforms(true)[&path];
+    let before = builds(&app);
+
+    let scene = app.project_viewport_scene(VIEWPORT, false);
+    assert_eq!(builds(&app), before, "no frame projects the copy");
+    let plan = scene.scene_plan.expect("the GPU scene draws the mesh");
+    let instances = &plan.batches()[0].instances;
+    assert_eq!(instances.len(), 2, "the mesh and its copy");
+    assert_eq!(
+        instances[1].transform,
+        copy.matrix().map(|value| value as f32)
+    );
+    assert_eq!(instances[1].color, instances[0].color);
 }
 
 /// A large mesh's render geometry is built on another thread: the viewport's
@@ -286,6 +349,109 @@ fn a_large_geometry_is_written_to_the_gpu_over_frames_and_drawn_whole() {
         drawn.geometry_uploads, 1,
         "written once, not again per frame"
     );
+    device.poll(wgpu::PollType::Wait).expect("GPU finishes");
+    assert!(pollster::block_on(device.pop_error_scope()).is_none());
+}
+
+/// Once a geometry is wholly on the GPU the window keeps no copy of its vertices: kept,
+/// a 10M-triangle STL held 1.7 GB in memory besides the GPU's (review 2026-12-02
+/// R1202ac-STL-1301). Another renderer on the device, as the AI's picture of the
+/// window makes, draws it from the same buffers.
+#[test]
+fn a_geometry_on_the_gpu_keeps_no_copy_of_its_vertices() {
+    let app = app_with_imported_stl(jagged_sphere_binary_stl(100, 120));
+    let mut cache = renderer::DerivedRenderCache::default();
+    let plan = renderer::InstancedRenderPlan::from_snapshot(
+        &app.document.current(),
+        &app.exact.results,
+        &mut cache,
+    );
+    let geometry = Arc::clone(&plan.batches()[0].geometry);
+    let triangles = geometry.index_count() / 3;
+    assert!(triangles >= 20_000);
+    assert!(
+        geometry.cpu_bytes() >= 168 * u64::try_from(triangles).unwrap(),
+        "built in memory"
+    );
+    let (device, queue) = ketchup_test_gpu::gpu_device();
+    device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("release test target"),
+        size: wgpu::Extent3d {
+            width: 16,
+            height: 16,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let frame = |renderer: &mut renderer::GpuInstancedRenderer| {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.prepare(
+            &device,
+            &queue,
+            &mut encoder,
+            &plan,
+            renderer::GpuFrameDescriptor {
+                world_to_clip: [
+                    0.01, 0.0, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.5,
+                    1.0,
+                ],
+                view_depth: [0.0, 0.0, 1.0, 0.0],
+                section: [0.0; 4],
+                framebuffer_size: [16, 16],
+                viewport: [0, 0, 16, 16],
+            },
+        );
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("release test pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            renderer.paint(&mut pass);
+        }
+        queue.submit([encoder.finish()]);
+        renderer.stats()
+    };
+
+    let mut window = renderer::GpuInstancedRenderer::new(&device, &queue, format)
+        .with_frame_upload_budget(1 << 20, eframe::egui::Context::default());
+    let mut frames = 0;
+    while frames == 0 || window.stats().geometries_uploading > 0 {
+        frame(&mut window);
+        frames += 1;
+        assert!(frames <= 1000, "the upload finishes");
+    }
+    assert_eq!(window.stats().draw_calls, 1);
+    assert_eq!(
+        geometry.cpu_bytes(),
+        0,
+        "no vertices kept in memory once on the GPU"
+    );
+    assert_eq!(geometry.index_count() / 3, triangles, "still counted");
+
+    let mut picture = renderer::GpuInstancedRenderer::new(&device, &queue, format);
+    let drawn = frame(&mut picture);
+    assert_eq!(drawn.geometry_uploads, 0, "drawn from the window's buffers");
+    assert_eq!(drawn.draw_calls, 1);
+    let again = frame(&mut window);
+    assert_eq!(again.draw_calls, 2, "the window still draws it");
     device.poll(wgpu::PollType::Wait).expect("GPU finishes");
     assert!(pollster::block_on(device.pop_error_scope()).is_none());
 }

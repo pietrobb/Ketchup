@@ -36,13 +36,41 @@ pub(crate) fn raster_format(path: &Path) -> Option<RasterFormat> {
         .and_then(RasterFormat::from_extension)
 }
 
-/// The world file beside `path`, an image of `format`, if there is one.
+/// The world file beside `path`, an image of `format`, if there is one: its extension in
+/// any case, as `ORTO.JGW` beside `ORTO.JPG` on a file system that tells case apart
+/// (R1202ac §4).
 fn world_file_of(path: &Path, format: RasterFormat) -> Option<PathBuf> {
-    format
-        .world_file_extensions()
-        .iter()
-        .map(|extension| path.with_extension(extension))
-        .find(|candidate| candidate.is_file())
+    let stem = path.file_stem()?;
+    let siblings = std::cell::OnceCell::new();
+    let siblings = || {
+        siblings.get_or_init(|| {
+            let directory = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty());
+            std::fs::read_dir(directory.unwrap_or(Path::new(".")))
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .filter(|sibling| sibling.file_stem() == Some(stem))
+                .collect::<Vec<_>>()
+        })
+    };
+    format.world_file_extensions().iter().find_map(|extension| {
+        let exact = path.with_extension(extension);
+        if exact.is_file() {
+            return Some(exact);
+        }
+        siblings()
+            .iter()
+            .find(|sibling| {
+                sibling
+                    .extension()
+                    .and_then(|found| found.to_str())
+                    .is_some_and(|found| found.eq_ignore_ascii_case(extension))
+                    && sibling.is_file()
+            })
+            .cloned()
+    })
 }
 
 fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, BoxedCause> {
@@ -187,5 +215,96 @@ impl ReadRaster {
             // A world file states no unit: metres unless the request named one.
             "unit_given": self.unit_given,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn laid_out(format: RasterFormat, pixels: [u32; 2]) -> UnderlayRaster {
+        lay_out_raster(([1; 32], format), pixels, None, None)
+            .unwrap()
+            .0
+    }
+
+    fn noise_jpeg(side: u32) -> Vec<u8> {
+        let pixels: Vec<u8> = (0..side * side * 3)
+            .map(|index| u8::try_from(index.wrapping_mul(2_654_435_761) >> 24).unwrap())
+            .collect();
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+            .encode(&pixels, side, side, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        jpeg
+    }
+
+    /// R1202ac §4: the first part of a JPEG decoded "Ok" as a grey image.
+    #[test]
+    fn a_jpeg_cut_short_is_refused() {
+        let jpeg = noise_jpeg(64);
+        let whole = laid_out(RasterFormat::Jpeg, [64, 64]);
+        assert!(RasterImage::decode(&jpeg, &whole).is_ok());
+        let error = RasterImage::decode(&jpeg[..jpeg.len() / 2], &whole)
+            .expect_err("half a JPEG is no image");
+        assert!(matches!(error, image::ImageError::Decoding(_)), "{error}");
+    }
+
+    /// R1202ac §4: a 694-byte JPEG whose header says 8 192 × 8 192 pixels decoded "Ok".
+    #[test]
+    fn a_jpeg_of_far_fewer_bytes_than_its_header_claims_pixels_is_refused() {
+        let mut jpeg = noise_jpeg(8);
+        let frame = jpeg
+            .windows(2)
+            .position(|pair| pair == [0xFF, 0xC0])
+            .expect("a baseline frame header");
+        // Its length (2 bytes) and precision (1), then height and width.
+        jpeg[frame + 5..frame + 9].copy_from_slice(&[0x20, 0x00, 0x20, 0x00]);
+        let error = RasterImage::decode(&jpeg, &laid_out(RasterFormat::Jpeg, [8_192, 8_192]))
+            .expect_err("a few hundred bytes hold no 8 192² image");
+        assert!(matches!(error, image::ImageError::Decoding(_)), "{error}");
+    }
+
+    /// R1202ac §4: a PNG of 16 bits a channel and 8 192² pixels took 790 MB to decode.
+    #[test]
+    fn a_png_that_decodes_to_more_than_an_underlay_keeps_is_refused_before_it_allocates() {
+        let mut png = Vec::new();
+        let mut encoder = ::png::Encoder::new(&mut png, 8_192, 8_192);
+        encoder.set_color(::png::ColorType::Rgba);
+        encoder.set_depth(::png::BitDepth::Sixteen);
+        let mut writer = encoder.write_header().unwrap();
+        // An empty zlib stream: the size is refused before any pixel is read.
+        writer
+            .write_chunk(
+                ::png::chunk::IDAT,
+                &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01],
+            )
+            .unwrap();
+        drop(writer);
+        let error = RasterImage::decode(&png, &laid_out(RasterFormat::Png, [8_192, 8_192]))
+            .expect_err("512 MiB of 16-bit pixels");
+        assert!(matches!(error, image::ImageError::Limits(_)), "{error}");
+    }
+
+    #[test]
+    fn a_world_file_is_found_whatever_the_case_of_its_extension() {
+        let directory = tempfile::tempdir().unwrap();
+        let image = directory.path().join("ORTO.JPG");
+        std::fs::write(&image, b"").unwrap();
+        std::fs::write(directory.path().join("ORTO.JGW"), b"").unwrap();
+        let found = world_file_of(&image, RasterFormat::Jpeg).expect("ORTO.JGW beside ORTO.JPG");
+        assert!(
+            found
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("jgw")),
+            "{}",
+            found.display()
+        );
+        std::fs::write(directory.path().join("ORTO.wld"), b"").unwrap();
+        std::fs::remove_file(directory.path().join("ORTO.JGW")).unwrap();
+        assert_eq!(
+            world_file_of(&image, RasterFormat::Jpeg),
+            Some(directory.path().join("ORTO.wld"))
+        );
     }
 }

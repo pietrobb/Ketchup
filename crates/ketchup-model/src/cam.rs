@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fmt::Write;
+use std::sync::atomic::AtomicBool;
 
 use crate::cam_gcode::CONTROLLER_NEUTRAL_JSON;
 pub use crate::cam_gcode::{
@@ -571,6 +572,14 @@ pub enum CamPlannerError {
     /// A pocket's lanes meet so many walls and islands that planning them would
     /// take needlessly long, past about a second (R1127-CAM-1).
     PocketTooFine,
+    /// The toolpath would need more than [`MAX_CAM_MOTIONS`] motions (review 2026-12-02
+    /// R1202ac §4 P3: this was the general `InvalidOperations`).
+    TooManyMotions,
+    /// The plan's pockets together would take needlessly long, past a few seconds,
+    /// though each alone is planned (review 2026-12-02 R1202ac-CAM-1300).
+    PlanTooMuchWork,
+    /// Planning was cancelled before it ended.
+    Cancelled,
     /// A blind hole's floor is the drill's point; this drill's is not the floor's: the
     /// operation and the hole's centre ([`place_mm`]).
     DrillPointDoesNotFitFloor {
@@ -615,6 +624,17 @@ impl std::fmt::Display for CamPlannerError {
                 "CAM pocket stepover is so fine for its walls and islands that planning \
                  it would take needlessly long: raise the stepover ratio or split the pocket",
             ),
+            Self::TooManyMotions => write!(
+                formatter,
+                "CAM toolpath would need more than {MAX_CAM_MOTIONS} motions, the most one \
+                 program may hold: raise the pocket's stepover ratio, split the operation or \
+                 plan fewer operations at a time"
+            ),
+            Self::PlanTooMuchWork => formatter.write_str(
+                "CAM plan's pockets together would take needlessly long to plan: raise their \
+                 stepover ratio or plan them in fewer operations at a time",
+            ),
+            Self::Cancelled => formatter.write_str("CAM planning was cancelled"),
             Self::DrillPointDoesNotFitFloor { operation, center } => write!(
                 formatter,
                 "the drill's point does not make the floor of the blind hole of operation \
@@ -943,6 +963,19 @@ impl CamToolpath {
         plan: &CamPlan,
         operations: &[CamOperation],
     ) -> Result<Self, CamPlannerError> {
+        Self::plan_until(snapshot, plan, operations, &AtomicBool::new(false))
+    }
+
+    /// [`Self::plan`] that stops with [`CamPlannerError::Cancelled`] soon after
+    /// `cancelled` is set, its pockets planned within one budget of work for the
+    /// whole plan (review 2026-12-02 R1202ac-CAM-1300: 64 pockets each within its own
+    /// limit took about a minute, and a cancelled plan went on to its end).
+    pub fn plan_until(
+        snapshot: &Snapshot,
+        plan: &CamPlan,
+        operations: &[CamOperation],
+        cancelled: &AtomicBool,
+    ) -> Result<Self, CamPlannerError> {
         plan.validate(snapshot)?;
         if operations.is_empty() || operations.len() > MAX_CAM_OPERATIONS {
             return Err(CamPlannerError::InvalidOperations);
@@ -969,7 +1002,9 @@ impl CamToolpath {
 
         let mut builder = MotionBuilder::new(plan.setup.safe_height_mm);
         let mut planned_operations = Vec::with_capacity(operations.len());
+        let mut work = crate::cam_region::PlanWork::new(cancelled);
         for operation in operations {
+            work.go_on()?;
             let first_motion = builder.motions.len();
             let kind = match operation {
                 CamOperation::Face {
@@ -1194,7 +1229,7 @@ impl CamToolpath {
                     bottom_z_mm,
                     ..
                 } => {
-                    let paths = crate::cam_region::pocket_paths(
+                    let paths = work.pocket_paths(
                         region,
                         plan.tool.diameter_mm * 0.5 + plan.cut_parameters.radial_allowance_mm,
                         plan.tool.diameter_mm * plan.cut_parameters.stepover_ratio,
@@ -1786,7 +1821,7 @@ impl MotionBuilder {
 
     fn ensure_capacity(&self) -> Result<(), CamPlannerError> {
         if self.motions.len() >= MAX_CAM_MOTIONS {
-            Err(CamPlannerError::InvalidOperations)
+            Err(CamPlannerError::TooManyMotions)
         } else {
             Ok(())
         }

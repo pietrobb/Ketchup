@@ -247,6 +247,7 @@ impl LiveBridge {
         // every file it asks about (VRAT-8c).
         let mut replacing = [None, None];
         let mut awaiting = None;
+        let asks = app.client_replace_asks_mark();
         for (existing, sha256) in [target, takeoff.as_path()].into_iter().zip(&mut replacing) {
             if std::fs::symlink_metadata(existing).is_err() {
                 continue;
@@ -266,6 +267,7 @@ impl LiveBridge {
                     awaiting.get_or_insert((asking, existing.to_path_buf()));
                 }
                 Err(declined) => {
+                    app.withdraw_client_replace_asks(asks);
                     return Err(failure(
                         "export_replace_declined",
                         declined.reason_text(),

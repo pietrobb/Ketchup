@@ -16,6 +16,7 @@ use std::sync::{Arc, mpsc};
 use wgpu::util::DeviceExt as _;
 
 pub mod underlay;
+mod vertices;
 
 #[cfg(test)]
 mod picture_queue_tests;
@@ -548,9 +549,8 @@ impl DerivedRenderCache {
         }
         let geometry = Arc::new(RenderGeometry {
             fingerprint: fingerprint.clone(),
-            vertices,
-            indices: source.indices,
-            edge_vertices: source.edge_vertices,
+            index_count: source.indices.len(),
+            vertices: vertices::GeometryVertices::new(vertices, source.edge_vertices),
             picture,
         });
         if !awaiting {
@@ -626,12 +626,12 @@ struct EdgeVertex {
     corner: [f32; 2],
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct RenderGeometry {
     fingerprint: String,
-    vertices: Vec<RenderVertex>,
-    indices: Vec<u32>,
-    edge_vertices: Vec<EdgeVertex>,
+    /// Its vertices drawn in order, three a triangle.
+    index_count: usize,
+    vertices: vertices::GeometryVertices,
     /// The picture the triangles with a picture weight show.
     picture: Option<Arc<RenderPicture>>,
 }
@@ -644,19 +644,27 @@ impl RenderGeometry {
 
     #[must_use]
     pub fn vertex_count(&self) -> usize {
-        self.vertices.len()
+        self.vertices.faces()
     }
 
     #[must_use]
     pub fn index_count(&self) -> usize {
-        self.indices.len()
+        self.index_count
     }
 
     /// The bytes of its face and edge vertex buffers.
     #[cfg(test)]
     pub(crate) fn vertex_bytes_on_gpu(&self) -> u64 {
-        byte_count(self.vertices.len(), RENDER_VERTEX_BYTES)
-            + byte_count(self.edge_vertices.len(), EDGE_VERTEX_BYTES)
+        byte_count(self.vertices.faces(), RENDER_VERTEX_BYTES)
+            + byte_count(self.vertices.edges(), EDGE_VERTEX_BYTES)
+    }
+
+    /// The bytes of the vertices it keeps in memory: none once they are on the GPU.
+    #[cfg(test)]
+    pub(crate) fn cpu_bytes(&self) -> u64 {
+        self.vertices
+            .in_memory(|_, _| self.vertex_bytes_on_gpu())
+            .unwrap_or(0)
     }
 
     /// The blob of the picture its textured triangles show.
@@ -665,20 +673,27 @@ impl RenderGeometry {
         self.picture.as_ref().map(|picture| picture.blob.as_str())
     }
 
-    /// The color each triangle paints over its part's own, in linear RGBA.
-    pub fn triangle_colors(&self) -> impl Iterator<Item = Option<[f32; 4]>> + '_ {
-        self.vertices
-            .iter()
-            .step_by(3)
-            .map(|vertex| (vertex.color[3] > 0.0).then_some(vertex.color))
+    /// The color each triangle paints over its part's own, in linear RGBA; none once
+    /// its vertices are only on the GPU.
+    pub fn triangle_colors(&self) -> impl Iterator<Item = Option<[f32; 4]>> {
+        let colors = self.vertices.in_memory(|faces, _| {
+            let colors = faces.iter().step_by(3);
+            colors
+                .map(|vertex| (vertex.color[3] > 0.0).then_some(vertex.color))
+                .collect::<Vec<_>>()
+        });
+        colors.into_iter().flatten()
     }
 
-    /// Every line drawn with the faces: feature edges and decorations.
-    pub fn edge_segments(&self) -> impl Iterator<Item = [[f32; 3]; 2]> + '_ {
-        self.edge_vertices
-            .iter()
-            .step_by(6)
-            .map(|vertex| [vertex.start, vertex.end])
+    /// Every line drawn with the faces, feature edges and decorations; none once its
+    /// vertices are only on the GPU.
+    pub fn edge_segments(&self) -> impl Iterator<Item = [[f32; 3]; 2]> {
+        let segments = self.vertices.in_memory(|_, edges| {
+            let ends = edges.iter().step_by(6);
+            ends.map(|vertex| [vertex.start, vertex.end])
+                .collect::<Vec<_>>()
+        });
+        segments.into_iter().flatten()
     }
 }
 
@@ -909,13 +924,16 @@ impl InstancedRenderPlan {
         }
     }
 
-    /// This plan with the instances at `transform_overrides` placed there, for
-    /// the live preview of a Move, Rotate or Scale. The geometry stays shared,
-    /// so a preview frame does not rebuild the meshes of the whole document.
+    /// This plan with the instances at `transform_overrides` placed there and one
+    /// more instance of each at `copies`, for the live preview of a Move, Rotate or
+    /// Scale and of Rotate's copy. The geometry stays shared, so a preview frame
+    /// neither rebuilds the meshes of the whole document nor projects a copy's on
+    /// the CPU (review 2026-12-02 R1202ac-MESH-1300).
     #[must_use]
     pub fn with_transform_overrides(
         &self,
         transform_overrides: &BTreeMap<InstancePath, Transform>,
+        copies: &BTreeMap<InstancePath, Transform>,
     ) -> Self {
         let mut plan = self.clone();
         plan.id = next_plan_id();
@@ -925,6 +943,18 @@ impl InstancedRenderPlan {
                     instance.transform = transform_f32(*transform);
                 }
             }
+            let copied = batch
+                .instances
+                .iter()
+                .zip(paths)
+                .filter_map(|(instance, path)| {
+                    copies.get(path).map(|transform| RenderInstance {
+                        transform: transform_f32(*transform),
+                        color: instance.color,
+                    })
+                })
+                .collect::<Vec<_>>();
+            batch.instances.extend(copied);
         }
         plan
     }
@@ -1629,8 +1659,8 @@ struct GpuGeometry {
 
 struct PendingUpload {
     geometry: Arc<RenderGeometry>,
-    faces_written: usize,
-    edges_written: usize,
+    /// Face and edge vertices written so far.
+    written: [usize; 2],
 }
 
 struct PreparedBatch {
@@ -2038,7 +2068,7 @@ impl GpuInstancedRenderer {
         if self.prepared_plan != Some(plan.id) {
             self.upload_plan(device, queue, plan);
         }
-        self.continue_uploads(queue);
+        self.continue_uploads(device, queue);
         if viewport[2] > 0 && viewport[3] > 0 {
             let mut depth_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Ketchup scene depth preparation"),
@@ -2097,34 +2127,28 @@ impl GpuInstancedRenderer {
             if self.geometries.contains_key(&fingerprint) {
                 self.stats.geometry_cache_hits += 1;
             } else {
-                self.geometries.insert(
-                    fingerprint.clone(),
-                    GpuGeometry {
-                        faces: triangle_buffers(
-                            device,
-                            "Ketchup derived geometry vertices",
-                            batch.geometry.vertices.len(),
-                            RENDER_VERTEX_BYTES,
-                        ),
-                        edges: triangle_buffers(
-                            device,
-                            "Ketchup derived geometry edges",
-                            batch.geometry.edge_vertices.len(),
-                            EDGE_VERTEX_BYTES,
-                        ),
-                        picture: batch
-                            .geometry
-                            .picture
-                            .as_ref()
-                            .map(|picture| picture.blob.clone()),
-                        uploading: Some(PendingUpload {
-                            geometry: Arc::clone(&batch.geometry),
-                            faces_written: 0,
-                            edges_written: 0,
-                        }),
-                    },
-                );
-                self.stats.geometry_uploads += 1;
+                // Already written whole on this device by another renderer, it is drawn
+                // from the same buffers; its vertices are no longer in memory.
+                let shared = batch.geometry.vertices.on_gpu(device);
+                let uploading = shared.is_none().then(|| PendingUpload {
+                    geometry: Arc::clone(&batch.geometry),
+                    written: [0, 0],
+                });
+                let (faces, edges) =
+                    shared.unwrap_or_else(|| batch.geometry.vertices.buffers(device));
+                let picture = batch.geometry.picture.as_ref();
+                let gpu = GpuGeometry {
+                    faces,
+                    edges,
+                    picture: picture.map(|picture| picture.blob.clone()),
+                    uploading,
+                };
+                if gpu.uploading.is_some() {
+                    self.stats.geometry_uploads += 1;
+                } else {
+                    self.stats.geometry_cache_hits += 1;
+                }
+                self.geometries.insert(fingerprint.clone(), gpu);
             }
             let first = instances.len() as u32;
             instances.extend_from_slice(&batch.instances);
@@ -2160,7 +2184,7 @@ impl GpuInstancedRenderer {
     }
 
     /// Write the frame's budget of the vertices still missing on the GPU.
-    fn continue_uploads(&mut self, queue: &wgpu::Queue) {
+    fn continue_uploads(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         let mut budget = self.frame_upload_bytes;
         for geometry in self.geometries.values_mut() {
             let GpuGeometry {
@@ -2172,27 +2196,9 @@ impl GpuInstancedRenderer {
             let Some(pending) = uploading else {
                 continue;
             };
-            write_vertices(
-                queue,
-                faces,
-                &pending.geometry.vertices,
-                &mut pending.faces_written,
-                RENDER_VERTEX_BYTES,
-                vertex_bytes,
-                &mut budget,
-            );
-            write_vertices(
-                queue,
-                edges,
-                &pending.geometry.edge_vertices,
-                &mut pending.edges_written,
-                EDGE_VERTEX_BYTES,
-                edge_vertex_bytes,
-                &mut budget,
-            );
-            if pending.faces_written == pending.geometry.vertices.len()
-                && pending.edges_written == pending.geometry.edge_vertices.len()
-            {
+            let vertices = &pending.geometry.vertices;
+            let written = &mut pending.written;
+            if vertices.write((device, queue), faces, edges, written, &mut budget) {
                 *uploading = None;
             }
         }
@@ -2369,32 +2375,6 @@ fn byte_count(count: usize, stride: u64) -> u64 {
     count_u64(count).saturating_mul(stride)
 }
 
-fn vertex_bytes(vertices: &[RenderVertex]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(std::mem::size_of_val(vertices));
-    for vertex in vertices {
-        for value in vertex
-            .position
-            .iter()
-            .chain(&vertex.normal)
-            .chain(&vertex.color)
-            .chain(&vertex.picture)
-        {
-            bytes.extend_from_slice(&value.to_ne_bytes());
-        }
-    }
-    bytes
-}
-
-fn edge_vertex_bytes(vertices: &[EdgeVertex]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(std::mem::size_of_val(vertices));
-    for vertex in vertices {
-        for value in vertex.start.iter().chain(&vertex.end).chain(&vertex.corner) {
-            bytes.extend_from_slice(&value.to_ne_bytes());
-        }
-    }
-    bytes
-}
-
 fn instance_bytes(instances: &[RenderInstance]) -> Vec<u8> {
     instances
         .iter()
@@ -2442,60 +2422,6 @@ fn u32_bytes(values: &[u32]) -> Vec<u8> {
         .iter()
         .flat_map(|value| value.to_ne_bytes())
         .collect()
-}
-
-/// Empty vertex buffers for a triangle list of `count` vertices of `stride` bytes:
-/// whole triangles, no buffer larger than `device` allows, each with its vertex count.
-fn triangle_buffers(
-    device: &wgpu::Device,
-    label: &str,
-    count: usize,
-    stride: u64,
-) -> Vec<(wgpu::Buffer, u32)> {
-    let fitting = usize::try_from(device.limits().max_buffer_size / stride).unwrap_or(usize::MAX);
-    let per_buffer = (fitting / 3 * 3).max(3);
-    (0..count)
-        .step_by(per_buffer)
-        .map(|first| {
-            let vertices = per_buffer.min(count - first);
-            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: byte_count(vertices, stride),
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            (buffer, u32::try_from(vertices).unwrap_or(u32::MAX))
-        })
-        .collect()
-}
-
-/// Write `vertices` past the `written` first into `buffers` (as [`triangle_buffers`]
-/// made them), as many as `budget` bytes allow, taking those bytes from it.
-fn write_vertices<T>(
-    queue: &wgpu::Queue,
-    buffers: &[(wgpu::Buffer, u32)],
-    vertices: &[T],
-    written: &mut usize,
-    stride: u64,
-    bytes: fn(&[T]) -> Vec<u8>,
-    budget: &mut u64,
-) {
-    let mut first = 0;
-    for (buffer, count) in buffers {
-        let end = first + usize::try_from(*count).unwrap_or(usize::MAX);
-        while *written < end {
-            let affordable = usize::try_from(*budget / stride).unwrap_or(usize::MAX);
-            if affordable == 0 {
-                return;
-            }
-            let take = affordable.min(end - *written);
-            let offset = byte_count(*written - first, stride);
-            queue.write_buffer(buffer, offset, &bytes(&vertices[*written..*written + take]));
-            *written += take;
-            *budget -= byte_count(take, stride);
-        }
-        first = end;
-    }
 }
 
 const INSTANCED_SHADER: &str = r#"

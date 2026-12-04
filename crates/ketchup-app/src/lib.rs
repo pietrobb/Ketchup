@@ -89,8 +89,8 @@ use ketchup_model::graph::{EvaluationStatus, EvaluatorNodeKind, sha256_bytes};
 use ketchup_model::import::{
     DxfImportOptions, IgesXdeImportEvidence, ImportDiagnosticSeverity, ImportFormat,
     ImportLengthUnit, ImportUnitAuthority, ImportUnitDecision, ParsedDxf, ParsedSketchupScene,
-    ParsedStlMesh, StepXdeImportEvidence, inspect_dxf, parse_stl, plan_dxf_import,
-    plan_iges_xde_import, plan_parsed_stl_import, plan_step_xde_import,
+    ParsedStlMesh, StepXdeImportEvidence, inspect_dxf, plan_dxf_import, plan_iges_xde_import,
+    plan_parsed_stl_import, plan_step_xde_import,
 };
 #[cfg(test)]
 use ketchup_model::import::{
@@ -1134,12 +1134,12 @@ enum EditContext {
     },
 }
 
-/// Feature edges of one body, kept between frames.
-///
-/// `identity` names the geometry the edges were derived from, so a recomputed
-/// body invalidates them without a document-wide cache flush.
+/// Feature edges of one body, kept between frames. `identity` names the geometry
+/// they were derived from, so a recomputed body invalidates them without a
+/// document-wide cache flush; a mesh's is its feature, held so it cannot change.
 struct OverlayEdges {
     identity: String,
+    mesh: Option<Arc<ketchup_model::document::Feature>>,
     edges: Arc<Vec<([u32; 2], Vec<u32>)>>,
 }
 

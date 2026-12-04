@@ -6,9 +6,12 @@
 //! proposal on a thread too (1.3 s); the window then only takes its revision,
 //! and a saved model's work-recovery checkpoint of it is written on a thread.
 
+use crate::import_source::read_import_source_until;
 use crate::*;
 use ketchup_model::document::{ProposalCommitError, ProposalStage, StagedProposalCommit};
+use ketchup_model::import::{StlImportError, parse_stl_until};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 /// The review of an STL file, or why it could not be prepared.
@@ -20,11 +23,24 @@ pub(crate) fn review_stl_source(
     snapshot: &Snapshot,
     source: ImportSourcePlan<ImportLengthUnit>,
 ) -> StlReview {
+    review_stl_source_until(snapshot, source, &AtomicBool::new(false))
+}
+
+/// [`review_stl_source`] that stops soon after `cancelled` is set.
+fn review_stl_source_until(
+    snapshot: &Snapshot,
+    source: ImportSourcePlan<ImportLengthUnit>,
+    cancelled: &AtomicBool,
+) -> StlReview {
     let units = ImportUnitDecision::new(source.unit, ImportUnitAuthority::UserDeclared);
-    let review =
-        bounded_parser::run_bounded_parser(source.format, || parse_stl(&source.source, units))
-            .map_err(|error| source.failed(error))?
-            .map_err(|error| source.failed(error))?;
+    let review = bounded_parser::run_bounded_parser(source.format, || {
+        parse_stl_until(&source.source, units, cancelled)
+    })
+    .map_err(|error| source.failed(error))?
+    .map_err(|error| source.failed(error))?;
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(source.failed(StlImportError::Cancelled));
+    }
     review_parsed_stl(snapshot, source, review)
 }
 
@@ -97,6 +113,9 @@ pub(crate) struct StlImportTask {
     pending: Arc<PendingStlImport>,
     /// The document or edit context changed since Import: the review is stale.
     pub(super) invalidated: bool,
+    /// How often the Import was verified again because the document changed
+    /// under it without the review going stale.
+    pub(super) restaged: u32,
     receiver: Receiver<Result<StagedProposalCommit, ImportError>>,
 }
 
@@ -108,6 +127,15 @@ pub(crate) struct StlReviewTask {
     document: DocumentId,
     revision: u64,
     receiver: Receiver<StlReview>,
+    /// Set when the task is dropped, cancelled or replaced: the thread stops reading and
+    /// parsing and lets the memory go (review 2026-12-02 R1202ac-STL-1300).
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Drop for StlReviewTask {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
 }
 
 impl KetchupApp {
@@ -115,8 +143,8 @@ impl KetchupApp {
     /// the window shows it, else here.
     pub(crate) fn start_stl_import_review(&mut self, path: PathBuf) {
         let snapshot = self.document.current();
-        let review = move |path: &Path| -> StlReview {
-            let source = read_import_source(ImportFormat::Stl, path)?;
+        let review = move |path: &Path, cancelled: &AtomicBool| -> StlReview {
+            let source = read_import_source_until(ImportFormat::Stl, path, cancelled)?;
             let source = ImportSourcePlan::seal(
                 ImportFormat::Stl,
                 path.to_owned(),
@@ -124,12 +152,12 @@ impl KetchupApp {
                 ImportLengthUnit::Millimetre,
                 &snapshot,
             );
-            review_stl_source(&snapshot, source)
+            review_stl_source_until(&snapshot, source, cancelled)
         };
         match self.file.activity.context.clone() {
             Some(context) => self.queue_stl_review(path, false, &context, review),
             None => {
-                let review = review(&path);
+                let review = review(&path, &AtomicBool::new(false));
                 self.open_stl_review(path, review, true);
             }
         }
@@ -140,11 +168,13 @@ impl KetchupApp {
     pub(crate) fn start_stl_unit_review(&mut self, source: ImportSourcePlan<ImportLengthUnit>) {
         let snapshot = self.document.current();
         let path = source.path.clone();
-        let review = move |_: &Path| review_stl_source(&snapshot, source);
+        let review = move |_: &Path, cancelled: &AtomicBool| {
+            review_stl_source_until(&snapshot, source, cancelled)
+        };
         match self.file.activity.context.clone() {
             Some(context) => self.queue_stl_review(path, true, &context, review),
             None => {
-                let review = review(&path);
+                let review = review(&path, &AtomicBool::new(false));
                 self.replace_stl_review(review, true);
             }
         }
@@ -156,22 +186,26 @@ impl KetchupApp {
         path: PathBuf,
         unit_change: bool,
         context: &egui::Context,
-        review: impl FnOnce(&Path) -> StlReview + Send + 'static,
+        review: impl FnOnce(&Path, &AtomicBool) -> StlReview + Send + 'static,
     ) {
         let snapshot = self.document.current();
         let (sender, receiver) = channel();
-        let (thread_path, repaint) = (path.clone(), context.clone());
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (thread_path, repaint, thread_cancelled) =
+            (path.clone(), context.clone(), Arc::clone(&cancelled));
         std::thread::spawn(move || {
-            if sender.send(review(&thread_path)).is_ok() {
+            if sender.send(review(&thread_path, &thread_cancelled)).is_ok() {
                 repaint.request_repaint();
             }
         });
+        // A review still being prepared is dropped here, and so cancelled.
         self.file.activity.stl_reviewing = Some(StlReviewTask {
             path,
             unit_change,
             document: snapshot.document_id(),
             revision: snapshot.revision_id(),
             receiver,
+            cancelled,
         });
     }
 
@@ -197,14 +231,14 @@ impl KetchupApp {
         if task.unit_change {
             self.replace_stl_review(review, current);
         } else {
-            self.open_stl_review(task.path, review, current);
+            self.open_stl_review(task.path.clone(), review, current);
         }
         context.request_repaint();
     }
 
     /// Stops preparing an STL review; an open review keeps its unit.
     pub(super) fn cancel_stl_review(&mut self) {
-        // The thread ends on its own; its result has nowhere to go.
+        // Dropping the task tells its thread to stop.
         self.file.activity.stl_reviewing = None;
     }
 
@@ -232,6 +266,18 @@ impl KetchupApp {
     /// Imports the reviewed STL: verified and built on a thread while the
     /// window shows it, else here.
     pub(crate) fn start_stl_import(&mut self, pending: PendingStlImport) {
+        let context = self.file.activity.context.clone();
+        self.verify_stl_import(Arc::new(pending), context, 0);
+    }
+
+    /// Verifies and builds `pending` on a thread that repaints `context`, else
+    /// here; `restaged` counts the earlier attempts the document outran.
+    fn verify_stl_import(
+        &mut self,
+        pending: Arc<PendingStlImport>,
+        context: Option<egui::Context>,
+        restaged: u32,
+    ) {
         let threaded = !pending.invalidated
             && pending.review_error.is_none()
             // A program following the batch extends it: that commit stays here.
@@ -239,15 +285,13 @@ impl KetchupApp {
                 self.plan_underlay_program_update(pending.plan.proposal.batch()),
                 Ok(None)
             );
-        let context = self.file.activity.context.clone().filter(|_| threaded);
-        let Some(context) = context else {
+        let Some(context) = context.filter(|_| threaded) else {
             if let Err(error) = self.import_stl_from(&pending) {
                 // The import has shown the refusal; logged with its cause (TST-140).
                 ketchup_rejection::log!("STL import refused: {error}");
             }
             return;
         };
-        let pending = Arc::new(pending);
         let stage = self.document.proposal_stage();
         let (sender, receiver) = channel();
         let thread_pending = Arc::clone(&pending);
@@ -262,6 +306,7 @@ impl KetchupApp {
         self.file.activity.stl_importing = Some(StlImportTask {
             pending,
             invalidated: false,
+            restaged,
             receiver,
         });
     }
@@ -291,11 +336,12 @@ impl KetchupApp {
             }) {
                 Ok(_) => Ok(()),
                 // The document changed without the review going stale (an exact
-                // result came in): commit here, verified against it as it is now.
+                // result came in): verified again against it as it is now, on a
+                // thread too; here it froze the window as long as the first
+                // time (review R1202ac §4).
                 Err(WorkRecoveryMutationError::Mutation(ProposalCommitError::Stale(_))) => {
-                    if let Err(error) = self.import_stl_from(&task.pending) {
-                        ketchup_rejection::log!("STL import refused: {error}");
-                    }
+                    let pending = Arc::clone(&task.pending);
+                    self.verify_stl_import(pending, Some(context.clone()), task.restaged + 1);
                     return;
                 }
                 Err(error) => Err(source.failed(error)),

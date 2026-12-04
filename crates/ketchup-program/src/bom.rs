@@ -174,7 +174,7 @@ pub fn bom(model: &ProgramModel) -> Bom {
                 .bought_item()
                 .is_none_or(|item| items.insert((designation.to_owned(), item.to_owned())));
             let row = bought(&mut hardware, designation, attributes);
-            // `purchased(qty=)` writes a whole number of at least 1.
+            // `purchased(qty=)` writes a whole number from 1 to 2³¹ - 1.
             let pieces = part
                 .attributes
                 .get("quantity")

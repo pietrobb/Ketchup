@@ -132,7 +132,8 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "scope": "program_parts_and_requested_exact_pairs"
         },
         "joints_and_holes": {
-            "state": "checked", "method": "declared_geometry_rules",
+            "state": if report.checks_pending() { "pending" } else { "checked" },
+            "method": "declared_geometry_rules",
             "joints": model.joints.len(), "holes": holes,
             "scope": "declared_joints_and_machining_only",
             "exact_manufacturing_verification": "not_evaluated"

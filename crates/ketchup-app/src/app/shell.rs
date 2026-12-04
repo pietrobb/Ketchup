@@ -517,6 +517,7 @@ impl KetchupApp {
             definition_id,
             OverlayEdges {
                 identity: identity.to_owned(),
+                mesh: None,
                 edges: Arc::clone(&edges),
             },
         );

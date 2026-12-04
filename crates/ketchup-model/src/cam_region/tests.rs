@@ -33,9 +33,16 @@ fn a_pocket_whose_lanes_pass_the_motion_cap_is_refused_while_they_are_joined() {
     let refused = pocket_paths(&region, 1.0, 0.01);
     assert_eq!(
         refused.as_ref().map(Vec::len).err(),
-        Some(&CamPlannerError::InvalidOperations),
+        Some(&CamPlannerError::TooManyMotions),
         "{} paths under a cap of {MAX_CAM_MOTIONS} motions",
         refused.as_ref().map_or(0, Vec::len)
+    );
+    // Review 2026-12-02 R1202ac §4 P3: the refusal is its own, with the cap and what to
+    // change, not the general one for malformed operations.
+    let message = CamPlannerError::TooManyMotions.to_string();
+    assert!(
+        message.contains(&MAX_CAM_MOTIONS.to_string()) && message.contains("stepover"),
+        "{message}"
     );
 }
 
@@ -73,7 +80,7 @@ fn a_pocket_whose_cuts_pass_the_motion_cap_is_refused_before_its_lanes_are_joine
     assert!(
         matches!(
             refused,
-            Err(CamPlannerError::InvalidOperations | CamPlannerError::PocketTooFine)
+            Err(CamPlannerError::TooManyMotions | CamPlannerError::PocketTooFine)
         ),
         "{:?}",
         refused.map(|paths| paths.len())
@@ -91,7 +98,7 @@ fn perf_a_pocket_whose_cuts_pass_the_motion_cap_is_refused_within_half_a_second(
     let elapsed = started.elapsed();
     assert!(refused.is_err());
     assert!(
-        elapsed < std::time::Duration::from_millis(500),
+        elapsed < ketchup_test_env::perf_budget(std::time::Duration::from_millis(500)),
         "refused after {elapsed:.2?}"
     );
 }
@@ -113,28 +120,48 @@ fn two_tall_islands() -> CamRegion2d {
 #[test]
 fn a_pocket_is_refused_once_its_lanes_and_links_pass_the_work_limit() {
     let region = two_tall_islands();
-    let mut counted = PocketWork {
-        used: 0,
-        limit: usize::MAX,
-    };
+    let mut counted = PocketWork::new(usize::MAX);
     let planned = pocket_paths_within(&region, 1.0, 1.0, &mut counted);
     assert!(planned.is_ok());
     assert_eq!(pocket_paths(&region, 1.0, 1.0), planned);
-    let mut just_enough = PocketWork {
-        used: 0,
-        limit: counted.used,
-    };
+    let mut just_enough = PocketWork::new(counted.used);
     assert_eq!(
         pocket_paths_within(&region, 1.0, 1.0, &mut just_enough),
         planned
     );
-    let mut one_short = PocketWork {
-        used: 0,
-        limit: counted.used - 1,
-    };
+    let mut one_short = PocketWork::new(counted.used - 1);
     assert_eq!(
         pocket_paths_within(&region, 1.0, 1.0, &mut one_short),
         Err(CamPlannerError::PocketTooFine)
+    );
+}
+
+/// Review 2026-12-02 R1202ac-CAM-1300: a plan's pockets share one budget of work. With
+/// what is left for two and a half of the same pocket, two are planned and the third is
+/// refused as too much for the plan, not as too fine; and a cancelled plan stops.
+#[test]
+fn a_plans_pockets_share_one_work_limit_and_a_cancelled_plan_stops() {
+    let region = two_tall_islands();
+    let mut counted = PocketWork::new(usize::MAX);
+    let planned = pocket_paths_within(&region, 1.0, 1.0, &mut counted);
+    let never = AtomicBool::new(false);
+    let mut plan = PlanWork::new(&never);
+    plan.left = counted.used * 5 / 2;
+    for _ in 0..2 {
+        assert_eq!(plan.pocket_paths(&region, 1.0, 1.0), planned);
+    }
+    assert_eq!(
+        plan.pocket_paths(&region, 1.0, 1.0),
+        Err(CamPlannerError::PlanTooMuchWork)
+    );
+    assert_eq!(PlanWork::new(&never).left, MAX_PLAN_WORK);
+
+    let cancelled = AtomicBool::new(true);
+    let mut plan = PlanWork::new(&cancelled);
+    assert_eq!(plan.go_on(), Err(CamPlannerError::Cancelled));
+    assert_eq!(
+        plan.pocket_paths(&region, 1.0, 1.0),
+        Err(CamPlannerError::Cancelled)
     );
 }
 
@@ -144,10 +171,7 @@ fn a_pocket_is_refused_once_its_lanes_and_links_pass_the_work_limit() {
 #[test]
 fn a_plate_of_121_holes_at_a_tenth_of_the_cutter_is_planned_within_half_the_work_limit() {
     let plate = plate_of_121_holes();
-    let mut work = PocketWork {
-        used: 0,
-        limit: usize::MAX,
-    };
+    let mut work = PocketWork::new(usize::MAX);
     let planned = pocket_paths_within(&plate, 3.0, 0.6, &mut work);
     assert!(planned.is_ok());
     assert!(
@@ -193,10 +217,7 @@ fn perf_the_slowest_pocket_planned_within_the_work_limit_takes_under_a_second() 
         .expect("the finest stepover passes the work limit");
     assert!(refused_at > 0, "the coarsest stepover is planned");
     let slowest = stepovers[refused_at - 1];
-    let mut work = PocketWork {
-        used: 0,
-        limit: MAX_POCKET_WORK,
-    };
+    let mut work = PocketWork::new(MAX_POCKET_WORK);
     let (planned, elapsed) = timed(|| pocket_paths_within(&plate, 3.0, slowest, &mut work));
     assert!(planned.is_ok());
     assert!(
@@ -222,14 +243,48 @@ fn perf_the_slowest_pocket_planned_within_the_work_limit_takes_under_a_second() 
 /// alone pass the work limit, so it is refused before any is joined.
 #[test]
 fn a_pocket_whose_spans_pass_the_work_limit_is_refused_before_they_are_joined() {
-    let mut work = PocketWork {
-        used: 0,
-        limit: MAX_POCKET_WORK,
-    };
+    let mut work = PocketWork::new(MAX_POCKET_WORK);
     let refused = pocket_paths_within(&plate_of_121_holes(), 3.0, 0.1, &mut work);
     assert_eq!(refused, Err(CamPlannerError::PocketTooFine));
     // Refused while joining, the work would have passed the limit.
     assert!(work.used <= MAX_POCKET_WORK, "used {}", work.used);
+}
+
+/// Review 2026-12-02 R1202ac §4 P3: #273 was guarded only by an ignored perf test. The
+/// plate's estimated cuts pass the motion cap, so it is refused before any lane is built,
+/// with no work charged.
+#[test]
+fn a_pocket_whose_estimated_cuts_pass_the_motion_cap_charges_no_work() {
+    let mut work = PocketWork::new(usize::MAX);
+    let refused = pocket_paths_within(&plate_of_121_holes(), 3.0, 0.06, &mut work);
+    assert_eq!(refused, Err(CamPlannerError::TooManyMotions));
+    assert_eq!(work.used, 0);
+}
+
+/// Review 2026-12-02 R1202ac §4 P3: #269's own test passed without it, refused by the
+/// estimate or the work limit instead. One tall island at 0.01 mm: its estimated cuts are
+/// under the motion cap, but each lane beside it has two spans, so the spans pass the cap
+/// while the lanes are built, before any is joined: less work than building them all.
+#[test]
+fn a_pocket_whose_spans_pass_the_motion_cap_is_refused_before_all_its_lanes_are_built() {
+    let region = CamRegion2d {
+        outer: rectangle([[0.0, 0.0], [400.0, 400.0]], false),
+        islands: vec![rectangle([[120.0, 20.0], [140.0, 380.0]], true)],
+    };
+    let (clearance, stepover) = (1.0, 0.01);
+    let boundaries = pocket_boundaries(&region, clearance + stepover * LANE_WALL_GAP_STEPOVERS)
+        .expect("the lanes' boundaries");
+    assert!(fewest_pocket_cuts(&boundaries, stepover) * 2 <= MAX_CAM_MOTIONS);
+    let [minimum, maximum] = loop_bounds(&boundaries[..1]);
+    let lanes = crate::whole_count(((maximum[1] - minimum[1]) / stepover).ceil());
+    let mut work = PocketWork::new(usize::MAX);
+    let refused = pocket_paths_within(&region, clearance, stepover, &mut work);
+    assert_eq!(refused, Err(CamPlannerError::TooManyMotions));
+    assert!(
+        work.used < (lanes + 1) * segment_count(&boundaries),
+        "used {} for {lanes} lanes",
+        work.used
+    );
 }
 
 /// The same refusal within 0.5 s in release (0.09 s measured).
@@ -257,10 +312,10 @@ fn perf_a_pocket_whose_estimated_cuts_pass_the_motion_cap_is_refused_before_any_
     let elapsed = started.elapsed();
     assert_eq!(
         refused.as_ref().map(Vec::len).err(),
-        Some(&CamPlannerError::InvalidOperations)
+        Some(&CamPlannerError::TooManyMotions)
     );
     assert!(
-        elapsed < std::time::Duration::from_millis(50),
+        elapsed < ketchup_test_env::perf_budget(std::time::Duration::from_millis(50)),
         "refused after {elapsed:.2?}"
     );
 }

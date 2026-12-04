@@ -2578,6 +2578,7 @@ name = "ketchup-pdm"
 version = "0.4.1-dev"
 dependencies = [
  "ketchup-model",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",

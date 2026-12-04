@@ -207,6 +207,7 @@ std::uint32_t count_subshapes(const TopoDS_Shape& shape, TopAbs_ShapeEnum kind);
 std::uint32_t free_edge_count(const TopoDS_Shape& shape);
 std::uint32_t open_solid_edges(const TopoDS_Shape& shape);
 TopoDS_Shape sewn(const TopoDS_Shape& shape, std::uint32_t& joined);
+std::string repaired_closeness(const TopoDS_Shape& repaired);
 TopoDS_Shape repaired_shape(const TopoDS_Shape& shape, const std::string& defect,
                             std::string (*defect_of)(const TopoDS_Shape&), std::string& repair,
                             std::string& still);

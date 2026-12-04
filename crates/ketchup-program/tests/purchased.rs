@@ -138,3 +138,21 @@ fn purchased_checks_what_the_part_is_ordered_by() {
     let message = error("purchased(\"h\", \"h.step\", \"1\", \"Hettich\", qty = 0)\n");
     assert!(message.contains("qty must be"), "{message}");
 }
+
+/// R1126ac §3: `qty=10**31` was 1 in the hardware list without a word, and two
+/// of 2⁶³ overflowed the sum. A count is bounded as a joint's `hardware=` count is.
+#[test]
+fn a_quantity_beyond_a_count_is_refused_and_the_largest_two_add_up() {
+    for qty in ["10000000000000000000000000000000", "2147483648"] {
+        let message = error(&format!(
+            "purchased(\"h\", \"h.step\", \"1\", \"Hettich\", qty = {qty})\n"
+        ));
+        assert!(message.contains("qty must be"), "{qty}: {message}");
+    }
+    let model = model(
+        "for i in range(2):\n\
+         \x20   purchased(\"h %d\" % i, \"h.step\", \"1\", \"Hettich\", qty = 2147483647)\n",
+    );
+    let bom = bom(&model);
+    assert_eq!(bom.hardware[0].count, 2 * 2_147_483_647);
+}

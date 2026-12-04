@@ -140,8 +140,9 @@ impl SourceDocument {
         #[cfg(test)]
         PARTS_BUILT.with(|built| built.set(built.get() + 1));
         Ok(read.document.part(part_index).map(|output| {
-            // Its native shape is the document's own, kept with it anyway.
-            let bytes = output.evidence_bytes();
+            // Its native shape is the document's own, kept with it anyway,
+            // unless a repair made it a new one.
+            let bytes = output.part_retained_bytes();
             let output = Rc::new(output);
             read.parts.insert(key, Rc::clone(&output), bytes);
             output
