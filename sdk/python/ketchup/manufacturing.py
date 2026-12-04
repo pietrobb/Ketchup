@@ -155,8 +155,8 @@ def _validate_job(job):
                        for d in dims)):
             raise ManufacturingError("dimensions_mm must contain positive finite length, width, thickness")
         _validate_setups(part, program_codes)
-        edges = part.get("edges")
-        if edges is not None:
+        if "edges" in part:
+            edges = part["edges"]
             if not isinstance(edges, dict) or not set(edges) <= set(EDGE_SIDES):
                 raise ManufacturingError("part edges must map front/back/left/right to an edge key")
             for side, key in edges.items():

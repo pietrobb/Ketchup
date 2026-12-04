@@ -2584,6 +2584,8 @@ impl KetchupApp {
             && !self.view.contains(ViewFlag::Wireframe)
             && !self.view.contains(ViewFlag::Monochrome)
             && !self.view.contains(ViewFlag::HiddenLine);
+        self.refresh_interaction_projection_cache(&snapshot);
+        let mesh_copies = self.gpu_mesh_copies(&rotate_copies, use_wgpu_scene);
         let scene_plan = if use_wgpu_scene {
             let plan = match self.render.plan.as_ref() {
                 Some(plan)
@@ -2596,16 +2598,11 @@ impl KetchupApp {
                 }
                 _ => self.rebuild_render_plan(&snapshot),
             };
-            Some(if move_transform_overrides.is_empty() {
-                plan
-            } else {
-                self.render
-                    .moved_plan(&plan, move_transform_overrides.clone())
-            })
+            let placements = (move_transform_overrides.clone(), mesh_copies);
+            Some(self.render.moved_plan(&plan, placements))
         } else {
             None
         };
-        self.refresh_interaction_projection_cache(&snapshot);
         let interaction_projection_cache = self.hover.projection_cache.borrow();
         let exact_projection = &interaction_projection_cache
             .as_ref()
@@ -3175,8 +3172,9 @@ impl KetchupApp {
                         .painted_hover_target()
                         .is_some_and(|hovered| hovered.instance_path == occurrence.instance_path)
                     || out_of_context);
-            let needs_cpu_fill = !use_wgpu_scene || copy_transform.is_some();
-            if use_wgpu_scene && !needs_cpu_overlay && !needs_cpu_fill {
+            // The GPU scene draws a copy as one more instance of the mesh.
+            let needs_cpu_fill = !use_wgpu_scene;
+            if use_wgpu_scene && (!needs_cpu_overlay || copy_transform.is_some()) {
                 continue;
             }
             let Some(mesh) = definition_mesh_body(snapshot, occurrence.body.definition_id) else {
@@ -4655,7 +4653,7 @@ struct ViewportProjectionFrame<'a> {
 
 /// The projected viewport scene of one frame, faces sorted back to front.
 pub(crate) struct ProjectedViewportScene {
-    scene_plan: Option<Arc<InstancedRenderPlan>>,
+    pub(crate) scene_plan: Option<Arc<InstancedRenderPlan>>,
     viewport_boxes: Vec<RenderBox>,
     faces: Vec<ProjectedFace>,
     pub(crate) feedback_faces: Vec<ProjectedFace>,

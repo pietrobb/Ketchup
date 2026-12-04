@@ -130,6 +130,49 @@ fn a_large_mesh_s_overlay_is_painted_once_another_thread_worked_it_out() {
     assert_eq!(builds(&app), before, "the frames worked none of it out");
 }
 
+/// R1202ac-MESH-1300: Rotate's copy of a mesh body is previewed as one more GPU
+/// instance of its geometry, not projected on the CPU in the frame. Projected, the
+/// copy of a 10M-triangle scan took seconds of every pointer move.
+#[test]
+fn rotate_s_copy_of_a_mesh_is_one_more_gpu_instance_not_projected_in_the_frame() {
+    let mut app = app_with_imported_sphere();
+    app.enable_headless_instanced_scene();
+    let snapshot = app.document.current();
+    let path = InstancePath::root(snapshot.occurrences().next().unwrap().id());
+    app.select_from_outliner(path.clone(), false);
+    // The selected mesh's own overlay, kept for the frames below.
+    app.project_viewport_scene(VIEWPORT, false);
+    let occurrence_paths = app.selected_instance_paths();
+    let drag = RotateDrag {
+        source_document_id: snapshot.document_id(),
+        source_revision: snapshot.revision_id(),
+        selection: app.selected_move_reference().unwrap(),
+        centre_mm: app
+            .rotation_centre_for(&|candidate| occurrence_paths.contains(candidate))
+            .unwrap(),
+        occurrence_paths,
+        group_id: None,
+        axis: Axis::Z,
+        reference_mm: None,
+        angle_degrees: 90.0,
+        copy: true,
+    };
+    app.set_rotate_session(ToolSessionPhase::Anchor, drag);
+    let copy = app.rotation_preview_transforms(true)[&path];
+    let before = builds(&app);
+
+    let scene = app.project_viewport_scene(VIEWPORT, false);
+    assert_eq!(builds(&app), before, "no frame projects the copy");
+    let plan = scene.scene_plan.expect("the GPU scene draws the mesh");
+    let instances = &plan.batches()[0].instances;
+    assert_eq!(instances.len(), 2, "the mesh and its copy");
+    assert_eq!(
+        instances[1].transform,
+        copy.matrix().map(|value| value as f32)
+    );
+    assert_eq!(instances[1].color, instances[0].color);
+}
+
 /// A large mesh's render geometry is built on another thread: the viewport's
 /// plan leaves it out until then and afterwards draws the geometry built at
 /// once, which an edit elsewhere keeps. Built in the frame, a 2.6M-triangle

@@ -509,29 +509,39 @@ pub(crate) struct RenderState {
 /// An underlay's blob by its SHA-256 and the layer count it is decoded with.
 pub(crate) type DecodedBlobKey = ([u8; 32], usize);
 
+/// The placements of a preview: the instances moved, and those copied to a place.
+pub(crate) type Placements = (
+    BTreeMap<InstancePath, Transform>,
+    BTreeMap<InstancePath, Transform>,
+);
+
 pub(crate) type MovedPlan = (
     Arc<InstancedRenderPlan>,
-    BTreeMap<InstancePath, Transform>,
+    Placements,
     Arc<InstancedRenderPlan>,
 );
 
 impl RenderState {
-    /// `plan` with a Move/Rotate/Scale preview's instances placed. A frame
-    /// whose placements did not change (the camera turned, the pointer
-    /// rested) gets the same plan back, so the GPU keeps its upload.
+    /// `plan` with a Move/Rotate/Scale preview's instances placed and Rotate's
+    /// copies added; `plan` itself without either. A frame whose placements did not
+    /// change (the camera turned, the pointer rested) gets the same plan back, so the
+    /// GPU keeps its upload.
     pub(crate) fn moved_plan(
         &mut self,
         plan: &Arc<InstancedRenderPlan>,
-        overrides: BTreeMap<InstancePath, Transform>,
+        placements: Placements,
     ) -> Arc<InstancedRenderPlan> {
+        if placements.0.is_empty() && placements.1.is_empty() {
+            return Arc::clone(plan);
+        }
         if let Some((base, placed, moved)) = &self.moved_plan
             && Arc::ptr_eq(base, plan)
-            && *placed == overrides
+            && *placed == placements
         {
             return Arc::clone(moved);
         }
-        let moved = Arc::new(plan.with_transform_overrides(&overrides));
-        self.moved_plan = Some((Arc::clone(plan), overrides, Arc::clone(&moved)));
+        let moved = Arc::new(plan.with_transform_overrides(&placements.0, &placements.1));
+        self.moved_plan = Some((Arc::clone(plan), placements, Arc::clone(&moved)));
         moved
     }
 }

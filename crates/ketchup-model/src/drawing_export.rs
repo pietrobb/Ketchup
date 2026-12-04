@@ -1556,13 +1556,30 @@ fn number(value: f64) -> String {
     output
 }
 
-fn xml_escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+/// `value` as XML text or attribute: the five markup characters escaped, and each
+/// character XML 1.0 does not allow (a control character such as `\x01`, U+FFFE) as
+/// U+FFFD, which a reader shows; written as it was, it made the whole SVG unreadable
+/// (R1202ac §4).
+#[must_use]
+pub fn xml_escape(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&apos;"),
+            '\u{9}'
+            | '\u{A}'
+            | '\u{D}'
+            | '\u{20}'..='\u{D7FF}'
+            | '\u{E000}'..='\u{FFFD}'
+            | '\u{10000}'..='\u{10FFFF}' => escaped.push(character),
+            _ => escaped.push(char::REPLACEMENT_CHARACTER),
+        }
+    }
+    escaped
 }
 
 /// A string of the R12 file as [`crate::r12_text`] writes it. A character
@@ -1607,6 +1624,18 @@ fn pdf_comment(value: &str) -> String {
             character => format!("U+{:04X}", character as u32),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod xml_escape_tests {
+    /// R1202ac §4: a control character in a part's name made the Shaper SVG unreadable.
+    #[test]
+    fn a_character_xml_does_not_allow_becomes_the_replacement_character() {
+        assert_eq!(
+            super::xml_escape("a\u{1}b\u{FFFE}<&>\"'\tč😀"),
+            "a\u{FFFD}b\u{FFFD}&lt;&amp;&gt;&quot;&apos;\tč😀"
+        );
+    }
 }
 
 #[cfg(test)]
