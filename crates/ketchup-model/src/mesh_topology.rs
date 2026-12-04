@@ -500,9 +500,15 @@ mod tests {
         );
         let ball = ([10.0; 3], 10.0, false);
         let (vertices, triangles) = cubes(&[block, cavity, ball]);
-        assert_eq!(inverted_free_shell(&vertices, &triangles), ShellCheck::Sound);
+        assert_eq!(
+            inverted_free_shell(&vertices, &triangles),
+            ShellCheck::Sound
+        );
         let (vertices, triangles) = cubes(&[block, cavity, ball, ([12.0; 3], 6.0, true)]);
-        assert_eq!(inverted_free_shell(&vertices, &triangles), ShellCheck::Sound);
+        assert_eq!(
+            inverted_free_shell(&vertices, &triangles),
+            ShellCheck::Sound
+        );
     }
 
     /// Telling where shells wound inwards lie is bounded: a block holding as many cavities
