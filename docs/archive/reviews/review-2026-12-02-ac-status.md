@@ -39,7 +39,7 @@ zlúčenie), **ponechané** (s dôvodom).
 | STEP: opravený diel bez značky pre výrobu a statiku | PR otvorený | #331 | Telo importovaného dielu nesie, čo import opravil (`repairs`, formát 124); `not_made.txt` balíka pre dielňu a kontroly pre AI (`repaired_parts`) taký diel menujú. |
 | STEP: pevná tolerancia opravy | ponechané | — | Tolerancia šitia ostáva 0,01 mm. Je to hranica, po ktorú Kečup diel ešte považuje za nakreslený zdrojom; správa po #321 uvádza skutočnú medzeru a po #331 diel nesie značku opravy. Tolerancia podľa veľkosti dielu by menila, ktoré súbory sa prijmú, bez testu, ktorý by bez nej padol. |
 | Rozpočet ponechaných dielov počíta len bajty dôkazov (S) | PR otvorený | #330 | Opravený diel sa účtuje aj s natívnym tvarom (`part_retained_bytes`); šitá kocka z testu predtým 5 351 B, teraz 130 279 B. Diel prečítaný ako nakreslený len dôkazy, ako predtým. |
-| Limit STEP na požiadavku prekročiteľný o 256 MiB | PR otvorený | #322 | Čítanie je obmedzené na to, čo z limitu požiadavky zostáva; súbor, ktorý medzitým narástol, sa odmietne. |
+| Limit STEP na požiadavku prekročiteľný o 256 MiB | opravené | #322 | Čítanie je obmedzené na to, čo z limitu požiadavky zostáva; súbor, ktorý medzitým narástol, sa odmietne. |
 | Posuvné kovanie ako upevnenie | PR otvorený | #309 | Posuvné kovanie (výsuv, kľzák, Auszug…) je vlastná trieda spoja: diel drží len pri vodorovnej osi `axis=` (do 0,5°) a nikdy nespevňuje prút. |
 | `max_gap` upevňujúceho spoja bez hranice | PR otvorený | #309 | `max_gap` upevňujúceho spoja má hornú hranicu; veľká medzera už neplatí ako upevnenie. |
 | #273 a #269 bez bežného testu | opravené | #317 | Testy bežia pri každom builde: pred odmietnutím odhadom sa neúčtuje práca a jeden vysoký ostrov sa odmietne pri stavbe pruhov. |
