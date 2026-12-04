@@ -35,7 +35,7 @@ zlúčenie), **ponechané** (s dôvodom).
 | STL: odmietnutia bez miesta a počtov | PR otvorený | #315 | `MeshTopologyError` menuje trojuholník, `InvalidBinaryLength` očakávané a skutočné bajty, `TooManyTriangles` počet zo súboru. |
 | STL: zastaraný výsledok sa pri potvrdení prerobí na vlákne okna | PR otvorený | #326 | Import STL, ktorý dokument predbehol, sa znovu overí na vlákne. |
 | Kľúč prekrytia siete obsahuje digest dokumentu | PR otvorený | #325 | Kľúč je vlastný kľúč siete; nesúvisiaca úprava prekrytie neprerobí. |
-| STEP: správa o oprave „within 0.01 mm“ a „ShapeFix applied“ | PR otvorený | #321 | Správa menuje, čo ShapeFix prestaval, a zmeranú medzeru opravených hrán (zaokrúhlenú nahor na 4 desatinné miesta). |
+| STEP: správa o oprave „within 0.01 mm“ a „ShapeFix applied“ | opravené | #321 | Správa menuje, čo ShapeFix prestaval, a zmeranú medzeru opravených hrán (zaokrúhlenú nahor na 4 desatinné miesta). |
 | STEP: opravený diel bez značky pre výrobu a statiku | PR otvorený | #331 | Telo importovaného dielu nesie, čo import opravil (`repairs`, formát 124); `not_made.txt` balíka pre dielňu a kontroly pre AI (`repaired_parts`) taký diel menujú. |
 | STEP: pevná tolerancia opravy | ponechané | — | Tolerancia šitia ostáva 0,01 mm. Je to hranica, po ktorú Kečup diel ešte považuje za nakreslený zdrojom; správa po #321 uvádza skutočnú medzeru a po #331 diel nesie značku opravy. Tolerancia podľa veľkosti dielu by menila, ktoré súbory sa prijmú, bez testu, ktorý by bez nej padol. |
 | Rozpočet ponechaných dielov počíta len bajty dôkazov (S) | PR otvorený | #330 | Opravený diel sa účtuje aj s natívnym tvarom (`part_retained_bytes`); šitá kocka z testu predtým 5 351 B, teraz 130 279 B. Diel prečítaný ako nakreslený len dôkazy, ako predtým. |
