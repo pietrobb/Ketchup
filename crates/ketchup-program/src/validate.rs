@@ -556,6 +556,26 @@ fn collision(
         return false;
     }
     let (min, max) = region;
+    if crate::imported::same_part_twice(a, b) {
+        issues.push(Issue {
+            source_lines: Vec::new(),
+            severity: Severity::Error,
+            kind: "collision",
+            parts: vec![a.name.clone(), b.name.clone()],
+            message: format!(
+                "{} and {} are the same part of {:?} placed twice in one place: their \
+                 solids overlap whole, and the hardware list counts the part once",
+                a.name,
+                b.name,
+                a.imported().map_or("", |import| import.file.as_str())
+            ),
+            where_mm: Some((min.map(round), max.map(round))),
+            hint: "Keep one of them; two `part=` names may name one part of the file \
+                   (by its product and by its placement)."
+                .to_owned(),
+        });
+        return false;
+    }
     if needs_exact_shapes(a, b) {
         match exact.between(a, b) {
             Some(pair) if pair.penetrating() && crate::imported::same_assembly_placement(a, b) => {
@@ -1015,12 +1035,14 @@ fn support<'a>(
         .collect();
     // A bought part whose file is not read yet is a point: what it touches is
     // not known, which the statics and collisions say, not that it floats
-    // (review 2026-11-24 R1124og-STEP-902).
+    // (review 2026-11-24 R1124og-STEP-902). Nor is what rests on it known: a
+    // part on one was said to float (review 2026-11-26 R1126ac P3).
+    let any_unread = model
+        .parts
+        .iter()
+        .any(|part| part.unread_import().is_some());
     for (index, part) in model.parts.iter().enumerate() {
-        if part.is_solid()
-            && part.unread_import().is_none()
-            && !standing.contains(&root(&groups, index))
-        {
+        if part.is_solid() && !any_unread && !standing.contains(&root(&groups, index)) {
             issues.push(Issue {
                 source_lines: Vec::new(),
                 severity: Severity::Warning,

@@ -256,7 +256,12 @@ impl StepFiles {
     /// `rsync -t`, an unpacked archive, a 2 s FAT clock) is another file
     /// (R1124og-STEP-903).
     fn cached(&self, path: &Path) -> Result<CachedFile, Rejection> {
-        let length = std::fs::metadata(path)
+        // Its size from the file opened, not from its path: another file put
+        // there in between is not read past this one's size (R1126ac P3).
+        let file = std::fs::File::open(path)
+            .map_err(|io| unreadable("its bytes cannot be read").caused_by(io))?;
+        let length = file
+            .metadata()
             .map_err(|error| unreadable("its size cannot be read").caused_by(error))?
             .len();
         if length > MAX_STEP_BYTES {
@@ -264,8 +269,6 @@ impl StepFiles {
                 "it holds {length} bytes, more than the {MAX_STEP_BYTES} a bought part's file may"
             )));
         }
-        let file = std::fs::File::open(path)
-            .map_err(|io| unreadable("its bytes cannot be read").caused_by(io))?;
         let bytes = read_within_request(&self.read_now, file, length, MAX_CACHED_BYTES)?;
         if bytes.is_empty() {
             return Err(unreadable("the file is empty"));
@@ -418,9 +421,13 @@ impl StepFiles {
         ))
     }
 
-    /// `file` in the folder, its real path inside the real folder: a link
-    /// out of it is refused like a `..` (`check_inside_program_folder`).
+    /// `file` in the folder, its real path inside the real folder. Its path is
+    /// walked one name at a time without following any link (a symbolic link,
+    /// or a junction on Windows): following one before the check reached
+    /// whatever it named, a network share among them (review 2026-11-26
+    /// R1126ac P3), so a link is refused like a `..` out of the folder.
     fn path(folder: &Path, file: &str) -> Result<PathBuf, Rejection> {
+        use std::path::Component;
         let real_folder = std::fs::canonicalize(folder).map_err(|error| {
             unreadable(format!(
                 "the program's folder {} cannot be read",
@@ -428,16 +435,39 @@ impl StepFiles {
             ))
             .caused_by(error)
         })?;
-        let path = std::fs::canonicalize(folder.join(file)).map_err(|error| {
-            unreadable(format!("there is no such file in {}", folder.display())).caused_by(error)
-        })?;
-        if !path.starts_with(&real_folder) {
-            return Err(unreadable(format!(
-                "it leads out of the program's folder {}; copy the file into it",
-                folder.display()
-            )));
+        let normalized = file.replace('\\', "/");
+        let mut path = real_folder.clone();
+        for component in Path::new(&normalized).components() {
+            match component {
+                Component::Normal(name) => {
+                    path.push(name);
+                    let kind = std::fs::symlink_metadata(&path)
+                        .map_err(|error| {
+                            unreadable(format!("there is no such file in {}", folder.display()))
+                                .caused_by(error)
+                        })?
+                        .file_type();
+                    if kind.is_symlink() {
+                        return Err(unreadable(format!(
+                            "its path goes through a link, which may lead out of the program's \
+                             folder {}; copy the file into it",
+                            folder.display()
+                        )));
+                    }
+                }
+                Component::CurDir => {}
+                Component::ParentDir if path != real_folder => {
+                    path.pop();
+                }
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    return Err(unreadable(format!(
+                        "it leads out of the program's folder {}; copy the file into it",
+                        folder.display()
+                    )));
+                }
+            }
         }
-        if !path.is_file() {
+        if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_file()) {
             return Err(unreadable("it is not a file"));
         }
         Ok(path)
@@ -706,6 +736,48 @@ mod tests {
         assert_eq!(rest.len(), 12_287, "it stops one byte past the cap");
         let whole = read_step_bytes(std::io::repeat(b'x').take(limit), limit);
         assert_eq!(whole.map(|bytes| bytes.len()).ok(), Some(4096));
+    }
+
+    /// A link to the folder `target` at `link` (a junction on Windows, which
+    /// needs no privilege, as a share's is).
+    fn link_folder(target: &Path, link: &Path) {
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    /// Review 2026-11-26 R1126ac P3: the path was resolved, links followed,
+    /// before it was checked to be in the program's folder, so a junction in
+    /// the folder reached what it named (a network share) first.
+    #[test]
+    fn a_step_file_is_reached_without_following_a_link() {
+        let root = tempfile::tempdir().unwrap();
+        let (folder, outside) = (root.path().join("program"), root.path().join("outside"));
+        std::fs::create_dir_all(folder.join("parts")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(folder.join("parts").join("a.step"), b"x").unwrap();
+        std::fs::write(outside.join("b.step"), b"x").unwrap();
+        link_folder(&outside, &folder.join("away"));
+        link_folder(&folder.join("parts"), &folder.join("near"));
+
+        let found = StepFiles::path(&folder, "parts\\a.step").unwrap();
+        assert!(
+            found.ends_with(Path::new("parts").join("a.step")),
+            "{found:?}"
+        );
+        assert!(StepFiles::path(&folder, "parts/../parts/./a.step").is_ok());
+        for file in ["away/b.step", "near/a.step", "parts"] {
+            assert!(StepFiles::path(&folder, file).is_err(), "{file}");
+        }
     }
 
     fn read(length: u64) -> CachedFile {
