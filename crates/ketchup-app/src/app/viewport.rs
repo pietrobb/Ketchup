@@ -1353,14 +1353,17 @@ impl KetchupApp {
             .map(|hit| (hit.ray_distance_mm, hit.position_mm, hit.outward_normal));
         let mut mesh_cache = self.hover.mesh_projection_cache.borrow_mut();
         mesh_cache.take_if(|projection| !projection.is_current(&snapshot));
-        let mesh = mesh_cache
-            .get_or_insert_with(|| {
-                MeshInteractionProjection::from_snapshot_sharing(
-                    &snapshot,
-                    |_| true,
-                    &self.hover.mesh_share,
-                )
-            })
+        let mesh = mesh_cache.get_or_insert_with(|| {
+            MeshInteractionProjection::from_snapshot_sharing(
+                &snapshot,
+                |_| true,
+                &self.hover.mesh_share,
+            )
+        });
+        if self.mesh_still_indexing(mesh, ray, 0.0) {
+            return None;
+        }
+        let mesh = mesh
             .exact_surface_picks(ray)
             .into_iter()
             .find(|hit| self.section_keeps(hit.position_mm))
@@ -1379,69 +1382,6 @@ impl KetchupApp {
                 self.pick_result_at_screen(pointer, rect, 8.0)
                     .map(|pick| pick.primary.position_mm)
             })
-    }
-
-    pub(crate) fn hover_readout(&self) -> String {
-        let Some(hovered) = self
-            .hover
-            .target
-            .as_ref()
-            .or(self.selection.primary.as_ref())
-        else {
-            return self.catalog.text("hover-none");
-        };
-        let snapshot = self.document.current();
-        let Some(occurrence) = snapshot.occurrence(hovered.instance_path.root_occurrence()) else {
-            return self.catalog.text("hover-none");
-        };
-        let Some(definition) = snapshot.definition(occurrence.definition_id()) else {
-            return self.catalog.text("hover-none");
-        };
-        let face = self.catalog.text(match hovered.element {
-            ElementId::Face {
-                axis: Axis::Z,
-                side: Side::Maximum,
-            } => "face-top",
-            ElementId::Face {
-                axis: Axis::Z,
-                side: Side::Minimum,
-            } => "face-bottom",
-            _ => "face-side",
-        });
-        let overlap_count = self
-            .hover
-            .pick
-            .as_ref()
-            .map_or(0, |pick| pick.overlapping.len());
-        if let Some(snap) = self.hover.snap.as_ref()
-            && (snap.kind != SnapKind::Face || overlap_count > 1)
-        {
-            return self.catalog.format(
-                "hover-inference",
-                &BTreeMap::from([
-                    ("name", definition.name().to_owned()),
-                    ("face", face),
-                    (
-                        "snap",
-                        self.catalog.text(match snap.kind {
-                            SnapKind::Endpoint => "snap-endpoint",
-                            SnapKind::Intersection => "snap-intersection",
-                            SnapKind::Midpoint => "snap-midpoint",
-                            SnapKind::Center => "snap-center",
-                            SnapKind::Tangent => "snap-tangent",
-                            SnapKind::Edge => "snap-edge",
-                            SnapKind::Face => "snap-face",
-                        }),
-                    ),
-                    ("index", (self.hover.overlap_index + 1).to_string()),
-                    ("count", overlap_count.to_string()),
-                ]),
-            );
-        }
-        self.catalog.format(
-            "hover-face",
-            &BTreeMap::from([("name", definition.name().to_owned()), ("face", face)]),
-        )
     }
 
     pub(crate) fn viewport_overlays(&mut self, ui: &mut egui::Ui, rect: Rect) {
@@ -1734,6 +1674,7 @@ impl KetchupApp {
         });
         let primary_release =
             ui.input(|input| input.pointer.button_released(egui::PointerButton::Primary));
+        self.hover.mesh_indexing.set(false);
         if camera_dragging {
             self.hover.pick = None;
             self.hover.target = None;
@@ -1764,6 +1705,7 @@ impl KetchupApp {
         }
         let scene = self.project_viewport_scene(response.rect, camera_dragging);
         self.repaint_for_pending_overlays(ui.ctx());
+        self.repaint_while_mesh_indexing(ui.ctx());
         self.paint_viewport_scene(ui, &response, &painter, scene);
     }
 
@@ -3717,6 +3659,9 @@ impl KetchupApp {
         let cache = cache.as_ref().expect("interaction cache was built");
         let scale =
             f64::from(self.camera.zoom) * f64::from(rect.width().min(rect.height())) / 420.0;
+        if self.mesh_still_indexing(&cache.mesh, ray, tolerance_px / scale) {
+            return None;
+        }
         let mut exact_hits = cache.exact.exact_surface_picks(ray);
         exact_hits.retain(|hit| self.section_keeps(hit.position_mm));
         let exact_hit = exact_hits.first().cloned();

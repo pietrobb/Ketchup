@@ -798,7 +798,8 @@ impl KetchupApp {
 
     /// Waits for the current scene's snaps if they are still being built on
     /// another thread: a click snaps to what the hovers after the build
-    /// would, and only a click within the build's ~0.7 s waits. A camera
+    /// would, and only a click within the build's ~0.7 s waits. So does it
+    /// for the triangle indices of the meshes it may pick. A camera
     /// tool's press snaps nothing and moves the camera at once.
     pub(super) fn wait_for_scene_snaps(&self) {
         if matches!(
@@ -812,6 +813,12 @@ impl KetchupApp {
         self.refresh_interaction_projection_cache(&self.document.current());
         if let Some(cache) = self.hover.projection_cache.borrow().as_ref() {
             cache.snap_geometry.wait_for_build();
+            // A hover skips a mesh whose index is still being built; a click
+            // picks it (R1202ac-MESH-1300).
+            cache.mesh.finish_indexing();
+        }
+        if let Some(mesh) = self.hover.mesh_projection_cache.borrow().as_ref() {
+            mesh.finish_indexing();
         }
     }
 
