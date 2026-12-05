@@ -857,12 +857,33 @@ fn stray_files_among_the_releases_leave_the_catalog_readable() {
     assert_eq!(catalog.len(), 1);
     assert_eq!(catalog[0].release_id, root.release_id);
 
-    let conflicted = format!("{} (conflicted copy).json", root.release_id);
-    fs::write(releases.join(&conflicted), b"{}").unwrap();
+    // A sync service's copy of a release keeps the release's bytes under a
+    // name that is no release id (Dropbox, Syncthing, OneDrive).
+    let manifest = fs::read(releases.join(format!("{}.json", root.release_id))).unwrap();
+    for conflicted in [
+        format!("{} (conflicted copy).json", root.release_id),
+        format!(
+            "{}.sync-conflict-20261205-101010-ABCDEF.json",
+            root.release_id
+        ),
+        format!("{}-HOSTNAME.json", root.release_id),
+    ] {
+        fs::write(releases.join(conflicted), &manifest).unwrap();
+    }
+    let catalog = release_catalog(&repository).unwrap();
+    assert_eq!(catalog.len(), 1);
+    assert_eq!(catalog[0].release_id, root.release_id);
+    compare_releases(&repository, &root.release_id, &root.release_id).unwrap();
+
+    // A folder named like a release is no release and still refuses the
+    // catalog by its name.
+    let fake = "0".repeat(64);
+    let fake_entry = format!("{fake}.json");
+    fs::create_dir(releases.join(&fake_entry)).unwrap();
     let error = release_catalog(&repository).unwrap_err();
     assert!(
-        matches!(&error, LocalPdmError::InvalidReleaseEntry(name) if *name == conflicted),
+        matches!(&error, LocalPdmError::InvalidReleaseEntry(name) if *name == fake_entry),
         "{error:?}"
     );
-    assert!(error.to_string().contains(&conflicted), "{error}");
+    assert!(error.to_string().contains(&fake_entry), "{error}");
 }
