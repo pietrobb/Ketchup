@@ -622,19 +622,21 @@ pub fn release_catalog(
             .into_string()
             .map_err(LocalPdmError::NonUtf8ReleaseEntry)?;
         // What a file manager, a sync service or a save cut short leaves here
-        // (`.DS_Store`, `desktop.ini`, a `.tmp…` file) is no release: one
-        // such file refused the whole repository (review 2026-11-26
-        // R1126ac-PDM-1201).
+        // (`.DS_Store`, `desktop.ini`, a `.tmp…` file, a sync service's
+        // conflicted copy of a release) is no release: one such file refused
+        // the whole repository (review 2026-11-26 R1126ac-PDM-1201). Only a
+        // name that is a release id is a release.
         let Some(release_id) = name
             .strip_suffix(".json")
             .filter(|_| !name.starts_with('.'))
+            .filter(|release_id| validate_sha256(release_id).is_ok())
         else {
             continue;
         };
         if release_ids.len() == MAX_RELEASE_CATALOG_ENTRIES {
             return Err(LocalPdmError::TooManyReleases);
         }
-        if !entry.file_type()?.is_file() || validate_sha256(release_id).is_err() {
+        if !entry.file_type()?.is_file() {
             return Err(LocalPdmError::InvalidReleaseEntry(name));
         }
         release_ids.push(release_id.to_owned());
