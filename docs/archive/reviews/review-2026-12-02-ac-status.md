@@ -15,10 +15,10 @@ zlúčenie), **čiastočne** (časť opravy čaká, v riadku je čo ostáva), **
 | R1202ac-STEP-1300 | opravené | #303 | Diel, ktorý súbor vyhlasuje za uzavretý (teleso, uzavretá škrupina STEP, manifold solid IGES), sa po šití s otvorenými hranami odmietne s dôvodom; oprava musí zachovať každé teleso, ktoré dostala. Plošné modely sa importujú ako predtým. |
 | R1202ac-UL-1300 | opravené | #304 | Ortofoto sa dekóduje na vlastnom vlákne a ukáže sa, keď je hotové; nikdy počas vykresľovania snímky. Obrázok, ktorý sa nedá dekódovať, si okno pamätá s dôvodom a dekódovaný ostane, kým ho dokument drží, takže Späť ho nedekóduje znova. |
 | R1202ac-STL-1300 | opravené | #306 | Veľkosť súboru sa porovná s najväčším STL, ktoré parser prijme, skôr ako sa čokoľvek prečíta; čítanie, parsovanie aj kontrola sa po zrušení čoskoro zastavia. |
-| R1202ac-STL-1301 | PR otvorený | #329, #334, #335 | Po úplnom nahraní siete do GPU okno zahodí svoju kópiu vrcholov v CPU; snímka pre AI použije buffery okna na tom istom zariadení. Test: 24 000 trojuholníkov predtým držalo 6 580 800 B (~2,7 GB pri 10 M), teraz 0. Prekrytia jedného výskytu (držané pre staršie kamery aj rozpracované) majú rozpočet v bajtoch `OCCURRENCE_OVERLAY_BYTES` (1 GiB) namiesto počtu 4 + 4. #335 (druhá možnosť review: indexované buffery): trojuholník bez plochy (STL) nenesie vlastnú normálu, shader ho osvetlí podľa natočenia, ktoré nájde v pixeli, takže rohy siete zdieľajú všetky jej trojuholníky; plochy sa kreslia s indexmi po častiach najviac 1 M trojuholníkov. Test: 23 760 trojuholníkov na 11 882 rohoch predtým 3 991 680 B v GPU, teraz najviac 950 512 B; kópia v GPU pri 10 M ~0,4 GB namiesto 1,68 GB. Osvetlenie kocky overuje test pixelov. Index výberu (0,24–0,56 GB) má naďalej len limit 10 M trojuholníkov. Spolu ~2 GB na sieť namiesto 4–6 GB; limit 10 M ostáva. |
+| R1202ac-STL-1301 | opravené | #329, #334, #335 | Po úplnom nahraní siete do GPU okno zahodí svoju kópiu vrcholov v CPU; snímka pre AI použije buffery okna na tom istom zariadení. Test: 24 000 trojuholníkov predtým držalo 6 580 800 B (~2,7 GB pri 10 M), teraz 0. Prekrytia jedného výskytu (držané pre staršie kamery aj rozpracované) majú rozpočet v bajtoch `OCCURRENCE_OVERLAY_BYTES` (1 GiB) namiesto počtu 4 + 4. #335 (druhá možnosť review: indexované buffery): trojuholník bez plochy (STL) nenesie vlastnú normálu, shader ho osvetlí podľa natočenia, ktoré nájde v pixeli, takže rohy siete zdieľajú všetky jej trojuholníky; plochy sa kreslia s indexmi po častiach najviac 1 M trojuholníkov. Test: 23 760 trojuholníkov na 11 882 rohoch predtým 3 991 680 B v GPU, teraz najviac 950 512 B; kópia v GPU pri 10 M ~0,4 GB namiesto 1,68 GB. Osvetlenie kocky overuje test pixelov. Index výberu (0,24–0,56 GB) má naďalej len limit 10 M trojuholníkov. Spolu ~2 GB na sieť namiesto 4–6 GB; limit 10 M ostáva. |
 | R1202ac-STL-1302 | opravené | #306, #320 | #306: znamienkový objem pre každú súvislú škrupinu, prevrátená škrupina, ktorú nič neobsahuje, sa odmietne. #320: prevrátená škrupina v dutine iného telesa (guľa naruby v dutine kvádra) leží mimo materiálu a tiež sa odmietne. |
 | R1202ac-CAM-1300 | opravené | #307 | Celý plán CAM má jeden rozpočet práce pre všetky kapsy a po zrušení sa zastaví (príznak kontrolovaný v `PocketWork` aj medzi operáciami). |
-| R1202ac-MESH-1300 | opravené | #308 | Jeden index výberu na sieť v jej súradniciach (lúč sa premietne do nich), normála zrkadlenej kópie ukazuje von a náhľad kópie pri Otočiť kreslí GPU, nie vlákno okna. |
+| R1202ac-MESH-1300 | opravené | #308, #342 | Jeden index výberu na sieť v jej súradniciach (lúč sa premietne do nich), normála zrkadlenej kópie ukazuje von a náhľad kópie pri Otočiť kreslí GPU, nie vlákno okna. #342: kým index veľkej siete nie je hotový, ukázanie myšou netestuje každý trojuholník na vlákne okna, vráti nič a okno ukáže, že sa sieť pripravuje. |
 
 ## P3 (§4)
 
@@ -48,8 +48,8 @@ zlúčenie), **čiastočne** (časť opravy čaká, v riadku je čo ostáva), **
 
 ## Stav nálezov z review 11-26 (§3)
 
-Všetkých šesť P2 a šesť bodov P3, ktoré §3 znovu overil ako otvorené, je opravených alebo v
-otvorenom PR s testom. Ostatné body P3 a štrukturálne body 1 a 4 z review 11-26 sú v práci v
+Všetkých šesť P2 a šesť bodov P3, ktoré §3 znovu overil ako otvorené, je opravených a zlúčených
+na `main`, každý s testom. Ostatné body P3 a štrukturálne body 1 a 4 z review 11-26 sú v práci v
 tejto vetve, zoradené podľa rizika; podrobne v `review-2026-11-26-ac-status.md`.
 
 ## Štrukturálne návrhy (§6)
@@ -58,6 +58,6 @@ tejto vetve, zoradené podľa rizika; podrobne v `review-2026-11-26-ac-status.md
 |---|---|---|---|
 | 1. Review na `main` s jeho stavom | opravené | tento PR | Oba review a ich stav sú v `docs/archive/reviews/`. |
 | 2. Ťažké dekódovanie a parsovanie nikdy vo vykresľovaní snímky | opravené | #304, #306, #308, #326 | Ortofoto na vlákne, STL s limitom veľkosti a zrušením, index výberu na sieť a náhľad kópie na GPU, zastaraný import STL na vlákne. |
-| 3. Rozpočet pamäte okna podľa bajtov | čiastočne, PR otvorený | #329, #330, #334, #335 | Kópia vrcholov v CPU sa po nahraní zahodí; ponechané opravené diely sa účtujú s tvarom; prekrytia jedného výskytu majú rozpočet `OCCURRENCE_OVERLAY_BYTES` v bajtoch; buffery v GPU sú indexované (#335). Všeobecné účtovanie bajtov na sieť postavené nie je; limit 10 M trojuholníkov ostáva. |
+| 3. Rozpočet pamäte okna podľa bajtov | čiastočne | #329, #330, #334, #335 | Kópia vrcholov v CPU sa po nahraní zahodí; ponechané opravené diely sa účtujú s tvarom; prekrytia jedného výskytu majú rozpočet `OCCURRENCE_OVERLAY_BYTES` v bajtoch; buffery v GPU sú indexované (#335). Všeobecné účtovanie bajtov na sieť postavené nie je; limit 10 M trojuholníkov ostáva. |
 | 4. Oprava geometrie nesmie meniť druh telesa potichu | opravené | #303, #306, #320, #331 | Neuzavreté teleso a škrupina otočená dnu sa odmietnu; opravený diel nesie značku pre výrobu a statiku. |
 | 5. Posuvné spoje ako vlastná trieda | opravené | #309 | Pozri P3 vyššie. |
