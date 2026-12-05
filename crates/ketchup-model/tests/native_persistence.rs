@@ -898,6 +898,49 @@ fn a_field_this_version_does_not_know_is_refused_not_dropped() {
     assert_eq!(persistence::save(&document.current()), bytes);
 }
 
+/// Review 2026-11-26 R1126ac P3: a map holding the same key twice opened with the
+/// last entry and the other silently dropped. It is refused, naming the key.
+#[test]
+fn a_map_holding_a_key_twice_is_refused_by_its_path() {
+    let bytes = persistence::save(&graph_document().current());
+    let twice = ketchup_model::testing::rewrite_saved_snapshot(&bytes, |saved| {
+        let product = ketchup_model::testing::cbor_entry(saved, "product");
+        let overrides = ketchup_model::testing::cbor_entry(product, "overrides")
+            .as_map_mut()
+            .unwrap();
+        let repeated = overrides[0].clone();
+        overrides.push(repeated);
+    });
+    assert_eq!(
+        load_error(&twice),
+        PersistenceError::DuplicateKeys(vec!["product.overrides.1".to_owned()])
+    );
+    assert!(
+        load_error(&twice)
+            .to_string()
+            .contains("stores the same key twice (product.overrides.1)")
+    );
+}
+
+/// Review 2026-11-26 R1126ac P3: an override filed under another key than its own
+/// id opened as if filed right. It is refused, naming the collection and both ids.
+#[test]
+fn an_override_filed_under_another_id_is_refused() {
+    let bytes = persistence::save(&graph_document().current());
+    let misfiled = ketchup_model::testing::rewrite_saved_snapshot(&bytes, |saved| {
+        let product = ketchup_model::testing::cbor_entry(saved, "product");
+        let overrides = ketchup_model::testing::cbor_entry(product, "overrides")
+            .as_map_mut()
+            .unwrap();
+        overrides[0].0 = ciborium::Value::Integer(5.into());
+    });
+    let message = load_error(&misfiled).to_string();
+    assert!(
+        message.contains("overrides entry 5 names itself 1"),
+        "{message}"
+    );
+}
+
 #[test]
 fn exact_override_declarations_round_trip_and_lossless_load_is_editable() {
     let store = graph_document();

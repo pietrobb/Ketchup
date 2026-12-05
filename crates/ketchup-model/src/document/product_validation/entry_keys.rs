@@ -8,8 +8,8 @@
 use super::*;
 
 /// Whether each entry of the groups, occurrences, definitions, features,
-/// tags and classification dimensions (with their categories) of `product`
-/// names the id it is filed under.
+/// tags, classification dimensions (with their categories), overrides, joints,
+/// spaces and clearance volumes of `product` names the id it is filed under.
 pub(super) fn validate_entry_keys(product: &ProductModel) -> Result<(), CanonicalError> {
     filed("groups", &product.groups, |group| group.id.0, |key| key.0)?;
     filed(
@@ -45,6 +45,22 @@ pub(super) fn validate_entry_keys(product: &ProductModel) -> Result<(), Canonica
             |key| key.0,
         )?;
     }
+    // Review 2026-11-26 R1126ac P3: a misfiled override opened as if filed right,
+    // and a misfiled joint, space or clearance was refused as an empty volume.
+    filed(
+        "overrides",
+        &product.overrides,
+        |value| value.id,
+        |key| *key,
+    )?;
+    filed("joints", &product.joints, |joint| joint.id().0, |key| key.0)?;
+    filed("spaces", &product.spaces, |space| space.id().0, |key| key.0)?;
+    filed(
+        "clearance volumes",
+        &product.clearance_volumes,
+        |clearance| clearance.id().0,
+        |key| key.0,
+    )?;
     Ok(())
 }
 
@@ -256,6 +272,10 @@ mod tests {
             ("features", "features"),
             ("tags", "tags"),
             ("classification_dimensions", "classification dimensions"),
+            ("overrides", "overrides"),
+            ("joints", "joints"),
+            ("spaces", "spaces"),
+            ("clearance_volumes", "clearance volumes"),
         ];
         let mut covered = BTreeSet::new();
         let mut failures = Vec::new();

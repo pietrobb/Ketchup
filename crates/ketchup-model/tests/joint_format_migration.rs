@@ -130,4 +130,25 @@ fn a_part_joint_needs_placed_parts_and_goes_with_a_deleted_part() {
     assert!(joints(&document).is_empty());
     document.undo().unwrap();
     assert_eq!(joints(&document), [part_joint(20, 21)]);
+
+    // Review 2026-11-26 R1126ac P3: a joint filed under another key than its
+    // own id was refused as an unrelated error. It is refused, naming the
+    // joints and both ids.
+    let bytes = persistence::save(&document.current());
+    let misfiled = ketchup_model::testing::rewrite_saved_snapshot(&bytes, |saved| {
+        let product = ketchup_model::testing::cbor_entry(saved, "product");
+        let joints = ketchup_model::testing::cbor_entry(product, "joints")
+            .as_map_mut()
+            .unwrap();
+        assert_eq!(joints.len(), 1);
+        joints[0].0 = ciborium::Value::Integer(99.into());
+    });
+    let Err(error) = persistence::load(&misfiled) else {
+        panic!("a misfiled joint opened");
+    };
+    let message = error.to_string();
+    assert!(
+        message.contains("joints entry 99 names itself 5"),
+        "{error:?}"
+    );
 }
