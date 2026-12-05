@@ -299,10 +299,19 @@ pub(crate) fn issues<'a>(
         }
     }
 
+    // A bought part whose file is not read yet is a point: as a member it is
+    // not known to be carried or not (its member check says it is not
+    // verified), and a member may rest on one (review 2026-11-26 R1126ac P3:
+    // both were an error, exit 1 where the check is only not verified, 3).
+    let unread: Vec<&str> = parts.iter().filter_map(Part::unread_import).collect();
     let mut reported = BTreeSet::new();
     for path in &model.load_paths {
         for (item, part) in parts.iter().enumerate() {
-            if carried[item] || !path.member(part) || !reported.insert(item) {
+            if carried[item]
+                || !path.member(part)
+                || part.unread_import().is_some()
+                || !reported.insert(item)
+            {
                 continue;
             }
             let names = |set: &mut dyn Iterator<Item = usize>| {
@@ -347,10 +356,20 @@ pub(crate) fn issues<'a>(
                     "; it only touches {sideways} from the side, which carries nothing without a bearing joint"
                 ));
             }
+            if !unread.is_empty() {
+                message.push_str(&format!(
+                    "; it may rest on a part whose file was not read yet ({})",
+                    unread.join(", ")
+                ));
+            }
             let (min, max) = bounds[item];
             issues.push(Issue {
                 source_lines: Vec::new(),
-                severity: Severity::Error,
+                severity: if unread.is_empty() {
+                    Severity::Error
+                } else {
+                    Severity::Warning
+                },
                 kind: "member_not_carried",
                 parts: vec![part.name.clone()],
                 message,

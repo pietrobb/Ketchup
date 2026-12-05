@@ -125,6 +125,8 @@ pub fn bom(model: &ProgramModel) -> Bom {
     let mut hardware = BTreeMap::new();
     // (designation, bought item) already counted: its other pieces add parts only.
     let mut items: BTreeSet<(String, String)> = BTreeSet::new();
+    // The pieces of each part of an assembly file, to count one placed twice once.
+    let mut placed_parts: BTreeMap<(&str, u32), Vec<&crate::model::Part>> = BTreeMap::new();
     let mut bars: BTreeMap<(i64, String, String, i64), BarRow> = BTreeMap::new();
     for part in model.parts.iter().filter(|part| model.in_production(part)) {
         let text = |name: &str| part.attributes.get(name).cloned().unwrap_or_default();
@@ -161,6 +163,20 @@ pub fn bom(model: &ProgramModel) -> Bom {
             .designation()
             .or_else(|| part.imported().map(|import| import.file.as_str()));
         if let Some(designation) = designation {
+            // One part of an assembly file placed twice in one place is one piece
+            // (review 2026-11-26 R1126ac P3); validation reports it as a collision.
+            let mut placed_again = false;
+            if let Some(import) = part.imported()
+                && let Some(index) = import.read.as_ref().and_then(|read| read.part_index)
+            {
+                let placed = placed_parts
+                    .entry((import.file.as_str(), index))
+                    .or_default();
+                placed_again = placed
+                    .iter()
+                    .any(|earlier| crate::imported::same_part_twice(earlier, part));
+                placed.push(part);
+            }
             let attributes = part
                 .attributes
                 .iter()
@@ -180,7 +196,7 @@ pub fn bom(model: &ProgramModel) -> Bom {
                 .get("quantity")
                 .and_then(|quantity| quantity.parse::<usize>().ok())
                 .unwrap_or(1);
-            row.count += pieces * usize::from(first_piece);
+            row.count += pieces * usize::from(first_piece && !placed_again);
             row.parts.push(part.name.clone());
             continue;
         }

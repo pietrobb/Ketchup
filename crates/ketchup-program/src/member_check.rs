@@ -1122,6 +1122,10 @@ fn twisting(column: bool) -> &'static str {
 }
 
 fn shape(part: &Part, frame_axis: [f64; 3]) -> Result<Shape, &'static str> {
+    // Review 2026-11-26 R1126ac P3: it was said to be no straight extrusion.
+    if part.unread_import().is_some() {
+        return Err("the member's STEP file was not read yet, so its section is not known");
+    }
     let ProgramPartBody::Extrusion {
         segments,
         distance_mm,
