@@ -3169,18 +3169,8 @@ impl fmt::Display for PersistenceError {
             Self::InvalidPayload { section, error } => {
                 write!(formatter, "{section} of the document {error}")
             }
-            Self::UnknownFields(paths) => write!(
-                formatter,
-                "the document holds data this version of Kečup does not know ({}); it was \
-                 probably saved by a newer version, and opening it here would lose that data",
-                paths.join(", ")
-            ),
-            Self::DuplicateKeys(paths) => write!(
-                formatter,
-                "the document stores the same key twice ({}); the file is damaged or was \
-                 not written by Kečup, and opening it would silently keep only one entry",
-                paths.join(", ")
-            ),
+            Self::UnknownFields(paths) => snapshot_codec::write_unknown_fields(formatter, paths),
+            Self::DuplicateKeys(paths) => snapshot_codec::write_duplicate_keys(formatter, paths),
             Self::InvalidRuleProgram(error) => {
                 write!(formatter, "the document's program is invalid: {error}")
             }

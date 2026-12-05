@@ -525,6 +525,32 @@ fn refuse_duplicate_keys(stored: &ciborium::Value) -> Result<(), PersistenceErro
     }
 }
 
+/// The message of `PersistenceError::UnknownFields`.
+pub(super) fn write_unknown_fields(
+    formatter: &mut std::fmt::Formatter<'_>,
+    paths: &[String],
+) -> std::fmt::Result {
+    write!(
+        formatter,
+        "the document holds data this version of Kečup does not know ({}); it was \
+         probably saved by a newer version, and opening it here would lose that data",
+        paths.join(", ")
+    )
+}
+
+/// The message of `PersistenceError::DuplicateKeys`.
+pub(super) fn write_duplicate_keys(
+    formatter: &mut std::fmt::Formatter<'_>,
+    paths: &[String],
+) -> std::fmt::Result {
+    write!(
+        formatter,
+        "the document stores the same key twice ({}); the file is damaged or was \
+         not written by Kečup, and opening it would silently keep only one entry",
+        paths.join(", ")
+    )
+}
+
 /// Appends the path of every map key of `value` that its map already held.
 fn duplicate_keys(value: &ciborium::Value, path: &mut String, duplicates: &mut Vec<String>) {
     let mut descend = |segment: String, value: &ciborium::Value, repeated: bool| {
