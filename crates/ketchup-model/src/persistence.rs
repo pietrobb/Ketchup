@@ -3087,6 +3087,9 @@ pub enum PersistenceError {
     /// The document holds fields this version does not know (by path), which opening it
     /// would drop and the next Save would lose.
     UnknownFields(Vec<String>),
+    /// A map of the document holds a key twice (by path of the repeated key); opening
+    /// it would keep one entry and silently drop the other.
+    DuplicateKeys(Vec<String>),
     InvalidRuleProgram(crate::document::RuleProgramError),
     ResourceLimit,
     /// A container entry, or the whole file, is larger than a document may be.
@@ -3170,6 +3173,12 @@ impl fmt::Display for PersistenceError {
                 formatter,
                 "the document holds data this version of Kečup does not know ({}); it was \
                  probably saved by a newer version, and opening it here would lose that data",
+                paths.join(", ")
+            ),
+            Self::DuplicateKeys(paths) => write!(
+                formatter,
+                "the document stores the same key twice ({}); the file is damaged or was \
+                 not written by Kečup, and opening it would silently keep only one entry",
                 paths.join(", ")
             ),
             Self::InvalidRuleProgram(error) => {

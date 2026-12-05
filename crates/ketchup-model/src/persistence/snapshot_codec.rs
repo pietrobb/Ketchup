@@ -377,6 +377,7 @@ pub(super) fn decode(format: u16, body: &[u8]) -> Result<Decoded, PersistenceErr
         });
     }
     let mut value: ciborium::Value = ciborium::from_reader(payload).map_err(invalid_snapshot)?;
+    refuse_duplicate_keys(&value)?;
     let format_98 = format < 99;
     if format_98 && let Some(product) = field(&mut value, "product") {
         rename_format_98_fields(product, |(old, new)| (old, new));
@@ -443,6 +444,7 @@ fn refuse_unknown_fields(
         return Ok(());
     }
     let stored: ciborium::Value = ciborium::from_reader(payload).map_err(invalid_snapshot)?;
+    refuse_duplicate_keys(&stored)?;
     let known: ciborium::Value =
         ciborium::from_reader(known.as_slice()).map_err(invalid_snapshot)?;
     let mut unknown = Vec::new();
@@ -484,12 +486,7 @@ fn unknown_fields(
                 index.entry(MapKey::of(key)).or_insert(value);
             }
             for (key, value) in stored {
-                let segment = match key {
-                    ciborium::Value::Text(name) => name.clone(),
-                    ciborium::Value::Integer(number) => i128::from(*number).to_string(),
-                    other => format!("{other:?}"),
-                };
-                descend(segment, value, index.get(&MapKey::of(key)).copied());
+                descend(segment(key), value, index.get(&MapKey::of(key)).copied());
             }
         }
         (ciborium::Value::Array(stored), ciborium::Value::Array(known))
@@ -502,6 +499,60 @@ fn unknown_fields(
         (ciborium::Value::Tag(_, stored), ciborium::Value::Tag(_, known)) => {
             unknown_fields(stored, known, path, unknown);
         }
+        _ => {}
+    }
+}
+
+/// How a map key reads in the path of a field.
+fn segment(key: &ciborium::Value) -> String {
+    match key {
+        ciborium::Value::Text(name) => name.clone(),
+        ciborium::Value::Integer(number) => i128::from(*number).to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// Refuses a snapshot in which a map holds the same key twice (review R1126ac P3).
+/// Serde keeps the last of them, so the document would open with the other entries
+/// silently dropped; the file was damaged or written by something other than Kečup.
+fn refuse_duplicate_keys(stored: &ciborium::Value) -> Result<(), PersistenceError> {
+    let mut duplicates = Vec::new();
+    duplicate_keys(stored, &mut String::new(), &mut duplicates);
+    if duplicates.is_empty() {
+        Ok(())
+    } else {
+        Err(PersistenceError::DuplicateKeys(duplicates))
+    }
+}
+
+/// Appends the path of every map key of `value` that its map already held.
+fn duplicate_keys(value: &ciborium::Value, path: &mut String, duplicates: &mut Vec<String>) {
+    let mut descend = |segment: String, value: &ciborium::Value, repeated: bool| {
+        let length = path.len();
+        if !path.is_empty() {
+            path.push('.');
+        }
+        path.push_str(&segment);
+        if repeated {
+            duplicates.push(path.clone());
+        }
+        duplicate_keys(value, path, duplicates);
+        path.truncate(length);
+    };
+    match value {
+        ciborium::Value::Map(entries) => {
+            let mut seen = std::collections::HashSet::with_capacity(entries.len());
+            for (key, value) in entries {
+                let repeated = !seen.insert(MapKey::of(key));
+                descend(segment(key), value, repeated);
+            }
+        }
+        ciborium::Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                descend(index.to_string(), item, false);
+            }
+        }
+        ciborium::Value::Tag(_, inner) => duplicate_keys(inner, path, duplicates),
         _ => {}
     }
 }
