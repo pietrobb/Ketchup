@@ -203,6 +203,7 @@ impl KetchupApp {
                 exact_projection_cache: RefCell::new(None),
                 mesh_projection_cache: RefCell::new(None),
                 mesh_share: Default::default(),
+                mesh_indexing: Default::default(),
                 triangle_indices:
                     ketchup_interaction::exact_projection::TriangleIndexStore::background(),
                 presses: [None, None],

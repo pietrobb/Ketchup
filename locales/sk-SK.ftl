@@ -1958,6 +1958,7 @@ digest-hole-thread-invalid = Napíšte závit z knižnice a jeho hĺbku, naprík
 digest-hole-thread-refused = Závit sa nezmenil: { $reason }
 camera-readout = vzd. { $distance } · az. { $azimuth }° · el. { $elevation }°
 hover-none = —
+hover-mesh-indexing = Sieť sa pripravuje na výber…
 viewport-context-root = Model
 viewport-exact-progress = Počítam geometriu { $done } / { $total }
 viewport-context-outside = Model · mimo skupiny

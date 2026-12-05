@@ -2010,6 +2010,7 @@ digest-hole-thread-invalid = Type a library thread and its depth, such as M8 12
 digest-hole-thread-refused = The thread was not changed: { $reason }
 camera-readout = dist { $distance } · az { $azimuth }° · el { $elevation }°
 hover-none = —
+hover-mesh-indexing = Preparing the mesh for picking…
 viewport-context-root = Model
 viewport-exact-progress = Computing geometry { $done } / { $total }
 viewport-context-outside = Model · outside groups

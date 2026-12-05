@@ -192,6 +192,9 @@ pub(crate) struct HoverState {
     pub(crate) mesh_projection_cache: RefCell<Option<MeshInteractionProjection>>,
     /// The mesh bodies and triangle indices that projection and the hover's share.
     pub(crate) mesh_share: ketchup_interaction::mesh_projection::MeshShare,
+    /// The last pick under the pointer passed a mesh whose triangle index is
+    /// still being built, so it picked nothing yet (R1202ac-MESH-1300).
+    pub(crate) mesh_indexing: std::cell::Cell<bool>,
     /// The triangle indices both cached projections pick with, built off the
     /// UI thread and kept for parts an edit leaves as they were.
     pub(crate) triangle_indices: ketchup_interaction::exact_projection::TriangleIndexStore,
