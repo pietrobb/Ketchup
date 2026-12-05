@@ -122,7 +122,7 @@ fn derived_joints(
                 name: joint.name.clone(),
                 parts: [a?, b?],
                 max_gap_mm: joint.max_gap_mm,
-                fastens: joint.fastening() == ketchup_program::model::JointFastening::Fastens,
+                fastens: joint.holds_against_gravity(),
             })
         })
         .collect()

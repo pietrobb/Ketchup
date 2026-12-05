@@ -6,9 +6,9 @@ use ketchup_model::import::{
     IgesImportEvidence, IgesXdeImportEvidence, IgesXdeNodeEvidence, IgesXdePartEvidence,
     ImportDiagnostic, ImportDiagnosticSeverity, ImportFormat, ImportId, ImportLeftOut,
     ImportLengthUnit, ImportOutputRef, ImportReceipt, ImportRejectedPart, ImportRejectedShape,
-    ImportUnitAuthority, ImportUnitDecision, StepImportEvidence, StepImportPlanError,
+    ImportUnitAuthority, ImportUnitDecision, RepairedPart, StepImportEvidence, StepImportPlanError,
     StepXdeImportEvidence, StepXdeNodeEvidence, StepXdePartEvidence, plan_iges_import,
-    plan_iges_xde_import, plan_step_import, plan_step_xde_import,
+    plan_iges_xde_import, plan_step_import, plan_step_xde_import, repaired_parts,
 };
 use ketchup_model::persistence;
 
@@ -959,6 +959,106 @@ fn step_and_iges_xde_imports_keep_the_parts_read_and_name_the_refused() {
                 "Block: solid 2 (entity D720) encloses no volume".to_owned()
             ),
         ]
+    );
+}
+
+/// Review 2026-12-02 ac P3: a part an XDE import kept only after repairing it
+/// carries the repair in its body, so production and statics name the part;
+/// a part read as drawn carries none. A file holding a repair is format 124
+/// and reads back with it.
+#[test]
+fn a_repaired_xde_part_keeps_its_repair_in_the_document() {
+    let source = b"an assembly with one part sewn shut";
+    let shell = "shell 1 (entity #15) repaired: its faces were written apart; sewed 8 free \
+                 edges into 1 closed solid within 0.01 mm";
+    let part = |index: u32, name: &str, repaired_shapes| StepXdePartEvidence {
+        index,
+        name: name.to_owned(),
+        name_from_source: true,
+        color: None,
+        exact: StepImportEvidence {
+            source_sha256: ketchup_model::graph::sha256_bytes(source),
+            source_byte_len: source.len() as u64,
+            source_unit: ImportLengthUnit::Millimetre,
+            result_fingerprint: format!("fnv1a64:part-{index}"),
+            body_kind: ketchup_model::document::BodyKind::Solid,
+            solid_count: 1,
+            topology_counts: [8, 12, 6, 1, 1],
+            area_mm2: 600.0,
+            volume_mm3: 1_000.0,
+            bounds_mm: [[0.0; 3], [10.0; 3]],
+            backend: "occt-xde-test".to_owned(),
+            tolerance: "test-tolerance".to_owned(),
+        },
+        rejected_shapes: Vec::new(),
+        repaired_shapes,
+    };
+    let node = |id: u32, part_index: u32, name: &str| StepXdeNodeEvidence {
+        id,
+        parent_id: None,
+        part_index: Some(part_index),
+        name: name.to_owned(),
+        name_from_source: true,
+        color: None,
+        transform: Transform::identity(),
+    };
+    let sewn = ImportRejectedShape {
+        ordinal: 0,
+        kind: "shell".to_owned(),
+        source_entity: Some(15),
+        reason: "repaired: its faces were written apart; sewed 8 free edges into 1 closed solid \
+                 within 0.01 mm"
+            .to_owned(),
+    };
+    let evidence = StepXdeImportEvidence {
+        source_sha256: ketchup_model::graph::sha256_bytes(source),
+        source_byte_len: source.len() as u64,
+        parts: vec![part(0, "Block", vec![sewn]), part(1, "Plate", Vec::new())],
+        nodes: vec![node(0, 0, "Block 1"), node(1, 1, "Plate 1")],
+        rejected_parts: Vec::new(),
+    };
+    let imported = |evidence: &StepXdeImportEvidence| {
+        let mut document = DocumentStore::new();
+        let batch =
+            plan_step_xde_import(&document.current(), source, "kit.step", evidence).unwrap();
+        document.apply_batch(&batch).unwrap();
+        document.current()
+    };
+    let body_repairs = |snapshot: &ketchup_model::document::Snapshot| {
+        snapshot
+            .features()
+            .map(|feature| match feature.kind() {
+                FeatureKind::ImportedExactBody(spec) => spec.repairs.clone(),
+                _ => panic!("XDE part must remain exact"),
+            })
+            .collect::<Vec<_>>()
+    };
+    let current = imported(&evidence);
+    assert_eq!(body_repairs(&current), [vec![shell.to_owned()], Vec::new()]);
+    assert_eq!(
+        repaired_parts(&current),
+        [RepairedPart {
+            definition_id: current.features().next().unwrap().definition_id(),
+            name: "Block".to_owned(),
+            repairs: vec![shell.to_owned()],
+        }]
+    );
+    let mut as_drawn = evidence.clone();
+    as_drawn.parts[0].repaired_shapes.clear();
+    let as_drawn = imported(&as_drawn);
+    assert!(repaired_parts(&as_drawn).is_empty());
+    let format = |bytes: &[u8]| u16::from_le_bytes([bytes[10], bytes[11]]);
+    assert_eq!(format(&persistence::save(&current)), 124);
+    assert!(format(&persistence::save(&as_drawn)) < 124);
+    let mut container = persistence::ContainerData::default();
+    container.insert_import_blob(source.to_vec()).unwrap();
+    let encoded = persistence::save_container(&current, &container).unwrap();
+    let reopened = persistence::load(&encoded).unwrap();
+    assert_eq!(reopened.source_schema(), 124);
+    assert_eq!(body_repairs(&reopened.snapshot()), body_repairs(&current));
+    assert_eq!(
+        reopened.snapshot().canonical_digest(),
+        current.canonical_digest()
     );
 }
 

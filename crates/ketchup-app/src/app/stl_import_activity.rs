@@ -113,6 +113,9 @@ pub(crate) struct StlImportTask {
     pending: Arc<PendingStlImport>,
     /// The document or edit context changed since Import: the review is stale.
     pub(super) invalidated: bool,
+    /// How often the Import was verified again because the document changed
+    /// under it without the review going stale.
+    pub(super) restaged: u32,
     receiver: Receiver<Result<StagedProposalCommit, ImportError>>,
 }
 
@@ -263,6 +266,18 @@ impl KetchupApp {
     /// Imports the reviewed STL: verified and built on a thread while the
     /// window shows it, else here.
     pub(crate) fn start_stl_import(&mut self, pending: PendingStlImport) {
+        let context = self.file.activity.context.clone();
+        self.verify_stl_import(Arc::new(pending), context, 0);
+    }
+
+    /// Verifies and builds `pending` on a thread that repaints `context`, else
+    /// here; `restaged` counts the earlier attempts the document outran.
+    fn verify_stl_import(
+        &mut self,
+        pending: Arc<PendingStlImport>,
+        context: Option<egui::Context>,
+        restaged: u32,
+    ) {
         let threaded = !pending.invalidated
             && pending.review_error.is_none()
             // A program following the batch extends it: that commit stays here.
@@ -270,15 +285,13 @@ impl KetchupApp {
                 self.plan_underlay_program_update(pending.plan.proposal.batch()),
                 Ok(None)
             );
-        let context = self.file.activity.context.clone().filter(|_| threaded);
-        let Some(context) = context else {
+        let Some(context) = context.filter(|_| threaded) else {
             if let Err(error) = self.import_stl_from(&pending) {
                 // The import has shown the refusal; logged with its cause (TST-140).
                 ketchup_rejection::log!("STL import refused: {error}");
             }
             return;
         };
-        let pending = Arc::new(pending);
         let stage = self.document.proposal_stage();
         let (sender, receiver) = channel();
         let thread_pending = Arc::clone(&pending);
@@ -293,6 +306,7 @@ impl KetchupApp {
         self.file.activity.stl_importing = Some(StlImportTask {
             pending,
             invalidated: false,
+            restaged,
             receiver,
         });
     }
@@ -322,11 +336,12 @@ impl KetchupApp {
             }) {
                 Ok(_) => Ok(()),
                 // The document changed without the review going stale (an exact
-                // result came in): commit here, verified against it as it is now.
+                // result came in): verified again against it as it is now, on a
+                // thread too; here it froze the window as long as the first
+                // time (review R1202ac §4).
                 Err(WorkRecoveryMutationError::Mutation(ProposalCommitError::Stale(_))) => {
-                    if let Err(error) = self.import_stl_from(&task.pending) {
-                        ketchup_rejection::log!("STL import refused: {error}");
-                    }
+                    let pending = Arc::clone(&task.pending);
+                    self.verify_stl_import(pending, Some(context.clone()), task.restaged + 1);
                     return;
                 }
                 Err(error) => Err(source.failed(error)),

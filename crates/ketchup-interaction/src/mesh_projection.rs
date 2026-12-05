@@ -40,8 +40,8 @@ struct MeshGeometry {
     /// Of the mesh's own triangles, so every placement of the definition and
     /// a moved one use the same index (review 2026-12-02 R1202ac-MESH-1300:
     /// one index per placement, dropped on every move). Built on another
-    /// thread; until it is ready picks test every triangle, so they pick the
-    /// same either way.
+    /// thread; until it is ready picks skip the mesh instead of testing every
+    /// triangle, and `indexing_along` tells the caller to try again.
     index: Option<OnceLock<TriangleIndex>>,
 }
 
@@ -118,6 +118,18 @@ struct MeshOccurrence {
     to_mesh: Option<(Affine3, f64)>,
     /// Placed mirrored, which turns its triangles' winding inside out.
     mirrored: bool,
+}
+
+impl MeshOccurrence {
+    /// Picked through its mesh's index, which is not built yet.
+    fn indexing(&self) -> bool {
+        self.to_mesh.is_some()
+            && self
+                .geometry
+                .index
+                .as_ref()
+                .is_some_and(|index| index.get().is_none())
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -318,6 +330,33 @@ impl MeshInteractionProjection {
         pointers.sort_unstable();
         pointers.dedup();
         pointers.len()
+    }
+
+    /// Whether `ray`, widened by `tolerance_mm`, passes a mesh whose index is
+    /// still being built: its picks skip that mesh until the index is ready,
+    /// so they are not final yet.
+    #[must_use]
+    pub fn indexing_along(&self, ray: Ray, tolerance_mm: f64) -> bool {
+        let tolerance_mm = if tolerance_mm.is_finite() {
+            tolerance_mm.max(0.0)
+        } else {
+            0.0
+        };
+        self.spatial_index
+            .query_ray_with_tolerance(ray, tolerance_mm)
+            .0
+            .into_iter()
+            .any(|index| self.occurrences[index].indexing())
+    }
+
+    /// Waits until every mesh's index is built, building any no other
+    /// thread is building: for a caller that may wait, unlike a frame.
+    pub fn finish_indexing(&self) {
+        for occurrence in &self.occurrences {
+            if let Some(index) = &occurrence.geometry.index {
+                index.get_or_init(|| mesh_index(&occurrence.geometry));
+            }
+        }
     }
 
     #[must_use]
@@ -758,6 +797,12 @@ fn hit_occurrence<'a>(
             .total_cmp(&right.ray_distance_mm)
             .then_with(|| left.triangle_index.cmp(&right.triangle_index))
     };
+    // Scanning every triangle of a mesh whose index is still being built took
+    // ~0.7 s per hover frame at 10M triangles (R1202ac-MESH-1300); it is
+    // skipped until the index is ready, which `indexing_along` reports.
+    if occurrence.indexing() {
+        return None;
+    }
     let index = occurrence
         .geometry
         .index
@@ -1007,6 +1052,35 @@ mod tests {
         hits
     }
 
+    /// While a large mesh's index is still being built, a pick does not test
+    /// every triangle on the caller's thread (R1202ac-MESH-1300: ~0.7 s per
+    /// hover frame at 10M triangles): the ray reports the mesh as indexing and
+    /// hits nothing, and once the index is ready it picks what a scan picks.
+    #[test]
+    fn a_pick_on_a_mesh_still_being_indexed_waits_instead_of_scanning() {
+        let snapshot = wavy_grid_document().current();
+        let (indexed, scanned) = indexed_and_scanned(&snapshot);
+        let geometry = &scanned.occurrences[0].geometry;
+        let unbuilt = Arc::new(MeshGeometry {
+            index: unbuilt_index(geometry.triangles().len()),
+            ..MeshGeometry::clone(geometry)
+        });
+        let mut indexing = indexed;
+        for occurrence in &mut indexing.occurrences {
+            occurrence.geometry = Arc::clone(&unbuilt);
+        }
+        let ray = Ray::new(Vec3::new(130.0, -10.0, 30.0), Vec3::new(0.0, 0.0, -1.0)).unwrap();
+        let picks = scanned.exact_surface_picks(ray);
+        assert!(!picks.is_empty(), "the ray hits the grid");
+        assert!(indexing.indexing_along(ray, 1.5));
+        assert_eq!(indexing.exact_surface_picks(ray), Vec::new());
+        assert_eq!(indexing.surface_pick_with_tolerance(ray, 1.5), None);
+
+        indexing.finish_indexing();
+        assert!(!indexing.indexing_along(ray, 1.5));
+        assert_eq!(indexing.exact_surface_picks(ray), picks);
+    }
+
     /// The indexed grid picks the same triangle, point and distance as a
     /// scan of every triangle, for rays onto it and rays just past its rim.
     #[test]
@@ -1130,6 +1204,9 @@ mod tests {
             let shared =
                 MeshInteractionProjection::from_snapshot_sharing(&snapshot, |_| true, &share);
             let own = MeshInteractionProjection::from_snapshot(&snapshot);
+            for projection in [&first, &shared, &own] {
+                projection.finish_indexing();
+            }
             let mut hits = 0;
             for step in 0..40 {
                 let x = 95.0 + 2.17 * f64::from(step);

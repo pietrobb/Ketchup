@@ -2230,12 +2230,31 @@ fn a_site_plan_prints_the_orthophoto_where_its_world_file_puts_it() {
     assert_eq!([image.width_px, image.height_px], [4, 2]);
     assert_eq!(&image.rgb[..3], &[255, 0, 0], "the top row first");
     assert_eq!(&image.rgb[21..], &[0, 0, 255]);
-    // As a JPEG of the same pixels, which the PDF embeds (Vratimov VRAT-10).
+    // No JPEG for the preview, which never embeds one (R1202ac §4) ...
+    assert!(image.jpeg.is_none(), "the set before a PDF carries no JPEG");
+    // ... but the PDF's set has one of the same pixels (Vratimov VRAT-10).
+    let (printed, _) = app
+        .project_drawings_job()
+        .unwrap()
+        .render(
+            crate::app::project_drawings::SetFileFormat::Pdf,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+    let printed_image = printed.sheets[0]
+        .page
+        .marks
+        .iter()
+        .find_map(|mark| match mark {
+            Mark::Image { image, .. } => Some(image),
+            _ => None,
+        })
+        .unwrap();
     let jpeg = image::load_from_memory_with_format(
-        image
+        printed_image
             .jpeg
             .as_deref()
-            .expect("the sheet image carries its JPEG"),
+            .expect("the printed image carries its JPEG"),
         image::ImageFormat::Jpeg,
     )
     .unwrap()
@@ -2262,7 +2281,7 @@ fn a_site_plan_prints_the_orthophoto_where_its_world_file_puts_it() {
         )
         .unwrap();
     assert!(index < first_grey, "beneath the parcel lines and the model");
-    let pdf = ketchup_model::sheet_pdf::pages_pdf(&[&site.page], &Default::default());
+    let pdf = ketchup_model::sheet_pdf::pages_pdf(&[&printed.sheets[0].page], &Default::default());
     assert!(
         pdf.windows(15).any(|window| window == b"/Subtype /Image"),
         "the PDF carries the pixels"

@@ -143,6 +143,27 @@ impl KetchupApp {
         }
     }
 
+    /// Forgets the questions and answers of the AI that held the window, which
+    /// Disconnect or another AI taking the window over ended: the next AI
+    /// replaced a file unasked with the user's answer to the previous one, or
+    /// heard its refusal (R1202ac §4).
+    pub(crate) fn forget_client_replace_answers(&mut self) {
+        self.live.replace_asks = ReplaceAsks::default();
+    }
+
+    /// How many questions wait for the window, to withdraw those a request
+    /// leaves after this with [`Self::withdraw_client_replace_asks`].
+    pub(crate) fn client_replace_asks_mark(&self) -> usize {
+        self.live.replace_asks.waiting.len()
+    }
+
+    /// Withdraws the questions left since `mark`: a request refused because the
+    /// user declined another of its files writes nothing, so the window does not
+    /// ask about the rest (review R1202ac §4: it asked all the same).
+    pub(crate) fn withdraw_client_replace_asks(&mut self, mark: usize) {
+        self.live.replace_asks.waiting.truncate(mark);
+    }
+
     /// Asks the user the questions clients' requests left, after those
     /// requests were answered.
     pub(crate) fn ask_client_replace(&mut self) {
@@ -165,5 +186,43 @@ impl KetchupApp {
                 at: Instant::now(),
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dialogs::ScriptedFileDialogs;
+
+    /// R1202ac §4: the user's answer outlived the AI it was given to, so for
+    /// ten minutes the next one replaced the file unasked.
+    #[test]
+    fn an_answer_to_replace_a_file_ends_with_the_ai_it_was_given_to() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("user.dxf");
+        std::fs::write(&path, b"the user's drawing").unwrap();
+        let dialogs = ScriptedFileDialogs::new()
+            .queue_high_risk_approval(7)
+            .queue_high_risk_approval(7);
+        let mut app = KetchupApp::new().with_dialogs(Box::new(dialogs.clone()));
+        let context = eframe::egui::Context::default();
+        let replacing = || Replacing::File(path.clone());
+        let agreed = |app: &mut KetchupApp| {
+            app.enable_live_bridge(&context).unwrap();
+            assert_eq!(app.client_replace_consent(replacing()), Consent::Asking);
+            app.ask_client_replace();
+            assert_eq!(app.client_replace_consent(replacing()), Consent::Agreed);
+        };
+
+        agreed(&mut app);
+        app.disconnect_ai();
+        assert_eq!(app.client_replace_consent(replacing()), Consent::Asking);
+
+        agreed(&mut app);
+        let held = app.live.bridge.take().unwrap();
+        app.enable_live_bridge(&context).unwrap();
+        app.supersede_bridge(held);
+        assert_eq!(app.client_replace_consent(replacing()), Consent::Asking);
+        assert_eq!(dialogs.high_risk_prompts().len(), 2);
     }
 }

@@ -2095,7 +2095,15 @@ pub struct Joint {
     /// connector whose rating was refused, with its nails (review 2026-11-01 PG-107).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub hardware: BTreeMap<String, usize>,
+    /// The world direction sliding hardware travels along (`axis=`); none for
+    /// other kinds, and a runner without it holds no part up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slide_axis: Option<[f64; 3]>,
 }
+
+/// The most a runner's axis of travel may rise or fall, as the sine of its
+/// angle to the horizontal, while it still holds a part up: half a degree.
+const LEVEL_SLIDE_SINE: f64 = 0.008_726_535_498_373_935;
 
 /// The fewest letters a kind has before it is taken for a slip of "none":
 /// "cone", "node", "bone" and "one" are words (review 2026-11-06 r23 P3), but
@@ -2112,9 +2120,30 @@ impl Joint {
     /// Whether the checks take the joint to fasten its parts to each other: a
     /// fastening of the catalogue, or a kind it does not know, which also
     /// leaves every check standing on it not verified (review 2026-11-08 PG-241).
+    /// Sliding hardware never does: it braces nothing (R1202ac §4).
     #[must_use]
     pub fn fastens(&self) -> bool {
-        self.fastening() != JointFastening::Unfastened
+        matches!(
+            self.fastening(),
+            JointFastening::Fastens | JointFastening::Unknown
+        )
+    }
+
+    /// Whether one of the joint's parts may hang on the other under gravity
+    /// (GRAV-1): a fastening of the catalogue, or sliding hardware whose
+    /// declared axis of travel lies level, across gravity. A runner standing
+    /// upright, or one whose axis is not declared, lets its part slide down
+    /// (R1202ac §4).
+    #[must_use]
+    pub fn holds_against_gravity(&self) -> bool {
+        match self.fastening() {
+            JointFastening::Fastens => true,
+            JointFastening::Slides => self.slide_axis.is_some_and(|[x, y, z]| {
+                let length = (x * x + y * y + z * z).sqrt();
+                length > 0.0 && z.abs() <= LEVEL_SLIDE_SINE * length
+            }),
+            JointFastening::Unfastened | JointFastening::Unknown => false,
+        }
     }
 
     /// The kind of [`UNFASTENED_JOINT_KINDS`] this joint's kind, one the catalogue

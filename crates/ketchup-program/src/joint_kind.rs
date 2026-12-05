@@ -11,6 +11,11 @@ pub enum JointFastening {
     Fastens,
     /// The parts only meet: they neither hold each other down nor brace.
     Unfastened,
+    /// Sliding hardware screwed to both parts (a drawer runner, an "Auszug"): it
+    /// carries one part only across its axis of travel, so it holds the part up
+    /// only when that axis lies across gravity, and it never braces
+    /// (R1202ac §4: a vertical runner held a part, and braced a member).
+    Slides,
     /// A kind the catalogue does not know. It is taken to fasten, as it may, and
     /// every check standing on it is not verified.
     Unknown,
@@ -123,13 +128,7 @@ pub const FASTENING_JOINT_KINDS: &[&str] = &[
     "cam",
     "cam lock",
     "hinge",
-    // Hardware screwed to both parts that carries one of them (GRAV-1); a lone
-    // "slide" still says only that the parts move (R1110-PG-405).
-    "runner",
-    "runners",
-    "drawer runner",
-    "drawer slide",
-    "drawer slides",
+    // Hardware screwed to both parts that carries one of them (GRAV-1).
     "rod holder",
     "rod support",
     "fixed",
@@ -161,11 +160,6 @@ pub const FASTENING_JOINT_KINDS: &[&str] = &[
     "čap",
     "rybina",
     "pánt",
-    "výsuv",
-    "výsuvy",
-    "pojazd",
-    "kolajnička",
-    "kolajničky",
     "držiak tyče",
     // Czech
     "šroub",
@@ -180,7 +174,6 @@ pub const FASTENING_JOINT_KINDS: &[&str] = &[
     "čep",
     "rybinový spoj",
     "pant",
-    "kolejnice",
     "držák tyče",
     // German
     "schraube",
@@ -203,9 +196,29 @@ pub const FASTENING_JOINT_KINDS: &[&str] = &[
     "zapfen",
     "schwalbenschwanz",
     "scharnier",
+    "stangenhalter",
+];
+
+/// Sliding hardware screwed to both parts (GRAV-1), written as [`normalized`]
+/// writes them; a lone "slide" still says only that the parts move (R1110-PG-405).
+pub const SLIDING_JOINT_KINDS: &[&str] = &[
+    // English
+    "runner",
+    "runners",
+    "drawer runner",
+    "drawer slide",
+    "drawer slides",
+    // Slovak
+    "výsuv",
+    "výsuvy",
+    "pojazd",
+    "kolajnička",
+    "kolajničky",
+    // Czech
+    "kolejnice",
+    // German
     "auszug",
     "schubladenauszug",
-    "stangenhalter",
 ];
 
 /// `kind` as the catalogues write it: in lower case, its words apart by one
@@ -282,6 +295,11 @@ fn longest_entry(words: &[&str]) -> Option<(usize, JointFastening)> {
                 .iter()
                 .map(|entry| (entry, JointFastening::Fastens)),
         )
+        .chain(
+            SLIDING_JOINT_KINDS
+                .iter()
+                .map(|entry| (entry, JointFastening::Slides)),
+        )
         .filter_map(|(entry, fastening)| {
             let length = entry.split(' ').count();
             (words.len() >= length && words[..length].join(" ") == **entry)
@@ -317,6 +335,8 @@ pub fn fastening(kind: &str) -> JointFastening {
         JointFastening::Unknown
     } else if found.contains(&JointFastening::Unfastened) {
         JointFastening::Unfastened
+    } else if found.contains(&JointFastening::Slides) {
+        JointFastening::Slides
     } else {
         JointFastening::Fastens
     }
@@ -328,11 +348,18 @@ mod tests {
 
     #[test]
     fn the_catalogues_are_written_normalized_and_apart() {
-        for kind in UNFASTENED_JOINT_KINDS.iter().chain(FASTENING_JOINT_KINDS) {
-            assert_eq!(normalized(kind), *kind);
-        }
-        for kind in UNFASTENED_JOINT_KINDS {
-            assert!(!FASTENING_JOINT_KINDS.contains(kind), "{kind}");
+        let catalogues = [
+            UNFASTENED_JOINT_KINDS,
+            FASTENING_JOINT_KINDS,
+            SLIDING_JOINT_KINDS,
+        ];
+        for (index, catalogue) in catalogues.iter().enumerate() {
+            for kind in *catalogue {
+                assert_eq!(normalized(kind), *kind);
+                for other in &catalogues[index + 1..] {
+                    assert!(!other.contains(kind), "{kind}");
+                }
+            }
         }
     }
 
@@ -484,28 +511,34 @@ mod tests {
         }
     }
 
-    /// GRAV-1: drawer runners and rod holders are screwed to both parts and carry
-    /// one of them; a lone "slide" still only moves.
+    /// GRAV-1: rod holders are screwed to both parts and carry one of them; a
+    /// lone "slide" still only moves. R1202ac §4: drawer runners fastened like a
+    /// screw, so a vertical one held a part and one braced a member; they slide.
     #[test]
-    fn runners_and_rod_holders_fasten_and_a_lone_slide_does_not() {
+    fn rod_holders_fasten_runners_slide_and_a_lone_slide_does_not() {
+        for kind in [
+            "rod holder",
+            "rod support left",
+            "držiak tyče",
+            "držák tyče",
+            "Stangenhalter",
+        ] {
+            assert_eq!(fastening(kind), JointFastening::Fastens, "{kind}");
+        }
         for kind in [
             "runner",
             "Drawer_Slide",
             "drawer slide 500",
-            "rod holder",
-            "rod support left",
             "výsuv",
             "výsuvy",
             "pojazd",
             "kolajnička",
             "kolejnice",
-            "držiak tyče",
-            "držák tyče",
             "Auszug",
             "Schubladenauszug",
-            "Stangenhalter",
+            "Auszug Schraube",
         ] {
-            assert_eq!(fastening(kind), JointFastening::Fastens, "{kind}");
+            assert_eq!(fastening(kind), JointFastening::Slides, "{kind}");
         }
         for kind in ["slide", "slide 500", "lose Auszug"] {
             assert_eq!(fastening(kind), JointFastening::Unfastened, "{kind}");

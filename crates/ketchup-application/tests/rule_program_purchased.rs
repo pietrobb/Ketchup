@@ -66,6 +66,7 @@ impl ImportFiles for Folder {
             part_index: None,
             evidence: hinge_evidence(),
             placement: None,
+            repairs: Vec::new(),
         }))
     }
 }
@@ -144,6 +145,7 @@ impl ImportFiles for Kit {
             part_index: part.map(|part| u32::from(part == "plate")),
             evidence,
             placement: None,
+            repairs: Vec::new(),
         }))
     }
 }

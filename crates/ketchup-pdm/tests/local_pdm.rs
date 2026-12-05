@@ -460,6 +460,44 @@ fn released_document_tampering_fails_before_reopen() {
     ));
 }
 
+/// Review 2026-11-26 R1126ac §3 P3: a FIFO named as a dependency kept the
+/// release waiting for a writer for ever, and with it the window; it is
+/// refused as no regular file, and nothing is released.
+#[cfg(unix)]
+#[test]
+fn a_fifo_named_as_a_dependency_is_refused_without_waiting_for_a_writer() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = directory.path().join("pdm");
+    let fifo = directory.path().join("part.step");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let releasing = repository.clone();
+    std::thread::spawn(move || {
+        let snapshot = released_document().current();
+        let released = create_release(
+            &releasing,
+            &snapshot,
+            snapshot.revision_id(),
+            &snapshot.canonical_digest(),
+            &[ReleaseDependencyInput::new("vendor/part.step", &fifo)],
+            audit(),
+        );
+        sender
+            .send(released.map(|_| ()).map_err(|error| error.to_string()))
+            .unwrap();
+    });
+    let released = receiver
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the release waited for a writer to the FIFO");
+    let error = released.unwrap_err();
+    assert!(error.contains("is not a regular file"), "{error}");
+    assert!(release_catalog(&repository).unwrap_or_default().is_empty());
+}
+
 #[test]
 fn dependency_paths_are_canonical_unique_and_release_is_never_overwritten() {
     let directory = tempfile::tempdir().unwrap();
@@ -819,12 +857,33 @@ fn stray_files_among_the_releases_leave_the_catalog_readable() {
     assert_eq!(catalog.len(), 1);
     assert_eq!(catalog[0].release_id, root.release_id);
 
-    let conflicted = format!("{} (conflicted copy).json", root.release_id);
-    fs::write(releases.join(&conflicted), b"{}").unwrap();
+    // A sync service's copy of a release keeps the release's bytes under a
+    // name that is no release id (Dropbox, Syncthing, OneDrive).
+    let manifest = fs::read(releases.join(format!("{}.json", root.release_id))).unwrap();
+    for conflicted in [
+        format!("{} (conflicted copy).json", root.release_id),
+        format!(
+            "{}.sync-conflict-20261205-101010-ABCDEF.json",
+            root.release_id
+        ),
+        format!("{}-HOSTNAME.json", root.release_id),
+    ] {
+        fs::write(releases.join(conflicted), &manifest).unwrap();
+    }
+    let catalog = release_catalog(&repository).unwrap();
+    assert_eq!(catalog.len(), 1);
+    assert_eq!(catalog[0].release_id, root.release_id);
+    compare_releases(&repository, &root.release_id, &root.release_id).unwrap();
+
+    // A folder named like a release is no release and still refuses the
+    // catalog by its name.
+    let fake = "0".repeat(64);
+    let fake_entry = format!("{fake}.json");
+    fs::create_dir(releases.join(&fake_entry)).unwrap();
     let error = release_catalog(&repository).unwrap_err();
     assert!(
-        matches!(&error, LocalPdmError::InvalidReleaseEntry(name) if *name == conflicted),
+        matches!(&error, LocalPdmError::InvalidReleaseEntry(name) if *name == fake_entry),
         "{error:?}"
     );
-    assert!(error.to_string().contains(&conflicted), "{error}");
+    assert!(error.to_string().contains(&fake_entry), "{error}");
 }

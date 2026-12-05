@@ -591,6 +591,12 @@ pub struct ImportedExactBodySpec {
     /// that is no move. Format 121.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_placement: Option<Transform>,
+    /// What the import repaired to keep the body, one line per shape
+    /// ([`crate::import::repair_record`]): the body is not exactly what its
+    /// source drew, and production and statics say so (review 2026-12-02 ac
+    /// P3). Empty for a body read as it was. Format 124.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repairs: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

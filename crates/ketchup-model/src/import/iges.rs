@@ -283,6 +283,7 @@ pub fn plan_iges_import(
                 backend: evidence.backend.clone(),
                 tolerance: evidence.tolerance.clone(),
                 source_placement: None,
+                repairs: Vec::new(),
             }),
         },
         CanonicalCommand::CreateOccurrence {
@@ -436,6 +437,7 @@ pub fn plan_iges_xde_import(
                 backend: part.exact.backend.clone(),
                 tolerance: part.exact.tolerance.clone(),
                 source_placement: None,
+                repairs: super::repair_record(&part.repaired_shapes, super::IGES_ENTITY),
             }),
         });
         outputs.push(ImportOutputRef::Definition(definition_id));

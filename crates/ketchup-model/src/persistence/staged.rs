@@ -3,6 +3,12 @@
 //! 2026-11-22 R1122ac-PS-1101: a document with 0664 became 0600, the
 //! temporary file's, its `.recovery` too, and a save through a link made the
 //! link a plain file and left the file it pointed to as it was).
+//!
+//! On Windows the copy gets what any new file in the folder gets: the
+//! folder's inherited ACL and no attributes. An ACL set on the document
+//! itself is not carried over, as this crate makes no system calls; a
+//! read-only document is not replaced at all, the move over it is refused
+//! (review 2026-11-26 R1126ac P3: this comment said both were kept).
 
 use super::{FileIdentity, FilePersistenceError};
 use std::fs;
@@ -26,7 +32,8 @@ pub(super) fn link_target(path: &Path) -> PathBuf {
 
 /// Writes `bytes` to a temporary file beside `path` and moves it there, over an
 /// existing file only when `replace`; without it an existing `path` is a
-/// conflict. The file has the permissions of `like`, else those a new file gets.
+/// conflict. On Unix the file has the permissions of `like`, else those a new
+/// file gets; on Windows those a new file gets (see the module comment).
 pub(super) fn write_staged(
     path: &Path,
     bytes: &[u8],
@@ -77,7 +84,8 @@ fn staged_file(parent: &Path, like: Option<&fs::Metadata>) -> io::Result<tempfil
         .tempfile_in(parent)
 }
 
-/// Gives the written temporary `file` the group and permissions of `like`. A
+/// Gives the written temporary `file` the group and the read, write and
+/// execute permissions of `like`. A
 /// group it cannot take (the user is not in it) leaves the file in the user's
 /// own group, which must not read what only the document's group could.
 #[cfg(unix)]
@@ -86,14 +94,17 @@ fn give_permissions(file: &fs::File, like: Option<&fs::Metadata>) -> io::Result<
     let Some(like) = like else {
         return Ok(());
     };
-    let mut mode = like.permissions().mode();
+    // Setuid, setgid and sticky are not a document's to pass on: as root a
+    // save over a 4775 file made a new 4775 one (review 2026-11-26 R1126ac P3).
+    let mut mode = like.permissions().mode() & 0o777;
     if file.metadata()?.gid() != like.gid() && fchown(file, None, Some(like.gid())).is_err() {
         mode &= !0o070;
     }
     file.set_permissions(fs::Permissions::from_mode(mode))
 }
 
-/// A temporary file in `parent`; its attributes here are those of any new file.
+/// A temporary file in `parent`; its ACL and attributes here are those of any
+/// new file, whatever `like` has.
 #[cfg(not(unix))]
 fn staged_file(parent: &Path, _like: Option<&fs::Metadata>) -> io::Result<tempfile::NamedTempFile> {
     tempfile::NamedTempFile::new_in(parent)
@@ -124,5 +135,88 @@ mod tests {
             give_permissions(temporary.as_file(), Some(&like)).unwrap();
             assert_eq!(mode(temporary.as_file()), shared, "{shared:o}");
         }
+    }
+
+    /// R1126ac P3: a save over a 4775 file made a new 4775 one; setuid,
+    /// setgid and sticky are dropped (4775 -> 0775).
+    #[test]
+    fn a_copy_gets_no_setuid_setgid_or_sticky_bit() {
+        let directory = tempfile::tempdir().unwrap();
+        let document = directory.path().join("document.ketchup");
+        fs::write(&document, b"before").unwrap();
+        // Its owner may always set setuid; setgid and sticky only where the
+        // system lets a user (a group not theirs, sticky on macOS).
+        for special in [0o4775, 0o2775, 0o6755, 0o1775] {
+            let set = fs::set_permissions(&document, fs::Permissions::from_mode(special));
+            let like = fs::metadata(&document).unwrap();
+            if special != 0o4775 && (set.is_err() || like.permissions().mode() & 0o7777 != special)
+            {
+                continue;
+            }
+            assert_eq!(like.permissions().mode() & 0o7777, special, "{special:o}");
+            let temporary = staged_file(directory.path(), Some(&like)).unwrap();
+            give_permissions(temporary.as_file(), Some(&like)).unwrap();
+            let copied = temporary.as_file().metadata().unwrap().permissions().mode();
+            assert_eq!(copied & 0o7777, special & 0o777, "{special:o}");
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    fn read_only(path: &Path) -> bool {
+        fs::metadata(path).unwrap().permissions().readonly()
+    }
+
+    fn make_read_only(path: &Path, read_only: bool) {
+        let mut permissions = fs::metadata(path).unwrap().permissions();
+        permissions.set_readonly(read_only);
+        fs::set_permissions(path, permissions).unwrap();
+    }
+
+    fn write(path: &Path, bytes: &[u8], like: &Path) -> Result<(), FilePersistenceError> {
+        let like = fs::metadata(like).unwrap();
+        write_staged(path, bytes, true, || Ok(()), |_| Ok(()), Some(&like))
+    }
+
+    /// R1126ac P3: the module comment said a save kept the replaced file's
+    /// read-only attribute and ACL. A read-only document is not replaced: the
+    /// save is refused and the document stays as it was, read-only.
+    #[test]
+    fn a_read_only_document_is_not_replaced() {
+        let directory = tempfile::tempdir().unwrap();
+        let document = directory.path().join("document.ketchup");
+        fs::write(&document, b"before").unwrap();
+        make_read_only(&document, true);
+        let refused = write(&document, b"after", &document);
+        let kept = fs::read(&document).unwrap();
+        let still_read_only = read_only(&document);
+        make_read_only(&document, false);
+        assert!(
+            matches!(refused, Err(FilePersistenceError::Io(_))),
+            "{refused:?}"
+        );
+        assert_eq!(kept, b"before");
+        assert!(still_read_only);
+    }
+
+    /// A copy written beside a read-only document (its `.recovery`) has the
+    /// attributes of any new file: read-only, it would refuse the next save.
+    #[test]
+    fn a_copy_of_a_read_only_document_is_not_read_only() {
+        let directory = tempfile::tempdir().unwrap();
+        let document = directory.path().join("document.ketchup");
+        let recovery = directory.path().join("document.ketchup.recovery");
+        fs::write(&document, b"before").unwrap();
+        make_read_only(&document, true);
+        let written = write(&recovery, b"before", &document);
+        make_read_only(&document, false);
+        written.unwrap();
+        assert_eq!(fs::read(&recovery).unwrap(), b"before");
+        assert!(!read_only(&recovery));
+        write(&recovery, b"again", &document).unwrap();
+        assert_eq!(fs::read(&recovery).unwrap(), b"again");
     }
 }

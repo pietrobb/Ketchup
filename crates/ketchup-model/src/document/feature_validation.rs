@@ -1297,6 +1297,10 @@ pub(super) fn validate_imported_exact_body(
         || spec.backend.len() > limits::TEXT_BYTES
         || spec.tolerance.is_empty()
         || spec.tolerance.len() > limits::TEXT_BYTES
+        || spec.repairs.len() > crate::import::MAX_REPAIR_LINES + 1
+        || spec.repairs.iter().any(|line| {
+            line.is_empty() || line.len() > limits::TEXT_BYTES || line.chars().any(char::is_control)
+        })
     {
         return reject(ImportContractError::InvalidText);
     }

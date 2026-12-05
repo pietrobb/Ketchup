@@ -981,8 +981,8 @@ std::unique_ptr<NativeOperationResult> xde_part_result(
         std::ostringstream repair;
         repair << "repaired: its faces were written apart; sewed " << joined << " free edges into "
                << count_subshapes(closed, TopAbs_SOLID) << " closed solid"
-               << (count_subshapes(closed, TopAbs_SOLID) == 1 ? "" : "s") << " within "
-               << tolerances().import_repair_mm << " mm";
+               << (count_subshapes(closed, TopAbs_SOLID) == 1 ? "" : "s") << "; "
+               << repaired_closeness(closed);
         result->impl().repaired.push_back(RejectedShapeRecord{
             0, shape_kind_name(shape.ShapeType()), shapes.size() == 1 && entities != nullptr
                 ? (*entities)[0] : 0, repair.str()});

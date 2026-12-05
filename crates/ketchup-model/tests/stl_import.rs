@@ -184,6 +184,44 @@ fn a_cancelled_stl_parse_stops() {
     }
 }
 
+/// Review 2026-12-02 R1202ac §4 P3: a refused STL said what was wrong but not where, nor
+/// how many bytes or triangles the file has.
+#[test]
+fn an_stl_refusal_names_the_place_and_the_counts() {
+    let refusal = |source: &[u8]| parse_stl(source, millimetres()).unwrap_err().to_string();
+
+    let mut truncated = binary_tetrahedron();
+    truncated.pop();
+    let message = refusal(&truncated);
+    for count in ["4 triangles", "284 bytes", "283"] {
+        assert!(message.contains(count), "{message}");
+    }
+
+    let mut open = tetrahedron_facets().to_vec();
+    open.pop();
+    let message = refusal(&binary_stl(&open));
+    assert!(
+        message.contains("edge from (") && message.contains(") mm"),
+        "{message}"
+    );
+
+    let mut duplicated = tetrahedron_facets().to_vec();
+    duplicated.push(duplicated[3]);
+    let message = refusal(&binary_stl(&duplicated));
+    assert!(message.contains("(1.000, 0.000, 0.000) mm"), "{message}");
+
+    let mut repeated = tetrahedron_facets().to_vec();
+    repeated[3].0[1] = repeated[3].0[0];
+    let message = refusal(&binary_stl(&repeated));
+    assert!(message.contains("(1.000, 0.000, 0.000) mm"), "{message}");
+
+    let message = StlImportError::TooManyTriangles {
+        triangles: Some(12_345_678),
+    }
+    .to_string();
+    assert!(message.contains("12345678 triangles"), "{message}");
+}
+
 #[test]
 fn invalid_topology_and_structure_are_actionable_refusals() {
     let mut open = ascii_tetrahedron();
@@ -193,16 +231,20 @@ fn invalid_topology_and_structure_are_actionable_refusals() {
         .unwrap();
     open.truncate(start);
     open.extend_from_slice(b"endsolid tetrahedron\n");
-    assert_eq!(
+    assert!(matches!(
         parse_stl(&open, millimetres()),
-        Err(StlImportError::NonManifoldEdge)
-    );
+        Err(StlImportError::NonManifoldEdge { .. })
+    ));
 
     let mut truncated = binary_tetrahedron();
     truncated.pop();
     assert_eq!(
         parse_stl(&truncated, millimetres()),
-        Err(StlImportError::InvalidBinaryLength)
+        Err(StlImportError::InvalidBinaryLength {
+            triangles: 4,
+            expected: 284,
+            actual: 283
+        })
     );
 
     let mut inverted = ascii_tetrahedron();
@@ -215,7 +257,7 @@ fn invalid_topology_and_structure_are_actionable_refusals() {
         .into_bytes();
     assert!(matches!(
         parse_stl(&inverted, millimetres()),
-        Err(StlImportError::InconsistentOrientation | StlImportError::NonPositiveVolume)
+        Err(StlImportError::InconsistentOrientation { .. } | StlImportError::NonPositiveVolume)
     ));
 }
 
