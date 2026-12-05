@@ -726,6 +726,11 @@ again or repair a separated joint; contact validation still reports that separat
   become text: `str()`, `repr()`, `%`, `format` and f-strings of a deeper one, and
   `json.encode`, are refused with the line. A `fail()` message, a missing-key error and
   `print` write the part past that depth as `...`.
+- The program's own text nests at most 200 levels, counted before it runs: each open
+  bracket is a level and so is each operator, call or closed bracket inside it, and
+  each indented block is two. A list literal therefore nests at most 196 deep and
+  `if` blocks at most 98 deep inside each other; a deeper program is refused as
+  `syntax_error` with its line. Give inner parts names and build the value in steps.
 - Program apply/patch retains the parametrically owned source and reconciles surviving
   parts. Editing a part the program makes, in the window or by a typed edit, is written
   into the source: a move edits a literal `at=` or adds `move()`, a turn adds `rotate()`,
