@@ -858,34 +858,53 @@ fn joints<'a>(
                 .then_some(Some(gap))
             }
         };
-        if let Some(apart) = apart {
-            if apart.is_none() && joint.max_gap_mm > CONTACT_FIT_MM {
-                continue;
+        let why = match apart {
+            Some(apart) => {
+                if apart.is_none() && joint.max_gap_mm > CONTACT_FIT_MM {
+                    continue;
+                }
+                apart.map_or("their solids do not touch".to_owned(), |gap| {
+                    format!("they are {} mm apart", round(gap))
+                })
             }
-            issues.push(Issue {
-                source_lines: Vec::new(),
-                severity: Severity::Error,
-                kind: "joint_without_contact",
-                parts: joint.parts.to_vec(),
-                message: format!(
-                    "joint {} connects {} and {}, but {} (allowed gap {} mm)",
-                    joint.name,
-                    a.name,
-                    b.name,
-                    apart.map_or("their solids do not touch".to_owned(), |gap| format!(
-                        "they are {} mm apart",
-                        round(gap)
-                    )),
-                    joint.max_gap_mm
-                ),
-                where_mm: Some((
-                    std::array::from_fn(|i| a.world_bounds().0[i].min(b.world_bounds().0[i])),
-                    std::array::from_fn(|i| a.world_bounds().1[i].max(b.world_bounds().1[i])),
-                )),
-                hint: "Move the parts face to face or remove the joint.".to_owned(),
-            });
-        }
+            // Boxes within the gap that share no face (R1126ac P3: two cubes
+            // meeting at an edge passed as joined).
+            None if meet_without_face(a, b) => "they meet only at an edge or a corner".to_owned(),
+            None => continue,
+        };
+        issues.push(Issue {
+            source_lines: Vec::new(),
+            severity: Severity::Error,
+            kind: "joint_without_contact",
+            parts: joint.parts.to_vec(),
+            message: format!(
+                "joint {} connects {} and {}, but {why} (allowed gap {} mm)",
+                joint.name, a.name, b.name, joint.max_gap_mm
+            ),
+            where_mm: Some((
+                std::array::from_fn(|i| a.world_bounds().0[i].min(b.world_bounds().0[i])),
+                std::array::from_fn(|i| a.world_bounds().1[i].max(b.world_bounds().1[i])),
+            )),
+            hint: "Move the parts face to face or remove the joint.".to_owned(),
+        });
     }
+}
+
+/// Whether the boxes of `a` and `b`, turned alike, overlap along fewer than two
+/// axes: then they meet at most along an edge or at a corner, and no face of one
+/// can lie on a face of the other, whatever their solids inside the boxes are.
+/// Parts turned differently are not decided here.
+fn meet_without_face(a: &Part, b: &Part) -> bool {
+    let Some((b_min, b_max)) = in_frame_of(a, b) else {
+        return false;
+    };
+    let (a_min, a_max) = a.local_bounds();
+    (0..3)
+        .filter(|&axis| {
+            a_max[axis].min(b_max[axis]) - a_min[axis].max(b_min[axis]) > CONTACT_FIT_MM
+        })
+        .count()
+        < 2
 }
 
 fn params(model: &ProgramModel, issues: &mut Vec<Issue>) {

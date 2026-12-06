@@ -505,7 +505,8 @@ impl DocumentSession {
         source: ketchup_model::document::RuleProgramSource,
     ) -> Result<Snapshot, crate::RuleProgramApplyError> {
         let mut replacement = Self::new(self.settings.clone());
-        let batch = crate::rule_groups::plan_rule_model_batch(&replacement.document, model)?;
+        let batch =
+            crate::rule_groups::plan_rule_model_batch(&replacement.document, model, &|| false)?;
         replacement.apply_rule_commands_with_source(batch, source)?;
         let before = self.snapshot();
         self.mutate_with_work_recovery(|document| {
@@ -539,7 +540,12 @@ impl DocumentSession {
         if stop() {
             return Ok(None);
         }
-        let batch = crate::rule_groups::plan_rule_model_batch(&self.document, model)?;
+        let batch = crate::rule_groups::plan_rule_model_batch(&self.document, model, stop);
+        // A plan stopped between its steps is a build stopped.
+        if stop() {
+            return Ok(None);
+        }
+        let batch = batch?;
         self.document
             .validate_batch_budget(&batch, ProposalBudget::RULE_PROGRAM)
             .map_err(SessionError::Prepare)?;

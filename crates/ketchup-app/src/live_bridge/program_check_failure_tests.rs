@@ -391,6 +391,51 @@ fn a_check_superseded_before_its_report_is_whole_stops_its_checks_and_says_so() 
     );
 }
 
+/// R1126ac P3 (row 6): a check its apply answered ends with the document it
+/// checked. Closing that document stops the exact check and the report's own
+/// checks, and the window's job is free in the next frame instead of busy for
+/// up to [`PROGRAM_BACKGROUND_CHECK_TIME`]. The report says why its checks
+/// did not finish.
+#[test]
+fn closing_the_document_ends_its_answered_check_in_the_next_frame() {
+    let (mut app, mut bridge) = setup();
+    let (mut applied, pending) = applied_before_exact(&mut app, &mut bridge);
+    applied.report = pending;
+    // Neither the exact check nor the report's own checks answer by themselves.
+    let (_exact, receiver) = mpsc::sync_channel(1);
+    let (job, _response) = check_job(applied, Instant::now(), receiver, false);
+    let ProgramCheckJob::Checking(mut job) = job else {
+        unreachable!()
+    };
+    job.reply = None;
+    job.time = PROGRAM_BACKGROUND_CHECK_TIME;
+    let (_checks, receiver) = mpsc::sync_channel(1);
+    let checks = Arc::new(AtomicBool::new(false));
+    job.completion = Some(PendingChecks {
+        cancelled: Arc::clone(&checks),
+        receiver,
+    });
+    let worker = Arc::clone(&job.worker_cancelled);
+    bridge.program_check_job = Some(ProgramCheckJob::Checking(job));
+    bridge.invalidate_document_context();
+    bridge.poll_program_check_job(&mut app, &egui::Context::default());
+    assert!(
+        bridge.program_check_job.is_none(),
+        "the job outlives its document"
+    );
+    assert!(worker.load(Ordering::Acquire));
+    assert!(checks.load(Ordering::Acquire));
+    let (_, report, _, _) = bridge.program_report.as_ref().unwrap();
+    assert!(!report.checks_pending());
+    assert!(
+        report
+            .issues
+            .iter()
+            .any(|issue| issue.message.contains("(document_closed:")),
+        "{report:#?}"
+    );
+}
+
 /// Review #136: when the exact check re-derives the issues, the report's own
 /// checks never run: the verdict answers in the frame it arrives.
 #[test]
