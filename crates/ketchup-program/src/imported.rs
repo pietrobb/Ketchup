@@ -157,7 +157,35 @@ pub fn same_assembly_placement(a: &Part, b: &Part) -> bool {
     let (Some(ia), Some(ib)) = (a.imported(), b.imported()) else {
         return false;
     };
-    if ia.file != ib.file || ia.part == ib.part {
+    ia.part != ib.part && !same_part_read(a, b) && same_assembly_frame(a, b)
+}
+
+/// `a` and `b` are one part of one assembly file placed twice where the file
+/// puts it, the program having placed the file once for both, under the same
+/// `part=` name or two that name the same part (its product and its placement,
+/// review 2026-11-26 R1126ac P3: they were taken for two parts in contact, and
+/// the hardware list counted the one part twice).
+#[must_use]
+pub fn same_part_twice(a: &Part, b: &Part) -> bool {
+    same_part_read(a, b) && same_assembly_frame(a, b)
+}
+
+/// Both read the same part of the same assembly file.
+fn same_part_read(a: &Part, b: &Part) -> bool {
+    let (Some(ia), Some(ib)) = (a.imported(), b.imported()) else {
+        return false;
+    };
+    let index = |import: &ProgramImport| import.read.as_ref().and_then(|read| read.part_index);
+    ia.file == ib.file && index(ia).is_some() && index(ia) == index(ib)
+}
+
+/// Where the program placed the assembly file of `a` and of `b` is the same,
+/// up to the rounding of the matrices that carried them.
+fn same_assembly_frame(a: &Part, b: &Part) -> bool {
+    let (Some(ia), Some(ib)) = (a.imported(), b.imported()) else {
+        return false;
+    };
+    if ia.file != ib.file {
         return false;
     }
     let (Some((at_a, rot_a)), Some((at_b, rot_b))) = (a.assembly_frame(), b.assembly_frame())
@@ -214,6 +242,12 @@ pub fn check_inside_program_folder(name: &str, file: &str) -> anyhow::Result<()>
     let mut depth = 0_usize;
     for component in path.components() {
         match component {
+            Component::Normal(segment) if windows_device(&segment.to_string_lossy()) => {
+                anyhow::bail!(
+                    "{name:?}: {file:?} names a device of Windows ({:?}), not a file; rename the STEP file",
+                    segment.to_string_lossy()
+                );
+            }
             Component::Normal(_) => depth += 1,
             Component::CurDir => {}
             Component::ParentDir if depth > 0 => depth -= 1,
@@ -223,6 +257,27 @@ pub fn check_inside_program_folder(name: &str, file: &str) -> anyhow::Result<()>
         }
     }
     Ok(())
+}
+
+/// A name Windows reads as a device whatever its extension (`CON.step`,
+/// `com1.step`, `NUL .txt`), so it opens no file of the program's folder
+/// (review 2026-11-26 R1126ac P3: it passed the check).
+fn windows_device(segment: &str) -> bool {
+    let stem = segment.split_once('.').map_or(segment, |(stem, _)| stem);
+    let stem = stem.trim_end_matches([' ', '.']).to_ascii_uppercase();
+    if ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str()) {
+        return true;
+    }
+    let Some(number) = stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+    else {
+        return false;
+    };
+    matches!(
+        number,
+        "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+    )
 }
 
 /// The name of `operation` on `part`, or why a part read from a file cannot
