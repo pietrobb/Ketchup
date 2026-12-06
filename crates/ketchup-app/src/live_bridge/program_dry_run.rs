@@ -89,6 +89,7 @@ fn check(
             let batch = ketchup_application::plan_rule_model_batch(
                 &scratch,
                 plan.evaluated.reference_model(),
+                &|| cancel.is_cancelled(),
             )?;
             if batch.commands().is_empty() && before.definitions().next().is_none() {
                 // As an apply: a program that builds nothing owns the document as it is.

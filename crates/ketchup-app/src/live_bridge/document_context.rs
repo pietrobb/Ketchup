@@ -3,15 +3,14 @@
 
 use super::LiveBridge;
 use std::hash::RandomState;
-use std::sync::atomic::Ordering;
 
 impl LiveBridge {
     pub(crate) fn invalidate_document_context(&mut self) {
         // The running job was asked of the document that goes: it stops, and
         // one that would change it answers stale_document (review 2026-11-02 MCP-122).
         self.document_epoch = self.document_epoch.wrapping_add(1);
-        if let Some(job) = &self.program_check_job {
-            job.request_cancelled().store(true, Ordering::Release);
+        if let Some(job) = &mut self.program_check_job {
+            job.end_with_document();
         }
         self.observed = None;
         self.client_states.clear();

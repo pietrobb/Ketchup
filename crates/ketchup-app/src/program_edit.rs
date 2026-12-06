@@ -152,9 +152,12 @@ impl KetchupApp {
                         .publish_program_replacement(source, plan.evaluated)
                         .map(|(edit, evaluated)| (edit, evaluated, None));
                 }
+                // Publishing is one transaction on the window's thread; the
+                // request's flag ended the plan before it.
                 let batch = ketchup_application::plan_rule_model_batch(
                     &self.document,
                     plan.evaluated.reference_model(),
+                    &|| false,
                 )?;
                 if batch.commands().is_empty() {
                     // A program that builds nothing yet (e.g. only data an underlay wrote)
@@ -232,8 +235,11 @@ impl KetchupApp {
         evaluated: ketchup_program::Evaluated,
     ) -> Result<(ProgramEdit, ketchup_program::Evaluated), RuleProgramApplyError> {
         let mut replacement = DocumentStore::new();
-        let batch =
-            ketchup_application::plan_rule_model_batch(&replacement, evaluated.reference_model())?;
+        let batch = ketchup_application::plan_rule_model_batch(
+            &replacement,
+            evaluated.reference_model(),
+            &|| false,
+        )?;
         let proposal = replacement
             .prepare_proposal_with_context(batch, ProposalContext::rule_program())
             .map_err(|error| RuleProgramApplyError::Session(SessionError::Prepare(error)))?;

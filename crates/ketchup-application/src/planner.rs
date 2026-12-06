@@ -6,7 +6,6 @@ use crate::diagnostics::{
 };
 use crate::drill_holes::{Drill, admit_drill_holes, admit_hole_thread};
 use crate::product_change::plan_product_change;
-use crate::rule_operations::OperationPlanner;
 use crate::structure_change::plan_structure_change;
 use crate::transforms::{
     CopyNames, MirrorCopyError, copy_commands, mirrored_copy_commands, rotation_in_parent_space,
@@ -57,7 +56,6 @@ use ketchup_model::pin_joint::{
 use ketchup_model::tolerance::ROUNDING;
 use ketchup_model::tolerance::limits;
 use ketchup_model::topology::TopologicalElementKind;
-use ketchup_program::model::{Part as ProgramPart, ProgramPartBody};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -4144,6 +4142,18 @@ pub fn plan_part_batch(
     document: &DocumentStore,
     parts: &[AssistantCadEditOperation],
 ) -> Result<CommandBatch, Box<AssistantRejectionDiagnostic>> {
+    let planned = plan_part_batch_until(document, parts, &|| false)?;
+    Ok(planned.unwrap_or_else(|| CommandBatch::new(Vec::new())))
+}
+
+/// As [`plan_part_batch`], but `stop` is asked before each part; once it
+/// answers yes the plan ends with `None`, so a request given up stops within
+/// one part instead of after the whole batch (R1126ac P3 row 6).
+pub(crate) fn plan_part_batch_until(
+    document: &DocumentStore,
+    parts: &[AssistantCadEditOperation],
+    stop: &dyn Fn() -> bool,
+) -> Result<Option<CommandBatch>, Box<AssistantRejectionDiagnostic>> {
     let snapshot = document.current();
     let document_target = format!("document:{}", snapshot.document_id().0);
     let mut next_definition = next_id(snapshot.definitions().map(|item| item.id().0));
@@ -4154,6 +4164,9 @@ pub fn plan_part_batch(
     // top of all earlier ones re-validated the growing document per part.
     let mut commands = Vec::new();
     for operation in parts {
+        if stop() {
+            return Ok(None);
+        }
         let AssistantCadEditOperation::CreatePart {
             name,
             holes,
@@ -4203,92 +4216,11 @@ pub fn plan_part_batch(
         .map_err(in_part)?;
         commands.extend(staged.commands);
     }
-    Ok(CommandBatch::new(commands))
+    Ok(Some(CommandBatch::new(commands)))
 }
 
-pub fn plan_rule_part_batch(
-    document: &DocumentStore,
-    parts: &[ProgramPart],
-) -> Result<CommandBatch, Box<AssistantRejectionDiagnostic>> {
-    // A file's body goes with the profiles: neither is a CAD operation.
-    let (profiles, solids): (Vec<_>, Vec<_>) = parts
-        .iter()
-        .partition(|p| !p.is_solid() || p.imported().is_some());
-    let solids = solids.into_iter().cloned().collect::<Vec<_>>();
-    let parts = &solids;
-    let operations = parts
-        .iter()
-        .filter_map(ketchup_program::cad::part)
-        .collect::<Vec<_>>();
-    let base = plan_part_batch(document, &operations)?;
-    let snapshot = document.current();
-    let document_target = format!("document:{}", snapshot.document_id().0);
-    let definitions = base
-        .commands()
-        .iter()
-        .filter_map(|command| match command {
-            CanonicalCommand::CreateDefinition { id, .. } => Some(*id),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let mut body_features = BTreeMap::<DefinitionId, FeatureId>::new();
-    let mut next_feature = snapshot
-        .features()
-        .map(|feature| feature.id().0)
-        .max()
-        .unwrap_or(0);
-    for command in base.commands() {
-        if let CanonicalCommand::CreateFeature {
-            id, definition_id, ..
-        } = command
-        {
-            body_features.insert(*definition_id, *id);
-            next_feature = next_feature.max(id.0);
-        }
-    }
-    let mut commands = base.commands().to_vec();
-    for command in &mut commands {
-        if let CanonicalCommand::CreateOccurrence {
-            definition_id,
-            transform,
-            ..
-        } = command
-            && let Some(position) = definitions.iter().position(|id| id == definition_id)
-        {
-            *transform =
-                Transform::from_matrix(parts[position].transform_matrix()).map_err(|error| {
-                    assistant_canonical_rejection(error, "rule_part", &parts[position].name)
-                })?;
-        }
-    }
-    for (part, definition_id) in parts.iter().zip(definitions) {
-        let target = *body_features.get(&definition_id).ok_or_else(|| {
-            assistant_planning_rejection(
-                "planning.rule_part_body_missing",
-                "rule_part",
-                &document_target,
-                "The planned rule part has no body feature.",
-                "Return one supported solid body for the part.",
-            )
-        })?;
-        if matches!(
-            part.body,
-            ProgramPartBody::Sweep { .. } | ProgramPartBody::Loft { .. }
-        ) {
-            crate::rule_operations::replace_base_body(
-                &mut commands,
-                part,
-                definition_id,
-                target,
-                &mut next_feature,
-            )?;
-        }
-        OperationPlanner::new(&mut commands, definition_id, &mut next_feature, &part.name)
-            .apply(part, target)?;
-    }
-    crate::rule_operations::append_profiles(document, &profiles, &mut commands)?;
-    Ok(CommandBatch::new(commands))
-}
+pub use crate::rule_part_batch::plan_rule_part_batch;
+pub(crate) use crate::rule_part_batch::plan_rule_part_batch_until;
 
 pub fn plan_assistant_cad_edit_program(
     document: &DocumentStore,

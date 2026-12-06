@@ -200,6 +200,26 @@ impl ProgramCheckJob {
         }
     }
 
+    /// Ends the job of a document that goes (closed, or another one opened):
+    /// as its client giving up the request does, and a check its apply
+    /// already answered stops its exact check and the report's own checks too,
+    /// so the next poll frees the window instead of holding it for up to
+    /// [`PROGRAM_BACKGROUND_CHECK_TIME`] (R1126ac P3). The report says why its
+    /// checks did not finish.
+    pub(super) fn end_with_document(&mut self) {
+        self.request_cancelled().store(true, Ordering::Release);
+        if let Self::Checking(job) = self {
+            job.worker_cancelled.store(true, Ordering::Release);
+            job.stop_completion();
+            if job.applied.report.checks_pending() {
+                job.applied.report.stop_pending_checks(&checks_stopped(
+                    "document_closed",
+                    "the document was closed before them".to_owned(),
+                ));
+            }
+        }
+    }
+
     /// Ends the job of a bridge being dropped (another client takes the
     /// window over, or the user disconnects) as its client cancelling it
     /// would: its worker stops and what it kept in the window is put back.
