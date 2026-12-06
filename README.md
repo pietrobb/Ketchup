@@ -93,20 +93,22 @@ From the same model you get a numbered drawing set (**File → Drawings (PDF, DX
 - Cut lists, hardware lists, bar schedules and material takeoff as CSV or XLSX.
 - Cutting plans of every piece on bars and sheets, with kerf, trim and offcuts (`bar_stock`, `sheet_stock`), and quotes from a `price_list`. Ketchup has no prices of its own.
 - HOMAG woodWOP programs, one per piece in a ZIP; Hundegger BTLx for timber.
-- 2.5D CAM programs for metal and plastic parts: select a face of the part in the window (File → Manufacturing), or name it from a connected AI or a script, and Ketchup reads the outline, pocket or hole from the exact model, then plans an outside or inside contour one cutter radius off it, a pocket cleared around its islands, or drilling to the hole's depth. You give the tool, feeds and stock. Each program is checked by an exact material-removal simulation before it is written, for ISO, FANUC, Grbl or LinuxCNC controllers. The controllers are data in `crates/ketchup-model/library/cam-gcode-dialects.json`, so another controller is one more entry there, not new code.
+- 2.5D CAM programs for metal and plastic parts: select a face of the part in the window (**File → Manufacturing → CAM program…**), or name it from a connected AI or a script, and Ketchup reads the outline, pocket or hole from the exact model, then plans an outside or inside contour one cutter radius off it, a pocket cleared around its islands, or drilling to the hole's depth. You give the tool, feeds and stock. Each program is checked by an exact material-removal simulation before it is written, for ISO, FANUC, Grbl or LinuxCNC controllers. The controllers are data in `crates/ketchup-model/library/cam-gcode-dialects.json`, so another controller is one more entry there, not new code.
 - Every flat part as an AutoCAD R12 DXF in a ZIP, with its outline, cut-outs, holes and pockets on named layers, for any CNC router.
+- Shaper Origin: each face of a part that carries cuts as an SVG with each cut's type and depth, and a report of the cuts Origin cannot make.
 - Sheet-metal flat patterns with bend tables, and weldment cut lists.
+- **File → Manufacturing → Send to workshop (ZIP)…** packs the parts list, drawings, BTLx, woodWOP and CNC DXF into one ZIP, with a list of what each machine file leaves out.
 - Exports for production refuse to write a file from stale or failed geometry, and say what to fix.
 
 ### Work with DXF and DWG drawings
 
-**File → Import → DXF/DWG as underlay…** keeps a site plan or a floor plan under the model. You can snap to it, fit it by two points, and edit it in 2D: delete, move, rotate, mirror, trim, extend, offset, and draw lines, rectangles, circles, arcs and text. **Tools → Export drawing to DXF…** (or **to DWG…**) writes it back with the header, layers, blocks, dimensions and hatches kept, and every unchanged object as it was; the source file is never overwritten. National grid coordinates such as S-JTSK keep their precision. **Tools → Pull drawing area up** turns a room or a parcel into a solid that follows the drawing when it changes.
+**File → Import → DXF/DWG as underlay…** keeps a site plan or a floor plan under the model. You can snap to it, fit it by two points, and edit it in 2D: delete, move, rotate, mirror, trim, extend, offset, and draw lines, rectangles, circles, arcs and text. **Tools → Export drawing to DXF…** (or **to DWG…**) writes it back with the header, layers, blocks, dimensions and hatches kept, and every unchanged object as it was; the source file is never overwritten. National grid coordinates such as S-JTSK keep their precision. The same command takes an orthophoto or a scanned map (`.png`, `.jpg`) and lays it out by its world file, so it lies on a cadastral drawing in the same grid. With a drawing in a national grid under the model, the project drawings start with a site plan, and an orthophoto is printed beneath it and the floor plans. **File → Import → Revision of the underlay** compares the architect's next revision with the drawing you have. **Tools → Pull drawing area up** turns a room or a parcel into a solid that follows the drawing when it changes.
 
 ### Show it to your customer with Ketchup Viewer
 
 Export a `.ketchup-view` package and send it. **Ketchup Viewer** opens it read-only: your customer can orbit the model, switch your saved scenes, pick a part to see its name, material, size and notes, show your dimensions, measure between points, and add comments with arrows and the camera position, then save them in a small file to send back to you, all without being able to change the geometry. The package carries geometry, materials and notes, not your design history or programs.
 
-On Windows the Viewer is installed with Ketchup; on a Mac it is its own download, `Ketchup-Viewer-<version>-macOS.dmg`. An Android app and a static web version that runs entirely in the browser ([hosting guide](viewer/web/HOSTING.md)) share its code in `viewer/`.
+On Windows the Viewer is installed with Ketchup, and a customer who does not have Ketchup unpacks `Ketchup-Viewer-<version>-Portable.zip` from the release, with nothing to install. On a Mac it is its own download, `Ketchup-Viewer-<version>-macOS.dmg`, and the Linux archive has it beside Ketchup. An Android app and a static web version that runs entirely in the browser ([hosting guide](viewer/web/HOSTING.md)) share its code in `viewer/`.
 
 ### Let your AI assistant model it
 
@@ -129,7 +131,7 @@ See [Connect your AI harness](#connect-your-ai-harness-mcp) below for the one-cl
 2. Download **`Ketchup-0.5.0-Examples.zip`** from the release, unpack it, and double-click any `.ketchup` file to open it in Ketchup. Double-click `kitchen.ketchup-view` to open it in Ketchup Viewer.
 3. Optional: connect your AI harness (below) and ask it to *"model a 120 × 60 cm desk with two drawers"*.
 
-Requires Windows 10 or 11 x64. The Visual C++ runtime comes with the programs (only the older 0.3.1 also needs the [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) for x64, 14.29 or later). The installer and the programs are signed by AEON GROUP spol. s r.o. No account, API key or Python is needed. What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
+Requires Windows 10 or 11 x64. The Visual C++ runtime comes with the programs. The installer and the programs are signed by AEON GROUP spol. s r.o. No account, API key or Python is needed. What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
 
 **On a Mac** (since 0.3.3): download **`Ketchup-0.5.0-macOS.dmg`** from the [0.5.0 release](https://github.com/pietrobb/Ketchup/releases/tag/v0.5.0), open it and drag **Ketchup** into Applications; if you had 0.3.3, delete its `Kečup.app`. **`Ketchup-Viewer-0.5.0-macOS.dmg`** holds **Ketchup Viewer** the same way. Ketchup needs a Mac with Apple Silicon (M1 or newer) and macOS 11 or later; the Viewer also runs on Intel Macs. Both are signed by CENTAURY Plus s.r.o. and notarized by Apple, so they open without a warning. The examples are `Ketchup-0.5.0-Examples.zip` from the same release.
 
@@ -144,22 +146,22 @@ The examples are in `Ketchup-0.5.0-Examples.zip` on the [release page](https://g
 | [`table.ketchup`](examples/programs/table.ketchup) | The table program above. A good first model to edit by hand or with AI: your edits are written into the program saved inside the document; [`table.star`](examples/programs/table.star) is that program as it ships, to read. |
 | [`wardrobe-chair-table.ketchup`](examples/wardrobe-chair-table.ketchup) | Furniture with 82 bodies and hundreds of drilled holes. |
 | [`hettich-quadro-v6-drawer.ketchup`](examples/hettich-quadro-v6-drawer.ketchup) | A drawer assembly with exact STEP hardware, joints, travel limits and a motion study. |
-| [`house-project.ketchup`](examples/house-project.ketchup) | The large timber-frame house from [`house-project.star`](examples/programs/house-project.star). Try the drawing set and the material takeoff (**Tools**). |
+| [`house-project.ketchup`](examples/house-project.ketchup) | The large timber-frame house from [`house-project.star`](examples/programs/house-project.star). Try the drawing set (**File → Drawings**) and the material takeoff (**Window → Material takeoff**). |
 | [`tiny-house.ketchup`](https://github.com/pietrobb/Ketchup/releases/download/sample-files/tiny-house.ketchup) | The tiny house from [`tiny-house.star`](examples/programs/tiny-house.star), with layers, takeoff and project drawings. A 25 MB download from the [sample files](https://github.com/pietrobb/Ketchup/releases/tag/sample-files) release. |
 | [`garden-studio-colored.ketchup`](examples/garden-studio-colored.ketchup) | A coloured garden studio built from exact solids. |
 | [`grooved-beam-array.ketchup`](examples/grooved-beam-array.ketchup) | 480 occurrences of 24 shared definitions, to try the viewport, selection, the Outliner and instancing. |
 | [`kitchen.ketchup-view`](viewer/samples/kitchen.ketchup-view) | A package for **Ketchup Viewer**, where you can review a model and save comments. |
 
-More programs you can run on an empty model are in [`examples/programs`](examples/programs): a cabinet, a modular doweled cabinet, shelves on a shared partition, a round stool and an anchored beam. An AI harness can read them and use them as templates.
+More programs you can run on an empty model are in [`examples/programs`](examples/programs): a cabinet, a modular doweled cabinet, shelves on a shared partition, a round stool, an anchored beam, and a sheathed timber-frame wall cut from declared stock and priced from its own price list. An AI harness can read them and use them as templates.
 
 ## Connect your AI harness (MCP)
 
-Your harness keeps its own model, account and subscription; Ketchup doesn't need an API key. `Ketchup.exe --mcp` runs an MCP server on stdio, and a connected harness works in the Ketchup window you have open. Besides modeling, it can import STEP, IGES, STL, DXF, DWG, GLB, SketchUp `.skp` and SketchUp scene files, read a drawing as objects, closed regions (rooms) and parallel line pairs (wall thicknesses), edit it (remove, draw, move, trim, extend, offset), and export everything the window can, including project drawings as PDF.
+Your harness keeps its own model, account and subscription; Ketchup doesn't need an API key. `Ketchup.exe --mcp` runs an MCP server on stdio, and a connected harness works in the Ketchup window you have open. Besides modeling, it can import STEP, IGES, STL, DXF, DWG, GLB, SketchUp `.skp` and SketchUp scene files, put an orthophoto under the model, read a drawing as objects, closed regions (rooms) and parallel line pairs (wall thicknesses), edit it (remove, draw, move, trim, extend, offset), and export everything the window can, including project drawings as PDF.
 
 Set it up once, in any of these ways:
 
 - **Installer:** keep *Connect your AI clients to Ketchup* checked on its last page.
-- **Window:** the **Connect AI** section of the side panel lists Claude Code, Codex, Claude Desktop and Supervisor. **Connect** writes this Ketchup into the client's own configuration (`.claude.json`, `.codex\config.toml`, `claude_desktop_config.json`, Supervisor's `skills\mcp_servers.json`), so it works even when the client's command is not on the window's PATH; **Use this Ketchup** replaces an entry that starts another program, for example a deleted development build.
+- **Window:** **Connect AI** in the **AI** tab of the side panel lists Claude Code, Codex, Claude Desktop and Supervisor. **Connect** writes this Ketchup into the client's own configuration (`.claude.json`, `.codex\config.toml`, `claude_desktop_config.json`, Supervisor's `skills\mcp_servers.json`), so it works even when the client's command is not on the window's PATH; **Use this Ketchup** replaces an entry that starts another program, for example a deleted development build.
 - **Terminal:** `& "$env:LOCALAPPDATA\Programs\Ketchup\Ketchup.exe" --mcp-setup | Out-Host` sets up every client it finds and prints what each starts now.
 - **By hand**, with the default installation:
 
@@ -189,7 +191,7 @@ claude mcp add --scope user ketchup -- "/Applications/Ketchup.app/Contents/MacOS
 
 Then start a new session of the harness and ask, for example, to *"open tiny-house.ketchup in Ketchup and make the house 1 m longer"*.
 
-The tools connect to the open window by themselves (with several windows open the agent picks one); if none is open, the agent can start one. A newly connected client replaces the previous one. While a client is connected, the status line names it (*Connected AI: Claude Code*) next to a **Disconnect** button. Documents the agent opens or saves join **File → Open Recent**.
+The tools connect to the open window by themselves; with several windows open they use the one where you last clicked **Connect** or **Use this window**. If none is open, the agent can start one. A newly connected client replaces the previous one. While a client is connected, the status line names it (*Connected AI: Claude Code*) next to a **Disconnect** button. Documents the agent opens or saves join **File → Open Recent**.
 
 When an agent also develops Ketchup in this checkout, use `scripts\ketchup-mcp-server.cmd` as the command instead. It runs the server from `target\mcp-server` and the windows it opens from copies of the newest build under `target\mcp-windows`, so `cargo build --release` can replace `target\release` while those windows stay open. **Connect** and `--mcp-setup` in a window built in this checkout register it. By hand, from the checkout root (PowerShell):
 
@@ -240,9 +242,12 @@ Honest limits, so you know where it stands next to a mature mechanical CAD such 
 
 The next steps that would move Ketchup furthest toward a full production CAD:
 
-1. Broader exact modeling: more fillet and shell cases.
+1. **"Will it work?" checks for machines and mechanisms:** springs, belt and chain drives with tensioners, wheels and contacts with the ground, the balance of a mechanism under its load, and the critical speed of a ball screw and the natural frequencies of a frame against the speeds that drive them. Each check is to say what is wrong, why and how to fix it, and name what it did not check.
+2. **Broader exact modeling:** more fillet and shell cases.
+3. **Ketchup Viewer on phones:** an iPhone app, and the Android app released.
+4. **woodWOP contour milling, round pockets and through cuts**, so HOMAG programs need no editing by hand.
 
-With these, Ketchup could design a machine like its own CNC router end to end: frame from aluminium profiles, ball screws and linear-guide carriages from the parts library (a first set of sizes is there) on rails whose cross-section comes from the supplier's CAD file, drawings with tolerances for the machined plates, and toolpaths to make those plates.
+Ketchup can already design most of a machine like its own CNC router: a frame from aluminium profiles, ball screws and linear-guide carriages from the parts library (a first set of sizes is there) on rails whose cross-section comes from the supplier's CAD file, drawings with tolerances for the machined plates, and toolpaths to make those plates. The first step above is what would check that the machine runs.
 
 ## Build and run
 
