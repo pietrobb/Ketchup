@@ -7,8 +7,8 @@ examples and in test fixtures. See AGENTS.md, section 1.
 
 The check is a ratchet: scripts/named_products_baseline.txt records the
 occurrences that still exist. A count may only go down; a new file or a higher
-count fails. Run with --update after removing occurrences to shrink the
-baseline. Never add entries by hand.
+count fails, and so does a lower one until --update shrinks the baseline in
+the same change. Never add entries by hand.
 """
 from __future__ import annotations
 
@@ -132,12 +132,14 @@ def main() -> int:
         print("Named products or bespoke shapes in core source (see AGENTS.md section 1):")
         print(*failures, sep="\n  ")
         return 1
+    # A baseline above the source would let that many new occurrences pass
+    # (R1126ac P3: 37 did), so a removal is locked in by the same change.
     shrunk = sum(baseline.values()) - sum(counts.values())
     if shrunk > 0:
-        print(f"OK; {shrunk} occurrences removed since the baseline. "
+        print(f"{shrunk} occurrences removed since the baseline. "
               "Run with --update to lock in the progress.")
-    else:
-        print("OK")
+        return 1
+    print("OK")
     return 0
 
 

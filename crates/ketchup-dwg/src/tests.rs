@@ -334,6 +334,42 @@ fn a_custom_entity_or_object_is_left_out_of_the_dwg_and_named() {
     );
 }
 
+/// A section the file declares larger than [`MAX_SECTION_EXPANSION`] times the file is refused
+/// with its name before the reader allocates it, where the read would abort the process
+/// (review 2026-11-26 ac, R1126ac-DWG-1).
+#[test]
+fn a_section_declared_past_what_the_file_can_hold_is_refused_before_it_is_read() {
+    let dwg = dxf_to_dwg(&drawing_dxf()).expect("the drawing is written as DWG");
+    let hostile = testing::with_declared_header_section(&dwg, 300 << 30);
+    let error = dwg_to_dxf(&hostile, usize::MAX).expect_err("300 GiB in a few kilobytes");
+    let DwgError::SectionTooLarge {
+        section,
+        declared,
+        file_bytes,
+    } = &error
+    else {
+        panic!("{error:?}");
+    };
+    assert_eq!(section, "AcDb:Header");
+    assert_eq!((*declared, *file_bytes), (300 << 30, hostile.len()));
+    assert!(error.to_string().contains("AcDb:Header"), "{error}");
+
+    // The limit itself is not refused on size: the read goes on and fails as it would.
+    let length = u64::try_from(testing::with_declared_header_section(&dwg, 0).len())
+        .expect("a test file length fits u64");
+    let at_limit = testing::with_declared_header_section(&dwg, length * MAX_SECTION_EXPANSION);
+    let past = testing::with_declared_header_section(&dwg, length * MAX_SECTION_EXPANSION + 1);
+    assert!(matches!(
+        dwg_to_dxf(&past, usize::MAX),
+        Err(DwgError::SectionTooLarge { .. })
+    ));
+    let read = dwg_to_dxf(&at_limit, usize::MAX);
+    assert!(
+        !matches!(read, Err(DwgError::SectionTooLarge { .. })),
+        "{read:?}"
+    );
+}
+
 #[test]
 fn bytes_that_are_not_a_dwg_file_are_a_named_error() {
     let error = dwg_to_dxf(b"AC1032 is only the magic of a DWG file", usize::MAX)
