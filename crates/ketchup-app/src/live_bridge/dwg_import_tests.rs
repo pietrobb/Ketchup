@@ -141,8 +141,8 @@ fn a_file_that_is_no_dwg_is_refused_and_changes_nothing() {
 }
 
 /// Review SEC-5: a DWG file whose section map declares 300 GiB. Read in the
-/// window's process the reader aborts it on the allocation; read in the program
-/// worker it is refused, and the next file imports.
+/// window's process the reader would abort it on the allocation; the size is
+/// refused with its cause first (2026-11-26 ac), and the next file imports.
 #[test]
 fn a_dwg_declaring_a_huge_section_is_refused_and_the_window_lives_on() {
     let directory = tempfile::tempdir().unwrap();
@@ -168,7 +168,10 @@ fn a_dwg_declaring_a_huge_section_is_refused_and_the_window_lives_on() {
         .import_file(ImportFormat::Dxf, &hostile, None)
         .unwrap_err()
         .to_string();
-    assert!(error.contains("2 GiB of memory"), "{error}");
+    assert!(
+        error.contains("declares its AcDb:Header section"),
+        "{error}"
+    );
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo);
 
