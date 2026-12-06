@@ -4144,6 +4144,18 @@ pub fn plan_part_batch(
     document: &DocumentStore,
     parts: &[AssistantCadEditOperation],
 ) -> Result<CommandBatch, Box<AssistantRejectionDiagnostic>> {
+    let planned = plan_part_batch_until(document, parts, &|| false)?;
+    Ok(planned.unwrap_or_else(|| CommandBatch::new(Vec::new())))
+}
+
+/// As [`plan_part_batch`], but `stop` is asked before each part; once it
+/// answers yes the plan ends with `None`, so a request given up stops within
+/// one part instead of after the whole batch (R1126ac P3 row 6).
+pub(crate) fn plan_part_batch_until(
+    document: &DocumentStore,
+    parts: &[AssistantCadEditOperation],
+    stop: &dyn Fn() -> bool,
+) -> Result<Option<CommandBatch>, Box<AssistantRejectionDiagnostic>> {
     let snapshot = document.current();
     let document_target = format!("document:{}", snapshot.document_id().0);
     let mut next_definition = next_id(snapshot.definitions().map(|item| item.id().0));
@@ -4154,6 +4166,9 @@ pub fn plan_part_batch(
     // top of all earlier ones re-validated the growing document per part.
     let mut commands = Vec::new();
     for operation in parts {
+        if stop() {
+            return Ok(None);
+        }
         let AssistantCadEditOperation::CreatePart {
             name,
             holes,
@@ -4203,13 +4218,24 @@ pub fn plan_part_batch(
         .map_err(in_part)?;
         commands.extend(staged.commands);
     }
-    Ok(CommandBatch::new(commands))
+    Ok(Some(CommandBatch::new(commands)))
 }
 
 pub fn plan_rule_part_batch(
     document: &DocumentStore,
     parts: &[ProgramPart],
 ) -> Result<CommandBatch, Box<AssistantRejectionDiagnostic>> {
+    let planned = plan_rule_part_batch_until(document, parts, &|| false)?;
+    Ok(planned.unwrap_or_else(|| CommandBatch::new(Vec::new())))
+}
+
+/// As [`plan_rule_part_batch`], ending with `None` once `stop` answers yes
+/// before a part.
+pub(crate) fn plan_rule_part_batch_until(
+    document: &DocumentStore,
+    parts: &[ProgramPart],
+    stop: &dyn Fn() -> bool,
+) -> Result<Option<CommandBatch>, Box<AssistantRejectionDiagnostic>> {
     // A file's body goes with the profiles: neither is a CAD operation.
     let (profiles, solids): (Vec<_>, Vec<_>) = parts
         .iter()
@@ -4220,7 +4246,9 @@ pub fn plan_rule_part_batch(
         .iter()
         .filter_map(ketchup_program::cad::part)
         .collect::<Vec<_>>();
-    let base = plan_part_batch(document, &operations)?;
+    let Some(base) = plan_part_batch_until(document, &operations, stop)? else {
+        return Ok(None);
+    };
     let snapshot = document.current();
     let document_target = format!("document:{}", snapshot.document_id().0);
     let definitions = base
@@ -4262,6 +4290,9 @@ pub fn plan_rule_part_batch(
         }
     }
     for (part, definition_id) in parts.iter().zip(definitions) {
+        if stop() {
+            return Ok(None);
+        }
         let target = *body_features.get(&definition_id).ok_or_else(|| {
             assistant_planning_rejection(
                 "planning.rule_part_body_missing",
@@ -4287,7 +4318,7 @@ pub fn plan_rule_part_batch(
             .apply(part, target)?;
     }
     crate::rule_operations::append_profiles(document, &profiles, &mut commands)?;
-    Ok(CommandBatch::new(commands))
+    Ok(Some(CommandBatch::new(commands)))
 }
 
 pub fn plan_assistant_cad_edit_program(

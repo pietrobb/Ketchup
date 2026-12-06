@@ -710,13 +710,17 @@ pub(crate) const PLANNING_CANCELLED: &str = "cancelled";
 /// Ends a plan whose request was given up (`stopped`) before its next step.
 pub(crate) fn stop_planning_if(stopped: bool) -> Result<(), RuleProgramApplyError> {
     if stopped {
-        return Err(RuleProgramApplyError::Program {
-            code: PLANNING_CANCELLED.to_owned(),
-            message: "program planning cancelled: the request was given up".to_owned(),
-            location: None,
-        });
+        return Err(planning_cancelled());
     }
     Ok(())
+}
+
+pub(crate) fn planning_cancelled() -> RuleProgramApplyError {
+    RuleProgramApplyError::Program {
+        code: PLANNING_CANCELLED.to_owned(),
+        message: "program planning cancelled: the request was given up".to_owned(),
+        location: None,
+    }
 }
 
 pub(crate) fn evaluate(
@@ -1137,6 +1141,37 @@ mod tests {
             "{stopped:?}"
         );
         assert_eq!(asked.get(), 2);
+    }
+
+    /// R1126ac P3 (row 6): a request given up while the parts of a large
+    /// model are being planned stops at the next part, not after the whole
+    /// part batch: the plan ends as soon as `stop` first answers yes.
+    #[test]
+    fn a_plan_given_up_among_many_parts_stops_at_the_next_part() {
+        let source = RuleProgramSource {
+            variants: Default::default(),
+            file_name: "model.star".to_owned(),
+            source: "for i in range(300):\n    box(\"b%d\" % i, (10, 10, 10), at=(20 * i, 0, 0))\n"
+                .to_owned(),
+            overrides: Default::default(),
+        };
+        let evaluated = evaluate(&source).unwrap();
+        let asked = std::cell::Cell::new(0);
+        let tenth_ask = || {
+            asked.set(asked.get() + 1);
+            asked.get() >= 10
+        };
+        let stopped = crate::rule_groups::plan_rule_model_batch(
+            &DocumentStore::new(),
+            evaluated.reference_model(),
+            &tenth_ask,
+        );
+        assert!(
+            matches!(&stopped, Err(RuleProgramApplyError::Program { code, .. }) if code == PLANNING_CANCELLED),
+            "a plan of 300 parts was not stopped among its parts: {:?}",
+            stopped.map(|batch| batch.commands().len())
+        );
+        assert_eq!(asked.get(), 10, "planning went on after stop answered yes");
     }
 
     /// The scratch build goes around the proposal gate but not its size

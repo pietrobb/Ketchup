@@ -20,9 +20,12 @@ pub(crate) fn transform(
     Transform::from_matrix(matrix).map_err(|error| SessionError::Canonical(error).into())
 }
 
+/// `stop` is asked before each part and each component, as in
+/// [`crate::rule_groups::plan_rule_model_batch`].
 pub(crate) fn build(
     document: &DocumentStore,
     model: &ProgramModel,
+    stop: &dyn Fn() -> bool,
 ) -> Result<CommandBatch, RuleProgramApplyError> {
     let copied = model
         .instances
@@ -52,8 +55,9 @@ pub(crate) fn build(
     originals
         .groups
         .retain(|group| !copied.contains(&group.name));
-    let parts = crate::planner::plan_rule_part_batch(document, &originals.parts)
-        .map_err(SessionError::Planning)?;
+    let parts = crate::planner::plan_rule_part_batch_until(document, &originals.parts, stop)
+        .map_err(SessionError::Planning)?
+        .ok_or_else(crate::rule_program::planning_cancelled)?;
     let batch = crate::rule_groups::reconcile(
         &document.current(),
         &ProgramModel::default(),
@@ -89,6 +93,7 @@ pub(crate) fn build(
         }
     }
     for component in &model.components {
+        crate::rule_program::stop_planning_if(stop())?;
         next_definition = next_definition
             .checked_add(1)
             .ok_or(RuleProgramApplyError::IncrementalUnsupported)?;
@@ -470,7 +475,7 @@ pub(crate) fn incremental(
             .map_err(SessionError::Canonical)?;
     }
     commands.extend(existing.commands().iter().cloned());
-    let additions = build(&staged, &subset(new, &added, true))?;
+    let additions = build(&staged, &subset(new, &added, true), &|| false)?;
     commands.extend(additions.commands().iter().cloned());
     Ok(CommandBatch::new(commands))
 }

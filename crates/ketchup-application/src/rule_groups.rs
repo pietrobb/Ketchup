@@ -7,9 +7,9 @@ use ketchup_program::{ProgramModel, model::ProgramGroup};
 use std::collections::BTreeMap;
 
 /// The commands that build `model` into `document`. `stop` is asked before
-/// each step of the plan; once it answers yes the plan ends with the code
-/// `cancelled`, so a request given up stops within one step instead of after
-/// the whole plan (R1126ac P3).
+/// each step of the plan and before each part; once it answers yes the plan
+/// ends with the code `cancelled`, so a request given up stops within one part
+/// instead of after the whole plan (R1126ac P3).
 pub fn plan_rule_model_batch(
     document: &DocumentStore,
     model: &ProgramModel,
@@ -18,10 +18,11 @@ pub fn plan_rule_model_batch(
     let step = || crate::rule_program::stop_planning_if(stop());
     step()?;
     let batch = if !model.components.is_empty() {
-        crate::rule_components::build(document, model)?
+        crate::rule_components::build(document, model, stop)?
     } else {
-        let parts = crate::planner::plan_rule_part_batch(document, &model.parts)
-            .map_err(SessionError::Planning)?;
+        let parts = crate::planner::plan_rule_part_batch_until(document, &model.parts, stop)
+            .map_err(SessionError::Planning)?
+            .ok_or_else(crate::rule_program::planning_cancelled)?;
         step()?;
         reconcile(&document.current(), &ProgramModel::default(), model, parts)?
     };
