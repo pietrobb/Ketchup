@@ -41,6 +41,7 @@ mod rule_instances;
 mod rule_metadata;
 mod rule_motion;
 mod rule_operations;
+mod rule_part_batch;
 mod rule_program;
 mod rule_sheets;
 mod rule_support;
