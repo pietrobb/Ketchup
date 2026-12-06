@@ -5,6 +5,11 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+## 0.5.0 — 2026-12-06
+
+- Fixed: a document file holding the same key twice opened with the last value winning, and an override, joint, space or clearance filed under another id than its own opened as if filed right or was refused as an empty volume. Such a file is now refused, with the path of the repeated key or the entry that names another id (review 2026-11-26 R1126ac P3).
+- Fixed: an AI client that sent tens of thousands of calls and then cancelled them held the connection's ping for seconds, since each cancellation looked through every call. A cancellation now looks only at its own calls, each call of a batch counts toward the queue limit, and a batch cancelled whole leaves the queue (review 2026-11-26 R1126ac P3).
+- Fixed: a program that read the same part of an assembly's STEP file twice with `part=` only warned, and the hardware list counted that part twice; it is now an error and the part is counted once. A part on an import not read yet is reported unverified instead of failing a check, and a STEP file named like a Windows device (`CON`, `NUL`, `COM1`) is refused (review 2026-11-26 R1126ac P3).
 - Fixed: on Linux and macOS, saving over a document with the setuid, setgid or sticky bit made a new document with that bit too, so a save run as root over a 4775 file left a new 4775 one. A save now keeps only the read, write and execute permissions (4775 becomes 0775). On Windows a save never kept a document's own ACL, though the code said it did: the saved document gets the folder's ACL like any new file there, and a read-only document is not replaced, its save is refused (review 2026-11-26 R1126ac P3).
 - Fixed: the gravity check took a part that a program hangs on its neighbours by dowels, hinges, screws, runners or rod holders for unsupported, because it did not read the program's joints. A program joint of such a kind now holds the part up in the gravity check; one that only rests on or touches its neighbour (`rests`, `kontakt`, `voľne`, a plain `slide`), or whose kind Kečup does not know, holds nothing. A file saved before this keeps its joints as not holding, so its gravity check shows those parts unsupported until its program is applied again; applying the unchanged program then updates only its joints, in one step that can be undone, and changes nothing when they already agree. A document with a joint that holds is saved in the new format 123, which Kečup 0.4.0 and older refuse to open as newer instead of losing what the joint holds.
 - A STEP or IGES part that its import kept only after repairing it, such as a shell sewn shut, now carries what was repaired in the document, so it is no longer passed on as if read as drawn. The workshop package's `not_made.txt` names each such part with its repair, and the checks an AI reads (`repaired_parts`) name it too, since their geometry rests on a body that is not exactly what its source drew. A document with a repaired part is saved in the new format 124, which older Kečup refuses to open as newer instead of dropping the repair (review 2026-12-02 ac P3).
@@ -27,6 +32,8 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - Fixed: `purchased(qty=)` past 2 147 483 647 was listed as 1 piece, and two large counts overflowed the hardware sum; such a count now stops the program (#311).
 - While a part's overlay is built, the window waits a frame before asking again instead of repainting without a pause (#291).
 - Dependencies: `ed25519-dalek` 3.0 with `curve25519-dalek` 5.1 for RUSTSEC-2026-0620, and `pin-project-lite` off the yanked 0.2.17 (#292, #302).
+
+Files from 0.4.0 open in 0.5.0. A file with a program joint that holds a part up (format 123) or a STEP or IGES part kept after its repair (format 124) needs 0.5.0.
 
 ## 0.4.0 — 2026-11-28
 
