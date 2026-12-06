@@ -132,3 +132,45 @@ pub(crate) fn too_deep(file_name: &str, source: &str) -> Option<usize> {
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The deepest `source(levels)` [`too_deep`] lets through.
+    fn deepest(source: impl Fn(usize) -> String) -> usize {
+        (1..=MAX_NESTING + 1)
+            .take_while(|levels| too_deep("p.star", &source(*levels)).is_none())
+            .last()
+            .unwrap_or(0)
+    }
+
+    /// Review 2026-11-26 R1126ac P3: the message says 200 levels, but a list
+    /// literal was refused from 197 deep and nested `if`s from 99, and the
+    /// language reference named neither. It names both, as they are counted.
+    #[test]
+    fn the_reference_states_the_nesting_a_list_and_nested_ifs_may_have() {
+        let list = deepest(|levels| format!("x = {}{}\n", "[".repeat(levels), "]".repeat(levels)));
+        let ifs = deepest(|levels| {
+            let mut source = String::new();
+            for level in 0..levels {
+                source.push_str(&format!("{}if True:\n", "    ".repeat(level)));
+            }
+            source.push_str(&format!("{}pass\n", "    ".repeat(levels)));
+            source
+        });
+        assert_eq!((list, ifs), (196, 98));
+        let reference = include_str!("../../../docs/program-language.md").replace('\n', " ");
+        let reference = reference.split_whitespace().collect::<Vec<_>>().join(" ");
+        for stated in [
+            format!("nests at most {MAX_NESTING} levels"),
+            format!("A list literal therefore nests at most {list} deep"),
+            format!("`if` blocks at most {ifs} deep"),
+        ] {
+            assert!(
+                reference.contains(&stated),
+                "the reference does not say: {stated}"
+            );
+        }
+    }
+}
