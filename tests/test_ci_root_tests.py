@@ -18,6 +18,10 @@ failure is let through, does not count.
 R1122ac, review §4 P3: `--list` and `--help` (which run no test), a run put in
 the background with `&`, `continue-on-error` given as text or an expression,
 and a run after `set +e` counted. None of them does now.
+
+R1126ac P3: a run after `set +o errexit`, in a condition (`if !`, `if`, `while`),
+after `&&` or `||`, after `exit`, or piped into `tee` without pipefail counted.
+None of them does now.
 """
 import re
 import shlex
@@ -42,8 +46,16 @@ VALUED = {"--skip", "--test-threads", "--format", "--color", "--logfile", "-Z"}
 SHELL_OPERATOR = re.compile(r"^[()<>|&;]+$")
 # libtest's options under which it runs no test.
 RUNS_NONE = {"--ignored", "--list", "--help", "-h"}
-# `set` turning the shell's exit on a failed command off (`+e`) or on (`-e`).
-ERREXIT = re.compile(r"\bset\s+([+-])[a-z]*e")
+# `set` turning the shell's exit on a failed command off (`+e`, `+o errexit`) or on.
+ERREXIT = re.compile(r"\bset\s+([+-])(?:[a-z]*e|o\s+errexit\b)")
+# `set` turning pipefail off or on (`-o pipefail`, `-euo pipefail`).
+PIPEFAIL = re.compile(r"\bset\s+([+-])[a-z]*o\s+pipefail\b")
+# `exit` as a command: nothing after it runs.
+EXIT = re.compile(r"(?:^|[;&|({]|\b(?:then|do|else))\s*exit\b")
+# Where a command of a line starts: what is before it does not decide whether it runs.
+COMMAND_START = re.compile(r";|\b(?:then|do|else)\b|[{(]")
+# Words before a command that make it a condition, whose failure the shell lets through.
+CONDITION = {"if", "elif", "while", "until", "!"}
 
 
 def module_path(relative):
@@ -90,15 +102,24 @@ def never_made(part):
     return condition in off or let_fail not in off
 
 
-def libtest_run(rest):
+def unchecked(before):
+    """Whether a run after `before` on its line is a condition (`if`, `while`, `!`) or
+    after `&&` or `||`, so it may not run, or fail without failing the step."""
+    command = COMMAND_START.split(before)[-1]
+    return "&&" in command or "||" in command or bool(CONDITION & set(command.split()))
+
+
+def libtest_run(rest, pipefail):
     """(filters, skips, exact) of the arguments after `sudo "$test"` on its line, as libtest
     reads them; None when the run takes only ignored tests or none, or a `||` after it,
-    as `done || true` of its loop, or an `&` putting it in the background may let its
-    failure through."""
+    as `done || true` of its loop, an `&` putting it in the background, or a pipe
+    without `pipefail` may let its failure through."""
     lexer = shlex.shlex(rest, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     tokens = list(lexer)
     if "||" in tokens or "&" in tokens:
+        return None
+    if not pipefail and ("|" in tokens or "|&" in tokens):
         return None
     filters, skips, exact = [], [], False
     arguments = iter(tokens)
@@ -121,6 +142,7 @@ def libtest_run(rest):
 
 def root_runs(workflow):
     """(crates, library only, (filters, skips, exact)) of every `sudo "$test"` of every job."""
+    shell_of = lambda part: part.get("defaults", {}).get("run", {}).get("shell")
     for job in workflow["jobs"].values():
         if never_made(job):
             continue
@@ -130,7 +152,9 @@ def root_runs(workflow):
                 continue
             run = step.get("run", "")
             # GitHub runs a step with `bash -e`: a failed run fails it until `set +e`.
+            # Given `shell: bash`, it runs `bash -eo pipefail`.
             exits = True
+            pipefail = (step.get("shell") or shell_of(job) or shell_of(workflow)) == "bash"
             for line in run.replace("\\\n", " ").splitlines():
                 line = SHELL_COMMENT.sub("", line)
                 if "cargo test" in line and "--no-run" in line:
@@ -138,13 +162,22 @@ def root_runs(workflow):
                     crates = [name.replace("_", "-") for name in named] or PACKAGE.findall(line)
                     built = (frozenset(crates), 'index("lib")' in line)
                 switches = [(each.start(), each.group(1) == "-") for each in ERREXIT.finditer(line)]
+                pipes = [(each.start(), each.group(1) == "-") for each in PIPEFAIL.finditer(line)]
+                ended = [each.start() for each in EXIT.finditer(line)]
                 for match in AS_ROOT.finditer(line):
-                    before = [on for at, on in switches if at < match.start()]
-                    arguments = libtest_run(line[match.end():])
-                    if (before[-1] if before else exits) and arguments is not None:
+                    state = lambda found, now: ([on for at, on in found if at < match.start()] or [now])[-1]
+                    if any(at < match.start() for at in ended) or unchecked(line[: match.start()]):
+                        continue
+                    arguments = libtest_run(line[match.end():], state(pipes, pipefail))
+                    if state(switches, exits) and arguments is not None:
                         yield built[0], built[1], arguments
                 if switches:
                     exits = switches[-1][1]
+                if pipes:
+                    pipefail = pipes[-1][1]
+                if ended:
+                    # The step's lines after an `exit` do not run.
+                    break
 
 
 def selects(arguments, test):
@@ -223,7 +256,7 @@ jobs:
       - name: as root
         run: |
           sudo "$test" --skip under_sudo
-          sudo "$test" "home::tests::" --test-threads 1 | tee out.txt
+          sudo "$test" "home::tests::" --test-threads 1
           sudo "$test" --exact tests::under_sudo_exactly
           # sudo "$test"
           echo done  # sudo "$test" commented
@@ -279,7 +312,7 @@ jobs:
           sudo "$test" helped:: --help
           sudo "$test" behind:: &
           for test in $tests; do sudo "$test" looped::; done &
-          sudo "$test" counted:: 2>&1 | tee out.txt
+          set -o pipefail; sudo "$test" counted:: 2>&1 | tee out.txt
           set -euo pipefail; sudo "$test" strict::
           set +e
           sudo "$test" unchecked::
@@ -312,5 +345,62 @@ def test_a_run_listed_backgrounded_or_after_set_plus_e_does_not_count():
         "same_line::a",
         "text_step::a",
         "expression_step::a",
+    ]:
+        assert not covered(unmade), unmade
+
+
+UNCHECKED = """
+jobs:
+  one:
+    steps:
+      - name: build
+        run: cargo test -p ketchup-mcp --no-run
+      - name: as root
+        run: |
+          set +o errexit
+          sudo "$test" errexit_off::
+          set -o errexit
+          sudo "$test" errexit_on::
+          if ! sudo "$test" negated::; then echo failed; fi
+          if sudo "$test" conditioned::; then echo passed; fi
+          while sudo "$test" looped::; do break; done
+          false && sudo "$test" after_false::
+          true || sudo "$test" after_or::
+          sudo "$test" piped:: | tee out.txt
+          set -o pipefail
+          sudo "$test" piped_with_pipefail:: | tee out.txt
+      - name: ended early
+        run: |
+          echo first
+          exit 0
+          sudo "$test" after_exit::
+      - name: ended on its line
+        run: |
+          test -n "$test" || exit 0; sudo "$test" after_exit_on_line::
+      - name: bash given
+        shell: bash
+        run: |
+          sudo "$test" bash_piped:: | tee out.txt
+"""
+
+
+def test_a_run_whose_failure_the_shell_does_not_see_does_not_count():
+    """R1126ac P3: `set +o errexit`, a run in a condition (`if !`, `if`, `while`), after
+    `&&` or `||`, after `exit`, or piped without pipefail counted. GitHub runs a step
+    without a shell given as `bash -e`, and one given `shell: bash` with pipefail."""
+    runs = list(root_runs(yaml.safe_load(UNCHECKED)))
+    covered = lambda test: runs_as_root(runs, "ketchup-mcp", test, True)
+    for counted in ["errexit_on::a", "piped_with_pipefail::a", "bash_piped::a"]:
+        assert covered(counted), counted
+    for unmade in [
+        "errexit_off::a",
+        "negated::a",
+        "conditioned::a",
+        "looped::a",
+        "after_false::a",
+        "after_or::a",
+        "piped::a",
+        "after_exit::a",
+        "after_exit_on_line::a",
     ]:
         assert not covered(unmade), unmade

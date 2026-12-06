@@ -208,7 +208,11 @@ fn the_window_names_why_a_hostile_dwg_file_was_refused() {
     );
     let app = harness.state();
     assert!(app.digest.contains("hostile.dwg"), "{}", app.digest);
-    assert!(app.digest.contains("2 GiB of memory"), "{}", app.digest);
+    assert!(
+        app.digest.contains("declares its AcDb:Header section"),
+        "{}",
+        app.digest
+    );
     assert!(app.modal.get::<PendingDxfImport>().is_none());
 }
 

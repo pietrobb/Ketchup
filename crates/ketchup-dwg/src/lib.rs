@@ -75,6 +75,13 @@ pub enum DwgError {
     /// The DWG file's object stream could not be read at all (a damaged header or section
     /// map, or not a DWG file); `diagnostic` is acadrust's first note on it.
     NothingRead { diagnostic: Option<String> },
+    /// The file declares a section of more than [`MAX_SECTION_EXPANSION`] times its own
+    /// length; the reader would allocate that much at once (review 2026-11-26 ac).
+    SectionTooLarge {
+        section: String,
+        declared: u64,
+        file_bytes: usize,
+    },
     /// acadrust refused the file or drawing.
     Library { stage: Stage, cause: DxfError },
     /// acadrust panicked; `message` is the panic's own text.
@@ -94,6 +101,15 @@ impl fmt::Display for DwgError {
             Self::NothingRead { diagnostic: None } => {
                 formatter.write_str("DWG file has no readable objects")
             }
+            Self::SectionTooLarge {
+                section,
+                declared,
+                file_bytes,
+            } => write!(
+                formatter,
+                "the DWG file of {file_bytes} bytes declares its {section} section \
+                 {declared} bytes long, more than the file can hold; the file is damaged"
+            ),
             Self::Library { stage, .. } => write!(formatter, "acadrust failed {stage}"),
             Self::Panicked { stage, message } => {
                 write!(formatter, "acadrust panicked {stage}: {message}")
@@ -135,8 +151,9 @@ pub struct DwgDrawing {
 /// decode are left out and listed in [`DwgDrawing::skipped`]; a file whose object stream cannot
 /// be read at all is refused.
 ///
-/// The reader trusts sizes the file declares: a damaged or hostile file can make it allocate
-/// more memory than there is, which aborts the process. Run it in a process of its own.
+/// The reader trusts sizes the file declares. A section declared past what the file can
+/// hold is refused first ([`DwgError::SectionTooLarge`]), but other sizes can still make it
+/// allocate more memory than there is, which aborts the process. Run it in a process of its own.
 pub fn dwg_to_dxf(dwg: &[u8], max_dxf_bytes: usize) -> Result<DwgDrawing, DwgError> {
     convert(dwg, SectionWriter::new(max_dxf_bytes))
 }
@@ -153,6 +170,7 @@ pub fn dwg_to_whole_dxf(dwg: &[u8], max_dxf_bytes: usize) -> Result<DwgDrawing, 
 
 fn convert(dwg: &[u8], mut out: SectionWriter) -> Result<DwgDrawing, DwgError> {
     let max_dxf_bytes = out.limit;
+    refuse_sections_past_the_file(dwg)?;
     let mut outcome = guarded(Stage::ReadDwg, || {
         DwgReader::from_stream_with_options(Cursor::new(dwg), DwgReadOptions::failsafe())
             .read_with_stats()
@@ -178,6 +196,48 @@ fn convert(dwg: &[u8], mut out: SectionWriter) -> Result<DwgDrawing, DwgError> {
         version: outcome.stats.source_version.clone(),
         skipped: skipped_records(&outcome.stats),
     })
+}
+
+/// How many times its file's length a DWG section may declare. A section's pages are in the
+/// file, compressed; a section declared more than a thousand times the file is taken for a
+/// damaged or hostile size, which the reader would otherwise allocate at once.
+pub const MAX_SECTION_EXPANSION: u64 = 1024;
+
+/// Refuses `dwg` when its section map declares a section, or a page of one, larger than
+/// [`MAX_SECTION_EXPANSION`] times the file. Only the file header and section map are read.
+fn refuse_sections_past_the_file(dwg: &[u8]) -> Result<(), DwgError> {
+    let header = guarded(Stage::ReadDwg, || {
+        DwgReader::from_stream_with_options(Cursor::new(dwg), DwgReadOptions::failsafe())
+            .read_file_header()
+    });
+    let info = match header {
+        Ok(info) => info,
+        // A header the reader cannot read declares no section; the full failsafe read that
+        // follows reports such a file with its own cause.
+        Err(DwgError::Library { .. }) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let most = u64::try_from(dwg.len())
+        .unwrap_or(u64::MAX)
+        .saturating_mul(MAX_SECTION_EXPANSION);
+    match info
+        .section_descriptors
+        .iter()
+        .map(|section| {
+            (
+                section,
+                section.compressed_size.max(section.decompressed_size),
+            )
+        })
+        .find(|(_, declared)| *declared > most)
+    {
+        Some((section, declared)) => Err(DwgError::SectionTooLarge {
+            section: section.name.clone(),
+            declared,
+            file_bytes: dwg.len(),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Writes a DXF drawing as a DWG file of [`WRITTEN_VERSION`].

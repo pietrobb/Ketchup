@@ -1,6 +1,6 @@
 //! DWG files read in the program worker: a file that declares a section of
-//! hundreds of gigabytes ends that worker instead of the process that asked
-//! (review SEC-5), and a normal file reads exactly as it does in process.
+//! hundreds of gigabytes is refused with its cause (review SEC-5, 2026-11-26 ac),
+//! and a normal file reads exactly as it does in process.
 use ketchup_program::CancelToken;
 use ketchup_scheduler::program_worker::{DwgConversionError, DwgRefusal, ProgramWorker};
 
@@ -21,19 +21,28 @@ fn drawing_dwg() -> Vec<u8> {
     ketchup_dwg::dxf_to_dwg(DRAWING_DXF.as_bytes()).unwrap()
 }
 
+/// The reader would allocate the 300 GiB at once; the size is refused with its cause
+/// before, and the worker stays (review 2026-11-26 ac, R1126ac-DWG-1).
 #[test]
-fn a_dwg_declaring_a_huge_section_ends_the_worker_not_the_caller() {
+fn a_dwg_declaring_a_huge_section_is_refused_and_the_worker_stays() {
     let _turn = crate::integration_support::file_turn();
     let mut worker = worker();
     let dwg = drawing_dwg();
-    // Read in this process, the reader would abort it on the 300 GiB allocation.
+    let first = worker
+        .convert_dwg(&dwg, usize::MAX, &CancelToken::default())
+        .unwrap();
+    assert_eq!(first.version, ketchup_dwg::WRITTEN_VERSION);
+    let process = worker.process_id().unwrap();
     let hostile = ketchup_dwg::testing::with_declared_header_section(&dwg, 300 << 30);
     let error = worker
         .convert_dwg(&hostile, usize::MAX, &CancelToken::default())
         .unwrap_err();
-    assert_eq!(error, DwgConversionError::MemoryLimit, "{error}");
-    assert!(error.to_string().contains("2 GiB"), "{error}");
-    assert_eq!(worker.process_id(), None);
+    let DwgConversionError::Refused(DwgRefusal::Reader { report }) = &error else {
+        panic!("{error:?}");
+    };
+    assert!(report.contains("AcDb:Header"), "{report}");
+    assert!(report.contains("322122547200 bytes"), "{report}");
+    assert_eq!(worker.process_id(), Some(process));
 
     let read = worker
         .convert_dwg(&dwg, usize::MAX, &CancelToken::default())

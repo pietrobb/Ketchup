@@ -293,7 +293,9 @@ impl From<ketchup_dwg::DwgError> for DwgRefusal {
         match error {
             DwgError::DxfTooLarge { limit } => Self::DxfTooLarge { limit },
             DwgError::NothingRead { diagnostic } => Self::NothingRead { diagnostic },
-            DwgError::Library { .. } | DwgError::Panicked { .. } => {
+            DwgError::SectionTooLarge { .. }
+            | DwgError::Library { .. }
+            | DwgError::Panicked { .. } => {
                 let report = std::error::Error::source(&error)
                     .map_or_else(|| error.to_string(), |cause| format!("{error}: {cause}"));
                 Self::Reader { report }
