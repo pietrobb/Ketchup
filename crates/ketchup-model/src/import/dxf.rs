@@ -124,6 +124,7 @@ mod extrusion;
 mod hatch;
 mod objects;
 mod options;
+mod point;
 mod polyline;
 mod rewrite;
 mod style;
@@ -468,7 +469,7 @@ struct DiagnosticCounts {
     /// `%%nnn` is the character nnn of it.
     code_page: CodePage,
     /// How wide the cross a point is drawn as is: the drawing's `$PDSIZE` when positive,
-    /// otherwise [`POINT_MARK_MM`].
+    /// otherwise [`point::POINT_MARK_MM`].
     point_size_mm: f64,
     /// What it left out, by diagnostic code and what (an entity type or a block, and
     /// why): one report entry each, with the count and the first handles or names.
@@ -510,7 +511,7 @@ impl DiagnosticCounts {
             hidden_layers: BTreeSet::new(),
             frozen_layers: BTreeSet::new(),
             code_page: CodePage::WINDOWS_1252,
-            point_size_mm: POINT_MARK_MM,
+            point_size_mm: point::POINT_MARK_MM,
             skipped: BTreeMap::new(),
             first_skip: None,
             fill_pieces_left: limits::DRAWING_ENTITIES,
@@ -1448,10 +1449,7 @@ fn parse_entities(
                     output.push_placed(place_on_frozen_layer(record, diagnostics, placed)?);
                 }
                 "POINT" if diagnostics.reading.points => {
-                    for segment in parse_point(record, units, diagnostics)? {
-                        output.layers.insert(segment.layer.clone());
-                        output.loose.push(LooseSegment { ordinal, ..segment });
-                    }
+                    point::read_point(record, units, ordinal, output, diagnostics)?;
                 }
                 "TEXT" | "MTEXT" | "ATTDEF" if diagnostics.reading.texts => {
                     output.push_texts(text::parse_text(&kind, record, units, diagnostics)?);
@@ -1717,39 +1715,6 @@ fn parse_line(
             end_mm: end,
         },
     })
-}
-
-/// How wide a point is drawn when the drawing sizes points by the screen (`$PDSIZE` 0, its
-/// default, or below): 10 cm, as a stake on a site plan.
-const POINT_MARK_MM: f64 = 100.0;
-
-/// A POINT as the cross an underlay draws it as, [`DiagnosticCounts::point_size_mm`]
-/// wide, whatever `$PDMODE` says its mark is.
-fn parse_point(
-    record: &[DxfPair<'_>],
-    units: ImportUnitDecision,
-    diagnostics: &mut DiagnosticCounts,
-) -> Result<[LooseSegment; 2], DxfImportError> {
-    let layer = parse_layer(record)?;
-    ensure_planar_wcs(record)?;
-    report_ignored_groups(
-        "POINT",
-        record,
-        &[5, 8, 10, 20, 30, 39, 50, 100, 210, 220, 230],
-        diagnostics,
-    )?;
-    let [x, y] = parse_xy(record, 10, 20, units.millimetres_per_unit())?;
-    let half = diagnostics.point_size_mm / 2.0;
-    let arm = |start_mm, end_mm| LooseSegment {
-        layer: layer.clone(),
-        ordinal: 0,
-        style: EntityStyle::default(),
-        segment: ProfileSegment::Line { start_mm, end_mm },
-    };
-    Ok([
-        arm([x - half, y], [x + half, y]),
-        arm([x, y - half], [x, y + half]),
-    ])
 }
 
 fn parse_ellipse(

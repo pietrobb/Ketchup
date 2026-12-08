@@ -190,6 +190,42 @@ fn a_point_is_drawn_as_a_cross_as_wide_as_the_drawing_sizes_points() {
     );
 }
 
+/// Peťo Brieda, 2026-12-08, point 9: every extension line ended in a cross. The points a
+/// dimension measures from lie in its block on Defpoints; AutoCAD neither marks nor
+/// prints them. They are counted, not drawn; a surveyed point is still a cross.
+#[test]
+fn a_dimensions_definition_points_are_not_drawn() {
+    let definition_point = |x: u32| format!("0\nPOINT\n8\nDefpoints\n10\n{x}\n20\n0\n30\n0\n");
+    let dimension = (
+        "*D1",
+        [
+            line("0", [0.0, 500.0], [3_000.0, 500.0]),
+            definition_point(0),
+            definition_point(3_000),
+        ]
+        .concat(),
+    );
+    let entities = "0\nDIMENSION\n8\nkoty\n2\n*D1\n70\n0\n\
+                    0\nPOINT\n8\nsurvey\n10\n9000\n20\n0\n30\n0\n";
+    let underlay = with_blocks(&[dimension], entities);
+    let mut segments = (underlay.lines.layers().iter())
+        .flat_map(|layer| layer.segments())
+        .collect::<Vec<_>>();
+    segments.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert_eq!(
+        segments,
+        [
+            [[0.0, 500.0], [3_000.0, 500.0]],
+            [[8_950.0, 0.0], [9_050.0, 0.0]],
+            [[9_000.0, -50.0], [9_000.0, 50.0]],
+        ]
+    );
+    let counted = (underlay.diagnostics.iter())
+        .find(|diagnostic| diagnostic.code() == "dxf.dimension-definition-point")
+        .map(|diagnostic| diagnostic.count());
+    assert_eq!(counted, Some(2));
+}
+
 #[test]
 fn an_entity_it_cannot_read_is_left_out_and_counted() {
     let entities = [
