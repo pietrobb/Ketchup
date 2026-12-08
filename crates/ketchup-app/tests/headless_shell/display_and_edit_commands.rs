@@ -499,6 +499,73 @@ fn background_brightness_is_per_scheme_and_leaves_the_bars_alone() {
     }
 }
 
+/// Peťo Brieda 2026-12-08, point 12: in a plan, elevation or side view a
+/// right drag moves the drawing with a hand, as in a drafting program; in a
+/// view at an angle it still turns the model, and a right click still opens
+/// the menu.
+#[test]
+fn right_drag_pans_a_flat_parallel_view_and_orbits_any_other() {
+    use eframe::egui::CursorIcon;
+    use ketchup_app::ProjectionMode;
+    let mut shell = Shell::new();
+    let rect = shell.viewport_rect();
+    let from = rect.center();
+    let to = from + Vec2::new(60.0, -40.0);
+    let revision = shell.app().document_revision();
+    let digest = shell.app().canonical_digest();
+    let undo_steps = shell.app().undo_step_count();
+
+    // A plan seen converging, as an eye sees it: the right drag turns it.
+    assert_eq!(shell.app().projection_mode(), ProjectionMode::Parallel);
+    shell.click_menu_command("menu-view", AppCommand::ViewProjection);
+    assert_eq!(shell.app().projection_mode(), ProjectionMode::Perspective);
+    shell.click_command(AppCommand::ViewTop);
+    assert!(!shell.app().looks_straight_along_an_axis());
+    let before = shell.app().camera_orientation();
+    assert_ne!(shell.secondary_drag(from, to), CursorIcon::Grabbing);
+    assert_ne!(shell.app().camera_orientation(), before);
+
+    shell.click_menu_command("menu-view", AppCommand::ViewProjection);
+    assert_eq!(shell.app().projection_mode(), ProjectionMode::Parallel);
+    for view in [
+        AppCommand::ViewTop,
+        AppCommand::ViewFront,
+        AppCommand::ViewRight,
+        AppCommand::ViewLeft,
+        AppCommand::ViewBack,
+        AppCommand::ViewBottom,
+    ] {
+        shell.click_command(view);
+        assert!(shell.app().looks_straight_along_an_axis(), "{view:?}");
+        let orientation = shell.app().camera_orientation();
+        let probe = Vec3::new(0.0, 0.0, 0.0);
+        let at = shell.app().project_to_screen(probe, rect);
+        assert_eq!(
+            shell.secondary_drag(from, to),
+            CursorIcon::Grabbing,
+            "{view:?}: a hand while the drawing moves"
+        );
+        assert_eq!(shell.app().camera_orientation(), orientation, "{view:?}");
+        let moved = shell.app().project_to_screen(probe, rect) - at;
+        assert!((moved - (to - from)).length() < 1.0, "{view:?}: {moved:?}");
+    }
+
+    // Parallel, but at an angle: it turns.
+    shell.click_command(AppCommand::ViewIso);
+    assert!(!shell.app().looks_straight_along_an_axis());
+    let before = shell.app().camera_orientation();
+    shell.secondary_drag(from, to);
+    assert_ne!(shell.app().camera_orientation(), before);
+
+    // A right click on a plan still opens the viewport's menu.
+    shell.click_command(AppCommand::ViewTop);
+    shell.secondary_click_at(from);
+    assert!(shell.offers(AppCommand::View(ViewFlag::Grid)));
+    assert_eq!(shell.app().document_revision(), revision);
+    assert_eq!(shell.app().canonical_digest(), digest);
+    assert_eq!(shell.app().undo_step_count(), undo_steps);
+}
+
 #[test]
 fn xray_toggle_is_localized_pickable_reversible_and_document_preserving() {
     for catalog in [

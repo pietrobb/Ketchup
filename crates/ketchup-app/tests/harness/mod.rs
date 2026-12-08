@@ -1089,6 +1089,29 @@ impl Shell {
         });
     }
 
+    /// Drag from `from` to `to` with the secondary button, frame by frame,
+    /// and tell what the pointer looked like just before the release.
+    pub fn secondary_drag(&mut self, from: Pos2, to: Pos2) -> egui::CursorIcon {
+        self.gap();
+        self.move_pointer(from);
+        let secondary = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.event(secondary(from, true));
+        for step in 1..=8_u8 {
+            let t = f32::from(step) / 8.0;
+            self.advance(CLICK_STEP);
+            self.event(egui::Event::PointerMoved(from + (to - from) * t));
+        }
+        let cursor = self.harness.output().platform_output.cursor_icon;
+        self.event(secondary(to, false));
+        self.run_idle();
+        cursor
+    }
+
     /// Send a key press and release with the given modifiers held.
     pub fn key(&mut self, key: Key, modifiers: Modifiers) {
         self.harness.input_mut().modifiers = modifiers;
