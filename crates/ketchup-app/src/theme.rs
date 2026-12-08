@@ -165,7 +165,7 @@ impl Palette {
     }
 
     /// The palette with the drawing area lighter (positive `percent`) or
-    /// darker (negative), up to 100; the bars and panels keep their colours.
+    /// darker (negative), up to 100; the bars and docks keep their colours.
     /// The grid moves with the background, and at most 60 % of the way to
     /// white or black, so it stays visible.
     #[must_use]
