@@ -10,11 +10,11 @@ impl KetchupApp {
     /// the drawing, as in a drafting program, instead of turning it.
     #[must_use]
     pub fn looks_straight_along_an_axis(&self) -> bool {
-        use std::f32::consts::FRAC_PI_2;
-        let quarters = |angle: f32| angle / FRAC_PI_2;
+        use std::f64::consts::FRAC_PI_2;
+        let quarters = |angle: f32| f64::from(angle) / FRAC_PI_2;
         let on_a_quarter = |angle: f32| {
             ((quarters(angle) - quarters(angle).round()) * FRAC_PI_2).abs()
-                < STRAIGHT_VIEW_ANGLE_RAD as f32
+                < STRAIGHT_VIEW_ANGLE_RAD
         };
         let level = quarters(self.camera.pitch).round().rem_euclid(2.0) > 0.5;
         self.camera.projection_mode == ProjectionMode::Parallel
