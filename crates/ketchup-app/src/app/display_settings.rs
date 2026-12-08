@@ -1,14 +1,24 @@
 //! How the window looks, kept between starts in `display.txt` beside the
-//! user's other settings: the color scheme. A value this window cannot read
-//! is left at its default, and a key it does not know kept.
+//! user's other settings: the color scheme and how light the drawing area is
+//! in each one. A value this window cannot read is left at its default, and a
+//! key it does not know kept.
 
 use crate::KetchupApp;
 use crate::recent_files::user_settings::SettingsFile;
 use crate::theme::ThemeKind;
+use eframe::egui;
 use std::collections::BTreeMap;
 
 const FILE_NAME: &str = "display.txt";
 const THEME: &str = "theme";
+/// The brightness of the drawing area of each theme, by [`ThemeKind::index`].
+const BACKGROUND: [&str; 4] = [
+    "background-graphite",
+    "background-paper",
+    "background-blueprint",
+    "background-ketchup",
+];
+const BRIGHTNESS: std::ops::RangeInclusive<i8> = -100..=100;
 
 /// The user's file of display choices, when the platform names a folder for it.
 pub(crate) fn of_user() -> Option<SettingsFile> {
@@ -22,8 +32,15 @@ fn theme_name(theme: ThemeKind) -> &'static str {
 
 impl KetchupApp {
     /// Each key of the display choices and its value as kept.
-    fn display_keyed(&self) -> [(&'static str, String); 1] {
-        [(THEME, theme_name(self.window.theme).to_owned())]
+    fn display_keyed(&self) -> Vec<(&'static str, String)> {
+        let mut keyed = vec![(THEME, theme_name(self.window.theme).to_owned())];
+        keyed.extend(
+            BACKGROUND
+                .into_iter()
+                .zip(self.window.background_brightness)
+                .map(|(key, percent)| (key, percent.to_string())),
+        );
+        keyed
     }
 
     /// Takes the display choices kept in `file` and keeps them there from now on.
@@ -35,8 +52,50 @@ impl KetchupApp {
         }) {
             self.window.theme = theme;
         }
-        self.window.display_saving.kept = self.display_keyed().to_vec();
+        for (key, percent) in BACKGROUND
+            .into_iter()
+            .zip(&mut self.window.background_brightness)
+        {
+            if let Some(kept) = file
+                .values(key)
+                .pop()
+                .and_then(|kept| kept.trim().parse::<i8>().ok())
+                .filter(|kept| BRIGHTNESS.contains(kept))
+            {
+                *percent = kept;
+            }
+        }
+        self.window.display_saving.kept = self.display_keyed();
         self.window.display_settings = Some(file);
+    }
+
+    /// How much lighter (positive) or darker the drawing area is than the
+    /// theme shown paints it, in percent.
+    #[must_use]
+    pub fn background_brightness(&self) -> i8 {
+        self.window.background_brightness[self.window.theme.index()]
+    }
+
+    /// Make the drawing area of the theme shown lighter (positive `percent`)
+    /// or darker, up to 100; the other themes keep theirs.
+    pub fn set_background_brightness(&mut self, percent: i8) {
+        let percent = percent.clamp(*BRIGHTNESS.start(), *BRIGHTNESS.end());
+        self.window.background_brightness[self.window.theme.index()] = percent;
+        self.remember_display_settings();
+    }
+
+    /// The View menu's slider of how light the drawing area is.
+    pub(super) fn background_brightness_slider(&mut self, ui: &mut egui::Ui) {
+        let label = self.catalog.text("view-background-brightness");
+        let mut percent = self.background_brightness();
+        let slider = ui.add(
+            egui::Slider::new(&mut percent, BRIGHTNESS)
+                .step_by(5.0)
+                .text(&label),
+        );
+        if slider.changed() {
+            self.set_background_brightness(percent);
+        }
     }
 
     /// Keep the display choices for the next start, on a worker.
@@ -112,6 +171,48 @@ mod tests {
             ["1"],
             "a key it does not know is kept"
         );
+    }
+
+    /// Peťo Brieda 2026-12-08, point 3.
+    #[test]
+    fn the_background_brightness_of_each_scheme_is_kept_for_the_next_start() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = SettingsFile::at(folder.path().join(FILE_NAME));
+        let mut first = KetchupApp::new();
+        first.keep_display_settings_in(file.clone());
+        first.set_background_brightness(30);
+        first.set_theme(ThemeKind::Paper);
+        first.set_background_brightness(-120);
+        first.display_saved();
+        assert_eq!(file.values("background-graphite"), ["30"]);
+        assert_eq!(file.values("background-paper"), ["-100"], "clamped");
+        assert!(
+            file.values("background-blueprint").is_empty(),
+            "a scheme left as it was is not written"
+        );
+
+        let mut second = KetchupApp::new();
+        second.keep_display_settings_in(file.clone());
+        assert_eq!(second.background_brightness(), -100);
+        second.set_theme(ThemeKind::Graphite);
+        assert_eq!(second.background_brightness(), 30);
+
+        std::fs::write(
+            folder.path().join(FILE_NAME),
+            "background-graphite=500\nbackground-ketchup=x\nbackground-paper=-15\n",
+        )
+        .unwrap();
+        let mut third = KetchupApp::new();
+        third.keep_display_settings_in(file);
+        assert_eq!(
+            third.background_brightness(),
+            0,
+            "out of range is the default"
+        );
+        third.set_theme(ThemeKind::Ketchup);
+        assert_eq!(third.background_brightness(), 0, "unread is the default");
+        third.set_theme(ThemeKind::Paper);
+        assert_eq!(third.background_brightness(), -15);
     }
 
     #[test]

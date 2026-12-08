@@ -147,6 +147,7 @@ impl KetchupApp {
             status_key: "status-ready",
             window: app_state::WindowSettings {
                 theme: ThemeKind::default(),
+                background_brightness: [0; 4],
                 decimal: crate::length_input::DecimalSeparator::Point,
                 remember_language: false,
                 panes: app_state::Panes {
@@ -863,8 +864,8 @@ impl KetchupApp {
 
     /// Colours every surface of the shell paints with.
     #[must_use]
-    pub const fn palette(&self) -> Palette {
-        Palette::of(self.window.theme)
+    pub fn palette(&self) -> Palette {
+        Palette::of(self.window.theme).with_background_brightness(self.background_brightness())
     }
 
     /// Which of the four appearances is showing.
@@ -1142,6 +1143,7 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::ZoomIn);
                 self.menu_command(ui, AppCommand::ZoomOut);
                 ui.separator();
+                self.background_brightness_slider(ui);
                 ui.horizontal(|ui| {
                     self.menu_command(ui, AppCommand::ViewProjection);
                     self.menu_command(ui, AppCommand::View(ViewFlag::Grid));

@@ -627,6 +627,7 @@ view-zoom-out = Oddialiť
 view-grid = Mriežka
 view-axes = Osi
 view-white-background = Biele pozadie
+view-background-brightness = Pozadie svetlejšie / tmavšie
 view-shadows = Tiene
 view-fog = Hmla
 view-hidden-objects = Skryté objekty

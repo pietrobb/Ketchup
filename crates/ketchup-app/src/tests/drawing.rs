@@ -54,6 +54,7 @@ fn new_keeps_the_windows_decimal_separator_language_choice_and_dock_page() {
 fn new_keeps_every_setting_of_the_window() {
     let mut app = KetchupApp::new();
     app.set_theme(ThemeKind::Paper);
+    app.window.background_brightness = [10, -20, 30, -40];
     app.window.decimal = DecimalSeparator::Comma;
     app.window.remember_language = true;
     app.window.panes = crate::app_state::Panes {
@@ -81,6 +82,7 @@ fn new_keeps_every_setting_of_the_window() {
 
     let crate::app_state::WindowSettings {
         theme,
+        background_brightness,
         decimal,
         remember_language,
         panes,
@@ -101,6 +103,7 @@ fn new_keeps_every_setting_of_the_window() {
         "File > New keeps the BTLx options"
     );
     assert_eq!(*theme, ThemeKind::Paper);
+    assert_eq!(*background_brightness, [10, -20, 30, -40]);
     assert_eq!(*decimal, DecimalSeparator::Comma);
     assert!(*remember_language);
     let crate::app_state::Panes {

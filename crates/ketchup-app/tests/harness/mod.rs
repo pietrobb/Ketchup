@@ -526,6 +526,19 @@ impl Shell {
         self.run_idle();
     }
 
+    /// Focus the slider of the open menu called `label` and press `key` on it
+    /// once, as a keyboard user moves it a step.
+    pub fn step_slider(&mut self, label: &str, key: Key) {
+        self.harness
+            .get_by_role_and_label(Role::Slider, label)
+            .focus();
+        self.harness.step();
+        self.harness.key_down(key);
+        self.harness.key_up(key);
+        self.harness.step();
+        self.harness.step();
+    }
+
     /// Move keyboard focus to a labeled text input through AccessKit.
     pub fn focus_text_input(&mut self, label: &str) {
         self.reveal_role_and_label(Role::TextInput, label);

@@ -212,6 +212,9 @@ pub(crate) struct HoverState {
 /// where that list missed the theme).
 pub(crate) struct WindowSettings {
     pub(crate) theme: ThemeKind,
+    /// How much lighter (positive) or darker the drawing area is than each
+    /// theme paints it, in percent, by [`ThemeKind::index`].
+    pub(crate) background_brightness: [i8; 4],
     /// How every field of the window reads a decimal number: the system's
     /// separator, read once at startup.
     pub(crate) decimal: crate::length_input::DecimalSeparator,

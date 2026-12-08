@@ -446,6 +446,59 @@ fn grid_and_axes_toggle_separately_reversibly_and_document_preserving() {
     }
 }
 
+/// Peťo Brieda 2026-12-08, point 3: the drawing area lighter or darker in
+/// each color scheme on its own, the bars and panels as they are.
+#[test]
+fn background_brightness_is_per_scheme_and_leaves_the_bars_alone() {
+    use ketchup_app::theme::{Palette, ThemeKind};
+    for catalog in [
+        LocaleCatalog::english(),
+        LocaleCatalog::slovak(),
+        LocaleCatalog::pseudo(),
+    ] {
+        let mut shell = Shell::with_catalog(catalog);
+        let label = shell.catalog().text("view-background-brightness");
+        let revision = shell.app().document_revision();
+        let digest = shell.app().canonical_digest();
+        let undo_steps = shell.app().undo_step_count();
+        let graphite = Palette::of(ThemeKind::Graphite);
+        assert_eq!(shell.app().background_brightness(), 0);
+
+        shell.open_menu("menu-view");
+        shell.step_slider(&label, Key::ArrowRight);
+        assert_eq!(shell.app().background_brightness(), 5);
+        shell.step_slider(&label, Key::ArrowRight);
+        assert_eq!(shell.app().background_brightness(), 10);
+        let lighter = shell.app().palette();
+        assert!(lighter.viewport_inner.r() > graphite.viewport_inner.r());
+        assert!(lighter.viewport_outer.r() > graphite.viewport_outer.r());
+        assert_eq!(
+            lighter.chrome, graphite.chrome,
+            "the bars keep their colour"
+        );
+        assert_eq!(lighter.surface, graphite.surface);
+        assert_eq!(lighter.bg, graphite.bg);
+
+        shell.app_mut().set_theme(ThemeKind::Paper);
+        assert_eq!(
+            shell.app().background_brightness(),
+            0,
+            "each scheme has its own"
+        );
+        assert_eq!(shell.app().palette(), Palette::of(ThemeKind::Paper));
+        shell.app_mut().set_background_brightness(-100);
+        let darker = shell.app().palette();
+        assert!(darker.viewport_inner.r() < Palette::of(ThemeKind::Paper).viewport_inner.r());
+        assert_ne!(darker.grid, darker.viewport_inner, "the grid stays visible");
+
+        shell.app_mut().set_theme(ThemeKind::Graphite);
+        assert_eq!(shell.app().background_brightness(), 10);
+        assert_eq!(shell.app().document_revision(), revision);
+        assert_eq!(shell.app().canonical_digest(), digest);
+        assert_eq!(shell.app().undo_step_count(), undo_steps);
+    }
+}
+
 #[test]
 fn xray_toggle_is_localized_pickable_reversible_and_document_preserving() {
     for catalog in [

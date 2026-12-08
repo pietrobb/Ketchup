@@ -31,6 +31,17 @@ impl ThemeKind {
         }
     }
 
+    /// Where the theme is in [`Self::ALL`].
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Graphite => 0,
+            Self::Paper => 1,
+            Self::Blueprint => 2,
+            Self::Ketchup => 3,
+        }
+    }
+
     /// The next theme in the cycle, so one shortcut can walk all four.
     #[must_use]
     pub const fn next(self) -> Self {
@@ -151,6 +162,29 @@ impl Palette {
                 dark: true,
             },
         }
+    }
+
+    /// The palette with the drawing area lighter (positive `percent`) or
+    /// darker (negative), up to 100; the bars and panels keep their colours.
+    /// The grid moves with the background, and at most 60 % of the way to
+    /// white or black, so it stays visible.
+    #[must_use]
+    pub fn with_background_brightness(mut self, percent: i8) -> Self {
+        let toward = if percent >= 0 {
+            Color32::WHITE
+        } else {
+            Color32::BLACK
+        };
+        let amount = f32::from(percent.unsigned_abs().min(100)) / 100.0 * 0.6;
+        for color in [
+            &mut self.viewport_inner,
+            &mut self.viewport_outer,
+            &mut self.grid,
+            &mut self.grid_major,
+        ] {
+            *color = color.lerp_to_gamma(toward, amount);
+        }
+        self
     }
 
     /// Translucent fill for a card floating over the viewport.

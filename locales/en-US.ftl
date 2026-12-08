@@ -624,6 +624,7 @@ view-zoom-out = Zoom out
 view-grid = Grid
 view-axes = Axes
 view-white-background = White background
+view-background-brightness = Background lighter / darker
 view-shadows = Shadows
 view-fog = Fog
 view-hidden-objects = Hidden objects
