@@ -1110,20 +1110,6 @@ impl KetchupApp {
         boxes
     }
 
-    /// Whether the view is a parallel plan, elevation or side view: it looks
-    /// straight down or up, or level along an axis. There a right drag moves
-    /// the drawing, as in a drafting program, instead of turning it.
-    #[must_use]
-    pub fn looks_straight_along_an_axis(&self) -> bool {
-        use std::f32::consts::FRAC_PI_2;
-        let quarters = |angle: f32| angle / FRAC_PI_2;
-        let on_a_quarter = |angle: f32| (quarters(angle) - quarters(angle).round()).abs() < 1.0e-3;
-        let level = quarters(self.camera.pitch).round().rem_euclid(2.0) > 0.5;
-        self.camera.projection_mode == ProjectionMode::Parallel
-            && on_a_quarter(self.camera.pitch)
-            && (!level || on_a_quarter(self.camera.yaw))
-    }
-
     pub(crate) fn orbit(&mut self, pointer_delta: Vec2) {
         self.camera.yaw += pointer_delta.x * 0.006;
         self.camera.pitch += pointer_delta.y * 0.006;
@@ -2182,12 +2168,7 @@ impl KetchupApp {
             (camera_dragging && !self.camera.drag_active && pointer_delta != Vec2::ZERO)
                 .then(|| self.camera_view_state());
         if response.dragged_by(egui::PointerButton::Secondary) {
-            if self.looks_straight_along_an_axis() {
-                self.camera.pan += pointer_delta;
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-            } else {
-                self.orbit(pointer_delta);
-            }
+            self.right_drag(ui, pointer_delta);
         } else if response.dragged_by(egui::PointerButton::Middle) {
             if ui.input(|input| input.modifiers.shift) {
                 self.camera.pan += pointer_delta;

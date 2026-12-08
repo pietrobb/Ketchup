@@ -160,6 +160,7 @@ pub(crate) mod underlay_transform;
 mod underlay_transform_tests;
 mod underlay_view;
 mod view_context_menu;
+mod view_drag;
 mod viewer_export;
 mod viewer_export_activity;
 pub(crate) mod viewer_settings;
