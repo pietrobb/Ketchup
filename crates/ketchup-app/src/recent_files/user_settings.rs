@@ -210,6 +210,79 @@ impl SettingsFile {
     }
 }
 
+/// Settings of one file being kept on a worker, as its lock may be waited for
+/// (review 2026-11-07 r26 P3: three times on the window).
+#[derive(Default)]
+pub(crate) struct SettingsSaving {
+    pub(crate) worker: Option<std::thread::JoinHandle<io::Result<()>>>,
+    /// They changed while the worker kept them, so are kept again after.
+    pub(crate) again: bool,
+    /// Each key and value as last read or kept by this window, so it keeps
+    /// only what it changed (review 2026-11-08).
+    pub(crate) kept: Vec<(&'static str, String)>,
+}
+
+impl SettingsSaving {
+    /// Keeps in `file`, on a worker, each pair of `keyed` this window changed;
+    /// while a worker keeps them, they are kept again once it is done, so an
+    /// older value is not kept last.
+    pub(crate) fn keep(
+        &mut self,
+        file: Option<&SettingsFile>,
+        keyed: &[(&'static str, String)],
+        context: Option<eframe::egui::Context>,
+    ) {
+        if self.worker.is_some() {
+            self.again = true;
+            return;
+        }
+        let Some(file) = file.cloned() else {
+            return;
+        };
+        // Only what this window changed, so another window's change of
+        // another key is not put back (review 2026-11-08).
+        let changed = keyed
+            .iter()
+            .filter(|pair| !self.kept.contains(pair))
+            .cloned()
+            .collect::<Vec<_>>();
+        if changed.is_empty() {
+            return;
+        }
+        self.kept = keyed.to_vec();
+        self.worker = Some(std::thread::spawn(move || {
+            let saved = file.replace_each(&changed);
+            if let Some(context) = context {
+                context.request_repaint();
+            }
+            saved
+        }));
+    }
+
+    /// Once the worker is done, or waiting for it when `wait`: what it
+    /// answered and whether the settings changed meanwhile, so are to be kept
+    /// again. Not kept, the next change keeps every key again.
+    pub(crate) fn done(&mut self, wait: bool) -> Option<(io::Result<()>, bool)> {
+        if !wait
+            && !self
+                .worker
+                .as_ref()
+                .is_some_and(std::thread::JoinHandle::is_finished)
+        {
+            return None;
+        }
+        let saved = self
+            .worker
+            .take()?
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        if saved.is_err() {
+            self.kept.clear();
+        }
+        Some((saved, std::mem::take(&mut self.again)))
+    }
+}
+
 /// How long a save waits for another window saving the settings.
 const TURN_WAIT: Duration = Duration::from_secs(2);
 /// How long a save waits for other windows in all, however they go on saving:

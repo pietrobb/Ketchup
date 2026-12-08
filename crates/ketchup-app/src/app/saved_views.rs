@@ -46,25 +46,47 @@ impl KetchupApp {
             .map(SavedView::id)
     }
 
+    /// The camera as a saved view keeps it.
+    pub(crate) fn saved_camera(&self) -> SavedCamera {
+        let camera = &self.camera;
+        SavedCamera {
+            parallel: camera.projection_mode == ProjectionMode::Parallel,
+            yaw_rad: f64::from(camera.yaw),
+            pitch_rad: f64::from(camera.pitch),
+            target_z_mm: camera.target_z,
+            zoom: f64::from(camera.zoom),
+            pan: [f64::from(camera.pan.x), f64::from(camera.pan.y)],
+        }
+    }
+
+    /// The display switches that are on, by name, as a saved view keeps them.
+    pub(crate) fn view_style(&self) -> BTreeSet<String> {
+        ViewFlag::ALL
+            .into_iter()
+            .filter(|flag| self.view.contains(*flag))
+            .map(|flag| flag_name(flag).to_owned())
+            .collect()
+    }
+
+    /// Turn on exactly the display switches named in `style`.
+    pub(crate) fn show_view_style(&mut self, style: &BTreeSet<String>) {
+        // Views saved before the grid and the axes had switches of their own name
+        // them together as "grid-axes".
+        let both = style.contains("grid-axes");
+        for flag in ViewFlag::ALL {
+            let shown = style.contains(flag_name(flag))
+                || (both && matches!(flag, ViewFlag::Grid | ViewFlag::Axes));
+            self.view.set(flag, shown);
+        }
+    }
+
     /// The current camera, display switches and hidden tags as a view named `name`.
     fn capture_view(&self, id: SavedViewId, name: &str) -> SavedView {
-        let camera = &self.camera;
         SavedView {
             id,
             name: name.to_owned(),
-            camera: SavedCamera {
-                parallel: camera.projection_mode == ProjectionMode::Parallel,
-                yaw_rad: f64::from(camera.yaw),
-                pitch_rad: f64::from(camera.pitch),
-                target_z_mm: camera.target_z,
-                zoom: f64::from(camera.zoom),
-                pan: [f64::from(camera.pan.x), f64::from(camera.pan.y)],
-            },
-            style: ViewFlag::ALL
-                .into_iter()
-                .filter(|flag| self.view.contains(*flag))
-                .map(|flag| flag_name(flag).to_owned())
-                .collect(),
+            camera: self.saved_camera(),
+            style: self.view_style(),
             hidden_tags: self
                 .document
                 .current()
@@ -214,14 +236,7 @@ impl KetchupApp {
         }
         let before = self.camera_view_state();
         self.set_saved_camera(&view.camera);
-        // Views saved before the grid and the axes had switches of their own name
-        // them together as "grid-axes".
-        let both = view.style.contains("grid-axes");
-        for flag in ViewFlag::ALL {
-            let shown = view.style.contains(flag_name(flag))
-                || (both && matches!(flag, ViewFlag::Grid | ViewFlag::Axes));
-            self.view.set(flag, shown);
-        }
+        self.show_view_style(&view.style);
         self.section = view.section;
         self.saved_views_ui.active = Some(id);
         self.refresh_camera_distance();

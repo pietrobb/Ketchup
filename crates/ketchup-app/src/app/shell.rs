@@ -163,7 +163,9 @@ impl KetchupApp {
                 written_drawings: None,
                 btlx: app_state::BtlxSettings::default(),
                 btlx_settings: None,
-                btlx_saving: app_state::BtlxSaving::default(),
+                btlx_saving: Default::default(),
+                display_settings: None,
+                display_saving: Default::default(),
             },
             camera: app_state::CameraState {
                 projection_mode: ProjectionMode::Parallel,
@@ -315,6 +317,9 @@ impl KetchupApp {
         app.window.written_drawings = crate::app::written_drawings::of_user();
         if let Some(file) = crate::app::btlx_settings::of_user() {
             app.keep_btlx_settings_in(file);
+        }
+        if let Some(file) = crate::app::display_settings::of_user() {
+            app.keep_display_settings_in(file);
         }
         app.window.decimal = crate::length_input::DecimalSeparator::at_startup();
         app.live.stale_clients = crate::app::stale_ai_clients::StaleClientCheck::Due;
@@ -872,6 +877,7 @@ impl KetchupApp {
     pub fn set_theme(&mut self, theme: ThemeKind) {
         self.window.theme = theme;
         self.digest = self.catalog.text(theme.label_key());
+        self.remember_display_settings();
     }
 
     pub(crate) fn show_top_bar(&mut self, ui: &mut egui::Ui) {
@@ -1559,6 +1565,7 @@ impl KetchupApp {
         self.poll_feature_history_exact(context);
         self.poll_recent_pick();
         self.poll_btlx_saving();
+        self.poll_display_saving();
         if let Some(program) = self.document.current_rule_program() {
             self.program_evaluations.warm(program, context);
         } else {

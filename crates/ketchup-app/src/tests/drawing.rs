@@ -73,6 +73,9 @@ fn new_keeps_every_setting_of_the_window() {
         "btlx.txt".into(),
     ));
     app.window.btlx.largest_drill_mm = 20.0;
+    app.window.display_settings = Some(crate::recent_files::user_settings::SettingsFile::at(
+        "display.txt".into(),
+    ));
 
     app.new_document();
 
@@ -87,9 +90,12 @@ fn new_keeps_every_setting_of_the_window() {
         btlx,
         btlx_settings,
         btlx_saving: _,
+        display_settings,
+        display_saving: _,
     } = &app.window;
     assert!(written_drawings.is_some());
     assert!(btlx_settings.is_some());
+    assert!(display_settings.is_some());
     assert_eq!(
         btlx.largest_drill_mm, 20.0,
         "File > New keeps the BTLx options"
