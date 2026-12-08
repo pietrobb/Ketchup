@@ -1138,7 +1138,8 @@ impl KetchupApp {
                 ui.separator();
                 ui.horizontal(|ui| {
                     self.menu_command(ui, AppCommand::ViewProjection);
-                    self.menu_command(ui, AppCommand::View(ViewFlag::GridAxes));
+                    self.menu_command(ui, AppCommand::View(ViewFlag::Grid));
+                    self.menu_command(ui, AppCommand::View(ViewFlag::Axes));
                     self.menu_command(ui, AppCommand::View(ViewFlag::WhiteBackground));
                 });
                 ui.horizontal(|ui| {
@@ -1491,7 +1492,7 @@ impl KetchupApp {
                 } else {
                     "status-snap-off"
                 }),
-                if self.view.contains(ViewFlag::GridAxes) {
+                if self.view.contains(ViewFlag::Grid) {
                     self.catalog
                         .format("status-grid", &BTreeMap::from([("step", "10".to_owned())]))
                 } else {

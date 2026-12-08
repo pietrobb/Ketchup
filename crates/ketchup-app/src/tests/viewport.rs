@@ -790,6 +790,8 @@ fn perspective_ground_axes_share_the_projected_world_origin() {
                 egui::Id::new("perspective-ground-axes"),
             )),
             rect,
+            true,
+            true,
         );
     });
 
@@ -881,7 +883,8 @@ fn gpu_scene_is_painted_after_the_ground_grid() {
 #[test]
 fn shadows_are_painted_under_the_gpu_scene_without_grid_dependency() {
     let mut app = KetchupApp::new();
-    app.view.set(ViewFlag::GridAxes, false);
+    app.view.set(ViewFlag::Grid, false);
+    app.view.set(ViewFlag::Axes, false);
     app.toggle_view(ViewFlag::Shadows);
     let boxes = app.active_boxes();
     let snapshot = app.document.current();

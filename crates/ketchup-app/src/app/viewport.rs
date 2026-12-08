@@ -3591,7 +3591,8 @@ impl KetchupApp {
         }
         ui.separator();
         ui.horizontal(|ui| {
-            self.menu_command(ui, AppCommand::View(ViewFlag::GridAxes));
+            self.menu_command(ui, AppCommand::View(ViewFlag::Grid));
+            self.menu_command(ui, AppCommand::View(ViewFlag::Axes));
             self.menu_command(ui, AppCommand::View(ViewFlag::WhiteBackground));
             self.menu_command(ui, AppCommand::View(ViewFlag::Shadows));
             self.menu_command(ui, AppCommand::View(ViewFlag::Fog));

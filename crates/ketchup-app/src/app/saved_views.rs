@@ -214,8 +214,13 @@ impl KetchupApp {
         }
         let before = self.camera_view_state();
         self.set_saved_camera(&view.camera);
+        // Views saved before the grid and the axes had switches of their own name
+        // them together as "grid-axes".
+        let both = view.style.contains("grid-axes");
         for flag in ViewFlag::ALL {
-            self.view.set(flag, view.style.contains(flag_name(flag)));
+            let shown = view.style.contains(flag_name(flag))
+                || (both && matches!(flag, ViewFlag::Grid | ViewFlag::Axes));
+            self.view.set(flag, shown);
         }
         self.section = view.section;
         self.saved_views_ui.active = Some(id);
@@ -455,5 +460,31 @@ impl KetchupApp {
             });
         }
         self.viewer_fitted_projection_control(ui);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A view saved while one switch showed the grid and the axes together shows both.
+    #[test]
+    fn a_view_saved_with_grid_and_axes_together_shows_both() {
+        let mut app = KetchupApp::new();
+        let id = app.save_view("Plan").expect("a named view is saved");
+        let mut view = app
+            .document
+            .current()
+            .saved_view(id)
+            .cloned()
+            .expect("the saved view is in the document");
+        view.style = BTreeSet::from(["edges".to_owned(), "grid-axes".to_owned()]);
+        assert!(app.commit_saved_view(view, "digest-saved-view-saved"));
+        app.view.set(ViewFlag::Grid, false);
+        app.view.set(ViewFlag::Axes, false);
+        assert!(app.activate_saved_view(id));
+        for flag in [ViewFlag::Grid, ViewFlag::Axes, ViewFlag::Edges] {
+            assert!(app.view.contains(flag), "{flag:?}");
+        }
     }
 }

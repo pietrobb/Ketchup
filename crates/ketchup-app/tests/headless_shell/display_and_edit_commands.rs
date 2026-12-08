@@ -386,50 +386,59 @@ fn previous_view_is_localized_swappable_gesture_aware_and_document_preserving() 
 }
 
 #[test]
-fn grid_axes_toggle_is_localized_reversible_and_document_preserving() {
+fn grid_and_axes_toggle_separately_reversibly_and_document_preserving() {
     for catalog in [
         LocaleCatalog::english(),
         LocaleCatalog::slovak(),
         LocaleCatalog::pseudo(),
     ] {
         let mut shell = Shell::with_catalog(catalog);
-        assert_eq!(
-            shell
-                .app()
-                .command_label(AppCommand::View(ViewFlag::GridAxes)),
-            shell.catalog().text("view-grid-axes")
-        );
-        assert!(shell.app().view_visible(ViewFlag::GridAxes));
+        for (flag, key) in [(ViewFlag::Grid, "view-grid"), (ViewFlag::Axes, "view-axes")] {
+            assert_eq!(
+                shell.app().command_label(AppCommand::View(flag)),
+                shell.catalog().text(key)
+            );
+            assert!(shell.app().view_visible(flag));
+        }
         assert!(!shell.app().command_is_enabled(AppCommand::PreviousView));
 
         let revision = shell.app().document_revision();
         let digest = shell.app().canonical_digest();
         let undo_steps = shell.app().undo_step_count();
 
+        // The grid goes away from the viewport's menu; the axes stay for orientation.
         shell.secondary_click_at(shell.top_face_centre(1));
-        assert!(shell.offers(AppCommand::View(ViewFlag::GridAxes)));
-        shell.click_command(AppCommand::View(ViewFlag::GridAxes));
-        assert!(!shell.app().view_visible(ViewFlag::GridAxes));
+        assert!(shell.offers(AppCommand::View(ViewFlag::Grid)));
+        assert!(shell.offers(AppCommand::View(ViewFlag::Axes)));
+        shell.click_command(AppCommand::View(ViewFlag::Grid));
+        assert!(!shell.app().view_visible(ViewFlag::Grid));
+        assert!(shell.app().view_visible(ViewFlag::Axes));
         assert_eq!(
             shell.app().action_digest(),
-            shell.catalog().text("digest-grid-axes-hidden")
+            shell.catalog().text("digest-grid-hidden")
         );
         assert!(shell.app().command_is_enabled(AppCommand::PreviousView));
 
         shell.click_menu_command("menu-view", AppCommand::PreviousView);
-        assert!(shell.app().view_visible(ViewFlag::GridAxes));
+        assert!(shell.app().view_visible(ViewFlag::Grid));
         assert_eq!(
             shell.app().action_digest(),
             shell.catalog().text("digest-previous-view")
         );
 
-        shell.click_menu_command("menu-view", AppCommand::View(ViewFlag::GridAxes));
-        assert!(!shell.app().view_visible(ViewFlag::GridAxes));
-        shell.click_menu_command("menu-view", AppCommand::View(ViewFlag::GridAxes));
-        assert!(shell.app().view_visible(ViewFlag::GridAxes));
+        // The axes go away from the View menu; the grid stays.
+        shell.click_menu_command("menu-view", AppCommand::View(ViewFlag::Axes));
+        assert!(!shell.app().view_visible(ViewFlag::Axes));
+        assert!(shell.app().view_visible(ViewFlag::Grid));
         assert_eq!(
             shell.app().action_digest(),
-            shell.catalog().text("digest-grid-axes-shown")
+            shell.catalog().text("digest-axes-hidden")
+        );
+        shell.click_menu_command("menu-view", AppCommand::View(ViewFlag::Axes));
+        assert!(shell.app().view_visible(ViewFlag::Axes));
+        assert_eq!(
+            shell.app().action_digest(),
+            shell.catalog().text("digest-axes-shown")
         );
         assert_eq!(shell.app().document_revision(), revision);
         assert_eq!(shell.app().canonical_digest(), digest);
