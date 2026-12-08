@@ -2,6 +2,18 @@
 
 use crate::*;
 
+/// One row of the Layers list.
+pub(crate) struct TagRow {
+    pub(crate) id: TagId,
+    /// The tag's full name, which the row's commands name.
+    pub(crate) name: String,
+    pub(crate) visible: bool,
+    /// What the row shows: its name, or a drawing layer's own name, and what it holds.
+    pub(crate) label: String,
+    /// A layer of a drawing, listed under the drawing's row.
+    pub(crate) drawing_layer: bool,
+}
+
 /// Commands that add (`member`) or remove `tag` on each occurrence whose membership
 /// differs, keeping its other tags.
 fn tag_membership_commands(
@@ -455,14 +467,22 @@ impl KetchupApp {
     }
 
     /// Each tag with its name, visibility and its row label in the Layers list: what it
-    /// holds, parts and, for an underlay's tag, the lines and texts it shows.
-    pub(crate) fn tag_rows(&self) -> Vec<(TagId, String, bool, String)> {
+    /// holds, parts and, for an underlay's tag, the lines and texts it shows. A layer of
+    /// a drawing is labelled by the layer's own name, under its drawing's row.
+    pub(crate) fn tag_rows(&self) -> Vec<TagRow> {
         let snapshot = self.document.current();
         let drawn = self.underlay_counts_by_tag(&snapshot);
+        let layer_names = snapshot
+            .underlays()
+            .flat_map(|underlay| underlay.layers.iter())
+            .map(|layer| (layer.tag, layer.name.as_str()))
+            .collect::<BTreeMap<_, _>>();
         snapshot
             .tags()
             .map(|tag| {
                 let name = tag.name().to_owned();
+                let layer = layer_names.get(&tag.id()).copied();
+                let shown_name = layer.map_or_else(|| name.clone(), str::to_owned);
                 let occurrences = snapshot.occurrences_with_tag(tag.id()).count();
                 let count = |key: &str, count: usize| {
                     self.catalog
@@ -471,10 +491,7 @@ impl KetchupApp {
                 let label = match drawn.get(&tag.id()) {
                     None => self.catalog.format(
                         "tags-row",
-                        &BTreeMap::from([
-                            ("name", name.clone()),
-                            ("count", occurrences.to_string()),
-                        ]),
+                        &BTreeMap::from([("name", shown_name), ("count", occurrences.to_string())]),
                     ),
                     Some(&[lines, texts]) => {
                         let mut counts = vec![count("tags-count-lines", lines)];
@@ -486,14 +503,17 @@ impl KetchupApp {
                         }
                         self.catalog.format(
                             "tags-row-underlay",
-                            &BTreeMap::from([
-                                ("name", name.clone()),
-                                ("counts", counts.join(", ")),
-                            ]),
+                            &BTreeMap::from([("name", shown_name), ("counts", counts.join(", "))]),
                         )
                     }
                 };
-                (tag.id(), name, tag.visible(), label)
+                TagRow {
+                    id: tag.id(),
+                    name,
+                    visible: tag.visible(),
+                    label,
+                    drawing_layer: layer.is_some(),
+                }
             })
             .collect()
     }

@@ -2072,6 +2072,7 @@ tags-show-all = Zobraziť všetky tagy
 tags-hide-all = Skryť všetky tagy
 tags-invert-visibility = Prevrátiť viditeľnosť tagov
 tags-isolate = Izolovať „{ $name }“
+tags-actions = Čo urobiť s „{ $name }“
 tags-isolate-selection = Izolovať tagy výberu
 tags-select-matching = Vybrať všetky s tagmi výberu
 tags-select-all-tagged = Vybrať všetky s ľubovoľným tagom

@@ -762,6 +762,31 @@ impl Shell {
         self.harness.step();
     }
 
+    /// Open the menu of one row of the Layers list, by the tag's full name,
+    /// unless it is already open. Another open menu is closed first by its own
+    /// button: it may cover the row, and a click there would hit its items.
+    pub fn open_layer_menu(&mut self, name: &str) {
+        let arguments = std::collections::BTreeMap::from([("name", name.to_owned())]);
+        let isolate = self.catalog().format("tags-isolate", &arguments);
+        if self.has_role_and_label(Role::Button, &isolate) {
+            return;
+        }
+        if let Some(menu) = self.open_menu.take()
+            && egui::Popup::is_any_open(&self.harness.ctx)
+        {
+            self.click_at(menu.center());
+        }
+        let label = self.catalog().format("tags-actions", &arguments);
+        self.reveal_role_and_label(Role::Button, &label);
+        self.gap();
+        let node = self.harness.get_by_role_and_label(Role::Button, &label);
+        let rect = node.rect();
+        node.click();
+        self.open_menu = Some(rect);
+        self.harness.step();
+        self.harness.step();
+    }
+
     /// Open a menu and then click one of its commands.
     pub fn click_menu_command(&mut self, menu_key: &str, command: AppCommand) {
         self.open_menu(menu_key);

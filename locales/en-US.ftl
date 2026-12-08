@@ -2136,6 +2136,7 @@ tags-show-all = Show all tags
 tags-hide-all = Hide all tags
 tags-invert-visibility = Invert tag visibility
 tags-isolate = Isolate “{ $name }”
+tags-actions = What to do with “{ $name }”
 tags-isolate-selection = Isolate selected tags
 tags-select-matching = Select all matching selected tags
 tags-select-all-tagged = Select all tagged
