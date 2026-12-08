@@ -15,5 +15,5 @@ fn main() -> std::io::Result<()> {
         println!("cargo:rustc-link-arg=/NODEFAULTLIB:libucrt.lib");
         println!("cargo:rustc-link-arg=/DEFAULTLIB:ucrt.lib");
     }
-    windows_icon::embed("ketchup-viewer.ico", "Kečup Viewer")
+    windows_icon::embed(&["ketchup-viewer.ico"], "Kečup Viewer")
 }

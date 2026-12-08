@@ -44,6 +44,7 @@ mod validator_panel_ui;
 mod viewer_export_house;
 mod viewer_reference_packages;
 mod viewport_shell;
+mod windows_icons;
 
 #[path = "../../ketchup-model/tests/support/integration_support.rs"]
 mod integration_support;

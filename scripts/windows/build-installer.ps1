@@ -235,9 +235,10 @@ Add-Type -Namespace KetchupBuild -Name Shell -MemberDefinition @'
 [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
 public static extern uint ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[] small, uint count);
 '@
-foreach ($iconSource in @($appSource, $viewerSource)) {
-    if ([KetchupBuild.Shell]::ExtractIconEx($iconSource, -1, $null, $null, 0) -lt 1) {
-        throw "Executable has no embedded icon: $iconSource"
+# Ketchup.exe carries its own icon and the icon of .ketchup files (Ketchup.exe,-2).
+foreach ($icons in @(@{ source = $appSource; count = 2 }, @{ source = $viewerSource; count = 1 })) {
+    if ([KetchupBuild.Shell]::ExtractIconEx($icons.source, -1, $null, $null, 0) -lt $icons.count) {
+        throw "Executable has fewer than $($icons.count) embedded icons: $($icons.source)"
     }
 }
 Copy-Item $appSource (Join-Path $payloadDir "Ketchup.exe")
@@ -481,7 +482,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 [Registry]
 Root: HKA; Subkey: "Software\Classes\.ketchup"; ValueType: string; ValueName: ""; ValueData: "Ketchup.Document"; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKA; Subkey: "Software\Classes\Ketchup.Document"; ValueType: string; ValueName: ""; ValueData: "Ketchup Document"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\Classes\Ketchup.Document\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\Ketchup.exe,0"
+Root: HKA; Subkey: "Software\Classes\Ketchup.Document\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\Ketchup.exe,-2"
 Root: HKA; Subkey: "Software\Classes\Ketchup.Document\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Ketchup.exe"" ""%1"""
 Root: HKA; Subkey: "Software\Classes\.ketchup-view"; ValueType: string; ValueName: ""; ValueData: "Ketchup.ViewerPackage"; Flags: uninsdeletevalue uninsdeletekeyifempty
 Root: HKA; Subkey: "Software\Classes\Ketchup.ViewerPackage"; ValueType: string; ValueName: ""; ValueData: "Ketchup Viewer Package"; Flags: uninsdeletekey
@@ -605,13 +606,17 @@ try {
     $installedViewer = Join-Path $installedDir "KetchupViewer.exe"
     $expectedAppCommand = """$(Join-Path $installedDir "Ketchup.exe")"" ""%1"""
     $expectedViewerCommand = """$installedViewer"" ""%1"""
+    # .ketchup files show the document icon, the second icon group of Ketchup.exe.
+    $documentIcon = "$(Join-Path $installedDir "Ketchup.exe"),-2"
+    $viewerIcon = "$installedViewer,0"
     foreach ($association in @(
-            @{ extension = ".ketchup"; progId = "Ketchup.Document"; command = $expectedAppCommand },
-            @{ extension = ".ketchup-view"; progId = "Ketchup.ViewerPackage"; command = $expectedViewerCommand },
-            @{ extension = ".ketchup-comments"; progId = "Ketchup.ViewerComments"; command = $expectedViewerCommand })) {
+            @{ extension = ".ketchup"; progId = "Ketchup.Document"; command = $expectedAppCommand; icon = $documentIcon },
+            @{ extension = ".ketchup-view"; progId = "Ketchup.ViewerPackage"; command = $expectedViewerCommand; icon = $viewerIcon },
+            @{ extension = ".ketchup-comments"; progId = "Ketchup.ViewerComments"; command = $expectedViewerCommand; icon = $viewerIcon })) {
         $registered = (Get-ItemProperty "HKCU:\Software\Classes\$($association.extension)" -ErrorAction SilentlyContinue).'(default)'
         $command = (Get-ItemProperty "HKCU:\Software\Classes\$($association.progId)\shell\open\command" -ErrorAction SilentlyContinue).'(default)'
-        if ($registered -cne $association.progId -or $command -ne $association.command) {
+        $icon = (Get-ItemProperty "HKCU:\Software\Classes\$($association.progId)\DefaultIcon" -ErrorAction SilentlyContinue).'(default)'
+        if ($registered -cne $association.progId -or $command -ne $association.command -or $icon -ne $association.icon) {
             throw "Installed package is not registered for $($association.extension)."
         }
     }
