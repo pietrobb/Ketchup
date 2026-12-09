@@ -92,8 +92,8 @@ pub fn plan_underlay_lineweight(
 }
 
 /// Gives the copies about to be added of the top-level objects `copied` of `lines`, in
-/// that order and mapped by `map`, the lineweight, linetype, color, layer and text change
-/// given to what they copy: each copy takes the ids after the objects of `lines`, as many
+/// that order and mapped by `map`, the lineweight, linetype, color, layer, text and hatch
+/// change given to what they copy: each copy takes the ids after the objects of `lines`, as many
 /// as its object is with all it placed.
 pub(super) fn carry_to_copies(
     edits: &mut UnderlayEdits,
@@ -107,6 +107,7 @@ pub(super) fn carry_to_copies(
             || edits.colored_objects.contains_key(id)
             || edits.layered_objects.contains_key(id)
             || edits.retexted_objects.contains_key(id)
+            || edits.rehatched_objects.contains_key(id)
     }) {
         return;
     }
@@ -140,6 +141,10 @@ pub(super) fn carry_to_copies(
         if let Some(edit) = edits.retexted_objects.get(id) {
             let edit = edit.transformed(map);
             edits.retexted_objects.insert(next, edit);
+        }
+        if let Some(hatch) = edits.rehatched_objects.get(id) {
+            let hatch = hatch.transformed(map);
+            edits.rehatched_objects.insert(next, hatch);
         }
         next = next.saturating_add(sizes.get(id).copied().unwrap_or(1));
     }

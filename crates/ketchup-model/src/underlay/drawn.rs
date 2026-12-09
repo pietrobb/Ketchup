@@ -223,20 +223,7 @@ impl DrawnShape {
                     && rotation_deg.is_finite()
                     && !text.trim().is_empty()
             }
-            Self::Hatch { rings_mm } => {
-                let area = |ring: &Vec<[f64; 2]>| {
-                    let mut twice = 0.0;
-                    for (at, point) in ring.iter().enumerate() {
-                        twice += cross2(*point, ring[(at + 1) % ring.len()]);
-                    }
-                    twice.abs() / 2.0
-                };
-                !rings_mm.is_empty()
-                    && rings_mm
-                        .iter()
-                        .all(|ring| ring.len() >= 3 && ring.iter().all(finite))
-                    && area(&rings_mm[0]) > NEGLIGIBLE
-            }
+            Self::Hatch { rings_mm } => super::rehatch::rings_are_valid(rings_mm),
         }
     }
 
@@ -727,6 +714,40 @@ impl UnderlayLines {
             self.put_piece(id, layer, 0, &Piece::Fill(fill));
         }
         self.put_piece(id, layer, 0, &Piece::Text(drawing.text));
+    }
+
+    /// Draws `hatch` into object `id`, which holds nothing, on the lines' layer `layer` in
+    /// style `style`: a solid fill, or its pattern's dashes; a pattern too dense to draw
+    /// draws the outline of its rings.
+    pub(super) fn draw_hatch(
+        &mut self,
+        id: u32,
+        layer: usize,
+        style: u32,
+        hatch: &super::rehatch::Hatch,
+    ) {
+        if hatch.pattern.is_none() {
+            let fill = UnderlayFill::new(0, &hatch.rings_mm);
+            self.put_piece(id, layer, style, &Piece::Fill(fill));
+            return;
+        }
+        match hatch.dashes() {
+            Ok(dashes) => {
+                for dash in dashes {
+                    self.put_piece(id, layer, style, &Piece::Line(dash.to_vec()));
+                }
+            }
+            Err(error) => {
+                ketchup_rejection::log!(
+                    "a hatch whose pattern draws nothing is drawn as its outline: {error}"
+                );
+                for ring in &hatch.rings_mm {
+                    let mut points = ring.clone();
+                    points.push(ring[0]);
+                    self.put_piece(id, layer, style, &Piece::Line(points));
+                }
+            }
+        }
     }
 
     fn push_object(&mut self, object: UnderlayObject) -> u32 {

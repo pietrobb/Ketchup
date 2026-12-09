@@ -86,6 +86,11 @@ pub struct UnderlayEdits {
     /// bod 10): what they are now, moved, turned and scaled with them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub retexted_objects: BTreeMap<u32, super::retext::TextEdit>,
+    /// Hatches, read or added, by id, changed in Kečup ([`super::rehatch`], Peťo
+    /// 2026-12-08, bod 11): their boundary and pattern as they are now, drawn anew from it,
+    /// moved, turned and scaled with them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rehatched_objects: BTreeMap<u32, super::rehatch::Hatch>,
 }
 
 impl UnderlayEdits {
@@ -111,6 +116,7 @@ impl UnderlayEdits {
             && self.reshaped_objects.is_empty()
             && self.redimensioned_objects.is_empty()
             && self.retexted_objects.is_empty()
+            && self.rehatched_objects.is_empty()
             && self.added.is_empty()
     }
 
@@ -156,6 +162,7 @@ impl UnderlayEdits {
             && (self.colored_objects.values()).all(|color| color.is_valid())
             && super::layering::are_valid(self)
             && super::retext::are_valid(self)
+            && super::rehatch::are_valid(self)
             && self
                 .stretched_objects
                 .keys()
@@ -371,6 +378,7 @@ impl UnderlayLines {
             }
         }
         self.retexted(edits);
+        self.rehatched(edits);
         self.relayered(&edits.layered_objects, layers);
         self.reweighed(&edits.weighted_objects);
         self.relinetyped(edits);
@@ -567,6 +575,14 @@ pub enum UnderlayObjectError {
     /// A text without letters, with a control character other than a line break, or a
     /// height or angle not finite, or a height not above zero.
     InvalidText,
+    /// The object is not a hatch, so it has no boundary or pattern to change.
+    NotAHatch(u32),
+    /// A hatch boundary of no area or of points not finite, a scale not finite and above
+    /// zero, an angle or origin not finite, or a pattern that cannot be drawn.
+    InvalidHatch,
+    /// The pattern at this scale draws more dashes in the area than a hatch may
+    /// ([`super::hatch_pattern::MAX_DRAWN_DASHES`]), or lines on one another.
+    HatchTooDense(super::hatch_pattern::PatternError),
     /// With the copies the drawing would hold this, more than a drawing read may
     /// ([`super::edited_size`]).
     TooLarge(super::edited_size::DrawingSize),
@@ -642,6 +658,14 @@ impl std::fmt::Display for UnderlayObjectError {
                 "object {id} is not a linear dimension, so it has no dimension grips"
             ),
             Self::NotAText(id) => write!(formatter, "object {id} is not a text"),
+            Self::NotAHatch(id) => write!(formatter, "object {id} is not a hatch"),
+            Self::InvalidHatch => formatter.write_str(
+                "a hatch needs a boundary of some area, a scale above zero, a finite angle and a pattern that can be drawn",
+            ),
+            Self::HatchTooDense(error) => write!(
+                formatter,
+                "at this scale the pattern cannot be drawn in the area ({error}); choose a larger scale"
+            ),
             Self::InvalidText => formatter.write_str(
                 "a text needs letters, no control character but a line break, a height above zero and a finite angle",
             ),
@@ -657,7 +681,14 @@ impl std::fmt::Display for UnderlayObjectError {
     }
 }
 
-impl std::error::Error for UnderlayObjectError {}
+impl std::error::Error for UnderlayObjectError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::HatchTooDense(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// One batch, so one Undo step, that takes the top-level objects `ids` out of the drawing
 /// of underlay `id`, whose lines as drawn now are `lines`; ids named twice count once.
@@ -725,6 +756,7 @@ pub fn plan_underlay_edit_discard(
         edits.colored_objects.remove(object);
         edits.layered_objects.remove(object);
         edits.retexted_objects.remove(object);
+        edits.rehatched_objects.remove(object);
         for (added_by, added) in edits.added.iter().enumerate() {
             let first = u32::try_from(added_by)
                 .ok()
@@ -817,6 +849,9 @@ pub fn plan_underlay_object_transform(
         let mapped = current.transformed(map);
         if !copy && let Some(edit) = edits.retexted_objects.get_mut(&object_id) {
             *edit = edit.transformed(map);
+        }
+        if !copy && let Some(hatch) = edits.rehatched_objects.get_mut(&object_id) {
+            *hatch = hatch.transformed(map);
         }
         if copy {
             edits.added.push(mapped);
