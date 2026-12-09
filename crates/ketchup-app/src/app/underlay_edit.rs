@@ -191,7 +191,7 @@ impl KetchupApp {
         let Some(object) = self.underlay_object_at(underlay, segment) else {
             return;
         };
-        self.selection.pick_underlay_object(object, keep);
+        self.pick_underlay_object_with_group(underlay, object, keep);
         self.digest = self.picked_underlay_objects_readout(underlay);
     }
 
@@ -230,7 +230,7 @@ impl KetchupApp {
         if !keep {
             self.select_underlay(underlay);
         }
-        self.selection.pick_underlay_object(object, keep);
+        self.pick_underlay_object_with_group(underlay, object, keep);
         self.digest = self.picked_underlay_objects_readout(underlay);
     }
 
@@ -286,7 +286,8 @@ impl KetchupApp {
         if !keep {
             self.select_underlay(underlay);
         }
-        self.selection.pick_underlay_objects(objects, keep);
+        let objects = self.with_underlay_groups(underlay, objects);
+        self.selection.pick_underlay_objects(&objects, keep);
         self.digest = self.picked_underlay_objects_readout(underlay);
     }
 
@@ -385,7 +386,7 @@ impl KetchupApp {
 
     /// Commits the batch `plan` makes of the document and the lines of `underlay` as drawn
     /// now.
-    fn edit_underlay_drawing(
+    pub(super) fn edit_underlay_drawing(
         &mut self,
         underlay: UnderlayId,
         find: FindRegions,

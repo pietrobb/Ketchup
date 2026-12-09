@@ -903,7 +903,7 @@ impl KetchupApp {
             return Ok(Arc::clone(lines));
         }
         let decoded = self.decoded_underlay_lines(underlay)?;
-        let lines = if underlay.edits.is_empty() {
+        let lines = if underlay.edits.draws_as_read() {
             decoded
         } else {
             Arc::new(

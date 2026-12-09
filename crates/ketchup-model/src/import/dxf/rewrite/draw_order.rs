@@ -223,7 +223,7 @@ impl Drawing<'_> {
     }
 
     /// The reactor group naming `owner`, and the owner.
-    fn reactor(&self, out: &mut Vec<u8>, owner: &[u8]) {
+    pub(super) fn reactor(&self, out: &mut Vec<u8>, owner: &[u8]) {
         self.push_pair(out, 102, b"{ACAD_REACTORS");
         self.push_pair(out, 330, owner);
         self.push_pair(out, 102, b"}");
@@ -231,7 +231,7 @@ impl Drawing<'_> {
     }
 
     /// The pairs of the record whose pair of code 0 is `start`.
-    fn record_at(&self, start: usize) -> Range<usize> {
+    pub(super) fn record_at(&self, start: usize) -> Range<usize> {
         let end = (start + 1..self.pairs.len())
             .find(|index| self.pairs[*index].code == 0)
             .unwrap_or(self.pairs.len());
@@ -239,7 +239,7 @@ impl Drawing<'_> {
     }
 
     /// The handle of the record of pairs `record`.
-    fn own_handle(&self, record: &Range<usize>) -> Option<u64> {
+    pub(super) fn own_handle(&self, record: &Range<usize>) -> Option<u64> {
         record
             .clone()
             .find(|index| matches!(self.pairs[*index].code, 5 | 105))
@@ -273,7 +273,7 @@ impl Drawing<'_> {
     }
 
     /// The pairs of the record of the OBJECTS section of handle `handle`.
-    fn object_of(&self, handle: u64, objects_end: usize) -> Option<Range<usize>> {
+    pub(super) fn object_of(&self, handle: u64, objects_end: usize) -> Option<Range<usize>> {
         self.objects.iter().enumerate().find_map(|(at, &start)| {
             let record = start..self.objects.get(at + 1).copied().unwrap_or(objects_end);
             (self.own_handle(&record) == Some(handle)).then_some(record)
@@ -281,7 +281,7 @@ impl Drawing<'_> {
     }
 
     /// The pair naming the entry `key` of the dictionary `record`.
-    fn entry_of(&self, record: &Range<usize>, key: &[u8]) -> Option<usize> {
+    pub(super) fn entry_of(&self, record: &Range<usize>, key: &[u8]) -> Option<usize> {
         record.clone().find_map(|index| {
             (self.pairs[index].code == 3 && self.value(index).eq_ignore_ascii_case(key))
                 .then_some(index + 1)

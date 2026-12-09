@@ -1103,6 +1103,7 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "underlay.rs: raster", // Format 122.
     "underlay.rs: view",
     "underlay/edits.rs: added",
+    "underlay/edits.rs: groups", // Format 126.
     "underlay/edits.rs: moved_objects",
     "underlay/edits.rs: removed_objects",
     "underlay/edits.rs: reshaped_objects", // Format 125.

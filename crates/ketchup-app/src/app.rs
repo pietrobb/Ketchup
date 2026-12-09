@@ -154,6 +154,10 @@ pub(crate) mod underlay_grips;
 #[cfg(test)]
 #[path = "app/underlay_grips_tests.rs"]
 mod underlay_grips_tests;
+mod underlay_groups;
+#[cfg(test)]
+#[path = "app/underlay_groups_tests.rs"]
+mod underlay_groups_tests;
 mod underlay_line_tool;
 mod underlay_preselect;
 #[cfg(test)]

@@ -111,8 +111,14 @@ impl KetchupApp {
                 AppCommand::Mirror => {
                     self.mirror_sources().is_some() || self.picked_underlay_objects().is_some()
                 }
-                AppCommand::Group => self.group_selection_source_plan().is_some(),
-                AppCommand::Ungroup => self.ungroup_selection_source_plan().is_some(),
+                AppCommand::Group => {
+                    self.group_selection_source_plan().is_some()
+                        || self.underlay_grouping_source().is_some()
+                }
+                AppCommand::Ungroup => {
+                    self.ungroup_selection_source_plan().is_some()
+                        || self.picked_underlay_objects_grouped()
+                }
                 AppCommand::MakeComponent => self.make_component_source_plan().is_some(),
                 AppCommand::MakeUnique => self.make_unique_source_plan().is_some(),
                 AppCommand::ConvertSelectedMeshToExact => {
@@ -409,10 +415,10 @@ impl KetchupApp {
                 self.invert_selection();
             }
             AppCommand::Group => {
-                self.group_selected();
+                self.group_command();
             }
             AppCommand::Ungroup => {
-                self.ungroup_selected();
+                self.ungroup_command();
             }
             AppCommand::MakeComponent => {
                 self.make_component();

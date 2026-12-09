@@ -41,11 +41,23 @@ pub struct UnderlayEdits {
     /// What was drawn or copied into the drawing, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added: Vec<AddedObject>,
+    /// Groups of top-level objects, read or added, by id: a click on one picks them all
+    /// (Peťo 2026-12-08, bod 15; [`super::groups`]). An object is in one group at most;
+    /// one taken out stays named but is no member. They change no line, so they are not
+    /// in [`Underlay::lines_key`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<BTreeSet<u32>>,
 }
 
 impl UnderlayEdits {
     #[must_use]
     pub fn is_empty(&self) -> bool {
+        self.draws_as_read() && self.groups.is_empty()
+    }
+
+    /// Whether the lines are drawn as read: nothing taken out, moved, reshaped or added.
+    #[must_use]
+    pub fn draws_as_read(&self) -> bool {
         self.removed_objects.is_empty()
             && self.moved_objects.is_empty()
             && self.stretched_objects.is_empty()
@@ -77,7 +89,14 @@ impl UnderlayEdits {
         let reshaped = |points: &Vec<[f64; 2]>| {
             points.len() >= 2 && points.iter().flatten().all(|value| value.is_finite())
         };
+        let mut grouped = BTreeSet::new();
         self.added.len() <= ketchup_tolerance::limits::DRAWING_ENTITIES
+            && self
+                .groups
+                .iter()
+                .flatten()
+                .all(|member| grouped.insert(*member))
+            && self.groups.iter().all(|group| group.len() >= 2)
             && self.moved_objects.values().all(is_similarity)
             && self.stretched_objects.values().all(is_similarity)
             && self.reshaped_objects.values().all(reshaped)
@@ -98,10 +117,14 @@ impl UnderlayEdits {
             })
     }
 
-    /// The bytes that name the edits in [`Underlay::lines_key`].
+    /// The bytes that name the edits in [`Underlay::lines_key`]: all but the groups.
     fn key_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
-        ciborium::into_writer(self, &mut bytes).expect("edits serialize into memory");
+        let lines = Self {
+            groups: Vec::new(),
+            ..self.clone()
+        };
+        ciborium::into_writer(&lines, &mut bytes).expect("edits serialize into memory");
         bytes
     }
 }
@@ -112,7 +135,7 @@ impl Underlay {
     /// snapped lines are kept under it.
     #[must_use]
     pub fn lines_key(&self) -> [u8; 32] {
-        if self.edits.is_empty() {
+        if self.edits.draws_as_read() {
             return self.lines_sha256;
         }
         use sha2::Digest;
@@ -154,7 +177,7 @@ impl UnderlayLines {
     /// others keep theirs, but it holds nothing and is [`UnderlayObject::removed`].
     #[must_use]
     pub fn edited(mut self, edits: &UnderlayEdits, layers: &[UnderlayLayer]) -> Self {
-        if edits.is_empty() {
+        if edits.draws_as_read() {
             return self;
         }
         let children = self.children_index();
@@ -400,6 +423,10 @@ pub enum UnderlayObjectError {
     NoCrossing(u32),
     /// An offset distance not finite and above zero, or a side on the line itself.
     InvalidDistance,
+    /// A group needs two objects or more, counting those of the groups they are in.
+    TooFewToGroup,
+    /// No object named is in a group.
+    NotGrouped,
     /// With the copies the drawing would hold this, more than a drawing read may
     /// ([`super::edited_size`]).
     TooLarge(super::edited_size::DrawingSize),
@@ -437,6 +464,10 @@ impl std::fmt::Display for UnderlayObjectError {
             Self::InvalidDistance => formatter.write_str(
                 "the offset needs a distance above zero and a side off the line",
             ),
+            Self::TooFewToGroup => {
+                formatter.write_str("a group needs two objects or more of the drawing")
+            }
+            Self::NotGrouped => formatter.write_str("no object named is in a group"),
             Self::TooLarge(size) => write!(
                 formatter,
                 "with these copies the drawing would hold {} objects in {} MiB, more than the {} objects and {} MiB a drawing may hold",

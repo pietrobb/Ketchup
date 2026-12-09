@@ -14,6 +14,7 @@ use std::ops::Range;
 mod compare;
 mod draw_order;
 mod drawn;
+mod groups;
 mod refusal;
 mod revisions;
 
@@ -843,6 +844,8 @@ struct Added {
     under: Vec<u8>,
     fills: Vec<u64>,
     over: Vec<u8>,
+    /// The handle of the entity of each object added, by its id.
+    handles: BTreeMap<u32, u64>,
 }
 
 impl<'a> Drawing<'a> {
@@ -1309,6 +1312,20 @@ impl<'a> Drawing<'a> {
         }
         let added = self.added_objects(&read, edits, frame, &removed, &mut handles, &mut blocks)?;
         self.fills_under(&added.fills, &removed, &mut handles, &mut objects_edits);
+        // Each group by the handles of its members still there, read or added.
+        let groups = (edits.groups.iter())
+            .map(|group| {
+                (group.iter())
+                    .filter(|id| !edits.removed_objects.contains(id))
+                    .filter_map(|&id| match id.checked_sub(read_count) {
+                        None => entity_of(id).ok().and_then(|at| self.entities[at].handle),
+                        Some(_) => added.handles.get(&id).copied(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|members| members.len() >= 2)
+            .collect::<Vec<_>>();
+        self.groups_written(&groups, &mut handles, &mut objects_edits);
         Ok(self.spliced(handles, objects_edits, &removed, replaced, added, blocks))
     }
 
@@ -1326,12 +1343,11 @@ impl<'a> Drawing<'a> {
         blocks: &mut NewBlocks,
     ) -> Result<Added, EditedDxfError> {
         let mut added = Added::default();
-        let kept: Vec<&AddedObject> = edits
+        let kept: Vec<(&AddedObject, u32)> = edits
             .added
             .iter()
             .zip(added_ids(read.objects, edits))
             .filter(|(_, first)| !edits.removed_objects.contains(first))
-            .map(|(edit, _)| edit)
             .collect();
         let is_fill = |edit: &AddedObject| {
             matches!(
@@ -1342,8 +1358,11 @@ impl<'a> Drawing<'a> {
                 }
             )
         };
-        let (fills, others): (Vec<_>, Vec<_>) = kept.into_iter().partition(|edit| is_fill(edit));
-        for edit in fills.into_iter().chain(others) {
+        let (fills, others): (Vec<_>, Vec<_>) =
+            kept.into_iter().partition(|(edit, _)| is_fill(edit));
+        for (edit, first) in fills.into_iter().chain(others) {
+            // Its entity takes the next handle, the first of those it takes.
+            added.handles.extend(handles.map(|handle| (first, handle)));
             match edit {
                 AddedObject::Copy { of, map } | AddedObject::Stretched { of, map } => {
                     let entity = self.entity_of(read, *of)?;

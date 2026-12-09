@@ -82,7 +82,7 @@ impl KetchupApp {
             .underlay_object
             .filter(|(underlay, _)| snapshot.underlay(*underlay).is_some())
             .into_iter()
-            .map(|(underlay, object)| (underlay, vec![object]))
+            .map(|(underlay, object)| (underlay, self.with_underlay_groups(underlay, &[object])))
             .collect()
     }
 

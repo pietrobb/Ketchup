@@ -36,7 +36,8 @@
 //! (`ContactJoint::fastens`, GRAV-1); 124 what its import repaired in an imported part
 //! (`ImportedExactBodySpec::repairs`, review 2026-12-02 ac P3); 125 a polyline of an
 //! underlay's drawing whose corners were moved by their grips (`UnderlayEdits::reshaped_objects`,
-//! `AddedObject::Reshaped`, Peťo 2026-12-08 bod 5). Older files have no generated ownership and need no
+//! `AddedObject::Reshaped`, Peťo 2026-12-08 bod 5); 126 a group of objects of an underlay's
+//! drawing (`UnderlayEdits::groups`, Peťo 2026-12-08 bod 15). Older files have no generated ownership and need no
 //! conversion; they retain their original encoding and canonical digest. An older
 //! file has none, so it reads
 //! without a conversion, and a document without them is still written as 103 when
@@ -54,7 +55,7 @@ use crate::underlay::drawn::{AddedObject, DrawnShape};
 use std::collections::BTreeMap;
 
 /// The newest format number written after the magic.
-pub(super) const SNAPSHOT_FORMAT: u16 = 125;
+pub(super) const SNAPSHOT_FORMAT: u16 = 126;
 
 /// The oldest format this version writes. A snapshot is written in the oldest format
 /// that holds it ([`format_of`]), so Kečup 0.2.0, which reads 103, opens a document
@@ -63,8 +64,9 @@ pub(super) const SNAPSHOT_FORMAT: u16 = 125;
 /// 103 document with a `program.json`, for damage (review 2026-11-01 DOC-100).
 pub(super) const OLDEST_WRITTEN_FORMAT: u16 = 103;
 
-/// 125 with a polyline of an underlay's drawing whose corners were moved, which a Kečup
-/// that writes 124 does not know, else 124 with an imported part its import repaired,
+/// 126 with a group of objects of an underlay's drawing, which a Kečup that writes 125
+/// would drop, else 125 with a polyline of an underlay's drawing whose corners were moved,
+/// which a Kečup that writes 124 does not know, else 124 with an imported part its import repaired,
 /// which a Kečup that writes 123 would keep as one read as drawn, else 123 with a contact joint that fastens its parts, which a Kečup that writes 122 would
 /// keep as one that does not, else 122 with an image underlay, which a Kečup that writes 121 would drop, else 121 with
 /// an imported assembly part's placement in its source, which a Kečup
@@ -129,9 +131,15 @@ fn format_of(product: &ProductModel) -> u16 {
     if product
         .underlays
         .values()
-        .any(|underlay| reshaped(&underlay.edits))
+        .any(|underlay| !underlay.edits.groups.is_empty())
     {
         SNAPSHOT_FORMAT
+    } else if product
+        .underlays
+        .values()
+        .any(|underlay| reshaped(&underlay.edits))
+    {
+        125
     } else if product.features.values().any(|feature| {
         matches!(feature.kind(), crate::document::FeatureKind::ImportedExactBody(spec)
             if !spec.repairs.is_empty())

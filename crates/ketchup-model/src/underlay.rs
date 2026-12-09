@@ -15,6 +15,7 @@ pub mod drawn;
 pub mod edited_size;
 pub mod edits;
 pub mod fill;
+pub mod groups;
 pub mod line_edit;
 pub mod object_query;
 pub mod objects;
