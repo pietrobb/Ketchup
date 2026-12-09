@@ -26,7 +26,7 @@ const DOT_SHARE_OF_PERIOD: f64 = 0.02;
 const ANSI_SPACING_MM: f64 = 3.175;
 
 /// Steps between lines no longer than this are lines on one another.
-const STACKED_MM: f64 = 1e-9;
+const STACKED_MM: f64 = crate::tolerance::ROUNDING;
 
 /// One family of parallel pattern lines.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
