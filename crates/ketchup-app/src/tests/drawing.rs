@@ -79,6 +79,13 @@ fn new_keeps_every_setting_of_the_window() {
     app.window.display_settings = Some(crate::recent_files::user_settings::SettingsFile::at(
         "display.txt".into(),
     ));
+    app.window.styles.linetypes.push((
+        "PLOT".to_owned(),
+        ketchup_model::underlay::linetypes::Linetype {
+            description: String::new(),
+            pattern: vec![10.0, -5.0],
+        },
+    ));
 
     app.new_document();
 
@@ -98,8 +105,14 @@ fn new_keeps_every_setting_of_the_window() {
         btlx_saving: _,
         display_settings,
         display_saving: _,
+        styles,
     } = &app.window;
     assert!(written_drawings.is_some());
+    assert_eq!(
+        styles.linetypes.first().map(|(name, _)| name.as_str()),
+        Some("PLOT"),
+        "File > New keeps the style library"
+    );
     assert!(btlx_settings.is_some());
     assert!(display_settings.is_some());
     assert_eq!(

@@ -134,6 +134,7 @@ pub(crate) mod stl_import_activity;
 mod stl_import_activity_tests;
 mod storey_table;
 mod structure;
+pub(crate) mod style_library;
 #[cfg(test)]
 #[path = "app/tag_toggle_tests.rs"]
 mod tag_toggle_tests;

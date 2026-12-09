@@ -251,6 +251,8 @@ pub(crate) struct WindowSettings {
     pub(crate) display_settings: Option<crate::recent_files::user_settings::SettingsFile>,
     /// The color scheme being kept on a worker.
     pub(crate) display_saving: crate::recent_files::user_settings::SettingsSaving,
+    /// The user's linetypes offered in every document (bod 8, 11).
+    pub(crate) styles: crate::app::style_library::StyleLibrary,
 }
 
 /// Which side panes and windows are open.

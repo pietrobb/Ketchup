@@ -296,8 +296,9 @@ impl KetchupApp {
         }
     }
 
-    /// The linetypes offered: ByLayer, continuous, AutoCAD's standard ones and those the
-    /// drawing was given before.
+    /// The linetypes offered: ByLayer, continuous, AutoCAD's standard ones, those of the
+    /// user's library and those the drawing was given before. One the drawing defines
+    /// already keeps its definition there.
     pub(crate) fn offered_linetypes(
         &self,
         underlay: ketchup_model::underlay::UnderlayId,
@@ -309,7 +310,13 @@ impl KetchupApp {
         for (name, linetype) in ketchup_model::underlay::linetypes::standard_linetypes() {
             offered.push((name.to_owned(), Some(linetype)));
         }
-        if let Some(found) = self.document.current().underlay(underlay) {
+        let snapshot = self.document.current();
+        let found = snapshot.underlay(underlay);
+        for (name, linetype) in &self.window.styles.linetypes {
+            let defined = found.is_some_and(|found| found.edits.linetypes.contains_key(name));
+            offered.push((name.clone(), (!defined).then(|| linetype.clone())));
+        }
+        if let Some(found) = found {
             for name in found.edits.linetypes.keys() {
                 if !offered.iter().any(|(known, _)| known == name) {
                     offered.push((name.clone(), None));

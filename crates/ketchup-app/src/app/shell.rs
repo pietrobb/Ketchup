@@ -169,6 +169,7 @@ impl KetchupApp {
                 btlx_saving: Default::default(),
                 display_settings: None,
                 display_saving: Default::default(),
+                styles: Default::default(),
             },
             camera: app_state::CameraState {
                 projection_mode: ProjectionMode::Parallel,
@@ -325,6 +326,9 @@ impl KetchupApp {
         }
         if let Some(file) = crate::app::display_settings::of_user() {
             app.keep_display_settings_in(file);
+        }
+        if let Some(file) = crate::app::style_library::of_user() {
+            app.keep_style_library_in(file);
         }
         app.window.decimal = crate::length_input::DecimalSeparator::at_startup();
         app.live.stale_clients = crate::app::stale_ai_clients::StaleClientCheck::Due;
@@ -1574,6 +1578,7 @@ impl KetchupApp {
         self.poll_recent_pick();
         self.poll_btlx_saving();
         self.poll_display_saving();
+        self.poll_style_library_saving(false);
         if let Some(program) = self.document.current_rule_program() {
             self.program_evaluations.warm(program, context);
         } else {
