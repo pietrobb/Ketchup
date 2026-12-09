@@ -2197,6 +2197,10 @@ status-ortho = ORTHO
 command-ortho = Ortho: kresliť, posúvať a ťahať úchopy len pozdĺž osi
 digest-ortho-on = Ortho zapnuté: čiary, posun a úchopy idú len pozdĺž osi.
 digest-ortho-off = Ortho vypnuté.
+status-lineweights = HRÚBKY
+command-lineweights = Hrúbky čiar: čiary výkresov hrubé podľa svojej hrúbky, alebo v celých pixeloch
+digest-lineweights-on = Skutočné hrúbky: každá čiara výkresu je taká hrubá ako jej hrúbka.
+digest-lineweights-off = Hrúbky v celých pixeloch: tenké čiary 1 pixel, hrubšie širšie.
 status-refs-guaranteed = A0 referencie: zaručené
 status-exact-current = presné: { $bodies ->
         [one] { $bodies } aktuálne teleso

@@ -223,6 +223,8 @@ pub(crate) struct WindowSettings {
     pub(crate) background_brightness: [i8; 4],
     /// Lines drawn, moves and grips go only along an axis (bod 7).
     pub(crate) ortho: bool,
+    /// The lines of drawings are as wide as their real weights (bod 6), else whole pixels.
+    pub(crate) lineweights: bool,
     /// How every field of the window reads a decimal number: the system's
     /// separator, read once at startup.
     pub(crate) decimal: crate::length_input::DecimalSeparator,

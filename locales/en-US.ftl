@@ -2282,6 +2282,10 @@ status-ortho = ORTHO
 command-ortho = Ortho: draw, move and drag grips only along an axis
 digest-ortho-on = Ortho on: lines, moves and grips go only along an axis.
 digest-ortho-off = Ortho off.
+status-lineweights = LWT
+command-lineweights = Lineweights: lines of drawings as wide as their weights, or in whole pixels
+digest-lineweights-on = Lineweights shown: each line of a drawing is as wide as its weight.
+digest-lineweights-off = Lineweights in whole pixels: thin lines one pixel, heavier ones wider.
 status-refs-guaranteed = A0 refs: guaranteed
 status-exact-current = exact: { $bodies ->
         [one] { $bodies } current body

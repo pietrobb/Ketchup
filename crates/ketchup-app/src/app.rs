@@ -61,6 +61,10 @@ pub(crate) mod joints_ui;
 #[cfg(test)]
 #[path = "app/joints_ui_tests.rs"]
 mod joints_ui_tests;
+pub(crate) mod lineweights;
+#[cfg(test)]
+#[path = "app/lineweights_tests.rs"]
+mod lineweights_tests;
 mod local_outliner;
 pub(crate) mod local_time;
 pub(crate) mod measure_axis;

@@ -513,6 +513,7 @@ impl KetchupApp {
             AppCommand::ZoomOut => self.zoom_by(CAMERA_ZOOM_STEP.recip(), "digest-zoom-out"),
             AppCommand::Shortcuts => self.window.panes.shortcuts_open = true,
             AppCommand::Ortho => self.set_ortho(!self.window.ortho),
+            AppCommand::Lineweights => self.set_lineweights(!self.window.lineweights),
             AppCommand::CommandSearch => {
                 self.command_search.focus = true;
                 self.command_search.highlight = 0;

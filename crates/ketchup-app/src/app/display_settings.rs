@@ -1,6 +1,7 @@
 //! How the window looks, kept between starts in `display.txt` beside the
 //! user's other settings: the color scheme and how light the drawing area is
-//! in each one, and whether Ortho is on. A value this window cannot read is left at
+//! in each one, whether Ortho is on and whether the lines of drawings are as wide as
+//! their weights. A value this window cannot read is left at
 //! its default, and a key it does not know kept.
 
 use crate::KetchupApp;
@@ -21,10 +22,21 @@ const BACKGROUND: [&str; 4] = [
 const BRIGHTNESS: std::ops::RangeInclusive<i8> = -100..=100;
 /// Whether Ortho is on (bod 7), `true` or `false`.
 const ORTHO: &str = "ortho";
+/// Whether the lines of drawings are as wide as their real weights (bod 6).
+const LINEWEIGHTS: &str = "lineweights";
 
 /// The user's file of display choices, when the platform names a folder for it.
 pub(crate) fn of_user() -> Option<SettingsFile> {
     SettingsFile::of_user_named(FILE_NAME)
+}
+
+/// The last `true` or `false` kept under `key`; `None` for none or another word.
+fn kept_flag(file: &SettingsFile, key: &str) -> Option<bool> {
+    match file.values(key).pop()?.trim() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
 }
 
 /// The stable name of a color scheme, e.g. "paper".
@@ -43,6 +55,7 @@ impl KetchupApp {
                 .map(|(key, percent)| (key, percent.to_string())),
         );
         keyed.push((ORTHO, self.window.ortho.to_string()));
+        keyed.push((LINEWEIGHTS, self.window.lineweights.to_string()));
         keyed
     }
 
@@ -68,12 +81,11 @@ impl KetchupApp {
                 *percent = kept;
             }
         }
-        if let Some(ortho) = file
-            .values(ORTHO)
-            .pop()
-            .and_then(|kept| kept.trim().parse::<bool>().ok())
-        {
+        if let Some(ortho) = kept_flag(&file, ORTHO) {
             self.window.ortho = ortho;
+        }
+        if let Some(lineweights) = kept_flag(&file, LINEWEIGHTS) {
+            self.window.lineweights = lineweights;
         }
         self.window.display_saving.kept = self.display_keyed();
         self.window.display_settings = Some(file);
@@ -244,6 +256,28 @@ mod tests {
         let mut third = KetchupApp::new();
         third.keep_display_settings_in(file);
         assert!(!third.ortho(), "unread is the default");
+    }
+
+    /// Peťo Brieda 2026-12-08, point 6: lineweights stay shown or not as they were left.
+    #[test]
+    fn lineweights_shown_are_kept_for_the_next_start() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = SettingsFile::at(folder.path().join(FILE_NAME));
+        let mut first = KetchupApp::new();
+        first.keep_display_settings_in(file.clone());
+        assert!(first.lineweights());
+        first.set_lineweights(false);
+        first.display_saved();
+        assert_eq!(file.values(LINEWEIGHTS), ["false"]);
+
+        let mut second = KetchupApp::new();
+        second.keep_display_settings_in(file.clone());
+        assert!(!second.lineweights());
+
+        std::fs::write(folder.path().join(FILE_NAME), "lineweights=thin\n").unwrap();
+        let mut third = KetchupApp::new();
+        third.keep_display_settings_in(file);
+        assert!(third.lineweights(), "unread is the default");
     }
 
     #[test]
