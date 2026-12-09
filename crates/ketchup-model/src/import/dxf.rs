@@ -127,7 +127,7 @@ mod options;
 mod point;
 mod polyline;
 mod rewrite;
-mod style;
+pub(crate) mod style;
 mod text;
 mod underlay;
 

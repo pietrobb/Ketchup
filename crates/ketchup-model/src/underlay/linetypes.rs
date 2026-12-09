@@ -7,8 +7,9 @@
 //!
 //! A pattern is in pattern units, as a `.LIN` file and an LTYPE record give it; drawn, a
 //! unit is [`UnderlayLines::pattern_unit_mm`] times the object's linetype scale, as
-//! AutoCAD draws it. ByLayer, like a lineweight ByLayer, keeps the pattern the object was
-//! read with on screen.
+//! AutoCAD draws it. ByLayer, like a lineweight ByLayer, draws the layer's pattern
+//! ([`super::by_layer`]), or keeps the one the object was read with where the lines do
+//! not keep the layers'.
 
 use std::collections::BTreeMap;
 

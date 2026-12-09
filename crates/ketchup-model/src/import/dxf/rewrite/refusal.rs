@@ -175,6 +175,10 @@ pub enum EditOfObject {
     Weighed,
     /// Given a linetype or linetype scale.
     Linetyped,
+    /// Given a color.
+    Colored,
+    /// Moved to another layer.
+    Layered,
 }
 
 impl EditOfObject {
@@ -186,6 +190,8 @@ impl EditOfObject {
             Self::Copied => "copied",
             Self::Weighed => "given a lineweight",
             Self::Linetyped => "given a linetype",
+            Self::Colored => "given a color",
+            Self::Layered => "moved to another layer",
         }
     }
 }

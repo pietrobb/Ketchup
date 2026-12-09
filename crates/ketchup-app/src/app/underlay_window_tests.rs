@@ -15,7 +15,7 @@ const LABEL_AND_FLOOR: &str = concat!(
     "10\n100\n20\n240\n97\n0\n75\n0\n76\n1\n98\n0\n",
 );
 
-fn drag(harness: &mut Harness<'_, KetchupApp>, from: Vec3, to: Vec3, shift: bool) {
+pub(super) fn drag(harness: &mut Harness<'_, KetchupApp>, from: Vec3, to: Vec3, shift: bool) {
     let modifiers = if shift {
         egui::Modifiers::SHIFT
     } else {

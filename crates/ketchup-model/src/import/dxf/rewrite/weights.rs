@@ -1,19 +1,26 @@
 //! The lineweights given in Kečup ([`UnderlayEdits::weighted_objects`]) written as group
 //! 370 of the entities' own records, kept or added: one the record has is set, else one
 //! is put where AutoCAD writes it, after the layer, linetype and color of its AcDbEntity
-//! groups. The linetypes given ([`super::linetypes`]) are written with them.
+//! groups. The linetypes given ([`super::linetypes`]) are written with them, and the colors
+//! given ([`UnderlayEdits::colored_objects`]) as groups 62 and 420.
 
 use std::collections::BTreeSet;
 
-use super::{Drawing, DxfEditRefusal, EditedDxfError, Frame};
+use super::{Drawing, DxfEditRefusal, EditedDxfError, Frame, pairs};
+use crate::underlay::colors::ObjectColor;
 use crate::underlay::edits::UnderlayEdits;
 
 /// The groups of an AcDbEntity that come before its 370.
 const BEFORE_WEIGHT: [i32; 5] = [8, 6, 62, 67, 420];
+/// The groups of an AcDbEntity that come before its 62.
+const BEFORE_COLOR: [i32; 4] = [67, 410, 8, 6];
+/// The groups of an AcDbEntity that come before its 420.
+const BEFORE_TRUE_COLOR: [i32; 6] = [67, 410, 8, 6, 62, 370];
 
 impl Drawing<'_> {
-    /// Gives the read entities of `edits.weighted_objects` and `edits.linetyped_objects`
-    /// (ids below `read_count`), not taken out, their 370, 6 and 48: each one `replaced` as
+    /// Gives the read entities of `edits.weighted_objects`, `edits.linetyped_objects` and
+    /// `edits.colored_objects` (ids below `read_count`), not taken out, their 370, 6, 48, 62
+    /// and 420: each one `replaced` as
     /// it is written, or else as the file has it.
     pub(super) fn style_read(
         &self,
@@ -25,6 +32,8 @@ impl Drawing<'_> {
     ) -> Result<(), EditedDxfError> {
         let styled = (edits.weighted_objects.keys())
             .chain(edits.linetyped_objects.keys())
+            .chain(edits.colored_objects.keys())
+            .chain(edits.layered_objects.keys())
             .filter(|id| **id < read_count && !edits.removed_objects.contains(id))
             .copied()
             .collect::<BTreeSet<_>>();
@@ -44,8 +53,8 @@ impl Drawing<'_> {
         Ok(())
     }
 
-    /// `entity`, the records of object `object` as written, with the lineweight and
-    /// linetype `edits` give it, if any.
+    /// `entity`, the records of object `object` as written, with the lineweight, linetype,
+    /// color and layer (group 8, which every entity has) `edits` give it, if any.
     pub(super) fn styled(
         &self,
         object: u32,
@@ -55,6 +64,14 @@ impl Drawing<'_> {
     ) -> Result<Vec<u8>, EditedDxfError> {
         let entity = match edits.weighted_objects.get(&object) {
             Some(&weight) => self.weighed(object, &entity, weight)?,
+            None => entity,
+        };
+        let entity = match edits.colored_objects.get(&object) {
+            Some(&color) => self.colored(&entity, color)?,
+            None => entity,
+        };
+        let entity = match edits.layered_objects.get(&object) {
+            Some(layer) => self.with_group(&entity, 8, &self.name(layer), &[])?,
             None => entity,
         };
         match edits.linetyped_objects.get(&object) {
@@ -71,4 +88,42 @@ impl Drawing<'_> {
         }
         self.with_group(entity, 370, weight.to_string().as_bytes(), &BEFORE_WEIGHT)
     }
+
+    /// `entity`, the records of an object as written, with the 62 of its first record
+    /// `color`'s index and its 420 the true color, if any: none for ByLayer or an index,
+    /// and none in a drawing before DXF 2004, which has no true colors.
+    fn colored(&self, entity: &[u8], color: ObjectColor) -> Result<Vec<u8>, EditedDxfError> {
+        let indexed = self.with_group(
+            entity,
+            62,
+            color.index().to_string().as_bytes(),
+            &BEFORE_COLOR,
+        )?;
+        match color {
+            ObjectColor::True([red, green, blue]) if self.true_colors => {
+                let value = u32::from_be_bytes([0, red, green, blue]);
+                self.with_group(
+                    &indexed,
+                    420,
+                    value.to_string().as_bytes(),
+                    &BEFORE_TRUE_COLOR,
+                )
+            }
+            _ => without_group(&indexed, 420),
+        }
+    }
+}
+
+/// `entity` without the group `code` of its first record, if it has one.
+fn without_group(entity: &[u8], code: i32) -> Result<Vec<u8>, EditedDxfError> {
+    let pairs = pairs(entity)?;
+    let record_end = (pairs.iter().skip(1))
+        .position(|pair| pair.code == 0)
+        .map_or(pairs.len(), |at| at + 1);
+    Ok(
+        match pairs[..record_end].iter().find(|pair| pair.code == code) {
+            Some(own) => [&entity[..own.start()], &entity[own.end()..]].concat(),
+            None => entity.to_vec(),
+        },
+    )
 }

@@ -686,7 +686,7 @@ fn copies_of_an_insert_are_held_to_what_a_drawing_may_hold() {
     // One more is not planned.
     document
         .apply_batch(&ketchup_model::document::CommandBatch::new(vec![
-            ketchup_model::document::CanonicalCommand::UpsertUnderlay(underlay.clone()),
+            ketchup_model::document::CanonicalCommand::upsert_underlay(underlay.clone()),
         ]))
         .unwrap();
     let refused = plan_underlay_object_transform(
@@ -744,7 +744,7 @@ fn copies_of_copies_of_a_removed_object_are_held_to_what_a_drawing_may_hold() {
         ..UnderlayEdits::default()
     };
     document
-        .apply_batch(&CommandBatch::new(vec![CanonicalCommand::UpsertUnderlay(
+        .apply_batch(&CommandBatch::new(vec![CanonicalCommand::upsert_underlay(
             underlay,
         )]))
         .unwrap();

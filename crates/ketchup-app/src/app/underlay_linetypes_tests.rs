@@ -88,7 +88,7 @@ fn the_right_click_menu_gives_a_picked_line_a_dashed_linetype_one_undo_step() {
     right_click(&mut harness, Vec3::new(350.0, 0.0, 0.0));
     settle(&mut harness);
     // A submenu's button reads its name with an arrow after it.
-    harness.get_by_label_contains("Linetype").click();
+    harness.get_by_label("Linetype \u{23F5}").click();
     settle(&mut harness);
     harness.get_by_label("Dashed").click();
     settle(&mut harness);
@@ -115,7 +115,7 @@ fn the_linetype_window_scales_the_pattern_and_gives_an_own_one() {
     let line = pick_low_line(&mut harness);
     right_click(&mut harness, Vec3::new(350.0, 0.0, 0.0));
     settle(&mut harness);
-    harness.get_by_label_contains("Linetype").click();
+    harness.get_by_label("Linetype \u{23F5}").click();
     settle(&mut harness);
     harness.get_by_label("Dashed").click();
     settle(&mut harness);
@@ -190,6 +190,82 @@ fn a_lin_file_is_read_into_the_window_and_its_complex_linetypes_are_named() {
     assert_eq!(
         drawn_patterns(harness.state(), line),
         vec![vec![12.7, -6.35, 12.7, -6.35, 0.0, -6.35]]
+    );
+}
+
+/// Bod 8 a 11: a linetype made in one document is in the user's library, offered in the
+/// Linetype menu of another and defined in its drawing when given, so its file carries it.
+#[test]
+fn an_own_linetype_is_kept_in_the_library_and_offered_in_another_document() {
+    let folder = tempfile::tempdir().unwrap();
+    let library =
+        crate::recent_files::user_settings::SettingsFile::at(folder.path().join("styles.txt"));
+    let mut first = shell_of(imported_alone_with(TWO_LINES));
+    first.state_mut().keep_style_library_in(library.clone());
+    pick_low_line(&mut first);
+    first.state_mut().modal.open(PendingLinetype {
+        scale: "1".to_owned(),
+        name: "plot".to_owned(),
+        pattern: "10; -5; 0; -5".to_owned(),
+        ..PendingLinetype::default()
+    });
+    settle(&mut first);
+    first
+        .get_by_label("Give the picked lines this linetype")
+        .click();
+    settle(&mut first);
+    first.state_mut().poll_style_library_saving(true);
+    assert_eq!(
+        library.values("linetype"),
+        ["PLOT;A,10,-5,0,-5;10; -5; 0; -5"],
+        "{}",
+        first.state().digest
+    );
+    assert!(first.query_by_label("Remove PLOT").is_some());
+
+    let mut second = shell_of(imported_alone_with(TWO_LINES));
+    second.state_mut().keep_style_library_in(library.clone());
+    let line = pick_low_line(&mut second);
+    right_click(&mut second, Vec3::new(350.0, 0.0, 0.0));
+    settle(&mut second);
+    second.get_by_label("Linetype \u{23F5}").click();
+    settle(&mut second);
+    second.get_by_label("PLOT").click();
+    settle(&mut second);
+    let state = second.state();
+    assert_eq!(
+        linetype_of(state, line),
+        Some((Some("PLOT".to_owned()), 1.0)),
+        "{}",
+        state.digest
+    );
+    assert_eq!(
+        drawn_patterns(state, line),
+        vec![vec![10.0, -5.0, 0.0, -5.0]]
+    );
+    let snapshot = state.document.current();
+    let underlay = snapshot.underlays().next().unwrap();
+    assert_eq!(
+        underlay
+            .edits
+            .linetypes
+            .get("PLOT")
+            .map(|defined| &defined.pattern),
+        Some(&vec![10.0, -5.0, 0.0, -5.0]),
+        "the drawing defines it, so its file carries it to another computer"
+    );
+
+    // Removed from the library, the document keeps it.
+    second.state_mut().modal.open(PendingLinetype::default());
+    settle(&mut second);
+    second.get_by_label("Remove PLOT").click();
+    settle(&mut second);
+    second.state_mut().poll_style_library_saving(true);
+    assert!(library.values("linetype").is_empty());
+    assert!(second.state().window.styles.linetypes.is_empty());
+    assert_eq!(
+        linetype_of(second.state(), line),
+        Some((Some("PLOT".to_owned()), 1.0))
     );
 }
 

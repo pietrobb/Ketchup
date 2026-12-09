@@ -497,6 +497,18 @@ impl Captured {
         }
         reshaped
     }
+
+    /// The same with all it draws on the lines' layer `lines_layer`, and the objects on
+    /// the objects' layer `object_layer` ([`super::layering`]).
+    pub(super) fn on_layer(mut self, lines_layer: usize, object_layer: u32) -> Self {
+        for object in &mut self.0 {
+            object.layer = object_layer;
+            for (layer, _, _) in &mut object.pieces {
+                *layer = lines_layer;
+            }
+        }
+        self
+    }
 }
 
 impl UnderlayLines {
@@ -603,6 +615,7 @@ impl UnderlayLines {
             let id = if keep_ids {
                 let kept = &mut self.objects.objects[index(object.id)];
                 kept.detail = detail;
+                kept.layer = object.layer;
                 kept.parts.clear();
                 object.id
             } else {

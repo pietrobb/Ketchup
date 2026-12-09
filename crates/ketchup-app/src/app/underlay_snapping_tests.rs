@@ -39,7 +39,7 @@ fn imported_dxf(dxf: &str) -> KetchupApp {
     imported_dxf_into(KetchupApp::new(), dxf)
 }
 
-fn imported_dxf_into(app: KetchupApp, dxf: &str) -> KetchupApp {
+pub(super) fn imported_dxf_into(app: KetchupApp, dxf: &str) -> KetchupApp {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("plan.dxf");
     std::fs::write(&path, dxf).unwrap();

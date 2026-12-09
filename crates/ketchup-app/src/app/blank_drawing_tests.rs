@@ -51,7 +51,7 @@ fn menu(harness: &mut Harness<'_, KetchupApp>, at: Vec3, submenu: &str, item: &s
     click_with(harness, at, right);
     settle(harness);
     // A submenu's button reads its name with an arrow after it.
-    harness.get_by_label_contains(submenu).click();
+    harness.get_by_label(&format!("{submenu} \u{23F5}")).click();
     settle(harness);
     harness.get_by_label(item).click();
     settle(harness);

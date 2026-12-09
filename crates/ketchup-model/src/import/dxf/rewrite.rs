@@ -319,6 +319,16 @@ fn rebinds(
             edits.linetyped_objects.keys().copied().collect(),
             EditOfObject::Linetyped,
         ),
+        // So are its 62 and 420.
+        (
+            edits.colored_objects.keys().copied().collect(),
+            EditOfObject::Colored,
+        ),
+        // And its 8.
+        (
+            edits.layered_objects.keys().copied().collect(),
+            EditOfObject::Layered,
+        ),
     ] {
         for id in ids {
             if let Ok(at) = usize::try_from(id) {
@@ -539,6 +549,8 @@ struct Drawing<'a> {
     lightweight: bool,
     /// Whether its entities may have a lineweight (group 370): DXF 2000 or later.
     lineweights: bool,
+    /// Whether its entities may have a true color (group 420): DXF 2004 or later.
+    true_colors: bool,
     /// Whether its texts are UTF-8: DXF 2007 or later.
     utf8: bool,
     /// Whether its entities may be transparent (group 440): DXF 2010 or later.
@@ -665,6 +677,7 @@ impl<'a> Drawing<'a> {
             subclassed: false,
             lightweight: false,
             lineweights: false,
+            true_colors: false,
             utf8: false,
             transparency: false,
             escapes: false,
@@ -832,6 +845,7 @@ impl<'a> Drawing<'a> {
         drawing.subclassed = version.as_slice() >= b"AC1012".as_slice();
         drawing.lightweight = version.as_slice() >= b"AC1014".as_slice();
         drawing.lineweights = version.as_slice() >= b"AC1015".as_slice();
+        drawing.true_colors = version.as_slice() >= b"AC1018".as_slice();
         drawing.utf8 = version.as_slice() >= b"AC1021".as_slice();
         drawing.transparency = version.as_slice() >= b"AC1024".as_slice();
         for (index, entity) in drawing.entities.iter().enumerate() {

@@ -122,12 +122,19 @@ fn read_underlay(
         let object = |style: &super::style::EntityStyle| {
             (style.object != super::style::UNCLAIMED).then(|| object_index(first, style.object))
         };
+        let by_layer = |builder: &mut UnderlayLinesBuilder, style: &super::style::EntityStyle| {
+            if let Some(id) = object(style) {
+                builder.set_read_by_layer(id, style.by_layer());
+            }
+        };
         for loose in &parsed.loose {
+            by_layer(&mut builder, &loose.style);
             builder.set_object(object(&loose.style));
             builder.set_style(&styles.line_style(&loose.style, &loose.layer, diagnostics)?);
             builder.add_loose(&loose.layer, &loose.segment);
         }
         for profile in &parsed.explicit_profiles {
+            by_layer(&mut builder, &profile.style);
             builder.set_object(object(&profile.style));
             builder.set_style(&styles.line_style(&profile.style, &profile.layer, diagnostics)?);
             builder.add(&profile.layer, &profile.segments);
@@ -199,6 +206,7 @@ fn read_underlay(
     let moved = lines.move_near_origin(options.geo_origin_mm());
     lines.set_read_groups(&sections.groups.groups);
     lines.set_pattern_unit_mm(styles.pattern_unit_mm());
+    lines.set_layer_styles(|layer| styles.layer_style(layer));
     let offset_mm = moved.offset_mm;
     for (code, outside) in [
         ("dxf.lines-outside-envelope", moved.segments_outside),

@@ -13,7 +13,7 @@ fn settle(harness: &mut Harness<'_, KetchupApp>) {
     }
 }
 
-fn right_click(harness: &mut Harness<'_, KetchupApp>, world: Vec3) {
+pub(super) fn right_click(harness: &mut Harness<'_, KetchupApp>, world: Vec3) {
     let screen = point(harness, world);
     // The menu opens on the response the pointer is over, which egui knows from a move.
     harness
@@ -77,7 +77,7 @@ fn the_right_click_menu_gives_a_picked_line_a_lineweight_one_undo_step() {
     right_click(&mut harness, low);
     settle(&mut harness);
     // A submenu's button reads its name with an arrow after it.
-    harness.get_by_label_contains("Lineweight").click();
+    harness.get_by_label("Lineweight \u{23F5}").click();
     settle(&mut harness);
     let half = harness.state().lineweight_label(50);
     harness.get_by_label(&half).click();

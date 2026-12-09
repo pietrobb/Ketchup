@@ -337,7 +337,7 @@ pub fn plan_underlay_fit(
         .underlay(id)
         .ok_or(UnderlayFitError::NotFound(id))?;
     let fit = fit_two_points(underlay.placement, from_mm, to_mm, scaled)?;
-    let batch = CommandBatch::new(vec![CanonicalCommand::UpsertUnderlay(Underlay {
+    let batch = CommandBatch::new(vec![CanonicalCommand::upsert_underlay(Underlay {
         placement: fit.placement,
         ..underlay.clone()
     })]);
@@ -406,7 +406,7 @@ pub fn plan_underlay_edit(
     if !is_planar(&placement) {
         return Err(UnderlayFitError::OffPlane);
     }
-    Ok(CommandBatch::new(vec![CanonicalCommand::UpsertUnderlay(
+    Ok(CommandBatch::new(vec![CanonicalCommand::upsert_underlay(
         Underlay {
             placement: in_range(placement)?,
             ..underlay.clone()

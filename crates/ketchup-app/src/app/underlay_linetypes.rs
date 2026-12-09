@@ -3,14 +3,15 @@
 //! the drawing was given before; its last row opens the Linetype window, which sets the
 //! linetype scale, reads an AutoCAD `.LIN` file to choose from, and makes a pattern of
 //! dashes, gaps and dots in millimetres. Each choice gives the lines, arcs, circles and
-//! polylines picked that linetype, one Undo step; texts and dimensions keep theirs.
+//! polylines picked that linetype, one Undo step; texts and dimensions keep theirs. One of
+//! a `.LIN` file or made here is kept in the user's style library and offered in every
+//! document from then on ([`super::style_library`]).
 
 use super::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::length_input::DecimalSeparator;
 use crate::*;
 use ketchup_model::underlay::linetypes::{
     BY_LAYER, CONTINUOUS, GivenLinetype, Linetype, parse_lin, plan_underlay_linetype,
-    standard_linetypes,
 };
 
 /// The largest `.LIN` file read: AutoCAD's own are some 20 KB.
@@ -30,36 +31,13 @@ impl KetchupApp {
     /// The Linetype submenu of the right-click menu for objects picked in a drawing.
     pub(super) fn context_menu_linetype_rows(&mut self, ui: &mut egui::Ui) {
         ui.menu_button(self.catalog.text("context-linetype"), |ui| {
-            let mut choices = vec![
-                (
-                    self.catalog.text("linetype-by-layer"),
-                    BY_LAYER.to_owned(),
-                    None,
-                ),
-                (
-                    self.catalog.text("linetype-continuous"),
-                    CONTINUOUS.to_owned(),
-                    None,
-                ),
-            ];
-            for (name, linetype) in standard_linetypes() {
-                let label = self
-                    .catalog
-                    .text(&format!("linetype-{}", name.to_ascii_lowercase()));
-                choices.push((label, name.to_owned(), Some(linetype)));
-            }
-            // Those the drawing was given before, by name.
-            if let Some((underlay, _)) = self.picked_underlay_objects()
-                && let Some(found) = self.document.current().underlay(underlay)
-            {
-                for name in found.edits.linetypes.keys() {
-                    if !choices.iter().any(|(_, known, _)| known == name) {
-                        choices.push((name.clone(), name.clone(), None));
-                    }
-                }
-            }
-            for (label, name, definition) in choices {
-                if ui.button(label).clicked() {
+            // The menu is only shown for objects picked in a drawing.
+            let choices = match self.picked_underlay_objects() {
+                Some((underlay, _)) => self.offered_linetypes(underlay),
+                None => Vec::new(),
+            };
+            for (name, definition) in choices {
+                if ui.button(self.linetype_label(&name)).clicked() {
                     self.give_picked_underlay_linetype(&GivenLinetype {
                         name: Some(name),
                         definition,
@@ -207,6 +185,7 @@ impl KetchupApp {
         let mut chosen = None::<GivenLinetype>;
         let mut load = false;
         let mut close = false;
+        let mut forget = None::<String>;
         egui::Window::new(self.catalog.text("dialog-linetype-title"))
             .id(egui::Id::new("underlay-linetype"))
             .open(&mut open)
@@ -260,6 +239,27 @@ impl KetchupApp {
                             }
                         });
                 }
+                if !self.window.styles.linetypes.is_empty() {
+                    ui.separator();
+                    ui.label(self.catalog.text("dialog-linetype-library"));
+                    egui::ScrollArea::vertical()
+                        .id_salt("linetype-library")
+                        .max_height(120.0)
+                        .show(ui, |ui| {
+                            for (name, linetype) in &self.window.styles.linetypes {
+                                ui.horizontal(|ui| {
+                                    pattern_preview(ui, &linetype.pattern);
+                                    let remove = self.catalog.format(
+                                        "dialog-linetype-forget",
+                                        &BTreeMap::from([("linetype", name.clone())]),
+                                    );
+                                    if ui.button(remove).clicked() {
+                                        forget = Some(name.clone());
+                                    }
+                                });
+                            }
+                        });
+                }
                 ui.separator();
                 ui.label(self.catalog.text("dialog-linetype-own"));
                 let name_label = self.catalog.text("dialog-linetype-name");
@@ -306,7 +306,16 @@ impl KetchupApp {
             return;
         }
         if let Some(given) = chosen {
-            self.give_picked_underlay_linetype(&given);
+            // A linetype of a .LIN file or made here is kept for every document.
+            let kept = given.name.clone().zip(given.definition.clone());
+            if self.give_picked_underlay_linetype(&given)
+                && let Some((name, linetype)) = kept
+            {
+                self.keep_linetype_in_library(&name, &linetype);
+            }
+        }
+        if let Some(name) = forget {
+            self.forget_library_linetype(&name);
         }
         if load {
             let label = self.catalog.text("file-filter-linetypes");

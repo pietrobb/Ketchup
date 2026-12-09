@@ -134,6 +134,7 @@ pub(crate) mod stl_import_activity;
 mod stl_import_activity_tests;
 mod storey_table;
 mod structure;
+pub(crate) mod style_library;
 #[cfg(test)]
 #[path = "app/tag_toggle_tests.rs"]
 mod tag_toggle_tests;
@@ -150,6 +151,10 @@ mod thread_display_tests;
 pub(crate) mod tool_gesture;
 mod transform;
 pub(crate) mod underlay;
+mod underlay_brush;
+#[cfg(test)]
+#[path = "app/underlay_brush_tests.rs"]
+mod underlay_brush_tests;
 pub(crate) mod underlay_draw;
 pub(crate) mod underlay_edit;
 #[cfg(test)]
@@ -175,6 +180,10 @@ mod underlay_preselect;
 #[cfg(test)]
 #[path = "app/underlay_preselect_tests.rs"]
 mod underlay_preselect_tests;
+mod underlay_properties;
+#[cfg(test)]
+#[path = "app/underlay_properties_tests.rs"]
+mod underlay_properties_tests;
 pub(crate) mod underlay_snapping;
 #[cfg(test)]
 #[path = "app/underlay_snapping_tests.rs"]

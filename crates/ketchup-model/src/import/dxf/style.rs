@@ -163,6 +163,20 @@ impl EntityStyle {
         }
     }
 
+    /// Which of its color, linetype and lineweight it takes from the layer it is on
+    /// ([`crate::underlay::by_layer`]): ByLayer, or a value that names none, drawn so.
+    pub(super) fn by_layer(&self) -> u8 {
+        use crate::underlay::by_layer::{COLOR, LINETYPE, WEIGHT};
+        fn of<T>(named: &Named<T>, flag: u8) -> u8 {
+            if matches!(named, Named::ByLayer | Named::Unknown(_)) {
+                flag
+            } else {
+                0
+            }
+        }
+        of(&self.color, COLOR) | of(&self.linetype, LINETYPE) | of(&self.weight, WEIGHT)
+    }
+
     /// Its style where an insert on `layer` places the block it belongs to: an insert on
     /// layer 0 of that block is on `layer` there, and so is what took its layer's style.
     pub(super) fn placed_on(&self, layer: &str) -> Self {
@@ -354,6 +368,34 @@ impl DrawingStyles {
         self.pattern_scale
     }
 
+    /// How layer `layer` draws what takes its style ByLayer, as [`Self::line_style`] draws
+    /// it; `None` for a layer the drawing does not define.
+    pub(super) fn layer_style(&self, layer: &str) -> Option<LineStyle> {
+        let own = self.layers.get(&layer.to_ascii_uppercase())?;
+        // Continuous, undefined or dots only, it is drawn without dashes.
+        let mut pattern_mm = Vec::new();
+        if let Some(linetype) = self.linetypes.get(&own.linetype)
+            && own.linetype != "CONTINUOUS"
+            && linetype.pattern.iter().any(|length| *length != 0.0)
+        {
+            pattern_mm = (linetype.pattern.iter())
+                .map(|length| length * self.pattern_scale)
+                .collect();
+        }
+        Some(LineStyle {
+            color: own.color,
+            weight_hmm: u16::try_from(if own.weight < 0 {
+                self.default_weight
+            } else {
+                own.weight
+            })
+            .unwrap_or(0),
+            pattern_mm,
+            width_mm: 0.0,
+            font: String::new(),
+        })
+    }
+
     /// How an entity of `style` on `layer` is drawn; a linetype it cannot draw as asked is
     /// counted in `diagnostics`.
     pub(super) fn line_style(
@@ -501,6 +543,13 @@ fn lineweight(value: i64) -> Option<i16> {
 fn true_color(value: i64) -> [u8; 3] {
     let [.., red, green, blue] = value.to_be_bytes();
     [red, green, blue]
+}
+
+/// The sRGB color of AutoCAD Color Index `aci` (1 to 255); `None` for 7, the foreground,
+/// drawn black or white with the background, and for 0, no index.
+#[must_use]
+pub(crate) fn aci_rgb(aci: u8) -> Option<[u8; 3]> {
+    aci_color(i64::from(aci)).flatten()
 }
 
 /// The color of AutoCAD Color Index `aci` (1 to 255), `Some(None)` for 7, the foreground,

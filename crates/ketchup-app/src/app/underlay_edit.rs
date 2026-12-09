@@ -184,11 +184,17 @@ impl KetchupApp {
         segment: u32,
         additive: bool,
     ) {
+        let object = self.underlay_object_at(underlay, segment);
+        if let Some(object) = object
+            && self.brush_underlay_objects(underlay, &[object])
+        {
+            return;
+        }
         let keep = additive && self.selected_underlay() == Some(underlay);
         if !keep {
             self.select_underlay(underlay);
         }
-        let Some(object) = self.underlay_object_at(underlay, segment) else {
+        let Some(object) = object else {
             return;
         };
         self.pick_underlay_object_with_group(underlay, object, keep);
@@ -226,6 +232,9 @@ impl KetchupApp {
         object: u32,
         additive: bool,
     ) {
+        if self.brush_underlay_objects(underlay, &[object]) {
+            return;
+        }
         let keep = additive && self.selected_underlay() == Some(underlay);
         if !keep {
             self.select_underlay(underlay);
@@ -282,6 +291,9 @@ impl KetchupApp {
         objects: &[u32],
         additive: bool,
     ) {
+        if self.brush_underlay_objects(underlay, objects) {
+            return;
+        }
         let keep = additive && self.selected_underlay() == Some(underlay);
         if !keep {
             self.select_underlay(underlay);

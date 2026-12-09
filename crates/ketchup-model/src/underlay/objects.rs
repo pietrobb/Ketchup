@@ -328,6 +328,12 @@ pub struct UnderlayObjects {
     /// The groups the drawing itself names ([`super::groups::ReadGroup`]); none in a blob
     /// before version 9.
     pub groups: Vec<super::groups::ReadGroup>,
+    /// Of each object read, what it takes from its layer ([`super::by_layer`]); none in a
+    /// blob before version 11.
+    pub read_by_layer: Vec<u8>,
+    /// Of each of [`Self::layers`], the style it draws what takes it ByLayer in, `None`
+    /// for one the drawing does not define; none in a blob before version 11.
+    pub layer_styles: Vec<Option<super::style::LineStyle>>,
 }
 
 /// For one layer of the underlay, where each point, text and fill went when the layer was
@@ -503,6 +509,8 @@ impl UnderlayObjects {
             layers,
             objects,
             groups: Vec::new(),
+            read_by_layer: Vec::new(),
+            layer_styles: Vec::new(),
         })
     }
 }

@@ -3495,7 +3495,7 @@ impl KetchupApp {
                 stroke,
             );
         }
-        if response.secondary_clicked()
+        if self.right_click_picks(response)
             && let Some(target) = self.hover.target.clone()
             && !self.selection.contains(&target.instance_path)
         {

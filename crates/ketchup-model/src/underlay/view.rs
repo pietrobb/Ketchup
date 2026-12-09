@@ -159,7 +159,7 @@ pub fn plan_underlay_view(
     if !view.is_valid() {
         return Err(UnderlayViewError::OutOfRange(view.at_mm));
     }
-    Ok(CommandBatch::new(vec![CanonicalCommand::UpsertUnderlay(
+    Ok(CommandBatch::new(vec![CanonicalCommand::upsert_underlay(
         Underlay {
             view,
             ..underlay.clone()
