@@ -196,6 +196,10 @@ mod underlay_snapping_tests;
 #[cfg(test)]
 #[path = "app/underlay_tests.rs"]
 mod underlay_tests;
+pub(crate) mod underlay_text_card;
+#[cfg(test)]
+#[path = "app/underlay_text_card_tests.rs"]
+mod underlay_text_card_tests;
 pub(crate) mod underlay_transform;
 #[cfg(test)]
 #[path = "app/underlay_transform_tests.rs"]

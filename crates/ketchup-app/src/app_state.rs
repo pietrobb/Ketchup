@@ -276,6 +276,10 @@ pub(crate) struct Dock {
     pub(crate) reveal_program_lines: bool,
     /// The Properties card of objects picked in a drawing scrolls into view.
     pub(crate) reveal_properties: bool,
+    /// The Text card of a text picked alone in a drawing.
+    pub(crate) text_draft: Option<crate::app::underlay_text_card::TextDraft>,
+    /// A double-click on a text asked for the cursor in its letters.
+    pub(crate) focus_text: bool,
 }
 
 /// The command search field: typed text, highlighted result, focus request.
