@@ -13,6 +13,7 @@
 
 pub mod by_layer;
 pub mod colors;
+pub mod dimension;
 pub mod drawn;
 pub mod drawn_style;
 pub mod edited_size;
