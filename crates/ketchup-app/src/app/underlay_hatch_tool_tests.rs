@@ -36,14 +36,12 @@ fn drawn_hatches(harness: &Harness<'_, KetchupApp>) -> Vec<(String, Vec<Vec<[f64
 }
 
 fn wait_for_regions(harness: &mut Harness<'_, KetchupApp>) {
-    for _ in 0..600 {
-        if harness.state().underlay_regions_ready() {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        harness.step();
-    }
-    panic!("the closed areas were not found");
+    crate::tests::shell::step_until(
+        harness,
+        std::time::Duration::from_secs(60),
+        "the closed areas found",
+        KetchupApp::underlay_regions_ready,
+    );
 }
 
 #[test]
