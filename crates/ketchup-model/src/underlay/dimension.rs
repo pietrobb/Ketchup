@@ -241,6 +241,20 @@ impl LinearDimension {
         dimension.is_valid().then_some(dimension)
     }
 
+    /// The next dimension of a chain continued from this one, as AutoCAD's DIMCONTINUE:
+    /// from its second point to `next_mm`, its line on the same line, in its direction
+    /// and style.
+    #[must_use]
+    pub fn continued(&self, next_mm: [f64; 2]) -> Self {
+        Self::new(
+            self.second_mm,
+            next_mm,
+            self.line_mm,
+            self.angle_deg,
+            self.style,
+        )
+    }
+
     /// The same mapped by `map`, a similarity: its points mapped, its direction turned,
     /// its sizes scaled.
     #[must_use]

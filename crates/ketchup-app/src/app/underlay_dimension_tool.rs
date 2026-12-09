@@ -3,7 +3,10 @@
 //! into the drawing, on the layer drawn into, one Undo step. The Dimension tool measures
 //! horizontally or vertically as the third click lies, as AutoCAD's DIMLINEAR; the
 //! Aligned dimension tool measures the true distance along the two points, as DIMALIGNED.
-//! Both draw in the style of the Dimension style window ([`super::dimension_style`]).
+//! The Continued dimension tool goes on from the dimension picked or last drawn, as
+//! DIMCONTINUE: each click draws the next one of the chain, from where the last one ended
+//! on its line, one Undo step each. All draw in the style of the Dimension style window
+//! ([`super::dimension_style`]); a continued one keeps that of the one it goes on from.
 
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::*;
@@ -22,7 +25,9 @@ impl ActiveTool {
     pub(crate) const fn dimensions_underlay(self) -> bool {
         matches!(
             self,
-            Self::UnderlayDimension | Self::UnderlayAlignedDimension
+            Self::UnderlayDimension
+                | Self::UnderlayAlignedDimension
+                | Self::UnderlayContinuedDimension
         )
     }
 }
@@ -61,17 +66,59 @@ impl KetchupApp {
     /// drawing into the selected one, or into an empty one made for it.
     pub(crate) fn begin_underlay_dimension(&mut self) {
         self.gesture.underlay_dimension.clear();
+        let continued = self.active_tool == ActiveTool::UnderlayContinuedDimension;
+        let base = if continued {
+            self.underlay_dimension_to_continue()
+        } else {
+            None
+        };
+        if continued && base.is_none() {
+            self.active_tool = ActiveTool::Select;
+            self.status_key = "status-ready";
+            self.digest = self
+                .catalog
+                .text("digest-underlay-dimension-none-to-continue");
+            return;
+        }
         if self.underlay_draw_target().is_none() && !self.start_underlay_draw() {
             self.active_tool = ActiveTool::Select;
             self.status_key = "status-ready";
             return;
         }
-        self.status_key = "status-underlay-dimension-first";
+        if continued {
+            self.gesture.underlay_dimension_chain = base;
+            self.status_key = "status-underlay-dimension-next";
+        } else {
+            self.status_key = "status-underlay-dimension-first";
+        }
+    }
+
+    /// The dimension the Continued dimension tool goes on from: the one picked alone in the
+    /// selected drawing, else the last one drawn.
+    pub(crate) fn underlay_dimension_to_continue(&self) -> Option<(UnderlayId, LinearDimension)> {
+        let picked = self.picked_underlay_objects().and_then(|(id, picked)| {
+            let [object] = picked[..] else {
+                return None;
+            };
+            let snapshot = self.document.current();
+            let underlay = snapshot.underlay(id)?;
+            let lines = self.cached_underlay_lines(underlay)?;
+            Some((id, lines.linear_dimension(&underlay.edits, object)?))
+        });
+        picked.or_else(|| self.gesture.underlay_dimension_chain.clone())
     }
 
     /// One click of the Dimension tool at `point` of the document: the first two give the
-    /// points measured, the third where the dimension line goes and draws it.
+    /// points measured, the third where the dimension line goes and draws it. With the
+    /// Continued dimension tool each click draws the next dimension of the chain.
     pub(crate) fn click_underlay_dimension(&mut self, point: Vec3) -> bool {
+        if self.active_tool == ActiveTool::UnderlayContinuedDimension {
+            let Some((target, dimension)) = self.underlay_dimension_continued_to(point) else {
+                self.digest = self.catalog.text("digest-underlay-dimension-points-apart");
+                return false;
+            };
+            return self.draw_underlay_dimension(target.underlay, target.layer, dimension);
+        }
         let clicked = &mut self.gesture.underlay_dimension;
         if clicked.len() < 2 {
             clicked.push(point);
@@ -124,6 +171,28 @@ impl KetchupApp {
         Some((target, dimension))
     }
 
+    /// The next dimension of the chain, to `point`, in the drawing drawn into; none when
+    /// the chain is of another drawing or `point` adds nothing along it.
+    fn underlay_dimension_continued_to(
+        &self,
+        point: Vec3,
+    ) -> Option<(
+        crate::app::underlay_draw::UnderlayDrawTarget,
+        LinearDimension,
+    )> {
+        let target = self.underlay_draw_target()?;
+        let (underlay, last) = self.gesture.underlay_dimension_chain.as_ref()?;
+        if *underlay != target.underlay {
+            return None;
+        }
+        let snapshot = self.document.current();
+        let local = snapshot
+            .underlay(target.underlay)?
+            .to_local([point.x, point.y]);
+        let next = last.continued(local);
+        next.is_valid().then_some((target, next))
+    }
+
     fn draw_underlay_dimension(
         &mut self,
         underlay: UnderlayId,
@@ -145,6 +214,7 @@ impl KetchupApp {
                 true
             }
             Ok(changes) => {
+                self.gesture.underlay_dimension_chain = Some((underlay, dimension));
                 self.digest = self.catalog.format(
                     "digest-underlay-dimension-drawn",
                     &BTreeMap::from([("value", value), ("layer", layer)]),
@@ -167,18 +237,28 @@ impl KetchupApp {
         if !self.active_tool.dimensions_underlay() {
             return;
         }
-        let (Some(pointer), Some(first)) =
-            (self.hover.pointer, self.gesture.underlay_dimension.first())
-        else {
-            return;
-        };
-        let Some(cursor) = self.viewport_point_at_screen(pointer, rect, first.z) else {
+        let Some(pointer) = self.hover.pointer else {
             return;
         };
         let painter = painter.with_clip_rect(rect);
         let stroke = Stroke::new(1.5_f32, Color32::from_rgb(40, 190, 70));
-        let Some((target, dimension)) = self.underlay_dimension_through(cursor) else {
-            painter.line_segment([self.project(*first, rect), pointer], stroke);
+        let next = if self.active_tool == ActiveTool::UnderlayContinuedDimension {
+            self.viewport_point_at_screen(pointer, rect, 0.0)
+                .and_then(|cursor| self.underlay_dimension_continued_to(cursor))
+        } else {
+            let Some(first) = self.gesture.underlay_dimension.first() else {
+                return;
+            };
+            let Some(cursor) = self.viewport_point_at_screen(pointer, rect, first.z) else {
+                return;
+            };
+            let next = self.underlay_dimension_through(cursor);
+            if next.is_none() {
+                painter.line_segment([self.project(*first, rect), pointer], stroke);
+            }
+            next
+        };
+        let Some((target, dimension)) = next else {
             return;
         };
         let snapshot = self.document.current();

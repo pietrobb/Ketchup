@@ -41,6 +41,12 @@ pub(crate) struct Gesture {
     /// The points the Dimension tool measures, as clicked in the document, until the
     /// third click places its line.
     pub(crate) underlay_dimension: Vec<Vec3>,
+    /// The dimension last drawn into a drawing, which the Continued dimension tool goes on
+    /// from; kept when a tool is left.
+    pub(crate) underlay_dimension_chain: Option<(
+        ketchup_model::underlay::UnderlayId,
+        ketchup_model::underlay::dimension::LinearDimension,
+    )>,
 }
 
 /// A point on a picked face and the face's outward normal; the Mirror tool

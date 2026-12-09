@@ -3,7 +3,7 @@
 use crate::*;
 
 impl CommandRegistry {
-    pub(crate) const COMMANDS: [CommandSpec; 157] = [
+    pub(crate) const COMMANDS: [CommandSpec; 158] = [
         CommandSpec {
             id: AppCommand::New,
             label_key: "file-new",
@@ -416,6 +416,12 @@ impl CommandRegistry {
             id: AppCommand::AlignedDimensionIntoUnderlay,
             label_key: "tool-aligned-dimension-into-underlay",
             tool: Some(ActiveTool::UnderlayAlignedDimension),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::ContinuedDimensionIntoUnderlay,
+            label_key: "tool-continued-dimension-into-underlay",
+            tool: Some(ActiveTool::UnderlayContinuedDimension),
             implemented: true,
         },
         CommandSpec {

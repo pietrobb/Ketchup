@@ -59,6 +59,31 @@ fn a_dimension_measures_along_its_line_and_writes_its_value() {
     );
 }
 
+/// A chain continued from the wall (T4.4): the next dimension starts at its second point
+/// and lies on its line; a point off the line is measured only along it.
+#[test]
+fn a_continued_dimension_starts_at_the_last_point_on_the_same_line() {
+    let wall = wall();
+    let next = wall.continued([4700.0, 350.0]);
+    assert!(next.is_valid());
+    assert_eq!(next.first_mm, [3500.0, 0.0]);
+    assert!((next.measurement() - 1200.0).abs() < 1e-9, "4700 - 3500");
+    assert_eq!(next.text(), "1200");
+    let [start, end] = next.ends();
+    assert!(
+        close(start, wall.ends()[1]),
+        "it goes on where the wall's ends"
+    );
+    assert!(close(end, [4700.0, -1000.0]));
+    assert_eq!((next.angle_deg, next.style), (wall.angle_deg, wall.style));
+    // A third, back over the second: 4700 - 4250.
+    let back = next.continued([4250.0, 0.0]);
+    assert!((back.measurement() - 450.0).abs() < 1e-9);
+    assert!(close(back.ends()[0], end));
+    // On the spot where the last one ended it measures nothing.
+    assert!(!next.continued([4700.0, 900.0]).is_valid());
+}
+
 #[test]
 fn it_draws_extension_lines_the_line_two_ticks_and_its_text_above() {
     let dimension = wall();

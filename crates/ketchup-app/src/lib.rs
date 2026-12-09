@@ -184,6 +184,8 @@ mod rectangle_authoring;
 mod scene_snapping;
 mod screen_geometry;
 use screen_geometry::{screen_segments_intersect, screen_triangle_contains_point};
+mod bounds;
+use bounds::bounds_of;
 pub mod theme;
 use theme::{Icon, Palette, ThemeKind};
 pub mod renderer;
@@ -939,6 +941,7 @@ enum ActiveTool {
     UnderlayText,
     UnderlayDimension,
     UnderlayAlignedDimension,
+    UnderlayContinuedDimension,
     UnderlayHatch,
     ExtrudeUnderlayArea,
     Orbit,
@@ -1020,6 +1023,7 @@ pub enum AppCommand {
     TextIntoUnderlay,
     DimensionIntoUnderlay,
     AlignedDimensionIntoUnderlay,
+    ContinuedDimensionIntoUnderlay,
     HatchIntoUnderlay,
     ExportUnderlayDxf,
     ExportUnderlayDwg,
@@ -2123,27 +2127,6 @@ impl eframe::App for KetchupApp {
     fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
         self.ui(context);
     }
-}
-
-fn bounds_of(points: impl Iterator<Item = Vec3>) -> Option<[Vec3; 2]> {
-    points.fold(None, |bounds, point| {
-        Some(
-            bounds.map_or([point, point], |[minimum, maximum]: [Vec3; 2]| {
-                [
-                    Vec3::new(
-                        minimum.x.min(point.x),
-                        minimum.y.min(point.y),
-                        minimum.z.min(point.z),
-                    ),
-                    Vec3::new(
-                        maximum.x.max(point.x),
-                        maximum.y.max(point.y),
-                        maximum.z.max(point.z),
-                    ),
-                ]
-            }),
-        )
-    })
 }
 
 const fn axis_direction(axis: Axis) -> Vec3 {

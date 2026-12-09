@@ -47,6 +47,9 @@ impl KetchupApp {
                 {
                     true
                 }
+                AppCommand::ContinuedDimensionIntoUnderlay => {
+                    self.underlay_dimension_to_continue().is_some()
+                }
                 AppCommand::DrawIntoUnderlay
                 | AppCommand::TextIntoUnderlay
                 | AppCommand::DimensionIntoUnderlay
@@ -572,6 +575,7 @@ impl KetchupApp {
             | AppCommand::TextIntoUnderlay
             | AppCommand::DimensionIntoUnderlay
             | AppCommand::AlignedDimensionIntoUnderlay
+            | AppCommand::ContinuedDimensionIntoUnderlay
             | AppCommand::HatchIntoUnderlay
             | AppCommand::ExtrudeUnderlayArea
             | AppCommand::Orbit
