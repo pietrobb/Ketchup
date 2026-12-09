@@ -208,3 +208,48 @@ fn the_dimension_tool_draws_into_an_empty_drawing_in_a_blank_document() {
     assert!((drawn[0].1.measurement() - 300.0).abs() < 3.0, "{drawn:?}");
     assert_eq!(drawn[0].1.angle_deg, 0.0);
 }
+
+/// Tools > Aligned dimension into drawing measures a slanted wall at its true length, not
+/// its horizontal or vertical share (capability review 1455).
+#[test]
+fn the_aligned_dimension_tool_measures_a_slope_at_its_true_length() {
+    let mut harness = shell_of(KetchupApp::with_catalog_and_initial_box(
+        LocaleCatalog::english(),
+        false,
+    ));
+    let menu = |harness: &Harness<'_, KetchupApp>, key: &str| harness.state().catalog.text(key);
+    let tools = menu(&harness, "menu-tools");
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, &tools)
+        .click();
+    settle(&mut harness);
+    harness
+        .get_by_label(&menu(&harness, "tool-aligned-dimension-into-underlay"))
+        .click();
+    settle(&mut harness);
+    let app = harness.state();
+    assert_eq!(
+        app.active_tool,
+        ActiveTool::UnderlayAlignedDimension,
+        "{}",
+        app.digest
+    );
+    let undo = app.undo_step_count();
+
+    // A 3-4-5 slope of 150, its line off to one side of the middle.
+    click_apart(&mut harness, Vec3::new(0.0, 0.0, 0.0));
+    click_apart(&mut harness, Vec3::new(90.0, 120.0, 0.0));
+    click_apart(&mut harness, Vec3::new(25.0, 75.0, 0.0));
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    assert_eq!(app.active_tool, ActiveTool::UnderlayAlignedDimension);
+    let drawn = dimensions(&harness);
+    assert_eq!(drawn.len(), 1);
+    let dimension = &drawn[0].1;
+    // Nothing to snap to: as near as the pixels let the clicks be.
+    assert!(
+        (dimension.measurement() - 150.0).abs() < 3.0,
+        "{dimension:?}"
+    );
+    assert!((dimension.angle_deg - 53.13).abs() < 2.0, "{dimension:?}");
+}

@@ -210,3 +210,13 @@ fn arc_geometry(start: Vec3, end: Vec3, bulge: Vec3) -> Option<ArcGeometry> {
         clockwise: cross > 0.0,
     })
 }
+
+fn point_line_signed_distance(point: Vec3, start: Vec3, end: Vec3) -> f64 {
+    let chord = end - start;
+    let length = chord.x.hypot(chord.y);
+    if length <= ROUNDING {
+        0.0
+    } else {
+        (chord.x * (point.y - start.y) - chord.y * (point.x - start.x)) / length
+    }
+}

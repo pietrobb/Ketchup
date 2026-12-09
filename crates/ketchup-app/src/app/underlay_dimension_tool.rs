@@ -1,8 +1,9 @@
-//! The Dimension tool on a drawing (Peťo 2026-12-08, bod 9): a click on the first point
-//! measured, one on the second, and one where the dimension line goes draws a horizontal
-//! or vertical dimension into the drawing, on the layer drawn into, one Undo step; which
-//! of the two it is follows where the third click lies, as in AutoCAD's DIMLINEAR. It is
-//! drawn in the style of the Dimension style window ([`super::dimension_style`]).
+//! The Dimension tools on a drawing (Peťo 2026-12-08, bod 9): a click on the first point
+//! measured, one on the second, and one where the dimension line goes draws a dimension
+//! into the drawing, on the layer drawn into, one Undo step. The Dimension tool measures
+//! horizontally or vertically as the third click lies, as AutoCAD's DIMLINEAR; the
+//! Aligned dimension tool measures the true distance along the two points, as DIMALIGNED.
+//! Both draw in the style of the Dimension style window ([`super::dimension_style`]).
 
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::*;
@@ -12,9 +13,17 @@ use ketchup_model::underlay::dimension::{
 };
 
 impl ActiveTool {
-    /// Whether it is the Text or the Dimension tool, which write into a drawing.
+    /// Whether it is the Text or a Dimension tool, which write into a drawing.
     pub(crate) const fn annotates_underlay(self) -> bool {
-        matches!(self, Self::UnderlayText | Self::UnderlayDimension)
+        matches!(self, Self::UnderlayText) || self.dimensions_underlay()
+    }
+
+    /// Whether it is one of the Dimension tools of a drawing.
+    pub(crate) const fn dimensions_underlay(self) -> bool {
+        matches!(
+            self,
+            Self::UnderlayDimension | Self::UnderlayAlignedDimension
+        )
     }
 }
 
@@ -53,6 +62,8 @@ impl KetchupApp {
             clicked.push(point);
             self.status_key = if clicked.len() == 1 {
                 "status-underlay-dimension-second"
+            } else if self.active_tool == ActiveTool::UnderlayAlignedDimension {
+                "status-underlay-aligned-dimension-line"
             } else {
                 "status-underlay-dimension-line"
             };
@@ -84,7 +95,12 @@ impl KetchupApp {
         let snapshot = self.document.current();
         let underlay = snapshot.underlay(target.underlay)?;
         let local = |at: &Vec3| underlay.to_local([at.x, at.y]);
-        let dimension = linear_dimension(
+        let measured = if self.active_tool == ActiveTool::UnderlayAlignedDimension {
+            aligned_dimension
+        } else {
+            linear_dimension
+        };
+        let dimension = measured(
             local(first),
             local(second),
             local(&point),
@@ -133,7 +149,7 @@ impl KetchupApp {
     /// While the Dimension tool has points clicked, the line from the first to the pointer,
     /// or the dimension the next click would draw, in green.
     pub(crate) fn paint_underlay_dimension_preview(&self, painter: &egui::Painter, rect: Rect) {
-        if self.active_tool != ActiveTool::UnderlayDimension {
+        if !self.active_tool.dimensions_underlay() {
             return;
         }
         let (Some(pointer), Some(first)) =
@@ -212,6 +228,21 @@ fn linear_dimension(
         .find(LinearDimension::is_valid)
 }
 
+/// The dimension of `first` to `second` along the line through them, measuring their true
+/// distance, with its line through `line`; none when they lie on one spot.
+fn aligned_dimension(
+    first: [f64; 2],
+    second: [f64; 2],
+    line: [f64; 2],
+    style: DimensionStyle,
+) -> Option<LinearDimension> {
+    let angle = (second[1] - first[1])
+        .atan2(second[0] - first[0])
+        .to_degrees()
+        .rem_euclid(180.0);
+    Some(LinearDimension::new(first, second, line, angle, style)).filter(LinearDimension::is_valid)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,6 +268,37 @@ mod tests {
             angle([130.0, 50.0]),
             Some(90.0),
             "further beside than above"
+        );
+    }
+
+    #[test]
+    fn the_aligned_dimension_measures_the_true_distance_along_the_two_points() {
+        let style = DimensionStyle::for_scale(1.0);
+        // A 3-4-5 slope, its line off to one side of the middle.
+        let dimension =
+            aligned_dimension([0.0, 0.0], [3000.0, 4000.0], [1300.0, 2150.0], style).unwrap();
+        assert!(
+            (dimension.measurement() - 5000.0).abs() < 1e-9,
+            "{dimension:?}"
+        );
+        assert!((dimension.angle_deg - 53.130_102_354).abs() < 1e-6);
+        // The same either way round, and on the other side.
+        let back =
+            aligned_dimension([3000.0, 4000.0], [0.0, 0.0], [1700.0, 1850.0], style).unwrap();
+        assert!((back.measurement() - 5000.0).abs() < 1e-9);
+        assert!((back.angle_deg - dimension.angle_deg).abs() < 1e-9);
+        // Its line runs parallel to the two points, through the third.
+        let [start, end] = dimension.ends();
+        let along = [end[0] - start[0], end[1] - start[1]];
+        assert!(
+            (along[0] * 4000.0 - along[1] * 3000.0).abs() < 1e-6,
+            "{dimension:?}"
+        );
+        let to_third = [1300.0 - start[0], 2150.0 - start[1]];
+        assert!((along[0] * to_third[1] - along[1] * to_third[0]).abs() < 1e-6);
+        assert_eq!(
+            aligned_dimension([5.0, 5.0], [5.0, 5.0], [10.0, 20.0], style),
+            None
         );
     }
 

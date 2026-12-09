@@ -938,6 +938,7 @@ enum ActiveTool {
     OffsetUnderlayLine,
     UnderlayText,
     UnderlayDimension,
+    UnderlayAlignedDimension,
     ExtrudeUnderlayArea,
     Orbit,
     Pan,
@@ -1017,6 +1018,7 @@ pub enum AppCommand {
     DrawIntoUnderlay,
     TextIntoUnderlay,
     DimensionIntoUnderlay,
+    AlignedDimensionIntoUnderlay,
     ExportUnderlayDxf,
     ExportUnderlayDwg,
     DiscardRefusedUnderlayEdit,
@@ -2254,16 +2256,6 @@ fn tangent_points(anchor: Vec3, center: Vec3, radius: f64) -> Vec<Vec3> {
         0.0,
     );
     vec![base + offset, base - offset]
-}
-
-fn point_line_signed_distance(point: Vec3, start: Vec3, end: Vec3) -> f64 {
-    let chord = end - start;
-    let length = chord.x.hypot(chord.y);
-    if length <= ROUNDING {
-        0.0
-    } else {
-        (chord.x * (point.y - start.y) - chord.y * (point.x - start.x)) / length
-    }
 }
 
 fn parse_distance_mm(input: &str, decimal: length_input::DecimalSeparator) -> Option<f64> {

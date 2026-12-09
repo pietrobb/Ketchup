@@ -42,6 +42,7 @@ impl KetchupApp {
                 AppCommand::DrawIntoUnderlay
                 | AppCommand::TextIntoUnderlay
                 | AppCommand::DimensionIntoUnderlay
+                | AppCommand::AlignedDimensionIntoUnderlay
                     if !self.has_drawing_to_draw_into() =>
                 {
                     true
@@ -49,6 +50,7 @@ impl KetchupApp {
                 AppCommand::DrawIntoUnderlay
                 | AppCommand::TextIntoUnderlay
                 | AppCommand::DimensionIntoUnderlay
+                | AppCommand::AlignedDimensionIntoUnderlay
                 | AppCommand::ExportUnderlayDxf
                 | AppCommand::ExportUnderlayDwg => {
                     self.gesture.underlay_draw.is_some() || self.selected_underlay().is_some()
@@ -308,7 +310,7 @@ impl KetchupApp {
                 self.status_key = "status-underlay-extend";
             } else if tool == ActiveTool::UnderlayText {
                 self.begin_underlay_text();
-            } else if tool == ActiveTool::UnderlayDimension {
+            } else if tool.dimensions_underlay() {
                 self.begin_underlay_dimension();
             } else if tool == ActiveTool::OffsetUnderlayLine {
                 self.gesture.underlay_offset = None;
@@ -570,6 +572,7 @@ impl KetchupApp {
             | AppCommand::OffsetUnderlayLine
             | AppCommand::TextIntoUnderlay
             | AppCommand::DimensionIntoUnderlay
+            | AppCommand::AlignedDimensionIntoUnderlay
             | AppCommand::ExtrudeUnderlayArea
             | AppCommand::Orbit
             | AppCommand::Pan
