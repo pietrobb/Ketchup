@@ -1235,6 +1235,9 @@ impl<'a> Drawing<'a> {
                         added.over.extend(drawn);
                     }
                 }
+                AddedObject::Dimension { .. } | AddedObject::Redimensioned { .. } => {
+                    todo!("dimensions are written in step 3 of #3058")
+                }
             }
         }
         Ok(added)

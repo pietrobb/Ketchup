@@ -1102,6 +1102,7 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "underlay.rs: placement",
     "underlay.rs: raster", // Format 122.
     "underlay.rs: view",
+    "underlay/dimension.rs: text_override", // Format 130.
     "underlay/edits.rs: added",
     "underlay/edits.rs: colored_objects",   // Format 129.
     "underlay/edits.rs: groups",            // Format 126.
@@ -1109,6 +1110,7 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "underlay/edits.rs: linetyped_objects", // Format 128.
     "underlay/edits.rs: linetypes",         // Format 128.
     "underlay/edits.rs: moved_objects",
+    "underlay/edits.rs: redimensioned_objects", // Format 130.
     "underlay/edits.rs: removed_objects",
     "underlay/edits.rs: reshaped_objects", // Format 125.
     "underlay/edits.rs: stretched_objects",

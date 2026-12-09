@@ -10,8 +10,12 @@
 //! points measured move freely (along the line the dimension grows, across it the extension
 //! lines lengthen); the text moves only along the line.
 
-use super::objects::ObjectDetail;
+use super::drawn::AddedObject;
+use super::edits::{UnderlayObjectError, top_level, with_edits};
+use super::objects::{Affine, ObjectDetail, apply};
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
+use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
+use crate::document::{CommandBatch, Snapshot};
 use crate::tolerance::NEGLIGIBLE;
 
 /// What marks the ends of the dimension line.
@@ -243,6 +247,54 @@ impl LinearDimension {
         dimension.is_valid().then_some(dimension)
     }
 
+    /// The same mapped by `map`, a similarity: its points mapped, its direction turned,
+    /// its sizes scaled.
+    #[must_use]
+    pub fn transformed(&self, map: &Affine) -> Self {
+        let (u, _) = self.axes();
+        let along = [
+            map[0][0] * u[0] + map[0][1] * u[1],
+            map[1][0] * u[0] + map[1][1] * u[1],
+        ];
+        let scale = along[0].hypot(along[1]);
+        let style = &self.style;
+        Self {
+            first_mm: apply(map, self.first_mm),
+            second_mm: apply(map, self.second_mm),
+            line_mm: apply(map, self.line_mm),
+            angle_deg: along[1].atan2(along[0]).to_degrees(),
+            text_shift_mm: self.text_shift_mm * scale,
+            text_override: self.text_override.clone(),
+            style: DimensionStyle {
+                mark_size_mm: style.mark_size_mm * scale,
+                text_height_mm: style.text_height_mm * scale,
+                text_gap_mm: style.text_gap_mm * scale,
+                extension_gap_mm: style.extension_gap_mm * scale,
+                extension_beyond_mm: style.extension_beyond_mm * scale,
+                ..*style
+            },
+        }
+    }
+
+    /// What an object drawing it holds: a rotated dimension (type 0) with its value and
+    /// its points 10 (the end of the line at the second extension line), 11 (the middle
+    /// of the text), 13 and 14.
+    #[must_use]
+    pub fn detail(&self) -> ObjectDetail {
+        let [_, end] = self.ends();
+        ObjectDetail::Dimension {
+            dimension_type: 0,
+            measurement: Some(self.measurement()),
+            text_override: self.text_override.clone(),
+            points_mm: vec![
+                (10, end),
+                (11, self.text_middle()),
+                (13, self.first_mm),
+                (14, self.second_mm),
+            ],
+        }
+    }
+
     /// Whether its numbers are finite, its points apart along it and its style sound.
     #[must_use]
     pub fn is_valid(&self) -> bool {
@@ -433,6 +485,129 @@ impl LinearDimension {
             fills,
             text: drawn,
         }
+    }
+}
+
+/// One batch, so one Undo step, that draws `dimension` as a new object on the layer named
+/// `layer` of the drawing of underlay `id`.
+pub fn plan_underlay_dimension(
+    snapshot: &Snapshot,
+    id: UnderlayId,
+    layer: &str,
+    dimension: LinearDimension,
+) -> Result<CommandBatch, UnderlayObjectError> {
+    let underlay = snapshot
+        .underlay(id)
+        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
+    if !underlay.layers.iter().any(|known| known.name == layer) {
+        return Err(UnderlayObjectError::UnknownLayer(layer.to_owned()));
+    }
+    if !dimension.is_valid() {
+        return Err(UnderlayObjectError::InvalidDimension);
+    }
+    let mut edits = underlay.edits.clone();
+    edits.added.push(AddedObject::Dimension {
+        layer: layer.to_owned(),
+        dimension,
+    });
+    Ok(with_edits(underlay, edits))
+}
+
+/// One batch, so one Undo step, that makes the dimension `object` of the drawing of
+/// underlay `id`, whose lines as drawn now are `lines`, `dimension`: one of its grips
+/// moved. A rotated or aligned dimension read from the drawing is then drawn anew.
+pub fn plan_underlay_dimension_edit(
+    snapshot: &Snapshot,
+    id: UnderlayId,
+    lines: &UnderlayLines,
+    object: u32,
+    dimension: LinearDimension,
+) -> Result<CommandBatch, UnderlayObjectError> {
+    let underlay = snapshot
+        .underlay(id)
+        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
+    if !dimension.is_valid() {
+        return Err(UnderlayObjectError::InvalidDimension);
+    }
+    let found = top_level(&lines.objects().objects, object)?;
+    if lines.linear_dimension(&underlay.edits, object).is_none() {
+        return Err(UnderlayObjectError::NotADimension(object));
+    }
+    let mut edits = underlay.edits.clone();
+    match found.added_by {
+        Some(added_by) => match edits.added.get_mut(super::index(added_by)) {
+            Some(
+                AddedObject::Dimension { dimension: own, .. }
+                | AddedObject::Redimensioned { dimension: own, .. },
+            ) => *own = dimension,
+            _ => return Err(UnderlayObjectError::NotADimension(object)),
+        },
+        None => edits.place_read(
+            object,
+            &AddedObject::Redimensioned {
+                of: object,
+                dimension,
+            },
+        ),
+    }
+    Ok(with_edits(underlay, edits))
+}
+
+impl super::UnderlayLines {
+    /// Object `id` of these lines, drawn now with `edits`, as a linear dimension: as it was
+    /// drawn or edited in Kečup, or as the drawing records it, in a style taken from what
+    /// its block draws (the height of its text; arrows when it fills any, else ticks) with
+    /// the other sizes in Peťo's proportions to that height. `None` for any other object.
+    #[must_use]
+    pub fn linear_dimension(
+        &self,
+        edits: &super::edits::UnderlayEdits,
+        id: u32,
+    ) -> Option<LinearDimension> {
+        let object = self.objects.objects.get(super::index(id))?;
+        if object.removed {
+            return None;
+        }
+        if let Some(added_by) = object.added_by {
+            return match edits.added.get(super::index(added_by))? {
+                super::drawn::AddedObject::Dimension { dimension, .. }
+                | super::drawn::AddedObject::Redimensioned { dimension, .. } => {
+                    Some(dimension.clone())
+                }
+                _ => None,
+            };
+        }
+        if let Some(dimension) = edits.redimensioned_objects.get(&id) {
+            return Some(dimension.clone());
+        }
+        let children = self.children_index();
+        let mut text_height = None;
+        let mut fills = false;
+        let mut queue = vec![id];
+        while let Some(at) = queue.pop() {
+            let Some(own) = self.objects.objects.get(super::index(at)) else {
+                continue;
+            };
+            for part in &own.parts {
+                let Some(layer) = self.layers.get(super::index(part.layer)) else {
+                    continue;
+                };
+                let texts = super::index(part.texts.start)..super::index(part.texts.end);
+                if text_height.is_none() {
+                    text_height = layer.texts.get(texts).and_then(|texts| {
+                        texts.iter().map(|text| text.height_mm).find(|h| *h > 0.0)
+                    });
+                }
+                fills |= part.fills.start < part.fills.end;
+            }
+            queue.extend(children.get(super::index(at)).into_iter().flatten());
+        }
+        // Peťo's style is 2.5 mm text at 1 : 50; the drawing's text gives its scale.
+        let mut style = DimensionStyle::for_scale(text_height.map_or(50.0, |height| height / 2.5));
+        if fills {
+            style.mark = DimensionMark::Arrow;
+        }
+        LinearDimension::from_detail(&object.detail, style)
     }
 }
 

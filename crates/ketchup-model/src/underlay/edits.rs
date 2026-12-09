@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::dimension::LinearDimension;
 use super::drawn::{AddedObject, DrawnShape, is_similarity};
 use super::objects::{Affine, LayerMaps, ObjectDetail, ObjectKind, UnderlayObject};
 use super::{LayerLines, Underlay, UnderlayLayer, UnderlayLines, UnderlayPlanError, kept_at};
@@ -38,6 +39,12 @@ pub struct UnderlayEdits {
     /// `stretched_objects`, not two of them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub reshaped_objects: BTreeMap<u32, Vec<[f64; 2]>>,
+    /// Rotated and aligned dimensions of the drawing as read, by id, with what they are
+    /// now: one of their grips moved (Peťo 2026-12-08, bod 9). Drawn anew in their style
+    /// instead of their block; written back with new points, value and block. An id is in
+    /// this or in one of `moved_objects`, `stretched_objects` and `reshaped_objects`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub redimensioned_objects: BTreeMap<u32, LinearDimension>,
     /// What was drawn or copied into the drawing, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added: Vec<AddedObject>,
@@ -98,13 +105,16 @@ impl UnderlayEdits {
             && self.moved_objects.is_empty()
             && self.stretched_objects.is_empty()
             && self.reshaped_objects.is_empty()
+            && self.redimensioned_objects.is_empty()
             && self.added.is_empty()
     }
 
     /// Whether read object `id` lies elsewhere or otherwise than it was read.
     #[must_use]
     pub fn changes(&self, id: u32) -> bool {
-        self.map_of(id).is_some() || self.reshaped_objects.contains_key(&id)
+        self.map_of(id).is_some()
+            || self.reshaped_objects.contains_key(&id)
+            || self.redimensioned_objects.contains_key(&id)
     }
 
     /// The map of read object `id` from where it was read to where it is, and whether it
@@ -148,12 +158,19 @@ impl UnderlayEdits {
                 .reshaped_objects
                 .keys()
                 .all(|id| self.map_of(*id).is_none())
+            && self.redimensioned_objects.iter().all(|(id, dimension)| {
+                dimension.is_valid()
+                    && self.map_of(*id).is_none()
+                    && !self.reshaped_objects.contains_key(id)
+            })
             && self.added.iter().all(|added| match added {
                 AddedObject::Drawn { shape, .. } => shape.is_valid(),
                 AddedObject::Copy { map, .. } | AddedObject::Stretched { map, .. } => {
                     is_similarity(map)
                 }
                 AddedObject::Reshaped { points_mm, .. } => reshaped(points_mm),
+                AddedObject::Dimension { dimension, .. }
+                | AddedObject::Redimensioned { dimension, .. } => dimension.is_valid(),
             })
     }
 
@@ -263,6 +280,17 @@ impl UnderlayLines {
         for (captured, map) in &moved {
             self.put(captured, map, true, None, false);
         }
+        for (id, dimension) in &edits.redimensioned_objects {
+            if edits.removed_objects.contains(id) {
+                continue;
+            }
+            let Some(object) = self.objects.objects.get(super::index(*id)) else {
+                continue;
+            };
+            let object_layer = object.layer;
+            let lines_layer = self.lines_layer_of(object_layer, layers);
+            self.draw_dimension(Some(*id), lines_layer, object_layer, dimension, None);
+        }
         for (added_by, added) in edits.added.iter().enumerate() {
             let copy = (added.copy_of()).and_then(|of| taken.get(&of)?.as_ref());
             let added_by = u32::try_from(added_by).expect("an edit count fits u32");
@@ -289,11 +317,34 @@ impl UnderlayLines {
                     let reshaped = captured.with_points(points_mm);
                     self.put(&reshaped, &IDENTITY, false, Some(added_by), removed);
                 }
+                (AddedObject::Dimension { layer, dimension }, _) => {
+                    let lines_layer = layers.iter().position(|known| known.name == *layer);
+                    let object_layer = self.objects.layer_index(layer);
+                    self.draw_dimension(
+                        None,
+                        lines_layer.filter(|_| !removed),
+                        object_layer,
+                        dimension,
+                        Some(added_by),
+                    );
+                }
+                (AddedObject::Redimensioned { of, dimension }, Some(_)) => {
+                    let object_layer = self.objects.objects[super::index(*of)].layer;
+                    let lines_layer = self.lines_layer_of(object_layer, layers);
+                    self.draw_dimension(
+                        None,
+                        lines_layer.filter(|_| !removed),
+                        object_layer,
+                        dimension,
+                        Some(added_by),
+                    );
+                }
                 // A copy of no object of the drawing still takes its id, holding nothing.
                 (
                     AddedObject::Copy { .. }
                     | AddedObject::Stretched { .. }
-                    | AddedObject::Reshaped { .. },
+                    | AddedObject::Reshaped { .. }
+                    | AddedObject::Redimensioned { .. },
                     None,
                 ) => {
                     self.objects.objects.push(UnderlayObject {
@@ -319,6 +370,13 @@ impl UnderlayLines {
         self.recolored(&edits.colored_objects);
         self.by_layer_restyled(edits);
         self
+    }
+
+    /// The index among `layers`, the underlay's, of the layer the objects' layer
+    /// `object_layer` names.
+    fn lines_layer_of(&self, object_layer: u32, layers: &[UnderlayLayer]) -> Option<usize> {
+        let name = self.objects.layers.get(super::index(object_layer))?;
+        layers.iter().position(|known| known.name == *name)
     }
 
     /// For each object, whether it or an object that placed it is one `named`.
@@ -492,6 +550,11 @@ pub enum UnderlayObjectError {
     /// The objects named have the source's layer, color, linetype and lineweight already,
     /// or take none of them.
     NothingToMatch,
+    /// A dimension with a number not finite, its points not apart along it, or a size of
+    /// its style not above zero.
+    InvalidDimension,
+    /// The object is not a rotated or aligned dimension, so it has no grips of one.
+    NotADimension(u32),
     /// With the copies the drawing would hold this, more than a drawing read may
     /// ([`super::edited_size`]).
     TooLarge(super::edited_size::DrawingSize),
@@ -558,6 +621,13 @@ impl std::fmt::Display for UnderlayObjectError {
                 .write_str("inserts and dimensions keep their layer; nothing else was named"),
             Self::NothingToMatch => formatter.write_str(
                 "the objects have the source's layer, color, linetype and lineweight already, or take none of them",
+            ),
+            Self::InvalidDimension => formatter.write_str(
+                "a dimension needs two points apart along it, finite numbers and sizes above zero",
+            ),
+            Self::NotADimension(id) => write!(
+                formatter,
+                "object {id} is not a linear dimension, so it has no dimension grips"
             ),
             Self::TooLarge(size) => write!(
                 formatter,
@@ -633,6 +703,7 @@ pub fn plan_underlay_edit_discard(
         edits.moved_objects.remove(object);
         edits.stretched_objects.remove(object);
         edits.reshaped_objects.remove(object);
+        edits.redimensioned_objects.remove(object);
         edits.weighted_objects.remove(object);
         edits.linetyped_objects.remove(object);
         edits.colored_objects.remove(object);
@@ -752,6 +823,12 @@ pub(super) const IDENTITY: Affine = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 /// What the read object `id` is now, as a copy of it as read: moved, stretched or
 /// reshaped.
 pub(super) fn current_read(edits: &UnderlayEdits, id: u32) -> AddedObject {
+    if let Some(dimension) = edits.redimensioned_objects.get(&id) {
+        return AddedObject::Redimensioned {
+            of: id,
+            dimension: dimension.clone(),
+        };
+    }
     if let Some(points) = edits.reshaped_objects.get(&id) {
         return AddedObject::Reshaped {
             of: id,
@@ -778,9 +855,18 @@ impl UnderlayEdits {
             self.moved_objects.remove(&id);
             self.stretched_objects.remove(&id);
             self.reshaped_objects.insert(id, points_mm.clone());
+            self.redimensioned_objects.remove(&id);
+            return;
+        }
+        if let AddedObject::Redimensioned { dimension, .. } = now {
+            self.moved_objects.remove(&id);
+            self.stretched_objects.remove(&id);
+            self.reshaped_objects.remove(&id);
+            self.redimensioned_objects.insert(id, dimension.clone());
             return;
         }
         self.reshaped_objects.remove(&id);
+        self.redimensioned_objects.remove(&id);
         match now {
             AddedObject::Stretched { map, .. } | AddedObject::Copy { map, .. }
                 if is_identity(map) =>
@@ -796,7 +882,10 @@ impl UnderlayEdits {
                 self.stretched_objects.remove(&id);
                 self.moved_objects.insert(id, *map);
             }
-            AddedObject::Drawn { .. } | AddedObject::Reshaped { .. } => {}
+            AddedObject::Drawn { .. }
+            | AddedObject::Reshaped { .. }
+            | AddedObject::Dimension { .. }
+            | AddedObject::Redimensioned { .. } => {}
         }
     }
 }

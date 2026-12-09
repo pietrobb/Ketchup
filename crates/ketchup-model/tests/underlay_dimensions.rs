@@ -1,11 +1,19 @@
 //! Linear dimensions of a drawing as live objects (Peťo 2026-12-08, bod 9): value, what
 //! they draw, the six grips and the limit of the dimension line.
 
+use ketchup_model::document::DocumentStore;
+use ketchup_model::graph::sha256_bytes;
+use ketchup_model::import::{DxfImportOptions, read_dxf_underlay};
+use ketchup_model::persistence;
 use ketchup_model::underlay::dimension::{
     DimensionGrip, DimensionMark, DimensionStyle, DimensionTextPlace, LinearDimension,
+    plan_underlay_dimension, plan_underlay_dimension_edit,
 };
+use ketchup_model::underlay::drawn::AddedObject;
+use ketchup_model::underlay::edits::UnderlayObjectError;
 use ketchup_model::underlay::objects::ObjectDetail;
 use ketchup_model::underlay::text::{TextHorizontal, TextVertical};
+use ketchup_model::underlay::{UnderlayId, UnderlayLines, plan_underlay};
 
 fn close(a: [f64; 2], b: [f64; 2]) -> bool {
     (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6
@@ -257,4 +265,231 @@ fn a_rotated_dimension_of_a_drawing_becomes_editable() {
         points_mm: vec![(10, [0.0, 0.0]), (13, [1.0, 0.0]), (14, [0.0, 1.0])],
     };
     assert!(LinearDimension::from_detail(&angular, DimensionStyle::default()).is_none());
+}
+
+/// A wall line and a 3500 mm dimension of it as AutoCAD writes one: its block `*D1` draws
+/// two extension lines, the dimension line and the text 125 mm high (2.5 mm at 1 : 50).
+const DIMENSIONED: &str = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+0\nSECTION\n2\nBLOCKS\n\
+0\nBLOCK\n8\n0\n2\n*D1\n70\n1\n10\n0\n20\n0\n3\n*D1\n\
+0\nLINE\n8\ndims\n10\n0\n20\n-50\n11\n0\n21\n-1100\n\
+0\nLINE\n8\ndims\n10\n3500\n20\n-50\n11\n3500\n21\n-1100\n\
+0\nLINE\n8\ndims\n10\n0\n20\n-1000\n11\n3500\n21\n-1000\n\
+0\nTEXT\n8\ndims\n10\n1700\n20\n-950\n40\n125\n1\n3500\n\
+0\nENDBLK\n8\n0\n0\nENDSEC\n\
+0\nSECTION\n2\nENTITIES\n\
+0\nLINE\n5\n10\n8\nwalls\n10\n0\n20\n0\n11\n3500\n21\n0\n\
+0\nDIMENSION\n5\n40\n8\ndims\n2\n*D1\n10\n3500\n20\n-1000\n11\n1750\n21\n-900\n70\n32\n\
+13\n0\n23\n0\n14\n3500\n24\n0\n42\n3500\n\
+0\nENDSEC\n0\nEOF\n";
+
+/// The drawing's lines, the names of their layers and the dimension's id.
+fn read_dimensioned() -> (UnderlayLines, Vec<String>, u32) {
+    let read = read_dxf_underlay(DIMENSIONED.as_bytes(), DxfImportOptions::new(None)).unwrap();
+    let index = (read.lines.objects().objects.iter())
+        .position(|object| object.parent.is_none() && object.handle == 0x40)
+        .unwrap();
+    (read.lines, read.layers, u32::try_from(index).unwrap())
+}
+
+fn document_of(lines: &UnderlayLines, layers: &[String]) -> (DocumentStore, UnderlayId) {
+    let mut document = DocumentStore::new();
+    let (batch, id) = plan_underlay(
+        &document.current(),
+        "plan",
+        layers,
+        &[],
+        sha256_bytes(&lines.encode()),
+        [0.0, 0.0],
+        None,
+    )
+    .unwrap();
+    document.apply_batch(&batch).unwrap();
+    (document, id)
+}
+
+/// The texts object `id` draws itself, and how many lines and fills.
+fn drawn_by(lines: &UnderlayLines, id: u32) -> (Vec<String>, usize, usize) {
+    let object = &lines.objects().objects[usize::try_from(id).unwrap()];
+    let mut texts = Vec::new();
+    let (mut points, mut fills) = (0, 0);
+    for part in &object.parts {
+        let layer = &lines.layers()[usize::try_from(part.layer).unwrap()];
+        let range =
+            usize::try_from(part.texts.start).unwrap()..usize::try_from(part.texts.end).unwrap();
+        texts.extend(layer.texts()[range].iter().map(|text| text.text.clone()));
+        points += usize::try_from(part.points.end - part.points.start).unwrap();
+        fills += usize::try_from(part.fills.end - part.fills.start).unwrap();
+    }
+    (texts, points, fills)
+}
+
+/// Every text drawn by object `id` and all it placed.
+fn texts_under(lines: &UnderlayLines, id: u32) -> Vec<String> {
+    let objects = &lines.objects().objects;
+    let mut texts = drawn_by(lines, id).0;
+    for (child, object) in objects.iter().enumerate() {
+        if object.parent == Some(id) {
+            texts.extend(drawn_by(lines, u32::try_from(child).unwrap()).0);
+        }
+    }
+    texts
+}
+
+#[test]
+fn a_dimension_of_a_drawing_is_read_in_its_style_and_edited_by_a_grip_one_undo_step() {
+    let (read, layers, dimension_id) = read_dimensioned();
+    let (mut document, id) = document_of(&read, &layers);
+    let drawn = |document: &DocumentStore| {
+        let underlay = document.current().underlay(id).unwrap().clone();
+        (
+            read.clone().edited(&underlay.edits, &underlay.layers),
+            underlay.edits,
+        )
+    };
+    let (lines, edits) = drawn(&document);
+    let dimension = lines
+        .linear_dimension(&edits, dimension_id)
+        .expect("a dimension");
+    assert_eq!(dimension.text(), "3500");
+    assert!(
+        (dimension.style.text_height_mm - 125.0).abs() < 1e-9,
+        "its text's height"
+    );
+    assert_eq!(
+        dimension.style.mark,
+        DimensionMark::Tick,
+        "its block fills nothing"
+    );
+    assert_eq!(texts_under(&lines, dimension_id), vec!["3500".to_owned()]);
+    let wall = u32::try_from(
+        (lines.objects().objects.iter())
+            .position(|object| object.handle == 0x10)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        lines.linear_dimension(&edits, wall).is_none(),
+        "a line is no dimension"
+    );
+
+    let longer = dimension.with_grip_at(DimensionGrip::Second, [4200.0, 0.0]);
+    let batch = plan_underlay_dimension_edit(
+        &document.current(),
+        id,
+        &lines,
+        dimension_id,
+        longer.clone(),
+    )
+    .unwrap();
+    document.apply_batch(&batch).unwrap();
+    let (lines, edits) = drawn(&document);
+    assert_eq!(
+        edits.redimensioned_objects.get(&dimension_id),
+        Some(&longer)
+    );
+    // Drawn anew into the same object: its block's lines and text are gone.
+    assert_eq!(texts_under(&lines, dimension_id), vec!["4200".to_owned()]);
+    let (_, points, fills) = drawn_by(&lines, dimension_id);
+    assert_eq!(points, 10, "two extension lines, the line and two ticks");
+    assert_eq!(fills, 0);
+    let ObjectDetail::Dimension {
+        measurement,
+        points_mm,
+        ..
+    } = &lines.objects().objects[usize::try_from(dimension_id).unwrap()].detail
+    else {
+        panic!("still a dimension");
+    };
+    assert_eq!(*measurement, Some(4200.0));
+    assert!(points_mm.contains(&(14, [4200.0, 0.0])));
+    assert_eq!(
+        lines.linear_dimension(&edits, dimension_id),
+        Some(longer.clone())
+    );
+
+    // A grip moved again edits the same entry.
+    let text_moved = longer.with_grip_at(DimensionGrip::Text, [3000.0, 0.0]);
+    let batch = plan_underlay_dimension_edit(
+        &document.current(),
+        id,
+        &lines,
+        dimension_id,
+        text_moved.clone(),
+    )
+    .unwrap();
+    document.apply_batch(&batch).unwrap();
+    assert_eq!(drawn(&document).1.redimensioned_objects.len(), 1);
+    document.undo().unwrap();
+    document.undo().unwrap();
+    let (lines, edits) = drawn(&document);
+    assert!(edits.redimensioned_objects.is_empty());
+    assert_eq!(texts_under(&lines, dimension_id), vec!["3500".to_owned()]);
+
+    // A line has no dimension grips; a dimension with no length is refused.
+    let refused = plan_underlay_dimension_edit(&document.current(), id, &lines, wall, longer);
+    assert_eq!(
+        refused.unwrap_err(),
+        UnderlayObjectError::NotADimension(wall)
+    );
+    let mut flat = dimension;
+    flat.second_mm = flat.first_mm;
+    let refused = plan_underlay_dimension_edit(&document.current(), id, &lines, dimension_id, flat);
+    assert_eq!(refused.unwrap_err(), UnderlayObjectError::InvalidDimension);
+}
+
+#[test]
+fn a_dimension_drawn_in_kecup_is_an_object_kept_in_the_document_as_format_130() {
+    let (read, layers, _) = read_dimensioned();
+    let (mut document, id) = document_of(&read, &layers);
+    let arrows = DimensionStyle {
+        mark: DimensionMark::Arrow,
+        ..DimensionStyle::default()
+    };
+    let new = LinearDimension::new([0.0, 0.0], [0.0, 2600.0], [800.0, 0.0], 90.0, arrows);
+    let refused = plan_underlay_dimension(&document.current(), id, "nowhere", new.clone());
+    assert_eq!(
+        refused.unwrap_err(),
+        UnderlayObjectError::UnknownLayer("nowhere".into())
+    );
+    let batch = plan_underlay_dimension(&document.current(), id, "dims", new.clone()).unwrap();
+    document.apply_batch(&batch).unwrap();
+    let underlay = document.current().underlay(id).unwrap().clone();
+    assert_eq!(
+        underlay.edits.added,
+        vec![AddedObject::Dimension {
+            layer: "dims".into(),
+            dimension: new.clone(),
+        }]
+    );
+    let lines = read.clone().edited(&underlay.edits, &underlay.layers);
+    let added = u32::try_from(lines.objects().objects.len() - 1).unwrap();
+    let object = &lines.objects().objects[usize::try_from(added).unwrap()];
+    assert_eq!(object.kind.name(), "DIMENSION");
+    assert_eq!(object.added_by, Some(0));
+    let (texts, _, fills) = drawn_by(&lines, added);
+    assert_eq!(texts, vec!["2600".to_owned()]);
+    assert_eq!(fills, 2, "two arrows");
+
+    // Edited by its grip, the edit added it changes.
+    let moved = new.with_grip_at(DimensionGrip::Line, [1500.0, 1300.0]);
+    let batch = plan_underlay_dimension_edit(&document.current(), id, &lines, added, moved.clone())
+        .unwrap();
+    document.apply_batch(&batch).unwrap();
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    assert_eq!(
+        edits.added,
+        vec![AddedObject::Dimension {
+            layer: "dims".into(),
+            dimension: moved,
+        }]
+    );
+
+    let saved = persistence::save(&document.current());
+    assert_eq!(u16::from_le_bytes([saved[10], saved[11]]), 130);
+    let mut container = persistence::ContainerData::default();
+    container.insert_blob(read.encode()).unwrap();
+    let file = persistence::save_container(&document.current(), &container).unwrap();
+    let opened = persistence::load(&file).unwrap();
+    assert_eq!(opened.snapshot().underlay(id).unwrap().edits, edits);
 }
