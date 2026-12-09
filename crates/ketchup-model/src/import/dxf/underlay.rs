@@ -47,8 +47,26 @@ pub fn read_dxf_underlay(
 /// [`read_dxf_underlay`] of a drawing read line by line from `source`, such as a buffered
 /// file, which is read three times from its start.
 pub fn read_dxf_underlay_from(
+    source: impl BufRead + Seek,
+    options: DxfImportOptions,
+) -> Result<DxfUnderlay, DxfImportError> {
+    read_underlay(source, options, false)
+}
+
+/// [`read_dxf_underlay`] that also reads a drawing with nothing drawn in it: the one a
+/// drawing made in Kečup with no file of its own is written back from (capability review
+/// 2026-12-09 run 1444).
+pub(super) fn read_dxf_underlay_or_empty(
+    source: &[u8],
+    options: DxfImportOptions,
+) -> Result<DxfUnderlay, DxfImportError> {
+    read_underlay(std::io::Cursor::new(source), options, true)
+}
+
+fn read_underlay(
     mut source: impl BufRead + Seek,
     options: DxfImportOptions,
+    empty_read: bool,
 ) -> Result<DxfUnderlay, DxfImportError> {
     let _any_coordinate_guard = AnyFiniteCoordinate::new();
     let encoding = text_encoding(&mut source, options)?;
@@ -196,7 +214,11 @@ pub fn read_dxf_underlay_from(
             )?;
         }
     }
-    if lines.segment_count() == 0 && lines.text_count() == 0 && lines.fill_count() == 0 {
+    if !empty_read
+        && lines.segment_count() == 0
+        && lines.text_count() == 0
+        && lines.fill_count() == 0
+    {
         return Err(diagnostics.nothing_left());
     }
     let diagnostics = finish_report(diagnostics, &layers, units, offset_mm)?;

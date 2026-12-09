@@ -38,6 +38,12 @@ impl KetchupApp {
                         || self.picked_joint_id().is_some()
                         || self.picked_underlay_objects().is_some()
                 }
+                // With no drawing to draw into, drawing into one makes one.
+                AppCommand::DrawIntoUnderlay | AppCommand::TextIntoUnderlay
+                    if !self.has_drawing_to_draw_into() =>
+                {
+                    true
+                }
                 AppCommand::DrawIntoUnderlay
                 | AppCommand::TextIntoUnderlay
                 | AppCommand::ExportUnderlayDxf

@@ -28,10 +28,11 @@ pub use revisions::{
     OverlayLayers, RevisedEntity, Revision, RevisionComparison, compare_revisions, revision_overlay,
 };
 
+use super::DxfImportOptions;
 use super::code_page::CodePage;
 use super::text::unicode_escapes;
+use super::underlay::read_dxf_underlay_or_empty;
 use super::underlay::text_encoding;
-use super::{DxfImportOptions, read_dxf_underlay};
 use crate::import::{ImportLengthUnit, ImportUnitAuthority};
 use crate::tolerance::NEGLIGIBLE;
 use crate::underlay::UnderlayLines;
@@ -147,11 +148,14 @@ fn frame_of(
     lines: &UnderlayLines,
     edits: &UnderlayEdits,
 ) -> Result<Bound, EditedDxfError> {
-    let read = read_dxf_underlay(source, options).map_err(EditedDxfError::Read)?;
+    let read = read_dxf_underlay_or_empty(source, options).map_err(EditedDxfError::Read)?;
     // Bound as read, or again (review 2026-11-04 P3: also in the unit a drawing that
     // declares none was read in).
     let bound = |read: &super::underlay::DxfUnderlay| {
-        let changed = if read.lines == *lines {
+        // A drawing made in Kečup with no file of its own has no object of the file: its
+        // layers are not the empty file's, which has none either.
+        let none_read = |lines: &UnderlayLines| lines.objects().objects.is_empty();
+        let changed = if read.lines == *lines || (none_read(lines) && none_read(&read.lines)) {
             Ok(Rebound::default())
         } else {
             rebinds(&read.lines, lines, edits, read.offset_mm)
@@ -173,7 +177,7 @@ fn frame_of(
         return Ok(first);
     };
     drop(read);
-    let other = read_dxf_underlay(
+    let other = read_dxf_underlay_or_empty(
         source,
         DxfImportOptions::new(Some(unit)).with_geo_origin(options.geo_origin_mm()),
     )

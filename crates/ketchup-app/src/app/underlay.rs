@@ -481,7 +481,7 @@ impl KetchupApp {
     /// Commits `batch`, which adds an underlay of `lines`, as one Undo step with `bytes`,
     /// their encoding, kept in the document's container, and keeps what the window draws and
     /// snaps to of them.
-    fn keep_underlay_lines(
+    pub(super) fn keep_underlay_lines(
         &mut self,
         (batch, kind): (ketchup_model::document::CommandBatch, ImportKind),
         bytes: Vec<u8>,

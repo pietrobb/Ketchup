@@ -6,6 +6,10 @@ pub(crate) mod annotations_view;
 #[cfg(test)]
 #[path = "app/annotations_view_tests.rs"]
 mod annotations_view_tests;
+pub(crate) mod blank_drawing;
+#[cfg(test)]
+#[path = "app/blank_drawing_tests.rs"]
+mod blank_drawing_tests;
 pub(crate) mod btlx_settings;
 mod cad_program;
 mod cam_export;
