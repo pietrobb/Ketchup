@@ -221,6 +221,8 @@ pub(crate) struct WindowSettings {
     /// How much lighter (positive) or darker the drawing area is than each
     /// theme paints it, in percent, by [`ThemeKind::index`].
     pub(crate) background_brightness: [i8; 4],
+    /// Lines drawn, moves and grips go only along an axis (bod 7).
+    pub(crate) ortho: bool,
     /// How every field of the window reads a decimal number: the system's
     /// separator, read once at startup.
     pub(crate) decimal: crate::length_input::DecimalSeparator,

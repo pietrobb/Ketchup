@@ -148,6 +148,7 @@ impl KetchupApp {
             window: app_state::WindowSettings {
                 theme: ThemeKind::default(),
                 background_brightness: [0; 4],
+                ortho: false,
                 decimal: crate::length_input::DecimalSeparator::Point,
                 remember_language: false,
                 panes: app_state::Panes {
@@ -1547,6 +1548,7 @@ impl KetchupApp {
                 for text in chips.into_iter().rev() {
                     status_chip(ui, palette, &text);
                 }
+                self.ortho_button(ui);
             });
         });
     }

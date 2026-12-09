@@ -1,0 +1,152 @@
+//! Ortho in a headless window (Peťo 2026-12-08, bod 7): F8 and the ORTHO button of the
+//! status bar turn it over; while it is on, a line drawn into the drawing, a grip dragged
+//! and a move go only along an axis, the one the pointer went furthest.
+use super::underlay_snapping_tests::imported_alone_with;
+use super::underlay_transform_tests::{click, point, press, shell, shell_of};
+use crate::*;
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use ketchup_model::underlay::drawn::{AddedObject, DrawnShape};
+
+fn settle(harness: &mut Harness<'_, KetchupApp>) {
+    for _ in 0..40 {
+        harness.step();
+    }
+}
+
+#[test]
+fn f8_and_the_ortho_button_turn_ortho_on_and_off() {
+    let mut harness = shell();
+    assert!(!harness.state().ortho());
+    press(&mut harness, egui::Key::F8);
+    let app = harness.state();
+    assert!(app.ortho());
+    assert_eq!(app.digest, app.catalog.text("digest-ortho-on"));
+
+    harness.get_by_label("ORTHO").click();
+    harness.step();
+    harness.step();
+    let app = harness.state();
+    assert!(!app.ortho());
+    assert_eq!(app.digest, app.catalog.text("digest-ortho-off"));
+}
+
+/// The line drawn into the drawing from the start of the wall toward a point up and to
+/// the right goes along the wall, as the pointer went further across than up.
+#[test]
+fn with_ortho_a_line_drawn_into_the_drawing_goes_along_an_axis() {
+    let mut harness = shell();
+    harness.state_mut().set_ortho(true);
+    click(&mut harness, Vec3::new(100.0, 120.0, 0.0));
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::DrawIntoUnderlay);
+    assert_eq!(harness.state().active_tool, ActiveTool::Line);
+    click(&mut harness, Vec3::new(40.0, 20.0, 0.0));
+    click(&mut harness, Vec3::new(200.0, 80.0, 0.0));
+    press(&mut harness, egui::Key::Escape);
+
+    let snapshot = harness.state().document.current();
+    let drawn = snapshot
+        .underlays()
+        .next()
+        .unwrap()
+        .edits
+        .added
+        .iter()
+        .find_map(|added| match added {
+            AddedObject::Drawn {
+                shape: DrawnShape::Polyline { points_mm, .. },
+                ..
+            } => Some(points_mm.clone()),
+            _ => None,
+        })
+        .expect("a line was drawn");
+    assert_eq!(drawn.len(), 2, "{drawn:?}");
+    let [start, end] = [drawn[0], drawn[1]];
+    assert!((start[0] - 40.0).abs() < 1e-6 && (start[1] - 20.0).abs() < 1e-6);
+    assert!((end[1] - 20.0).abs() < 1e-6, "along the wall: {end:?}");
+    assert!((end[0] - 200.0).abs() < 5.0, "{end:?}");
+}
+
+/// The end of the wall dragged toward the top of the axis across it goes straight up.
+#[test]
+fn with_ortho_a_grip_goes_along_an_axis() {
+    let mut harness = shell_of(imported_alone_with(""));
+    harness.state_mut().set_ortho(true);
+    click(&mut harness, Vec3::new(140.0, 20.0, 0.0));
+    settle(&mut harness);
+    let undo = harness.state().undo_step_count();
+
+    let start = point(&mut harness, Vec3::new(40.0, 20.0, 0.0));
+    let end = harness
+        .state()
+        .viewport_position(Vec3::new(60.0, 150.0, 0.0))
+        .unwrap();
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    harness.input_mut().events.push(button(start, true));
+    harness.step();
+    for step in 1..=4 {
+        let at = start + (end - start) * (step as f32 / 4.0);
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(at));
+        harness.step();
+    }
+    harness.input_mut().events.push(button(end, false));
+    harness.step();
+    settle(&mut harness);
+
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    let (_, _, grips) = app.underlay_grips().expect("the line stays picked");
+    let ends = grips
+        .iter()
+        .filter_map(|grip| match grip {
+            super::underlay_grips::UnderlayGrip::End(at) => Some(*at),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let moved = ends
+        .iter()
+        .find(|at| (at[0] - 240.0).abs() > 1e-6)
+        .expect("the moved end");
+    assert!((moved[0] - 40.0).abs() < 1e-6, "straight up: {ends:?}");
+    assert!(moved[1] > 140.0, "{ends:?}");
+}
+
+/// A drawing moved toward a point far across and a little up moves only across.
+#[test]
+fn with_ortho_a_move_goes_along_an_axis() {
+    let mut harness = shell();
+    let app = harness.state_mut();
+    app.set_ortho(true);
+    let id = app.document.current().underlays().next().unwrap().id;
+    let rect = app.camera.viewport_rect.unwrap();
+    let start_screen = app.viewport_position(Vec3::new(100.0, 60.0, 0.0)).unwrap();
+    let end_screen = app.viewport_position(Vec3::new(250.0, 90.0, 0.0)).unwrap();
+    app.select_whole_underlay(id);
+    app.dispatch_command(AppCommand::Move);
+    app.hover.snap = None;
+    assert!(
+        app.begin_move_drag_at(start_screen, rect, false),
+        "{}",
+        app.digest
+    );
+    let mut drag = app.move_session().unwrap().0.clone();
+    app.advance_move(&mut drag, end_screen, rect, false);
+    let delta = drag.delta_mm;
+    assert!(delta.y == 0.0 && delta.z == 0.0, "{delta:?}");
+    assert!((delta.x - 150.0).abs() < 1.0, "{delta:?}");
+
+    // Off, the same pointer moves it up as well.
+    app.set_ortho(false);
+    app.advance_move(&mut drag, end_screen, rect, false);
+    assert!(drag.delta_mm.y > 20.0, "{:?}", drag.delta_mm);
+}

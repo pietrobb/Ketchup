@@ -234,7 +234,12 @@ impl KetchupApp {
         if let Some(drag) = self.gesture.drag.get_mut::<SelectionWindowDrag>() {
             drag.cursor = pointer;
         } else if let Some(drag) = self.gesture.drag.get_mut::<UnderlayGripDrag>() {
-            drag.cursor = pointer;
+            // With Ortho on the grip is shown going straight from where it was taken.
+            drag.cursor = if self.window.ortho {
+                drag.start + super::ortho::square_on_screen(pointer - drag.start)
+            } else {
+                pointer
+            };
         }
     }
 
@@ -269,7 +274,8 @@ impl KetchupApp {
         let found = self.document.current().underlay(drag.underlay).cloned()?;
         let height_mm = found.plan_height().unwrap_or(0.0);
         let point = self.measurement_point_at_screen(drag.cursor, rect, height_mm)?;
-        Some((found, [point.x, point.y]))
+        let point = self.ortho_grip_point(found.to_document(drag.grip.at()), [point.x, point.y]);
+        Some((found, point))
     }
 
     /// A distance typed while a grip is dragged: the grip goes that far from where it was,

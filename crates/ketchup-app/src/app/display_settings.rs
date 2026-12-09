@@ -1,7 +1,7 @@
 //! How the window looks, kept between starts in `display.txt` beside the
 //! user's other settings: the color scheme and how light the drawing area is
-//! in each one. A value this window cannot read is left at its default, and a
-//! key it does not know kept.
+//! in each one, and whether Ortho is on. A value this window cannot read is left at
+//! its default, and a key it does not know kept.
 
 use crate::KetchupApp;
 use crate::recent_files::user_settings::SettingsFile;
@@ -19,6 +19,8 @@ const BACKGROUND: [&str; 4] = [
     "background-ketchup",
 ];
 const BRIGHTNESS: std::ops::RangeInclusive<i8> = -100..=100;
+/// Whether Ortho is on (bod 7), `true` or `false`.
+const ORTHO: &str = "ortho";
 
 /// The user's file of display choices, when the platform names a folder for it.
 pub(crate) fn of_user() -> Option<SettingsFile> {
@@ -40,6 +42,7 @@ impl KetchupApp {
                 .zip(self.window.background_brightness)
                 .map(|(key, percent)| (key, percent.to_string())),
         );
+        keyed.push((ORTHO, self.window.ortho.to_string()));
         keyed
     }
 
@@ -64,6 +67,13 @@ impl KetchupApp {
             {
                 *percent = kept;
             }
+        }
+        if let Some(ortho) = file
+            .values(ORTHO)
+            .pop()
+            .and_then(|kept| kept.trim().parse::<bool>().ok())
+        {
+            self.window.ortho = ortho;
         }
         self.window.display_saving.kept = self.display_keyed();
         self.window.display_settings = Some(file);
@@ -213,6 +223,27 @@ mod tests {
         assert_eq!(third.background_brightness(), 0, "unread is the default");
         third.set_theme(ThemeKind::Paper);
         assert_eq!(third.background_brightness(), -15);
+    }
+
+    /// Peťo Brieda 2026-12-08, point 7: Ortho stays as it was left.
+    #[test]
+    fn ortho_is_kept_for_the_next_start() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = SettingsFile::at(folder.path().join(FILE_NAME));
+        let mut first = KetchupApp::new();
+        first.keep_display_settings_in(file.clone());
+        first.set_ortho(true);
+        first.display_saved();
+        assert_eq!(file.values(ORTHO), ["true"]);
+
+        let mut second = KetchupApp::new();
+        second.keep_display_settings_in(file.clone());
+        assert!(second.ortho());
+
+        std::fs::write(folder.path().join(FILE_NAME), "ortho=maybe\n").unwrap();
+        let mut third = KetchupApp::new();
+        third.keep_display_settings_in(file);
+        assert!(!third.ortho(), "unread is the default");
     }
 
     #[test]

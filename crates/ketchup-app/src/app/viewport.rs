@@ -1301,7 +1301,7 @@ impl KetchupApp {
         (distance >= 0.0).then(|| ray.origin + ray.direction * distance)
     }
 
-    pub(crate) fn sketch_point_at_screen(
+    pub(crate) fn sketch_point_at_screen_unsquared(
         &self,
         pointer: Pos2,
         rect: Rect,

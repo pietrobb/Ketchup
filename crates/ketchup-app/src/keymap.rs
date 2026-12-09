@@ -126,6 +126,7 @@ pub(crate) const KEYMAP: &[Binding] = &[
     ),
     on_canvas(AppCommand::ZoomOut, &[chord(CTRL, Key::Minus)]),
     everywhere(AppCommand::Shortcuts, &[chord(NONE, Key::F1)]),
+    on_canvas(AppCommand::Ortho, &[chord(NONE, Key::F8)]),
     everywhere(AppCommand::CommandSearch, &[chord(CTRL, Key::K)]),
     everywhere(AppCommand::Deselect, &[chord(NONE, Key::Escape)]),
 ];
