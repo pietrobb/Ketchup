@@ -481,7 +481,7 @@ fn a_client_exports_the_edited_drawing_as_a_dxf_that_imports_as_edited() {
         .unwrap();
     assert_eq!(
         answer["changes"],
-        json!({"removed": 1, "moved": 1, "stretched": 0, "added": 1}),
+        json!({"removed": 1, "moved": 1, "stretched": 0, "reshaped": 0, "added": 1}),
         "{answer}"
     );
     // The source is the file imported: no entity read as other lines, none added (review
@@ -628,7 +628,7 @@ fn a_client_exports_the_edited_drawing_as_a_dxf_that_imports_as_edited() {
     // The removed door and the line drawn are still written; only the move went.
     assert_eq!(
         answer["changes"],
-        json!({"removed": 1, "moved": 0, "stretched": 0, "added": 1}),
+        json!({"removed": 1, "moved": 0, "stretched": 0, "reshaped": 0, "added": 1}),
         "{answer}"
     );
     // Named by id, without an export refused before; an object with no edit is refused.

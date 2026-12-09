@@ -59,6 +59,11 @@ pub enum AddedObject {
     /// A copy of the drawing's own straight line `of`, as it was read, its ends mapped by
     /// `map` and its widths as read: a piece of a trimmed line, or a line offset from one.
     Stretched { of: u32, map: Affine },
+    /// A copy of the drawing's own polyline `of`, whose points are its corners
+    /// ([`ObjectDetail::Corners`]), with these points instead, as many as it has: one or
+    /// more of its corners moved by their grips (Peťo 2026-12-08, bod 5). It keeps all
+    /// else it has, its widths and bulges as read.
+    Reshaped { of: u32, points_mm: Vec<[f64; 2]> },
 }
 
 impl AddedObject {
@@ -66,7 +71,9 @@ impl AddedObject {
     #[must_use]
     pub fn copy_of(&self) -> Option<u32> {
         match self {
-            Self::Copy { of, .. } | Self::Stretched { of, .. } => Some(*of),
+            Self::Copy { of, .. } | Self::Stretched { of, .. } | Self::Reshaped { of, .. } => {
+                Some(*of)
+            }
             Self::Drawn { .. } => None,
         }
     }
@@ -86,6 +93,10 @@ impl AddedObject {
             Self::Stretched { of, map: before } => Self::Stretched {
                 of: *of,
                 map: then(before, map),
+            },
+            Self::Reshaped { of, points_mm } => Self::Reshaped {
+                of: *of,
+                points_mm: points_mm.iter().map(|point| apply(map, *point)).collect(),
             },
         }
     }
@@ -472,6 +483,21 @@ struct CapturedObject {
 /// they are edited.
 #[derive(Clone, Debug)]
 pub(super) struct Captured(Vec<CapturedObject>);
+
+impl Captured {
+    /// The same with `points` instead of the points of the polyline it draws, when it is
+    /// one object drawing one polyline of as many points ([`AddedObject::Reshaped`]).
+    pub(super) fn with_points(&self, points: &[[f64; 2]]) -> Self {
+        let mut reshaped = self.clone();
+        if let [object] = &mut reshaped.0[..]
+            && let [(_, _, Piece::Line(own))] = &mut object.pieces[..]
+            && own.len() == points.len()
+        {
+            own.copy_from_slice(points);
+        }
+        reshaped
+    }
+}
 
 impl UnderlayLines {
     /// The children of every object, by its index.

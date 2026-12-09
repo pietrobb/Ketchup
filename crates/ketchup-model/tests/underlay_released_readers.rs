@@ -62,6 +62,23 @@ fn a_text_in_a_styles_font_makes_the_file_newer_than_the_releases_read() {
     assert_eq!(again, file, "Open and Save keep it newer");
 }
 
+/// Peťo 2026-12-08, bod 5: a rectangle whose corners can be moved needs version 8 of the
+/// blob, which Kečup 0.4.0 to 0.5.x do not draw; they read container schema 3, so the file
+/// is schema 4, which they refuse as newer. This version opens it and saves it the same.
+#[test]
+fn a_polyline_whose_corners_move_makes_the_file_newer_than_0_5_reads() {
+    let rectangle = "0\nLWPOLYLINE\n8\nwalls\n90\n4\n70\n1\n\
+                     10\n0\n20\n0\n10\n200\n20\n0\n10\n200\n20\n100\n10\n0\n20\n100\n";
+    let (blob, file) = saved(&format!("{WALL}{rectangle}"));
+    assert!(blob.starts_with(b"KUNDRLY8"), "its corners need version 8");
+    assert_eq!(schema(&file), 4, "0.5 refuses it as newer");
+
+    let opened = persistence::load(&file).unwrap();
+    assert_eq!(opened.disposition(), LoadDisposition::EditableLossless);
+    let again = persistence::save_container(&opened.snapshot(), opened.container_data()).unwrap();
+    assert_eq!(again, file, "Open and Save keep it newer");
+}
+
 #[test]
 fn lines_alone_stay_in_a_file_every_release_reads() {
     let (blob, file) = saved(WALL);

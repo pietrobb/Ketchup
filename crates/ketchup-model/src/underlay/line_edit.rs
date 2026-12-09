@@ -6,7 +6,7 @@
 use super::drawn::{AddedObject, DrawnShape, stretch, then};
 use super::edits::{UnderlayEdits, UnderlayObjectError, current_read, top_level, with_edits};
 use super::object_query::ObjectIndex;
-use super::objects::ObjectDetail;
+use super::objects::{ObjectDetail, UnderlayObject};
 use super::{Underlay, UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
 use crate::tolerance::ROUNDING;
@@ -68,10 +68,10 @@ pub fn plan_underlay_line_edit(
         return Err(UnderlayObjectError::NoObjects);
     }
     let object = top_level(objects, object_id)?;
-    if let LineEdit::MoveCorner { .. } | LineEdit::MoveSide { .. } = edit {
-        return move_corners(underlay, object.added_by, object_id, edit);
-    }
     let index = ObjectIndex::new(lines);
+    if let LineEdit::MoveCorner { .. } | LineEdit::MoveSide { .. } = edit {
+        return move_corners(underlay, &index, object, object_id, edit);
+    }
     let [a, b] = match index.own_polylines(object_id).as_slice() {
         [[a, b]] => [*a, *b],
         _ => return Err(UnderlayObjectError::NotALine(object_id)),
@@ -105,6 +105,10 @@ pub fn plan_underlay_line_edit(
                 map: then(map, &ends),
             })
         }
+        AddedObject::Reshaped { of, .. } => Ok(AddedObject::Reshaped {
+            of: *of,
+            points_mm: ends.to_vec(),
+        }),
     };
     // The line itself made `now`: it keeps its id.
     let reshape = |edits: &mut UnderlayEdits, now: AddedObject| match object.added_by {
@@ -190,29 +194,74 @@ pub fn plan_underlay_line_edit(
             reshape(&mut edits, line(ends)?);
         }
         LineEdit::MoveCorner { .. } | LineEdit::MoveSide { .. } => {
-            return move_corners(underlay, object.added_by, object_id, edit);
+            return move_corners(underlay, &index, object, object_id, edit);
         }
     }
     Ok(with_edits(underlay, edits))
 }
 
-/// Moves a corner or a side of the polyline drawn in Kečup that is the object `object_id`,
-/// added by edit `added_by`; it keeps its id, layer and its other corners.
+/// Moves a corner or a side of the polyline `object`, of id `object_id`: one drawn in
+/// Kečup, or one of the drawing whose points are its corners ([`ObjectDetail::Corners`]),
+/// read or copied. It keeps its id, layer and its other corners.
 fn move_corners(
     underlay: &Underlay,
-    added_by: Option<u32>,
+    index: &ObjectIndex<'_>,
+    object: &UnderlayObject,
     object_id: u32,
     edit: LineEdit,
 ) -> Result<CommandBatch, UnderlayObjectError> {
     let mut edits = underlay.edits.clone();
-    let shape = added_by.and_then(|added_by| edits.added.get_mut(super::index(added_by)));
-    let Some(AddedObject::Drawn {
+    let added = object
+        .added_by
+        .and_then(|added_by| edits.added.get_mut(super::index(added_by)));
+    if let Some(AddedObject::Drawn {
         shape: DrawnShape::Polyline { points_mm, closed },
         ..
-    }) = shape
-    else {
-        return Err(UnderlayObjectError::NotALine(object_id));
+    }) = added
+    {
+        move_points(points_mm, *closed, object_id, edit)?;
+        return Ok(with_edits(underlay, edits));
+    }
+    // A polyline of the drawing: its corners are the points it draws, the first repeated
+    // at the end when it is closed.
+    let not_one = || UnderlayObjectError::NotALine(object_id);
+    if object.detail != ObjectDetail::Corners {
+        return Err(not_one());
+    }
+    let [run] = index.own_polylines(object_id)[..] else {
+        return Err(not_one());
     };
+    let closed = run.len() >= 4 && run.first() == run.last();
+    let mut corners = run[..run.len() - usize::from(closed)].to_vec();
+    move_points(&mut corners, closed, object_id, edit)?;
+    if closed {
+        corners.push(corners[0]);
+    }
+    let of = match object.added_by {
+        Some(added_by) => edits.added.get(super::index(added_by)),
+        None => None,
+    }
+    .map_or(Some(object_id), AddedObject::copy_of)
+    .ok_or_else(not_one)?;
+    let now = AddedObject::Reshaped {
+        of,
+        points_mm: corners,
+    };
+    match object.added_by {
+        Some(added_by) => edits.added[super::index(added_by)] = now,
+        None => edits.place_read(object_id, &now),
+    }
+    Ok(with_edits(underlay, edits))
+}
+
+/// Moves the corner or side `edit` names of the polyline through `points_mm`, `closed`
+/// when its last corner joins its first; refused when a side would be left of no length.
+fn move_points(
+    points_mm: &mut [[f64; 2]],
+    closed: bool,
+    object_id: u32,
+    edit: LineEdit,
+) -> Result<(), UnderlayObjectError> {
     let count = points_mm.len();
     let distance = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
     let nearest = |at: [f64; 2], points: &mut dyn Iterator<Item = [f64; 2]>| {
@@ -229,8 +278,8 @@ fn move_corners(
             vec![corner]
         }
         LineEdit::MoveSide { side_mm, by_mm } => {
-            let sides = if *closed { count } else { count - 1 };
-            let points = points_mm.clone();
+            let sides = if closed { count } else { count - 1 };
+            let points = points_mm.to_vec();
             let side = nearest(
                 side_mm,
                 &mut (0..sides).map(|side| {
@@ -248,7 +297,6 @@ fn move_corners(
         _ => return Err(UnderlayObjectError::NotALine(object_id)),
     };
     // A corner that falls on a corner next to it would leave a side of no length.
-    let closed = *closed;
     let apart = |at: usize, next: usize| distance(points_mm[at], points_mm[next]) > ROUNDING;
     let sides_kept = moved.iter().all(|&at| {
         (closed || at > 0)
@@ -261,7 +309,7 @@ fn move_corners(
     if !sides_kept || points_mm.iter().flatten().any(|v| !v.is_finite()) {
         return Err(UnderlayObjectError::InvalidDistance);
     }
-    Ok(with_edits(underlay, edits))
+    Ok(())
 }
 
 /// Where `point` lies along a → b: 0 at a, 1 at b.

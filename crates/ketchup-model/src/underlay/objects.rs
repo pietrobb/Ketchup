@@ -157,6 +157,11 @@ pub enum ObjectDetail {
         solid: bool,
         rings: Vec<Vec<[f64; 2]>>,
     },
+    /// A polyline of straight sides read from an LWPOLYLINE seen from above: the points it
+    /// draws are its vertices, in order, the first repeated at the end when it is closed.
+    /// Its corners can be moved one by one (Peťo 2026-12-08, bod 5), and a corner moved is
+    /// written back as its vertex.
+    Corners,
 }
 
 impl ObjectDetail {
@@ -165,6 +170,7 @@ impl ObjectDetail {
     pub fn transformed(&self, map: &Affine) -> Self {
         match self {
             Self::None => Self::None,
+            Self::Corners => Self::Corners,
             Self::Insert {
                 block,
                 transform,
@@ -208,7 +214,7 @@ impl ObjectDetail {
     /// Whether every number it holds is finite.
     fn is_finite(&self) -> bool {
         match self {
-            Self::None => true,
+            Self::None | Self::Corners => true,
             Self::Insert { transform, .. } => {
                 transform.iter().flatten().all(|value| value.is_finite())
             }
@@ -588,6 +594,7 @@ fn encode_detail(detail: &ObjectDetail, bytes: &mut Vec<u8>) {
                 }
             }
         }
+        ObjectDetail::Corners => bytes.push(4),
     }
 }
 
@@ -649,6 +656,7 @@ fn decode_detail(reader: &mut Reader<'_>) -> Result<ObjectDetail, UnderlayLinesE
                 rings,
             }
         }
+        4 => ObjectDetail::Corners,
         _ => return Err(UnderlayLinesError::InvalidObject),
     })
 }

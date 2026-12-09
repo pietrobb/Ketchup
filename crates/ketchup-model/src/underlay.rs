@@ -217,9 +217,11 @@ fn point_bounds(mut points: impl Iterator<Item = [f64; 2]>) -> Option<[[f64; 2];
 /// (2); the styles first, and the style of each polyline and text (3); the bytes of 3
 /// deflated after their length (4, written without fills); of 3 with each layer's
 /// fills after its texts (5, written with fills and no objects); of 5 with the
-/// objects after the layers (6, written with objects); and of 6 with each style's
-/// width and font after its pattern (7, written where a style has either).
-const MAGICS: [&[u8; 8]; 7] = [
+/// objects after the layers (6, written with objects); of 6 with each style's width
+/// and font after its pattern (7, written where a style has either); and of 7 with
+/// polylines whose corners are their points ([`ObjectDetail::Corners`], 8, written where
+/// an object is one).
+const MAGICS: [&[u8; 8]; 8] = [
     b"KUNDRLY1",
     b"KUNDRLY2",
     b"KUNDRLY3",
@@ -227,6 +229,7 @@ const MAGICS: [&[u8; 8]; 7] = [
     b"KUNDRLY5",
     b"KUNDRLY6",
     b"KUNDRLY7",
+    b"KUNDRLY8",
 ];
 
 /// How many versions of the blob the released Kečup read: 0.3.0 to 0.3.3 know 1 to 6.
@@ -241,7 +244,19 @@ impl UnderlayLines {
             .iter()
             .any(|magic| blob.starts_with(*magic))
     }
+
+    /// Whether `blob` is lines in a version Kečup 0.4.0 to 0.5.x, which read versions 1
+    /// to 7, do not draw: one with polylines whose corners are their points (8).
+    #[must_use]
+    pub fn newer_than_0_5_draws(blob: &[u8]) -> bool {
+        MAGICS[VERSIONS_READ_BY_0_5..]
+            .iter()
+            .any(|magic| blob.starts_with(*magic))
+    }
 }
+
+/// How many versions of the blob Kečup 0.4.0 to 0.5.x read.
+const VERSIONS_READ_BY_0_5: usize = 7;
 
 /// The deflate level of a written blob: the default, which keeps a 12 MB drawing to a
 /// third of its bytes in about a third of a second.
@@ -618,9 +633,16 @@ impl UnderlayLines {
         Ok(Self::deflate(version, &body))
     }
 
-    /// The oldest version that holds the lines (4 to 7), and its body.
+    /// The oldest version that holds the lines (4 to 8), and its body.
     fn encode_whole_body(&self) -> (usize, Vec<u8>) {
-        let version = if self.styles.iter().any(LineStyle::needs_width_and_font) {
+        let version = if self
+            .objects
+            .objects
+            .iter()
+            .any(|object| object.detail == ObjectDetail::Corners)
+        {
+            8
+        } else if self.styles.iter().any(LineStyle::needs_width_and_font) {
             7
         } else if !self.objects.is_empty() {
             6
@@ -726,7 +748,8 @@ impl UnderlayLines {
         }
         let body = inflate_exactly(deflated, length)?;
         // Version 4 deflates the body of 3; 5 that of 3 with fills; 6 that of 5 with
-        // objects; 7 that of 6 with the styles' widths and fonts.
+        // objects; 7 that of 6 with the styles' widths and fonts; 8 that of 7 with
+        // polylines whose corners are their points.
         Self::decode_body(if version == 4 { 3 } else { version }, &body, layers)
     }
 

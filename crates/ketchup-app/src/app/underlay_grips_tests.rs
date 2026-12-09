@@ -173,6 +173,72 @@ fn the_grips_of_a_picked_polyline_move_a_corner_or_a_side() {
     );
 }
 
+/// A rectangle read from the drawing, an LWPOLYLINE, has the grips of one drawn in Kečup,
+/// and its corner and side move it as they move that one; it stays the drawing's entity.
+#[test]
+fn the_grips_of_a_picked_polyline_of_the_drawing_move_a_corner_or_a_side() {
+    let mut harness = shell_of(imported_alone_with(concat!(
+        "0\nLWPOLYLINE\n8\naxes\n90\n4\n70\n1\n",
+        "10\n270\n20\n160\n10\n350\n20\n160\n10\n350\n20\n230\n10\n270\n20\n230\n",
+    )));
+    click(&mut harness, Vec3::new(310.0, 160.0, 0.0));
+    settle(&mut harness);
+    assert_eq!(
+        corners_and_sides(&harness),
+        [
+            vec![
+                [270.0, 160.0],
+                [270.0, 230.0],
+                [350.0, 160.0],
+                [350.0, 230.0]
+            ],
+            vec![
+                [270.0, 195.0],
+                [310.0, 160.0],
+                [310.0, 230.0],
+                [350.0, 195.0]
+            ],
+        ]
+    );
+    let undo = harness.state().undo_step_count();
+
+    // Its top right corner onto the end of the upper axis; the other corners stay.
+    drag(
+        &mut harness,
+        Vec3::new(350.0, 230.0, 0.0),
+        Vec3::new(240.0, 120.0, 0.0),
+    );
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    assert_eq!(
+        corners_and_sides(&harness)[0],
+        vec![
+            [240.0, 120.0],
+            [270.0, 160.0],
+            [270.0, 230.0],
+            [350.0, 160.0]
+        ]
+    );
+
+    // The middle of its bottom side onto the end of the wall.
+    drag(
+        &mut harness,
+        Vec3::new(310.0, 160.0, 0.0),
+        Vec3::new(240.0, 20.0, 0.0),
+    );
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 2, "{}", app.digest);
+    assert_eq!(
+        corners_and_sides(&harness)[0],
+        vec![[200.0, 20.0], [240.0, 120.0], [270.0, 230.0], [280.0, 20.0]]
+    );
+    // Still the drawing's own polyline, with its corners where they are now; nothing added.
+    let snapshot = app.document.current();
+    let edits = &snapshot.underlays().next().unwrap().edits;
+    assert_eq!(edits.reshaped_objects.len(), 1);
+    assert!(edits.added.is_empty());
+}
+
 #[test]
 fn the_grips_of_a_picked_circle_give_it_a_radius_or_move_it() {
     // A circle of radius 40 about (340, 120), right of where the upper axis ends.

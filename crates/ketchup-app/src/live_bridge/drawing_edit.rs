@@ -453,6 +453,7 @@ impl LiveBridge {
             "removed": edits.removed_objects.len(),
             "moved": edits.moved_objects.len(),
             "stretched": edits.stretched_objects.len(),
+            "reshaped": edits.reshaped_objects.len(),
             "added": edits.added.len(),
         });
         let id = underlay.id;

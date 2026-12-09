@@ -270,7 +270,7 @@ fn object_row(
                 json!(even_odd_area(rings) * place.area_scale() / 1e6),
             );
         }
-        ObjectDetail::None => {}
+        ObjectDetail::None | ObjectDetail::Corners => {}
     }
     row
 }
@@ -344,7 +344,7 @@ fn object_detail(
                 rings.iter().map(|ring| take(ring)).collect::<Value>(),
             );
         }
-        ObjectDetail::None => {}
+        ObjectDetail::None | ObjectDetail::Corners => {}
     }
     fields.insert(
         "texts".into(),

@@ -79,7 +79,9 @@ REVIEWED = {
     },
     "v0.3.0": {
         # CD-61: `format_of` writes a document with a stretched line as 107.
-        "AddedObject": {"Stretched"},
+        # Peto 2026-12-08 bod 5: `format_of` writes one with a polyline whose corners were
+        # moved by their grips as 125.
+        "AddedObject": {"Stretched", "Reshaped"},
         # The program worker's answer to a drawing export, never part of a document;
         # ChangedInFile and DeletedInFile too (review 2026-11-04 r19 CD-163 and P3), and
         # Several, every refusal of one export at once (review 2026-11-06 DXF P3), and
@@ -99,6 +101,7 @@ REVIEWED = {
         "ExactBRepOperation": {"BoundarySurface", "SurfaceBlend", "SurfaceControlPoint"},
     },
     "v0.3.1": {
+        "AddedObject": {"Reshaped"},
         "DxfEditRefusal": {
             "ChangedInFile", "DeletedInFile", "Several", "TextTooLong", "DrawnTextTooLong",
             "DrawnHatchInDxf12",
@@ -110,6 +113,7 @@ REVIEWED = {
         "ExactBRepOperation": {"BoundarySurface", "SurfaceBlend", "SurfaceControlPoint"},
     },
     "v0.3.2": {
+        "AddedObject": {"Reshaped"},
         "DxfEditRefusal": {
             "ChangedInFile", "DeletedInFile", "Several", "TextTooLong", "DrawnTextTooLong",
             "DrawnHatchInDxf12",
@@ -121,6 +125,7 @@ REVIEWED = {
         "ExactBRepOperation": {"BoundarySurface", "SurfaceBlend", "SurfaceControlPoint"},
     },
     "v0.3.3": {
+        "AddedObject": {"Reshaped"},
         # Style comes only from comparing two revisions of a drawing, an answer never kept in
         # a document; an edit's `DxfEditRefusal::ChangedInFile` never carries it (review
         # 2026-11-10 og:R1110-UL-400).
@@ -130,8 +135,8 @@ REVIEWED = {
         "SurfaceBodySpec": {"Boundary", "Blend", "ControlPoint"},
         "ExactBRepOperation": {"BoundarySurface", "SurfaceBlend", "SurfaceControlPoint"},
     },
-    "v0.4.0": {},
-    "v0.5.0": {},
+    "v0.4.0": {"AddedObject": {"Reshaped"}},
+    "v0.5.0": {"AddedObject": {"Reshaped"}},
 }
 
 # Structs kept as JSON in container extensions and read without `deny_unknown_fields`: a

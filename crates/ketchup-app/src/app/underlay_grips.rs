@@ -2,15 +2,17 @@
 //! alone shows green points at its ends and middle. Dragging an end grip takes that end
 //! where it is let go, the other end staying; dragging the middle grip moves the whole
 //! line. A circle shows its centre, which moves it, and its four quadrant points, which
-//! give it the radius to where they are let go. A polyline drawn in Kečup shows its corners,
-//! each moving that corner, and the middles of its sides, each moving that side. Each is one
-//! Undo step; the point let go on snaps as a click does.
+//! give it the radius to where they are let go. A polyline drawn in Kečup, or one of the
+//! drawing of straight sides (an LWPOLYLINE, a rectangle), shows its corners, each moving
+//! that corner, and the middles of its sides, each moving that side. Each is one Undo
+//! step; the point let go on snaps as a click does.
 
 use crate::*;
 use ketchup_geometry::linalg::circumcenter;
 use ketchup_model::underlay::drawn::{AddedObject, DrawnShape, similarity};
 use ketchup_model::underlay::line_edit::LineEdit;
 use ketchup_model::underlay::object_query::ObjectIndex;
+use ketchup_model::underlay::objects::ObjectDetail;
 use ketchup_model::underlay::{Underlay, UnderlayId};
 
 /// How near a grip, in screen points, a press takes it.
@@ -29,13 +31,13 @@ pub(crate) enum UnderlayGrip {
         at: [f64; 2],
         center: [f64; 2],
     },
-    /// Corner `index` of a polyline drawn in Kečup: it moves that corner.
+    /// Corner `index` of a polyline: it moves that corner.
     Corner {
         at: [f64; 2],
         index: usize,
     },
-    /// The middle of side `index` of a polyline drawn in Kečup, from corner `index` to the
-    /// next: it moves that side.
+    /// The middle of side `index` of a polyline, from corner `index` to the next: it moves
+    /// that side.
     Side {
         at: [f64; 2],
         index: usize,
@@ -141,6 +143,13 @@ impl KetchupApp {
         let [run] = &runs[..] else {
             return None;
         };
+        // A polyline of the drawing whose points are its corners: closed, it draws its
+        // first corner again at its end.
+        if found.detail == ObjectDetail::Corners && run.len() > 2 {
+            let closed = run.len() >= 4 && run.first() == run.last();
+            let corners = &run[..run.len() - usize::from(closed)];
+            return Some((id, object, polyline_grips(corners, closed)));
+        }
         let kind = found.kind.name();
         let grips = match run[..] {
             [a, b] => vec![

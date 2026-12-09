@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use super::{
     CONTAINER_MAGIC, CONTAINER_SCHEMA, ENTRY_LIMIT_OF_0_2_0, LARGE_CONTAINER_SCHEMA,
-    MAX_CONTAINER_ENTRIES, NEWER_EXTENSION_CONTAINER_SCHEMA, PersistenceError, Reader, push_string,
+    MAX_CONTAINER_ENTRIES, NEWER_EXTENSION_CONTAINER_SCHEMA, PersistenceError, Reader,
+    UNDERLAY_CORNERS_CONTAINER_SCHEMA, push_string,
     push_u8, push_u16, push_u32, push_u64, u32_count, u64_len, validate_container_path,
 };
 
@@ -34,7 +35,14 @@ impl EntryFlag {
         match byte {
             0 => Ok(Self::Optional),
             1 => Ok(Self::Required),
-            2 if schema == NEWER_EXTENSION_CONTAINER_SCHEMA => Ok(Self::LostByReleasedReaders),
+            2 if [
+                NEWER_EXTENSION_CONTAINER_SCHEMA,
+                UNDERLAY_CORNERS_CONTAINER_SCHEMA,
+            ]
+            .contains(&schema) =>
+            {
+                Ok(Self::LostByReleasedReaders)
+            }
             value => Err(PersistenceError::InvalidBoolean(value)),
         }
     }
@@ -80,9 +88,15 @@ pub(super) fn encode_container(
     let newer = entries
         .values()
         .any(|(flag, _)| *flag == EntryFlag::LostByReleasedReaders);
+    let past_0_5 = entries.values().any(|(flag, bytes)| {
+        *flag == EntryFlag::LostByReleasedReaders
+            && crate::underlay::UnderlayLines::newer_than_0_5_draws(bytes.as_ref())
+    });
     push_u16(
         &mut encoded,
-        if newer {
+        if past_0_5 {
+            UNDERLAY_CORNERS_CONTAINER_SCHEMA
+        } else if newer {
             NEWER_EXTENSION_CONTAINER_SCHEMA
         } else if large {
             LARGE_CONTAINER_SCHEMA
@@ -144,6 +158,7 @@ pub(super) fn container_directory(
         CONTAINER_SCHEMA,
         LARGE_CONTAINER_SCHEMA,
         NEWER_EXTENSION_CONTAINER_SCHEMA,
+        UNDERLAY_CORNERS_CONTAINER_SCHEMA,
     ]
     .contains(&schema)
     {
