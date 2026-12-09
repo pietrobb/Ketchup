@@ -2,11 +2,13 @@
 //! 2026-12-08, bod 5): an end grip takes that end where it is let go, the other staying;
 //! the middle grip moves the whole line; each is one Undo step, and a click on a grip
 //! changes nothing.
+use super::underlay_edit::FindRegions;
 use super::underlay_grips::UnderlayGrip;
 use super::underlay_snapping_tests::imported_alone_with;
 use super::underlay_transform_tests::{click, point, shell_of};
 use crate::*;
 use egui_kittest::Harness;
+use ketchup_model::underlay::drawn::DrawnShape;
 
 fn drag(harness: &mut Harness<'_, KetchupApp>, from: Vec3, to: Vec3) {
     let start = point(harness, from);
@@ -49,7 +51,7 @@ fn grips(harness: &Harness<'_, KetchupApp>) -> (Vec<[f64; 2]>, Option<[f64; 2]>)
         .iter()
         .filter_map(|grip| match grip {
             UnderlayGrip::End(at) | UnderlayGrip::Radius { at, .. } => Some(round(*at)),
-            UnderlayGrip::Middle(_) => None,
+            _ => None,
         })
         .collect::<Vec<_>>();
     ends.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
@@ -58,6 +60,117 @@ fn grips(harness: &Harness<'_, KetchupApp>) -> (Vec<[f64; 2]>, Option<[f64; 2]>)
         _ => None,
     });
     (ends, middle)
+}
+
+/// The corner grips and the side grips shown, each sorted.
+fn corners_and_sides(harness: &Harness<'_, KetchupApp>) -> [Vec<[f64; 2]>; 2] {
+    let Some((_, _, grips)) = harness.state().underlay_grips() else {
+        return [Vec::new(), Vec::new()];
+    };
+    let round = |[x, y]: [f64; 2]| [(x * 1e6).round() / 1e6, (y * 1e6).round() / 1e6];
+    let sorted = |corner: bool| {
+        let mut points = grips
+            .iter()
+            .filter_map(|grip| match grip {
+                UnderlayGrip::Corner { at, .. } if corner => Some(round(*at)),
+                UnderlayGrip::Side { at, .. } if !corner => Some(round(*at)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        points.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+        points
+    };
+    [sorted(true), sorted(false)]
+}
+
+#[test]
+fn the_grips_of_a_picked_polyline_move_a_corner_or_a_side() {
+    let mut harness = shell_of(imported_alone_with(""));
+    let app = harness.state_mut();
+    let underlay = app.document.current().underlays().next().unwrap().id;
+    let rectangle = DrawnShape::Polyline {
+        points_mm: vec![
+            [270.0, 160.0],
+            [350.0, 160.0],
+            [350.0, 230.0],
+            [270.0, 230.0],
+        ],
+        closed: true,
+    };
+    app.draw_into_underlay(underlay, "axes", vec![rectangle], FindRegions::Here)
+        .unwrap();
+    settle(&mut harness);
+
+    // The rectangle, picked alone, shows its four corners and the middles of its sides.
+    click(&mut harness, Vec3::new(310.0, 160.0, 0.0));
+    settle(&mut harness);
+    assert_eq!(
+        corners_and_sides(&harness),
+        [
+            vec![
+                [270.0, 160.0],
+                [270.0, 230.0],
+                [350.0, 160.0],
+                [350.0, 230.0]
+            ],
+            vec![
+                [270.0, 195.0],
+                [310.0, 160.0],
+                [310.0, 230.0],
+                [350.0, 195.0]
+            ],
+        ]
+    );
+    let undo = harness.state().undo_step_count();
+
+    // Its top right corner onto the end of the upper axis; the other corners stay.
+    drag(
+        &mut harness,
+        Vec3::new(350.0, 230.0, 0.0),
+        Vec3::new(240.0, 120.0, 0.0),
+    );
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    assert_eq!(
+        corners_and_sides(&harness)[0],
+        vec![
+            [240.0, 120.0],
+            [270.0, 160.0],
+            [270.0, 230.0],
+            [350.0, 160.0]
+        ]
+    );
+
+    // That corner onto the corner next to it would leave a side of no length: refused.
+    drag(
+        &mut harness,
+        Vec3::new(240.0, 120.0, 0.0),
+        Vec3::new(350.0, 160.0, 0.0),
+    );
+    assert_eq!(harness.state().undo_step_count(), undo + 1);
+    assert_eq!(
+        corners_and_sides(&harness)[0],
+        vec![
+            [240.0, 120.0],
+            [270.0, 160.0],
+            [270.0, 230.0],
+            [350.0, 160.0]
+        ]
+    );
+
+    // The middle of its bottom side onto the end of the wall: both its corners move by as
+    // much, the side keeps its length.
+    drag(
+        &mut harness,
+        Vec3::new(310.0, 160.0, 0.0),
+        Vec3::new(240.0, 20.0, 0.0),
+    );
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 2, "{}", app.digest);
+    assert_eq!(
+        corners_and_sides(&harness)[0],
+        vec![[200.0, 20.0], [240.0, 120.0], [270.0, 230.0], [280.0, 20.0]]
+    );
 }
 
 #[test]
