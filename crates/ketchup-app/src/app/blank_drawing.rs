@@ -24,16 +24,18 @@ pub(crate) fn blank_dxf_path() -> PathBuf {
         .join("blank-drawing-r2000.dxf")
 }
 
-/// Writes [`BLANK_DXF`] to [`blank_dxf_path`] unless it is already there.
+/// Writes [`BLANK_DXF`] to [`blank_dxf_path`] unless it is already there: in a folder of
+/// the user's only, not through a link in its place, as the temporary folder may be shared.
 pub(crate) fn write_blank_dxf() -> std::io::Result<()> {
     let path = blank_dxf_path();
     if std::fs::read(&path).ok().as_deref() == Some(BLANK_DXF) {
         return Ok(());
     }
     if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory)?;
+        ketchup_user_files::create_private_folder(directory)?;
     }
-    std::fs::write(&path, BLANK_DXF)
+    let mut file = ketchup_user_files::side_file(&path, true)?;
+    std::io::Write::write_all(&mut file, BLANK_DXF)
 }
 
 /// The layers and lines of a drawing of its own as made: layer "0" and nothing on it.

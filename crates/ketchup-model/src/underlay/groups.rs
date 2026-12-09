@@ -27,9 +27,8 @@ impl UnderlayLines {
     /// GROUPs of a drawing of Peťo's.
     pub fn set_read_groups(&mut self, groups: &[(u64, Vec<u64>)]) {
         let mut by_handle = BTreeMap::new();
-        for (id, object) in self.objects.objects.iter().enumerate() {
+        for (id, object) in (0u32..).zip(&self.objects.objects) {
             if object.parent.is_none() && object.added_by.is_none() && object.handle != 0 {
-                let id = u32::try_from(id).expect("an underlay count fits the blob's u32");
                 by_handle.entry(object.handle).or_insert(id);
             }
         }
@@ -70,8 +69,9 @@ pub(super) fn decode_read_groups(
 ) -> Result<Vec<ReadGroup>, UnderlayLinesError> {
     let mut groups = Vec::new();
     for _ in 0..reader.count()? {
-        let handle = reader.take(1, 8)?;
-        let handle = u64::from_le_bytes(handle.try_into().expect("8 bytes taken"));
+        let mut handle = [0; 8];
+        handle.copy_from_slice(reader.take(1, 8)?);
+        let handle = u64::from_le_bytes(handle);
         let count = reader.count()?;
         let members: Vec<u32> = reader
             .take(count, 4)?
