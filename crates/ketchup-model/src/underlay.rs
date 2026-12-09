@@ -11,6 +11,7 @@
 //! lines. What the lines are — the entities, inserts, dimensions and hatches of the
 //! drawing — its objects say ([`objects::UnderlayObjects`]).
 
+pub mod by_layer;
 pub mod colors;
 pub mod drawn;
 pub mod drawn_style;
@@ -242,8 +243,10 @@ fn point_bounds(mut points: impl Iterator<Item = [f64; 2]>) -> Option<[[f64; 2];
 /// an object is one); and of 8 with the groups the drawing names after the objects
 /// ([`groups::ReadGroup`], 9, written where it names one); and of 9 with how long a
 /// linetype's pattern unit draws after the groups ([`UnderlayLines::pattern_unit_mm`], 10
-/// as `KUNDRLYA`, written where that is not 1 mm).
-const MAGICS: [&[u8; 8]; 10] = [
+/// as `KUNDRLYA`, written where that is not 1 mm); and of 10 with that unit always, 1 mm
+/// too, and what the objects take from their layers after it ([`by_layer`], 11 as
+/// `KUNDRLYB`, written where that is known).
+const MAGICS: [&[u8; 8]; 11] = [
     b"KUNDRLY1",
     b"KUNDRLY2",
     b"KUNDRLY3",
@@ -254,6 +257,7 @@ const MAGICS: [&[u8; 8]; 10] = [
     b"KUNDRLY8",
     b"KUNDRLY9",
     b"KUNDRLYA",
+    b"KUNDRLYB",
 ];
 
 /// How many versions of the blob the released Kečup read: 0.3.0 to 0.3.3 know 1 to 6.
@@ -658,9 +662,11 @@ impl UnderlayLines {
         Ok(Self::deflate(version, &body))
     }
 
-    /// The oldest version that holds the lines (4 to 10), and its body.
+    /// The oldest version that holds the lines (4 to 11), and its body.
     fn encode_whole_body(&self) -> (usize, Vec<u8>) {
-        let version = if self.pattern_unit_mm.is_some() {
+        let version = if self.objects.knows_by_layer() {
+            11
+        } else if self.pattern_unit_mm.is_some() {
             10
         } else if !self.objects.groups.is_empty() {
             9
@@ -687,7 +693,10 @@ impl UnderlayLines {
         if version >= 9 {
             groups::encode_read_groups(&self.objects.groups, &mut body);
         }
-        if let Some(unit) = self.pattern_unit_mm.filter(|_| version >= 10) {
+        if version >= 11 {
+            body.extend_from_slice(&self.pattern_unit_mm().to_le_bytes());
+            by_layer::encode(&self.objects, &mut body);
+        } else if let Some(unit) = self.pattern_unit_mm.filter(|_| version >= 10) {
             body.extend_from_slice(&unit.to_le_bytes());
         }
         (version, body)
@@ -785,7 +794,8 @@ impl UnderlayLines {
         // Version 4 deflates the body of 3; 5 that of 3 with fills; 6 that of 5 with
         // objects; 7 that of 6 with the styles' widths and fonts; 8 that of 7 with
         // polylines whose corners are their points; 9 that of 8 with the drawing's groups;
-        // 10 that of 9 with the length of a linetype's pattern unit.
+        // 10 that of 9 with the length of a linetype's pattern unit; 11 that of 10 with
+        // that length always and what is ByLayer.
         Self::decode_body(if version == 4 { 3 } else { version }, &body, layers)
     }
 
@@ -878,7 +888,7 @@ impl UnderlayLines {
                 fills,
             });
         }
-        let objects = if version >= 6 {
+        let mut objects = if version >= 6 {
             let sizes = layers
                 .iter()
                 .map(|layer| [layer.points_mm.len(), layer.texts.len(), layer.fills.len()])
@@ -893,13 +903,19 @@ impl UnderlayLines {
         };
         let pattern_unit_mm = if version >= 10 {
             let unit = f64_at(reader.take(1, 8)?);
-            if !is_pattern_unit(unit) {
+            if version >= 11 && unit == 1.0 {
+                None
+            } else if is_pattern_unit(unit) {
+                Some(unit)
+            } else {
                 return Err(UnderlayLinesError::InvalidStyle);
             }
-            Some(unit)
         } else {
             None
         };
+        if version >= 11 {
+            by_layer::decode(&mut reader, &mut objects)?;
+        }
         if !reader.0.is_empty() {
             return Err(UnderlayLinesError::TrailingBytes);
         }

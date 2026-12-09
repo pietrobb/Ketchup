@@ -1,14 +1,17 @@
 //! The color, linetype and lineweight an object of an underlay's drawing is drawn with,
 //! told as a drawing names them: what the Properties card shows of an object not changed
 //! in Kečup, and what the brush gives from one (capability review 2026-12-09, run 1450).
-//! The lines keep what the drawing resolved, not where it came from: an object ByLayer
-//! tells its layer's value.
+//! What the object takes from its layer as it was read is told ByLayer
+//! ([`super::by_layer`], run 1452), so the brush gives ByLayer; in a blob before version
+//! 11, which does not say it, the layer's value.
 
 use super::UnderlayLines;
+use super::by_layer::{COLOR, LINETYPE, WEIGHT};
 use super::colors::ObjectColor;
-use super::linetypes::{CONTINUOUS, Linetype};
+use super::linetypes::{BY_LAYER as LINETYPE_BY_LAYER, CONTINUOUS, Linetype};
 use super::object_query::ObjectIndex;
 use super::style::LineStyle;
+use super::weights::BY_LAYER as WEIGHT_BY_LAYER;
 use crate::tolerance::ROUNDING;
 
 /// How an object is drawn, as a drawing names it.
@@ -19,7 +22,7 @@ pub struct DrawnStyle {
     /// The linetype whose pattern it is drawn with at linetype scale 1, [`CONTINUOUS`]
     /// without dashes; `None` for a pattern none of the linetypes known draws so.
     pub linetype: Option<String>,
-    /// In hundredths of a millimetre.
+    /// In hundredths of a millimetre, or [`WEIGHT_BY_LAYER`].
     pub weight: i16,
 }
 
@@ -57,7 +60,9 @@ impl DrawnStyle {
 }
 
 /// How object `id` of `index`, built on `lines`, is drawn: as the polylines it draws
-/// itself, `None` when it draws none or they are drawn differently.
+/// itself, `None` when it draws none or they are drawn differently; what it was read
+/// taking from its layer is told ByLayer ([`ObjectColor::ByLayer`], [`LINETYPE_BY_LAYER`],
+/// [`WEIGHT_BY_LAYER`]), as a change made in Kečup is told before it.
 #[must_use]
 pub fn drawn_style<'a>(
     lines: &UnderlayLines,
@@ -67,7 +72,18 @@ pub fn drawn_style<'a>(
 ) -> Option<DrawnStyle> {
     let mut styles = index.own_polyline_styles(id).into_iter();
     let first = lines.style(styles.next()?);
-    styles
+    let mut drawn = styles
         .all(|style| lines.style(style) == first)
-        .then(|| DrawnStyle::of(first, lines.pattern_unit_mm(), known))
+        .then(|| DrawnStyle::of(first, lines.pattern_unit_mm(), known))?;
+    let by_layer = lines.objects().read_by_layer(id);
+    if by_layer & COLOR != 0 {
+        drawn.color = ObjectColor::ByLayer;
+    }
+    if by_layer & LINETYPE != 0 {
+        drawn.linetype = Some(LINETYPE_BY_LAYER.to_owned());
+    }
+    if by_layer & WEIGHT != 0 {
+        drawn.weight = WEIGHT_BY_LAYER;
+    }
+    Some(drawn)
 }

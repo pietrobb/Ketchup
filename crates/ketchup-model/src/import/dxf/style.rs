@@ -163,6 +163,20 @@ impl EntityStyle {
         }
     }
 
+    /// Which of its color, linetype and lineweight it takes from the layer it is on
+    /// ([`crate::underlay::by_layer`]): ByLayer, or a value that names none, drawn so.
+    pub(super) fn by_layer(&self) -> u8 {
+        use crate::underlay::by_layer::{COLOR, LINETYPE, WEIGHT};
+        fn of<T>(named: &Named<T>, flag: u8) -> u8 {
+            if matches!(named, Named::ByLayer | Named::Unknown(_)) {
+                flag
+            } else {
+                0
+            }
+        }
+        of(&self.color, COLOR) | of(&self.linetype, LINETYPE) | of(&self.weight, WEIGHT)
+    }
+
     /// Its style where an insert on `layer` places the block it belongs to: an insert on
     /// layer 0 of that block is on `layer` there, and so is what took its layer's style.
     pub(super) fn placed_on(&self, layer: &str) -> Self {
@@ -352,6 +366,34 @@ impl DrawingStyles {
     /// the millimetres of a drawing unit.
     pub(super) fn pattern_unit_mm(&self) -> f64 {
         self.pattern_scale
+    }
+
+    /// How layer `layer` draws what takes its style ByLayer, as [`Self::line_style`] draws
+    /// it; `None` for a layer the drawing does not define.
+    pub(super) fn layer_style(&self, layer: &str) -> Option<LineStyle> {
+        let own = self.layers.get(&layer.to_ascii_uppercase())?;
+        // Continuous, undefined or dots only, it is drawn without dashes.
+        let mut pattern_mm = Vec::new();
+        if let Some(linetype) = self.linetypes.get(&own.linetype)
+            && own.linetype != "CONTINUOUS"
+            && linetype.pattern.iter().any(|length| *length != 0.0)
+        {
+            pattern_mm = (linetype.pattern.iter())
+                .map(|length| length * self.pattern_scale)
+                .collect();
+        }
+        Some(LineStyle {
+            color: own.color,
+            weight_hmm: u16::try_from(if own.weight < 0 {
+                self.default_weight
+            } else {
+                own.weight
+            })
+            .unwrap_or(0),
+            pattern_mm,
+            width_mm: 0.0,
+            font: String::new(),
+        })
     }
 
     /// How an entity of `style` on `layer` is drawn; a linetype it cannot draw as asked is

@@ -3,8 +3,9 @@
 //! them, drawn in them, and written back as their groups 62 and 420. Texts, dimensions,
 //! fills and inserts keep theirs.
 //!
-//! ByLayer is written as such; drawn, an object set ByLayer keeps the color it was read
-//! with, as the layers' own colors are not kept with the lines.
+//! ByLayer is written as such; drawn, an object set ByLayer takes its layer's color
+//! ([`super::by_layer`]), or keeps the one it was read with where the lines do not keep
+//! the layers' (a blob before version 11).
 
 use std::collections::BTreeMap;
 

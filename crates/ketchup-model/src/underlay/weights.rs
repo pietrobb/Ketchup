@@ -3,8 +3,9 @@
 //! 370 names them, drawn with them, and written back as their 370. Texts, dimensions,
 //! fills and inserts keep theirs.
 //!
-//! ByLayer is written as such; drawn, an object set ByLayer keeps the weight it was read
-//! with, as the layers' own weights are not kept with the lines.
+//! ByLayer is written as such; drawn, an object set ByLayer takes its layer's weight
+//! ([`super::by_layer`]), or keeps the one it was read with where the lines do not keep
+//! the layers' (a blob before version 11).
 
 use std::collections::{BTreeMap, BTreeSet};
 

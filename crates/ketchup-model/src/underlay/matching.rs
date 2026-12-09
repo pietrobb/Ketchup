@@ -1,8 +1,9 @@
 //! The brush (Štetec, Peťo 2026-12-08, bod 16): objects of an underlay's drawing take the
 //! layer, color, linetype and lineweight of one of its objects, the source, as the
 //! Properties card shows them. A color, linetype or lineweight the source has as it was
-//! read is given as it is drawn ([`super::drawn_style`]) to a target drawn otherwise; a
-//! pattern no linetype known draws is not given. An insert or dimension keeps its layer,
+//! read is given as it is drawn ([`super::drawn_style`]) to a target that has another,
+//! ByLayer where the source takes it from its layer, so the target then follows its
+//! layer too (run 1452); a pattern no linetype known draws is not given. An insert or dimension keeps its layer,
 //! and only a line, arc, circle or polyline takes a color, linetype or lineweight here.
 
 use super::drawn_style::drawn_style;
@@ -58,30 +59,38 @@ pub fn plan_underlay_match(
         if !(styled && takes_lineweight(object)) {
             continue;
         }
-        // What the source was given in Kečup, else what it is drawn with where the target
-        // is drawn otherwise.
+        // What the source was given in Kečup, else what it was read with (ByLayer where it
+        // takes it from its layer) where the target has otherwise, as given or read.
         let target_drawn = drawn(target);
         let target_drawn = target_drawn.as_ref();
+        let target_color =
+            (before.colored_objects.get(&target).copied()).or_else(|| Some(target_drawn?.color));
         if let Some(color) = before.colored_objects.get(&source) {
             edits.colored_objects.insert(target, *color);
         } else if let Some(drawn) = &source_drawn
-            && target_drawn.map(|target| target.color) != Some(drawn.color)
+            && target_color != Some(drawn.color)
         {
             edits.colored_objects.insert(target, drawn.color);
         }
+        let target_weight =
+            (before.weighted_objects.get(&target).copied()).or_else(|| Some(target_drawn?.weight));
         if let Some(weight) = before.weighted_objects.get(&source) {
             edits.weighted_objects.insert(target, *weight);
         } else if let Some(drawn) = &source_drawn
             && is_lineweight(drawn.weight)
-            && target_drawn.map(|target| target.weight) != Some(drawn.weight)
+            && target_weight != Some(drawn.weight)
         {
             edits.weighted_objects.insert(target, drawn.weight);
         }
+        let target_linetype = match before.linetyped_objects.get(&target) {
+            Some(given) => given.name.clone(),
+            None => target_drawn.and_then(|target| target.linetype.clone()),
+        };
         if let Some(linetype) = before.linetyped_objects.get(&source) {
             edits.linetyped_objects.insert(target, linetype.clone());
         } else if let Some(name) = (source_drawn.as_ref())
             .and_then(|drawn| drawn.linetype.clone())
-            .filter(|name| target_drawn.and_then(|target| target.linetype.as_ref()) != Some(name))
+            .filter(|name| target_linetype.as_ref() != Some(name))
         {
             if let Some((_, definition)) = (standard.iter())
                 .find(|(standard, _)| *standard == name && !before.linetypes.contains_key(&name))

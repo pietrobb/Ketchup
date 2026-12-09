@@ -317,6 +317,7 @@ impl UnderlayLines {
         self.reweighed(&edits.weighted_objects);
         self.relinetyped(edits);
         self.recolored(&edits.colored_objects);
+        self.by_layer_restyled(edits);
         self
     }
 

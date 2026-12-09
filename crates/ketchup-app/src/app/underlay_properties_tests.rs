@@ -10,6 +10,7 @@ use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use ketchup_model::underlay::colors::ObjectColor;
+use ketchup_model::underlay::weights::BY_LAYER;
 
 fn settle(harness: &mut Harness<'_, KetchupApp>) {
     for _ in 0..40 {
@@ -178,7 +179,8 @@ const STYLED_LINES: &str = concat!(
 );
 
 /// Before any change, the card tells the color, linetype and lineweight a line of the
-/// drawing is drawn with: its own, or its layer's where it has them ByLayer.
+/// drawing is drawn with: its own, or ByLayer where it takes them from its layer, as
+/// AutoCAD tells them (capability review run 1452).
 #[test]
 fn the_properties_card_tells_how_a_line_not_changed_is_drawn() {
     let app = KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false);
@@ -194,10 +196,16 @@ fn the_properties_card_tells_how_a_line_not_changed_is_drawn() {
             .unwrap_or_default()
     };
     let cases = [
-        (0x40, 0.0, 1, "linetype-dashed", 50),
-        (0x41, 100.0, 5, "linetype-continuous", 35),
+        (0x40, 0.0, ObjectColor::Index(1), "linetype-dashed", 50),
+        (
+            0x41,
+            100.0,
+            ObjectColor::ByLayer,
+            "linetype-by-layer",
+            BY_LAYER,
+        ),
     ];
-    for (handle, y, aci, linetype, weight) in cases {
+    for (handle, y, color, linetype, weight) in cases {
         harness.state_mut().selection.clear();
         click(&mut harness, Vec3::new(350.0, y, 0.0));
         settle(&mut harness);
@@ -209,7 +217,7 @@ fn the_properties_card_tells_how_a_line_not_changed_is_drawn() {
         assert_eq!(properties.count, 1, "{handle:x}");
         assert_eq!(
             properties.color,
-            super::underlay_properties::Shared::One(Some(ObjectColor::Index(aci))),
+            super::underlay_properties::Shared::One(Some(color)),
             "{handle:x}"
         );
         assert_eq!(
@@ -218,10 +226,7 @@ fn the_properties_card_tells_how_a_line_not_changed_is_drawn() {
         );
         let state = harness.state();
         let expected = [
-            (
-                "properties-color",
-                state.catalog.text(&format!("color-index-{aci}")),
-            ),
+            ("properties-color", state.color_label(color)),
             ("properties-linetype", state.catalog.text(linetype)),
             ("properties-lineweight", state.lineweight_label(weight)),
         ];
