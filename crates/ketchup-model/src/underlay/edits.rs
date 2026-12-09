@@ -82,6 +82,10 @@ pub struct UnderlayEdits {
     /// ([`super::layering`], Peťo 2026-12-08, bod 8). Written back as their group 8.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub layered_objects: BTreeMap<u32, String>,
+    /// Texts, read or added, by id, changed in Kečup ([`super::retext`], Peťo 2026-12-08,
+    /// bod 10): what they are now, moved, turned and scaled with them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub retexted_objects: BTreeMap<u32, super::retext::TextEdit>,
 }
 
 impl UnderlayEdits {
@@ -106,6 +110,7 @@ impl UnderlayEdits {
             && self.stretched_objects.is_empty()
             && self.reshaped_objects.is_empty()
             && self.redimensioned_objects.is_empty()
+            && self.retexted_objects.is_empty()
             && self.added.is_empty()
     }
 
@@ -150,6 +155,7 @@ impl UnderlayEdits {
             && super::linetypes::are_valid(self)
             && (self.colored_objects.values()).all(|color| color.is_valid())
             && super::layering::are_valid(self)
+            && super::retext::are_valid(self)
             && self
                 .stretched_objects
                 .keys()
@@ -364,6 +370,7 @@ impl UnderlayLines {
                 object.removed = true;
             }
         }
+        self.retexted(edits);
         self.relayered(&edits.layered_objects, layers);
         self.reweighed(&edits.weighted_objects);
         self.relinetyped(edits);
@@ -555,6 +562,11 @@ pub enum UnderlayObjectError {
     InvalidDimension,
     /// The object is not a rotated or aligned dimension, so it has no grips of one.
     NotADimension(u32),
+    /// The object is not a text, so it has no letters to change.
+    NotAText(u32),
+    /// A text without letters, with a control character other than a line break, or a
+    /// height or angle not finite, or a height not above zero.
+    InvalidText,
     /// With the copies the drawing would hold this, more than a drawing read may
     /// ([`super::edited_size`]).
     TooLarge(super::edited_size::DrawingSize),
@@ -628,6 +640,10 @@ impl std::fmt::Display for UnderlayObjectError {
             Self::NotADimension(id) => write!(
                 formatter,
                 "object {id} is not a linear dimension, so it has no dimension grips"
+            ),
+            Self::NotAText(id) => write!(formatter, "object {id} is not a text"),
+            Self::InvalidText => formatter.write_str(
+                "a text needs letters, no control character but a line break, a height above zero and a finite angle",
             ),
             Self::TooLarge(size) => write!(
                 formatter,
@@ -708,6 +724,7 @@ pub fn plan_underlay_edit_discard(
         edits.linetyped_objects.remove(object);
         edits.colored_objects.remove(object);
         edits.layered_objects.remove(object);
+        edits.retexted_objects.remove(object);
         for (added_by, added) in edits.added.iter().enumerate() {
             let first = u32::try_from(added_by)
                 .ok()
@@ -784,7 +801,7 @@ pub fn plan_underlay_object_transform(
     let mut edits = underlay.edits.clone();
     let unique = ids.iter().copied().collect::<BTreeSet<_>>();
     if copy {
-        super::weights::carry_to_copies(&mut edits, lines, &unique);
+        super::weights::carry_to_copies(&mut edits, lines, &unique, map);
     }
     for object_id in unique {
         let object = top_level(objects, object_id)?;
@@ -798,6 +815,9 @@ pub fn plan_underlay_object_transform(
             None => current_read(&edits, object_id),
         };
         let mapped = current.transformed(map);
+        if !copy && let Some(edit) = edits.retexted_objects.get_mut(&object_id) {
+            *edit = edit.transformed(map);
+        }
         if copy {
             edits.added.push(mapped);
         } else if let Some(added_by) = object.added_by {

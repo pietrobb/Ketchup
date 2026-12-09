@@ -29,6 +29,7 @@ pub mod objects;
 pub mod placement;
 pub mod raster;
 pub mod regions;
+pub mod retext;
 pub mod snap;
 pub mod style;
 pub mod text;

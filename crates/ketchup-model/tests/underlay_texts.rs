@@ -1,0 +1,239 @@
+//! Peťo 2026-12-08, bod 10: a text of an underlay's drawing, read or drawn in Kečup, given
+//! new letters, height, angle, font, bold or italic in one Undo step; drawn so, moved and
+//! copied with its change, and kept in the document.
+use ketchup_model::document::DocumentStore;
+use ketchup_model::graph::sha256_bytes;
+use ketchup_model::import::{DxfImportOptions, read_dxf_underlay};
+use ketchup_model::persistence;
+use ketchup_model::underlay::drawn::DrawnShape;
+use ketchup_model::underlay::edits::{
+    UnderlayObjectError, plan_underlay_drawing, plan_underlay_edit_discard,
+    plan_underlay_object_transform,
+};
+use ketchup_model::underlay::retext::{TextEdit, TextFont, plan_underlay_text_edit, text_edit_of};
+use ketchup_model::underlay::text::UnderlayText;
+use ketchup_model::underlay::{UnderlayId, UnderlayLines, plan_underlay};
+
+/// A line and a text 10 high on layer `walls`.
+const DRAWING: &str = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1018\n9\n$HANDSEED\n5\n100\n\
+     9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+     0\nSECTION\n2\nENTITIES\n\
+     0\nLINE\n5\n10\n100\nAcDbEntity\n8\nwalls\n100\nAcDbLine\n10\n0\n20\n0\n11\n100\n21\n0\n\
+     0\nTEXT\n5\n30\n100\nAcDbEntity\n8\nwalls\n100\nAcDbText\n10\n0\n20\n80\n40\n10\n1\nWC\n\
+     0\nENDSEC\n0\nEOF\n";
+
+fn id_of(lines: &UnderlayLines, handle: u64) -> u32 {
+    let index = (lines.objects().objects.iter())
+        .position(|object| object.parent.is_none() && object.handle == handle)
+        .unwrap();
+    u32::try_from(index).unwrap()
+}
+
+/// The texts object `id` draws.
+fn texts_of(lines: &UnderlayLines, id: u32) -> Vec<UnderlayText> {
+    let object = &lines.objects().objects[usize::try_from(id).unwrap()];
+    let mut texts = Vec::new();
+    for part in &object.parts {
+        let layer = &lines.layers()[usize::try_from(part.layer).unwrap()];
+        let range =
+            usize::try_from(part.texts.start).unwrap()..usize::try_from(part.texts.end).unwrap();
+        texts.extend_from_slice(&layer.texts()[range]);
+    }
+    texts
+}
+
+fn document_of(lines: &UnderlayLines) -> (DocumentStore, UnderlayId) {
+    let mut document = DocumentStore::new();
+    let (batch, id) = plan_underlay(
+        &document.current(),
+        "plan",
+        &["walls".into()],
+        &[],
+        sha256_bytes(&lines.encode()),
+        [0.0, 0.0],
+        None,
+    )
+    .unwrap();
+    document.apply_batch(&batch).unwrap();
+    (document, id)
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-9
+}
+
+#[test]
+fn a_text_of_a_drawing_is_changed_in_one_undo_step_and_moves_with_its_change() {
+    let read = read_dxf_underlay(DRAWING.as_bytes(), DxfImportOptions::new(None))
+        .unwrap()
+        .lines;
+    let [line, text] = [0x10, 0x30].map(|handle| id_of(&read, handle));
+    let (mut document, id) = document_of(&read);
+    let drawn = |document: &DocumentStore| {
+        let underlay = document.current().underlay(id).unwrap().clone();
+        read.clone().edited(&underlay.edits, &underlay.layers)
+    };
+    let retext = |document: &mut DocumentStore, object: u32, edit: TextEdit| {
+        let batch =
+            plan_underlay_text_edit(&document.current(), id, &drawn(document), object, edit)?;
+        document.apply_batch(&batch).unwrap();
+        Ok::<_, UnderlayObjectError>(())
+    };
+
+    // As read: what the drawing says, in its own font.
+    let as_read = text_edit_of(&read, &Default::default(), text).unwrap();
+    assert_eq!(as_read.text, "WC");
+    assert!(close(as_read.height_mm, 10.0));
+    assert_eq!(as_read.font, TextFont::AsRead);
+    assert_eq!(text_edit_of(&read, &Default::default(), line), None);
+
+    let edit = TextEdit {
+        text: "WC\nkúpeľňa".into(),
+        height_mm: 25.0,
+        rotation_deg: 90.0,
+        font: TextFont::Technical,
+        bold: true,
+        italic: false,
+    };
+    // Only a text takes one, and one a drawing can hold.
+    assert_eq!(
+        retext(&mut document, line, edit.clone()).unwrap_err(),
+        UnderlayObjectError::NotAText(line)
+    );
+    for invalid in [
+        TextEdit {
+            text: " ".into(),
+            ..edit.clone()
+        },
+        TextEdit {
+            text: "a\tb".into(),
+            ..edit.clone()
+        },
+        TextEdit {
+            height_mm: 0.0,
+            ..edit.clone()
+        },
+        TextEdit {
+            rotation_deg: f64::NAN,
+            ..edit.clone()
+        },
+    ] {
+        assert_eq!(
+            retext(&mut document, text, invalid).unwrap_err(),
+            UnderlayObjectError::InvalidText
+        );
+    }
+
+    let steps = document.visible_undo_steps();
+    retext(&mut document, text, edit.clone()).unwrap();
+    assert_eq!(document.visible_undo_steps(), steps + 1);
+    let [changed] = texts_of(&drawn(&document), text).try_into().unwrap();
+    assert_eq!(changed.text, "WC\nkúpeľňa");
+    assert!(close(changed.height_mm, 25.0));
+    assert!(close(changed.rotation_rad, std::f64::consts::FRAC_PI_2));
+    // Its anchor stays, its lines keep their spacing per height.
+    assert_eq!(changed.anchor_mm, [0.0, 80.0]);
+    let [original] = texts_of(&read, text).try_into().unwrap();
+    assert!(close(
+        changed.line_pitch_mm / changed.height_mm,
+        original.line_pitch_mm / original.height_mm
+    ));
+    assert_eq!(
+        text_edit_of(
+            &drawn(&document),
+            &document.current().underlay(id).unwrap().edits,
+            text
+        ),
+        Some(edit.clone())
+    );
+
+    // Moved and scaled twice, the text is twice as high; a copy turned a quarter takes the
+    // change turned with it.
+    let scale = [[2.0, 0.0, 100.0], [0.0, 2.0, 0.0]];
+    let batch = plan_underlay_object_transform(
+        &document.current(),
+        id,
+        &read,
+        &drawn(&document),
+        &[text],
+        &scale,
+        false,
+    )
+    .unwrap();
+    document.apply_batch(&batch).unwrap();
+    let [moved] = texts_of(&drawn(&document), text).try_into().unwrap();
+    assert!(close(moved.height_mm, 50.0));
+    assert_eq!(moved.anchor_mm, [100.0, 160.0]);
+    assert_eq!(moved.text, "WC\nkúpeľňa");
+    let turn = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0]];
+    let batch = plan_underlay_object_transform(
+        &document.current(),
+        id,
+        &read,
+        &drawn(&document),
+        &[text],
+        &turn,
+        true,
+    )
+    .unwrap();
+    document.apply_batch(&batch).unwrap();
+    let copy = u32::try_from(read.objects().objects.len()).unwrap();
+    let [copied] = texts_of(&drawn(&document), copy).try_into().unwrap();
+    assert_eq!(copied.text, "WC\nkúpeľňa");
+    assert!(close(copied.height_mm, 50.0));
+    assert!(close(copied.rotation_rad.cos(), -1.0));
+
+    // A text drawn in Kečup takes one as well.
+    let shape = DrawnShape::Text {
+        anchor_mm: [0.0, 300.0],
+        height_mm: 5.0,
+        rotation_deg: 0.0,
+        text: "A".into(),
+    };
+    let batch = plan_underlay_drawing(&document.current(), id, "walls", vec![shape]).unwrap();
+    document.apply_batch(&batch).unwrap();
+    let added = copy + 1;
+    let serif = TextEdit {
+        text: "B".into(),
+        height_mm: 7.0,
+        rotation_deg: 0.0,
+        font: TextFont::Serif,
+        bold: false,
+        italic: true,
+    };
+    retext(&mut document, added, serif).unwrap();
+    let [drawn_text] = texts_of(&drawn(&document), added).try_into().unwrap();
+    assert_eq!(drawn_text.text, "B");
+    assert!(close(drawn_text.height_mm, 7.0));
+
+    // Saved and opened, the changes are there.
+    let retexted = |document: &DocumentStore| {
+        (document.current().underlay(id).unwrap().edits)
+            .retexted_objects
+            .clone()
+    };
+    let mut container = persistence::ContainerData::default();
+    container.insert_blob(read.encode()).unwrap();
+    let file = persistence::save_container(&document.current(), &container).unwrap();
+    let opened = persistence::load(&file).unwrap();
+    assert_eq!(
+        opened
+            .snapshot()
+            .underlay(id)
+            .unwrap()
+            .edits
+            .retexted_objects,
+        retexted(&document)
+    );
+    assert_eq!(retexted(&document).len(), 3);
+
+    // Discarded, the text is as read again; undone, it is changed again.
+    let batch =
+        plan_underlay_edit_discard(&document.current(), id, &drawn(&document), &[text]).unwrap();
+    document.apply_batch(&batch).unwrap();
+    let [discarded] = texts_of(&drawn(&document), text).try_into().unwrap();
+    assert_eq!(discarded, original);
+    document.undo().unwrap();
+    let [again] = texts_of(&drawn(&document), text).try_into().unwrap();
+    assert_eq!(again.text, "WC\nkúpeľňa");
+}

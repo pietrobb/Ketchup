@@ -67,6 +67,7 @@ mod underlay_released_readers;
 mod underlay_snap;
 mod underlay_style;
 mod underlay_text;
+mod underlay_texts;
 mod underlay_weights;
 mod workplane_sketch;
 

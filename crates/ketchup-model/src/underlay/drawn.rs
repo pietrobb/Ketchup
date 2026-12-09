@@ -457,7 +457,7 @@ fn area_scale(map: &Affine) -> f64 {
     cross2([map[0][0], map[0][1]], [map[1][0], map[1][1]])
 }
 
-fn scale_of(map: &Affine) -> f64 {
+pub(super) fn scale_of(map: &Affine) -> f64 {
     area_scale(map).abs().sqrt()
 }
 
