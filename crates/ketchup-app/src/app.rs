@@ -69,6 +69,10 @@ pub(crate) mod mesh_overlay;
 mod mirror;
 pub(crate) mod occurrence_overlay;
 mod opening_view;
+pub(crate) mod ortho;
+#[cfg(test)]
+#[path = "app/ortho_tests.rs"]
+mod ortho_tests;
 mod outliner;
 pub(crate) mod overlay_edges;
 mod patterns;

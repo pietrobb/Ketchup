@@ -1074,6 +1074,7 @@ pub enum AppCommand {
     ZoomIn,
     ZoomOut,
     Shortcuts,
+    Ortho,
     CommandSearch,
     About,
     MaterialTakeoff,
@@ -2039,8 +2040,7 @@ pub struct KetchupApp {
     catalog: LocaleCatalog,
     /// The language `catalog` is in; `None` for a test catalog such as pseudo.
     language: Option<language::UiLanguage>,
-    /// The program the last edit detached, while the one-time notice about it
-    /// is on screen.
+    /// The program the last edit detached, while the one-time notice about it is on screen.
     program_detach_notice: Option<program_detach::ProgramDetachNotice>,
     /// The notice is shown for the first detaching edit of a session only.
     program_detach_warned: bool,
