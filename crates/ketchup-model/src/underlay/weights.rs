@@ -91,7 +91,7 @@ pub fn plan_underlay_lineweight(
 }
 
 /// Gives the copies about to be added of the top-level objects `copied` of `lines`, in
-/// that order, the lineweight and linetype given to what they copy: each copy takes the
+/// that order, the lineweight, linetype, color and layer given to what they copy: each copy takes the
 /// ids after the objects of `lines`, as many as its object is with all it placed.
 pub(super) fn carry_to_copies(
     edits: &mut UnderlayEdits,
@@ -99,7 +99,10 @@ pub(super) fn carry_to_copies(
     copied: &BTreeSet<u32>,
 ) {
     if !copied.iter().any(|id| {
-        edits.weighted_objects.contains_key(id) || edits.linetyped_objects.contains_key(id)
+        edits.weighted_objects.contains_key(id)
+            || edits.linetyped_objects.contains_key(id)
+            || edits.colored_objects.contains_key(id)
+            || edits.layered_objects.contains_key(id)
     }) {
         return;
     }
@@ -123,6 +126,12 @@ pub(super) fn carry_to_copies(
         }
         if let Some(linetype) = edits.linetyped_objects.get(id).cloned() {
             edits.linetyped_objects.insert(next, linetype);
+        }
+        if let Some(&color) = edits.colored_objects.get(id) {
+            edits.colored_objects.insert(next, color);
+        }
+        if let Some(layer) = edits.layered_objects.get(id).cloned() {
+            edits.layered_objects.insert(next, layer);
         }
         next = next.saturating_add(sizes.get(id).copied().unwrap_or(1));
     }

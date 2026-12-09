@@ -22,6 +22,10 @@ impl KetchupApp {
                 }
             });
             self.context_menu_linetype_rows(ui);
+            if ui.button(self.catalog.text("context-properties")).clicked() {
+                self.open_picked_underlay_properties();
+                ui.close();
+            }
         }
         ui.separator();
     }

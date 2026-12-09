@@ -1321,7 +1321,7 @@ fn a_placement_past_the_bounds_is_refused_by_the_document_not_only_by_the_fit() 
     ])
     .unwrap();
     for placement in [far, huge] {
-        let batch = CommandBatch::new(vec![CanonicalCommand::UpsertUnderlay(
+        let batch = CommandBatch::new(vec![CanonicalCommand::upsert_underlay(
             ketchup_model::underlay::Underlay {
                 placement,
                 ..placed.clone()
@@ -1428,7 +1428,7 @@ fn a_file_with_an_underlay_out_of_range_opens_with_it_reset_and_says_so() {
     assert_eq!(opened_view.placement, placed.placement);
     reset_notice(&notices, "view");
 
-    let batch = CommandBatch::new(vec![CanonicalCommand::UpsertUnderlay(
+    let batch = CommandBatch::new(vec![CanonicalCommand::upsert_underlay(
         ketchup_model::underlay::Underlay {
             view: ketchup_model::underlay::view::UnderlayView {
                 plane: ketchup_model::underlay::view::ViewPlane::Front,

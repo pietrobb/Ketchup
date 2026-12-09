@@ -375,7 +375,7 @@ impl fmt::Display for ImportContractError {
 
 impl std::error::Error for ImportContractError {}
 
-mod dxf;
+pub(crate) mod dxf;
 pub use dxf::*;
 mod sketchup_scene;
 pub use sketchup_scene::*;

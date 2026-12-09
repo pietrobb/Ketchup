@@ -67,6 +67,14 @@ pub struct UnderlayEdits {
     /// written into the drawing's LTYPE table where it does not define them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub linetypes: BTreeMap<String, super::linetypes::Linetype>,
+    /// Lines, arcs, circles and polylines, read or added, by id, given a color in Kečup
+    /// ([`super::colors`], Peťo 2026-12-08, bod 8). Written back as their 62 and 420.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub colored_objects: BTreeMap<u32, super::colors::ObjectColor>,
+    /// Objects, read or added, by id, moved to another of the drawing's layers in Kečup
+    /// ([`super::layering`], Peťo 2026-12-08, bod 8). Written back as their group 8.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub layered_objects: BTreeMap<u32, String>,
 }
 
 impl UnderlayEdits {
@@ -79,10 +87,12 @@ impl UnderlayEdits {
     }
 
     /// Whether the lines are drawn as read: nothing taken out, moved, reshaped, added or
-    /// given a lineweight or linetype.
+    /// given a lineweight, linetype, color or layer.
     #[must_use]
     pub fn draws_as_read(&self) -> bool {
         self.weighted_objects.is_empty()
+            && self.colored_objects.is_empty()
+            && self.layered_objects.is_empty()
             && self.linetyped_objects.is_empty()
             && self.removed_objects.is_empty()
             && self.moved_objects.is_empty()
@@ -128,6 +138,8 @@ impl UnderlayEdits {
             && self.reshaped_objects.values().all(reshaped)
             && (self.weighted_objects.values()).all(|weight| super::weights::is_lineweight(*weight))
             && super::linetypes::are_valid(self)
+            && (self.colored_objects.values()).all(|color| color.is_valid())
+            && super::layering::are_valid(self)
             && self
                 .stretched_objects
                 .keys()
@@ -301,13 +313,15 @@ impl UnderlayLines {
                 object.removed = true;
             }
         }
+        self.relayered(&edits.layered_objects, layers);
         self.reweighed(&edits.weighted_objects);
         self.relinetyped(edits);
+        self.recolored(&edits.colored_objects);
         self
     }
 
     /// For each object, whether it or an object that placed it is one `named`.
-    fn with_children(&self, named: impl Fn(u32) -> bool) -> Vec<bool> {
+    pub(super) fn with_children(&self, named: impl Fn(u32) -> bool) -> Vec<bool> {
         let objects = &self.objects.objects;
         let mut marks = vec![false; objects.len()];
         for (index, object) in objects.iter().enumerate() {
@@ -323,7 +337,7 @@ impl UnderlayLines {
 
     /// Takes out the lines, texts and fills of each object marked in `gone`, which then
     /// holds nothing.
-    fn cut(&mut self, gone: &[bool]) {
+    pub(super) fn cut(&mut self, gone: &[bool]) {
         let objects = &self.objects.objects;
         let removed = gone;
         // Per layer: which straight pieces (from point k to k + 1), texts and fills go.
@@ -468,6 +482,12 @@ pub enum UnderlayObjectError {
     InvalidLinetypeScale,
     /// No object named is a line, arc, circle or polyline, which alone take a linetype.
     NoLineForLinetype,
+    /// A color index 0, which names no color.
+    InvalidColor,
+    /// No object named is a line, arc, circle or polyline, which alone take a color here.
+    NoLineToColor,
+    /// No object named can be moved to another layer: inserts and dimensions keep theirs.
+    NoObjectForLayer,
     /// With the copies the drawing would hold this, more than a drawing read may
     /// ([`super::edited_size`]).
     TooLarge(super::edited_size::DrawingSize),
@@ -526,6 +546,12 @@ impl std::fmt::Display for UnderlayObjectError {
             Self::NoLineForLinetype => formatter.write_str(
                 "only a line, arc, circle or polyline takes a linetype; texts, dimensions, fills and inserts keep theirs",
             ),
+            Self::InvalidColor => formatter.write_str("a color index must be 1 to 255"),
+            Self::NoLineToColor => formatter.write_str(
+                "only a line, arc, circle or polyline takes a color here; texts, dimensions, fills and inserts keep theirs",
+            ),
+            Self::NoObjectForLayer => formatter
+                .write_str("inserts and dimensions keep their layer; nothing else was named"),
             Self::TooLarge(size) => write!(
                 formatter,
                 "with these copies the drawing would hold {} objects in {} MiB, more than the {} objects and {} MiB a drawing may hold",
@@ -602,6 +628,8 @@ pub fn plan_underlay_edit_discard(
         edits.reshaped_objects.remove(object);
         edits.weighted_objects.remove(object);
         edits.linetyped_objects.remove(object);
+        edits.colored_objects.remove(object);
+        edits.layered_objects.remove(object);
         for (added_by, added) in edits.added.iter().enumerate() {
             let first = u32::try_from(added_by)
                 .ok()
@@ -712,7 +740,7 @@ pub fn plan_underlay_object_transform(
     Ok(with_edits(underlay, edits))
 }
 
-const IDENTITY: Affine = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+pub(super) const IDENTITY: Affine = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 
 /// What the read object `id` is now, as a copy of it as read: moved, stretched or
 /// reshaped.
@@ -797,7 +825,7 @@ pub(super) fn top_level(
 }
 
 pub(super) fn with_edits(underlay: &Underlay, edits: UnderlayEdits) -> CommandBatch {
-    CommandBatch::new(vec![CanonicalCommand::UpsertUnderlay(Underlay {
+    CommandBatch::new(vec![CanonicalCommand::upsert_underlay(Underlay {
         edits,
         ..underlay.clone()
     })])

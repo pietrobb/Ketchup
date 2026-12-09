@@ -258,8 +258,10 @@ pub(super) fn authoritative_writes(
             | CanonicalCommand::DeleteSavedView { id } => {
                 writes.insert(AuthoritativeDependency::SavedView(*id));
             }
-            CanonicalCommand::UpsertUnderlay(Underlay { id, .. })
-            | CanonicalCommand::DeleteUnderlay { id } => {
+            CanonicalCommand::UpsertUnderlay(underlay) => {
+                writes.insert(AuthoritativeDependency::Underlay(underlay.id));
+            }
+            CanonicalCommand::DeleteUnderlay { id } => {
                 writes.insert(AuthoritativeDependency::Underlay(*id));
             }
             CanonicalCommand::SetAnnotations { .. } => {

@@ -503,6 +503,13 @@ fn true_color(value: i64) -> [u8; 3] {
     [red, green, blue]
 }
 
+/// The sRGB color of AutoCAD Color Index `aci` (1 to 255); `None` for 7, the foreground,
+/// drawn black or white with the background, and for 0, no index.
+#[must_use]
+pub(crate) fn aci_rgb(aci: u8) -> Option<[u8; 3]> {
+    aci_color(i64::from(aci)).flatten()
+}
+
 /// The color of AutoCAD Color Index `aci` (1 to 255), `Some(None)` for 7, the foreground,
 /// and `None` for no index. The hues 10 to 249 are computed as AutoCAD lays them out, 24
 /// hues of five shades, each full and pale; they match its palette to within one level of

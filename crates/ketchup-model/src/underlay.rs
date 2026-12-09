@@ -11,11 +11,13 @@
 //! lines. What the lines are — the entities, inserts, dimensions and hatches of the
 //! drawing — its objects say ([`objects::UnderlayObjects`]).
 
+pub mod colors;
 pub mod drawn;
 pub mod edited_size;
 pub mod edits;
 pub mod fill;
 pub mod groups;
+pub mod layering;
 pub mod line_edit;
 pub mod linetypes;
 pub mod object_query;
@@ -1650,7 +1652,7 @@ fn plan_placed(
             })
         })
         .collect::<Result<Vec<_>, UnderlayPlanError>>()?;
-    commands.push(CanonicalCommand::UpsertUnderlay(Underlay {
+    commands.push(CanonicalCommand::upsert_underlay(Underlay {
         id,
         name: name.to_owned(),
         tag,

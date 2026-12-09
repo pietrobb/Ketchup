@@ -270,6 +270,8 @@ pub(crate) struct Panes {
 pub(crate) struct Dock {
     /// The program page brings the selected part's lines into view again.
     pub(crate) reveal_program_lines: bool,
+    /// The Properties card of objects picked in a drawing scrolls into view.
+    pub(crate) reveal_properties: bool,
 }
 
 /// The command search field: typed text, highlighted result, focus request.

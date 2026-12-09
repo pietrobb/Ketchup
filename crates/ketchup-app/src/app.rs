@@ -175,6 +175,10 @@ mod underlay_preselect;
 #[cfg(test)]
 #[path = "app/underlay_preselect_tests.rs"]
 mod underlay_preselect_tests;
+mod underlay_properties;
+#[cfg(test)]
+#[path = "app/underlay_properties_tests.rs"]
+mod underlay_properties_tests;
 pub(crate) mod underlay_snapping;
 #[cfg(test)]
 #[path = "app/underlay_snapping_tests.rs"]

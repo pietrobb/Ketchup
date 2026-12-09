@@ -88,7 +88,7 @@ fn the_right_click_menu_gives_a_picked_line_a_dashed_linetype_one_undo_step() {
     right_click(&mut harness, Vec3::new(350.0, 0.0, 0.0));
     settle(&mut harness);
     // A submenu's button reads its name with an arrow after it.
-    harness.get_by_label_contains("Linetype").click();
+    harness.get_by_label("Linetype \u{23F5}").click();
     settle(&mut harness);
     harness.get_by_label("Dashed").click();
     settle(&mut harness);
@@ -115,7 +115,7 @@ fn the_linetype_window_scales_the_pattern_and_gives_an_own_one() {
     let line = pick_low_line(&mut harness);
     right_click(&mut harness, Vec3::new(350.0, 0.0, 0.0));
     settle(&mut harness);
-    harness.get_by_label_contains("Linetype").click();
+    harness.get_by_label("Linetype \u{23F5}").click();
     settle(&mut harness);
     harness.get_by_label("Dashed").click();
     settle(&mut harness);

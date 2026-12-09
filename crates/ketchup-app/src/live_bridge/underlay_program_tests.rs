@@ -74,7 +74,7 @@ fn replace_drawing(
     underlay.offset_mm_bits = incoming.offset_mm_bits;
     let proposal = app
         .document
-        .prepare_proposal(CommandBatch::new(vec![CanonicalCommand::UpsertUnderlay(
+        .prepare_proposal(CommandBatch::new(vec![CanonicalCommand::upsert_underlay(
             underlay,
         )]))
         .unwrap();
@@ -609,7 +609,7 @@ fn underlay_binding_errors_keep_the_cause_and_leave_geometry_unchanged() {
     let before = app.document.current().underlays().next().unwrap().clone();
     let geometry = app.open_profile_line_segments();
     let steps = app.undo_step_count();
-    let batch = CommandBatch::new(vec![CanonicalCommand::UpsertUnderlay(before.clone())]);
+    let batch = CommandBatch::new(vec![CanonicalCommand::upsert_underlay(before.clone())]);
     let error = app.apply_batch_with_work_recovery(&batch).unwrap_err();
     let program_error = error.source().unwrap();
     let rejection = program_error

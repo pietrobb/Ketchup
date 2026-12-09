@@ -135,8 +135,9 @@ REVIEWED = {
         "Difference": {"Style"},
         # The edit a refusal of a drawing export names, and the refusals of a lineweight
         # in a drawing older than DXF 2000 and of a linetype scale in a DXF 12 one: a
-        # worker's answer, never part of a document (Peťo 2026-12-08 bod 6 and 7b).
-        "EditOfObject": {"Weighed", "Linetyped"},
+        # worker's answer, never part of a document (Peťo 2026-12-08 bod 6 and 7b;
+        # Colored and Layered, bod 8).
+        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered"},
         "DxfEditRefusal": {"LineweightBeforeDxf2000", "LinetypeScaleInDxf12"},
         # `format_of` writes a document with a boundary surface as 115, a blend between two
         # surfaces as 118 and a moved control point of a surface as 119.
@@ -145,12 +146,12 @@ REVIEWED = {
     },
     "v0.4.0": {
         "AddedObject": {"Reshaped"},
-        "EditOfObject": {"Weighed", "Linetyped"},
+        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered"},
         "DxfEditRefusal": {"LineweightBeforeDxf2000", "LinetypeScaleInDxf12"},
     },
     "v0.5.0": {
         "AddedObject": {"Reshaped"},
-        "EditOfObject": {"Weighed", "Linetyped"},
+        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered"},
         "DxfEditRefusal": {"LineweightBeforeDxf2000", "LinetypeScaleInDxf12"},
     },
 }

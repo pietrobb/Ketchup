@@ -122,7 +122,7 @@ pub enum CanonicalCommand {
         id: SavedViewId,
     },
     /// Add or replace a drawing under the model; its tags must exist. It is no part.
-    UpsertUnderlay(Underlay),
+    UpsertUnderlay(Box<Underlay>),
     DeleteUnderlay {
         id: UnderlayId,
     },
@@ -578,6 +578,12 @@ pub enum ToolBodyPolicy {
 }
 
 impl CanonicalCommand {
+    /// Add or replace `underlay` ([`Self::UpsertUnderlay`]).
+    #[must_use]
+    pub fn upsert_underlay(underlay: Underlay) -> Self {
+        Self::UpsertUnderlay(Box::new(underlay))
+    }
+
     /// Whether the command changes only how the model is viewed: tag or occurrence
     /// visibility, saved views, underlays and annotations. A batch of such commands keeps the
     /// document's program.
