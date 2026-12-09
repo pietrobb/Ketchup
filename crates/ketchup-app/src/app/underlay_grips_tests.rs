@@ -13,7 +13,7 @@ use ketchup_model::underlay::dimension::{
 };
 use ketchup_model::underlay::drawn::DrawnShape;
 
-fn drag(harness: &mut Harness<'_, KetchupApp>, from: Vec3, to: Vec3) {
+pub(super) fn drag(harness: &mut Harness<'_, KetchupApp>, from: Vec3, to: Vec3) {
     let start = point(harness, from);
     let end = harness.state().viewport_position(to).unwrap() + Vec2::new(2.0, 1.0);
     let button = |pos, pressed| egui::Event::PointerButton {

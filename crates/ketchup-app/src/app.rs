@@ -180,6 +180,9 @@ pub(crate) mod underlay_hatch_card;
 #[cfg(test)]
 #[path = "app/underlay_hatch_card_tests.rs"]
 mod underlay_hatch_card_tests;
+#[cfg(test)]
+#[path = "app/underlay_hatch_grips_tests.rs"]
+mod underlay_hatch_grips_tests;
 mod underlay_hatch_tool;
 #[cfg(test)]
 #[path = "app/underlay_hatch_tool_tests.rs"]

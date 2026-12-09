@@ -5,8 +5,9 @@
 //! give it the radius to where they are let go. A polyline drawn in Kečup, or one of the
 //! drawing of straight sides (an LWPOLYLINE, a rectangle), shows its corners, each moving
 //! that corner, and the middles of its sides, each moving that side. A dimension shows its
-//! six grips (bod 9), and is drawn anew with its value. Each is one Undo step; the point
-//! let go on snaps as a click does.
+//! six grips (bod 9), and is drawn anew with its value. A hatch shows the corners of its
+//! boundary (bod 11), each moving that corner, the hatch drawn anew in its pattern. Each is
+//! one Undo step; the point let go on snaps as a click does.
 
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::*;
@@ -17,6 +18,7 @@ use ketchup_model::underlay::edits::UnderlayObjectError;
 use ketchup_model::underlay::line_edit::LineEdit;
 use ketchup_model::underlay::object_query::ObjectIndex;
 use ketchup_model::underlay::objects::ObjectDetail;
+use ketchup_model::underlay::rehatch::{Hatch, is_hatch};
 use ketchup_model::underlay::{Underlay, UnderlayId};
 
 /// How near a grip, in screen points, a press takes it.
@@ -51,6 +53,13 @@ pub(crate) enum UnderlayGrip {
         at: [f64; 2],
         grip: DimensionGrip,
     },
+    /// Corner `index` of ring `ring` of a hatch's boundary (bod 11): it moves that corner,
+    /// the hatch keeping its pattern.
+    HatchCorner {
+        at: [f64; 2],
+        ring: usize,
+        index: usize,
+    },
 }
 
 impl UnderlayGrip {
@@ -61,9 +70,23 @@ impl UnderlayGrip {
             | Self::Radius { at, .. }
             | Self::Corner { at, .. }
             | Self::Side { at, .. }
-            | Self::Dimension { at, .. } => at,
+            | Self::Dimension { at, .. }
+            | Self::HatchCorner { at, .. } => at,
         }
     }
+}
+
+/// The corners of every ring of the boundary of `hatch`.
+fn hatch_grips(hatch: &Hatch) -> Vec<UnderlayGrip> {
+    (hatch.rings_mm.iter().enumerate())
+        .flat_map(|(ring, points)| {
+            (points.iter().enumerate()).map(move |(index, at)| UnderlayGrip::HatchCorner {
+                at: *at,
+                ring,
+                index,
+            })
+        })
+        .collect()
 }
 
 /// The corners and the middles of the sides of the polyline through `points`, as drawn in
@@ -151,6 +174,14 @@ impl KetchupApp {
                 grip,
             });
             return Some((id, object, grips.to_vec()));
+        }
+        if is_hatch(found) {
+            // A pattern of the drawing Kečup cannot draw anew would be lost by a moved
+            // corner: no grips until its .PAT file is loaded.
+            let (_, _, hatch, read_name) = self.picked_underlay_hatch()?;
+            return read_name
+                .is_none()
+                .then(|| (id, object, hatch_grips(&hatch)));
         }
         if let Some((points, closed)) = drawn_polyline(underlay, found.added_by)
             && (closed || points.len() > 2)
@@ -394,7 +425,38 @@ impl KetchupApp {
                 self.selection.pick_underlay_object(drag.object, true);
                 self.digest = digest;
             }
+            UnderlayGrip::HatchCorner { ring, index, .. } => {
+                self.move_hatch_corner(drag, ring, index, found.to_local(point));
+            }
         }
+    }
+
+    /// Corner `index` of ring `ring` of the hatch of `drag` taken to `to_mm`, of its lines:
+    /// the hatch drawn anew in its pattern, one Undo step. It stays picked; the status line
+    /// keeps what was done or the reason.
+    fn move_hatch_corner(
+        &mut self,
+        drag: UnderlayGripDrag,
+        ring: usize,
+        index: usize,
+        to_mm: [f64; 2],
+    ) {
+        let picked = self
+            .picked_underlay_hatch()
+            .filter(|(underlay, object, _, read)| {
+                *underlay == drag.underlay && *object == drag.object && read.is_none()
+            });
+        if let Some((_, _, mut hatch, _)) = picked
+            && let Some(corner) =
+                (hatch.rings_mm.get_mut(ring)).and_then(|ring| ring.get_mut(index))
+        {
+            *corner = to_mm;
+            self.rehatch_underlay_object(drag.underlay, drag.object, hatch);
+        }
+        let digest = std::mem::take(&mut self.digest);
+        self.select_underlay(drag.underlay);
+        self.selection.pick_underlay_object(drag.object, true);
+        self.digest = digest;
     }
 
     /// The dimension `object` of the drawing of `underlay` drawn anew with `grip` taken to
@@ -504,6 +566,25 @@ impl KetchupApp {
                     if sides == count
                         && let Some(&first) = corners.first()
                     {
+                        corners.push(first);
+                    }
+                    painter.add(egui::Shape::line(corners, stroke));
+                }
+                UnderlayGrip::HatchCorner { ring, index, .. } => {
+                    // The ring the corner is of, closed, with that corner where it goes.
+                    let mut corners = grips
+                        .iter()
+                        .filter_map(|grip| match *grip {
+                            UnderlayGrip::HatchCorner { at, ring: of, .. } if of == ring => {
+                                self.underlay_point_on_screen(underlay, at, rect)
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    if let Some(point) = corners.get_mut(index) {
+                        *point += drag.cursor - drag.start;
+                    }
+                    if let Some(&first) = corners.first() {
                         corners.push(first);
                     }
                     painter.add(egui::Shape::line(corners, stroke));

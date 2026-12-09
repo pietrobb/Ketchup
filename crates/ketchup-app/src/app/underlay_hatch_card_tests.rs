@@ -17,7 +17,7 @@ fn settle(harness: &mut Harness<'_, KetchupApp>) {
 }
 
 /// A solid hatch of a 100 mm square on layer `walls`.
-const SQUARE: &str = concat!(
+pub(super) const SQUARE: &str = concat!(
     "0\nHATCH\n8\nwalls\n10\n0\n20\n0\n30\n0\n2\nSOLID\n70\n1\n71\n0\n91\n1\n",
     "92\n3\n72\n0\n73\n1\n93\n4\n10\n0\n20\n0\n10\n100\n20\n0\n10\n100\n20\n100\n",
     "10\n0\n20\n100\n97\n0\n75\n0\n76\n1\n98\n0\n",
@@ -27,7 +27,7 @@ const SQUARE: &str = concat!(
 const CSN_BETON: &str = "*CSN_BETON, Beton\n45, 0,0, 0,4, 3,-1.5\n135, 1,0, 2,4, 0,-2.5\n";
 
 /// Picks the hatch alone and returns its object id.
-fn pick_hatch(harness: &mut Harness<'_, KetchupApp>) -> u32 {
+pub(super) fn pick_hatch(harness: &mut Harness<'_, KetchupApp>) -> u32 {
     let state = harness.state();
     let snapshot = state.document.current();
     let underlay = snapshot.underlays().next().unwrap();
