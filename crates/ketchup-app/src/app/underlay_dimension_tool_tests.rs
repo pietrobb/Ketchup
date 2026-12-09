@@ -1,0 +1,136 @@
+//! The Dimension tool in a headless window (Peťo 2026-12-08, bod 9): three clicks draw a
+//! dimension into the drawing on the layer drawn into, measuring the two points clicked
+//! horizontally or vertically as the third lies; one Undo step, and Esc drops the points.
+use super::underlay_snapping_tests::imported_alone_with;
+use super::underlay_transform_tests::{click, press, shell_of};
+use crate::*;
+use egui_kittest::Harness;
+use ketchup_model::underlay::dimension::LinearDimension;
+use ketchup_model::underlay::drawn::AddedObject;
+
+/// Apart from the next press, so the two are not taken for a double click.
+fn settle(harness: &mut Harness<'_, KetchupApp>) {
+    for _ in 0..40 {
+        harness.step();
+    }
+}
+
+fn click_apart(harness: &mut Harness<'_, KetchupApp>, at: Vec3) {
+    click(harness, at);
+    settle(harness);
+}
+
+/// The dimensions drawn into the drawing, with their layers.
+fn dimensions(harness: &Harness<'_, KetchupApp>) -> Vec<(String, LinearDimension)> {
+    let snapshot = harness.state().document.current();
+    let underlay = snapshot.underlays().next().unwrap();
+    underlay
+        .edits
+        .added
+        .iter()
+        .filter_map(|added| match added {
+            AddedObject::Dimension { layer, dimension } => Some((layer.clone(), dimension.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn three_clicks_draw_a_dimension_of_two_points_into_the_drawing() {
+    let mut harness = shell_of(imported_alone_with(""));
+    // The wall line picked: the dimension goes on its layer.
+    click_apart(&mut harness, Vec3::new(140.0, 20.0, 0.0));
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::DimensionIntoUnderlay);
+    let app = harness.state();
+    assert_eq!(
+        app.active_tool,
+        ActiveTool::UnderlayDimension,
+        "{}",
+        app.digest
+    );
+    let layer = app.underlay_draw_target().unwrap().layer;
+    let undo = app.undo_step_count();
+
+    // The wall's two ends, then a point below it: a horizontal dimension of 200.
+    click_apart(&mut harness, Vec3::new(40.0, 20.0, 0.0));
+    click_apart(&mut harness, Vec3::new(240.0, 20.0, 0.0));
+    assert_eq!(harness.state().undo_step_count(), undo, "two points only");
+    assert!(dimensions(&harness).is_empty());
+    click_apart(&mut harness, Vec3::new(140.0, -60.0, 0.0));
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    assert!(app.digest.contains("200"), "{}", app.digest);
+    let drawn = dimensions(&harness);
+    assert_eq!(drawn.len(), 1);
+    let (own_layer, dimension) = &drawn[0];
+    assert_eq!(own_layer, &layer);
+    assert_eq!(dimension.angle_deg, 0.0);
+    assert!(
+        (dimension.measurement() - 200.0).abs() < 1e-6,
+        "{dimension:?}"
+    );
+    assert!(
+        // Where nothing snaps, a click is as near as the pixels let it be.
+        (dimension.ends()[0][1] + 60.0).abs() < 3.0,
+        "its line where clicked: {dimension:?}"
+    );
+
+    // The axis up at x = 60, its line beside it: a vertical dimension of 150; the tool
+    // is ready for the next one at once.
+    click_apart(&mut harness, Vec3::new(60.0, 0.0, 0.0));
+    click_apart(&mut harness, Vec3::new(60.0, 150.0, 0.0));
+    click_apart(&mut harness, Vec3::new(-40.0, 75.0, 0.0));
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 2, "{}", app.digest);
+    let drawn = dimensions(&harness);
+    assert_eq!(drawn.len(), 2);
+    assert_eq!(drawn[1].1.angle_deg, 90.0);
+    assert!((drawn[1].1.measurement() - 150.0).abs() < 1e-6, "{drawn:?}");
+
+    // Esc drops a point clicked and leaves the tool.
+    click_apart(&mut harness, Vec3::new(40.0, 20.0, 0.0));
+    press(&mut harness, egui::Key::Escape);
+    let app = harness.state();
+    assert!(app.gesture.underlay_dimension.is_empty());
+    assert_eq!(app.active_tool, ActiveTool::Select);
+    assert_eq!(app.undo_step_count(), undo + 2);
+
+    // One Undo step each.
+    harness.state_mut().undo();
+    settle(&mut harness);
+    assert_eq!(dimensions(&harness).len(), 1);
+}
+
+/// With nothing to draw into, the Dimension tool makes an empty drawing to draw into, as
+/// drawing into one does (capability review 1444).
+#[test]
+fn the_dimension_tool_draws_into_an_empty_drawing_in_a_blank_document() {
+    let mut harness = shell_of(KetchupApp::with_catalog_and_initial_box(
+        LocaleCatalog::english(),
+        false,
+    ));
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::DimensionIntoUnderlay);
+    let app = harness.state();
+    assert_eq!(
+        app.active_tool,
+        ActiveTool::UnderlayDimension,
+        "{}",
+        app.digest
+    );
+    assert!(app.underlay_draw_target().is_some());
+    let undo = app.undo_step_count();
+    click_apart(&mut harness, Vec3::new(0.0, 0.0, 0.0));
+    click_apart(&mut harness, Vec3::new(300.0, 0.0, 0.0));
+    click_apart(&mut harness, Vec3::new(150.0, 100.0, 0.0));
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    let drawn = dimensions(&harness);
+    assert_eq!(drawn.len(), 1);
+    // Nothing to snap to: as near as the pixels let the clicks be.
+    assert!((drawn[0].1.measurement() - 300.0).abs() < 3.0, "{drawn:?}");
+    assert_eq!(drawn[0].1.angle_deg, 0.0);
+}

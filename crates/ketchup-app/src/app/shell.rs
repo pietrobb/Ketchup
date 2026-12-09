@@ -694,6 +694,7 @@ impl KetchupApp {
         self.gesture.underlay_offset = None;
         self.gesture.underlay_mirror_from = None;
         self.gesture.underlay_text = None;
+        self.gesture.underlay_dimension.clear();
         self.gesture.mirror = None;
         self.gesture.planar_offset_mm = None;
     }
@@ -1224,6 +1225,7 @@ impl KetchupApp {
                 );
                 self.menu_command(ui, AppCommand::DrawIntoUnderlay);
                 self.menu_command(ui, AppCommand::TextIntoUnderlay);
+                self.menu_command(ui, AppCommand::DimensionIntoUnderlay);
                 self.menu_command(ui, AppCommand::TrimUnderlayLine);
                 self.menu_command(ui, AppCommand::ExtendUnderlayLine);
                 self.menu_command(ui, AppCommand::OffsetUnderlayLine);

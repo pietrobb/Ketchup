@@ -937,6 +937,7 @@ enum ActiveTool {
     ExtendUnderlayLine,
     OffsetUnderlayLine,
     UnderlayText,
+    UnderlayDimension,
     ExtrudeUnderlayArea,
     Orbit,
     Pan,
@@ -1015,6 +1016,7 @@ pub enum AppCommand {
     FitUnderlay,
     DrawIntoUnderlay,
     TextIntoUnderlay,
+    DimensionIntoUnderlay,
     ExportUnderlayDxf,
     ExportUnderlayDwg,
     DiscardRefusedUnderlayEdit,
@@ -2262,34 +2264,6 @@ fn point_line_signed_distance(point: Vec3, start: Vec3, end: Vec3) -> f64 {
     } else {
         (chord.x * (point.y - start.y) - chord.y * (point.x - start.x)) / length
     }
-}
-
-fn arc_geometry(start: Vec3, end: Vec3, bulge: Vec3) -> Option<ArcGeometry> {
-    if (start.z - end.z).abs() > APPROXIMATION || (start.z - bulge.z).abs() > APPROXIMATION {
-        return None;
-    }
-    if 2.0 * length(cross(end - start, bulge - start)) <= ROUNDING {
-        return None;
-    }
-    let center = Vec3 {
-        z: start.z,
-        ..circumcenter(start, end, bulge)?
-    };
-    let radius = length(center - start);
-    let end_radius = length(center - end);
-    if !radius.is_finite()
-        || radius <= 0.01
-        || (radius - end_radius).abs() > ACCUMULATED_ROUNDING * radius.max(end_radius).max(1.0)
-    {
-        return None;
-    }
-    let cross = (end.x - start.x) * (bulge.y - start.y) - (end.y - start.y) * (bulge.x - start.x);
-    Some(ArcGeometry {
-        start,
-        end,
-        center,
-        clockwise: cross > 0.0,
-    })
 }
 
 fn parse_distance_mm(input: &str, decimal: length_input::DecimalSeparator) -> Option<f64> {
