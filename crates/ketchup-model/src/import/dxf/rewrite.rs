@@ -19,6 +19,7 @@ mod groups;
 mod line_limit;
 mod linetypes;
 mod refusal;
+mod rehatch;
 mod retext;
 mod revisions;
 mod weights;
@@ -338,6 +339,11 @@ fn rebinds(
         (
             edits.retexted_objects.keys().copied().collect(),
             EditOfObject::Retexted,
+        ),
+        // And its boundary and pattern.
+        (
+            edits.rehatched_objects.keys().copied().collect(),
+            EditOfObject::Rehatched,
         ),
     ] {
         for id in ids {
@@ -1086,7 +1092,7 @@ impl<'a> Drawing<'a> {
             .collect();
         // Where each moved entity went, by handle; a stretch reshapes it, so it goes apart
         // from everything (review 2026-10-31 CD-80), as a dimension drawn anew goes apart
-        // from what it measured.
+        // from what it measured and a hatch drawn anew from the boundary it followed.
         let mut moves = Moves::new();
         let moved = edits
             .moved_objects
@@ -1095,6 +1101,7 @@ impl<'a> Drawing<'a> {
         let stretched = (edits.stretched_objects.keys())
             .chain(edits.reshaped_objects.keys())
             .chain(edits.redimensioned_objects.keys())
+            .chain(edits.rehatched_objects.keys())
             .map(|object| (object, None));
         for (&object, map) in moved.chain(stretched) {
             if !edits.removed_objects.contains(&object)
@@ -1268,7 +1275,16 @@ impl<'a> Drawing<'a> {
                 AddedObject::Drawn { layer, shape } => {
                     // A HATCH takes one handle, the next.
                     let handle = *handles;
-                    let drawn = weigh(self.drawn(layer, shape, frame, handles)?)?;
+                    let mut drawn = self.drawn(layer, shape, frame, handles)?;
+                    // Drawn in a pattern, it is in its layer's color, not the see-through
+                    // grey of a solid fill.
+                    if (edits.rehatched_objects.get(&first))
+                        .is_some_and(|hatch| hatch.pattern.is_some())
+                    {
+                        drawn = weights::without_group(&drawn, 62)?;
+                        drawn = weights::without_group(&drawn, 440)?;
+                    }
+                    let drawn = weigh(drawn)?;
                     if is_fill(edit) {
                         added.under.extend(drawn);
                         added.fills.extend(handle);

@@ -3,7 +3,7 @@
 //! moved, turned and copied with its pattern, and kept in the document.
 use ketchup_model::document::DocumentStore;
 use ketchup_model::graph::sha256_bytes;
-use ketchup_model::import::{DxfImportOptions, read_dxf_underlay};
+use ketchup_model::import::{DxfImportOptions, read_dxf_underlay, write_edited_dxf};
 use ketchup_model::persistence;
 use ketchup_model::underlay::drawn::DrawnShape;
 use ketchup_model::underlay::edits::{
@@ -269,4 +269,125 @@ fn a_hatch_of_a_drawing_takes_a_pattern_in_one_undo_step_and_moves_with_it() {
     assert_eq!(drawn_by(&drawn(&document), hatch), (Vec::new(), 1));
     document.undo().unwrap();
     assert_eq!(drawn_by(&drawn(&document), hatch).0.len(), turned.len());
+}
+
+/// The pieces `pieces`, each end rounded to 1e-6 mm, sorted.
+fn sorted(mut pieces: Vec<[[f64; 2]; 2]>) -> Vec<[[f64; 2]; 2]> {
+    for piece in &mut pieces {
+        for value in piece.iter_mut().flatten() {
+            *value = (*value * 1e6).round() / 1e6;
+        }
+    }
+    pieces.sort_by(|a, b| {
+        (a.iter().flatten())
+            .zip(b.iter().flatten())
+            .map(|(a, b)| a.total_cmp(b))
+            .find(|order| order.is_ne())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    pieces
+}
+
+/// The top-level hatch of `lines` its drawing names `pattern`.
+fn hatch_named(lines: &UnderlayLines, pattern: &str) -> u32 {
+    let index = (lines.objects().objects.iter())
+        .position(|object| {
+            object.parent.is_none()
+                && matches!(&object.detail, ObjectDetail::Hatch { pattern: own, .. } if own == pattern)
+        })
+        .unwrap();
+    u32::try_from(index).unwrap()
+}
+
+#[test]
+fn hatches_changed_in_kecup_are_written_back_and_read_again_alike() {
+    let read = read_dxf_underlay(DRAWING.as_bytes(), DxfImportOptions::new(None))
+        .unwrap()
+        .lines;
+    let hatch = id_of(&read, 0x20);
+    let (mut document, id) = document_of(&read);
+    let drawn = |document: &DocumentStore| {
+        let underlay = document.current().underlay(id).unwrap().clone();
+        read.clone().edited(&underlay.edits, &underlay.layers)
+    };
+    let rehatch = |document: &mut DocumentStore, object: u32, edit: Hatch| {
+        let batch =
+            plan_underlay_hatch_edit(&document.current(), id, &drawn(document), object, edit)
+                .unwrap();
+        document.apply_batch(&batch).unwrap();
+    };
+    let known = standard_patterns();
+
+    // The hatch read: ANSI31 at scale 10 and 15°, a corner of its square moved out.
+    let mut ansi31 = Hatch {
+        pattern: Some(known[0].clone()),
+        scale: 10.0,
+        angle_deg: 15.0,
+        ..hatch_of(&read, &Default::default(), hatch, &known).unwrap()
+    };
+    ansi31.rings_mm[0][2] = [1200.0, 1100.0];
+    rehatch(&mut document, hatch, ansi31);
+    // One drawn in Kečup, in CSN_BETON of a .PAT file.
+    let square = vec![
+        [0.0, 2000.0],
+        [100.0, 2000.0],
+        [100.0, 2100.0],
+        [0.0, 2100.0],
+    ];
+    let shape = DrawnShape::Hatch {
+        rings_mm: vec![square.clone()],
+    };
+    let batch = plan_underlay_drawing(&document.current(), id, "walls", vec![shape]).unwrap();
+    document.apply_batch(&batch).unwrap();
+    let added = u32::try_from(read.objects().objects.len()).unwrap();
+    let concrete = Hatch {
+        pattern: Some(parse_pat(CSN_BETON).unwrap().remove(0)),
+        angle_deg: 30.0,
+        ..Hatch::solid(vec![square])
+    };
+    rehatch(&mut document, added, concrete);
+
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    let written = write_edited_dxf(
+        DRAWING.as_bytes(),
+        DxfImportOptions::new(None),
+        &read,
+        &edits,
+    )
+    .unwrap()
+    .dxf;
+    let again = read_dxf_underlay(&written, DxfImportOptions::new(None))
+        .unwrap()
+        .lines;
+    let lines = drawn(&document);
+
+    // The hatch read keeps its handle and is read again drawing the dashes Kečup drew.
+    let kept = id_of(&again, 0x20);
+    assert_eq!(hatch_named(&again, "ANSI31"), kept);
+    let (dashes, fills) = drawn_by(&lines, hatch);
+    assert!(dashes.len() > 30, "{}", dashes.len());
+    assert_eq!(drawn_by(&again, kept).1, fills);
+    assert_eq!(sorted(drawn_by(&again, kept).0), sorted(dashes));
+    // So is the one drawn, in CSN_BETON.
+    let beton = hatch_named(&again, "CSN_BETON");
+    let (dashes, _) = drawn_by(&lines, added);
+    assert!(dashes.len() > 100, "{}", dashes.len());
+    assert_eq!(sorted(drawn_by(&again, beton).0), sorted(dashes));
+
+    // ANSI31 is predefined, CSN_BETON custom; neither follows a boundary nor is painted.
+    let text: String = String::from_utf8(written)
+        .unwrap()
+        .lines()
+        .map(|line| format!("{}\n", line.trim()))
+        .collect();
+    assert!(text.contains("2\nANSI31\n70\n0\n71\n0\n91\n1\n"), "{text}");
+    assert!(
+        text.contains("75\n0\n76\n1\n52\n15\n41\n10\n77\n0\n78\n1\n53\n60\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("75\n0\n76\n2\n52\n30\n41\n1\n77\n0\n78\n2\n"),
+        "{text}"
+    );
+    assert!(!text.contains("62\n254\n"), "{text}");
 }

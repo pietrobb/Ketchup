@@ -185,6 +185,8 @@ pub enum EditOfObject {
     Layered,
     /// Given other letters, height, angle or font.
     Retexted,
+    /// Given another boundary, pattern, scale or angle.
+    Rehatched,
 }
 
 impl EditOfObject {
@@ -199,6 +201,7 @@ impl EditOfObject {
             Self::Colored => "given a color",
             Self::Layered => "moved to another layer",
             Self::Retexted => "given another text",
+            Self::Rehatched => "given another hatch",
         }
     }
 }
