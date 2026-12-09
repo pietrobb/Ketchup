@@ -1669,6 +1669,7 @@ impl KetchupApp {
         self.show_linear_pattern_window(context);
         self.show_rectangular_pattern_window(context);
         self.show_circular_pattern_window(context);
+        self.show_linetype_window(context);
         self.show_cam_export_window(context);
         self.show_presentation_window(context);
         self.show_fea_review_window(context);

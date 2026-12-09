@@ -163,6 +163,10 @@ mod underlay_groups;
 #[path = "app/underlay_groups_tests.rs"]
 mod underlay_groups_tests;
 mod underlay_line_tool;
+pub(crate) mod underlay_linetypes;
+#[cfg(test)]
+#[path = "app/underlay_linetypes_tests.rs"]
+mod underlay_linetypes_tests;
 mod underlay_preselect;
 #[cfg(test)]
 #[path = "app/underlay_preselect_tests.rs"]

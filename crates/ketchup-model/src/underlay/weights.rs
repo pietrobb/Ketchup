@@ -91,17 +91,16 @@ pub fn plan_underlay_lineweight(
 }
 
 /// Gives the copies about to be added of the top-level objects `copied` of `lines`, in
-/// that order, the lineweight given to what they copy: each copy takes the ids after the
-/// objects of `lines`, as many as its object is with all it placed.
+/// that order, the lineweight and linetype given to what they copy: each copy takes the
+/// ids after the objects of `lines`, as many as its object is with all it placed.
 pub(super) fn carry_to_copies(
     edits: &mut UnderlayEdits,
     lines: &UnderlayLines,
     copied: &BTreeSet<u32>,
 ) {
-    if !copied
-        .iter()
-        .any(|id| edits.weighted_objects.contains_key(id))
-    {
+    if !copied.iter().any(|id| {
+        edits.weighted_objects.contains_key(id) || edits.linetyped_objects.contains_key(id)
+    }) {
         return;
     }
     let objects = &lines.objects().objects;
@@ -122,6 +121,9 @@ pub(super) fn carry_to_copies(
         if let Some(&weight) = edits.weighted_objects.get(id) {
             edits.weighted_objects.insert(next, weight);
         }
+        if let Some(linetype) = edits.linetyped_objects.get(id).cloned() {
+            edits.linetyped_objects.insert(next, linetype);
+        }
         next = next.saturating_add(sizes.get(id).copied().unwrap_or(1));
     }
 }
@@ -130,28 +132,44 @@ impl UnderlayLines {
     /// Draws each object of `weights` not taken out, and all it placed, with its lineweight;
     /// one set ByLayer keeps its own.
     pub(super) fn reweighed(&mut self, weights: &BTreeMap<u32, i16>) {
-        if weights.values().all(|weight| *weight < 0) {
-            return;
-        }
-        let mut of_object = Vec::<Option<u16>>::with_capacity(self.objects.objects.len());
+        self.restyled(
+            |id| {
+                weights
+                    .get(&id)
+                    .and_then(|weight| u16::try_from(*weight).ok())
+            },
+            |style, weight_hmm| LineStyle {
+                weight_hmm,
+                ..style.clone()
+            },
+        );
+    }
+
+    /// Draws each object `own` gives a key, not taken out, and all it placed, in the style
+    /// `make` makes of the one each of its polylines has and that key.
+    pub(super) fn restyled<K: Copy + Ord>(
+        &mut self,
+        own: impl Fn(u32) -> Option<K>,
+        make: impl Fn(&LineStyle, K) -> LineStyle,
+    ) {
+        let mut of_object = Vec::<Option<K>>::with_capacity(self.objects.objects.len());
         for (at, object) in self.objects.objects.iter().enumerate() {
-            let own = u32::try_from(at)
-                .ok()
-                .and_then(|id| weights.get(&id))
-                .and_then(|weight| u16::try_from(*weight).ok());
             let placed_by = object
                 .parent
                 .and_then(|parent| of_object.get(index(parent)).copied().flatten());
-            of_object.push(own.or(placed_by));
+            of_object.push(u32::try_from(at).ok().and_then(&own).or(placed_by));
+        }
+        if of_object.iter().all(Option::is_none) {
+            return;
         }
         // An object with no style of its own draws in the first, or in `CONTINUOUS` when
         // there is none: that one is kept first.
         if self.styles.is_empty() {
             self.styles.push(super::style::CONTINUOUS.clone());
         }
-        let mut restyled = BTreeMap::<(u32, u16), u32>::new();
-        for (object, weight) in self.objects.objects.iter().zip(of_object) {
-            let Some(weight) = weight.filter(|_| !object.removed) else {
+        let mut restyled = BTreeMap::<(u32, K), u32>::new();
+        for (object, key) in self.objects.objects.iter().zip(of_object) {
+            let Some(key) = key.filter(|_| !object.removed) else {
                 continue;
             };
             for part in &object.parts {
@@ -168,19 +186,16 @@ impl UnderlayLines {
                         break;
                     }
                     let style = layer.styles[polyline];
-                    layer.styles[polyline] =
-                        *restyled.entry((style, weight)).or_insert_with(|| {
-                            let weighed = LineStyle {
-                                weight_hmm: weight,
-                                ..self
-                                    .styles
-                                    .get(index(style))
-                                    .unwrap_or(&super::style::CONTINUOUS)
-                                    .clone()
-                            };
-                            self.styles.push(weighed);
-                            u32::try_from(self.styles.len() - 1).unwrap_or(u32::MAX)
-                        });
+                    layer.styles[polyline] = *restyled.entry((style, key)).or_insert_with(|| {
+                        let made = make(
+                            self.styles
+                                .get(index(style))
+                                .unwrap_or(&super::style::CONTINUOUS),
+                            key,
+                        );
+                        self.styles.push(made);
+                        u32::try_from(self.styles.len() - 1).unwrap_or(u32::MAX)
+                    });
                 }
             }
         }

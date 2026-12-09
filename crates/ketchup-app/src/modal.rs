@@ -7,7 +7,8 @@ use super::{
     PendingIgesImport, PendingLinearPattern, PendingOccurrenceAlign, PendingOccurrenceDistribution,
     PendingOccurrenceRename, PendingRectangularPattern, PendingSketchupSceneImport,
     PendingStepImport, PendingStlImport, PendingTagAssignment, PendingTagClear, PendingTagCreation,
-    PendingTagDeletion, PendingTagRename, glb_import_ui::PendingGlbImport,
+    PendingTagDeletion, PendingTagRename, app::underlay_linetypes::PendingLinetype,
+    glb_import_ui::PendingGlbImport,
 };
 use crate::slot::slot_variants;
 
@@ -28,6 +29,7 @@ pub(crate) enum Modal {
     LinearPattern(Box<PendingLinearPattern>),
     RectangularPattern(Box<PendingRectangularPattern>),
     CircularPattern(Box<PendingCircularPattern>),
+    Linetype(Box<PendingLinetype>),
     Import(ImportReview),
 }
 
@@ -56,6 +58,7 @@ slot_variants!(Modal {
     PendingLinearPattern => LinearPattern,
     PendingRectangularPattern => RectangularPattern,
     PendingCircularPattern => CircularPattern,
+    PendingLinetype => Linetype,
     PendingStlImport => Import(ImportReview::Stl),
     PendingDxfImport => Import(ImportReview::Dxf),
     PendingStepImport => Import(ImportReview::Step),

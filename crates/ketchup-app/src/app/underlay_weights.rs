@@ -21,6 +21,7 @@ impl KetchupApp {
                     }
                 }
             });
+            self.context_menu_linetype_rows(ui);
         }
         ui.separator();
     }

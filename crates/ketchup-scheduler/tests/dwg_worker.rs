@@ -397,6 +397,110 @@ fn a_dwg_group_is_read_as_a_group_and_written_back_empty_when_ended() {
     assert_empty_group(&String::from_utf8(back.dxf).unwrap());
 }
 
+/// The linetype scales (48) of the entities of the DXF pairs that have linetype `name` (6).
+fn linetype_scales(pairs: &[(&str, &str)], name: &str) -> Vec<f64> {
+    let mut scales = Vec::new();
+    let mut record: Vec<(&str, &str)> = Vec::new();
+    let mut finish = |record: &[(&str, &str)]| {
+        if record.contains(&("6", name)) {
+            let scale = record.iter().find(|(code, _)| *code == "48");
+            scales.push(scale.map_or(1.0, |(_, value)| value.parse::<f64>().unwrap()));
+        }
+    };
+    for &(code, value) in pairs {
+        if code == "0" {
+            finish(&record);
+            record.clear();
+        }
+        record.push((code, value));
+    }
+    finish(&record);
+    scales
+}
+
+/// Peťo 2026-12-08, bod 7b: a line of the DWG given an own linetype at scale 2 in Kečup is
+/// written back, as DXF and as DWG, with the linetype's record and its name and scale.
+#[test]
+fn a_linetype_given_in_ketchup_is_written_back_into_a_dwg() {
+    use ketchup_model::import::ImportLengthUnit;
+    use ketchup_model::underlay::linetypes::{Linetype, ObjectLinetype};
+    use ketchup_scheduler::protocol::{UnderlayInput, UnderlayWriteInput};
+
+    let _turn = crate::integration_support::file_turn();
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("plan.dwg");
+    std::fs::write(&source, ketchup_dwg::testing::styled_drawing_dwg()).unwrap();
+    let lines = directory.path().join("lines.bin");
+    let mut worker = worker();
+    let layers = worker
+        .read_underlay(
+            UnderlayInput {
+                source: source.clone(),
+                dwg: true,
+                unit_if_unitless: Some(ImportLengthUnit::Millimetre),
+                geo_origin_mm: None,
+                code_page: None,
+                code_page_inherited: false,
+                output: lines.clone(),
+            },
+            &CancelToken::default(),
+        )
+        .unwrap()
+        .layers
+        .len();
+    let mut edits = ketchup_model::underlay::edits::UnderlayEdits::default();
+    edits.linetypes.insert(
+        "PLOT".to_owned(),
+        Linetype {
+            description: "Plot __ . __ .".to_owned(),
+            pattern: vec![10.0, -5.0, 0.0, -5.0],
+        },
+    );
+    edits.linetyped_objects.insert(
+        0,
+        ObjectLinetype {
+            name: Some("PLOT".to_owned()),
+            scale: 2.0,
+        },
+    );
+    let mut write = |output: &std::path::Path| {
+        worker
+            .write_underlay(
+                UnderlayWriteInput {
+                    source: source.clone(),
+                    dwg: true,
+                    unit_if_unitless: Some(ImportLengthUnit::Millimetre),
+                    geo_origin_mm: None,
+                    code_page: None,
+                    lines: lines.clone(),
+                    layers,
+                    edits: edits.clone(),
+                    output: output.to_owned(),
+                },
+                std::time::Duration::from_secs(120),
+                &CancelToken::default(),
+            )
+            .unwrap()
+    };
+    let assert_linetype = |dxf: &str| {
+        let pairs = pairs(dxf);
+        assert!(has_record(&pairs, "LTYPE", "PLOT"), "the linetype's record");
+        let scales = linetype_scales(&pairs, "PLOT");
+        assert_eq!(scales.len(), 1, "{scales:?}");
+        assert!((scales[0] - 2.0).abs() < 1e-9, "{scales:?}");
+        assert_whole_drawing(dxf);
+    };
+
+    let dxf = directory.path().join("written.dxf");
+    write(&dxf);
+    assert_linetype(&std::fs::read_to_string(&dxf).unwrap());
+
+    let dwg = directory.path().join("written.dwg");
+    write(&dwg);
+    let back = ketchup_dwg::dwg_to_whole_dxf(&std::fs::read(&dwg).unwrap(), usize::MAX).unwrap();
+    assert_linetype(&String::from_utf8(back.dxf).unwrap());
+}
+
 /// Review 2026-10-29 CD-71: a drawing with an application's own entity, which a DWG cannot
 /// hold without data of that application, is written as DWG without it and says so; before,
 /// that one entity refused the whole export.

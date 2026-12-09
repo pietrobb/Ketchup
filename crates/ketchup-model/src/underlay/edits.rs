@@ -58,19 +58,32 @@ pub struct UnderlayEdits {
     /// of a millimetre or [`super::weights::BY_LAYER`]. Written back as their 370.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub weighted_objects: BTreeMap<u32, i16>,
+    /// Lines, arcs, circles and polylines, read or added, by id, given a linetype or a
+    /// linetype scale in Kečup ([`super::linetypes`], Peťo 2026-12-08, bod 7b). Written
+    /// back as their groups 6 and 48.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub linetyped_objects: BTreeMap<u32, super::linetypes::ObjectLinetype>,
+    /// The linetypes `linetyped_objects` name, by upper-case name, as they were given:
+    /// written into the drawing's LTYPE table where it does not define them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub linetypes: BTreeMap<String, super::linetypes::Linetype>,
 }
 
 impl UnderlayEdits {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.draws_as_read() && self.groups.is_empty() && self.ungrouped.is_empty()
+        self.draws_as_read()
+            && self.groups.is_empty()
+            && self.ungrouped.is_empty()
+            && self.linetypes.is_empty()
     }
 
     /// Whether the lines are drawn as read: nothing taken out, moved, reshaped, added or
-    /// given a lineweight.
+    /// given a lineweight or linetype.
     #[must_use]
     pub fn draws_as_read(&self) -> bool {
         self.weighted_objects.is_empty()
+            && self.linetyped_objects.is_empty()
             && self.removed_objects.is_empty()
             && self.moved_objects.is_empty()
             && self.stretched_objects.is_empty()
@@ -114,6 +127,7 @@ impl UnderlayEdits {
             && self.stretched_objects.values().all(is_similarity)
             && self.reshaped_objects.values().all(reshaped)
             && (self.weighted_objects.values()).all(|weight| super::weights::is_lineweight(*weight))
+            && super::linetypes::are_valid(self)
             && self
                 .stretched_objects
                 .keys()
@@ -288,6 +302,7 @@ impl UnderlayLines {
             }
         }
         self.reweighed(&edits.weighted_objects);
+        self.relinetyped(edits);
         self
     }
 
@@ -447,6 +462,12 @@ pub enum UnderlayObjectError {
     InvalidLineweight(i16),
     /// No object named is a line, arc, circle or polyline, which alone take a lineweight.
     NoLineToWeigh,
+    /// A linetype a drawing cannot name or hold, or one named without its definition.
+    InvalidLinetype(String),
+    /// A linetype scale not finite and above zero.
+    InvalidLinetypeScale,
+    /// No object named is a line, arc, circle or polyline, which alone take a linetype.
+    NoLineForLinetype,
     /// With the copies the drawing would hold this, more than a drawing read may
     /// ([`super::edited_size`]).
     TooLarge(super::edited_size::DrawingSize),
@@ -493,6 +514,17 @@ impl std::fmt::Display for UnderlayObjectError {
             }
             Self::NoLineToWeigh => formatter.write_str(
                 "only a line, arc, circle or polyline takes a lineweight; texts, dimensions, fills and inserts keep theirs",
+            ),
+            Self::InvalidLinetype(name) => write!(
+                formatter,
+                "linetype {name:?} needs a name without <>/\\\":;?*|,=` and 1 to {} dashes, gaps and dots, not all of them dots",
+                super::linetypes::MAX_PATTERN
+            ),
+            Self::InvalidLinetypeScale => {
+                formatter.write_str("a linetype scale must be a number above zero")
+            }
+            Self::NoLineForLinetype => formatter.write_str(
+                "only a line, arc, circle or polyline takes a linetype; texts, dimensions, fills and inserts keep theirs",
             ),
             Self::TooLarge(size) => write!(
                 formatter,
@@ -569,6 +601,7 @@ pub fn plan_underlay_edit_discard(
         edits.stretched_objects.remove(object);
         edits.reshaped_objects.remove(object);
         edits.weighted_objects.remove(object);
+        edits.linetyped_objects.remove(object);
         for (added_by, added) in edits.added.iter().enumerate() {
             let first = u32::try_from(added_by)
                 .ok()

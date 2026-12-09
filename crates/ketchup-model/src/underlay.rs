@@ -17,6 +17,7 @@ pub mod edits;
 pub mod fill;
 pub mod groups;
 pub mod line_edit;
+pub mod linetypes;
 pub mod object_query;
 pub mod objects;
 pub mod placement;
@@ -118,11 +119,23 @@ pub struct UnderlayLayer {
 
 /// The lines of an underlay: per layer, polylines in the XY plane in millimetres; and the
 /// styles they are drawn in.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct UnderlayLines {
     layers: Vec<LayerLines>,
     styles: Vec<LineStyle>,
     objects: UnderlayObjects,
+    /// Millimetres a linetype's pattern unit draws at linetype scale 1: the drawing's
+    /// `$LTSCALE` times its millimetres per unit; `None` for 1, and in a blob older than
+    /// version 10. A linetype given in Kečup is drawn so ([`linetypes`]).
+    pattern_unit_mm: Option<f64>,
+}
+
+/// Lines are the same when they draw the same: how a linetype given in Kečup would be
+/// scaled is no line, and a blob older than version 10 does not say it.
+impl PartialEq for UnderlayLines {
+    fn eq(&self, other: &Self) -> bool {
+        self.layers == other.layers && self.styles == other.styles && self.objects == other.objects
+    }
 }
 
 /// The polylines of one layer: their points one after another, where each ends and its
@@ -223,8 +236,10 @@ fn point_bounds(mut points: impl Iterator<Item = [f64; 2]>) -> Option<[[f64; 2];
 /// and font after its pattern (7, written where a style has either); and of 7 with
 /// polylines whose corners are their points ([`ObjectDetail::Corners`], 8, written where
 /// an object is one); and of 8 with the groups the drawing names after the objects
-/// ([`groups::ReadGroup`], 9, written where it names one).
-const MAGICS: [&[u8; 8]; 9] = [
+/// ([`groups::ReadGroup`], 9, written where it names one); and of 9 with how long a
+/// linetype's pattern unit draws after the groups ([`UnderlayLines::pattern_unit_mm`], 10
+/// as `KUNDRLYA`, written where that is not 1 mm).
+const MAGICS: [&[u8; 8]; 10] = [
     b"KUNDRLY1",
     b"KUNDRLY2",
     b"KUNDRLY3",
@@ -234,6 +249,7 @@ const MAGICS: [&[u8; 8]; 9] = [
     b"KUNDRLY7",
     b"KUNDRLY8",
     b"KUNDRLY9",
+    b"KUNDRLYA",
 ];
 
 /// How many versions of the blob the released Kečup read: 0.3.0 to 0.3.3 know 1 to 6.
@@ -638,9 +654,11 @@ impl UnderlayLines {
         Ok(Self::deflate(version, &body))
     }
 
-    /// The oldest version that holds the lines (4 to 9), and its body.
+    /// The oldest version that holds the lines (4 to 10), and its body.
     fn encode_whole_body(&self) -> (usize, Vec<u8>) {
-        let version = if !self.objects.groups.is_empty() {
+        let version = if self.pattern_unit_mm.is_some() {
+            10
+        } else if !self.objects.groups.is_empty() {
             9
         } else if self
             .objects
@@ -664,6 +682,9 @@ impl UnderlayLines {
         }
         if version >= 9 {
             groups::encode_read_groups(&self.objects.groups, &mut body);
+        }
+        if let Some(unit) = self.pattern_unit_mm.filter(|_| version >= 10) {
+            body.extend_from_slice(&unit.to_le_bytes());
         }
         (version, body)
     }
@@ -759,7 +780,8 @@ impl UnderlayLines {
         let body = inflate_exactly(deflated, length)?;
         // Version 4 deflates the body of 3; 5 that of 3 with fills; 6 that of 5 with
         // objects; 7 that of 6 with the styles' widths and fonts; 8 that of 7 with
-        // polylines whose corners are their points; 9 that of 8 with the drawing's groups.
+        // polylines whose corners are their points; 9 that of 8 with the drawing's groups;
+        // 10 that of 9 with the length of a linetype's pattern unit.
         Self::decode_body(if version == 4 { 3 } else { version }, &body, layers)
     }
 
@@ -865,6 +887,15 @@ impl UnderlayLines {
         } else {
             UnderlayObjects::default()
         };
+        let pattern_unit_mm = if version >= 10 {
+            let unit = f64_at(reader.take(1, 8)?);
+            if !is_pattern_unit(unit) {
+                return Err(UnderlayLinesError::InvalidStyle);
+            }
+            Some(unit)
+        } else {
+            None
+        };
         if !reader.0.is_empty() {
             return Err(UnderlayLinesError::TrailingBytes);
         }
@@ -883,8 +914,15 @@ impl UnderlayLines {
             layers,
             styles,
             objects,
+            pattern_unit_mm,
         })
     }
+}
+
+/// Whether `unit` may be the length of a linetype's pattern unit: finite, above zero and
+/// other than 1 mm, which is said by saying none.
+fn is_pattern_unit(unit: f64) -> bool {
+    unit.is_finite() && unit > 0.0 && unit != 1.0
 }
 
 /// What [`UnderlayLines::move_near_origin`] moved the drawing by, and what it left out.
@@ -1161,6 +1199,7 @@ impl UnderlayLinesBuilder {
                 layers: self.layers,
                 styles: self.styles,
                 objects: self.objects,
+                pattern_unit_mm: None,
             },
         )
     }
