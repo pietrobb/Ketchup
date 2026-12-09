@@ -12,6 +12,9 @@ pub(crate) struct UnderlaySelection {
     /// The group of its drawing open to be edited (Peťo 2026-12-08, bod 15): a click picks
     /// one member of it, and the rest of the drawing is drawn faded.
     open_group: Option<BTreeSet<u32>>,
+    /// The source of the brush (bod 16): objects clicked or caught by a window take its
+    /// properties instead of being picked.
+    brush: Option<u32>,
 }
 
 /// No objects picked.
@@ -37,7 +40,21 @@ impl SelectionState {
             id,
             objects: BTreeSet::new(),
             open_group,
+            brush: None,
         });
+    }
+
+    /// The source of the brush in the selected underlay, while it is on.
+    pub(crate) fn underlay_brush(&self) -> Option<u32> {
+        self.underlay.as_ref()?.brush
+    }
+
+    /// Takes object `source` of the selected underlay as the brush's source, or ends the
+    /// brush with `None`.
+    pub(crate) fn set_underlay_brush(&mut self, source: Option<u32>) {
+        if let Some(selected) = self.underlay.as_mut() {
+            selected.brush = source;
+        }
     }
 
     /// The group of the selected underlay's drawing open to be edited.

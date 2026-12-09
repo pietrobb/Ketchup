@@ -20,6 +20,7 @@ pub mod groups;
 pub mod layering;
 pub mod line_edit;
 pub mod linetypes;
+pub mod matching;
 pub mod object_query;
 pub mod objects;
 pub mod placement;

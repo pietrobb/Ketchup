@@ -60,6 +60,7 @@ mod underlay_fill;
 mod underlay_groups;
 mod underlay_layering;
 mod underlay_linetypes;
+mod underlay_matching;
 mod underlay_objects;
 mod underlay_released_readers;
 mod underlay_snap;

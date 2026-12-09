@@ -26,6 +26,13 @@ impl KetchupApp {
                 self.open_picked_underlay_properties();
                 ui.close();
             }
+            if ui
+                .button(self.catalog.text("context-match-properties"))
+                .clicked()
+            {
+                self.start_underlay_brush();
+                ui.close();
+            }
         }
         ui.separator();
     }

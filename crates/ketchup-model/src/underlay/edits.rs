@@ -488,6 +488,9 @@ pub enum UnderlayObjectError {
     NoLineToColor,
     /// No object named can be moved to another layer: inserts and dimensions keep theirs.
     NoObjectForLayer,
+    /// The objects named have the source's layer, color, linetype and lineweight already,
+    /// or take none of them.
+    NothingToMatch,
     /// With the copies the drawing would hold this, more than a drawing read may
     /// ([`super::edited_size`]).
     TooLarge(super::edited_size::DrawingSize),
@@ -552,6 +555,9 @@ impl std::fmt::Display for UnderlayObjectError {
             ),
             Self::NoObjectForLayer => formatter
                 .write_str("inserts and dimensions keep their layer; nothing else was named"),
+            Self::NothingToMatch => formatter.write_str(
+                "the objects have the source's layer, color, linetype and lineweight already, or take none of them",
+            ),
             Self::TooLarge(size) => write!(
                 formatter,
                 "with these copies the drawing would hold {} objects in {} MiB, more than the {} objects and {} MiB a drawing may hold",

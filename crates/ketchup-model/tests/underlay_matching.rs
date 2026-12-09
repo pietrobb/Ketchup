@@ -1,0 +1,172 @@
+//! Peťo 2026-12-08, bod 16: the brush gives objects of an underlay's drawing the layer,
+//! color, linetype and lineweight of a source object, one Undo step, written back as the
+//! entity's groups 8, 62, 6, 48 and 370.
+use ketchup_model::document::DocumentStore;
+use ketchup_model::graph::sha256_bytes;
+use ketchup_model::import::{DxfImportOptions, read_dxf_underlay, write_edited_dxf};
+use ketchup_model::underlay::colors::{ObjectColor, plan_underlay_color};
+use ketchup_model::underlay::edits::UnderlayObjectError;
+use ketchup_model::underlay::linetypes::{
+    GivenLinetype, ObjectLinetype, plan_underlay_linetype, standard_linetypes,
+};
+use ketchup_model::underlay::matching::plan_underlay_match;
+use ketchup_model::underlay::weights::plan_underlay_lineweight;
+use ketchup_model::underlay::{UnderlayId, UnderlayLines, plan_underlay};
+
+/// A line and a text on layer walls and a line on layer doors, DXF 2004.
+const DRAWING: &str = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1018\n9\n$HANDSEED\n5\n100\n\
+     9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+     0\nSECTION\n2\nENTITIES\n\
+     0\nLINE\n5\n10\n100\nAcDbEntity\n8\nwalls\n100\nAcDbLine\n10\n0\n20\n0\n11\n100\n21\n0\n\
+     0\nLINE\n5\n11\n100\nAcDbEntity\n8\ndoors\n100\nAcDbLine\n10\n0\n20\n50\n11\n100\n21\n50\n\
+     0\nTEXT\n5\n30\n100\nAcDbEntity\n8\nwalls\n100\nAcDbText\n10\n0\n20\n80\n40\n10\n1\nWC\n\
+     0\nENDSEC\n0\nEOF\n";
+
+fn id_of(lines: &UnderlayLines, handle: u64) -> u32 {
+    let index = (lines.objects().objects.iter())
+        .position(|object| object.parent.is_none() && object.handle == handle)
+        .unwrap();
+    u32::try_from(index).unwrap()
+}
+
+/// The groups of the entity with handle `handle` in `written`, one `code\nvalue` a line.
+fn entity(written: &[u8], handle: &str) -> String {
+    let text = String::from_utf8(written.to_vec()).unwrap();
+    let lines = text.lines().map(str::trim).collect::<Vec<_>>();
+    let start = (0..lines.len() - 1)
+        .find(|at| lines[*at] == "5" && lines[at + 1] == handle)
+        .unwrap();
+    let end = (start..lines.len())
+        .step_by(2)
+        .find(|at| lines[*at] == "0")
+        .unwrap();
+    (lines[start..end].chunks(2))
+        .map(|pair| format!("{}\n", pair.join("=")))
+        .collect()
+}
+
+#[test]
+fn the_brush_gives_objects_the_source_s_layer_color_linetype_and_lineweight() {
+    let options = || DxfImportOptions::new(None);
+    let read = read_dxf_underlay(DRAWING.as_bytes(), options()).unwrap();
+    let names = read.layers.clone();
+    let read = read.lines;
+    let [wall, door, text] = [0x10, 0x11, 0x30].map(|handle| id_of(&read, handle));
+    let mut document = DocumentStore::new();
+    let (batch, id): (_, UnderlayId) = plan_underlay(
+        &document.current(),
+        "plan",
+        &names,
+        &[],
+        sha256_bytes(&read.encode()),
+        [0.0, 0.0],
+        None,
+    )
+    .unwrap();
+    document.apply_batch(&batch).unwrap();
+    let drawn = |document: &DocumentStore| {
+        let underlay = document.current().underlay(id).unwrap().clone();
+        read.clone().edited(&underlay.edits, &underlay.layers)
+    };
+    let (dashed, definition) = standard_linetypes().remove(0);
+    // Each planned on what the one before made.
+    let color = ObjectColor::Index(1);
+    let batch = plan_underlay_color(&document.current(), id, &read, &[door], color);
+    document.apply_batch(&batch.unwrap()).unwrap();
+    let batch = plan_underlay_lineweight(&document.current(), id, &read, &[door], 50);
+    document.apply_batch(&batch.unwrap()).unwrap();
+    let given = GivenLinetype {
+        name: Some(dashed.to_owned()),
+        definition: Some(definition),
+        scale: Some(2.0),
+    };
+    let batch = plan_underlay_linetype(&document.current(), id, &read, &[door], &given);
+    document.apply_batch(&batch.unwrap()).unwrap();
+    let steps = document.visible_undo_steps();
+
+    let batch = plan_underlay_match(
+        &document.current(),
+        id,
+        &drawn(&document),
+        door,
+        &[wall, text, door],
+    )
+    .unwrap();
+    document.apply_batch(&batch).unwrap();
+    assert_eq!(document.visible_undo_steps(), steps + 1);
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    assert_eq!(
+        edits.layered_objects.get(&wall).map(String::as_str),
+        Some("doors")
+    );
+    assert_eq!(
+        edits.layered_objects.get(&text).map(String::as_str),
+        Some("doors")
+    );
+    assert_eq!(
+        edits.colored_objects.get(&wall),
+        Some(&ObjectColor::Index(1))
+    );
+    assert_eq!(edits.weighted_objects.get(&wall), Some(&50));
+    assert_eq!(
+        edits.linetyped_objects.get(&wall),
+        Some(&ObjectLinetype {
+            name: Some("DASHED".to_owned()),
+            scale: 2.0
+        })
+    );
+    assert!(
+        !edits.colored_objects.contains_key(&text),
+        "a text keeps its color"
+    );
+    assert_eq!(
+        plan_underlay_match(
+            &document.current(),
+            id,
+            &drawn(&document),
+            door,
+            &[wall, text]
+        )
+        .unwrap_err(),
+        UnderlayObjectError::NothingToMatch
+    );
+
+    // Written back, the line has the door's groups.
+    let underlay = document.current().underlay(id).unwrap().clone();
+    let written = write_edited_dxf(DRAWING.as_bytes(), options(), &read, &underlay.edits)
+        .unwrap()
+        .dxf;
+    let line = entity(&written, "10");
+    for group in ["8=doors", "62=1", "370=50", "6=DASHED", "48=2"] {
+        assert!(line.lines().any(|kept| kept == group), "{group}: {line}");
+    }
+
+    // A text as the source gives its layer alone; the line is on it already.
+    assert_eq!(
+        plan_underlay_match(&document.current(), id, &drawn(&document), text, &[wall]).unwrap_err(),
+        UnderlayObjectError::NothingToMatch
+    );
+
+    // Undone, the line is as read; as the source, it gives the door what that was read with.
+    document.undo().unwrap();
+    assert!(
+        !document
+            .current()
+            .underlay(id)
+            .unwrap()
+            .edits
+            .layered_objects
+            .contains_key(&wall)
+    );
+    let batch =
+        plan_underlay_match(&document.current(), id, &drawn(&document), wall, &[door]).unwrap();
+    document.apply_batch(&batch).unwrap();
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    assert_eq!(
+        edits.layered_objects.get(&door).map(String::as_str),
+        Some("walls")
+    );
+    assert!(!edits.colored_objects.contains_key(&door));
+    assert!(!edits.weighted_objects.contains_key(&door));
+    assert!(!edits.linetyped_objects.contains_key(&door));
+}
