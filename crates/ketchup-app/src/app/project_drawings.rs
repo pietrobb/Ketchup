@@ -1910,7 +1910,7 @@ impl KetchupApp {
     /// the world, which the plans draw beneath the model (Měchenice MECH-10).
     /// A shown underlay whose lines do not read refuses the set: the plans
     /// would leave it out unsaid (review 2026-11-04 P3).
-    fn drawing_underlay(
+    pub(crate) fn drawing_underlay(
         &self,
         snapshot: &Snapshot,
     ) -> Result<Vec<[[f64; 3]; 2]>, ProjectDrawingsError> {

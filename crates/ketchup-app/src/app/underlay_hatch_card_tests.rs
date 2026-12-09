@@ -110,12 +110,22 @@ fn a_hatch_is_given_a_pattern_scale_and_angle_on_the_hatch_card_in_one_undo_step
         HatchChoice::Pattern("ANSI31".into())
     );
 
+    // The plans of a PDF draw its pattern's lines beneath the model.
+    let printed = |state: &KetchupApp| {
+        let snapshot = state.document.current();
+        state.drawing_underlay(&snapshot).unwrap().len()
+    };
+    let dashes = given.dashes().unwrap().len();
+    assert!(printed(state) >= dashes, "{} < {dashes}", printed(state));
+
     // Undo puts it back, solid.
+    let patterned = printed(harness.state());
     harness.state_mut().undo();
     settle(&mut harness);
     assert_eq!(harness.state().canonical_digest(), digest);
     let (_, _, now, _) = harness.state().picked_underlay_hatch().unwrap();
     assert!(now.pattern.is_none());
+    assert!(printed(harness.state()) + dashes <= patterned);
 
     // A .PAT file's pattern is offered from then on and chosen; Apply gives it.
     let folder = tempfile::tempdir().unwrap();
