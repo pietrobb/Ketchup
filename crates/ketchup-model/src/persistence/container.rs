@@ -5,10 +5,15 @@ use std::collections::BTreeMap;
 
 use super::{
     CONTAINER_MAGIC, CONTAINER_SCHEMA, ENTRY_LIMIT_OF_0_2_0, LARGE_CONTAINER_SCHEMA,
-    MAX_CONTAINER_ENTRIES, NEWER_EXTENSION_CONTAINER_SCHEMA, PersistenceError, Reader,
-    UNDERLAY_CORNERS_CONTAINER_SCHEMA, push_string, push_u8, push_u16, push_u32, push_u64,
-    u32_count, u64_len, validate_container_path,
+    MAX_CONTAINER_ENTRIES, NEWER_EXTENSION_CONTAINER_SCHEMA, PersistenceError, Reader, push_string,
+    push_u8, push_u16, push_u32, push_u64, u32_count, u64_len, validate_container_path,
 };
+
+/// A container of [`NEWER_EXTENSION_CONTAINER_SCHEMA`] whose underlay lines Kečup 0.4.0 to
+/// 0.5.x, which read schema 3, would not draw: lines with polylines whose corners are their
+/// points ([`crate::underlay::UnderlayLines::newer_than_0_5_draws`], Peťo 2026-12-08 bod 5).
+/// Those releases refuse it as newer instead of opening it with its underlay left blank.
+const UNDERLAY_CORNERS_CONTAINER_SCHEMA: u16 = 4;
 
 /// How a container keeps an entry, its flag byte.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

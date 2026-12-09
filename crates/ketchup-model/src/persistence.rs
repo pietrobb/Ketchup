@@ -69,11 +69,6 @@ const LARGE_CONTAINER_SCHEMA: u16 = 2;
 /// 0.3.3 too, refuses it as newer (review 2026-11-20 ac P3). Its entries are flagged [`EntryFlag`]; a larger entry is
 /// allowed too, as in [`LARGE_CONTAINER_SCHEMA`].
 const NEWER_EXTENSION_CONTAINER_SCHEMA: u16 = 3;
-/// A container of [`NEWER_EXTENSION_CONTAINER_SCHEMA`] whose underlay lines Kečup 0.4.0 to
-/// 0.5.x, which read schema 3, would not draw: lines with polylines whose corners are their
-/// points ([`crate::underlay::UnderlayLines::newer_than_0_5_draws`], Peťo 2026-12-08 bod 5).
-/// Those releases refuse it as newer instead of opening it with its underlay left blank.
-const UNDERLAY_CORNERS_CONTAINER_SCHEMA: u16 = 4;
 /// The largest entry Kečup 0.2.0 reads (`MAX_SNAPSHOT_BYTES`, `MAX_SIDECAR_BYTES`).
 const ENTRY_LIMIT_OF_0_2_0: usize = 32 * 1024 * 1024;
 /// Container entry holding the JSON of the program that owns the current revision.

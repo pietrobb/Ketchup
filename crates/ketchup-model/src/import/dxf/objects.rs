@@ -134,10 +134,7 @@ pub(super) fn claim(
         "LWPOLYLINE"
             if corners_are_points(
                 record,
-                output
-                    .explicit_profiles
-                    .get(counts[1]..)
-                    .unwrap_or_default(),
+                output.explicit_profiles.get(counts[1]..).unwrap_or(&[]),
             ) =>
         {
             ObjectDetail::Corners
