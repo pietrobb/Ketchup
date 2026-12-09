@@ -211,6 +211,8 @@ impl KetchupApp {
                     ketchup_interaction::exact_projection::TriangleIndexStore::background(),
                 presses: [None, None],
                 press_points: [None, None],
+                underlay_object: None,
+                layer_row: None,
             },
             active_tool: ActiveTool::Select,
             dock: app_state::Dock::default(),

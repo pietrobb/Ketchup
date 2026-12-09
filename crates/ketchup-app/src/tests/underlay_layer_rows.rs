@@ -145,6 +145,54 @@ fn layers_panel_counts_the_lines_and_texts_of_an_underlays_tags() {
             .is_none()
     );
 
+    // Point 13: while the pointer is over a layer's row, all objects of that layer are
+    // drawn highlighted in the drawing, and only they; the drawing's row holds all of
+    // its layers. Leaving the row takes the highlight away.
+    let preselected = |harness: &egui_kittest::Harness<'_, KetchupApp>| {
+        harness
+            .state()
+            .preselected_underlay_objects()
+            .into_iter()
+            .map(|(_, objects)| objects.len())
+            .sum::<usize>()
+    };
+    let away = |harness: &mut egui_kittest::Harness<'_, KetchupApp>| {
+        harness
+            .input_mut()
+            .events
+            .push(eframe::egui::Event::PointerMoved(eframe::egui::pos2(
+                800.0, 5.0,
+            )));
+        harness.run_steps(2);
+    };
+    away(&mut harness);
+    assert_eq!(preselected(&harness), 0);
+    for (row, objects) in [
+        ("far (1 line)", 1),
+        ("walls (4 lines, 1 text)", 5),
+        ("house (5 lines, 1 text)", 6),
+    ] {
+        harness.get_by_role_and_label(Role::CheckBox, row).hover();
+        harness.run_steps(2);
+        assert_eq!(preselected(&harness), objects, "{row}");
+    }
+    harness
+        .get_by_role_and_label(Role::CheckBox, "far (1 line)")
+        .hover();
+    harness.run_steps(2);
+    let state = harness.state();
+    let snapshot = state.document.current();
+    let underlay = snapshot.underlays().next().unwrap();
+    let lines = state.cached_underlay_lines(underlay).unwrap();
+    for (_, objects) in state.preselected_underlay_objects() {
+        for object in objects {
+            let object = &lines.objects().objects[object as usize];
+            assert_eq!(lines.objects().layer_name(object), "far");
+        }
+    }
+    away(&mut harness);
+    assert_eq!(preselected(&harness), 0, "the pointer left the rows");
+
     // The row still turns the layer off, and its count stays while it is hidden.
     harness
         .get_by_role_and_label(Role::CheckBox, "far (1 line)")

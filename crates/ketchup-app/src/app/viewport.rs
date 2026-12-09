@@ -1679,6 +1679,7 @@ impl KetchupApp {
             self.hover.pick = None;
             self.hover.target = None;
             self.hover.snap = None;
+            self.hover.underlay_object = None;
         } else if !preserve_hover {
             if response.hovered() && (primary_press.is_some() || primary_release) {
                 // A hover passes over snaps still being built; a click right
@@ -4030,6 +4031,7 @@ impl KetchupApp {
         if self.hover.overlap_index == 0 {
             self.hover.alt_choice = false;
         }
+        let snap_before = self.hover.snap.as_ref().map(|snap| snap.reference.clone());
         self.hover.snap = pointer.and_then(|pointer| {
             if self.uses_drawing_plane() {
                 self.drawing_snap_at_screen(pointer, rect)
@@ -4051,7 +4053,12 @@ impl KetchupApp {
             }
         });
         self.hover.pick = pick;
+        let target_before = self.hover.target.clone();
         self.refresh_hover_choice();
+        let moved = pointer_moved
+            || target_before != self.hover.target
+            || snap_before != self.hover.snap.as_ref().map(|snap| snap.reference.clone());
+        self.update_underlay_preselection(pointer, rect, moved);
     }
 
     pub(crate) fn refresh_hover_choice(&mut self) {

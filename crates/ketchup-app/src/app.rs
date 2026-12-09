@@ -147,6 +147,10 @@ pub(crate) mod underlay_export;
 pub(crate) mod underlay_extrude;
 pub(crate) mod underlay_fit_tool;
 mod underlay_line_tool;
+mod underlay_preselect;
+#[cfg(test)]
+#[path = "app/underlay_preselect_tests.rs"]
+mod underlay_preselect_tests;
 pub(crate) mod underlay_snapping;
 #[cfg(test)]
 #[path = "app/underlay_snapping_tests.rs"]
