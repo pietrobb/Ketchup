@@ -37,7 +37,7 @@
 //! (`ImportedExactBodySpec::repairs`, review 2026-12-02 ac P3); 125 a polyline of an
 //! underlay's drawing whose corners were moved by their grips (`UnderlayEdits::reshaped_objects`,
 //! `AddedObject::Reshaped`, Peťo 2026-12-08 bod 5); 126 a group of objects of an underlay's
-//! drawing (`UnderlayEdits::groups`, Peťo 2026-12-08 bod 15). Older files have no generated ownership and need no
+//! drawing, or one it names ended (`UnderlayEdits::groups`, `ungrouped`, Peťo 2026-12-08 bod 15). Older files have no generated ownership and need no
 //! conversion; they retain their original encoding and canonical digest. An older
 //! file has none, so it reads
 //! without a conversion, and a document without them is still written as 103 when
@@ -131,7 +131,7 @@ fn format_of(product: &ProductModel) -> u16 {
     if product
         .underlays
         .values()
-        .any(|underlay| !underlay.edits.groups.is_empty())
+        .any(|underlay| !underlay.edits.groups.is_empty() || !underlay.edits.ungrouped.is_empty())
     {
         SNAPSHOT_FORMAT
     } else if product

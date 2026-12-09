@@ -9,7 +9,9 @@ use ketchup_model::import::{DxfImportOptions, read_dxf_underlay, write_edited_dx
 use ketchup_model::persistence;
 use ketchup_model::underlay::drawn::DrawnShape;
 use ketchup_model::underlay::edits::{UnderlayObjectError, plan_underlay_drawing};
-use ketchup_model::underlay::groups::{plan_underlay_grouping, plan_underlay_ungrouping};
+use ketchup_model::underlay::groups::{
+    ReadGroup, plan_underlay_grouping, plan_underlay_ungrouping,
+};
 use ketchup_model::underlay::{UnderlayId, UnderlayLines, plan_underlay};
 
 /// Two lines and a text of a DXF 2000 drawing whose root dictionary holds `root_entries`,
@@ -75,11 +77,13 @@ fn objects_of_a_drawing_are_grouped_and_ungrouped_one_undo_step_each() {
 
     group(&mut document, &[wall, text]).unwrap();
     assert_eq!(edits(&document).groups, vec![BTreeSet::from([wall, text])]);
+    let named = &read.objects().groups;
+    assert!(named.is_empty());
     assert_eq!(
-        edits(&document).group_of(text),
+        edits(&document).group_of(named, text),
         Some(BTreeSet::from([wall, text]))
     );
-    assert_eq!(edits(&document).group_of(other), None);
+    assert_eq!(edits(&document).group_of(named, other), None);
     assert_eq!(
         group(&mut document, &[other]).unwrap_err(),
         UnderlayObjectError::TooFewToGroup
@@ -118,15 +122,133 @@ fn objects_of_a_drawing_are_grouped_and_ungrouped_one_undo_step_each() {
     );
 
     // Ungrouped by any member.
-    let batch = plan_underlay_ungrouping(&document.current(), id, &[added]).unwrap();
+    let batch =
+        plan_underlay_ungrouping(&document.current(), id, &drawn(&document), &[added]).unwrap();
     document.apply_batch(&batch).unwrap();
     assert!(edits(&document).groups.is_empty());
     assert_eq!(
-        plan_underlay_ungrouping(&document.current(), id, &[added]).unwrap_err(),
+        plan_underlay_ungrouping(&document.current(), id, &drawn(&document), &[added]).unwrap_err(),
         UnderlayObjectError::NotGrouped
     );
     document.undo().unwrap();
     assert_eq!(edits(&document).groups.len(), 1);
+}
+
+/// The drawing's own `ACAD_GROUP` dictionary: group `E` of a line and the text, `F` of
+/// nothing (as the 1527 of a drawing of Peťo's), `G` of the other line alone.
+const NAMED_GROUPS: &str = "0\nDICTIONARY\n5\nD\n102\n{ACAD_REACTORS\n330\nC\n102\n}\n330\nC\n\
+    100\nAcDbDictionary\n281\n1\n3\n*A1\n350\nE\n3\n*A2\n350\nF\n3\n*A3\n350\n20\n\
+    0\nGROUP\n5\nE\n102\n{ACAD_REACTORS\n330\nD\n102\n}\n330\nD\n\
+    100\nAcDbGroup\n300\n\n70\n1\n71\n1\n340\n10\n340\n30\n\
+    0\nGROUP\n5\nF\n102\n{ACAD_REACTORS\n330\nD\n102\n}\n330\nD\n\
+    100\nAcDbGroup\n300\n\n70\n1\n71\n1\n\
+    0\nGROUP\n5\n20\n102\n{ACAD_REACTORS\n330\nD\n102\n}\n330\nD\n\
+    100\nAcDbGroup\n300\n\n70\n1\n71\n1\n340\n11\n";
+
+/// Each pair's code and value of `written` without the spaces they are padded with.
+fn trimmed(written: &[u8]) -> String {
+    String::from_utf8(written.to_vec())
+        .unwrap()
+        .lines()
+        .map(|line| format!("{}\n", line.trim()))
+        .collect()
+}
+
+/// A group the drawing names itself (an AutoCAD GROUP) is read with it, kept in its blob,
+/// and picked as one; ended in Kečup, one Undo step, it is written back without members.
+/// Empty groups and one of a single object are no group.
+#[test]
+fn a_group_the_drawing_names_is_read_and_ended_in_kecup() {
+    let source = drawing("3\nACAD_GROUP\n350\nD\n", NAMED_GROUPS);
+    let options = || DxfImportOptions::new(None);
+    let read = read_dxf_underlay(source.as_bytes(), options())
+        .unwrap()
+        .lines;
+    let [wall, other, text] = [0x10, 0x11, 0x30].map(|handle| id_of(&read, handle));
+    let named = read.objects().groups.clone();
+    assert_eq!(
+        named,
+        vec![ReadGroup {
+            handle: 0xE,
+            members: vec![wall, text],
+        }]
+    );
+    // The blob keeps them, as version 9.
+    let blob = read.encode();
+    assert!(blob.starts_with(b"KUNDRLY9"));
+    assert!(UnderlayLines::newer_than_0_5_draws(&blob));
+    assert_eq!(UnderlayLines::decode(&blob, 1).unwrap(), read);
+
+    let (mut document, id) = document_of(&read);
+    let edits = |document: &DocumentStore| document.current().underlay(id).unwrap().edits.clone();
+    let drawn = |document: &DocumentStore| {
+        let underlay = document.current().underlay(id).unwrap().clone();
+        read.clone().edited(&underlay.edits, &underlay.layers)
+    };
+    assert_eq!(
+        edits(&document).group_of(&named, wall),
+        Some(BTreeSet::from([wall, text]))
+    );
+    assert_eq!(edits(&document).group_of(&named, other), None);
+
+    // Ended by a member: one Undo step; saved and opened, it stays ended.
+    let steps = document.visible_undo_steps();
+    let batch =
+        plan_underlay_ungrouping(&document.current(), id, &drawn(&document), &[text]).unwrap();
+    document.apply_batch(&batch).unwrap();
+    assert_eq!(document.visible_undo_steps(), steps + 1);
+    assert_eq!(edits(&document).ungrouped, BTreeSet::from([0xE]));
+    assert_eq!(edits(&document).group_of(&named, wall), None);
+    assert_eq!(
+        plan_underlay_ungrouping(&document.current(), id, &drawn(&document), &[wall]).unwrap_err(),
+        UnderlayObjectError::NotGrouped
+    );
+    let mut container = persistence::ContainerData::default();
+    container.insert_blob(blob.clone()).unwrap();
+    let file = persistence::save_container(&document.current(), &container).unwrap();
+    let opened = persistence::load(&file).unwrap();
+    assert_eq!(
+        opened.snapshot().underlay(id).unwrap().edits.ungrouped,
+        BTreeSet::from([0xE])
+    );
+
+    // Written back, group E is there without members, the others as they were.
+    let written = write_edited_dxf(source.as_bytes(), options(), &read, &edits(&document))
+        .unwrap_or_else(|error| panic!("{error}"))
+        .dxf;
+    let text_of = trimmed(&written);
+    assert!(
+        text_of.contains(
+            "0\nGROUP\n5\nE\n102\n{ACAD_REACTORS\n330\nD\n102\n}\n330\nD\n\
+             100\nAcDbGroup\n300\n\n70\n1\n71\n1\n0\nGROUP\n5\nF\n"
+        ),
+        "{text_of}"
+    );
+    assert!(text_of.contains("71\n1\n340\n11\n"), "{text_of}");
+    let again = read_dxf_underlay(&written, options()).unwrap().lines;
+    assert!(again.objects().groups.is_empty());
+
+    // Undone, it is a group again; grouped with the other line, it joins the new group
+    // and ends as the drawing's, so the drawing written back names the members once.
+    document.undo().unwrap();
+    assert_eq!(
+        edits(&document).group_of(&named, text),
+        Some(BTreeSet::from([wall, text]))
+    );
+    let batch =
+        plan_underlay_grouping(&document.current(), id, &drawn(&document), &[wall, other]).unwrap();
+    document.apply_batch(&batch).unwrap();
+    assert_eq!(
+        edits(&document).groups,
+        vec![BTreeSet::from([wall, other, text])]
+    );
+    assert_eq!(edits(&document).ungrouped, BTreeSet::from([0xE]));
+    let written = write_edited_dxf(source.as_bytes(), options(), &read, &edits(&document))
+        .unwrap_or_else(|error| panic!("{error}"))
+        .dxf;
+    let text_of = trimmed(&written);
+    assert_eq!(text_of.matches("340\n10\n").count(), 1, "{text_of}");
+    assert!(text_of.contains("340\n10\n340\n11\n340\n30\n"), "{text_of}");
 }
 
 /// The objects grouped, read and drawn, are written as a GROUP of their handles in the

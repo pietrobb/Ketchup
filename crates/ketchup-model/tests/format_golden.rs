@@ -1108,6 +1108,7 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "underlay/edits.rs: removed_objects",
     "underlay/edits.rs: reshaped_objects", // Format 125.
     "underlay/edits.rs: stretched_objects",
+    "underlay/edits.rs: ungrouped", // Format 126.
 ];
 
 #[test]

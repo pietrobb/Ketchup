@@ -6,14 +6,28 @@
 
 use super::underlay_edit::{FindRegions, FollowedChange, UnderlayEditError};
 use crate::*;
-use ketchup_model::underlay::UnderlayId;
 use ketchup_model::underlay::groups::{plan_underlay_grouping, plan_underlay_ungrouping};
 use ketchup_model::underlay::object_query::ObjectIndex;
+use ketchup_model::underlay::{Underlay, UnderlayId};
 
 /// The most points the members of an open group are drawn with in one frame.
 const MAX_OPEN_GROUP_POINTS: usize = 100_000;
 
 impl KetchupApp {
+    /// The group `object` of `underlay` is in: one made in Kečup, else one its drawing
+    /// names (an AutoCAD GROUP read with it), members taken out left out.
+    pub(crate) fn underlay_group_of(
+        &self,
+        underlay: &Underlay,
+        object: u32,
+    ) -> Option<BTreeSet<u32>> {
+        let read = self.cached_decoded_underlay_lines(underlay);
+        let groups = read
+            .as_ref()
+            .map_or(&[][..], |lines| lines.objects().groups.as_slice());
+        underlay.edits.group_of(groups, object)
+    }
+
     /// `objects` of `underlay` with the other members of each one's group, but for the
     /// group open to be edited, whose members are picked alone.
     pub(crate) fn with_underlay_groups(&self, underlay: UnderlayId, objects: &[u32]) -> Vec<u32> {
@@ -28,7 +42,7 @@ impl KetchupApp {
             .filter(|_| self.selected_underlay() == Some(underlay));
         for object in objects {
             if !open.is_some_and(|group| group.contains(object))
-                && let Some(group) = found.edits.group_of(*object)
+                && let Some(group) = self.underlay_group_of(found, *object)
             {
                 all.extend(group);
             }
@@ -58,10 +72,12 @@ impl KetchupApp {
     pub(crate) fn underlay_grouping_source(&self) -> Option<(UnderlayId, Vec<u32>)> {
         let (underlay, picked) = self.picked_underlay_objects()?;
         let snapshot = self.document.current();
-        let edits = &snapshot.underlay(underlay)?.edits;
-        let one_group = edits.group_of(picked[0]).is_some_and(|group| {
-            group.len() == picked.len() && picked.iter().all(|object| group.contains(object))
-        });
+        let found = snapshot.underlay(underlay)?;
+        let one_group = self
+            .underlay_group_of(found, picked[0])
+            .is_some_and(|group| {
+                group.len() == picked.len() && picked.iter().all(|object| group.contains(object))
+            });
         (picked.len() >= 2 && !one_group).then_some((underlay, picked))
     }
 
@@ -73,7 +89,7 @@ impl KetchupApp {
                 snapshot.underlay(underlay).is_some_and(|found| {
                     picked
                         .iter()
-                        .any(|object| found.edits.group_of(*object).is_some())
+                        .any(|object| self.underlay_group_of(found, *object).is_some())
                 })
             })
     }
@@ -117,8 +133,8 @@ impl KetchupApp {
         let Some((underlay, ids)) = self.picked_underlay_objects() else {
             return false;
         };
-        let ended = self.edit_underlay_drawing(underlay, FindRegions::OffUiThread, |s, _| {
-            plan_underlay_ungrouping(s, underlay, &ids)
+        let ended = self.edit_underlay_drawing(underlay, FindRegions::OffUiThread, |s, lines| {
+            plan_underlay_ungrouping(s, underlay, lines, &ids)
         });
         self.after_group_edit(underlay, ended, |app| {
             app.ungroup_picked_underlay_objects();
@@ -145,7 +161,7 @@ impl KetchupApp {
                 let group = snapshot.underlay(underlay).and_then(|found| {
                     picked
                         .first()
-                        .and_then(|first| found.edits.group_of(*first))
+                        .and_then(|first| self.underlay_group_of(found, *first))
                 });
                 self.digest = match group {
                     Some(group) => self.catalog.format(
@@ -213,7 +229,7 @@ impl KetchupApp {
         let snapshot = self.document.current();
         let Some(group) = snapshot
             .underlay(underlay)
-            .and_then(|found| found.edits.group_of(object))
+            .and_then(|found| self.underlay_group_of(found, object))
         else {
             return false;
         };

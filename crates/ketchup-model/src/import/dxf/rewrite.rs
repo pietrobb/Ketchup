@@ -1256,8 +1256,11 @@ impl<'a> Drawing<'a> {
             }
         }
         let detached = self.detached_hatches(&moves);
-        let (mut objects_edits, removed) =
-            self.objects_without(removed, (!moves.is_empty()).then_some(&moves));
+        let (mut objects_edits, removed) = self.objects_without(
+            removed,
+            (!moves.is_empty()).then_some(&moves),
+            &edits.ungrouped,
+        );
         // The handles each entity names no more: the removed, and for a hatch let go of its
         // boundary each the other.
         let names_dropped = |entity: &Entity| match entity.handle.and_then(|h| detached.get(&h)) {
@@ -1525,16 +1528,19 @@ impl<'a> Drawing<'a> {
     /// moved `apart` (review 2026-10-31 CD-80). A record of a structure not known here, an
     /// application's XRECORD, keeps the places of its data: a removed handle in it is
     /// written as 0 (CD-81). Each item replaces a byte range; the handles removed come back
-    /// with those of the records left out.
+    /// with those of the records left out. A GROUP `emptied` names, one ended in Kečup,
+    /// is kept without members (Peťo 2026-12-08, bod 15); its members keep it as a
+    /// reactor, which AutoCAD's audit takes off.
     fn objects_without(
         &self,
         mut removed: BTreeSet<u64>,
         moves: Option<&Moves>,
+        emptied: &BTreeSet<u64>,
     ) -> (ObjectEdits, BTreeSet<u64>) {
         let Some(end) = self.objects_end else {
             return (Vec::new(), removed);
         };
-        if removed.is_empty() && moves.is_none() {
+        if removed.is_empty() && moves.is_none() && emptied.is_empty() {
             return (Vec::new(), removed);
         }
         let records: Vec<Range<usize>> = self
@@ -1620,10 +1626,16 @@ impl<'a> Drawing<'a> {
             let mut skip = vec![false; record.len()];
             let mut nulled = vec![false; record.len()];
             let mut in_group = false;
+            let empty = self.value(record.start).eq_ignore_ascii_case(b"GROUP")
+                && handle_of(record, 5).is_some_and(|handle| emptied.contains(&handle));
             for (at, index) in record.clone().enumerate() {
                 let code = self.pairs[index].code;
                 if code == 102 {
                     in_group = self.value(index).starts_with(b"{");
+                }
+                if empty && code == 340 && !in_group {
+                    skip[at] = true;
+                    continue;
                 }
                 if !(330..=369).contains(&code)
                     || !hex(self.value(index)).is_some_and(|handle| removed.contains(&handle))

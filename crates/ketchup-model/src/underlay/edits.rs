@@ -47,12 +47,18 @@ pub struct UnderlayEdits {
     /// in [`Underlay::lines_key`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<BTreeSet<u32>>,
+    /// The groups the drawing names ([`super::groups::ReadGroup`]) ended in Kečup, or
+    /// joined into one of `groups`, by handle: a click picks their members one by one, and
+    /// the drawing written back keeps each GROUP without members. Not in
+    /// [`Underlay::lines_key`] either.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub ungrouped: BTreeSet<u64>,
 }
 
 impl UnderlayEdits {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.draws_as_read() && self.groups.is_empty()
+        self.draws_as_read() && self.groups.is_empty() && self.ungrouped.is_empty()
     }
 
     /// Whether the lines are drawn as read: nothing taken out, moved, reshaped or added.
@@ -122,6 +128,7 @@ impl UnderlayEdits {
         let mut bytes = Vec::new();
         let lines = Self {
             groups: Vec::new(),
+            ungrouped: BTreeSet::new(),
             ..self.clone()
         };
         ciborium::into_writer(&lines, &mut bytes).expect("edits serialize into memory");
