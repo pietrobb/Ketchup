@@ -3573,7 +3573,7 @@ impl KetchupApp {
                 ui.close();
             }
         }
-        ui.separator();
+        self.context_menu_object_rows(ui);
         self.context_menu_display_rows(ui);
     }
 

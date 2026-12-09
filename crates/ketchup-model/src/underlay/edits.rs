@@ -53,6 +53,11 @@ pub struct UnderlayEdits {
     /// [`Underlay::lines_key`] either.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub ungrouped: BTreeSet<u64>,
+    /// Lines, arcs, circles and polylines, read or added, by id, given a lineweight in
+    /// Kečup ([`super::weights`], Peťo 2026-12-08, bod 6): as group 370 names it, hundredths
+    /// of a millimetre or [`super::weights::BY_LAYER`]. Written back as their 370.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub weighted_objects: BTreeMap<u32, i16>,
 }
 
 impl UnderlayEdits {
@@ -61,10 +66,12 @@ impl UnderlayEdits {
         self.draws_as_read() && self.groups.is_empty() && self.ungrouped.is_empty()
     }
 
-    /// Whether the lines are drawn as read: nothing taken out, moved, reshaped or added.
+    /// Whether the lines are drawn as read: nothing taken out, moved, reshaped, added or
+    /// given a lineweight.
     #[must_use]
     pub fn draws_as_read(&self) -> bool {
-        self.removed_objects.is_empty()
+        self.weighted_objects.is_empty()
+            && self.removed_objects.is_empty()
             && self.moved_objects.is_empty()
             && self.stretched_objects.is_empty()
             && self.reshaped_objects.is_empty()
@@ -106,6 +113,7 @@ impl UnderlayEdits {
             && self.moved_objects.values().all(is_similarity)
             && self.stretched_objects.values().all(is_similarity)
             && self.reshaped_objects.values().all(reshaped)
+            && (self.weighted_objects.values()).all(|weight| super::weights::is_lineweight(*weight))
             && self
                 .stretched_objects
                 .keys()
@@ -279,6 +287,7 @@ impl UnderlayLines {
                 object.removed = true;
             }
         }
+        self.reweighed(&edits.weighted_objects);
         self
     }
 
@@ -434,6 +443,10 @@ pub enum UnderlayObjectError {
     TooFewToGroup,
     /// No object named is in a group.
     NotGrouped,
+    /// Group 370 names no such lineweight.
+    InvalidLineweight(i16),
+    /// No object named is a line, arc, circle or polyline, which alone take a lineweight.
+    NoLineToWeigh,
     /// With the copies the drawing would hold this, more than a drawing read may
     /// ([`super::edited_size`]).
     TooLarge(super::edited_size::DrawingSize),
@@ -475,6 +488,12 @@ impl std::fmt::Display for UnderlayObjectError {
                 formatter.write_str("a group needs two objects or more of the drawing")
             }
             Self::NotGrouped => formatter.write_str("no object named is in a group"),
+            Self::InvalidLineweight(weight) => {
+                write!(formatter, "{weight} is no lineweight a drawing names")
+            }
+            Self::NoLineToWeigh => formatter.write_str(
+                "only a line, arc, circle or polyline takes a lineweight; texts, dimensions, fills and inserts keep theirs",
+            ),
             Self::TooLarge(size) => write!(
                 formatter,
                 "with these copies the drawing would hold {} objects in {} MiB, more than the {} objects and {} MiB a drawing may hold",
@@ -549,6 +568,7 @@ pub fn plan_underlay_edit_discard(
         edits.moved_objects.remove(object);
         edits.stretched_objects.remove(object);
         edits.reshaped_objects.remove(object);
+        edits.weighted_objects.remove(object);
         for (added_by, added) in edits.added.iter().enumerate() {
             let first = u32::try_from(added_by)
                 .ok()
@@ -624,6 +644,9 @@ pub fn plan_underlay_object_transform(
     }
     let mut edits = underlay.edits.clone();
     let unique = ids.iter().copied().collect::<BTreeSet<_>>();
+    if copy {
+        super::weights::carry_to_copies(&mut edits, lines, &unique);
+    }
     for object_id in unique {
         let object = top_level(objects, object_id)?;
         // What the object is now, as an added object or a map of a read one.

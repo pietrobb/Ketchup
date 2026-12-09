@@ -179,6 +179,10 @@ pub(crate) mod underlay_transform;
 #[path = "app/underlay_transform_tests.rs"]
 mod underlay_transform_tests;
 mod underlay_view;
+mod underlay_weights;
+#[cfg(test)]
+#[path = "app/underlay_weights_tests.rs"]
+mod underlay_weights_tests;
 #[cfg(test)]
 #[path = "app/underlay_window_tests.rs"]
 mod underlay_window_tests;

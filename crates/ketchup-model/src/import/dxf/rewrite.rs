@@ -17,6 +17,7 @@ mod drawn;
 mod groups;
 mod refusal;
 mod revisions;
+mod weights;
 
 pub use compare::Difference;
 pub use refusal::{DxfEditRefusal, EditOfObject, EditedDxfError, TextWritten};
@@ -550,6 +551,11 @@ fn rebinds(
                 .collect(),
             EditOfObject::Stretched,
         ),
+        // Its 370 is written into the entity the file has now.
+        (
+            edits.weighted_objects.keys().copied().collect(),
+            EditOfObject::Weighed,
+        ),
     ] {
         for id in ids {
             if let Ok(at) = usize::try_from(id) {
@@ -763,6 +769,8 @@ struct Drawing<'a> {
     subclassed: bool,
     /// Whether it knows LWPOLYLINE: DXF 14 or later.
     lightweight: bool,
+    /// Whether its entities may have a lineweight (group 370): DXF 2000 or later.
+    lineweights: bool,
     /// Whether its texts are UTF-8: DXF 2007 or later.
     utf8: bool,
     /// Whether its entities may be transparent (group 440): DXF 2010 or later.
@@ -880,6 +888,7 @@ impl<'a> Drawing<'a> {
             next_handle: None,
             subclassed: false,
             lightweight: false,
+            lineweights: false,
             utf8: false,
             transparency: false,
             escapes: false,
@@ -1020,6 +1029,7 @@ impl<'a> Drawing<'a> {
             .map_or(1, |last| last.saturating_add(1));
         drawing.subclassed = version.as_slice() >= b"AC1012".as_slice();
         drawing.lightweight = version.as_slice() >= b"AC1014".as_slice();
+        drawing.lineweights = version.as_slice() >= b"AC1015".as_slice();
         drawing.utf8 = version.as_slice() >= b"AC1021".as_slice();
         drawing.transparency = version.as_slice() >= b"AC1024".as_slice();
         for (index, entity) in drawing.entities.iter().enumerate() {
@@ -1313,6 +1323,7 @@ impl<'a> Drawing<'a> {
             let mapped = self.mapped(object, entity, &map, false, &mut handles, &mut blocks)?;
             replaced[entity] = Some(Some(mapped));
         }
+        self.weigh_read(edits, read_count, &entity_of, &mut replaced)?;
         let added = self.added_objects(&read, edits, frame, &removed, &mut handles, &mut blocks)?;
         self.fills_under(&added.fills, &removed, &mut handles, &mut objects_edits);
         // Each group by the handles of its members still there, read or added.
@@ -1366,6 +1377,11 @@ impl<'a> Drawing<'a> {
         for (edit, first) in fills.into_iter().chain(others) {
             // Its entity takes the next handle, the first of those it takes.
             added.handles.extend(handles.map(|handle| (first, handle)));
+            // With the lineweight it was given, if any.
+            let weigh = |entity: Vec<u8>| match edits.weighted_objects.get(&first) {
+                Some(&weight) => self.weighed(first, &entity, weight),
+                None => Ok(entity),
+            };
             match edit {
                 AddedObject::Copy { of, map } | AddedObject::Stretched { of, map } => {
                     let entity = self.entity_of(read, *of)?;
@@ -1377,9 +1393,8 @@ impl<'a> Drawing<'a> {
                         follows: false,
                         corners: None,
                     };
-                    added
-                        .over
-                        .extend(self.mapped(*of, entity, &map, true, handles, blocks)?);
+                    let mapped = self.mapped(*of, entity, &map, true, handles, blocks)?;
+                    added.over.extend(weigh(mapped)?);
                 }
                 AddedObject::Reshaped { of, points_mm } => {
                     let entity = self.entity_of(read, *of)?;
@@ -1392,14 +1407,13 @@ impl<'a> Drawing<'a> {
                         follows: false,
                         corners: Some(&corners),
                     };
-                    added
-                        .over
-                        .extend(self.mapped(*of, entity, &map, true, handles, blocks)?);
+                    let mapped = self.mapped(*of, entity, &map, true, handles, blocks)?;
+                    added.over.extend(weigh(mapped)?);
                 }
                 AddedObject::Drawn { layer, shape } => {
                     // A HATCH takes one handle, the next.
                     let handle = *handles;
-                    let drawn = self.drawn(layer, shape, frame, handles)?;
+                    let drawn = weigh(self.drawn(layer, shape, frame, handles)?)?;
                     if is_fill(edit) {
                         added.under.extend(drawn);
                         added.fills.extend(handle);

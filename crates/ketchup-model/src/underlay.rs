@@ -26,6 +26,7 @@ pub mod snap;
 pub mod style;
 pub mod text;
 pub mod view;
+pub mod weights;
 
 use std::collections::BTreeSet;
 use std::fmt;
