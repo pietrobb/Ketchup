@@ -373,6 +373,17 @@ impl KetchupApp {
             }
             return;
         }
+        // Objects of a drawing the window catches are picked as a click picks them, unless
+        // Shift adds to parts already selected (Peťo 2026-12-08, bod 4).
+        let adds_to_parts = drag.additive && !self.selection.occurrences.is_empty();
+        if !adds_to_parts
+            && let Some((underlay, objects)) =
+                self.underlay_objects_in_window(drag.start, drag.cursor, viewport)
+        {
+            self.end_transform_correction();
+            self.pick_underlay_objects(underlay, &objects, drag.additive);
+            return;
+        }
         let paths = self.selection_window_paths(drag.start, drag.cursor, viewport);
         self.end_transform_correction();
         if !drag.additive {

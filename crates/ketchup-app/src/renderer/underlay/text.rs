@@ -133,6 +133,32 @@ pub(super) fn lay_out(text: &UnderlayText, letter: &mut impl FnMut(PlacedLetter)
     }
 }
 
+/// The cell of each of its letters, spaces too, from the bottom of the descenders to the
+/// top of the capitals, laid out as it is drawn: the corners of each in turn around.
+pub(crate) fn cells(text: &UnderlayText) -> Vec<[[f64; 2]; 4]> {
+    let font = text_font();
+    let below = -font.descent_units / font.cap_units;
+    let mut cells = Vec::new();
+    lay_out(text, &mut |letter| {
+        let along = [
+            letter.x_axis[0] * letter.advance,
+            letter.x_axis[1] * letter.advance,
+        ];
+        let up = [
+            letter.y_axis[0] * font.cap_units,
+            letter.y_axis[1] * font.cap_units,
+        ];
+        let at = |s: f64, t: f64| {
+            [
+                letter.origin_mm[0] + along[0] * s + up[0] * t,
+                letter.origin_mm[1] + along[1] * s + up[1] * t,
+            ]
+        };
+        cells.push([at(0.0, below), at(1.0, below), at(1.0, 1.0), at(0.0, 1.0)]);
+    });
+    cells
+}
+
 /// Whether `point_mm` lies in the cell of one of its letters, spaces too, from the bottom
 /// of the descenders to the top of the capitals, laid out as it is drawn.
 pub(crate) fn holds(text: &UnderlayText, point_mm: [f64; 2]) -> bool {
