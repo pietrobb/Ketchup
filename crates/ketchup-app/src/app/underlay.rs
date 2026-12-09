@@ -481,7 +481,7 @@ impl KetchupApp {
     /// Commits `batch`, which adds an underlay of `lines`, as one Undo step with `bytes`,
     /// their encoding, kept in the document's container, and keeps what the window draws and
     /// snaps to of them.
-    fn keep_underlay_lines(
+    pub(super) fn keep_underlay_lines(
         &mut self,
         (batch, kind): (ketchup_model::document::CommandBatch, ImportKind),
         bytes: Vec<u8>,
@@ -617,7 +617,7 @@ impl KetchupApp {
                 self.render.underlay_frame.clone(),
                 (self.world_to_clip_f64(rect), self.view_ray_mm(rect)),
                 [pixels.x, pixels.y],
-                [dim.r(), dim.g(), dim.b()],
+                ([dim.r(), dim.g(), dim.b()], self.window.lineweights),
             ),
         ));
     }
@@ -903,7 +903,7 @@ impl KetchupApp {
             return Ok(Arc::clone(lines));
         }
         let decoded = self.decoded_underlay_lines(underlay)?;
-        let lines = if underlay.edits.is_empty() {
+        let lines = if underlay.edits.draws_as_read() {
             decoded
         } else {
             Arc::new(

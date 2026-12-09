@@ -92,6 +92,12 @@ pub enum DxfEditRefusal {
     /// A fill drawn in Kečup on `layer` (the areas of rooms) in a DXF 12 drawing, which
     /// has no HATCH to write it as.
     DrawnHatchInDxf12 { layer: String },
+    /// Object `object` was given a lineweight in Kečup in a drawing older than DXF 2000,
+    /// which has no group 370.
+    LineweightBeforeDxf2000 { object: u32 },
+    /// Object `object` was given a linetype scale in Kečup in a DXF 12 drawing, which has
+    /// no group 48.
+    LinetypeScaleInDxf12 { object: u32 },
 }
 
 /// How a drawing writes the characters of its texts, which decides what makes one too
@@ -147,7 +153,9 @@ impl DxfEditRefusal {
             | Self::DeletedInFile { object, .. }
             | Self::NoHandle { object }
             | Self::HandleMissing { object, .. }
-            | Self::NotMappable { object, .. } => {
+            | Self::NotMappable { object, .. }
+            | Self::LineweightBeforeDxf2000 { object }
+            | Self::LinetypeScaleInDxf12 { object } => {
                 vec![*object]
             }
             Self::Several(refusals) => refusals.iter().flat_map(Self::refused_edits).collect(),
@@ -163,6 +171,10 @@ pub enum EditOfObject {
     Stretched,
     Removed,
     Copied,
+    /// Given a lineweight.
+    Weighed,
+    /// Given a linetype or linetype scale.
+    Linetyped,
 }
 
 impl EditOfObject {
@@ -172,6 +184,8 @@ impl EditOfObject {
             Self::Stretched => "stretched",
             Self::Removed => "taken out",
             Self::Copied => "copied",
+            Self::Weighed => "given a lineweight",
+            Self::Linetyped => "given a linetype",
         }
     }
 }
@@ -371,6 +385,18 @@ impl fmt::Display for DxfEditRefusal {
                 "a fill drawn in Kečup on layer {layer:?} cannot be written into this DXF 12 \
                  drawing, which has no HATCH; save the drawing as DXF 2000 or later in the \
                  program that made it and import that, or take the fill out"
+            ),
+            Self::LineweightBeforeDxf2000 { object } => write!(
+                formatter,
+                "object {object} was given a lineweight in Kečup, which this drawing, older \
+                 than DXF 2000, cannot hold; save the drawing as DXF 2000 or later in the \
+                 program that made it and import that, or discard the lineweight"
+            ),
+            Self::LinetypeScaleInDxf12 { object } => write!(
+                formatter,
+                "object {object} was given a linetype scale in Kečup, which this DXF 12 \
+                 drawing cannot hold; save the drawing as DXF 2000 or later in the program \
+                 that made it and import that, or discard the linetype"
             ),
         }
     }

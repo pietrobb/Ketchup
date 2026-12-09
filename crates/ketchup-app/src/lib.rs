@@ -1075,6 +1075,7 @@ pub enum AppCommand {
     ZoomOut,
     Shortcuts,
     Ortho,
+    Lineweights,
     CommandSearch,
     About,
     MaterialTakeoff,
@@ -2067,8 +2068,7 @@ pub struct KetchupApp {
     /// The section plane cutting the viewport open; display only, never the model.
     section: Option<SectionPlane>,
     selection: SelectionState,
-    /// The mass the dock last showed for the selection, until it or the
-    /// document changes.
+    /// The mass the dock last showed for the selection, until it or the document changes.
     selection_mass: RefCell<selection_mass_ui::SelectionMassCache>,
     /// The space or clearance volume picked in the dock or by a validator
     /// finding, with the part selection it was picked together with.

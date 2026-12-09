@@ -9,6 +9,9 @@ use ketchup_model::underlay::UnderlayId;
 pub(crate) struct UnderlaySelection {
     pub(crate) id: UnderlayId,
     objects: BTreeSet<u32>,
+    /// The group of its drawing open to be edited (Peťo 2026-12-08, bod 15): a click picks
+    /// one member of it, and the rest of the drawing is drawn faded.
+    open_group: Option<BTreeSet<u32>>,
 }
 
 /// No objects picked.
@@ -24,13 +27,30 @@ impl SelectionState {
         self.underlay = None;
     }
 
-    /// Selects the underlay `id` alone.
+    /// Selects the underlay `id` alone; a group of it open stays open.
     pub(crate) fn select_underlay(&mut self, id: UnderlayId) {
+        let open_group = (self.underlay.take())
+            .filter(|selected| selected.id == id)
+            .and_then(|selected| selected.open_group);
         self.clear();
         self.underlay = Some(UnderlaySelection {
             id,
             objects: BTreeSet::new(),
+            open_group,
         });
+    }
+
+    /// The group of the selected underlay's drawing open to be edited.
+    pub(crate) fn open_underlay_group(&self) -> Option<&BTreeSet<u32>> {
+        self.underlay.as_ref()?.open_group.as_ref()
+    }
+
+    /// Opens `group` of the selected underlay's drawing to be edited, or closes the one
+    /// open with `None`.
+    pub(crate) fn set_open_underlay_group(&mut self, group: Option<BTreeSet<u32>>) {
+        if let Some(selected) = self.underlay.as_mut() {
+            selected.open_group = group;
+        }
     }
 
     /// The underlay selected, if one is.

@@ -56,6 +56,7 @@ fn new_keeps_every_setting_of_the_window() {
     app.set_theme(ThemeKind::Paper);
     app.window.background_brightness = [10, -20, 30, -40];
     app.window.ortho = true;
+    app.window.lineweights = false;
     app.window.decimal = DecimalSeparator::Comma;
     app.window.remember_language = true;
     app.window.panes = crate::app_state::Panes {
@@ -85,6 +86,7 @@ fn new_keeps_every_setting_of_the_window() {
         theme,
         background_brightness,
         ortho,
+        lineweights,
         decimal,
         remember_language,
         panes,
@@ -107,6 +109,7 @@ fn new_keeps_every_setting_of_the_window() {
     assert_eq!(*theme, ThemeKind::Paper);
     assert_eq!(*background_brightness, [10, -20, 30, -40]);
     assert!(*ortho);
+    assert!(!*lineweights);
     assert_eq!(*decimal, DecimalSeparator::Comma);
     assert!(*remember_language);
     let crate::app_state::Panes {

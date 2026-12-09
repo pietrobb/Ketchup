@@ -325,6 +325,9 @@ pub struct UnderlayObjects {
     /// Every layer an object is on, those that draw nothing of their own too.
     pub layers: Vec<String>,
     pub objects: Vec<UnderlayObject>,
+    /// The groups the drawing itself names ([`super::groups::ReadGroup`]); none in a blob
+    /// before version 9.
+    pub groups: Vec<super::groups::ReadGroup>,
 }
 
 /// For one layer of the underlay, where each point, text and fill went when the layer was
@@ -496,7 +499,11 @@ impl UnderlayObjects {
                 added_by: None,
             });
         }
-        Ok(Self { layers, objects })
+        Ok(Self {
+            layers,
+            objects,
+            groups: Vec::new(),
+        })
     }
 }
 

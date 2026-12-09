@@ -12,6 +12,7 @@
 //! [`UNDERLAY_EXPORT_TIME`] for it; the thread also puts the drawing in place, unless it
 //! was cancelled first ([`PublishGate`]).
 
+use crate::app::blank_drawing::{blank_dxf_path, write_blank_dxf};
 use crate::delivery::Deliver;
 use crate::export_bundle::{ExportTransactionError, write_export_artifact_if_unchanged};
 use crate::*;
@@ -300,11 +301,13 @@ impl KetchupApp {
     }
 
     /// The file underlay `id` is read again from: `source`, or else the one it was
-    /// imported from in this window.
+    /// imported from in this window, or else, for a drawing of its own made in Kečup, an
+    /// empty one.
     fn underlay_export_source(&self, id: UnderlayId, source: Option<&Path>) -> Option<PathBuf> {
         source
             .map(Path::to_owned)
             .or_else(|| self.file.activity.underlay.sources.get(&id).cloned())
+            .or_else(|| self.blank_drawing_source(id))
     }
 
     /// Whether `output` is the file underlay `id` is read again from, which no
@@ -339,6 +342,9 @@ impl KetchupApp {
             .ok_or(UnderlayExportError::NoSource(id))?;
         if same_file(&source, output) {
             return Err(UnderlayExportError::SameAsSource(output.to_owned()));
+        }
+        if source == blank_dxf_path() {
+            write_blank_dxf().map_err(UnderlayExportError::Io)?;
         }
         let blobs = self.file.container_data.blobs();
         let lines = blobs
@@ -397,8 +403,8 @@ impl KetchupApp {
         let Some(id) = self.selected_underlay() else {
             return;
         };
-        let known = self.file.activity.underlay.sources.get(&id);
-        let named_source = if known.is_some_and(|path| path.is_file()) {
+        let known = self.underlay_export_source(id, None);
+        let named_source = if known.is_some_and(|path| path.is_file() || path == blank_dxf_path()) {
             None
         } else {
             match self.choose_dxf_import_path() {

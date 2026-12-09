@@ -1,0 +1,203 @@
+//! Lineweights given in Kečup to the lines, arcs, circles and polylines of an underlay's
+//! drawing (Peťo 2026-12-08, bod 6): kept in [`UnderlayEdits::weighted_objects`] as group
+//! 370 names them, drawn with them, and written back as their 370. Texts, dimensions,
+//! fills and inserts keep theirs.
+//!
+//! ByLayer is written as such; drawn, an object set ByLayer keeps the weight it was read
+//! with, as the layers' own weights are not kept with the lines.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::edits::{UnderlayEdits, UnderlayObjectError, top_level, with_edits};
+use super::objects::UnderlayObject;
+use super::style::LineStyle;
+use super::{UnderlayId, UnderlayLines, UnderlayPlanError, index};
+use crate::document::{CommandBatch, Snapshot};
+
+/// Group 370's ByLayer: the weight of the object's layer.
+pub const BY_LAYER: i16 = -1;
+
+/// The weights group 370 names, in hundredths of a millimetre.
+pub const LINEWEIGHTS_HMM: [i16; 24] = [
+    0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200,
+    211,
+];
+
+/// The weights offered to choose from, as Peťo asked (2026-12-08): 0.00 is drawn as thin
+/// as a line can be.
+pub const OFFERED_HMM: [i16; 11] = [0, 5, 9, 13, 15, 18, 25, 35, 50, 70, 100];
+
+/// The kinds of object that take a lineweight.
+const WEIGHED_KINDS: [&str; 7] = [
+    "LINE",
+    "ARC",
+    "CIRCLE",
+    "ELLIPSE",
+    "SPLINE",
+    "LWPOLYLINE",
+    "POLYLINE",
+];
+
+/// Whether group 370 may hold `weight` for an entity: ByLayer or one of
+/// [`LINEWEIGHTS_HMM`].
+#[must_use]
+pub fn is_lineweight(weight: i16) -> bool {
+    weight == BY_LAYER || LINEWEIGHTS_HMM.contains(&weight)
+}
+
+/// Whether `object` is a line, arc, circle, ellipse, spline or polyline, which takes a
+/// lineweight.
+#[must_use]
+pub fn takes_lineweight(object: &UnderlayObject) -> bool {
+    WEIGHED_KINDS.contains(&object.kind.name())
+}
+
+/// One batch, so one Undo step, that gives the top-level objects `ids` of the drawing of
+/// underlay `id`, whose lines as drawn now are `lines`, the lineweight `weight` (group
+/// 370: hundredths of a millimetre or [`BY_LAYER`]). Those that take none (texts,
+/// dimensions, fills, inserts) are passed over; refused when none of them takes one.
+pub fn plan_underlay_lineweight(
+    snapshot: &Snapshot,
+    id: UnderlayId,
+    lines: &UnderlayLines,
+    ids: &[u32],
+    weight: i16,
+) -> Result<CommandBatch, UnderlayObjectError> {
+    let underlay = snapshot
+        .underlay(id)
+        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
+    let objects = &lines.objects().objects;
+    if objects.is_empty() {
+        return Err(UnderlayObjectError::NoObjects);
+    }
+    if ids.is_empty() {
+        return Err(UnderlayObjectError::Empty);
+    }
+    if !is_lineweight(weight) {
+        return Err(UnderlayObjectError::InvalidLineweight(weight));
+    }
+    let mut edits = underlay.edits.clone();
+    let mut weighed = false;
+    for object_id in ids {
+        if takes_lineweight(top_level(objects, *object_id)?) {
+            edits.weighted_objects.insert(*object_id, weight);
+            weighed = true;
+        }
+    }
+    if !weighed {
+        return Err(UnderlayObjectError::NoLineToWeigh);
+    }
+    Ok(with_edits(underlay, edits))
+}
+
+/// Gives the copies about to be added of the top-level objects `copied` of `lines`, in
+/// that order, the lineweight and linetype given to what they copy: each copy takes the
+/// ids after the objects of `lines`, as many as its object is with all it placed.
+pub(super) fn carry_to_copies(
+    edits: &mut UnderlayEdits,
+    lines: &UnderlayLines,
+    copied: &BTreeSet<u32>,
+) {
+    if !copied.iter().any(|id| {
+        edits.weighted_objects.contains_key(id) || edits.linetyped_objects.contains_key(id)
+    }) {
+        return;
+    }
+    let objects = &lines.objects().objects;
+    let mut sizes = BTreeMap::<u32, u32>::new();
+    let mut tops = vec![u32::MAX; objects.len()];
+    for (at, object) in objects.iter().enumerate() {
+        let top = match object.parent {
+            Some(parent) => tops.get(index(parent)).copied().unwrap_or(u32::MAX),
+            None => u32::try_from(at).unwrap_or(u32::MAX),
+        };
+        tops[at] = top;
+        if copied.contains(&top) {
+            *sizes.entry(top).or_default() += 1;
+        }
+    }
+    let mut next = u32::try_from(objects.len()).unwrap_or(u32::MAX);
+    for id in copied {
+        if let Some(&weight) = edits.weighted_objects.get(id) {
+            edits.weighted_objects.insert(next, weight);
+        }
+        if let Some(linetype) = edits.linetyped_objects.get(id).cloned() {
+            edits.linetyped_objects.insert(next, linetype);
+        }
+        next = next.saturating_add(sizes.get(id).copied().unwrap_or(1));
+    }
+}
+
+impl UnderlayLines {
+    /// Draws each object of `weights` not taken out, and all it placed, with its lineweight;
+    /// one set ByLayer keeps its own.
+    pub(super) fn reweighed(&mut self, weights: &BTreeMap<u32, i16>) {
+        self.restyled(
+            |id| {
+                weights
+                    .get(&id)
+                    .and_then(|weight| u16::try_from(*weight).ok())
+            },
+            |style, weight_hmm| LineStyle {
+                weight_hmm,
+                ..style.clone()
+            },
+        );
+    }
+
+    /// Draws each object `own` gives a key, not taken out, and all it placed, in the style
+    /// `make` makes of the one each of its polylines has and that key.
+    pub(super) fn restyled<K: Copy + Ord>(
+        &mut self,
+        own: impl Fn(u32) -> Option<K>,
+        make: impl Fn(&LineStyle, K) -> LineStyle,
+    ) {
+        let mut of_object = Vec::<Option<K>>::with_capacity(self.objects.objects.len());
+        for (at, object) in self.objects.objects.iter().enumerate() {
+            let placed_by = object
+                .parent
+                .and_then(|parent| of_object.get(index(parent)).copied().flatten());
+            of_object.push(u32::try_from(at).ok().and_then(&own).or(placed_by));
+        }
+        if of_object.iter().all(Option::is_none) {
+            return;
+        }
+        // An object with no style of its own draws in the first, or in `CONTINUOUS` when
+        // there is none: that one is kept first.
+        if self.styles.is_empty() {
+            self.styles.push(super::style::CONTINUOUS.clone());
+        }
+        let mut restyled = BTreeMap::<(u32, K), u32>::new();
+        for (object, key) in self.objects.objects.iter().zip(of_object) {
+            let Some(key) = key.filter(|_| !object.removed) else {
+                continue;
+            };
+            for part in &object.parts {
+                let Some(layer) = self.layers.get_mut(index(part.layer)) else {
+                    continue;
+                };
+                let (start, end) = (index(part.points.start), index(part.points.end));
+                let first = layer
+                    .ends
+                    .partition_point(|&polyline_end| polyline_end <= start);
+                for polyline in first..layer.ends.len() {
+                    let polyline_start = polyline.checked_sub(1).map_or(0, |at| layer.ends[at]);
+                    if polyline_start >= end {
+                        break;
+                    }
+                    let style = layer.styles[polyline];
+                    layer.styles[polyline] = *restyled.entry((style, key)).or_insert_with(|| {
+                        let made = make(
+                            self.styles
+                                .get(index(style))
+                                .unwrap_or(&super::style::CONTINUOUS),
+                            key,
+                        );
+                        self.styles.push(made);
+                        u32::try_from(self.styles.len() - 1).unwrap_or(u32::MAX)
+                    });
+                }
+            }
+        }
+    }
+}

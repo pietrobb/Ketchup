@@ -38,6 +38,12 @@ impl KetchupApp {
                         || self.picked_joint_id().is_some()
                         || self.picked_underlay_objects().is_some()
                 }
+                // With no drawing to draw into, drawing into one makes one.
+                AppCommand::DrawIntoUnderlay | AppCommand::TextIntoUnderlay
+                    if !self.has_drawing_to_draw_into() =>
+                {
+                    true
+                }
                 AppCommand::DrawIntoUnderlay
                 | AppCommand::TextIntoUnderlay
                 | AppCommand::ExportUnderlayDxf
@@ -111,8 +117,14 @@ impl KetchupApp {
                 AppCommand::Mirror => {
                     self.mirror_sources().is_some() || self.picked_underlay_objects().is_some()
                 }
-                AppCommand::Group => self.group_selection_source_plan().is_some(),
-                AppCommand::Ungroup => self.ungroup_selection_source_plan().is_some(),
+                AppCommand::Group => {
+                    self.group_selection_source_plan().is_some()
+                        || self.underlay_grouping_source().is_some()
+                }
+                AppCommand::Ungroup => {
+                    self.ungroup_selection_source_plan().is_some()
+                        || self.picked_underlay_objects_grouped()
+                }
                 AppCommand::MakeComponent => self.make_component_source_plan().is_some(),
                 AppCommand::MakeUnique => self.make_unique_source_plan().is_some(),
                 AppCommand::ConvertSelectedMeshToExact => {
@@ -409,10 +421,10 @@ impl KetchupApp {
                 self.invert_selection();
             }
             AppCommand::Group => {
-                self.group_selected();
+                self.group_command();
             }
             AppCommand::Ungroup => {
-                self.ungroup_selected();
+                self.ungroup_command();
             }
             AppCommand::MakeComponent => {
                 self.make_component();
@@ -507,6 +519,7 @@ impl KetchupApp {
             AppCommand::ZoomOut => self.zoom_by(CAMERA_ZOOM_STEP.recip(), "digest-zoom-out"),
             AppCommand::Shortcuts => self.window.panes.shortcuts_open = true,
             AppCommand::Ortho => self.set_ortho(!self.window.ortho),
+            AppCommand::Lineweights => self.set_lineweights(!self.window.lineweights),
             AppCommand::CommandSearch => {
                 self.command_search.focus = true;
                 self.command_search.highlight = 0;

@@ -462,6 +462,7 @@ impl KetchupApp {
                 .with_section(self.section_clip_plane()),
             ));
         }
+        self.paint_open_underlay_group(painter, rect);
         self.paint_preselected_underlay_objects(painter, rect);
         self.paint_picked_underlay_objects(painter, rect);
         self.paint_underlay_grips(painter, rect);

@@ -41,12 +41,50 @@ pub struct UnderlayEdits {
     /// What was drawn or copied into the drawing, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added: Vec<AddedObject>,
+    /// Groups of top-level objects, read or added, by id: a click on one picks them all
+    /// (Peťo 2026-12-08, bod 15; [`super::groups`]). An object is in one group at most;
+    /// one taken out stays named but is no member. They change no line, so they are not
+    /// in [`Underlay::lines_key`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<BTreeSet<u32>>,
+    /// The groups the drawing names ([`super::groups::ReadGroup`]) ended in Kečup, or
+    /// joined into one of `groups`, by handle: a click picks their members one by one, and
+    /// the drawing written back keeps each GROUP without members. Not in
+    /// [`Underlay::lines_key`] either.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub ungrouped: BTreeSet<u64>,
+    /// Lines, arcs, circles and polylines, read or added, by id, given a lineweight in
+    /// Kečup ([`super::weights`], Peťo 2026-12-08, bod 6): as group 370 names it, hundredths
+    /// of a millimetre or [`super::weights::BY_LAYER`]. Written back as their 370.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub weighted_objects: BTreeMap<u32, i16>,
+    /// Lines, arcs, circles and polylines, read or added, by id, given a linetype or a
+    /// linetype scale in Kečup ([`super::linetypes`], Peťo 2026-12-08, bod 7b). Written
+    /// back as their groups 6 and 48.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub linetyped_objects: BTreeMap<u32, super::linetypes::ObjectLinetype>,
+    /// The linetypes `linetyped_objects` name, by upper-case name, as they were given:
+    /// written into the drawing's LTYPE table where it does not define them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub linetypes: BTreeMap<String, super::linetypes::Linetype>,
 }
 
 impl UnderlayEdits {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.removed_objects.is_empty()
+        self.draws_as_read()
+            && self.groups.is_empty()
+            && self.ungrouped.is_empty()
+            && self.linetypes.is_empty()
+    }
+
+    /// Whether the lines are drawn as read: nothing taken out, moved, reshaped, added or
+    /// given a lineweight or linetype.
+    #[must_use]
+    pub fn draws_as_read(&self) -> bool {
+        self.weighted_objects.is_empty()
+            && self.linetyped_objects.is_empty()
+            && self.removed_objects.is_empty()
             && self.moved_objects.is_empty()
             && self.stretched_objects.is_empty()
             && self.reshaped_objects.is_empty()
@@ -77,10 +115,19 @@ impl UnderlayEdits {
         let reshaped = |points: &Vec<[f64; 2]>| {
             points.len() >= 2 && points.iter().flatten().all(|value| value.is_finite())
         };
+        let mut grouped = BTreeSet::new();
         self.added.len() <= ketchup_tolerance::limits::DRAWING_ENTITIES
+            && self
+                .groups
+                .iter()
+                .flatten()
+                .all(|member| grouped.insert(*member))
+            && self.groups.iter().all(|group| group.len() >= 2)
             && self.moved_objects.values().all(is_similarity)
             && self.stretched_objects.values().all(is_similarity)
             && self.reshaped_objects.values().all(reshaped)
+            && (self.weighted_objects.values()).all(|weight| super::weights::is_lineweight(*weight))
+            && super::linetypes::are_valid(self)
             && self
                 .stretched_objects
                 .keys()
@@ -98,10 +145,15 @@ impl UnderlayEdits {
             })
     }
 
-    /// The bytes that name the edits in [`Underlay::lines_key`].
+    /// The bytes that name the edits in [`Underlay::lines_key`]: all but the groups.
     fn key_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
-        ciborium::into_writer(self, &mut bytes).expect("edits serialize into memory");
+        let lines = Self {
+            groups: Vec::new(),
+            ungrouped: BTreeSet::new(),
+            ..self.clone()
+        };
+        ciborium::into_writer(&lines, &mut bytes).expect("edits serialize into memory");
         bytes
     }
 }
@@ -112,7 +164,7 @@ impl Underlay {
     /// snapped lines are kept under it.
     #[must_use]
     pub fn lines_key(&self) -> [u8; 32] {
-        if self.edits.is_empty() {
+        if self.edits.draws_as_read() {
             return self.lines_sha256;
         }
         use sha2::Digest;
@@ -154,7 +206,7 @@ impl UnderlayLines {
     /// others keep theirs, but it holds nothing and is [`UnderlayObject::removed`].
     #[must_use]
     pub fn edited(mut self, edits: &UnderlayEdits, layers: &[UnderlayLayer]) -> Self {
-        if edits.is_empty() {
+        if edits.draws_as_read() {
             return self;
         }
         let children = self.children_index();
@@ -249,6 +301,8 @@ impl UnderlayLines {
                 object.removed = true;
             }
         }
+        self.reweighed(&edits.weighted_objects);
+        self.relinetyped(edits);
         self
     }
 
@@ -400,6 +454,20 @@ pub enum UnderlayObjectError {
     NoCrossing(u32),
     /// An offset distance not finite and above zero, or a side on the line itself.
     InvalidDistance,
+    /// A group needs two objects or more, counting those of the groups they are in.
+    TooFewToGroup,
+    /// No object named is in a group.
+    NotGrouped,
+    /// Group 370 names no such lineweight.
+    InvalidLineweight(i16),
+    /// No object named is a line, arc, circle or polyline, which alone take a lineweight.
+    NoLineToWeigh,
+    /// A linetype a drawing cannot name or hold, or one named without its definition.
+    InvalidLinetype(String),
+    /// A linetype scale not finite and above zero.
+    InvalidLinetypeScale,
+    /// No object named is a line, arc, circle or polyline, which alone take a linetype.
+    NoLineForLinetype,
     /// With the copies the drawing would hold this, more than a drawing read may
     /// ([`super::edited_size`]).
     TooLarge(super::edited_size::DrawingSize),
@@ -436,6 +504,27 @@ impl std::fmt::Display for UnderlayObjectError {
             ),
             Self::InvalidDistance => formatter.write_str(
                 "the offset needs a distance above zero and a side off the line",
+            ),
+            Self::TooFewToGroup => {
+                formatter.write_str("a group needs two objects or more of the drawing")
+            }
+            Self::NotGrouped => formatter.write_str("no object named is in a group"),
+            Self::InvalidLineweight(weight) => {
+                write!(formatter, "{weight} is no lineweight a drawing names")
+            }
+            Self::NoLineToWeigh => formatter.write_str(
+                "only a line, arc, circle or polyline takes a lineweight; texts, dimensions, fills and inserts keep theirs",
+            ),
+            Self::InvalidLinetype(name) => write!(
+                formatter,
+                "linetype {name:?} needs a name without <>/\\\":;?*|,=` and 1 to {} dashes, gaps and dots, not all of them dots",
+                super::linetypes::MAX_PATTERN
+            ),
+            Self::InvalidLinetypeScale => {
+                formatter.write_str("a linetype scale must be a number above zero")
+            }
+            Self::NoLineForLinetype => formatter.write_str(
+                "only a line, arc, circle or polyline takes a linetype; texts, dimensions, fills and inserts keep theirs",
             ),
             Self::TooLarge(size) => write!(
                 formatter,
@@ -511,6 +600,8 @@ pub fn plan_underlay_edit_discard(
         edits.moved_objects.remove(object);
         edits.stretched_objects.remove(object);
         edits.reshaped_objects.remove(object);
+        edits.weighted_objects.remove(object);
+        edits.linetyped_objects.remove(object);
         for (added_by, added) in edits.added.iter().enumerate() {
             let first = u32::try_from(added_by)
                 .ok()
@@ -586,6 +677,9 @@ pub fn plan_underlay_object_transform(
     }
     let mut edits = underlay.edits.clone();
     let unique = ids.iter().copied().collect::<BTreeSet<_>>();
+    if copy {
+        super::weights::carry_to_copies(&mut edits, lines, &unique);
+    }
     for object_id in unique {
         let object = top_level(objects, object_id)?;
         // What the object is now, as an added object or a map of a read one.

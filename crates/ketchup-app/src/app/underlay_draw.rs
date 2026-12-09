@@ -27,7 +27,7 @@ impl KetchupApp {
             self.digest = self.catalog.text("digest-underlay-draw-off");
             return;
         }
-        if self.selected_underlay().is_none() {
+        if self.selected_underlay().is_none() && self.has_drawing_to_draw_into() {
             return;
         }
         if !matches!(
@@ -43,10 +43,23 @@ impl KetchupApp {
         self.start_underlay_draw();
     }
 
-    /// Drawing into the selected drawing on, on the layer it starts on; says so.
+    /// Drawing into the selected drawing on, on the layer it starts on, or, in a document
+    /// with no drawing to draw into, into an empty one made for it; says so.
     fn start_underlay_draw(&mut self) -> bool {
-        let Some(underlay) = self.selected_underlay() else {
-            return false;
+        let mut made = None;
+        let underlay = match self.selected_underlay() {
+            Some(underlay) => underlay,
+            None if !self.has_drawing_to_draw_into() => match self.add_blank_drawing() {
+                Ok(underlay) => {
+                    made = Some(self.catalog.text("digest-blank-drawing-added"));
+                    underlay
+                }
+                Err(error) => {
+                    self.digest = error.to_string();
+                    return false;
+                }
+            },
+            None => return false,
         };
         let snapshot = self.document.current();
         if snapshot
@@ -63,6 +76,9 @@ impl KetchupApp {
             "digest-underlay-draw-on",
             &BTreeMap::from([("layer", layer.clone())]),
         );
+        if let Some(made) = made {
+            self.digest = format!("{made} {}", self.digest);
+        }
         self.gesture.underlay_draw = Some(UnderlayDrawTarget { underlay, layer });
         true
     }

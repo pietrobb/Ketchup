@@ -35,8 +35,9 @@ mod tests;
 pub const WRITTEN_VERSION: &str = "AC1032";
 
 /// The DXF sections whose content [`dwg_to_dxf`] writes: the ones a drawing import reads.
-/// The others (classes, objects) are written empty; the objects section alone is commonly
-/// most of a drawing's DXF text.
+/// The others are written empty, but for the GROUP records of the objects section, which
+/// an underlay reads its groups from (Peťo 2026-12-08, bod 15): the rest of that section
+/// alone is commonly most of a drawing's DXF text.
 pub const DXF_SECTIONS_KEPT: [&str; 4] = ["HEADER", "TABLES", "BLOCKS", "ENTITIES"];
 /// The tables of the TABLES section whose content is written: the layers and linetypes an
 /// underlay draws its lines with. The others are left out.
@@ -466,6 +467,10 @@ enum Place {
     InTable {
         kept: bool,
     },
+    /// In the OBJECTS section, in a GROUP record or not.
+    InObjects {
+        group: bool,
+    },
 }
 
 /// Collects DXF text pair by pair, keeping only the content of [`DXF_SECTIONS_KEPT`] and of
@@ -520,12 +525,27 @@ impl SectionWriter {
                 self.emit(&pair);
                 self.place = if is(code, "2") && is(value, "TABLES") {
                     Place::InTables
+                } else if is(code, "2") && is(value, "OBJECTS") {
+                    Place::InObjects { group: false }
                 } else {
                     Place::InSection { kept }
                 };
             }
-            Place::InSection { .. } | Place::InTables if is(code, "0") && is(value, "ENDSEC") => {
+            Place::InSection { .. } | Place::InTables | Place::InObjects { .. }
+                if is(code, "0") && is(value, "ENDSEC") =>
+            {
                 self.emit(&pair);
+            }
+            Place::InObjects { group } => {
+                let group = if is(code, "0") {
+                    is(value, "GROUP")
+                } else {
+                    group
+                };
+                if group {
+                    self.emit(&pair);
+                }
+                self.place = Place::InObjects { group };
             }
             Place::InTables => {
                 self.place = if is(code, "0") && is(value, "TABLE") {

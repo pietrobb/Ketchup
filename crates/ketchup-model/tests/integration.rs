@@ -56,11 +56,14 @@ mod underlay_dxf_draw_order;
 mod underlay_dxf_write;
 mod underlay_edits;
 mod underlay_fill;
+mod underlay_groups;
+mod underlay_linetypes;
 mod underlay_objects;
 mod underlay_released_readers;
 mod underlay_snap;
 mod underlay_style;
 mod underlay_text;
+mod underlay_weights;
 mod workplane_sketch;
 
 #[path = "support/integration_support.rs"]

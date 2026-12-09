@@ -348,6 +348,12 @@ impl DrawingStyles {
         Ok(styles)
     }
 
+    /// Millimetres a linetype's pattern unit draws at linetype scale 1: `$LTSCALE` times
+    /// the millimetres of a drawing unit.
+    pub(super) fn pattern_unit_mm(&self) -> f64 {
+        self.pattern_scale
+    }
+
     /// How an entity of `style` on `layer` is drawn; a linetype it cannot draw as asked is
     /// counted in `diagnostics`.
     pub(super) fn line_style(

@@ -6,6 +6,10 @@ pub(crate) mod annotations_view;
 #[cfg(test)]
 #[path = "app/annotations_view_tests.rs"]
 mod annotations_view_tests;
+pub(crate) mod blank_drawing;
+#[cfg(test)]
+#[path = "app/blank_drawing_tests.rs"]
+mod blank_drawing_tests;
 pub(crate) mod btlx_settings;
 mod cad_program;
 mod cam_export;
@@ -61,6 +65,10 @@ pub(crate) mod joints_ui;
 #[cfg(test)]
 #[path = "app/joints_ui_tests.rs"]
 mod joints_ui_tests;
+pub(crate) mod lineweights;
+#[cfg(test)]
+#[path = "app/lineweights_tests.rs"]
+mod lineweights_tests;
 mod local_outliner;
 pub(crate) mod local_time;
 pub(crate) mod measure_axis;
@@ -154,7 +162,15 @@ pub(crate) mod underlay_grips;
 #[cfg(test)]
 #[path = "app/underlay_grips_tests.rs"]
 mod underlay_grips_tests;
+mod underlay_groups;
+#[cfg(test)]
+#[path = "app/underlay_groups_tests.rs"]
+mod underlay_groups_tests;
 mod underlay_line_tool;
+pub(crate) mod underlay_linetypes;
+#[cfg(test)]
+#[path = "app/underlay_linetypes_tests.rs"]
+mod underlay_linetypes_tests;
 mod underlay_preselect;
 #[cfg(test)]
 #[path = "app/underlay_preselect_tests.rs"]
@@ -171,6 +187,10 @@ pub(crate) mod underlay_transform;
 #[path = "app/underlay_transform_tests.rs"]
 mod underlay_transform_tests;
 mod underlay_view;
+mod underlay_weights;
+#[cfg(test)]
+#[path = "app/underlay_weights_tests.rs"]
+mod underlay_weights_tests;
 #[cfg(test)]
 #[path = "app/underlay_window_tests.rs"]
 mod underlay_window_tests;

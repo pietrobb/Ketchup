@@ -47,8 +47,26 @@ pub fn read_dxf_underlay(
 /// [`read_dxf_underlay`] of a drawing read line by line from `source`, such as a buffered
 /// file, which is read three times from its start.
 pub fn read_dxf_underlay_from(
+    source: impl BufRead + Seek,
+    options: DxfImportOptions,
+) -> Result<DxfUnderlay, DxfImportError> {
+    read_underlay(source, options, false)
+}
+
+/// [`read_dxf_underlay`] that also reads a drawing with nothing drawn in it: the one a
+/// drawing made in Kečup with no file of its own is written back from (capability review
+/// 2026-12-09 run 1444).
+pub(super) fn read_dxf_underlay_or_empty(
+    source: &[u8],
+    options: DxfImportOptions,
+) -> Result<DxfUnderlay, DxfImportError> {
+    read_underlay(std::io::Cursor::new(source), options, true)
+}
+
+fn read_underlay(
     mut source: impl BufRead + Seek,
     options: DxfImportOptions,
+    empty_read: bool,
 ) -> Result<DxfUnderlay, DxfImportError> {
     let _any_coordinate_guard = AnyFiniteCoordinate::new();
     let encoding = text_encoding(&mut source, options)?;
@@ -179,6 +197,8 @@ pub fn read_dxf_underlay_from(
     }
     let (layer_names, mut lines) = builder.finish();
     let moved = lines.move_near_origin(options.geo_origin_mm());
+    lines.set_read_groups(&sections.groups.groups);
+    lines.set_pattern_unit_mm(styles.pattern_unit_mm());
     let offset_mm = moved.offset_mm;
     for (code, outside) in [
         ("dxf.lines-outside-envelope", moved.segments_outside),
@@ -194,7 +214,11 @@ pub fn read_dxf_underlay_from(
             )?;
         }
     }
-    if lines.segment_count() == 0 && lines.text_count() == 0 && lines.fill_count() == 0 {
+    if !empty_read
+        && lines.segment_count() == 0
+        && lines.text_count() == 0
+        && lines.fill_count() == 0
+    {
         return Err(diagnostics.nothing_left());
     }
     let diagnostics = finish_report(diagnostics, &layers, units, offset_mm)?;
@@ -305,6 +329,58 @@ struct Sections {
     entities: bool,
     /// The blocks the entities place, the only ones read.
     inserted: InsertedBlocks,
+    groups: GroupsSeen,
+}
+
+/// The GROUPs of the OBJECTS section, each by its handle with the handles of its members
+/// (340 out of a reactor group): those with none are left out, and members past
+/// [`limits::DRAWING_ENTITIES`] in all are not kept.
+#[derive(Default)]
+struct GroupsSeen {
+    groups: Vec<(u64, Vec<u64>)>,
+    /// The record being read is a GROUP, with the handle and members seen so far.
+    current: Option<(Option<u64>, Vec<u64>)>,
+    in_reactors: bool,
+    members: usize,
+}
+
+impl GroupsSeen {
+    fn see(&mut self, code: i16, value: &str) {
+        if code == 0 {
+            self.end();
+            self.current = value
+                .eq_ignore_ascii_case("GROUP")
+                .then(|| (None, Vec::new()));
+            self.in_reactors = false;
+            return;
+        }
+        let Some((handle, members)) = self.current.as_mut() else {
+            return;
+        };
+        if code == 102 {
+            self.in_reactors = value.starts_with('{');
+            return;
+        }
+        let hex = || u64::from_str_radix(value.trim(), 16).ok();
+        match code {
+            5 if !self.in_reactors && handle.is_none() => *handle = hex(),
+            340 if !self.in_reactors && self.members < limits::DRAWING_ENTITIES => {
+                if let Some(member) = hex() {
+                    members.push(member);
+                    self.members += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn end(&mut self) {
+        if let Some((Some(handle), members)) = self.current.take()
+            && !members.is_empty()
+        {
+            self.groups.push((handle, members));
+        }
+    }
 }
 
 /// Checks the SECTION/ENDSEC/EOF structure as a profile import does, keeping the header,
@@ -319,6 +395,7 @@ fn read_sections(
         blocks: PairBuffer::default(),
         entities: false,
         inserted: InsertedBlocks::default(),
+        groups: GroupsSeen::default(),
     };
     let mut names = BTreeSet::new();
     let mut value = String::new();
@@ -354,9 +431,11 @@ fn read_sections(
                 Some(blocks) if name == "BLOCKS" => blocks.push_flat(code, &value),
                 Some(kept) => kept.push(code, &value),
                 None if name == "ENTITIES" => sections.inserted.see(code, &value),
+                None if name == "OBJECTS" => sections.groups.see(code, &value),
                 None => {}
             }
         }
+        sections.groups.end();
         if !names.insert(name.clone()) {
             return Err(DxfImportError::DuplicateSection);
         }

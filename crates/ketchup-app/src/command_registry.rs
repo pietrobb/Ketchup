@@ -3,7 +3,7 @@
 use crate::*;
 
 impl CommandRegistry {
-    pub(crate) const COMMANDS: [CommandSpec; 153] = [
+    pub(crate) const COMMANDS: [CommandSpec; 154] = [
         CommandSpec {
             id: AppCommand::New,
             label_key: "file-new",
@@ -901,6 +901,12 @@ impl CommandRegistry {
         CommandSpec {
             id: AppCommand::Ortho,
             label_key: "command-ortho",
+            tool: None,
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::Lineweights,
+            label_key: "command-lineweights",
             tool: None,
             implemented: true,
         },
