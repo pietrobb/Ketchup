@@ -1031,6 +1031,183 @@ fn an_end_of_a_line_of_the_drawing_goes_where_its_grip_is_dragged() {
     );
 }
 
+/// A closed rectangle of straight sides and an open polyline with an arc, LWPOLYLINEs on
+/// `walls`.
+const POLYLINES: &str = concat!(
+    "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n",
+    "0\nSECTION\n2\nENTITIES\n",
+    "0\nLWPOLYLINE\n5\n50\n8\nwalls\n62\n3\n90\n4\n70\n1\n43\n20\n",
+    "10\n0\n20\n0\n10\n200\n20\n0\n10\n200\n20\n100\n10\n0\n20\n100\n",
+    "0\nLWPOLYLINE\n5\n51\n8\nwalls\n90\n3\n70\n0\n",
+    "10\n0\n20\n300\n42\n0.5\n10\n100\n20\n300\n10\n100\n20\n400\n",
+    "0\nENDSEC\n0\nEOF\n",
+);
+
+/// Peťo 2026-12-08, bod 5: a rectangle of a drawing read, an LWPOLYLINE of straight
+/// sides, has a corner moved and a side moved by their grips, then is moved and copied as
+/// it is now; it keeps its id and layer, one Undo step each. Written back, the entity keeps
+/// all it has but its vertices. A polyline with an arc has no corners to move.
+#[test]
+fn a_corner_of_a_polyline_of_the_drawing_goes_where_its_grip_is_dragged() {
+    use ketchup_model::import::write_edited_dxf;
+    use ketchup_model::underlay::objects::ObjectDetail;
+    let options = || DxfImportOptions::new(None);
+    let read = read_dxf_underlay(POLYLINES.as_bytes(), options())
+        .unwrap()
+        .lines;
+    let [rectangle, arced] = [0x50, 0x51].map(|handle| id_of(&read, handle));
+    let detail = |id: u32| read.objects().objects[id as usize].detail.clone();
+    assert_eq!(detail(rectangle), ObjectDetail::Corners);
+    assert_eq!(detail(arced), ObjectDetail::None);
+    // Its lines are of the blob's version that knows corners, and read back as they were.
+    let blob = read.encode();
+    assert!(blob.starts_with(b"KUNDRLY8"));
+    assert_eq!(
+        UnderlayLines::decode(&blob, read.layers().len()).unwrap(),
+        read
+    );
+
+    let mut document = DocumentStore::new();
+    let (batch, id) = plan_underlay(
+        &document.current(),
+        "plan",
+        &["walls".into()],
+        &[],
+        [8; 32],
+        [0.0, 0.0],
+        None,
+    )
+    .unwrap();
+    document.apply_batch(&batch).unwrap();
+    let drawn = |document: &DocumentStore| {
+        let underlay = document.current().underlay(id).unwrap().clone();
+        read.clone().edited(&underlay.edits, &underlay.layers)
+    };
+    let own = |document: &DocumentStore, object: u32| {
+        let edited = drawn(document);
+        ObjectIndex::new(&edited)
+            .own_polylines(object)
+            .into_iter()
+            .map(<[[f64; 2]]>::to_vec)
+            .collect::<Vec<_>>()
+    };
+    let edit = |document: &mut DocumentStore, object: u32, edit: LineEdit| {
+        let snapshot = document.current();
+        let batch = plan_underlay_line_edit(&snapshot, id, &drawn(document), object, edit)?;
+        document.apply_batch(&batch).unwrap();
+        Ok::<_, UnderlayObjectError>(())
+    };
+    let steps = document.visible_undo_steps();
+    let corner = LineEdit::MoveCorner {
+        corner_mm: [199.0, 101.0],
+        to_mm: [250.0, 150.0],
+    };
+    edit(&mut document, rectangle, corner).unwrap();
+    assert_eq!(
+        own(&document, rectangle),
+        vec![vec![
+            [0.0, 0.0],
+            [200.0, 0.0],
+            [250.0, 150.0],
+            [0.0, 100.0],
+            [0.0, 0.0]
+        ]]
+    );
+    // The bottom side down, its first corner, drawn again at the end, with it.
+    let side = LineEdit::MoveSide {
+        side_mm: [100.0, 1.0],
+        by_mm: [0.0, -20.0],
+    };
+    edit(&mut document, rectangle, side).unwrap();
+    let reshaped = vec![
+        [0.0, -20.0],
+        [200.0, -20.0],
+        [250.0, 150.0],
+        [0.0, 100.0],
+        [0.0, -20.0],
+    ];
+    assert_eq!(own(&document, rectangle), vec![reshaped.clone()]);
+    let edited = drawn(&document);
+    let object = ObjectIndex::new(&edited).object(rectangle).unwrap();
+    assert_eq!(edited.objects().layer_name(object), "walls");
+    assert_eq!(object.detail, ObjectDetail::Corners);
+    // Moved as it is now, it stays reshaped; copied, the copy is too.
+    let snapshot = document.current();
+    let shift = moving([10.0, 0.0]);
+    let batch = plan_underlay_object_transform(
+        &snapshot,
+        id,
+        &read,
+        &drawn(&document),
+        &[rectangle],
+        &shift,
+        false,
+    )
+    .unwrap();
+    document.apply_batch(&batch).unwrap();
+    let snapshot = document.current();
+    let batch = plan_underlay_object_transform(
+        &snapshot,
+        id,
+        &read,
+        &drawn(&document),
+        &[rectangle],
+        &shift,
+        true,
+    )
+    .unwrap();
+    document.apply_batch(&batch).unwrap();
+    let moved = reshaped
+        .iter()
+        .map(|[x, y]| [x + 10.0, *y])
+        .collect::<Vec<_>>();
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    assert_eq!(edits.reshaped_objects.get(&rectangle), Some(&moved));
+    assert!(edits.moved_objects.is_empty());
+    let copied = moved
+        .iter()
+        .map(|[x, y]| [x + 10.0, *y])
+        .collect::<Vec<_>>();
+    assert_eq!(
+        edits.added,
+        vec![AddedObject::Reshaped {
+            of: rectangle,
+            points_mm: copied.clone()
+        }]
+    );
+    assert_eq!(document.visible_undo_steps(), steps + 4);
+    // The polyline with an arc: its points are not its corners.
+    assert_eq!(
+        edit(&mut document, arced, corner).unwrap_err(),
+        UnderlayObjectError::NotALine(arced)
+    );
+
+    // Written back: the rectangle keeps its handle, colour and width, with its vertices
+    // where they are now; the copy is one more of it; read again, each draws as edited.
+    let written = write_edited_dxf(POLYLINES.as_bytes(), options(), &read, &edits)
+        .unwrap_or_else(|error| panic!("{error}"))
+        .dxf;
+    let text = String::from_utf8(written.clone()).unwrap();
+    assert!(text.contains("0\nLWPOLYLINE\n5\n50\n8\nwalls\n62\n3\n90\n4\n70\n1\n43\n20\n"));
+    let again = read_dxf_underlay(&written, options()).unwrap().lines;
+    let index = ObjectIndex::new(&again);
+    let mut polylines = again
+        .objects()
+        .objects
+        .iter()
+        .enumerate()
+        .filter(|(_, object)| object.detail == ObjectDetail::Corners)
+        .map(|(at, _)| index.own_polylines(u32::try_from(at).unwrap())[0].to_vec())
+        .collect::<Vec<_>>();
+    polylines.sort_by(|a, b| a[0][0].total_cmp(&b[0][0]));
+    assert_eq!(polylines, vec![moved, copied]);
+
+    for _ in 0..4 {
+        document.undo().unwrap();
+    }
+    assert!(document.current().underlay(id).unwrap().edits.is_empty());
+}
+
 /// A wall with a line across it on a layer the drawing turned off, one on a layer hidden
 /// in Kečup, a hatch whose pattern draws a line across it, a dimension whose line crosses
 /// it, and a line across it that is shown; a short stub above the wall.

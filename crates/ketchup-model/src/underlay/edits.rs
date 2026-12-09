@@ -31,6 +31,13 @@ pub struct UnderlayEdits {
     /// is in this or in `moved_objects`, not both.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stretched_objects: BTreeMap<u32, Affine>,
+    /// Polylines of the drawing as read whose points are their corners
+    /// ([`super::objects::ObjectDetail::Corners`]), by id, with the points they have now:
+    /// a corner or a side moved by its grip (Peťo 2026-12-08, bod 5). Written back, only
+    /// their vertices change. An id is in this or in `moved_objects` or
+    /// `stretched_objects`, not two of them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reshaped_objects: BTreeMap<u32, Vec<[f64; 2]>>,
     /// What was drawn or copied into the drawing, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added: Vec<AddedObject>,
@@ -42,7 +49,14 @@ impl UnderlayEdits {
         self.removed_objects.is_empty()
             && self.moved_objects.is_empty()
             && self.stretched_objects.is_empty()
+            && self.reshaped_objects.is_empty()
             && self.added.is_empty()
+    }
+
+    /// Whether read object `id` lies elsewhere or otherwise than it was read.
+    #[must_use]
+    pub fn changes(&self, id: u32) -> bool {
+        self.map_of(id).is_some() || self.reshaped_objects.contains_key(&id)
     }
 
     /// The map of read object `id` from where it was read to where it is, and whether it
@@ -55,22 +69,32 @@ impl UnderlayEdits {
             .or_else(|| self.moved_objects.get(&id).map(|map| (*map, false)))
     }
 
-    /// Whether every shape can be drawn, every map is a similarity and no more objects are
-    /// added than a drawing may hold ([`super::edited_size`] counts what they add).
+    /// Whether every shape can be drawn, every map is a similarity, every polyline
+    /// reshaped has two finite points or more, and no more objects are added than a
+    /// drawing may hold ([`super::edited_size`] counts what they add).
     #[must_use]
     pub fn is_valid(&self) -> bool {
+        let reshaped = |points: &Vec<[f64; 2]>| {
+            points.len() >= 2 && points.iter().flatten().all(|value| value.is_finite())
+        };
         self.added.len() <= ketchup_tolerance::limits::DRAWING_ENTITIES
             && self.moved_objects.values().all(is_similarity)
             && self.stretched_objects.values().all(is_similarity)
+            && self.reshaped_objects.values().all(reshaped)
             && self
                 .stretched_objects
                 .keys()
                 .all(|id| !self.moved_objects.contains_key(id))
+            && self
+                .reshaped_objects
+                .keys()
+                .all(|id| self.map_of(*id).is_none())
             && self.added.iter().all(|added| match added {
                 AddedObject::Drawn { shape, .. } => shape.is_valid(),
                 AddedObject::Copy { map, .. } | AddedObject::Stretched { map, .. } => {
                     is_similarity(map)
                 }
+                AddedObject::Reshaped { points_mm, .. } => reshaped(points_mm),
             })
     }
 
@@ -141,6 +165,16 @@ impl UnderlayLines {
             .chain(&edits.stretched_objects)
             .filter(|(id, _)| !edits.removed_objects.contains(id))
             .filter_map(|(id, map)| Some((self.capture(*id, &children)?, *map)))
+            .chain(
+                edits
+                    .reshaped_objects
+                    .iter()
+                    .filter(|(id, _)| !edits.removed_objects.contains(id))
+                    .filter_map(|(id, points)| {
+                        let captured = self.capture(*id, &children)?;
+                        Some((captured.with_points(points), IDENTITY))
+                    }),
+            )
             .collect::<Vec<_>>();
         // Each object copied is taken once, however many times it is copied
         // (review 2026-11-01 MD-101).
@@ -151,8 +185,8 @@ impl UnderlayLines {
                 .or_insert_with(|| self.capture(of, &children));
         }
         let removed = self.with_children(|id| edits.removed_objects.contains(&id));
-        let moving = self
-            .with_children(|id| edits.map_of(id).is_some() && !edits.removed_objects.contains(&id));
+        let moving =
+            self.with_children(|id| edits.changes(id) && !edits.removed_objects.contains(&id));
         let gone = removed
             .iter()
             .zip(&moving)
@@ -187,8 +221,17 @@ impl UnderlayLines {
                 ) => {
                     self.put(captured, map, false, Some(added_by), removed);
                 }
+                (AddedObject::Reshaped { points_mm, .. }, Some(captured)) => {
+                    let reshaped = captured.with_points(points_mm);
+                    self.put(&reshaped, &IDENTITY, false, Some(added_by), removed);
+                }
                 // A copy of no object of the drawing still takes its id, holding nothing.
-                (AddedObject::Copy { .. } | AddedObject::Stretched { .. }, None) => {
+                (
+                    AddedObject::Copy { .. }
+                    | AddedObject::Stretched { .. }
+                    | AddedObject::Reshaped { .. },
+                    None,
+                ) => {
                     self.objects.objects.push(UnderlayObject {
                         kind: ObjectKind::from_dxf("INSERT").expect("a kind objects are kept of"),
                         handle: 0,
@@ -467,6 +510,7 @@ pub fn plan_underlay_edit_discard(
         edits.removed_objects.remove(object);
         edits.moved_objects.remove(object);
         edits.stretched_objects.remove(object);
+        edits.reshaped_objects.remove(object);
         for (added_by, added) in edits.added.iter().enumerate() {
             let first = u32::try_from(added_by)
                 .ok()
@@ -576,8 +620,15 @@ pub fn plan_underlay_object_transform(
 
 const IDENTITY: Affine = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 
-/// What the read object `id` is now, as a copy of it as read: moved or stretched.
+/// What the read object `id` is now, as a copy of it as read: moved, stretched or
+/// reshaped.
 pub(super) fn current_read(edits: &UnderlayEdits, id: u32) -> AddedObject {
+    if let Some(points) = edits.reshaped_objects.get(&id) {
+        return AddedObject::Reshaped {
+            of: id,
+            points_mm: points.clone(),
+        };
+    }
     match edits.map_of(id) {
         Some((map, true)) => AddedObject::Stretched { of: id, map },
         Some((map, false)) => AddedObject::Copy { of: id, map },
@@ -594,6 +645,13 @@ impl UnderlayEdits {
     /// the unchanged drawing was saved in a format older readers refuse (review 2026-10-29
     /// on test 05699e9).
     pub(super) fn place_read(&mut self, id: u32, now: &AddedObject) {
+        if let AddedObject::Reshaped { points_mm, .. } = now {
+            self.moved_objects.remove(&id);
+            self.stretched_objects.remove(&id);
+            self.reshaped_objects.insert(id, points_mm.clone());
+            return;
+        }
+        self.reshaped_objects.remove(&id);
         match now {
             AddedObject::Stretched { map, .. } | AddedObject::Copy { map, .. }
                 if is_identity(map) =>
@@ -609,7 +667,7 @@ impl UnderlayEdits {
                 self.stretched_objects.remove(&id);
                 self.moved_objects.insert(id, *map);
             }
-            AddedObject::Drawn { .. } => {}
+            AddedObject::Drawn { .. } | AddedObject::Reshaped { .. } => {}
         }
     }
 }

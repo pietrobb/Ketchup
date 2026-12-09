@@ -38,6 +38,31 @@ pub(super) fn placement(
     })
 }
 
+/// Whether the LWPOLYLINE `record`, read as `profiles`, draws its vertices as they are
+/// ([`ObjectDetail::Corners`]): one profile of straight sides only, one side for each
+/// vertex but the last of an open one (none repeated and dropped), seen from above.
+fn corners_are_points(record: &[DxfPair<'_>], profiles: &[OrderedProfile]) -> bool {
+    let [profile] = profiles else {
+        return false;
+    };
+    let vertices = record.iter().filter(|pair| pair.code == 10).count();
+    let sides = if profile.closed {
+        vertices
+    } else {
+        vertices.saturating_sub(1)
+    };
+    let from_above = parse_optional_number(record, 230)
+        .ok()
+        .flatten()
+        .is_none_or(|z| z > 0.0);
+    from_above
+        && profile.segments.len() == sides
+        && profile
+            .segments
+            .iter()
+            .all(|segment| matches!(segment, ProfileSegment::Line { .. }))
+}
+
 /// Makes an entity of `kind` that could not be read an object that draws nothing: it is
 /// still an entity of the drawing, and an edit of a drawing without handles finds each
 /// entity by its place among the objects (review 2026-11-01 CD-101). What it placed
@@ -106,6 +131,14 @@ pub(super) fn claim(
                 .map(|fill| std::mem::take(&mut fill.outline))
                 .unwrap_or_default(),
         },
+        "LWPOLYLINE"
+            if corners_are_points(
+                record,
+                output.explicit_profiles.get(counts[1]..).unwrap_or(&[]),
+            ) =>
+        {
+            ObjectDetail::Corners
+        }
         _ => ObjectDetail::None,
     };
     let block = text(2)

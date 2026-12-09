@@ -541,8 +541,12 @@ fn rebinds(
             edits.moved_objects.keys().copied().collect(),
             EditOfObject::Moved,
         ),
+        // A polyline whose corners were moved is reshaped as a stretched line is.
         (
-            edits.stretched_objects.keys().copied().collect(),
+            (edits.stretched_objects.keys())
+                .chain(edits.reshaped_objects.keys())
+                .copied()
+                .collect(),
             EditOfObject::Stretched,
         ),
     ] {
@@ -665,6 +669,11 @@ impl Frame {
     /// The point of the underlay's lines `point` in the drawing's units.
     fn point(&self, point: [f64; 2]) -> [f64; 2] {
         [0, 1].map(|axis| (point[axis] + self.offset_mm[axis]) / self.mm_per_unit)
+    }
+
+    /// The points `points` of the underlay's lines in the drawing's units.
+    fn points(&self, points: &[[f64; 2]]) -> Vec<[f64; 2]> {
+        points.iter().map(|point| self.point(*point)).collect()
     }
 
     /// `map`, of the underlay's lines, as the map of the drawing's units.
@@ -1231,7 +1240,9 @@ impl<'a> Drawing<'a> {
             .moved_objects
             .iter()
             .map(|(object, map)| (object, Some(*map)));
-        let stretched = edits.stretched_objects.keys().map(|object| (object, None));
+        let stretched = (edits.stretched_objects.keys())
+            .chain(edits.reshaped_objects.keys())
+            .map(|object| (object, None));
         for (&object, map) in moved.chain(stretched) {
             if !edits.removed_objects.contains(&object)
                 && let Some(handle) = entity_of(object)
@@ -1264,16 +1275,26 @@ impl<'a> Drawing<'a> {
             records: Vec::new(),
             next_dimension: self.next_dimension_block,
         };
-        let moved = edits.moved_objects.iter().map(|moved| (moved, false));
-        let stretched = edits.stretched_objects.iter().map(|moved| (moved, true));
-        for ((&object, map), stretch) in moved.chain(stretched) {
+        let moved = edits
+            .moved_objects
+            .iter()
+            .map(|(object, map)| (object, *map, false));
+        let stretched = (edits.stretched_objects.iter()).map(|(object, map)| (object, *map, true));
+        // A polyline reshaped is written with its corners where they are now.
+        let corners = edits
+            .reshaped_objects
+            .iter()
+            .map(|(object, points)| (*object, frame.points(points)))
+            .collect::<BTreeMap<_, _>>();
+        let reshaped = corners.keys().map(|object| (object, IDENTITY, true));
+        for (&object, map, stretch) in moved.chain(stretched).chain(reshaped) {
             if edits.removed_objects.contains(&object) {
                 continue;
             }
             let entity = entity_of(object)?;
             let names = names_dropped(&self.entities[entity]);
             let map = Mapping {
-                map: frame.map(map),
+                map: frame.map(&map),
                 stretch,
                 removed: &names,
                 vertices_minus_z: false,
@@ -1281,6 +1302,7 @@ impl<'a> Drawing<'a> {
                     && self.entities[entity]
                         .handle
                         .is_some_and(|handle| !detached.contains_key(&handle)),
+                corners: corners.get(&object).map(Vec::as_slice),
             };
             let mapped = self.mapped(object, entity, &map, false, &mut handles, &mut blocks)?;
             replaced[entity] = Some(Some(mapped));
@@ -1331,6 +1353,22 @@ impl<'a> Drawing<'a> {
                         removed,
                         vertices_minus_z: false,
                         follows: false,
+                        corners: None,
+                    };
+                    added
+                        .over
+                        .extend(self.mapped(*of, entity, &map, true, handles, blocks)?);
+                }
+                AddedObject::Reshaped { of, points_mm } => {
+                    let entity = self.entity_of(read, *of)?;
+                    let corners = frame.points(points_mm);
+                    let map = Mapping {
+                        map: IDENTITY,
+                        stretch: true,
+                        removed,
+                        vertices_minus_z: false,
+                        follows: false,
+                        corners: Some(&corners),
                     };
                     added
                         .over
@@ -1889,6 +1927,7 @@ impl<'a> Drawing<'a> {
             removed: &BTreeSet::new(),
             vertices_minus_z: false,
             follows: false,
+            corners: None,
         };
         while start < endblk {
             let end = next_record(start)?;
@@ -2081,7 +2120,45 @@ impl<'a> Drawing<'a> {
         }
         self.map_arc_angles(&rules, own, main, &mut out, turn_deg, mirrored)?;
         self.map_placement(own, main, &mut out, &groups)?;
+        if let Some(corners) = mapping.corners {
+            self.set_corners(own, &mut out, corners, ocs)
+                .ok_or_else(not_mappable)?;
+        }
         Ok(out)
+    }
+
+    /// The vertices (groups 10 and 20) of the LWPOLYLINE `own` set to `corners` in `out`,
+    /// the first repeated at their end when it is closed; `None` when it is seen from below,
+    /// has an arc (a bulge) or has another number of vertices: the drawing was changed since
+    /// it was read.
+    fn set_corners(
+        &self,
+        own: &[usize],
+        out: &mut [Out],
+        corners: &[[f64; 2]],
+        ocs: bool,
+    ) -> Option<()> {
+        let code_of = |at: usize| self.pairs[own[at]].code;
+        let arc = (0..own.len())
+            .filter(|at| code_of(*at) == 42)
+            .any(|at| self.number(own[at]).map_or(true, |bulge| bulge != 0.0));
+        let closed = (0..own.len())
+            .find(|at| code_of(*at) == 70)
+            .and_then(|at| self.integer(own[at]).ok())
+            .is_some_and(|flags| flags & 1 != 0);
+        let vertices = (0..own.len())
+            .filter(|at| code_of(*at) == 10 && own.get(at + 1).is_some())
+            .filter(|at| code_of(at + 1) == 20)
+            .collect::<Vec<_>>();
+        let repeated = usize::from(closed);
+        if ocs || arc || vertices.len() + repeated != corners.len() {
+            return None;
+        }
+        for (at, [x, y]) in vertices.into_iter().zip(corners) {
+            out[at] = Out::Set(own[at], number(*x));
+            out[at + 1] = Out::Set(own[at + 1], number(*y));
+        }
+        Some(())
     }
 
     /// A text's rotation turned to read from left to right, and an insert's scales and
@@ -2594,7 +2671,9 @@ enum Out {
 /// shorter or longer, so that its widths stay as they are. The entity written no longer
 /// names the handles `removed`. With `vertices_minus_z` the VERTEX records mapped are of a
 /// POLYLINE of extrusion −Z. With `follows` an associative hatch moved by the same map as
-/// every boundary it follows still follows them (review 2026-11-01 CD-105).
+/// every boundary it follows still follows them (review 2026-11-01 CD-105). With `corners`
+/// an LWPOLYLINE of straight sides gets these vertices, of the drawing's units, the first
+/// repeated at the end when it is closed ([`AddedObject::Reshaped`]).
 #[derive(Clone, Copy)]
 struct Mapping<'r> {
     map: Affine,
@@ -2602,6 +2681,7 @@ struct Mapping<'r> {
     removed: &'r BTreeSet<u64>,
     vertices_minus_z: bool,
     follows: bool,
+    corners: Option<&'r [[f64; 2]]>,
 }
 
 /// How a hatch's angles, lengths and boundary handles go with its map: turned by `turn`
@@ -2614,6 +2694,9 @@ struct HatchMap {
     scale: f64,
     follows: bool,
 }
+
+/// The map of a polyline whose corners alone are written anew ([`Mapping::corners`]).
+const IDENTITY: Affine = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 
 /// The records of the straight lines that are stretched ([`UnderlayEdits::stretched_objects`]).
 const STRETCHED_RECORDS: [&str; 5] = ["LINE", "LWPOLYLINE", "POLYLINE", "VERTEX", "SEQEND"];
