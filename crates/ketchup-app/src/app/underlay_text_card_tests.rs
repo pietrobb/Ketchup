@@ -8,7 +8,7 @@ use crate::*;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use ketchup_model::underlay::retext::TextFont;
+use ketchup_model::underlay::retext::{TextFace, TextFont};
 
 fn settle(harness: &mut Harness<'_, KetchupApp>) {
     for _ in 0..40 {
@@ -145,4 +145,55 @@ fn a_double_clicked_text_is_changed_on_the_text_card_in_one_undo_step() {
             .retexted_objects
             .is_empty()
     );
+
+    // Times New Roman italic, applied: the label is drawn in it, leaning, not as before
+    // (capability review 1459).
+    let (face, before) = drawn_label(&harness);
+    assert_eq!(face, TextFace::default());
+    assert!(leans(&before).iter().all(|lean| lean.abs() < 1e-9));
+    {
+        let draft = harness.state_mut().dock.text_draft.as_mut().unwrap();
+        draft.edit.font = TextFont::Serif;
+        draft.edit.italic = true;
+    }
+    harness.get_by_role_and_label(Role::Button, &apply).click();
+    settle(&mut harness);
+    let (face, after) = drawn_label(&harness);
+    assert_eq!(
+        face,
+        TextFace {
+            font: TextFont::Serif,
+            bold: false,
+            italic: true,
+        }
+    );
+    assert_eq!(after.len(), before.len());
+    if crate::renderer::underlay::text::has_system_face(face) {
+        // The system's Times New Roman italic: its own letters, other widths than egui's.
+        let width = |cells: &[[[f64; 2]; 4]]| cells.last().unwrap()[1][0] - cells[0][0][0];
+        assert!((width(&after) - width(&before)).abs() > 0.1);
+    } else {
+        // No such face on the system: egui's font slanted forward.
+        assert!(leans(&after).iter().all(|lean| *lean > 0.5), "{after:?}");
+    }
+}
+
+/// The label as drawn now: its face and the cells of its letters.
+fn drawn_label(harness: &Harness<'_, KetchupApp>) -> (TextFace, Vec<[[f64; 2]; 4]>) {
+    let state = harness.state();
+    let snapshot = state.document.current();
+    let lines = state
+        .cached_underlay_lines(snapshot.underlays().next().unwrap())
+        .unwrap();
+    let label = (lines.layers().iter())
+        .flat_map(|layer| layer.texts())
+        .find(|text| text.text.starts_with("1.0"))
+        .cloned()
+        .expect("the label drawn");
+    (label.face, crate::renderer::underlay::text::cells(&label))
+}
+
+/// How far forward each letter cell's top stands of its bottom, in millimetres.
+fn leans(cells: &[[[f64; 2]; 4]]) -> Vec<f64> {
+    cells.iter().map(|cell| cell[3][0] - cell[0][0]).collect()
 }

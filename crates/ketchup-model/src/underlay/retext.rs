@@ -24,6 +24,14 @@ pub enum TextFont {
     Technical,
 }
 
+/// The face a text is drawn in: its font, whether bold and whether italic.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TextFace {
+    pub font: TextFont,
+    pub bold: bool,
+    pub italic: bool,
+}
+
 /// What a text is now: its letters, lines separated by `'\n'`, its height and angle.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TextEdit {
@@ -80,10 +88,15 @@ impl TextEdit {
         }
     }
 
-    /// `text` with these letters, height and angle; its lines keep their spacing and
+    /// `text` with these letters, height, angle and face; its lines keep their spacing and
     /// wrapping width per height.
     fn apply(&self, text: &mut UnderlayText) {
         let scale = self.height_mm / text.height_mm;
+        text.face = TextFace {
+            font: self.font,
+            bold: self.bold,
+            italic: self.italic,
+        };
         text.text.clone_from(&self.text);
         text.height_mm = self.height_mm;
         text.line_pitch_mm *= scale;
