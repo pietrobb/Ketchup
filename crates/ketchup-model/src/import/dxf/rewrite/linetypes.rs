@@ -10,6 +10,7 @@
 use std::ops::Range;
 
 use super::{Drawing, DxfEditRefusal, EditedDxfError, Frame, number, pairs, take_handle};
+use crate::tolerance::NEGLIGIBLE;
 use crate::underlay::edits::UnderlayEdits;
 use crate::underlay::linetypes::{BY_LAYER, CONTINUOUS, Linetype, ObjectLinetype};
 
@@ -46,7 +47,7 @@ impl Drawing<'_> {
             Some(name) => self.with_group(entity, 6, &self.name(name), &BEFORE_LINETYPE)?,
             None => entity.to_vec(),
         };
-        if own.is_none() && (scale - 1.0).abs() <= 1e-12 {
+        if own.is_none() && (scale - 1.0).abs() <= NEGLIGIBLE {
             return Ok(entity);
         }
         if !self.subclassed {
