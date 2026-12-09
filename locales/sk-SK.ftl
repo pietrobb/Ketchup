@@ -1931,6 +1931,7 @@ digest-underlay-line-extended = Čiara výkresu je predĺžená
 digest-underlay-line-end-moved = Koniec čiary výkresu je posunutý
 digest-underlay-corner-moved = Roh polyčiary výkresu je posunutý
 digest-underlay-side-moved = Strana polyčiary výkresu je posunutá
+digest-underlay-dimension-edited = Kóta výkresu je prekreslená: { $value }
 digest-underlay-line-offset = Vedľa čiary výkresu je nakreslená rovnobežná čiara
 digest-underlay-mirror-line-required = Os zrkadlenia potrebuje dva rôzne body
 digest-underlay-objects-mirrored = Vybrané objekty výkresu sú zrkadlené

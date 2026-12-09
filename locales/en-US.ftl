@@ -1956,6 +1956,7 @@ digest-underlay-line-extended = The line of the drawing is extended
 digest-underlay-line-end-moved = The end of the line of the drawing is moved
 digest-underlay-corner-moved = The corner of the polyline of the drawing is moved
 digest-underlay-side-moved = The side of the polyline of the drawing is moved
+digest-underlay-dimension-edited = The dimension of the drawing is redrawn: { $value }
 digest-underlay-line-offset = A parallel line is drawn beside the line of the drawing
 digest-underlay-mirror-line-required = The mirror line needs two different points
 digest-underlay-objects-mirrored = The picked objects of the drawing are mirrored
