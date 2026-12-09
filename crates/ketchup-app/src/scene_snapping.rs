@@ -775,6 +775,28 @@ fn build_scene_snap_geometry(
     geometry
 }
 
+fn tangent_points(anchor: Vec3, center: Vec3, radius: f64) -> Vec<Vec3> {
+    let delta = anchor - center;
+    let distance_squared = delta.x * delta.x + delta.y * delta.y;
+    if !radius.is_finite() || radius <= 0.0 || distance_squared <= radius * radius + ROUNDING {
+        return Vec::new();
+    }
+    let base_scale = radius * radius / distance_squared;
+    let perpendicular_scale =
+        radius * (distance_squared - radius * radius).sqrt() / distance_squared;
+    let base = Vec3::new(
+        center.x + delta.x * base_scale,
+        center.y + delta.y * base_scale,
+        center.z,
+    );
+    let offset = Vec3::new(
+        -delta.y * perpendicular_scale,
+        delta.x * perpendicular_scale,
+        0.0,
+    );
+    vec![base + offset, base - offset]
+}
+
 #[cfg(test)]
 thread_local! {
     static SCENE_SNAP_WAITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

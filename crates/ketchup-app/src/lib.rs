@@ -939,6 +939,7 @@ enum ActiveTool {
     UnderlayText,
     UnderlayDimension,
     UnderlayAlignedDimension,
+    UnderlayHatch,
     ExtrudeUnderlayArea,
     Orbit,
     Pan,
@@ -1019,6 +1020,7 @@ pub enum AppCommand {
     TextIntoUnderlay,
     DimensionIntoUnderlay,
     AlignedDimensionIntoUnderlay,
+    HatchIntoUnderlay,
     ExportUnderlayDxf,
     ExportUnderlayDwg,
     DiscardRefusedUnderlayEdit,
@@ -2234,28 +2236,6 @@ fn face_element_from_normal(normal: Vec3) -> ElementId {
             Side::Maximum
         },
     }
-}
-
-fn tangent_points(anchor: Vec3, center: Vec3, radius: f64) -> Vec<Vec3> {
-    let delta = anchor - center;
-    let distance_squared = delta.x * delta.x + delta.y * delta.y;
-    if !radius.is_finite() || radius <= 0.0 || distance_squared <= radius * radius + ROUNDING {
-        return Vec::new();
-    }
-    let base_scale = radius * radius / distance_squared;
-    let perpendicular_scale =
-        radius * (distance_squared - radius * radius).sqrt() / distance_squared;
-    let base = Vec3::new(
-        center.x + delta.x * base_scale,
-        center.y + delta.y * base_scale,
-        center.z,
-    );
-    let offset = Vec3::new(
-        -delta.y * perpendicular_scale,
-        delta.x * perpendicular_scale,
-        0.0,
-    );
-    vec![base + offset, base - offset]
 }
 
 fn parse_distance_mm(input: &str, decimal: length_input::DecimalSeparator) -> Option<f64> {

@@ -13,9 +13,9 @@ use ketchup_model::underlay::dimension::{
 };
 
 impl ActiveTool {
-    /// Whether it is the Text or a Dimension tool, which write into a drawing.
+    /// Whether it is the Text, Hatch or a Dimension tool, which write into a drawing.
     pub(crate) const fn annotates_underlay(self) -> bool {
-        matches!(self, Self::UnderlayText) || self.dimensions_underlay()
+        matches!(self, Self::UnderlayText | Self::UnderlayHatch) || self.dimensions_underlay()
     }
 
     /// Whether it is one of the Dimension tools of a drawing.
@@ -28,8 +28,12 @@ impl ActiveTool {
 }
 
 impl KetchupApp {
-    /// A click of the Text or the Dimension tool at `pointer`.
+    /// A click of the Text, Hatch or a Dimension tool at `pointer`.
     pub(crate) fn click_underlay_annotation(&mut self, pointer: Pos2, rect: Rect) {
+        if self.active_tool == ActiveTool::UnderlayHatch {
+            self.click_underlay_hatch_at(pointer, rect);
+            return;
+        }
         if self.active_tool == ActiveTool::UnderlayText {
             if let Some(point) = self.measurement_point_at_screen(pointer, rect, 0.0) {
                 self.click_underlay_text(point);
@@ -39,6 +43,17 @@ impl KetchupApp {
         let plane_z = self.gesture.underlay_dimension.first().map_or(0.0, |p| p.z);
         if let Some(point) = self.viewport_point_at_screen(pointer, rect, plane_z) {
             self.click_underlay_dimension(point);
+        }
+    }
+
+    /// The Text, Hatch or a Dimension tool taken up.
+    pub(crate) fn begin_underlay_annotation(&mut self, tool: ActiveTool) {
+        if tool == ActiveTool::UnderlayText {
+            self.begin_underlay_text();
+        } else if tool == ActiveTool::UnderlayHatch {
+            self.begin_underlay_hatch();
+        } else {
+            self.begin_underlay_dimension();
         }
     }
 

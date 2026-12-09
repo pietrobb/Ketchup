@@ -86,6 +86,30 @@ impl HatchPattern {
             })
             .collect()
     }
+
+    /// Its lines as a `.PAT` file writes them, `angle, x, y, step along, step across,
+    /// dash, gap, ...`, which [`parse_pat`] reads back under a `*NAME,description` line.
+    #[must_use]
+    pub fn pat_lines(&self) -> Vec<String> {
+        self.lines
+            .iter()
+            .map(|line| {
+                let (sin, cos) = line.angle_deg.to_radians().sin_cos();
+                let along = dot2(line.offset_mm, [cos, sin]);
+                let mut values = vec![
+                    line.angle_deg,
+                    line.base_mm[0],
+                    line.base_mm[1],
+                    along,
+                    spacing(line),
+                ];
+                values.extend(&line.dashes_mm);
+                (values.iter().map(f64::to_string))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .collect()
+    }
 }
 
 /// How far apart the lines of `line` lie, signed: its step across its own direction.
@@ -426,6 +450,28 @@ mod tests {
         assert_eq!(beton.lines[1].base_mm, [1.0, 0.0]);
         assert!((spacing(&beton.lines[1]) - 4.0).abs() < 1e-9);
         assert!(beton.is_valid());
+    }
+
+    #[test]
+    fn a_pattern_written_as_pat_lines_reads_back_the_same() {
+        let beton = parse_pat(CSN_BETON).expect("the file reads").remove(0);
+        let written = format!("*{},{}\n{}\n", beton.name, beton.description, {
+            beton.pat_lines().join("\n")
+        });
+        let read = parse_pat(&written).expect("its lines read").remove(0);
+        assert_eq!(
+            (&read.name, &read.description),
+            (&beton.name, &beton.description)
+        );
+        assert_eq!(read.lines.len(), beton.lines.len());
+        for (read, given) in read.lines.iter().zip(&beton.lines) {
+            assert_eq!(read.angle_deg, given.angle_deg);
+            assert_eq!(read.base_mm, given.base_mm);
+            assert_eq!(read.dashes_mm, given.dashes_mm);
+            for axis in 0..2 {
+                assert!((read.offset_mm[axis] - given.offset_mm[axis]).abs() < 1e-9);
+            }
+        }
     }
 
     #[test]

@@ -1228,6 +1228,7 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::TextIntoUnderlay);
                 self.menu_command(ui, AppCommand::DimensionIntoUnderlay);
                 self.menu_command(ui, AppCommand::AlignedDimensionIntoUnderlay);
+                self.menu_command(ui, AppCommand::HatchIntoUnderlay);
                 if ui
                     .button(self.catalog.text("menu-dimension-style"))
                     .clicked()

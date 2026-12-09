@@ -280,6 +280,8 @@ pub(crate) struct Dock {
     pub(crate) text_draft: Option<crate::app::underlay_text_card::TextDraft>,
     /// A double-click on a text asked for the cursor in its letters.
     pub(crate) focus_text: bool,
+    /// The Hatch card of a hatch picked alone in a drawing.
+    pub(crate) hatch_draft: Option<crate::app::underlay_hatch_card::HatchDraft>,
 }
 
 /// The command search field: typed text, highlighted result, focus request.

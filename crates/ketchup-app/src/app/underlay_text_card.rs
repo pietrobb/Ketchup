@@ -271,13 +271,13 @@ fn font_index(font: TextFont) -> usize {
         .unwrap_or(0)
 }
 
-fn round_to(value: f64, decimals: i32) -> f64 {
+pub(super) fn round_to(value: f64, decimals: i32) -> f64 {
     let factor = 10f64.powi(decimals);
     (value * factor).round() / factor
 }
 
 /// `text` as a number, with a decimal comma or point.
-fn parse_decimal(text: &str) -> Option<f64> {
+pub(super) fn parse_decimal(text: &str) -> Option<f64> {
     (text.trim().replace(',', "."))
         .parse::<f64>()
         .ok()

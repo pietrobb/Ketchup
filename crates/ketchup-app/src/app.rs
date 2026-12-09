@@ -176,6 +176,14 @@ mod underlay_groups;
 #[cfg(test)]
 #[path = "app/underlay_groups_tests.rs"]
 mod underlay_groups_tests;
+pub(crate) mod underlay_hatch_card;
+#[cfg(test)]
+#[path = "app/underlay_hatch_card_tests.rs"]
+mod underlay_hatch_card_tests;
+mod underlay_hatch_tool;
+#[cfg(test)]
+#[path = "app/underlay_hatch_tool_tests.rs"]
+mod underlay_hatch_tool_tests;
 mod underlay_line_tool;
 pub(crate) mod underlay_linetypes;
 #[cfg(test)]

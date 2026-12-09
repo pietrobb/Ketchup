@@ -4,7 +4,7 @@
 //! now. A hatch so kept is drawn anew from it; moved, turned or scaled after, its pattern
 //! goes with it.
 
-use super::drawn::scale_of;
+use super::drawn::{AddedObject, DrawnShape, scale_of};
 use super::edits::{UnderlayEdits, UnderlayObjectError, top_level, with_edits};
 use super::hatch_pattern::{HatchPattern, MAX_DRAWN_DASHES, PatternError, pattern_pieces};
 use super::objects::{Affine, ObjectDetail, UnderlayObject, apply};
@@ -186,6 +186,41 @@ pub fn plan_underlay_hatch_edit(
     hatch.dashes().map_err(UnderlayObjectError::HatchTooDense)?;
     let mut edits = underlay.edits.clone();
     edits.rehatched_objects.insert(object_id, hatch);
+    Ok(with_edits(underlay, edits))
+}
+
+/// One batch, so one Undo step, that draws `hatch` as a new HATCH on the layer named
+/// `layer` of the drawing of underlay `id`, whose lines as drawn now are `lines`: its
+/// rings, and its pattern, scale and angle unless it is solid.
+pub fn plan_underlay_hatch_drawing(
+    snapshot: &Snapshot,
+    id: UnderlayId,
+    lines: &UnderlayLines,
+    layer: &str,
+    hatch: Hatch,
+) -> Result<CommandBatch, UnderlayObjectError> {
+    let underlay = snapshot
+        .underlay(id)
+        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
+    if !underlay.layers.iter().any(|known| known.name == layer) {
+        return Err(UnderlayObjectError::UnknownLayer(layer.to_owned()));
+    }
+    if !hatch.is_valid() {
+        return Err(UnderlayObjectError::InvalidHatch);
+    }
+    hatch.dashes().map_err(UnderlayObjectError::HatchTooDense)?;
+    // The object it adds comes after those drawn now, of ids a drawing keeps in a u32.
+    let added = u32::try_from(lines.objects().objects.len()).unwrap_or(u32::MAX);
+    let mut edits = underlay.edits.clone();
+    edits.added.push(AddedObject::Drawn {
+        layer: layer.to_owned(),
+        shape: DrawnShape::Hatch {
+            rings_mm: hatch.rings_mm.clone(),
+        },
+    });
+    if hatch.pattern.is_some() {
+        edits.rehatched_objects.insert(added, hatch);
+    }
     Ok(with_edits(underlay, edits))
 }
 

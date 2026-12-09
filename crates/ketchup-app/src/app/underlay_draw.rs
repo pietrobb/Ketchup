@@ -39,6 +39,7 @@ impl KetchupApp {
                 | ActiveTool::UnderlayText
                 | ActiveTool::UnderlayDimension
                 | ActiveTool::UnderlayAlignedDimension
+                | ActiveTool::UnderlayHatch
         ) {
             self.dispatch_command(AppCommand::Line);
         }
