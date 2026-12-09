@@ -1062,7 +1062,10 @@ fn a_corner_of_a_polyline_of_the_drawing_goes_where_its_grip_is_dragged() {
     // Its lines are of the blob's version that knows corners, and read back as they were.
     let blob = read.encode();
     assert!(blob.starts_with(b"KUNDRLY8"));
-    assert_eq!(UnderlayLines::decode(&blob, read.layers().len()).unwrap(), read);
+    assert_eq!(
+        UnderlayLines::decode(&blob, read.layers().len()).unwrap(),
+        read
+    );
 
     let mut document = DocumentStore::new();
     let (batch, id) = plan_underlay(
@@ -1102,7 +1105,13 @@ fn a_corner_of_a_polyline_of_the_drawing_goes_where_its_grip_is_dragged() {
     edit(&mut document, rectangle, corner).unwrap();
     assert_eq!(
         own(&document, rectangle),
-        vec![vec![[0.0, 0.0], [200.0, 0.0], [250.0, 150.0], [0.0, 100.0], [0.0, 0.0]]]
+        vec![vec![
+            [0.0, 0.0],
+            [200.0, 0.0],
+            [250.0, 150.0],
+            [0.0, 100.0],
+            [0.0, 0.0]
+        ]]
     );
     // The bottom side down, its first corner, drawn again at the end, with it.
     let side = LineEdit::MoveSide {
@@ -1110,7 +1119,13 @@ fn a_corner_of_a_polyline_of_the_drawing_goes_where_its_grip_is_dragged() {
         by_mm: [0.0, -20.0],
     };
     edit(&mut document, rectangle, side).unwrap();
-    let reshaped = vec![[0.0, -20.0], [200.0, -20.0], [250.0, 150.0], [0.0, 100.0], [0.0, -20.0]];
+    let reshaped = vec![
+        [0.0, -20.0],
+        [200.0, -20.0],
+        [250.0, 150.0],
+        [0.0, 100.0],
+        [0.0, -20.0],
+    ];
     assert_eq!(own(&document, rectangle), vec![reshaped.clone()]);
     let edited = drawn(&document);
     let object = ObjectIndex::new(&edited).object(rectangle).unwrap();
@@ -1120,21 +1135,39 @@ fn a_corner_of_a_polyline_of_the_drawing_goes_where_its_grip_is_dragged() {
     let snapshot = document.current();
     let shift = moving([10.0, 0.0]);
     let batch = plan_underlay_object_transform(
-        &snapshot, id, &read, &drawn(&document), &[rectangle], &shift, false,
+        &snapshot,
+        id,
+        &read,
+        &drawn(&document),
+        &[rectangle],
+        &shift,
+        false,
     )
     .unwrap();
     document.apply_batch(&batch).unwrap();
     let snapshot = document.current();
     let batch = plan_underlay_object_transform(
-        &snapshot, id, &read, &drawn(&document), &[rectangle], &shift, true,
+        &snapshot,
+        id,
+        &read,
+        &drawn(&document),
+        &[rectangle],
+        &shift,
+        true,
     )
     .unwrap();
     document.apply_batch(&batch).unwrap();
-    let moved = reshaped.iter().map(|[x, y]| [x + 10.0, *y]).collect::<Vec<_>>();
+    let moved = reshaped
+        .iter()
+        .map(|[x, y]| [x + 10.0, *y])
+        .collect::<Vec<_>>();
     let edits = document.current().underlay(id).unwrap().edits.clone();
     assert_eq!(edits.reshaped_objects.get(&rectangle), Some(&moved));
     assert!(edits.moved_objects.is_empty());
-    let copied = moved.iter().map(|[x, y]| [x + 10.0, *y]).collect::<Vec<_>>();
+    let copied = moved
+        .iter()
+        .map(|[x, y]| [x + 10.0, *y])
+        .collect::<Vec<_>>();
     assert_eq!(
         edits.added,
         vec![AddedObject::Reshaped {

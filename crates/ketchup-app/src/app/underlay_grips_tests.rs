@@ -5,7 +5,7 @@
 use super::underlay_edit::FindRegions;
 use super::underlay_grips::UnderlayGrip;
 use super::underlay_snapping_tests::imported_alone_with;
-use super::underlay_transform_tests::{click, point, shell_of};
+use super::underlay_transform_tests::{click, point, press, shell_of};
 use crate::*;
 use egui_kittest::Harness;
 use ketchup_model::underlay::drawn::DrawnShape;
@@ -348,4 +348,74 @@ fn the_grips_of_a_picked_line_move_its_end_or_the_whole_line() {
     // Another tool shows no grips.
     harness.state_mut().active_tool = ActiveTool::Line;
     assert_eq!(grips(&harness), (Vec::new(), None));
+}
+
+/// A grip dragged toward a point with a distance typed before it is let go goes that far
+/// from where it was, the way the pointer took it, whatever the pointer's own distance;
+/// one Undo step, and letting go after it changes nothing more (Peťo 2026-12-08, bod 5).
+#[test]
+fn a_distance_typed_while_a_grip_is_dragged_moves_it_that_far() {
+    let mut harness = shell_of(imported_alone_with(""));
+    let app = harness.state_mut();
+    let underlay = app.document.current().underlays().next().unwrap().id;
+    let rectangle = DrawnShape::Polyline {
+        points_mm: vec![
+            [270.0, 160.0],
+            [350.0, 160.0],
+            [350.0, 230.0],
+            [270.0, 230.0],
+        ],
+        closed: true,
+    };
+    app.draw_into_underlay(underlay, "axes", vec![rectangle], FindRegions::Here)
+        .unwrap();
+    settle(&mut harness);
+    click(&mut harness, Vec3::new(310.0, 160.0, 0.0));
+    settle(&mut harness);
+    let undo = harness.state().undo_step_count();
+
+    // The top right corner taken toward the top left one, 80 mm away, and 30 typed.
+    let start = point(&mut harness, Vec3::new(350.0, 230.0, 0.0));
+    let toward = harness
+        .state()
+        .viewport_position(Vec3::new(270.0, 230.0, 0.0))
+        .unwrap();
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    harness.input_mut().events.push(button(start, true));
+    harness.step();
+    for step in 1..=4 {
+        let at = start + (toward - start) * (step as f32 / 4.0);
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(at));
+        harness.step();
+    }
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::Text("30".to_owned()));
+    harness.step();
+    press(&mut harness, egui::Key::Enter);
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    harness.input_mut().events.push(button(toward, false));
+    harness.step();
+    settle(&mut harness);
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    assert_eq!(
+        corners_and_sides(&harness)[0],
+        vec![
+            [270.0, 160.0],
+            [270.0, 230.0],
+            [320.0, 230.0],
+            [350.0, 160.0]
+        ]
+    );
 }

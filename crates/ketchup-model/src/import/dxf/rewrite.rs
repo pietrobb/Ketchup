@@ -1275,7 +1275,10 @@ impl<'a> Drawing<'a> {
             records: Vec::new(),
             next_dimension: self.next_dimension_block,
         };
-        let moved = edits.moved_objects.iter().map(|(object, map)| (object, *map, false));
+        let moved = edits
+            .moved_objects
+            .iter()
+            .map(|(object, map)| (object, *map, false));
         let stretched = (edits.stretched_objects.iter()).map(|(object, map)| (object, *map, true));
         // A polyline reshaped is written with its corners where they are now.
         let corners = edits

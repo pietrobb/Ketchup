@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use super::{
     CONTAINER_MAGIC, CONTAINER_SCHEMA, ENTRY_LIMIT_OF_0_2_0, LARGE_CONTAINER_SCHEMA,
     MAX_CONTAINER_ENTRIES, NEWER_EXTENSION_CONTAINER_SCHEMA, PersistenceError, Reader,
-    UNDERLAY_CORNERS_CONTAINER_SCHEMA, push_string,
-    push_u8, push_u16, push_u32, push_u64, u32_count, u64_len, validate_container_path,
+    UNDERLAY_CORNERS_CONTAINER_SCHEMA, push_string, push_u8, push_u16, push_u32, push_u64,
+    u32_count, u64_len, validate_container_path,
 };
 
 /// How a container keeps an entry, its flag byte.

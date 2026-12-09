@@ -85,7 +85,10 @@ impl UnderlayEdits {
                 .stretched_objects
                 .keys()
                 .all(|id| !self.moved_objects.contains_key(id))
-            && self.reshaped_objects.keys().all(|id| self.map_of(*id).is_none())
+            && self
+                .reshaped_objects
+                .keys()
+                .all(|id| self.map_of(*id).is_none())
             && self.added.iter().all(|added| match added {
                 AddedObject::Drawn { shape, .. } => shape.is_valid(),
                 AddedObject::Copy { map, .. } | AddedObject::Stretched { map, .. } => {
@@ -182,8 +185,8 @@ impl UnderlayLines {
                 .or_insert_with(|| self.capture(of, &children));
         }
         let removed = self.with_children(|id| edits.removed_objects.contains(&id));
-        let moving = self
-            .with_children(|id| edits.changes(id) && !edits.removed_objects.contains(&id));
+        let moving =
+            self.with_children(|id| edits.changes(id) && !edits.removed_objects.contains(&id));
         let gone = removed
             .iter()
             .zip(&moving)

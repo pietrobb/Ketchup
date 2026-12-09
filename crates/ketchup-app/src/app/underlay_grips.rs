@@ -254,16 +254,67 @@ impl KetchupApp {
         if drag.start.distance(drag.cursor) < GRIP_HALF_SIDE {
             return;
         }
-        let Some(found) = self.document.current().underlay(drag.underlay).cloned() else {
-            return;
-        };
+        if let Some((found, point)) = self.underlay_grip_target(&drag, rect) {
+            self.apply_underlay_grip(drag, &found, point);
+        }
+    }
+
+    /// The drawing of a dragged grip and the point of the document under the pointer, as a
+    /// click snaps it.
+    fn underlay_grip_target(
+        &self,
+        drag: &UnderlayGripDrag,
+        rect: Rect,
+    ) -> Option<(Underlay, [f64; 2])> {
+        let found = self.document.current().underlay(drag.underlay).cloned()?;
         let height_mm = found.plan_height().unwrap_or(0.0);
-        let Some(point) = self.measurement_point_at_screen(drag.cursor, rect, height_mm) else {
-            return;
+        let point = self.measurement_point_at_screen(drag.cursor, rect, height_mm)?;
+        Some((found, [point.x, point.y]))
+    }
+
+    /// A distance typed while a grip is dragged: the grip goes that far from where it was,
+    /// the way the pointer has taken it; a point on a circle gives the circle that radius.
+    /// One Undo step, as a drag let go.
+    pub(crate) fn apply_typed_underlay_grip(&mut self) -> bool {
+        let Some(drag) = self.gesture.drag.get::<UnderlayGripDrag>().copied() else {
+            return false;
         };
+        let Some(distance_mm) = parse_distance_mm(&self.value_box.input, self.window.decimal)
+        else {
+            self.digest = self.catalog.text("digest-nothing-to-apply");
+            return false;
+        };
+        let target = self
+            .camera
+            .viewport_rect
+            .and_then(|rect| self.underlay_grip_target(&drag, rect));
+        let placed = target.and_then(|(found, pointer)| {
+            let from = found.to_document(match drag.grip {
+                UnderlayGrip::Radius { center, .. } => center,
+                grip => grip.at(),
+            });
+            let way = [pointer[0] - from[0], pointer[1] - from[1]];
+            let shown = way[0].hypot(way[1]);
+            (shown >= 0.01 && distance_mm.abs() >= 0.01).then(|| {
+                let reach = distance_mm / shown;
+                let point = [from[0] + way[0] * reach, from[1] + way[1] * reach];
+                (found, point)
+            })
+        });
+        let Some((found, point)) = placed else {
+            self.digest = self.catalog.text("digest-move-direction-missing");
+            return false;
+        };
+        self.gesture.drag.remove::<UnderlayGripDrag>();
+        self.apply_underlay_grip(drag, &found, point);
+        true
+    }
+
+    /// The grip of `drag` taken to `point` of the document, in the drawing `found`.
+    fn apply_underlay_grip(&mut self, drag: UnderlayGripDrag, found: &Underlay, point: [f64; 2]) {
         match drag.grip {
             UnderlayGrip::End(end_mm) => {
-                let to_mm = found.to_local([point.x, point.y]);
+                let to_mm = found.to_local(point);
                 if self.apply_underlay_line_edit(
                     drag.underlay,
                     drag.object,
@@ -277,11 +328,11 @@ impl KetchupApp {
             UnderlayGrip::Middle(at) => {
                 let from = found.to_document(at);
                 let edit =
-                    Transform::from_translation(point.x - from[0], point.y - from[1], 0.0).ok();
+                    Transform::from_translation(point[0] - from[0], point[1] - from[1], 0.0).ok();
                 self.commit_underlay_objects_edit(drag.underlay, &[drag.object], edit, false);
             }
             UnderlayGrip::Radius { at, center } => {
-                let to = found.to_local([point.x, point.y]);
+                let to = found.to_local(point);
                 let distance = |p: [f64; 2]| (p[0] - center[0]).hypot(p[1] - center[1]);
                 let scale = distance(to) / distance(at);
                 let map = (scale.is_finite() && scale > 0.0)
@@ -289,7 +340,7 @@ impl KetchupApp {
                 self.commit_underlay_objects_map(drag.underlay, &[drag.object], map, false);
             }
             UnderlayGrip::Corner { at, .. } | UnderlayGrip::Side { at, .. } => {
-                let to = found.to_local([point.x, point.y]);
+                let to = found.to_local(point);
                 let (edit, done) = match drag.grip {
                     UnderlayGrip::Corner { .. } => (
                         LineEdit::MoveCorner {
