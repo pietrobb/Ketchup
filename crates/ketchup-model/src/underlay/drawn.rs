@@ -705,7 +705,7 @@ impl UnderlayLines {
                 id
             }
             None => self.push_object(UnderlayObject {
-                kind: ObjectKind::from_dxf("DIMENSION").expect("a kind objects are kept of"),
+                kind: ObjectKind::DIMENSION,
                 handle: 0,
                 layer: object_layer,
                 parent: None,
