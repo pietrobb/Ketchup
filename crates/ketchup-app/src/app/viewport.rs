@@ -1,6 +1,7 @@
 //! The 3D viewport: drawing, picking at screen positions, projection, inference and measurement.
 
 use super::screen_projector::mesh_index;
+use super::underlay_grips::UnderlayGripDrag;
 use super::viewport_paint::facing;
 use crate::*;
 
@@ -1752,6 +1753,7 @@ impl KetchupApp {
             self.hover.presses = [self.hover.presses[1].take(), None];
             self.hover.press_points = [self.hover.press_points[1].take(), None];
         } else if self.active_tool == ActiveTool::Select {
+            let grip = self.underlay_grip_at_screen(pointer, response.rect);
             let pressed = self
                 .hover
                 .target
@@ -1826,6 +1828,15 @@ impl KetchupApp {
                     (Some(target), Some(_)) => self.select_part_from_viewport(target, additive),
                     (target, _) => self.select_from_viewport(target, additive),
                 }
+            }
+            // A press on a grip of the object picked alone in a drawing drags the grip,
+            // unless the press picked otherwise, as the second click of a double click.
+            if let Some(grip) = grip
+                && self.underlay_grips().is_some_and(|(underlay, object, _)| {
+                    underlay == grip.underlay && object == grip.object
+                })
+            {
+                self.gesture.drag.open(grip);
             }
         } else if matches!(
             self.active_tool,
@@ -2178,10 +2189,12 @@ impl KetchupApp {
             }
         } else if response.dragged_by(egui::PointerButton::Primary) {
             if self.active_tool == ActiveTool::Select {
-                if let Some(pointer) = response.interact_pointer_pos()
-                    && let Some(drag) = self.gesture.drag.get_mut::<SelectionWindowDrag>()
-                {
-                    drag.cursor = pointer;
+                if let Some(pointer) = response.interact_pointer_pos() {
+                    if let Some(drag) = self.gesture.drag.get_mut::<SelectionWindowDrag>() {
+                        drag.cursor = pointer;
+                    } else if let Some(drag) = self.gesture.drag.get_mut::<UnderlayGripDrag>() {
+                        drag.cursor = pointer;
+                    }
                 }
             } else if self.active_tool == ActiveTool::ZoomWindow {
                 if let Some(pointer) = response.interact_pointer_pos()
@@ -2311,6 +2324,10 @@ impl KetchupApp {
                 if let Some(drag) = self.gesture.drag.remove::<SelectionWindowDrag>() {
                     self.complete_selection_window(drag, response.rect);
                 }
+            } else if self.active_tool == ActiveTool::Select
+                && let Some(drag) = self.gesture.drag.remove::<UnderlayGripDrag>()
+            {
+                self.finish_underlay_grip_drag(drag, response.rect);
             } else if self.active_tool == ActiveTool::ZoomWindow {
                 if let Some(window) = self.gesture.drag.remove::<ZoomWindowDrag>()
                     && self.zoom_window(window.start, window.cursor, response.rect)

@@ -12,6 +12,7 @@ use super::{
     OccurrenceId, Pos2, PushPullSourcePlan, SelectionId, SnapshotBoundTopologicalSelection, Vec2,
     Vec3, planar_push_pull,
 };
+use crate::app::underlay_grips::UnderlayGripDrag;
 use crate::slot::slot_variants;
 
 #[derive(Default)]
@@ -114,6 +115,7 @@ pub(crate) enum PointerDrag {
     SelectionWindow(Box<SelectionWindowDrag>),
     PushPull(Box<PushPullDrag>),
     PushPullAnchor(Box<PushPullAnchor>),
+    UnderlayGrip(Box<UnderlayGripDrag>),
 }
 
 /// A zoom window being dragged, in screen points.
@@ -132,6 +134,7 @@ slot_variants!(PointerDrag {
     SelectionWindowDrag => SelectionWindow,
     PushPullDrag => PushPull,
     PushPullAnchor => PushPullAnchor,
+    UnderlayGripDrag => UnderlayGrip,
 });
 
 #[derive(Clone)]

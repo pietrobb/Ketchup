@@ -464,6 +464,7 @@ impl KetchupApp {
         }
         self.paint_preselected_underlay_objects(painter, rect);
         self.paint_picked_underlay_objects(painter, rect);
+        self.paint_underlay_grips(painter, rect);
     }
 
     /// Paint an adaptive construction grid on Z = 0 when `grid`, and the three
