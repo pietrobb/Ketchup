@@ -386,55 +386,184 @@ fn previous_view_is_localized_swappable_gesture_aware_and_document_preserving() 
 }
 
 #[test]
-fn grid_axes_toggle_is_localized_reversible_and_document_preserving() {
+fn grid_and_axes_toggle_separately_reversibly_and_document_preserving() {
     for catalog in [
         LocaleCatalog::english(),
         LocaleCatalog::slovak(),
         LocaleCatalog::pseudo(),
     ] {
         let mut shell = Shell::with_catalog(catalog);
-        assert_eq!(
-            shell
-                .app()
-                .command_label(AppCommand::View(ViewFlag::GridAxes)),
-            shell.catalog().text("view-grid-axes")
-        );
-        assert!(shell.app().view_visible(ViewFlag::GridAxes));
+        for (flag, key) in [(ViewFlag::Grid, "view-grid"), (ViewFlag::Axes, "view-axes")] {
+            assert_eq!(
+                shell.app().command_label(AppCommand::View(flag)),
+                shell.catalog().text(key)
+            );
+            assert!(shell.app().view_visible(flag));
+        }
         assert!(!shell.app().command_is_enabled(AppCommand::PreviousView));
 
         let revision = shell.app().document_revision();
         let digest = shell.app().canonical_digest();
         let undo_steps = shell.app().undo_step_count();
 
+        // The grid goes away from the viewport's menu; the axes stay for orientation.
         shell.secondary_click_at(shell.top_face_centre(1));
-        assert!(shell.offers(AppCommand::View(ViewFlag::GridAxes)));
-        shell.click_command(AppCommand::View(ViewFlag::GridAxes));
-        assert!(!shell.app().view_visible(ViewFlag::GridAxes));
+        assert!(shell.offers(AppCommand::View(ViewFlag::Grid)));
+        assert!(shell.offers(AppCommand::View(ViewFlag::Axes)));
+        shell.click_command(AppCommand::View(ViewFlag::Grid));
+        assert!(!shell.app().view_visible(ViewFlag::Grid));
+        assert!(shell.app().view_visible(ViewFlag::Axes));
         assert_eq!(
             shell.app().action_digest(),
-            shell.catalog().text("digest-grid-axes-hidden")
+            shell.catalog().text("digest-grid-hidden")
         );
         assert!(shell.app().command_is_enabled(AppCommand::PreviousView));
 
         shell.click_menu_command("menu-view", AppCommand::PreviousView);
-        assert!(shell.app().view_visible(ViewFlag::GridAxes));
+        assert!(shell.app().view_visible(ViewFlag::Grid));
         assert_eq!(
             shell.app().action_digest(),
             shell.catalog().text("digest-previous-view")
         );
 
-        shell.click_menu_command("menu-view", AppCommand::View(ViewFlag::GridAxes));
-        assert!(!shell.app().view_visible(ViewFlag::GridAxes));
-        shell.click_menu_command("menu-view", AppCommand::View(ViewFlag::GridAxes));
-        assert!(shell.app().view_visible(ViewFlag::GridAxes));
+        // The axes go away from the View menu; the grid stays.
+        shell.click_menu_command("menu-view", AppCommand::View(ViewFlag::Axes));
+        assert!(!shell.app().view_visible(ViewFlag::Axes));
+        assert!(shell.app().view_visible(ViewFlag::Grid));
         assert_eq!(
             shell.app().action_digest(),
-            shell.catalog().text("digest-grid-axes-shown")
+            shell.catalog().text("digest-axes-hidden")
+        );
+        shell.click_menu_command("menu-view", AppCommand::View(ViewFlag::Axes));
+        assert!(shell.app().view_visible(ViewFlag::Axes));
+        assert_eq!(
+            shell.app().action_digest(),
+            shell.catalog().text("digest-axes-shown")
         );
         assert_eq!(shell.app().document_revision(), revision);
         assert_eq!(shell.app().canonical_digest(), digest);
         assert_eq!(shell.app().undo_step_count(), undo_steps);
     }
+}
+
+/// Peťo Brieda 2026-12-08, point 3: the drawing area lighter or darker in
+/// each color scheme on its own, the bars and panels as they are.
+#[test]
+fn background_brightness_is_per_scheme_and_leaves_the_bars_alone() {
+    use ketchup_app::theme::{Palette, ThemeKind};
+    for catalog in [
+        LocaleCatalog::english(),
+        LocaleCatalog::slovak(),
+        LocaleCatalog::pseudo(),
+    ] {
+        let mut shell = Shell::with_catalog(catalog);
+        let label = shell.catalog().text("view-background-brightness");
+        let revision = shell.app().document_revision();
+        let digest = shell.app().canonical_digest();
+        let undo_steps = shell.app().undo_step_count();
+        let graphite = Palette::of(ThemeKind::Graphite);
+        assert_eq!(shell.app().background_brightness(), 0);
+
+        shell.open_menu("menu-view");
+        shell.step_slider(&label, Key::ArrowRight);
+        assert_eq!(shell.app().background_brightness(), 5);
+        shell.step_slider(&label, Key::ArrowRight);
+        assert_eq!(shell.app().background_brightness(), 10);
+        let lighter = shell.app().palette();
+        assert!(lighter.viewport_inner.r() > graphite.viewport_inner.r());
+        assert!(lighter.viewport_outer.r() > graphite.viewport_outer.r());
+        assert_eq!(
+            lighter.chrome, graphite.chrome,
+            "the bars keep their colour"
+        );
+        assert_eq!(lighter.surface, graphite.surface);
+        assert_eq!(lighter.bg, graphite.bg);
+
+        shell.app_mut().set_theme(ThemeKind::Paper);
+        assert_eq!(
+            shell.app().background_brightness(),
+            0,
+            "each scheme has its own"
+        );
+        assert_eq!(shell.app().palette(), Palette::of(ThemeKind::Paper));
+        shell.app_mut().set_background_brightness(-100);
+        let darker = shell.app().palette();
+        assert!(darker.viewport_inner.r() < Palette::of(ThemeKind::Paper).viewport_inner.r());
+        assert_ne!(darker.grid, darker.viewport_inner, "the grid stays visible");
+
+        shell.app_mut().set_theme(ThemeKind::Graphite);
+        assert_eq!(shell.app().background_brightness(), 10);
+        assert_eq!(shell.app().document_revision(), revision);
+        assert_eq!(shell.app().canonical_digest(), digest);
+        assert_eq!(shell.app().undo_step_count(), undo_steps);
+    }
+}
+
+/// Peťo Brieda 2026-12-08, point 12: in a plan, elevation or side view a
+/// right drag moves the drawing with a hand, as in a drafting program; in a
+/// view at an angle it still turns the model, and a right click still opens
+/// the menu.
+#[test]
+fn right_drag_pans_a_flat_parallel_view_and_orbits_any_other() {
+    use eframe::egui::CursorIcon;
+    use ketchup_app::ProjectionMode;
+    let mut shell = Shell::new();
+    let rect = shell.viewport_rect();
+    let from = rect.center();
+    let to = from + Vec2::new(60.0, -40.0);
+    let revision = shell.app().document_revision();
+    let digest = shell.app().canonical_digest();
+    let undo_steps = shell.app().undo_step_count();
+
+    // A plan seen converging, as an eye sees it: the right drag turns it.
+    assert_eq!(shell.app().projection_mode(), ProjectionMode::Parallel);
+    shell.click_menu_command("menu-view", AppCommand::ViewProjection);
+    assert_eq!(shell.app().projection_mode(), ProjectionMode::Perspective);
+    shell.click_command(AppCommand::ViewTop);
+    assert!(!shell.app().looks_straight_along_an_axis());
+    let before = shell.app().camera_orientation();
+    assert_ne!(shell.secondary_drag(from, to), CursorIcon::Grabbing);
+    assert_ne!(shell.app().camera_orientation(), before);
+
+    shell.click_menu_command("menu-view", AppCommand::ViewProjection);
+    assert_eq!(shell.app().projection_mode(), ProjectionMode::Parallel);
+    for view in [
+        AppCommand::ViewTop,
+        AppCommand::ViewFront,
+        AppCommand::ViewRight,
+        AppCommand::ViewLeft,
+        AppCommand::ViewBack,
+        AppCommand::ViewBottom,
+    ] {
+        shell.click_command(view);
+        assert!(shell.app().looks_straight_along_an_axis(), "{view:?}");
+        let orientation = shell.app().camera_orientation();
+        let probe = Vec3::new(0.0, 0.0, 0.0);
+        let at = shell.app().project_to_screen(probe, rect);
+        assert_eq!(
+            shell.secondary_drag(from, to),
+            CursorIcon::Grabbing,
+            "{view:?}: a hand while the drawing moves"
+        );
+        assert_eq!(shell.app().camera_orientation(), orientation, "{view:?}");
+        let moved = shell.app().project_to_screen(probe, rect) - at;
+        assert!((moved - (to - from)).length() < 1.0, "{view:?}: {moved:?}");
+    }
+
+    // Parallel, but at an angle: it turns.
+    shell.click_command(AppCommand::ViewIso);
+    assert!(!shell.app().looks_straight_along_an_axis());
+    let before = shell.app().camera_orientation();
+    shell.secondary_drag(from, to);
+    assert_ne!(shell.app().camera_orientation(), before);
+
+    // A right click on a plan still opens the viewport's menu.
+    shell.click_command(AppCommand::ViewTop);
+    shell.secondary_click_at(from);
+    assert!(shell.offers(AppCommand::View(ViewFlag::Grid)));
+    assert_eq!(shell.app().document_revision(), revision);
+    assert_eq!(shell.app().canonical_digest(), digest);
+    assert_eq!(shell.app().undo_step_count(), undo_steps);
 }
 
 #[test]

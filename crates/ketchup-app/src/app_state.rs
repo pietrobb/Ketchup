@@ -212,6 +212,9 @@ pub(crate) struct HoverState {
 /// where that list missed the theme).
 pub(crate) struct WindowSettings {
     pub(crate) theme: ThemeKind,
+    /// How much lighter (positive) or darker the drawing area is than each
+    /// theme paints it, in percent, by [`ThemeKind::index`].
+    pub(crate) background_brightness: [i8; 4],
     /// How every field of the window reads a decimal number: the system's
     /// separator, read once at startup.
     pub(crate) decimal: crate::length_input::DecimalSeparator,
@@ -232,19 +235,12 @@ pub(crate) struct WindowSettings {
     /// this window only.
     pub(crate) btlx_settings: Option<crate::recent_files::user_settings::SettingsFile>,
     /// The BTLx options being kept on a worker.
-    pub(crate) btlx_saving: BtlxSaving,
-}
-
-/// The BTLx options being kept on a worker, as the settings' lock may be
-/// waited for (review 2026-11-07 r26 P3: three times on the window).
-#[derive(Default)]
-pub(crate) struct BtlxSaving {
-    pub(crate) worker: Option<std::thread::JoinHandle<std::io::Result<()>>>,
-    /// They changed while the worker kept them, so are kept again after.
-    pub(crate) again: bool,
-    /// Each key and value as last read or kept by this window, so it keeps
-    /// only what it changed (review 2026-11-08).
-    pub(crate) kept: Vec<(&'static str, String)>,
+    pub(crate) btlx_saving: crate::recent_files::user_settings::SettingsSaving,
+    /// Where the color scheme is kept between starts; `None` keeps it for
+    /// this window only.
+    pub(crate) display_settings: Option<crate::recent_files::user_settings::SettingsFile>,
+    /// The color scheme being kept on a worker.
+    pub(crate) display_saving: crate::recent_files::user_settings::SettingsSaving,
 }
 
 /// Which side panes and windows are open.

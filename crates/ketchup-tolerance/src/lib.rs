@@ -192,6 +192,10 @@ pub const BOUNDARY_MIN_ANGLE_RAD: f64 = 0.001;
 /// the triangles. Far above the `f32` rounding of a display mesh and below the facet
 /// angle of any curved face's tessellation.
 pub const MESH_FACET_ANGLE_RAD: f64 = 0.001;
+/// How far, in radians, the camera's pitch and yaw may lie from a quarter turn while the
+/// view still counts as a plan, elevation or side view. Far above the `f32` rounding of a
+/// view snapped to an axis and far below any angle a user turns the view by.
+pub const STRAIGHT_VIEW_ANGLE_RAD: f64 = 0.001;
 /// Fraction of an edge interval used to sample either side of a Boolean boundary.
 pub const BOUNDARY_PROBE_FRACTION: f64 = 1.0e-4;
 

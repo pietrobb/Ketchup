@@ -48,13 +48,9 @@ fn layers_panel_counts_each_arc_circle_and_polyline_as_one_line() {
     let rows = app
         .tag_rows()
         .into_iter()
-        .map(|(_, _, _, label)| label)
+        .map(|row| row.label)
         .collect::<Vec<_>>();
-    for row in [
-        "plan (3 lines)",
-        "plan · round (2 lines)",
-        "plan · frame (1 line)",
-    ] {
+    for row in ["plan (3 lines)", "round (2 lines)", "frame (1 line)"] {
         assert!(
             rows.iter().any(|label| label == row),
             "no {row:?} in {rows:?}"
@@ -85,8 +81,8 @@ fn layers_panel_counts_the_lines_and_texts_of_an_underlays_tags() {
     harness.run_steps(3);
     for row in [
         "house (5 lines, 1 text)",
-        "house · walls (4 lines, 1 text)",
-        "house · far (1 line)",
+        "walls (4 lines, 1 text)",
+        "far (1 line)",
     ] {
         assert!(
             harness
@@ -97,9 +93,61 @@ fn layers_panel_counts_the_lines_and_texts_of_an_underlays_tags() {
     }
     assert!(harness.query_by_label("house (0 occurrences)").is_none());
 
+    // Peťo Brieda 2026-12-08, point 13: one line per layer. The drawing's name
+    // heads its layers once, each layer below it is indented and named by itself,
+    // and what can be done with a layer waits in the menu at the end of its line.
+    let catalog = LocaleCatalog::english();
+    let named =
+        |key: &str, name: &str| catalog.format(key, &BTreeMap::from([("name", name.to_owned())]));
+    let drawing_row = harness
+        .get_by_role_and_label(Role::CheckBox, "house (5 lines, 1 text)")
+        .rect();
+    let far_row = harness
+        .get_by_role_and_label(Role::CheckBox, "far (1 line)")
+        .rect();
+    assert!(far_row.left() > drawing_row.left() + 4.0, "{far_row:?}");
+    let far_menu = harness
+        .get_by_role_and_label(Role::Button, &named("tags-actions", "house · far"))
+        .rect();
+    assert!(
+        far_row.y_range().contains(far_menu.center().y),
+        "{far_menu:?}"
+    );
+    assert!(far_menu.left() > far_row.right(), "{far_menu:?}");
+    for key in ["tags-isolate", "tags-delete", "tags-rename"] {
+        assert!(harness.query_by_label(&named(key, "house · far")).is_none());
+    }
+    harness
+        .get_by_role_and_label(Role::Button, &named("tags-actions", "house · far"))
+        .click();
+    harness.run_steps(2);
+    for key in [
+        "tags-isolate",
+        "tags-select",
+        "tags-assign-selection",
+        "tags-remove-selection",
+        "tags-rename",
+        "tags-clear",
+        "tags-delete",
+    ] {
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, &named(key, "house · far"))
+                .is_some(),
+            "{key}"
+        );
+    }
+    harness.key_press(eframe::egui::Key::Escape);
+    harness.run_steps(2);
+    assert!(
+        harness
+            .query_by_label(&named("tags-isolate", "house · far"))
+            .is_none()
+    );
+
     // The row still turns the layer off, and its count stays while it is hidden.
     harness
-        .get_by_role_and_label(Role::CheckBox, "house · far (1 line)")
+        .get_by_role_and_label(Role::CheckBox, "far (1 line)")
         .click();
     harness.run_steps(2);
     let far = harness
@@ -117,7 +165,7 @@ fn layers_panel_counts_the_lines_and_texts_of_an_underlays_tags() {
     );
     assert!(
         harness
-            .query_by_role_and_label(Role::CheckBox, "house · far (1 line)")
+            .query_by_role_and_label(Role::CheckBox, "far (1 line)")
             .is_some()
     );
 

@@ -54,6 +54,7 @@ fn new_keeps_the_windows_decimal_separator_language_choice_and_dock_page() {
 fn new_keeps_every_setting_of_the_window() {
     let mut app = KetchupApp::new();
     app.set_theme(ThemeKind::Paper);
+    app.window.background_brightness = [10, -20, 30, -40];
     app.window.decimal = DecimalSeparator::Comma;
     app.window.remember_language = true;
     app.window.panes = crate::app_state::Panes {
@@ -73,11 +74,15 @@ fn new_keeps_every_setting_of_the_window() {
         "btlx.txt".into(),
     ));
     app.window.btlx.largest_drill_mm = 20.0;
+    app.window.display_settings = Some(crate::recent_files::user_settings::SettingsFile::at(
+        "display.txt".into(),
+    ));
 
     app.new_document();
 
     let crate::app_state::WindowSettings {
         theme,
+        background_brightness,
         decimal,
         remember_language,
         panes,
@@ -87,14 +92,18 @@ fn new_keeps_every_setting_of_the_window() {
         btlx,
         btlx_settings,
         btlx_saving: _,
+        display_settings,
+        display_saving: _,
     } = &app.window;
     assert!(written_drawings.is_some());
     assert!(btlx_settings.is_some());
+    assert!(display_settings.is_some());
     assert_eq!(
         btlx.largest_drill_mm, 20.0,
         "File > New keeps the BTLx options"
     );
     assert_eq!(*theme, ThemeKind::Paper);
+    assert_eq!(*background_brightness, [10, -20, 30, -40]);
     assert_eq!(*decimal, DecimalSeparator::Comma);
     assert!(*remember_language);
     let crate::app_state::Panes {

@@ -168,6 +168,22 @@ fn parse_mtext(
     text.line_pitch_mm = height_mm
         * LINE_PITCH_PER_HEIGHT
         * positive(parse_optional_number(record, 44)?.unwrap_or(1.0))?;
+    // Its one line keeps the width its drawing measured in its own font (group 42), so
+    // the pieces Revit cuts a word into at an accented letter, each placed after the one
+    // before, meet as in the drawing: „TEPELN“, „Á“ and „ IZOL“ were drawn apart in a
+    // narrower font (Peťo Brieda 2026-12-08). An actual height (group 43) under two lines
+    // says a wrapping box did not break it.
+    let one_line = !text.text.contains('\n')
+        && (text.wrap_width_mm == 0.0
+            || parse_optional_number(record, 43)?
+                .is_some_and(|actual| actual * scale < text.height_mm + text.line_pitch_mm));
+    match parse_optional_number(record, 42)? {
+        Some(measured) if one_line && measured > 0.0 => {
+            text.fit = TextFit::Width(scale_coordinate(measured, scale)?);
+            text.wrap_width_mm = 0.0;
+        }
+        _ => {}
+    }
     let attachment = parse_optional_i64(record, 71)?.unwrap_or(1);
     if (1..=9).contains(&attachment) {
         let index = usize::try_from(attachment - 1)

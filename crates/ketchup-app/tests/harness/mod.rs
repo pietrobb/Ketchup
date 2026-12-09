@@ -526,6 +526,19 @@ impl Shell {
         self.run_idle();
     }
 
+    /// Focus the slider of the open menu called `label` and press `key` on it
+    /// once, as a keyboard user moves it a step.
+    pub fn step_slider(&mut self, label: &str, key: Key) {
+        self.harness
+            .get_by_role_and_label(Role::Slider, label)
+            .focus();
+        self.harness.step();
+        self.harness.key_down(key);
+        self.harness.key_up(key);
+        self.harness.step();
+        self.harness.step();
+    }
+
     /// Move keyboard focus to a labeled text input through AccessKit.
     pub fn focus_text_input(&mut self, label: &str) {
         self.reveal_role_and_label(Role::TextInput, label);
@@ -745,6 +758,31 @@ impl Shell {
         self.open_menu = Some(rect);
         // egui lays a new popup out in an invisible sizing pass first; only the
         // second frame paints it where its items take clicks.
+        self.harness.step();
+        self.harness.step();
+    }
+
+    /// Open the menu of one row of the Layers list, by the tag's full name,
+    /// unless it is already open. Another open menu is closed first by its own
+    /// button: it may cover the row, and a click there would hit its items.
+    pub fn open_layer_menu(&mut self, name: &str) {
+        let arguments = std::collections::BTreeMap::from([("name", name.to_owned())]);
+        let isolate = self.catalog().format("tags-isolate", &arguments);
+        if self.has_role_and_label(Role::Button, &isolate) {
+            return;
+        }
+        if let Some(menu) = self.open_menu.take()
+            && egui::Popup::is_any_open(&self.harness.ctx)
+        {
+            self.click_at(menu.center());
+        }
+        let label = self.catalog().format("tags-actions", &arguments);
+        self.reveal_role_and_label(Role::Button, &label);
+        self.gap();
+        let node = self.harness.get_by_role_and_label(Role::Button, &label);
+        let rect = node.rect();
+        node.click();
+        self.open_menu = Some(rect);
         self.harness.step();
         self.harness.step();
     }
@@ -1074,6 +1112,29 @@ impl Shell {
             pressed: false,
             modifiers: Modifiers::NONE,
         });
+    }
+
+    /// Drag from `from` to `to` with the secondary button, frame by frame,
+    /// and tell what the pointer looked like just before the release.
+    pub fn secondary_drag(&mut self, from: Pos2, to: Pos2) -> egui::CursorIcon {
+        self.gap();
+        self.move_pointer(from);
+        let secondary = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.event(secondary(from, true));
+        for step in 1..=8_u8 {
+            let t = f32::from(step) / 8.0;
+            self.advance(CLICK_STEP);
+            self.event(egui::Event::PointerMoved(from + (to - from) * t));
+        }
+        let cursor = self.harness.output().platform_output.cursor_icon;
+        self.event(secondary(to, false));
+        self.run_idle();
+        cursor
     }
 
     /// Send a key press and release with the given modifiers held.

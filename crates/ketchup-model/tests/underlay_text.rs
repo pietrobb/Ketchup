@@ -794,6 +794,44 @@ fn texts_mtext_attributes_and_dimension_text_are_read_on_their_layers() {
     );
 }
 
+/// Peťo Brieda 2026-12-08: Revit writes „TEPELNÁ IZOLÁCIA“ as pieces cut at each accented
+/// letter, every piece placed where the one before ends in Arial. Drawn in a narrower font
+/// they came apart („TEPELN Á IZOLÁCIA“): a line keeps the width its drawing measured.
+#[test]
+fn a_one_line_mtext_keeps_the_width_its_drawing_measured() {
+    let entities = concat!(
+        "0\nMTEXT\n8\npieces\n10\n0\n20\n0\n40\n200\n41\n1346.8\n71\n1\n",
+        "1\nTEPELN\n42\n1057.4\n43\n266.7\n",
+        "0\nMTEXT\n8\npieces\n10\n1111.3\n20\n0\n40\n200\n41\n232.5\n71\n1\n",
+        "1\n\\fArial|b0|i0|c238|p34|;\\U+00C1\n42\n186.8\n43\n266.7\n",
+        // Broken by its box into two lines: its own font breaks it again.
+        "0\nMTEXT\n8\nwrapped\n10\n0\n20\n0\n40\n200\n41\n1000\n71\n1\n",
+        "1\nTHERMAL INSULATION\n42\n990\n43\n600\n",
+        // Two lines of its own: nothing measures each line.
+        "0\nMTEXT\n8\nlines\n10\n0\n20\n0\n40\n200\n71\n1\n1\nA\\PB\n42\n150\n",
+    );
+    let underlay = read("", entities);
+
+    let [word, letter] = texts(&underlay, "pieces") else {
+        panic!("two pieces")
+    };
+    assert_eq!((word.text.as_str(), letter.text.as_str()), ("TEPELN", "Á"));
+    assert_eq!(word.fit, TextFit::Width(1057.4));
+    assert_eq!(letter.fit, TextFit::Width(186.8));
+    // Its box would break no line: the measured width decides.
+    assert_eq!(word.wrap_width_mm, 0.0);
+
+    let [wrapped] = texts(&underlay, "wrapped") else {
+        panic!("one wrapped text")
+    };
+    assert_eq!(wrapped.fit, TextFit::None);
+    assert_eq!(wrapped.wrap_width_mm, 1000.0);
+    let [lines] = texts(&underlay, "lines") else {
+        panic!("one text of two lines")
+    };
+    assert_eq!(lines.fit, TextFit::None);
+}
+
 #[test]
 fn justified_text_sits_at_its_alignment_point_and_what_is_not_drawn_as_asked_is_counted() {
     let entities = concat!(

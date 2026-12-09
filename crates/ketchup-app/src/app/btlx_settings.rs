@@ -117,60 +117,26 @@ impl KetchupApp {
     /// on the window). Changed again while a worker keeps them, they are kept
     /// once it is done, so an older value is not kept last.
     pub(super) fn remember_btlx_settings(&mut self) {
-        let saving = &mut self.window.btlx_saving;
-        if saving.worker.is_some() {
-            saving.again = true;
-            return;
-        }
-        let Some(file) = self.window.btlx_settings.clone() else {
-            return;
-        };
-        // Only the options this window changed, so another window's change of
-        // another option is not put back (review 2026-11-08).
         let keyed = keyed(&self.window.btlx);
-        let changed = keyed
-            .iter()
-            .filter(|pair| !saving.kept.contains(pair))
-            .cloned()
-            .collect::<Vec<_>>();
-        if changed.is_empty() {
-            return;
-        }
-        saving.kept = keyed.to_vec();
-        let context = self.file.activity.context.clone();
-        saving.worker = Some(std::thread::spawn(move || {
-            let saved = file.replace_each(&changed);
-            if let Some(context) = context {
-                context.request_repaint();
-            }
-            saved
-        }));
+        self.window.btlx_saving.keep(
+            self.window.btlx_settings.as_ref(),
+            &keyed,
+            self.file.activity.context.clone(),
+        );
     }
 
     /// Once the worker keeping the BTLx options is done, tells the digest
     /// when they could not be kept, and keeps them again if they changed.
     pub(super) fn poll_btlx_saving(&mut self) {
-        let saving = &mut self.window.btlx_saving;
-        if saving
-            .worker
-            .as_ref()
-            .is_some_and(std::thread::JoinHandle::is_finished)
-            && let Some(worker) = saving.worker.take()
-        {
-            self.btlx_kept(worker);
+        if let Some(done) = self.window.btlx_saving.done(false) {
+            self.btlx_kept(done);
         }
     }
 
-    /// Joins `worker`, which kept the BTLx options, telling the digest when it
-    /// could not, and keeps them again if they changed meanwhile.
-    fn btlx_kept(&mut self, worker: std::thread::JoinHandle<std::io::Result<()>>) {
-        let saved = worker
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-        let again = std::mem::take(&mut self.window.btlx_saving.again);
+    /// What the worker keeping the BTLx options answered: tells the digest
+    /// when it could not, and keeps them again if they changed meanwhile.
+    fn btlx_kept(&mut self, (saved, again): (std::io::Result<()>, bool)) {
         if let Err(error) = saved {
-            // Not kept, so the next change keeps every option again.
-            self.window.btlx_saving.kept.clear();
             self.digest = self.catalog.format(
                 "digest-btlx-options-not-remembered",
                 &BTreeMap::from([("error", error.to_string())]),
@@ -185,8 +151,8 @@ impl KetchupApp {
     /// them again after it.
     #[cfg(test)]
     pub(crate) fn btlx_saved(&mut self) {
-        while let Some(worker) = self.window.btlx_saving.worker.take() {
-            self.btlx_kept(worker);
+        while let Some(done) = self.window.btlx_saving.done(true) {
+            self.btlx_kept(done);
         }
     }
 }

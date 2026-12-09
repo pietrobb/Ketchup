@@ -15,6 +15,7 @@ pub(crate) mod dimensions_ui;
 #[cfg(test)]
 #[path = "app/dimensions_ui_tests.rs"]
 mod dimensions_ui_tests;
+pub(crate) mod display_settings;
 pub(crate) mod dock;
 mod dock_fold;
 #[cfg(test)]
@@ -67,6 +68,7 @@ pub(crate) mod mesh_export_activity;
 pub(crate) mod mesh_overlay;
 mod mirror;
 pub(crate) mod occurrence_overlay;
+mod opening_view;
 mod outliner;
 pub(crate) mod overlay_edges;
 mod patterns;
@@ -157,6 +159,8 @@ pub(crate) mod underlay_transform;
 #[path = "app/underlay_transform_tests.rs"]
 mod underlay_transform_tests;
 mod underlay_view;
+mod view_context_menu;
+mod view_drag;
 mod viewer_export;
 mod viewer_export_activity;
 pub(crate) mod viewer_settings;

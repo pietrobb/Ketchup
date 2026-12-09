@@ -65,6 +65,7 @@ impl KetchupApp {
         prepare: impl FnOnce(&DocumentStore, &ContainerData) -> PreparedSave + Send + 'static,
     ) {
         self.token_for_save(&path);
+        self.keep_opening_view();
         let source = Source::capture(self);
         let document = self.document.fork_for_planning();
         let container = source.container.clone();

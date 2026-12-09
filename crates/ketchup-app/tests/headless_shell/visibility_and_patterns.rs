@@ -164,11 +164,13 @@ fn tags_panel_select_matching_is_localized_ephemeral_and_fail_closed() {
         shell.settle();
 
         let select_label = shell.catalog().text("tags-select-matching");
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &select_label));
         let revision = shell.app().document_revision();
         let digest = shell.app().canonical_digest();
         let undo_steps = shell.app().undo_step_count();
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &select_label);
 
         assert_eq!(shell.app().selected_occurrence_count(), 4);
@@ -201,6 +203,7 @@ fn tags_panel_select_matching_is_localized_ephemeral_and_fail_closed() {
         assert_eq!(shell.app().canonical_digest(), digest);
         assert_eq!(shell.app().undo_step_count(), undo_steps);
         shell.settle();
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &select_label));
 
         assert!(shell.app_mut().set_all_tag_visibility(false));
@@ -215,6 +218,7 @@ fn tags_panel_select_matching_is_localized_ephemeral_and_fail_closed() {
         assert_eq!(shell.app().undo_step_count(), hidden_undo_steps);
         assert_eq!(shell.app().action_digest(), hidden_action_digest);
         shell.settle();
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &select_label));
         shell.click_menu_command("menu-edit", AppCommand::Undo);
         assert_eq!(shell.app().tag_visibility(hardware), Some(true));
@@ -229,6 +233,7 @@ fn tags_panel_select_matching_is_localized_ephemeral_and_fail_closed() {
         assert_eq!(shell.app().canonical_digest(), digest);
         assert_eq!(shell.app().undo_step_count(), undo_steps);
         shell.settle();
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &select_label));
 
         assert!(shell.app_mut().select_untagged_occurrences());
@@ -242,6 +247,7 @@ fn tags_panel_select_matching_is_localized_ephemeral_and_fail_closed() {
         assert_eq!(shell.app().canonical_digest(), digest);
         assert_eq!(shell.app().undo_step_count(), undo_steps);
         shell.settle();
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &select_label));
     }
 }
@@ -292,12 +298,14 @@ fn tags_panel_select_all_tagged_is_localized_ephemeral_and_fail_closed() {
         shell.settle();
 
         let select_label = shell.catalog().text("tags-select-all-tagged");
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &select_label));
         shell.click_menu_command("menu-edit", AppCommand::SelectAll);
         let revision = shell.app().document_revision();
         let digest = shell.app().canonical_digest();
         let undo_steps = shell.app().undo_step_count();
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &select_label);
 
         assert_eq!(shell.app().selected_occurrence_count(), 3);
@@ -326,6 +334,7 @@ fn tags_panel_select_all_tagged_is_localized_ephemeral_and_fail_closed() {
         assert_eq!(shell.app().undo_step_count(), undo_steps);
         assert_eq!(shell.app().action_digest(), selected_action_digest);
         shell.settle();
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &select_label));
 
         assert!(shell.app_mut().set_tag_visibility(hardware, false));
@@ -341,6 +350,7 @@ fn tags_panel_select_all_tagged_is_localized_ephemeral_and_fail_closed() {
         assert_eq!(shell.app().undo_step_count(), empty_undo_steps);
         assert_eq!(shell.app().action_digest(), empty_action_digest);
         shell.settle();
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &select_label));
     }
 }
@@ -373,6 +383,7 @@ fn tags_panel_select_tagged_is_localized_ephemeral_and_fail_closed() {
             "tags-select",
             &BTreeMap::from([("name", "Hardware".to_owned())]),
         );
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &select_label));
         // The pasted box hides the new one's top face beside the dock.
         assert!(shell.app_mut().headless_select_occurrence(OccurrenceId(3)));
@@ -382,6 +393,7 @@ fn tags_panel_select_tagged_is_localized_ephemeral_and_fail_closed() {
         let digest = shell.app().canonical_digest();
         let undo_steps = shell.app().undo_step_count();
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &select_label);
 
         assert_eq!(shell.app().selected_occurrence_count(), 2);
@@ -400,6 +412,7 @@ fn tags_panel_select_tagged_is_localized_ephemeral_and_fail_closed() {
         );
 
         let selection_digest = shell.app().action_digest().to_owned();
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &select_label);
         assert!(!shell.app_mut().select_tag_occurrences(tag));
         assert_eq!(shell.app().selected_occurrence_count(), 2);
@@ -467,6 +480,7 @@ fn tags_panel_select_untagged_is_localized_ephemeral_and_fail_closed() {
         shell.settle();
 
         let select_label = shell.catalog().text("tags-select-untagged");
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &select_label));
         shell.click_menu_command("menu-edit", AppCommand::SelectAll);
         assert_eq!(shell.app().selected_occurrence_count(), 2);
@@ -476,6 +490,7 @@ fn tags_panel_select_untagged_is_localized_ephemeral_and_fail_closed() {
         let digest = shell.app().canonical_digest();
         let undo_steps = shell.app().undo_step_count();
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &select_label);
 
         assert_eq!(shell.app().selected_occurrence_count(), 1);
@@ -502,6 +517,7 @@ fn tags_panel_select_untagged_is_localized_ephemeral_and_fail_closed() {
         assert_eq!(shell.app().undo_step_count(), undo_steps);
         assert_eq!(shell.app().action_digest(), selected_action_digest);
         shell.settle();
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &select_label));
 
         assert!(set_occurrence_tag(
@@ -514,8 +530,10 @@ fn tags_panel_select_untagged_is_localized_ephemeral_and_fail_closed() {
         let tagged_undo_steps = shell.app().undo_step_count();
         let tagged_action_digest = shell.app().action_digest().to_owned();
         shell.settle();
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &select_label));
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &select_label);
 
         assert_eq!(shell.app().selected_occurrence_count(), 1);
@@ -560,6 +578,7 @@ fn tags_panel_assign_selection_is_localized_canonical_context_bound_and_undoable
             "tags-assign-selection",
             &BTreeMap::from([("name", "Hardware".to_owned())]),
         );
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &assign_label));
         let before = shell.app().document_snapshot();
         let preserved = [OccurrenceId(1), OccurrenceId(2), OccurrenceId(3)].map(|id| {
@@ -574,6 +593,7 @@ fn tags_panel_assign_selection_is_localized_canonical_context_bound_and_undoable
         let revision = shell.app().document_revision();
         let undo_steps = shell.app().undo_step_count();
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &assign_label);
 
         assert_eq!(shell.app().document_revision(), revision + 1);
@@ -603,12 +623,14 @@ fn tags_panel_assign_selection_is_localized_canonical_context_bound_and_undoable
                 &BTreeMap::from([("count", "2".to_owned()), ("tag", "Hardware".to_owned()),])
             )
         );
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &assign_label));
 
         shell.click_menu_command("menu-edit", AppCommand::Undo);
         assert_eq!(first_tag(&shell, OccurrenceId(1)), Some(tag));
         assert_eq!(first_tag(&shell, OccurrenceId(2)), None);
         assert_eq!(first_tag(&shell, OccurrenceId(3)), None);
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &assign_label);
         let unchanged_revision = shell.app().document_revision();
         let unchanged_digest = shell.app().canonical_digest();
@@ -623,6 +645,7 @@ fn tags_panel_assign_selection_is_localized_canonical_context_bound_and_undoable
 
         shell.click_menu_command("menu-edit", AppCommand::Deselect);
         assert_eq!(shell.app().selected_occurrence_count(), 0);
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &assign_label));
         let empty_action_digest = shell.app().action_digest().to_owned();
         assert!(!shell.app_mut().assign_selection_to_tag(tag));
@@ -673,7 +696,9 @@ fn tags_panel_remove_selection_is_localized_canonical_context_bound_and_undoable
             "tags-remove-selection",
             &BTreeMap::from([("name", "Other".to_owned())]),
         );
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &remove_label));
+        shell.open_layer_menu("Other");
         assert!(shell.has_role_and_label(Role::Button, &remove_other_label));
         let before = shell.app().document_snapshot();
         let preserved = [OccurrenceId(1), OccurrenceId(2), OccurrenceId(3)].map(|id| {
@@ -688,6 +713,7 @@ fn tags_panel_remove_selection_is_localized_canonical_context_bound_and_undoable
         let revision = shell.app().document_revision();
         let undo_steps = shell.app().undo_step_count();
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &remove_label);
 
         assert_eq!(shell.app().document_revision(), revision + 1);
@@ -743,13 +769,16 @@ fn tags_panel_remove_selection_is_localized_canonical_context_bound_and_undoable
                 &BTreeMap::from([("count", "2".to_owned()), ("tag", "Hardware".to_owned()),])
             )
         );
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &remove_label));
 
         shell.click_menu_command("menu-edit", AppCommand::Undo);
         assert_eq!(first_tag(&shell, OccurrenceId(1)), Some(tag));
         assert_eq!(first_tag(&shell, OccurrenceId(2)), Some(tag));
         assert_eq!(first_tag(&shell, OccurrenceId(3)), Some(other_tag));
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &remove_label);
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &remove_label));
         let unchanged_revision = shell.app().document_revision();
         let unchanged_digest = shell.app().canonical_digest();
@@ -764,7 +793,9 @@ fn tags_panel_remove_selection_is_localized_canonical_context_bound_and_undoable
 
         shell.click_menu_command("menu-edit", AppCommand::Deselect);
         assert_eq!(shell.app().selected_occurrence_count(), 0);
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &remove_label));
+        shell.open_layer_menu("Other");
         assert!(shell.has_role_and_label(Role::Button, &remove_other_label));
         let empty_action_digest = shell.app().action_digest().to_owned();
         assert!(!shell.app_mut().remove_selection_from_tag(other_tag));

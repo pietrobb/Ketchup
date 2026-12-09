@@ -1084,7 +1084,9 @@ fn tags_panel_delete_unused_is_localized_context_bound_and_undoable() {
             "tags-delete",
             &BTreeMap::from([("name", "Used".to_owned())]),
         );
+        shell.open_layer_menu("Unused");
         assert!(shell.has_role_and_label(Role::Button, &unused_delete));
+        shell.open_layer_menu("Used");
         assert!(shell.has_role_and_label(Role::Button, &used_delete));
 
         let baseline = shell.app().document_snapshot();
@@ -1101,6 +1103,7 @@ fn tags_panel_delete_unused_is_localized_context_bound_and_undoable() {
         let baseline_digest = shell.app().canonical_digest();
         let baseline_undo_steps = shell.app().undo_step_count();
 
+        shell.open_layer_menu("Unused");
         shell.click_role_and_label(Role::Button, &unused_delete);
         assert!(shell.app().tag_deletion_visible());
         shell.click_role_and_label(
@@ -1112,6 +1115,7 @@ fn tags_panel_delete_unused_is_localized_context_bound_and_undoable() {
         assert_eq!(shell.app().canonical_digest(), baseline_digest);
         assert_eq!(shell.app().undo_step_count(), baseline_undo_steps);
 
+        shell.open_layer_menu("Unused");
         shell.click_role_and_label(Role::Button, &unused_delete);
         assert!(harness::apply_structure(
             shell.app_mut(),
@@ -1127,6 +1131,7 @@ fn tags_panel_delete_unused_is_localized_context_bound_and_undoable() {
 
         let revision = shell.app().document_revision();
         let undo_steps = shell.app().undo_step_count();
+        shell.open_layer_menu("Unused");
         shell.click_role_and_label(Role::Button, &unused_delete);
         shell.click_role_and_label(
             Role::Button,
@@ -1221,6 +1226,7 @@ fn tags_panel_delete_used_exact_plan_is_localized_atomic_stale_safe_and_undoable
         let baseline_digest = shell.app().canonical_digest();
         let baseline_undo_steps = shell.app().undo_step_count();
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &delete_label);
         assert!(shell.app().tag_deletion_visible());
         assert!(shell.has_visible_label(&shell.catalog().format(
@@ -1236,6 +1242,7 @@ fn tags_panel_delete_used_exact_plan_is_localized_atomic_stale_safe_and_undoable
         assert_eq!(shell.app().canonical_digest(), baseline_digest);
         assert_eq!(shell.app().undo_step_count(), baseline_undo_steps);
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &delete_label);
         shell.click_role_and_label(
             Role::Button,
@@ -1290,6 +1297,7 @@ fn tags_panel_delete_used_exact_plan_is_localized_atomic_stale_safe_and_undoable
         shell.click_menu_command("menu-edit", AppCommand::Undo);
         assert!(shell.app().document_snapshot().tag(tag).is_some());
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &delete_label);
         assert!(harness::apply_structure(
             shell.app_mut(),
@@ -1339,6 +1347,7 @@ fn tags_panel_deletes_a_layer_held_only_inside_a_component_in_one_undo_step() {
             "tags-delete",
             &BTreeMap::from([("name", "Local".to_owned())]),
         );
+        shell.open_layer_menu("Local");
         assert!(shell.has_role_and_label(Role::Button, &local_delete));
         let holds_local_tag = |snapshot: &ketchup_model::document::Snapshot| {
             snapshot
@@ -1348,6 +1357,7 @@ fn tags_panel_deletes_a_layer_held_only_inside_a_component_in_one_undo_step() {
         assert!(holds_local_tag(&shell.app().document_snapshot()));
         let digest = shell.app().canonical_digest();
         let undo_steps = shell.app().undo_step_count();
+        shell.open_layer_menu("Local");
         shell.click_role_and_label(Role::Button, &local_delete);
         assert!(shell.app().tag_deletion_visible());
         shell.click_role_and_label(
@@ -1369,6 +1379,7 @@ fn tags_panel_deletes_a_layer_held_only_inside_a_component_in_one_undo_step() {
             "tags-delete",
             &BTreeMap::from([("name", "Missing".to_owned())]),
         );
+        shell.open_layer_menu("Missing");
         shell.click_role_and_label(Role::Button, &missing_delete);
         assert!(shell.app().tag_deletion_visible());
         assert!(harness::apply_structure(
@@ -1433,13 +1444,16 @@ fn tags_panel_clear_assignments_is_localized_atomic_stale_safe_and_undoable() {
             "tags-clear",
             &BTreeMap::from([("name", "Unused".to_owned())]),
         );
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &clear_used));
+        shell.open_layer_menu("Unused");
         assert!(shell.has_role_and_label(Role::Button, &clear_unused));
 
         let unused_revision = shell.app().document_revision();
         let unused_digest = shell.app().canonical_digest();
         let unused_undo_steps = shell.app().undo_step_count();
         let unused_action_digest = shell.app().action_digest().to_owned();
+        shell.open_layer_menu("Unused");
         shell.click_role_and_label(Role::Button, &clear_unused);
         assert!(!shell.app().tag_clear_visible());
         assert_eq!(shell.app().document_revision(), unused_revision);
@@ -1447,6 +1461,7 @@ fn tags_panel_clear_assignments_is_localized_atomic_stale_safe_and_undoable() {
         assert_eq!(shell.app().undo_step_count(), unused_undo_steps);
         assert_eq!(shell.app().action_digest(), unused_action_digest);
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &clear_used);
         assert!(shell.app().tag_clear_visible());
         let cancel_revision = shell.app().document_revision();
@@ -1463,6 +1478,7 @@ fn tags_panel_clear_assignments_is_localized_atomic_stale_safe_and_undoable() {
         assert_eq!(shell.app().undo_step_count(), cancel_undo_steps);
         assert_eq!(shell.app().action_digest(), cancel_action_digest);
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &clear_used);
         assert!(create_tag(
             shell.app_mut(),
@@ -1484,6 +1500,7 @@ fn tags_panel_clear_assignments_is_localized_atomic_stale_safe_and_undoable() {
         shell.click_menu_command("menu-edit", AppCommand::Undo);
         shell.settle();
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &clear_used);
         assert!(harness::apply_structure(
             shell.app_mut(),
@@ -1518,6 +1535,7 @@ fn tags_panel_clear_assignments_is_localized_atomic_stale_safe_and_undoable() {
         });
         let revision = shell.app().document_revision();
         let undo_steps = shell.app().undo_step_count();
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &clear_used);
         shell.click_role_and_label(
             Role::Button,
@@ -1554,6 +1572,7 @@ fn tags_panel_clear_assignments_is_localized_atomic_stale_safe_and_undoable() {
             )
         );
         shell.settle();
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &clear_used));
 
         shell.click_menu_command("menu-edit", AppCommand::Undo);
@@ -1592,6 +1611,7 @@ fn tags_panel_clear_assignments_is_localized_atomic_stale_safe_and_undoable() {
             "tags-clear",
             &BTreeMap::from([("name", "Missing".to_owned())]),
         );
+        shell.open_layer_menu("Missing");
         shell.click_role_and_label(Role::Button, &clear_missing);
         assert!(shell.app().tag_clear_visible());
         assert!(set_occurrence_tag(shell.app_mut(), OccurrenceId(1), None));
@@ -1645,6 +1665,7 @@ fn tags_panel_rename_is_localized_canonical_stale_safe_and_undoable() {
         let name_label = shell.catalog().text("dialog-rename-tag-name");
         let confirm_label = shell.catalog().text("dialog-rename-tag-confirm");
         let cancel_label = shell.catalog().text("dialog-rename-tag-cancel");
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &rename_label));
 
         let baseline = shell.app().document_snapshot();
@@ -1662,6 +1683,7 @@ fn tags_panel_rename_is_localized_canonical_stale_safe_and_undoable() {
         let baseline_undo_steps = shell.app().undo_step_count();
         let baseline_selection = shell.app().selected_occurrence_count();
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &rename_label);
         assert!(shell.app().tag_rename_visible());
         assert_eq!(shell.app().tag_rename_input(), Some("Hardware"));
@@ -1672,6 +1694,7 @@ fn tags_panel_rename_is_localized_canonical_stale_safe_and_undoable() {
         assert_eq!(shell.app().undo_step_count(), baseline_undo_steps);
         let invalid_action_digest = shell.app().action_digest().to_owned();
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &rename_label);
         assert!(!shell.app_mut().confirm_tag_rename());
         shell.focus_text_input(&name_label);
@@ -1755,6 +1778,7 @@ fn tags_panel_rename_is_localized_canonical_stale_safe_and_undoable() {
             "tags-rename",
             &BTreeMap::from([("name", "Other".to_owned())]),
         );
+        shell.open_layer_menu("Other");
         shell.click_role_and_label(Role::Button, &other_rename_label);
         assert!(shell.app().tag_rename_visible());
         assert!(harness::apply_structure(
@@ -1788,6 +1812,7 @@ fn tags_panel_rename_is_localized_canonical_stale_safe_and_undoable() {
             "Other"
         );
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &rename_label);
         shell.focus_text_input(&name_label);
         shell.key(Key::A, ctrl());
@@ -2390,6 +2415,7 @@ fn tags_panel_isolate_is_localized_atomic_and_undoable() {
             "tags-isolate",
             &BTreeMap::from([("name", "Hardware".to_owned())]),
         );
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &isolate_label));
         let before = shell.app().document_snapshot();
         let preserved = [OccurrenceId(1), OccurrenceId(2), OccurrenceId(3)].map(|id| {
@@ -2406,6 +2432,7 @@ fn tags_panel_isolate_is_localized_atomic_and_undoable() {
         let revision = shell.app().document_revision();
         let undo_steps = shell.app().undo_step_count();
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &isolate_label);
 
         assert_eq!(shell.app().tag_visibility(target_tag), Some(true));
@@ -2448,6 +2475,7 @@ fn tags_panel_isolate_is_localized_atomic_and_undoable() {
         assert!(!shell.app_mut().isolate_tag(target_tag));
         assert!(!shell.app_mut().isolate_tag(TagId(9999)));
         shell.settle();
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &isolate_label));
         assert_eq!(shell.app().document_revision(), isolated_revision);
         assert_eq!(shell.app().canonical_digest(), isolated_digest);
@@ -2515,6 +2543,7 @@ fn tags_panel_isolate_selection_is_localized_atomic_and_undoable() {
         shell.settle();
 
         let isolate_label = shell.catalog().text("tags-isolate-selection");
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &isolate_label));
         let before = shell.app().document_snapshot();
         let preserved = [OccurrenceId(1), OccurrenceId(2), OccurrenceId(3)].map(|id| {
@@ -2531,6 +2560,7 @@ fn tags_panel_isolate_selection_is_localized_atomic_and_undoable() {
         let revision = shell.app().document_revision();
         let undo_steps = shell.app().undo_step_count();
 
+        shell.open_layer_menu("Hardware");
         shell.click_role_and_label(Role::Button, &isolate_label);
 
         assert_eq!(shell.app().tag_visibility(selected_a), Some(true));
@@ -2573,6 +2603,7 @@ fn tags_panel_isolate_selection_is_localized_atomic_and_undoable() {
         let isolated_action_digest = shell.app().action_digest().to_owned();
         assert!(!shell.app_mut().isolate_selected_tags());
         shell.settle();
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &isolate_label));
         assert_eq!(shell.app().document_revision(), isolated_revision);
         assert_eq!(shell.app().canonical_digest(), isolated_digest);
@@ -2610,6 +2641,7 @@ fn tags_panel_isolate_selection_is_localized_atomic_and_undoable() {
         let empty_action_digest = shell.app().action_digest().to_owned();
         assert!(!shell.app_mut().isolate_selected_tags());
         shell.settle();
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &isolate_label));
         assert_eq!(shell.app().document_revision(), empty_revision);
         assert_eq!(shell.app().canonical_digest(), empty_digest);
@@ -2623,6 +2655,7 @@ fn tags_panel_isolate_selection_is_localized_atomic_and_undoable() {
         let untagged_action_digest = shell.app().action_digest().to_owned();
         assert!(!shell.app_mut().isolate_selected_tags());
         shell.settle();
+        shell.open_layer_menu("Hardware");
         assert!(shell.has_role_and_label(Role::Button, &isolate_label));
         assert_eq!(shell.app().document_revision(), untagged_revision);
         assert_eq!(shell.app().canonical_digest(), untagged_digest);

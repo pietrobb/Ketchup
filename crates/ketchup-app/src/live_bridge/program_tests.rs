@@ -766,7 +766,7 @@ fn saved_views_through_mcp_keep_the_program_and_survive_save_and_open() {
     assert_eq!(listed["saved_views"][1]["hidden_tags"], json!(["strecha"]));
     assert_eq!(
         listed["saved_views"][1]["style"],
-        json!(["edges", "grid-axes", "xray"])
+        json!(["axes", "edges", "grid", "xray"])
     );
 
     let roof = OccurrenceId(names(&app)["roof"]);

@@ -13,14 +13,20 @@ const ICON_FLAGS: u16 = 0x1010;
 const GROUP_FLAGS: u16 = 0x1030;
 const VERSION_FLAGS: u16 = 0x0030;
 
-/// Link `assets/<file_name>` into every binary of the crate being built, with
-/// a version resource naming `product` and the release (feedback 2026-11-10:
+/// Link the icons `assets/<file_name>` into every binary of the crate being
+/// built, the first as the program's own icon (group 1) and each next one as
+/// group 2, 3, … — a file association names it as `Program.exe,-2`. Adds a
+/// version resource naming `product` and the release (feedback 2026-11-10:
 /// the executable had no FileVersion or ProductVersion).
-pub fn embed(file_name: &str, product: &str) -> io::Result<()> {
-    let icon = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default())
-        .join("assets")
-        .join(file_name);
-    println!("cargo:rerun-if-changed={}", icon.display());
+pub fn embed(file_names: &[&str], product: &str) -> io::Result<()> {
+    let assets =
+        PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default()).join("assets");
+    for file_name in file_names {
+        println!(
+            "cargo:rerun-if-changed={}",
+            assets.join(file_name).display()
+        );
+    }
     println!("cargo:rerun-if-env-changed=KETCHUP_BUILD_VERSION");
     // The release the programs report (`ketchup_mcp::VERSION`).
     let version = env::var("KETCHUP_BUILD_VERSION")
@@ -32,13 +38,18 @@ pub fn embed(file_name: &str, product: &str) -> io::Result<()> {
         return Ok(());
     }
     let res = PathBuf::from(env::var_os("OUT_DIR").unwrap_or_default()).join("icon.res");
-    let bytes = fs::read(&icon)?;
-    let mut resources = icon_resources(&bytes).map_err(|message| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("assets/{file_name}: {message}"),
-        )
-    })?;
+    let mut resources = Vec::new();
+    push_resource(&mut resources, 0, 0, 0, &[]);
+    let mut next_image = 1;
+    for (group, file_name) in (1..).zip(file_names) {
+        let bytes = fs::read(assets.join(file_name))?;
+        next_image = push_icon(&mut resources, &bytes, group, next_image).map_err(|message| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("assets/{file_name}: {message}"),
+            )
+        })?;
+    }
     // A label that is not a release number (`production-test`) still names the
     // product version; the numeric file version then comes from the crate.
     let numeric = numeric_version(&version)
@@ -98,8 +109,14 @@ fn push_resource(out: &mut Vec<u8>, kind: u16, name: u16, flags: u16, data: &[u8
     out.resize(out.len().next_multiple_of(4), 0);
 }
 
-/// Every image of the `.ico` as an RT_ICON, plus the RT_GROUP_ICON that lists them.
-fn icon_resources(ico: &[u8]) -> Result<Vec<u8>, &'static str> {
+/// Every image of the `.ico` as an RT_ICON numbered from `first_image`, plus
+/// the RT_GROUP_ICON `group_id` that lists them; returns the next free image number.
+fn push_icon(
+    out: &mut Vec<u8>,
+    ico: &[u8],
+    group_id: u16,
+    first_image: u16,
+) -> Result<u16, &'static str> {
     if u16_at(ico, 0)? != 0 || u16_at(ico, 2)? != 1 {
         return Err("not an icon file");
     }
@@ -107,8 +124,6 @@ fn icon_resources(ico: &[u8]) -> Result<Vec<u8>, &'static str> {
     if count == 0 {
         return Err("no images");
     }
-    let mut out = Vec::new();
-    push_resource(&mut out, 0, 0, 0, &[]);
     let mut group = Vec::new();
     group.extend_from_slice(&0_u16.to_le_bytes());
     group.extend_from_slice(&1_u16.to_le_bytes());
@@ -122,14 +137,14 @@ fn icon_resources(ico: &[u8]) -> Result<Vec<u8>, &'static str> {
         let image = ico
             .get(offset..offset + length_usize)
             .ok_or("image outside the file")?;
-        let id = index + 1;
-        push_resource(&mut out, RT_ICON, id, ICON_FLAGS, image);
+        let id = first_image.checked_add(index).ok_or("too many images")?;
+        push_resource(out, RT_ICON, id, ICON_FLAGS, image);
         group.extend_from_slice(header);
         group.extend_from_slice(&length.to_le_bytes());
         group.extend_from_slice(&id.to_le_bytes());
     }
-    push_resource(&mut out, RT_GROUP_ICON, 1, GROUP_FLAGS, &group);
-    Ok(out)
+    push_resource(out, RT_GROUP_ICON, group_id, GROUP_FLAGS, &group);
+    first_image.checked_add(count).ok_or("too many images")
 }
 
 /// `major.minor.patch.0` of a release such as `0.3.3-dev`, as Windows keeps a

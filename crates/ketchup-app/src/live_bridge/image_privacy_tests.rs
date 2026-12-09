@@ -253,7 +253,8 @@ fn native_harness_with_size(ppp: f32, size: egui::Vec2) -> Harness<'static, Ketc
     // resources are installed in the outer harness renderer: only the private
     // production target creates them. No desktop window or input is involved.
     app.render.wgpu_target_format = Some(wgpu::TextureFormat::Rgba8Unorm);
-    app.view.set(ViewFlag::GridAxes, false);
+    app.view.set(ViewFlag::Grid, false);
+    app.view.set(ViewFlag::Axes, false);
     app.view.set(ViewFlag::WhiteBackground, true);
     app.view.set(ViewFlag::Shadows, false);
     app.view.set(ViewFlag::Fog, false);

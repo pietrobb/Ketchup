@@ -1,7 +1,8 @@
 """Builds the application icon files from the artwork in crates/ketchup-app/assets.
 
 Writes ketchup.ico (the Windows executable and installer icon) and
-ketchup-128.rgba (the window icon: 128 x 128 straight RGBA, row-major).
+ketchup-128.rgba (the window icon: 128 x 128 straight RGBA, row-major), and
+ketchup-document.ico (the icon of .ketchup files, the second icon in Ketchup.exe).
 The Viewer gets the same artwork on a dark green background with a large eye
 over the lower half, so it differs from the editor even at 16 px,
 as ketchup-viewer.ico and ketchup-viewer-128.rgba in crates/ketchup-viewer/assets.
@@ -112,9 +113,47 @@ def viewer_icon(icon: Image.Image) -> Image.Image:
     return out
 
 
+def document_icon(icon: Image.Image) -> Image.Image:
+    """A sheet with a folded corner showing a piece of a floor plan, with the
+    application icon in its lower quarter (Peťo Brieda, point 17)."""
+    side = 1024
+    out = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(out)
+    left, top, right, bottom, fold = 150, 40, 874, 984, 190
+    sheet = [(left, top), (right - fold, top), (right, top + fold), (right, bottom), (left, bottom)]
+    draw.polygon(sheet, fill=WHITE, outline=(90, 100, 120, 255), width=18)
+    draw.polygon(
+        [(right - fold, top), (right - fold, top + fold), (right, top + fold)],
+        fill=(205, 215, 230, 255),
+        outline=(90, 100, 120, 255),
+        width=18,
+    )
+    wall = (30, 40, 60, 255)
+    plan = (40, 90, 170, 255)
+    # Walls of a room with a door opening, the door swing and a dimension with ticks.
+    draw.line([(250, 660), (250, 270), (640, 270), (640, 520)], fill=wall, width=44, joint="curve")
+    draw.line([(250, 660), (330, 660)], fill=wall, width=44)
+    draw.arc([(330 - 230, 660 - 230), (330 + 230, 660 + 230)], 270, 360, fill=plan, width=14)
+    draw.line([(330, 660), (330, 430)], fill=plan, width=14)
+    draw.line([(250, 160), (640, 160)], fill=plan, width=12)
+    for x in (250, 640):
+        draw.line([(x - 32, 192), (x + 32, 128)], fill=plan, width=16)
+        draw.line([(x, 130), (x, 210)], fill=plan, width=10)
+    logo_side = 300
+    out.alpha_composite(scaled(icon, logo_side), (right - logo_side - 30, bottom - logo_side - 30))
+    return out
+
+
 def main() -> None:
     icon = transparent_corners(Image.open(SOURCE).convert("RGB"))
     write_icons(icon, ASSETS, "ketchup")
+    document = document_icon(icon)
+    scaled(document, ICO_SIZES[0]).save(
+        ASSETS / "ketchup-document.ico",
+        format="ICO",
+        sizes=[(size, size) for size in ICO_SIZES],
+        append_images=[scaled(document, size) for size in ICO_SIZES[1:]],
+    )
     VIEWER_ASSETS.mkdir(exist_ok=True)
     write_icons(viewer_icon(icon), VIEWER_ASSETS, "ketchup-viewer")
 

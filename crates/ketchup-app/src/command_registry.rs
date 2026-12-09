@@ -3,7 +3,7 @@
 use crate::*;
 
 impl CommandRegistry {
-    pub(crate) const COMMANDS: [CommandSpec; 151] = [
+    pub(crate) const COMMANDS: [CommandSpec; 152] = [
         CommandSpec {
             id: AppCommand::New,
             label_key: "file-new",
@@ -701,8 +701,14 @@ impl CommandRegistry {
             implemented: true,
         },
         CommandSpec {
-            id: AppCommand::View(ViewFlag::GridAxes),
-            label_key: "view-grid-axes",
+            id: AppCommand::View(ViewFlag::Grid),
+            label_key: "view-grid",
+            tool: None,
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::View(ViewFlag::Axes),
+            label_key: "view-axes",
             tool: None,
             implemented: true,
         },

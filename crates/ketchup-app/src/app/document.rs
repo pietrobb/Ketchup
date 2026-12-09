@@ -391,8 +391,9 @@ impl KetchupApp {
                 self.file.work_recovery_digest = None;
                 self.file.saved_digest = self.document.history_digest();
                 self.reset_document_presentation();
-                self.camera.zoom_fit_pending = true;
-                self.camera.zoom_fit_pending_quiet = true;
+                let framed = !self.show_opening_view();
+                self.camera.zoom_fit_pending = framed;
+                self.camera.zoom_fit_pending_quiet = framed;
                 if self.file.recovery_open.is_some() {
                     self.status_key = "status-recovery";
                 }
@@ -859,6 +860,7 @@ impl KetchupApp {
         }
         if prepared.is_none() {
             self.token_for_save(path);
+            self.keep_opening_view();
         }
         let prepared = match prepared.unwrap_or_else(|| {
             super::save_activity::prepare_save(&self.document, &self.file.container_data)

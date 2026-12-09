@@ -147,6 +147,7 @@ impl KetchupApp {
             status_key: "status-ready",
             window: app_state::WindowSettings {
                 theme: ThemeKind::default(),
+                background_brightness: [0; 4],
                 decimal: crate::length_input::DecimalSeparator::Point,
                 remember_language: false,
                 panes: app_state::Panes {
@@ -163,7 +164,9 @@ impl KetchupApp {
                 written_drawings: None,
                 btlx: app_state::BtlxSettings::default(),
                 btlx_settings: None,
-                btlx_saving: app_state::BtlxSaving::default(),
+                btlx_saving: Default::default(),
+                display_settings: None,
+                display_saving: Default::default(),
             },
             camera: app_state::CameraState {
                 projection_mode: ProjectionMode::Parallel,
@@ -315,6 +318,9 @@ impl KetchupApp {
         app.window.written_drawings = crate::app::written_drawings::of_user();
         if let Some(file) = crate::app::btlx_settings::of_user() {
             app.keep_btlx_settings_in(file);
+        }
+        if let Some(file) = crate::app::display_settings::of_user() {
+            app.keep_display_settings_in(file);
         }
         app.window.decimal = crate::length_input::DecimalSeparator::at_startup();
         app.live.stale_clients = crate::app::stale_ai_clients::StaleClientCheck::Due;
@@ -858,8 +864,8 @@ impl KetchupApp {
 
     /// Colours every surface of the shell paints with.
     #[must_use]
-    pub const fn palette(&self) -> Palette {
-        Palette::of(self.window.theme)
+    pub fn palette(&self) -> Palette {
+        Palette::of(self.window.theme).with_background_brightness(self.background_brightness())
     }
 
     /// Which of the four appearances is showing.
@@ -872,6 +878,7 @@ impl KetchupApp {
     pub fn set_theme(&mut self, theme: ThemeKind) {
         self.window.theme = theme;
         self.digest = self.catalog.text(theme.label_key());
+        self.remember_display_settings();
     }
 
     pub(crate) fn show_top_bar(&mut self, ui: &mut egui::Ui) {
@@ -1136,9 +1143,11 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::ZoomIn);
                 self.menu_command(ui, AppCommand::ZoomOut);
                 ui.separator();
+                self.background_brightness_slider(ui);
                 ui.horizontal(|ui| {
                     self.menu_command(ui, AppCommand::ViewProjection);
-                    self.menu_command(ui, AppCommand::View(ViewFlag::GridAxes));
+                    self.menu_command(ui, AppCommand::View(ViewFlag::Grid));
+                    self.menu_command(ui, AppCommand::View(ViewFlag::Axes));
                     self.menu_command(ui, AppCommand::View(ViewFlag::WhiteBackground));
                 });
                 ui.horizontal(|ui| {
@@ -1491,7 +1500,7 @@ impl KetchupApp {
                 } else {
                     "status-snap-off"
                 }),
-                if self.view.contains(ViewFlag::GridAxes) {
+                if self.view.contains(ViewFlag::Grid) {
                     self.catalog
                         .format("status-grid", &BTreeMap::from([("step", "10".to_owned())]))
                 } else {
@@ -1558,6 +1567,7 @@ impl KetchupApp {
         self.poll_feature_history_exact(context);
         self.poll_recent_pick();
         self.poll_btlx_saving();
+        self.poll_display_saving();
         if let Some(program) = self.document.current_rule_program() {
             self.program_evaluations.warm(program, context);
         } else {

@@ -442,9 +442,12 @@ impl KetchupApp {
         rect: Rect,
         scene_plan: Option<Arc<InstancedRenderPlan>>,
     ) {
-        if self.view.contains(ViewFlag::GridAxes) {
-            self.paint_ground_plane(painter, rect);
-        }
+        self.paint_ground_plane(
+            painter,
+            rect,
+            self.view.contains(ViewFlag::Grid),
+            self.view.contains(ViewFlag::Axes),
+        );
         self.paint_underlays(painter, rect);
         if let Some(plan) = scene_plan {
             let (_, _, forward) = self.camera_basis();
@@ -462,12 +465,22 @@ impl KetchupApp {
         self.paint_picked_underlay_objects(painter, rect);
     }
 
-    /// Paint an adaptive construction grid and the three world axes on Z = 0.
+    /// Paint an adaptive construction grid on Z = 0 when `grid`, and the three
+    /// world axes when `axes`.
     ///
     /// The painted patch follows the visible part of the ground plane. Its
     /// spacing advances through metric 1/2/5 steps so lines stay legible while
     /// the camera moves between millimetre details and kilometre-scale scenes.
-    pub(crate) fn paint_ground_plane(&self, painter: &egui::Painter, rect: Rect) {
+    pub(crate) fn paint_ground_plane(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        grid: bool,
+        axes: bool,
+    ) {
+        if !grid && !axes {
+            return;
+        }
         let palette = self.palette();
         let scale = self.view_scale(rect).max(ROUNDING);
         let step = adaptive_grid_step(scale);
@@ -497,27 +510,28 @@ impl KetchupApp {
                 painter.line_segment(points, stroke);
             }
         };
-        for index in x_start..=x_end {
-            if index != 0 {
-                segment(
-                    Vec3::new(index as f64 * step, y_min, 0.0),
-                    Vec3::new(index as f64 * step, y_max, 0.0),
-                    index % 5 == 0,
-                );
-            }
+        // Where an axis is drawn, the grid line under it is left out.
+        let grid_line = |index: i64| grid && (index != 0 || !axes);
+        for index in (x_start..=x_end).filter(|index| grid_line(*index)) {
+            segment(
+                Vec3::new(index as f64 * step, y_min, 0.0),
+                Vec3::new(index as f64 * step, y_max, 0.0),
+                index % 5 == 0,
+            );
         }
-        for index in y_start..=y_end {
-            if index != 0 {
-                segment(
-                    Vec3::new(x_min, index as f64 * step, 0.0),
-                    Vec3::new(x_max, index as f64 * step, 0.0),
-                    index % 5 == 0,
-                );
-            }
+        for index in (y_start..=y_end).filter(|index| grid_line(*index)) {
+            segment(
+                Vec3::new(x_min, index as f64 * step, 0.0),
+                Vec3::new(x_max, index as f64 * step, 0.0),
+                index % 5 == 0,
+            );
         }
         // The axes are the one place the viewport does not use the palette: red,
         // green and blue for X, Y and Z is a convention the user already knows
         // from every other modeller, and it must not shift with the theme.
+        if !axes {
+            return;
+        }
         for (from, to, color) in [
             (
                 Vec3::new(x_min, 0.0, 0.0),
