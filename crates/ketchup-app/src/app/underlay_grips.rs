@@ -110,9 +110,45 @@ impl KetchupApp {
             })
     }
 
+    /// Takes up the grip `grip` a press of Select was on, unless the press picked otherwise,
+    /// as the second click of a double click.
+    pub(crate) fn press_underlay_grip(&mut self, grip: Option<UnderlayGripDrag>) {
+        if let Some(grip) = grip
+            && self.underlay_grips().is_some_and(|(underlay, object, _)| {
+                underlay == grip.underlay && object == grip.object
+            })
+        {
+            self.gesture.drag.open(grip);
+        }
+    }
+
+    /// Whether Select is dragging a selection window or a grip.
+    pub(crate) fn select_drag_under_way(&self) -> bool {
+        self.gesture.drag.get::<SelectionWindowDrag>().is_some()
+            || self.gesture.drag.get::<UnderlayGripDrag>().is_some()
+    }
+
+    /// Takes the selection window or the grip Select drags along to `pointer`.
+    pub(crate) fn follow_select_drag(&mut self, pointer: Pos2) {
+        if let Some(drag) = self.gesture.drag.get_mut::<SelectionWindowDrag>() {
+            drag.cursor = pointer;
+        } else if let Some(drag) = self.gesture.drag.get_mut::<UnderlayGripDrag>() {
+            drag.cursor = pointer;
+        }
+    }
+
+    /// Lets go of the selection window or the grip Select drags.
+    pub(crate) fn finish_select_drag(&mut self, rect: Rect) {
+        if let Some(drag) = self.gesture.drag.remove::<SelectionWindowDrag>() {
+            self.complete_selection_window(drag, rect);
+        } else if let Some(drag) = self.gesture.drag.remove::<UnderlayGripDrag>() {
+            self.finish_underlay_grip_drag(drag, rect);
+        }
+    }
+
     /// Lets go of a dragged grip: the end goes, or the line moves, to the point under the
     /// pointer.
-    pub(crate) fn finish_underlay_grip_drag(&mut self, drag: UnderlayGripDrag, rect: Rect) {
+    fn finish_underlay_grip_drag(&mut self, drag: UnderlayGripDrag, rect: Rect) {
         // A click on a grip, not a drag, changes nothing.
         if drag.start.distance(drag.cursor) < GRIP_HALF_SIDE {
             return;

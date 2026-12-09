@@ -81,8 +81,15 @@ impl KetchupApp {
         self.hover
             .underlay_object
             .filter(|(underlay, _)| snapshot.underlay(*underlay).is_some())
-            .map(|(underlay, object)| vec![(underlay, vec![object])])
-            .unwrap_or_default()
+            .into_iter()
+            .map(|(underlay, object)| (underlay, vec![object]))
+            .collect()
+    }
+
+    /// What the pointer is on: the part a click would take and what it snaps to.
+    pub(crate) fn hovered_references(&self) -> [Option<SelectionId>; 2] {
+        let snap = self.hover.snap.as_ref().map(|snap| snap.reference.clone());
+        [self.hover.target.clone(), snap]
     }
 
     /// Whether `layer` of `underlay` is shown and listed under the row of `tag`: the
