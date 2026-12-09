@@ -255,6 +255,18 @@ impl KetchupApp {
             let found = self.document.current().underlay(underlay)?.clone();
             in_lines(&plane_part(edit), &found.plane_map())
         });
+        self.commit_underlay_objects_map(underlay, ids, map, copy)
+    }
+
+    /// [`Self::commit_underlay_objects_edit`] by `map`, a map of the drawing's lines: a
+    /// grip that scales a circle about its centre gives one.
+    pub(crate) fn commit_underlay_objects_map(
+        &mut self,
+        underlay: UnderlayId,
+        ids: &[u32],
+        map: Option<Affine>,
+        copy: bool,
+    ) -> bool {
         let result = match map {
             Some(map) => {
                 self.transform_underlay_objects(underlay, ids, &map, copy, FindRegions::OffUiThread)
@@ -265,7 +277,7 @@ impl KetchupApp {
             Err(UnderlayEditError::FindingRegions(batch)) => {
                 let ids = ids.to_vec();
                 self.await_followed_regions(batch, move |app| {
-                    app.commit_underlay_objects_edit(underlay, &ids, edit, copy);
+                    app.commit_underlay_objects_map(underlay, &ids, map, copy);
                 });
                 true
             }

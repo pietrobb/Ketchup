@@ -1,10 +1,14 @@
 //! Grips of a picked object of a drawing (Peťo 2026-12-08, bod 5): a straight line picked
 //! alone shows green points at its ends and middle. Dragging an end grip takes that end
 //! where it is let go, the other end staying; dragging the middle grip moves the whole
-//! line. Each is one Undo step; the point let go on snaps as a click does.
+//! line. A circle shows its centre, which moves it, and its four quadrant points, which
+//! give it the radius to where they are let go. Each is one Undo step; the point let go on
+//! snaps as a click does.
 
 use crate::*;
+use ketchup_geometry::linalg::circumcenter;
 use ketchup_model::underlay::UnderlayId;
+use ketchup_model::underlay::drawn::similarity;
 use ketchup_model::underlay::line_edit::LineEdit;
 use ketchup_model::underlay::object_query::ObjectIndex;
 
@@ -17,15 +21,41 @@ const GRIP_HALF_SIDE: f32 = 4.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum UnderlayGrip {
     End([f64; 2]),
+    /// The middle of a line or the centre of a circle: it moves the whole object.
     Middle([f64; 2]),
+    /// A point on a circle, whose centre is `center`.
+    Radius {
+        at: [f64; 2],
+        center: [f64; 2],
+    },
 }
 
 impl UnderlayGrip {
     pub(crate) const fn at(self) -> [f64; 2] {
         match self {
-            Self::End(at) | Self::Middle(at) => at,
+            Self::End(at) | Self::Middle(at) | Self::Radius { at, .. } => at,
         }
     }
+}
+
+/// The centre and the quadrant points of the circle through the points `run`, as drawn.
+fn circle_grips(run: &[[f64; 2]]) -> Option<Vec<UnderlayGrip>> {
+    let count = run.len();
+    let [a, b, c] = [run[0], run[count / 3], run[2 * count / 3]];
+    // Taken from `a`, so coordinates far from the origin keep their digits.
+    let local = |p: [f64; 2]| [p[0] - a[0], p[1] - a[1], 0.0];
+    let [x, y, _] = circumcenter(local(a), local(b), local(c))?;
+    let center = [a[0] + x, a[1] + y];
+    let radius = x.hypot(y);
+    let quadrants = [[radius, 0.0], [0.0, radius], [-radius, 0.0], [0.0, -radius]];
+    Some(
+        std::iter::once(UnderlayGrip::Middle(center))
+            .chain(quadrants.map(|[dx, dy]| UnderlayGrip::Radius {
+                at: [center[0] + dx, center[1] + dy],
+                center,
+            }))
+            .collect(),
+    )
 }
 
 /// A grip being dragged, with where the pointer is now.
@@ -40,7 +70,7 @@ pub(crate) struct UnderlayGripDrag {
 
 impl KetchupApp {
     /// The grips of the object picked alone in a drawing while Select is on: the ends and
-    /// the middle of a straight line.
+    /// the middle of a straight line, the centre and quadrant points of a circle.
     pub(crate) fn underlay_grips(&self) -> Option<(UnderlayId, u32, Vec<UnderlayGrip>)> {
         if self.active_tool != ActiveTool::Select {
             return None;
@@ -58,19 +88,17 @@ impl KetchupApp {
         let [run] = &runs[..] else {
             return None;
         };
-        let [a, b] = run[..] else {
-            return None;
-        };
-        let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
-        Some((
-            id,
-            object,
-            vec![
+        let kind = index.object(object)?.kind.name();
+        let grips = match run[..] {
+            [a, b] => vec![
                 UnderlayGrip::End(a),
                 UnderlayGrip::End(b),
-                UnderlayGrip::Middle(middle),
+                UnderlayGrip::Middle([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]),
             ],
-        ))
+            _ if kind == "CIRCLE" && run.len() >= 4 => circle_grips(run)?,
+            _ => return None,
+        };
+        Some((id, object, grips))
     }
 
     /// Where the point `at` of the lines of `underlay` is on the screen.
@@ -179,6 +207,14 @@ impl KetchupApp {
                     Transform::from_translation(point.x - from[0], point.y - from[1], 0.0).ok();
                 self.commit_underlay_objects_edit(drag.underlay, &[drag.object], edit, false);
             }
+            UnderlayGrip::Radius { at, center } => {
+                let to = found.to_local([point.x, point.y]);
+                let distance = |p: [f64; 2]| (p[0] - center[0]).hypot(p[1] - center[1]);
+                let scale = distance(to) / distance(at);
+                let map = (scale.is_finite() && scale > 0.0)
+                    .then(|| similarity([0.0, 0.0], 0.0, scale, center, None));
+                self.commit_underlay_objects_map(drag.underlay, &[drag.object], map, false);
+            }
         }
     }
 
@@ -206,6 +242,11 @@ impl KetchupApp {
                 UnderlayGrip::Middle(at) => {
                     if let Some(from) = self.underlay_point_on_screen(underlay, at, rect) {
                         painter.line_segment([from, drag.cursor], stroke);
+                    }
+                }
+                UnderlayGrip::Radius { center, .. } => {
+                    if let Some(center) = self.underlay_point_on_screen(underlay, center, rect) {
+                        painter.circle_stroke(center, center.distance(drag.cursor), stroke);
                     }
                 }
             }

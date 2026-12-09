@@ -48,16 +48,76 @@ fn grips(harness: &Harness<'_, KetchupApp>) -> (Vec<[f64; 2]>, Option<[f64; 2]>)
     let mut ends = grips
         .iter()
         .filter_map(|grip| match grip {
-            UnderlayGrip::End(at) => Some(round(*at)),
+            UnderlayGrip::End(at) | UnderlayGrip::Radius { at, .. } => Some(round(*at)),
             UnderlayGrip::Middle(_) => None,
         })
         .collect::<Vec<_>>();
-    ends.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    ends.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
     let middle = grips.iter().find_map(|grip| match grip {
         UnderlayGrip::Middle(at) => Some(round(*at)),
-        UnderlayGrip::End(_) => None,
+        _ => None,
     });
     (ends, middle)
+}
+
+#[test]
+fn the_grips_of_a_picked_circle_give_it_a_radius_or_move_it() {
+    // A circle of radius 40 about (340, 120), right of where the upper axis ends.
+    let mut harness = shell_of(imported_alone_with(
+        "0\nCIRCLE\n8\naxes\n10\n340\n20\n120\n40\n40\n",
+    ));
+    click(&mut harness, Vec3::new(340.0, 160.0, 0.0));
+    settle(&mut harness);
+    assert_eq!(
+        grips(&harness),
+        (
+            vec![
+                [300.0, 120.0],
+                [340.0, 80.0],
+                [340.0, 160.0],
+                [380.0, 120.0]
+            ],
+            Some([340.0, 120.0])
+        )
+    );
+    let undo = harness.state().undo_step_count();
+
+    // Its left quadrant onto the end of the upper axis: radius 100 about the same centre.
+    drag(
+        &mut harness,
+        Vec3::new(300.0, 120.0, 0.0),
+        Vec3::new(240.0, 120.0, 0.0),
+    );
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    assert_eq!(
+        grips(&harness),
+        (
+            vec![
+                [240.0, 120.0],
+                [340.0, 20.0],
+                [340.0, 220.0],
+                [440.0, 120.0]
+            ],
+            Some([340.0, 120.0])
+        )
+    );
+
+    // Its centre onto the top end of the axis across the wall: it moves, the radius stays.
+    drag(
+        &mut harness,
+        Vec3::new(340.0, 120.0, 0.0),
+        Vec3::new(60.0, 150.0, 0.0),
+    );
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 2, "{}", app.digest);
+    assert_eq!(
+        grips(&harness),
+        (
+            vec![[-40.0, 150.0], [60.0, 50.0], [60.0, 250.0], [160.0, 150.0]],
+            Some([60.0, 150.0])
+        )
+    );
 }
 
 #[test]
