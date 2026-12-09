@@ -1,5 +1,6 @@
 //! Which objects a selection window catches: those it holds whole, drawn left to right,
-//! or those it touches, drawn right to left (Peťo 2026-12-08, bod 4).
+//! or those it touches, drawn right to left (Peťo 2026-12-08, bod 4); and the outlines a
+//! highlight of an object is drawn along.
 
 use super::{ObjectIndex, as_index};
 use crate::underlay::objects::{ObjectDetail, ring_contains};
@@ -60,6 +61,26 @@ impl ObjectIndex<'_> {
                 }
             })
             .collect()
+    }
+
+    /// What `id` and the objects below it show on layers `shown` keeps, as polylines to
+    /// draw a highlight along: its lines, then the closed outlines of its fills, of the
+    /// cells of its letters and of its hatch rings.
+    #[must_use]
+    pub fn outlines(
+        &self,
+        id: u32,
+        shown: impl Fn(usize) -> bool,
+        text_cells: impl Fn(&UnderlayText) -> Vec<[[f64; 2]; 4]>,
+    ) -> Vec<Vec<[f64; 2]>> {
+        let shown = self.shown_below(id, &shown, &text_cells);
+        let closed = shown.areas.into_iter().map(|mut ring| {
+            if let Some(first) = ring.first().copied() {
+                ring.push(first);
+            }
+            ring
+        });
+        shown.runs.into_iter().chain(closed).collect()
     }
 
     /// What `id` and the objects below it show on layers `shown` keeps.

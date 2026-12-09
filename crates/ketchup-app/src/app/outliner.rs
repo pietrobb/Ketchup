@@ -273,13 +273,14 @@ impl KetchupApp {
                 ]),
             ));
             let active_scene = self.active_scene_from(&snapshot, Some(&scene));
+            let mut hovered_row = None;
             for row in self.tag_rows() {
                 let mut visible = row.visible;
                 let actions_label = self.catalog.format(
                     "tags-actions",
                     &BTreeMap::from([("name", row.name.clone())]),
                 );
-                ui.horizontal(|ui| {
+                let line = ui.horizontal(|ui| {
                     if row.drawing_layer {
                         ui.add_space(ui.spacing().indent);
                     }
@@ -301,7 +302,12 @@ impl KetchupApp {
                         });
                     });
                 });
+                if line.response.contains_pointer() {
+                    hovered_row = Some(row.id);
+                }
             }
+            // The objects of the layer under the pointer are drawn highlighted (bod 13).
+            self.hover.layer_row = hovered_row;
             ui.horizontal(|ui| {
                 self.command_button(ui, AppCommand::Hide);
                 self.command_button(ui, AppCommand::Unhide);

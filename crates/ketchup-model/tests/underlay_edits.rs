@@ -969,6 +969,68 @@ fn a_line_of_the_drawing_is_trimmed_extended_and_offset() {
     );
 }
 
+/// Peťo 2026-12-08, bod 5: the end grip of a line, read or drawn, takes the end nearer it
+/// anywhere, the other end stays; one Undo step, and an end dragged onto the other refused.
+#[test]
+fn an_end_of_a_line_of_the_drawing_goes_where_its_grip_is_dragged() {
+    let (mut document, id) = document();
+    let read = u32::try_from(lines().objects().objects.len()).unwrap();
+    let top = id_of(&lines(), 0x12); // (100, 100) to (0, 100) on walls
+    let snapshot = document.current();
+    let drawn_line = DrawnShape::Polyline {
+        points_mm: vec![[60.0, 50.0], [80.0, 50.0]],
+        closed: false,
+    };
+    document
+        .apply_batch(&plan_underlay_drawing(&snapshot, id, "walls", vec![drawn_line]).unwrap())
+        .unwrap();
+    let steps = document.visible_undo_steps();
+    let edit = |document: &mut DocumentStore, object: u32, end_mm, to_mm| {
+        let snapshot = document.current();
+        let batch = plan_underlay_line_edit(
+            &snapshot,
+            id,
+            &drawn(document, id),
+            object,
+            LineEdit::MoveEnd { end_mm, to_mm },
+        )?;
+        document.apply_batch(&batch).unwrap();
+        Ok::<_, UnderlayObjectError>(())
+    };
+
+    // The read wall's start goes up and in, off its own line; it keeps its id and layer.
+    edit(&mut document, top, [99.0, 101.0], [80.0, 130.0]).unwrap();
+    assert_eq!(
+        own_lines(&document, id, top),
+        vec![vec![[80.0, 130.0], [0.0, 100.0]]]
+    );
+    let edited = drawn(&document, id);
+    let layer = edited
+        .objects()
+        .layer_name(ObjectIndex::new(&edited).object(top).unwrap());
+    assert_eq!(layer, "walls");
+    // The drawn line's end.
+    edit(&mut document, read, [80.0, 50.0], [80.0, 70.0]).unwrap();
+    assert_eq!(
+        own_lines(&document, id, read),
+        vec![vec![[60.0, 50.0], [80.0, 70.0]]]
+    );
+    assert_eq!(document.visible_undo_steps(), steps + 2);
+
+    // Onto its other end: no line is left, so nothing changes.
+    assert_eq!(
+        edit(&mut document, read, [80.0, 70.0], [60.0, 50.0]).unwrap_err(),
+        UnderlayObjectError::InvalidDistance
+    );
+    assert_eq!(document.visible_undo_steps(), steps + 2);
+    document.undo().unwrap();
+    document.undo().unwrap();
+    assert_eq!(
+        own_lines(&document, id, top),
+        vec![vec![[100.0, 100.0], [0.0, 100.0]]]
+    );
+}
+
 /// A wall with a line across it on a layer the drawing turned off, one on a layer hidden
 /// in Kečup, a hatch whose pattern draws a line across it, a dimension whose line crosses
 /// it, and a line across it that is shown; a short stub above the wall.

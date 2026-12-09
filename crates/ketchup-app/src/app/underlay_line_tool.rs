@@ -164,7 +164,7 @@ impl KetchupApp {
         }
     }
 
-    fn apply_underlay_line_edit(
+    pub(super) fn apply_underlay_line_edit(
         &mut self,
         underlay: UnderlayId,
         object: u32,

@@ -205,6 +205,12 @@ pub(crate) struct HoverState {
     /// Where on screen the last two Select presses were: a double click selects a whole
     /// drawing only when both were on the same spot, not two quick picks of two objects.
     pub(crate) press_points: [Option<Pos2>; 2],
+    /// The top-level object of a drawing under the pointer while Select waits for a
+    /// click: drawn faintly highlighted before it is picked (Peťo 2026-12-08, bod 4).
+    pub(crate) underlay_object: Option<(ketchup_model::underlay::UnderlayId, u32)>,
+    /// The layer whose row in Layers the pointer is over: all its objects are drawn
+    /// faintly highlighted (bod 13).
+    pub(crate) layer_row: Option<TagId>,
 }
 
 /// The window's settings: they outlive the document, so File > New keeps the

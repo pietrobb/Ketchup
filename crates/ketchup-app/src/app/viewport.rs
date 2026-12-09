@@ -1679,6 +1679,7 @@ impl KetchupApp {
             self.hover.pick = None;
             self.hover.target = None;
             self.hover.snap = None;
+            self.hover.underlay_object = None;
         } else if !preserve_hover {
             if response.hovered() && (primary_press.is_some() || primary_release) {
                 // A hover passes over snaps still being built; a click right
@@ -1751,6 +1752,7 @@ impl KetchupApp {
             self.hover.presses = [self.hover.presses[1].take(), None];
             self.hover.press_points = [self.hover.press_points[1].take(), None];
         } else if self.active_tool == ActiveTool::Select {
+            let grip = self.underlay_grip_at_screen(pointer, response.rect);
             let pressed = self
                 .hover
                 .target
@@ -1826,6 +1828,7 @@ impl KetchupApp {
                     (target, _) => self.select_from_viewport(target, additive),
                 }
             }
+            self.press_underlay_grip(grip);
         } else if matches!(
             self.active_tool,
             ActiveTool::SolidSubtract
@@ -2177,10 +2180,8 @@ impl KetchupApp {
             }
         } else if response.dragged_by(egui::PointerButton::Primary) {
             if self.active_tool == ActiveTool::Select {
-                if let Some(pointer) = response.interact_pointer_pos()
-                    && let Some(drag) = self.gesture.drag.get_mut::<SelectionWindowDrag>()
-                {
-                    drag.cursor = pointer;
+                if let Some(pointer) = response.interact_pointer_pos() {
+                    self.follow_select_drag(pointer);
                 }
             } else if self.active_tool == ActiveTool::ZoomWindow {
                 if let Some(pointer) = response.interact_pointer_pos()
@@ -2304,12 +2305,8 @@ impl KetchupApp {
         if response.drag_stopped_by(egui::PointerButton::Primary)
             || (response.hovered() && primary_release)
         {
-            if self.active_tool == ActiveTool::Select
-                && self.gesture.drag.get::<SelectionWindowDrag>().is_some()
-            {
-                if let Some(drag) = self.gesture.drag.remove::<SelectionWindowDrag>() {
-                    self.complete_selection_window(drag, response.rect);
-                }
+            if self.active_tool == ActiveTool::Select && self.select_drag_under_way() {
+                self.finish_select_drag(response.rect);
             } else if self.active_tool == ActiveTool::ZoomWindow {
                 if let Some(window) = self.gesture.drag.remove::<ZoomWindowDrag>()
                     && self.zoom_window(window.start, window.cursor, response.rect)
@@ -4030,6 +4027,7 @@ impl KetchupApp {
         if self.hover.overlap_index == 0 {
             self.hover.alt_choice = false;
         }
+        let on_before = self.hovered_references();
         self.hover.snap = pointer.and_then(|pointer| {
             if self.uses_drawing_plane() {
                 self.drawing_snap_at_screen(pointer, rect)
@@ -4052,6 +4050,8 @@ impl KetchupApp {
         });
         self.hover.pick = pick;
         self.refresh_hover_choice();
+        let moved = pointer_moved || on_before != self.hovered_references();
+        self.update_underlay_preselection(pointer, rect, moved);
     }
 
     pub(crate) fn refresh_hover_choice(&mut self) {

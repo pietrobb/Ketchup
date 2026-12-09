@@ -27,6 +27,9 @@ pub enum LineEdit {
         distance_mm: Option<f64>,
         side_mm: [f64; 2],
     },
+    /// Its end nearer `end_mm` goes to `to_mm`, the other stays: the drag of an end grip
+    /// (Peťo 2026-12-08, bod 5).
+    MoveEnd { end_mm: [f64; 2], to_mm: [f64; 2] },
 }
 
 /// The kinds of the drawing's straight lines whose ends alone are written anew.
@@ -160,6 +163,19 @@ pub fn plan_underlay_line_edit(
             let shift = [-(b[1] - a[1]) * sign, (b[0] - a[0]) * sign];
             let moved = |p: [f64; 2]| [p[0] + shift[0], p[1] + shift[1]];
             edits.added.push(line([moved(a), moved(b)])?);
+        }
+        LineEdit::MoveEnd { end_mm, to_mm } => {
+            let distance = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
+            let ends = if distance(end_mm, a) <= distance(end_mm, b) {
+                [to_mm, b]
+            } else {
+                [a, to_mm]
+            };
+            let length = distance(ends[0], ends[1]);
+            if !length.is_finite() || length <= ROUNDING {
+                return Err(UnderlayObjectError::InvalidDistance);
+            }
+            reshape(&mut edits, line(ends)?);
         }
     }
     Ok(with_edits(underlay, edits))
