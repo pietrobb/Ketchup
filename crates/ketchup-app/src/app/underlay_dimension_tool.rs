@@ -1,14 +1,15 @@
 //! The Dimension tool on a drawing (Peťo 2026-12-08, bod 9): a click on the first point
 //! measured, one on the second, and one where the dimension line goes draws a horizontal
 //! or vertical dimension into the drawing, on the layer drawn into, one Undo step; which
-//! of the two it is follows where the third click lies, as in AutoCAD's DIMLINEAR.
+//! of the two it is follows where the third click lies, as in AutoCAD's DIMLINEAR. It is
+//! drawn in the style of the Dimension style window ([`super::dimension_style`]).
 
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::*;
+use ketchup_model::underlay::UnderlayId;
 use ketchup_model::underlay::dimension::{
     DimensionStyle, LinearDimension, plan_underlay_dimension,
 };
-use ketchup_model::underlay::{Underlay, UnderlayId};
 
 impl ActiveTool {
     /// Whether it is the Text or the Dimension tool, which write into a drawing.
@@ -87,7 +88,7 @@ impl KetchupApp {
             local(first),
             local(second),
             local(&point),
-            new_dimension_style(underlay),
+            self.window.dimension.style(underlay.scale()),
         )?;
         Some((target, dimension))
     }
@@ -179,18 +180,6 @@ impl KetchupApp {
             stroke.color,
         );
     }
-}
-
-/// The style a new dimension is drawn in: for a plan plotted at 1 : 50, in the units of
-/// the lines of `underlay`.
-fn new_dimension_style(underlay: &Underlay) -> DimensionStyle {
-    let scale = underlay.scale();
-    let scale = if scale.is_finite() && scale > 0.0 {
-        scale
-    } else {
-        1.0
-    };
-    DimensionStyle::for_scale(50.0 / scale)
 }
 
 /// The horizontal or vertical dimension of `first` to `second` with its line through

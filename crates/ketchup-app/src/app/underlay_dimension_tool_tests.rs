@@ -5,6 +5,7 @@ use super::underlay_snapping_tests::imported_alone_with;
 use super::underlay_transform_tests::{click, press, shell_of};
 use crate::*;
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use ketchup_model::underlay::dimension::LinearDimension;
 use ketchup_model::underlay::drawn::AddedObject;
 
@@ -101,6 +102,79 @@ fn three_clicks_draw_a_dimension_of_two_points_into_the_drawing() {
     harness.state_mut().undo();
     settle(&mut harness);
     assert_eq!(dimensions(&harness).len(), 1);
+}
+
+/// Tools > Dimension style: arrows, text 5 mm high below the line; the next dimension the
+/// tool draws has them, and so does the window started next (bod 9).
+#[test]
+fn the_dimension_style_window_styles_the_next_dimension_and_is_kept() {
+    use super::dimension_style::PendingDimensionStyle;
+    use crate::recent_files::user_settings::SettingsFile;
+    use ketchup_model::underlay::dimension::{DimensionMark, DimensionTextPlace};
+
+    let folder = tempfile::tempdir().unwrap();
+    let file = SettingsFile::at(folder.path().join("display.txt"));
+    let mut app = imported_alone_with("");
+    app.keep_display_settings_in(file.clone());
+    let mut harness = shell_of(app);
+    let text = |harness: &Harness<'_, KetchupApp>, key: &str| harness.state().catalog.text(key);
+
+    let tools = text(&harness, "menu-tools");
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, &tools)
+        .click();
+    settle(&mut harness);
+    harness
+        .get_by_label(&text(&harness, "menu-dimension-style"))
+        .click();
+    settle(&mut harness);
+    assert!(
+        harness
+            .state()
+            .modal
+            .get::<PendingDimensionStyle>()
+            .is_some()
+    );
+    harness.get_by_label("Arrow").click();
+    harness.get_by_label("Below the line").click();
+    settle(&mut harness);
+    if let Some(pending) = harness.state_mut().modal.get_mut::<PendingDimensionStyle>() {
+        pending.text_height = "5".to_owned();
+    }
+    settle(&mut harness);
+    harness.get_by_label("Draw new dimensions so").click();
+    settle(&mut harness);
+    let app = harness.state();
+    assert!(app.modal.get::<PendingDimensionStyle>().is_none());
+    assert!(app.digest.contains("style"), "{}", app.digest);
+
+    click_apart(&mut harness, Vec3::new(140.0, 20.0, 0.0));
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::DimensionIntoUnderlay);
+    click_apart(&mut harness, Vec3::new(40.0, 20.0, 0.0));
+    click_apart(&mut harness, Vec3::new(240.0, 20.0, 0.0));
+    click_apart(&mut harness, Vec3::new(140.0, -60.0, 0.0));
+    let drawn = dimensions(&harness);
+    assert_eq!(drawn.len(), 1, "{}", harness.state().digest);
+    let style = drawn[0].1.style;
+    assert_eq!(style.mark, DimensionMark::Arrow);
+    assert_eq!(style.text_place, DimensionTextPlace::Below);
+    // Ticks or arrows stay 2 mm on the paper, the text is 5 mm.
+    assert!(
+        (style.text_height_mm / style.mark_size_mm - 2.5).abs() < 1e-9,
+        "{style:?}"
+    );
+
+    harness.state_mut().display_saved();
+    assert_eq!(file.values("dimension-mark"), ["arrow"]);
+    let mut next = KetchupApp::new();
+    next.keep_display_settings_in(file);
+    let kept = next.window.dimension;
+    assert_eq!(
+        (kept.mark, kept.text_place, kept.text_height_mm, kept.scale),
+        (DimensionMark::Arrow, DimensionTextPlace::Below, 5.0, 50.0)
+    );
 }
 
 /// With nothing to draw into, the Dimension tool makes an empty drawing to draw into, as

@@ -225,6 +225,8 @@ pub(crate) struct WindowSettings {
     pub(crate) ortho: bool,
     /// The lines of drawings are as wide as their real weights (bod 6), else whole pixels.
     pub(crate) lineweights: bool,
+    /// The style new dimensions are drawn in (bod 9).
+    pub(crate) dimension: crate::app::dimension_style::DimensionSettings,
     /// How every field of the window reads a decimal number: the system's
     /// separator, read once at startup.
     pub(crate) decimal: crate::length_input::DecimalSeparator,

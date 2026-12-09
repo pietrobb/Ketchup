@@ -15,6 +15,7 @@ mod cad_program;
 mod cam_export;
 mod commands;
 pub(crate) mod connect_ai;
+pub(crate) mod dimension_style;
 pub(crate) mod dimensions_ui;
 #[cfg(test)]
 #[path = "app/dimensions_ui_tests.rs"]
