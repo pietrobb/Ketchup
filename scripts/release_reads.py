@@ -88,10 +88,11 @@ REVIEWED = {
         # TextTooLong, a value over the DXF line limit (review 2026-11-07 UL-220), and
         # DrawnTextTooLong, a text drawn so into a DXF 12 drawing (r26 UL-240).
         # DrawnHatchInDxf12, a filled area drawn so into a DXF 12 drawing (review 2026-11-08
-        # §5.3 room areas).
+        # §5.3 room areas), and LineweightBeforeDxf2000, a lineweight given in Kečup to an
+        # object of a drawing older than DXF 2000 (Peťo 2026-12-08 bod 6).
         "DxfEditRefusal": {
             "ReadDifferently", "TooLarge", "ChangedInFile", "DeletedInFile", "Several",
-            "TextTooLong", "DrawnTextTooLong", "DrawnHatchInDxf12",
+            "TextTooLong", "DrawnTextTooLong", "DrawnHatchInDxf12", "LineweightBeforeDxf2000",
         },
         # `format_of` writes a document with a drawn hatch as 109 (review 2026-11-08 §5.3).
         "DrawnShape": {"Hatch"},
@@ -104,7 +105,7 @@ REVIEWED = {
         "AddedObject": {"Reshaped"},
         "DxfEditRefusal": {
             "ChangedInFile", "DeletedInFile", "Several", "TextTooLong", "DrawnTextTooLong",
-            "DrawnHatchInDxf12",
+            "DrawnHatchInDxf12", "LineweightBeforeDxf2000",
         },
         "DrawnShape": {"Hatch"},
         # `format_of` writes a document with a boundary surface as 115, a blend between two
@@ -116,7 +117,7 @@ REVIEWED = {
         "AddedObject": {"Reshaped"},
         "DxfEditRefusal": {
             "ChangedInFile", "DeletedInFile", "Several", "TextTooLong", "DrawnTextTooLong",
-            "DrawnHatchInDxf12",
+            "DrawnHatchInDxf12", "LineweightBeforeDxf2000",
         },
         "DrawnShape": {"Hatch"},
         # `format_of` writes a document with a boundary surface as 115, a blend between two
@@ -130,13 +131,26 @@ REVIEWED = {
         # a document; an edit's `DxfEditRefusal::ChangedInFile` never carries it (review
         # 2026-11-10 og:R1110-UL-400).
         "Difference": {"Style"},
+        # The edit a refusal of a drawing export names, and the refusal of a lineweight
+        # in a drawing older than DXF 2000: a worker's answer, never part of a document
+        # (Peťo 2026-12-08 bod 6).
+        "EditOfObject": {"Weighed"},
+        "DxfEditRefusal": {"LineweightBeforeDxf2000"},
         # `format_of` writes a document with a boundary surface as 115, a blend between two
         # surfaces as 118 and a moved control point of a surface as 119.
         "SurfaceBodySpec": {"Boundary", "Blend", "ControlPoint"},
         "ExactBRepOperation": {"BoundarySurface", "SurfaceBlend", "SurfaceControlPoint"},
     },
-    "v0.4.0": {"AddedObject": {"Reshaped"}},
-    "v0.5.0": {"AddedObject": {"Reshaped"}},
+    "v0.4.0": {
+        "AddedObject": {"Reshaped"},
+        "EditOfObject": {"Weighed"},
+        "DxfEditRefusal": {"LineweightBeforeDxf2000"},
+    },
+    "v0.5.0": {
+        "AddedObject": {"Reshaped"},
+        "EditOfObject": {"Weighed"},
+        "DxfEditRefusal": {"LineweightBeforeDxf2000"},
+    },
 }
 
 # Structs kept as JSON in container extensions and read without `deny_unknown_fields`: a
