@@ -19,6 +19,7 @@ mod groups;
 mod line_limit;
 mod linetypes;
 mod refusal;
+mod retext;
 mod revisions;
 mod weights;
 
@@ -333,6 +334,11 @@ fn rebinds(
             edits.layered_objects.keys().copied().collect(),
             EditOfObject::Layered,
         ),
+        // And its letters, height, angle and style.
+        (
+            edits.retexted_objects.keys().copied().collect(),
+            EditOfObject::Retexted,
+        ),
     ] {
         for id in ids {
             if let Ok(at) = usize::try_from(id) {
@@ -592,6 +598,10 @@ struct Drawing<'a> {
     linetypes: BTreeMap<String, Vec<f64>>,
     /// The pair `ENDTAB` closing the LTYPE table, with the table's handle.
     linetype_table: Option<(usize, Option<Vec<u8>>)>,
+    /// The names of the text styles of the STYLE table, upper case, and the pair `ENDTAB`
+    /// closing it, with the table's handle.
+    text_styles: BTreeSet<String>,
+    text_style_table: Option<(usize, Option<Vec<u8>>)>,
     /// The pair `ENDSEC` closing the TABLES section.
     tables_end: Option<usize>,
     /// The pair `SECTION` of the BLOCKS or ENTITIES section, whichever comes first.
@@ -700,6 +710,8 @@ impl<'a> Drawing<'a> {
             objects_end: None,
             linetypes: BTreeMap::new(),
             linetype_table: None,
+            text_styles: BTreeSet::new(),
+            text_style_table: None,
             tables_end: None,
             body_start: None,
         };
@@ -753,6 +765,9 @@ impl<'a> Drawing<'a> {
                         ("TABLES", "ENDTAB") if table.0 == "LTYPE" => {
                             drawing.linetype_table = Some((index, table.1.take()));
                         }
+                        ("TABLES", "ENDTAB") if table.0 == "STYLE" => {
+                            drawing.text_style_table = Some((index, table.1.take()));
+                        }
                         ("TABLES", "ENDSEC") => drawing.tables_end = Some(index),
                         _ => {}
                     }
@@ -801,6 +816,9 @@ impl<'a> Drawing<'a> {
                     {
                         pattern.push(length);
                     }
+                }
+                2 if section == "TABLES" && record == "STYLE" => {
+                    drawing.text_styles.insert(name(pair));
                 }
                 2 if section == "TABLES" && record == "LAYER" => {
                     if let Some(name) = decode(value(pair)) {
@@ -1177,7 +1195,9 @@ impl<'a> Drawing<'a> {
             .filter(|members| members.len() >= 2)
             .collect::<Vec<_>>();
         self.groups_written(&groups, &mut handles, &mut objects_edits);
-        objects_edits.extend(self.linetypes_written(edits, &mut handles));
+        let linetypes = self.linetypes_written(edits, &mut handles);
+        let styles = self.text_styles_written(edits, &mut handles);
+        objects_edits.extend(self.tables_written([linetypes, styles]));
         Ok(self.spliced(handles, objects_edits, &removed, replaced, added, blocks))
     }
 

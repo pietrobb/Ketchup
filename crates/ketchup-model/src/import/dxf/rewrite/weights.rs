@@ -34,6 +34,7 @@ impl Drawing<'_> {
             .chain(edits.linetyped_objects.keys())
             .chain(edits.colored_objects.keys())
             .chain(edits.layered_objects.keys())
+            .chain(edits.retexted_objects.keys())
             .filter(|id| **id < read_count && !edits.removed_objects.contains(id))
             .copied()
             .collect::<BTreeSet<_>>();
@@ -54,7 +55,8 @@ impl Drawing<'_> {
     }
 
     /// `entity`, the records of object `object` as written, with the lineweight, linetype,
-    /// color and layer (group 8, which every entity has) `edits` give it, if any.
+    /// color, layer (group 8, which every entity has) and text ([`super::retext`]) `edits`
+    /// give it, if any.
     pub(super) fn styled(
         &self,
         object: u32,
@@ -74,8 +76,12 @@ impl Drawing<'_> {
             Some(layer) => self.with_group(&entity, 8, &self.name(layer), &[])?,
             None => entity,
         };
-        match edits.linetyped_objects.get(&object) {
-            Some(linetype) => self.linetyped(object, &entity, linetype, edits, frame),
+        let entity = match edits.linetyped_objects.get(&object) {
+            Some(linetype) => self.linetyped(object, &entity, linetype, edits, frame)?,
+            None => entity,
+        };
+        match edits.retexted_objects.get(&object) {
+            Some(edit) => self.retexted(object, &entity, edit, frame),
             None => Ok(entity),
         }
     }

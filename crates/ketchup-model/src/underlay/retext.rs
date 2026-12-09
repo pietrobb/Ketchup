@@ -55,10 +55,12 @@ impl TextEdit {
     }
 
     /// Whether a drawing can hold it: letters other than spaces and no control character
-    /// but line breaks, a finite height above zero and a finite angle.
+    /// but line breaks, a finite height above zero and a finite angle. Bold is a font's, so
+    /// one in the font its drawing gives it is not: that may have no bold.
     #[must_use]
     pub fn is_valid(&self) -> bool {
-        !self.text.trim().is_empty()
+        !(self.bold && self.font == TextFont::AsRead)
+            && !self.text.trim().is_empty()
             && !self
                 .text
                 .chars()

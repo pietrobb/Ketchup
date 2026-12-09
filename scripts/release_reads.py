@@ -92,11 +92,12 @@ REVIEWED = {
         # DrawnHatchInDxf12, a filled area drawn so into a DXF 12 drawing (review 2026-11-08
         # §5.3 room areas), and LineweightBeforeDxf2000, a lineweight given in Kečup to an
         # object of a drawing older than DXF 2000 (Peťo 2026-12-08 bod 6), and
-        # LinetypeScaleInDxf12, a linetype scale given so in a DXF 12 drawing (bod 7b).
+        # LinetypeScaleInDxf12, a linetype scale given so in a DXF 12 drawing (bod 7b), and
+        # TextLinesInDxf12, a one-line text given more lines so (bod 10).
         "DxfEditRefusal": {
             "ReadDifferently", "TooLarge", "ChangedInFile", "DeletedInFile", "Several",
             "TextTooLong", "DrawnTextTooLong", "DrawnHatchInDxf12", "LineweightBeforeDxf2000",
-            "LinetypeScaleInDxf12",
+            "LinetypeScaleInDxf12", "TextLinesInDxf12",
         },
         # `format_of` writes a document with a drawn hatch as 109 (review 2026-11-08 §5.3).
         "DrawnShape": {"Hatch"},
@@ -110,6 +111,7 @@ REVIEWED = {
         "DxfEditRefusal": {
             "ChangedInFile", "DeletedInFile", "Several", "TextTooLong", "DrawnTextTooLong",
             "DrawnHatchInDxf12", "LineweightBeforeDxf2000", "LinetypeScaleInDxf12",
+            "TextLinesInDxf12",
         },
         "DrawnShape": {"Hatch"},
         # `format_of` writes a document with a boundary surface as 115, a blend between two
@@ -122,6 +124,7 @@ REVIEWED = {
         "DxfEditRefusal": {
             "ChangedInFile", "DeletedInFile", "Several", "TextTooLong", "DrawnTextTooLong",
             "DrawnHatchInDxf12", "LineweightBeforeDxf2000", "LinetypeScaleInDxf12",
+            "TextLinesInDxf12",
         },
         "DrawnShape": {"Hatch"},
         # `format_of` writes a document with a boundary surface as 115, a blend between two
@@ -138,9 +141,11 @@ REVIEWED = {
         # The edit a refusal of a drawing export names, and the refusals of a lineweight
         # in a drawing older than DXF 2000 and of a linetype scale in a DXF 12 one: a
         # worker's answer, never part of a document (Peťo 2026-12-08 bod 6 and 7b;
-        # Colored and Layered, bod 8).
-        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered"},
-        "DxfEditRefusal": {"LineweightBeforeDxf2000", "LinetypeScaleInDxf12"},
+        # Colored and Layered, bod 8; Retexted, bod 10).
+        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered", "Retexted"},
+        "DxfEditRefusal": {
+            "LineweightBeforeDxf2000", "LinetypeScaleInDxf12", "TextLinesInDxf12",
+        },
         # `format_of` writes a document with a boundary surface as 115, a blend between two
         # surfaces as 118 and a moved control point of a surface as 119.
         "SurfaceBodySpec": {"Boundary", "Blend", "ControlPoint"},
@@ -148,13 +153,17 @@ REVIEWED = {
     },
     "v0.4.0": {
         "AddedObject": {"Reshaped", "Dimension", "Redimensioned"},
-        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered"},
-        "DxfEditRefusal": {"LineweightBeforeDxf2000", "LinetypeScaleInDxf12"},
+        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered", "Retexted"},
+        "DxfEditRefusal": {
+            "LineweightBeforeDxf2000", "LinetypeScaleInDxf12", "TextLinesInDxf12",
+        },
     },
     "v0.5.0": {
         "AddedObject": {"Reshaped", "Dimension", "Redimensioned"},
-        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered"},
-        "DxfEditRefusal": {"LineweightBeforeDxf2000", "LinetypeScaleInDxf12"},
+        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered", "Retexted"},
+        "DxfEditRefusal": {
+            "LineweightBeforeDxf2000", "LinetypeScaleInDxf12", "TextLinesInDxf12",
+        },
     },
 }
 
