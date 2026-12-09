@@ -388,8 +388,18 @@ fn mtext_plain(raw: &str, fonts: &mut Vec<String>) -> String {
                     plain.push(character);
                 }
                 Some('F' | 'f') => {
+                    // `\fArial|b1|i0|c238|p34;`: its family, then whether bold and italic.
                     let font = parameter(&mut chars);
-                    let name = font.split('|').next().unwrap_or_default().to_owned();
+                    let mut flags = font.split('|');
+                    let mut name = flags.next().unwrap_or_default().to_owned();
+                    let flags = flags.collect::<Vec<_>>();
+                    if !name.is_empty() {
+                        for (flag, word) in [("b1", " Bold"), ("i1", " Italic")] {
+                            if flags.contains(&flag) {
+                                name.push_str(word);
+                            }
+                        }
+                    }
                     if !name.is_empty() && !fonts.contains(&name) {
                         fonts.push(name);
                     }

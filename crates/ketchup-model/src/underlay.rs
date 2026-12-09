@@ -884,6 +884,11 @@ impl UnderlayLines {
             if !indices.all(|style| named(*style)) {
                 return Err(UnderlayLinesError::InvalidStyle);
             }
+            for text in &mut texts {
+                if let Some(style) = styles.get(index(text.style)) {
+                    text.face = retext::TextFace::of_font(&style.font);
+                }
+            }
             layers.push(LayerLines {
                 points_mm,
                 ends,
@@ -1125,11 +1130,14 @@ impl UnderlayLinesBuilder {
         self.claim(index, before);
     }
 
-    /// Adds a text of `layer`.
+    /// Adds a text of `layer`, in the face its style's font names.
     pub fn add_text(&mut self, layer: &str, mut text: UnderlayText) {
         let index = self.layer_index(layer);
         let before = self.sizes(index);
         text.style = self.style;
+        if let Some(style) = self.styles.get(self::index(self.style)) {
+            text.face = retext::TextFace::of_font(&style.font);
+        }
         self.layers[index].texts.push(text);
         self.claim(index, before);
     }

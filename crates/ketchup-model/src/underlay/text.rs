@@ -56,8 +56,11 @@ pub struct UnderlayText {
     pub line_pitch_mm: f64,
     /// The index of the style whose color it is drawn in ([`super::UnderlayLines::style`]).
     pub style: u32,
-    /// The face it is drawn in: as its drawing gives it unless changed in Kečup. Set only
-    /// by a [`super::retext::TextEdit`], so never written in the blob of texts as read.
+    /// The face it is drawn in: the one its style's font names ([`TextFace::of_font`],
+    /// given as it is added or read back) unless changed in Kečup by a
+    /// [`super::retext::TextEdit`]; never written in the blob of texts as read.
+    ///
+    /// [`TextFace::of_font`]: super::retext::TextFace::of_font
     pub face: super::retext::TextFace,
 }
 

@@ -32,6 +32,64 @@ pub struct TextFace {
     pub italic: bool,
 }
 
+impl TextFace {
+    /// The face a text whose style names `font` ([`super::LineStyle::font`]: its style's
+    /// font file and family, then `; ` and each font it switches to) is drawn in: the first
+    /// font it switches to that Kečup draws, else its style's; as read for one it does not
+    /// draw. A DWG text set in Arial is drawn in Arial, as one changed to Arial in Kečup
+    /// (capability review 1462).
+    #[must_use]
+    pub fn of_font(font: &str) -> Self {
+        let (style, switched) = font.split_once(';').unwrap_or((font, ""));
+        switched
+            .split(';')
+            .chain(std::iter::once(style))
+            .flat_map(|part| part.split(','))
+            .find_map(Self::of_name)
+            .unwrap_or(Self::AS_READ)
+    }
+
+    /// The face its drawing gives a text, upright and not bold.
+    const AS_READ: Self = Self {
+        font: TextFont::AsRead,
+        bold: false,
+        italic: false,
+    };
+
+    /// The face of one font name or file: `arialbd.ttf`, `Times New Roman Italic`,
+    /// `isocp.shx`.
+    fn of_name(name: &str) -> Option<Self> {
+        let name = name.trim().to_lowercase();
+        let file = name.rsplit(['/', '\\']).next().unwrap_or(&name);
+        let stem = file
+            .strip_suffix(".ttf")
+            .or_else(|| file.strip_suffix(".shx"))
+            .or_else(|| file.strip_suffix(".otf"))
+            .unwrap_or(file);
+        if stem.starts_with("isoc") || stem.contains("3098") {
+            return Some(Self {
+                font: TextFont::Technical,
+                ..Self::AS_READ
+            });
+        }
+        let (font, rest) = [
+            ("arial", TextFont::Sans),
+            ("helvetica", TextFont::Sans),
+            ("liberation sans", TextFont::Sans),
+            ("times", TextFont::Serif),
+            ("liberation serif", TextFont::Serif),
+        ]
+        .into_iter()
+        .find_map(|(family, font)| Some((font, stem.strip_prefix(family)?)))?;
+        let rest = rest.trim();
+        Some(Self {
+            font,
+            bold: rest.contains("bold") || matches!(rest, "bd" | "bi"),
+            italic: rest.contains("italic") || matches!(rest, "i" | "bi"),
+        })
+    }
+}
+
 /// What a text is now: its letters, lines separated by `'\n'`, its height and angle.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TextEdit {
@@ -49,16 +107,17 @@ pub struct TextEdit {
 }
 
 impl TextEdit {
-    /// What `text` draws, in the font its drawing gives it.
+    /// What `text` draws, in the face it is drawn in: as read where Kečup does not draw
+    /// the font its drawing gives it.
     #[must_use]
     pub fn of(text: &UnderlayText) -> Self {
         Self {
             text: text.text.clone(),
             height_mm: text.height_mm,
             rotation_deg: text.rotation_rad.to_degrees(),
-            font: TextFont::AsRead,
-            bold: false,
-            italic: false,
+            font: text.face.font,
+            bold: text.face.bold,
+            italic: text.face.italic,
         }
     }
 
@@ -89,13 +148,21 @@ impl TextEdit {
     }
 
     /// `text` with these letters, height, angle and face; its lines keep their spacing and
-    /// wrapping width per height.
+    /// wrapping width per height. As read keeps the face its drawing gives it, made italic
+    /// if asked.
     fn apply(&self, text: &mut UnderlayText) {
         let scale = self.height_mm / text.height_mm;
-        text.face = TextFace {
-            font: self.font,
-            bold: self.bold,
-            italic: self.italic,
+        text.face = if self.font == TextFont::AsRead {
+            TextFace {
+                italic: text.face.italic || self.italic,
+                ..text.face
+            }
+        } else {
+            TextFace {
+                font: self.font,
+                bold: self.bold,
+                italic: self.italic,
+            }
         };
         text.text.clone_from(&self.text);
         text.height_mm = self.height_mm;

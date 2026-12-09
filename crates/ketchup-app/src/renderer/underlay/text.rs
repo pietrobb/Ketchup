@@ -4,12 +4,14 @@
 //! is, so many texts cost little memory. They are not underlay lines, so nothing snaps to
 //! them.
 //!
-//! A text as its drawing gives it is drawn in egui's own font. One changed in Kečup to Arial
-//! or Times New Roman, bold or italic (Peťo 2026-12-08, bod 10), is drawn in that face as
+//! A text whose drawing sets it in Arial or Times New Roman (its style's font or one its
+//! MTEXT switches to), or one changed so in Kečup, bold or italic (Peťo 2026-12-08, bod 10;
+//! capability review 1462), is drawn in that face as
 //! the system has it (Arial and Times New Roman on Windows and macOS, Liberation Sans and
 //! Serif on Linux); a face the system lacks falls back to the family's regular, then to
-//! egui's font. Italic without an italic face is the upright one slanted; the ISO 3098
-//! technical lettering, bundled by no system, is egui's font until Kečup brings one.
+//! egui's font. Any other font of a drawing is drawn in egui's own font. Italic without an
+//! italic face is the upright one slanted; the ISO 3098 technical lettering, bundled by no
+//! system, is egui's font until Kečup brings one.
 
 use ab_glyph::{Font as _, FontArc, GlyphId, OutlineCurve};
 use eframe::egui::{FontDefinitions, FontFamily};
@@ -531,6 +533,44 @@ mod tests {
             let face = |font, bold, italic| face_index(TextFace { font, bold, italic });
             assert_eq!(face(TextFont::Sans, false, false), (1, false));
             assert_eq!(face(TextFont::Serif, true, true), (8, false));
+        }
+    }
+
+    /// Capability review 1462: a TEXT and an MTEXT its drawing sets in Arial are drawn in the
+    /// face of a text changed to Arial in Kečup, not in egui's.
+    #[test]
+    fn a_text_its_drawing_sets_in_arial_is_drawn_as_one_changed_to_arial() {
+        use ketchup_model::import::{DxfImportOptions, read_dxf_underlay};
+        let source = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n4\n\
+             0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nSTYLE\n70\n1\n\
+             0\nSTYLE\n2\nARIAL_2.5\n70\n0\n40\n0\n41\n1\n50\n0\n71\n0\n42\n2.5\n3\narial.ttf\n\
+             4\n\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n\
+             0\nTEXT\n8\nwalls\n10\n0\n20\n0\n40\n10\n1\nTEPELNÁ\n7\nARIAL_2.5\n\
+             0\nMTEXT\n8\nwalls\n10\n0\n20\n50\n40\n10\n71\n7\n1\n\\fArial|b0|i0;TEPELNÁ\n\
+             0\nENDSEC\n0\nEOF\n";
+        let read = read_dxf_underlay(source.as_bytes(), DxfImportOptions::new(None))
+            .unwrap()
+            .lines;
+        let glyphs = |text: &UnderlayText| {
+            let mut glyphs = Vec::new();
+            lay_out(text, &mut |letter| glyphs.push(letter.glyph));
+            glyphs
+        };
+        let texts = read.layers()[0].texts();
+        assert_eq!(texts.len(), 2);
+        for text in texts {
+            let mut changed = UnderlayText::new(text.text.clone(), text.anchor_mm, 10.0);
+            changed.face = TextFace {
+                font: TextFont::Sans,
+                bold: false,
+                italic: false,
+            };
+            let drawn = glyphs(text);
+            assert_eq!(drawn, glyphs(&changed), "{}", text.text);
+            assert_eq!(
+                drawn.iter().all(|glyph| glyph.face != 0),
+                has_system_face(changed.face)
+            );
         }
     }
 

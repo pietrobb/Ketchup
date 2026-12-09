@@ -12,7 +12,9 @@ use ketchup_model::underlay::edits::{
     UnderlayObjectError, plan_underlay_drawing, plan_underlay_edit_discard,
     plan_underlay_object_transform,
 };
-use ketchup_model::underlay::retext::{TextEdit, TextFont, plan_underlay_text_edit, text_edit_of};
+use ketchup_model::underlay::retext::{
+    TextEdit, TextFace, TextFont, plan_underlay_text_edit, text_edit_of,
+};
 use ketchup_model::underlay::text::UnderlayText;
 use ketchup_model::underlay::{UnderlayId, UnderlayLines, plan_underlay};
 
@@ -392,6 +394,15 @@ fn changed_texts_are_written_back_in_their_fonts_and_read_again() {
     assert_eq!(one.text, "Kupelna");
     assert!(close(one.height_mm, 25.0));
     assert!(close(one.rotation_rad, std::f64::consts::FRAC_PI_2));
+    // Its style's font is Arial bold, so it is drawn so (capability review 1462).
+    assert_eq!(
+        one.face,
+        TextFace {
+            font: TextFont::Sans,
+            bold: true,
+            italic: false
+        }
+    );
     let two = text_of(0x31);
     assert_eq!(two.text, "WC\nsprcha");
     assert_eq!(two.anchor_mm, [0.0, 40.0]);
@@ -400,6 +411,7 @@ fn changed_texts_are_written_back_in_their_fonts_and_read_again() {
     assert!(close(mtext.height_mm, 7.0));
     assert!(close(mtext.rotation_rad, 30f64.to_radians()));
     assert_eq!(mtext.fit, ketchup_model::underlay::text::TextFit::None);
+    assert_eq!(mtext.face.font, TextFont::Technical);
 
     // Written again with no change, the styles added are the drawing's: none is added twice.
     let twice = trimmed(
@@ -410,6 +422,94 @@ fn changed_texts_are_written_back_in_their_fonts_and_read_again() {
         .unwrap(),
     );
     assert_eq!(twice.matches("2\nKECUP_ARIAL_BOLD\n").count(), 1, "{twice}");
+}
+
+/// Capability review 1462: a text its drawing sets in Arial (Peťo's Revit DWG) is drawn in
+/// Arial, as one changed to Arial in Kečup, and its Text card says Arial; bold and italic
+/// of an MTEXT's font are kept; a font Kečup does not draw stays as read.
+#[test]
+fn texts_of_a_drawing_in_arial_or_times_are_drawn_in_that_face() {
+    let source = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$HANDSEED\n5\n100\n\
+         9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+         0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nSTYLE\n5\n3\n100\nAcDbSymbolTable\n70\n2\n\
+         0\nSTYLE\n5\n11\n330\n3\n100\nAcDbSymbolTableRecord\n100\nAcDbTextStyleTableRecord\n\
+         2\nStandard\n70\n0\n40\n0\n41\n1\n50\n0\n71\n0\n42\n2.5\n3\ntxt\n4\n\n\
+         0\nSTYLE\n5\n12\n330\n3\n100\nAcDbSymbolTableRecord\n100\nAcDbTextStyleTableRecord\n\
+         2\nARIAL_2.5\n70\n0\n40\n0\n41\n1\n50\n0\n71\n0\n42\n2.5\n3\narial.ttf\n4\n\n\
+         0\nENDTAB\n0\nENDSEC\n\
+         0\nSECTION\n2\nENTITIES\n\
+         0\nTEXT\n5\n30\n100\nAcDbEntity\n8\nwalls\n100\nAcDbText\n10\n0\n20\n80\n40\n10\n\
+         1\nWC\n7\nARIAL_2.5\n100\nAcDbText\n\
+         0\nTEXT\n5\n31\n100\nAcDbEntity\n8\nwalls\n100\nAcDbText\n10\n0\n20\n40\n40\n10\n\
+         1\nLine\n100\nAcDbText\n\
+         0\nMTEXT\n5\n40\n100\nAcDbEntity\n8\nwalls\n100\nAcDbMText\n10\n200\n20\n0\n30\n0\n\
+         40\n5\n71\n1\n72\n1\n1\n\\fArial|b1|i0|c238|p34;TEPELNÁ IZOLÁCIA\n\
+         0\nMTEXT\n5\n41\n100\nAcDbEntity\n8\nwalls\n100\nAcDbMText\n10\n200\n20\n50\n30\n0\n\
+         40\n5\n71\n1\n72\n1\n1\n{\\fTimes New Roman|b0|i1|c238|p18;Rez A}\n\
+         0\nENDSEC\n0\nEOF\n";
+    let read = read_dxf_underlay(source.as_bytes(), DxfImportOptions::new(None))
+        .unwrap()
+        .lines;
+    let face_of = |lines: &UnderlayLines, handle| {
+        let [text] = texts_of(lines, id_of(lines, handle)).try_into().unwrap();
+        text.face
+    };
+    let face = |font, bold, italic| TextFace { font, bold, italic };
+    let expected = [
+        (0x30, face(TextFont::Sans, false, false)),
+        (0x31, face(TextFont::AsRead, false, false)),
+        (0x40, face(TextFont::Sans, true, false)),
+        (0x41, face(TextFont::Serif, false, true)),
+    ];
+    // Saved and opened again, the lines are read back so.
+    let reopened = UnderlayLines::decode(&read.encode(), read.layers().len()).unwrap();
+    for (handle, expected) in expected {
+        assert_eq!(face_of(&read, handle), expected, "{handle:x}");
+        assert_eq!(face_of(&reopened, handle), expected, "{handle:x}");
+    }
+
+    // Its Text card says Arial, so Arial given to it changes nothing of how it looks.
+    let text = id_of(&read, 0x30);
+    let as_read = text_edit_of(&read, &Default::default(), text).unwrap();
+    assert_eq!((as_read.font, as_read.bold), (TextFont::Sans, false));
+    let (mut document, id) = document_of(&read);
+    let drawn = |document: &DocumentStore| {
+        let underlay = document.current().underlay(id).unwrap().clone();
+        read.clone().edited(&underlay.edits, &underlay.layers)
+    };
+    for edit in [
+        as_read.clone(),
+        TextEdit {
+            font: TextFont::AsRead,
+            ..as_read.clone()
+        },
+    ] {
+        let batch = plan_underlay_text_edit(&document.current(), id, &drawn(&document), text, edit)
+            .unwrap();
+        document.apply_batch(&batch).unwrap();
+        assert_eq!(
+            face_of(&drawn(&document), 0x30),
+            face(TextFont::Sans, false, false)
+        );
+    }
+    // Italic as read is its Arial leaning.
+    let batch = plan_underlay_text_edit(
+        &document.current(),
+        id,
+        &drawn(&document),
+        text,
+        TextEdit {
+            font: TextFont::AsRead,
+            italic: true,
+            ..as_read
+        },
+    )
+    .unwrap();
+    document.apply_batch(&batch).unwrap();
+    assert_eq!(
+        face_of(&drawn(&document), 0x30),
+        face(TextFont::Sans, false, true)
+    );
 }
 
 #[test]
