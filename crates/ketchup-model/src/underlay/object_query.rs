@@ -12,6 +12,8 @@ use super::UnderlayLines;
 use super::objects::{ObjectDetail, ObjectPart, UnderlayObject};
 use super::text::UnderlayText;
 
+mod window;
+
 /// The children and bounds of every object of an underlay's lines, worked out once.
 pub struct ObjectIndex<'a> {
     lines: &'a UnderlayLines,
@@ -135,11 +137,20 @@ impl<'a> ObjectIndex<'a> {
     /// The polylines it draws itself: each run of points of one polyline in its parts.
     #[must_use]
     pub fn own_polylines(&self, id: u32) -> Vec<&'a [[f64; 2]]> {
+        self.own_polylines_on(id, |_| true)
+    }
+
+    /// The polylines it draws itself on layers `keep` keeps.
+    fn own_polylines_on(&self, id: u32, keep: impl Fn(usize) -> bool) -> Vec<&'a [[f64; 2]]> {
         let Some(object) = self.object(id) else {
             return Vec::new();
         };
         let mut runs = Vec::new();
-        for part in &object.parts {
+        for part in object
+            .parts
+            .iter()
+            .filter(|part| keep(as_index(part.layer)))
+        {
             let Some(layer) = self.lines.layers().get(as_index(part.layer)) else {
                 continue;
             };

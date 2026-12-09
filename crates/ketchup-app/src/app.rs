@@ -159,6 +159,9 @@ pub(crate) mod underlay_transform;
 #[path = "app/underlay_transform_tests.rs"]
 mod underlay_transform_tests;
 mod underlay_view;
+#[cfg(test)]
+#[path = "app/underlay_window_tests.rs"]
+mod underlay_window_tests;
 mod view_context_menu;
 mod view_drag;
 mod viewer_export;

@@ -59,6 +59,19 @@ impl SelectionState {
         selected.objects.insert(object);
     }
 
+    /// Picks `objects` in the selected underlay; `toggle` takes away each of them that
+    /// was picked already and adds the rest, as Shift with a click does one by one.
+    pub(crate) fn pick_underlay_objects(&mut self, objects: &[u32], toggle: bool) {
+        let Some(selected) = self.underlay.as_mut() else {
+            return;
+        };
+        for object in objects {
+            if !(toggle && selected.objects.remove(object)) {
+                selected.objects.insert(*object);
+            }
+        }
+    }
+
     /// Keeps picked only the objects `keep` holds.
     pub(crate) fn retain_underlay_objects(&mut self, keep: impl Fn(u32) -> bool) {
         if let Some(selected) = self.underlay.as_mut() {
