@@ -13,6 +13,7 @@
 
 pub mod colors;
 pub mod drawn;
+pub mod drawn_style;
 pub mod edited_size;
 pub mod edits;
 pub mod fill;

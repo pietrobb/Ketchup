@@ -7,9 +7,10 @@
 use super::underlay_edit::{FindRegions, FollowedChange, UnderlayEditError};
 use crate::*;
 use ketchup_model::underlay::colors::{OFFERED_INDEXES, ObjectColor, plan_underlay_color};
+use ketchup_model::underlay::drawn_style::drawn_style;
 use ketchup_model::underlay::layering::plan_underlay_layer;
 use ketchup_model::underlay::linetypes::{
-    BY_LAYER as LINETYPE_BY_LAYER, CONTINUOUS, GivenLinetype,
+    BY_LAYER as LINETYPE_BY_LAYER, CONTINUOUS, GivenLinetype, Linetype, standard_linetypes,
 };
 use ketchup_model::underlay::object_query::ObjectIndex;
 use ketchup_model::underlay::weights::{BY_LAYER, OFFERED_HMM};
@@ -34,7 +35,8 @@ impl<T: PartialEq> Shared<T> {
 }
 
 /// What the card shows of the objects picked. A color, linetype or lineweight `None` is
-/// the one the object was read or drawn with.
+/// the one the object was read with where it draws no polyline itself, or a pattern no
+/// linetype known draws.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PickedProperties {
     pub(crate) count: usize,
@@ -49,32 +51,49 @@ pub(crate) struct PickedProperties {
 }
 
 /// The properties of objects `ids` of `underlay`, whose lines as drawn now are `lines`;
-/// `None` when none of them is there.
+/// `None` when none of them is there. One not changed in Kečup tells how it is drawn, a
+/// pattern by the drawing's linetypes, AutoCAD's standard ones or those of `library`.
 pub(crate) fn picked_properties(
     underlay: &Underlay,
     lines: &UnderlayLines,
     ids: &[u32],
+    library: &[(String, Linetype)],
 ) -> Option<PickedProperties> {
     let index = ObjectIndex::new(lines);
     let present = (ids.iter())
         .filter_map(|id| Some((*id, index.object(*id)?)))
         .collect::<Vec<_>>();
     let edits = &underlay.edits;
+    let standard = standard_linetypes();
+    let drawn = (present.iter())
+        .map(|(id, _)| {
+            let known = (edits.linetypes.iter())
+                .map(|(name, linetype)| (name.as_str(), linetype))
+                .chain(standard.iter().map(|(name, linetype)| (*name, linetype)))
+                .chain(
+                    library
+                        .iter()
+                        .map(|(name, linetype)| (name.as_str(), linetype)),
+                );
+            drawn_style(lines, &index, *id, known)
+        })
+        .collect::<Vec<_>>();
     let layer = Shared::of(
         (present.iter()).map(|(_, object)| lines.objects().layer_name(object).to_owned()),
     )?;
-    let color = Shared::of(
-        present
-            .iter()
-            .map(|(id, _)| edits.colored_objects.get(id).copied()),
-    )?;
-    let linetype =
-        Shared::of((present.iter()).map(|(id, _)| edits.linetyped_objects.get(id)?.name.clone()))?;
-    let weight = Shared::of(
-        present
-            .iter()
-            .map(|(id, _)| edits.weighted_objects.get(id).copied()),
-    )?;
+    let color = Shared::of(present.iter().zip(&drawn).map(|((id, _), drawn)| {
+        (edits.colored_objects.get(id).copied()).or_else(|| Some(drawn.as_ref()?.color))
+    }))?;
+    let linetype = Shared::of(present.iter().zip(&drawn).map(|((id, _), drawn)| {
+        (edits
+            .linetyped_objects
+            .get(id)
+            .and_then(|given| given.name.clone()))
+        .or_else(|| drawn.as_ref()?.linetype.clone())
+    }))?;
+    let weight = Shared::of(present.iter().zip(&drawn).map(|((id, _), drawn)| {
+        (edits.weighted_objects.get(id).copied()).or_else(|| Some(drawn.as_ref()?.weight))
+    }))?;
     let scale = underlay.scale();
     let mut length_mm = 0.0;
     let mut area_mm2 = None::<f64>;
@@ -126,7 +145,7 @@ impl KetchupApp {
         let snapshot = self.document.current();
         let found = snapshot.underlay(underlay)?;
         let lines = self.cached_underlay_lines(found)?;
-        picked_properties(found, &lines, &ids)
+        picked_properties(found, &lines, &ids, &self.window.styles.linetypes)
     }
 
     /// The right-click menu's Properties: opens the dock, whose top shows them.

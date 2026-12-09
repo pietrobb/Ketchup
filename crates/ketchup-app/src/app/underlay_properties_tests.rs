@@ -159,6 +159,80 @@ fn the_properties_card_shows_and_changes_what_is_picked_in_a_drawing_one_undo_st
     );
 }
 
+/// A red dashed line of 0.50 mm on walls, a line ByLayer on slabs, blue and 0.35 mm, and
+/// one across, with the linetype and layer the drawing's tables define (capability review
+/// run 1450).
+const STYLED_LINES: &str = concat!(
+    "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n",
+    "0\nSECTION\n2\nTABLES\n",
+    "0\nTABLE\n2\nLTYPE\n0\nLTYPE\n2\nDASHED\n73\n2\n49\n12.7\n49\n-6.35\n0\nENDTAB\n",
+    "0\nTABLE\n2\nLAYER\n0\nLAYER\n2\nslabs\n62\n5\n370\n35\n0\nENDTAB\n",
+    "0\nENDSEC\n",
+    "0\nSECTION\n2\nENTITIES\n",
+    "0\nLINE\n5\n40\n8\nwalls\n62\n1\n6\nDASHED\n370\n50\n",
+    "10\n300\n20\n0\n11\n400\n21\n0\n",
+    "0\nLINE\n5\n41\n8\nslabs\n10\n300\n20\n100\n11\n400\n21\n100\n",
+    // Across the points the shell brings into view.
+    "0\nLINE\n5\n42\n8\nframe\n10\n0\n20\n-180\n11\n300\n21\n300\n",
+    "0\nENDSEC\n0\nEOF\n",
+);
+
+/// Before any change, the card tells the color, linetype and lineweight a line of the
+/// drawing is drawn with: its own, or its layer's where it has them ByLayer.
+#[test]
+fn the_properties_card_tells_how_a_line_not_changed_is_drawn() {
+    let app = KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false);
+    let mut harness = shell_of(super::underlay_snapping_tests::imported_dxf_into(
+        app,
+        STYLED_LINES,
+    ));
+    let shown = |harness: &Harness<'_, KetchupApp>, list: &str| {
+        let list = harness.state().catalog.text(list);
+        harness
+            .get_by_role_and_label(Role::ComboBox, &list)
+            .value()
+            .unwrap_or_default()
+    };
+    let cases = [
+        (0x40, 0.0, 1, "linetype-dashed", 50),
+        (0x41, 100.0, 5, "linetype-continuous", 35),
+    ];
+    for (handle, y, aci, linetype, weight) in cases {
+        harness.state_mut().selection.clear();
+        click(&mut harness, Vec3::new(350.0, y, 0.0));
+        settle(&mut harness);
+        let picked: Vec<u32> = (harness.state().selection.underlay_objects().iter())
+            .copied()
+            .collect();
+        assert_eq!(picked, [id_of(harness.state(), handle)], "{handle:x}");
+        let properties = harness.state().picked_underlay_properties().unwrap();
+        assert_eq!(properties.count, 1, "{handle:x}");
+        assert_eq!(
+            properties.color,
+            super::underlay_properties::Shared::One(Some(ObjectColor::Index(aci))),
+            "{handle:x}"
+        );
+        assert_eq!(
+            properties.weight,
+            super::underlay_properties::Shared::One(Some(weight))
+        );
+        let state = harness.state();
+        let expected = [
+            (
+                "properties-color",
+                state.catalog.text(&format!("color-index-{aci}")),
+            ),
+            ("properties-linetype", state.catalog.text(linetype)),
+            ("properties-lineweight", state.lineweight_label(weight)),
+        ];
+        for (list, value) in expected {
+            assert_eq!(shown(&harness, list), value, "{handle:x} {list}");
+        }
+    }
+    let snapshot = harness.state().document.current();
+    assert!(snapshot.underlays().next().unwrap().edits.is_empty());
+}
+
 /// The right-click menu's Properties opens the folded dock, whose top shows them.
 #[test]
 fn the_right_click_menu_opens_the_folded_dock_to_the_properties() {

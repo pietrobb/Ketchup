@@ -1,24 +1,18 @@
 //! The brush (Štetec, Peťo 2026-12-08, bod 16): objects of an underlay's drawing take the
 //! layer, color, linetype and lineweight of one of its objects, the source, as the
 //! Properties card shows them. A color, linetype or lineweight the source has as it was
-//! read is the target's as it was read again. An insert or dimension keeps its layer, and
-//! only a line, arc, circle or polyline takes a color, linetype or lineweight here.
+//! read is given as it is drawn ([`super::drawn_style`]) to a target drawn otherwise; a
+//! pattern no linetype known draws is not given. An insert or dimension keeps its layer,
+//! and only a line, arc, circle or polyline takes a color, linetype or lineweight here.
 
-use std::collections::BTreeMap;
-
+use super::drawn_style::drawn_style;
 use super::edits::{UnderlayObjectError, top_level, with_edits};
 use super::layering::takes_layer;
-use super::weights::takes_lineweight;
+use super::linetypes::{ObjectLinetype, standard_linetypes};
+use super::object_query::ObjectIndex;
+use super::weights::{is_lineweight, takes_lineweight};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
-
-/// `value` given to `id` in `given`, or what it was read with for `None`.
-fn give<T>(given: &mut BTreeMap<u32, T>, id: u32, value: Option<T>) {
-    match value {
-        Some(value) => given.insert(id, value),
-        None => given.remove(&id),
-    };
-}
 
 /// One batch, so one Undo step, that gives the top-level objects `targets` of the drawing
 /// of underlay `id`, whose lines as drawn now are `lines`, the layer, color, linetype and
@@ -47,27 +41,58 @@ pub fn plan_underlay_match(
     let styled = takes_lineweight(from);
     let before = &underlay.edits;
     let mut edits = before.clone();
+    let index = ObjectIndex::new(lines);
+    let standard = standard_linetypes();
+    let drawn = |id: u32| {
+        let known = (before.linetypes.iter())
+            .map(|(name, linetype)| (name.as_str(), linetype))
+            .chain(standard.iter().map(|(name, linetype)| (*name, linetype)));
+        drawn_style(lines, &index, id, known)
+    };
+    let source_drawn = drawn(source);
     for target in targets.iter().copied().filter(|target| *target != source) {
         let object = top_level(objects, target)?;
         if layered && takes_layer(object) && lines.objects().layer_name(object) != layer {
             edits.layered_objects.insert(target, layer.to_owned());
         }
-        if styled && takes_lineweight(object) {
-            give(
-                &mut edits.colored_objects,
-                target,
-                before.colored_objects.get(&source).copied(),
-            );
-            give(
-                &mut edits.weighted_objects,
-                target,
-                before.weighted_objects.get(&source).copied(),
-            );
-            give(
-                &mut edits.linetyped_objects,
-                target,
-                before.linetyped_objects.get(&source).cloned(),
-            );
+        if !(styled && takes_lineweight(object)) {
+            continue;
+        }
+        // What the source was given in Kečup, else what it is drawn with where the target
+        // is drawn otherwise.
+        let target_drawn = drawn(target);
+        let target_drawn = target_drawn.as_ref();
+        if let Some(color) = before.colored_objects.get(&source) {
+            edits.colored_objects.insert(target, *color);
+        } else if let Some(drawn) = &source_drawn
+            && target_drawn.map(|target| target.color) != Some(drawn.color)
+        {
+            edits.colored_objects.insert(target, drawn.color);
+        }
+        if let Some(weight) = before.weighted_objects.get(&source) {
+            edits.weighted_objects.insert(target, *weight);
+        } else if let Some(drawn) = &source_drawn
+            && is_lineweight(drawn.weight)
+            && target_drawn.map(|target| target.weight) != Some(drawn.weight)
+        {
+            edits.weighted_objects.insert(target, drawn.weight);
+        }
+        if let Some(linetype) = before.linetyped_objects.get(&source) {
+            edits.linetyped_objects.insert(target, linetype.clone());
+        } else if let Some(name) = (source_drawn.as_ref())
+            .and_then(|drawn| drawn.linetype.clone())
+            .filter(|name| target_drawn.and_then(|target| target.linetype.as_ref()) != Some(name))
+        {
+            if let Some((_, definition)) = (standard.iter())
+                .find(|(standard, _)| *standard == name && !before.linetypes.contains_key(&name))
+            {
+                edits.linetypes.insert(name.clone(), definition.clone());
+            }
+            let linetype = ObjectLinetype {
+                name: Some(name),
+                scale: 1.0,
+            };
+            edits.linetyped_objects.insert(target, linetype);
         }
     }
     if edits == *before {

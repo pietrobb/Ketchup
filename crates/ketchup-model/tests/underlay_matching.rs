@@ -147,7 +147,8 @@ fn the_brush_gives_objects_the_source_s_layer_color_linetype_and_lineweight() {
         UnderlayObjectError::NothingToMatch
     );
 
-    // Undone, the line is as read; as the source, it gives the door what that was read with.
+    // Undone, the line is as read; as the source, it gives the door how it is drawn: the
+    // foreground, continuous, at the default 0.25 mm.
     document.undo().unwrap();
     assert!(
         !document
@@ -166,7 +167,81 @@ fn the_brush_gives_objects_the_source_s_layer_color_linetype_and_lineweight() {
         edits.layered_objects.get(&door).map(String::as_str),
         Some("walls")
     );
-    assert!(!edits.colored_objects.contains_key(&door));
-    assert!(!edits.weighted_objects.contains_key(&door));
-    assert!(!edits.linetyped_objects.contains_key(&door));
+    assert_eq!(
+        edits.colored_objects.get(&door),
+        Some(&ObjectColor::Index(7))
+    );
+    assert_eq!(edits.weighted_objects.get(&door), Some(&25));
+    assert_eq!(
+        edits.linetyped_objects.get(&door),
+        Some(&ObjectLinetype {
+            name: Some("CONTINUOUS".to_owned()),
+            scale: 1.0
+        })
+    );
+}
+
+/// A red dashed line of 0.50 mm and a plain line, DXF 2004 with its tables.
+const STYLED: &str = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1018\n9\n$HANDSEED\n5\n100\n\
+     9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+     0\nSECTION\n2\nTABLES\n\
+     0\nTABLE\n2\nLTYPE\n0\nLTYPE\n2\nDASHED\n73\n2\n49\n12.7\n49\n-6.35\n0\nENDTAB\n\
+     0\nENDSEC\n\
+     0\nSECTION\n2\nENTITIES\n\
+     0\nLINE\n5\n10\n100\nAcDbEntity\n8\nwalls\n62\n1\n6\nDASHED\n370\n50\n\
+     100\nAcDbLine\n10\n0\n20\n0\n11\n100\n21\n0\n\
+     0\nLINE\n5\n11\n100\nAcDbEntity\n8\nwalls\n100\nAcDbLine\n10\n0\n20\n50\n11\n100\n21\n50\n\
+     0\nENDSEC\n0\nEOF\n";
+
+/// A source not changed in Kečup gives the color, linetype and lineweight the drawing
+/// gives it, not those the target was read with (capability review run 1450).
+#[test]
+fn the_brush_gives_what_a_source_not_changed_is_drawn_with() {
+    let options = || DxfImportOptions::new(None);
+    let read = read_dxf_underlay(STYLED.as_bytes(), options()).unwrap();
+    let names = read.layers.clone();
+    let read = read.lines;
+    let [red, plain] = [0x10, 0x11].map(|handle| id_of(&read, handle));
+    let mut document = DocumentStore::new();
+    let (batch, id): (_, UnderlayId) = plan_underlay(
+        &document.current(),
+        "plan",
+        &names,
+        &[],
+        sha256_bytes(&read.encode()),
+        [0.0, 0.0],
+        None,
+    )
+    .unwrap();
+    document.apply_batch(&batch).unwrap();
+    let batch = plan_underlay_match(&document.current(), id, &read, red, &[plain]).unwrap();
+    document.apply_batch(&batch).unwrap();
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    assert_eq!(
+        edits.colored_objects.get(&plain),
+        Some(&ObjectColor::Index(1))
+    );
+    assert_eq!(edits.weighted_objects.get(&plain), Some(&50));
+    assert_eq!(
+        edits.linetyped_objects.get(&plain),
+        Some(&ObjectLinetype {
+            name: Some("DASHED".to_owned()),
+            scale: 1.0
+        })
+    );
+    let written = write_edited_dxf(STYLED.as_bytes(), options(), &read, &edits)
+        .unwrap()
+        .dxf;
+    let line = entity(&written, "11");
+    for group in ["62=1", "370=50", "6=DASHED"] {
+        assert!(line.lines().any(|kept| kept == group), "{group}: {line}");
+    }
+    // Drawn so now, it is given nothing more.
+    let drawn = read
+        .clone()
+        .edited(&edits, &document.current().underlay(id).unwrap().layers);
+    assert_eq!(
+        plan_underlay_match(&document.current(), id, &drawn, red, &[plain]).unwrap_err(),
+        UnderlayObjectError::NothingToMatch
+    );
 }
