@@ -12,6 +12,7 @@ use std::io::Cursor;
 use std::ops::Range;
 
 mod compare;
+mod dimension;
 mod draw_order;
 mod drawn;
 mod groups;
@@ -22,6 +23,7 @@ mod revisions;
 mod weights;
 
 pub use compare::Difference;
+use dimension::DimensionHead;
 use line_limit::{escaped_beyond_ascii, within_line_limit};
 pub use refusal::{DxfEditRefusal, EditOfObject, EditedDxfError, TextWritten};
 pub use revisions::{
@@ -301,10 +303,12 @@ fn rebinds(
             edits.moved_objects.keys().copied().collect(),
             EditOfObject::Moved,
         ),
-        // A polyline whose corners were moved is reshaped as a stretched line is.
+        // A polyline whose corners were moved is reshaped as a stretched line is, and so is
+        // a dimension drawn anew.
         (
             (edits.stretched_objects.keys())
                 .chain(edits.reshaped_objects.keys())
+                .chain(edits.redimensioned_objects.keys())
                 .copied()
                 .collect(),
             EditOfObject::Stretched,
@@ -1063,7 +1067,8 @@ impl<'a> Drawing<'a> {
             .filter_map(|index| hex(self.value(index)))
             .collect();
         // Where each moved entity went, by handle; a stretch reshapes it, so it goes apart
-        // from everything (review 2026-10-31 CD-80).
+        // from everything (review 2026-10-31 CD-80), as a dimension drawn anew goes apart
+        // from what it measured.
         let mut moves = Moves::new();
         let moved = edits
             .moved_objects
@@ -1071,6 +1076,7 @@ impl<'a> Drawing<'a> {
             .map(|(object, map)| (object, Some(*map)));
         let stretched = (edits.stretched_objects.keys())
             .chain(edits.reshaped_objects.keys())
+            .chain(edits.redimensioned_objects.keys())
             .map(|object| (object, None));
         for (&object, map) in moved.chain(stretched) {
             if !edits.removed_objects.contains(&object)
@@ -1138,6 +1144,21 @@ impl<'a> Drawing<'a> {
             };
             let mapped = self.mapped(object, entity, &map, false, &mut handles, &mut blocks)?;
             replaced[entity] = Some(Some(mapped));
+        }
+        // A dimension drawn anew keeps its entity, with new points, value and block.
+        for (&object, dimension) in &edits.redimensioned_objects {
+            if edits.removed_objects.contains(&object) {
+                continue;
+            }
+            let entity = entity_of(object)?;
+            let head = DimensionHead::Of {
+                entity,
+                copy: false,
+                removed: &names_dropped(&self.entities[entity]),
+            };
+            let written =
+                self.dimension_entity(object, dimension, &head, frame, &mut handles, &mut blocks)?;
+            replaced[entity] = Some(Some(written));
         }
         self.style_read(edits, frame, read_count, &entity_of, &mut replaced)?;
         let added = self.added_objects(&read, edits, frame, &removed, &mut handles, &mut blocks)?;
@@ -1235,8 +1256,21 @@ impl<'a> Drawing<'a> {
                         added.over.extend(drawn);
                     }
                 }
-                AddedObject::Dimension { .. } | AddedObject::Redimensioned { .. } => {
-                    todo!("dimensions are written in step 3 of #3058")
+                AddedObject::Dimension { layer, dimension } => {
+                    let head = DimensionHead::New(layer);
+                    let written =
+                        self.dimension_entity(first, dimension, &head, frame, handles, blocks)?;
+                    added.over.extend(weigh(written)?);
+                }
+                AddedObject::Redimensioned { of, dimension } => {
+                    let head = DimensionHead::Of {
+                        entity: self.entity_of(read, *of)?,
+                        copy: true,
+                        removed,
+                    };
+                    let written =
+                        self.dimension_entity(*of, dimension, &head, frame, handles, blocks)?;
+                    added.over.extend(weigh(written)?);
                 }
             }
         }
@@ -1742,21 +1776,7 @@ impl<'a> Drawing<'a> {
         blocks.next_dimension = blocks.next_dimension.saturating_add(1);
         let old_owner = block.owner.as_deref().and_then(hex);
         // Its block record, in the drawings that have them.
-        let new_owner = match &self.block_records {
-            Some(_) if self.subclassed => take_handle(handles),
-            _ => None,
-        };
-        if let (Some(handle), Some((_, table))) = (new_owner, &self.block_records) {
-            let out = &mut blocks.records;
-            self.push_pair(out, 0, b"BLOCK_RECORD");
-            self.push_pair(out, 5, format!("{handle:X}").as_bytes());
-            if let Some(table) = table {
-                self.push_pair(out, 330, table);
-            }
-            self.push_pair(out, 100, b"AcDbSymbolTableRecord");
-            self.push_pair(out, 100, b"AcDbBlockTableRecord");
-            self.push_pair(out, 2, name.as_bytes());
-        }
+        let new_owner = self.block_record(&name, handles, blocks);
         let copy = |handles: &mut Option<u64>| Some((take_handle(handles), new_owner, old_owner));
         // The BLOCK, named anew, its base point turned as the clone point (group 12) of
         // the dimension is, while its entities are mapped whole: what the block draws

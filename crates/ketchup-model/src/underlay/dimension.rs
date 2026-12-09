@@ -10,6 +10,8 @@
 //! points measured move freely (along the line the dimension grows, across it the extension
 //! lines lengthen); the text moves only along the line.
 
+use ketchup_geometry::linalg::{dot2 as dot, sub2 as sub};
+
 use super::drawn::AddedObject;
 use super::edits::{UnderlayObjectError, top_level, with_edits};
 use super::objects::{Affine, ObjectDetail, apply};
@@ -159,16 +161,8 @@ fn add(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
     [a[0] + b[0], a[1] + b[1]]
 }
 
-fn sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
-    [a[0] - b[0], a[1] - b[1]]
-}
-
 fn scaled(a: [f64; 2], by: f64) -> [f64; 2] {
     [a[0] * by, a[1] * by]
-}
-
-fn dot(a: [f64; 2], b: [f64; 2]) -> f64 {
-    a[0] * b[0] + a[1] * b[1]
 }
 
 impl LinearDimension {

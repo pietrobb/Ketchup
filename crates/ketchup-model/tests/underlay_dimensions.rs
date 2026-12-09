@@ -3,14 +3,14 @@
 
 use ketchup_model::document::DocumentStore;
 use ketchup_model::graph::sha256_bytes;
-use ketchup_model::import::{DxfImportOptions, read_dxf_underlay};
+use ketchup_model::import::{DxfImportOptions, read_dxf_underlay, write_edited_dxf};
 use ketchup_model::persistence;
 use ketchup_model::underlay::dimension::{
     DimensionGrip, DimensionMark, DimensionStyle, DimensionTextPlace, LinearDimension,
     plan_underlay_dimension, plan_underlay_dimension_edit,
 };
 use ketchup_model::underlay::drawn::AddedObject;
-use ketchup_model::underlay::edits::UnderlayObjectError;
+use ketchup_model::underlay::edits::{UnderlayEdits, UnderlayObjectError};
 use ketchup_model::underlay::objects::ObjectDetail;
 use ketchup_model::underlay::text::{TextHorizontal, TextVertical};
 use ketchup_model::underlay::{UnderlayId, UnderlayLines, plan_underlay};
@@ -285,7 +285,12 @@ const DIMENSIONED: &str = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$IN
 
 /// The drawing's lines, the names of their layers and the dimension's id.
 fn read_dimensioned() -> (UnderlayLines, Vec<String>, u32) {
-    let read = read_dxf_underlay(DIMENSIONED.as_bytes(), DxfImportOptions::new(None)).unwrap();
+    read_dimension_of(DIMENSIONED)
+}
+
+/// The lines of drawing `source`, the names of their layers and the id of its dimension 40.
+fn read_dimension_of(source: &str) -> (UnderlayLines, Vec<String>, u32) {
+    let read = read_dxf_underlay(source.as_bytes(), DxfImportOptions::new(None)).unwrap();
     let index = (read.lines.objects().objects.iter())
         .position(|object| object.parent.is_none() && object.handle == 0x40)
         .unwrap();
@@ -492,4 +497,240 @@ fn a_dimension_drawn_in_kecup_is_an_object_kept_in_the_document_as_format_130() 
     let file = persistence::save_container(&document.current(), &container).unwrap();
     let opened = persistence::load(&file).unwrap();
     assert_eq!(opened.snapshot().underlay(id).unwrap().edits, edits);
+}
+
+/// The same wall and dimension as AutoCAD 2000 writes them: subclass markers, owners, a
+/// handle seed, the block records and the dimension style `Standard`.
+const DIMENSIONED_2000: &str = concat!(
+    "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n4\n",
+    "9\n$HANDSEED\n5\n200\n0\nENDSEC\n",
+    "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n5\n2\n70\n2\n",
+    "0\nLAYER\n5\n11\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n2\nwalls\n70\n0\n62\n1\n6\nCONTINUOUS\n",
+    "0\nLAYER\n5\n12\n100\nAcDbSymbolTableRecord\n100\nAcDbLayerTableRecord\n2\ndims\n70\n0\n62\n3\n6\nCONTINUOUS\n",
+    "0\nENDTAB\n",
+    "0\nTABLE\n2\nDIMSTYLE\n5\nA\n70\n1\n",
+    "0\nDIMSTYLE\n105\n27\n100\nAcDbSymbolTableRecord\n100\nAcDbDimStyleTableRecord\n2\nStandard\n70\n0\n",
+    "0\nENDTAB\n",
+    "0\nTABLE\n2\nBLOCK_RECORD\n5\n1\n70\n2\n",
+    "0\nBLOCK_RECORD\n5\n1F\n330\n1\n100\nAcDbSymbolTableRecord\n100\nAcDbBlockTableRecord\n2\n*Model_Space\n",
+    "0\nBLOCK_RECORD\n5\n31\n330\n1\n100\nAcDbSymbolTableRecord\n100\nAcDbBlockTableRecord\n2\n*D1\n",
+    "0\nENDTAB\n0\nENDSEC\n",
+    "0\nSECTION\n2\nBLOCKS\n",
+    "0\nBLOCK\n5\n30\n330\n31\n100\nAcDbEntity\n8\n0\n100\nAcDbBlockBegin\n2\n*D1\n70\n1\n",
+    "10\n0\n20\n0\n30\n0\n3\n*D1\n",
+    "0\nLINE\n5\n32\n330\n31\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n",
+    "10\n0\n20\n-50\n30\n0\n11\n0\n21\n-1100\n31\n0\n",
+    "0\nLINE\n5\n33\n330\n31\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n",
+    "10\n3500\n20\n-50\n30\n0\n11\n3500\n21\n-1100\n31\n0\n",
+    "0\nLINE\n5\n34\n330\n31\n100\nAcDbEntity\n8\n0\n100\nAcDbLine\n",
+    "10\n0\n20\n-1000\n30\n0\n11\n3500\n21\n-1000\n31\n0\n",
+    "0\nTEXT\n5\n35\n330\n31\n100\nAcDbEntity\n8\n0\n100\nAcDbText\n",
+    "10\n1700\n20\n-950\n30\n0\n40\n125\n1\n3500\n100\nAcDbText\n",
+    "0\nENDBLK\n5\n36\n330\n31\n100\nAcDbEntity\n8\n0\n100\nAcDbBlockEnd\n",
+    "0\nENDSEC\n",
+    "0\nSECTION\n2\nENTITIES\n",
+    "0\nLINE\n5\n10\n330\n1F\n100\nAcDbEntity\n8\nwalls\n100\nAcDbLine\n",
+    "10\n0\n20\n0\n30\n0\n11\n3500\n21\n0\n31\n0\n",
+    "0\nDIMENSION\n5\n40\n330\n1F\n100\nAcDbEntity\n8\ndims\n100\nAcDbDimension\n2\n*D1\n",
+    "10\n3500\n20\n-1000\n30\n0\n11\n1750\n21\n-900\n31\n0\n70\n32\n3\nStandard\n42\n3500\n",
+    "100\nAcDbAlignedDimension\n13\n0\n23\n0\n33\n0\n14\n3500\n24\n0\n34\n0\n",
+    "50\n0\n100\nAcDbRotatedDimension\n",
+    "1001\nACAD\n1000\nDSTYLE\n1002\n{\n1070\n140\n1040\n125\n1002\n}\n",
+    "0\nENDSEC\n0\nEOF\n",
+);
+
+/// A dimension read: its handle, measurement and points.
+type ReadDimension = (u64, Option<f64>, Vec<(u8, [f64; 2])>);
+
+/// The top-level dimensions of `lines`.
+fn dimensions_of(lines: &UnderlayLines) -> Vec<ReadDimension> {
+    (lines.objects().objects.iter())
+        .filter(|object| object.parent.is_none())
+        .filter_map(|object| match &object.detail {
+            ObjectDetail::Dimension {
+                measurement,
+                points_mm,
+                ..
+            } => Some((object.handle, *measurement, points_mm.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn point_of(points: &[(u8, [f64; 2])], code: u8) -> [f64; 2] {
+    points
+        .iter()
+        .find(|(own, _)| *own == code)
+        .unwrap_or_else(|| panic!("no point {code}"))
+        .1
+}
+
+/// `source` with its dimension 40 made 4200 long by its grip and a vertical one of 2600
+/// with arrows drawn on layer `dims`, written back and read again: the lines read, and the
+/// text written.
+fn written_with_dimensions(source: &str) -> (UnderlayLines, String, LinearDimension) {
+    let (read, layers, dimension_id) = read_dimension_of(source);
+    let (mut document, id) = document_of(&read, &layers);
+    let underlay = document.current().underlay(id).unwrap().clone();
+    let lines = read.clone().edited(&underlay.edits, &underlay.layers);
+    let longer = lines
+        .linear_dimension(&underlay.edits, dimension_id)
+        .unwrap()
+        .with_grip_at(DimensionGrip::Second, [4200.0, 0.0]);
+    let batch = plan_underlay_dimension_edit(&document.current(), id, &lines, dimension_id, longer)
+        .unwrap();
+    document.apply_batch(&batch).unwrap();
+    let arrows = DimensionStyle {
+        mark: DimensionMark::Arrow,
+        ..DimensionStyle::default()
+    };
+    let new = LinearDimension::new([0.0, 0.0], [0.0, 2600.0], [800.0, 0.0], 90.0, arrows);
+    let batch = plan_underlay_dimension(&document.current(), id, "dims", new.clone()).unwrap();
+    document.apply_batch(&batch).unwrap();
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    let written = write_edited_dxf(
+        source.as_bytes(),
+        DxfImportOptions::new(None),
+        &read,
+        &edits,
+    )
+    .unwrap()
+    .dxf;
+    let again = read_dxf_underlay(&written, DxfImportOptions::new(None)).unwrap();
+    (again.lines, trimmed(&written), new)
+}
+
+/// The text written, each line without the spaces its group codes are padded with.
+fn trimmed(written: &[u8]) -> String {
+    String::from_utf8(written.to_vec())
+        .unwrap()
+        .lines()
+        .map(|line| format!("{}\n", line.trim()))
+        .collect()
+}
+
+/// Checks the dimension 40 made 4200 long and the new one of 2600 as read again.
+fn assert_dimensions_read_again(lines: &UnderlayLines, new: &LinearDimension) {
+    let dimensions = dimensions_of(lines);
+    assert_eq!(dimensions.len(), 2, "{dimensions:?}");
+    let (_, measurement, points) = dimensions.iter().find(|(h, ..)| *h == 0x40).unwrap();
+    assert_eq!(*measurement, Some(4200.0));
+    assert!(close(point_of(points, 13), [0.0, 0.0]));
+    assert!(close(point_of(points, 14), [4200.0, 0.0]));
+    assert!(close(point_of(points, 10), [4200.0, -1000.0]));
+    let (_, measurement, points) = dimensions.iter().find(|(h, ..)| *h != 0x40).unwrap();
+    assert_eq!(*measurement, Some(2600.0));
+    assert!(close(point_of(points, 13), [0.0, 0.0]));
+    assert!(close(point_of(points, 14), [0.0, 2600.0]));
+    assert!(close(point_of(points, 10), [800.0, 2600.0]));
+    assert!(close(point_of(points, 11), new.text_middle()));
+    let id_of = |handle: u64| {
+        let found = (lines.objects().objects.iter())
+            .position(|object| object.parent.is_none() && object.handle == handle)
+            .unwrap();
+        u32::try_from(found).unwrap()
+    };
+    let old = id_of(0x40);
+    assert_eq!(texts_under(lines, old), vec!["4200".to_owned()]);
+    let edits = UnderlayEdits::default();
+    let again = lines.linear_dimension(&edits, old).unwrap();
+    assert_eq!(again.text(), "4200");
+    assert!((again.style.text_height_mm - 125.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_dimension_edited_by_a_grip_and_one_drawn_are_written_to_a_dxf_12_and_read_again() {
+    let (lines, text, new) = written_with_dimensions(DIMENSIONED);
+    assert_dimensions_read_again(&lines, &new);
+    // Its own handle and layer, a block of its own; DXF 12 has no subclasses or HATCH.
+    assert!(
+        text.contains("0\nDIMENSION\n5\n40\n8\ndims\n2\n*D2\n"),
+        "{text}"
+    );
+    assert!(text.contains("2\n*D3\n"));
+    assert!(!text.contains("AcDb") && !text.contains("HATCH"));
+    assert_eq!(text.matches("0\nSOLID\n").count(), 2, "two arrows");
+    // Without a handle seed the new one has none; it comes last.
+    let new_id = (lines.objects().objects.iter())
+        .rposition(|object| object.parent.is_none() && object.kind.name() == "DIMENSION")
+        .unwrap();
+    let texts = texts_under(&lines, u32::try_from(new_id).unwrap());
+    assert_eq!(texts, vec!["2600".to_owned()]);
+}
+
+#[test]
+fn a_dimension_edited_and_one_drawn_are_written_to_a_dxf_2000_with_their_blocks_and_style() {
+    let (lines, text, new) = written_with_dimensions(DIMENSIONED_2000);
+    assert_dimensions_read_again(&lines, &new);
+    // The edited one keeps its handle, owner, layer and dimension style, loses the
+    // overrides of a style its block no longer draws, and names a block of its own.
+    assert!(
+        text.contains(
+            "0\nDIMENSION\n5\n40\n330\n1F\n100\nAcDbEntity\n8\ndims\n100\nAcDbDimension\n2\n*D2\n"
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("DSTYLE"));
+    assert_eq!(
+        text.matches("3\nStandard\n").count(),
+        2,
+        "the new one's too"
+    );
+    assert_eq!(
+        text.matches("0\nBLOCK_RECORD\n").count(),
+        4,
+        "*D2 and *D3 added"
+    );
+    assert_eq!(text.matches("100\nAcDbRotatedDimension\n").count(), 2);
+    // The new one's arrows are solid hatches of its block, so read again as arrows.
+    let new_id = (lines.objects().objects.iter())
+        .position(|object| {
+            object.parent.is_none() && object.kind.name() == "DIMENSION" && object.handle != 0x40
+        })
+        .unwrap();
+    let again = lines
+        .linear_dimension(&UnderlayEdits::default(), u32::try_from(new_id).unwrap())
+        .unwrap();
+    assert_eq!(again.style.mark, DimensionMark::Arrow);
+    assert_eq!(again.text(), "2600");
+    assert!((again.style.text_height_mm - new.style.text_height_mm).abs() < 1e-9);
+}
+
+#[test]
+fn a_copy_of_a_dimension_drawn_anew_is_written_with_a_handle_of_its_own() {
+    let (read, _, dimension_id) = read_dimension_of(DIMENSIONED_2000);
+    let dimension = read
+        .linear_dimension(&UnderlayEdits::default(), dimension_id)
+        .unwrap();
+    let shifted = dimension.with_grip_at(DimensionGrip::Line, [1750.0, -3000.0]);
+    let edits = UnderlayEdits {
+        added: vec![AddedObject::Redimensioned {
+            of: dimension_id,
+            dimension: shifted,
+        }],
+        ..UnderlayEdits::default()
+    };
+    let written = write_edited_dxf(
+        DIMENSIONED_2000.as_bytes(),
+        DxfImportOptions::new(None),
+        &read,
+        &edits,
+    )
+    .unwrap()
+    .dxf;
+    let text = trimmed(&written);
+    assert_eq!(
+        text.matches("\n5\n40\n").count(),
+        1,
+        "the original is kept as it is"
+    );
+    let lines = read_dxf_underlay(&written, DxfImportOptions::new(None))
+        .unwrap()
+        .lines;
+    let dimensions = dimensions_of(&lines);
+    assert_eq!(dimensions.len(), 2);
+    let (handle, measurement, points) = &dimensions[1];
+    assert!(*handle >= 0x200, "its own handle");
+    assert_eq!(*measurement, Some(3500.0));
+    assert!(close(point_of(points, 10), [3500.0, -3000.0]));
 }
