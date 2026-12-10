@@ -280,6 +280,9 @@ pub(crate) struct Dock {
     pub(crate) text_draft: Option<crate::app::underlay_text_card::TextDraft>,
     /// A double-click on a text asked for the cursor in its letters.
     pub(crate) focus_text: bool,
+    /// The attribute shown on the Text card of an insert picked alone; its first while none
+    /// of its own is chosen.
+    pub(crate) text_attribute: Option<u32>,
     /// The Hatch card of a hatch picked alone in a drawing.
     pub(crate) hatch_draft: Option<crate::app::underlay_hatch_card::HatchDraft>,
 }

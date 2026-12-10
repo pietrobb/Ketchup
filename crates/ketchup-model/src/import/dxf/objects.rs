@@ -204,6 +204,60 @@ pub(super) fn claim(
         output.fills[start[3]..end[3]]
             .iter_mut()
             .for_each(|fill| assign(&mut fill.style.object));
+        if kind == "INSERT" && placements.len() <= 1 {
+            claim_attributes(output, own, record, following, start[2]..end[2])?;
+        }
+    }
+    Ok(())
+}
+
+/// Makes each ATTRIB that follows the INSERT `record`, object `own`, an object it placed,
+/// with its handle and layer, and gives it its text among `texts` (capability review 1496):
+/// a title block's field or a door's tag is a text one picks and changes alone.
+fn claim_attributes(
+    output: &mut ParsedEntities,
+    own: u32,
+    record: &[DxfPair<'_>],
+    following: &[DxfPair<'_>],
+    texts: std::ops::Range<usize>,
+) -> Result<(), DxfImportError> {
+    let first = count(output.objects.len())?;
+    let insert_layer = parse_layer(record)?;
+    let kind = ObjectKind::from_dxf("ATTRIB").expect("a kind objects are kept of");
+    let mut rest = following;
+    while let Some((head, tail)) = rest.split_first() {
+        let end = (tail.iter())
+            .position(|pair| pair.code == 0)
+            .unwrap_or(tail.len());
+        let (attribute, after) = tail.split_at(end);
+        if head.value.eq_ignore_ascii_case("ATTRIB") {
+            let handle = parse_optional_text(attribute, 5)
+                .ok()
+                .flatten()
+                .and_then(|handle| u64::from_str_radix(handle.trim(), 16).ok())
+                .unwrap_or(0);
+            let layer = parse_layer(attribute).unwrap_or_else(|_| "0".to_owned());
+            output.objects.push(SourceObject {
+                kind,
+                handle,
+                layer: if layer == "0" {
+                    insert_layer.clone()
+                } else {
+                    layer
+                },
+                parent: Some(own),
+                detail: ObjectDetail::None,
+            });
+        }
+        rest = after;
+    }
+    let attributes = count(output.objects.len())? - first;
+    for text in &mut output.texts[texts] {
+        if let Some(attribute) = text.attribute.filter(|at| *at < attributes)
+            && text.style.object == own
+        {
+            text.style.object = first + attribute;
+        }
     }
     Ok(())
 }

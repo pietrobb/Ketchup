@@ -9,6 +9,8 @@ use std::collections::BTreeSet;
 use super::{Drawing, DxfEditRefusal, EditedDxfError, Frame, pairs};
 use crate::underlay::colors::ObjectColor;
 use crate::underlay::edits::UnderlayEdits;
+use crate::underlay::objects::UnderlayObject;
+use crate::underlay::retext::{attribute_ids, placing_insert};
 
 /// The groups of an AcDbEntity that come before its 370.
 const BEFORE_WEIGHT: [i32; 5] = [8, 6, 62, 67, 420];
@@ -26,10 +28,17 @@ impl Drawing<'_> {
         &self,
         edits: &UnderlayEdits,
         frame: &Frame,
-        read_count: u32,
+        objects: &[UnderlayObject],
         entity_of: &dyn Fn(u32) -> Result<usize, EditedDxfError>,
         replaced: &mut [Option<Option<Vec<u8>>>],
     ) -> Result<(), EditedDxfError> {
+        let read_count = u32::try_from(objects.len()).unwrap_or(u32::MAX);
+        // An attribute changed is written in its insert's entity, below.
+        let attributes = (edits.retexted_objects.keys())
+            .filter(|id| **id < read_count)
+            .filter_map(|id| placing_insert(objects, *id))
+            .filter(|insert| !edits.removed_objects.contains(insert))
+            .collect::<BTreeSet<_>>();
         let styled = (edits.weighted_objects.keys())
             .chain(edits.linetyped_objects.keys())
             .chain(edits.colored_objects.keys())
@@ -37,22 +46,59 @@ impl Drawing<'_> {
             .chain(edits.retexted_objects.keys())
             .chain(edits.rehatched_objects.keys())
             .filter(|id| **id < read_count && !edits.removed_objects.contains(id))
+            .filter(|id| placing_insert(objects, **id).is_none())
             .copied()
             .collect::<BTreeSet<_>>();
+        let written = |replaced: &[Option<Option<Vec<u8>>>], entity: usize| match &replaced[entity]
+        {
+            Some(None) => None,
+            Some(Some(bytes)) => Some(bytes.clone()),
+            None => {
+                let pairs = &self.entities[entity].pairs;
+                let range = self.pairs[pairs.start].start()..self.pairs[pairs.end - 1].end();
+                Some(self.source[range].to_vec())
+            }
+        };
         for object in styled {
             let entity = entity_of(object)?;
-            let bytes = match &replaced[entity] {
-                Some(None) => continue,
-                Some(Some(bytes)) => bytes.clone(),
-                None => {
-                    let pairs = &self.entities[entity].pairs;
-                    let range = self.pairs[pairs.start].start()..self.pairs[pairs.end - 1].end();
-                    self.source[range].to_vec()
-                }
+            let Some(bytes) = written(replaced, entity) else {
+                continue;
             };
             replaced[entity] = Some(Some(self.styled(object, bytes, edits, frame)?));
         }
+        for insert in attributes {
+            let entity = entity_of(insert)?;
+            let Some(bytes) = written(replaced, entity) else {
+                continue;
+            };
+            let ids = attribute_ids(objects, insert);
+            let edit_of = |nth: usize| edits.retexted_objects.get(ids.get(nth)?);
+            replaced[entity] = Some(Some(self.attributes_retexted(&bytes, edit_of, frame)?));
+        }
         Ok(())
+    }
+
+    /// `entity`, the records of a copy of read insert `of` whose first object is `copy`,
+    /// with the changes of the copy's attributes (capability review 1496): they are as many
+    /// objects past it as the insert's are past the insert.
+    pub(super) fn copied_attributes(
+        &self,
+        entity: Vec<u8>,
+        objects: &[UnderlayObject],
+        of: u32,
+        copy: u32,
+        edits: &UnderlayEdits,
+        frame: &Frame,
+    ) -> Result<Vec<u8>, EditedDxfError> {
+        let ids = attribute_ids(objects, of);
+        let edit_of = |nth: usize| {
+            let id = copy.checked_add(ids.get(nth)?.checked_sub(of)?)?;
+            edits.retexted_objects.get(&id)
+        };
+        if (0..ids.len()).all(|nth| edit_of(nth).is_none()) {
+            return Ok(entity);
+        }
+        self.attributes_retexted(&entity, edit_of, frame)
     }
 
     /// `entity`, the records of object `object` as written, with the lineweight, linetype,

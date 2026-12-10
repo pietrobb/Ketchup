@@ -185,14 +185,45 @@ impl TextEdit {
     }
 }
 
-/// Whether `object` is a text, which alone takes a [`TextEdit`].
+/// Whether `object` is a text, which alone takes a [`TextEdit`]: a TEXT, an MTEXT, an
+/// attribute definition drawn as a text, or an attribute of an insert (capability review
+/// 1496).
 #[must_use]
 pub fn is_text(object: &UnderlayObject) -> bool {
-    matches!(object.kind.name(), "TEXT" | "MTEXT")
+    matches!(object.kind.name(), "TEXT" | "MTEXT" | "ATTDEF" | "ATTRIB")
+}
+
+/// Whether `object` is an attribute, whose text is of one line.
+fn is_attribute(object: &UnderlayObject) -> bool {
+    matches!(object.kind.name(), "ATTDEF" | "ATTRIB")
+}
+
+/// The attributes of insert `object_id` of `lines` that draw a text, each with its tag, in
+/// the drawing's order: the texts a Text card of the insert offers (capability review
+/// 1496).
+#[must_use]
+pub fn attribute_texts(lines: &UnderlayLines, object_id: u32) -> Vec<(u32, String)> {
+    let objects = &lines.objects().objects;
+    let tags = match objects.get(index(object_id)).map(|object| &object.detail) {
+        Some(super::objects::ObjectDetail::Insert { attributes, .. }) => attributes.as_slice(),
+        _ => &[],
+    };
+    (objects.iter().enumerate())
+        .filter(|(_, object)| object.parent == Some(object_id) && object.kind.name() == "ATTRIB")
+        .enumerate()
+        .filter_map(|(nth, (id, object))| {
+            let id = u32::try_from(id).ok()?;
+            let draws = !object.removed && first_text(lines, id).is_some();
+            let tag = tags
+                .get(nth)
+                .map_or_else(String::new, |(tag, _)| tag.clone());
+            draws.then_some((id, tag))
+        })
+        .collect()
 }
 
 /// What text object `object_id` of `lines`, the lines of an underlay drawn with `edits`,
-/// is now, or the text of a leader; `None` for an object that draws no text.
+/// is now, or the text of a leader; `None` for an object that is no text.
 #[must_use]
 pub fn text_edit_of(
     lines: &UnderlayLines,
@@ -201,6 +232,10 @@ pub fn text_edit_of(
 ) -> Option<TextEdit> {
     if let Some(leader) = lines.leader(edits, object_id) {
         return Some(leader.text_edit());
+    }
+    let object = lines.objects().objects.get(index(object_id))?;
+    if !is_text(object) {
+        return None;
     }
     let drawn = TextEdit::of(first_text(lines, object_id)?);
     Some(match edits.retexted_objects.get(&object_id) {
@@ -263,7 +298,10 @@ pub fn plan_underlay_text_edit(
     if objects.is_empty() {
         return Err(UnderlayObjectError::NoObjects);
     }
-    let object = top_level(objects, object_id)?;
+    let object = match placing_insert(objects, object_id) {
+        Some(_) => &objects[index(object_id)],
+        None => top_level(objects, object_id)?,
+    };
     if let Some(leader) = lines.leader(&underlay.edits, object_id) {
         if !edit.is_valid() {
             return Err(UnderlayObjectError::InvalidText);
@@ -274,13 +312,64 @@ pub fn plan_underlay_text_edit(
     if !is_text(object) {
         return Err(UnderlayObjectError::NotAText(object_id));
     }
-    if !edit.is_valid() {
+    // An attribute is written as one line.
+    if !edit.is_valid() || (is_attribute(object) && edit.text.contains('\n')) {
         return Err(UnderlayObjectError::InvalidText);
     }
     let mut edits = underlay.edits.clone();
     let edit = in_read_font(lines, object_id, edit);
     edits.retexted_objects.insert(object_id, edit);
     Ok(with_edits(underlay, edits))
+}
+
+/// The top-level insert that placed attribute `object_id` of `objects`, neither taken out;
+/// `None` for another object.
+pub(crate) fn placing_insert(objects: &[UnderlayObject], object_id: u32) -> Option<u32> {
+    let object = objects.get(index(object_id))?;
+    let parent = object.parent?;
+    let insert = objects.get(index(parent))?;
+    let placed = object.kind.name() == "ATTRIB"
+        && !object.removed
+        && !insert.removed
+        && insert.parent.is_none()
+        && insert.kind.name() == "INSERT";
+    placed.then_some(parent)
+}
+
+/// The attributes insert `object` of `objects` placed, one for each ATTRIB that follows it
+/// in the drawing, in that order.
+pub(crate) fn attribute_ids(objects: &[UnderlayObject], object: u32) -> Vec<u32> {
+    (objects.iter().enumerate())
+        .filter(|(_, child)| child.parent == Some(object) && child.kind.name() == "ATTRIB")
+        .filter_map(|(id, _)| u32::try_from(id).ok())
+        .collect()
+}
+
+/// Gives the text changes of the attributes of `object`, moved by `map`, the move; of a
+/// copy of it, whose first object is `copy`, when `copy` is given: its attributes are as
+/// many objects past it as they are past `object`.
+pub(super) fn carry_attribute_edits(
+    edits: &mut UnderlayEdits,
+    objects: &[UnderlayObject],
+    object: u32,
+    map: &Affine,
+    copy: Option<u32>,
+) {
+    for attribute in attribute_ids(objects, object) {
+        let Some(edit) = edits.retexted_objects.get(&attribute) else {
+            continue;
+        };
+        let moved = edit.transformed(map);
+        match copy {
+            Some(copy) => {
+                let at = copy.saturating_add(attribute.saturating_sub(object));
+                edits.retexted_objects.insert(at, moved);
+            }
+            None => {
+                edits.retexted_objects.insert(attribute, moved);
+            }
+        }
+    }
 }
 
 /// Whether every text change of `edits` is one a drawing can hold.

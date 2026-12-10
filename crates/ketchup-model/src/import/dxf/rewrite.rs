@@ -1245,7 +1245,7 @@ impl<'a> Drawing<'a> {
             };
             replaced[entity] = Some(Some(written));
         }
-        self.style_read(edits, frame, read_count, &entity_of, &mut replaced)?;
+        self.style_read(edits, frame, objects, &entity_of, &mut replaced)?;
         let added = self.added_objects(&read, edits, frame, &removed, &mut handles, &mut blocks)?;
         self.fills_under(&added.fills, &removed, &mut handles, &mut objects_edits);
         // Each group by the handles of its members still there, read or added.
@@ -1316,6 +1316,8 @@ impl<'a> Drawing<'a> {
                         corners: None,
                     };
                     let mapped = self.mapped(*of, entity, &map, true, handles, blocks)?;
+                    let mapped =
+                        self.copied_attributes(mapped, read.objects, *of, first, edits, frame)?;
                     added.over.extend(weigh(mapped)?);
                 }
                 AddedObject::Reshaped { of, points_mm } => {

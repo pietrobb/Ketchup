@@ -178,6 +178,91 @@ fn a_double_clicked_text_is_changed_on_the_text_card_in_one_undo_step() {
     }
 }
 
+/// A title block placed with its attributes NAZOV at (100, 300) and MIESTO at (100, 260),
+/// 10 high, and a wall line.
+const TITLE_BLOCK: &str = concat!(
+    "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n",
+    "0\nSECTION\n2\nBLOCKS\n",
+    "0\nBLOCK\n8\n0\n2\nPECIATKA\n70\n2\n10\n0\n20\n0\n",
+    "0\nLINE\n8\n0\n10\n0\n20\n-20\n11\n200\n21\n-20\n",
+    "0\nENDBLK\n0\nENDSEC\n",
+    "0\nSECTION\n2\nENTITIES\n",
+    "0\nLINE\n8\nwalls\n10\n0\n20\n0\n11\n400\n21\n0\n",
+    "0\nINSERT\n8\nrazitko\n66\n1\n2\nPECIATKA\n10\n100\n20\n300\n",
+    "0\nATTRIB\n8\nrazitko\n10\n100\n20\n300\n40\n10\n1\nRodinny dom\n2\nNAZOV\n70\n0\n",
+    "0\nATTRIB\n8\nrazitko\n10\n100\n20\n260\n40\n10\n1\nBratislava\n2\nMIESTO\n70\n0\n",
+    "0\nSEQEND\n8\nrazitko\n",
+    "0\nENDSEC\n0\nEOF\n",
+);
+
+/// Capability review 1496: a double-click on a title block's field opens the Text card of
+/// its insert with the field's attribute; another attribute is chosen by its tag, and its
+/// value changed with Apply, one Undo step.
+#[test]
+fn a_block_attribute_is_chosen_and_changed_on_the_text_card() {
+    let app = KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false);
+    let mut harness = shell_of(super::underlay_snapping_tests::imported_dxf_into(
+        app,
+        TITLE_BLOCK,
+    ));
+    let field = Vec3::new(115.0, 304.0, 0.0);
+    let letters = harness.state().catalog.text("text-card-letters");
+    let attribute = harness.state().catalog.text("text-card-attribute");
+
+    settle(&mut harness);
+    click(&mut harness, field);
+    click(&mut harness, field);
+    settle(&mut harness);
+    let (_, nazov, now) = harness
+        .state()
+        .picked_underlay_text()
+        .unwrap_or_else(|| panic!("the title block picked, {}", harness.state().digest));
+    assert_eq!(now.text, "Rodinny dom");
+    assert_eq!(
+        letters_shown(&harness, &letters).as_deref(),
+        Some("Rodinny dom")
+    );
+
+    // MIESTO chosen by its tag: the card shows its value.
+    harness
+        .get_by_role_and_label(Role::ComboBox, &attribute)
+        .click();
+    settle(&mut harness);
+    harness
+        .get_by_role_and_label(Role::Button, "MIESTO")
+        .click();
+    settle(&mut harness);
+    let (_, miesto, now) = harness.state().picked_underlay_text().unwrap();
+    assert_ne!(miesto, nazov);
+    assert_eq!(now.text, "Bratislava");
+    assert_eq!(
+        letters_shown(&harness, &letters).as_deref(),
+        Some("Bratislava")
+    );
+
+    let undo = harness.state().undo_step_count();
+    harness
+        .state_mut()
+        .dock
+        .text_draft
+        .as_mut()
+        .unwrap()
+        .edit
+        .text = "Kosice".into();
+    let apply = harness.state().catalog.text("text-card-apply");
+    harness.get_by_role_and_label(Role::Button, &apply).click();
+    settle(&mut harness);
+    let state = harness.state();
+    assert_eq!(state.undo_step_count(), undo + 1, "{}", state.digest);
+    let snapshot = state.document.current();
+    let edits = &snapshot.underlays().next().unwrap().edits.retexted_objects;
+    assert_eq!(edits.keys().copied().collect::<Vec<_>>(), [miesto]);
+    assert_eq!(edits[&miesto].text, "Kosice");
+    // The insert stays picked, its card on MIESTO as it is now.
+    let (_, still, now) = state.picked_underlay_text().unwrap();
+    assert_eq!((still, now.text.as_str()), (miesto, "Kosice"));
+}
+
 /// The label as drawn now: its face and the cells of its letters.
 fn drawn_label(harness: &Harness<'_, KetchupApp>) -> (TextFace, Vec<[[f64; 2]; 4]>) {
     let state = harness.state();

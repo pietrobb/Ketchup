@@ -3809,6 +3809,7 @@ fn parse_insert_attributes(
         match kind.as_str() {
             "ATTRIB" => {
                 validate_insert_attribute(record)?;
+                let attribute = attribute_count;
                 attribute_count = attribute_count
                     .checked_add(1)
                     .ok_or(DxfImportError::TooManyEntities)?;
@@ -3822,6 +3823,7 @@ fn parse_insert_attributes(
                                 text.layer.clone_from(&insert_layer);
                             }
                             text.style = style;
+                            text.attribute = Some(attribute);
                             text
                         })),
                         Err(error) => diagnostics.add(

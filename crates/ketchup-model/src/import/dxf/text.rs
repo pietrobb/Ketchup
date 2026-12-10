@@ -15,6 +15,9 @@ pub(super) struct OrderedText {
     pub(super) layer: String,
     pub(super) style: EntityStyle,
     pub(super) text: UnderlayText,
+    /// Of an ATTRIB of an INSERT, which of the insert's ATTRIBs it is, from 0: it is the
+    /// text of its own object, placed by the insert (capability review 1496).
+    pub(super) attribute: Option<u32>,
 }
 
 /// The text of a TEXT, ATTRIB, ATTDEF or MTEXT record. `None`, counted, for an attribute
@@ -113,6 +116,7 @@ pub(super) fn parse_text(
         layer,
         style: EntityStyle::of_text(text_font(record, &[], slanted)?),
         text,
+        attribute: None,
     }))
 }
 
@@ -210,6 +214,7 @@ fn parse_mtext(
         layer,
         style: EntityStyle::of_text(text_font(record, &fonts, slanted)?),
         text,
+        attribute: None,
     })
 }
 
@@ -602,6 +607,8 @@ pub(super) fn place_texts(
                     line_pitch_mm: text.line_pitch_mm * height,
                     ..text.clone()
                 },
+                // An attribute placed with a block is its insert's, which the block placed.
+                attribute: None,
             })
         })
         .collect()

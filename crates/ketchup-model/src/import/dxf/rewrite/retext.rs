@@ -128,6 +128,9 @@ impl Drawing<'_> {
         let height = number(edit.height_mm / frame.mm_per_unit);
         if kind.eq_ignore_ascii_case(b"MTEXT") {
             self.retexted_mtext(entity, edit, &height)
+        } else if kind.eq_ignore_ascii_case(b"ATTDEF") && !edit.text.contains('\n') {
+            // Drawn as a text, its default value (1) is what it shows.
+            self.retexted_text(entity, edit, &height)
         } else if !kind.eq_ignore_ascii_case(b"TEXT") {
             Err(DxfEditRefusal::NotMappable {
                 object,
@@ -141,6 +144,44 @@ impl Drawing<'_> {
         } else {
             Err(DxfEditRefusal::TextLinesInDxf12 { object }.into())
         }
+    }
+
+    /// `entity`, the records of an INSERT as written, its n-th ATTRIB given `edit_of(n)`
+    /// where that is one: its value (1), height, angle and style as a TEXT's, its tag, its
+    /// other ATTRIBs and its SEQEND as they are (capability review 1496).
+    pub(super) fn attributes_retexted<'e>(
+        &self,
+        entity: &[u8],
+        edit_of: impl Fn(usize) -> Option<&'e TextEdit>,
+        frame: &Frame,
+    ) -> Result<Vec<u8>, EditedDxfError> {
+        let pairs = pairs(entity)?;
+        let starts = (pairs.iter().enumerate())
+            .filter(|(_, pair)| pair.code == 0)
+            .map(|(at, _)| at)
+            .collect::<Vec<_>>();
+        let mut out = Vec::with_capacity(entity.len());
+        let (mut copied, mut nth) = (0, 0);
+        for (record, &at) in starts.iter().enumerate() {
+            if !entity[pairs[at].value()]
+                .trim_ascii()
+                .eq_ignore_ascii_case(b"ATTRIB")
+            {
+                continue;
+            }
+            nth += 1;
+            let Some(edit) = edit_of(nth - 1) else {
+                continue;
+            };
+            let start = pairs[at].start();
+            let end = (starts.get(record + 1)).map_or(entity.len(), |&next| pairs[next].start());
+            let height = number(edit.height_mm / frame.mm_per_unit);
+            out.extend_from_slice(&entity[copied..start]);
+            out.extend(self.retexted_text(&entity[start..end], edit, &height)?);
+            copied = end;
+        }
+        out.extend_from_slice(&entity[copied..]);
+        Ok(out)
     }
 
     /// A TEXT `entity` given the one line of `edit`, `height` high.

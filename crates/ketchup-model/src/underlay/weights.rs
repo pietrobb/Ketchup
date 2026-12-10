@@ -101,17 +101,22 @@ pub(super) fn carry_to_copies(
     copied: &BTreeSet<u32>,
     map: &super::objects::Affine,
 ) {
-    if !copied.iter().any(|id| {
-        edits.weighted_objects.contains_key(id)
-            || edits.linetyped_objects.contains_key(id)
-            || edits.colored_objects.contains_key(id)
-            || edits.layered_objects.contains_key(id)
-            || edits.retexted_objects.contains_key(id)
-            || edits.rehatched_objects.contains_key(id)
-    }) {
+    let objects = &lines.objects().objects;
+    let attribute_edited = (edits.retexted_objects.keys())
+        .filter_map(|id| objects.get(index(*id))?.parent)
+        .any(|parent| copied.contains(&parent));
+    if !attribute_edited
+        && !copied.iter().any(|id| {
+            edits.weighted_objects.contains_key(id)
+                || edits.linetyped_objects.contains_key(id)
+                || edits.colored_objects.contains_key(id)
+                || edits.layered_objects.contains_key(id)
+                || edits.retexted_objects.contains_key(id)
+                || edits.rehatched_objects.contains_key(id)
+        })
+    {
         return;
     }
-    let objects = &lines.objects().objects;
     let mut sizes = BTreeMap::<u32, u32>::new();
     let mut tops = vec![u32::MAX; objects.len()];
     for (at, object) in objects.iter().enumerate() {
@@ -146,6 +151,7 @@ pub(super) fn carry_to_copies(
             let hatch = hatch.transformed(map);
             edits.rehatched_objects.insert(next, hatch);
         }
+        super::retext::carry_attribute_edits(edits, objects, *id, map, Some(next));
         next = next.saturating_add(sizes.get(id).copied().unwrap_or(1));
     }
 }
