@@ -160,7 +160,18 @@ fn format_of(product: &ProductModel) -> u16 {
     };
     // A hatch edited in Kečup (bod 11) or a leader drawn (K4) is 132.
     let led = |edits: &crate::underlay::edits::UnderlayEdits| {
-        (edits.added.iter()).any(|added| matches!(added, AddedObject::Leader { .. }))
+        use crate::underlay::read_dimension::ReadDimension::Leader;
+        (edits.redimensioned_objects.values()).any(|now| matches!(now, Leader(_)))
+            || (edits.added.iter()).any(|added| {
+                matches!(
+                    added,
+                    AddedObject::Leader { .. }
+                        | AddedObject::Redimensioned {
+                            dimension: Leader(_),
+                            ..
+                        }
+                )
+            })
     };
     if product
         .underlays

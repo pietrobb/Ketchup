@@ -119,6 +119,7 @@ pub(super) fn claim(
     let detail = match kind {
         "INSERT" => insert_detail(record, following, placement),
         "DIMENSION" => dimension_detail(record, units),
+        "LEADER" => leader_detail(record, units),
         "HATCH" => ObjectDetail::Hatch {
             pattern: parse_optional_string(record, 2)
                 .ok()
@@ -253,6 +254,34 @@ fn insert_detail(
         transform: placement.unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
         copies,
         attributes,
+    }
+}
+
+/// The points, arrow, text height and MTEXT of a LEADER `record` drawn as it is read:
+/// straight and without a hook line (72 and 75 0); [`ObjectDetail::None`] for another.
+fn leader_detail(record: &[DxfPair<'_>], units: ImportUnitDecision) -> ObjectDetail {
+    let whole = |code| parse_optional_i64(record, code).ok().flatten();
+    if whole(72).unwrap_or(0) != 0 || whole(75).unwrap_or(0) != 0 {
+        return ObjectDetail::None;
+    }
+    let scale = units.millimetres_per_unit();
+    // Points that do not read were refused with their error by its import (`parse_leader`).
+    let points = match parse_spline_points(record, 10, 20, 30) {
+        Ok(points) if points.len() >= 2 => points,
+        _ => return ObjectDetail::None,
+    };
+    ObjectDetail::Leader {
+        points_mm: points.iter().map(|[x, y]| [x * scale, y * scale]).collect(),
+        arrow: whole(71) == Some(1),
+        text_height_mm: parse_optional_number(record, 40)
+            .ok()
+            .flatten()
+            .map_or(0.0, |height| height * scale),
+        annotation: parse_optional_text(record, 340)
+            .ok()
+            .flatten()
+            .and_then(|handle| u64::from_str_radix(handle.trim(), 16).ok())
+            .unwrap_or(0),
     }
 }
 

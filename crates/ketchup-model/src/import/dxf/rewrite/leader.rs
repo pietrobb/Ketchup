@@ -2,38 +2,47 @@
 //! through its points, an arrow by its dimension style, and an MTEXT beside its last point;
 //! in DXF 12, which has neither, a polyline, an arrow as a SOLID and a TEXT for each line.
 //! A dot is a donut (a closed polyline of two half circles as wide as their radius), a tick
-//! a LINE.
+//! a LINE. In a drawing with handles the LEADER names its MTEXT (73 = 0, 340) and the MTEXT
+//! the LEADER among its reactors, so the two are read back as one leader (capability
+//! review 1477).
 
 use super::{Drawing, DxfEditRefusal, Frame, number, take_handle};
 use crate::underlay::drawn::DrawnShape;
 use crate::underlay::leader::{Leader, LeaderMark};
 
 impl Drawing<'_> {
-    /// The entities of `leader`, drawn on `layer`, in the drawing's units.
+    /// The entities of `leader`, drawn on `layer`, in the drawing's units; its LEADER and
+    /// MTEXT with the handles `own` where given (a leader read written back), else new.
     pub(super) fn leader_entities(
         &self,
         layer: &str,
         leader: &Leader,
         frame: &Frame,
         handles: &mut Option<u64>,
+        own: [Option<u64>; 2],
     ) -> Result<Vec<u8>, DxfEditRefusal> {
         let mut out = Vec::new();
         let layer_bytes = self.layer_bytes(layer);
-        let head = |out: &mut Vec<u8>, kind: &[u8], handles: &mut Option<u64>| {
+        let hex = |handle: u64| format!("{handle:X}").into_bytes();
+        let head = |out: &mut Vec<u8>, kind: &[u8], handle: Option<u64>, reactor: Option<u64>| {
             self.push_pair(out, 0, kind);
-            let handle = take_handle(handles);
             if let Some(handle) = handle {
-                self.push_pair(out, 5, format!("{handle:X}").as_bytes());
+                self.push_pair(out, 5, &hex(handle));
             }
             if self.subclassed {
+                if let Some(reactor) = reactor {
+                    self.push_pair(out, 102, b"{ACAD_REACTORS");
+                    self.push_pair(out, 330, &hex(reactor));
+                    self.push_pair(out, 102, b"}");
+                }
                 if let Some(owner) = &self.owner {
                     self.push_pair(out, 330, owner);
                 }
                 self.push_pair(out, 100, b"AcDbEntity");
             }
             self.push_pair(out, 8, &layer_bytes);
-            handle
         };
+        let [mut leader_handle, mut text_handle] = [None, None];
         let point = |out: &mut Vec<u8>, code: i32, at: [f64; 2]| {
             let [x, y] = frame.point(at);
             self.push_pair(out, code, number(x).as_bytes());
@@ -43,16 +52,20 @@ impl Drawing<'_> {
         let length = |value: f64| number(value / frame.mm_per_unit);
         let arrow_by_style = self.subclassed && leader.mark == LeaderMark::Arrow;
         if self.subclassed {
-            head(&mut out, b"LEADER", handles);
+            leader_handle = own[0].or_else(|| take_handle(handles));
+            text_handle = leader_handle.and_then(|_| own[1].or_else(|| take_handle(handles)));
+            head(&mut out, b"LEADER", leader_handle, None);
             self.push_pair(&mut out, 100, b"AcDbLeader");
             if let Some(style) = self.dimension_style() {
                 self.push_pair(&mut out, 3, &style);
             }
-            // An arrow or none (71), straight (72), no annotation it keeps (73 = 3), its
-            // text's height and no width (40, 41), and its points.
+            // An arrow or none (71), straight (72), its MTEXT (73 = 0) or, in a drawing
+            // without handles, no annotation it keeps (73 = 3), its text's height and no
+            // width (40, 41), its points and the handle of its MTEXT (340).
             self.push_pair(&mut out, 71, if arrow_by_style { b"1" } else { b"0" });
             self.push_pair(&mut out, 72, b"0");
-            self.push_pair(&mut out, 73, b"3");
+            let annotated: &[u8] = if text_handle.is_some() { b"0" } else { b"3" };
+            self.push_pair(&mut out, 73, annotated);
             self.push_pair(&mut out, 74, b"0");
             self.push_pair(&mut out, 75, b"0");
             self.push_pair(&mut out, 40, length(leader.text_height_mm).as_bytes());
@@ -61,6 +74,9 @@ impl Drawing<'_> {
             self.push_pair(&mut out, 76, count.as_bytes());
             for at in &leader.points_mm {
                 point(&mut out, 10, *at);
+            }
+            if let Some(text) = text_handle {
+                self.push_pair(&mut out, 340, &hex(text));
             }
         } else {
             let path = DrawnShape::Polyline {
@@ -72,7 +88,7 @@ impl Drawing<'_> {
         match leader.mark {
             LeaderMark::Arrow if !arrow_by_style => {
                 if let Some(arrow) = leader.mark_fill() {
-                    head(&mut out, b"SOLID", handles);
+                    head(&mut out, b"SOLID", take_handle(handles), None);
                     if self.subclassed {
                         self.push_pair(&mut out, 100, b"AcDbTrace");
                     }
@@ -81,7 +97,7 @@ impl Drawing<'_> {
                     }
                 }
             }
-            LeaderMark::Arrow => {}
+            LeaderMark::Arrow | LeaderMark::None => {}
             LeaderMark::Dot => self.donut(&mut out, layer, leader, frame, handles),
             LeaderMark::Tick => {
                 if let Some(tick) = leader.tick() {
@@ -96,7 +112,8 @@ impl Drawing<'_> {
         let anchor = leader.text_anchor();
         let left = leader.text_on_the_left();
         if self.subclassed {
-            head(&mut out, b"MTEXT", handles);
+            let reactor = text_handle.and(leader_handle);
+            head(&mut out, b"MTEXT", text_handle, reactor);
             self.push_pair(&mut out, 100, b"AcDbMText");
             point(&mut out, 10, anchor);
             self.push_pair(&mut out, 40, length(leader.text_height_mm).as_bytes());
@@ -125,7 +142,7 @@ impl Drawing<'_> {
                 }
                 let at = [anchor[0], y];
                 y -= pitch;
-                head(&mut out, b"TEXT", handles);
+                head(&mut out, b"TEXT", take_handle(handles), None);
                 point(&mut out, 10, at);
                 self.push_pair(&mut out, 40, length(leader.text_height_mm).as_bytes());
                 self.push_pair(&mut out, 1, &self.text(line));

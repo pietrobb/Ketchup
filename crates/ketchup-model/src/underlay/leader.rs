@@ -4,10 +4,11 @@
 //! the leader comes from. Each point is a grip.
 //! It is written as a LEADER and the MTEXT it carries, in DXF 12 as lines and TEXTs.
 
-use super::dimension::DimensionDrawing;
+use super::dimension::{DimensionDrawing, DimensionStyle};
 use super::drawn::AddedObject;
 use super::edits::{UnderlayObjectError, top_level, with_edits};
-use super::objects::{Affine, apply};
+use super::objects::{Affine, ObjectDetail, ObjectKind, apply};
+use super::read_dimension::ReadDimension;
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
@@ -33,6 +34,8 @@ pub enum LeaderMark {
     Dot,
     /// A tick slanted 45° across the line through the point.
     Tick,
+    /// Nothing: a leader read from a drawing that draws no arrow (71 = 0).
+    None,
 }
 
 /// A leader through `points_mm`, the first the point it points at.
@@ -117,6 +120,35 @@ impl Leader {
         }
     }
 
+    /// A straight LEADER a drawing records ([`ObjectDetail::Leader`]) carrying `text`, the
+    /// text of its MTEXT, `text_height_mm` high when the LEADER records no height; its
+    /// arrow, as Kečup draws a dimension's, in Peťo's proportions to that height. `None`
+    /// for another object or one that would be no valid leader.
+    #[must_use]
+    pub fn from_detail(detail: &ObjectDetail, text: &str, text_height_mm: f64) -> Option<Self> {
+        let ObjectDetail::Leader {
+            points_mm,
+            arrow,
+            text_height_mm: recorded,
+            ..
+        } = detail
+        else {
+            return None;
+        };
+        let height = if *recorded > 0.0 {
+            *recorded
+        } else {
+            text_height_mm
+        };
+        // Peťo's style is 2.5 mm text at 1 : 50; the text gives the scale.
+        let style = DimensionStyle::for_scale(height / 2.5);
+        let mut leader = Self::new(points_mm.clone(), text, style.mark_size_mm, height);
+        if !arrow {
+            leader.mark = LeaderMark::None;
+        }
+        leader.is_valid().then_some(leader)
+    }
+
     /// The same with point `grip` (0 the tip) dragged to `to`.
     #[must_use]
     pub fn with_grip_at(&self, grip: usize, to: [f64; 2]) -> Self {
@@ -168,7 +200,7 @@ impl Leader {
                         .collect(),
                 )
             }
-            LeaderMark::Tick => None,
+            LeaderMark::Tick | LeaderMark::None => None,
         }
     }
 
@@ -201,6 +233,18 @@ impl Leader {
         };
         text.vertical = TextVertical::Middle;
         text
+    }
+
+    /// What an object drawing it holds: its points, whether it has an arrow and its text's
+    /// height, its text in itself.
+    #[must_use]
+    pub fn detail(&self) -> ObjectDetail {
+        ObjectDetail::Leader {
+            points_mm: self.points_mm.clone(),
+            arrow: self.mark == LeaderMark::Arrow,
+            text_height_mm: self.text_height_mm,
+            annotation: 0,
+        }
     }
 
     /// What it draws: its line through its points, its tick, its arrow or dot filled, and
@@ -264,29 +308,78 @@ pub fn plan_underlay_leader_edit(
         return Err(UnderlayObjectError::InvalidLeader);
     }
     let found = top_level(&lines.objects().objects, object)?;
+    if lines.leader(&underlay.edits, object).is_none() {
+        return Err(UnderlayObjectError::NotALeader(object));
+    }
     let mut edits = underlay.edits.clone();
-    match found
-        .added_by
-        .and_then(|added_by| edits.added.get_mut(super::index(added_by)))
-    {
-        Some(AddedObject::Leader { leader: own, .. }) => *own = leader,
-        _ => return Err(UnderlayObjectError::NotALeader(object)),
+    match found.added_by {
+        Some(added_by) => match edits.added.get_mut(super::index(added_by)) {
+            Some(
+                AddedObject::Leader { leader: own, .. }
+                | AddedObject::Redimensioned {
+                    dimension: ReadDimension::Leader(own),
+                    ..
+                },
+            ) => *own = leader,
+            _ => return Err(UnderlayObjectError::NotALeader(object)),
+        },
+        None => edits.place_read(
+            object,
+            &AddedObject::Redimensioned {
+                of: object,
+                dimension: ReadDimension::Leader(leader),
+            },
+        ),
     }
     Ok(with_edits(underlay, edits))
 }
 
 impl UnderlayLines {
-    /// Object `id` of these lines, drawn now with `edits`, as the leader it was drawn as in
-    /// Kečup; `None` for any other object.
+    /// Object `id` of these lines, drawn now with `edits`, as a leader: as it was drawn or
+    /// edited in Kečup, or as the drawing records it ([`Leader::from_detail`]) with the text
+    /// of the MTEXT it names; `None` for any other object.
     #[must_use]
     pub fn leader(&self, edits: &super::edits::UnderlayEdits, id: u32) -> Option<Leader> {
         let object = self.objects.objects.get(super::index(id))?;
         if object.removed {
             return None;
         }
-        match edits.added.get(super::index(object.added_by?))? {
-            AddedObject::Leader { leader, .. } => Some(leader.clone()),
-            _ => None,
+        if let Some(added_by) = object.added_by {
+            return match edits.added.get(super::index(added_by))? {
+                AddedObject::Leader { leader, .. }
+                | AddedObject::Redimensioned {
+                    dimension: ReadDimension::Leader(leader),
+                    ..
+                } => Some(leader.clone()),
+                _ => None,
+            };
         }
+        match edits.redimensioned_objects.get(&id) {
+            Some(ReadDimension::Leader(leader)) => Some(leader.clone()),
+            Some(_) => None,
+            None => {
+                let text_id = self.leader_text(&object.detail)?;
+                let text = super::retext::text_edit_of(self, edits, text_id)?;
+                Leader::from_detail(&object.detail, &text.text, text.height_mm)
+            }
+        }
+    }
+
+    /// The MTEXT a leader read with `detail` carries: the object the drawing names by its
+    /// handle, read at the top of the drawing and still there.
+    #[must_use]
+    pub fn leader_text(&self, detail: &ObjectDetail) -> Option<u32> {
+        let ObjectDetail::Leader { annotation, .. } = detail else {
+            return None;
+        };
+        let mtext = ObjectKind::from_dxf("MTEXT")?;
+        let at = self.objects.objects.iter().position(|object| {
+            *annotation != 0
+                && object.handle == *annotation
+                && object.kind == mtext
+                && object.parent.is_none()
+                && object.added_by.is_none()
+        })?;
+        u32::try_from(at).ok()
     }
 }

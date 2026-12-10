@@ -283,7 +283,17 @@ impl UnderlayLines {
                 .entry(of)
                 .or_insert_with(|| self.capture(of, &children));
         }
-        let removed = self.with_children(|id| edits.removed_objects.contains(&id));
+        // A leader read edited draws its text itself: the MTEXT it carried goes.
+        let carried = (edits.redimensioned_objects.iter())
+            .filter(|(id, now)| {
+                matches!(now, ReadDimension::Leader(_)) && !edits.removed_objects.contains(id)
+            })
+            .filter_map(|(id, _)| {
+                self.leader_text(&self.objects.objects.get(super::index(*id))?.detail)
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        let removed =
+            self.with_children(|id| edits.removed_objects.contains(&id) || carried.contains(&id));
         let moving =
             self.with_children(|id| edits.changes(id) && !edits.removed_objects.contains(&id));
         let gone = removed
@@ -308,7 +318,8 @@ impl UnderlayLines {
             let object_layer = object.layer;
             let lines_layer = self.lines_layer_of(object_layer, layers);
             let drawn = (dimension.detail(), dimension.drawing());
-            self.draw_dimension(Some(*id), lines_layer, object_layer, drawn, None);
+            let kind = dimension.kind();
+            self.draw_annotation(Some(*id), lines_layer, object_layer, kind, drawn, None);
         }
         for (added_by, added) in edits.added.iter().enumerate() {
             let copy = (added.copy_of()).and_then(|of| taken.get(&of)?.as_ref());
@@ -395,10 +406,11 @@ impl UnderlayLines {
                 (AddedObject::Redimensioned { of, dimension }, Some(_)) => {
                     let object_layer = self.objects.objects[super::index(*of)].layer;
                     let lines_layer = self.lines_layer_of(object_layer, layers);
-                    self.draw_dimension(
+                    self.draw_annotation(
                         None,
                         lines_layer.filter(|_| !removed),
                         object_layer,
+                        dimension.kind(),
                         (dimension.detail(), dimension.drawing()),
                         Some(added_by),
                     );

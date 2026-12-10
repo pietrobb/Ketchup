@@ -256,8 +256,9 @@ fn point_bounds(mut points: impl Iterator<Item = [f64; 2]>) -> Option<[[f64; 2];
 /// linetype's pattern unit draws after the groups ([`UnderlayLines::pattern_unit_mm`], 10
 /// as `KUNDRLYA`, written where that is not 1 mm); and of 10 with that unit always, 1 mm
 /// too, and what the objects take from their layers after it ([`by_layer`], 11 as
-/// `KUNDRLYB`, written where that is known).
-const MAGICS: [&[u8; 8]; 11] = [
+/// `KUNDRLYB`, written where that is known); and of 11 with leaders' points, arrow, text
+/// height and text ([`ObjectDetail::Leader`], 12 as `KUNDRLYC`, written where one is read).
+const MAGICS: [&[u8; 8]; 12] = [
     b"KUNDRLY1",
     b"KUNDRLY2",
     b"KUNDRLY3",
@@ -269,6 +270,7 @@ const MAGICS: [&[u8; 8]; 11] = [
     b"KUNDRLY9",
     b"KUNDRLYA",
     b"KUNDRLYB",
+    b"KUNDRLYC",
 ];
 
 /// How many versions of the blob the released Kečup read: 0.3.0 to 0.3.3 know 1 to 6.
@@ -673,9 +675,13 @@ impl UnderlayLines {
         Ok(Self::deflate(version, &body))
     }
 
-    /// The oldest version that holds the lines (4 to 11), and its body.
+    /// The oldest version that holds the lines (4 to 12), and its body.
     fn encode_whole_body(&self) -> (usize, Vec<u8>) {
-        let version = if self.objects.knows_by_layer() {
+        let leads =
+            |object: &objects::UnderlayObject| matches!(object.detail, ObjectDetail::Leader { .. });
+        let version = if self.objects.objects.iter().any(leads) {
+            12
+        } else if self.objects.knows_by_layer() {
             11
         } else if self.pattern_unit_mm.is_some() {
             10
@@ -806,7 +812,7 @@ impl UnderlayLines {
         // objects; 7 that of 6 with the styles' widths and fonts; 8 that of 7 with
         // polylines whose corners are their points; 9 that of 8 with the drawing's groups;
         // 10 that of 9 with the length of a linetype's pattern unit; 11 that of 10 with
-        // that length always and what is ByLayer.
+        // that length always and what is ByLayer; 12 that of 11 with leaders read.
         Self::decode_body(if version == 4 { 3 } else { version }, &body, layers)
     }
 

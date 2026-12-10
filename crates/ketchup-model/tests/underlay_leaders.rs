@@ -8,10 +8,12 @@ use ketchup_model::graph::sha256_bytes;
 use ketchup_model::import::{DxfImportOptions, read_dxf_underlay, write_edited_dxf};
 use ketchup_model::persistence;
 use ketchup_model::underlay::drawn::AddedObject;
+use ketchup_model::underlay::edits::UnderlayEdits;
 use ketchup_model::underlay::leader::{
     Leader, LeaderMark, MAX_LEADER_POINTS, plan_underlay_leader, plan_underlay_leader_edit,
 };
 use ketchup_model::underlay::plan_underlay;
+use ketchup_model::underlay::read_dimension::ReadDimension;
 use ketchup_model::underlay::text::TextHorizontal;
 
 fn close(a: [f64; 2], b: [f64; 2]) -> bool {
@@ -258,6 +260,94 @@ fn a_leader_is_kept_as_format_132_moved_by_its_grips_in_one_step_and_written_as_
         .collect();
     assert_eq!(kinds, vec!["LINE", "LEADER", "MTEXT"]);
     assert_eq!(texts(&written), vec!["Omietka\nvapenna".to_owned()]);
+    edited_again_as_read(&written, &moved);
+}
+
+/// The leader `written` to a DXF as `drawn`, opened again (capability review 1477): the
+/// LEADER names its MTEXT and is a leader again, a grip moves it in one step, kept as 132,
+/// and it is written back into the same LEADER and MTEXT.
+fn edited_again_as_read(written: &[u8], drawn: &Leader) {
+    let text = pairs(written);
+    assert!(text.contains("73\n0\n"), "{text}");
+    assert!(text.contains("102\n{ACAD_REACTORS\n330\n"), "{text}");
+    let again = read_dxf_underlay(written, DxfImportOptions::new(None)).unwrap();
+    let objects = &again.lines.objects().objects;
+    let at = |kind: &str| (objects.iter()).position(|object| object.kind.name() == kind);
+    let (leader_id, text_id) = (at("LEADER").unwrap(), at("MTEXT").unwrap());
+    assert!(
+        text.contains(&format!("340\n{:X}\n", objects[text_id].handle)),
+        "{text}"
+    );
+    let leader_id = u32::try_from(leader_id).unwrap();
+    let none = UnderlayEdits::default();
+    let read = again.lines.leader(&none, leader_id).unwrap();
+    assert_eq!(read.points_mm, drawn.points_mm);
+    assert_eq!(read.text, "Omietka\nvapenna");
+    assert_eq!(read.mark, LeaderMark::Arrow);
+    assert!((read.text_height_mm - 50.0).abs() < 1e-9);
+    assert!(again.lines.encode().starts_with(b"KUNDRLYC"));
+
+    let mut document = DocumentStore::new();
+    let (batch, id) = plan_underlay(
+        &document.current(),
+        "znova",
+        &again.layers,
+        &[],
+        sha256_bytes(&again.lines.encode()),
+        [0.0, 0.0],
+        None,
+    )
+    .unwrap();
+    document.apply_batch(&batch).unwrap();
+    let lines = again.lines.clone();
+    let moved = read.with_grip_at(0, [-100.0, 50.0]);
+    let batch =
+        plan_underlay_leader_edit(&document.current(), id, &lines, leader_id, moved.clone())
+            .unwrap();
+    document.apply_batch(&batch).unwrap();
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    assert_eq!(
+        edits.redimensioned_objects.get(&leader_id),
+        Some(&ReadDimension::Leader(moved.clone()))
+    );
+    document.undo().unwrap();
+    assert_eq!(document.current().underlay(id).unwrap().edits, none);
+    document.redo().unwrap();
+    // Drawn with its text; the MTEXT it carried is gone.
+    let underlay = document.current().underlay(id).unwrap().clone();
+    let drawn_now = again.lines.clone().edited(&edits, &underlay.layers);
+    assert_eq!(drawn_now.leader(&edits, leader_id), Some(moved.clone()));
+    assert!(drawn_now.objects().objects[text_id].removed);
+    let shown: Vec<_> = (drawn_now.layers().iter())
+        .flat_map(|layer| layer.texts().iter().map(|text| text.text.clone()))
+        .collect();
+    assert_eq!(shown, vec!["Omietka\nvapenna".to_owned()]);
+
+    let mut container = persistence::ContainerData::default();
+    container.insert_blob(again.lines.encode()).unwrap();
+    let saved = persistence::save(&document.current());
+    assert_eq!(u16::from_le_bytes([saved[10], saved[11]]), 132);
+    let file = persistence::save_container(&document.current(), &container).unwrap();
+    let opened = persistence::load(&file).unwrap();
+    assert_eq!(opened.snapshot().underlay(id).unwrap().edits, edits);
+
+    // Written back into its own LEADER and MTEXT, none added.
+    let rewritten = write_edited_dxf(written, DxfImportOptions::new(None), &again.lines, &edits)
+        .unwrap()
+        .dxf;
+    let third = read_dxf_underlay(&rewritten, DxfImportOptions::new(None)).unwrap();
+    let tops: Vec<_> = (third.lines.objects().objects.iter())
+        .filter(|object| object.parent.is_none())
+        .map(|object| (object.kind.name(), object.handle))
+        .collect();
+    let before: Vec<_> = (objects.iter())
+        .filter(|object| object.parent.is_none())
+        .map(|object| (object.kind.name(), object.handle))
+        .collect();
+    assert_eq!(tops, before);
+    let back = third.lines.leader(&none, leader_id).unwrap();
+    assert_eq!(back.points_mm, moved.points_mm);
+    assert_eq!(back.text, "Omietka\nvapenna");
 }
 
 #[test]
