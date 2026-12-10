@@ -1673,6 +1673,7 @@ context-close-context = Zavrieť skupinu / komponent
 tooltip-delete = Odstrániť výber
 tooltip-delete-unavailable = Odstrániť výber. Nie je vybrané nič, čo sa dá odstrániť.
 hint-select = Kliknutím vyberte objekt. Potiahnutie zľava doprava vyberie iba celé objekty v modrom rámiku; sprava doľava zelený rámik vyberie aj dotknuté objekty. Shift pridáva k výberu. Stredné alebo pravé tlačidlo otáča pohľad, koliesko približuje.
+hint-select-flat = Kliknutím vyberte objekt. Potiahnutie zľava doprava vyberie iba celé objekty v modrom rámiku; sprava doľava zelený rámik vyberie aj dotknuté objekty. Shift pridáva k výberu. Pravé tlačidlo posúva výkres, stredné otáča pohľad, koliesko približuje.
 hint-line = Kliknite na začiatočný a koncový bod. Šípky zamknú smer: → červená X, ← zelená Y, ↑ modrá Z, ↓ zámok uvoľní. Zadajte presnú dĺžku a stlačte Enter; koplanárny reťazec uzavrite kliknutím na prvý bod.
 hint-rectangle = Kliknite na prvý a potom protiľahlý roh. Alebo zadajte „3000,2000“ + Enter pre presný obdĺžnik.
 hint-circle = Kliknite na stred a potom na bod polomeru. Koncové body a stredy kruhov sa prichytávajú; pre presný kruh zadajte polomer + Enter.

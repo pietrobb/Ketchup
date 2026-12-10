@@ -1671,6 +1671,7 @@ context-close-context = Close group / component
 tooltip-delete = Delete selection
 tooltip-delete-unavailable = Delete selection. Nothing deletable is selected.
 hint-select = Click to select an object. Drag left-to-right to select only whole objects inside the blue window; drag right-to-left and the green window also selects touched objects. Shift adds to the selection. Middle-drag or right-drag to orbit, wheel to zoom.
+hint-select-flat = Click to select an object. Drag left-to-right to select only whole objects inside the blue window; drag right-to-left and the green window also selects touched objects. Shift adds to the selection. Right-drag to move the drawing, middle-drag to orbit, wheel to zoom.
 hint-line = Click the start and end points. Arrow keys lock the direction: → red X, ← green Y, ↑ blue Z, ↓ releases it. Type the exact length and press Enter; close a coplanar chain by clicking its first point.
 hint-rectangle = Click the first corner, then the opposite one. Or type “3000,2000” + Enter for an exact rectangle.
 hint-circle = Click the centre, then a radius point. Endpoints and existing circle centres snap; type a radius + Enter for an exact circle.

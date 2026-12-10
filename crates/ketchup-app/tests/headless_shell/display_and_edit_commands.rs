@@ -521,6 +521,7 @@ fn right_drag_pans_a_flat_parallel_view_and_orbits_any_other() {
     assert_eq!(shell.app().projection_mode(), ProjectionMode::Perspective);
     shell.click_command(AppCommand::ViewTop);
     assert!(!shell.app().looks_straight_along_an_axis());
+    assert_eq!(shell.app().tool_hint_key(), "hint-select");
     let before = shell.app().camera_orientation();
     assert_ne!(shell.secondary_drag(from, to), CursorIcon::Grabbing);
     assert_ne!(shell.app().camera_orientation(), before);
@@ -537,6 +538,8 @@ fn right_drag_pans_a_flat_parallel_view_and_orbits_any_other() {
     ] {
         shell.click_command(view);
         assert!(shell.app().looks_straight_along_an_axis(), "{view:?}");
+        // The help card says the right button moves the drawing here.
+        assert_eq!(shell.app().tool_hint_key(), "hint-select-flat", "{view:?}");
         let orientation = shell.app().camera_orientation();
         let probe = Vec3::new(0.0, 0.0, 0.0);
         let at = shell.app().project_to_screen(probe, rect);
@@ -553,6 +556,7 @@ fn right_drag_pans_a_flat_parallel_view_and_orbits_any_other() {
     // Parallel, but at an angle: it turns.
     shell.click_command(AppCommand::ViewIso);
     assert!(!shell.app().looks_straight_along_an_axis());
+    assert_eq!(shell.app().tool_hint_key(), "hint-select");
     let before = shell.app().camera_orientation();
     shell.secondary_drag(from, to);
     assert_ne!(shell.app().camera_orientation(), before);
