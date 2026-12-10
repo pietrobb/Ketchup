@@ -185,7 +185,7 @@ mod scene_snapping;
 mod screen_geometry;
 use screen_geometry::{screen_segments_intersect, screen_triangle_contains_point};
 mod bounds;
-use bounds::{bounds_of, triangle_normal};
+use bounds::{bounds_of, box_corners, triangle_normal};
 pub mod theme;
 use theme::{Icon, Palette, ThemeKind};
 pub mod renderer;
@@ -943,6 +943,8 @@ enum ActiveTool {
     UnderlayAlignedDimension,
     UnderlayContinuedDimension,
     UnderlayAngularDimension,
+    UnderlayRadiusDimension,
+    UnderlayDiameterDimension,
     UnderlayHatch,
     ExtrudeUnderlayArea,
     Orbit,
@@ -1026,6 +1028,8 @@ pub enum AppCommand {
     AlignedDimensionIntoUnderlay,
     ContinuedDimensionIntoUnderlay,
     AngularDimensionIntoUnderlay,
+    RadiusDimensionIntoUnderlay,
+    DiameterDimensionIntoUnderlay,
     HatchIntoUnderlay,
     ExportUnderlayDxf,
     ExportUnderlayDwg,
@@ -2220,19 +2224,6 @@ fn parse_distance_mm(input: &str, decimal: length_input::DecimalSeparator) -> Op
 fn parse_dimension(input: &str, decimal: length_input::DecimalSeparator) -> Option<Dimension> {
     let millimetres = parse_distance_mm(input, decimal)?;
     Dimension::new(input.trim().to_owned(), millimetres).ok()
-}
-
-fn box_corners(width: f64, depth: f64, height: f64) -> [Vec3; 8] {
-    [
-        Vec3::new(0.0, 0.0, 0.0),
-        Vec3::new(width, 0.0, 0.0),
-        Vec3::new(0.0, depth, 0.0),
-        Vec3::new(width, depth, 0.0),
-        Vec3::new(0.0, 0.0, height),
-        Vec3::new(width, 0.0, height),
-        Vec3::new(0.0, depth, height),
-        Vec3::new(width, depth, height),
-    ]
 }
 
 #[cfg(test)]

@@ -44,6 +44,8 @@ impl KetchupApp {
                 | AppCommand::DimensionIntoUnderlay
                 | AppCommand::AlignedDimensionIntoUnderlay
                 | AppCommand::AngularDimensionIntoUnderlay
+                | AppCommand::RadiusDimensionIntoUnderlay
+                | AppCommand::DiameterDimensionIntoUnderlay
                     if !self.has_drawing_to_draw_into() =>
                 {
                     true
@@ -56,6 +58,8 @@ impl KetchupApp {
                 | AppCommand::DimensionIntoUnderlay
                 | AppCommand::AlignedDimensionIntoUnderlay
                 | AppCommand::AngularDimensionIntoUnderlay
+                | AppCommand::RadiusDimensionIntoUnderlay
+                | AppCommand::DiameterDimensionIntoUnderlay
                 | AppCommand::HatchIntoUnderlay
                 | AppCommand::ExportUnderlayDxf
                 | AppCommand::ExportUnderlayDwg => {
@@ -573,6 +577,8 @@ impl KetchupApp {
             | AppCommand::AlignedDimensionIntoUnderlay
             | AppCommand::ContinuedDimensionIntoUnderlay
             | AppCommand::AngularDimensionIntoUnderlay
+            | AppCommand::RadiusDimensionIntoUnderlay
+            | AppCommand::DiameterDimensionIntoUnderlay
             | AppCommand::HatchIntoUnderlay
             | AppCommand::ExtrudeUnderlayArea
             | AppCommand::Orbit

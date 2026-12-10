@@ -631,7 +631,7 @@ pub(super) fn readable_angle(angle_deg: f64) -> f64 {
 
 /// `1` when `n`, across a line at `angle_deg`, points to where its readable text's top is,
 /// else `-1`.
-fn n_readable(angle_deg: f64, n: [f64; 2]) -> f64 {
+pub(super) fn n_readable(angle_deg: f64, n: [f64; 2]) -> f64 {
     let (sin, cos) = readable_angle(angle_deg).to_radians().sin_cos();
     if dot(n, [-sin, cos]) >= 0.0 {
         1.0

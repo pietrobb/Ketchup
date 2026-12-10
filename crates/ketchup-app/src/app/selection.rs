@@ -1236,6 +1236,8 @@ impl KetchupApp {
                 | ActiveTool::UnderlayAlignedDimension
                 | ActiveTool::UnderlayContinuedDimension
                 | ActiveTool::UnderlayAngularDimension
+                | ActiveTool::UnderlayRadiusDimension
+                | ActiveTool::UnderlayDiameterDimension
                 | ActiveTool::UnderlayHatch
                 | ActiveTool::ExtrudeUnderlayArea
         ) {

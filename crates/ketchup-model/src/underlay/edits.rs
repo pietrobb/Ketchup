@@ -185,6 +185,7 @@ impl UnderlayEdits {
                 AddedObject::Dimension { dimension, .. }
                 | AddedObject::Redimensioned { dimension, .. } => dimension.is_valid(),
                 AddedObject::Angular { dimension, .. } => dimension.is_valid(),
+                AddedObject::Radial { dimension, .. } => dimension.is_valid(),
             })
     }
 
@@ -344,6 +345,17 @@ impl UnderlayLines {
                     );
                 }
                 (AddedObject::Angular { layer, dimension }, _) => {
+                    let lines_layer = layers.iter().position(|known| known.name == *layer);
+                    let object_layer = self.objects.layer_index(layer);
+                    self.draw_dimension(
+                        None,
+                        lines_layer.filter(|_| !removed),
+                        object_layer,
+                        (dimension.detail(), dimension.drawing()),
+                        Some(added_by),
+                    );
+                }
+                (AddedObject::Radial { layer, dimension }, _) => {
                     let lines_layer = layers.iter().position(|known| known.name == *layer);
                     let object_layer = self.objects.layer_index(layer);
                     self.draw_dimension(
@@ -954,7 +966,8 @@ impl UnderlayEdits {
             | AddedObject::Reshaped { .. }
             | AddedObject::Dimension { .. }
             | AddedObject::Redimensioned { .. }
-            | AddedObject::Angular { .. } => {}
+            | AddedObject::Angular { .. }
+            | AddedObject::Radial { .. } => {}
         }
     }
 }

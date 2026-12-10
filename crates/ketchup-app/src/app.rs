@@ -208,6 +208,10 @@ mod underlay_properties;
 #[cfg(test)]
 #[path = "app/underlay_properties_tests.rs"]
 mod underlay_properties_tests;
+mod underlay_radial_dimension_tool;
+#[cfg(test)]
+#[path = "app/underlay_radial_dimension_tool_tests.rs"]
+mod underlay_radial_dimension_tool_tests;
 pub(crate) mod underlay_snapping;
 #[cfg(test)]
 #[path = "app/underlay_snapping_tests.rs"]

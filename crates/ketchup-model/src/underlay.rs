@@ -29,6 +29,7 @@ pub mod matching;
 pub mod object_query;
 pub mod objects;
 pub mod placement;
+pub mod radial_dimension;
 pub mod raster;
 pub mod regions;
 pub mod rehatch;

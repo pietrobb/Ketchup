@@ -120,3 +120,77 @@ fn a_client_draws_linear_aligned_and_angular_dimensions_each_in_one_undo_step() 
     }
     assert_eq!(app.canonical_digest(), digest);
 }
+
+#[test]
+fn a_client_draws_radius_and_diameter_dimensions_each_in_one_undo_step() {
+    let (mut app, mut bridge, _) = imported(DRAWING);
+    let digest = app.canonical_digest();
+    let undo = app.undo_step_count();
+    // The circle about (1000, 500) through (1300, 900): 300² + 400² = 500².
+    let points = json!([[1000, 500], [1300, 900]]);
+    let radius = dimension(
+        &mut bridge,
+        &mut app,
+        json!({"layer": "dims", "kind": "radius", "points_mm": points, "at_mm": [1600, 1300]}),
+    );
+    assert!(
+        (radius["measurement"].as_f64().unwrap() - 500.0).abs() < 1e-9,
+        "{radius}"
+    );
+    assert_eq!(radius["text"], "R500", "{radius}");
+    let diameter = dimension(
+        &mut bridge,
+        &mut app,
+        json!({"layer": "dims", "kind": "diameter", "points_mm": points, "at_mm": [1000, 500],
+               "text": "<> otvor"}),
+    );
+    assert!(
+        (diameter["measurement"].as_f64().unwrap() - 1000.0).abs() < 1e-9,
+        "{diameter}"
+    );
+    assert_eq!(diameter["text"], "Ø1000 otvor", "{diameter}");
+    assert_eq!(app.undo_step_count(), undo + 2);
+    for (answer, want) in [(&radius, 500.0), (&diameter, 1000.0)] {
+        let row = bridge
+            .execute(
+                &mut app,
+                ask(
+                    "underlay_objects",
+                    json!({"object_id": answer["object_id"]}),
+                ),
+                false,
+            )
+            .unwrap()["object"]
+            .clone();
+        assert_eq!(row["kind"], "DIMENSION", "{row}");
+        assert!(
+            (row["measurement"].as_f64().unwrap() - want).abs() < 1e-9,
+            "{row}"
+        );
+    }
+
+    // A centre and its point on one spot, or a third point, are refused without a change.
+    let edited = app.canonical_digest();
+    for points in [json!([[5, 5], [5, 5]]), json!([[0, 0], [1, 0], [2, 0]])] {
+        let code = bridge
+            .execute(
+                &mut app,
+                ask(
+                    "drawing_dimension",
+                    json!({"layer": "dims", "kind": "radius", "points_mm": points, "at_mm": [9, 9]}),
+                ),
+                false,
+            )
+            .unwrap_err();
+        assert_eq!(code, "invalid_params");
+        take_error_details();
+    }
+    assert_eq!(app.canonical_digest(), edited);
+
+    for _ in 0..2 {
+        bridge
+            .execute(&mut app, Request::Undo { expected: None }, false)
+            .unwrap();
+    }
+    assert_eq!(app.canonical_digest(), digest);
+}

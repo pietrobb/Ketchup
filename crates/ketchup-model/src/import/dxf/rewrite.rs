@@ -1312,6 +1312,13 @@ impl<'a> Drawing<'a> {
                         self.dimension_entity(first, dimension, &head, frame, handles, blocks)?;
                     added.over.extend(weigh(written)?);
                 }
+                AddedObject::Radial { layer, dimension } => {
+                    let head = DimensionHead::New(layer);
+                    let dimension = Measured::Radial(dimension);
+                    let written =
+                        self.dimension_entity(first, dimension, &head, frame, handles, blocks)?;
+                    added.over.extend(weigh(written)?);
+                }
                 AddedObject::Redimensioned { of, dimension } => {
                     let head = DimensionHead::Of {
                         entity: self.entity_of(read, *of)?,

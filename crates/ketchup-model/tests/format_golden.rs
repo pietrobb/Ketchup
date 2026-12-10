@@ -1117,12 +1117,13 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "underlay/edits.rs: reshaped_objects", // Format 125.
     "underlay/edits.rs: retexted_objects", // Format 131.
     "underlay/edits.rs: stretched_objects",
-    "underlay/edits.rs: ungrouped",           // Format 126.
-    "underlay/edits.rs: weighted_objects",    // Format 127.
-    "underlay/hatch_pattern.rs: dashes_mm",   // Format 132.
-    "underlay/hatch_pattern.rs: description", // Format 132.
-    "underlay/linetypes.rs: name",            // Format 128.
-    "underlay/rehatch.rs: pattern",           // Format 132.
+    "underlay/edits.rs: ungrouped",                // Format 126.
+    "underlay/edits.rs: weighted_objects",         // Format 127.
+    "underlay/hatch_pattern.rs: dashes_mm",        // Format 132.
+    "underlay/hatch_pattern.rs: description",      // Format 132.
+    "underlay/linetypes.rs: name",                 // Format 128.
+    "underlay/radial_dimension.rs: text_override", // Format 130.
+    "underlay/rehatch.rs: pattern",                // Format 132.
 ];
 
 #[test]

@@ -44,6 +44,9 @@ pub(crate) struct Gesture {
     /// The straight pieces of a drawing the Angular dimension tool measures the angle of,
     /// in the millimetres of its lines, until the click that places its arc.
     pub(crate) underlay_angle_lines: Vec<[[f64; 2]; 2]>,
+    /// The centre and radius of the circle or arc of a drawing the Radius or Diameter
+    /// dimension tool measures, in the millimetres of its lines, until its text is placed.
+    pub(crate) underlay_circle: Option<([f64; 2], f64)>,
     /// The dimension last drawn into a drawing, which the Continued dimension tool goes on
     /// from; kept when a tool is left.
     pub(crate) underlay_dimension_chain: Option<(

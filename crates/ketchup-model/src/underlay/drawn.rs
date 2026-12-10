@@ -6,6 +6,7 @@
 use super::angular_dimension::AngularDimension;
 use super::dimension::{DimensionDrawing, LinearDimension};
 use super::objects::{Affine, ObjectDetail, ObjectKind, ObjectPart, UnderlayObject, apply};
+use super::radial_dimension::RadialDimension;
 use super::{LayerLines, UnderlayFill, UnderlayLines, UnderlayText, add_part, index, push_segment};
 use crate::document::ProfileSegment;
 use crate::tolerance::{NEGLIGIBLE, ROUNDING};
@@ -82,6 +83,12 @@ pub enum AddedObject {
         layer: String,
         dimension: AngularDimension,
     },
+    /// A radius or diameter dimension made in Kečup on the layer of that name (bod 9): one
+    /// object of kind DIMENSION drawing what [`RadialDimension::drawing`] makes.
+    Radial {
+        layer: String,
+        dimension: RadialDimension,
+    },
 }
 
 impl AddedObject {
@@ -93,7 +100,10 @@ impl AddedObject {
             | Self::Stretched { of, .. }
             | Self::Reshaped { of, .. }
             | Self::Redimensioned { of, .. } => Some(*of),
-            Self::Drawn { .. } | Self::Dimension { .. } | Self::Angular { .. } => None,
+            Self::Drawn { .. }
+            | Self::Dimension { .. }
+            | Self::Angular { .. }
+            | Self::Radial { .. } => None,
         }
     }
 
@@ -126,6 +136,10 @@ impl AddedObject {
                 dimension: dimension.transformed(map),
             },
             Self::Angular { layer, dimension } => Self::Angular {
+                layer: layer.clone(),
+                dimension: dimension.transformed(map),
+            },
+            Self::Radial { layer, dimension } => Self::Radial {
                 layer: layer.clone(),
                 dimension: dimension.transformed(map),
             },

@@ -3,19 +3,22 @@
 //! and 14, its value (42) and direction (50), and a block `*D<n>` of its own that draws what
 //! [`LinearDimension::drawing`] makes, on layer 0 ByBlock so it takes the dimension's layer
 //! and colour. An angular one is written as one by three points (type 5) with its vertex
-//! (15) and its value in radians.
+//! (15) and its value in radians, a radius (type 4) or diameter (type 3) one with the
+//! point of its circle (15) and its leader length (40).
 
 use std::collections::BTreeSet;
 
 use super::{Drawing, DxfEditRefusal, Frame, NewBlocks, Out, number, take_handle};
 use crate::underlay::angular_dimension::AngularDimension;
 use crate::underlay::dimension::{DimensionDrawing, LinearDimension};
+use crate::underlay::radial_dimension::{RadialDimension, RadialKind};
 
 /// A dimension drawn or edited in Kečup, as it is written.
 #[derive(Clone, Copy)]
 pub(super) enum Measured<'d> {
     Linear(&'d LinearDimension),
     Angular(&'d AngularDimension),
+    Radial(&'d RadialDimension),
 }
 
 /// Where a dimension's entity takes what it has besides its dimension data from.
@@ -105,6 +108,7 @@ impl Drawing<'_> {
         let drawing = match dimension {
             Measured::Linear(dimension) => dimension.drawing(),
             Measured::Angular(dimension) => dimension.drawing(),
+            Measured::Radial(dimension) => dimension.drawing(),
         };
         let name = self.drawn_dimension_block(&drawing, frame, handles, blocks)?;
         let subclass = |out: &mut Vec<u8>, name: &[u8]| {
@@ -131,13 +135,23 @@ impl Drawing<'_> {
                 dimension.text_middle(),
                 dimension.arc_mm,
             ),
+            Measured::Radial(dimension) => (
+                &dimension.text_override,
+                dimension.text_middle(),
+                dimension.start(),
+            ),
         };
         point(&mut out, 10, on_line);
         point(&mut out, 11, text_middle);
-        // Rotated (0) or angular by three points (5), its block its own (32), its text
-        // where 11 puts it (128).
+        // Rotated (0), diameter (3), radius (4) or angular by three points (5), its block
+        // its own (32), its text where 11 puts it (128).
         let flags: &[u8] = match dimension {
             Measured::Linear(_) => b"160",
+            Measured::Radial(RadialDimension {
+                kind: RadialKind::Diameter,
+                ..
+            }) => b"163",
+            Measured::Radial(_) => b"164",
             Measured::Angular(_) => b"165",
         };
         self.push_pair(&mut out, 70, flags);
@@ -166,6 +180,18 @@ impl Drawing<'_> {
                 point(&mut out, 13, dimension.first_mm);
                 point(&mut out, 14, dimension.second_mm);
                 point(&mut out, 15, dimension.vertex_mm);
+            }
+            Measured::Radial(dimension) => {
+                let measured = dimension.measurement() / frame.mm_per_unit;
+                self.push_pair(&mut out, 42, number(measured).as_bytes());
+                let name: &[u8] = match dimension.kind {
+                    RadialKind::Radius => b"AcDbRadialDimension",
+                    RadialKind::Diameter => b"AcDbDiametricDimension",
+                };
+                subclass(&mut out, name);
+                point(&mut out, 15, dimension.chord_mm);
+                let leader = dimension.text_beyond_mm.max(0.0) / frame.mm_per_unit;
+                self.push_pair(&mut out, 40, number(leader).as_bytes());
             }
         }
         Ok(out)

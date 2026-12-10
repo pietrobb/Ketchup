@@ -1,16 +1,20 @@
 //! `drawing action=dimension`: a client draws a live dimension into an imported drawing
-//! as the window's Dimension, Aligned and Angular tools do (Peťo 2026-12-08, bod 9): the
-//! points it measures and where its line or arc goes, in document millimetres, on a layer,
-//! in the style of the Dimension style window, one Undo step.
+//! as the window's Dimension, Aligned, Angular, Radius and Diameter tools do (Peťo
+//! 2026-12-08, bod 9): the points it measures and where its line, arc or text goes, in
+//! document millimetres, on a layer, in the style of the Dimension style window, one Undo
+//! step.
 
 use super::*;
 use ketchup_model::underlay::angular_dimension::{
     AngularDimension, plan_underlay_angular_dimension,
 };
 use ketchup_model::underlay::dimension::{LinearDimension, plan_underlay_dimension};
+use ketchup_model::underlay::radial_dimension::{
+    RadialDimension, RadialKind, plan_underlay_radial_dimension,
+};
 
 /// What a dimension measures: the distance along the drawing's X or Y axis, the true
-/// distance of its points, or the angle at a vertex.
+/// distance of its points, the angle at a vertex, or the radius or diameter of a circle.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum DimensionKind {
@@ -18,12 +22,16 @@ pub enum DimensionKind {
     Vertical,
     Aligned,
     Angular,
+    Radius,
+    Diameter,
 }
 
 /// `drawing_dimension`: for a horizontal, vertical or aligned dimension `points_mm` are the
 /// two points it measures and its line goes through `at_mm`; for an angular one they are
 /// the vertex and a point on each arm, and its arc goes through `at_mm`, which also picks
-/// which of the two angles between the arms it measures. `text` replaces the measured value.
+/// which of the two angles between the arms it measures; for a radius or diameter they are
+/// the centre and a point of the circle, and its text goes along the line through them
+/// where `at_mm` lies across it. `text` replaces the measured value.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DimensionRequest {
@@ -69,6 +77,7 @@ impl DimensionRefusal {
 enum Drawn {
     Linear(LinearDimension),
     Angular(AngularDimension),
+    Radial(RadialDimension),
 }
 
 impl LiveBridge {
@@ -98,6 +107,17 @@ impl LiveBridge {
                 Drawn::Angular(dimension)
             }
             (DimensionKind::Angular, _) => return Err(Points(3)),
+            (DimensionKind::Radius | DimensionKind::Diameter, [center, chord]) => {
+                let kind = if request.kind == DimensionKind::Radius {
+                    RadialKind::Radius
+                } else {
+                    RadialKind::Diameter
+                };
+                let mut dimension =
+                    RadialDimension::new(kind, local(center), local(chord), at, style);
+                dimension.text_override = text;
+                Drawn::Radial(dimension)
+            }
             (kind, [first, second]) => {
                 let (first, second) = (local(first), local(second));
                 let angle = match kind {
@@ -123,6 +143,7 @@ impl LiveBridge {
         let (measurement, value) = match &drawn {
             Drawn::Linear(dimension) => (dimension.measurement(), dimension.text()),
             Drawn::Angular(dimension) => (dimension.measurement(), dimension.text()),
+            Drawn::Radial(dimension) => (dimension.measurement(), dimension.text()),
         };
         Self::require_request_authority(cancelled).map_err(Recorded)?;
         let layer = request.layer.clone();
@@ -133,6 +154,9 @@ impl LiveBridge {
                 }
                 Drawn::Angular(dimension) => {
                     plan_underlay_angular_dimension(snapshot, id, &layer, dimension)
+                }
+                Drawn::Radial(dimension) => {
+                    plan_underlay_radial_dimension(snapshot, id, &layer, dimension)
                 }
             })
             .map_err(Edit)?;

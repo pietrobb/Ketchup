@@ -1,4 +1,4 @@
-//! The box points lie in, and the normal of a triangle of them.
+//! The box points lie in, the corners of a box and the normal of a triangle.
 
 use crate::Vec3;
 
@@ -33,4 +33,19 @@ pub(crate) fn bounds_of(points: impl Iterator<Item = Vec3>) -> Option<[Vec3; 2]>
             }),
         )
     })
+}
+
+/// The eight corners of the box from the origin `width` along X, `depth` along Y and
+/// `height` along Z.
+pub(crate) fn box_corners(width: f64, depth: f64, height: f64) -> [Vec3; 8] {
+    [
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(width, 0.0, 0.0),
+        Vec3::new(0.0, depth, 0.0),
+        Vec3::new(width, depth, 0.0),
+        Vec3::new(0.0, 0.0, height),
+        Vec3::new(width, 0.0, height),
+        Vec3::new(0.0, depth, height),
+        Vec3::new(width, depth, height),
+    ]
 }
