@@ -1226,7 +1226,8 @@ impl<'a> Drawing<'a> {
                         .map(|text| text.handle);
                     let own = [self.entities[entity].handle, text.filter(|h| *h != 0)];
                     let layer = read.layer_name(object);
-                    self.leader_entities(layer, leader, frame, &mut handles, own)?
+                    let hook = self.leader_hook(entity);
+                    self.leader_entities(layer, leader, frame, &mut handles, own, hook)?
                 }
             };
             replaced[entity] = Some(Some(written));
@@ -1367,7 +1368,9 @@ impl<'a> Drawing<'a> {
                     added.over.extend(weigh(written)?);
                 }
                 AddedObject::Leader { layer, leader } => {
-                    let written = self.leader_entities(layer, leader, frame, handles, [None; 2])?;
+                    let none = [None; 2];
+                    let written =
+                        self.leader_entities(layer, leader, frame, handles, none, [false; 2])?;
                     added.over.extend(weigh(written)?);
                 }
                 AddedObject::Redimensioned { of, dimension } => {
@@ -1382,8 +1385,8 @@ impl<'a> Drawing<'a> {
                             self.dimension_entity(*of, measured, &head, frame, handles, blocks)?
                         }
                         Err(leader) => {
-                            let layer = read.layer_name(*of);
-                            self.leader_entities(layer, leader, frame, handles, [None; 2])?
+                            let (layer, hook) = (read.layer_name(*of), self.leader_hook(entity));
+                            self.leader_entities(layer, leader, frame, handles, [None; 2], hook)?
                         }
                     };
                     added.over.extend(weigh(written)?);

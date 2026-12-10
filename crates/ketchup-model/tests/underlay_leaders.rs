@@ -265,10 +265,11 @@ fn a_leader_is_kept_as_format_132_moved_by_its_grips_in_one_step_and_written_as_
 }
 
 /// The same LEADER marked as ending in a hook line (75 1), as AutoCAD's QLEADER writes its
-/// landing: that is the last of its points, so it is a leader as read, its lines drawn.
+/// landing: that is the last of its points, so it is a leader as read, its lines drawn;
+/// moved by a grip it is written back with its hook (74 1, 75 1) kept.
 fn hooked_as_read(written: &[u8], drawn: &Leader) {
     let plain = pairs(written);
-    let hooked = plain.replacen("74\n0\n75\n0\n", "74\n0\n75\n1\n", 1);
+    let hooked = plain.replacen("74\n0\n75\n0\n", "74\n1\n75\n1\n", 1);
     assert_ne!(hooked, plain);
     let read = read_dxf_underlay(hooked.as_bytes(), DxfImportOptions::new(None)).unwrap();
     let objects = &read.lines.objects().objects;
@@ -279,6 +280,29 @@ fn hooked_as_read(written: &[u8], drawn: &Leader) {
         .unwrap();
     assert_eq!(leader.points_mm, drawn.points_mm);
     assert_eq!(leader.text, "Omietka\nvapenna");
+
+    let mut document = DocumentStore::new();
+    let (batch, id) = plan_underlay(
+        &document.current(),
+        "hak",
+        &read.layers,
+        &[],
+        sha256_bytes(&read.lines.encode()),
+        [0.0, 0.0],
+        None,
+    )
+    .unwrap();
+    document.apply_batch(&batch).unwrap();
+    let moved = leader.with_grip_at(0, [-100.0, 50.0]);
+    let batch =
+        plan_underlay_leader_edit(&document.current(), id, &read.lines, leader_id, moved).unwrap();
+    document.apply_batch(&batch).unwrap();
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    let options = DxfImportOptions::new(None);
+    let back = write_edited_dxf(hooked.as_bytes(), options, &read.lines, &edits).unwrap();
+    let back = pairs(&back.dxf);
+    assert!(back.contains("74\n1\n75\n1\n"), "{back}");
+    assert!(back.contains("10\n-100\n20\n50\n"), "{back}");
 }
 
 /// The leader `written` to a DXF as `drawn`, opened again (capability review 1477): the

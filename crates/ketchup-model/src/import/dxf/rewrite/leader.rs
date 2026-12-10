@@ -11,8 +11,21 @@ use crate::underlay::drawn::DrawnShape;
 use crate::underlay::leader::{Leader, LeaderMark};
 
 impl Drawing<'_> {
+    /// The hook flags of the LEADER read as entity `entity` (74, 75): a leader read with a
+    /// landing (75 1), its last piece, is written back with it, so AutoCAD still underlines
+    /// its text there; `[false; 2]` for none.
+    pub(super) fn leader_hook(&self, entity: usize) -> [bool; 2] {
+        let flag = |code: i32| {
+            (self.entities[entity].pairs.clone())
+                .find(|&index| self.pairs[index].code == code)
+                .is_some_and(|index| self.value(index).trim_ascii() == b"1")
+        };
+        [flag(74), flag(75)]
+    }
+
     /// The entities of `leader`, drawn on `layer`, in the drawing's units; its LEADER and
-    /// MTEXT with the handles `own` where given (a leader read written back), else new.
+    /// MTEXT with the handles `own` where given (a leader read written back), else new, and
+    /// the hook flags `hook` (74, 75) it was read with ([`Self::leader_hook`]).
     pub(super) fn leader_entities(
         &self,
         layer: &str,
@@ -20,6 +33,7 @@ impl Drawing<'_> {
         frame: &Frame,
         handles: &mut Option<u64>,
         own: [Option<u64>; 2],
+        hook: [bool; 2],
     ) -> Result<Vec<u8>, DxfEditRefusal> {
         let mut out = Vec::new();
         let layer_bytes = self.layer_bytes(layer);
@@ -66,8 +80,9 @@ impl Drawing<'_> {
             self.push_pair(&mut out, 72, b"0");
             let annotated: &[u8] = if text_handle.is_some() { b"0" } else { b"3" };
             self.push_pair(&mut out, 73, annotated);
-            self.push_pair(&mut out, 74, b"0");
-            self.push_pair(&mut out, 75, b"0");
+            for (code, set) in [74, 75].into_iter().zip(hook) {
+                self.push_pair(&mut out, code, if set { b"1" } else { b"0" });
+            }
             self.push_pair(&mut out, 40, length(leader.text_height_mm).as_bytes());
             self.push_pair(&mut out, 41, b"0");
             let count = leader.points_mm.len().to_string();
