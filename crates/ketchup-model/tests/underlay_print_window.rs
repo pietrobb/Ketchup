@@ -3,7 +3,7 @@
 //! weight on paper and its dashes at the scale; nothing outside the window or of a hidden
 //! layer; a window larger than the paper refused.
 
-use ketchup_model::sheet_pdf::{Anchor, Mark, pages_pdf};
+use ketchup_model::sheet_pdf::{Anchor, Mark, Page, pages_pdf};
 use ketchup_model::underlay::print::{
     PAPER_FORMATS, PrintWindow, PrintWindowError, PrintedDrawing, print_window,
 };
@@ -261,10 +261,11 @@ fn a_window_larger_than_the_paper_or_holding_nothing_is_refused() {
 fn technical_lettering_prints_as_its_strokes() {
     use ketchup_model::underlay::retext::TextFont;
     use ketchup_model::underlay::text::TextHorizontal;
-    let print = |horizontal: TextHorizontal| {
+    let print_face = |horizontal: TextHorizontal, bold: bool| {
         let mut builder = UnderlayLinesBuilder::default();
         let mut text = UnderlayText::new("H", [5000.0, 2500.0], 250.0);
         text.face.font = TextFont::Technical;
+        text.face.bold = bold;
         text.horizontal = horizontal;
         builder.add_text("STENY", text);
         let lines = builder.finish().1;
@@ -278,16 +279,19 @@ fn technical_lettering_prints_as_its_strokes() {
         )
         .expect("the window prints")
     };
+    let print = |horizontal| print_face(horizontal, false);
+    let strokes_of = |page: &Page| {
+        page.marks
+            .iter()
+            .filter_map(|mark| match mark {
+                Mark::Line { points, stroke, .. } => Some((points.clone(), stroke.clone())),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
     let page = print(TextHorizontal::Left);
     assert!(page.texts().next().is_none());
-    let strokes = page
-        .marks
-        .iter()
-        .filter_map(|mark| match mark {
-            Mark::Line { points, stroke, .. } => Some((points.clone(), stroke.clone())),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let strokes = strokes_of(&page);
     // H of type B 5 mm high at 1:50: stems 3 mm apart from (148.5, 105) up to y 100, the
     // bar half way; strokes 0.5 mm wide.
     assert_eq!(strokes.len(), 3, "{strokes:?}");
@@ -298,6 +302,13 @@ fn technical_lettering_prints_as_its_strokes() {
     ]) {
         assert!(close(points[0], from) && close(points[1], to), "{points:?}");
         assert!((stroke.width_mm - 0.5).abs() < 1e-12);
+    }
+    // Capability review 1486: bold (ISOCT) prints the same strokes 1.6 times as wide.
+    let bold = strokes_of(&print_face(TextHorizontal::Left, true));
+    assert_eq!(bold.len(), 3, "{bold:?}");
+    for ((points, stroke), (regular, _)) in bold.iter().zip(&strokes) {
+        assert_eq!(points, regular);
+        assert!((stroke.width_mm - 0.8).abs() < 1e-6, "{}", stroke.width_mm);
     }
     // Centred: the letter and its gap, 4 mm, about the anchor.
     let centred = print(TextHorizontal::Center);

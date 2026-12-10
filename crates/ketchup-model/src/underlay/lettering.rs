@@ -18,6 +18,9 @@ pub const CAP_HEIGHT: f64 = 10.0;
 pub const DESCENT: f64 = 3.0;
 /// How far the sloped lettering leans: the tangent of ISO 3098's 15°.
 pub const SLOPE: f64 = 0.267_949_19;
+/// How much wider bold lettering's strokes are than type B's one unit, like AutoCAD's ISOCT
+/// drawing each stroke twice side by side.
+pub const BOLD_WEIGHT: f32 = 1.6;
 /// The gap after every letter (ISO 3098: two tenths of a capital).
 const GAP: f32 = 2.0;
 /// Where the marks above a small letter start, and above a capital or a tall letter.

@@ -12,7 +12,8 @@
 //! egui's font. Any other font of a drawing is drawn in egui's own font. Italic without an
 //! italic face is the upright one slanted. A text in the ISO 3098 technical lettering, which
 //! no system has (ISOCP and ISOCT of a drawing too), is drawn in Kečup's own strokes of it
-//! ([`lettering`]), slanted 15° when italic as the standard's sloped type; it has one weight.
+//! ([`lettering`]), slanted 15° when italic as the standard's sloped type; bold (ISOCT)
+//! draws each stroke twice side by side, as wide as the print's bold stroke.
 
 use ab_glyph::{Font as _, FontArc, GlyphId, OutlineCurve};
 use eframe::egui::{FontDefinitions, FontFamily};
@@ -28,8 +29,9 @@ const QUAD_PIECES: u16 = 3;
 const CUBIC_PIECES: u16 = 4;
 /// How far an italic drawn by slanting leans: the tangent of 12°, AutoCAD's usual oblique.
 const SLANT: f64 = 0.212_556_56;
-/// Face 9 of [`face`]: Kečup's technical lettering.
+/// Face 9 of [`face`]: Kečup's technical lettering, and face 10 the same bold.
 const LETTERING_FACE: u8 = 9;
+const LETTERING_BOLD_FACE: u8 = 10;
 
 /// What a face's letters are: a font's glyphs or the technical lettering's strokes.
 enum Shapes {
@@ -169,6 +171,7 @@ fn face_index(face: TextFace) -> (u8, bool) {
     let family: u8 = match face.font {
         TextFont::Sans => 0,
         TextFont::Serif => 1,
+        TextFont::Technical if face.bold => return (LETTERING_BOLD_FACE, face.italic),
         TextFont::Technical => return (LETTERING_FACE, face.italic),
         TextFont::AsRead => return (0, face.italic),
     };
@@ -191,12 +194,12 @@ fn face_index(face: TextFace) -> (u8, bool) {
 /// Whether `face` is drawn in a font of the system's, not slanted egui's.
 #[cfg(test)]
 pub(crate) fn has_system_face(face: TextFace) -> bool {
-    !matches!(face_index(face).0, 0 | LETTERING_FACE)
+    !matches!(face_index(face).0, 0 | LETTERING_FACE | LETTERING_BOLD_FACE)
 }
 
 /// Face `index` of [`face_index`], egui's font where the system lacks it.
 fn face(index: u8) -> &'static Face {
-    if index == LETTERING_FACE {
+    if matches!(index, LETTERING_FACE | LETTERING_BOLD_FACE) {
         return lettering_face();
     }
     usize::from(index)
@@ -267,7 +270,7 @@ pub(super) fn lay_out(text: &UnderlayText, letter: &mut impl FnMut(PlacedLetter)
     let mut y_axis = [-height_scale * sin, height_scale * cos];
     if slanted {
         // Each point leans forward by the slant of its height above the baseline.
-        let slant = if face_at == LETTERING_FACE {
+        let slant = if matches!(face_at, LETTERING_FACE | LETTERING_BOLD_FACE) {
             lettering::SLOPE
         } else {
             SLANT
@@ -394,7 +397,24 @@ pub(super) fn glyph_outline(glyph: Glyph) -> Vec<[f32; 2]> {
             }
         }
         Shapes::Lettering(lettering) => {
-            points.extend(lettering.letter(glyph.id).strokes.iter().flatten());
+            let strokes = &lettering.letter(glyph.id).strokes;
+            points.extend(strokes.iter().flatten());
+            if glyph.face == LETTERING_BOLD_FACE {
+                // Each stroke again, beside it by what bold adds to type B's one unit.
+                let apart = lettering::BOLD_WEIGHT - 1.0;
+                for &[from, to] in strokes {
+                    let along = [to[0] - from[0], to[1] - from[1]];
+                    let length = along[0].hypot(along[1]);
+                    let beside = if length > 0.0 {
+                        [-along[1] / length * apart, along[0] / length * apart]
+                    } else {
+                        [apart, 0.0]
+                    };
+                    points.extend(
+                        [from, to].map(|point| [point[0] + beside[0], point[1] + beside[1]]),
+                    );
+                }
+            }
         }
     }
     points
@@ -622,6 +642,14 @@ mod tests {
         assert!((slanted_low[0] - 100.0).abs() < 0.01);
         assert!((slanted_high[0] - 106.0 - 10.0 * lettering::SLOPE).abs() < 0.01);
 
+        // Capability review 1486: bold draws every stroke twice, so it looks bold.
+        text.face.italic = false;
+        let regular = outline_of(&text);
+        text.face.bold = true;
+        let bold = outline_of(&text);
+        assert_eq!(bold.len(), 2 * regular.len());
+        assert_eq!(bold[..regular.len()], regular[..]);
+
         // Slovak letters are its own, not the question mark of a missing one.
         let lettering = lettering::lettering();
         assert!(
@@ -648,6 +676,29 @@ mod tests {
         let mut faces = Vec::new();
         lay_out(read, &mut |letter| faces.push(letter.glyph.face));
         assert_eq!(faces, vec![LETTERING_FACE; 7]);
+        // ISOCT is the bold of it.
+        let source = source.replace("isocp.shx", "isoct.shx");
+        let read = ketchup_model::import::read_dxf_underlay(
+            source.as_bytes(),
+            ketchup_model::import::DxfImportOptions::new(None),
+        )
+        .unwrap()
+        .lines;
+        let [read] = read.layers()[0].texts() else {
+            panic!("one text")
+        };
+        let mut faces = Vec::new();
+        lay_out(read, &mut |letter| faces.push(letter.glyph.face));
+        assert_eq!(faces, vec![LETTERING_BOLD_FACE; 7]);
+    }
+
+    /// Every point of `text`'s letter outlines, letter by letter.
+    fn outline_of(text: &UnderlayText) -> Vec<[f32; 2]> {
+        let mut points = Vec::new();
+        lay_out(text, &mut |letter| {
+            points.extend(glyph_outline(letter.glyph))
+        });
+        points
     }
 
     /// Capability review 1462: a TEXT and an MTEXT its drawing sets in Arial are drawn in the

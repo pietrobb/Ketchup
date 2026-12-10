@@ -67,8 +67,10 @@ impl TextFace {
             .or_else(|| file.strip_suffix(".otf"))
             .unwrap_or(file);
         if stem.starts_with("isoc") || stem.contains("3098") {
+            // ISOCT is ISOCP with every stroke drawn twice: Kečup's bold.
             return Some(Self {
                 font: TextFont::Technical,
+                bold: stem.starts_with("isoct"),
                 ..Self::AS_READ
             });
         }

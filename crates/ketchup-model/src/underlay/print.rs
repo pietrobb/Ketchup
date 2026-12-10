@@ -409,6 +409,7 @@ impl Sheet {
                     height_mm: height,
                     width_factor: text.width_factor,
                     italic: text.face.italic,
+                    bold: text.face.bold,
                     anchor: anchor_kind,
                 };
                 shape.print(line, page);
@@ -435,12 +436,13 @@ struct LetteredLine {
     height_mm: f64,
     width_factor: f64,
     italic: bool,
+    bold: bool,
     anchor: Anchor,
 }
 
 impl LetteredLine {
     /// `line` in Kečup's ISO 3098 strokes, as the window draws it, each stroke as wide as
-    /// type B's: a tenth of the capitals' height.
+    /// type B's: a tenth of the capitals' height, [`lettering::BOLD_WEIGHT`] times that bold.
     fn print(&self, line: &str, page: &mut Page) {
         let lettering = lettering::lettering();
         let letters = line
@@ -462,7 +464,12 @@ impl LetteredLine {
         let lean = if self.italic { lettering::SLOPE } else { 0.0 };
         let along = [self.angle.cos(), -self.angle.sin()];
         let up = [-self.angle.sin(), -self.angle.cos()];
-        let stroke = Stroke::solid(high);
+        let weight = if self.bold {
+            f64::from(lettering::BOLD_WEIGHT)
+        } else {
+            1.0
+        };
+        let stroke = Stroke::solid(high * weight);
         for letter in letters {
             let place = |point: [f32; 2]| {
                 let [x, y] = point.map(f64::from);
