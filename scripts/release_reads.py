@@ -345,8 +345,12 @@ def what_it_reads(tag: str) -> list[str]:
     source."""
     codec = git("show", f"{tag}:crates/ketchup-model/src/persistence/snapshot_codec.rs")
     persistence = git("show", f"{tag}:crates/ketchup-model/src/persistence.rs")
+    # 0.6.0 keeps a container schema in `persistence/container.rs` too (underlay corners).
+    container = f"{tag}:crates/ketchup-model/src/persistence/container.rs"
+    listed = subprocess.run(["git", "cat-file", "-e", container], cwd=ROOT, capture_output=True, check=False)
+    schema_source = persistence + (git("show", container) if listed.returncode == 0 else "")
     newest = re.search(r"const SNAPSHOT_FORMAT: u16 = (\d+);", codec)
-    schemas = re.findall(r"const \w*CONTAINER_SCHEMA: u16 = (\d+);", persistence)
+    schemas = sorted(set(re.findall(r"const \w*CONTAINER_SCHEMA: u16 = (\d+);", schema_source)), key=int)
     if not newest or not schemas:
         sys.exit(f"{tag}: no SNAPSHOT_FORMAT or CONTAINER_SCHEMA in its persistence")
     limit = re.search(r"const MAX_NATIVE_DOCUMENT_BYTES: usize = ([\d_ *]+);", persistence)
