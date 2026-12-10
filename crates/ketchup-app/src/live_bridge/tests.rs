@@ -48,6 +48,8 @@ mod cancel_ratchet;
 mod draft_analysis;
 #[path = "draft_faces_tests.rs"]
 mod draft_faces;
+#[path = "drawing_dimension_tests.rs"]
+mod drawing_dimension;
 #[path = "drawing_edit_tests.rs"]
 mod drawing_edit;
 #[path = "drawing_sheet_tests.rs"]

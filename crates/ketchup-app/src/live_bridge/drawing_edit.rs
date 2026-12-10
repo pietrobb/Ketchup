@@ -4,6 +4,7 @@
 //! mirrors or scales objects or adds such copies of them; each is one Undo step, and
 //! everything that draws, snaps to or asks about the underlay then sees the edited drawing.
 
+pub(super) mod dimension;
 pub(super) mod sheet_annotations;
 use super::*;
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
@@ -38,6 +39,7 @@ impl Request {
             Self::DrawingRemove { .. }
                 | Self::DrawingDiscardRefused(_)
                 | Self::DrawingDraw { .. }
+                | Self::DrawingDimension(_)
                 | Self::DrawingRooms(_)
                 | Self::DrawingSheet(_)
                 | Self::DrawingAnnotate(_)
@@ -99,6 +101,9 @@ impl LiveBridge {
                 ))
             }
             Request::DrawingDraw { .. } => self.drawing_draw(app, request, ui_busy, cancelled),
+            Request::DrawingDimension(dimension) => self
+                .drawing_dimension(app, dimension, ui_busy, cancelled)
+                .map_err(dimension::DimensionRefusal::code),
             Request::DrawingSheet(request) => {
                 Self::drawing_sheet(app, request, ui_busy).map_err(sheet_annotations::record)
             }
