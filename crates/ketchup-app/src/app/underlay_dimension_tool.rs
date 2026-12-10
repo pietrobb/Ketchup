@@ -27,7 +27,8 @@ impl ActiveTool {
         ) || self.dimensions_underlay()
     }
 
-    /// Whether it is one of the Dimension tools of a drawing.
+    /// Whether it is one of the Dimension tools of a drawing, or the Leader tool, which
+    /// draws in their style.
     pub(crate) const fn dimensions_underlay(self) -> bool {
         matches!(
             self,
@@ -39,6 +40,7 @@ impl ActiveTool {
                 | Self::UnderlayDiameterDimension
                 | Self::UnderlayElevationMark
                 | Self::UnderlayQuickDimension
+                | Self::UnderlayLeader
         )
     }
 }
@@ -76,6 +78,10 @@ impl KetchupApp {
             self.click_underlay_quick_dimension(pointer, rect);
             return;
         }
+        if self.active_tool == ActiveTool::UnderlayLeader {
+            self.click_underlay_leader(pointer, rect);
+            return;
+        }
         let plane_z = self.gesture.underlay_dimension.first().map_or(0.0, |p| p.z);
         if let Some(point) = self.viewport_point_at_screen(pointer, rect, plane_z) {
             self.click_underlay_dimension(point);
@@ -103,6 +109,7 @@ impl KetchupApp {
         self.gesture.underlay_circle = None;
         self.gesture.underlay_elevation_datum = None;
         self.gesture.underlay_quick_points = None;
+        self.gesture.underlay_leader.clear();
         if self.active_tool == ActiveTool::UnderlayQuickDimension {
             self.begin_underlay_quick_dimension();
             return;
@@ -135,6 +142,8 @@ impl KetchupApp {
             self.status_key = "status-underlay-radial-circle";
         } else if self.active_tool == ActiveTool::UnderlayElevationMark {
             self.status_key = "status-underlay-elevation-datum";
+        } else if self.active_tool == ActiveTool::UnderlayLeader {
+            self.status_key = "status-underlay-leader-tip";
         } else {
             self.status_key = "status-underlay-dimension-first";
         }
@@ -301,6 +310,10 @@ impl KetchupApp {
         }
         if self.active_tool == ActiveTool::UnderlayQuickDimension {
             self.paint_underlay_quick_dimension_preview(painter, rect, pointer);
+            return;
+        }
+        if self.active_tool == ActiveTool::UnderlayLeader {
+            self.paint_underlay_leader_preview(painter, rect, pointer);
             return;
         }
         let painter = painter.with_clip_rect(rect);

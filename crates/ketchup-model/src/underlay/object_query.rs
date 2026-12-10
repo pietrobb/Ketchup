@@ -413,7 +413,12 @@ impl<'a> ObjectIndex<'a> {
                 Some(ObjectDetail::Dimension { points_mm, .. }) => {
                     points.extend(points_mm.iter().map(|(_, point)| *point));
                 }
-                Some(ObjectDetail::Insert { .. } | ObjectDetail::None | ObjectDetail::Corners) => {}
+                Some(
+                    ObjectDetail::Insert { .. }
+                    | ObjectDetail::None
+                    | ObjectDetail::Corners
+                    | ObjectDetail::Leader { .. },
+                ) => {}
             }
             for run in self.own_polylines(*id) {
                 points.extend_from_slice(run);
@@ -527,6 +532,7 @@ fn own_bounds(lines: &UnderlayLines, object: &UnderlayObject) -> Option<[[f64; 2
         ObjectDetail::Dimension { points_mm, .. } => {
             points_mm.iter().for_each(|(_, point)| add(*point));
         }
+        ObjectDetail::Leader { points_mm, .. } => points_mm.iter().for_each(|point| add(*point)),
         ObjectDetail::Insert { .. } | ObjectDetail::None | ObjectDetail::Corners => {}
     }
     bounds

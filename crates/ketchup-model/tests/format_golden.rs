@@ -1122,6 +1122,9 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "underlay/elevation_mark.rs: text_override",   // Format 130.
     "underlay/hatch_pattern.rs: dashes_mm",        // Format 132.
     "underlay/hatch_pattern.rs: description",      // Format 132.
+    "underlay/leader.rs: bold",                    // Format 132, with the leader.
+    "underlay/leader.rs: font",                    // Format 132, with the leader.
+    "underlay/leader.rs: italic",                  // Format 132, with the leader.
     "underlay/linetypes.rs: name",                 // Format 128.
     "underlay/radial_dimension.rs: text_override", // Format 130.
     "underlay/rehatch.rs: pattern",                // Format 132.

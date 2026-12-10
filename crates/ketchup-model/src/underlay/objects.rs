@@ -38,10 +38,13 @@ const KINDS: [&str; 21] = [
 pub struct ObjectKind(u8);
 
 const _: () = assert!(matches!(KINDS[13].as_bytes(), b"DIMENSION"));
+const _: () = assert!(matches!(KINDS[17].as_bytes(), b"LEADER"));
 
 impl ObjectKind {
     /// A DIMENSION, as Kečup draws one.
     pub const DIMENSION: Self = Self(13);
+    /// A LEADER, as Kečup draws one.
+    pub const LEADER: Self = Self(17);
 
     /// The kind of the DXF entity `name` (any case), or `None` for one no object is kept
     /// of.
@@ -167,6 +170,16 @@ pub enum ObjectDetail {
     /// Its corners can be moved one by one (Peťo 2026-12-08, bod 5), and a corner moved is
     /// written back as its vertex.
     Corners,
+    /// A straight LEADER: its points from the one it points at, whether it draws an arrow
+    /// there (71), the height of its text (40, 0 for none) and the handle of the MTEXT it
+    /// carries (340, 0 for none), so it can be edited as a leader with its text
+    /// (capability review 1477).
+    Leader {
+        points_mm: Vec<[f64; 2]>,
+        arrow: bool,
+        text_height_mm: f64,
+        annotation: u64,
+    },
 }
 
 impl ObjectDetail {
@@ -213,6 +226,18 @@ impl ObjectDetail {
                     .map(|ring| ring.iter().map(|point| apply(map, *point)).collect())
                     .collect(),
             },
+            Self::Leader {
+                points_mm,
+                arrow,
+                text_height_mm,
+                annotation,
+            } => Self::Leader {
+                points_mm: points_mm.iter().map(|point| apply(map, *point)).collect(),
+                arrow: *arrow,
+                text_height_mm: text_height_mm
+                    * (map[0][0] * map[1][1] - map[0][1] * map[1][0]).abs().sqrt(),
+                annotation: *annotation,
+            },
         }
     }
 
@@ -239,6 +264,11 @@ impl ObjectDetail {
                 .flatten()
                 .flatten()
                 .all(|value| value.is_finite()),
+            Self::Leader {
+                points_mm,
+                text_height_mm,
+                ..
+            } => text_height_mm.is_finite() && points_mm.iter().flatten().all(|v| v.is_finite()),
         }
     }
 }
@@ -615,6 +645,21 @@ fn encode_detail(detail: &ObjectDetail, bytes: &mut Vec<u8>) {
             }
         }
         ObjectDetail::Corners => bytes.push(4),
+        ObjectDetail::Leader {
+            points_mm,
+            arrow,
+            text_height_mm,
+            annotation,
+        } => {
+            bytes.push(5);
+            push_count(bytes, points_mm.len());
+            for point in points_mm {
+                push_point(bytes, *point);
+            }
+            bytes.push(u8::from(*arrow));
+            bytes.extend_from_slice(&text_height_mm.to_le_bytes());
+            bytes.extend_from_slice(&annotation.to_le_bytes());
+        }
     }
 }
 
@@ -677,6 +722,23 @@ fn decode_detail(reader: &mut Reader<'_>) -> Result<ObjectDetail, UnderlayLinesE
             }
         }
         4 => ObjectDetail::Corners,
+        5 => {
+            let mut points_mm = Vec::new();
+            for _ in 0..reader.count()? {
+                points_mm.push(take_point(reader)?);
+            }
+            let arrow = take_u8(reader)? != 0;
+            let text_height_mm = take_f64(reader)?;
+            let mut annotation = [0; 8];
+            annotation.copy_from_slice(reader.take(1, 8)?);
+            let annotation = u64::from_le_bytes(annotation);
+            ObjectDetail::Leader {
+                points_mm,
+                arrow,
+                text_height_mm,
+                annotation,
+            }
+        }
         _ => return Err(UnderlayLinesError::InvalidObject),
     })
 }

@@ -3312,7 +3312,7 @@ fn parse_leader(
         ensure_distinct(pair[0], pair[1])?;
     }
 
-    if path_type != 0 || hookline != 0 {
+    if path_type != 0 {
         diagnostics.add(
             ImportDiagnosticSeverity::Warning,
             "dxf.entity-unsupported",

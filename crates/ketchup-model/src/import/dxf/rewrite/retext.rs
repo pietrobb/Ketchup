@@ -12,15 +12,18 @@ use std::ops::Range;
 
 use super::linetypes::TableRecords;
 use super::{Drawing, DxfEditRefusal, EditedDxfError, Frame, Pair, number, pairs, take_handle};
+use crate::underlay::drawn::AddedObject;
 use crate::underlay::edits::UnderlayEdits;
+use crate::underlay::leader::Leader;
+use crate::underlay::read_dimension::ReadDimension;
 use crate::underlay::retext::{TextEdit, TextFont};
 
 /// How far an italic text without an italic font of its own leans, in degrees.
-const LEAN_DEG: &str = "15";
+pub(super) const LEAN_DEG: &str = "15";
 
 /// The text style `edit` is written in, its name and font file; `None` for the one its
 /// drawing gives it. The names are of letters and `_` alone, as DXF 12 takes them.
-fn style_of(edit: &TextEdit) -> Option<(&'static str, &'static str)> {
+pub(super) fn style_of(edit: &TextEdit) -> Option<(&'static str, &'static str)> {
     Some(match (edit.font, edit.bold, edit.italic) {
         (TextFont::AsRead, ..) => return None,
         (TextFont::Sans, false, false) => ("KECUP_ARIAL", "arial.ttf"),
@@ -37,7 +40,7 @@ fn style_of(edit: &TextEdit) -> Option<(&'static str, &'static str)> {
 }
 
 /// Whether `edit` is italic in a font without an italic file of its own, so leans.
-fn leans(edit: &TextEdit) -> bool {
+pub(super) fn leans(edit: &TextEdit) -> bool {
     edit.italic && matches!(edit.font, TextFont::AsRead | TextFont::Technical)
 }
 
@@ -209,7 +212,7 @@ impl Drawing<'_> {
     }
 
     /// The text of an MTEXT of `edit`'s lines, leaning where it [`leans`].
-    fn mtext_of(&self, edit: &TextEdit) -> Vec<u8> {
+    pub(super) fn mtext_of(&self, edit: &TextEdit) -> Vec<u8> {
         let mut letters = if leans(edit) {
             format!("\\Q{LEAN_DEG};").into_bytes()
         } else {
@@ -296,16 +299,37 @@ impl Drawing<'_> {
         Ok(out)
     }
 
-    /// The STYLE records of the fonts the texts of `edits` still there are given that the
-    /// drawing has no style of ([`style_of`]), each in its TrueType or shape file.
+    /// The STYLE records of the fonts the texts of `edits` still there, and of its leaders,
+    /// are given that the drawing has no style of ([`style_of`]), each in its TrueType or
+    /// shape file.
     pub(super) fn text_styles_written(
         &self,
         edits: &UnderlayEdits,
         handles: &mut Option<u64>,
     ) -> Option<TableRecords> {
+        let read_leaders = (edits.redimensioned_objects.iter())
+            .filter(|(id, _)| !edits.removed_objects.contains(id))
+            .map(|(_, now)| now);
+        let added_leaders = edits.added.iter().filter_map(|added| match added {
+            AddedObject::Redimensioned { dimension, .. } => Some(dimension),
+            _ => None,
+        });
+        let leaders = (read_leaders.chain(added_leaders))
+            .filter_map(|now| match now {
+                ReadDimension::Leader(leader) => Some(leader),
+                _ => None,
+            })
+            .chain(edits.added.iter().filter_map(|added| match added {
+                AddedObject::Leader { leader, .. } => Some(leader),
+                _ => None,
+            }))
+            .map(Leader::text_edit)
+            .collect::<Vec<_>>();
         let mut styles = (edits.retexted_objects.iter())
             .filter(|(id, _)| !edits.removed_objects.contains(id))
-            .filter_map(|(_, edit)| style_of(edit))
+            .map(|(_, edit)| edit)
+            .chain(&leaders)
+            .filter_map(style_of)
             .filter(|(name, _)| !self.text_styles.contains(*name))
             .collect::<Vec<_>>();
         styles.sort_unstable();

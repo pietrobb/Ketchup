@@ -203,6 +203,10 @@ mod underlay_hatch_tool;
 #[cfg(test)]
 #[path = "app/underlay_hatch_tool_tests.rs"]
 mod underlay_hatch_tool_tests;
+mod underlay_leader_tool;
+#[cfg(test)]
+#[path = "app/underlay_leader_tool_tests.rs"]
+mod underlay_leader_tool_tests;
 mod underlay_line_tool;
 pub(crate) mod underlay_linetypes;
 #[cfg(test)]

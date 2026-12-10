@@ -16,6 +16,7 @@ mod dimension;
 mod draw_order;
 mod drawn;
 mod groups;
+mod leader;
 mod line_limit;
 mod linetypes;
 mod refusal;
@@ -43,6 +44,7 @@ use crate::underlay::UnderlayLines;
 use crate::underlay::drawn::{AddedObject, DrawnShape, readable_rotation};
 use crate::underlay::edits::UnderlayEdits;
 use crate::underlay::objects::{Affine, ObjectKind, UnderlayObject, apply};
+use crate::underlay::read_dimension::ReadDimension;
 
 /// The units a drawing that declares none may have been read in.
 const UNITS: [ImportLengthUnit; 9] = [
@@ -627,7 +629,23 @@ struct BlockAt {
 /// no handles.
 struct ReadObjects<'o> {
     objects: &'o [UnderlayObject],
+    /// The names of their layers.
+    layers: &'o [String],
     by_order: Option<Vec<Option<usize>>>,
+}
+
+impl ReadObjects<'_> {
+    /// The name of the layer of read object `object`, `0` for none.
+    fn layer_name(&self, object: u32) -> &str {
+        let object = usize::try_from(object)
+            .ok()
+            .and_then(|at| self.objects.get(at));
+        (object.and_then(|object| {
+            self.layers
+                .get(usize::try_from(object.layer).unwrap_or(usize::MAX))
+        }))
+        .map_or("0", String::as_str)
+    }
 }
 
 /// How [`Drawing::map_groups`] maps the groups of one record.
@@ -1068,6 +1086,7 @@ impl<'a> Drawing<'a> {
         let read_count = u32::try_from(objects.len()).unwrap_or(u32::MAX);
         let read = ReadObjects {
             objects,
+            layers: &lines.objects().layers,
             by_order: self.entities_by_order(objects),
         };
         let entity_of = |object: u32| self.entity_of(&read, object);
@@ -1079,6 +1098,20 @@ impl<'a> Drawing<'a> {
                 Ok(entity) => replaced[entity] = Some(None),
                 Err(EditedDxfError::Refused(DxfEditRefusal::HandleMissing { .. })) => {}
                 Err(error) => return Err(error),
+            }
+        }
+        // A leader read edited is written with its text: the MTEXT it carried goes.
+        let carried = |object: u32| {
+            let detail = &objects
+                .get(usize::try_from(object).unwrap_or(usize::MAX))?
+                .detail;
+            lines.leader_text(detail)
+        };
+        for (&object, dimension) in &edits.redimensioned_objects {
+            if let (ReadDimension::Leader(_), Some(text)) = (dimension, carried(object))
+                && !edits.removed_objects.contains(&object)
+            {
+                replaced[entity_of(text)?] = Some(None);
             }
         }
         let removed: BTreeSet<u64> = self
@@ -1176,19 +1209,27 @@ impl<'a> Drawing<'a> {
                 continue;
             }
             let entity = entity_of(object)?;
-            let head = DimensionHead::Of {
-                entity,
-                copy: false,
-                removed: &names_dropped(&self.entities[entity]),
+            let written = match Measured::of(dimension) {
+                Ok(measured) => {
+                    let head = DimensionHead::Of {
+                        entity,
+                        copy: false,
+                        removed: &names_dropped(&self.entities[entity]),
+                    };
+                    let (handles, blocks) = (&mut handles, &mut blocks);
+                    self.dimension_entity(object, measured, &head, frame, handles, blocks)?
+                }
+                // Kept in its entity and its MTEXT's, so what names them still does.
+                Err(leader) => {
+                    let text = carried(object)
+                        .and_then(|text| objects.get(usize::try_from(text).unwrap_or(usize::MAX)))
+                        .map(|text| text.handle);
+                    let own = [self.entities[entity].handle, text.filter(|h| *h != 0)];
+                    let layer = read.layer_name(object);
+                    let hook = self.leader_hook(entity);
+                    self.leader_entities(layer, leader, frame, &mut handles, own, hook)?
+                }
             };
-            let written = self.dimension_entity(
-                object,
-                Measured::from(dimension),
-                &head,
-                frame,
-                &mut handles,
-                &mut blocks,
-            )?;
             replaced[entity] = Some(Some(written));
         }
         self.style_read(edits, frame, read_count, &entity_of, &mut replaced)?;
@@ -1326,15 +1367,28 @@ impl<'a> Drawing<'a> {
                         self.dimension_entity(first, dimension, &head, frame, handles, blocks)?;
                     added.over.extend(weigh(written)?);
                 }
-                AddedObject::Redimensioned { of, dimension } => {
-                    let head = DimensionHead::Of {
-                        entity: self.entity_of(read, *of)?,
-                        copy: true,
-                        removed,
-                    };
-                    let dimension = Measured::from(dimension);
+                AddedObject::Leader { layer, leader } => {
+                    let none = [None; 2];
                     let written =
-                        self.dimension_entity(*of, dimension, &head, frame, handles, blocks)?;
+                        self.leader_entities(layer, leader, frame, handles, none, [false; 2])?;
+                    added.over.extend(weigh(written)?);
+                }
+                AddedObject::Redimensioned { of, dimension } => {
+                    let entity = self.entity_of(read, *of)?;
+                    let written = match Measured::of(dimension) {
+                        Ok(measured) => {
+                            let head = DimensionHead::Of {
+                                entity,
+                                copy: true,
+                                removed,
+                            };
+                            self.dimension_entity(*of, measured, &head, frame, handles, blocks)?
+                        }
+                        Err(leader) => {
+                            let (layer, hook) = (read.layer_name(*of), self.leader_hook(entity));
+                            self.leader_entities(layer, leader, frame, handles, [None; 2], hook)?
+                        }
+                    };
                     added.over.extend(weigh(written)?);
                 }
             }

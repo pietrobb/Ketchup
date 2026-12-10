@@ -270,6 +270,9 @@ fn object_row(
                 json!(even_odd_area(rings) * place.area_scale() / 1e6),
             );
         }
+        ObjectDetail::Leader { points_mm, .. } => {
+            fields.insert("leader_points".into(), json!(points_mm.len()));
+        }
         ObjectDetail::None | ObjectDetail::Corners => {}
     }
     row
@@ -343,6 +346,12 @@ fn object_detail(
                 "rings_mm".into(),
                 rings.iter().map(|ring| take(ring)).collect::<Value>(),
             );
+        }
+        ObjectDetail::Leader {
+            points_mm, arrow, ..
+        } => {
+            fields.insert("leader_points_mm".into(), json!(take(points_mm)));
+            fields.insert("arrow".into(), json!(arrow));
         }
         ObjectDetail::None | ObjectDetail::Corners => {}
     }

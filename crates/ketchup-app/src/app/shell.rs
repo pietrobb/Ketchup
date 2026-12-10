@@ -700,6 +700,7 @@ impl KetchupApp {
         self.gesture.underlay_circle = None;
         self.gesture.underlay_elevation_datum = None;
         self.gesture.underlay_quick_points = None;
+        self.gesture.underlay_leader.clear();
         self.gesture.mirror = None;
         self.gesture.planar_offset_mm = None;
     }
@@ -1238,6 +1239,7 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::DiameterDimensionIntoUnderlay);
                 self.menu_command(ui, AppCommand::ElevationMarkIntoUnderlay);
                 self.menu_command(ui, AppCommand::QuickDimensionIntoUnderlay);
+                self.menu_command(ui, AppCommand::LeaderIntoUnderlay);
                 self.menu_command(ui, AppCommand::HatchIntoUnderlay);
                 if ui
                     .button(self.catalog.text("menu-dimension-style"))

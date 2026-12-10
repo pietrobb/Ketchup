@@ -7,7 +7,8 @@
 //! that corner, and the middles of its sides, each moving that side. A dimension shows its
 //! six grips (bod 9), an angular one its vertex, arm points and arc point, a radius or
 //! diameter one its centre, point of the circle and text (drawn in Kečup or read from the
-//! drawing), an elevation mark its tip and text, and each is drawn anew with its value. A hatch shows the corners of its
+//! drawing), an elevation mark its tip and text, and each is drawn anew with its value. A
+//! leader shows its tip and bends, the last taking its text along. A hatch shows the corners of its
 //! boundary (bod 11), each moving that corner, the hatch drawn anew in its pattern. Each is
 //! one Undo step; the point let go on snaps as a click does.
 
@@ -21,6 +22,7 @@ use ketchup_model::underlay::dimension::{DimensionGrip, plan_underlay_dimension_
 use ketchup_model::underlay::drawn::{AddedObject, DrawnShape, similarity};
 use ketchup_model::underlay::edits::UnderlayObjectError;
 use ketchup_model::underlay::elevation_mark::{ElevationGrip, plan_underlay_elevation_mark_edit};
+use ketchup_model::underlay::leader::plan_underlay_leader_edit;
 use ketchup_model::underlay::line_edit::LineEdit;
 use ketchup_model::underlay::object_query::ObjectIndex;
 use ketchup_model::underlay::objects::ObjectDetail;
@@ -79,6 +81,12 @@ pub(crate) enum UnderlayGrip {
         at: [f64; 2],
         grip: ElevationGrip,
     },
+    /// Point `index` of a leader drawn in Kečup (K4): its tip, 0, or a bend, the last
+    /// taking its text along.
+    Leader {
+        at: [f64; 2],
+        index: usize,
+    },
     /// Corner `index` of ring `ring` of a hatch's boundary (bod 11): it moves that corner,
     /// the hatch keeping its pattern.
     HatchCorner {
@@ -100,6 +108,7 @@ impl UnderlayGrip {
             | Self::Angular { at, .. }
             | Self::Radial { at, .. }
             | Self::Elevation { at, .. }
+            | Self::Leader { at, .. }
             | Self::HatchCorner { at, .. } => at,
         }
     }
@@ -224,6 +233,13 @@ impl KetchupApp {
                 grip,
             });
             return Some((id, object, grips.to_vec()));
+        }
+        if found.kind.name() == "LEADER" {
+            let leader = lines.leader(&underlay.edits, object)?;
+            let grips = (leader.points_mm.iter().enumerate())
+                .map(|(index, at)| UnderlayGrip::Leader { at: *at, index })
+                .collect();
+            return Some((id, object, grips));
         }
         if is_hatch(found) {
             // A pattern of the drawing Kečup cannot draw anew would be lost by a moved
@@ -470,7 +486,8 @@ impl KetchupApp {
             UnderlayGrip::Dimension { .. }
             | UnderlayGrip::Angular { .. }
             | UnderlayGrip::Radial { .. }
-            | UnderlayGrip::Elevation { .. } => {
+            | UnderlayGrip::Elevation { .. }
+            | UnderlayGrip::Leader { .. } => {
                 let to_mm = found.to_local(point);
                 self.apply_dimension_grip(drag.underlay, drag.object, drag.grip, to_mm);
                 // It stays picked; the status line keeps the new value or the reason.
@@ -557,6 +574,13 @@ impl KetchupApp {
                         value = mark.text();
                         plan_underlay_elevation_mark_edit(snapshot, underlay, lines, object, mark)
                     }
+                    UnderlayGrip::Leader { index, .. } => {
+                        let leader = (lines.leader(edits, object))
+                            .ok_or(UnderlayObjectError::NotALeader(object))?
+                            .with_grip_at(index, to_mm);
+                        value = super::underlay_leader_tool::first_line(&leader.text);
+                        plan_underlay_leader_edit(snapshot, underlay, lines, object, leader)
+                    }
                     UnderlayGrip::Dimension { grip, .. } => {
                         let dimension = (lines.linear_dimension(edits, object))
                             .ok_or_else(not_one)?
@@ -574,10 +598,15 @@ impl KetchupApp {
                 });
             }
             Ok(changes) => {
-                self.digest = self.catalog.format(
-                    "digest-underlay-dimension-edited",
-                    &BTreeMap::from([("value", value)]),
-                ) + &self.followed_note(&changes);
+                let done = if matches!(grip, UnderlayGrip::Leader { .. }) {
+                    "digest-underlay-leader-edited"
+                } else {
+                    "digest-underlay-dimension-edited"
+                };
+                self.digest = self
+                    .catalog
+                    .format(done, &BTreeMap::from([("value", value)]))
+                    + &self.followed_note(&changes);
             }
             Err(error) => {
                 self.digest = self.catalog.format(
@@ -613,7 +642,8 @@ impl KetchupApp {
                 | UnderlayGrip::Dimension { at, .. }
                 | UnderlayGrip::Angular { at, .. }
                 | UnderlayGrip::Radial { at, .. }
-                | UnderlayGrip::Elevation { at, .. } => {
+                | UnderlayGrip::Elevation { at, .. }
+                | UnderlayGrip::Leader { at, .. } => {
                     if let Some(from) = self.underlay_point_on_screen(underlay, at, rect) {
                         painter.line_segment([from, drag.cursor], stroke);
                     }

@@ -476,6 +476,9 @@ impl KetchupApp {
         if self.active_tool == ActiveTool::UnderlayText {
             return self.confirm_underlay_text();
         }
+        if self.active_tool == ActiveTool::UnderlayLeader {
+            return self.confirm_underlay_leader();
+        }
         // A comma is refused the same way in every field, before any tool
         // reads it, so nothing is guessed from `80,60`.
         if self.value_box_refuses_comma() {

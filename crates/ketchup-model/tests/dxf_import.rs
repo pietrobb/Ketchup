@@ -2063,23 +2063,35 @@ fn straight_leader_inside_nested_insert_preserves_layer_and_exact_transform() {
 }
 
 #[test]
-fn spline_and_hookline_leaders_are_unsupported_without_approximation() {
+fn spline_leaders_are_unsupported_without_approximation_and_a_hook_line_is_its_last_piece() {
     let source = dxf(
         Some(4),
         concat!(
             "0\nLINE\n8\nbase\n10\n0\n20\n0\n11\n1\n21\n0\n",
             "0\nLEADER\n8\nleaders\n71\n1\n72\n1\n73\n0\n74\n0\n75\n0\n76\n2\n10\n2\n20\n0\n10\n3\n20\n1\n",
-            "0\nLEADER\n8\nleaders\n71\n1\n72\n0\n73\n0\n74\n1\n75\n1\n76\n2\n10\n4\n20\n0\n10\n5\n20\n1\n"
+            "0\nLEADER\n8\nhooked\n71\n1\n72\n0\n73\n0\n74\n1\n75\n1\n76\n3\n",
+            "10\n4\n20\n0\n10\n5\n20\n1\n10\n4.5\n20\n1\n"
         ),
     );
     let parsed = inspect_dxf(&source, DxfImportOptions::new(None)).unwrap();
 
-    assert_eq!(parsed.profiles().len(), 1);
-    assert_eq!(parsed.profiles()[0].layer(), "base");
+    let layers: Vec<_> = parsed
+        .profiles()
+        .iter()
+        .map(|profile| profile.layer())
+        .collect();
+    assert_eq!(layers, ["base", "hooked"]);
+    // QLEADER's landing, to the left (74 1), is the last of its points.
+    let hooked = &parsed.profiles()[1];
+    assert!(!hooked.closed());
+    assert_eq!(hooked.segments().len(), 2);
+    assert_eq!(hooked.segments()[0].start_mm(), [4.0, 0.0]);
+    assert_eq!(hooked.segments()[1].start_mm(), [5.0, 1.0]);
+    assert_eq!(hooked.segments()[1].end_mm(), [4.5, 1.0]);
     assert!(parsed.diagnostics().iter().any(|diagnostic| {
         diagnostic.code() == "dxf.entity-unsupported"
             && diagnostic.subject() == Some("LEADER")
-            && diagnostic.count() == 2
+            && diagnostic.count() == 1
     }));
 }
 
