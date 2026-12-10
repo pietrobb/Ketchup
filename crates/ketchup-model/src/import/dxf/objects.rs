@@ -236,7 +236,8 @@ fn claim_attributes(
                 .flatten()
                 .and_then(|handle| u64::from_str_radix(handle.trim(), 16).ok())
                 .unwrap_or(0);
-            let layer = parse_layer(attribute).unwrap_or_else(|_| "0".to_owned());
+            // Read once already: the insert would have failed on an unreadable one.
+            let layer = parse_layer(attribute)?;
             output.objects.push(SourceObject {
                 kind,
                 handle,

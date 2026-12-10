@@ -20,6 +20,24 @@ pub(super) struct OrderedText {
     pub(super) attribute: Option<u32>,
 }
 
+impl OrderedText {
+    /// This text as the `attribute`-th ATTRIB of an insert on `insert_layer`, styled by
+    /// its own record; one on layer 0 is drawn on the insert's layer.
+    pub(super) fn of_insert(
+        mut self,
+        insert_layer: &str,
+        style: EntityStyle,
+        attribute: u32,
+    ) -> Self {
+        if self.layer == "0" {
+            insert_layer.clone_into(&mut self.layer);
+        }
+        self.style = style;
+        self.attribute = Some(attribute);
+        self
+    }
+}
+
 /// The text of a TEXT, ATTRIB, ATTDEF or MTEXT record. `None`, counted, for an attribute
 /// that is not shown: an invisible one, or a definition its inserts' ATTRIBs replace.
 pub(super) fn parse_text(

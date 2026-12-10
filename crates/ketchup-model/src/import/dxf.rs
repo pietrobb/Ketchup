@@ -3818,14 +3818,9 @@ fn parse_insert_attributes(
                     let read = text::parse_text("ATTRIB", record, units, diagnostics)
                         .and_then(|text| Ok((text, EntityStyle::read(record)?)));
                     match read {
-                        Ok((text, style)) => texts.extend(text.map(|mut text| {
-                            if text.layer == "0" {
-                                text.layer.clone_from(&insert_layer);
-                            }
-                            text.style = style;
-                            text.attribute = Some(attribute);
-                            text
-                        })),
+                        Ok((text, style)) => texts.extend(
+                            text.map(|text| text.of_insert(&insert_layer, style, attribute)),
+                        ),
                         Err(error) => diagnostics.add(
                             ImportDiagnosticSeverity::Warning,
                             "dxf.entity-unreadable",

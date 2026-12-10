@@ -208,11 +208,10 @@ pub fn attribute_texts(lines: &UnderlayLines, object_id: u32) -> Vec<(u32, Strin
         Some(super::objects::ObjectDetail::Insert { attributes, .. }) => attributes.as_slice(),
         _ => &[],
     };
-    (objects.iter().enumerate())
+    ((0_u32..).zip(objects))
         .filter(|(_, object)| object.parent == Some(object_id) && object.kind.name() == "ATTRIB")
         .enumerate()
         .filter_map(|(nth, (id, object))| {
-            let id = u32::try_from(id).ok()?;
             let draws = !object.removed && first_text(lines, id).is_some();
             let tag = tags
                 .get(nth)
@@ -339,9 +338,9 @@ pub(crate) fn placing_insert(objects: &[UnderlayObject], object_id: u32) -> Opti
 /// The attributes insert `object` of `objects` placed, one for each ATTRIB that follows it
 /// in the drawing, in that order.
 pub(crate) fn attribute_ids(objects: &[UnderlayObject], object: u32) -> Vec<u32> {
-    (objects.iter().enumerate())
+    ((0_u32..).zip(objects))
         .filter(|(_, child)| child.parent == Some(object) && child.kind.name() == "ATTRIB")
-        .filter_map(|(id, _)| u32::try_from(id).ok())
+        .map(|(id, _)| id)
         .collect()
 }
 
