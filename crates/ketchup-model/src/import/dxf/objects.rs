@@ -223,7 +223,7 @@ fn claim_attributes(
 ) -> Result<(), DxfImportError> {
     let first = count(output.objects.len())?;
     let insert_layer = parse_layer(record)?;
-    let kind = ObjectKind::from_dxf("ATTRIB").expect("a kind objects are kept of");
+    let kind = ObjectKind::ATTRIB;
     let mut rest = following;
     while let Some((head, tail)) = rest.split_first() {
         let end = (tail.iter())
