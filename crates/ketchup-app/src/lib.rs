@@ -369,12 +369,6 @@ struct RenderBox {
     size_mm: Vec3,
 }
 
-/// Any closed profile can cut or pocket a solid; the exact evaluator decides
-/// whether the result is valid.
-fn is_closed_profile(segments: &[ProfileSegment], closed: bool) -> bool {
-    closed && !segments.is_empty()
-}
-
 fn exact_solid_tool_feature_id(
     snapshot: &Snapshot,
     definition_id: DefinitionId,
@@ -950,6 +944,7 @@ enum ActiveTool {
     UnderlayDiameterDimension,
     UnderlayElevationMark,
     UnderlayQuickDimension,
+    UnderlayLeader,
     UnderlayHatch,
     ExtrudeUnderlayArea,
     Orbit,
@@ -1038,6 +1033,7 @@ pub enum AppCommand {
     DiameterDimensionIntoUnderlay,
     ElevationMarkIntoUnderlay,
     QuickDimensionIntoUnderlay,
+    LeaderIntoUnderlay,
     HatchIntoUnderlay,
     ExportUnderlayDxf,
     ExportUnderlayDwg,

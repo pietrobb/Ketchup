@@ -6,6 +6,7 @@
 use super::angular_dimension::AngularDimension;
 use super::dimension::{DimensionDrawing, LinearDimension};
 use super::elevation_mark::ElevationMark;
+use super::leader::Leader;
 use super::objects::{Affine, ObjectDetail, ObjectKind, ObjectPart, UnderlayObject, apply};
 use super::radial_dimension::RadialDimension;
 use super::read_dimension::ReadDimension;
@@ -94,6 +95,9 @@ pub enum AddedObject {
     /// An elevation mark made in Kečup on the layer of that name (bod 9): one object of
     /// kind DIMENSION drawing what [`ElevationMark::drawing`] makes.
     Elevation { layer: String, mark: ElevationMark },
+    /// A leader with its text made in Kečup on the layer of that name (K4 "odkaz s
+    /// popisom"): one object of kind LEADER drawing what [`Leader::drawing`] makes.
+    Leader { layer: String, leader: Leader },
 }
 
 impl AddedObject {
@@ -109,7 +113,8 @@ impl AddedObject {
             | Self::Dimension { .. }
             | Self::Angular { .. }
             | Self::Radial { .. }
-            | Self::Elevation { .. } => None,
+            | Self::Elevation { .. }
+            | Self::Leader { .. } => None,
         }
     }
 
@@ -152,6 +157,10 @@ impl AddedObject {
             Self::Elevation { layer, mark } => Self::Elevation {
                 layer: layer.clone(),
                 mark: mark.transformed(map),
+            },
+            Self::Leader { layer, leader } => Self::Leader {
+                layer: layer.clone(),
+                leader: leader.transformed(map),
             },
         }
     }
@@ -717,6 +726,20 @@ impl UnderlayLines {
         into: Option<u32>,
         layer: Option<usize>,
         object_layer: u32,
+        drawn: (ObjectDetail, DimensionDrawing),
+        added_by: Option<u32>,
+    ) {
+        let kind = ObjectKind::DIMENSION;
+        self.draw_annotation(into, layer, object_layer, kind, drawn, added_by);
+    }
+
+    /// Draws as [`Self::draw_dimension`] does, a new object being of kind `kind`.
+    pub(super) fn draw_annotation(
+        &mut self,
+        into: Option<u32>,
+        layer: Option<usize>,
+        object_layer: u32,
+        kind: ObjectKind,
         (detail, drawing): (ObjectDetail, DimensionDrawing),
         added_by: Option<u32>,
     ) {
@@ -728,7 +751,7 @@ impl UnderlayLines {
                 id
             }
             None => self.push_object(UnderlayObject {
-                kind: ObjectKind::DIMENSION,
+                kind,
                 handle: 0,
                 layer: object_layer,
                 parent: None,

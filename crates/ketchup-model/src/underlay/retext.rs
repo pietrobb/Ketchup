@@ -179,13 +179,16 @@ pub fn is_text(object: &UnderlayObject) -> bool {
 }
 
 /// What text object `object_id` of `lines`, the lines of an underlay drawn with `edits`,
-/// is now; `None` for an object that draws no text.
+/// is now, or the text of a leader; `None` for an object that draws no text.
 #[must_use]
 pub fn text_edit_of(
     lines: &UnderlayLines,
     edits: &UnderlayEdits,
     object_id: u32,
 ) -> Option<TextEdit> {
+    if let Some(leader) = lines.leader(edits, object_id) {
+        return Some(leader.text_edit());
+    }
     let object = lines.objects().objects.get(index(object_id))?;
     let text = object.parts.iter().find_map(|part| {
         let texts = &lines.layers.get(index(part.layer))?.texts;
@@ -206,7 +209,9 @@ pub fn text_edit_of(
 }
 
 /// One batch, so one Undo step, that makes the text object `object_id` of the drawing of
-/// underlay `id`, whose lines as drawn now are `lines`, `edit`.
+/// underlay `id`, whose lines as drawn now are `lines`, `edit`. A leader takes the
+/// letters, height and face of `edit` as its text's, its text staying level (capability
+/// review 1481).
 pub fn plan_underlay_text_edit(
     snapshot: &Snapshot,
     id: UnderlayId,
@@ -221,7 +226,15 @@ pub fn plan_underlay_text_edit(
     if objects.is_empty() {
         return Err(UnderlayObjectError::NoObjects);
     }
-    if !is_text(top_level(objects, object_id)?) {
+    let object = top_level(objects, object_id)?;
+    if let Some(leader) = lines.leader(&underlay.edits, object_id) {
+        if !edit.is_valid() {
+            return Err(UnderlayObjectError::InvalidText);
+        }
+        let leader = leader.with_text(&edit);
+        return super::leader::plan_underlay_leader_edit(snapshot, id, lines, object_id, leader);
+    }
+    if !is_text(object) {
         return Err(UnderlayObjectError::NotAText(object_id));
     }
     if !edit.is_valid() {

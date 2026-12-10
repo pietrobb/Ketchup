@@ -7,8 +7,10 @@
 use crate::recent_files::user_settings::SettingsFile;
 use crate::*;
 use ketchup_model::underlay::dimension::{DimensionMark, DimensionStyle, DimensionTextPlace};
+use ketchup_model::underlay::leader::LeaderMark;
 
 const MARK: &str = "dimension-mark";
+const LEADER_MARK: &str = "leader-mark";
 const TEXT_HEIGHT: &str = "dimension-text-height";
 const TEXT_PLACE: &str = "dimension-text-place";
 const SCALE: &str = "dimension-scale";
@@ -20,6 +22,11 @@ const SCALES: std::ops::RangeInclusive<f64> = 1.0..=10_000.0;
 const MARKS: [(DimensionMark, &str); 2] = [
     (DimensionMark::Tick, "tick"),
     (DimensionMark::Arrow, "arrow"),
+];
+const LEADER_MARKS: [(LeaderMark, &str); 3] = [
+    (LeaderMark::Arrow, "arrow"),
+    (LeaderMark::Dot, "dot"),
+    (LeaderMark::Tick, "tick"),
 ];
 const PLACES: [(DimensionTextPlace, &str); 3] = [
     (DimensionTextPlace::Above, "above"),
@@ -36,16 +43,20 @@ pub(crate) struct DimensionSettings {
     pub(crate) text_place: DimensionTextPlace,
     /// The drawing is plotted at 1 : `scale`.
     pub(crate) scale: f64,
+    /// What marks the point a new leader points at.
+    pub(crate) leader_mark: LeaderMark,
 }
 
 impl Default for DimensionSettings {
-    /// Peťo's: slanted ticks, text 2.5 mm high above the line, at 1 : 50.
+    /// Peťo's: slanted ticks, text 2.5 mm high above the line, at 1 : 50; leaders with
+    /// an arrow.
     fn default() -> Self {
         Self {
             mark: DimensionMark::Tick,
             text_height_mm: 2.5,
             text_place: DimensionTextPlace::Above,
             scale: 50.0,
+            leader_mark: LeaderMark::Arrow,
         }
     }
 }
@@ -69,12 +80,16 @@ impl DimensionSettings {
     }
 
     /// Each key kept and its value.
-    pub(crate) fn keyed(&self) -> [(&'static str, String); 4] {
+    pub(crate) fn keyed(&self) -> [(&'static str, String); 5] {
         [
             (MARK, word_of(&MARKS, self.mark).to_owned()),
             (TEXT_HEIGHT, self.text_height_mm.to_string()),
             (TEXT_PLACE, word_of(&PLACES, self.text_place).to_owned()),
             (SCALE, self.scale.to_string()),
+            (
+                LEADER_MARK,
+                word_of(&LEADER_MARKS, self.leader_mark).to_owned(),
+            ),
         ]
     }
 
@@ -92,6 +107,9 @@ impl DimensionSettings {
         }
         if let Some(scale) = last(SCALE).and_then(|kept| number_in(&kept, &SCALES)) {
             self.scale = scale;
+        }
+        if let Some(mark) = last(LEADER_MARK).and_then(|word| kind_of(&LEADER_MARKS, &word)) {
+            self.leader_mark = mark;
         }
     }
 }
@@ -126,6 +144,7 @@ pub(crate) struct PendingDimensionStyle {
     pub(crate) text_height: String,
     pub(crate) text_place: DimensionTextPlace,
     pub(crate) scale: String,
+    pub(crate) leader_mark: LeaderMark,
 }
 
 impl PendingDimensionStyle {
@@ -136,6 +155,7 @@ impl PendingDimensionStyle {
             text_height_mm: number_in(&self.text_height, &TEXT_HEIGHTS)?,
             text_place: self.text_place,
             scale: number_in(&self.scale, &SCALES)?,
+            leader_mark: self.leader_mark,
         })
     }
 }
@@ -153,6 +173,7 @@ impl KetchupApp {
             text_height: shown(settings.text_height_mm),
             text_place: settings.text_place,
             scale: shown(settings.scale),
+            leader_mark: settings.leader_mark,
         });
     }
 
@@ -192,6 +213,16 @@ impl KetchupApp {
                         (DimensionTextPlace::Below, "dialog-dimension-style-below"),
                     ] {
                         ui.radio_value(&mut edited.text_place, place, self.catalog.text(key));
+                    }
+                });
+                ui.label(self.catalog.text("dialog-dimension-style-leader-mark"));
+                ui.horizontal(|ui| {
+                    for (mark, key) in [
+                        (LeaderMark::Arrow, "dialog-dimension-style-leader-arrow"),
+                        (LeaderMark::Dot, "dialog-dimension-style-leader-dot"),
+                        (LeaderMark::Tick, "dialog-dimension-style-leader-tick"),
+                    ] {
+                        ui.radio_value(&mut edited.leader_mark, mark, self.catalog.text(key));
                     }
                 });
                 for (key, text) in [
@@ -247,6 +278,7 @@ mod tests {
             text_height_mm: 3.5,
             text_place: DimensionTextPlace::Below,
             scale: 100.0,
+            leader_mark: LeaderMark::Dot,
         };
         // Lines in metres: a millimetre on the paper at 1 : 100 is 0.1 of a line's unit.
         let style = settings.style(1000.0);
@@ -268,6 +300,7 @@ mod tests {
             text_height: height.to_owned(),
             text_place: DimensionTextPlace::On,
             scale: scale.to_owned(),
+            leader_mark: LeaderMark::Arrow,
         };
         assert_eq!(
             pending("3,5", "20")

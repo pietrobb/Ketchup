@@ -18,6 +18,12 @@ use ketchup_program::source_edit::{
 /// Distance within which the drawn shape counts as lying on a face.
 const ON_FACE_MM: f64 = APPROXIMATION;
 
+/// Any closed profile can cut or pocket a solid; the exact evaluator decides
+/// whether the result is valid.
+pub(crate) fn is_closed_profile(segments: &[ProfileSegment], closed: bool) -> bool {
+    closed && !segments.is_empty()
+}
+
 /// How a drawn-shape Push/Pull changes the document.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum DrawnShapeChange {

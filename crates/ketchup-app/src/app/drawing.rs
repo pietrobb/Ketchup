@@ -1268,7 +1268,7 @@ impl KetchupApp {
         origin_mm: Vec3,
         segments: Vec<ProfileSegment>,
     ) -> bool {
-        if !is_closed_profile(&segments, true) {
+        if !crate::drawn_shape::is_closed_profile(&segments, true) {
             return false;
         }
         self.create_segment_profile_at(
@@ -3164,8 +3164,8 @@ impl KetchupApp {
         // so "(1+2)*10" and "+5" begin a value as "10" does. In the Hole tool
         // a typed "M" starts a thread size ("M8 12") the same way.
         let hole = self.active_tool == ActiveTool::Hole;
-        // The Text into drawing tool takes any text typed.
-        let text = self.active_tool == ActiveTool::UnderlayText;
+        // The Text into drawing and Leader tools take any text typed.
+        let text = self.active_tool.takes_text();
         let starts_value = !typing
             && context.input(|input| {
                 input

@@ -47,6 +47,7 @@ impl KetchupApp {
                 | AppCommand::RadiusDimensionIntoUnderlay
                 | AppCommand::DiameterDimensionIntoUnderlay
                 | AppCommand::ElevationMarkIntoUnderlay
+                | AppCommand::LeaderIntoUnderlay
                     if !self.has_drawing_to_draw_into() =>
                 {
                     true
@@ -63,6 +64,7 @@ impl KetchupApp {
                 | AppCommand::RadiusDimensionIntoUnderlay
                 | AppCommand::DiameterDimensionIntoUnderlay
                 | AppCommand::ElevationMarkIntoUnderlay
+                | AppCommand::LeaderIntoUnderlay
                 | AppCommand::HatchIntoUnderlay
                 | AppCommand::ExportUnderlayDxf
                 | AppCommand::ExportUnderlayDwg => {
@@ -266,11 +268,8 @@ impl KetchupApp {
                 tool,
                 ActiveTool::Shell | ActiveTool::Fillet | ActiveTool::Chamfer
             ) {
-                self.value_box.input = if tool == ActiveTool::Shell {
-                    "2".to_owned()
-                } else {
-                    "1".to_owned()
-                };
+                let thickness = if tool == ActiveTool::Shell { "2" } else { "1" };
+                self.value_box.input = thickness.to_owned();
                 self.refresh_general_finish_preview();
             } else if matches!(
                 tool,
@@ -585,6 +584,7 @@ impl KetchupApp {
             | AppCommand::DiameterDimensionIntoUnderlay
             | AppCommand::ElevationMarkIntoUnderlay
             | AppCommand::QuickDimensionIntoUnderlay
+            | AppCommand::LeaderIntoUnderlay
             | AppCommand::HatchIntoUnderlay
             | AppCommand::ExtrudeUnderlayArea
             | AppCommand::Orbit

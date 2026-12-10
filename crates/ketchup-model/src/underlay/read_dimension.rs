@@ -14,7 +14,8 @@ use super::dimension::{
     DimensionDrawing, DimensionMark, DimensionStyle, DimensionTextPlace, LinearDimension,
 };
 use super::elevation_mark::ElevationMark;
-use super::objects::{Affine, ObjectDetail};
+use super::leader::Leader;
+use super::objects::{Affine, ObjectDetail, ObjectKind};
 use super::radial_dimension::{RadialDimension, RadialKind};
 
 /// A dimension of the drawing as read with one of its grips moved: drawn anew as this,
@@ -29,6 +30,8 @@ pub enum ReadDimension {
     Angular(AngularDimension),
     Radial(RadialDimension),
     Elevation(ElevationMark),
+    /// A LEADER with the MTEXT it carries (capability review 1477).
+    Leader(Leader),
 }
 
 impl ReadDimension {
@@ -40,6 +43,18 @@ impl ReadDimension {
             Self::Angular(dimension) => dimension.detail(),
             Self::Radial(dimension) => dimension.detail(),
             Self::Elevation(mark) => mark.detail(),
+            Self::Leader(leader) => leader.detail(),
+        }
+    }
+
+    /// The kind of object drawing it: a LEADER for a leader, else a DIMENSION.
+    #[must_use]
+    pub fn kind(&self) -> ObjectKind {
+        match self {
+            Self::Leader(_) => ObjectKind::LEADER,
+            Self::Linear(_) | Self::Angular(_) | Self::Radial(_) | Self::Elevation(_) => {
+                ObjectKind::DIMENSION
+            }
         }
     }
 
@@ -51,6 +66,7 @@ impl ReadDimension {
             Self::Angular(dimension) => dimension.drawing(),
             Self::Radial(dimension) => dimension.drawing(),
             Self::Elevation(mark) => mark.drawing(),
+            Self::Leader(leader) => leader.drawing(),
         }
     }
 
@@ -61,6 +77,7 @@ impl ReadDimension {
             Self::Angular(dimension) => dimension.is_valid(),
             Self::Radial(dimension) => dimension.is_valid(),
             Self::Elevation(mark) => mark.is_valid(),
+            Self::Leader(leader) => leader.is_valid(),
         }
     }
 
@@ -72,6 +89,7 @@ impl ReadDimension {
             Self::Angular(dimension) => Self::Angular(dimension.transformed(map)),
             Self::Radial(dimension) => Self::Radial(dimension.transformed(map)),
             Self::Elevation(mark) => Self::Elevation(mark.transformed(map)),
+            Self::Leader(leader) => Self::Leader(leader.transformed(map)),
         }
     }
 }

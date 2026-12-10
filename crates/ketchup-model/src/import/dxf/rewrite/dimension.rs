@@ -13,6 +13,7 @@ use super::{Drawing, DxfEditRefusal, Frame, NewBlocks, Out, number, take_handle}
 use crate::underlay::angular_dimension::AngularDimension;
 use crate::underlay::dimension::{DimensionDrawing, LinearDimension};
 use crate::underlay::elevation_mark::{ElevationGrip, ElevationMark};
+use crate::underlay::leader::Leader;
 use crate::underlay::radial_dimension::{RadialDimension, RadialKind};
 use crate::underlay::read_dimension::ReadDimension;
 
@@ -25,14 +26,17 @@ pub(super) enum Measured<'d> {
     Elevation(&'d ElevationMark),
 }
 
-impl<'d> From<&'d ReadDimension> for Measured<'d> {
-    fn from(dimension: &'d ReadDimension) -> Self {
-        match dimension {
+impl<'d> Measured<'d> {
+    /// A dimension of the drawing edited as it is written; `Err` with a leader, which is
+    /// written as one ([`Drawing::leader_entities`]).
+    pub(super) fn of(dimension: &'d ReadDimension) -> Result<Self, &'d Leader> {
+        Ok(match dimension {
             ReadDimension::Linear(dimension) => Self::Linear(dimension),
             ReadDimension::Angular(dimension) => Self::Angular(dimension),
             ReadDimension::Radial(dimension) => Self::Radial(dimension),
             ReadDimension::Elevation(mark) => Self::Elevation(mark),
-        }
+            ReadDimension::Leader(leader) => return Err(leader),
+        })
     }
 }
 
@@ -365,7 +369,7 @@ impl Drawing<'_> {
 
     /// The name of the dimension style a new dimension is given: the drawing's STANDARD,
     /// else the first it has; none in a drawing without one.
-    fn dimension_style(&self) -> Option<Vec<u8>> {
+    pub(super) fn dimension_style(&self) -> Option<Vec<u8>> {
         let mut first = None;
         let mut in_style = false;
         for (index, pair) in self.pairs.iter().enumerate() {

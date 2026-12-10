@@ -1240,6 +1240,7 @@ impl KetchupApp {
                 | ActiveTool::UnderlayDiameterDimension
                 | ActiveTool::UnderlayElevationMark
                 | ActiveTool::UnderlayQuickDimension
+                | ActiveTool::UnderlayLeader
                 | ActiveTool::UnderlayHatch
                 | ActiveTool::ExtrudeUnderlayArea
         ) {

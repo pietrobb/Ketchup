@@ -188,6 +188,7 @@ impl UnderlayEdits {
                 AddedObject::Angular { dimension, .. } => dimension.is_valid(),
                 AddedObject::Radial { dimension, .. } => dimension.is_valid(),
                 AddedObject::Elevation { mark, .. } => mark.is_valid(),
+                AddedObject::Leader { leader, .. } => leader.is_valid(),
             })
     }
 
@@ -282,7 +283,17 @@ impl UnderlayLines {
                 .entry(of)
                 .or_insert_with(|| self.capture(of, &children));
         }
-        let removed = self.with_children(|id| edits.removed_objects.contains(&id));
+        // A leader read edited draws its text itself: the MTEXT it carried goes.
+        let carried = (edits.redimensioned_objects.iter())
+            .filter(|(id, now)| {
+                matches!(now, ReadDimension::Leader(_)) && !edits.removed_objects.contains(id)
+            })
+            .filter_map(|(id, _)| {
+                self.leader_text(&self.objects.objects.get(super::index(*id))?.detail)
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        let removed =
+            self.with_children(|id| edits.removed_objects.contains(&id) || carried.contains(&id));
         let moving =
             self.with_children(|id| edits.changes(id) && !edits.removed_objects.contains(&id));
         let gone = removed
@@ -307,7 +318,8 @@ impl UnderlayLines {
             let object_layer = object.layer;
             let lines_layer = self.lines_layer_of(object_layer, layers);
             let drawn = (dimension.detail(), dimension.drawing());
-            self.draw_dimension(Some(*id), lines_layer, object_layer, drawn, None);
+            let kind = dimension.kind();
+            self.draw_annotation(Some(*id), lines_layer, object_layer, kind, drawn, None);
         }
         for (added_by, added) in edits.added.iter().enumerate() {
             let copy = (added.copy_of()).and_then(|of| taken.get(&of)?.as_ref());
@@ -379,13 +391,26 @@ impl UnderlayLines {
                         Some(added_by),
                     );
                 }
-                (AddedObject::Redimensioned { of, dimension }, Some(_)) => {
-                    let object_layer = self.objects.objects[super::index(*of)].layer;
-                    let lines_layer = self.lines_layer_of(object_layer, layers);
-                    self.draw_dimension(
+                (AddedObject::Leader { layer, leader }, _) => {
+                    let lines_layer = layers.iter().position(|known| known.name == *layer);
+                    let object_layer = self.objects.layer_index(layer);
+                    self.draw_annotation(
                         None,
                         lines_layer.filter(|_| !removed),
                         object_layer,
+                        ObjectKind::LEADER,
+                        (ObjectDetail::None, leader.drawing()),
+                        Some(added_by),
+                    );
+                }
+                (AddedObject::Redimensioned { of, dimension }, Some(_)) => {
+                    let object_layer = self.objects.objects[super::index(*of)].layer;
+                    let lines_layer = self.lines_layer_of(object_layer, layers);
+                    self.draw_annotation(
+                        None,
+                        lines_layer.filter(|_| !removed),
+                        object_layer,
+                        dimension.kind(),
                         (dimension.detail(), dimension.drawing()),
                         Some(added_by),
                     );
@@ -608,6 +633,13 @@ pub enum UnderlayObjectError {
     InvalidDimension,
     /// The object is not a rotated or aligned dimension, so it has no grips of one.
     NotADimension(u32),
+    /// A leader of fewer than two points or more than
+    /// [`super::leader::MAX_LEADER_POINTS`], its first two on one another, a number not
+    /// finite, a size not above zero, or a text without letters or with a control character
+    /// other than a line break.
+    InvalidLeader,
+    /// The object is not a leader drawn in Kečup, so it has no grips of one.
+    NotALeader(u32),
     /// The object is not a text, so it has no letters to change.
     NotAText(u32),
     /// A text without letters, with a control character other than a line break, or a
@@ -694,6 +726,15 @@ impl std::fmt::Display for UnderlayObjectError {
             Self::NotADimension(id) => write!(
                 formatter,
                 "object {id} is not a linear dimension, so it has no dimension grips"
+            ),
+            Self::InvalidLeader => write!(
+                formatter,
+                "a leader needs 2 to {} finite points, its first two apart, sizes above zero and a text with letters",
+                super::leader::MAX_LEADER_POINTS
+            ),
+            Self::NotALeader(id) => write!(
+                formatter,
+                "object {id} is not a leader drawn in Kečup, so it has no leader grips"
             ),
             Self::NotAText(id) => write!(formatter, "object {id} is not a text"),
             Self::NotAHatch(id) => write!(formatter, "object {id} is not a hatch"),
@@ -981,7 +1022,8 @@ impl UnderlayEdits {
             | AddedObject::Redimensioned { .. }
             | AddedObject::Angular { .. }
             | AddedObject::Radial { .. }
-            | AddedObject::Elevation { .. } => {}
+            | AddedObject::Elevation { .. }
+            | AddedObject::Leader { .. } => {}
         }
     }
 }

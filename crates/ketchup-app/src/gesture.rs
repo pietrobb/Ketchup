@@ -50,6 +50,9 @@ pub(crate) struct Gesture {
     /// The point of the ±0,000 level the Elevation mark tool measures from, in the
     /// millimetres of the lines of the drawing drawn into, once it is clicked.
     pub(crate) underlay_elevation_datum: Option<[f64; 2]>,
+    /// The point a leader points at and its bends, in the millimetres of the lines of the
+    /// drawing drawn into, as the Leader tool clicked them, until Enter draws it.
+    pub(crate) underlay_leader: Vec<[f64; 2]>,
     /// The drawing of the objects the Quick dimension tool measures and their corners, ends
     /// and centres, in the millimetres of its lines, until the click that places the chain.
     pub(crate) underlay_quick_points: Option<(ketchup_model::underlay::UnderlayId, Vec<[f64; 2]>)>,
