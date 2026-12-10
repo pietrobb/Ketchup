@@ -141,8 +141,8 @@ REVIEWED = {
         # The edit a refusal of a drawing export names, and the refusals of a lineweight
         # in a drawing older than DXF 2000 and of a linetype scale in a DXF 12 one: a
         # worker's answer, never part of a document (Peťo 2026-12-08 bod 6 and 7b;
-        # Colored and Layered, bod 8; Retexted, bod 10).
-        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered", "Retexted"},
+        # Colored and Layered, bod 8; Retexted, bod 10; Rehatched, bod 11).
+        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered", "Retexted", "Rehatched"},
         "DxfEditRefusal": {
             "LineweightBeforeDxf2000", "LinetypeScaleInDxf12", "TextLinesInDxf12",
         },
@@ -153,14 +153,14 @@ REVIEWED = {
     },
     "v0.4.0": {
         "AddedObject": {"Reshaped", "Dimension", "Redimensioned"},
-        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered", "Retexted"},
+        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered", "Retexted", "Rehatched"},
         "DxfEditRefusal": {
             "LineweightBeforeDxf2000", "LinetypeScaleInDxf12", "TextLinesInDxf12",
         },
     },
     "v0.5.0": {
         "AddedObject": {"Reshaped", "Dimension", "Redimensioned"},
-        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered", "Retexted"},
+        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered", "Retexted", "Rehatched"},
         "DxfEditRefusal": {
             "LineweightBeforeDxf2000", "LinetypeScaleInDxf12", "TextLinesInDxf12",
         },
