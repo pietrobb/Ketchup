@@ -44,7 +44,7 @@
 //! 2026-12-08 bod 7b); 129 a color or layer given to an object of an underlay's drawing
 //! (`UnderlayEdits::colored_objects`, `layered_objects`, Peťo 2026-12-08 bod 8); 130 a
 //! dimension drawn or edited in an underlay's drawing (`AddedObject::Dimension`,
-//! `Redimensioned`, `UnderlayEdits::redimensioned_objects`, Peťo 2026-12-08 bod 9); 131 a
+//! `Angular`, `Redimensioned`, `UnderlayEdits::redimensioned_objects`, Peťo 2026-12-08 bod 9); 131 a
 //! text of an underlay's drawing changed (`UnderlayEdits::retexted_objects`, Peťo
 //! 2026-12-08 bod 10); 132 a hatch of an underlay's drawing changed or drawn in a pattern
 //! (`UnderlayEdits::rehatched_objects`, Peťo 2026-12-08 bod 11). Older files have no generated ownership and need no
@@ -149,7 +149,9 @@ fn format_of(product: &ProductModel) -> u16 {
             || edits.added.iter().any(|added| {
                 matches!(
                     added,
-                    AddedObject::Dimension { .. } | AddedObject::Redimensioned { .. }
+                    AddedObject::Dimension { .. }
+                        | AddedObject::Redimensioned { .. }
+                        | AddedObject::Angular { .. }
                 )
             })
     };

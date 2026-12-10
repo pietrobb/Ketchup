@@ -78,7 +78,7 @@ impl DimensionStyle {
         }
     }
 
-    fn is_valid(&self) -> bool {
+    pub(super) fn is_valid(&self) -> bool {
         let positive = |value: f64| value.is_finite() && value > 0.0;
         let not_negative = |value: f64| value.is_finite() && value >= 0.0;
         positive(self.mark_size_mm)
@@ -620,7 +620,7 @@ impl super::UnderlayLines {
 }
 
 /// `angle_deg` turned half round when the text along it would read upside down.
-fn readable_angle(angle_deg: f64) -> f64 {
+pub(super) fn readable_angle(angle_deg: f64) -> f64 {
     let angle = angle_deg.rem_euclid(360.0);
     if angle > 90.0 + NEGLIGIBLE && angle <= 270.0 + NEGLIGIBLE {
         angle - 180.0
@@ -641,7 +641,7 @@ fn n_readable(angle_deg: f64, n: [f64; 2]) -> f64 {
 }
 
 /// About how wide `text` is drawn `height_mm` high: the dimension line leaves this gap.
-fn estimated_width(text: &str, height_mm: f64) -> f64 {
+pub(super) fn estimated_width(text: &str, height_mm: f64) -> f64 {
     let letters = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
     f64::from(letters) * 0.75 * height_mm
 }

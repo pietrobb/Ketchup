@@ -152,6 +152,10 @@ mod thread_display_tests;
 pub(crate) mod tool_gesture;
 mod transform;
 pub(crate) mod underlay;
+mod underlay_angular_dimension_tool;
+#[cfg(test)]
+#[path = "app/underlay_angular_dimension_tool_tests.rs"]
+mod underlay_angular_dimension_tool_tests;
 mod underlay_brush;
 #[cfg(test)]
 #[path = "app/underlay_brush_tests.rs"]

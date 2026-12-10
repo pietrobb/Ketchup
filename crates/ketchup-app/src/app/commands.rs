@@ -43,6 +43,7 @@ impl KetchupApp {
                 | AppCommand::TextIntoUnderlay
                 | AppCommand::DimensionIntoUnderlay
                 | AppCommand::AlignedDimensionIntoUnderlay
+                | AppCommand::AngularDimensionIntoUnderlay
                     if !self.has_drawing_to_draw_into() =>
                 {
                     true
@@ -54,6 +55,7 @@ impl KetchupApp {
                 | AppCommand::TextIntoUnderlay
                 | AppCommand::DimensionIntoUnderlay
                 | AppCommand::AlignedDimensionIntoUnderlay
+                | AppCommand::AngularDimensionIntoUnderlay
                 | AppCommand::HatchIntoUnderlay
                 | AppCommand::ExportUnderlayDxf
                 | AppCommand::ExportUnderlayDwg => {
@@ -227,22 +229,16 @@ impl KetchupApp {
                             && self.selection.primary.as_ref() == Some(selection)
                     })
                     .map(|(_, selection)| selection);
+                let is_face = |selection: &SelectionId| {
+                    matches!(
+                        selection.element,
+                        ElementId::Face { .. } | ElementId::TopologicalFace(_)
+                    )
+                };
                 let target = drawn
                     .or_else(|| self.hover.target.clone())
-                    .filter(|selection| {
-                        matches!(
-                            selection.element,
-                            ElementId::Face { .. } | ElementId::TopologicalFace(_)
-                        )
-                    })
-                    .or_else(|| {
-                        self.selection.primary.clone().filter(|selection| {
-                            matches!(
-                                selection.element,
-                                ElementId::Face { .. } | ElementId::TopologicalFace(_)
-                            )
-                        })
-                    });
+                    .filter(is_face)
+                    .or_else(|| self.selection.primary.clone().filter(is_face));
                 if let Some(target) = target {
                     self.select_push_pull_reference(target);
                 }
@@ -576,6 +572,7 @@ impl KetchupApp {
             | AppCommand::DimensionIntoUnderlay
             | AppCommand::AlignedDimensionIntoUnderlay
             | AppCommand::ContinuedDimensionIntoUnderlay
+            | AppCommand::AngularDimensionIntoUnderlay
             | AppCommand::HatchIntoUnderlay
             | AppCommand::ExtrudeUnderlayArea
             | AppCommand::Orbit

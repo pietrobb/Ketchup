@@ -3,7 +3,8 @@
 //! the shapes and the maps ([`super::edits::UnderlayEdits`]); here they become lines, texts
 //! and fills of the drawing with objects of their own, as the read ones have.
 
-use super::dimension::LinearDimension;
+use super::angular_dimension::AngularDimension;
+use super::dimension::{DimensionDrawing, LinearDimension};
 use super::objects::{Affine, ObjectDetail, ObjectKind, ObjectPart, UnderlayObject, apply};
 use super::{LayerLines, UnderlayFill, UnderlayLines, UnderlayText, add_part, index, push_segment};
 use crate::document::ProfileSegment;
@@ -75,6 +76,12 @@ pub enum AddedObject {
     /// `dimension`: one of its grips moved (bod 9). Written back, its entity keeps all else
     /// it has and gets new points, value and a block of its own.
     Redimensioned { of: u32, dimension: LinearDimension },
+    /// An angular dimension made in Kečup on the layer of that name (bod 9): one object of
+    /// kind DIMENSION drawing what [`AngularDimension::drawing`] makes.
+    Angular {
+        layer: String,
+        dimension: AngularDimension,
+    },
 }
 
 impl AddedObject {
@@ -86,7 +93,7 @@ impl AddedObject {
             | Self::Stretched { of, .. }
             | Self::Reshaped { of, .. }
             | Self::Redimensioned { of, .. } => Some(*of),
-            Self::Drawn { .. } | Self::Dimension { .. } => None,
+            Self::Drawn { .. } | Self::Dimension { .. } | Self::Angular { .. } => None,
         }
     }
 
@@ -116,6 +123,10 @@ impl AddedObject {
             },
             Self::Redimensioned { of, dimension } => Self::Redimensioned {
                 of: *of,
+                dimension: dimension.transformed(map),
+            },
+            Self::Angular { layer, dimension } => Self::Angular {
+                layer: layer.clone(),
                 dimension: dimension.transformed(map),
             },
         }
@@ -673,21 +684,22 @@ impl UnderlayLines {
         }
     }
 
-    /// Draws `dimension` on the lines' layer `layer` into object `into`, emptied first, or
-    /// else as a new object of kind DIMENSION on the objects' layer `object_layer` made by
-    /// edit `added_by`; with no layer it holds nothing.
+    /// Draws a dimension, whose object holds `detail` and which draws `drawing`, on the
+    /// lines' layer `layer` into object `into`, emptied first, or else as a new object of
+    /// kind DIMENSION on the objects' layer `object_layer` made by edit `added_by`; with no
+    /// layer it holds nothing.
     pub(super) fn draw_dimension(
         &mut self,
         into: Option<u32>,
         layer: Option<usize>,
         object_layer: u32,
-        dimension: &LinearDimension,
+        (detail, drawing): (ObjectDetail, DimensionDrawing),
         added_by: Option<u32>,
     ) {
         let id = match into {
             Some(id) => {
                 let kept = &mut self.objects.objects[index(id)];
-                kept.detail = dimension.detail();
+                kept.detail = detail;
                 kept.parts.clear();
                 id
             }
@@ -697,7 +709,7 @@ impl UnderlayLines {
                 layer: object_layer,
                 parent: None,
                 parts: Vec::new(),
-                detail: dimension.detail(),
+                detail,
                 removed: false,
                 added_by,
             }),
@@ -705,7 +717,6 @@ impl UnderlayLines {
         let Some(layer) = layer else {
             return;
         };
-        let drawing = dimension.drawing();
         for line in drawing.lines {
             self.put_piece(id, layer, 0, &Piece::Line(line));
         }

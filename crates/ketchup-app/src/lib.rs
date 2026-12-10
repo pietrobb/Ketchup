@@ -185,7 +185,7 @@ mod scene_snapping;
 mod screen_geometry;
 use screen_geometry::{screen_segments_intersect, screen_triangle_contains_point};
 mod bounds;
-use bounds::bounds_of;
+use bounds::{bounds_of, triangle_normal};
 pub mod theme;
 use theme::{Icon, Palette, ThemeKind};
 pub mod renderer;
@@ -942,6 +942,7 @@ enum ActiveTool {
     UnderlayDimension,
     UnderlayAlignedDimension,
     UnderlayContinuedDimension,
+    UnderlayAngularDimension,
     UnderlayHatch,
     ExtrudeUnderlayArea,
     Orbit,
@@ -1024,6 +1025,7 @@ pub enum AppCommand {
     DimensionIntoUnderlay,
     AlignedDimensionIntoUnderlay,
     ContinuedDimensionIntoUnderlay,
+    AngularDimensionIntoUnderlay,
     HatchIntoUnderlay,
     ExportUnderlayDxf,
     ExportUnderlayDwg,
@@ -2189,16 +2191,6 @@ fn transform_model_point(transform: Transform, point: Vec3) -> Vec3 {
         matrix[0] * point.x + matrix[1] * point.y + matrix[2] * point.z + matrix[3],
         matrix[4] * point.x + matrix[5] * point.y + matrix[6] * point.z + matrix[7],
         matrix[8] * point.x + matrix[9] * point.y + matrix[10] * point.z + matrix[11],
-    )
-}
-
-fn triangle_normal([first, second, third]: [Vec3; 3]) -> Vec3 {
-    let first_edge = second - first;
-    let second_edge = third - first;
-    Vec3::new(
-        first_edge.y * second_edge.z - first_edge.z * second_edge.y,
-        first_edge.z * second_edge.x - first_edge.x * second_edge.z,
-        first_edge.x * second_edge.y - first_edge.y * second_edge.x,
     )
 }
 

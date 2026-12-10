@@ -1,6 +1,17 @@
-//! The box points lie in.
+//! The box points lie in, and the normal of a triangle of them.
 
 use crate::Vec3;
+
+/// The normal of the triangle, as long as twice its area; counterclockwise seen from it.
+pub(crate) fn triangle_normal([first, second, third]: [Vec3; 3]) -> Vec3 {
+    let first_edge = second - first;
+    let second_edge = third - first;
+    Vec3::new(
+        first_edge.y * second_edge.z - first_edge.z * second_edge.y,
+        first_edge.z * second_edge.x - first_edge.x * second_edge.z,
+        first_edge.x * second_edge.y - first_edge.y * second_edge.x,
+    )
+}
 
 /// The least and greatest corner of the axis-aligned box of `points`; none of none.
 pub(crate) fn bounds_of(points: impl Iterator<Item = Vec3>) -> Option<[Vec3; 2]> {

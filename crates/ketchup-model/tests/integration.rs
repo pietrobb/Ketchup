@@ -52,6 +52,7 @@ mod suffix_suppress_resume;
 mod suffix_suppress_resume_verifier;
 mod topology_identity;
 mod underlay;
+mod underlay_angular_dimensions;
 mod underlay_colors;
 mod underlay_dimensions;
 mod underlay_dxf_draw_order;

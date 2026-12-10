@@ -11,6 +11,7 @@
 //! lines. What the lines are — the entities, inserts, dimensions and hatches of the
 //! drawing — its objects say ([`objects::UnderlayObjects`]).
 
+pub mod angular_dimension;
 pub mod by_layer;
 pub mod colors;
 pub mod dimension;

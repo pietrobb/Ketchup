@@ -12,7 +12,7 @@ use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::*;
 use ketchup_model::underlay::UnderlayId;
 use ketchup_model::underlay::dimension::{
-    DimensionStyle, LinearDimension, plan_underlay_dimension,
+    DimensionDrawing, DimensionStyle, LinearDimension, plan_underlay_dimension,
 };
 
 impl ActiveTool {
@@ -28,6 +28,7 @@ impl ActiveTool {
             Self::UnderlayDimension
                 | Self::UnderlayAlignedDimension
                 | Self::UnderlayContinuedDimension
+                | Self::UnderlayAngularDimension
         )
     }
 }
@@ -43,6 +44,10 @@ impl KetchupApp {
             if let Some(point) = self.measurement_point_at_screen(pointer, rect, 0.0) {
                 self.click_underlay_text(point);
             }
+            return;
+        }
+        if self.active_tool == ActiveTool::UnderlayAngularDimension {
+            self.click_underlay_angular_dimension(pointer, rect);
             return;
         }
         let plane_z = self.gesture.underlay_dimension.first().map_or(0.0, |p| p.z);
@@ -66,6 +71,7 @@ impl KetchupApp {
     /// drawing into the selected one, or into an empty one made for it.
     pub(crate) fn begin_underlay_dimension(&mut self) {
         self.gesture.underlay_dimension.clear();
+        self.gesture.underlay_angle_lines.clear();
         let continued = self.active_tool == ActiveTool::UnderlayContinuedDimension;
         let base = if continued {
             self.underlay_dimension_to_continue()
@@ -88,6 +94,8 @@ impl KetchupApp {
         if continued {
             self.gesture.underlay_dimension_chain = base;
             self.status_key = "status-underlay-dimension-next";
+        } else if self.active_tool == ActiveTool::UnderlayAngularDimension {
+            self.status_key = "status-underlay-angular-first";
         } else {
             self.status_key = "status-underlay-dimension-first";
         }
@@ -240,6 +248,10 @@ impl KetchupApp {
         let Some(pointer) = self.hover.pointer else {
             return;
         };
+        if self.active_tool == ActiveTool::UnderlayAngularDimension {
+            self.paint_underlay_angular_dimension_preview(painter, rect, pointer);
+            return;
+        }
         let painter = painter.with_clip_rect(rect);
         let stroke = Stroke::new(1.5_f32, Color32::from_rgb(40, 190, 70));
         let next = if self.active_tool == ActiveTool::UnderlayContinuedDimension {
@@ -261,15 +273,27 @@ impl KetchupApp {
         let Some((target, dimension)) = next else {
             return;
         };
+        self.paint_dimension_drawing(&painter, rect, target.underlay, &dimension.drawing());
+    }
+
+    /// `drawing`, a dimension's of the drawing of `underlay`, in green: the preview of the
+    /// one the next click draws.
+    pub(crate) fn paint_dimension_drawing(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        underlay: UnderlayId,
+        drawing: &DimensionDrawing,
+    ) {
+        let stroke = Stroke::new(1.5_f32, Color32::from_rgb(40, 190, 70));
         let snapshot = self.document.current();
-        let Some(underlay) = snapshot.underlay(target.underlay) else {
+        let Some(underlay) = snapshot.underlay(underlay) else {
             return;
         };
         let placement = underlay.world_transform();
         let on_screen = |[x, y]: [f64; 2]| {
             self.project(transform_model_point(placement, Vec3::new(x, y, 0.0)), rect)
         };
-        let drawing = dimension.drawing();
         for run in &drawing.lines {
             painter.add(egui::Shape::line(
                 run.iter().copied().map(on_screen).collect(),
@@ -284,9 +308,9 @@ impl KetchupApp {
             ));
         }
         painter.text(
-            on_screen(dimension.text_middle()),
+            on_screen(drawing.text.anchor_mm),
             egui::Align2::CENTER_CENTER,
-            dimension.text(),
+            &drawing.text.text,
             egui::FontId::proportional(13.0),
             stroke.color,
         );

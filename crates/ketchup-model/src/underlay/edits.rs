@@ -184,6 +184,7 @@ impl UnderlayEdits {
                 AddedObject::Reshaped { points_mm, .. } => reshaped(points_mm),
                 AddedObject::Dimension { dimension, .. }
                 | AddedObject::Redimensioned { dimension, .. } => dimension.is_valid(),
+                AddedObject::Angular { dimension, .. } => dimension.is_valid(),
             })
     }
 
@@ -302,7 +303,8 @@ impl UnderlayLines {
             };
             let object_layer = object.layer;
             let lines_layer = self.lines_layer_of(object_layer, layers);
-            self.draw_dimension(Some(*id), lines_layer, object_layer, dimension, None);
+            let drawn = (dimension.detail(), dimension.drawing());
+            self.draw_dimension(Some(*id), lines_layer, object_layer, drawn, None);
         }
         for (added_by, added) in edits.added.iter().enumerate() {
             let copy = (added.copy_of()).and_then(|of| taken.get(&of)?.as_ref());
@@ -337,7 +339,18 @@ impl UnderlayLines {
                         None,
                         lines_layer.filter(|_| !removed),
                         object_layer,
-                        dimension,
+                        (dimension.detail(), dimension.drawing()),
+                        Some(added_by),
+                    );
+                }
+                (AddedObject::Angular { layer, dimension }, _) => {
+                    let lines_layer = layers.iter().position(|known| known.name == *layer);
+                    let object_layer = self.objects.layer_index(layer);
+                    self.draw_dimension(
+                        None,
+                        lines_layer.filter(|_| !removed),
+                        object_layer,
+                        (dimension.detail(), dimension.drawing()),
                         Some(added_by),
                     );
                 }
@@ -348,7 +361,7 @@ impl UnderlayLines {
                         None,
                         lines_layer.filter(|_| !removed),
                         object_layer,
-                        dimension,
+                        (dimension.detail(), dimension.drawing()),
                         Some(added_by),
                     );
                 }
@@ -940,7 +953,8 @@ impl UnderlayEdits {
             AddedObject::Drawn { .. }
             | AddedObject::Reshaped { .. }
             | AddedObject::Dimension { .. }
-            | AddedObject::Redimensioned { .. } => {}
+            | AddedObject::Redimensioned { .. }
+            | AddedObject::Angular { .. } => {}
         }
     }
 }
