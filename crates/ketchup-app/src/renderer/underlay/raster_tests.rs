@@ -163,7 +163,12 @@ fn perf_a_large_orthophoto_never_stalls_the_frames_that_upload_it() {
         let mark = Instant::now();
         rasters.prepare(&device, &queue, shown);
         queue.submit([]);
-        mark.elapsed()
+        let frame = mark.elapsed();
+        // The app's present paces frames to the GPU; without it a software
+        // adapter (the nightly runner's) queues every upload until the
+        // queue's drop times out waiting on them (nightly 2026-12-05..09).
+        device.poll(wgpu::PollType::Wait).expect("GPU finishes");
+        frame
     };
     for size in [[8_192, 8_192], [16_384, 4_096]] {
         let bytes = encoded(::image::ImageFormat::Jpeg, size);
