@@ -464,6 +464,7 @@ pub enum Request {
         shapes: Vec<ketchup_model::underlay::drawn::DrawnShape>,
     },
     DrawingDimension(drawing_edit::dimension::DimensionRequest),
+    DrawingLeader(drawing_edit::leader::LeaderRequest),
     /// Writes the areas of rooms back into an underlay's drawing ([`room_areas`]).
     DrawingRooms(room_areas::RoomsRequest),
     DrawingSheet(drawing_edit::sheet_annotations::SheetRequest),
@@ -869,8 +870,7 @@ edit detached it, so parameters no longer drive the model and program read retur
 Undo this step (edit action=undo) to get the program back, and change program parts through \
 program action=apply.";
 
-/// The user is holding the mouse in the window or typing into a focused field.
-/// A text field left focused in a window the user switched away from does not count.
+/// The user holds the mouse in the window or types into a field focused in it.
 fn ui_busy(context: &egui::Context) -> bool {
     busy::sample_input(context).is_busy()
 }
@@ -3027,7 +3027,7 @@ impl LiveBridge {
                 "undo_steps":app.undo_step_count(),"redo_steps":app.redo_step_count(),
                 "pending_proposal_id":self.pending.as_ref().map(|p|p.id),
                 "limits":{"request_frame_bytes":MAX_REQUEST_FRAME_BYTES,"response_frame_bytes":MAX_RESPONSE_FRAME_BYTES,"image_frame_bytes":MAX_IMAGE_FRAME_BYTES,"queue":QUEUE_CAPACITY,"selection":MAX_SELECTION,"apply_verify_timeout_ms":MAX_APPLY_VERIFY_TIMEOUT_MS,"batch_jobs":limits::BATCH_JOBS},
-                "methods":["status","summary","operations","list_validators","edit_context","query","detail","mass","surface_control_net","workset_create","workset_status","batch_job_start","batch_job_status","batch_job_step","batch_job_cancel","propose","commit","apply_and_verify","run_plugin","program","program_context","program_piece","patch_program","set_program_params","save_program_variant","use_program_variant","delete_program_variant","export_program_variants","program_report","validate_program","check_program","measure_faces","apply_program","undo","redo","save","save_as","open","export_drawings","import","remove_underlay","fit_underlay","drawing_remove","drawing_discard_refused","drawing_draw","drawing_dimension","drawing_rooms","drawing_move","drawing_trim","drawing_extend","drawing_offset","drawing_export","drawing_extrude","drawing_view","drawing_solid_from_views","underlay_snap","underlay_objects","underlay_regions","underlay_parallel","program_from_underlay","export","selection","view","saved_views","save_view","show_view","tag_visibility","section","image","disconnect"]}),
+                "methods":["status","summary","operations","list_validators","edit_context","query","detail","mass","surface_control_net","workset_create","workset_status","batch_job_start","batch_job_status","batch_job_step","batch_job_cancel","propose","commit","apply_and_verify","run_plugin","program","program_context","program_piece","patch_program","set_program_params","save_program_variant","use_program_variant","delete_program_variant","export_program_variants","program_report","validate_program","check_program","measure_faces","apply_program","undo","redo","save","save_as","open","export_drawings","import","remove_underlay","fit_underlay","drawing_remove","drawing_discard_refused","drawing_draw","drawing_dimension","drawing_leader","drawing_rooms","drawing_move","drawing_trim","drawing_extend","drawing_offset","drawing_export","drawing_extrude","drawing_view","drawing_solid_from_views","underlay_snap","underlay_objects","underlay_regions","underlay_parallel","program_from_underlay","export","selection","view","saved_views","save_view","show_view","tag_visibility","section","image","disconnect"]}),
             ),
             Request::Summary {} => Ok(self.query.summary(&app.document.current())),
             Request::ListValidators {} => Ok(validator_catalog::catalog()),

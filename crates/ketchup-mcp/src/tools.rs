@@ -311,6 +311,7 @@ impl Tools {
                         "discard_refused",
                         "draw",
                         "dimension",
+                        "leader",
                         "rooms",
                         "move",
                         "trim",

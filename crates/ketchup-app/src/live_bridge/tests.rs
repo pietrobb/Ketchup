@@ -52,6 +52,8 @@ mod draft_faces;
 mod drawing_dimension;
 #[path = "drawing_edit_tests.rs"]
 mod drawing_edit;
+#[path = "drawing_leader_tests.rs"]
+mod drawing_leader;
 #[path = "drawing_sheet_tests.rs"]
 mod drawing_sheet;
 #[path = "drill_holes_tests.rs"]
