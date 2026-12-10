@@ -194,3 +194,63 @@ fn a_client_draws_radius_and_diameter_dimensions_each_in_one_undo_step() {
     }
     assert_eq!(app.canonical_digest(), digest);
 }
+
+#[test]
+fn a_client_draws_elevation_marks_in_metres_over_the_datum_in_one_undo_step() {
+    let (mut app, mut bridge, _) = imported(DRAWING);
+    let digest = app.canonical_digest();
+    let undo = app.undo_step_count();
+    // The ±0,000 level through (0, 200); levels 3150 above it and 450 below it.
+    let above = dimension(
+        &mut bridge,
+        &mut app,
+        json!({"layer": "dims", "kind": "elevation", "points_mm": [[0, 200], [800, 3350]],
+               "at_mm": [900, 3350]}),
+    );
+    assert!(
+        (above["measurement"].as_f64().unwrap() - 3150.0).abs() < 1e-9,
+        "{above}"
+    );
+    assert_eq!(above["text"], "+3,150", "{above}");
+    let below = dimension(
+        &mut bridge,
+        &mut app,
+        json!({"layer": "dims", "kind": "elevation", "points_mm": [[0, 200], [800, -250]],
+               "at_mm": [700, -250], "text": "<> UT"}),
+    );
+    assert_eq!(below["text"], "-0,450 UT", "{below}");
+    assert_eq!(app.undo_step_count(), undo + 2);
+    let row = bridge
+        .execute(
+            &mut app,
+            ask("underlay_objects", json!({"object_id": above["object_id"]})),
+            false,
+        )
+        .unwrap()["object"]
+        .clone();
+    assert_eq!(row["kind"], "DIMENSION", "{row}");
+
+    // A third point is refused without a change.
+    let edited = app.canonical_digest();
+    let code = bridge
+        .execute(
+            &mut app,
+            ask(
+                "drawing_dimension",
+                json!({"layer": "dims", "kind": "elevation",
+                       "points_mm": [[0, 0], [1, 0], [2, 0]], "at_mm": [9, 9]}),
+            ),
+            false,
+        )
+        .unwrap_err();
+    assert_eq!(code, "invalid_params");
+    take_error_details();
+    assert_eq!(app.canonical_digest(), edited);
+
+    for _ in 0..2 {
+        bridge
+            .execute(&mut app, Request::Undo { expected: None }, false)
+            .unwrap();
+    }
+    assert_eq!(app.canonical_digest(), digest);
+}

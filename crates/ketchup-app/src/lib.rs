@@ -185,7 +185,7 @@ mod scene_snapping;
 mod screen_geometry;
 use screen_geometry::{screen_segments_intersect, screen_triangle_contains_point};
 mod bounds;
-use bounds::{bounds_of, box_corners, triangle_normal};
+use bounds::{bounds_of, box_corners, face_element_from_normal, triangle_normal};
 pub mod theme;
 use theme::{Icon, Palette, ThemeKind};
 pub mod renderer;
@@ -945,6 +945,7 @@ enum ActiveTool {
     UnderlayAngularDimension,
     UnderlayRadiusDimension,
     UnderlayDiameterDimension,
+    UnderlayElevationMark,
     UnderlayHatch,
     ExtrudeUnderlayArea,
     Orbit,
@@ -1030,6 +1031,7 @@ pub enum AppCommand {
     AngularDimensionIntoUnderlay,
     RadiusDimensionIntoUnderlay,
     DiameterDimensionIntoUnderlay,
+    ElevationMarkIntoUnderlay,
     HatchIntoUnderlay,
     ExportUnderlayDxf,
     ExportUnderlayDwg,
@@ -2196,25 +2198,6 @@ fn transform_model_point(transform: Transform, point: Vec3) -> Vec3 {
         matrix[4] * point.x + matrix[5] * point.y + matrix[6] * point.z + matrix[7],
         matrix[8] * point.x + matrix[9] * point.y + matrix[10] * point.z + matrix[11],
     )
-}
-
-fn face_element_from_normal(normal: Vec3) -> ElementId {
-    let (axis, direction) = if normal.x.abs() >= normal.y.abs() && normal.x.abs() >= normal.z.abs()
-    {
-        (Axis::X, normal.x)
-    } else if normal.y.abs() >= normal.z.abs() {
-        (Axis::Y, normal.y)
-    } else {
-        (Axis::Z, normal.z)
-    };
-    ElementId::Face {
-        axis,
-        side: if direction < 0.0 {
-            Side::Minimum
-        } else {
-            Side::Maximum
-        },
-    }
 }
 
 fn parse_distance_mm(input: &str, decimal: length_input::DecimalSeparator) -> Option<f64> {

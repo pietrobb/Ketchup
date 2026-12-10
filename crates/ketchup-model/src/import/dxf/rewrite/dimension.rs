@@ -4,13 +4,15 @@
 //! [`LinearDimension::drawing`] makes, on layer 0 ByBlock so it takes the dimension's layer
 //! and colour. An angular one is written as one by three points (type 5) with its vertex
 //! (15) and its value in radians, a radius (type 4) or diameter (type 3) one with the
-//! point of its circle (15) and its leader length (40).
+//! point of its circle (15) and its leader length (40), an elevation mark as a Y ordinate
+//! one (type 6) from its datum (10) to its tip (13) with its level as its text.
 
 use std::collections::BTreeSet;
 
 use super::{Drawing, DxfEditRefusal, Frame, NewBlocks, Out, number, take_handle};
 use crate::underlay::angular_dimension::AngularDimension;
 use crate::underlay::dimension::{DimensionDrawing, LinearDimension};
+use crate::underlay::elevation_mark::{ElevationGrip, ElevationMark};
 use crate::underlay::radial_dimension::{RadialDimension, RadialKind};
 
 /// A dimension drawn or edited in Kečup, as it is written.
@@ -19,6 +21,7 @@ pub(super) enum Measured<'d> {
     Linear(&'d LinearDimension),
     Angular(&'d AngularDimension),
     Radial(&'d RadialDimension),
+    Elevation(&'d ElevationMark),
 }
 
 /// Where a dimension's entity takes what it has besides its dimension data from.
@@ -109,6 +112,7 @@ impl Drawing<'_> {
             Measured::Linear(dimension) => dimension.drawing(),
             Measured::Angular(dimension) => dimension.drawing(),
             Measured::Radial(dimension) => dimension.drawing(),
+            Measured::Elevation(mark) => mark.drawing(),
         };
         let name = self.drawn_dimension_block(&drawing, frame, handles, blocks)?;
         let subclass = |out: &mut Vec<u8>, name: &[u8]| {
@@ -126,25 +130,27 @@ impl Drawing<'_> {
         self.push_pair(&mut out, 2, name.as_bytes());
         let (text_override, text_middle, on_line) = match dimension {
             Measured::Linear(dimension) => (
-                &dimension.text_override,
+                dimension.text_override.clone(),
                 dimension.text_middle(),
                 dimension.ends()[1],
             ),
             Measured::Angular(dimension) => (
-                &dimension.text_override,
+                dimension.text_override.clone(),
                 dimension.text_middle(),
                 dimension.arc_mm,
             ),
             Measured::Radial(dimension) => (
-                &dimension.text_override,
+                dimension.text_override.clone(),
                 dimension.text_middle(),
                 dimension.start(),
             ),
+            // Its value is the rise in drawing units; the level in metres is its text.
+            Measured::Elevation(mark) => (mark.text(), mark.text_middle(), mark.datum_mm),
         };
         point(&mut out, 10, on_line);
         point(&mut out, 11, text_middle);
-        // Rotated (0), diameter (3), radius (4) or angular by three points (5), its block
-        // its own (32), its text where 11 puts it (128).
+        // Rotated (0), diameter (3), radius (4), angular by three points (5) or Y ordinate
+        // (6), its block its own (32), its text where 11 puts it (128).
         let flags: &[u8] = match dimension {
             Measured::Linear(_) => b"160",
             Measured::Radial(RadialDimension {
@@ -153,10 +159,11 @@ impl Drawing<'_> {
             }) => b"163",
             Measured::Radial(_) => b"164",
             Measured::Angular(_) => b"165",
+            Measured::Elevation(_) => b"166",
         };
         self.push_pair(&mut out, 70, flags);
         if !text_override.is_empty() {
-            self.push_pair(&mut out, 1, &self.text(text_override));
+            self.push_pair(&mut out, 1, &self.text(&text_override));
         }
         if let Some(style) = style.or_else(|| self.dimension_style()) {
             self.push_pair(&mut out, 3, &style);
@@ -192,6 +199,13 @@ impl Drawing<'_> {
                 point(&mut out, 15, dimension.chord_mm);
                 let leader = dimension.text_beyond_mm.max(0.0) / frame.mm_per_unit;
                 self.push_pair(&mut out, 40, number(leader).as_bytes());
+            }
+            Measured::Elevation(mark) => {
+                let measured = mark.rise_mm() / frame.mm_per_unit;
+                self.push_pair(&mut out, 42, number(measured).as_bytes());
+                subclass(&mut out, b"AcDbOrdinateDimension");
+                point(&mut out, 13, mark.point_mm);
+                point(&mut out, 14, mark.grip(ElevationGrip::Text));
             }
         }
         Ok(out)

@@ -58,6 +58,7 @@ mod underlay_dimensions;
 mod underlay_dxf_draw_order;
 mod underlay_dxf_write;
 mod underlay_edits;
+mod underlay_elevation_marks;
 mod underlay_fill;
 mod underlay_groups;
 mod underlay_hatches;

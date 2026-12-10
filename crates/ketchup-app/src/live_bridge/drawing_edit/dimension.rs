@@ -1,6 +1,6 @@
 //! `drawing action=dimension`: a client draws a live dimension into an imported drawing
-//! as the window's Dimension, Aligned, Angular, Radius and Diameter tools do (Peťo
-//! 2026-12-08, bod 9): the points it measures and where its line, arc or text goes, in
+//! as the window's Dimension, Aligned, Angular, Radius, Diameter and Elevation mark tools do
+//! (Peťo 2026-12-08, bod 9): the points it measures and where its line, arc or text goes, in
 //! document millimetres, on a layer, in the style of the Dimension style window, one Undo
 //! step.
 
@@ -9,12 +9,14 @@ use ketchup_model::underlay::angular_dimension::{
     AngularDimension, plan_underlay_angular_dimension,
 };
 use ketchup_model::underlay::dimension::{LinearDimension, plan_underlay_dimension};
+use ketchup_model::underlay::elevation_mark::{ElevationMark, plan_underlay_elevation_mark};
 use ketchup_model::underlay::radial_dimension::{
     RadialDimension, RadialKind, plan_underlay_radial_dimension,
 };
 
 /// What a dimension measures: the distance along the drawing's X or Y axis, the true
-/// distance of its points, the angle at a vertex, or the radius or diameter of a circle.
+/// distance of its points, the angle at a vertex, the radius or diameter of a circle, or
+/// the level of a point over a ±0,000 level in metres.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum DimensionKind {
@@ -24,6 +26,7 @@ pub enum DimensionKind {
     Angular,
     Radius,
     Diameter,
+    Elevation,
 }
 
 /// `drawing_dimension`: for a horizontal, vertical or aligned dimension `points_mm` are the
@@ -31,7 +34,9 @@ pub enum DimensionKind {
 /// the vertex and a point on each arm, and its arc goes through `at_mm`, which also picks
 /// which of the two angles between the arms it measures; for a radius or diameter they are
 /// the centre and a point of the circle, and its text goes along the line through them
-/// where `at_mm` lies across it. `text` replaces the measured value.
+/// where `at_mm` lies across it; for an elevation mark they are a point of the ±0,000 level
+/// and the level marked, its text over its shelf left or right of the tip as `at_mm` is.
+/// `text` replaces the measured value.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DimensionRequest {
@@ -78,6 +83,7 @@ enum Drawn {
     Linear(LinearDimension),
     Angular(AngularDimension),
     Radial(RadialDimension),
+    Elevation(ElevationMark),
 }
 
 impl LiveBridge {
@@ -118,6 +124,11 @@ impl LiveBridge {
                 dimension.text_override = text;
                 Drawn::Radial(dimension)
             }
+            (DimensionKind::Elevation, [datum, point]) => {
+                let mut mark = ElevationMark::new(local(point), local(datum), 0.0, at, style);
+                mark.text_override = text;
+                Drawn::Elevation(mark)
+            }
             (kind, [first, second]) => {
                 let (first, second) = (local(first), local(second));
                 let angle = match kind {
@@ -144,6 +155,7 @@ impl LiveBridge {
             Drawn::Linear(dimension) => (dimension.measurement(), dimension.text()),
             Drawn::Angular(dimension) => (dimension.measurement(), dimension.text()),
             Drawn::Radial(dimension) => (dimension.measurement(), dimension.text()),
+            Drawn::Elevation(mark) => (mark.rise_mm(), mark.text()),
         };
         Self::require_request_authority(cancelled).map_err(Recorded)?;
         let layer = request.layer.clone();
@@ -158,6 +170,7 @@ impl LiveBridge {
                 Drawn::Radial(dimension) => {
                     plan_underlay_radial_dimension(snapshot, id, &layer, dimension)
                 }
+                Drawn::Elevation(mark) => plan_underlay_elevation_mark(snapshot, id, &layer, mark),
             })
             .map_err(Edit)?;
         self.query.invalidate();

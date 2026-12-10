@@ -1,6 +1,7 @@
-//! The box points lie in, the corners of a box and the normal of a triangle.
+//! The box points lie in, the corners of a box, the normal of a triangle and the face of
+//! a box a normal points out of.
 
-use crate::Vec3;
+use crate::{Axis, ElementId, Side, Vec3};
 
 /// The normal of the triangle, as long as twice its area; counterclockwise seen from it.
 pub(crate) fn triangle_normal([first, second, third]: [Vec3; 3]) -> Vec3 {
@@ -48,4 +49,24 @@ pub(crate) fn box_corners(width: f64, depth: f64, height: f64) -> [Vec3; 8] {
         Vec3::new(0.0, depth, height),
         Vec3::new(width, depth, height),
     ]
+}
+
+/// The face of a box `normal` points most nearly out of.
+pub(crate) fn face_element_from_normal(normal: Vec3) -> ElementId {
+    let (axis, direction) = if normal.x.abs() >= normal.y.abs() && normal.x.abs() >= normal.z.abs()
+    {
+        (Axis::X, normal.x)
+    } else if normal.y.abs() >= normal.z.abs() {
+        (Axis::Y, normal.y)
+    } else {
+        (Axis::Z, normal.z)
+    };
+    ElementId::Face {
+        axis,
+        side: if direction < 0.0 {
+            Side::Minimum
+        } else {
+            Side::Maximum
+        },
+    }
 }

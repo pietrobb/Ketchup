@@ -186,6 +186,7 @@ impl UnderlayEdits {
                 | AddedObject::Redimensioned { dimension, .. } => dimension.is_valid(),
                 AddedObject::Angular { dimension, .. } => dimension.is_valid(),
                 AddedObject::Radial { dimension, .. } => dimension.is_valid(),
+                AddedObject::Elevation { mark, .. } => mark.is_valid(),
             })
     }
 
@@ -363,6 +364,17 @@ impl UnderlayLines {
                         lines_layer.filter(|_| !removed),
                         object_layer,
                         (dimension.detail(), dimension.drawing()),
+                        Some(added_by),
+                    );
+                }
+                (AddedObject::Elevation { layer, mark }, _) => {
+                    let lines_layer = layers.iter().position(|known| known.name == *layer);
+                    let object_layer = self.objects.layer_index(layer);
+                    self.draw_dimension(
+                        None,
+                        lines_layer.filter(|_| !removed),
+                        object_layer,
+                        (mark.detail(), mark.drawing()),
                         Some(added_by),
                     );
                 }
@@ -967,7 +979,8 @@ impl UnderlayEdits {
             | AddedObject::Dimension { .. }
             | AddedObject::Redimensioned { .. }
             | AddedObject::Angular { .. }
-            | AddedObject::Radial { .. } => {}
+            | AddedObject::Radial { .. }
+            | AddedObject::Elevation { .. } => {}
         }
     }
 }

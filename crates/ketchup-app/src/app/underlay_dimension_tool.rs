@@ -7,7 +7,8 @@
 //! DIMCONTINUE: each click draws the next one of the chain, from where the last one ended
 //! on its line, one Undo step each. All draw in the style of the Dimension style window
 //! ([`super::dimension_style`]); a continued one keeps that of the one it goes on from.
-//! The Angular, Radius and Diameter dimension tools have modules of their own.
+//! The Angular, Radius and Diameter dimension and Elevation mark tools have modules of
+//! their own.
 
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::*;
@@ -32,6 +33,7 @@ impl ActiveTool {
                 | Self::UnderlayAngularDimension
                 | Self::UnderlayRadiusDimension
                 | Self::UnderlayDiameterDimension
+                | Self::UnderlayElevationMark
         )
     }
 }
@@ -57,6 +59,10 @@ impl KetchupApp {
             self.click_underlay_radial_dimension(pointer, rect);
             return;
         }
+        if self.active_tool == ActiveTool::UnderlayElevationMark {
+            self.click_underlay_elevation_mark(pointer, rect);
+            return;
+        }
         let plane_z = self.gesture.underlay_dimension.first().map_or(0.0, |p| p.z);
         if let Some(point) = self.viewport_point_at_screen(pointer, rect, plane_z) {
             self.click_underlay_dimension(point);
@@ -80,6 +86,7 @@ impl KetchupApp {
         self.gesture.underlay_dimension.clear();
         self.gesture.underlay_angle_lines.clear();
         self.gesture.underlay_circle = None;
+        self.gesture.underlay_elevation_datum = None;
         let continued = self.active_tool == ActiveTool::UnderlayContinuedDimension;
         let base = if continued {
             self.underlay_dimension_to_continue()
@@ -106,6 +113,8 @@ impl KetchupApp {
             self.status_key = "status-underlay-angular-first";
         } else if self.active_tool.radial_kind().is_some() {
             self.status_key = "status-underlay-radial-circle";
+        } else if self.active_tool == ActiveTool::UnderlayElevationMark {
+            self.status_key = "status-underlay-elevation-datum";
         } else {
             self.status_key = "status-underlay-dimension-first";
         }
@@ -264,6 +273,10 @@ impl KetchupApp {
         }
         if self.active_tool.radial_kind().is_some() {
             self.paint_underlay_radial_dimension_preview(painter, rect, pointer);
+            return;
+        }
+        if self.active_tool == ActiveTool::UnderlayElevationMark {
+            self.paint_underlay_elevation_mark_preview(painter, rect, pointer);
             return;
         }
         let painter = painter.with_clip_rect(rect);

@@ -169,6 +169,10 @@ pub(crate) mod underlay_edit;
 #[cfg(test)]
 #[path = "app/underlay_edit_tests.rs"]
 mod underlay_edit_tests;
+mod underlay_elevation_mark_tool;
+#[cfg(test)]
+#[path = "app/underlay_elevation_mark_tool_tests.rs"]
+mod underlay_elevation_mark_tool_tests;
 pub(crate) mod underlay_export;
 pub(crate) mod underlay_extrude;
 pub(crate) mod underlay_fit_tool;

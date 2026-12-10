@@ -112,7 +112,8 @@ pub fn plan_underlay_line_edit(
         AddedObject::Dimension { .. }
         | AddedObject::Redimensioned { .. }
         | AddedObject::Angular { .. }
-        | AddedObject::Radial { .. } => Err(UnderlayObjectError::NotALine(object_id)),
+        | AddedObject::Radial { .. }
+        | AddedObject::Elevation { .. } => Err(UnderlayObjectError::NotALine(object_id)),
     };
     // The line itself made `now`: it keeps its id.
     let reshape = |edits: &mut UnderlayEdits, now: AddedObject| match object.added_by {

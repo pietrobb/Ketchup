@@ -5,6 +5,7 @@
 
 use super::angular_dimension::AngularDimension;
 use super::dimension::{DimensionDrawing, LinearDimension};
+use super::elevation_mark::ElevationMark;
 use super::objects::{Affine, ObjectDetail, ObjectKind, ObjectPart, UnderlayObject, apply};
 use super::radial_dimension::RadialDimension;
 use super::{LayerLines, UnderlayFill, UnderlayLines, UnderlayText, add_part, index, push_segment};
@@ -89,6 +90,9 @@ pub enum AddedObject {
         layer: String,
         dimension: RadialDimension,
     },
+    /// An elevation mark made in Kečup on the layer of that name (bod 9): one object of
+    /// kind DIMENSION drawing what [`ElevationMark::drawing`] makes.
+    Elevation { layer: String, mark: ElevationMark },
 }
 
 impl AddedObject {
@@ -103,7 +107,8 @@ impl AddedObject {
             Self::Drawn { .. }
             | Self::Dimension { .. }
             | Self::Angular { .. }
-            | Self::Radial { .. } => None,
+            | Self::Radial { .. }
+            | Self::Elevation { .. } => None,
         }
     }
 
@@ -142,6 +147,10 @@ impl AddedObject {
             Self::Radial { layer, dimension } => Self::Radial {
                 layer: layer.clone(),
                 dimension: dimension.transformed(map),
+            },
+            Self::Elevation { layer, mark } => Self::Elevation {
+                layer: layer.clone(),
+                mark: mark.transformed(map),
             },
         }
     }
