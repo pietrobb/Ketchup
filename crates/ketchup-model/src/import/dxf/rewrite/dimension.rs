@@ -14,6 +14,7 @@ use crate::underlay::angular_dimension::AngularDimension;
 use crate::underlay::dimension::{DimensionDrawing, LinearDimension};
 use crate::underlay::elevation_mark::{ElevationGrip, ElevationMark};
 use crate::underlay::radial_dimension::{RadialDimension, RadialKind};
+use crate::underlay::read_dimension::ReadDimension;
 
 /// A dimension drawn or edited in Kečup, as it is written.
 #[derive(Clone, Copy)]
@@ -22,6 +23,17 @@ pub(super) enum Measured<'d> {
     Angular(&'d AngularDimension),
     Radial(&'d RadialDimension),
     Elevation(&'d ElevationMark),
+}
+
+impl<'d> From<&'d ReadDimension> for Measured<'d> {
+    fn from(dimension: &'d ReadDimension) -> Self {
+        match dimension {
+            ReadDimension::Linear(dimension) => Self::Linear(dimension),
+            ReadDimension::Angular(dimension) => Self::Angular(dimension),
+            ReadDimension::Radial(dimension) => Self::Radial(dimension),
+            ReadDimension::Elevation(mark) => Self::Elevation(mark),
+        }
+    }
 }
 
 /// Where a dimension's entity takes what it has besides its dimension data from.

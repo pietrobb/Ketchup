@@ -33,6 +33,7 @@ pub mod placement;
 pub mod quick_dimension;
 pub mod radial_dimension;
 pub mod raster;
+pub mod read_dimension;
 pub mod regions;
 pub mod rehatch;
 pub mod retext;

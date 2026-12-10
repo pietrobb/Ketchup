@@ -15,6 +15,7 @@ use ketchup_geometry::linalg::{dot2 as dot, sub2 as sub};
 use super::drawn::AddedObject;
 use super::edits::{UnderlayObjectError, top_level, with_edits};
 use super::objects::{Affine, ObjectDetail, apply};
+use super::read_dimension::ReadDimension;
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
@@ -546,7 +547,10 @@ pub fn plan_underlay_dimension_edit(
         Some(added_by) => match edits.added.get_mut(super::index(added_by)) {
             Some(
                 AddedObject::Dimension { dimension: own, .. }
-                | AddedObject::Redimensioned { dimension: own, .. },
+                | AddedObject::Redimensioned {
+                    dimension: ReadDimension::Linear(own),
+                    ..
+                },
             ) => *own = dimension,
             _ => return Err(UnderlayObjectError::NotADimension(object)),
         },
@@ -554,7 +558,7 @@ pub fn plan_underlay_dimension_edit(
             object,
             &AddedObject::Redimensioned {
                 of: object,
-                dimension,
+                dimension: ReadDimension::Linear(dimension),
             },
         ),
     }
@@ -578,44 +582,19 @@ impl super::UnderlayLines {
         }
         if let Some(added_by) = object.added_by {
             return match edits.added.get(super::index(added_by))? {
-                super::drawn::AddedObject::Dimension { dimension, .. }
-                | super::drawn::AddedObject::Redimensioned { dimension, .. } => {
-                    Some(dimension.clone())
-                }
+                AddedObject::Dimension { dimension, .. }
+                | AddedObject::Redimensioned {
+                    dimension: ReadDimension::Linear(dimension),
+                    ..
+                } => Some(dimension.clone()),
                 _ => None,
             };
         }
-        if let Some(dimension) = edits.redimensioned_objects.get(&id) {
-            return Some(dimension.clone());
+        match edits.redimensioned_objects.get(&id) {
+            Some(ReadDimension::Linear(dimension)) => Some(dimension.clone()),
+            Some(_) => None,
+            None => LinearDimension::from_detail(&object.detail, self.read_dimension_style(id)),
         }
-        let children = self.children_index();
-        let mut text_height = None;
-        let mut fills = false;
-        let mut queue = vec![id];
-        while let Some(at) = queue.pop() {
-            let Some(own) = self.objects.objects.get(super::index(at)) else {
-                continue;
-            };
-            for part in &own.parts {
-                let Some(layer) = self.layers.get(super::index(part.layer)) else {
-                    continue;
-                };
-                let texts = super::index(part.texts.start)..super::index(part.texts.end);
-                if text_height.is_none() {
-                    text_height = layer.texts.get(texts).and_then(|texts| {
-                        texts.iter().map(|text| text.height_mm).find(|h| *h > 0.0)
-                    });
-                }
-                fills |= part.fills.start < part.fills.end;
-            }
-            queue.extend(children.get(super::index(at)).into_iter().flatten());
-        }
-        // Peťo's style is 2.5 mm text at 1 : 50; the drawing's text gives its scale.
-        let mut style = DimensionStyle::for_scale(text_height.map_or(50.0, |height| height / 2.5));
-        if fills {
-            style.mark = DimensionMark::Arrow;
-        }
-        LinearDimension::from_detail(&object.detail, style)
     }
 }
 

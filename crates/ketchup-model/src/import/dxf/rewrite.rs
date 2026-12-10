@@ -1183,7 +1183,7 @@ impl<'a> Drawing<'a> {
             };
             let written = self.dimension_entity(
                 object,
-                Measured::Linear(dimension),
+                Measured::from(dimension),
                 &head,
                 frame,
                 &mut handles,
@@ -1332,7 +1332,7 @@ impl<'a> Drawing<'a> {
                         copy: true,
                         removed,
                     };
-                    let dimension = Measured::Linear(dimension);
+                    let dimension = Measured::from(dimension);
                     let written =
                         self.dimension_entity(*of, dimension, &head, frame, handles, blocks)?;
                     added.over.extend(weigh(written)?);

@@ -7,9 +7,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::dimension::LinearDimension;
 use super::drawn::{AddedObject, DrawnShape, is_similarity};
 use super::objects::{Affine, LayerMaps, ObjectDetail, ObjectKind, UnderlayObject};
+use super::read_dimension::ReadDimension;
 use super::{LayerLines, Underlay, UnderlayLayer, UnderlayLines, UnderlayPlanError, kept_at};
 use crate::document::{CanonicalCommand, CommandBatch, Snapshot};
 
@@ -39,12 +39,13 @@ pub struct UnderlayEdits {
     /// `stretched_objects`, not two of them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub reshaped_objects: BTreeMap<u32, Vec<[f64; 2]>>,
-    /// Rotated and aligned dimensions of the drawing as read, by id, with what they are
-    /// now: one of their grips moved (Peťo 2026-12-08, bod 9). Drawn anew in their style
-    /// instead of their block; written back with new points, value and block. An id is in
-    /// this or in one of `moved_objects`, `stretched_objects` and `reshaped_objects`.
+    /// Dimensions of the drawing as read (rotated, aligned, angular, radius, diameter), by
+    /// id, with what they are now: one of their grips moved (Peťo 2026-12-08, bod 9). Drawn
+    /// anew in their style instead of their block; written back with new points, value and
+    /// block. An id is in this or in one of `moved_objects`, `stretched_objects` and
+    /// `reshaped_objects`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub redimensioned_objects: BTreeMap<u32, LinearDimension>,
+    pub redimensioned_objects: BTreeMap<u32, ReadDimension>,
     /// What was drawn or copied into the drawing, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added: Vec<AddedObject>,
@@ -182,8 +183,8 @@ impl UnderlayEdits {
                     is_similarity(map)
                 }
                 AddedObject::Reshaped { points_mm, .. } => reshaped(points_mm),
-                AddedObject::Dimension { dimension, .. }
-                | AddedObject::Redimensioned { dimension, .. } => dimension.is_valid(),
+                AddedObject::Dimension { dimension, .. } => dimension.is_valid(),
+                AddedObject::Redimensioned { dimension, .. } => dimension.is_valid(),
                 AddedObject::Angular { dimension, .. } => dimension.is_valid(),
                 AddedObject::Radial { dimension, .. } => dimension.is_valid(),
                 AddedObject::Elevation { mark, .. } => mark.is_valid(),
