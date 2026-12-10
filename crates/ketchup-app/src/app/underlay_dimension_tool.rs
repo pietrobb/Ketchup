@@ -18,9 +18,13 @@ use ketchup_model::underlay::dimension::{
 };
 
 impl ActiveTool {
-    /// Whether it is the Text, Hatch or a Dimension tool, which write into a drawing.
-    pub(crate) const fn annotates_underlay(self) -> bool {
-        matches!(self, Self::UnderlayText | Self::UnderlayHatch) || self.dimensions_underlay()
+    /// Whether it is the Text, Hatch or a Dimension tool, which write into a drawing, or
+    /// Print window, which marks a window over the drawings.
+    pub(crate) const fn works_on_drawings(self) -> bool {
+        matches!(
+            self,
+            Self::UnderlayText | Self::UnderlayHatch | Self::PrintWindow
+        ) || self.dimensions_underlay()
     }
 
     /// Whether it is one of the Dimension tools of a drawing.
@@ -40,8 +44,12 @@ impl ActiveTool {
 }
 
 impl KetchupApp {
-    /// A click of the Text, Hatch or a Dimension tool at `pointer`.
+    /// A click of the Text, Hatch, a Dimension or the Print window tool at `pointer`.
     pub(crate) fn click_underlay_annotation(&mut self, pointer: Pos2, rect: Rect) {
+        if self.active_tool == ActiveTool::PrintWindow {
+            self.click_print_window(pointer, rect);
+            return;
+        }
         if self.active_tool == ActiveTool::UnderlayHatch {
             self.click_underlay_hatch_at(pointer, rect);
             return;
@@ -74,9 +82,11 @@ impl KetchupApp {
         }
     }
 
-    /// The Text, Hatch or a Dimension tool taken up.
+    /// The Text, Hatch, a Dimension or the Print window tool taken up.
     pub(crate) fn begin_underlay_annotation(&mut self, tool: ActiveTool) {
-        if tool == ActiveTool::UnderlayText {
+        if tool == ActiveTool::PrintWindow {
+            self.begin_print_window();
+        } else if tool == ActiveTool::UnderlayText {
             self.begin_underlay_text();
         } else if tool == ActiveTool::UnderlayHatch {
             self.begin_underlay_hatch();

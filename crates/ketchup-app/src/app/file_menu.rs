@@ -71,6 +71,7 @@ impl KetchupApp {
         self.short_command_submenu(ui, "menu-file-import", &IMPORTS);
         self.short_command_submenu(ui, "menu-file-export", &EXPORTS);
         self.menu_command(ui, AppCommand::ExportProjectDrawings);
+        self.menu_command(ui, AppCommand::PrintWindowToPdf);
         self.short_command_submenu(ui, "menu-file-viewer", &VIEWER);
         ui.menu_button(self.catalog.text("menu-file-manufacturing"), |ui| {
             for (command, key) in MANUFACTURING {

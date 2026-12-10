@@ -30,6 +30,7 @@ pub mod matching;
 pub mod object_query;
 pub mod objects;
 pub mod placement;
+pub mod print;
 pub mod quick_dimension;
 pub mod radial_dimension;
 pub mod raster;

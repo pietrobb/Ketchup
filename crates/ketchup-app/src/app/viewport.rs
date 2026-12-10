@@ -2006,7 +2006,7 @@ impl KetchupApp {
             self.click_underlay_line_tool(pointer, response.rect);
         } else if self.active_tool == ActiveTool::ExtrudeUnderlayArea {
             self.click_underlay_extrude(pointer, response.rect);
-        } else if self.active_tool.annotates_underlay() {
+        } else if self.active_tool.works_on_drawings() {
             self.click_underlay_annotation(pointer, response.rect);
         }
     }

@@ -1,7 +1,18 @@
 //! The box points lie in, the corners of a box, the normal of a triangle and the face of
-//! a box a normal points out of (any normal, or one long enough to tell).
+//! a box a normal points out of (any normal, or one long enough to tell), and a model's
+//! point moved into the world.
 
-use crate::{Axis, ElementId, ROUNDING, Side, Vec3};
+use crate::{Axis, ElementId, ROUNDING, Side, Transform, Vec3};
+
+/// `point` of a model moved by `transform` into the world.
+pub(crate) fn transform_model_point(transform: Transform, point: Vec3) -> Vec3 {
+    let matrix = transform.matrix();
+    Vec3::new(
+        matrix[0] * point.x + matrix[1] * point.y + matrix[2] * point.z + matrix[3],
+        matrix[4] * point.x + matrix[5] * point.y + matrix[6] * point.z + matrix[7],
+        matrix[8] * point.x + matrix[9] * point.y + matrix[10] * point.z + matrix[11],
+    )
+}
 
 /// The normal of the triangle, as long as twice its area; counterclockwise seen from it.
 pub(crate) fn triangle_normal([first, second, third]: [Vec3; 3]) -> Vec3 {

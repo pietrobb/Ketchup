@@ -52,6 +52,7 @@ impl ActiveTool {
             Self::Orbit => "tool-orbit",
             Self::Pan => "tool-pan",
             Self::ZoomWindow => "view-zoom-window",
+            Self::PrintWindow => "tool-print-window",
         }
     }
 
@@ -104,6 +105,7 @@ impl ActiveTool {
             Self::Orbit => "hint-orbit",
             Self::Pan => "hint-pan",
             Self::ZoomWindow => "hint-zoom-window",
+            Self::PrintWindow => "hint-print-window",
         }
     }
 }
