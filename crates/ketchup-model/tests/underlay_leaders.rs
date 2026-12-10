@@ -261,6 +261,24 @@ fn a_leader_is_kept_as_format_132_moved_by_its_grips_in_one_step_and_written_as_
     assert_eq!(kinds, vec!["LINE", "LEADER", "MTEXT"]);
     assert_eq!(texts(&written), vec!["Omietka\nvapenna".to_owned()]);
     edited_again_as_read(&written, &moved);
+    hooked_as_read(&written, &moved);
+}
+
+/// The same LEADER marked as ending in a hook line (75 1), as AutoCAD's QLEADER writes its
+/// landing: that is the last of its points, so it is a leader as read, its lines drawn.
+fn hooked_as_read(written: &[u8], drawn: &Leader) {
+    let plain = pairs(written);
+    let hooked = plain.replacen("74\n0\n75\n0\n", "74\n0\n75\n1\n", 1);
+    assert_ne!(hooked, plain);
+    let read = read_dxf_underlay(hooked.as_bytes(), DxfImportOptions::new(None)).unwrap();
+    let objects = &read.lines.objects().objects;
+    let at = (objects.iter()).position(|object| object.kind.name() == "LEADER");
+    let leader_id = u32::try_from(at.unwrap()).unwrap();
+    let leader = (read.lines)
+        .leader(&UnderlayEdits::default(), leader_id)
+        .unwrap();
+    assert_eq!(leader.points_mm, drawn.points_mm);
+    assert_eq!(leader.text, "Omietka\nvapenna");
 }
 
 /// The leader `written` to a DXF as `drawn`, opened again (capability review 1477): the

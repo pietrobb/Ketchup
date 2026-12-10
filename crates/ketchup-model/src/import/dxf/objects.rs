@@ -258,10 +258,11 @@ fn insert_detail(
 }
 
 /// The points, arrow, text height and MTEXT of a LEADER `record` drawn as it is read:
-/// straight and without a hook line (72 and 75 0); [`ObjectDetail::None`] for another.
+/// straight (72 0), a hook line (75 1) being the last piece of its points, as AutoCAD's
+/// QLEADER draws its landing; [`ObjectDetail::None`] for a spline.
 fn leader_detail(record: &[DxfPair<'_>], units: ImportUnitDecision) -> ObjectDetail {
     let whole = |code| parse_optional_i64(record, code).ok().flatten();
-    if whole(72).unwrap_or(0) != 0 || whole(75).unwrap_or(0) != 0 {
+    if whole(72).unwrap_or(0) != 0 {
         return ObjectDetail::None;
     }
     let scale = units.millimetres_per_unit();
