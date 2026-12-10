@@ -78,7 +78,7 @@ impl DimensionStyle {
         }
     }
 
-    fn is_valid(&self) -> bool {
+    pub(super) fn is_valid(&self) -> bool {
         let positive = |value: f64| value.is_finite() && value > 0.0;
         let not_negative = |value: f64| value.is_finite() && value >= 0.0;
         positive(self.mark_size_mm)
@@ -239,6 +239,20 @@ impl LinearDimension {
             };
         }
         dimension.is_valid().then_some(dimension)
+    }
+
+    /// The next dimension of a chain continued from this one, as AutoCAD's DIMCONTINUE:
+    /// from its second point to `next_mm`, its line on the same line, in its direction
+    /// and style.
+    #[must_use]
+    pub fn continued(&self, next_mm: [f64; 2]) -> Self {
+        Self::new(
+            self.second_mm,
+            next_mm,
+            self.line_mm,
+            self.angle_deg,
+            self.style,
+        )
     }
 
     /// The same mapped by `map`, a similarity: its points mapped, its direction turned,
@@ -606,7 +620,7 @@ impl super::UnderlayLines {
 }
 
 /// `angle_deg` turned half round when the text along it would read upside down.
-fn readable_angle(angle_deg: f64) -> f64 {
+pub(super) fn readable_angle(angle_deg: f64) -> f64 {
     let angle = angle_deg.rem_euclid(360.0);
     if angle > 90.0 + NEGLIGIBLE && angle <= 270.0 + NEGLIGIBLE {
         angle - 180.0
@@ -617,7 +631,7 @@ fn readable_angle(angle_deg: f64) -> f64 {
 
 /// `1` when `n`, across a line at `angle_deg`, points to where its readable text's top is,
 /// else `-1`.
-fn n_readable(angle_deg: f64, n: [f64; 2]) -> f64 {
+pub(super) fn n_readable(angle_deg: f64, n: [f64; 2]) -> f64 {
     let (sin, cos) = readable_angle(angle_deg).to_radians().sin_cos();
     if dot(n, [-sin, cos]) >= 0.0 {
         1.0
@@ -627,7 +641,7 @@ fn n_readable(angle_deg: f64, n: [f64; 2]) -> f64 {
 }
 
 /// About how wide `text` is drawn `height_mm` high: the dimension line leaves this gap.
-fn estimated_width(text: &str, height_mm: f64) -> f64 {
+pub(super) fn estimated_width(text: &str, height_mm: f64) -> f64 {
     let letters = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
     f64::from(letters) * 0.75 * height_mm
 }

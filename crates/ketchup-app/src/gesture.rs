@@ -41,6 +41,24 @@ pub(crate) struct Gesture {
     /// The points the Dimension tool measures, as clicked in the document, until the
     /// third click places its line.
     pub(crate) underlay_dimension: Vec<Vec3>,
+    /// The straight pieces of a drawing the Angular dimension tool measures the angle of,
+    /// in the millimetres of its lines, until the click that places its arc.
+    pub(crate) underlay_angle_lines: Vec<[[f64; 2]; 2]>,
+    /// The centre and radius of the circle or arc of a drawing the Radius or Diameter
+    /// dimension tool measures, in the millimetres of its lines, until its text is placed.
+    pub(crate) underlay_circle: Option<([f64; 2], f64)>,
+    /// The point of the ±0,000 level the Elevation mark tool measures from, in the
+    /// millimetres of the lines of the drawing drawn into, once it is clicked.
+    pub(crate) underlay_elevation_datum: Option<[f64; 2]>,
+    /// The drawing of the objects the Quick dimension tool measures and their corners, ends
+    /// and centres, in the millimetres of its lines, until the click that places the chain.
+    pub(crate) underlay_quick_points: Option<(ketchup_model::underlay::UnderlayId, Vec<[f64; 2]>)>,
+    /// The dimension last drawn into a drawing, which the Continued dimension tool goes on
+    /// from; kept when a tool is left.
+    pub(crate) underlay_dimension_chain: Option<(
+        ketchup_model::underlay::UnderlayId,
+        ketchup_model::underlay::dimension::LinearDimension,
+    )>,
 }
 
 /// A point on a picked face and the face's outward normal; the Mirror tool

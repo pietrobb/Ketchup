@@ -152,6 +152,10 @@ mod thread_display_tests;
 pub(crate) mod tool_gesture;
 mod transform;
 pub(crate) mod underlay;
+mod underlay_angular_dimension_tool;
+#[cfg(test)]
+#[path = "app/underlay_angular_dimension_tool_tests.rs"]
+mod underlay_angular_dimension_tool_tests;
 mod underlay_brush;
 #[cfg(test)]
 #[path = "app/underlay_brush_tests.rs"]
@@ -165,6 +169,10 @@ pub(crate) mod underlay_edit;
 #[cfg(test)]
 #[path = "app/underlay_edit_tests.rs"]
 mod underlay_edit_tests;
+mod underlay_elevation_mark_tool;
+#[cfg(test)]
+#[path = "app/underlay_elevation_mark_tool_tests.rs"]
+mod underlay_elevation_mark_tool_tests;
 pub(crate) mod underlay_export;
 pub(crate) mod underlay_extrude;
 pub(crate) mod underlay_fit_tool;
@@ -180,6 +188,10 @@ pub(crate) mod underlay_hatch_card;
 #[cfg(test)]
 #[path = "app/underlay_hatch_card_tests.rs"]
 mod underlay_hatch_card_tests;
+mod underlay_hatch_editor;
+#[cfg(test)]
+#[path = "app/underlay_hatch_editor_tests.rs"]
+mod underlay_hatch_editor_tests;
 #[cfg(test)]
 #[path = "app/underlay_hatch_grips_tests.rs"]
 mod underlay_hatch_grips_tests;
@@ -200,6 +212,14 @@ mod underlay_properties;
 #[cfg(test)]
 #[path = "app/underlay_properties_tests.rs"]
 mod underlay_properties_tests;
+mod underlay_quick_dimension_tool;
+#[cfg(test)]
+#[path = "app/underlay_quick_dimension_tool_tests.rs"]
+mod underlay_quick_dimension_tool_tests;
+mod underlay_radial_dimension_tool;
+#[cfg(test)]
+#[path = "app/underlay_radial_dimension_tool_tests.rs"]
+mod underlay_radial_dimension_tool_tests;
 pub(crate) mod underlay_snapping;
 #[cfg(test)]
 #[path = "app/underlay_snapping_tests.rs"]

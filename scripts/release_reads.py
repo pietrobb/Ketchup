@@ -82,8 +82,8 @@ REVIEWED = {
         # Peto 2026-12-08 bod 5: `format_of` writes one with a polyline whose corners were
         # moved by their grips as 125.
         # Peto 2026-12-08 bod 9: `format_of` writes one with a dimension drawn or edited in an
-        # underlay's drawing as 130.
-        "AddedObject": {"Stretched", "Reshaped", "Dimension", "Redimensioned"},
+        # underlay's drawing, an angular, radius, diameter or elevation one included, as 130.
+        "AddedObject": {"Stretched", "Reshaped", "Dimension", "Redimensioned", "Angular", "Radial", "Elevation"},
         # The program worker's answer to a drawing export, never part of a document;
         # ChangedInFile and DeletedInFile too (review 2026-11-04 r19 CD-163 and P3), and
         # Several, every refusal of one export at once (review 2026-11-06 DXF P3), and
@@ -107,7 +107,7 @@ REVIEWED = {
         "ExactBRepOperation": {"BoundarySurface", "SurfaceBlend", "SurfaceControlPoint"},
     },
     "v0.3.1": {
-        "AddedObject": {"Reshaped", "Dimension", "Redimensioned"},
+        "AddedObject": {"Reshaped", "Dimension", "Redimensioned", "Angular", "Radial", "Elevation"},
         "DxfEditRefusal": {
             "ChangedInFile", "DeletedInFile", "Several", "TextTooLong", "DrawnTextTooLong",
             "DrawnHatchInDxf12", "LineweightBeforeDxf2000", "LinetypeScaleInDxf12",
@@ -120,7 +120,7 @@ REVIEWED = {
         "ExactBRepOperation": {"BoundarySurface", "SurfaceBlend", "SurfaceControlPoint"},
     },
     "v0.3.2": {
-        "AddedObject": {"Reshaped", "Dimension", "Redimensioned"},
+        "AddedObject": {"Reshaped", "Dimension", "Redimensioned", "Angular", "Radial", "Elevation"},
         "DxfEditRefusal": {
             "ChangedInFile", "DeletedInFile", "Several", "TextTooLong", "DrawnTextTooLong",
             "DrawnHatchInDxf12", "LineweightBeforeDxf2000", "LinetypeScaleInDxf12",
@@ -133,7 +133,7 @@ REVIEWED = {
         "ExactBRepOperation": {"BoundarySurface", "SurfaceBlend", "SurfaceControlPoint"},
     },
     "v0.3.3": {
-        "AddedObject": {"Reshaped", "Dimension", "Redimensioned"},
+        "AddedObject": {"Reshaped", "Dimension", "Redimensioned", "Angular", "Radial", "Elevation"},
         # Style comes only from comparing two revisions of a drawing, an answer never kept in
         # a document; an edit's `DxfEditRefusal::ChangedInFile` never carries it (review
         # 2026-11-10 og:R1110-UL-400).
@@ -152,14 +152,14 @@ REVIEWED = {
         "ExactBRepOperation": {"BoundarySurface", "SurfaceBlend", "SurfaceControlPoint"},
     },
     "v0.4.0": {
-        "AddedObject": {"Reshaped", "Dimension", "Redimensioned"},
+        "AddedObject": {"Reshaped", "Dimension", "Redimensioned", "Angular", "Radial", "Elevation"},
         "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered", "Retexted", "Rehatched"},
         "DxfEditRefusal": {
             "LineweightBeforeDxf2000", "LinetypeScaleInDxf12", "TextLinesInDxf12",
         },
     },
     "v0.5.0": {
-        "AddedObject": {"Reshaped", "Dimension", "Redimensioned"},
+        "AddedObject": {"Reshaped", "Dimension", "Redimensioned", "Angular", "Radial", "Elevation"},
         "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered", "Retexted", "Rehatched"},
         "DxfEditRefusal": {
             "LineweightBeforeDxf2000", "LinetypeScaleInDxf12", "TextLinesInDxf12",

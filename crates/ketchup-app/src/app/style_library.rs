@@ -100,7 +100,7 @@ fn read_hatch(value: &str) -> Option<HatchPattern> {
 }
 
 /// Whether hatch pattern `name` is one every document offers without the library.
-fn is_built_in_hatch(name: &str) -> bool {
+pub(super) fn is_built_in_hatch(name: &str) -> bool {
     standard_patterns().iter().any(|known| known.name == name)
 }
 

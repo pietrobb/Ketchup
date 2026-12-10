@@ -25,7 +25,7 @@ mod revisions;
 mod weights;
 
 pub use compare::Difference;
-use dimension::DimensionHead;
+use dimension::{DimensionHead, Measured};
 use line_limit::{escaped_beyond_ascii, within_line_limit};
 pub use refusal::{DxfEditRefusal, EditOfObject, EditedDxfError, TextWritten};
 pub use revisions::{
@@ -1181,8 +1181,14 @@ impl<'a> Drawing<'a> {
                 copy: false,
                 removed: &names_dropped(&self.entities[entity]),
             };
-            let written =
-                self.dimension_entity(object, dimension, &head, frame, &mut handles, &mut blocks)?;
+            let written = self.dimension_entity(
+                object,
+                Measured::Linear(dimension),
+                &head,
+                frame,
+                &mut handles,
+                &mut blocks,
+            )?;
             replaced[entity] = Some(Some(written));
         }
         self.style_read(edits, frame, read_count, &entity_of, &mut replaced)?;
@@ -1294,6 +1300,28 @@ impl<'a> Drawing<'a> {
                 }
                 AddedObject::Dimension { layer, dimension } => {
                     let head = DimensionHead::New(layer);
+                    let dimension = Measured::Linear(dimension);
+                    let written =
+                        self.dimension_entity(first, dimension, &head, frame, handles, blocks)?;
+                    added.over.extend(weigh(written)?);
+                }
+                AddedObject::Angular { layer, dimension } => {
+                    let head = DimensionHead::New(layer);
+                    let dimension = Measured::Angular(dimension);
+                    let written =
+                        self.dimension_entity(first, dimension, &head, frame, handles, blocks)?;
+                    added.over.extend(weigh(written)?);
+                }
+                AddedObject::Radial { layer, dimension } => {
+                    let head = DimensionHead::New(layer);
+                    let dimension = Measured::Radial(dimension);
+                    let written =
+                        self.dimension_entity(first, dimension, &head, frame, handles, blocks)?;
+                    added.over.extend(weigh(written)?);
+                }
+                AddedObject::Elevation { layer, mark } => {
+                    let head = DimensionHead::New(layer);
+                    let dimension = Measured::Elevation(mark);
                     let written =
                         self.dimension_entity(first, dimension, &head, frame, handles, blocks)?;
                     added.over.extend(weigh(written)?);
@@ -1304,6 +1332,7 @@ impl<'a> Drawing<'a> {
                         copy: true,
                         removed,
                     };
+                    let dimension = Measured::Linear(dimension);
                     let written =
                         self.dimension_entity(*of, dimension, &head, frame, handles, blocks)?;
                     added.over.extend(weigh(written)?);

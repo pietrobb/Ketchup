@@ -398,7 +398,7 @@ impl KetchupApp {
 
     /// Commits the batch `plan` makes of the document and the lines of `underlay` as drawn
     /// now.
-    pub(super) fn edit_underlay_drawing(
+    pub(crate) fn edit_underlay_drawing(
         &mut self,
         underlay: UnderlayId,
         find: FindRegions,

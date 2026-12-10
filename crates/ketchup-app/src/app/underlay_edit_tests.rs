@@ -334,7 +334,10 @@ fn drawn_shapes(harness: &Harness<'_, KetchupApp>) -> Vec<(String, DrawnShape)> 
             | AddedObject::Stretched { .. }
             | AddedObject::Reshaped { .. }
             | AddedObject::Dimension { .. }
-            | AddedObject::Redimensioned { .. } => None,
+            | AddedObject::Redimensioned { .. }
+            | AddedObject::Angular { .. }
+            | AddedObject::Radial { .. }
+            | AddedObject::Elevation { .. } => None,
         })
         .collect()
 }

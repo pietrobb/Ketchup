@@ -5,19 +5,26 @@
 //! give it the radius to where they are let go. A polyline drawn in Kečup, or one of the
 //! drawing of straight sides (an LWPOLYLINE, a rectangle), shows its corners, each moving
 //! that corner, and the middles of its sides, each moving that side. A dimension shows its
-//! six grips (bod 9), and is drawn anew with its value. A hatch shows the corners of its
+//! six grips (bod 9), an angular one drawn in Kečup its vertex, arm points and arc point,
+//! a radius or diameter one its centre, point of the circle and text, an elevation mark its
+//! tip and text, and each is drawn anew with its value. A hatch shows the corners of its
 //! boundary (bod 11), each moving that corner, the hatch drawn anew in its pattern. Each is
 //! one Undo step; the point let go on snaps as a click does.
 
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::*;
 use ketchup_geometry::linalg::circumcenter;
+use ketchup_model::underlay::angular_dimension::{
+    AngularGrip, plan_underlay_angular_dimension_edit,
+};
 use ketchup_model::underlay::dimension::{DimensionGrip, plan_underlay_dimension_edit};
 use ketchup_model::underlay::drawn::{AddedObject, DrawnShape, similarity};
 use ketchup_model::underlay::edits::UnderlayObjectError;
+use ketchup_model::underlay::elevation_mark::{ElevationGrip, plan_underlay_elevation_mark_edit};
 use ketchup_model::underlay::line_edit::LineEdit;
 use ketchup_model::underlay::object_query::ObjectIndex;
 use ketchup_model::underlay::objects::ObjectDetail;
+use ketchup_model::underlay::radial_dimension::{RadialGrip, plan_underlay_radial_dimension_edit};
 use ketchup_model::underlay::rehatch::{Hatch, is_hatch};
 use ketchup_model::underlay::{Underlay, UnderlayId};
 
@@ -53,6 +60,25 @@ pub(crate) enum UnderlayGrip {
         at: [f64; 2],
         grip: DimensionGrip,
     },
+    /// One of the four grips of an angular dimension drawn in Kečup (bod 9): vertex, arm
+    /// points and arc point, each moving freely.
+    Angular {
+        at: [f64; 2],
+        grip: AngularGrip,
+    },
+    /// One of the three grips of a radius or diameter dimension drawn in Kečup (bod 9):
+    /// the centre and the point of the circle, each moving freely, and the text, which
+    /// turns the dimension line toward it.
+    Radial {
+        at: [f64; 2],
+        grip: RadialGrip,
+    },
+    /// One of the two grips of an elevation mark drawn in Kečup (bod 9): its tip, which
+    /// moves to the level it marks, and its text, which slides along its baseline.
+    Elevation {
+        at: [f64; 2],
+        grip: ElevationGrip,
+    },
     /// Corner `index` of ring `ring` of a hatch's boundary (bod 11): it moves that corner,
     /// the hatch keeping its pattern.
     HatchCorner {
@@ -71,6 +97,9 @@ impl UnderlayGrip {
             | Self::Corner { at, .. }
             | Self::Side { at, .. }
             | Self::Dimension { at, .. }
+            | Self::Angular { at, .. }
+            | Self::Radial { at, .. }
+            | Self::Elevation { at, .. }
             | Self::HatchCorner { at, .. } => at,
         }
     }
@@ -168,6 +197,27 @@ impl KetchupApp {
         let shown = |layer| Self::underlay_layer_shown(&snapshot, underlay, layer);
         let found = index.object(object)?;
         if found.kind.name() == "DIMENSION" {
+            if let Some(angular) = lines.angular_dimension(&underlay.edits, object) {
+                let grips = AngularGrip::ALL.map(|grip| UnderlayGrip::Angular {
+                    at: angular.grip(grip),
+                    grip,
+                });
+                return Some((id, object, grips.to_vec()));
+            }
+            if let Some(radial) = lines.radial_dimension(&underlay.edits, object) {
+                let grips = RadialGrip::ALL.map(|grip| UnderlayGrip::Radial {
+                    at: radial.grip(grip),
+                    grip,
+                });
+                return Some((id, object, grips.to_vec()));
+            }
+            if let Some(mark) = lines.elevation_mark(&underlay.edits, object) {
+                let grips = ElevationGrip::ALL.map(|grip| UnderlayGrip::Elevation {
+                    at: mark.grip(grip),
+                    grip,
+                });
+                return Some((id, object, grips.to_vec()));
+            }
             let dimension = lines.linear_dimension(&underlay.edits, object)?;
             let grips = DimensionGrip::ALL.map(|grip| UnderlayGrip::Dimension {
                 at: dimension.grip(grip),
@@ -417,8 +467,12 @@ impl KetchupApp {
                 self.select_underlay(drag.underlay);
                 self.selection.pick_underlay_object(drag.object, true);
             }
-            UnderlayGrip::Dimension { grip, .. } => {
-                self.apply_dimension_grip(drag.underlay, drag.object, grip, found.to_local(point));
+            UnderlayGrip::Dimension { .. }
+            | UnderlayGrip::Angular { .. }
+            | UnderlayGrip::Radial { .. }
+            | UnderlayGrip::Elevation { .. } => {
+                let to_mm = found.to_local(point);
+                self.apply_dimension_grip(drag.underlay, drag.object, drag.grip, to_mm);
                 // It stays picked; the status line keeps the new value or the reason.
                 let digest = std::mem::take(&mut self.digest);
                 self.select_underlay(drag.underlay);
@@ -466,7 +520,7 @@ impl KetchupApp {
         &mut self,
         underlay: UnderlayId,
         object: u32,
-        grip: DimensionGrip,
+        grip: UnderlayGrip,
         to_mm: [f64; 2],
     ) {
         let mut value = String::new();
@@ -476,12 +530,42 @@ impl KetchupApp {
                     .underlay(underlay)
                     .ok_or(UnderlayObjectError::NotADimension(object))?
                     .edits;
-                let dimension = lines
-                    .linear_dimension(edits, object)
-                    .ok_or(UnderlayObjectError::NotADimension(object))?
-                    .with_grip_at(grip, to_mm);
-                value = dimension.text();
-                plan_underlay_dimension_edit(snapshot, underlay, lines, object, dimension)
+                let not_one = || UnderlayObjectError::NotADimension(object);
+                match grip {
+                    UnderlayGrip::Angular { grip, .. } => {
+                        let dimension = (lines.angular_dimension(edits, object))
+                            .ok_or_else(not_one)?
+                            .with_grip_at(grip, to_mm);
+                        value = dimension.text();
+                        plan_underlay_angular_dimension_edit(
+                            snapshot, underlay, lines, object, dimension,
+                        )
+                    }
+                    UnderlayGrip::Radial { grip, .. } => {
+                        let dimension = (lines.radial_dimension(edits, object))
+                            .ok_or_else(not_one)?
+                            .with_grip_at(grip, to_mm);
+                        value = dimension.text();
+                        plan_underlay_radial_dimension_edit(
+                            snapshot, underlay, lines, object, dimension,
+                        )
+                    }
+                    UnderlayGrip::Elevation { grip, .. } => {
+                        let mark = (lines.elevation_mark(edits, object))
+                            .ok_or_else(not_one)?
+                            .with_grip_at(grip, to_mm);
+                        value = mark.text();
+                        plan_underlay_elevation_mark_edit(snapshot, underlay, lines, object, mark)
+                    }
+                    UnderlayGrip::Dimension { grip, .. } => {
+                        let dimension = (lines.linear_dimension(edits, object))
+                            .ok_or_else(not_one)?
+                            .with_grip_at(grip, to_mm);
+                        value = dimension.text();
+                        plan_underlay_dimension_edit(snapshot, underlay, lines, object, dimension)
+                    }
+                    _ => Err(not_one()),
+                }
             });
         match edited {
             Err(UnderlayEditError::FindingRegions(batch)) => {
@@ -525,7 +609,11 @@ impl KetchupApp {
                         }
                     }
                 }
-                UnderlayGrip::Middle(at) | UnderlayGrip::Dimension { at, .. } => {
+                UnderlayGrip::Middle(at)
+                | UnderlayGrip::Dimension { at, .. }
+                | UnderlayGrip::Angular { at, .. }
+                | UnderlayGrip::Radial { at, .. }
+                | UnderlayGrip::Elevation { at, .. } => {
                     if let Some(from) = self.underlay_point_on_screen(underlay, at, rect) {
                         painter.line_segment([from, drag.cursor], stroke);
                     }

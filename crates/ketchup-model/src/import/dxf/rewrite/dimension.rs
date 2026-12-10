@@ -2,12 +2,27 @@
 //! DIMENSION entities a CAD reads: a rotated dimension (type 0) with its points 10, 11, 13
 //! and 14, its value (42) and direction (50), and a block `*D<n>` of its own that draws what
 //! [`LinearDimension::drawing`] makes, on layer 0 ByBlock so it takes the dimension's layer
-//! and colour.
+//! and colour. An angular one is written as one by three points (type 5) with its vertex
+//! (15) and its value in radians, a radius (type 4) or diameter (type 3) one with the
+//! point of its circle (15) and its leader length (40), an elevation mark as a Y ordinate
+//! one (type 6) from its datum (10) to its tip (13) with its level as its text.
 
 use std::collections::BTreeSet;
 
 use super::{Drawing, DxfEditRefusal, Frame, NewBlocks, Out, number, take_handle};
-use crate::underlay::dimension::LinearDimension;
+use crate::underlay::angular_dimension::AngularDimension;
+use crate::underlay::dimension::{DimensionDrawing, LinearDimension};
+use crate::underlay::elevation_mark::{ElevationGrip, ElevationMark};
+use crate::underlay::radial_dimension::{RadialDimension, RadialKind};
+
+/// A dimension drawn or edited in Kečup, as it is written.
+#[derive(Clone, Copy)]
+pub(super) enum Measured<'d> {
+    Linear(&'d LinearDimension),
+    Angular(&'d AngularDimension),
+    Radial(&'d RadialDimension),
+    Elevation(&'d ElevationMark),
+}
 
 /// Where a dimension's entity takes what it has besides its dimension data from.
 pub(super) enum DimensionHead<'r> {
@@ -37,7 +52,7 @@ impl Drawing<'_> {
     pub(super) fn dimension_entity(
         &self,
         object: u32,
-        dimension: &LinearDimension,
+        dimension: Measured<'_>,
         head: &DimensionHead<'_>,
         frame: &Frame,
         handles: &mut Option<u64>,
@@ -93,7 +108,13 @@ impl Drawing<'_> {
                 self.write_record(&mut out, &kept, copy);
             }
         }
-        let name = self.drawn_dimension_block(dimension, frame, handles, blocks)?;
+        let drawing = match dimension {
+            Measured::Linear(dimension) => dimension.drawing(),
+            Measured::Angular(dimension) => dimension.drawing(),
+            Measured::Radial(dimension) => dimension.drawing(),
+            Measured::Elevation(mark) => mark.drawing(),
+        };
+        let name = self.drawn_dimension_block(&drawing, frame, handles, blocks)?;
         let subclass = |out: &mut Vec<u8>, name: &[u8]| {
             if self.subclassed {
                 self.push_pair(out, 100, name);
@@ -105,40 +126,100 @@ impl Drawing<'_> {
             self.push_pair(out, code + 10, number(y).as_bytes());
             self.push_pair(out, code + 20, b"0");
         };
-        let [_, end] = dimension.ends();
         subclass(&mut out, b"AcDbDimension");
         self.push_pair(&mut out, 2, name.as_bytes());
-        point(&mut out, 10, end);
-        point(&mut out, 11, dimension.text_middle());
-        // Rotated (0), its block its own (32), its text where 11 puts it (128).
-        self.push_pair(&mut out, 70, b"160");
-        if !dimension.text_override.is_empty() {
-            self.push_pair(&mut out, 1, &self.text(&dimension.text_override));
+        let (text_override, text_middle, on_line) = match dimension {
+            Measured::Linear(dimension) => (
+                dimension.text_override.clone(),
+                dimension.text_middle(),
+                dimension.ends()[1],
+            ),
+            Measured::Angular(dimension) => (
+                dimension.text_override.clone(),
+                dimension.text_middle(),
+                dimension.arc_mm,
+            ),
+            Measured::Radial(dimension) => (
+                dimension.text_override.clone(),
+                dimension.text_middle(),
+                dimension.start(),
+            ),
+            // Its value is the rise in drawing units; the level in metres is its text.
+            Measured::Elevation(mark) => (mark.text(), mark.text_middle(), mark.datum_mm),
+        };
+        point(&mut out, 10, on_line);
+        point(&mut out, 11, text_middle);
+        // Rotated (0), diameter (3), radius (4), angular by three points (5) or Y ordinate
+        // (6), its block its own (32), its text where 11 puts it (128).
+        let flags: &[u8] = match dimension {
+            Measured::Linear(_) => b"160",
+            Measured::Radial(RadialDimension {
+                kind: RadialKind::Diameter,
+                ..
+            }) => b"163",
+            Measured::Radial(_) => b"164",
+            Measured::Angular(_) => b"165",
+            Measured::Elevation(_) => b"166",
+        };
+        self.push_pair(&mut out, 70, flags);
+        if !text_override.is_empty() {
+            self.push_pair(&mut out, 1, &self.text(&text_override));
         }
         if let Some(style) = style.or_else(|| self.dimension_style()) {
             self.push_pair(&mut out, 3, &style);
         }
-        let measured = dimension.measurement() / frame.mm_per_unit;
-        self.push_pair(&mut out, 42, number(measured).as_bytes());
-        subclass(&mut out, b"AcDbAlignedDimension");
-        point(&mut out, 13, dimension.first_mm);
-        point(&mut out, 14, dimension.second_mm);
-        let angle = dimension.angle_deg.rem_euclid(360.0);
-        self.push_pair(&mut out, 50, number(angle).as_bytes());
-        subclass(&mut out, b"AcDbRotatedDimension");
+        match dimension {
+            Measured::Linear(dimension) => {
+                let measured = dimension.measurement() / frame.mm_per_unit;
+                self.push_pair(&mut out, 42, number(measured).as_bytes());
+                subclass(&mut out, b"AcDbAlignedDimension");
+                point(&mut out, 13, dimension.first_mm);
+                point(&mut out, 14, dimension.second_mm);
+                let angle = dimension.angle_deg.rem_euclid(360.0);
+                self.push_pair(&mut out, 50, number(angle).as_bytes());
+                subclass(&mut out, b"AcDbRotatedDimension");
+            }
+            Measured::Angular(dimension) => {
+                // A drawing records an angle in radians.
+                let measured = dimension.measurement().to_radians();
+                self.push_pair(&mut out, 42, number(measured).as_bytes());
+                subclass(&mut out, b"AcDb3PointAngularDimension");
+                point(&mut out, 13, dimension.first_mm);
+                point(&mut out, 14, dimension.second_mm);
+                point(&mut out, 15, dimension.vertex_mm);
+            }
+            Measured::Radial(dimension) => {
+                let measured = dimension.measurement() / frame.mm_per_unit;
+                self.push_pair(&mut out, 42, number(measured).as_bytes());
+                let name: &[u8] = match dimension.kind {
+                    RadialKind::Radius => b"AcDbRadialDimension",
+                    RadialKind::Diameter => b"AcDbDiametricDimension",
+                };
+                subclass(&mut out, name);
+                point(&mut out, 15, dimension.chord_mm);
+                let leader = dimension.text_beyond_mm.max(0.0) / frame.mm_per_unit;
+                self.push_pair(&mut out, 40, number(leader).as_bytes());
+            }
+            Measured::Elevation(mark) => {
+                let measured = mark.rise_mm() / frame.mm_per_unit;
+                self.push_pair(&mut out, 42, number(measured).as_bytes());
+                subclass(&mut out, b"AcDbOrdinateDimension");
+                point(&mut out, 13, mark.point_mm);
+                point(&mut out, 14, mark.grip(ElevationGrip::Text));
+            }
+        }
         Ok(out)
     }
 
-    /// A new block `*D<n>` drawing `dimension`, added to `blocks` with its block record in
+    /// A new block `*D<n>` drawing `drawing`, added to `blocks` with its block record in
     /// the drawings that have them; its name.
     fn drawn_dimension_block(
         &self,
-        dimension: &LinearDimension,
+        drawing: &DimensionDrawing,
         frame: &Frame,
         handles: &mut Option<u64>,
         blocks: &mut NewBlocks,
     ) -> Result<String, DxfEditRefusal> {
-        let drawing = dimension.drawing();
         let text = &drawing.text;
         let characters = self.text_characters(&text.text);
         if characters > super::super::MAX_DXF_LINE_CHARS {

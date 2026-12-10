@@ -104,6 +104,67 @@ fn three_clicks_draw_a_dimension_of_two_points_into_the_drawing() {
     assert_eq!(dimensions(&harness).len(), 1);
 }
 
+/// Tools > Continued dimension into drawing (T4.4): after the wall's 200 is drawn, a click
+/// at x = 300 draws 60 from where it ended on its line, and one at x = 380 another 80; one
+/// Undo step each, and without a dimension to go on from the tool is refused.
+#[test]
+fn the_continued_dimension_tool_goes_on_from_the_last_dimension_on_its_line() {
+    let mut harness = shell_of(imported_alone_with(""));
+    click_apart(&mut harness, Vec3::new(140.0, 20.0, 0.0));
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::ContinuedDimensionIntoUnderlay);
+    let app = harness.state();
+    assert_ne!(app.active_tool, ActiveTool::UnderlayContinuedDimension);
+    assert!(dimensions(&harness).is_empty());
+
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::DimensionIntoUnderlay);
+    click_apart(&mut harness, Vec3::new(40.0, 20.0, 0.0));
+    click_apart(&mut harness, Vec3::new(240.0, 20.0, 0.0));
+    click_apart(&mut harness, Vec3::new(140.0, -60.0, 0.0));
+    press(&mut harness, egui::Key::Escape);
+    assert_eq!(dimensions(&harness).len(), 1, "{}", harness.state().digest);
+    let wall = dimensions(&harness)[0].1.clone();
+
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::ContinuedDimensionIntoUnderlay);
+    let app = harness.state();
+    assert_eq!(
+        app.active_tool,
+        ActiveTool::UnderlayContinuedDimension,
+        "{}",
+        app.digest
+    );
+    let undo = app.undo_step_count();
+    // Nothing to snap to past the wall: as near as the pixels let the clicks be.
+    click_apart(&mut harness, Vec3::new(300.0, 20.0, 0.0));
+    click_apart(&mut harness, Vec3::new(380.0, 20.0, 0.0));
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 2, "{}", app.digest);
+    let drawn = dimensions(&harness);
+    assert_eq!(drawn.len(), 3);
+    let (second, third) = (&drawn[1].1, &drawn[2].1);
+    assert_eq!(
+        second.first_mm, wall.second_mm,
+        "it starts where the wall's ended"
+    );
+    assert_eq!(third.first_mm, second.second_mm);
+    for (next, value) in [(second, 60.0), (third, 80.0)] {
+        assert!((next.measurement() - value).abs() < 3.0, "{next:?}");
+        assert_eq!(
+            (next.angle_deg, next.line_mm),
+            (wall.angle_deg, wall.line_mm)
+        );
+    }
+
+    harness.state_mut().undo();
+    settle(&mut harness);
+    assert_eq!(dimensions(&harness).len(), 2);
+}
+
 /// Tools > Dimension style: arrows, text 5 mm high below the line; the next dimension the
 /// tool draws has them, and so does the window started next (bod 9).
 #[test]

@@ -310,6 +310,7 @@ impl Tools {
                         "remove",
                         "discard_refused",
                         "draw",
+                        "dimension",
                         "rooms",
                         "move",
                         "trim",

@@ -184,6 +184,10 @@ mod rectangle_authoring;
 mod scene_snapping;
 mod screen_geometry;
 use screen_geometry::{screen_segments_intersect, screen_triangle_contains_point};
+mod bounds;
+use bounds::{
+    bounds_of, box_corners, exact_surface_element, face_element_from_normal, triangle_normal,
+};
 pub mod theme;
 use theme::{Icon, Palette, ThemeKind};
 pub mod renderer;
@@ -939,6 +943,12 @@ enum ActiveTool {
     UnderlayText,
     UnderlayDimension,
     UnderlayAlignedDimension,
+    UnderlayContinuedDimension,
+    UnderlayAngularDimension,
+    UnderlayRadiusDimension,
+    UnderlayDiameterDimension,
+    UnderlayElevationMark,
+    UnderlayQuickDimension,
     UnderlayHatch,
     ExtrudeUnderlayArea,
     Orbit,
@@ -1020,6 +1030,12 @@ pub enum AppCommand {
     TextIntoUnderlay,
     DimensionIntoUnderlay,
     AlignedDimensionIntoUnderlay,
+    ContinuedDimensionIntoUnderlay,
+    AngularDimensionIntoUnderlay,
+    RadiusDimensionIntoUnderlay,
+    DiameterDimensionIntoUnderlay,
+    ElevationMarkIntoUnderlay,
+    QuickDimensionIntoUnderlay,
     HatchIntoUnderlay,
     ExportUnderlayDxf,
     ExportUnderlayDwg,
@@ -2125,27 +2141,6 @@ impl eframe::App for KetchupApp {
     }
 }
 
-fn bounds_of(points: impl Iterator<Item = Vec3>) -> Option<[Vec3; 2]> {
-    points.fold(None, |bounds, point| {
-        Some(
-            bounds.map_or([point, point], |[minimum, maximum]: [Vec3; 2]| {
-                [
-                    Vec3::new(
-                        minimum.x.min(point.x),
-                        minimum.y.min(point.y),
-                        minimum.z.min(point.z),
-                    ),
-                    Vec3::new(
-                        maximum.x.max(point.x),
-                        maximum.y.max(point.y),
-                        maximum.z.max(point.z),
-                    ),
-                ]
-            }),
-        )
-    })
-}
-
 const fn axis_direction(axis: Axis) -> Vec3 {
     match axis {
         Axis::X => Vec3 {
@@ -2176,30 +2171,6 @@ const fn axis_plane_frame(axis: Axis) -> (Vec3, Vec3) {
     }
 }
 
-fn exact_surface_element(normal: Vec3) -> Option<ElementId> {
-    let components = [normal.x.abs(), normal.y.abs(), normal.z.abs()];
-    let (axis_index, magnitude) = components
-        .into_iter()
-        .enumerate()
-        .max_by(|left, right| left.1.total_cmp(&right.1))?;
-    if magnitude <= ROUNDING {
-        return None;
-    }
-    let (axis, signed_component) = match axis_index {
-        0 => (Axis::X, normal.x),
-        1 => (Axis::Y, normal.y),
-        _ => (Axis::Z, normal.z),
-    };
-    Some(ElementId::Face {
-        axis,
-        side: if signed_component >= 0.0 {
-            Side::Maximum
-        } else {
-            Side::Minimum
-        },
-    })
-}
-
 fn transform_model_point(transform: Transform, point: Vec3) -> Vec3 {
     let matrix = transform.matrix();
     Vec3::new(
@@ -2209,35 +2180,6 @@ fn transform_model_point(transform: Transform, point: Vec3) -> Vec3 {
     )
 }
 
-fn triangle_normal([first, second, third]: [Vec3; 3]) -> Vec3 {
-    let first_edge = second - first;
-    let second_edge = third - first;
-    Vec3::new(
-        first_edge.y * second_edge.z - first_edge.z * second_edge.y,
-        first_edge.z * second_edge.x - first_edge.x * second_edge.z,
-        first_edge.x * second_edge.y - first_edge.y * second_edge.x,
-    )
-}
-
-fn face_element_from_normal(normal: Vec3) -> ElementId {
-    let (axis, direction) = if normal.x.abs() >= normal.y.abs() && normal.x.abs() >= normal.z.abs()
-    {
-        (Axis::X, normal.x)
-    } else if normal.y.abs() >= normal.z.abs() {
-        (Axis::Y, normal.y)
-    } else {
-        (Axis::Z, normal.z)
-    };
-    ElementId::Face {
-        axis,
-        side: if direction < 0.0 {
-            Side::Minimum
-        } else {
-            Side::Maximum
-        },
-    }
-}
-
 fn parse_distance_mm(input: &str, decimal: length_input::DecimalSeparator) -> Option<f64> {
     length_input::parse_length_mm(input, decimal)
 }
@@ -2245,19 +2187,6 @@ fn parse_distance_mm(input: &str, decimal: length_input::DecimalSeparator) -> Op
 fn parse_dimension(input: &str, decimal: length_input::DecimalSeparator) -> Option<Dimension> {
     let millimetres = parse_distance_mm(input, decimal)?;
     Dimension::new(input.trim().to_owned(), millimetres).ok()
-}
-
-fn box_corners(width: f64, depth: f64, height: f64) -> [Vec3; 8] {
-    [
-        Vec3::new(0.0, 0.0, 0.0),
-        Vec3::new(width, 0.0, 0.0),
-        Vec3::new(0.0, depth, 0.0),
-        Vec3::new(width, depth, 0.0),
-        Vec3::new(0.0, 0.0, height),
-        Vec3::new(width, 0.0, height),
-        Vec3::new(0.0, depth, height),
-        Vec3::new(width, depth, height),
-    ]
 }
 
 #[cfg(test)]

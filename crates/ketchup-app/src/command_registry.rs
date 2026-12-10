@@ -3,7 +3,7 @@
 use crate::*;
 
 impl CommandRegistry {
-    pub(crate) const COMMANDS: [CommandSpec; 157] = [
+    pub(crate) const COMMANDS: [CommandSpec; 163] = [
         CommandSpec {
             id: AppCommand::New,
             label_key: "file-new",
@@ -416,6 +416,42 @@ impl CommandRegistry {
             id: AppCommand::AlignedDimensionIntoUnderlay,
             label_key: "tool-aligned-dimension-into-underlay",
             tool: Some(ActiveTool::UnderlayAlignedDimension),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::ContinuedDimensionIntoUnderlay,
+            label_key: "tool-continued-dimension-into-underlay",
+            tool: Some(ActiveTool::UnderlayContinuedDimension),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::AngularDimensionIntoUnderlay,
+            label_key: "tool-angular-dimension-into-underlay",
+            tool: Some(ActiveTool::UnderlayAngularDimension),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::RadiusDimensionIntoUnderlay,
+            label_key: "tool-radius-dimension-into-underlay",
+            tool: Some(ActiveTool::UnderlayRadiusDimension),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::DiameterDimensionIntoUnderlay,
+            label_key: "tool-diameter-dimension-into-underlay",
+            tool: Some(ActiveTool::UnderlayDiameterDimension),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::ElevationMarkIntoUnderlay,
+            label_key: "tool-elevation-mark-into-underlay",
+            tool: Some(ActiveTool::UnderlayElevationMark),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::QuickDimensionIntoUnderlay,
+            label_key: "tool-quick-dimension-into-underlay",
+            tool: Some(ActiveTool::UnderlayQuickDimension),
             implemented: true,
         },
         CommandSpec {

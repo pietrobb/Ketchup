@@ -1,9 +1,11 @@
 //! A hatch picked alone in a drawing (Peťo 2026-12-08, bod 11): under the Properties card a
 //! Hatch card shows its pattern, scale and angle. The pattern is chosen from a solid fill,
 //! ANSI31, ANSI37 and those read from an AutoCAD `.PAT` file (kept in the style library for
-//! every document); Apply gives the hatch what was chosen, one Undo step.
+//! every document) or made in the card's pattern editor; Apply gives the hatch what was
+//! chosen, one Undo step.
 
 use super::underlay_edit::{FindRegions, UnderlayEditError};
+use super::underlay_hatch_editor::{OwnHatchPattern, show_hatch_pattern_editor};
 use super::underlay_text_card::{parse_decimal, round_to};
 use crate::*;
 use ketchup_model::underlay::UnderlayId;
@@ -44,6 +46,8 @@ pub(crate) struct HatchDraft {
     pub(crate) choice: HatchChoice,
     pub(crate) scale: String,
     pub(crate) angle: String,
+    /// The pattern editor's text; it stays while other hatches are picked.
+    pub(crate) own: OwnHatchPattern,
 }
 
 impl KetchupApp {
@@ -95,6 +99,7 @@ impl KetchupApp {
             draft.underlay == underlay && draft.object == object && draft.current == current
         });
         if stale {
+            let own = (self.dock.hatch_draft.take()).map_or_else(Default::default, |old| old.own);
             let number = |value: f64| self.user_decimal(format!("{}", round_to(value, 4)));
             let choice = match (&current.pattern, &read_name) {
                 (Some(pattern), _) => HatchChoice::Pattern(pattern.name.clone()),
@@ -109,6 +114,7 @@ impl KetchupApp {
                 current,
                 read_name,
                 choice,
+                own,
             });
         }
         self.dock.hatch_draft.as_mut()
@@ -198,6 +204,8 @@ impl KetchupApp {
                 .clicked();
             load = ui.button(&labels.load).clicked();
         });
+        ui.add_space(4.0);
+        let saved = show_hatch_pattern_editor(ui, &catalog, draft, &offered);
         ui.add_space(6.0);
         ui.separator();
         if apply && !as_read {
@@ -232,6 +240,9 @@ impl KetchupApp {
             if let Some(path) = self.dialogs.pick_review_path(&label, &["pat"]) {
                 self.load_hatch_pattern_file(&path);
             }
+        }
+        if let Some(pattern) = saved {
+            self.keep_own_hatch_pattern(pattern);
         }
     }
 
