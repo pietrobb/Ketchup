@@ -253,3 +253,56 @@ fn a_window_larger_than_the_paper_or_holding_nothing_is_refused() {
         Err(PrintWindowError::NoArea)
     );
 }
+
+/// Peťo 2026-12-08, bod 10: a text in the technical lettering (ISOCP and ISOCT of a DWG
+/// too) prints as Kečup's own ISO 3098 strokes, as the window draws it, each stroke a tenth
+/// of the capitals' height wide as type B's: no font stands in for it.
+#[test]
+fn technical_lettering_prints_as_its_strokes() {
+    use ketchup_model::underlay::retext::TextFont;
+    use ketchup_model::underlay::text::TextHorizontal;
+    let print = |horizontal: TextHorizontal| {
+        let mut builder = UnderlayLinesBuilder::default();
+        let mut text = UnderlayText::new("H", [5000.0, 2500.0], 250.0);
+        text.face.font = TextFont::Technical;
+        text.horizontal = horizontal;
+        builder.add_text("STENY", text);
+        let lines = builder.finish().1;
+        print_window(
+            &[PrintedDrawing {
+                lines: &lines,
+                to_document: IDENTITY,
+                shown_layers: vec![true],
+            }],
+            &window(),
+        )
+        .expect("the window prints")
+    };
+    let page = print(TextHorizontal::Left);
+    assert!(page.texts().next().is_none());
+    let strokes = page
+        .marks
+        .iter()
+        .filter_map(|mark| match mark {
+            Mark::Line { points, stroke, .. } => Some((points.clone(), stroke.clone())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    // H of type B 5 mm high at 1:50: stems 3 mm apart from (148.5, 105) up to y 100, the
+    // bar half way; strokes 0.5 mm wide.
+    assert_eq!(strokes.len(), 3, "{strokes:?}");
+    for ((points, stroke), [from, to]) in strokes.iter().zip([
+        [[148.5, 105.0], [148.5, 100.0]],
+        [[151.5, 105.0], [151.5, 100.0]],
+        [[148.5, 102.5], [151.5, 102.5]],
+    ]) {
+        assert!(close(points[0], from) && close(points[1], to), "{points:?}");
+        assert!((stroke.width_mm - 0.5).abs() < 1e-12);
+    }
+    // Centred: the letter and its gap, 4 mm, about the anchor.
+    let centred = print(TextHorizontal::Center);
+    let Some(Mark::Line { points, .. }) = centred.marks.first() else {
+        panic!("a stroke")
+    };
+    assert!(close(points[0], [146.5, 105.0]), "{points:?}");
+}

@@ -9,7 +9,9 @@ use std::fmt;
 
 use super::UnderlayLines;
 use super::drawn::scale_of;
+use super::lettering;
 use super::objects::{Affine, apply};
+use super::retext::TextFont;
 use super::style::LineStyle;
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use crate::sheet_pdf::{Anchor, Mark, Page, Stroke};
@@ -398,15 +400,90 @@ impl Sheet {
         let up = [-angle.sin(), -angle.cos()];
         let mut rise = first_baseline_up;
         for line in lines {
+            let at = [start[0] + up[0] * rise, start[1] + up[1] * rise];
+            rise -= pitch;
+            if text.face.font == TextFont::Technical {
+                let shape = LetteredLine {
+                    at,
+                    angle,
+                    height_mm: height,
+                    width_factor: text.width_factor,
+                    italic: text.face.italic,
+                    anchor: anchor_kind,
+                };
+                shape.print(line, page);
+                continue;
+            }
             page.marks.push(Mark::Text {
-                at: [start[0] + up[0] * rise, start[1] + up[1] * rise],
+                at,
                 text: line.to_owned(),
                 height_mm: height,
                 anchor: anchor_kind,
                 angle_deg: angle.to_degrees(),
                 bold: text.face.bold,
             });
-            rise -= pitch;
+        }
+    }
+}
+
+/// Where and how one line of a text in the technical lettering is printed: its baseline
+/// from `at` on paper at `angle` (anticlockwise, paper y down), its capitals `height_mm`
+/// high.
+struct LetteredLine {
+    at: [f64; 2],
+    angle: f64,
+    height_mm: f64,
+    width_factor: f64,
+    italic: bool,
+    anchor: Anchor,
+}
+
+impl LetteredLine {
+    /// `line` in Kečup's ISO 3098 strokes, as the window draws it, each stroke as wide as
+    /// type B's: a tenth of the capitals' height.
+    fn print(&self, line: &str, page: &mut Page) {
+        let lettering = lettering::lettering();
+        let letters = line
+            .chars()
+            .map(|character| lettering.letter(lettering.number(character)))
+            .collect::<Vec<_>>();
+        let high = self.height_mm / lettering::CAP_HEIGHT;
+        let wide = high * self.width_factor;
+        let width = letters
+            .iter()
+            .map(|letter| f64::from(letter.advance))
+            .sum::<f64>()
+            * wide;
+        let mut pen = match self.anchor {
+            Anchor::Start => 0.0,
+            Anchor::Middle => -width / 2.0,
+            Anchor::End => -width,
+        };
+        let lean = if self.italic { lettering::SLOPE } else { 0.0 };
+        let along = [self.angle.cos(), -self.angle.sin()];
+        let up = [-self.angle.sin(), -self.angle.cos()];
+        let stroke = Stroke::solid(high);
+        for letter in letters {
+            let place = |point: [f32; 2]| {
+                let [x, y] = point.map(f64::from);
+                let forward = pen + x * wide + y * high * lean;
+                [0, 1].map(|axis| self.at[axis] + along[axis] * forward + up[axis] * y * high)
+            };
+            let mut run: Vec<[f64; 2]> = Vec::new();
+            for &[from, to] in &letter.strokes {
+                let (from, to) = (place(from), place(to));
+                if run.last() != Some(&from) {
+                    if run.len() >= 2 {
+                        page.line(std::mem::take(&mut run), stroke.clone());
+                    }
+                    run = vec![from];
+                }
+                run.push(to);
+            }
+            if run.len() >= 2 {
+                page.line(run, stroke.clone());
+            }
+            pen += f64::from(letter.advance) * wide;
         }
     }
 }

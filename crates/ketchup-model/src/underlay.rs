@@ -24,6 +24,7 @@ pub mod fill;
 pub mod groups;
 pub mod hatch_pattern;
 pub mod layering;
+pub mod lettering;
 pub mod line_edit;
 pub mod linetypes;
 pub mod matching;
