@@ -257,6 +257,39 @@ const SHAPES: &[(char, f32, &str)] = &[
         5.0,
         "M0,7 L0,-3 M0,2.5 A2.5,2.5,2.5,2.5,180,360 M5,7 L5,0",
     ),
+    // Slovak and Czech quotes „…“ and the English ones.
+    ('„', 2.0, "M0.5,1 L0,-1.5 M2,1 L1.5,-1.5"),
+    ('“', 2.0, "M0.5,7.5 L0,10 M2,7.5 L1.5,10"),
+    ('”', 2.0, "M0,7.5 L0.5,10 M1.5,7.5 L2,10"),
+    ('‚', 0.5, "M0.5,1 L0,-1.5"),
+    ('‘', 0.5, "M0.5,7.5 L0,10"),
+    ('’', 0.5, "M0,7.5 L0.5,10"),
+    ('—', 10.0, "M0,4 L10,4"),
+    ('…', 4.0, "M0,0 L0,1 M2,0 L2,1 M4,0 L4,1"),
+    ('·', 0.0, "M0,4 L0,5"),
+    ('~', 5.0, "A1.25,4,1.25,1,180,0 A3.75,4,1.25,1,180,360"),
+    ('^', 4.0, "M0,7 L2,10 L4,7"),
+    (
+        '{',
+        3.0,
+        "M3,11 L2,10.5 L1.5,9.5 L1.5,6 L0,5 L1.5,4 L1.5,0.5 L2,-0.5 L3,-1",
+    ),
+    (
+        '}',
+        3.0,
+        "M0,11 L1,10.5 L1.5,9.5 L1.5,6 L3,5 L1.5,4 L1.5,0.5 L1,-0.5 L0,-1",
+    ),
+    (
+        '§',
+        5.0,
+        "A2.5,8.5,2.5,1.5,20,270 A2.5,5.5,2.5,1.5,90,-90 \
+         M2.5,7 A2.5,5.5,2.5,1.5,90,270 A2.5,2.5,2.5,1.5,90,-160",
+    ),
+    (
+        '€',
+        6.5,
+        "A3.5,7,3,3,30,180 L0.5,3 A3.5,3,3,3,180,330 M-0.5,6 L4,6 M-0.5,4 L4,4",
+    ),
 ];
 
 /// A mark over a letter.
@@ -559,9 +592,9 @@ mod tests {
         let top = h.strokes.iter().flatten().map(|p| p[1]).fold(0.0, f32::max);
         assert!((f64::from(top) - CAP_HEIGHT).abs() < f64::EPSILON);
         assert!((h.advance - 8.0).abs() < f32::EPSILON);
-        assert_eq!(lettering.number('€'), lettering.number('?'));
-        assert!(!lettering.has('€') && lettering.has('ž') && lettering.has('Ľ'));
-        for character in ['&', '@', 'µ', 'μ'] {
+        assert_eq!(lettering.number('♠'), lettering.number('?'));
+        assert!(!lettering.has('♠') && lettering.has('ž') && lettering.has('Ľ'));
+        for character in ['&', '@', 'µ', 'μ', '„', '“', '—', '~', '{', '}', '§', '€'] {
             assert!(lettering.has(character), "{character}");
         }
         // ď is wider than d by its hook.
