@@ -235,6 +235,28 @@ const SHAPES: &[(char, f32, &str)] = &[
     ),
     ('<', 5.0, "M5,8 L0,4.5 L5,1"),
     ('>', 5.0, "M0,8 L5,4.5 L0,1"),
+    (
+        '&',
+        6.0,
+        "M6,0 L1.44,6.59 A2.5,8,1.5,2,225,-45 L0.34,3.75 A2.5,2.5,2.5,2.5,150,345 L6,4",
+    ),
+    (
+        '@',
+        7.0,
+        "A3.3,4.5,1.5,1.8,0,360 M4.8,6.3 L4.8,3.3 A5.8,3.3,1,1,180,360 \
+         A3.5,4.5,3.5,4.5,15,300",
+    ),
+    // Micro, the sign (U+00B5) and the Greek letter (U+03BC): a u with a descender.
+    (
+        'µ',
+        5.0,
+        "M0,7 L0,-3 M0,2.5 A2.5,2.5,2.5,2.5,180,360 M5,7 L5,0",
+    ),
+    (
+        'μ',
+        5.0,
+        "M0,7 L0,-3 M0,2.5 A2.5,2.5,2.5,2.5,180,360 M5,7 L5,0",
+    ),
 ];
 
 /// A mark over a letter.
@@ -539,6 +561,9 @@ mod tests {
         assert!((h.advance - 8.0).abs() < f32::EPSILON);
         assert_eq!(lettering.number('€'), lettering.number('?'));
         assert!(!lettering.has('€') && lettering.has('ž') && lettering.has('Ľ'));
+        for character in ['&', '@', 'µ', 'μ'] {
+            assert!(lettering.has(character), "{character}");
+        }
         // ď is wider than d by its hook.
         let d = lettering.letter(lettering.number('d')).advance;
         assert!(lettering.letter(lettering.number('ď')).advance > d);
