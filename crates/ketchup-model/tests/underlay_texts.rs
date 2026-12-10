@@ -512,6 +512,76 @@ fn texts_of_a_drawing_in_arial_or_times_are_drawn_in_that_face() {
     );
 }
 
+/// Capability review 1488: a text made italic in ISO 3098 or in its drawing's font is saved
+/// leaning (TEXT group 51, MTEXT `\Q15;`) and, opened again, is italic: drawn so and so on
+/// its Text card. So is one its drawing's style slants (STYLE group 50), as AutoCAD's ISOCP.
+#[test]
+fn texts_saved_leaning_are_read_again_italic() {
+    let face_of = |lines: &UnderlayLines, handle| {
+        let [text] = texts_of(lines, id_of(lines, handle)).try_into().unwrap();
+        text.face
+    };
+    for font in [TextFont::Technical, TextFont::AsRead] {
+        let written = written_with(
+            DXF_2000,
+            &[
+                (0x30, edit("A", 7.0, 0.0, font, true)),
+                (0x40, edit("A\nB", 7.0, 0.0, font, true)),
+            ],
+        )
+        .unwrap();
+        let again = read_dxf_underlay(&written, DxfImportOptions::new(None)).unwrap();
+        let oblique = again
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code() == "dxf.text-oblique-ignored")
+            .count();
+        assert_eq!(oblique, 0, "{:?}", again.diagnostics);
+        let reopened =
+            UnderlayLines::decode(&again.lines.encode(), again.lines.layers().len()).unwrap();
+        let expected = TextFace {
+            font,
+            bold: false,
+            italic: true,
+        };
+        for handle in [0x30, 0x40] {
+            assert_eq!(
+                face_of(&again.lines, handle),
+                expected,
+                "{font:?} {handle:x}"
+            );
+            assert_eq!(face_of(&reopened, handle), expected, "{font:?} {handle:x}");
+            let edit = text_edit_of(
+                &again.lines,
+                &Default::default(),
+                id_of(&again.lines, handle),
+            )
+            .unwrap();
+            assert_eq!((edit.font, edit.italic), (font, true), "{handle:x}");
+        }
+    }
+
+    let slanted = DXF_2000.replace(
+        "0\nENDTAB\n",
+        "0\nSTYLE\n5\n12\n330\n3\n100\nAcDbSymbolTableRecord\n100\nAcDbTextStyleTableRecord\n\
+         2\nISO_SLANT\n70\n0\n40\n0\n41\n1\n50\n15\n71\n0\n42\n2.5\n3\nisocp.shx\n4\n\n0\nENDTAB\n",
+    );
+    let slanted = slanted.replace("1\nWC\n", "1\nWC\n7\nISO_SLANT\n");
+    let read = read_dxf_underlay(slanted.as_bytes(), DxfImportOptions::new(None))
+        .unwrap()
+        .lines;
+    assert_eq!(
+        face_of(&read, 0x30),
+        TextFace {
+            font: TextFont::Technical,
+            bold: false,
+            italic: true
+        }
+    );
+    // Its neighbour in the style without a slant stays upright.
+    assert!(!face_of(&read, 0x31).italic);
+}
+
 #[test]
 fn a_one_line_text_of_a_dxf_12_drawing_given_more_lines_is_refused() {
     let dxf_12 = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
