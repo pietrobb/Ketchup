@@ -47,7 +47,8 @@
 //! `Angular`, `Radial`, `Elevation`, `Redimensioned`, `UnderlayEdits::redimensioned_objects`, Peťo 2026-12-08 bod 9); 131 a
 //! text of an underlay's drawing changed (`UnderlayEdits::retexted_objects`, Peťo
 //! 2026-12-08 bod 10); 132 a hatch of an underlay's drawing changed or drawn in a pattern
-//! (`UnderlayEdits::rehatched_objects`, Peťo 2026-12-08 bod 11). Older files have no generated ownership and need no
+//! (`UnderlayEdits::rehatched_objects`, Peťo 2026-12-08 bod 11) or a leader drawn in one
+//! (`AddedObject::Leader`, K4). Older files have no generated ownership and need no
 //! conversion; they retain their original encoding and canonical digest. An older
 //! file has none, so it reads
 //! without a conversion, and a document without them is still written as 103 when
@@ -75,7 +76,7 @@ pub(super) const SNAPSHOT_FORMAT: u16 = 132;
 pub(super) const OLDEST_WRITTEN_FORMAT: u16 = 103;
 
 /// 132 with a hatch of an underlay's drawing changed, which a Kečup that writes 131 would
-/// drop, else 131 with a text of an underlay's drawing changed, which a Kečup that writes
+/// drop, or a leader drawn in one, which it does not know, else 131 with a text of an underlay's drawing changed, which a Kečup that writes
 /// 130 would drop, else 130 with a dimension drawn or edited in an underlay's drawing, which a Kečup
 /// that writes 129 does not know, else 129 with a color or layer given to an object of an underlay's
 /// drawing, which a Kečup that writes 128 would drop, else 128 with a linetype given to an object of an underlay's drawing,
@@ -157,10 +158,14 @@ fn format_of(product: &ProductModel) -> u16 {
                 )
             })
     };
+    // A hatch edited in Kečup (bod 11) or a leader drawn (K4) is 132.
+    let led = |edits: &crate::underlay::edits::UnderlayEdits| {
+        (edits.added.iter()).any(|added| matches!(added, AddedObject::Leader { .. }))
+    };
     if product
         .underlays
         .values()
-        .any(|underlay| !underlay.edits.rehatched_objects.is_empty())
+        .any(|underlay| !underlay.edits.rehatched_objects.is_empty() || led(&underlay.edits))
     {
         SNAPSHOT_FORMAT
     } else if product

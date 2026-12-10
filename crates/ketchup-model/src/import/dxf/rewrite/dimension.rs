@@ -365,7 +365,7 @@ impl Drawing<'_> {
 
     /// The name of the dimension style a new dimension is given: the drawing's STANDARD,
     /// else the first it has; none in a drawing without one.
-    fn dimension_style(&self) -> Option<Vec<u8>> {
+    pub(super) fn dimension_style(&self) -> Option<Vec<u8>> {
         let mut first = None;
         let mut in_style = false;
         for (index, pair) in self.pairs.iter().enumerate() {

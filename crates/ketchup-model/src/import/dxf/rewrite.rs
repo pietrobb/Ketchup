@@ -16,6 +16,7 @@ mod dimension;
 mod draw_order;
 mod drawn;
 mod groups;
+mod leader;
 mod line_limit;
 mod linetypes;
 mod refusal;
@@ -1324,6 +1325,10 @@ impl<'a> Drawing<'a> {
                     let dimension = Measured::Elevation(mark);
                     let written =
                         self.dimension_entity(first, dimension, &head, frame, handles, blocks)?;
+                    added.over.extend(weigh(written)?);
+                }
+                AddedObject::Leader { layer, leader } => {
+                    let written = self.leader_entities(layer, leader, frame, handles)?;
                     added.over.extend(weigh(written)?);
                 }
                 AddedObject::Redimensioned { of, dimension } => {

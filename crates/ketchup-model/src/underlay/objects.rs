@@ -38,10 +38,13 @@ const KINDS: [&str; 21] = [
 pub struct ObjectKind(u8);
 
 const _: () = assert!(matches!(KINDS[13].as_bytes(), b"DIMENSION"));
+const _: () = assert!(matches!(KINDS[17].as_bytes(), b"LEADER"));
 
 impl ObjectKind {
     /// A DIMENSION, as Kečup draws one.
     pub const DIMENSION: Self = Self(13);
+    /// A LEADER, as Kečup draws one.
+    pub const LEADER: Self = Self(17);
 
     /// The kind of the DXF entity `name` (any case), or `None` for one no object is kept
     /// of.

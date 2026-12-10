@@ -188,6 +188,7 @@ impl UnderlayEdits {
                 AddedObject::Angular { dimension, .. } => dimension.is_valid(),
                 AddedObject::Radial { dimension, .. } => dimension.is_valid(),
                 AddedObject::Elevation { mark, .. } => mark.is_valid(),
+                AddedObject::Leader { leader, .. } => leader.is_valid(),
             })
     }
 
@@ -376,6 +377,18 @@ impl UnderlayLines {
                         lines_layer.filter(|_| !removed),
                         object_layer,
                         (mark.detail(), mark.drawing()),
+                        Some(added_by),
+                    );
+                }
+                (AddedObject::Leader { layer, leader }, _) => {
+                    let lines_layer = layers.iter().position(|known| known.name == *layer);
+                    let object_layer = self.objects.layer_index(layer);
+                    self.draw_annotation(
+                        None,
+                        lines_layer.filter(|_| !removed),
+                        object_layer,
+                        ObjectKind::LEADER,
+                        (ObjectDetail::None, leader.drawing()),
                         Some(added_by),
                     );
                 }
@@ -608,6 +621,13 @@ pub enum UnderlayObjectError {
     InvalidDimension,
     /// The object is not a rotated or aligned dimension, so it has no grips of one.
     NotADimension(u32),
+    /// A leader of fewer than two points or more than
+    /// [`super::leader::MAX_LEADER_POINTS`], its first two on one another, a number not
+    /// finite, a size not above zero, or a text without letters or with a control character
+    /// other than a line break.
+    InvalidLeader,
+    /// The object is not a leader drawn in Kečup, so it has no grips of one.
+    NotALeader(u32),
     /// The object is not a text, so it has no letters to change.
     NotAText(u32),
     /// A text without letters, with a control character other than a line break, or a
@@ -694,6 +714,15 @@ impl std::fmt::Display for UnderlayObjectError {
             Self::NotADimension(id) => write!(
                 formatter,
                 "object {id} is not a linear dimension, so it has no dimension grips"
+            ),
+            Self::InvalidLeader => write!(
+                formatter,
+                "a leader needs 2 to {} finite points, its first two apart, sizes above zero and a text with letters",
+                super::leader::MAX_LEADER_POINTS
+            ),
+            Self::NotALeader(id) => write!(
+                formatter,
+                "object {id} is not a leader drawn in Kečup, so it has no leader grips"
             ),
             Self::NotAText(id) => write!(formatter, "object {id} is not a text"),
             Self::NotAHatch(id) => write!(formatter, "object {id} is not a hatch"),
@@ -981,7 +1010,8 @@ impl UnderlayEdits {
             | AddedObject::Redimensioned { .. }
             | AddedObject::Angular { .. }
             | AddedObject::Radial { .. }
-            | AddedObject::Elevation { .. } => {}
+            | AddedObject::Elevation { .. }
+            | AddedObject::Leader { .. } => {}
         }
     }
 }
