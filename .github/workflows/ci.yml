@@ -173,7 +173,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 90 || 45 }}
+    # 60, not 45: on ubuntu the job takes about 31 minutes on main, and a slower runner
+    # adds 6-7 minutes each to the tests and the release reads (PRs #318, #352, #365,
+    # #366 cancelled at 45 with every step before passing).
+    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 90 || 60 }}
     env:
       CRATES: >-
         -p ketchup-analysis -p ketchup-assistant -p ketchup-dwg -p ketchup-geometry -p ketchup-skp
