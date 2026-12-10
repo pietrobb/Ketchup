@@ -12,8 +12,9 @@ use super::objects::ObjectDetail;
 use super::{UnderlayId, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
 
-/// Points closer than this along the chain, in the drawing's millimetres, are one point.
-const SAME_POINT_MM: f64 = 1e-3;
+/// Points closer than this along the chain, in the drawing's millimetres, are one point:
+/// no dimension between them would have a direction.
+const SAME_POINT_MM: f64 = ketchup_tolerance::MIN_DIMENSION_MM;
 
 /// The points a quick dimension measures of object `id`, in the millimetres of the drawing:
 /// every corner of a line or a polyline of straight sides, the centre of a circle, the ends

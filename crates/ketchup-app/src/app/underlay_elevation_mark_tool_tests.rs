@@ -120,7 +120,7 @@ fn a_picked_elevation_mark_shows_grips_and_its_dragged_tip_marks_another_level()
     let placed = drawn[0].1.clone();
     press(&mut harness, egui::Key::Escape);
 
-    // Picked on its shelf under its text: two grips, at its tip and text.
+    // Picked on its baseline under its text: two grips, at its tip and text.
     let text = placed.grip(ElevationGrip::Text);
     click_apart(&mut harness, Vec3::new(text[0], text[1], 0.0));
     let grips = elevation_grips(&harness);

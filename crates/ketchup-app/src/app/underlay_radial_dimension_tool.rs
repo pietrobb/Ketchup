@@ -8,6 +8,9 @@ use crate::app::underlay_draw::UnderlayDrawTarget;
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::*;
 use ketchup_geometry::linalg::circumcenter;
+use ketchup_model::tolerance::{
+    UNDERLAY_ARC_OFF_CIRCLE, UNDERLAY_ARC_OFF_CIRCLE_MAX_MM, UNDERLAY_ARC_OFF_CIRCLE_MM,
+};
 use ketchup_model::underlay::UnderlayId;
 use ketchup_model::underlay::radial_dimension::{
     RadialDimension, RadialKind, plan_underlay_radial_dimension,
@@ -27,7 +30,10 @@ fn circle_through(points: &[[f64; 2]]) -> Option<([f64; 2], f64)> {
     let center = [a[0] + x, a[1] + y];
     let radius = x.hypot(y);
     let on = |p: &[f64; 2]| ((p[0] - center[0]).hypot(p[1] - center[1]) - radius).abs();
-    (points.iter().all(|p| on(p) <= radius * 1e-6)).then_some((center, radius))
+    // As far off as the import lets a corner of an arc it drew lie (underlay_arcs.rs).
+    let off = (UNDERLAY_ARC_OFF_CIRCLE * radius).min(UNDERLAY_ARC_OFF_CIRCLE_MAX_MM)
+        + UNDERLAY_ARC_OFF_CIRCLE_MM;
+    (points.iter().all(|p| on(p) <= off)).then_some((center, radius))
 }
 
 impl ActiveTool {

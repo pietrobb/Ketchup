@@ -74,7 +74,7 @@ pub(crate) enum UnderlayGrip {
         grip: RadialGrip,
     },
     /// One of the two grips of an elevation mark drawn in Kečup (bod 9): its tip, which
-    /// moves to the level it marks, and its text, which slides along its shelf.
+    /// moves to the level it marks, and its text, which slides along its baseline.
     Elevation {
         at: [f64; 2],
         grip: ElevationGrip,

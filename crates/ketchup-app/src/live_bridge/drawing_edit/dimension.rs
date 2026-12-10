@@ -40,7 +40,7 @@ pub enum DimensionKind {
 /// which of the two angles between the arms it measures; for a radius or diameter they are
 /// the centre and a point of the circle, and its text goes along the line through them
 /// where `at_mm` lies across it; for an elevation mark they are a point of the ±0,000 level
-/// and the level marked, its text over its shelf left or right of the tip as `at_mm` is; a
+/// and the level marked, its text over its baseline left or right of the tip as `at_mm` is; a
 /// quick one measures the corners, ends and centres of `object_ids` in a chain along X or Y
 /// with its line through `at_mm`. `text` replaces the measured value.
 #[derive(Clone, Debug, Deserialize, Serialize)]

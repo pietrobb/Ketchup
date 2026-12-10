@@ -1,5 +1,5 @@
 //! Elevation marks of a drawing (Peťo 2026-12-08, bod 9, T4.4): the level of a point in
-//! metres from a datum, `±0,000`, `+3,150`, `-0,450`, its triangle, shelf and text, its
+//! metres from a datum, `±0,000`, `+3,150`, `-0,450`, its triangle, baseline and text, its
 //! grips, kept in the document and written to a DXF as a Y ordinate DIMENSION that reads
 //! back.
 
@@ -47,25 +47,25 @@ fn it_shows_the_level_in_metres_from_its_datum_with_its_sign() {
 }
 
 #[test]
-fn it_draws_a_triangle_on_the_level_a_shelf_over_it_and_the_text_on_the_shelf() {
+fn it_draws_a_triangle_on_the_level_a_baseline_over_it_and_the_text_on_the_baseline() {
     let mark = mark_at(3150.0);
     assert!((mark.text_offset_mm - 10.0).abs() < 1e-9);
     let drawing = mark.drawing();
     assert_eq!(drawing.lines.len(), 2, "{drawing:?}");
-    // The shelf 2.5 (the text's height) over the tip, from the triangle's left corner on
+    // The baseline 2.5 (the text's height) over the tip, from the triangle's left corner on
     // past the text.
     let half = 2.5 / 3.0_f64.sqrt();
-    let shelf = &drawing.lines[0];
-    assert!(close(shelf[0], [500.0 - half, 3152.5]), "{shelf:?}");
-    assert!((shelf[1][1] - 3152.5).abs() < 1e-9);
-    assert!(shelf[1][0] > 515.0, "{shelf:?}");
+    let baseline = &drawing.lines[0];
+    assert!(close(baseline[0], [500.0 - half, 3152.5]), "{baseline:?}");
+    assert!((baseline[1][1] - 3152.5).abs() < 1e-9);
+    assert!(baseline[1][0] > 515.0, "{baseline:?}");
     // The triangle, its tip on the level.
     let triangle = &drawing.lines[1];
     assert!(close(triangle[0], [500.0 - half, 3152.5]));
     assert!(close(triangle[1], [500.0, 3150.0]));
     assert!(close(triangle[2], [500.0 + half, 3152.5]));
     assert!(drawing.fills.is_empty());
-    // The text 1 + 1.25 over the shelf, level.
+    // The text 1 + 1.25 over the baseline, level.
     assert_eq!(drawing.text.text, "+3,150");
     assert!(close(drawing.text.anchor_mm, [510.0, 3154.75]));
     assert!(drawing.text.rotation_rad.abs() < 1e-12);
@@ -79,7 +79,7 @@ fn it_draws_a_triangle_on_the_level_a_shelf_over_it_and_the_text_on_the_shelf() 
 }
 
 #[test]
-fn its_grips_move_the_level_and_slide_the_text_along_its_shelf() {
+fn its_grips_move_the_level_and_slide_the_text_along_its_baseline() {
     let mark = mark_at(3150.0);
     assert!(close(mark.grip(ElevationGrip::Point), [500.0, 3150.0]));
     assert!(close(mark.grip(ElevationGrip::Text), [510.0, 3152.5]));

@@ -1,5 +1,5 @@
 //! Elevation marks of a drawing as live objects (Peťo Brieda 2026-12-08, bod 9): the
-//! triangle a section or elevation marks a level with, its tip on the level, a shelf over it
+//! triangle a section or elevation marks a level with, its tip on the level, a baseline over it
 //! and on it the level in metres from a datum, `±0,000`, `+3,150` or `-0,450`. The level is
 //! measured up the drawing from the datum point, so it follows the mark when it is moved.
 //! It is written as an ordinate dimension measuring Y from the datum (DXF type 6).
@@ -35,7 +35,7 @@ pub struct ElevationMark {
 pub enum ElevationGrip {
     /// The tip: moved, the mark measures the level there.
     Point,
-    /// The text: it slides along its shelf, left or right of the tip.
+    /// The text: it slides along its baseline, left or right of the tip.
     Text,
 }
 
@@ -124,17 +124,17 @@ impl ElevationMark {
         self.style.text_height_mm
     }
 
-    /// Where its shelf runs: its height above the tip.
-    fn shelf_y(&self) -> f64 {
+    /// Where its baseline runs: its height above the tip.
+    fn baseline_y(&self) -> f64 {
         self.point_mm[1] + self.height()
     }
 
-    /// The point of the shelf under the middle of its text.
+    /// The point of the baseline under the middle of its text.
     fn text_foot(&self) -> [f64; 2] {
-        [self.point_mm[0] + self.text_offset_mm, self.shelf_y()]
+        [self.point_mm[0] + self.text_offset_mm, self.baseline_y()]
     }
 
-    /// The middle of its text, over its shelf.
+    /// The middle of its text, over its baseline.
     #[must_use]
     pub fn text_middle(&self) -> [f64; 2] {
         let [x, y] = self.text_foot();
@@ -189,7 +189,7 @@ impl ElevationMark {
 
     /// What an object drawing it holds: an ordinate dimension (type 6) of its rise over the
     /// datum, its points 10 (the datum), 11 (the middle of the text), 13 (the tip) and 14
-    /// (the shelf under the text).
+    /// (the baseline under the text).
     #[must_use]
     pub fn detail(&self) -> ObjectDetail {
         ObjectDetail::Dimension {
@@ -205,7 +205,7 @@ impl ElevationMark {
         }
     }
 
-    /// What it draws: its triangle, filled when its style marks with arrows, the shelf
+    /// What it draws: its triangle, filled when its style marks with arrows, the baseline
     /// from over the triangle on under its text, and the text.
     #[must_use]
     pub fn drawing(&self) -> DimensionDrawing {
@@ -218,11 +218,11 @@ impl ElevationMark {
         let left = [tip[0] - half, tip[1] + height];
         let right = [tip[0] + half, tip[1] + height];
         let middle = self.text_foot()[0];
-        let shelf = [
+        let baseline = [
             [left[0].min(middle - half_text), left[1]],
             [right[0].max(middle + half_text), right[1]],
         ];
-        let mut lines = vec![shelf.to_vec()];
+        let mut lines = vec![baseline.to_vec()];
         let mut fills = Vec::new();
         match style.mark {
             DimensionMark::Tick => lines.push(vec![left, tip, right]),
