@@ -1,0 +1,256 @@
+//! Dimensions of a drawing as read, as live objects (Peťo Brieda 2026-12-08, bod 9, "aj z
+//! DWG podkladu"; capability review 1473-1475): a rotated or aligned (types 0 and 1),
+//! angular (2 and 5) or radius and diameter (4 and 3) DIMENSION, and a Y ordinate (6)
+//! whose text is a level, becomes the dimension or elevation mark Kečup draws of that
+//! kind, in a style taken from what its block draws, so its grips move it as they move one
+//! drawn in Kečup. One a grip moved is kept as a
+//! [`ReadDimension`] ([`super::edits::UnderlayEdits::redimensioned_objects`]).
+
+use ketchup_geometry::linalg::sub2 as sub;
+
+use super::UnderlayLines;
+use super::angular_dimension::AngularDimension;
+use super::dimension::{
+    DimensionDrawing, DimensionMark, DimensionStyle, DimensionTextPlace, LinearDimension,
+};
+use super::elevation_mark::ElevationMark;
+use super::objects::{Affine, ObjectDetail};
+use super::radial_dimension::{RadialDimension, RadialKind};
+
+/// A dimension of the drawing as read with one of its grips moved: drawn anew as this,
+/// written back into its own entity.
+///
+/// Untagged, so a linear one is kept as format 130 first kept it; the kinds differ in
+/// the fields they need.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum ReadDimension {
+    Linear(LinearDimension),
+    Angular(AngularDimension),
+    Radial(RadialDimension),
+    Elevation(ElevationMark),
+}
+
+impl ReadDimension {
+    /// What an object drawing it holds.
+    #[must_use]
+    pub fn detail(&self) -> ObjectDetail {
+        match self {
+            Self::Linear(dimension) => dimension.detail(),
+            Self::Angular(dimension) => dimension.detail(),
+            Self::Radial(dimension) => dimension.detail(),
+            Self::Elevation(mark) => mark.detail(),
+        }
+    }
+
+    /// What it draws.
+    #[must_use]
+    pub fn drawing(&self) -> DimensionDrawing {
+        match self {
+            Self::Linear(dimension) => dimension.drawing(),
+            Self::Angular(dimension) => dimension.drawing(),
+            Self::Radial(dimension) => dimension.drawing(),
+            Self::Elevation(mark) => mark.drawing(),
+        }
+    }
+
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Linear(dimension) => dimension.is_valid(),
+            Self::Angular(dimension) => dimension.is_valid(),
+            Self::Radial(dimension) => dimension.is_valid(),
+            Self::Elevation(mark) => mark.is_valid(),
+        }
+    }
+
+    /// The same mapped by `map`, a similarity.
+    #[must_use]
+    pub fn transformed(&self, map: &Affine) -> Self {
+        match self {
+            Self::Linear(dimension) => Self::Linear(dimension.transformed(map)),
+            Self::Angular(dimension) => Self::Angular(dimension.transformed(map)),
+            Self::Radial(dimension) => Self::Radial(dimension.transformed(map)),
+            Self::Elevation(mark) => Self::Elevation(mark.transformed(map)),
+        }
+    }
+}
+
+/// The definition point `code` of a dimension's `points_mm`.
+fn point(points_mm: &[(u8, [f64; 2])], code: u8) -> Option<[f64; 2]> {
+    points_mm
+        .iter()
+        .find(|(own, _)| *own == code)
+        .map(|(_, point)| *point)
+}
+
+/// Where a text `off` from the line it labels lies, `up` the side its text reads upward:
+/// on it, above or below.
+fn text_place(off: f64, up: f64, style: &DimensionStyle) -> DimensionTextPlace {
+    if off.abs() < style.text_height_mm / 4.0 {
+        DimensionTextPlace::On
+    } else if off * up > 0.0 {
+        DimensionTextPlace::Above
+    } else {
+        DimensionTextPlace::Below
+    }
+}
+
+impl RadialDimension {
+    /// A radius (type 4: the centre 10, the point of the circle 15) or diameter (type 3:
+    /// the two points 10 and 15 across the circle) dimension a drawing records, drawn in
+    /// `style`, its text along its line where the drawing puts it (11); `None` for another
+    /// kind or one missing its points.
+    #[must_use]
+    pub fn from_detail(detail: &ObjectDetail, style: DimensionStyle) -> Option<Self> {
+        let ObjectDetail::Dimension {
+            dimension_type: dimension_type @ (3 | 4),
+            text_override,
+            points_mm,
+            ..
+        } = detail
+        else {
+            return None;
+        };
+        let (start, chord) = (point(points_mm, 10)?, point(points_mm, 15)?);
+        let (kind, center) = if *dimension_type == 4 {
+            (RadialKind::Radius, start)
+        } else {
+            let middle = [(start[0] + chord[0]) / 2.0, (start[1] + chord[1]) / 2.0];
+            (RadialKind::Diameter, middle)
+        };
+        let text = point(points_mm, 11).unwrap_or(chord);
+        let mut dimension = Self::new(kind, center, chord, text, style);
+        dimension.text_override = text_override.clone();
+        if let Some(text) = point(points_mm, 11) {
+            let [x, y] = sub(chord, center);
+            let radius = x.hypot(y);
+            if radius > 0.0 {
+                let n = [-y / radius, x / radius];
+                let up = super::dimension::n_readable(y.atan2(x).to_degrees(), n);
+                let [dx, dy] = sub(text, center);
+                let off = dx * n[0] + dy * n[1];
+                dimension.style.text_place = text_place(off, up, &dimension.style);
+            }
+        }
+        dimension.is_valid().then_some(dimension)
+    }
+}
+
+impl AngularDimension {
+    /// An angular dimension a drawing records, drawn in `style`: of two lines (type 2: one
+    /// through 13 and 14, the other through 15 and 10, its arc through 16) or of three
+    /// points (type 5: the vertex 15, the arms through 13 and 14, its arc through 10). Its
+    /// text is on, outside or inside its arc as the drawing puts it (11). `None` for
+    /// another kind, one missing its points, or two lines that do not cross.
+    #[must_use]
+    pub fn from_detail(detail: &ObjectDetail, style: DimensionStyle) -> Option<Self> {
+        let ObjectDetail::Dimension {
+            dimension_type: dimension_type @ (2 | 5),
+            text_override,
+            points_mm,
+            ..
+        } = detail
+        else {
+            return None;
+        };
+        let at = |code| point(points_mm, code);
+        let mut dimension = if *dimension_type == 2 {
+            Self::of_lines([at(13)?, at(14)?], [at(15)?, at(10)?], at(16)?, style)?
+        } else {
+            Self::new(at(15)?, at(13)?, at(14)?, at(10)?, style)
+        };
+        dimension.text_override = text_override.clone();
+        if let Some(text) = at(11) {
+            let [x, y] = sub(text, dimension.vertex_mm);
+            let off = x.hypot(y) - dimension.radius();
+            dimension.style.text_place = text_place(off, 1.0, &dimension.style);
+        }
+        dimension.is_valid().then_some(dimension)
+    }
+}
+
+/// The level in metres a text names as an elevation mark writes it: a sign or `±` (`%%p`,
+/// `\U+00B1`) and metres with three decimals after a comma or point, `+3,150`, `±0,000`; `None` for
+/// any other text.
+fn level_of(text: &str) -> Option<f64> {
+    let text = text.trim();
+    let unsigned = ["±", "%%p", "%%P", "\\U+00B1", "\\u+00b1"]
+        .into_iter()
+        .find_map(|sign| text.strip_prefix(sign))
+        .unwrap_or(text);
+    let (whole, decimals) = unsigned.split_once([',', '.'])?;
+    let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    let whole_digits = whole.strip_prefix(['+', '-']).unwrap_or(whole);
+    if whole_digits.is_empty() || !digits(whole_digits) || decimals.len() != 3 || !digits(decimals)
+    {
+        return None;
+    }
+    format!("{whole}.{decimals}").parse().ok()
+}
+
+impl ElevationMark {
+    /// An elevation mark a drawing records as a Y ordinate dimension (type 6) whose text is
+    /// a level ([`level_of`]), as Kečup writes one: its datum 10, its tip 13 and its text
+    /// over 14 (else 11), drawn in `style`; its datum's level is what the text names less
+    /// the rise. `None` for another kind, an X ordinate (its value is the run along X), an
+    /// ordinate whose text is no level (a coordinate in millimetres stays as read), or one
+    /// missing its points.
+    #[must_use]
+    pub fn from_detail(detail: &ObjectDetail, style: DimensionStyle) -> Option<Self> {
+        let ObjectDetail::Dimension {
+            dimension_type: 6,
+            measurement,
+            text_override,
+            points_mm,
+        } = detail
+        else {
+            return None;
+        };
+        let (datum, tip) = (point(points_mm, 10)?, point(points_mm, 13)?);
+        let (rise, run) = (tip[1] - datum[1], tip[0] - datum[0]);
+        if measurement.is_some_and(|value| (value - rise).abs() > (value - run).abs()) {
+            return None;
+        }
+        let level = level_of(text_override)?;
+        let text = point(points_mm, 14).or_else(|| point(points_mm, 11))?;
+        let mark = Self::new(tip, datum, level - rise / 1000.0, text, style);
+        mark.is_valid().then_some(mark)
+    }
+}
+
+impl UnderlayLines {
+    /// The style a dimension of the drawing as read, object `id`, is drawn in: taken from
+    /// what its block draws (the height of its text; arrows when it fills any, else ticks)
+    /// with the other sizes in Peťo's proportions to that height.
+    pub(super) fn read_dimension_style(&self, id: u32) -> DimensionStyle {
+        let children = self.children_index();
+        let mut text_height = None;
+        let mut fills = false;
+        let mut queue = vec![id];
+        while let Some(at) = queue.pop() {
+            let Some(own) = self.objects.objects.get(super::index(at)) else {
+                continue;
+            };
+            for part in &own.parts {
+                let Some(layer) = self.layers.get(super::index(part.layer)) else {
+                    continue;
+                };
+                let texts = super::index(part.texts.start)..super::index(part.texts.end);
+                if text_height.is_none() {
+                    text_height = layer.texts.get(texts).and_then(|texts| {
+                        texts.iter().map(|text| text.height_mm).find(|h| *h > 0.0)
+                    });
+                }
+                fills |= part.fills.start < part.fills.end;
+            }
+            queue.extend(children.get(super::index(at)).into_iter().flatten());
+        }
+        // Peťo's style is 2.5 mm text at 1 : 50; the drawing's text gives its scale.
+        let mut style = DimensionStyle::for_scale(text_height.map_or(50.0, |height| height / 2.5));
+        if fills {
+            style.mark = DimensionMark::Arrow;
+        }
+        style
+    }
+}

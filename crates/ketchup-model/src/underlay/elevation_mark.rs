@@ -8,6 +8,7 @@ use super::dimension::{DimensionDrawing, DimensionMark, DimensionStyle, estimate
 use super::drawn::AddedObject;
 use super::edits::{UnderlayObjectError, top_level, with_edits};
 use super::objects::{Affine, ObjectDetail, apply};
+use super::read_dimension::ReadDimension;
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
@@ -264,9 +265,9 @@ pub fn plan_underlay_elevation_mark(
     Ok(with_edits(underlay, edits))
 }
 
-/// One batch, so one Undo step, that makes the elevation mark `object` drawn in Kečup into
-/// the drawing of underlay `id`, whose lines as drawn now are `lines`, `mark`: one of its
-/// grips moved.
+/// One batch, so one Undo step, that makes the elevation mark `object` of the drawing of
+/// underlay `id`, whose lines as drawn now are `lines`, `mark`: one of its grips moved.
+/// One read from the drawing is then drawn anew.
 pub fn plan_underlay_elevation_mark_edit(
     snapshot: &Snapshot,
     id: UnderlayId,
@@ -281,18 +282,36 @@ pub fn plan_underlay_elevation_mark_edit(
         return Err(UnderlayObjectError::InvalidDimension);
     }
     let found = top_level(&lines.objects().objects, object)?;
+    if lines.elevation_mark(&underlay.edits, object).is_none() {
+        return Err(UnderlayObjectError::NotADimension(object));
+    }
     let mut edits = underlay.edits.clone();
-    let own = (found.added_by).and_then(|added_by| edits.added.get_mut(super::index(added_by)));
-    match own {
-        Some(AddedObject::Elevation { mark: own, .. }) => *own = mark,
-        _ => return Err(UnderlayObjectError::NotADimension(object)),
+    match found.added_by {
+        Some(added_by) => match edits.added.get_mut(super::index(added_by)) {
+            Some(
+                AddedObject::Elevation { mark: own, .. }
+                | AddedObject::Redimensioned {
+                    dimension: ReadDimension::Elevation(own),
+                    ..
+                },
+            ) => *own = mark,
+            _ => return Err(UnderlayObjectError::NotADimension(object)),
+        },
+        None => edits.place_read(
+            object,
+            &AddedObject::Redimensioned {
+                of: object,
+                dimension: ReadDimension::Elevation(mark),
+            },
+        ),
     }
     Ok(with_edits(underlay, edits))
 }
 
 impl UnderlayLines {
-    /// Object `id` of these lines, drawn now with `edits`, as an elevation mark drawn in
-    /// Kečup; `None` for any other object.
+    /// Object `id` of these lines, drawn now with `edits`, as an elevation mark: as it was
+    /// drawn or edited in Kečup, or as the drawing records it ([`ElevationMark::from_detail`])
+    /// in the style its block draws in; `None` for any other object.
     #[must_use]
     pub fn elevation_mark(
         &self,
@@ -300,9 +319,23 @@ impl UnderlayLines {
         id: u32,
     ) -> Option<ElevationMark> {
         let object = self.objects.objects.get(super::index(id))?;
-        match edits.added.get(super::index(object.added_by?))? {
-            AddedObject::Elevation { mark, .. } if !object.removed => Some(mark.clone()),
-            _ => None,
+        if object.removed {
+            return None;
+        }
+        if let Some(added_by) = object.added_by {
+            return match edits.added.get(super::index(added_by))? {
+                AddedObject::Elevation { mark, .. }
+                | AddedObject::Redimensioned {
+                    dimension: ReadDimension::Elevation(mark),
+                    ..
+                } => Some(mark.clone()),
+                _ => None,
+            };
+        }
+        match edits.redimensioned_objects.get(&id) {
+            Some(ReadDimension::Elevation(mark)) => Some(mark.clone()),
+            Some(_) => None,
+            None => ElevationMark::from_detail(&object.detail, self.read_dimension_style(id)),
         }
     }
 }

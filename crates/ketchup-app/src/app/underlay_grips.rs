@@ -5,9 +5,9 @@
 //! give it the radius to where they are let go. A polyline drawn in Kečup, or one of the
 //! drawing of straight sides (an LWPOLYLINE, a rectangle), shows its corners, each moving
 //! that corner, and the middles of its sides, each moving that side. A dimension shows its
-//! six grips (bod 9), an angular one drawn in Kečup its vertex, arm points and arc point,
-//! a radius or diameter one its centre, point of the circle and text, an elevation mark its
-//! tip and text, and each is drawn anew with its value. A hatch shows the corners of its
+//! six grips (bod 9), an angular one its vertex, arm points and arc point, a radius or
+//! diameter one its centre, point of the circle and text (drawn in Kečup or read from the
+//! drawing), an elevation mark its tip and text, and each is drawn anew with its value. A hatch shows the corners of its
 //! boundary (bod 11), each moving that corner, the hatch drawn anew in its pattern. Each is
 //! one Undo step; the point let go on snaps as a click does.
 

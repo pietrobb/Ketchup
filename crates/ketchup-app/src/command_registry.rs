@@ -3,7 +3,7 @@
 use crate::*;
 
 impl CommandRegistry {
-    pub(crate) const COMMANDS: [CommandSpec; 163] = [
+    pub(crate) const COMMANDS: [CommandSpec; 164] = [
         CommandSpec {
             id: AppCommand::New,
             label_key: "file-new",
@@ -470,6 +470,12 @@ impl CommandRegistry {
             id: AppCommand::ExportUnderlayDwg,
             label_key: "tool-export-underlay-dwg",
             tool: None,
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::PrintWindowToPdf,
+            label_key: "tool-print-window",
+            tool: Some(ActiveTool::PrintWindow),
             implemented: true,
         },
         CommandSpec {

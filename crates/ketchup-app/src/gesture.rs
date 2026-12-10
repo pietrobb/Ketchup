@@ -53,6 +53,8 @@ pub(crate) struct Gesture {
     /// The drawing of the objects the Quick dimension tool measures and their corners, ends
     /// and centres, in the millimetres of its lines, until the click that places the chain.
     pub(crate) underlay_quick_points: Option<(ketchup_model::underlay::UnderlayId, Vec<[f64; 2]>)>,
+    /// The first corner the Print window tool marked, in the document, until the second.
+    pub(crate) print_window_from: Option<Vec3>,
     /// The dimension last drawn into a drawing, which the Continued dimension tool goes on
     /// from; kept when a tool is left.
     pub(crate) underlay_dimension_chain: Option<(

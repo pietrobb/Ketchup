@@ -186,7 +186,8 @@ mod screen_geometry;
 use screen_geometry::{screen_segments_intersect, screen_triangle_contains_point};
 mod bounds;
 use bounds::{
-    bounds_of, box_corners, exact_surface_element, face_element_from_normal, triangle_normal,
+    bounds_of, box_corners, exact_surface_element, face_element_from_normal, transform_model_point,
+    triangle_normal,
 };
 pub mod theme;
 use theme::{Icon, Palette, ThemeKind};
@@ -954,6 +955,7 @@ enum ActiveTool {
     Orbit,
     Pan,
     ZoomWindow,
+    PrintWindow,
 }
 
 /// Every command the designed shell can dispatch. The variant is a command's stable
@@ -1039,6 +1041,7 @@ pub enum AppCommand {
     HatchIntoUnderlay,
     ExportUnderlayDxf,
     ExportUnderlayDwg,
+    PrintWindowToPdf,
     DiscardRefusedUnderlayEdit,
     TrimUnderlayLine,
     ExtendUnderlayLine,
@@ -2169,15 +2172,6 @@ const fn axis_plane_frame(axis: Axis) -> (Vec3, Vec3) {
         Axis::Y => (axis_direction(Axis::Z), axis_direction(Axis::X)),
         Axis::Z => (axis_direction(Axis::X), axis_direction(Axis::Y)),
     }
-}
-
-fn transform_model_point(transform: Transform, point: Vec3) -> Vec3 {
-    let matrix = transform.matrix();
-    Vec3::new(
-        matrix[0] * point.x + matrix[1] * point.y + matrix[2] * point.z + matrix[3],
-        matrix[4] * point.x + matrix[5] * point.y + matrix[6] * point.z + matrix[7],
-        matrix[8] * point.x + matrix[9] * point.y + matrix[10] * point.z + matrix[11],
-    )
 }
 
 fn parse_distance_mm(input: &str, decimal: length_input::DecimalSeparator) -> Option<f64> {

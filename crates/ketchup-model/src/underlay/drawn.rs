@@ -8,6 +8,7 @@ use super::dimension::{DimensionDrawing, LinearDimension};
 use super::elevation_mark::ElevationMark;
 use super::objects::{Affine, ObjectDetail, ObjectKind, ObjectPart, UnderlayObject, apply};
 use super::radial_dimension::RadialDimension;
+use super::read_dimension::ReadDimension;
 use super::{LayerLines, UnderlayFill, UnderlayLines, UnderlayText, add_part, index, push_segment};
 use crate::document::ProfileSegment;
 use crate::tolerance::{NEGLIGIBLE, ROUNDING};
@@ -74,10 +75,10 @@ pub enum AddedObject {
         layer: String,
         dimension: LinearDimension,
     },
-    /// A copy of the drawing's own rotated or aligned dimension `of` drawn anew as
-    /// `dimension`: one of its grips moved (bod 9). Written back, its entity keeps all else
-    /// it has and gets new points, value and a block of its own.
-    Redimensioned { of: u32, dimension: LinearDimension },
+    /// A copy of the drawing's own dimension `of` (rotated, aligned, angular, radius or
+    /// diameter) drawn anew as `dimension`: one of its grips moved (bod 9). Written back,
+    /// its entity keeps all else it has and gets new points, value and a block of its own.
+    Redimensioned { of: u32, dimension: ReadDimension },
     /// An angular dimension made in Kečup on the layer of that name (bod 9): one object of
     /// kind DIMENSION drawing what [`AngularDimension::drawing`] makes.
     Angular {

@@ -71,6 +71,7 @@ impl KetchupApp {
                 AppCommand::DiscardRefusedUnderlayEdit => {
                     self.file.activity.underlay.refused_edit.is_some()
                 }
+                AppCommand::PrintWindowToPdf => snapshot.underlays().next().is_some(),
                 AppCommand::Deselect => self.deselect_source_plan().is_some(),
                 AppCommand::SelectAll => self.select_all_source_plan().is_some(),
                 AppCommand::InvertSelection => self.invert_selection_source_plan().is_some(),
@@ -315,7 +316,7 @@ impl KetchupApp {
                 self.status_key = "status-underlay-trim";
             } else if tool == ActiveTool::ExtendUnderlayLine {
                 self.status_key = "status-underlay-extend";
-            } else if tool.annotates_underlay() {
+            } else if tool.works_on_drawings() {
                 self.begin_underlay_annotation(tool);
             } else if tool == ActiveTool::OffsetUnderlayLine {
                 self.gesture.underlay_offset = None;
@@ -588,7 +589,8 @@ impl KetchupApp {
             | AppCommand::ExtrudeUnderlayArea
             | AppCommand::Orbit
             | AppCommand::Pan
-            | AppCommand::ZoomWindow => {}
+            | AppCommand::ZoomWindow
+            | AppCommand::PrintWindowToPdf => {}
         }
         if let Some(before) = camera_before {
             self.remember_camera_change(before);

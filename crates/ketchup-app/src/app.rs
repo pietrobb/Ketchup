@@ -87,6 +87,10 @@ pub(crate) mod overlay_edges;
 mod patterns;
 pub(crate) mod presentation_dialog;
 pub(crate) mod presentation_export;
+pub(crate) mod print_window;
+#[cfg(test)]
+#[path = "app/print_window_tests.rs"]
+mod print_window_tests;
 #[cfg(test)]
 #[path = "app/production_export_tests.rs"]
 mod production_export_tests;

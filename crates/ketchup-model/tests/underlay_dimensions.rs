@@ -12,6 +12,7 @@ use ketchup_model::underlay::dimension::{
 use ketchup_model::underlay::drawn::AddedObject;
 use ketchup_model::underlay::edits::{UnderlayEdits, UnderlayObjectError};
 use ketchup_model::underlay::objects::ObjectDetail;
+use ketchup_model::underlay::read_dimension::ReadDimension as Redrawn;
 use ketchup_model::underlay::text::{TextHorizontal, TextVertical};
 use ketchup_model::underlay::{UnderlayId, UnderlayLines, plan_underlay};
 
@@ -416,7 +417,7 @@ fn a_dimension_of_a_drawing_is_read_in_its_style_and_edited_by_a_grip_one_undo_s
     let (lines, edits) = drawn(&document);
     assert_eq!(
         edits.redimensioned_objects.get(&dimension_id),
-        Some(&longer)
+        Some(&Redrawn::Linear(longer.clone()))
     );
     // Drawn anew into the same object: its block's lines and text are gone.
     assert_eq!(texts_under(&lines, dimension_id), vec!["4200".to_owned()]);
@@ -731,7 +732,7 @@ fn a_copy_of_a_dimension_drawn_anew_is_written_with_a_handle_of_its_own() {
     let edits = UnderlayEdits {
         added: vec![AddedObject::Redimensioned {
             of: dimension_id,
-            dimension: shifted,
+            dimension: Redrawn::Linear(shifted),
         }],
         ..UnderlayEdits::default()
     };
