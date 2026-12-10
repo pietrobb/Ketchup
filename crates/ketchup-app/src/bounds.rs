@@ -1,7 +1,7 @@
 //! The box points lie in, the corners of a box, the normal of a triangle and the face of
-//! a box a normal points out of.
+//! a box a normal points out of (any normal, or one long enough to tell).
 
-use crate::{Axis, ElementId, Side, Vec3};
+use crate::{Axis, ElementId, ROUNDING, Side, Vec3};
 
 /// The normal of the triangle, as long as twice its area; counterclockwise seen from it.
 pub(crate) fn triangle_normal([first, second, third]: [Vec3; 3]) -> Vec3 {
@@ -69,4 +69,29 @@ pub(crate) fn face_element_from_normal(normal: Vec3) -> ElementId {
             Side::Maximum
         },
     }
+}
+
+/// The face of a box `normal` points most nearly out of; none for a normal of no length.
+pub(crate) fn exact_surface_element(normal: Vec3) -> Option<ElementId> {
+    let components = [normal.x.abs(), normal.y.abs(), normal.z.abs()];
+    let (axis_index, magnitude) = components
+        .into_iter()
+        .enumerate()
+        .max_by(|left, right| left.1.total_cmp(&right.1))?;
+    if magnitude <= ROUNDING {
+        return None;
+    }
+    let (axis, signed_component) = match axis_index {
+        0 => (Axis::X, normal.x),
+        1 => (Axis::Y, normal.y),
+        _ => (Axis::Z, normal.z),
+    };
+    Some(ElementId::Face {
+        axis,
+        side: if signed_component >= 0.0 {
+            Side::Maximum
+        } else {
+            Side::Minimum
+        },
+    })
 }

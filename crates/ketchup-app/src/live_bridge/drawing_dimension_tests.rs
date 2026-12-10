@@ -254,3 +254,98 @@ fn a_client_draws_elevation_marks_in_metres_over_the_datum_in_one_undo_step() {
     }
     assert_eq!(app.canonical_digest(), digest);
 }
+
+#[test]
+fn a_client_draws_a_quick_chain_of_the_objects_it_names_in_one_undo_step() {
+    let (mut app, mut bridge, _) = imported(DRAWING);
+    let digest = app.canonical_digest();
+    let undo = app.undo_step_count();
+    // A polyline from (0, 1000) right to x = 3000 and up to (3000, 2000), and a circle
+    // about (4200, 1500).
+    let drawn = bridge
+        .execute(
+            &mut app,
+            ask(
+                "drawing_draw",
+                json!({"layer": "dims", "shapes": [
+                    {"shape": "polyline", "points_mm": [[0, 1000], [3000, 1000], [3000, 2000]]},
+                    {"shape": "circle", "center_mm": [4200, 1500], "radius_mm": 300},
+                ]}),
+            ),
+            false,
+        )
+        .unwrap();
+    let ids = drawn["object_ids"].clone();
+
+    // Its line below them: along X at x = 0, 3000 and 4200 — 3000 and 1200, one step.
+    let chain = dimension(
+        &mut bridge,
+        &mut app,
+        json!({"layer": "dims", "kind": "quick", "object_ids": ids, "at_mm": [2000, 500]}),
+    );
+    assert!(
+        (chain["measurement"].as_f64().unwrap() - 4200.0).abs() < 1e-6,
+        "{chain}"
+    );
+    assert_eq!(chain["object_ids"].as_array().unwrap().len(), 2, "{chain}");
+    assert_eq!(app.undo_step_count(), undo + 2);
+    for (id, want) in chain["object_ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip([3000.0, 1200.0])
+    {
+        let row = bridge
+            .execute(
+                &mut app,
+                ask("underlay_objects", json!({"object_id": id})),
+                false,
+            )
+            .unwrap()["object"]
+            .clone();
+        assert_eq!(row["kind"], "DIMENSION", "{row}");
+        assert!(
+            (row["measurement"].as_f64().unwrap() - want).abs() < 1e-6,
+            "{row}"
+        );
+    }
+    // Beside them on the right: along Y at y = 1000, 1500 and 2000.
+    let up = dimension(
+        &mut bridge,
+        &mut app,
+        json!({"layer": "dims", "kind": "quick", "object_ids": ids, "at_mm": [6000, 1500]}),
+    );
+    assert!(
+        (up["measurement"].as_f64().unwrap() - 1000.0).abs() < 1e-6,
+        "{up}"
+    );
+    assert_eq!(up["object_ids"].as_array().unwrap().len(), 2, "{up}");
+
+    // The circle alone gives one point, an unknown object none: refused without a change.
+    let edited = app.canonical_digest();
+    for (objects, want) in [
+        (json!([ids[1]]), "invalid_params"),
+        (json!([999_999]), "entity_not_found"),
+    ] {
+        let code = bridge
+            .execute(
+                &mut app,
+                ask(
+                    "drawing_dimension",
+                    json!({"layer": "dims", "kind": "quick", "object_ids": objects, "at_mm": [0, 0]}),
+                ),
+                false,
+            )
+            .unwrap_err();
+        assert_eq!(code, want);
+        take_error_details();
+    }
+    assert_eq!(app.canonical_digest(), edited);
+
+    for _ in 0..3 {
+        bridge
+            .execute(&mut app, Request::Undo { expected: None }, false)
+            .unwrap();
+    }
+    assert_eq!(app.canonical_digest(), digest);
+}

@@ -185,7 +185,9 @@ mod scene_snapping;
 mod screen_geometry;
 use screen_geometry::{screen_segments_intersect, screen_triangle_contains_point};
 mod bounds;
-use bounds::{bounds_of, box_corners, face_element_from_normal, triangle_normal};
+use bounds::{
+    bounds_of, box_corners, exact_surface_element, face_element_from_normal, triangle_normal,
+};
 pub mod theme;
 use theme::{Icon, Palette, ThemeKind};
 pub mod renderer;
@@ -946,6 +948,7 @@ enum ActiveTool {
     UnderlayRadiusDimension,
     UnderlayDiameterDimension,
     UnderlayElevationMark,
+    UnderlayQuickDimension,
     UnderlayHatch,
     ExtrudeUnderlayArea,
     Orbit,
@@ -1032,6 +1035,7 @@ pub enum AppCommand {
     RadiusDimensionIntoUnderlay,
     DiameterDimensionIntoUnderlay,
     ElevationMarkIntoUnderlay,
+    QuickDimensionIntoUnderlay,
     HatchIntoUnderlay,
     ExportUnderlayDxf,
     ExportUnderlayDwg,
@@ -2165,30 +2169,6 @@ const fn axis_plane_frame(axis: Axis) -> (Vec3, Vec3) {
         Axis::Y => (axis_direction(Axis::Z), axis_direction(Axis::X)),
         Axis::Z => (axis_direction(Axis::X), axis_direction(Axis::Y)),
     }
-}
-
-fn exact_surface_element(normal: Vec3) -> Option<ElementId> {
-    let components = [normal.x.abs(), normal.y.abs(), normal.z.abs()];
-    let (axis_index, magnitude) = components
-        .into_iter()
-        .enumerate()
-        .max_by(|left, right| left.1.total_cmp(&right.1))?;
-    if magnitude <= ROUNDING {
-        return None;
-    }
-    let (axis, signed_component) = match axis_index {
-        0 => (Axis::X, normal.x),
-        1 => (Axis::Y, normal.y),
-        _ => (Axis::Z, normal.z),
-    };
-    Some(ElementId::Face {
-        axis,
-        side: if signed_component >= 0.0 {
-            Side::Maximum
-        } else {
-            Side::Minimum
-        },
-    })
 }
 
 fn transform_model_point(transform: Transform, point: Vec3) -> Vec3 {

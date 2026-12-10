@@ -10,6 +10,10 @@ use ketchup_model::underlay::angular_dimension::{
 };
 use ketchup_model::underlay::dimension::{LinearDimension, plan_underlay_dimension};
 use ketchup_model::underlay::elevation_mark::{ElevationMark, plan_underlay_elevation_mark};
+use ketchup_model::underlay::object_query::ObjectIndex;
+use ketchup_model::underlay::quick_dimension::{
+    dimensioned_points, plan_underlay_dimensions, quick_dimensions,
+};
 use ketchup_model::underlay::radial_dimension::{
     RadialDimension, RadialKind, plan_underlay_radial_dimension,
 };
@@ -27,6 +31,7 @@ pub enum DimensionKind {
     Radius,
     Diameter,
     Elevation,
+    Quick,
 }
 
 /// `drawing_dimension`: for a horizontal, vertical or aligned dimension `points_mm` are the
@@ -35,8 +40,9 @@ pub enum DimensionKind {
 /// which of the two angles between the arms it measures; for a radius or diameter they are
 /// the centre and a point of the circle, and its text goes along the line through them
 /// where `at_mm` lies across it; for an elevation mark they are a point of the ±0,000 level
-/// and the level marked, its text over its shelf left or right of the tip as `at_mm` is.
-/// `text` replaces the measured value.
+/// and the level marked, its text over its shelf left or right of the tip as `at_mm` is; a
+/// quick one measures the corners, ends and centres of `object_ids` in a chain along X or Y
+/// with its line through `at_mm`. `text` replaces the measured value.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DimensionRequest {
@@ -46,7 +52,10 @@ pub struct DimensionRequest {
     underlay_id: Option<u64>,
     layer: String,
     kind: DimensionKind,
+    #[serde(default)]
     points_mm: Vec<[f64; 2]>,
+    #[serde(default)]
+    object_ids: Vec<u32>,
     at_mm: [f64; 2],
     #[serde(default)]
     text: String,
@@ -84,6 +93,7 @@ enum Drawn {
     Angular(AngularDimension),
     Radial(RadialDimension),
     Elevation(ElevationMark),
+    Chain(Vec<LinearDimension>),
 }
 
 impl LiveBridge {
@@ -105,7 +115,33 @@ impl LiveBridge {
         let style = app.window.dimension.style(underlay.scale());
         let at = local(&request.at_mm);
         let text = request.text.clone();
+        let lines = app
+            .cached_underlay_lines(underlay)
+            .ok_or(Recorded("entity_not_found"))?;
+        let first = lines.objects().objects.len();
         let drawn = match (request.kind, &request.points_mm[..]) {
+            (DimensionKind::Quick, _) => {
+                let index = ObjectIndex::new(&lines);
+                let mut points = Vec::new();
+                for object in &request.object_ids {
+                    if index.object(*object).is_none() {
+                        return Err(Recorded("entity_not_found"));
+                    }
+                    points.extend(dimensioned_points(&index, &underlay.edits, *object));
+                }
+                let mut chain = quick_dimensions(&points, at, style);
+                if chain.is_empty() {
+                    record_rejection(
+                        &rejected("invalid_params"),
+                        json!({"object_ids": "fewer than two points along X or Y"}),
+                    );
+                    return Err(Recorded("invalid_params"));
+                }
+                for dimension in &mut chain {
+                    dimension.text_override.clone_from(&text);
+                }
+                Drawn::Chain(chain)
+            }
             (DimensionKind::Angular, [vertex, first, second]) => {
                 let mut dimension =
                     AngularDimension::new(local(vertex), local(first), local(second), at, style);
@@ -145,17 +181,21 @@ impl LiveBridge {
             }
             _ => return Err(Points(2)),
         };
-        let first = app
-            .cached_underlay_lines(underlay)
-            .ok_or(Recorded("entity_not_found"))?
-            .objects()
-            .objects
-            .len();
         let (measurement, value) = match &drawn {
             Drawn::Linear(dimension) => (dimension.measurement(), dimension.text()),
             Drawn::Angular(dimension) => (dimension.measurement(), dimension.text()),
             Drawn::Radial(dimension) => (dimension.measurement(), dimension.text()),
             Drawn::Elevation(mark) => (mark.rise_mm(), mark.text()),
+            Drawn::Chain(chain) => (
+                chain.iter().map(LinearDimension::measurement).sum(),
+                (chain.iter().map(LinearDimension::text))
+                    .collect::<Vec<_>>()
+                    .join(" + "),
+            ),
+        };
+        let count = match &drawn {
+            Drawn::Chain(chain) => chain.len(),
+            _ => 1,
         };
         Self::require_request_authority(cancelled).map_err(Recorded)?;
         let layer = request.layer.clone();
@@ -171,12 +211,14 @@ impl LiveBridge {
                     plan_underlay_radial_dimension(snapshot, id, &layer, dimension)
                 }
                 Drawn::Elevation(mark) => plan_underlay_elevation_mark(snapshot, id, &layer, mark),
+                Drawn::Chain(chain) => plan_underlay_dimensions(snapshot, id, &layer, chain),
             })
             .map_err(Edit)?;
         self.query.invalidate();
         Ok(with_followed(
             json!({
                 "object_id": first,
+                "object_ids": (first..first + count).collect::<Vec<_>>(),
                 "measurement": measurement,
                 "text": value,
                 "underlay_id": id.0,

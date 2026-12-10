@@ -54,6 +54,7 @@ impl KetchupApp {
                 AppCommand::ContinuedDimensionIntoUnderlay => {
                     self.underlay_dimension_to_continue().is_some()
                 }
+                AppCommand::QuickDimensionIntoUnderlay => self.quick_dimension_points().is_some(),
                 AppCommand::DrawIntoUnderlay
                 | AppCommand::TextIntoUnderlay
                 | AppCommand::DimensionIntoUnderlay
@@ -582,6 +583,7 @@ impl KetchupApp {
             | AppCommand::RadiusDimensionIntoUnderlay
             | AppCommand::DiameterDimensionIntoUnderlay
             | AppCommand::ElevationMarkIntoUnderlay
+            | AppCommand::QuickDimensionIntoUnderlay
             | AppCommand::HatchIntoUnderlay
             | AppCommand::ExtrudeUnderlayArea
             | AppCommand::Orbit

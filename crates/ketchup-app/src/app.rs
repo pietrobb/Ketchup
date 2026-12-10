@@ -212,6 +212,10 @@ mod underlay_properties;
 #[cfg(test)]
 #[path = "app/underlay_properties_tests.rs"]
 mod underlay_properties_tests;
+mod underlay_quick_dimension_tool;
+#[cfg(test)]
+#[path = "app/underlay_quick_dimension_tool_tests.rs"]
+mod underlay_quick_dimension_tool_tests;
 mod underlay_radial_dimension_tool;
 #[cfg(test)]
 #[path = "app/underlay_radial_dimension_tool_tests.rs"]
