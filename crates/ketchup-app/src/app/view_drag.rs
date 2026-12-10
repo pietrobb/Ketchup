@@ -22,6 +22,17 @@ impl KetchupApp {
             && (!level || on_a_quarter(self.camera.yaw))
     }
 
+    /// The help card text of the armed tool. The Select card says what a right
+    /// drag does in this view: move the drawing or turn the model.
+    #[must_use]
+    pub fn tool_hint_key(&self) -> &'static str {
+        if self.active_tool == ActiveTool::Select && self.looks_straight_along_an_axis() {
+            "hint-select-flat"
+        } else {
+            self.active_tool.hint_key()
+        }
+    }
+
     pub(super) fn right_drag(&mut self, ui: &egui::Ui, pointer_delta: Vec2) {
         if self.looks_straight_along_an_axis() {
             self.camera.pan += pointer_delta;
