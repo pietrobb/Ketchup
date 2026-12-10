@@ -12,6 +12,9 @@
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::*;
 use ketchup_geometry::linalg::circumcenter;
+use ketchup_model::underlay::angular_dimension::{
+    AngularGrip, plan_underlay_angular_dimension_edit,
+};
 use ketchup_model::underlay::dimension::{DimensionGrip, plan_underlay_dimension_edit};
 use ketchup_model::underlay::drawn::{AddedObject, DrawnShape, similarity};
 use ketchup_model::underlay::edits::UnderlayObjectError;
@@ -53,6 +56,12 @@ pub(crate) enum UnderlayGrip {
         at: [f64; 2],
         grip: DimensionGrip,
     },
+    /// One of the four grips of an angular dimension drawn in Kečup (bod 9): vertex, arm
+    /// points and arc point, each moving freely.
+    Angular {
+        at: [f64; 2],
+        grip: AngularGrip,
+    },
     /// Corner `index` of ring `ring` of a hatch's boundary (bod 11): it moves that corner,
     /// the hatch keeping its pattern.
     HatchCorner {
@@ -71,6 +80,7 @@ impl UnderlayGrip {
             | Self::Corner { at, .. }
             | Self::Side { at, .. }
             | Self::Dimension { at, .. }
+            | Self::Angular { at, .. }
             | Self::HatchCorner { at, .. } => at,
         }
     }
@@ -168,6 +178,13 @@ impl KetchupApp {
         let shown = |layer| Self::underlay_layer_shown(&snapshot, underlay, layer);
         let found = index.object(object)?;
         if found.kind.name() == "DIMENSION" {
+            if let Some(angular) = lines.angular_dimension(&underlay.edits, object) {
+                let grips = AngularGrip::ALL.map(|grip| UnderlayGrip::Angular {
+                    at: angular.grip(grip),
+                    grip,
+                });
+                return Some((id, object, grips.to_vec()));
+            }
             let dimension = lines.linear_dimension(&underlay.edits, object)?;
             let grips = DimensionGrip::ALL.map(|grip| UnderlayGrip::Dimension {
                 at: dimension.grip(grip),
@@ -417,8 +434,9 @@ impl KetchupApp {
                 self.select_underlay(drag.underlay);
                 self.selection.pick_underlay_object(drag.object, true);
             }
-            UnderlayGrip::Dimension { grip, .. } => {
-                self.apply_dimension_grip(drag.underlay, drag.object, grip, found.to_local(point));
+            UnderlayGrip::Dimension { .. } | UnderlayGrip::Angular { .. } => {
+                let to_mm = found.to_local(point);
+                self.apply_dimension_grip(drag.underlay, drag.object, drag.grip, to_mm);
                 // It stays picked; the status line keeps the new value or the reason.
                 let digest = std::mem::take(&mut self.digest);
                 self.select_underlay(drag.underlay);
@@ -466,7 +484,7 @@ impl KetchupApp {
         &mut self,
         underlay: UnderlayId,
         object: u32,
-        grip: DimensionGrip,
+        grip: UnderlayGrip,
         to_mm: [f64; 2],
     ) {
         let mut value = String::new();
@@ -476,12 +494,26 @@ impl KetchupApp {
                     .underlay(underlay)
                     .ok_or(UnderlayObjectError::NotADimension(object))?
                     .edits;
-                let dimension = lines
-                    .linear_dimension(edits, object)
-                    .ok_or(UnderlayObjectError::NotADimension(object))?
-                    .with_grip_at(grip, to_mm);
-                value = dimension.text();
-                plan_underlay_dimension_edit(snapshot, underlay, lines, object, dimension)
+                let not_one = || UnderlayObjectError::NotADimension(object);
+                match grip {
+                    UnderlayGrip::Angular { grip, .. } => {
+                        let dimension = (lines.angular_dimension(edits, object))
+                            .ok_or_else(not_one)?
+                            .with_grip_at(grip, to_mm);
+                        value = dimension.text();
+                        plan_underlay_angular_dimension_edit(
+                            snapshot, underlay, lines, object, dimension,
+                        )
+                    }
+                    UnderlayGrip::Dimension { grip, .. } => {
+                        let dimension = (lines.linear_dimension(edits, object))
+                            .ok_or_else(not_one)?
+                            .with_grip_at(grip, to_mm);
+                        value = dimension.text();
+                        plan_underlay_dimension_edit(snapshot, underlay, lines, object, dimension)
+                    }
+                    _ => Err(not_one()),
+                }
             });
         match edited {
             Err(UnderlayEditError::FindingRegions(batch)) => {
@@ -525,7 +557,9 @@ impl KetchupApp {
                         }
                     }
                 }
-                UnderlayGrip::Middle(at) | UnderlayGrip::Dimension { at, .. } => {
+                UnderlayGrip::Middle(at)
+                | UnderlayGrip::Dimension { at, .. }
+                | UnderlayGrip::Angular { at, .. } => {
                     if let Some(from) = self.underlay_point_on_screen(underlay, at, rect) {
                         painter.line_segment([from, drag.cursor], stroke);
                     }

@@ -14,10 +14,10 @@ use super::dimension::{
     readable_angle,
 };
 use super::drawn::AddedObject;
-use super::edits::{UnderlayObjectError, with_edits};
+use super::edits::{UnderlayObjectError, top_level, with_edits};
 use super::objects::{Affine, ObjectDetail, apply};
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
-use super::{UnderlayId, UnderlayPlanError};
+use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
 use crate::tolerance::{NEGLIGIBLE, ROUNDING};
 
@@ -38,6 +38,23 @@ pub struct AngularDimension {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text_override: String,
     pub style: DimensionStyle,
+}
+
+/// One of the grips of an angular dimension, as AutoCAD's: each moves its point freely.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AngularGrip {
+    /// The vertex of the angle.
+    Vertex,
+    /// The point of the first arm.
+    First,
+    /// The point of the second arm.
+    Second,
+    /// The point of the arc: its radius, and which of the two angles is measured.
+    Arc,
+}
+
+impl AngularGrip {
+    pub const ALL: [Self; 4] = [Self::Vertex, Self::First, Self::Second, Self::Arc];
 }
 
 fn add(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
@@ -193,6 +210,30 @@ impl AngularDimension {
         add(self.vertex_mm, scaled(out, radius))
     }
 
+    /// Where `grip` is.
+    #[must_use]
+    pub const fn grip(&self, grip: AngularGrip) -> [f64; 2] {
+        match grip {
+            AngularGrip::Vertex => self.vertex_mm,
+            AngularGrip::First => self.first_mm,
+            AngularGrip::Second => self.second_mm,
+            AngularGrip::Arc => self.arc_mm,
+        }
+    }
+
+    /// The same with `grip` dragged to `to`.
+    #[must_use]
+    pub fn with_grip_at(&self, grip: AngularGrip, to: [f64; 2]) -> Self {
+        let mut moved = self.clone();
+        *match grip {
+            AngularGrip::Vertex => &mut moved.vertex_mm,
+            AngularGrip::First => &mut moved.first_mm,
+            AngularGrip::Second => &mut moved.second_mm,
+            AngularGrip::Arc => &mut moved.arc_mm,
+        } = to;
+        moved
+    }
+
     /// The same mapped by `map`, a similarity: its points mapped, its sizes scaled.
     #[must_use]
     pub fn transformed(&self, map: &Affine) -> Self {
@@ -341,4 +382,47 @@ pub fn plan_underlay_angular_dimension(
         dimension,
     });
     Ok(with_edits(underlay, edits))
+}
+
+/// One batch, so one Undo step, that makes the angular dimension `object` drawn in Kečup
+/// into the drawing of underlay `id`, whose lines as drawn now are `lines`, `dimension`:
+/// one of its grips moved.
+pub fn plan_underlay_angular_dimension_edit(
+    snapshot: &Snapshot,
+    id: UnderlayId,
+    lines: &UnderlayLines,
+    object: u32,
+    dimension: AngularDimension,
+) -> Result<CommandBatch, UnderlayObjectError> {
+    let underlay = snapshot
+        .underlay(id)
+        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
+    if !dimension.is_valid() {
+        return Err(UnderlayObjectError::InvalidDimension);
+    }
+    let found = top_level(&lines.objects().objects, object)?;
+    let mut edits = underlay.edits.clone();
+    let own = (found.added_by).and_then(|added_by| edits.added.get_mut(super::index(added_by)));
+    match own {
+        Some(AddedObject::Angular { dimension: own, .. }) => *own = dimension,
+        _ => return Err(UnderlayObjectError::NotADimension(object)),
+    }
+    Ok(with_edits(underlay, edits))
+}
+
+impl UnderlayLines {
+    /// Object `id` of these lines, drawn now with `edits`, as an angular dimension drawn in
+    /// Kečup; `None` for any other object.
+    #[must_use]
+    pub fn angular_dimension(
+        &self,
+        edits: &super::edits::UnderlayEdits,
+        id: u32,
+    ) -> Option<AngularDimension> {
+        let object = self.objects.objects.get(super::index(id))?;
+        match edits.added.get(super::index(object.added_by?))? {
+            AddedObject::Angular { dimension, .. } if !object.removed => Some(dimension.clone()),
+            _ => None,
+        }
+    }
 }
