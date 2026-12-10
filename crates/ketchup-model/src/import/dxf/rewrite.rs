@@ -609,6 +609,8 @@ struct Drawing<'a> {
     /// The names of the text styles of the STYLE table, upper case, and the pair `ENDTAB`
     /// closing it, with the table's handle.
     text_styles: BTreeSet<String>,
+    /// The names of those with an oblique angle (50), upper case.
+    slanted_text_styles: BTreeSet<String>,
     text_style_table: Option<(usize, Option<Vec<u8>>)>,
     /// The pair `ENDSEC` closing the TABLES section.
     tables_end: Option<usize>,
@@ -735,11 +737,13 @@ impl<'a> Drawing<'a> {
             linetypes: BTreeMap::new(),
             linetype_table: None,
             text_styles: BTreeSet::new(),
+            slanted_text_styles: BTreeSet::new(),
             text_style_table: None,
             tables_end: None,
             body_start: None,
         };
         let mut linetype = String::new();
+        let mut text_style = String::new();
         let mut section = String::new();
         let mut record = String::new();
         let mut record_at = 0;
@@ -842,7 +846,16 @@ impl<'a> Drawing<'a> {
                     }
                 }
                 2 if section == "TABLES" && record == "STYLE" => {
-                    drawing.text_styles.insert(name(pair));
+                    text_style = name(pair);
+                    drawing.text_styles.insert(text_style.clone());
+                }
+                50 if section == "TABLES" && record == "STYLE" => {
+                    let angle = std::str::from_utf8(value(pair))
+                        .ok()
+                        .and_then(|text| text.trim().parse::<f64>().ok());
+                    if angle.is_some_and(|angle| angle != 0.0) {
+                        drawing.slanted_text_styles.insert(text_style.clone());
+                    }
                 }
                 2 if section == "TABLES" && record == "LAYER" => {
                     if let Some(name) = decode(value(pair)) {

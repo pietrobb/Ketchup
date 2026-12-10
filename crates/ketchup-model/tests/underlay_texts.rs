@@ -512,6 +512,168 @@ fn texts_of_a_drawing_in_arial_or_times_are_drawn_in_that_face() {
     );
 }
 
+/// Capability review 1488: a text made italic in ISO 3098 or in its drawing's font is saved
+/// leaning (TEXT group 51, MTEXT `\Q15;`) and, opened again, is italic: drawn so and so on
+/// its Text card. So is one its drawing's style slants (STYLE group 50), as AutoCAD's ISOCP.
+#[test]
+fn texts_saved_leaning_are_read_again_italic() {
+    let face_of = |lines: &UnderlayLines, handle| {
+        let [text] = texts_of(lines, id_of(lines, handle)).try_into().unwrap();
+        text.face
+    };
+    for font in [TextFont::Technical, TextFont::AsRead] {
+        let written = written_with(
+            DXF_2000,
+            &[
+                (0x30, edit("A", 7.0, 0.0, font, true)),
+                (0x40, edit("A\nB", 7.0, 0.0, font, true)),
+            ],
+        )
+        .unwrap();
+        let again = read_dxf_underlay(&written, DxfImportOptions::new(None)).unwrap();
+        let oblique = again
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.code() == "dxf.text-oblique-ignored")
+            .count();
+        assert_eq!(oblique, 0, "{:?}", again.diagnostics);
+        let reopened =
+            UnderlayLines::decode(&again.lines.encode(), again.lines.layers().len()).unwrap();
+        let expected = TextFace {
+            font,
+            bold: false,
+            italic: true,
+        };
+        for handle in [0x30, 0x40] {
+            assert_eq!(
+                face_of(&again.lines, handle),
+                expected,
+                "{font:?} {handle:x}"
+            );
+            assert_eq!(face_of(&reopened, handle), expected, "{font:?} {handle:x}");
+            let edit = text_edit_of(
+                &again.lines,
+                &Default::default(),
+                id_of(&again.lines, handle),
+            )
+            .unwrap();
+            assert_eq!((edit.font, edit.italic), (font, true), "{handle:x}");
+        }
+    }
+
+    let slanted = DXF_2000.replace(
+        "0\nENDTAB\n",
+        "0\nSTYLE\n5\n12\n330\n3\n100\nAcDbSymbolTableRecord\n100\nAcDbTextStyleTableRecord\n\
+         2\nISO_SLANT\n70\n0\n40\n0\n41\n1\n50\n15\n71\n0\n42\n2.5\n3\nisocp.shx\n4\n\n0\nENDTAB\n",
+    );
+    let slanted = slanted.replace("1\nWC\n", "1\nWC\n7\nISO_SLANT\n");
+    let read = read_dxf_underlay(slanted.as_bytes(), DxfImportOptions::new(None))
+        .unwrap()
+        .lines;
+    assert_eq!(
+        face_of(&read, 0x30),
+        TextFace {
+            font: TextFont::Technical,
+            bold: false,
+            italic: true
+        }
+    );
+    // Its neighbour in the style without a slant stays upright.
+    assert!(!face_of(&read, 0x31).italic);
+}
+
+/// Capability review 1489: a text in its drawing's font read italic, leaning of its own
+/// (TEXT group 51, MTEXT `\Q`) or in a slanted style (STYLE group 50), made upright on its
+/// Text card is drawn upright, says so on its card and is written upright: opened again it
+/// is upright.
+#[test]
+fn texts_read_leaning_made_upright_are_saved_upright() {
+    let face_of = |lines: &UnderlayLines, handle| {
+        let [text] = texts_of(lines, id_of(lines, handle)).try_into().unwrap();
+        text.face
+    };
+    let leaning = String::from_utf8(
+        written_with(
+            DXF_2000,
+            &[
+                (0x30, edit("A", 7.0, 0.0, TextFont::AsRead, true)),
+                (0x40, edit("A\nB", 7.0, 0.0, TextFont::AsRead, true)),
+            ],
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let styled = DXF_2000
+        .replace(
+            "0\nENDTAB\n",
+            "0\nSTYLE\n5\n12\n330\n3\n100\nAcDbSymbolTableRecord\n100\nAcDbTextStyleTableRecord\n\
+             2\nROMANS_SLANT\n70\n0\n40\n0\n41\n1\n50\n15\n71\n0\n42\n2.5\n3\nromans.shx\n4\n\n\
+             0\nENDTAB\n",
+        )
+        .replace("1\nWC\n", "1\nWC\n7\nROMANS_SLANT\n")
+        .replace("1\nd\n", "1\nd\n7\nROMANS_SLANT\n");
+    for (name, source) in [("leaning", leaning), ("styled", styled)] {
+        let read = read_dxf_underlay(source.as_bytes(), DxfImportOptions::new(None))
+            .unwrap()
+            .lines;
+        let (mut document, id) = document_of(&read);
+        let drawn = |document: &DocumentStore| {
+            let underlay = document.current().underlay(id).unwrap().clone();
+            (
+                read.clone().edited(&underlay.edits, &underlay.layers),
+                underlay.edits,
+            )
+        };
+        for handle in [0x30, 0x40] {
+            let face = face_of(&read, handle);
+            assert_eq!(
+                (face.font, face.italic),
+                (TextFont::AsRead, true),
+                "{name} {handle:x}"
+            );
+            let object = id_of(&read, handle);
+            let (lines, edits) = drawn(&document);
+            let upright = TextEdit {
+                italic: false,
+                ..text_edit_of(&lines, &edits, object).unwrap()
+            };
+            assert_eq!(upright.font, TextFont::AsRead, "{name} {handle:x}");
+            let batch =
+                plan_underlay_text_edit(&document.current(), id, &lines, object, upright).unwrap();
+            document.apply_batch(&batch).unwrap();
+            let (lines, edits) = drawn(&document);
+            assert!(!face_of(&lines, handle).italic, "{name} {handle:x} drawn");
+            assert!(
+                !text_edit_of(&lines, &edits, object).unwrap().italic,
+                "{name} {handle:x} card"
+            );
+        }
+        let (_, edits) = drawn(&document);
+        let written = write_edited_dxf(
+            source.as_bytes(),
+            DxfImportOptions::new(None),
+            &read,
+            &edits,
+        )
+        .unwrap()
+        .dxf;
+        let again = read_dxf_underlay(&written, DxfImportOptions::new(None))
+            .unwrap()
+            .lines;
+        for handle in [0x30, 0x40] {
+            assert_eq!(
+                face_of(&again, handle),
+                TextFace {
+                    font: TextFont::AsRead,
+                    bold: false,
+                    italic: false
+                },
+                "{name} {handle:x} opened again"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_one_line_text_of_a_dxf_12_drawing_given_more_lines_is_refused() {
     let dxf_12 = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n\

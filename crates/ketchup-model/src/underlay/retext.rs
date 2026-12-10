@@ -24,6 +24,12 @@ pub enum TextFont {
     Technical,
 }
 
+/// The part of a text's font ([`super::LineStyle::font`]) telling that its drawing slants
+/// its letters: a TEXT's oblique angle (group 51), its style's (STYLE group 50) or an
+/// MTEXT's `\Q`, as Kečup writes an italic without an italic font. It is drawn italic
+/// (capability review 1488).
+pub const SLANTED: &str = "oblique";
+
 /// The face a text is drawn in: its font, whether bold and whether italic.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TextFace {
@@ -41,12 +47,17 @@ impl TextFace {
     #[must_use]
     pub fn of_font(font: &str) -> Self {
         let (style, switched) = font.split_once(';').unwrap_or((font, ""));
-        switched
+        let face = switched
             .split(';')
             .chain(std::iter::once(style))
             .flat_map(|part| part.split(','))
             .find_map(Self::of_name)
-            .unwrap_or(Self::AS_READ)
+            .unwrap_or(Self::AS_READ);
+        let slanted = font.split([';', ',']).any(|part| part.trim() == SLANTED);
+        Self {
+            italic: face.italic || slanted,
+            ..face
+        }
     }
 
     /// The face its drawing gives a text, upright and not bold.
@@ -150,13 +161,13 @@ impl TextEdit {
     }
 
     /// `text` with these letters, height, angle and face; its lines keep their spacing and
-    /// wrapping width per height. As read keeps the face its drawing gives it, made italic
-    /// if asked.
+    /// wrapping width per height. As read keeps the face its drawing gives it, italic or
+    /// upright as asked: its drawing is written leaning or not alike (capability review 1489).
     fn apply(&self, text: &mut UnderlayText) {
         let scale = self.height_mm / text.height_mm;
         text.face = if self.font == TextFont::AsRead {
             TextFace {
-                italic: text.face.italic || self.italic,
+                italic: self.italic,
                 ..text.face
             }
         } else {
