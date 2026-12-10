@@ -42,7 +42,12 @@
 //! (`UnderlayEdits::weighted_objects`, Peťo 2026-12-08 bod 6); 128 a linetype given to an
 //! object of an underlay's drawing (`UnderlayEdits::linetyped_objects`, `linetypes`, Peťo
 //! 2026-12-08 bod 7b); 129 a color or layer given to an object of an underlay's drawing
-//! (`UnderlayEdits::colored_objects`, `layered_objects`, Peťo 2026-12-08 bod 8). Older files have no generated ownership and need no
+//! (`UnderlayEdits::colored_objects`, `layered_objects`, Peťo 2026-12-08 bod 8); 130 a
+//! dimension drawn or edited in an underlay's drawing (`AddedObject::Dimension`,
+//! `Redimensioned`, `UnderlayEdits::redimensioned_objects`, Peťo 2026-12-08 bod 9); 131 a
+//! text of an underlay's drawing changed (`UnderlayEdits::retexted_objects`, Peťo
+//! 2026-12-08 bod 10); 132 a hatch of an underlay's drawing changed or drawn in a pattern
+//! (`UnderlayEdits::rehatched_objects`, Peťo 2026-12-08 bod 11). Older files have no generated ownership and need no
 //! conversion; they retain their original encoding and canonical digest. An older
 //! file has none, so it reads
 //! without a conversion, and a document without them is still written as 103 when
@@ -60,7 +65,7 @@ use crate::underlay::drawn::{AddedObject, DrawnShape};
 use std::collections::BTreeMap;
 
 /// The newest format number written after the magic.
-pub(super) const SNAPSHOT_FORMAT: u16 = 129;
+pub(super) const SNAPSHOT_FORMAT: u16 = 132;
 
 /// The oldest format this version writes. A snapshot is written in the oldest format
 /// that holds it ([`format_of`]), so Kečup 0.2.0, which reads 103, opens a document
@@ -69,8 +74,11 @@ pub(super) const SNAPSHOT_FORMAT: u16 = 129;
 /// 103 document with a `program.json`, for damage (review 2026-11-01 DOC-100).
 pub(super) const OLDEST_WRITTEN_FORMAT: u16 = 103;
 
-/// 129 with a color or layer given to an object of an underlay's drawing, which a Kečup that writes
-/// 128 would drop, else 128 with a linetype given to an object of an underlay's drawing,
+/// 132 with a hatch of an underlay's drawing changed, which a Kečup that writes 131 would
+/// drop, else 131 with a text of an underlay's drawing changed, which a Kečup that writes
+/// 130 would drop, else 130 with a dimension drawn or edited in an underlay's drawing, which a Kečup
+/// that writes 129 does not know, else 129 with a color or layer given to an object of an underlay's
+/// drawing, which a Kečup that writes 128 would drop, else 128 with a linetype given to an object of an underlay's drawing,
 /// which a Kečup that writes 127 would drop, else 127 with a lineweight given to an object of an underlay's
 /// drawing, which a Kečup that writes 126 would drop, else 126 with a group of objects of an underlay's drawing, which a
 /// Kečup that writes 125 would drop, else 125 with a polyline of an underlay's drawing whose corners were moved,
@@ -136,10 +144,37 @@ fn format_of(product: &ProductModel) -> u16 {
                 .iter()
                 .any(|added| matches!(added, AddedObject::Reshaped { .. }))
     };
-    if product.underlays.values().any(|underlay| {
+    let dimensioned = |edits: &crate::underlay::edits::UnderlayEdits| {
+        !edits.redimensioned_objects.is_empty()
+            || edits.added.iter().any(|added| {
+                matches!(
+                    added,
+                    AddedObject::Dimension { .. } | AddedObject::Redimensioned { .. }
+                )
+            })
+    };
+    if product
+        .underlays
+        .values()
+        .any(|underlay| !underlay.edits.rehatched_objects.is_empty())
+    {
+        SNAPSHOT_FORMAT
+    } else if product
+        .underlays
+        .values()
+        .any(|underlay| !underlay.edits.retexted_objects.is_empty())
+    {
+        131
+    } else if product
+        .underlays
+        .values()
+        .any(|underlay| dimensioned(&underlay.edits))
+    {
+        130
+    } else if product.underlays.values().any(|underlay| {
         !underlay.edits.colored_objects.is_empty() || !underlay.edits.layered_objects.is_empty()
     }) {
-        SNAPSHOT_FORMAT
+        129
     } else if product.underlays.values().any(|underlay| {
         !underlay.edits.linetyped_objects.is_empty() || !underlay.edits.linetypes.is_empty()
     }) {

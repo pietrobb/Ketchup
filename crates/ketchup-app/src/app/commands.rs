@@ -39,13 +39,19 @@ impl KetchupApp {
                         || self.picked_underlay_objects().is_some()
                 }
                 // With no drawing to draw into, drawing into one makes one.
-                AppCommand::DrawIntoUnderlay | AppCommand::TextIntoUnderlay
+                AppCommand::DrawIntoUnderlay
+                | AppCommand::TextIntoUnderlay
+                | AppCommand::DimensionIntoUnderlay
+                | AppCommand::AlignedDimensionIntoUnderlay
                     if !self.has_drawing_to_draw_into() =>
                 {
                     true
                 }
                 AppCommand::DrawIntoUnderlay
                 | AppCommand::TextIntoUnderlay
+                | AppCommand::DimensionIntoUnderlay
+                | AppCommand::AlignedDimensionIntoUnderlay
+                | AppCommand::HatchIntoUnderlay
                 | AppCommand::ExportUnderlayDxf
                 | AppCommand::ExportUnderlayDwg => {
                     self.gesture.underlay_draw.is_some() || self.selected_underlay().is_some()
@@ -303,8 +309,8 @@ impl KetchupApp {
                 self.status_key = "status-underlay-trim";
             } else if tool == ActiveTool::ExtendUnderlayLine {
                 self.status_key = "status-underlay-extend";
-            } else if tool == ActiveTool::UnderlayText {
-                self.begin_underlay_text();
+            } else if tool.annotates_underlay() {
+                self.begin_underlay_annotation(tool);
             } else if tool == ActiveTool::OffsetUnderlayLine {
                 self.gesture.underlay_offset = None;
                 self.status_key = "status-underlay-offset-line";
@@ -564,6 +570,9 @@ impl KetchupApp {
             | AppCommand::ExtendUnderlayLine
             | AppCommand::OffsetUnderlayLine
             | AppCommand::TextIntoUnderlay
+            | AppCommand::DimensionIntoUnderlay
+            | AppCommand::AlignedDimensionIntoUnderlay
+            | AppCommand::HatchIntoUnderlay
             | AppCommand::ExtrudeUnderlayArea
             | AppCommand::Orbit
             | AppCommand::Pan

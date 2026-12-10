@@ -1,7 +1,8 @@
 //! How the window looks, kept between starts in `display.txt` beside the
 //! user's other settings: the color scheme and how light the drawing area is
-//! in each one, whether Ortho is on and whether the lines of drawings are as wide as
-//! their weights. A value this window cannot read is left at
+//! in each one, whether Ortho is on, whether the lines of drawings are as wide as
+//! their weights, and the style new dimensions are drawn in. A value this window cannot
+//! read is left at
 //! its default, and a key it does not know kept.
 
 use crate::KetchupApp;
@@ -56,6 +57,7 @@ impl KetchupApp {
         );
         keyed.push((ORTHO, self.window.ortho.to_string()));
         keyed.push((LINEWEIGHTS, self.window.lineweights.to_string()));
+        keyed.extend(self.window.dimension.keyed());
         keyed
     }
 
@@ -87,6 +89,7 @@ impl KetchupApp {
         if let Some(lineweights) = kept_flag(&file, LINEWEIGHTS) {
             self.window.lineweights = lineweights;
         }
+        self.window.dimension.read_from(&file);
         self.window.display_saving.kept = self.display_keyed();
         self.window.display_settings = Some(file);
     }

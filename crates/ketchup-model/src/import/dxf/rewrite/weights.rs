@@ -34,6 +34,8 @@ impl Drawing<'_> {
             .chain(edits.linetyped_objects.keys())
             .chain(edits.colored_objects.keys())
             .chain(edits.layered_objects.keys())
+            .chain(edits.retexted_objects.keys())
+            .chain(edits.rehatched_objects.keys())
             .filter(|id| **id < read_count && !edits.removed_objects.contains(id))
             .copied()
             .collect::<BTreeSet<_>>();
@@ -54,7 +56,8 @@ impl Drawing<'_> {
     }
 
     /// `entity`, the records of object `object` as written, with the lineweight, linetype,
-    /// color and layer (group 8, which every entity has) `edits` give it, if any.
+    /// color, layer (group 8, which every entity has), text ([`super::retext`]) and hatch
+    /// ([`super::rehatch`]) `edits` give it, if any.
     pub(super) fn styled(
         &self,
         object: u32,
@@ -74,8 +77,16 @@ impl Drawing<'_> {
             Some(layer) => self.with_group(&entity, 8, &self.name(layer), &[])?,
             None => entity,
         };
-        match edits.linetyped_objects.get(&object) {
-            Some(linetype) => self.linetyped(object, &entity, linetype, edits, frame),
+        let entity = match edits.linetyped_objects.get(&object) {
+            Some(linetype) => self.linetyped(object, &entity, linetype, edits, frame)?,
+            None => entity,
+        };
+        let entity = match edits.retexted_objects.get(&object) {
+            Some(edit) => self.retexted(object, &entity, edit, frame)?,
+            None => entity,
+        };
+        match edits.rehatched_objects.get(&object) {
+            Some(hatch) => self.rehatched(object, &entity, hatch, frame),
             None => Ok(entity),
         }
     }
@@ -115,7 +126,7 @@ impl Drawing<'_> {
 }
 
 /// `entity` without the group `code` of its first record, if it has one.
-fn without_group(entity: &[u8], code: i32) -> Result<Vec<u8>, EditedDxfError> {
+pub(super) fn without_group(entity: &[u8], code: i32) -> Result<Vec<u8>, EditedDxfError> {
     let pairs = pairs(entity)?;
     let record_end = (pairs.iter().skip(1))
         .position(|pair| pair.code == 0)

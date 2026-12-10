@@ -1,0 +1,359 @@
+//! The texts changed in Kečup ([`UnderlayEdits::retexted_objects`], Peťo 2026-12-08 bod 10)
+//! written into their entities, kept or added: a TEXT's letters (1), height (40) and angle
+//! (50), an MTEXT's (1 and its pieces 3, 40, and 50 or its direction 11). A TEXT given more
+//! lines than one is written as an MTEXT, which a DXF 12 drawing has not.
+//!
+//! The font is a text style (7) named for it, written into the drawing's STYLE table where
+//! it has none: Arial and Times New Roman in their TrueType files, bold and italic each in
+//! its own, ISO 3098 as AutoCAD's `isocp.shx`, bold `isoct.shx`. An italic text in ISO 3098
+//! or in the font its drawing gives it leans 15° (51 of a TEXT, `\Q15;` of an MTEXT).
+
+use std::ops::Range;
+
+use super::linetypes::TableRecords;
+use super::{Drawing, DxfEditRefusal, EditedDxfError, Frame, Pair, number, pairs, take_handle};
+use crate::underlay::edits::UnderlayEdits;
+use crate::underlay::retext::{TextEdit, TextFont};
+
+/// How far an italic text without an italic font of its own leans, in degrees.
+const LEAN_DEG: &str = "15";
+
+/// The text style `edit` is written in, its name and font file; `None` for the one its
+/// drawing gives it. The names are of letters and `_` alone, as DXF 12 takes them.
+fn style_of(edit: &TextEdit) -> Option<(&'static str, &'static str)> {
+    Some(match (edit.font, edit.bold, edit.italic) {
+        (TextFont::AsRead, ..) => return None,
+        (TextFont::Sans, false, false) => ("KECUP_ARIAL", "arial.ttf"),
+        (TextFont::Sans, true, false) => ("KECUP_ARIAL_BOLD", "arialbd.ttf"),
+        (TextFont::Sans, false, true) => ("KECUP_ARIAL_ITALIC", "ariali.ttf"),
+        (TextFont::Sans, true, true) => ("KECUP_ARIAL_BOLD_ITALIC", "arialbi.ttf"),
+        (TextFont::Serif, false, false) => ("KECUP_TIMES", "times.ttf"),
+        (TextFont::Serif, true, false) => ("KECUP_TIMES_BOLD", "timesbd.ttf"),
+        (TextFont::Serif, false, true) => ("KECUP_TIMES_ITALIC", "timesi.ttf"),
+        (TextFont::Serif, true, true) => ("KECUP_TIMES_BOLD_ITALIC", "timesbi.ttf"),
+        (TextFont::Technical, false, _) => ("KECUP_ISO3098", "isocp.shx"),
+        (TextFont::Technical, true, _) => ("KECUP_ISO3098_BOLD", "isoct.shx"),
+    })
+}
+
+/// Whether `edit` is italic in a font without an italic file of its own, so leans.
+fn leans(edit: &TextEdit) -> bool {
+    edit.italic && matches!(edit.font, TextFont::AsRead | TextFont::Technical)
+}
+
+/// The pairs of the first record of `pairs`.
+fn first_record(pairs: &[Pair]) -> &[Pair] {
+    let end = (pairs.iter().skip(1))
+        .position(|pair| pair.code == 0)
+        .map_or(pairs.len(), |at| at + 1);
+    &pairs[..end]
+}
+
+/// `entity` with the value of group `code` of its first record `value`: set where it has
+/// the group, else put after the last of the groups `after` it has, or at its end.
+fn with_set(
+    entity: &[u8],
+    eol: &[u8],
+    code: i32,
+    value: &[u8],
+    after: &[i32],
+) -> Result<Vec<u8>, EditedDxfError> {
+    let pairs = pairs(entity)?;
+    let record = first_record(&pairs);
+    let mut out = Vec::with_capacity(entity.len() + value.len() + 8);
+    if let Some(own) = record.iter().find(|pair| pair.code == code) {
+        out.extend_from_slice(&entity[..own.value().start]);
+        out.extend_from_slice(value);
+        out.extend_from_slice(eol);
+        out.extend_from_slice(&entity[own.end()..]);
+        return Ok(out);
+    }
+    let at = (record.iter())
+        .rposition(|pair| after.contains(&pair.code))
+        .map_or_else(|| record.last().map_or(0, Pair::end), |at| record[at].end());
+    out.extend_from_slice(&entity[..at]);
+    out.extend_from_slice(format!("{code:>3}").as_bytes());
+    out.extend_from_slice(eol);
+    out.extend_from_slice(value);
+    out.extend_from_slice(eol);
+    out.extend_from_slice(&entity[at..]);
+    Ok(out)
+}
+
+/// `entity` without the groups `codes` of its first record.
+fn without(entity: &[u8], codes: &[i32]) -> Result<Vec<u8>, EditedDxfError> {
+    let pairs = pairs(entity)?;
+    let mut out = Vec::with_capacity(entity.len());
+    let mut copied = 0;
+    for pair in first_record(&pairs)
+        .iter()
+        .filter(|pair| codes.contains(&pair.code))
+    {
+        out.extend_from_slice(&entity[copied..pair.start()]);
+        copied = pair.end();
+    }
+    out.extend_from_slice(&entity[copied..]);
+    Ok(out)
+}
+
+/// The value of the first group `code` of `record`, read as a `T`.
+fn value_of<T: std::str::FromStr>(entity: &[u8], record: &[Pair], code: i32) -> Option<T> {
+    let pair = record.iter().find(|pair| pair.code == code)?;
+    std::str::from_utf8(entity[pair.value()].trim_ascii())
+        .ok()
+        .and_then(|text| text.parse().ok())
+}
+
+/// The value of the first group `code` of `record`, a finite number.
+fn number_of(entity: &[u8], record: &[Pair], code: i32) -> Option<f64> {
+    value_of::<f64>(entity, record, code).filter(|value| value.is_finite())
+}
+
+impl Drawing<'_> {
+    /// `entity`, the records of text object `object` as written, as `edit` makes it.
+    pub(super) fn retexted(
+        &self,
+        object: u32,
+        entity: &[u8],
+        edit: &TextEdit,
+        frame: &Frame,
+    ) -> Result<Vec<u8>, EditedDxfError> {
+        let pairs = pairs(entity)?;
+        let kind = pairs
+            .first()
+            .map_or(&b""[..], |pair| entity[pair.value()].trim_ascii());
+        let height = number(edit.height_mm / frame.mm_per_unit);
+        if kind.eq_ignore_ascii_case(b"MTEXT") {
+            self.retexted_mtext(entity, edit, &height)
+        } else if !kind.eq_ignore_ascii_case(b"TEXT") {
+            Err(DxfEditRefusal::NotMappable {
+                object,
+                kind: String::from_utf8_lossy(kind).into_owned(),
+            }
+            .into())
+        } else if !edit.text.contains('\n') {
+            self.retexted_text(entity, edit, &height)
+        } else if self.subclassed {
+            self.text_as_mtext(entity, edit, &height)
+        } else {
+            Err(DxfEditRefusal::TextLinesInDxf12 { object }.into())
+        }
+    }
+
+    /// A TEXT `entity` given the one line of `edit`, `height` high.
+    fn retexted_text(
+        &self,
+        entity: &[u8],
+        edit: &TextEdit,
+        height: &str,
+    ) -> Result<Vec<u8>, EditedDxfError> {
+        let eol = self.eol;
+        let pairs = pairs(entity)?;
+        // Seen from below (extrusion −Z) its angle is measured the other way.
+        let mirrored = number_of(entity, first_record(&pairs), 230).is_some_and(|z| z < 0.0);
+        let rotation = if mirrored {
+            180.0 - edit.rotation_deg
+        } else {
+            edit.rotation_deg
+        };
+        let out = with_set(entity, eol, 1, &self.text(&edit.text), &[40])?;
+        let out = with_set(&out, eol, 40, height.as_bytes(), &[30, 20, 10])?;
+        let rotation = number(rotation.rem_euclid(360.0));
+        let out = with_set(&out, eol, 50, rotation.as_bytes(), &[1, 40])?;
+        let out = if leans(edit) {
+            with_set(&out, eol, 51, LEAN_DEG.as_bytes(), &[41, 50, 1])?
+        } else {
+            without(&out, &[51])?
+        };
+        match style_of(edit) {
+            Some((name, _)) => with_set(&out, eol, 7, &self.name(name), &[51, 41, 50, 1]),
+            None => Ok(out),
+        }
+    }
+
+    /// An MTEXT `entity` given the lines of `edit`, `height` high. What its letters were set
+    /// in otherwise than its style (its format codes) goes with them; the width and height
+    /// it measured (42, 43) are its old letters', so they go too.
+    fn retexted_mtext(
+        &self,
+        entity: &[u8],
+        edit: &TextEdit,
+        height: &str,
+    ) -> Result<Vec<u8>, EditedDxfError> {
+        let eol = self.eol;
+        let out = without(entity, &[3, 42, 43])?;
+        let out = with_set(&out, eol, 1, &self.mtext_of(edit), &[72, 71, 41, 40])?;
+        let out = with_set(&out, eol, 40, height.as_bytes(), &[30, 20, 10])?;
+        let pairs = pairs(&out)?;
+        let directed = first_record(&pairs).iter().any(|pair| pair.code == 11);
+        let (sin, cos) = edit.rotation_deg.to_radians().sin_cos();
+        let out = if directed {
+            let out = with_set(&out, eol, 11, number(cos).as_bytes(), &[])?;
+            let out = with_set(&out, eol, 21, number(sin).as_bytes(), &[11])?;
+            with_set(&out, eol, 31, b"0", &[21])?
+        } else {
+            out
+        };
+        let rotation = number(edit.rotation_deg.rem_euclid(360.0));
+        // Its direction decides; an angle it has besides is set alike.
+        let angled = first_record(&pairs).iter().any(|pair| pair.code == 50);
+        let out = if angled || !directed {
+            with_set(&out, eol, 50, rotation.as_bytes(), &[7, 1])?
+        } else {
+            out
+        };
+        match style_of(edit) {
+            Some((name, _)) => with_set(&out, eol, 7, &self.name(name), &[1]),
+            None => Ok(out),
+        }
+    }
+
+    /// The text of an MTEXT of `edit`'s lines, leaning where it [`leans`].
+    fn mtext_of(&self, edit: &TextEdit) -> Vec<u8> {
+        let mut letters = if leans(edit) {
+            format!("\\Q{LEAN_DEG};").into_bytes()
+        } else {
+            Vec::new()
+        };
+        letters.extend(self.mtext(&edit.text));
+        letters
+    }
+
+    /// The TEXT `entity` as an MTEXT of the lines of `edit`, `height` high, at the point and
+    /// alignment of the TEXT, in the world (an MTEXT lies in its plane): its handle, owner,
+    /// entity groups and extended data kept, and its style where `edit` keeps the font.
+    fn text_as_mtext(
+        &self,
+        entity: &[u8],
+        edit: &TextEdit,
+        height: &str,
+    ) -> Result<Vec<u8>, EditedDxfError> {
+        let pairs = pairs(entity)?;
+        let record = first_record(&pairs);
+        let [horizontal, vertical] =
+            [72, 73].map(|code| value_of::<i64>(entity, record, code).unwrap_or(0));
+        // Aligned or fit, it starts at its first point; else its second places it.
+        let left = horizontal == 0 && vertical == 0 || matches!(horizontal, 3 | 5);
+        let point = if left { 10 } else { 11 };
+        let coordinate = |code| number_of(entity, record, code).unwrap_or(0.0);
+        let mut at = [point, point + 10, point + 20].map(coordinate);
+        if number_of(entity, record, 230).is_some_and(|z| z < 0.0) {
+            at = [-at[0], at[1], -at[2]];
+        }
+        // Rows top, middle, bottom by columns left, center, right; on the baseline, as
+        // Kečup draws more lines than one there, its last line stands on it.
+        let row = match (horizontal, vertical) {
+            (4, _) | (_, 2) => 1,
+            (_, 3) => 0,
+            _ => 2,
+        };
+        let column = match horizontal {
+            1 | 4 => 1,
+            2 => 2,
+            _ => 0,
+        };
+        // The head: up to its AcDbText groups (or its first point); the tail: its extended
+        // data.
+        let body = (record.iter().enumerate())
+            .filter(|(_, pair)| pair.code == 100)
+            .nth(1)
+            .map(|(at, _)| at)
+            .or_else(|| record.iter().position(|pair| pair.code == 10))
+            .unwrap_or(record.len());
+        let tail = (record.iter())
+            .position(|pair| pair.code == 1001)
+            .unwrap_or(record.len());
+        let mut out = Vec::with_capacity(entity.len() + edit.text.len() + 64);
+        self.push_pair(&mut out, 0, b"MTEXT");
+        let span = |range: Range<usize>| match (record.get(range.start), range.end.checked_sub(1)) {
+            (Some(first), Some(last)) if range.start < range.end => {
+                &entity[first.start()..record[last].end()]
+            }
+            _ => &[][..],
+        };
+        out.extend_from_slice(span(1..body));
+        self.push_pair(&mut out, 100, b"AcDbMText");
+        for (code, value) in [10, 20, 30].into_iter().zip(at) {
+            self.push_pair(&mut out, code, number(value).as_bytes());
+        }
+        self.push_pair(&mut out, 40, height.as_bytes());
+        self.push_pair(&mut out, 71, (row * 3 + column + 1).to_string().as_bytes());
+        self.push_pair(&mut out, 72, b"1");
+        self.push_pair(&mut out, 1, &self.mtext_of(edit));
+        let style = match style_of(edit) {
+            Some((name, _)) => Some(self.name(name)),
+            None => (record.iter().find(|pair| pair.code == 7))
+                .map(|pair| entity[pair.value()].to_vec()),
+        };
+        if let Some(style) = style {
+            self.push_pair(&mut out, 7, &style);
+        }
+        let rotation = number(edit.rotation_deg.rem_euclid(360.0));
+        self.push_pair(&mut out, 50, rotation.as_bytes());
+        out.extend_from_slice(span(tail..record.len()));
+        let record_end = record.last().map_or(0, Pair::end);
+        out.extend_from_slice(&entity[record_end..]);
+        Ok(out)
+    }
+
+    /// The STYLE records of the fonts the texts of `edits` still there are given that the
+    /// drawing has no style of ([`style_of`]), each in its TrueType or shape file.
+    pub(super) fn text_styles_written(
+        &self,
+        edits: &UnderlayEdits,
+        handles: &mut Option<u64>,
+    ) -> Option<TableRecords> {
+        let mut styles = (edits.retexted_objects.iter())
+            .filter(|(id, _)| !edits.removed_objects.contains(id))
+            .filter_map(|(_, edit)| style_of(edit))
+            .filter(|(name, _)| !self.text_styles.contains(*name))
+            .collect::<Vec<_>>();
+        styles.sort_unstable();
+        styles.dedup();
+        if styles.is_empty() {
+            return None;
+        }
+        let table = self.text_style_table.as_ref();
+        self.table_records(
+            b"STYLE",
+            table,
+            styles.len(),
+            handles,
+            |out, owner, handles| {
+                for (name, file) in styles {
+                    self.text_style_record(out, name, file, owner, handles);
+                }
+            },
+        )
+    }
+
+    /// Writes the STYLE record named `name` of font file `file` to `out`, owned by the table
+    /// of handle `owner`: of no fixed height, its letters as wide as the font draws them.
+    fn text_style_record(
+        &self,
+        out: &mut Vec<u8>,
+        name: &str,
+        file: &str,
+        owner: Option<&[u8]>,
+        handles: &mut Option<u64>,
+    ) {
+        self.push_pair(out, 0, b"STYLE");
+        if let Some(handle) = take_handle(handles) {
+            self.push_pair(out, 5, format!("{handle:X}").as_bytes());
+        }
+        if self.subclassed {
+            if let Some(owner) = owner {
+                self.push_pair(out, 330, owner);
+            }
+            self.push_pair(out, 100, b"AcDbSymbolTableRecord");
+            self.push_pair(out, 100, b"AcDbTextStyleTableRecord");
+        }
+        self.push_pair(out, 2, &self.name(name));
+        for (code, value) in [(70, "0"), (40, "0"), (41, "1"), (50, "0"), (71, "0")] {
+            self.push_pair(out, code, value.as_bytes());
+        }
+        self.push_pair(out, 42, b"2.5");
+        self.push_pair(out, 3, file.as_bytes());
+        self.push_pair(out, 4, b"");
+    }
+}

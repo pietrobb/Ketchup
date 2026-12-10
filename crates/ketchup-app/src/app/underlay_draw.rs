@@ -37,6 +37,9 @@ impl KetchupApp {
                 | ActiveTool::Circle
                 | ActiveTool::Arc
                 | ActiveTool::UnderlayText
+                | ActiveTool::UnderlayDimension
+                | ActiveTool::UnderlayAlignedDimension
+                | ActiveTool::UnderlayHatch
         ) {
             self.dispatch_command(AppCommand::Line);
         }
@@ -45,7 +48,7 @@ impl KetchupApp {
 
     /// Drawing into the selected drawing on, on the layer it starts on, or, in a document
     /// with no drawing to draw into, into an empty one made for it; says so.
-    fn start_underlay_draw(&mut self) -> bool {
+    pub(super) fn start_underlay_draw(&mut self) -> bool {
         let mut made = None;
         let underlay = match self.selected_underlay() {
             Some(underlay) => underlay,

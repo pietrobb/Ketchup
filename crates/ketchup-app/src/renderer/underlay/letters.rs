@@ -83,7 +83,7 @@ pub(super) enum CellView {
 /// A letter while the cells are made.
 struct Placed {
     cell: usize,
-    glyph: u16,
+    glyph: text::Glyph,
     instance: LetterInstance,
     bounds: [[f64; 2]; 2],
     letter_mm: f64,
@@ -93,8 +93,7 @@ impl Letters {
     /// The letters of every layer's texts. The outline vertices each layer's letters draw
     /// are added to its count in `layer_vertices`.
     pub(super) fn new(lines: &UnderlayLines, layer_vertices: &mut [u64]) -> Self {
-        let cap_units = text::cap_units();
-        let mut glyphs = BTreeMap::<u16, (Vec<[f32; 2]>, [[f64; 2]; 2])>::new();
+        let mut glyphs = BTreeMap::<text::Glyph, (Vec<[f32; 2]>, [[f64; 2]; 2])>::new();
         let mut placed = Vec::new();
         for (index, layer) in lines.layers().iter().enumerate() {
             for text in layer.texts() {
@@ -129,7 +128,7 @@ impl Letters {
                             style: text.style,
                         },
                         bounds: bounds_of(corners.into_iter()),
-                        letter_mm: letter.y_axis[0].hypot(letter.y_axis[1]) * cap_units,
+                        letter_mm: letter.y_axis[0].hypot(letter.y_axis[1]) * letter.cap_units,
                     });
                 });
             }
@@ -156,7 +155,7 @@ impl Letters {
         }
         placed.sort_unstable_by_key(|letter| (letter.cell, letter.glyph));
         let mut letters = Self::default();
-        let mut outline_vertices = BTreeMap::<u16, Range<u32>>::new();
+        let mut outline_vertices = BTreeMap::<text::Glyph, Range<u32>>::new();
         for cell in placed.chunk_by(|left, right| left.cell == right.cell) {
             let first_instance = vertex_index(letters.instances.len());
             let first_run = letters.runs.len();

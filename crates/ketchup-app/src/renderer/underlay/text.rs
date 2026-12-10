@@ -1,20 +1,34 @@
-//! Underlay texts as lines: every letter in egui's own font, laid out at the text's anchor,
-//! height, rotation and alignment in the XY plane. A glyph's outline is made once, in font
-//! units; each letter only says where it stands and how large and turned it is, so many
-//! texts cost little memory. They are not underlay lines, so nothing snaps to them.
+//! Underlay texts as lines: every letter in the face its text is drawn in, laid out at the
+//! text's anchor, height, rotation and alignment in the XY plane. A glyph's outline is made
+//! once, in font units; each letter only says where it stands and how large and turned it
+//! is, so many texts cost little memory. They are not underlay lines, so nothing snaps to
+//! them.
+//!
+//! A text whose drawing sets it in Arial or Times New Roman (its style's font or one its
+//! MTEXT switches to), or one changed so in Kečup, bold or italic (Peťo 2026-12-08, bod 10;
+//! capability review 1462), is drawn in that face as
+//! the system has it (Arial and Times New Roman on Windows and macOS, Liberation Sans and
+//! Serif on Linux); a face the system lacks falls back to the family's regular, then to
+//! egui's font. Any other font of a drawing is drawn in egui's own font. Italic without an
+//! italic face is the upright one slanted; the ISO 3098 technical lettering, bundled by no
+//! system, is egui's font until Kečup brings one.
 
 use ab_glyph::{Font as _, FontArc, GlyphId, OutlineCurve};
 use eframe::egui::{FontDefinitions, FontFamily};
 use ketchup_geometry::linalg::{cross2, sub2};
+use ketchup_model::underlay::retext::{TextFace, TextFont};
 use ketchup_model::underlay::text::{TextFit, TextHorizontal, TextVertical, UnderlayText};
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 /// Straight pieces a quadratic letter curve is drawn with, and a cubic one.
 const QUAD_PIECES: u16 = 3;
 const CUBIC_PIECES: u16 = 4;
+/// How far an italic drawn by slanting leans: the tangent of 12°, AutoCAD's usual oblique.
+const SLANT: f64 = 0.212_556_56;
 
-/// The font texts are drawn in, with the heights its letters are measured by.
-struct TextFont {
+/// A font texts are drawn in, with the heights its letters are measured by.
+struct Face {
     font: FontArc,
     /// The height of a capital letter, in font units: a text's height is this high.
     cap_units: f64,
@@ -22,8 +36,26 @@ struct TextFont {
     descent_units: f64,
 }
 
-fn text_font() -> &'static TextFont {
-    static FONT: OnceLock<TextFont> = OnceLock::new();
+impl Face {
+    fn new(font: FontArc) -> Self {
+        let cap_units =
+            font.outline(font.glyph_id('H'))
+                .map_or(f64::from(font.ascent_unscaled()), |outline| {
+                    // ab_glyph's outline bounds are flipped in y; the curves are y-up.
+                    f64::from(outline.bounds.min.y.max(outline.bounds.max.y))
+                });
+        let descent_units = f64::from(-font.descent_unscaled());
+        Self {
+            font,
+            cap_units,
+            descent_units,
+        }
+    }
+}
+
+/// egui's own font, face 0 of [`face`].
+fn egui_face() -> &'static Face {
+    static FONT: OnceLock<Face> = OnceLock::new();
     FONT.get_or_init(|| {
         let definitions = FontDefinitions::default();
         let data = definitions
@@ -32,42 +64,115 @@ fn text_font() -> &'static TextFont {
             .and_then(|names| names.first())
             .and_then(|name| definitions.font_data.get(name))
             .expect("egui's default fonts have a proportional font");
-        let font = FontArc::try_from_vec(data.font.to_vec()).expect("egui's own font parses");
-        let cap_units =
-            font.outline(font.glyph_id('H'))
-                .map_or(f64::from(font.ascent_unscaled()), |outline| {
-                    // ab_glyph's outline bounds are flipped in y; the curves are y-up.
-                    f64::from(outline.bounds.min.y.max(outline.bounds.max.y))
-                });
-        let descent_units = f64::from(-font.descent_unscaled());
-        TextFont {
-            font,
-            cap_units,
-            descent_units,
-        }
+        Face::new(FontArc::try_from_vec(data.font.to_vec()).expect("egui's own font parses"))
     })
+}
+
+/// Faces 1 to 8 of [`face`]: Sans and Serif, each regular, bold, italic and bold italic,
+/// `None` where the system has no such font.
+fn system_faces() -> &'static [Option<Face>; 8] {
+    static FACES: OnceLock<[Option<Face>; 8]> = OnceLock::new();
+    FACES.get_or_init(|| {
+        std::array::from_fn(|at| {
+            system_font_paths(at / 4, at % 4)
+                .into_iter()
+                .filter(|path| path.is_file())
+                .find_map(|path| std::fs::read(path).ok())
+                .and_then(|bytes| FontArc::try_from_vec(bytes).ok())
+                .map(Face::new)
+        })
+    })
+}
+
+/// Where the system keeps family `family` (0 Sans, 1 Serif) in style `style` (0 regular,
+/// 1 bold, 2 italic, 3 bold italic): Windows, macOS, then Linux's Liberation fonts.
+fn system_font_paths(family: usize, style: usize) -> Vec<PathBuf> {
+    const WINDOWS: [[&str; 4]; 2] = [
+        ["arial.ttf", "arialbd.ttf", "ariali.ttf", "arialbi.ttf"],
+        ["times.ttf", "timesbd.ttf", "timesi.ttf", "timesbi.ttf"],
+    ];
+    const MAC: [&str; 2] = ["Arial", "Times New Roman"];
+    const MAC_STYLES: [&str; 4] = ["", " Bold", " Italic", " Bold Italic"];
+    const LINUX: [&str; 2] = ["LiberationSans", "LiberationSerif"];
+    const LINUX_STYLES: [&str; 4] = ["Regular", "Bold", "Italic", "BoldItalic"];
+    let windows =
+        std::env::var_os("WINDIR").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+    let linux = format!("{}-{}.ttf", LINUX[family], LINUX_STYLES[style]);
+    vec![
+        windows.join("Fonts").join(WINDOWS[family][style]),
+        PathBuf::from(format!(
+            "/System/Library/Fonts/Supplemental/{}{}.ttf",
+            MAC[family], MAC_STYLES[style]
+        )),
+        PathBuf::from("/usr/share/fonts/truetype/liberation").join(&linux),
+        PathBuf::from("/usr/share/fonts/liberation").join(&linux),
+    ]
+}
+
+/// The face (0 egui's font, 1 + 4 × family + style a system one) `face` is drawn in, and
+/// whether it is to be slanted: the face itself, else the upright one of its weight
+/// slanted, else the family's regular, else egui's font.
+fn face_index(face: TextFace) -> (u8, bool) {
+    let family: u8 = match face.font {
+        TextFont::Sans => 0,
+        TextFont::Serif => 1,
+        TextFont::AsRead | TextFont::Technical => return (0, face.italic),
+    };
+    let bold = u8::from(face.bold);
+    let faces = system_faces();
+    let has = |style: u8| faces[usize::from(family * 4 + style)].is_some();
+    let at = |style: u8| 1 + family * 4 + style;
+    let style = bold + 2 * u8::from(face.italic);
+    if has(style) {
+        (at(style), false)
+    } else if has(bold) {
+        (at(bold), face.italic)
+    } else if has(0) {
+        (at(0), face.italic)
+    } else {
+        (0, face.italic)
+    }
+}
+
+/// Whether `face` is drawn in a font of the system's, not slanted egui's.
+#[cfg(test)]
+pub(crate) fn has_system_face(face: TextFace) -> bool {
+    face_index(face).0 != 0
+}
+
+/// Face `index` of [`face_index`], egui's font where the system lacks it.
+fn face(index: u8) -> &'static Face {
+    usize::from(index)
+        .checked_sub(1)
+        .and_then(|at| system_faces().get(at)?.as_ref())
+        .unwrap_or_else(egui_face)
+}
+
+/// A glyph of one of the faces texts are drawn in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Glyph {
+    pub face: u8,
+    pub id: u16,
 }
 
 /// One letter of a text where the drawing puts it: its glyph's outline, in font units, is
 /// drawn from `origin_mm` along `x_axis` and `y_axis`, in millimetres per font unit;
-/// `advance` font units along `x_axis` is where the next letter starts.
+/// `advance` font units along `x_axis` is where the next letter starts, and its capitals
+/// are `cap_units` along `y_axis` high.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PlacedLetter {
-    pub glyph: u16,
+    pub glyph: Glyph,
     pub origin_mm: [f64; 2],
     pub x_axis: [f64; 2],
     pub y_axis: [f64; 2],
     pub advance: f64,
-}
-
-/// The height of a capital letter in font units: a letter is this many `y_axis` high.
-pub(super) fn cap_units() -> f64 {
-    text_font().cap_units
+    pub cap_units: f64,
 }
 
 /// Every letter of `text`, spaces too, in reading order.
 pub(super) fn lay_out(text: &UnderlayText, letter: &mut impl FnMut(PlacedLetter)) {
-    let font = text_font();
+    let (face_at, slanted) = face_index(text.face);
+    let font = face(face_at);
     let mut height_scale = text.height_mm / font.cap_units;
     let mut width_scale = height_scale * text.width_factor;
     let first_line = text.text.lines().next().unwrap_or_default();
@@ -102,7 +207,12 @@ pub(super) fn lay_out(text: &UnderlayText, letter: &mut impl FnMut(PlacedLetter)
         ]
     };
     let x_axis = [width_scale * cos, width_scale * sin];
-    let y_axis = [-height_scale * sin, height_scale * cos];
+    let mut y_axis = [-height_scale * sin, height_scale * cos];
+    if slanted {
+        // Each point leans forward by SLANT of its height above the baseline.
+        y_axis =
+            [0, 1].map(|axis| y_axis[axis] + x_axis[axis] * SLANT * height_scale / width_scale);
+    }
     let mut baseline = first_baseline;
     for line in &lines {
         let width_mm = line_units(&font.font, line) * width_scale;
@@ -120,11 +230,15 @@ pub(super) fn lay_out(text: &UnderlayText, letter: &mut impl FnMut(PlacedLetter)
             }
             let advance = f64::from(font.font.h_advance_unscaled(glyph));
             letter(PlacedLetter {
-                glyph: glyph.0,
+                glyph: Glyph {
+                    face: face_at,
+                    id: glyph.0,
+                },
                 origin_mm: place([pen, baseline]),
                 x_axis,
                 y_axis,
                 advance,
+                cap_units: font.cap_units,
             });
             pen += advance * width_scale;
             previous = Some(glyph);
@@ -136,7 +250,7 @@ pub(super) fn lay_out(text: &UnderlayText, letter: &mut impl FnMut(PlacedLetter)
 /// The cell of each of its letters, spaces too, from the bottom of the descenders to the
 /// top of the capitals, laid out as it is drawn: the corners of each in turn around.
 pub(crate) fn cells(text: &UnderlayText) -> Vec<[[f64; 2]; 4]> {
-    let font = text_font();
+    let font = face(face_index(text.face).0);
     let below = -font.descent_units / font.cap_units;
     let mut cells = Vec::new();
     lay_out(text, &mut |letter| {
@@ -162,7 +276,7 @@ pub(crate) fn cells(text: &UnderlayText) -> Vec<[[f64; 2]; 4]> {
 /// Whether `point_mm` lies in the cell of one of its letters, spaces too, from the bottom
 /// of the descenders to the top of the capitals, laid out as it is drawn.
 pub(crate) fn holds(text: &UnderlayText, point_mm: [f64; 2]) -> bool {
-    let font = text_font();
+    let font = face(face_index(text.face).0);
     let below = -font.descent_units / font.cap_units;
     let mut found = false;
     lay_out(text, &mut |letter| {
@@ -193,11 +307,12 @@ pub(crate) fn holds(text: &UnderlayText, point_mm: [f64; 2]) -> bool {
 pub(crate) fn letter_centres(text: &UnderlayText) -> Vec<[f64; 2]> {
     let mut points = Vec::new();
     lay_out(text, &mut |letter| {
-        if text_font().font.outline(GlyphId(letter.glyph)).is_some() {
+        let glyph = letter.glyph;
+        if face(glyph.face).font.outline(GlyphId(glyph.id)).is_some() {
             points.push([0, 1].map(|axis| {
                 letter.origin_mm[axis]
                     + letter.x_axis[axis] * letter.advance / 2.0
-                    + letter.y_axis[axis] * cap_units() / 2.0
+                    + letter.y_axis[axis] * letter.cap_units / 2.0
             }));
         }
     });
@@ -206,9 +321,9 @@ pub(crate) fn letter_centres(text: &UnderlayText) -> Vec<[f64; 2]> {
 
 /// The outline of a glyph in font units, two points per straight piece; empty for one
 /// that draws nothing, such as a space.
-pub(super) fn glyph_outline(glyph: u16) -> Vec<[f32; 2]> {
+pub(super) fn glyph_outline(glyph: Glyph) -> Vec<[f32; 2]> {
     let mut points = Vec::new();
-    if let Some(outline) = text_font().font.outline(GlyphId(glyph)) {
+    if let Some(outline) = face(glyph.face).font.outline(GlyphId(glyph.id)) {
         for curve in &outline.curves {
             push_curve(curve, &mut points);
         }
@@ -378,6 +493,85 @@ mod tests {
             high[0] - low[0] > 80.0 && high[0] <= 100.01,
             "{low:?} {high:?}"
         );
+    }
+
+    #[test]
+    fn a_face_changed_in_ketchup_draws_other_letters_and_an_italic_leans() {
+        let upright = UnderlayText::new("H", [0.0, 0.0], 10.0);
+        let mut technical = upright.clone();
+        // ISO 3098 lettering, which no system brings: egui's font, slanted when italic.
+        technical.face = TextFace {
+            font: TextFont::Technical,
+            bold: false,
+            italic: true,
+        };
+        let [low, high] = drawn(&upright);
+        let [slanted_low, slanted_high] = drawn(&technical);
+        assert!((slanted_high[1] - high[1]).abs() < 0.01);
+        let lean = (slanted_high[0] - high[0]) - (slanted_low[0] - low[0]);
+        assert!((lean - 10.0 * SLANT).abs() < 0.3, "{lean}");
+
+        // Arial and Times New Roman are their own faces where the system has them.
+        for font in [TextFont::Sans, TextFont::Serif] {
+            for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+                let face = TextFace { font, bold, italic };
+                let mut text = upright.clone();
+                text.face = face;
+                let mut glyphs = Vec::new();
+                lay_out(&text, &mut |letter| glyphs.push(letter.glyph));
+                let [glyph] = glyphs[..] else {
+                    panic!("one letter")
+                };
+                assert_eq!(glyph.face != 0, has_system_face(face));
+                // As high as the text whatever the face.
+                let [_, high] = drawn(&text);
+                assert!((high[1] - 10.0).abs() < 0.05, "{face:?} {high:?}");
+            }
+        }
+        #[cfg(windows)]
+        {
+            let face = |font, bold, italic| face_index(TextFace { font, bold, italic });
+            assert_eq!(face(TextFont::Sans, false, false), (1, false));
+            assert_eq!(face(TextFont::Serif, true, true), (8, false));
+        }
+    }
+
+    /// Capability review 1462: a TEXT and an MTEXT its drawing sets in Arial are drawn in the
+    /// face of a text changed to Arial in Kečup, not in egui's.
+    #[test]
+    fn a_text_its_drawing_sets_in_arial_is_drawn_as_one_changed_to_arial() {
+        use ketchup_model::import::{DxfImportOptions, read_dxf_underlay};
+        let source = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n4\n\
+             0\nENDSEC\n0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nSTYLE\n70\n1\n\
+             0\nSTYLE\n2\nARIAL_2.5\n70\n0\n40\n0\n41\n1\n50\n0\n71\n0\n42\n2.5\n3\narial.ttf\n\
+             4\n\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n\
+             0\nTEXT\n8\nwalls\n10\n0\n20\n0\n40\n10\n1\nTEPELNÁ\n7\nARIAL_2.5\n\
+             0\nMTEXT\n8\nwalls\n10\n0\n20\n50\n40\n10\n71\n7\n1\n\\fArial|b0|i0;TEPELNÁ\n\
+             0\nENDSEC\n0\nEOF\n";
+        let read = read_dxf_underlay(source.as_bytes(), DxfImportOptions::new(None))
+            .unwrap()
+            .lines;
+        let glyphs = |text: &UnderlayText| {
+            let mut glyphs = Vec::new();
+            lay_out(text, &mut |letter| glyphs.push(letter.glyph));
+            glyphs
+        };
+        let texts = read.layers()[0].texts();
+        assert_eq!(texts.len(), 2);
+        for text in texts {
+            let mut changed = UnderlayText::new(text.text.clone(), text.anchor_mm, 10.0);
+            changed.face = TextFace {
+                font: TextFont::Sans,
+                bold: false,
+                italic: false,
+            };
+            let drawn = glyphs(text);
+            assert_eq!(drawn, glyphs(&changed), "{}", text.text);
+            assert_eq!(
+                drawn.iter().all(|glyph| glyph.face != 0),
+                has_system_face(changed.face)
+            );
+        }
     }
 
     #[test]

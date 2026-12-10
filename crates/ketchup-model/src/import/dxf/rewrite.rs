@@ -12,16 +12,20 @@ use std::io::Cursor;
 use std::ops::Range;
 
 mod compare;
+mod dimension;
 mod draw_order;
 mod drawn;
 mod groups;
 mod line_limit;
 mod linetypes;
 mod refusal;
+mod rehatch;
+mod retext;
 mod revisions;
 mod weights;
 
 pub use compare::Difference;
+use dimension::DimensionHead;
 use line_limit::{escaped_beyond_ascii, within_line_limit};
 pub use refusal::{DxfEditRefusal, EditOfObject, EditedDxfError, TextWritten};
 pub use revisions::{
@@ -301,10 +305,12 @@ fn rebinds(
             edits.moved_objects.keys().copied().collect(),
             EditOfObject::Moved,
         ),
-        // A polyline whose corners were moved is reshaped as a stretched line is.
+        // A polyline whose corners were moved is reshaped as a stretched line is, and so is
+        // a dimension drawn anew.
         (
             (edits.stretched_objects.keys())
                 .chain(edits.reshaped_objects.keys())
+                .chain(edits.redimensioned_objects.keys())
                 .copied()
                 .collect(),
             EditOfObject::Stretched,
@@ -328,6 +334,16 @@ fn rebinds(
         (
             edits.layered_objects.keys().copied().collect(),
             EditOfObject::Layered,
+        ),
+        // And its letters, height, angle and style.
+        (
+            edits.retexted_objects.keys().copied().collect(),
+            EditOfObject::Retexted,
+        ),
+        // And its boundary and pattern.
+        (
+            edits.rehatched_objects.keys().copied().collect(),
+            EditOfObject::Rehatched,
         ),
     ] {
         for id in ids {
@@ -588,6 +604,10 @@ struct Drawing<'a> {
     linetypes: BTreeMap<String, Vec<f64>>,
     /// The pair `ENDTAB` closing the LTYPE table, with the table's handle.
     linetype_table: Option<(usize, Option<Vec<u8>>)>,
+    /// The names of the text styles of the STYLE table, upper case, and the pair `ENDTAB`
+    /// closing it, with the table's handle.
+    text_styles: BTreeSet<String>,
+    text_style_table: Option<(usize, Option<Vec<u8>>)>,
     /// The pair `ENDSEC` closing the TABLES section.
     tables_end: Option<usize>,
     /// The pair `SECTION` of the BLOCKS or ENTITIES section, whichever comes first.
@@ -696,6 +716,8 @@ impl<'a> Drawing<'a> {
             objects_end: None,
             linetypes: BTreeMap::new(),
             linetype_table: None,
+            text_styles: BTreeSet::new(),
+            text_style_table: None,
             tables_end: None,
             body_start: None,
         };
@@ -749,6 +771,9 @@ impl<'a> Drawing<'a> {
                         ("TABLES", "ENDTAB") if table.0 == "LTYPE" => {
                             drawing.linetype_table = Some((index, table.1.take()));
                         }
+                        ("TABLES", "ENDTAB") if table.0 == "STYLE" => {
+                            drawing.text_style_table = Some((index, table.1.take()));
+                        }
                         ("TABLES", "ENDSEC") => drawing.tables_end = Some(index),
                         _ => {}
                     }
@@ -797,6 +822,9 @@ impl<'a> Drawing<'a> {
                     {
                         pattern.push(length);
                     }
+                }
+                2 if section == "TABLES" && record == "STYLE" => {
+                    drawing.text_styles.insert(name(pair));
                 }
                 2 if section == "TABLES" && record == "LAYER" => {
                     if let Some(name) = decode(value(pair)) {
@@ -1063,7 +1091,8 @@ impl<'a> Drawing<'a> {
             .filter_map(|index| hex(self.value(index)))
             .collect();
         // Where each moved entity went, by handle; a stretch reshapes it, so it goes apart
-        // from everything (review 2026-10-31 CD-80).
+        // from everything (review 2026-10-31 CD-80), as a dimension drawn anew goes apart
+        // from what it measured and a hatch drawn anew from the boundary it followed.
         let mut moves = Moves::new();
         let moved = edits
             .moved_objects
@@ -1071,6 +1100,8 @@ impl<'a> Drawing<'a> {
             .map(|(object, map)| (object, Some(*map)));
         let stretched = (edits.stretched_objects.keys())
             .chain(edits.reshaped_objects.keys())
+            .chain(edits.redimensioned_objects.keys())
+            .chain(edits.rehatched_objects.keys())
             .map(|object| (object, None));
         for (&object, map) in moved.chain(stretched) {
             if !edits.removed_objects.contains(&object)
@@ -1139,6 +1170,21 @@ impl<'a> Drawing<'a> {
             let mapped = self.mapped(object, entity, &map, false, &mut handles, &mut blocks)?;
             replaced[entity] = Some(Some(mapped));
         }
+        // A dimension drawn anew keeps its entity, with new points, value and block.
+        for (&object, dimension) in &edits.redimensioned_objects {
+            if edits.removed_objects.contains(&object) {
+                continue;
+            }
+            let entity = entity_of(object)?;
+            let head = DimensionHead::Of {
+                entity,
+                copy: false,
+                removed: &names_dropped(&self.entities[entity]),
+            };
+            let written =
+                self.dimension_entity(object, dimension, &head, frame, &mut handles, &mut blocks)?;
+            replaced[entity] = Some(Some(written));
+        }
         self.style_read(edits, frame, read_count, &entity_of, &mut replaced)?;
         let added = self.added_objects(&read, edits, frame, &removed, &mut handles, &mut blocks)?;
         self.fills_under(&added.fills, &removed, &mut handles, &mut objects_edits);
@@ -1156,7 +1202,9 @@ impl<'a> Drawing<'a> {
             .filter(|members| members.len() >= 2)
             .collect::<Vec<_>>();
         self.groups_written(&groups, &mut handles, &mut objects_edits);
-        objects_edits.extend(self.linetypes_written(edits, &mut handles));
+        let linetypes = self.linetypes_written(edits, &mut handles);
+        let styles = self.text_styles_written(edits, &mut handles);
+        objects_edits.extend(self.tables_written([linetypes, styles]));
         Ok(self.spliced(handles, objects_edits, &removed, replaced, added, blocks))
     }
 
@@ -1227,13 +1275,38 @@ impl<'a> Drawing<'a> {
                 AddedObject::Drawn { layer, shape } => {
                     // A HATCH takes one handle, the next.
                     let handle = *handles;
-                    let drawn = weigh(self.drawn(layer, shape, frame, handles)?)?;
+                    let mut drawn = self.drawn(layer, shape, frame, handles)?;
+                    // Drawn in a pattern, it is in its layer's color, not the see-through
+                    // grey of a solid fill.
+                    if (edits.rehatched_objects.get(&first))
+                        .is_some_and(|hatch| hatch.pattern.is_some())
+                    {
+                        drawn = weights::without_group(&drawn, 62)?;
+                        drawn = weights::without_group(&drawn, 440)?;
+                    }
+                    let drawn = weigh(drawn)?;
                     if is_fill(edit) {
                         added.under.extend(drawn);
                         added.fills.extend(handle);
                     } else {
                         added.over.extend(drawn);
                     }
+                }
+                AddedObject::Dimension { layer, dimension } => {
+                    let head = DimensionHead::New(layer);
+                    let written =
+                        self.dimension_entity(first, dimension, &head, frame, handles, blocks)?;
+                    added.over.extend(weigh(written)?);
+                }
+                AddedObject::Redimensioned { of, dimension } => {
+                    let head = DimensionHead::Of {
+                        entity: self.entity_of(read, *of)?,
+                        copy: true,
+                        removed,
+                    };
+                    let written =
+                        self.dimension_entity(*of, dimension, &head, frame, handles, blocks)?;
+                    added.over.extend(weigh(written)?);
                 }
             }
         }
@@ -1739,21 +1812,7 @@ impl<'a> Drawing<'a> {
         blocks.next_dimension = blocks.next_dimension.saturating_add(1);
         let old_owner = block.owner.as_deref().and_then(hex);
         // Its block record, in the drawings that have them.
-        let new_owner = match &self.block_records {
-            Some(_) if self.subclassed => take_handle(handles),
-            _ => None,
-        };
-        if let (Some(handle), Some((_, table))) = (new_owner, &self.block_records) {
-            let out = &mut blocks.records;
-            self.push_pair(out, 0, b"BLOCK_RECORD");
-            self.push_pair(out, 5, format!("{handle:X}").as_bytes());
-            if let Some(table) = table {
-                self.push_pair(out, 330, table);
-            }
-            self.push_pair(out, 100, b"AcDbSymbolTableRecord");
-            self.push_pair(out, 100, b"AcDbBlockTableRecord");
-            self.push_pair(out, 2, name.as_bytes());
-        }
+        let new_owner = self.block_record(&name, handles, blocks);
         let copy = |handles: &mut Option<u64>| Some((take_handle(handles), new_owner, old_owner));
         // The BLOCK, named anew, its base point turned as the clone point (group 12) of
         // the dimension is, while its entities are mapped whole: what the block draws

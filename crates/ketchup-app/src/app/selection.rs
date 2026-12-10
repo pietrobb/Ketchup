@@ -1232,6 +1232,9 @@ impl KetchupApp {
                 | ActiveTool::ExtendUnderlayLine
                 | ActiveTool::OffsetUnderlayLine
                 | ActiveTool::UnderlayText
+                | ActiveTool::UnderlayDimension
+                | ActiveTool::UnderlayAlignedDimension
+                | ActiveTool::UnderlayHatch
                 | ActiveTool::ExtrudeUnderlayArea
         ) {
             self.clear_ephemeral_edit_state();

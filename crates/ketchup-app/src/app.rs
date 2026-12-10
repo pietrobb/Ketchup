@@ -15,6 +15,7 @@ mod cad_program;
 mod cam_export;
 mod commands;
 pub(crate) mod connect_ai;
+pub(crate) mod dimension_style;
 pub(crate) mod dimensions_ui;
 #[cfg(test)]
 #[path = "app/dimensions_ui_tests.rs"]
@@ -155,6 +156,10 @@ mod underlay_brush;
 #[cfg(test)]
 #[path = "app/underlay_brush_tests.rs"]
 mod underlay_brush_tests;
+mod underlay_dimension_tool;
+#[cfg(test)]
+#[path = "app/underlay_dimension_tool_tests.rs"]
+mod underlay_dimension_tool_tests;
 pub(crate) mod underlay_draw;
 pub(crate) mod underlay_edit;
 #[cfg(test)]
@@ -171,6 +176,17 @@ mod underlay_groups;
 #[cfg(test)]
 #[path = "app/underlay_groups_tests.rs"]
 mod underlay_groups_tests;
+pub(crate) mod underlay_hatch_card;
+#[cfg(test)]
+#[path = "app/underlay_hatch_card_tests.rs"]
+mod underlay_hatch_card_tests;
+#[cfg(test)]
+#[path = "app/underlay_hatch_grips_tests.rs"]
+mod underlay_hatch_grips_tests;
+mod underlay_hatch_tool;
+#[cfg(test)]
+#[path = "app/underlay_hatch_tool_tests.rs"]
+mod underlay_hatch_tool_tests;
 mod underlay_line_tool;
 pub(crate) mod underlay_linetypes;
 #[cfg(test)]
@@ -191,6 +207,10 @@ mod underlay_snapping_tests;
 #[cfg(test)]
 #[path = "app/underlay_tests.rs"]
 mod underlay_tests;
+pub(crate) mod underlay_text_card;
+#[cfg(test)]
+#[path = "app/underlay_text_card_tests.rs"]
+mod underlay_text_card_tests;
 pub(crate) mod underlay_transform;
 #[cfg(test)]
 #[path = "app/underlay_transform_tests.rs"]

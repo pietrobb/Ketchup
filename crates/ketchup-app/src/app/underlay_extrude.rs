@@ -200,7 +200,7 @@ impl KetchupApp {
 
     /// Whether the regions of every drawing lying flat are found, starting the search of
     /// those that are not off the UI thread.
-    fn underlay_regions_ready(&self) -> bool {
+    pub(crate) fn underlay_regions_ready(&self) -> bool {
         let snapshot = self.document.current();
         let mut ready = true;
         keep_found_for(

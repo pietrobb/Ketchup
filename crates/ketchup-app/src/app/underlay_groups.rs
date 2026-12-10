@@ -183,7 +183,8 @@ impl KetchupApp {
     }
 
     /// A still double-click of Select off any part on a drawing: on a member of a group it
-    /// opens the group to be edited, else it selects the whole drawing, which Move and Rotate
+    /// opens the group to be edited, on a text it picks it with the cursor in its letters on
+    /// the Text card, else it selects the whole drawing, which Move and Rotate
     /// then place (a click picks one object of it).
     pub(crate) fn double_click_on_drawing(&mut self, response: &egui::Response) {
         let still_double_click = self.active_tool == ActiveTool::Select
@@ -195,7 +196,8 @@ impl KetchupApp {
             return;
         }
         if let Some((underlay, object)) = self.double_clicked_underlay_object(response)
-            && self.double_click_underlay_group(underlay, object)
+            && (self.double_click_underlay_group(underlay, object)
+                || self.double_click_underlay_text(underlay, object))
         {
             return;
         }

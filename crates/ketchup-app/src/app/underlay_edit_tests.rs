@@ -332,7 +332,9 @@ fn drawn_shapes(harness: &Harness<'_, KetchupApp>) -> Vec<(String, DrawnShape)> 
             AddedObject::Drawn { layer, shape } => Some((layer.clone(), shape.clone())),
             AddedObject::Copy { .. }
             | AddedObject::Stretched { .. }
-            | AddedObject::Reshaped { .. } => None,
+            | AddedObject::Reshaped { .. }
+            | AddedObject::Dimension { .. }
+            | AddedObject::Redimensioned { .. } => None,
         })
         .collect()
 }

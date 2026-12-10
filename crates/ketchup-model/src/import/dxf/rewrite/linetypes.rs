@@ -14,6 +14,13 @@ use crate::tolerance::NEGLIGIBLE;
 use crate::underlay::edits::UnderlayEdits;
 use crate::underlay::linetypes::{BY_LAYER, CONTINUOUS, Linetype, ObjectLinetype};
 
+/// Records written into a table of the drawing: before the `ENDTAB` of the one it has (the
+/// pair), or as a new table ([`Drawing::tables_written`]).
+pub(super) enum TableRecords {
+    Into(usize, Vec<u8>),
+    New(Vec<u8>),
+}
+
 /// The groups of an AcDbEntity that come before its 6.
 const BEFORE_LINETYPE: [i32; 3] = [67, 410, 8];
 /// The groups of an AcDbEntity that come before its 48.
@@ -71,15 +78,12 @@ impl Drawing<'_> {
     }
 
     /// The LTYPE records of the linetypes the objects of `edits` still there name that the
-    /// drawing does not define, and where they go: before the LTYPE table's `ENDTAB`; else
-    /// in a table of their own at the end of the TABLES section; else in a TABLES section
-    /// of its own before the BLOCKS or ENTITIES section. Each record takes a handle where
-    /// the drawing has them.
+    /// drawing does not define ([`Self::table_records`]).
     pub(super) fn linetypes_written(
         &self,
         edits: &UnderlayEdits,
         handles: &mut Option<u64>,
-    ) -> Option<(Range<usize>, Vec<u8>)> {
+    ) -> Option<TableRecords> {
         let mut names = edits
             .linetyped_objects
             .iter()
@@ -93,43 +97,94 @@ impl Drawing<'_> {
         if names.is_empty() {
             return None;
         }
-        let (at, owner, table) = match &self.linetype_table {
-            Some((endtab, owner)) => (*endtab, owner.clone(), false),
-            None => (self.tables_end.or(self.body_start)?, None, true),
-        };
+        let table = self.linetype_table.as_ref();
+        self.table_records(
+            b"LTYPE",
+            table,
+            names.len(),
+            handles,
+            |out, owner, handles| {
+                for (name, linetype) in names {
+                    self.linetype_record(out, name, linetype, owner, handles);
+                }
+            },
+        )
+    }
+
+    /// `count` records of table `kind`, which `records` writes owned by the table of the
+    /// handle it is given: into `table`, the drawing's own (its `ENDTAB` and handle), else
+    /// into a new one, which takes a handle before them. Each record takes a handle where
+    /// the drawing has them. None where a new table has nowhere to go
+    /// ([`Self::tables_written`]).
+    pub(super) fn table_records(
+        &self,
+        kind: &[u8],
+        table: Option<&(usize, Option<Vec<u8>>)>,
+        count: usize,
+        handles: &mut Option<u64>,
+        records: impl FnOnce(&mut Vec<u8>, Option<&[u8]>, &mut Option<u64>),
+    ) -> Option<TableRecords> {
         let mut out = Vec::new();
-        let in_section = table && self.tables_end.is_none();
+        if let Some((endtab, owner)) = table {
+            records(&mut out, owner.as_deref(), handles);
+            return Some(TableRecords::Into(*endtab, out));
+        }
+        self.tables_end.or(self.body_start)?;
+        let handle = take_handle(handles);
+        self.push_pair(&mut out, 0, b"TABLE");
+        self.push_pair(&mut out, 2, kind);
+        if let Some(handle) = handle {
+            self.push_pair(&mut out, 5, format!("{handle:X}").as_bytes());
+        }
+        if self.subclassed {
+            self.push_pair(&mut out, 330, b"0");
+            self.push_pair(&mut out, 100, b"AcDbSymbolTable");
+        }
+        self.push_pair(&mut out, 70, count.to_string().as_bytes());
+        let owner = handle.map(|handle| format!("{handle:X}").into_bytes());
+        records(&mut out, owner.as_deref(), handles);
+        self.push_pair(&mut out, 0, b"ENDTAB");
+        Some(TableRecords::New(out))
+    }
+
+    /// Where the records of `tables` go: before the `ENDTAB` of the drawing's table; a new
+    /// table at the end of the TABLES section, else in a TABLES section of its own before
+    /// the BLOCKS or ENTITIES section, the new tables together.
+    pub(super) fn tables_written(
+        &self,
+        tables: impl IntoIterator<Item = Option<TableRecords>>,
+    ) -> Vec<(Range<usize>, Vec<u8>)> {
+        let mut edits = Vec::new();
+        let mut new = Vec::new();
+        for table in tables.into_iter().flatten() {
+            match table {
+                TableRecords::Into(endtab, records) => {
+                    let at = self.pairs[endtab].start();
+                    edits.push((at..at, records));
+                }
+                TableRecords::New(table) => new.extend(table),
+            }
+        }
+        let Some(at) = self
+            .tables_end
+            .or(self.body_start)
+            .filter(|_| !new.is_empty())
+        else {
+            return edits;
+        };
+        let in_section = self.tables_end.is_none();
+        let mut out = Vec::new();
         if in_section {
             self.push_pair(&mut out, 0, b"SECTION");
             self.push_pair(&mut out, 2, b"TABLES");
         }
-        let owner = if table {
-            let handle = take_handle(handles);
-            self.push_pair(&mut out, 0, b"TABLE");
-            self.push_pair(&mut out, 2, b"LTYPE");
-            if let Some(handle) = handle {
-                self.push_pair(&mut out, 5, format!("{handle:X}").as_bytes());
-            }
-            if self.subclassed {
-                self.push_pair(&mut out, 330, b"0");
-                self.push_pair(&mut out, 100, b"AcDbSymbolTable");
-            }
-            self.push_pair(&mut out, 70, names.len().to_string().as_bytes());
-            handle.map(|handle| format!("{handle:X}").into_bytes())
-        } else {
-            owner
-        };
-        for (name, linetype) in names {
-            self.linetype_record(&mut out, name, linetype, owner.as_deref(), handles);
-        }
-        if table {
-            self.push_pair(&mut out, 0, b"ENDTAB");
-        }
+        out.extend(new);
         if in_section {
             self.push_pair(&mut out, 0, b"ENDSEC");
         }
         let start = self.pairs[at].start();
-        Some((start..start, out))
+        edits.push((start..start, out));
+        edits
     }
 
     /// Writes the LTYPE record of `linetype` named `name` to `out`, owned by the table of

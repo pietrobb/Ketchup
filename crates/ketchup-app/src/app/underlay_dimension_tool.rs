@@ -1,0 +1,341 @@
+//! The Dimension tools on a drawing (Peťo 2026-12-08, bod 9): a click on the first point
+//! measured, one on the second, and one where the dimension line goes draws a dimension
+//! into the drawing, on the layer drawn into, one Undo step. The Dimension tool measures
+//! horizontally or vertically as the third click lies, as AutoCAD's DIMLINEAR; the
+//! Aligned dimension tool measures the true distance along the two points, as DIMALIGNED.
+//! Both draw in the style of the Dimension style window ([`super::dimension_style`]).
+
+use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
+use crate::*;
+use ketchup_model::underlay::UnderlayId;
+use ketchup_model::underlay::dimension::{
+    DimensionStyle, LinearDimension, plan_underlay_dimension,
+};
+
+impl ActiveTool {
+    /// Whether it is the Text, Hatch or a Dimension tool, which write into a drawing.
+    pub(crate) const fn annotates_underlay(self) -> bool {
+        matches!(self, Self::UnderlayText | Self::UnderlayHatch) || self.dimensions_underlay()
+    }
+
+    /// Whether it is one of the Dimension tools of a drawing.
+    pub(crate) const fn dimensions_underlay(self) -> bool {
+        matches!(
+            self,
+            Self::UnderlayDimension | Self::UnderlayAlignedDimension
+        )
+    }
+}
+
+impl KetchupApp {
+    /// A click of the Text, Hatch or a Dimension tool at `pointer`.
+    pub(crate) fn click_underlay_annotation(&mut self, pointer: Pos2, rect: Rect) {
+        if self.active_tool == ActiveTool::UnderlayHatch {
+            self.click_underlay_hatch_at(pointer, rect);
+            return;
+        }
+        if self.active_tool == ActiveTool::UnderlayText {
+            if let Some(point) = self.measurement_point_at_screen(pointer, rect, 0.0) {
+                self.click_underlay_text(point);
+            }
+            return;
+        }
+        let plane_z = self.gesture.underlay_dimension.first().map_or(0.0, |p| p.z);
+        if let Some(point) = self.viewport_point_at_screen(pointer, rect, plane_z) {
+            self.click_underlay_dimension(point);
+        }
+    }
+
+    /// The Text, Hatch or a Dimension tool taken up.
+    pub(crate) fn begin_underlay_annotation(&mut self, tool: ActiveTool) {
+        if tool == ActiveTool::UnderlayText {
+            self.begin_underlay_text();
+        } else if tool == ActiveTool::UnderlayHatch {
+            self.begin_underlay_hatch();
+        } else {
+            self.begin_underlay_dimension();
+        }
+    }
+
+    /// The Dimension tool taken up: it draws into the drawing being drawn into, or starts
+    /// drawing into the selected one, or into an empty one made for it.
+    pub(crate) fn begin_underlay_dimension(&mut self) {
+        self.gesture.underlay_dimension.clear();
+        if self.underlay_draw_target().is_none() && !self.start_underlay_draw() {
+            self.active_tool = ActiveTool::Select;
+            self.status_key = "status-ready";
+            return;
+        }
+        self.status_key = "status-underlay-dimension-first";
+    }
+
+    /// One click of the Dimension tool at `point` of the document: the first two give the
+    /// points measured, the third where the dimension line goes and draws it.
+    pub(crate) fn click_underlay_dimension(&mut self, point: Vec3) -> bool {
+        let clicked = &mut self.gesture.underlay_dimension;
+        if clicked.len() < 2 {
+            clicked.push(point);
+            self.status_key = if clicked.len() == 1 {
+                "status-underlay-dimension-second"
+            } else if self.active_tool == ActiveTool::UnderlayAlignedDimension {
+                "status-underlay-aligned-dimension-line"
+            } else {
+                "status-underlay-dimension-line"
+            };
+            return false;
+        }
+        let Some((target, dimension)) = self.underlay_dimension_through(point) else {
+            self.digest = self.catalog.text("digest-underlay-dimension-points-apart");
+            return false;
+        };
+        self.gesture.underlay_dimension.clear();
+        self.status_key = "status-underlay-dimension-first";
+        self.draw_underlay_dimension(target.underlay, target.layer, dimension)
+    }
+
+    /// The dimension of the two points clicked with its line through `point`, in the
+    /// millimetres of the lines of the drawing drawn into; none before both are clicked or
+    /// when they lie on one spot.
+    fn underlay_dimension_through(
+        &self,
+        point: Vec3,
+    ) -> Option<(
+        crate::app::underlay_draw::UnderlayDrawTarget,
+        LinearDimension,
+    )> {
+        let target = self.underlay_draw_target()?;
+        let [first, second] = self.gesture.underlay_dimension.get(..2)? else {
+            return None;
+        };
+        let snapshot = self.document.current();
+        let underlay = snapshot.underlay(target.underlay)?;
+        let local = |at: &Vec3| underlay.to_local([at.x, at.y]);
+        let measured = if self.active_tool == ActiveTool::UnderlayAlignedDimension {
+            aligned_dimension
+        } else {
+            linear_dimension
+        };
+        let dimension = measured(
+            local(first),
+            local(second),
+            local(&point),
+            self.window.dimension.style(underlay.scale()),
+        )?;
+        Some((target, dimension))
+    }
+
+    fn draw_underlay_dimension(
+        &mut self,
+        underlay: UnderlayId,
+        layer: String,
+        dimension: LinearDimension,
+    ) -> bool {
+        let value = dimension.text();
+        let drawn = {
+            let (layer, dimension) = (layer.clone(), dimension.clone());
+            self.edit_underlay_drawing(underlay, FindRegions::OffUiThread, move |snapshot, _| {
+                plan_underlay_dimension(snapshot, underlay, &layer, dimension)
+            })
+        };
+        match drawn {
+            Err(UnderlayEditError::FindingRegions(batch)) => {
+                self.await_followed_regions(batch, move |app| {
+                    app.draw_underlay_dimension(underlay, layer, dimension);
+                });
+                true
+            }
+            Ok(changes) => {
+                self.digest = self.catalog.format(
+                    "digest-underlay-dimension-drawn",
+                    &BTreeMap::from([("value", value), ("layer", layer)]),
+                ) + &self.followed_note(&changes);
+                true
+            }
+            Err(error) => {
+                self.digest = self.catalog.format(
+                    "digest-underlay-edit-failed",
+                    &BTreeMap::from([("reason", error.to_string())]),
+                );
+                false
+            }
+        }
+    }
+
+    /// While the Dimension tool has points clicked, the line from the first to the pointer,
+    /// or the dimension the next click would draw, in green.
+    pub(crate) fn paint_underlay_dimension_preview(&self, painter: &egui::Painter, rect: Rect) {
+        if !self.active_tool.dimensions_underlay() {
+            return;
+        }
+        let (Some(pointer), Some(first)) =
+            (self.hover.pointer, self.gesture.underlay_dimension.first())
+        else {
+            return;
+        };
+        let Some(cursor) = self.viewport_point_at_screen(pointer, rect, first.z) else {
+            return;
+        };
+        let painter = painter.with_clip_rect(rect);
+        let stroke = Stroke::new(1.5_f32, Color32::from_rgb(40, 190, 70));
+        let Some((target, dimension)) = self.underlay_dimension_through(cursor) else {
+            painter.line_segment([self.project(*first, rect), pointer], stroke);
+            return;
+        };
+        let snapshot = self.document.current();
+        let Some(underlay) = snapshot.underlay(target.underlay) else {
+            return;
+        };
+        let placement = underlay.world_transform();
+        let on_screen = |[x, y]: [f64; 2]| {
+            self.project(transform_model_point(placement, Vec3::new(x, y, 0.0)), rect)
+        };
+        let drawing = dimension.drawing();
+        for run in &drawing.lines {
+            painter.add(egui::Shape::line(
+                run.iter().copied().map(on_screen).collect(),
+                stroke,
+            ));
+        }
+        for fill in &drawing.fills {
+            painter.add(egui::Shape::convex_polygon(
+                fill.map(on_screen).to_vec(),
+                stroke.color,
+                Stroke::NONE,
+            ));
+        }
+        painter.text(
+            on_screen(dimension.text_middle()),
+            egui::Align2::CENTER_CENTER,
+            dimension.text(),
+            egui::FontId::proportional(13.0),
+            stroke.color,
+        );
+    }
+}
+
+/// The horizontal or vertical dimension of `first` to `second` with its line through
+/// `line`: horizontal when `line` lies further above or below the two points than beside
+/// them, vertical the other way round, and along the longer of their two distances when
+/// it lies between them both ways. The other one when that measures nothing; none when
+/// both do.
+fn linear_dimension(
+    first: [f64; 2],
+    second: [f64; 2],
+    line: [f64; 2],
+    style: DimensionStyle,
+) -> Option<LinearDimension> {
+    let half = [
+        (second[0] - first[0]).abs() / 2.0,
+        (second[1] - first[1]).abs() / 2.0,
+    ];
+    let middle = [(first[0] + second[0]) / 2.0, (first[1] + second[1]) / 2.0];
+    let beside = ((line[0] - middle[0]).abs() - half[0]).max(0.0);
+    let above = ((line[1] - middle[1]).abs() - half[1]).max(0.0);
+    let horizontal = if above == beside {
+        half[0] >= half[1]
+    } else {
+        above > beside
+    };
+    let angles = if horizontal { [0.0, 90.0] } else { [90.0, 0.0] };
+    angles
+        .into_iter()
+        .map(|angle| LinearDimension::new(first, second, line, angle, style))
+        .find(LinearDimension::is_valid)
+}
+
+/// The dimension of `first` to `second` along the line through them, measuring their true
+/// distance, with its line through `line`; none when they lie on one spot.
+fn aligned_dimension(
+    first: [f64; 2],
+    second: [f64; 2],
+    line: [f64; 2],
+    style: DimensionStyle,
+) -> Option<LinearDimension> {
+    let angle = (second[1] - first[1])
+        .atan2(second[0] - first[0])
+        .to_degrees()
+        .rem_euclid(180.0);
+    Some(LinearDimension::new(first, second, line, angle, style)).filter(LinearDimension::is_valid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn angle(line: [f64; 2]) -> Option<f64> {
+        linear_dimension(
+            [0.0, 0.0],
+            [100.0, 40.0],
+            line,
+            DimensionStyle::for_scale(1.0),
+        )
+        .map(|dimension| dimension.angle_deg)
+    }
+
+    #[test]
+    fn the_third_point_above_or_beside_the_two_makes_the_dimension_horizontal_or_vertical() {
+        assert_eq!(angle([50.0, 80.0]), Some(0.0), "above");
+        assert_eq!(angle([50.0, -30.0]), Some(0.0), "below");
+        assert_eq!(angle([150.0, 20.0]), Some(90.0), "beside");
+        assert_eq!(angle([-20.0, 20.0]), Some(90.0), "beside on the left");
+        assert_eq!(angle([50.0, 20.0]), Some(0.0), "between: the longer way");
+        assert_eq!(
+            angle([130.0, 50.0]),
+            Some(90.0),
+            "further beside than above"
+        );
+    }
+
+    #[test]
+    fn the_aligned_dimension_measures_the_true_distance_along_the_two_points() {
+        let style = DimensionStyle::for_scale(1.0);
+        // A 3-4-5 slope, its line off to one side of the middle.
+        let dimension =
+            aligned_dimension([0.0, 0.0], [3000.0, 4000.0], [1300.0, 2150.0], style).unwrap();
+        assert!(
+            (dimension.measurement() - 5000.0).abs() < 1e-9,
+            "{dimension:?}"
+        );
+        assert!((dimension.angle_deg - 53.130_102_354).abs() < 1e-6);
+        // The same either way round, and on the other side.
+        let back =
+            aligned_dimension([3000.0, 4000.0], [0.0, 0.0], [1700.0, 1850.0], style).unwrap();
+        assert!((back.measurement() - 5000.0).abs() < 1e-9);
+        assert!((back.angle_deg - dimension.angle_deg).abs() < 1e-9);
+        // Its line runs parallel to the two points, through the third.
+        let [start, end] = dimension.ends();
+        let along = [end[0] - start[0], end[1] - start[1]];
+        assert!(
+            (along[0] * 4000.0 - along[1] * 3000.0).abs() < 1e-6,
+            "{dimension:?}"
+        );
+        let to_third = [1300.0 - start[0], 2150.0 - start[1]];
+        assert!((along[0] * to_third[1] - along[1] * to_third[0]).abs() < 1e-6);
+        assert_eq!(
+            aligned_dimension([5.0, 5.0], [5.0, 5.0], [10.0, 20.0], style),
+            None
+        );
+    }
+
+    #[test]
+    fn points_one_above_the_other_are_measured_vertically_wherever_the_line_goes() {
+        let dimension = linear_dimension(
+            [0.0, 0.0],
+            [0.0, 60.0],
+            [10.0, 200.0],
+            DimensionStyle::for_scale(1.0),
+        )
+        .unwrap();
+        assert_eq!(dimension.angle_deg, 90.0);
+        assert!((dimension.measurement() - 60.0).abs() < 1e-9);
+        assert_eq!(
+            linear_dimension(
+                [5.0, 5.0],
+                [5.0, 5.0],
+                [10.0, 20.0],
+                DimensionStyle::for_scale(1.0)
+            ),
+            None
+        );
+    }
+}

@@ -641,7 +641,8 @@ fn not_written_code(refusal: &ketchup_model::import::DxfEditRefusal) -> &'static
         | DxfEditRefusal::DeletedInFile { .. }
         | DxfEditRefusal::DrawnHatchInDxf12 { .. }
         | DxfEditRefusal::LineweightBeforeDxf2000 { .. }
-        | DxfEditRefusal::LinetypeScaleInDxf12 { .. } => "drawing_edit_not_writable",
+        | DxfEditRefusal::LinetypeScaleInDxf12 { .. }
+        | DxfEditRefusal::TextLinesInDxf12 { .. } => "drawing_edit_not_writable",
         DxfEditRefusal::TextTooLong { .. } | DxfEditRefusal::DrawnTextTooLong { .. } => {
             "drawing_text_too_long"
         }

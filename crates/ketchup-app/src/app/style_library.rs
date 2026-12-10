@@ -10,6 +10,7 @@
 
 use crate::KetchupApp;
 use crate::recent_files::user_settings::SettingsFile;
+use ketchup_model::underlay::hatch_pattern::{HatchPattern, parse_pat, standard_patterns};
 use ketchup_model::underlay::linetypes::{
     BY_LAYER, CONTINUOUS, Linetype, parse_lin, standard_linetypes,
 };
@@ -17,11 +18,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const FILE_NAME: &str = "styles.txt";
 const LINETYPE: &str = "linetype";
+const HATCH: &str = "hatch";
 
 /// The linetypes of the library and where they are kept.
 #[derive(Default)]
 pub(crate) struct StyleLibrary {
     pub(crate) linetypes: Vec<(String, Linetype)>,
+    /// Hatch patterns read from a `.PAT` file, offered on every Hatch card.
+    pub(crate) hatch_patterns: Vec<HatchPattern>,
+    /// What the Hatch tool draws in: as last applied on a Hatch card, else ANSI31.
+    pub(crate) hatch_style: Option<crate::app::underlay_hatch_card::HatchStyle>,
     /// `None` keeps them for this window only.
     pub(crate) file: Option<SettingsFile>,
     /// Those removed in this window, so a save does not keep them from the file.
@@ -66,6 +72,38 @@ fn read_linetype(value: &str) -> Option<(String, Linetype)> {
     }
 }
 
+/// A `hatch=` value: `NAME;description;line|line|...`, each line as a `.PAT` file writes
+/// it. A `|` of the description, which would part its lines, is kept as `/`.
+fn hatch_value(pattern: &HatchPattern) -> String {
+    format!(
+        "{};{};{}",
+        pattern.name,
+        pattern.description.replace('|', "/"),
+        pattern.pat_lines().join("|")
+    )
+}
+
+/// The hatch pattern a `hatch=` value keeps; `None`, logged, for one Kečup cannot draw.
+fn read_hatch(value: &str) -> Option<HatchPattern> {
+    let (head, lines) = value.rsplit_once(';').unwrap_or((value, ""));
+    let (name, description) = head.split_once(';').unwrap_or((head, ""));
+    let text = format!("*{name},{description}\n{}\n", lines.replace('|', "\n"));
+    match parse_pat(&text) {
+        Ok(mut patterns) => Some(patterns.remove(0)),
+        Err(error) => {
+            ketchup_rejection::log!(
+                "hatch pattern {name} of the style library is left out: {error}"
+            );
+            None
+        }
+    }
+}
+
+/// Whether hatch pattern `name` is one every document offers without the library.
+fn is_built_in_hatch(name: &str) -> bool {
+    standard_patterns().iter().any(|known| known.name == name)
+}
+
 /// Whether linetype `name` is one every document offers without the library.
 fn is_built_in(name: &str) -> bool {
     name == BY_LAYER
@@ -89,7 +127,36 @@ impl KetchupApp {
                 library.linetypes.push((name, linetype));
             }
         }
+        library.hatch_patterns.clear();
+        for pattern in file.values(HATCH).iter().filter_map(|v| read_hatch(v)) {
+            if !is_built_in_hatch(&pattern.name)
+                && !(library.hatch_patterns.iter()).any(|known| known.name == pattern.name)
+            {
+                library.hatch_patterns.push(pattern);
+            }
+        }
         library.file = Some(file);
+    }
+
+    /// Keeps `patterns`, read from a `.PAT` file, in the library for every document; one
+    /// of a name already kept replaces it, a built-in one is not kept.
+    pub(crate) fn keep_hatch_patterns_in_library(&mut self, patterns: &[HatchPattern]) {
+        let library = &mut self.window.styles;
+        let mut changed = false;
+        for pattern in patterns {
+            if is_built_in_hatch(&pattern.name) {
+                continue;
+            }
+            match (library.hatch_patterns.iter_mut()).find(|known| known.name == pattern.name) {
+                Some(known) if known == pattern => continue,
+                Some(known) => *known = pattern.clone(),
+                None => library.hatch_patterns.push(pattern.clone()),
+            }
+            changed = true;
+        }
+        if changed {
+            self.save_style_library();
+        }
     }
 
     /// Keeps linetype `name` defined by `linetype` in the library, for every document; a
@@ -131,21 +198,35 @@ impl KetchupApp {
             return;
         };
         let kept = library.linetypes.clone();
+        let hatches = library.hatch_patterns.clone();
         let forgotten = library.forgotten.clone();
         let context = self.file.activity.context.clone();
         library.worker = Some(std::thread::spawn(move || {
-            let saved = file.update(LINETYPE, |before| {
+            let saved = file.update(HATCH, |before| {
                 let mut values = (before.into_iter())
                     .filter(|value| {
                         let name = name_of(value);
-                        !forgotten.contains(&name) && !kept.iter().any(|(known, _)| *known == name)
+                        !hatches.iter().any(|known| known.name == name)
                     })
                     .collect::<Vec<_>>();
-                values.extend(
-                    kept.iter()
-                        .map(|(name, linetype)| linetype_value(name, linetype)),
-                );
+                values.extend(hatches.iter().map(hatch_value));
                 values
+            });
+            let saved = saved.and_then(|()| {
+                file.update(LINETYPE, |before| {
+                    let mut values = (before.into_iter())
+                        .filter(|value| {
+                            let name = name_of(value);
+                            !forgotten.contains(&name)
+                                && !kept.iter().any(|(known, _)| *known == name)
+                        })
+                        .collect::<Vec<_>>();
+                    values.extend(
+                        kept.iter()
+                            .map(|(name, linetype)| linetype_value(name, linetype)),
+                    );
+                    values
+                })
             });
             if let Some(context) = context {
                 context.request_repaint();
@@ -239,6 +320,38 @@ mod tests {
             file.values(LINETYPE),
             ["FENCE;A,x;Not a number", "HEDGE;A,10,-5,0,-5;Plot; own"]
         );
+    }
+
+    #[test]
+    fn a_hatch_pattern_kept_in_the_library_is_offered_at_the_next_start() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = SettingsFile::at(folder.path().join(FILE_NAME));
+        let read = parse_pat(
+            "*CSN_BETON, Beton | CSN\n45, 0,0, 0,4, 3,-1.5\n135, 1,0, 2,4, 0,-2.5\n\
+             *ANSI31, again\n0, 0,0, 0,1\n",
+        )
+        .unwrap();
+        let mut first = KetchupApp::new();
+        first.keep_style_library_in(file.clone());
+        first.keep_linetype_in_library("PLOT", &plot());
+        first.keep_hatch_patterns_in_library(&read);
+        first.poll_style_library_saving(true);
+        assert_eq!(file.values(HATCH).len(), 1, "a built-in one is not kept");
+        assert_eq!(file.values(LINETYPE).len(), 1, "linetypes are kept beside");
+
+        let mut second = KetchupApp::new();
+        second.keep_style_library_in(file);
+        let kept = &second.window.styles.hatch_patterns;
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].name, "CSN_BETON");
+        assert_eq!(kept[0].description, "Beton / CSN");
+        assert_eq!(kept[0].lines.len(), 2);
+        assert_eq!(kept[0].lines[0].dashes_mm, [3.0, -1.5]);
+        for (kept, read) in kept[0].lines.iter().zip(&read[0].lines) {
+            for axis in 0..2 {
+                assert!((kept.offset_mm[axis] - read.offset_mm[axis]).abs() < 1e-9);
+            }
+        }
     }
 
     #[test]

@@ -38,6 +38,9 @@ pub(crate) struct Gesture {
     /// Where the text the Text into drawing tool places starts, and the text, until its
     /// height is clicked or typed.
     pub(crate) underlay_text: Option<(Vec3, String)>,
+    /// The points the Dimension tool measures, as clicked in the document, until the
+    /// third click places its line.
+    pub(crate) underlay_dimension: Vec<Vec3>,
 }
 
 /// A point on a picked face and the face's outward normal; the Mirror tool

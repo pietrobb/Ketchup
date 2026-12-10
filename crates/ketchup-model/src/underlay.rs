@@ -13,12 +13,14 @@
 
 pub mod by_layer;
 pub mod colors;
+pub mod dimension;
 pub mod drawn;
 pub mod drawn_style;
 pub mod edited_size;
 pub mod edits;
 pub mod fill;
 pub mod groups;
+pub mod hatch_pattern;
 pub mod layering;
 pub mod line_edit;
 pub mod linetypes;
@@ -28,6 +30,8 @@ pub mod objects;
 pub mod placement;
 pub mod raster;
 pub mod regions;
+pub mod rehatch;
+pub mod retext;
 pub mod snap;
 pub mod style;
 pub mod text;
@@ -880,6 +884,11 @@ impl UnderlayLines {
             if !indices.all(|style| named(*style)) {
                 return Err(UnderlayLinesError::InvalidStyle);
             }
+            for text in &mut texts {
+                if let Some(style) = styles.get(index(text.style)) {
+                    text.face = retext::TextFace::of_font(&style.font);
+                }
+            }
             layers.push(LayerLines {
                 points_mm,
                 ends,
@@ -1121,11 +1130,14 @@ impl UnderlayLinesBuilder {
         self.claim(index, before);
     }
 
-    /// Adds a text of `layer`.
+    /// Adds a text of `layer`, in the face its style's font names.
     pub fn add_text(&mut self, layer: &str, mut text: UnderlayText) {
         let index = self.layer_index(layer);
         let before = self.sizes(index);
         text.style = self.style;
+        if let Some(style) = self.styles.get(self::index(self.style)) {
+            text.face = retext::TextFace::of_font(&style.font);
+        }
         self.layers[index].texts.push(text);
         self.claim(index, before);
     }

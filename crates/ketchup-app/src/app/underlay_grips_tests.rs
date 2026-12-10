@@ -8,9 +8,12 @@ use super::underlay_snapping_tests::imported_alone_with;
 use super::underlay_transform_tests::{click, point, press, shell_of};
 use crate::*;
 use egui_kittest::Harness;
+use ketchup_model::underlay::dimension::{
+    DimensionGrip, DimensionStyle, LinearDimension, plan_underlay_dimension,
+};
 use ketchup_model::underlay::drawn::DrawnShape;
 
-fn drag(harness: &mut Harness<'_, KetchupApp>, from: Vec3, to: Vec3) {
+pub(super) fn drag(harness: &mut Harness<'_, KetchupApp>, from: Vec3, to: Vec3) {
     let start = point(harness, from);
     let end = harness.state().viewport_position(to).unwrap() + Vec2::new(2.0, 1.0);
     let button = |pos, pressed| egui::Event::PointerButton {
@@ -417,5 +420,82 @@ fn a_distance_typed_while_a_grip_is_dragged_moves_it_that_far() {
             [320.0, 230.0],
             [350.0, 160.0]
         ]
+    );
+}
+
+/// The six grips of the picked dimension, by grip, rounded to 1e-6 mm.
+fn dimension_grips(harness: &Harness<'_, KetchupApp>) -> Vec<(DimensionGrip, [f64; 2])> {
+    let Some((_, _, grips)) = harness.state().underlay_grips() else {
+        return Vec::new();
+    };
+    let round = |[x, y]: [f64; 2]| [(x * 1e6).round() / 1e6, (y * 1e6).round() / 1e6];
+    grips
+        .iter()
+        .filter_map(|grip| match grip {
+            UnderlayGrip::Dimension { at, grip } => Some((*grip, round(*at))),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A dimension of the drawing picked alone shows Peťo's six grips (bod 9); its second point
+/// dragged onto the end of the upper axis measures anew, one Undo step, and Undo takes it
+/// back.
+#[test]
+fn a_picked_dimension_shows_six_grips_and_a_dragged_one_measures_anew() {
+    let mut harness = shell_of(imported_alone_with(""));
+    let app = harness.state_mut();
+    let underlay = app.document.current().underlays().next().unwrap().id;
+    let dimension = LinearDimension::new(
+        [270.0, 200.0],
+        [350.0, 200.0],
+        [270.0, 250.0],
+        0.0,
+        DimensionStyle::for_scale(1.0),
+    );
+    app.edit_underlay_drawing(underlay, FindRegions::Here, |snapshot, _| {
+        plan_underlay_dimension(snapshot, underlay, "axes", dimension)
+    })
+    .unwrap();
+    settle(&mut harness);
+
+    click(&mut harness, Vec3::new(290.0, 250.0, 0.0));
+    settle(&mut harness);
+    let grips = dimension_grips(&harness);
+    assert_eq!(grips.len(), 6, "{grips:?}");
+    let at = |grip| grips.iter().find(|(own, _)| *own == grip).unwrap().1;
+    assert_eq!(at(DimensionGrip::First), [270.0, 200.0]);
+    assert_eq!(at(DimensionGrip::Second), [350.0, 200.0]);
+    assert_eq!(at(DimensionGrip::FirstEnd), [270.0, 250.0]);
+    assert_eq!(at(DimensionGrip::SecondEnd), [350.0, 250.0]);
+    assert_eq!(at(DimensionGrip::Line), [310.0, 250.0]);
+    let undo = harness.state().undo_step_count();
+
+    drag(
+        &mut harness,
+        Vec3::new(350.0, 200.0, 0.0),
+        Vec3::new(240.0, 120.0, 0.0),
+    );
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    assert!(app.digest.ends_with(": 30"), "{}", app.digest);
+    let grips = dimension_grips(&harness);
+    let at = |grip| grips.iter().find(|(own, _)| *own == grip).unwrap().1;
+    assert_eq!(at(DimensionGrip::Second), [240.0, 120.0]);
+    assert_eq!(
+        at(DimensionGrip::SecondEnd),
+        [240.0, 250.0],
+        "the line stays"
+    );
+
+    harness.state_mut().undo();
+    settle(&mut harness);
+    let grips = dimension_grips(&harness);
+    assert_eq!(
+        grips
+            .iter()
+            .find(|(own, _)| *own == DimensionGrip::Second)
+            .map(|g| g.1),
+        Some([350.0, 200.0])
     );
 }

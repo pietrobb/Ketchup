@@ -3,6 +3,7 @@
 //! the shapes and the maps ([`super::edits::UnderlayEdits`]); here they become lines, texts
 //! and fills of the drawing with objects of their own, as the read ones have.
 
+use super::dimension::LinearDimension;
 use super::objects::{Affine, ObjectDetail, ObjectKind, ObjectPart, UnderlayObject, apply};
 use super::{LayerLines, UnderlayFill, UnderlayLines, UnderlayText, add_part, index, push_segment};
 use crate::document::ProfileSegment;
@@ -64,6 +65,16 @@ pub enum AddedObject {
     /// more of its corners moved by their grips (Peťo 2026-12-08, bod 5). It keeps all
     /// else it has, its widths and bulges as read.
     Reshaped { of: u32, points_mm: Vec<[f64; 2]> },
+    /// A linear dimension made in Kečup on the layer of that name (Peťo 2026-12-08, bod 9):
+    /// one object of kind DIMENSION drawing what [`LinearDimension::drawing`] makes.
+    Dimension {
+        layer: String,
+        dimension: LinearDimension,
+    },
+    /// A copy of the drawing's own rotated or aligned dimension `of` drawn anew as
+    /// `dimension`: one of its grips moved (bod 9). Written back, its entity keeps all else
+    /// it has and gets new points, value and a block of its own.
+    Redimensioned { of: u32, dimension: LinearDimension },
 }
 
 impl AddedObject {
@@ -71,10 +82,11 @@ impl AddedObject {
     #[must_use]
     pub fn copy_of(&self) -> Option<u32> {
         match self {
-            Self::Copy { of, .. } | Self::Stretched { of, .. } | Self::Reshaped { of, .. } => {
-                Some(*of)
-            }
-            Self::Drawn { .. } => None,
+            Self::Copy { of, .. }
+            | Self::Stretched { of, .. }
+            | Self::Reshaped { of, .. }
+            | Self::Redimensioned { of, .. } => Some(*of),
+            Self::Drawn { .. } | Self::Dimension { .. } => None,
         }
     }
 
@@ -97,6 +109,14 @@ impl AddedObject {
             Self::Reshaped { of, points_mm } => Self::Reshaped {
                 of: *of,
                 points_mm: points_mm.iter().map(|point| apply(map, *point)).collect(),
+            },
+            Self::Dimension { layer, dimension } => Self::Dimension {
+                layer: layer.clone(),
+                dimension: dimension.transformed(map),
+            },
+            Self::Redimensioned { of, dimension } => Self::Redimensioned {
+                of: *of,
+                dimension: dimension.transformed(map),
             },
         }
     }
@@ -203,20 +223,7 @@ impl DrawnShape {
                     && rotation_deg.is_finite()
                     && !text.trim().is_empty()
             }
-            Self::Hatch { rings_mm } => {
-                let area = |ring: &Vec<[f64; 2]>| {
-                    let mut twice = 0.0;
-                    for (at, point) in ring.iter().enumerate() {
-                        twice += cross2(*point, ring[(at + 1) % ring.len()]);
-                    }
-                    twice.abs() / 2.0
-                };
-                !rings_mm.is_empty()
-                    && rings_mm
-                        .iter()
-                        .all(|ring| ring.len() >= 3 && ring.iter().all(finite))
-                    && area(&rings_mm[0]) > NEGLIGIBLE
-            }
+            Self::Hatch { rings_mm } => super::rehatch::rings_are_valid(rings_mm),
         }
     }
 
@@ -437,7 +444,7 @@ fn area_scale(map: &Affine) -> f64 {
     cross2([map[0][0], map[0][1]], [map[1][0], map[1][1]])
 }
 
-fn scale_of(map: &Affine) -> f64 {
+pub(super) fn scale_of(map: &Affine) -> f64 {
     area_scale(map).abs().sqrt()
 }
 
@@ -662,6 +669,83 @@ impl UnderlayLines {
         if let Some(layer) = layer {
             for piece in shape.pieces() {
                 self.put_piece(id, layer, 0, &piece);
+            }
+        }
+    }
+
+    /// Draws `dimension` on the lines' layer `layer` into object `into`, emptied first, or
+    /// else as a new object of kind DIMENSION on the objects' layer `object_layer` made by
+    /// edit `added_by`; with no layer it holds nothing.
+    pub(super) fn draw_dimension(
+        &mut self,
+        into: Option<u32>,
+        layer: Option<usize>,
+        object_layer: u32,
+        dimension: &LinearDimension,
+        added_by: Option<u32>,
+    ) {
+        let id = match into {
+            Some(id) => {
+                let kept = &mut self.objects.objects[index(id)];
+                kept.detail = dimension.detail();
+                kept.parts.clear();
+                id
+            }
+            None => self.push_object(UnderlayObject {
+                kind: ObjectKind::DIMENSION,
+                handle: 0,
+                layer: object_layer,
+                parent: None,
+                parts: Vec::new(),
+                detail: dimension.detail(),
+                removed: false,
+                added_by,
+            }),
+        };
+        let Some(layer) = layer else {
+            return;
+        };
+        let drawing = dimension.drawing();
+        for line in drawing.lines {
+            self.put_piece(id, layer, 0, &Piece::Line(line));
+        }
+        for fill in drawing.fills {
+            let fill = UnderlayFill::new(0, &[fill.to_vec()]);
+            self.put_piece(id, layer, 0, &Piece::Fill(fill));
+        }
+        self.put_piece(id, layer, 0, &Piece::Text(drawing.text));
+    }
+
+    /// Draws `hatch` into object `id`, which holds nothing, on the lines' layer `layer` in
+    /// style `style`: a solid fill, or its pattern's dashes; a pattern too dense to draw
+    /// draws the outline of its rings.
+    pub(super) fn draw_hatch(
+        &mut self,
+        id: u32,
+        layer: usize,
+        style: u32,
+        hatch: &super::rehatch::Hatch,
+    ) {
+        if hatch.pattern.is_none() {
+            let fill = UnderlayFill::new(0, &hatch.rings_mm);
+            self.put_piece(id, layer, style, &Piece::Fill(fill));
+            return;
+        }
+        match hatch.dashes() {
+            Ok(dashes) => {
+                for dash in dashes {
+                    self.put_piece(id, layer, style, &Piece::Line(dash.to_vec()));
+                }
+            }
+            Err(error) => {
+                ketchup_rejection::log!(
+                    "a hatch whose pattern draws nothing is drawn as its outline: {error}"
+                );
+                for ring in &hatch.rings_mm {
+                    let mut points = ring.clone();
+                    points.push(ring[0]);
+                    self.put_piece(id, layer, style, &Piece::Line(points));
+                }
             }
         }
     }

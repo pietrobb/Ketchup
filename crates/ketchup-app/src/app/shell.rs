@@ -150,6 +150,7 @@ impl KetchupApp {
                 background_brightness: [0; 4],
                 ortho: false,
                 lineweights: true,
+                dimension: super::dimension_style::DimensionSettings::default(),
                 decimal: crate::length_input::DecimalSeparator::Point,
                 remember_language: false,
                 panes: app_state::Panes {
@@ -694,6 +695,7 @@ impl KetchupApp {
         self.gesture.underlay_offset = None;
         self.gesture.underlay_mirror_from = None;
         self.gesture.underlay_text = None;
+        self.gesture.underlay_dimension.clear();
         self.gesture.mirror = None;
         self.gesture.planar_offset_mm = None;
     }
@@ -1224,6 +1226,16 @@ impl KetchupApp {
                 );
                 self.menu_command(ui, AppCommand::DrawIntoUnderlay);
                 self.menu_command(ui, AppCommand::TextIntoUnderlay);
+                self.menu_command(ui, AppCommand::DimensionIntoUnderlay);
+                self.menu_command(ui, AppCommand::AlignedDimensionIntoUnderlay);
+                self.menu_command(ui, AppCommand::HatchIntoUnderlay);
+                if ui
+                    .button(self.catalog.text("menu-dimension-style"))
+                    .clicked()
+                {
+                    self.open_dimension_style();
+                    ui.close();
+                }
                 self.menu_command(ui, AppCommand::TrimUnderlayLine);
                 self.menu_command(ui, AppCommand::ExtendUnderlayLine);
                 self.menu_command(ui, AppCommand::OffsetUnderlayLine);
@@ -1675,6 +1687,7 @@ impl KetchupApp {
         self.show_rectangular_pattern_window(context);
         self.show_circular_pattern_window(context);
         self.show_linetype_window(context);
+        self.show_dimension_style_window(context);
         self.show_cam_export_window(context);
         self.show_presentation_window(context);
         self.show_fea_review_window(context);

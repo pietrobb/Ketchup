@@ -937,6 +937,9 @@ enum ActiveTool {
     ExtendUnderlayLine,
     OffsetUnderlayLine,
     UnderlayText,
+    UnderlayDimension,
+    UnderlayAlignedDimension,
+    UnderlayHatch,
     ExtrudeUnderlayArea,
     Orbit,
     Pan,
@@ -1015,6 +1018,9 @@ pub enum AppCommand {
     FitUnderlay,
     DrawIntoUnderlay,
     TextIntoUnderlay,
+    DimensionIntoUnderlay,
+    AlignedDimensionIntoUnderlay,
+    HatchIntoUnderlay,
     ExportUnderlayDxf,
     ExportUnderlayDwg,
     DiscardRefusedUnderlayEdit,
@@ -2230,66 +2236,6 @@ fn face_element_from_normal(normal: Vec3) -> ElementId {
             Side::Maximum
         },
     }
-}
-
-fn tangent_points(anchor: Vec3, center: Vec3, radius: f64) -> Vec<Vec3> {
-    let delta = anchor - center;
-    let distance_squared = delta.x * delta.x + delta.y * delta.y;
-    if !radius.is_finite() || radius <= 0.0 || distance_squared <= radius * radius + ROUNDING {
-        return Vec::new();
-    }
-    let base_scale = radius * radius / distance_squared;
-    let perpendicular_scale =
-        radius * (distance_squared - radius * radius).sqrt() / distance_squared;
-    let base = Vec3::new(
-        center.x + delta.x * base_scale,
-        center.y + delta.y * base_scale,
-        center.z,
-    );
-    let offset = Vec3::new(
-        -delta.y * perpendicular_scale,
-        delta.x * perpendicular_scale,
-        0.0,
-    );
-    vec![base + offset, base - offset]
-}
-
-fn point_line_signed_distance(point: Vec3, start: Vec3, end: Vec3) -> f64 {
-    let chord = end - start;
-    let length = chord.x.hypot(chord.y);
-    if length <= ROUNDING {
-        0.0
-    } else {
-        (chord.x * (point.y - start.y) - chord.y * (point.x - start.x)) / length
-    }
-}
-
-fn arc_geometry(start: Vec3, end: Vec3, bulge: Vec3) -> Option<ArcGeometry> {
-    if (start.z - end.z).abs() > APPROXIMATION || (start.z - bulge.z).abs() > APPROXIMATION {
-        return None;
-    }
-    if 2.0 * length(cross(end - start, bulge - start)) <= ROUNDING {
-        return None;
-    }
-    let center = Vec3 {
-        z: start.z,
-        ..circumcenter(start, end, bulge)?
-    };
-    let radius = length(center - start);
-    let end_radius = length(center - end);
-    if !radius.is_finite()
-        || radius <= 0.01
-        || (radius - end_radius).abs() > ACCUMULATED_ROUNDING * radius.max(end_radius).max(1.0)
-    {
-        return None;
-    }
-    let cross = (end.x - start.x) * (bulge.y - start.y) - (end.y - start.y) * (bulge.x - start.x);
-    Some(ArcGeometry {
-        start,
-        end,
-        center,
-        clockwise: cross > 0.0,
-    })
 }
 
 fn parse_distance_mm(input: &str, decimal: length_input::DecimalSeparator) -> Option<f64> {

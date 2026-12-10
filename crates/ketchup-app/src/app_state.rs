@@ -225,6 +225,8 @@ pub(crate) struct WindowSettings {
     pub(crate) ortho: bool,
     /// The lines of drawings are as wide as their real weights (bod 6), else whole pixels.
     pub(crate) lineweights: bool,
+    /// The style new dimensions are drawn in (bod 9).
+    pub(crate) dimension: crate::app::dimension_style::DimensionSettings,
     /// How every field of the window reads a decimal number: the system's
     /// separator, read once at startup.
     pub(crate) decimal: crate::length_input::DecimalSeparator,
@@ -274,6 +276,12 @@ pub(crate) struct Dock {
     pub(crate) reveal_program_lines: bool,
     /// The Properties card of objects picked in a drawing scrolls into view.
     pub(crate) reveal_properties: bool,
+    /// The Text card of a text picked alone in a drawing.
+    pub(crate) text_draft: Option<crate::app::underlay_text_card::TextDraft>,
+    /// A double-click on a text asked for the cursor in its letters.
+    pub(crate) focus_text: bool,
+    /// The Hatch card of a hatch picked alone in a drawing.
+    pub(crate) hatch_draft: Option<crate::app::underlay_hatch_card::HatchDraft>,
 }
 
 /// The command search field: typed text, highlighted result, focus request.

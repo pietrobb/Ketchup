@@ -98,6 +98,9 @@ pub enum DxfEditRefusal {
     /// Object `object` was given a linetype scale in Kečup in a DXF 12 drawing, which has
     /// no group 48.
     LinetypeScaleInDxf12 { object: u32 },
+    /// The one-line text `object` was given more lines in Kečup in a DXF 12 drawing, which
+    /// has no MTEXT to write them as (Peťo 2026-12-08 bod 10).
+    TextLinesInDxf12 { object: u32 },
 }
 
 /// How a drawing writes the characters of its texts, which decides what makes one too
@@ -155,7 +158,8 @@ impl DxfEditRefusal {
             | Self::HandleMissing { object, .. }
             | Self::NotMappable { object, .. }
             | Self::LineweightBeforeDxf2000 { object }
-            | Self::LinetypeScaleInDxf12 { object } => {
+            | Self::LinetypeScaleInDxf12 { object }
+            | Self::TextLinesInDxf12 { object } => {
                 vec![*object]
             }
             Self::Several(refusals) => refusals.iter().flat_map(Self::refused_edits).collect(),
@@ -179,6 +183,10 @@ pub enum EditOfObject {
     Colored,
     /// Moved to another layer.
     Layered,
+    /// Given other letters, height, angle or font.
+    Retexted,
+    /// Given another boundary, pattern, scale or angle.
+    Rehatched,
 }
 
 impl EditOfObject {
@@ -192,6 +200,8 @@ impl EditOfObject {
             Self::Linetyped => "given a linetype",
             Self::Colored => "given a color",
             Self::Layered => "moved to another layer",
+            Self::Retexted => "given another text",
+            Self::Rehatched => "given another hatch",
         }
     }
 }
@@ -403,6 +413,12 @@ impl fmt::Display for DxfEditRefusal {
                 "object {object} was given a linetype scale in Kečup, which this DXF 12 \
                  drawing cannot hold; save the drawing as DXF 2000 or later in the program \
                  that made it and import that, or discard the linetype"
+            ),
+            Self::TextLinesInDxf12 { object } => write!(
+                formatter,
+                "the text {object} was given more lines than one in Kečup, which this DXF 12 \
+                 drawing cannot hold in one text; save the drawing as DXF 2000 or later in the \
+                 program that made it and import that, or keep the text on one line"
             ),
         }
     }

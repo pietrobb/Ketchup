@@ -22,8 +22,11 @@ use super::chain::report_mm;
 use super::*;
 use crate::tolerance::UNDERLAY_ARC_CHORD_MM;
 use crate::underlay::fill::sweep_crossings;
+use crate::underlay::hatch_pattern::{
+    PatternError, PatternLine, pattern_pieces, standard_patterns,
+};
 use crate::underlay::{arc_chord_step, push_segment};
-use ketchup_geometry::linalg::{cross2, dot2};
+use ketchup_geometry::linalg::cross2;
 use std::collections::HashMap;
 
 /// A hatch as an underlay draws it, in millimetres of the drawing (or of its block).
@@ -50,24 +53,6 @@ const HATCH_GROUPS: [i16; 61] = [
 
 /// Points of one knot span of a spline edge.
 const SPAN_CHORDS: u32 = 16;
-
-/// How long a dot (a dash of length 0) of a pattern is drawn, as a share of how long the
-/// pattern repeats: a dot of no length would not show.
-const DOT_SHARE_OF_PERIOD: f64 = 0.02;
-
-/// The spacing of ANSI31's lines, 1/8 inch: the same in the inch and the metric pattern
-/// file.
-const ANSI_SPACING_MM: f64 = 3.175;
-
-/// One family of parallel pattern lines: their angle in degrees, a point one runs through,
-/// the step from one to the next and the dashes each repeats from that point (> 0 a dash,
-/// < 0 a gap, 0 a dot), all in millimetres.
-struct PatternLine {
-    angle_degrees: f64,
-    base_mm: [f64; 2],
-    offset_mm: [f64; 2],
-    dashes_mm: Vec<f64>,
-}
 
 /// Reads the HATCH `record` as an underlay draws it, with the handle `handle`; a hatch it
 /// cannot draw is reported and `None`.
@@ -198,6 +183,16 @@ impl fmt::Display for LeftOut {
     }
 }
 
+impl From<PatternError> for LeftOut {
+    fn from(error: PatternError) -> Self {
+        match error {
+            PatternError::StackedLines => Self::StackedLines,
+            PatternError::TooManyLines { lines, left } => Self::TooManyLines { lines, left },
+            PatternError::TooManyDashes { left } => Self::TooManyDashes { left },
+        }
+    }
+}
+
 /// What `rings` of the hatch `record` draw, or why they draw nothing.
 fn fill_rings(
     record: &[DxfPair<'_>],
@@ -223,7 +218,8 @@ fn fill_rings(
         Err(reason) => return Ok(Err(reason)),
     };
     Ok(pattern_pieces(&rings, &lines, diagnostics.fill_pieces_left)
-        .map(|pieces| (Vec::new(), pieces)))
+        .map(|pieces| (Vec::new(), pieces))
+        .map_err(LeftOut::from))
 }
 
 /// Reports `fill` left out for `reason`, where `bounds` (in millimetres of the drawing,
@@ -790,7 +786,7 @@ fn pattern_lines(
     for pair in trailing {
         if pair.code == 53 {
             lines.push(PatternLine {
-                angle_degrees: parse_number(pair.value)?,
+                angle_deg: parse_number(pair.value)?,
                 base_mm: [0.0; 2],
                 offset_mm: [0.0; 2],
                 dashes_mm: Vec::new(),
@@ -816,163 +812,32 @@ fn pattern_lines(
     let name = parse_optional_text(record, 2)?.unwrap_or_default();
     let angle = parse_optional_number(trailing, 52)?.unwrap_or(0.0);
     let factor = parse_optional_number(trailing, 41)?.unwrap_or(1.0);
-    // Lines of a pattern file, at angle 0 and scale 1: angle, then the step to the next
-    // line along and across it.
-    let (defined, unit): (&[(f64, [f64; 2])], f64) = if name.eq_ignore_ascii_case("ANSI31") {
-        (&[(45.0, [0.0, ANSI_SPACING_MM])], 1.0)
-    } else if name.eq_ignore_ascii_case("ANSI37") {
-        (
-            &[
-                (45.0, [0.0, ANSI_SPACING_MM]),
-                (135.0, [0.0, ANSI_SPACING_MM]),
-            ],
-            1.0,
-        )
-    } else if parse_optional_i64(trailing, 76)? == Some(0) {
-        // A user-defined pattern: lines 41 drawing units apart, crossed with 77 = 1.
-        let double = parse_optional_i64(trailing, 77)? == Some(1);
-        let lines: &[(f64, [f64; 2])] = if double {
-            &[(0.0, [0.0, 1.0]), (90.0, [0.0, 1.0])]
-        } else {
-            &[(0.0, [0.0, 1.0])]
-        };
-        (lines, scale)
-    } else {
+    if let Some(pattern) = standard_patterns()
+        .into_iter()
+        .find(|pattern| pattern.name.eq_ignore_ascii_case(name))
+    {
+        return Ok(Ok(pattern.placed(factor, angle)));
+    }
+    if parse_optional_i64(trailing, 76)? != Some(0) {
         return Ok(Err(LeftOut::UnknownPattern(name.to_owned())));
-    };
-    Ok(Ok(defined
+    }
+    // A user-defined pattern: lines 41 drawing units apart, crossed with 77 = 1.
+    let double = parse_optional_i64(trailing, 77)? == Some(1);
+    let own: &[f64] = if double { &[0.0, 90.0] } else { &[0.0] };
+    let step = factor * scale;
+    Ok(Ok(own
         .iter()
-        .map(|(own, [along, across])| {
+        .map(|own| {
             let degrees = own + angle;
             let (sin, cos) = degrees.to_radians().sin_cos();
-            let step = factor * unit;
             PatternLine {
-                angle_degrees: degrees,
+                angle_deg: degrees,
                 base_mm: [0.0; 2],
-                offset_mm: [
-                    (along * cos - across * sin) * step,
-                    (along * sin + across * cos) * step,
-                ],
+                offset_mm: [-sin * step, cos * step],
                 dashes_mm: Vec::new(),
             }
         })
         .collect()))
-}
-
-/// The dashes of `lines` inside the even-odd area of `rings`, at most `budget` of them;
-/// or why there are none to draw. The lines of a family are swept across the area from
-/// its lowest edge up, each meeting only the edges that span its height.
-fn pattern_pieces(
-    rings: &[Vec<[f64; 2]>],
-    lines: &[PatternLine],
-    budget: usize,
-) -> Result<Vec<[[f64; 2]; 2]>, LeftOut> {
-    let budget_lines = f64::from(u32::try_from(budget).unwrap_or(u32::MAX));
-    let mut pieces = Vec::new();
-    for line in lines {
-        let (sin, cos) = line.angle_degrees.to_radians().sin_cos();
-        // Along the lines, and across them towards the next.
-        let along = [cos, sin];
-        let mut across = [-sin, cos];
-        let mut spacing = dot2(across, line.offset_mm);
-        if spacing.abs() <= DXF_GEOMETRY_EPSILON_MM {
-            return Err(LeftOut::StackedLines);
-        }
-        if spacing < 0.0 {
-            across = [0.0 - across[0], 0.0 - across[1]];
-            spacing = 0.0 - spacing;
-        }
-        // Each edge in (along, across) coordinates, from its lower end across.
-        let mut edges = rings
-            .iter()
-            .flat_map(|ring| ring.iter().zip(ring.iter().cycle().skip(1)))
-            .map(|(start, end)| {
-                let [start, end] =
-                    [start, end].map(|point| [dot2(along, *point), dot2(across, *point)]);
-                if start[1] <= end[1] {
-                    (start, end)
-                } else {
-                    (end, start)
-                }
-            })
-            .collect::<Vec<_>>();
-        edges.sort_by(|left, right| left.0[1].total_cmp(&right.0[1]));
-        let low = edges.first().map_or(0.0, |edge| edge.0[1]);
-        let high = edges.iter().map(|edge| edge.1[1]).fold(low, f64::max);
-        let base_across = dot2(across, line.base_mm);
-        let base_along = dot2(along, line.base_mm);
-        let step_along = dot2(along, line.offset_mm);
-        // The lines over the area, by how many steps they lie from the base.
-        let mut index = ((low - base_across) / spacing).ceil();
-        let last = ((high - base_across) / spacing).floor();
-        if last - index + 1.0 > budget_lines {
-            return Err(LeftOut::TooManyLines {
-                lines: last - index + 1.0,
-                left: budget,
-            });
-        }
-        let period = line.dashes_mm.iter().map(|dash| dash.abs()).sum::<f64>();
-        let continuous = period <= DXF_GEOMETRY_EPSILON_MM;
-        let dot = period * DOT_SHARE_OF_PERIOD;
-        // A line of gaps alone draws nothing.
-        let drawn = continuous || line.dashes_mm.iter().any(|dash| *dash >= 0.0);
-        let mut active = Vec::<usize>::new();
-        let mut next = 0;
-        let mut crossings = Vec::new();
-        while drawn && index <= last {
-            let height = base_across + index * spacing;
-            // Where along it its dashes start.
-            let origin = base_along + index * step_along;
-            index += 1.0;
-            while next < edges.len() && edges[next].0[1] <= height {
-                active.push(next);
-                next += 1;
-            }
-            active.retain(|edge| edges[*edge].1[1] > height);
-            crossings.clear();
-            crossings.extend(active.iter().map(|edge| {
-                let (start, end) = edges[*edge];
-                start[0] + (end[0] - start[0]) * (height - start[1]) / (end[1] - start[1])
-            }));
-            crossings.sort_by(f64::total_cmp);
-            let point = |at: f64| {
-                [
-                    along[0] * at + across[0] * height,
-                    along[1] * at + across[1] * height,
-                ]
-            };
-            for inside in crossings.chunks_exact(2) {
-                let (from, to) = (inside[0], inside[1]);
-                if continuous {
-                    pieces.push([point(from), point(to)]);
-                } else {
-                    let mut start = origin + ((from - origin) / period).floor() * period;
-                    while start < to {
-                        let mut dash_start = start;
-                        for dash in &line.dashes_mm {
-                            if *dash >= 0.0 {
-                                let dash_end = dash_start + dash.max(dot);
-                                let (clipped_start, clipped_end) =
-                                    (dash_start.max(from), dash_end.min(to));
-                                if clipped_end > clipped_start {
-                                    pieces.push([point(clipped_start), point(clipped_end)]);
-                                }
-                            }
-                            dash_start += dash.abs();
-                        }
-                        start += period;
-                        if pieces.len() > budget {
-                            return Err(LeftOut::TooManyDashes { left: budget });
-                        }
-                    }
-                }
-                if pieces.len() > budget {
-                    return Err(LeftOut::TooManyDashes { left: budget });
-                }
-            }
-        }
-    }
-    Ok(pieces)
 }
 
 #[cfg(test)]

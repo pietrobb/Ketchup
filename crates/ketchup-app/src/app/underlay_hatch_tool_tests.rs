@@ -1,0 +1,127 @@
+//! The Hatch tool in a headless window (Peťo 2026-12-08, bod 11): a click inside a closed
+//! rectangle of the drawing hatches it on the layer drawn into, in ANSI31 until a Hatch card
+//! applied another pattern, one Undo step; a click outside any closed area draws nothing.
+use super::underlay_hatch_card::HatchStyle;
+use super::underlay_snapping_tests::imported_alone_with;
+use super::underlay_transform_tests::{click, shell_of};
+use crate::*;
+use egui_kittest::Harness;
+use ketchup_model::underlay::drawn::{AddedObject, DrawnShape};
+
+fn settle(harness: &mut Harness<'_, KetchupApp>) {
+    for _ in 0..40 {
+        harness.step();
+    }
+}
+
+/// A closed rectangle 300 × 200 on layer `walls`.
+const ROOM: &str = concat!(
+    "0\nLWPOLYLINE\n8\nwalls\n90\n4\n70\n1\n",
+    "10\n400\n20\n0\n10\n700\n20\n0\n10\n700\n20\n200\n10\n400\n20\n200\n",
+);
+
+/// The hatches drawn into the drawing: their layer and rings.
+fn drawn_hatches(harness: &Harness<'_, KetchupApp>) -> Vec<(String, Vec<Vec<[f64; 2]>>)> {
+    let snapshot = harness.state().document.current();
+    let underlay = snapshot.underlays().next().unwrap();
+    (underlay.edits.added.iter())
+        .filter_map(|added| match added {
+            AddedObject::Drawn {
+                layer,
+                shape: DrawnShape::Hatch { rings_mm },
+            } => Some((layer.clone(), rings_mm.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn wait_for_regions(harness: &mut Harness<'_, KetchupApp>) {
+    crate::tests::shell::step_until(
+        harness,
+        std::time::Duration::from_secs(60),
+        "the closed areas found",
+        KetchupApp::underlay_regions_ready,
+    );
+}
+
+#[test]
+fn a_click_inside_a_closed_area_hatches_it_in_one_undo_step() {
+    let mut harness = shell_of(imported_alone_with(ROOM));
+    // The room's side picked: the hatch goes on its layer.
+    click(&mut harness, Vec3::new(550.0, 0.0, 0.0));
+    settle(&mut harness);
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::HatchIntoUnderlay);
+    let app = harness.state();
+    assert_eq!(app.active_tool, ActiveTool::UnderlayHatch, "{}", app.digest);
+    assert_eq!(app.underlay_draw_target().unwrap().layer, "walls");
+    let undo = app.undo_step_count();
+    let digest = app.canonical_digest();
+    wait_for_regions(&mut harness);
+
+    // Outside the room: nothing.
+    click(&mut harness, Vec3::new(900.0, 100.0, 0.0));
+    settle(&mut harness);
+    assert_eq!(harness.state().undo_step_count(), undo);
+    assert_eq!(
+        harness.state().digest,
+        harness
+            .state()
+            .catalog
+            .text("digest-underlay-hatch-no-area")
+    );
+
+    // Inside it: the room hatched in ANSI31, one Undo step.
+    click(&mut harness, Vec3::new(550.0, 100.0, 0.0));
+    settle(&mut harness);
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    let hatches = drawn_hatches(&harness);
+    assert_eq!(hatches.len(), 1);
+    let (layer, rings) = &hatches[0];
+    assert_eq!(layer, "walls");
+    assert_eq!(rings.len(), 1);
+    let mut corners = rings[0].clone();
+    corners.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let expected = [[400.0, 0.0], [400.0, 200.0], [700.0, 0.0], [700.0, 200.0]];
+    assert_eq!(corners.len(), 4, "{corners:?}");
+    for (corner, expected) in corners.iter().zip(expected) {
+        assert!(
+            (corner[0] - expected[0]).abs() < 1e-6 && (corner[1] - expected[1]).abs() < 1e-6,
+            "{corners:?}"
+        );
+    }
+    let snapshot = app.document.current();
+    let edits = &snapshot.underlays().next().unwrap().edits;
+    let given = edits
+        .rehatched_objects
+        .values()
+        .next()
+        .expect("its pattern");
+    assert_eq!(given.pattern_name(), "ANSI31");
+    assert!(!given.dashes().unwrap().is_empty());
+
+    // Undo takes it away, pattern and all.
+    harness.state_mut().undo();
+    settle(&mut harness);
+    assert_eq!(harness.state().canonical_digest(), digest);
+
+    // A solid fill applied on a Hatch card is what the tool draws next.
+    harness.state_mut().window.styles.hatch_style = Some(HatchStyle {
+        pattern: None,
+        scale: 1.0,
+        angle_deg: 0.0,
+    });
+    wait_for_regions(&mut harness);
+    click(&mut harness, Vec3::new(550.0, 100.0, 0.0));
+    settle(&mut harness);
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    assert_eq!(drawn_hatches(&harness).len(), 1);
+    let snapshot = app.document.current();
+    assert!(
+        (snapshot.underlays().next().unwrap().edits.rehatched_objects).is_empty(),
+        "solid"
+    );
+}
