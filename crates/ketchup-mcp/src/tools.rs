@@ -312,6 +312,7 @@ impl Tools {
                         "draw",
                         "dimension",
                         "leader",
+                        "retext",
                         "rooms",
                         "move",
                         "trim",

@@ -6,6 +6,7 @@
 
 pub(super) mod dimension;
 pub(super) mod leader;
+pub(super) mod retext;
 pub(super) mod sheet_annotations;
 use super::*;
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
@@ -42,6 +43,7 @@ impl Request {
                 | Self::DrawingDraw { .. }
                 | Self::DrawingDimension(_)
                 | Self::DrawingLeader(_)
+                | Self::DrawingRetext(_)
                 | Self::DrawingRooms(_)
                 | Self::DrawingSheet(_)
                 | Self::DrawingAnnotate(_)
@@ -108,6 +110,9 @@ impl LiveBridge {
                 .map_err(dimension::DimensionRefusal::code),
             Request::DrawingLeader(leader) => self
                 .drawing_leader(app, leader, ui_busy, cancelled)
+                .map_err(dimension::DimensionRefusal::code),
+            Request::DrawingRetext(retext) => self
+                .drawing_retext(app, retext, ui_busy, cancelled)
                 .map_err(dimension::DimensionRefusal::code),
             Request::DrawingSheet(request) => {
                 Self::drawing_sheet(app, request, ui_busy).map_err(sheet_annotations::record)
@@ -784,6 +789,7 @@ pub(super) fn edit_failure(error: UnderlayEditError) -> &'static str {
         UnderlayEditError::Plan(
             UnderlayObjectError::NotFound(object)
             | UnderlayObjectError::NotALine(object)
+            | UnderlayObjectError::NotAText(object)
             | UnderlayObjectError::NoCrossing(object),
         ) => {
             json!({"object_id": object})
