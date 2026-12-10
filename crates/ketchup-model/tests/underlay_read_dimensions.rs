@@ -1,7 +1,7 @@
-//! Angular, radius and diameter dimensions a drawing records are live objects as those
-//! drawn in Kečup are (Peťo 2026-12-08, bod 9, "aj z DWG podkladu"; capability review
-//! 1473/1474): read, moved by a grip in one Undo step, kept through Save and Open and
-//! written back into their own entities.
+//! Angular, radius and diameter dimensions and elevation marks a drawing records are live
+//! objects as those drawn in Kečup are (Peťo 2026-12-08, bod 9, "aj z DWG podkladu";
+//! capability review 1473-1475): read, moved by a grip in one Undo step, kept through Save
+//! and Open and written back into their own entities.
 
 use ketchup_model::document::DocumentStore;
 use ketchup_model::graph::sha256_bytes;
@@ -10,7 +10,11 @@ use ketchup_model::persistence;
 use ketchup_model::underlay::angular_dimension::{
     AngularGrip, plan_underlay_angular_dimension_edit,
 };
+use ketchup_model::underlay::dimension::DimensionStyle;
 use ketchup_model::underlay::edits::{UnderlayEdits, UnderlayObjectError};
+use ketchup_model::underlay::elevation_mark::{
+    ElevationGrip, ElevationMark, plan_underlay_elevation_mark, plan_underlay_elevation_mark_edit,
+};
 use ketchup_model::underlay::objects::ObjectDetail;
 use ketchup_model::underlay::radial_dimension::{
     RadialGrip, RadialKind, plan_underlay_radial_dimension_edit,
@@ -260,4 +264,111 @@ fn a_read_radius_and_angle_edited_are_written_into_their_own_entities_and_read_a
     let diameter = again.radial_dimension(&none, id_of(&again, 0x43)).unwrap();
     assert_eq!(diameter.kind, RadialKind::Diameter);
     assert!(near(diameter.measurement(), 1000.0));
+}
+
+/// The top-level ordinate dimensions (type 6) of `lines`, by id.
+fn ordinates(lines: &UnderlayLines) -> Vec<u32> {
+    (lines.objects().objects.iter().enumerate())
+        .filter(|(_, object)| object.parent.is_none())
+        .filter(|(_, object)| {
+            matches!(
+                object.detail,
+                ObjectDetail::Dimension {
+                    dimension_type: 6,
+                    ..
+                }
+            )
+        })
+        .map(|(index, _)| u32::try_from(index).unwrap())
+        .collect()
+}
+
+#[test]
+fn elevation_marks_written_to_a_dxf_are_live_again_when_it_is_opened() {
+    // Two marks drawn in Kečup, ±0,000 at the floor and +3,150 at the ceiling, written out.
+    let (read, layers) = read();
+    let (mut document, id) = document_of(&read, &layers);
+    let style = DimensionStyle::for_scale(50.0);
+    for level in [[0.0, 0.0], [0.0, 3150.0]] {
+        let mark = ElevationMark::beside(level, [0.0, 0.0], 0.0, style);
+        let batch = plan_underlay_elevation_mark(&document.current(), id, "dims", mark).unwrap();
+        document.apply_batch(&batch).unwrap();
+    }
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    let written = write_edited_dxf(READ.as_bytes(), DxfImportOptions::new(None), &read, &edits)
+        .unwrap()
+        .dxf;
+    let opened = read_dxf_underlay(&written, DxfImportOptions::new(None)).unwrap();
+    let (again, layers) = (opened.lines, opened.layers);
+    let marks = ordinates(&again);
+    assert_eq!(marks.len(), 2);
+    let none = UnderlayEdits::default();
+    let floor = again.elevation_mark(&none, marks[0]).expect("a mark");
+    assert_eq!(floor.text(), "±0,000");
+    let ceiling = again.elevation_mark(&none, marks[1]).expect("a mark");
+    assert_eq!(ceiling.text(), "+3,150");
+    assert_eq!(ceiling.grip(ElevationGrip::Point), [0.0, 3150.0]);
+    assert!(again.radial_dimension(&none, marks[1]).is_none());
+
+    // Its tip dragged 200 lower reads +2,950, one Undo step, kept through Save and Open.
+    let (mut document, id) = document_of(&again, &layers);
+    let (lines, edits) = drawn(&again, &document, id);
+    let lower = (lines.elevation_mark(&edits, marks[1]).unwrap())
+        .with_grip_at(ElevationGrip::Point, [0.0, 2950.0]);
+    let batch =
+        plan_underlay_elevation_mark_edit(&document.current(), id, &lines, marks[1], lower.clone())
+            .unwrap();
+    document.apply_batch(&batch).unwrap();
+    let (lines, edits) = drawn(&again, &document, id);
+    let now = lines.elevation_mark(&edits, marks[1]).unwrap();
+    assert_eq!(now.text(), "+2,950");
+    assert_eq!(
+        edits.redimensioned_objects.get(&marks[1]),
+        Some(&ReadDimension::Elevation(lower))
+    );
+    let mut container = persistence::ContainerData::default();
+    container.insert_blob(again.encode()).unwrap();
+    let file = persistence::save_container(&document.current(), &container).unwrap();
+    let reopened = persistence::load(&file).unwrap();
+    assert_eq!(reopened.snapshot().underlay(id).unwrap().edits, edits);
+
+    // Written back into its own entity, it reads +2,950.
+    let rewritten = write_edited_dxf(&written, DxfImportOptions::new(None), &again, &edits)
+        .unwrap()
+        .dxf;
+    let third = read_dxf_underlay(&rewritten, DxfImportOptions::new(None))
+        .unwrap()
+        .lines;
+    let mark = third.elevation_mark(&none, ordinates(&third)[1]).unwrap();
+    assert_eq!(mark.text(), "+2,950");
+
+    document.undo().unwrap();
+    let (lines, edits) = drawn(&again, &document, id);
+    assert!(edits.redimensioned_objects.is_empty());
+    assert_eq!(
+        lines.elevation_mark(&edits, marks[1]).unwrap().text(),
+        "+3,150"
+    );
+}
+
+#[test]
+fn an_ordinate_whose_text_is_no_level_or_that_measures_x_is_no_elevation_mark() {
+    let ordinate = |text: &str, measurement: f64| ObjectDetail::Dimension {
+        dimension_type: 6,
+        measurement: Some(measurement),
+        text_override: text.to_owned(),
+        points_mm: vec![
+            (10, [0.0, 0.0]),
+            (13, [1000.0, 3150.0]),
+            (14, [1500.0, 3275.0]),
+        ],
+    };
+    let style = DimensionStyle::default();
+    let level = ElevationMark::from_detail(&ordinate("+3,150", 3150.0), style).unwrap();
+    assert_eq!(level.text(), "+3,150");
+    let datum_at_level = ElevationMark::from_detail(&ordinate("+5,150", 3150.0), style).unwrap();
+    assert!((datum_at_level.datum_level_m - 2.0).abs() < 1e-9);
+    assert!(ElevationMark::from_detail(&ordinate("3150", 3150.0), style).is_none());
+    assert!(ElevationMark::from_detail(&ordinate("", 3150.0), style).is_none());
+    assert!(ElevationMark::from_detail(&ordinate("+1,000", 1000.0), style).is_none());
 }

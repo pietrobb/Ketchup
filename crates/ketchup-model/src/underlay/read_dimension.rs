@@ -1,8 +1,9 @@
 //! Dimensions of a drawing as read, as live objects (Peťo Brieda 2026-12-08, bod 9, "aj z
-//! DWG podkladu"; capability review 1473/1474): a rotated or aligned (types 0 and 1),
-//! angular (2 and 5) or radius and diameter (4 and 3) DIMENSION becomes the dimension
-//! Kečup draws of that kind, in a style taken from what its block draws, so its grips
-//! move it as they move one drawn in Kečup. One a grip moved is kept as a
+//! DWG podkladu"; capability review 1473-1475): a rotated or aligned (types 0 and 1),
+//! angular (2 and 5) or radius and diameter (4 and 3) DIMENSION, and a Y ordinate (6)
+//! whose text is a level, becomes the dimension or elevation mark Kečup draws of that
+//! kind, in a style taken from what its block draws, so its grips move it as they move one
+//! drawn in Kečup. One a grip moved is kept as a
 //! [`ReadDimension`] ([`super::edits::UnderlayEdits::redimensioned_objects`]).
 
 use ketchup_geometry::linalg::sub2 as sub;
@@ -166,6 +167,55 @@ impl AngularDimension {
             dimension.style.text_place = text_place(off, 1.0, &dimension.style);
         }
         dimension.is_valid().then_some(dimension)
+    }
+}
+
+/// The level in metres a text names as an elevation mark writes it: a sign or `±` (`%%p`,
+/// `\U+00B1`) and metres with three decimals after a comma or point, `+3,150`, `±0,000`; `None` for
+/// any other text.
+fn level_of(text: &str) -> Option<f64> {
+    let text = text.trim();
+    let unsigned = ["±", "%%p", "%%P", "\\U+00B1", "\\u+00b1"]
+        .into_iter()
+        .find_map(|sign| text.strip_prefix(sign))
+        .unwrap_or(text);
+    let (whole, decimals) = unsigned.split_once([',', '.'])?;
+    let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    let whole_digits = whole.strip_prefix(['+', '-']).unwrap_or(whole);
+    if whole_digits.is_empty() || !digits(whole_digits) || decimals.len() != 3 || !digits(decimals)
+    {
+        return None;
+    }
+    format!("{whole}.{decimals}").parse().ok()
+}
+
+impl ElevationMark {
+    /// An elevation mark a drawing records as a Y ordinate dimension (type 6) whose text is
+    /// a level ([`level_of`]), as Kečup writes one: its datum 10, its tip 13 and its text
+    /// over 14 (else 11), drawn in `style`; its datum's level is what the text names less
+    /// the rise. `None` for another kind, an X ordinate (its value is the run along X), an
+    /// ordinate whose text is no level (a coordinate in millimetres stays as read), or one
+    /// missing its points.
+    #[must_use]
+    pub fn from_detail(detail: &ObjectDetail, style: DimensionStyle) -> Option<Self> {
+        let ObjectDetail::Dimension {
+            dimension_type: 6,
+            measurement,
+            text_override,
+            points_mm,
+        } = detail
+        else {
+            return None;
+        };
+        let (datum, tip) = (point(points_mm, 10)?, point(points_mm, 13)?);
+        let (rise, run) = (tip[1] - datum[1], tip[0] - datum[0]);
+        if measurement.is_some_and(|value| (value - rise).abs() > (value - run).abs()) {
+            return None;
+        }
+        let level = level_of(text_override)?;
+        let text = point(points_mm, 14).or_else(|| point(points_mm, 11))?;
+        let mark = Self::new(tip, datum, level - rise / 1000.0, text, style);
+        mark.is_valid().then_some(mark)
     }
 }
 
