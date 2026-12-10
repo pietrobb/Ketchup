@@ -674,6 +674,87 @@ fn texts_read_leaning_made_upright_are_saved_upright() {
     }
 }
 
+/// A text whose drawing sets it in a font file italic of its own (`ariali.ttf`), made
+/// upright as read on its Text card, is drawn upright Arial, says so on its card and is
+/// written upright: opened again it is upright Arial, not italic again from its file.
+#[test]
+fn texts_in_an_italic_font_file_made_upright_as_read_are_saved_upright() {
+    let face_of = |lines: &UnderlayLines, handle| {
+        let [text] = texts_of(lines, id_of(lines, handle)).try_into().unwrap();
+        text.face
+    };
+    let upright_arial = TextFace {
+        font: TextFont::Sans,
+        bold: false,
+        italic: false,
+    };
+    let source = DXF_2000
+        .replace(
+            "0\nENDTAB\n",
+            "0\nSTYLE\n5\n12\n330\n3\n100\nAcDbSymbolTableRecord\n100\nAcDbTextStyleTableRecord\n\
+             2\nARIAL_ITALIC\n70\n0\n40\n0\n41\n1\n50\n0\n71\n0\n42\n2.5\n3\nariali.ttf\n4\n\n\
+             0\nENDTAB\n",
+        )
+        .replace("1\nWC\n", "1\nWC\n7\nARIAL_ITALIC\n")
+        .replace("1\nd\n", "1\nd\n7\nARIAL_ITALIC\n");
+    let read = read_dxf_underlay(source.as_bytes(), DxfImportOptions::new(None))
+        .unwrap()
+        .lines;
+    let (mut document, id) = document_of(&read);
+    let drawn = |document: &DocumentStore| {
+        let underlay = document.current().underlay(id).unwrap().clone();
+        (
+            read.clone().edited(&underlay.edits, &underlay.layers),
+            underlay.edits,
+        )
+    };
+    for handle in [0x30, 0x40] {
+        let face = face_of(&read, handle);
+        assert_eq!(
+            (face.font, face.italic),
+            (TextFont::Sans, true),
+            "{handle:x}"
+        );
+        let object = id_of(&read, handle);
+        let (lines, edits) = drawn(&document);
+        let upright = TextEdit {
+            font: TextFont::AsRead,
+            italic: false,
+            ..text_edit_of(&lines, &edits, object).unwrap()
+        };
+        let batch =
+            plan_underlay_text_edit(&document.current(), id, &lines, object, upright).unwrap();
+        document.apply_batch(&batch).unwrap();
+        let (lines, edits) = drawn(&document);
+        assert_eq!(face_of(&lines, handle), upright_arial, "{handle:x} drawn");
+        let card = text_edit_of(&lines, &edits, object).unwrap();
+        assert_eq!(
+            (card.font, card.bold, card.italic),
+            (TextFont::Sans, false, false),
+            "{handle:x} card"
+        );
+    }
+    let (_, edits) = drawn(&document);
+    let written = write_edited_dxf(
+        source.as_bytes(),
+        DxfImportOptions::new(None),
+        &read,
+        &edits,
+    )
+    .unwrap()
+    .dxf;
+    let again = read_dxf_underlay(&written, DxfImportOptions::new(None))
+        .unwrap()
+        .lines;
+    for handle in [0x30, 0x40] {
+        assert_eq!(
+            face_of(&again, handle),
+            upright_arial,
+            "{handle:x} opened again"
+        );
+    }
+}
+
 #[test]
 fn a_one_line_text_of_a_dxf_12_drawing_given_more_lines_is_refused() {
     let dxf_12 = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n\

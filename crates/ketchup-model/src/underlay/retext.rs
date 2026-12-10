@@ -202,14 +202,7 @@ pub fn text_edit_of(
     if let Some(leader) = lines.leader(edits, object_id) {
         return Some(leader.text_edit());
     }
-    let object = lines.objects().objects.get(index(object_id))?;
-    let text = object.parts.iter().find_map(|part| {
-        let texts = &lines.layers.get(index(part.layer))?.texts;
-        texts
-            .get(index(part.texts.start))
-            .filter(|_| !part.texts.is_empty())
-    })?;
-    let drawn = TextEdit::of(text);
+    let drawn = TextEdit::of(first_text(lines, object_id)?);
     Some(match edits.retexted_objects.get(&object_id) {
         Some(edit) => TextEdit {
             font: edit.font,
@@ -219,6 +212,37 @@ pub fn text_edit_of(
         },
         None => drawn,
     })
+}
+
+/// The first text object `object_id` of `lines` draws.
+fn first_text(lines: &UnderlayLines, object_id: u32) -> Option<&UnderlayText> {
+    let object = lines.objects().objects.get(index(object_id))?;
+    object.parts.iter().find_map(|part| {
+        let texts = &lines.layers.get(index(part.layer))?.texts;
+        texts
+            .get(index(part.texts.start))
+            .filter(|_| !part.texts.is_empty())
+    })
+}
+
+/// `edit` of text object `object_id` of `lines`; as read, of a text its drawing sets in a
+/// font Kečup draws, in that font as bold as read. So it is written in Kečup's style of
+/// that font, upright or italic as asked, and opened again as it is drawn, also where its
+/// font file is italic of its own, as `ariali.ttf` (capability review 1489).
+fn in_read_font(lines: &UnderlayLines, object_id: u32, edit: TextEdit) -> TextEdit {
+    if edit.font != TextFont::AsRead {
+        return edit;
+    }
+    let read =
+        first_text(lines, object_id).map(|text| TextFace::of_font(&lines.style(text.style).font));
+    match read {
+        Some(read) if read.font != TextFont::AsRead => TextEdit {
+            font: read.font,
+            bold: read.bold,
+            ..edit
+        },
+        _ => edit,
+    }
 }
 
 /// One batch, so one Undo step, that makes the text object `object_id` of the drawing of
@@ -254,6 +278,7 @@ pub fn plan_underlay_text_edit(
         return Err(UnderlayObjectError::InvalidText);
     }
     let mut edits = underlay.edits.clone();
+    let edit = in_read_font(lines, object_id, edit);
     edits.retexted_objects.insert(object_id, edit);
     Ok(with_edits(underlay, edits))
 }
