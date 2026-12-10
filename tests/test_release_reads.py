@@ -134,6 +134,15 @@ def test_the_underlay_versions_a_release_draws_come_from_its_source():
         assert checker.underlay_versions("v0.2.0") == 0
 
 
+def test_the_container_schemas_a_release_reads_include_those_of_its_container_source():
+    # 0.6.0 reads container schema 4 (underlay corners), kept in `persistence/container.rs`;
+    # taken from `persistence.rs` alone, 0.6.0 "opened files it should refuse".
+    assert "4" in checker.what_it_reads("HEAD")[1].split(",")
+    tags = subprocess.run(["git", "tag", "--list", "v0.6.0"], cwd=ROOT, capture_output=True, text=True, check=False)
+    if tags.stdout.split():
+        assert checker.what_it_reads("v0.6.0")[1] == "1,2,3,4"
+
+
 def test_the_reader_is_named_by_the_script_and_built_outside_the_workspace():
     workspace = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
     assert "release_reader" not in workspace
