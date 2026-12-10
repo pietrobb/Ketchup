@@ -138,7 +138,8 @@ impl Drawing<'_> {
             // Middle right (6) or middle left (4) on its anchor, left to right (72 = 1).
             self.push_pair(&mut out, 71, if left { b"6" } else { b"4" });
             self.push_pair(&mut out, 72, b"1");
-            self.push_pair(&mut out, 1, &self.mtext_of(&face));
+            let slanted = self.slanted_text_styles.contains("STANDARD");
+            self.push_pair(&mut out, 1, &self.mtext_of(&face, slanted));
             if let Some((name, _)) = style_of(&face) {
                 self.push_pair(&mut out, 7, &self.name(name));
             }

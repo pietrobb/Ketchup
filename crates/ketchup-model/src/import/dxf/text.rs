@@ -106,8 +106,9 @@ pub(super) fn parse_text(
             1,
         )?;
     }
-    // Its oblique angle slants its letters: it is drawn italic (capability review 1488).
-    let slanted = parse_optional_number(record, 51)?.is_some_and(|angle| angle != 0.0);
+    // Its oblique angle slants its letters: it is drawn italic (capability review 1488); one
+    // of 0 keeps it upright in a slanted style (1489).
+    let slanted = parse_optional_number(record, 51)?.map(|angle| angle != 0.0);
     Ok(Some(OrderedText {
         layer,
         style: EntityStyle::of_text(text_font(record, &[], slanted)?),
@@ -141,7 +142,7 @@ fn parse_mtext(
         .collect::<String>();
     report_field("MTEXT", &raw, diagnostics)?;
     let mut fonts = Vec::new();
-    let mut slanted = false;
+    let mut slanted = None;
     let plain = special_characters(
         &mtext_plain(&raw, &mut fonts, &mut slanted),
         diagnostics.code_page,
@@ -283,11 +284,11 @@ fn unsupported_justification(
 
 /// The font a text's record names: its text style, STANDARD where it names none, and the
 /// fonts it switches to (R1124og-DXF-902: a text set in another font in a revision was
-/// taken as unchanged), and whether it slants its letters.
+/// taken as unchanged), and whether it slants its letters, where it says.
 fn text_font(
     record: &[DxfPair<'_>],
     fonts: &[String],
-    slanted: bool,
+    slanted: Option<bool>,
 ) -> Result<super::style::TextFont, DxfImportError> {
     Ok(super::style::TextFont {
         style: parse_optional_string(record, 7)?
@@ -347,9 +348,9 @@ fn positive(value: f64) -> Result<f64, DxfImportError> {
 /// The text of an MTEXT without its formatting codes: `\P` breaks a line, a stacked
 /// fraction `\S1^2;` reads `1/2`, `\U+00B0` is its character, and font, height, color,
 /// width, spacing and underline codes and `{}` groups are taken out. The fonts it
-/// switches to are added to `fonts`; `slanted` is set where it slants its letters (`\Q`
-/// of an angle other than 0).
-fn mtext_plain(raw: &str, fonts: &mut Vec<String>, slanted: &mut bool) -> String {
+/// switches to are added to `fonts`; `slanted` is set where it says how its letters slant
+/// (`\Q`): true for an angle other than 0.
+fn mtext_plain(raw: &str, fonts: &mut Vec<String>, slanted: &mut Option<bool>) -> String {
     let mut plain = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
     let parameter = |chars: &mut std::iter::Peekable<std::str::Chars<'_>>| {
@@ -407,7 +408,8 @@ fn mtext_plain(raw: &str, fonts: &mut Vec<String>, slanted: &mut bool) -> String
                 }
                 Some('Q' | 'q') => {
                     let angle = parameter(&mut chars);
-                    *slanted |= angle.trim().parse::<f64>().is_ok_and(|angle| angle != 0.0);
+                    let leans = angle.trim().parse::<f64>().is_ok_and(|angle| angle != 0.0);
+                    *slanted = Some(slanted.unwrap_or(false) || leans);
                 }
                 Some('A' | 'C' | 'c' | 'H' | 'h' | 'T' | 't' | 'W' | 'w' | 'p') => {
                     parameter(&mut chars);

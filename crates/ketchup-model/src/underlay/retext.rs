@@ -161,13 +161,13 @@ impl TextEdit {
     }
 
     /// `text` with these letters, height, angle and face; its lines keep their spacing and
-    /// wrapping width per height. As read keeps the face its drawing gives it, made italic
-    /// if asked.
+    /// wrapping width per height. As read keeps the face its drawing gives it, italic or
+    /// upright as asked: its drawing is written leaning or not alike (capability review 1489).
     fn apply(&self, text: &mut UnderlayText) {
         let scale = self.height_mm / text.height_mm;
         text.face = if self.font == TextFont::AsRead {
             TextFace {
-                italic: text.face.italic || self.italic,
+                italic: self.italic,
                 ..text.face
             }
         } else {

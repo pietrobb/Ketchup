@@ -68,8 +68,9 @@ pub(super) struct TextFont {
     pub(super) style: String,
     /// The fonts it switches to, in order.
     pub(super) switched: Vec<String>,
-    /// Whether the text slants its letters: a TEXT's oblique angle, an MTEXT's `\Q`.
-    pub(super) slanted: bool,
+    /// Whether the text slants its letters, where it says: a TEXT's oblique angle (51), an
+    /// MTEXT's `\Q`. Where it says, that decides over its style's (capability review 1489).
+    pub(super) slanted: Option<bool>,
 }
 
 /// The object of what no entity has claimed yet.
@@ -485,12 +486,26 @@ impl DrawingStyles {
                 .get(&font.style)
                 .filter(|file| !file.is_empty())
                 .unwrap_or(&font.style);
-            if named == "STANDARD" && font.switched.is_empty() && !font.slanted {
+            // A text upright of its own is drawn so in a slanted style.
+            let named = if font.slanted == Some(false) {
+                (named.split(", ").filter(|part| part.trim() != SLANTED))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            } else {
+                named.clone()
+            };
+            let named = if named.is_empty() {
+                font.style.clone()
+            } else {
+                named
+            };
+            let slanted = font.slanted == Some(true);
+            if named == "STANDARD" && font.switched.is_empty() && !slanted {
                 return String::new();
             }
             std::iter::once(named.as_str())
                 .chain(font.switched.iter().map(String::as_str))
-                .chain(font.slanted.then_some(SLANTED))
+                .chain(slanted.then_some(SLANTED))
                 .collect::<Vec<_>>()
                 .join("; ")
         });

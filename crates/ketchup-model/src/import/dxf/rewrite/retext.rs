@@ -165,6 +165,9 @@ impl Drawing<'_> {
         let out = with_set(&out, eol, 50, rotation.as_bytes(), &[1, 40])?;
         let out = if leans(edit) {
             with_set(&out, eol, 51, LEAN_DEG.as_bytes(), &[41, 50, 1])?
+        } else if edit.font == TextFont::AsRead && self.slants(entity, first_record(&pairs)) {
+            // Upright of its own in a style that slants (capability review 1489).
+            with_set(&out, eol, 51, b"0", &[41, 50, 1])?
         } else {
             without(&out, &[51])?
         };
@@ -184,8 +187,10 @@ impl Drawing<'_> {
         height: &str,
     ) -> Result<Vec<u8>, EditedDxfError> {
         let eol = self.eol;
+        let slanted = self.slants(entity, first_record(&pairs(entity)?));
         let out = without(entity, &[3, 42, 43])?;
-        let out = with_set(&out, eol, 1, &self.mtext_of(edit), &[72, 71, 41, 40])?;
+        let letters = self.mtext_of(edit, slanted);
+        let out = with_set(&out, eol, 1, &letters, &[72, 71, 41, 40])?;
         let out = with_set(&out, eol, 40, height.as_bytes(), &[30, 20, 10])?;
         let pairs = pairs(&out)?;
         let directed = first_record(&pairs).iter().any(|pair| pair.code == 11);
@@ -211,10 +216,21 @@ impl Drawing<'_> {
         }
     }
 
-    /// The text of an MTEXT of `edit`'s lines, leaning where it [`leans`].
-    pub(super) fn mtext_of(&self, edit: &TextEdit) -> Vec<u8> {
+    /// Whether the text style of the text `entity`, of first record `record`, slants.
+    fn slants(&self, entity: &[u8], record: &[Pair]) -> bool {
+        let style = value_of::<String>(entity, record, 7)
+            .map_or_else(|| "STANDARD".to_owned(), |style| style.to_ascii_uppercase());
+        self.slanted_text_styles.contains(&style)
+    }
+
+    /// The text of an MTEXT of `edit`'s lines, leaning where it [`leans`]; upright of its
+    /// own in the font its drawing gives it where its style, `slanted`, slants (capability
+    /// review 1489).
+    pub(super) fn mtext_of(&self, edit: &TextEdit, slanted: bool) -> Vec<u8> {
         let mut letters = if leans(edit) {
             format!("\\Q{LEAN_DEG};").into_bytes()
+        } else if slanted && edit.font == TextFont::AsRead {
+            b"\\Q0;".to_vec()
         } else {
             Vec::new()
         };
@@ -282,7 +298,11 @@ impl Drawing<'_> {
         self.push_pair(&mut out, 40, height.as_bytes());
         self.push_pair(&mut out, 71, (row * 3 + column + 1).to_string().as_bytes());
         self.push_pair(&mut out, 72, b"1");
-        self.push_pair(&mut out, 1, &self.mtext_of(edit));
+        self.push_pair(
+            &mut out,
+            1,
+            &self.mtext_of(edit, self.slants(entity, record)),
+        );
         let style = match style_of(edit) {
             Some((name, _)) => Some(self.name(name)),
             None => (record.iter().find(|pair| pair.code == 7))
