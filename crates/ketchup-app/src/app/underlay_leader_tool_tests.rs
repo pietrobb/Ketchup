@@ -8,9 +8,12 @@ use super::underlay_grips_tests::drag;
 use super::underlay_snapping_tests::imported_alone_with;
 use super::underlay_transform_tests::{click, press, shell_of};
 use crate::*;
+use egui::accesskit::Role;
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use ketchup_model::underlay::drawn::AddedObject;
 use ketchup_model::underlay::leader::{Leader, LeaderMark};
+use ketchup_model::underlay::retext::TextFont;
 
 /// A circle of radius 40 about (400, 70), so the drawing has more than its wall.
 const ROUND: &str = "0\nCIRCLE\n8\nwalls\n10\n400\n20\n70\n40\n40\n";
@@ -175,6 +178,59 @@ fn a_picked_leader_shows_its_points_and_its_dragged_tip_points_elsewhere() {
     assert!(off < 4.0, "{moved:?}");
     assert_eq!(moved.points_mm[1..], placed.points_mm[1..]);
     assert_eq!(moved.text, placed.text);
+
+    harness.state_mut().undo();
+    assert_eq!(leaders(&harness)[0].1, placed);
+}
+
+/// Capability review 1481: a leader's text double-clicked fills the Text card, without an
+/// angle as it stays level; new letters and a font applied change the leader in one Undo
+/// step, its points and mark kept.
+#[test]
+fn a_double_clicked_leader_text_is_changed_on_the_text_card_in_one_undo_step() {
+    let mut harness = shell_of(imported_alone_with(ROUND));
+    let placed = draw_leader(&mut harness);
+    press(&mut harness, egui::Key::Escape);
+    for _ in 0..40 {
+        harness.step();
+    }
+    // On its first line: the two lines' middle, on the anchor, falls between them.
+    let (anchor, height) = (placed.text_anchor(), placed.text_height_mm);
+    let on_text = Vec3::new(anchor[0] + 1.5 * height, anchor[1] + 0.8 * height, 0.0);
+    click(&mut harness, on_text);
+    click(&mut harness, on_text);
+    for _ in 0..40 {
+        harness.step();
+    }
+    let (_, object, now) = (harness.state().picked_underlay_text())
+        .unwrap_or_else(|| panic!("the leader picked, {}", harness.state().digest));
+    assert_eq!(now.text, "Omietka\nMVC 15 mm");
+    let angle = harness.state().catalog.text("text-card-angle");
+    let title = (harness.state().catalog.text("text-card-title")).to_uppercase();
+    harness.get_by_label(&title);
+    assert!(harness.query_by_label(&angle).is_none());
+    let undo = harness.state().undo_step_count();
+
+    {
+        let draft = harness.state_mut().dock.text_draft.as_mut().unwrap();
+        draft.edit.text = "Omietka\nMVC 20 mm".into();
+        draft.edit.font = TextFont::Sans;
+    }
+    let apply = harness.state().catalog.text("text-card-apply");
+    harness.get_by_role_and_label(Role::Button, &apply).click();
+    for _ in 0..40 {
+        harness.step();
+    }
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    let changed = leaders(&harness)[0].1.clone();
+    assert_eq!(changed.text, "Omietka\nMVC 20 mm");
+    assert_eq!(changed.font, TextFont::Sans);
+    assert_eq!(changed.points_mm, placed.points_mm);
+    assert_eq!(changed.mark, placed.mark);
+    let (_, still, now) = harness.state().picked_underlay_text().unwrap();
+    assert_eq!(still, object);
+    assert_eq!(now.text, "Omietka\nMVC 20 mm");
 
     harness.state_mut().undo();
     assert_eq!(leaders(&harness)[0].1, placed);

@@ -19,6 +19,8 @@ pub(crate) struct TextDraft {
     pub(crate) edit: TextEdit,
     pub(crate) height: String,
     pub(crate) angle: String,
+    /// The text of a leader, which stays level: the card offers no angle.
+    level: bool,
     /// The letters take the keyboard the next frame.
     focus_letters: bool,
 }
@@ -78,11 +80,17 @@ impl KetchupApp {
         });
         if stale {
             let number = |value: f64| self.user_decimal(format!("{}", round_to(value, 4)));
+            let snapshot = self.document.current();
+            let level = (snapshot.underlay(underlay)).is_some_and(|found| {
+                (self.cached_underlay_lines(found))
+                    .is_some_and(|lines| lines.leader(&found.edits, object).is_some())
+            });
             self.dock.text_draft = Some(TextDraft {
                 underlay,
                 object,
                 height: number(current.height_mm),
                 angle: number(current.rotation_deg),
+                level,
                 edit: current.clone(),
                 current,
                 focus_letters: false,
@@ -128,10 +136,11 @@ impl KetchupApp {
             .num_columns(2)
             .spacing([12.0, 4.0])
             .show(ui, |ui| {
-                for (label, value) in [
+                let rows = [
                     (&labels.height, &mut draft.height),
                     (&labels.angle, &mut draft.angle),
-                ] {
+                ];
+                for (label, value) in rows.into_iter().take(if draft.level { 1 } else { 2 }) {
                     ui.label(label);
                     let input = ui.add(egui::TextEdit::singleline(value).desired_width(80.0));
                     input.widget_info(|| {

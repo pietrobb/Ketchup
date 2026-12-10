@@ -9,6 +9,7 @@ use super::drawn::AddedObject;
 use super::edits::{UnderlayObjectError, top_level, with_edits};
 use super::objects::{Affine, ObjectDetail, ObjectKind, apply};
 use super::read_dimension::ReadDimension;
+use super::retext::{TextEdit, TextFace, TextFont};
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
@@ -50,6 +51,18 @@ pub struct Leader {
     pub mark_size_mm: f64,
     /// The height of its text's capitals.
     pub text_height_mm: f64,
+    /// The font its text is drawn and written in, whether bold and whether italic: as the
+    /// MTEXT of a leader read was, or as given on the Text card (capability review 1481).
+    #[serde(default, skip_serializing_if = "is_as_read")]
+    pub font: TextFont,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bold: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub italic: bool,
+}
+
+fn is_as_read(font: &TextFont) -> bool {
+    *font == TextFont::AsRead
 }
 
 impl Leader {
@@ -68,6 +81,36 @@ impl Leader {
             mark: LeaderMark::Arrow,
             mark_size_mm,
             text_height_mm,
+            font: TextFont::AsRead,
+            bold: false,
+            italic: false,
+        }
+    }
+
+    /// Its text as the Text card shows it: its letters, height and face, level.
+    #[must_use]
+    pub fn text_edit(&self) -> TextEdit {
+        TextEdit {
+            text: self.text.clone(),
+            height_mm: self.text_height_mm,
+            rotation_deg: 0.0,
+            font: self.font,
+            bold: self.bold,
+            italic: self.italic,
+        }
+    }
+
+    /// The same with the letters, height and face of `edit`; its text stays level, so the
+    /// angle of `edit` is not its.
+    #[must_use]
+    pub fn with_text(&self, edit: &TextEdit) -> Self {
+        Self {
+            text: edit.text.clone(),
+            text_height_mm: edit.height_mm,
+            font: edit.font,
+            bold: edit.bold,
+            italic: edit.italic,
+            ..self.clone()
         }
     }
 
@@ -86,6 +129,7 @@ impl Leader {
             && self.direction().is_some()
             && positive(self.mark_size_mm)
             && positive(self.text_height_mm)
+            && !(self.bold && self.font == TextFont::AsRead)
             && !self.text.trim().is_empty()
             && !(self.text.chars()).any(|letter| letter.is_control() && letter != '\n')
     }
@@ -120,12 +164,12 @@ impl Leader {
         }
     }
 
-    /// A straight LEADER a drawing records ([`ObjectDetail::Leader`]) carrying `text`, the
-    /// text of its MTEXT, `text_height_mm` high when the LEADER records no height; its
-    /// arrow, as Kečup draws a dimension's, in Peťo's proportions to that height. `None`
+    /// A straight LEADER a drawing records ([`ObjectDetail::Leader`]) carrying `text`, its
+    /// MTEXT as it is now: its letters and face, its height where the LEADER records none;
+    /// its arrow, as Kečup draws a dimension's, in Peťo's proportions to that height. `None`
     /// for another object or one that would be no valid leader.
     #[must_use]
-    pub fn from_detail(detail: &ObjectDetail, text: &str, text_height_mm: f64) -> Option<Self> {
+    pub fn from_detail(detail: &ObjectDetail, text: &TextEdit) -> Option<Self> {
         let ObjectDetail::Leader {
             points_mm,
             arrow,
@@ -138,11 +182,17 @@ impl Leader {
         let height = if *recorded > 0.0 {
             *recorded
         } else {
-            text_height_mm
+            text.height_mm
         };
         // Peťo's style is 2.5 mm text at 1 : 50; the text gives the scale.
         let style = DimensionStyle::for_scale(height / 2.5);
-        let mut leader = Self::new(points_mm.clone(), text, style.mark_size_mm, height);
+        let mut leader = Self::new(
+            points_mm.clone(),
+            text.text.clone(),
+            style.mark_size_mm,
+            height,
+        );
+        (leader.font, leader.bold, leader.italic) = (text.font, text.bold, text.italic);
         if !arrow {
             leader.mark = LeaderMark::None;
         }
@@ -165,10 +215,9 @@ impl Leader {
         let scale = (map[0][0] * map[1][1] - map[0][1] * map[1][0]).abs().sqrt();
         Self {
             points_mm: self.points_mm.iter().map(|at| apply(map, *at)).collect(),
-            text: self.text.clone(),
-            mark: self.mark,
             mark_size_mm: self.mark_size_mm * scale,
             text_height_mm: self.text_height_mm * scale,
+            ..self.clone()
         }
     }
 
@@ -232,6 +281,11 @@ impl Leader {
             TextHorizontal::Left
         };
         text.vertical = TextVertical::Middle;
+        text.face = TextFace {
+            font: self.font,
+            bold: self.bold,
+            italic: self.italic,
+        };
         text
     }
 
@@ -360,7 +414,7 @@ impl UnderlayLines {
             None => {
                 let text_id = self.leader_text(&object.detail)?;
                 let text = super::retext::text_edit_of(self, edits, text_id)?;
-                Leader::from_detail(&object.detail, &text.text, text.height_mm)
+                Leader::from_detail(&object.detail, &text)
             }
         }
     }

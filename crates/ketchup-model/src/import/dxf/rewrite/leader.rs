@@ -6,6 +6,7 @@
 //! the LEADER among its reactors, so the two are read back as one leader (capability
 //! review 1477).
 
+use super::retext::{LEAN_DEG, leans, style_of};
 use super::{Drawing, DxfEditRefusal, Frame, number, take_handle};
 use crate::underlay::drawn::DrawnShape;
 use crate::underlay::leader::{Leader, LeaderMark};
@@ -126,6 +127,8 @@ impl Drawing<'_> {
         }
         let anchor = leader.text_anchor();
         let left = leader.text_on_the_left();
+        // Its text in its font, written as a text changed on the Text card is.
+        let face = leader.text_edit();
         if self.subclassed {
             let reactor = text_handle.and(leader_handle);
             head(&mut out, b"MTEXT", text_handle, reactor);
@@ -135,7 +138,10 @@ impl Drawing<'_> {
             // Middle right (6) or middle left (4) on its anchor, left to right (72 = 1).
             self.push_pair(&mut out, 71, if left { b"6" } else { b"4" });
             self.push_pair(&mut out, 72, b"1");
-            self.push_pair(&mut out, 1, &self.mtext(&leader.text));
+            self.push_pair(&mut out, 1, &self.mtext_of(&face));
+            if let Some((name, _)) = style_of(&face) {
+                self.push_pair(&mut out, 7, &self.name(name));
+            }
         } else {
             let pitch = leader.drawn_text().line_pitch_mm;
             // The lines' middle on the anchor: the first half a pitch up for each after it.
@@ -165,6 +171,12 @@ impl Drawing<'_> {
                 self.push_pair(&mut out, 72, if left { b"2" } else { b"0" });
                 point(&mut out, 11, at);
                 self.push_pair(&mut out, 73, b"2");
+                if leans(&face) {
+                    self.push_pair(&mut out, 51, LEAN_DEG.as_bytes());
+                }
+                if let Some((name, _)) = style_of(&face) {
+                    self.push_pair(&mut out, 7, &self.name(name));
+                }
             }
         }
         Ok(out)

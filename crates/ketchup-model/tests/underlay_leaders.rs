@@ -12,9 +12,10 @@ use ketchup_model::underlay::edits::UnderlayEdits;
 use ketchup_model::underlay::leader::{
     Leader, LeaderMark, MAX_LEADER_POINTS, plan_underlay_leader, plan_underlay_leader_edit,
 };
-use ketchup_model::underlay::plan_underlay;
 use ketchup_model::underlay::read_dimension::ReadDimension;
+use ketchup_model::underlay::retext::{TextEdit, TextFont, plan_underlay_text_edit, text_edit_of};
 use ketchup_model::underlay::text::TextHorizontal;
+use ketchup_model::underlay::{UnderlayId, plan_underlay};
 
 fn close(a: [f64; 2], b: [f64; 2]) -> bool {
     (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6
@@ -390,6 +391,158 @@ fn edited_again_as_read(written: &[u8], drawn: &Leader) {
     let back = third.lines.leader(&none, leader_id).unwrap();
     assert_eq!(back.points_mm, moved.points_mm);
     assert_eq!(back.text, "Omietka\nvapenna");
+}
+
+/// Underlay `name` of the drawing read as `read`, placed in a new document.
+fn placed(read: &ketchup_model::import::DxfUnderlay, name: &str) -> (DocumentStore, UnderlayId) {
+    let mut document = DocumentStore::new();
+    let (batch, id) = plan_underlay(
+        &document.current(),
+        name,
+        &read.layers,
+        &[],
+        sha256_bytes(&read.lines.encode()),
+        [0.0, 0.0],
+        None,
+    )
+    .unwrap();
+    document.apply_batch(&batch).unwrap();
+    (document, id)
+}
+
+/// Capability review 1481: a leader's text is changed as a text is, on the Text card, in
+/// one Undo step: its letters, height and font, its points and mark kept, its text level;
+/// kept in the document and written into its MTEXT in that font. Opened again, the leader
+/// read keeps that font, moved by a grip too, and its text is changed again the same way.
+#[test]
+fn a_leaders_text_is_changed_as_a_text_is_and_keeps_its_font_read_and_moved() {
+    let read = read_dxf_underlay(WALL_2000.as_bytes(), DxfImportOptions::new(None)).unwrap();
+    let (mut document, id) = placed(&read, "pudorys");
+    let batch = plan_underlay_leader(&document.current(), id, "walls", leader()).unwrap();
+    document.apply_batch(&batch).unwrap();
+    let underlay = document.current().underlay(id).unwrap().clone();
+    let lines = read.lines.clone().edited(&underlay.edits, &underlay.layers);
+    assert_eq!(
+        text_edit_of(&lines, &underlay.edits, 1),
+        Some(leader().text_edit())
+    );
+
+    let change = TextEdit {
+        text: "Omietka\nMVC 20 mm".into(),
+        height_mm: 60.0,
+        rotation_deg: 30.0,
+        font: TextFont::Sans,
+        bold: true,
+        italic: false,
+    };
+    let batch = plan_underlay_text_edit(&document.current(), id, &lines, 1, change).unwrap();
+    document.apply_batch(&batch).unwrap();
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    let [
+        AddedObject::Leader {
+            leader: changed, ..
+        },
+    ] = &edits.added[..]
+    else {
+        panic!("{:?}", edits.added);
+    };
+    assert_eq!(changed.text, "Omietka\nMVC 20 mm");
+    assert!((changed.text_height_mm - 60.0).abs() < 1e-12);
+    assert_eq!(
+        (changed.font, changed.bold, changed.italic),
+        (TextFont::Sans, true, false)
+    );
+    assert_eq!(changed.points_mm, leader().points_mm);
+    assert_eq!(changed.mark, LeaderMark::Arrow);
+    let shown = read.lines.clone().edited(&edits, &underlay.layers);
+    let text = &shown
+        .layers()
+        .iter()
+        .flat_map(|layer| layer.texts())
+        .next()
+        .unwrap();
+    assert_eq!(text.text, "Omietka\nMVC 20 mm");
+    assert!(text.rotation_rad.abs() < 1e-12);
+    assert_eq!(text.face.font, TextFont::Sans);
+    assert!(text.face.bold);
+    document.undo().unwrap();
+    assert_eq!(
+        document.current().underlay(id).unwrap().edits,
+        underlay.edits
+    );
+    document.redo().unwrap();
+
+    let mut container = persistence::ContainerData::default();
+    container.insert_blob(read.lines.encode()).unwrap();
+    let file = persistence::save_container(&document.current(), &container).unwrap();
+    let opened = persistence::load(&file).unwrap();
+    assert_eq!(opened.snapshot().underlay(id).unwrap().edits, edits);
+
+    let options = DxfImportOptions::new(None);
+    let written = write_edited_dxf(WALL_2000.as_bytes(), options, &read.lines, &edits)
+        .unwrap()
+        .dxf;
+    let text = pairs(&written);
+    assert!(
+        text.contains("1\nOmietka\\PMVC 20 mm\n7\nKECUP_ARIAL_BOLD\n"),
+        "{text}"
+    );
+    assert!(text.contains("2\nKECUP_ARIAL_BOLD\n"), "{text}");
+
+    // Opened again: the leader read is in Arial bold, as its MTEXT; moved by its tip, then
+    // its text changed, it stays so.
+    let again = read_dxf_underlay(&written, options).unwrap();
+    let objects = &again.lines.objects().objects;
+    let at = objects
+        .iter()
+        .position(|object| object.kind.name() == "LEADER");
+    let leader_id = u32::try_from(at.unwrap()).unwrap();
+    let as_read = again
+        .lines
+        .leader(&UnderlayEdits::default(), leader_id)
+        .unwrap();
+    assert_eq!(as_read.text, "Omietka\nMVC 20 mm");
+    assert_eq!((as_read.font, as_read.bold), (TextFont::Sans, true));
+    let (mut document, id) = placed(&again, "znova");
+    let moved = as_read.with_grip_at(0, [-100.0, 50.0]);
+    let batch =
+        plan_underlay_leader_edit(&document.current(), id, &again.lines, leader_id, moved).unwrap();
+    document.apply_batch(&batch).unwrap();
+    let underlay = document.current().underlay(id).unwrap().clone();
+    let lines = again
+        .lines
+        .clone()
+        .edited(&underlay.edits, &underlay.layers);
+    let shown = text_edit_of(&lines, &underlay.edits, leader_id).unwrap();
+    assert_eq!((shown.font, shown.bold), (TextFont::Sans, true));
+    let retyped = TextEdit {
+        text: "Omietka\nMVC 25 mm".into(),
+        ..shown
+    };
+    let batch =
+        plan_underlay_text_edit(&document.current(), id, &lines, leader_id, retyped).unwrap();
+    document.apply_batch(&batch).unwrap();
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    let Some(ReadDimension::Leader(now)) = edits.redimensioned_objects.get(&leader_id) else {
+        panic!("{edits:?}");
+    };
+    assert_eq!(now.text, "Omietka\nMVC 25 mm");
+    assert_eq!(now.points_mm[0], [-100.0, 50.0]);
+    assert_eq!((now.font, now.bold), (TextFont::Sans, true));
+    document.undo().unwrap();
+    assert_eq!(
+        document.current().underlay(id).unwrap().edits,
+        underlay.edits
+    );
+    let back = write_edited_dxf(&written, options, &again.lines, &edits)
+        .unwrap()
+        .dxf;
+    let back_text = pairs(&back);
+    assert!(
+        back_text.contains("1\nOmietka\\PMVC 25 mm\n7\nKECUP_ARIAL_BOLD\n"),
+        "{back_text}"
+    );
+    assert_eq!(texts(&back), vec!["Omietka\nMVC 25 mm".to_owned()]);
 }
 
 #[test]
