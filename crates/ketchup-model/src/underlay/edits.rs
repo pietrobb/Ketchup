@@ -835,6 +835,14 @@ pub fn plan_underlay_edit_discard(
         edits.colored_objects.remove(object);
         edits.layered_objects.remove(object);
         edits.retexted_objects.remove(object);
+        // And of its attributes.
+        for (id, child) in lines.objects().objects.iter().enumerate() {
+            if child.parent == Some(*object)
+                && let Ok(id) = u32::try_from(id)
+            {
+                edits.retexted_objects.remove(&id);
+            }
+        }
         edits.rehatched_objects.remove(object);
         for (added_by, added) in edits.added.iter().enumerate() {
             let first = u32::try_from(added_by)
@@ -928,6 +936,9 @@ pub fn plan_underlay_object_transform(
         let mapped = current.transformed(map);
         if !copy && let Some(edit) = edits.retexted_objects.get_mut(&object_id) {
             *edit = edit.transformed(map);
+        }
+        if !copy {
+            super::retext::carry_attribute_edits(&mut edits, objects, object_id, map, None);
         }
         if !copy && let Some(hatch) = edits.rehatched_objects.get_mut(&object_id) {
             *hatch = hatch.transformed(map);

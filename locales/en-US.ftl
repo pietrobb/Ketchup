@@ -1566,6 +1566,7 @@ properties-varies = varies
 properties-as-drawn = as in the drawing
 text-card-title = Text
 text-card-letters = Text content
+text-card-attribute = Block attribute
 text-card-height = Height (mm)
 text-card-angle = Angle (°)
 text-card-font = Font

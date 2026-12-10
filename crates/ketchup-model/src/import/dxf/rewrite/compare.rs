@@ -102,6 +102,8 @@ fn drawn_runs(lines: &UnderlayLines, id: usize, split: bool) -> Vec<Drawn<'_>> {
     let objects = lines.objects();
     let mut placed = BTreeSet::from([id]);
     let mut drawn = Vec::new();
+    // The place in `drawn` of each object placed.
+    let mut drawn_of = std::collections::BTreeMap::new();
     for (at, object) in objects.objects.iter().enumerate().skip(id) {
         let parent = object
             .parent
@@ -152,7 +154,25 @@ fn drawn_runs(lines: &UnderlayLines, id: usize, split: bool) -> Vec<Drawn<'_>> {
                     .map(|fill: &UnderlayFill| fill.rings().collect()),
             );
         }
-        drawn.push(own);
+        // An attribute draws as part of its insert, as an earlier Kečup read it (capability
+        // review 1496): a document it saved is bound again to the file as this one reads it.
+        let insert = (object.kind.name() == "ATTRIB")
+            .then_some(parent)
+            .flatten()
+            .and_then(|parent| drawn_of.get(&parent).copied());
+        match insert {
+            Some(insert) => {
+                let into: &mut Drawn<'_> = &mut drawn[insert];
+                into.lines.extend(own.lines);
+                into.texts.extend(own.texts);
+                into.fills.extend(own.fills);
+                into.styles.extend(own.styles);
+            }
+            None => {
+                drawn_of.insert(at, drawn.len());
+                drawn.push(own);
+            }
+        }
     }
     drawn
 }

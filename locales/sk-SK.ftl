@@ -1568,6 +1568,7 @@ properties-varies = rôzne
 properties-as-drawn = ako vo výkrese
 text-card-title = Text
 text-card-letters = Obsah textu
+text-card-attribute = Atribút bloku
 text-card-height = Výška (mm)
 text-card-angle = Uhol (°)
 text-card-font = Písmo

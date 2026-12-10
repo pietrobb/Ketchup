@@ -39,8 +39,11 @@ pub struct ObjectKind(u8);
 
 const _: () = assert!(matches!(KINDS[13].as_bytes(), b"DIMENSION"));
 const _: () = assert!(matches!(KINDS[17].as_bytes(), b"LEADER"));
+const _: () = assert!(matches!(KINDS[10].as_bytes(), b"ATTRIB"));
 
 impl ObjectKind {
+    /// An ATTRIB, a text an INSERT placed.
+    pub const ATTRIB: Self = Self(10);
     /// A DIMENSION, as Kečup draws one.
     pub const DIMENSION: Self = Self(13);
     /// A LEADER, as Kečup draws one.

@@ -221,6 +221,8 @@ mod tests {
         assert_eq!(second.background_brightness(), -100);
         second.set_theme(ThemeKind::Graphite);
         assert_eq!(second.background_brightness(), 30);
+        // Its worker keeping the switch must not overwrite the file written below.
+        second.display_saved();
 
         std::fs::write(
             folder.path().join(FILE_NAME),

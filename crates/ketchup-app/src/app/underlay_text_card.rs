@@ -6,7 +6,9 @@
 use super::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::*;
 use ketchup_model::underlay::UnderlayId;
-use ketchup_model::underlay::retext::{TextEdit, TextFont, plan_underlay_text_edit, text_edit_of};
+use ketchup_model::underlay::retext::{
+    TextEdit, TextFont, attribute_texts, plan_underlay_text_edit, text_edit_of,
+};
 
 /// What the Text card holds while a text is picked alone: the text, what it is now and
 /// what is written on the card.
@@ -23,7 +25,13 @@ pub(crate) struct TextDraft {
     level: bool,
     /// The letters take the keyboard the next frame.
     focus_letters: bool,
+    /// Of an insert picked alone, its attributes that draw a text, with their tags; the
+    /// card offers them to choose from (capability review 1496).
+    attributes: Vec<(u32, String)>,
 }
+
+/// The text a Text card is of, what it is now, and the attributes it offers with their tags.
+type CardText = (u32, TextEdit, Vec<(u32, String)>);
 
 /// The fonts offered, in the order of the list.
 const FONTS: [TextFont; 4] = [
@@ -34,31 +42,41 @@ const FONTS: [TextFont; 4] = [
 ];
 
 impl KetchupApp {
-    /// The text picked alone in a drawing and what it is now.
+    /// The text picked alone in a drawing and what it is now: of an insert picked alone, its
+    /// attribute chosen on the card (capability review 1496).
+    #[cfg(test)]
     pub(crate) fn picked_underlay_text(&self) -> Option<(UnderlayId, u32, TextEdit)> {
         let (underlay, ids) = self.picked_underlay_objects()?;
         let [object] = ids[..] else {
             return None;
         };
+        let (text, edit, _) = self.underlay_text_of(underlay, object)?;
+        Some((underlay, text, edit))
+    }
+
+    /// The text object `object` of `underlay` is, or the attribute of it chosen on the card,
+    /// what that is now, and the attributes it offers with their tags (none but of an
+    /// insert).
+    fn underlay_text_of(&self, underlay: UnderlayId, object: u32) -> Option<CardText> {
         let snapshot = self.document.current();
         let found = snapshot.underlay(underlay)?;
         let lines = self.cached_underlay_lines(found)?;
-        let edit = text_edit_of(&lines, &found.edits, object)?;
-        Some((underlay, object, edit))
+        if let Some(edit) = text_edit_of(&lines, &found.edits, object) {
+            return Some((object, edit, Vec::new()));
+        }
+        let attributes = attribute_texts(&lines, object);
+        let chosen = (self.dock.text_attribute)
+            .filter(|chosen| attributes.iter().any(|(id, _)| id == chosen))
+            .or_else(|| attributes.first().map(|(id, _)| *id))?;
+        let edit = text_edit_of(&lines, &found.edits, chosen)?;
+        Some((chosen, edit, attributes))
     }
 
-    /// A double-click of Select on `object` of `underlay`: when it is a text, picks it
-    /// alone and opens the dock with the cursor in its letters. False for another object.
+    /// A double-click of Select on `object` of `underlay`: when it is a text, or an insert
+    /// with attributes, picks it alone and opens the dock with the cursor in its letters.
+    /// False for another object.
     pub(crate) fn double_click_underlay_text(&mut self, underlay: UnderlayId, object: u32) -> bool {
-        let snapshot = self.document.current();
-        let is_text = snapshot
-            .underlay(underlay)
-            .and_then(|found| {
-                let lines = self.cached_underlay_lines(found)?;
-                text_edit_of(&lines, &found.edits, object)
-            })
-            .is_some();
-        if !is_text {
+        if self.underlay_text_of(underlay, object).is_none() {
             return false;
         }
         self.pick_underlay_object_id(underlay, object, false);
@@ -71,7 +89,11 @@ impl KetchupApp {
     /// The draft of the Text card for the text picked alone, filled again when another text
     /// is picked or this one changed otherwise; `None` with no text picked alone.
     fn text_draft(&mut self) -> Option<&mut TextDraft> {
-        let Some((underlay, object, current)) = self.picked_underlay_text() else {
+        let picked = (self.picked_underlay_objects()).and_then(|(underlay, ids)| match ids[..] {
+            [object] => Some((underlay, self.underlay_text_of(underlay, object)?)),
+            _ => None,
+        });
+        let Some((underlay, (object, current, attributes))) = picked else {
             self.dock.text_draft = None;
             return None;
         };
@@ -94,6 +116,7 @@ impl KetchupApp {
                 edit: current.clone(),
                 current,
                 focus_letters: false,
+                attributes,
             });
         }
         // Said here, a frame after the double-click, as its click's pick says its own.
@@ -119,6 +142,32 @@ impl KetchupApp {
                 .size(SHELL_SECTION_SIZE)
                 .color(palette.dim),
         );
+        let mut chosen = None;
+        if !draft.attributes.is_empty() {
+            ui.label(&labels.attribute);
+            let shown = (draft.attributes.iter())
+                .find(|(id, _)| *id == draft.object)
+                .map_or_else(String::new, |(_, tag)| tag.clone());
+            egui::ComboBox::from_id_salt("underlay-text-attribute")
+                .selected_text(shown.as_str())
+                .show_ui(ui, |ui| {
+                    for (id, tag) in &draft.attributes {
+                        if ui.button(tag).clicked() {
+                            chosen = Some(*id);
+                        }
+                    }
+                })
+                .response
+                .widget_info(|| {
+                    let mut info = egui::WidgetInfo::labeled(
+                        egui::WidgetType::ComboBox,
+                        true,
+                        &labels.attribute,
+                    );
+                    info.current_text_value = Some(shown.clone());
+                    info
+                });
+        }
         ui.label(&labels.letters);
         let letters = ui.add(
             egui::TextEdit::multiline(&mut draft.edit.text)
@@ -188,6 +237,10 @@ impl KetchupApp {
         apply |= ui.button(&labels.apply).clicked();
         ui.add_space(6.0);
         ui.separator();
+        if let Some(chosen) = chosen {
+            self.dock.text_attribute = Some(chosen);
+            return;
+        }
         if apply {
             let parsed = (parse_decimal(&draft.height), parse_decimal(&draft.angle));
             let (underlay, object) = (draft.underlay, draft.object);
@@ -241,6 +294,7 @@ impl KetchupApp {
 struct TextLabels {
     title: String,
     letters: String,
+    attribute: String,
     height: String,
     angle: String,
     font: String,
@@ -254,6 +308,7 @@ impl TextLabels {
         Self {
             title: catalog.text("text-card-title"),
             letters: catalog.text("text-card-letters"),
+            attribute: catalog.text("text-card-attribute"),
             height: catalog.text("text-card-height"),
             angle: catalog.text("text-card-angle"),
             font: catalog.text("text-card-font"),

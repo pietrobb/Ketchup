@@ -91,7 +91,8 @@ fn a_client_reads_an_underlay_as_blocks_dimensions_and_texts_not_lines() {
         rows[0]["attributes"],
         json!([{"tag": "NAME", "value": "D-01"}])
     );
-    assert_eq!(rows[0]["children"], 1);
+    // The door's line and its NAME attribute, which is a text of its own.
+    assert_eq!(rows[0]["children"], 2);
     // One page gives every placement of the block.
     assert_eq!(rows[1]["insertion_mm"], json!(to_document([5000.0, 0.0])));
     assert_eq!(rows[1]["rotation_deg"], 0.0);

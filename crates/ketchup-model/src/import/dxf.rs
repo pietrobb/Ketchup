@@ -3809,6 +3809,7 @@ fn parse_insert_attributes(
         match kind.as_str() {
             "ATTRIB" => {
                 validate_insert_attribute(record)?;
+                let attribute = attribute_count;
                 attribute_count = attribute_count
                     .checked_add(1)
                     .ok_or(DxfImportError::TooManyEntities)?;
@@ -3817,13 +3818,9 @@ fn parse_insert_attributes(
                     let read = text::parse_text("ATTRIB", record, units, diagnostics)
                         .and_then(|text| Ok((text, EntityStyle::read(record)?)));
                     match read {
-                        Ok((text, style)) => texts.extend(text.map(|mut text| {
-                            if text.layer == "0" {
-                                text.layer.clone_from(&insert_layer);
-                            }
-                            text.style = style;
-                            text
-                        })),
+                        Ok((text, style)) => texts.extend(
+                            text.map(|text| text.of_insert(&insert_layer, style, attribute)),
+                        ),
                         Err(error) => diagnostics.add(
                             ImportDiagnosticSeverity::Warning,
                             "dxf.entity-unreadable",
