@@ -373,7 +373,11 @@ fn positive(value: f64) -> Result<f64, DxfImportError> {
 /// width, spacing and underline codes and `{}` groups are taken out. The fonts it
 /// switches to are added to `fonts`; `slanted` is set where it says how its letters slant
 /// (`\Q`): true for an angle other than 0.
-fn mtext_plain(raw: &str, fonts: &mut Vec<String>, slanted: &mut Option<bool>) -> String {
+pub(super) fn mtext_plain(
+    raw: &str,
+    fonts: &mut Vec<String>,
+    slanted: &mut Option<bool>,
+) -> String {
     let mut plain = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
     let parameter = |chars: &mut std::iter::Peekable<std::str::Chars<'_>>| {
@@ -522,7 +526,7 @@ pub(super) fn unicode_escapes(raw: &str) -> std::borrow::Cow<'_, str> {
 /// character nnn of the drawing's `code_page` (a number it has no single character for,
 /// the Unicode character of that number); the underline and overline switches `%%u` and
 /// `%%o` are taken out.
-fn special_characters(raw: &str, code_page: CodePage) -> String {
+pub(super) fn special_characters(raw: &str, code_page: CodePage) -> String {
     if !raw.contains("%%") {
         return raw.to_owned();
     }

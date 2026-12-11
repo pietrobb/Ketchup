@@ -135,8 +135,9 @@ impl TextEdit {
     }
 
     /// Whether a drawing can hold it: letters other than spaces and no control character
-    /// but line breaks, a finite height above zero and a finite angle. Bold is a font's, so
-    /// one in the font its drawing gives it is not: that may have no bold.
+    /// but line breaks and tabs (an MTEXT of a DWG legend has them, Peťo k44420), a finite
+    /// height above zero and a finite angle. Bold is a font's, so one in the font its
+    /// drawing gives it is not: that may have no bold.
     #[must_use]
     pub fn is_valid(&self) -> bool {
         !(self.bold && self.font == TextFont::AsRead)
@@ -144,7 +145,7 @@ impl TextEdit {
             && !self
                 .text
                 .chars()
-                .any(|letter| letter.is_control() && letter != '\n')
+                .any(|letter| letter.is_control() && !matches!(letter, '\n' | '\t'))
             && self.height_mm.is_finite()
             && self.height_mm > 0.0
             && self.rotation_deg.is_finite()

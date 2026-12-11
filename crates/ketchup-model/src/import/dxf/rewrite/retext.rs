@@ -10,8 +10,11 @@
 
 use std::ops::Range;
 
+use super::super::code_page::CodePage;
+use super::super::text::{mtext_plain, special_characters};
 use super::linetypes::TableRecords;
 use super::{Drawing, DxfEditRefusal, EditedDxfError, Frame, Pair, number, pairs, take_handle};
+use crate::tolerance::NEGLIGIBLE;
 use crate::underlay::drawn::AddedObject;
 use crate::underlay::edits::UnderlayEdits;
 use crate::underlay::leader::Leader;
@@ -42,6 +45,19 @@ pub(super) fn style_of(edit: &TextEdit) -> Option<(&'static str, &'static str)> 
 /// Whether `edit` is italic in a font without an italic file of its own, so leans.
 pub(super) fn leans(edit: &TextEdit) -> bool {
     edit.italic && matches!(edit.font, TextFont::AsRead | TextFont::Technical)
+}
+
+/// The code an MTEXT of `edit` starts with: leaning where it [`leans`], upright of its own
+/// in the font its drawing gives it where its style, `slanted`, slants (capability review
+/// 1489), else none.
+fn lean_code(edit: &TextEdit, slanted: bool) -> Vec<u8> {
+    if leans(edit) {
+        format!("\\Q{LEAN_DEG};").into_bytes()
+    } else if slanted && edit.font == TextFont::AsRead {
+        b"\\Q0;".to_vec()
+    } else {
+        Vec::new()
+    }
 }
 
 /// The pairs of the first record of `pairs`.
@@ -218,9 +234,9 @@ impl Drawing<'_> {
         }
     }
 
-    /// An MTEXT `entity` given the lines of `edit`, `height` high. What its letters were set
-    /// in otherwise than its style (its format codes) goes with them; the width and height
-    /// it measured (42, 43) are its old letters', so they go too.
+    /// An MTEXT `entity` given the lines of `edit`, `height` high. Where `edit` keeps its
+    /// letters, their format codes stay ([`Self::formatted_letters`]); else they go with
+    /// them. The width and height it measured (42, 43) are its old letters', so they go.
     fn retexted_mtext(
         &self,
         entity: &[u8],
@@ -228,9 +244,13 @@ impl Drawing<'_> {
         height: &str,
     ) -> Result<Vec<u8>, EditedDxfError> {
         let eol = self.eol;
-        let slanted = self.slants(entity, first_record(&pairs(entity)?));
+        let read = pairs(entity)?;
+        let record = first_record(&read);
+        let slanted = self.slants(entity, record);
+        let letters = self
+            .formatted_letters(entity, record, edit, height, slanted)
+            .unwrap_or_else(|| self.mtext_of(edit, slanted));
         let out = without(entity, &[3, 42, 43])?;
-        let letters = self.mtext_of(edit, slanted);
         let out = with_set(&out, eol, 1, &letters, &[72, 71, 41, 40])?;
         let out = with_set(&out, eol, 40, height.as_bytes(), &[30, 20, 10])?;
         let pairs = pairs(&out)?;
@@ -268,15 +288,85 @@ impl Drawing<'_> {
     /// own in the font its drawing gives it where its style, `slanted`, slants (capability
     /// review 1489).
     pub(super) fn mtext_of(&self, edit: &TextEdit, slanted: bool) -> Vec<u8> {
-        let mut letters = if leans(edit) {
-            format!("\\Q{LEAN_DEG};").into_bytes()
-        } else if slanted && edit.font == TextFont::AsRead {
-            b"\\Q0;".to_vec()
-        } else {
-            Vec::new()
-        };
+        let mut letters = lean_code(edit, slanted);
         letters.extend(self.mtext(&edit.text));
         letters
+    }
+
+    /// The letters of the MTEXT `entity`, of first record `record`, as written, where
+    /// `edit` keeps them, `height` high: what they were set in otherwise than its style
+    /// stays (heights `\H`, underline `\L`, stacked fractions `\S`, `%%c`), but the fonts
+    /// they switch to (`\f`, `\F`) where `edit` gives a font, and how they slant (`\Q`),
+    /// which `edit` decides as [`Self::mtext_of`]; a height set in drawing units
+    /// (`\H2.5;`) scales as the text does (Peťo k44420: a legend lost them all). `None`
+    /// where `edit` changes its letters.
+    fn formatted_letters(
+        &self,
+        entity: &[u8],
+        record: &[Pair],
+        edit: &TextEdit,
+        height: &str,
+        slanted: bool,
+    ) -> Option<Vec<u8>> {
+        // Long letters come in pieces of group 3 before the last, group 1.
+        let raw = (record.iter().filter(|pair| pair.code == 3))
+            .chain(record.iter().filter(|pair| pair.code == 1))
+            .flat_map(|pair| {
+                let value = &entity[pair.value()];
+                value.strip_suffix(b"\r").unwrap_or(value).iter().copied()
+            })
+            .collect::<Vec<_>>();
+        let page = self
+            .code_page
+            .unwrap_or(CodePage::Standard(encoding_rs::UTF_8));
+        let read = page.decode(&raw)?;
+        let plain = special_characters(&mtext_plain(&read, &mut Vec::new(), &mut None), page);
+        if plain != edit.text {
+            return None;
+        }
+        let scale = height.parse::<f64>().ok()? / number_of(entity, record, 40)?;
+        let mut out = lean_code(edit, slanted);
+        let mut at = 0;
+        while let Some(&byte) = raw.get(at) {
+            let code = raw.get(at + 1).copied();
+            if byte != b'\\' || code.is_none() {
+                out.push(byte);
+                at += 1;
+                continue;
+            }
+            let close = (raw[at + 2..].iter()).position(|&byte| byte == b';');
+            let (parameter, end) = match close {
+                Some(close) => (&raw[at + 2..at + 2 + close], at + 3 + close),
+                None => (&raw[at + 2..], raw.len()),
+            };
+            match code {
+                Some(b'f' | b'F') if edit.font != TextFont::AsRead => {}
+                Some(b'Q' | b'q') => {}
+                Some(b'H') if (scale - 1.0).abs() > NEGLIGIBLE => {
+                    let absolute = std::str::from_utf8(parameter)
+                        .ok()
+                        .and_then(|value| value.trim().parse::<f64>().ok());
+                    match absolute {
+                        Some(value) => {
+                            out.extend_from_slice(
+                                format!("\\H{};", number(value * scale)).as_bytes(),
+                            );
+                        }
+                        // Relative (`\H0.7x;`): as the text.
+                        None => out.extend_from_slice(&raw[at..end]),
+                    }
+                }
+                // Another code or an escaped letter: its backslash and the letter after,
+                // so that `\\` is not read as the start of a code.
+                _ => {
+                    out.extend_from_slice(&raw[at..at + 2]);
+                    at += 2;
+                    continue;
+                }
+            }
+            at = end;
+        }
+        Some(out)
     }
 
     /// The TEXT `entity` as an MTEXT of the lines of `edit`, `height` high, at the point and

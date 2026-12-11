@@ -774,3 +774,67 @@ fn a_one_line_text_of_a_dxf_12_drawing_given_more_lines_is_refused() {
     let text = trimmed(&written_with(dxf_12, &[(0, one)]).unwrap());
     assert!(text.contains("1\nWC sprcha\n50\n0\n51\n15\n"), "{text}");
 }
+
+/// Peťo k44420: the texts of a DWG legend all set in ISO 3098 and written back. An MTEXT
+/// with a tab is taken, not refused; one keeping its letters keeps its heights (scaled with
+/// it), underline, fractions and `%%C` but not its font switch; ⌀ is written as `%%c`, a
+/// tab of new letters as `^I`.
+#[test]
+fn texts_set_in_iso_3098_keep_their_tabs_formatting_and_diameter_codes() {
+    let source = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$HANDSEED\n5\n100\n\
+         9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+         0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nSTYLE\n5\n3\n100\nAcDbSymbolTable\n70\n1\n\
+         0\nSTYLE\n5\n11\n330\n3\n100\nAcDbSymbolTableRecord\n100\nAcDbTextStyleTableRecord\n\
+         2\nStandard\n70\n0\n40\n0\n41\n1\n50\n0\n71\n0\n42\n2.5\n3\ntxt\n4\n\n0\nENDTAB\n0\nENDSEC\n\
+         0\nSECTION\n2\nENTITIES\n\
+         0\nMTEXT\n5\n50\n100\nAcDbEntity\n8\nwalls\n100\nAcDbMText\n10\n0\n20\n0\n30\n0\n\
+         40\n5\n71\n1\n72\n1\n1\n{\\fArial|b1;\\H2.5;\\LLEGENDA:}\\P\\S1/2;%%C20\n\
+         0\nMTEXT\n5\n51\n100\nAcDbEntity\n8\nwalls\n100\nAcDbMText\n10\n0\n20\n50\n30\n0\n\
+         40\n5\n71\n1\n72\n1\n1\n{\\fArial|b1;\\H2.5;\\LLEGENDA:}\\P\\S1/2;%%C20\n\
+         0\nMTEXT\n5\n52\n100\nAcDbEntity\n8\nwalls\n100\nAcDbMText\n10\n0\n20\n100\n30\n0\n\
+         40\n5\n71\n1\n72\n1\n1\nExistujuce\tsiete\n\
+         0\nMTEXT\n5\n53\n100\nAcDbEntity\n8\nwalls\n100\nAcDbMText\n10\n0\n20\n150\n30\n0\n\
+         40\n5\n71\n1\n72\n1\n1\nx\n\
+         0\nTEXT\n5\n54\n100\nAcDbEntity\n8\nwalls\n100\nAcDbText\n10\n0\n20\n200\n40\n5\n\
+         1\n%%C20 5%\n100\nAcDbText\n\
+         0\nENDSEC\n0\nEOF\n";
+    let legend = "LEGENDA:\n1/2\u{2300}20";
+    let iso = |text: &str, height_mm| edit(text, height_mm, 0.0, TextFont::Technical, false);
+    let written = written_with(
+        source,
+        &[
+            (0x50, iso(legend, 5.0)),
+            (0x51, iso(legend, 10.0)),
+            (0x52, iso("Existujuce\tsiete", 5.0)),
+            (0x53, iso("A\tB\n\u{2300}10", 5.0)),
+            (0x54, iso("\u{2300}20 5%", 5.0)),
+        ],
+    )
+    .unwrap();
+    let text = trimmed(&written);
+    for kept in [
+        "1\n{\\H2.5;\\LLEGENDA:}\\P\\S1/2;%%C20\n7\nKECUP_ISO3098\n",
+        "1\n{\\H5;\\LLEGENDA:}\\P\\S1/2;%%C20\n7\nKECUP_ISO3098\n",
+        "1\nExistujuce\tsiete\n7\nKECUP_ISO3098\n",
+        "1\nA^IB\\P%%c10\n7\nKECUP_ISO3098\n",
+        "1\n%%c20 5%%%\n",
+    ] {
+        assert!(text.contains(kept), "{kept:?} in {text}");
+    }
+
+    // Read again, each has the letters it was given; a tab written `^I` reads as a space.
+    let again = read_dxf_underlay(&written, DxfImportOptions::new(None))
+        .unwrap()
+        .lines;
+    for (handle, letters) in [
+        (0x50, legend),
+        (0x51, legend),
+        (0x52, "Existujuce\tsiete"),
+        (0x53, "A B\n\u{2300}10"),
+        (0x54, "\u{2300}20 5%"),
+    ] {
+        let [read] = texts_of(&again, id_of(&again, handle)).try_into().unwrap();
+        assert_eq!(read.text, letters, "{handle:x}");
+        assert_eq!(read.face.font, TextFont::Technical, "{handle:x}");
+    }
+}

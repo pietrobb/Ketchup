@@ -746,7 +746,7 @@ impl std::fmt::Display for UnderlayObjectError {
                 "at this scale the pattern cannot be drawn in the area ({error}); choose a larger scale"
             ),
             Self::InvalidText => formatter.write_str(
-                "a text needs letters, no control character but a line break, a height above zero and a finite angle",
+                "a text needs letters, no control character but a line break or tab, a height above zero and a finite angle",
             ),
             Self::TooLarge(size) => write!(
                 formatter,
