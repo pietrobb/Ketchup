@@ -122,6 +122,15 @@ impl UnderlayGrip {
     }
 }
 
+/// Where a distance typed for `grip` is measured from: a point on a circle from its
+/// centre, any other from where the grip is.
+fn grip_origin(grip: UnderlayGrip) -> [f64; 2] {
+    match grip {
+        UnderlayGrip::Radius { center, .. } => center,
+        grip => grip.at(),
+    }
+}
+
 /// The corners and the middles of the sides of every ring of the boundary of `hatch`.
 fn hatch_grips(hatch: &Hatch) -> Vec<UnderlayGrip> {
     let corners = (hatch.rings_mm.iter().enumerate()).flat_map(|(ring, points)| {
@@ -203,6 +212,9 @@ pub(crate) struct UnderlayGripDrag {
     pub(crate) grip: UnderlayGrip,
     pub(crate) start: Pos2,
     pub(crate) cursor: Pos2,
+    /// Taken up by a click rather than held: it follows the pointer until the next click
+    /// puts it down (Peťo #16414 bod 5).
+    pub(crate) taken: bool,
 }
 
 impl KetchupApp {
@@ -328,7 +340,29 @@ impl KetchupApp {
                 grip,
                 start: pointer,
                 cursor: pointer,
+                taken: false,
             })
+    }
+
+    /// Whether a grip was taken up by a click and waits for the click that puts it down.
+    pub(crate) fn underlay_grip_taken(&self) -> bool {
+        (self.gesture.drag.get::<UnderlayGripDrag>()).is_some_and(|drag| drag.taken)
+    }
+
+    /// A grip taken up by a click follows the pointer, no button held.
+    pub(crate) fn follow_taken_underlay_grip(&mut self, pointer: Pos2) {
+        if self.underlay_grip_taken() {
+            self.follow_select_drag(pointer);
+        }
+    }
+
+    /// How far, in millimetres of the document, the dragged grip has gone from where it
+    /// was, a point on a circle from its centre: what a distance typed then gives it.
+    pub(crate) fn underlay_grip_travel_mm(&self) -> Option<f64> {
+        let drag = self.gesture.drag.get::<UnderlayGripDrag>()?;
+        let (found, pointer) = self.underlay_grip_target(drag, self.camera.viewport_rect?)?;
+        let from = found.to_document(grip_origin(drag.grip));
+        Some((pointer[0] - from[0]).hypot(pointer[1] - from[1]))
     }
 
     /// Takes up the grip `grip` a press of Select was on, unless the press picked the whole
@@ -385,9 +419,15 @@ impl KetchupApp {
 
     /// Lets go of a dragged grip: the end goes, or the line moves, to the point under the
     /// pointer.
-    fn finish_underlay_grip_drag(&mut self, drag: UnderlayGripDrag, rect: Rect) {
-        // A click on a grip, not a drag, changes nothing.
+    fn finish_underlay_grip_drag(&mut self, mut drag: UnderlayGripDrag, rect: Rect) {
+        // A click on a grip, not a drag, takes it up; a click where it was taken puts it
+        // back unchanged (Peťo #16414 bod 5).
         if drag.start.distance(drag.cursor) < GRIP_HALF_SIDE {
+            if !drag.taken {
+                drag.taken = true;
+                self.gesture.drag.open(drag);
+                self.digest = self.catalog.text("digest-underlay-grip-taken");
+            }
             return;
         }
         if let Some((found, point)) = self.underlay_grip_target(&drag, rect) {
@@ -426,10 +466,7 @@ impl KetchupApp {
             .viewport_rect
             .and_then(|rect| self.underlay_grip_target(&drag, rect));
         let placed = target.and_then(|(found, pointer)| {
-            let from = found.to_document(match drag.grip {
-                UnderlayGrip::Radius { center, .. } => center,
-                grip => grip.at(),
-            });
+            let from = found.to_document(grip_origin(drag.grip));
             let way = [pointer[0] - from[0], pointer[1] - from[1]];
             let shown = way[0].hypot(way[1]);
             (shown >= 0.01 && distance_mm.abs() >= 0.01).then(|| {
@@ -644,16 +681,52 @@ impl KetchupApp {
         }
     }
 
+    /// While the whole object is moved by its middle grip (Peťo #16414 bod 5): where it was,
+    /// faded to a ghost, and where it goes, in `stroke`.
+    fn paint_moved_object_ghost(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        (underlay, object): (UnderlayId, u32),
+        drag: &UnderlayGripDrag,
+        stroke: Stroke,
+    ) {
+        let snapshot = self.document.current();
+        let Some(found) = snapshot.underlay(underlay) else {
+            return;
+        };
+        let Some(lines) = self.cached_underlay_lines(found) else {
+            return;
+        };
+        let backdrop = self.palette().viewport_inner;
+        let fade = Stroke::new(
+            4.0_f32,
+            Color32::from_rgba_unmultiplied(backdrop.r(), backdrop.g(), backdrop.b(), 170),
+        );
+        let shift = drag.cursor - drag.start;
+        for polyline in ObjectIndex::new(&lines).own_polylines(object) {
+            let on_screen = (polyline.iter())
+                .filter_map(|at| self.underlay_point_on_screen(underlay, *at, rect))
+                .collect::<Vec<_>>();
+            painter.add(egui::Shape::line(on_screen.clone(), fade));
+            let moved = on_screen.into_iter().map(|at| at + shift).collect();
+            painter.add(egui::Shape::line(moved, stroke));
+        }
+    }
+
     /// Draws the grips of the picked object as green squares, and the line a dragged grip
     /// would leave.
     pub(crate) fn paint_underlay_grips(&self, painter: &egui::Painter, rect: Rect) {
-        let Some((underlay, _, grips)) = self.underlay_grips() else {
+        let Some((underlay, object, grips)) = self.underlay_grips() else {
             return;
         };
         let painter = painter.with_clip_rect(rect);
         let green = Color32::from_rgb(40, 190, 70);
         if let Some(drag) = self.gesture.drag.get::<UnderlayGripDrag>() {
             let stroke = Stroke::new(1.5_f32, green);
+            if matches!(drag.grip, UnderlayGrip::Middle(_)) {
+                self.paint_moved_object_ghost(&painter, rect, (underlay, object), drag, stroke);
+            }
             match drag.grip {
                 UnderlayGrip::End(end) => {
                     for other in grips.iter().filter_map(|grip| match grip {

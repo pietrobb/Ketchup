@@ -2057,6 +2057,7 @@ digest-underlay-line-required = Klikni na čiaru výkresu
 digest-underlay-line-trimmed = Čiara výkresu je orezaná
 digest-underlay-line-extended = Čiara výkresu je predĺžená
 digest-underlay-line-end-moved = Koniec čiary výkresu je posunutý
+digest-underlay-grip-taken = Úchop je zobratý: klikni, kam ho položiť, alebo napíš vzdialenosť a Enter; Esc ho vráti
 digest-underlay-corner-moved = Roh polyčiary výkresu je posunutý
 digest-underlay-side-moved = Strana polyčiary výkresu je posunutá
 digest-underlay-dimension-edited = Kóta výkresu je prekreslená: { $value }

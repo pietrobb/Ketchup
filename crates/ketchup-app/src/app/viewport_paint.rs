@@ -13,6 +13,24 @@ pub(crate) fn facing(normal: Vec3, forward: Vec3, sheet: bool) -> (bool, Vec3) {
     }
 }
 
+pub(crate) fn paint_dashed_segment(painter: &egui::Painter, points: [Pos2; 2], stroke: Stroke) {
+    let delta = points[1] - points[0];
+    let length = delta.length();
+    if length <= f32::EPSILON {
+        return;
+    }
+    let direction = delta / length;
+    let mut offset = 0.0_f32;
+    while offset < length {
+        let end = (offset + 5.0).min(length);
+        painter.line_segment(
+            [points[0] + direction * offset, points[0] + direction * end],
+            stroke,
+        );
+        offset += 9.0;
+    }
+}
+
 impl KetchupApp {
     /// Paint the Rotate protractor: the coloured axis through the body, the
     /// ring it turns in, its snap ticks, and the swept angle once a gesture has

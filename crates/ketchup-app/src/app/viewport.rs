@@ -2,6 +2,7 @@
 
 use super::screen_projector::mesh_index;
 use super::viewport_paint::facing;
+pub(crate) use super::viewport_paint::paint_dashed_segment;
 use crate::*;
 
 impl KetchupApp {
@@ -1745,6 +1746,9 @@ impl KetchupApp {
             {
                 self.add_revolve_axis_point(point);
             }
+        } else if self.active_tool == ActiveTool::Select && self.underlay_grip_taken() {
+            // A grip taken up by a click is put down where this click lets go; it picks
+            // nothing.
         } else if self.active_tool == ActiveTool::Select
             && self.pick_annotation_at(ui.ctx(), pointer, response.rect)
         {
@@ -2272,6 +2276,11 @@ impl KetchupApp {
         response: &egui::Response,
         primary_release: bool,
     ) {
+        if self.active_tool == ActiveTool::Select
+            && let Some(pointer) = response.hover_pos()
+        {
+            self.follow_taken_underlay_grip(pointer);
+        }
         // Releasing the press that placed the first point after dragging places
         // the next point there, so a drag draws what two clicks draw.
         let dragged = response.drag_stopped_by(egui::PointerButton::Primary);
@@ -4506,24 +4515,6 @@ fn arc_polyline(arc: ArcGeometry, segments: usize) -> Vec<Vec3> {
             )
         })
         .collect()
-}
-
-pub(crate) fn paint_dashed_segment(painter: &egui::Painter, points: [Pos2; 2], stroke: Stroke) {
-    let delta = points[1] - points[0];
-    let length = delta.length();
-    if length <= f32::EPSILON {
-        return;
-    }
-    let direction = delta / length;
-    let mut offset = 0.0_f32;
-    while offset < length {
-        let end = (offset + 5.0).min(length);
-        painter.line_segment(
-            [points[0] + direction * offset, points[0] + direction * end],
-            stroke,
-        );
-        offset += 9.0;
-    }
 }
 
 /// Inputs shared by the box, exact and mesh projection passes of one frame.

@@ -2082,6 +2082,7 @@ digest-underlay-line-required = Click on a line of a drawing
 digest-underlay-line-trimmed = The line of the drawing is trimmed
 digest-underlay-line-extended = The line of the drawing is extended
 digest-underlay-line-end-moved = The end of the line of the drawing is moved
+digest-underlay-grip-taken = The grip is taken: click where to put it, or type a distance and Enter; Esc puts it back
 digest-underlay-corner-moved = The corner of the polyline of the drawing is moved
 digest-underlay-side-moved = The side of the polyline of the drawing is moved
 digest-underlay-dimension-edited = The dimension of the drawing is redrawn: { $value }
