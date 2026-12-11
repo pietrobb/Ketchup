@@ -34,7 +34,7 @@ pub(crate) struct TextDraft {
 type CardText = (u32, TextEdit, Vec<(u32, String)>);
 
 /// The fonts offered, in the order of the list.
-const FONTS: [TextFont; 4] = [
+pub(super) const FONTS: [TextFont; 4] = [
     TextFont::AsRead,
     TextFont::Sans,
     TextFont::Serif,
@@ -330,7 +330,7 @@ impl TextLabels {
     }
 }
 
-fn font_key(font: TextFont) -> &'static str {
+pub(super) fn font_key(font: TextFont) -> &'static str {
     match font {
         TextFont::AsRead => "text-font-as-read",
         TextFont::Sans => "text-font-sans",

@@ -49,7 +49,8 @@
 //! 2026-12-08 bod 10); 132 a hatch of an underlay's drawing changed or drawn in a pattern
 //! (`UnderlayEdits::rehatched_objects`, Peťo 2026-12-08 bod 11) or a leader drawn in one
 //! (`AddedObject::Leader`, K4); 133 every text of an underlay's drawing set in one font
-//! (`UnderlayEdits::text_font`, Peťo k44420). Older files have no generated ownership and need no
+//! (`UnderlayEdits::text_font`, Peťo k44420) or a dimension's text given a font
+//! (`DimensionStyle::font`, Peťo #16414 bod 9). Older files have no generated ownership and need no
 //! conversion; they retain their original encoding and canonical digest. An older
 //! file has none, so it reads
 //! without a conversion, and a document without them is still written as 103 when
@@ -76,8 +77,8 @@ pub(super) const SNAPSHOT_FORMAT: u16 = 133;
 /// 103 document with a `program.json`, for damage (review 2026-11-01 DOC-100).
 pub(super) const OLDEST_WRITTEN_FORMAT: u16 = 103;
 
-/// 133 with every text of an underlay's drawing set in one font, which a Kečup that writes
-/// 132 would drop, else 132 with a hatch of an underlay's drawing changed, which a Kečup that writes 131 would
+/// 133 with every text of an underlay's drawing set in one font, or a dimension's text given
+/// a font, which a Kečup that writes 132 would drop, else 132 with a hatch of an underlay's drawing changed, which a Kečup that writes 131 would
 /// drop, or a leader drawn in one, which it does not know, else 131 with a text of an underlay's drawing changed, which a Kečup that writes
 /// 130 would drop, else 130 with a dimension drawn or edited in an underlay's drawing, which a Kečup
 /// that writes 129 does not know, else 129 with a color or layer given to an object of an underlay's
@@ -175,7 +176,23 @@ fn format_of(product: &ProductModel) -> u16 {
                 )
             })
     };
-    if (product.underlays.values()).any(|underlay| underlay.edits.text_font.is_some()) {
+    // A dimension whose text is given a font (bod 9) is 133 too.
+    let lettered = |edits: &crate::underlay::edits::UnderlayEdits| {
+        use crate::underlay::dimension::DimensionStyle;
+        let font = |style: &DimensionStyle| style.font != crate::underlay::retext::TextFont::AsRead;
+        (edits.redimensioned_objects.values()).any(|now| now.style().is_some_and(font))
+            || (edits.added.iter()).any(|added| match added {
+                AddedObject::Dimension { dimension, .. } => font(&dimension.style),
+                AddedObject::Angular { dimension, .. } => font(&dimension.style),
+                AddedObject::Radial { dimension, .. } => font(&dimension.style),
+                AddedObject::Elevation { mark, .. } => font(&mark.style),
+                AddedObject::Redimensioned { dimension, .. } => dimension.style().is_some_and(font),
+                _ => false,
+            })
+    };
+    if (product.underlays.values())
+        .any(|underlay| underlay.edits.text_font.is_some() || lettered(&underlay.edits))
+    {
         SNAPSHOT_FORMAT
     } else if product
         .underlays

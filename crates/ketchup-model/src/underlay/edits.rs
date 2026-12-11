@@ -300,6 +300,11 @@ impl UnderlayLines {
                 self.leader_text(&self.objects.objects.get(super::index(*id))?.detail)
             })
             .collect::<std::collections::BTreeSet<_>>();
+        // A dimension read and drawn anew keeps the color, lineweight and font its block
+        // drew it in (Peťo #16414 bod 9: its line went thin once a grip moved it).
+        let read_styles = (edits.redimensioned_objects.keys())
+            .filter_map(|id| Some((*id, self.capture(*id, &children)?.annotation_styles())))
+            .collect::<BTreeMap<_, _>>();
         let removed =
             self.with_children(|id| edits.removed_objects.contains(&id) || carried.contains(&id));
         let moving =
@@ -328,6 +333,9 @@ impl UnderlayLines {
             let drawn = (dimension.detail(), dimension.drawing());
             let kind = dimension.kind();
             self.draw_annotation(Some(*id), lines_layer, object_layer, kind, drawn, None);
+            if let Some(styles) = read_styles.get(id) {
+                self.restyle(*id, *styles);
+            }
         }
         for (added_by, added) in edits.added.iter().enumerate() {
             let copy = (added.copy_of()).and_then(|of| taken.get(&of)?.as_ref());
@@ -411,7 +419,7 @@ impl UnderlayLines {
                         Some(added_by),
                     );
                 }
-                (AddedObject::Redimensioned { of, dimension }, Some(_)) => {
+                (AddedObject::Redimensioned { of, dimension }, Some(captured)) => {
                     let object_layer = self.objects.objects[super::index(*of)].layer;
                     let lines_layer = self.lines_layer_of(object_layer, layers);
                     self.draw_annotation(
@@ -422,6 +430,7 @@ impl UnderlayLines {
                         (dimension.detail(), dimension.drawing()),
                         Some(added_by),
                     );
+                    self.restyle(first, captured.annotation_styles());
                 }
                 // A copy of no object of the drawing still takes its id, holding nothing.
                 (

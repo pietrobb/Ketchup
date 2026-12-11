@@ -285,6 +285,8 @@ pub(crate) struct Dock {
     pub(crate) text_attribute: Option<u32>,
     /// The Hatch card of a hatch picked alone in a drawing.
     pub(crate) hatch_draft: Option<crate::app::underlay_hatch_card::HatchDraft>,
+    /// The Dimension card of a linear dimension picked alone in a drawing.
+    pub(crate) dimension_draft: Option<crate::app::underlay_dimension_card::DimensionDraft>,
 }
 
 /// The command search field: typed text, highlighted result, focus request.

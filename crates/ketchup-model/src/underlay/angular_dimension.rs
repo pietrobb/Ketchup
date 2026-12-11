@@ -349,6 +349,7 @@ impl AngularDimension {
         }
         let middle = start + span / 2.0;
         let mut drawn = UnderlayText::new(text, self.text_middle(), style.text_height_mm);
+        drawn.face = style.face();
         drawn.rotation_rad = readable_angle(middle.to_degrees() - 90.0).to_radians();
         drawn.horizontal = TextHorizontal::Center;
         drawn.vertical = TextVertical::Middle;

@@ -165,6 +165,10 @@ mod underlay_brush;
 #[cfg(test)]
 #[path = "app/underlay_brush_tests.rs"]
 mod underlay_brush_tests;
+pub(crate) mod underlay_dimension_card;
+#[cfg(test)]
+#[path = "app/underlay_dimension_card_tests.rs"]
+mod underlay_dimension_card_tests;
 mod underlay_dimension_tool;
 #[cfg(test)]
 #[path = "app/underlay_dimension_tool_tests.rs"]

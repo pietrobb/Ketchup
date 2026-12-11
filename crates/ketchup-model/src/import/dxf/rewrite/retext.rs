@@ -518,8 +518,8 @@ impl Drawing<'_> {
         Ok(out)
     }
 
-    /// The STYLE records of the fonts the texts of `edits` still there, and of its leaders,
-    /// are given that the drawing has no style of ([`style_of`]), each in its TrueType or
+    /// The STYLE records of the fonts the texts of `edits` still there, and of its leaders
+    /// and dimensions, are given that the drawing has no style of ([`style_of`]), each in its TrueType or
     /// shape file.
     pub(super) fn text_styles_written(
         &self,
@@ -533,7 +533,20 @@ impl Drawing<'_> {
             AddedObject::Redimensioned { dimension, .. } => Some(dimension),
             _ => None,
         });
-        let leaders = (read_leaders.chain(added_leaders))
+        let (leaders, dimensions): (Vec<_>, Vec<_>) = read_leaders
+            .chain(added_leaders)
+            .partition(|now| matches!(now, ReadDimension::Leader(_)));
+        // The text of a dimension in the font given it (Peťo #16414 bod 9).
+        let dimension_texts = (dimensions.into_iter().map(ReadDimension::drawing))
+            .chain(edits.added.iter().filter_map(|added| match added {
+                AddedObject::Dimension { dimension, .. } => Some(dimension.drawing()),
+                AddedObject::Angular { dimension, .. } => Some(dimension.drawing()),
+                AddedObject::Radial { dimension, .. } => Some(dimension.drawing()),
+                AddedObject::Elevation { mark, .. } => Some(mark.drawing()),
+                _ => None,
+            }))
+            .map(|drawing| TextEdit::of(&drawing.text));
+        let leaders = (leaders.into_iter())
             .filter_map(|now| match now {
                 ReadDimension::Leader(leader) => Some(leader),
                 _ => None,
@@ -543,6 +556,7 @@ impl Drawing<'_> {
                 _ => None,
             }))
             .map(Leader::text_edit)
+            .chain(dimension_texts)
             .collect::<Vec<_>>();
         let mut styles = (edits.retexted_objects.iter())
             .filter(|(id, _)| !edits.removed_objects.contains(id))

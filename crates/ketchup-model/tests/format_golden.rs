@@ -1103,6 +1103,7 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "underlay.rs: raster", // Format 122.
     "underlay.rs: view",
     "underlay/angular_dimension.rs: text_override", // Format 130.
+    "underlay/dimension.rs: font",                  // Format 133.
     "underlay/dimension.rs: text_override",         // Format 130.
     "underlay/edits.rs: added",
     "underlay/edits.rs: colored_objects",   // Format 129.

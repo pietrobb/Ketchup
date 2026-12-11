@@ -9,6 +9,7 @@
 
 use std::collections::BTreeSet;
 
+use super::retext::style_of;
 use super::{Drawing, DxfEditRefusal, Frame, NewBlocks, Out, number, take_handle};
 use crate::underlay::angular_dimension::AngularDimension;
 use crate::underlay::dimension::{DimensionDrawing, LinearDimension};
@@ -16,6 +17,7 @@ use crate::underlay::elevation_mark::{ElevationGrip, ElevationMark};
 use crate::underlay::leader::Leader;
 use crate::underlay::radial_dimension::{RadialDimension, RadialKind};
 use crate::underlay::read_dimension::ReadDimension;
+use crate::underlay::retext::TextEdit;
 
 /// A dimension drawn or edited in Kečup, as it is written.
 #[derive(Clone, Copy)]
@@ -335,6 +337,10 @@ impl Drawing<'_> {
         self.push_pair(out, 1, &self.text(&text.text));
         let rotation = text.rotation_rad.to_degrees().rem_euclid(360.0);
         self.push_pair(out, 50, number(rotation).as_bytes());
+        // In the text style of the font given it, as a text changed on the Text card is.
+        if let Some((style, _)) = style_of(&TextEdit::of(text)) {
+            self.push_pair(out, 7, &self.name(style));
+        }
         // Centred (72 = 1) on its middle (73 = 2) at 11.
         self.push_pair(out, 72, b"1");
         point(out, 11, text.anchor_mm);

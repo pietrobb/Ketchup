@@ -310,6 +310,7 @@ impl RadialDimension {
             }
         }
         let mut drawn = UnderlayText::new(text, self.text_middle(), style.text_height_mm);
+        drawn.face = style.face();
         drawn.rotation_rad = readable_angle(self.angle_deg()).to_radians();
         drawn.horizontal = TextHorizontal::Center;
         drawn.vertical = TextVertical::Middle;
