@@ -843,7 +843,8 @@ fn texts_set_in_iso_3098_keep_their_tabs_formatting_and_diameter_codes() {
 /// Peťo k44420, point 4: every text of a drawing set in ISO 3098 at once, one Undo step,
 /// those of its blocks and dimensions too. Drawn so and kept in the document; written back
 /// as its text styles in `isocp.shx` (a TrueType family named by ACAD's data left out, a
-/// shape style kept) and its MTEXTs, in blocks too, without their font switches.
+/// shape style kept) and its MTEXTs, in blocks too, a dimension's own text and an attribute
+/// of many lines without their font switches (capability review 1536).
 #[test]
 fn every_text_of_a_drawing_is_set_in_one_font_and_written_as_its_styles() {
     let source = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$HANDSEED\n5\n100\n\
@@ -863,6 +864,11 @@ fn every_text_of_a_drawing_is_set_in_one_font_and_written_as_its_styles() {
          0\nMTEXT\n5\n21\n100\nAcDbEntity\n8\nwalls\n100\nAcDbMText\n10\n0\n20\n0\n30\n0\n\
          40\n5\n71\n1\n72\n1\n1\n{\\fArial|b1;Popis}\n\
          0\nENDBLK\n5\n22\n100\nAcDbEntity\n8\n0\n100\nAcDbBlockEnd\n\
+         0\nBLOCK\n5\n24\n100\nAcDbEntity\n8\n0\n100\nAcDbBlockBegin\n2\n*D1\n70\n1\n\
+         10\n0\n20\n0\n30\n0\n3\n*D1\n1\n\n\
+         0\nMTEXT\n5\n25\n100\nAcDbEntity\n8\n0\n100\nAcDbMText\n10\n1750\n20\n-900\n30\n0\n\
+         40\n2.5\n71\n8\n72\n1\n1\n{\\fArial|b1;3500}\n\
+         0\nENDBLK\n5\n26\n100\nAcDbEntity\n8\n0\n100\nAcDbBlockEnd\n\
          0\nENDSEC\n\
          0\nSECTION\n2\nENTITIES\n\
          0\nTEXT\n5\n30\n100\nAcDbEntity\n8\nwalls\n100\nAcDbText\n10\n0\n20\n80\n40\n10\n\
@@ -873,6 +879,18 @@ fn every_text_of_a_drawing_is_set_in_one_font_and_written_as_its_styles() {
          40\n5\n71\n1\n72\n1\n1\n{\\fArial|b1;\\H2.5;\\LNadpis}\n\
          0\nINSERT\n5\n60\n100\nAcDbEntity\n8\nwalls\n100\nAcDbBlockReference\n2\nLEGEND\n\
          10\n0\n20\n500\n30\n0\n\
+         0\nDIMENSION\n5\n70\n100\nAcDbEntity\n8\nwalls\n100\nAcDbDimension\n2\n*D1\n\
+         10\n3500\n20\n-1000\n30\n0\n11\n1750\n21\n-900\n31\n0\n70\n33\n\
+         1\n{\\fArial|b1;<>}\n3\nStandard\n42\n3500\n\
+         100\nAcDbAlignedDimension\n13\n0\n23\n0\n33\n0\n14\n3500\n24\n0\n34\n0\n\
+         0\nINSERT\n5\n80\n100\nAcDbEntity\n8\nwalls\n66\n1\n100\nAcDbBlockReference\n\
+         2\nLEGEND\n10\n0\n20\n900\n30\n0\n\
+         0\nATTRIB\n5\n81\n330\n80\n100\nAcDbEntity\n8\nwalls\n100\nAcDbText\n\
+         10\n0\n20\n900\n30\n0\n40\n5\n1\n{\\fArial|b1;Riadok\\PDruhy}\n7\nARIAL\n\
+         100\nAcDbAttribute\n2\nPOZN\n70\n0\n101\nEmbedded Object\n\
+         10\n0\n20\n900\n30\n0\n40\n5\n41\n100\n46\n0\n71\n1\n72\n5\n11\n1\n21\n0\n31\n0\n\
+         1\n{\\fArial|b1;Riadok\\PDruhy}\n\
+         0\nSEQEND\n5\n82\n330\n80\n100\nAcDbEntity\n8\nwalls\n\
          0\nENDSEC\n0\nEOF\n";
     let read = read_dxf_underlay(source.as_bytes(), DxfImportOptions::new(None))
         .unwrap()
@@ -911,7 +929,13 @@ fn every_text_of_a_drawing_is_set_in_one_font_and_written_as_its_styles() {
             .collect::<Vec<_>>()
     };
     let now = faces(&drawn(&document));
-    assert_eq!(now.len(), 4, "{now:?}");
+    // The dimension's text and the attribute of many lines (capability review 1536) too.
+    for shown in ["3500", "Riadok"] {
+        assert!(
+            (now.iter()).any(|(letters, _)| letters.contains(shown)),
+            "{shown} in {now:?}"
+        );
+    }
     for (letters, face) in &now {
         assert_eq!(face.font, TextFont::Technical, "{letters}");
         assert!(!face.bold, "{letters}");
@@ -949,12 +973,32 @@ fn every_text_of_a_drawing_is_set_in_one_font_and_written_as_its_styles() {
         assert!(text.contains(kept), "{kept:?} in {text}");
     }
     assert!(!text.contains("1001\nACAD"), "{text}");
+    // No font switch is left: not in the dimension's own text, its block's MTEXT, or the
+    // attribute of many lines, its value and the MTEXT it embeds.
+    assert!(!text.contains("\\f"), "{text}");
+    for kept in [
+        "1\n{<>}\n3\nStandard\n",
+        "1\n{3500}\n",
+        "1\n{Riadok\\PDruhy}\n7\nARIAL\n",
+        "101\nEmbedded Object\n",
+    ] {
+        assert!(text.contains(kept), "{kept:?} in {text}");
+    }
+    assert_eq!(text.matches("1\n{Riadok\\PDruhy}\n").count(), 2, "{text}");
 
-    // Read again, every text is in ISO 3098.
-    let again = read_dxf_underlay(&written, DxfImportOptions::new(None))
-        .unwrap()
-        .lines;
-    for (letters, face) in faces(&again) {
+    // Read again, every text is in ISO 3098, the dimension's and the attribute's too.
+    let again = faces(
+        &read_dxf_underlay(&written, DxfImportOptions::new(None))
+            .unwrap()
+            .lines,
+    );
+    for shown in ["3500", "Riadok"] {
+        assert!(
+            (again.iter()).any(|(letters, _)| letters.contains(shown)),
+            "{shown}"
+        );
+    }
+    for (letters, face) in again {
         assert_eq!(face.font, TextFont::Technical, "{letters}");
     }
 }

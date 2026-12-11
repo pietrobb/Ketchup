@@ -59,6 +59,10 @@ fn font_file(font: DrawingFont, italic: bool) -> Option<&'static str> {
     style_of(&edit).map(|(_, file)| file)
 }
 
+/// The records whose letters may switch fonts of their own: MTEXTs, a dimension's own text
+/// and attributes, of many lines too.
+const LETTERED: &[&[u8]] = &[b"MTEXT", b"DIMENSION", b"ATTRIB", b"ATTDEF"];
+
 /// The letters of an MTEXT, `raw` as written, without the fonts they switch to (`\f`,
 /// `\F`); every other code stays.
 fn without_font_codes(raw: &[u8]) -> Vec<u8> {
@@ -597,8 +601,9 @@ impl Drawing<'_> {
     }
 
     /// With every text in `font` (Peťo k44420), each text style of the drawing set in its
-    /// file ([`Self::style_restyled`]) and each MTEXT of its blocks without the fonts its
-    /// letters switch to, but one naming a handle `removed`, which is written apart: so its
+    /// file ([`Self::style_restyled`]) and each MTEXT, dimension and attribute of its blocks
+    /// ([`LETTERED`]) without the fonts its letters switch to, but one naming a handle
+    /// `removed`, which is written apart: so its
     /// dimensions, whose styles name text styles, and the texts and attributes of its blocks
     /// are in it too. Each item replaces a byte range.
     pub(super) fn fonts_restyled(
@@ -608,7 +613,7 @@ impl Drawing<'_> {
     ) -> Result<Vec<Replacement>, EditedDxfError> {
         let mut edits = Vec::new();
         let tables = 0..self.body_start.unwrap_or(self.pairs.len());
-        for (start, end) in self.records_named(tables, b"STYLE") {
+        for (start, end) in self.records_named(tables, &[b"STYLE"]) {
             let range = self.pairs[start].start()..self.pairs[end - 1].end();
             let restyled = self.style_restyled(&self.source[range.clone()], font)?;
             edits.extend(restyled.map(|style| (range, style)));
@@ -617,7 +622,7 @@ impl Drawing<'_> {
             let Some(endblk) = block.endblk else {
                 continue;
             };
-            for (start, end) in self.records_named(block.start..endblk, b"MTEXT") {
+            for (start, end) in self.records_named(block.start..endblk, LETTERED) {
                 let names_removed = (start..end).any(|index| {
                     (330..=369).contains(&self.pairs[index].code)
                         && super::hex(self.value(index)).is_some_and(|h| removed.contains(&h))
@@ -626,21 +631,24 @@ impl Drawing<'_> {
                     continue;
                 }
                 let range = self.pairs[start].start()..self.pairs[end - 1].end();
-                let mtext = self.mtext_without_fonts(&self.source[range.clone()])?;
-                edits.extend(mtext.map(|mtext| (range, mtext)));
+                let record = self.record_without_fonts(&self.source[range.clone()])?;
+                edits.extend(record.map(|record| (range, record)));
             }
         }
         Ok(edits)
     }
 
-    /// The records named `name` among the pairs `within`, each by its first pair and the
-    /// one past its last.
-    fn records_named(&self, within: Range<usize>, name: &[u8]) -> Vec<(usize, usize)> {
+    /// The records named one of `names` among the pairs `within`, each by its first pair and
+    /// the one past its last.
+    fn records_named(&self, within: Range<usize>, names: &[&[u8]]) -> Vec<(usize, usize)> {
         let starts = (within.clone())
             .filter(|&index| self.pairs[index].code == 0)
             .collect::<Vec<_>>();
         (starts.iter().enumerate())
-            .filter(|(_, at)| self.value(**at).trim_ascii().eq_ignore_ascii_case(name))
+            .filter(|(_, at)| {
+                let kind = self.value(**at).trim_ascii();
+                names.iter().any(|name| kind.eq_ignore_ascii_case(name))
+            })
             .map(|(nth, &at)| (at, starts.get(nth + 1).copied().unwrap_or(within.end)))
             .collect()
     }
@@ -696,22 +704,28 @@ impl Drawing<'_> {
         Ok((out != style).then_some(out))
     }
 
-    /// Each MTEXT of the ENTITIES section not left out, as `replaced` has it, without the
-    /// fonts its letters switch to.
+    /// Each entity of the ENTITIES section not left out, as `replaced` has it, its MTEXTs,
+    /// dimensions and attributes ([`LETTERED`]) without the fonts their letters switch to
+    /// (capability review 1536: a dimension's own text and an attribute of many lines kept
+    /// theirs).
     pub(super) fn mtexts_without_fonts(
         &self,
         replaced: &mut [Option<Option<Vec<u8>>>],
     ) -> Result<(), EditedDxfError> {
         for (entity, replaced) in self.entities.iter().zip(replaced) {
-            let mtext = (entity.records.first()).is_some_and(|(_, kind)| kind == "MTEXT");
+            let lettered = (entity.records.iter()).any(|(_, kind)| {
+                LETTERED
+                    .iter()
+                    .any(|name| kind.as_bytes().eq_ignore_ascii_case(name))
+            });
             let written = match replaced {
-                _ if !mtext => continue,
+                _ if !lettered => continue,
                 Some(None) => continue,
-                Some(Some(written)) => self.mtext_without_fonts(written)?,
+                Some(Some(written)) => self.entity_without_fonts(written)?,
                 None => {
                     let range = self.pairs[entity.pairs.start].start()
                         ..self.pairs[entity.pairs.end - 1].end();
-                    self.mtext_without_fonts(&self.source[range])?
+                    self.entity_without_fonts(&self.source[range])?
                 }
             };
             if let Some(written) = written {
@@ -719,6 +733,91 @@ impl Drawing<'_> {
             }
         }
         Ok(())
+    }
+
+    /// `entity`, each of its records one after another (an insert with its attributes),
+    /// without the fonts their letters switch to; `None` where they switch to none.
+    fn entity_without_fonts(&self, entity: &[u8]) -> Result<Option<Vec<u8>>, EditedDxfError> {
+        let pairs = pairs(entity)?;
+        let starts = (pairs.iter())
+            .filter(|pair| pair.code == 0)
+            .map(Pair::start)
+            .chain([entity.len()])
+            .collect::<Vec<_>>();
+        let mut out = entity[..starts[0]].to_vec();
+        let mut changed = false;
+        for range in starts.windows(2) {
+            let record = &entity[range[0]..range[1]];
+            match self.record_without_fonts(record)? {
+                Some(written) => {
+                    out.extend_from_slice(&written);
+                    changed = true;
+                }
+                None => out.extend_from_slice(record),
+            }
+        }
+        Ok(changed.then_some(out))
+    }
+
+    /// The record `record` without the fonts its letters switch to: an MTEXT's
+    /// ([`Self::mtext_without_fonts`]); a dimension's own text, or an attribute of many
+    /// lines', group 1, and the letters of the MTEXT such an attribute embeds (after group
+    /// 101), joined into its group 1 as an MTEXT's are. `None` where they switch to none, or for
+    /// a record of another kind.
+    fn record_without_fonts(&self, record: &[u8]) -> Result<Option<Vec<u8>>, EditedDxfError> {
+        let pairs = pairs(record)?;
+        let first = first_record(&pairs);
+        let kind = first
+            .first()
+            .map_or(&b""[..], |pair| record[pair.value()].trim_ascii());
+        if kind.eq_ignore_ascii_case(b"MTEXT") {
+            return self.mtext_without_fonts(record);
+        }
+        if !LETTERED.iter().any(|name| kind.eq_ignore_ascii_case(name)) {
+            return Ok(None);
+        }
+        let value = |pair: &Pair| {
+            let value = &record[pair.value()];
+            value.strip_suffix(b"\r").unwrap_or(value)
+        };
+        let embedded = first.iter().position(|pair| pair.code == 101);
+        let own = &first[..embedded.unwrap_or(first.len())];
+        let inner = &first[embedded.map_or(first.len(), |at| at + 1)..];
+        let mut out = Vec::with_capacity(record.len());
+        let mut copied = 0;
+        let mut changed = false;
+        // A one-line attribute reads its letters as they are, codes none of them.
+        let coded = embedded.is_some() || kind.eq_ignore_ascii_case(b"DIMENSION");
+        for pair in own.iter().filter(|pair| coded && pair.code == 1) {
+            let letters = without_font_codes(value(pair));
+            if letters != value(pair) {
+                out.extend_from_slice(&record[copied..pair.value().start]);
+                out.extend_from_slice(&letters);
+                out.extend_from_slice(self.eol);
+                copied = pair.end();
+                changed = true;
+            }
+        }
+        let raw = (inner.iter().filter(|pair| pair.code == 3))
+            .chain(inner.iter().filter(|pair| pair.code == 1))
+            .flat_map(|pair| value(pair).iter().copied())
+            .collect::<Vec<_>>();
+        let letters = without_font_codes(&raw);
+        let last = inner.iter().rfind(|pair| pair.code == 1);
+        if let Some(last) = last.filter(|_| letters != raw) {
+            for pair in inner.iter().filter(|pair| pair.code == 3 || pair.code == 1) {
+                out.extend_from_slice(&record[copied..pair.start()]);
+                copied = pair.end();
+                if pair.start() == last.start() {
+                    out.extend_from_slice(&record[pair.start()..pair.value().start]);
+                    out.extend_from_slice(&letters);
+                    out.extend_from_slice(self.eol);
+                }
+            }
+            changed = true;
+        }
+        out.extend_from_slice(&record[copied..]);
+        Ok(changed.then_some(out))
     }
 
     /// The MTEXT `entity` without the fonts its letters switch to ([`without_font_codes`]);
