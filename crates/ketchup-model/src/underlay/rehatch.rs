@@ -213,13 +213,16 @@ pub fn plan_underlay_hatch_edit(
 
 /// One batch, so one Undo step, that draws `hatch` as a new HATCH on the layer named
 /// `layer` of the drawing of underlay `id`, whose lines as drawn now are `lines`: its
-/// rings, and its pattern, scale and angle unless it is solid.
+/// rings, and its pattern, scale and angle unless it is solid. `outlined`, each ring is
+/// drawn there too as a closed polyline the hatch then follows (Peťo 2026-12-11, bod 11:
+/// an area drawn in the model has no lines in the drawing).
 pub fn plan_underlay_hatch_drawing(
     snapshot: &Snapshot,
     id: UnderlayId,
     lines: &UnderlayLines,
     layer: &str,
     hatch: Hatch,
+    outlined: bool,
 ) -> Result<CommandBatch, UnderlayObjectError> {
     let underlay = snapshot
         .underlay(id)
@@ -231,9 +234,21 @@ pub fn plan_underlay_hatch_drawing(
         return Err(UnderlayObjectError::InvalidHatch);
     }
     hatch.dashes().map_err(UnderlayObjectError::HatchTooDense)?;
-    // The object it adds comes after those drawn now, of ids a drawing keeps in a u32.
-    let added = u32::try_from(lines.objects().objects.len()).unwrap_or(u32::MAX);
     let mut edits = underlay.edits.clone();
+    let outlines = outlined.then_some(&hatch.rings_mm).into_iter().flatten();
+    for ring in outlines {
+        edits.added.push(AddedObject::Drawn {
+            layer: layer.to_owned(),
+            shape: DrawnShape::Polyline {
+                points_mm: ring.clone(),
+                closed: true,
+            },
+        });
+    }
+    // The hatch comes after those drawn now and its outlines, of ids a drawing keeps in a
+    // u32.
+    let outline_count = if outlined { hatch.rings_mm.len() } else { 0 };
+    let added = u32::try_from(lines.objects().objects.len() + outline_count).unwrap_or(u32::MAX);
     edits.added.push(AddedObject::Drawn {
         layer: layer.to_owned(),
         shape: DrawnShape::Hatch {

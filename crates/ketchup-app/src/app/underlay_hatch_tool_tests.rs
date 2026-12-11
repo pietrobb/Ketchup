@@ -46,12 +46,113 @@ fn wait_for_regions(harness: &mut Harness<'_, KetchupApp>) {
     );
 }
 
-/// Peťo 2026-12-11, bod 11: with one drawing open and nothing picked, the drawing tools
-/// were grey, so he drew his area with the model's Rectangle, which the Hatch tool cannot
-/// hatch. Now they start into the only drawing, the Hatch tool from its own button in the
-/// tool rail too, and a click on a model shape says why it is not hatched.
+/// The closed polylines drawn into the drawing.
+fn drawn_outlines(harness: &Harness<'_, KetchupApp>) -> Vec<Vec<[f64; 2]>> {
+    let snapshot = harness.state().document.current();
+    let underlay = snapshot.underlays().next().unwrap();
+    (underlay.edits.added.iter())
+        .filter_map(|added| match added {
+            AddedObject::Drawn {
+                shape:
+                    DrawnShape::Polyline {
+                        points_mm,
+                        closed: true,
+                    },
+                ..
+            } => Some(points_mm.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The Hatch tool taken up from its button in the tool rail, the drawing's areas found.
+fn take_up_hatch(harness: &mut Harness<'_, KetchupApp>) {
+    harness.state_mut().selection.clear();
+    let label = harness.state().catalog.text("tool-hatch-into-underlay");
+    harness.get_by_role_and_label(Role::Button, &label).click();
+    settle(harness);
+    let app = harness.state();
+    assert_eq!(app.active_tool, ActiveTool::UnderlayHatch, "{}", app.digest);
+    wait_for_regions(harness);
+}
+
+/// Peťo 2026-12-11, bod 11 (26346): with one drawing open he drew a closed L next to it
+/// with the Line tool, not into the drawing, and could not hatch it. A click inside it
+/// with the Hatch tool now hatches it in the drawing, its outline drawn there too, one
+/// Undo step (capability review run 1550).
 #[test]
-fn with_one_drawing_the_hatch_tool_starts_unpicked_and_names_a_model_shape() {
+fn an_area_drawn_with_the_line_tool_beside_the_drawing_is_hatched_into_it() {
+    let mut harness = shell_of(imported_alone_with(ROOM));
+    harness.state_mut().selection.clear();
+    harness.state_mut().dispatch_command(AppCommand::Line);
+    let l_shape = [
+        [1000.0, 0.0],
+        [1200.0, 0.0],
+        [1200.0, 60.0],
+        [1060.0, 60.0],
+        [1060.0, 180.0],
+        [1000.0, 180.0],
+        [1000.0, 0.0],
+    ];
+    for [x, y] in l_shape {
+        click(&mut harness, Vec3::new(x, y, 0.0));
+    }
+    harness.key_press(egui::Key::Escape);
+    settle(&mut harness);
+    take_up_hatch(&mut harness);
+    let undo = harness.state().undo_step_count();
+
+    // In the L's foot: hatched, the L outlined in the drawing.
+    click(&mut harness, Vec3::new(1150.0, 30.0, 0.0));
+    settle(&mut harness);
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    assert!(
+        app.digest.starts_with(&app.catalog.format(
+            "digest-underlay-hatch-model-outline",
+            &BTreeMap::from([("layer", "walls".to_owned())]),
+        )),
+        "{}",
+        app.digest
+    );
+    // The hatch fills the L where the model has it.
+    let (placement, segments) = app.latest_profile().unwrap();
+    let corners = (segments.iter())
+        .map(|segment| match segment {
+            ProfileSegment::Line { start_mm, .. } => {
+                let [x, y, _] = placement.transform_point([start_mm[0], start_mm[1], 0.0]);
+                [x, y]
+            }
+            other => panic!("not a side of the L: {other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(corners.len(), 6, "{corners:?}");
+    let hatches = drawn_hatches(&harness);
+    assert_eq!(hatches.len(), 1);
+    let ring = &hatches[0].1[0];
+    assert_eq!(ring.len(), 6, "{ring:?}");
+    for corner in &corners {
+        assert!(
+            ring.iter()
+                .any(|p| (p[0] - corner[0]).abs() < 1e-6 && (p[1] - corner[1]).abs() < 1e-6),
+            "{corner:?} not in {ring:?}"
+        );
+    }
+    assert_eq!(drawn_outlines(&harness), vec![ring.clone()]);
+
+    // Undo takes hatch and outline away together.
+    harness.state_mut().undo();
+    settle(&mut harness);
+    assert!(drawn_hatches(&harness).is_empty());
+    assert!(drawn_outlines(&harness).is_empty());
+}
+
+/// Peťo 2026-12-11, bod 11: with one drawing open and nothing picked, the drawing tools
+/// were grey, so he drew his area with the model's Rectangle. Now they start into the only
+/// drawing, the Hatch tool from its own button in the tool rail too, and a click inside
+/// the model's rectangle hatches it in the drawing.
+#[test]
+fn with_one_drawing_the_hatch_tool_starts_unpicked_and_hatches_a_model_shape() {
     let mut harness = shell_of(imported_alone_with(ROOM));
     harness.state_mut().selection.clear();
     harness.state_mut().dispatch_command(AppCommand::Rectangle);
@@ -72,21 +173,21 @@ fn with_one_drawing_the_hatch_tool_starts_unpicked_and_names_a_model_shape() {
     let undo = app.undo_step_count();
     wait_for_regions(&mut harness);
 
-    // Inside the model's rectangle: nothing drawn, and the status line says why.
+    // Inside the model's rectangle: hatched into the drawing, outline and all.
     click(&mut harness, Vec3::new(875.0, 75.0, 0.0));
     settle(&mut harness);
     let app = harness.state();
-    assert_eq!(app.undo_step_count(), undo);
-    assert_eq!(
-        app.digest,
-        app.catalog.text("digest-underlay-hatch-model-shape")
-    );
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    assert_eq!(drawn_hatches(&harness).len(), 1);
+    assert_eq!(drawn_outlines(&harness).len(), 1);
 
-    // Inside the drawing's room: hatched.
+    // Inside the drawing's room: hatched, no outline added.
+    wait_for_regions(&mut harness);
     click(&mut harness, Vec3::new(550.0, 100.0, 0.0));
     settle(&mut harness);
-    assert_eq!(harness.state().undo_step_count(), undo + 1);
-    assert_eq!(drawn_hatches(&harness).len(), 1);
+    assert_eq!(harness.state().undo_step_count(), undo + 2);
+    assert_eq!(drawn_hatches(&harness).len(), 2);
+    assert_eq!(drawn_outlines(&harness).len(), 1);
 }
 
 #[test]
