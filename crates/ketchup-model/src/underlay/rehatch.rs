@@ -246,9 +246,11 @@ pub fn plan_underlay_hatch_drawing(
     Ok(with_edits(underlay, edits))
 }
 
-/// Keeps in `edits` each hatch of `lines` with a ring through the corners `before`, in any
-/// order, with those corners where `after` has them (Peťo 2026-12-11, bod 11: a hatch
-/// follows the polyline around it). A hatch whose pattern Kečup cannot draw anew, of none
+/// Keeps in `edits` each hatch of `lines` with a ring through all the corners `before`, in
+/// any order, with those corners where `after` has them (Peťo 2026-12-11, bod 11: a hatch
+/// follows the polyline around it). Its other points on a side go along that side; those
+/// off the polyline, where another shape cuts into the area, stay (capability review run
+/// 1533: a footing crossing the side). A hatch whose pattern Kečup cannot draw anew, of none
 /// of `known` nor defined by its file, stays as it is.
 pub(super) fn follow_boundary(
     edits: &mut UnderlayEdits,
@@ -260,6 +262,28 @@ pub(super) fn follow_boundary(
     let same =
         |p: [f64; 2], q: [f64; 2]| same_coordinate_mm(p[0], q[0]) && same_coordinate_mm(p[1], q[1]);
     let corner = |point: [f64; 2]| before.iter().position(|at| same(*at, point));
+    // A point on a side of `before` goes along it, at the same fraction of the side.
+    let along_side = |point: [f64; 2]| {
+        (0..before.len()).find_map(|side| {
+            let next = (side + 1) % before.len();
+            let (from, to) = (before[side], before[next]);
+            let way = [to[0] - from[0], to[1] - from[1]];
+            let length2 = way[0] * way[0] + way[1] * way[1];
+            if length2 == 0.0 {
+                return None;
+            }
+            let t = ((point[0] - from[0]) * way[0] + (point[1] - from[1]) * way[1]) / length2;
+            let foot = [from[0] + t * way[0], from[1] + t * way[1]];
+            if !(0.0..=1.0).contains(&t) || !same(foot, point) {
+                return None;
+            }
+            let (from, to) = (after[side], after[next]);
+            Some([
+                from[0] + t * (to[0] - from[0]),
+                from[1] + t * (to[1] - from[1]),
+            ])
+        })
+    };
     for (at, object) in lines.objects().objects.iter().enumerate() {
         let Ok(id) = u32::try_from(at) else { break };
         if object.removed || object.parent.is_some() || !is_hatch(object) {
@@ -274,12 +298,17 @@ pub(super) fn follow_boundary(
         );
         let mut followed = false;
         for ring in &mut hatch.rings_mm {
-            let corners: Option<Vec<usize>> = ring.iter().map(|point| corner(*point)).collect();
-            let Some(corners) = corners.filter(|found| found.len() == before.len()) else {
+            if !before
+                .iter()
+                .all(|at| ring.iter().any(|point| same(*at, *point)))
+            {
                 continue;
-            };
-            for (point, corner) in ring.iter_mut().zip(corners) {
-                *point = after[corner];
+            }
+            for point in ring.iter_mut() {
+                *point = match corner(*point) {
+                    Some(corner) => after[corner],
+                    None => along_side(*point).unwrap_or(*point),
+                };
             }
             followed = true;
         }

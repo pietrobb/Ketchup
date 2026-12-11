@@ -255,3 +255,67 @@ fn a_hatch_drawn_in_kecup_follows_grips_of_the_polyline_around_it() {
         vec![[400.0, 0.0], [400.0, 200.0], [700.0, 0.0], [700.0, 200.0]]
     );
 }
+
+/// Capability review 2026-12-11 (run 1533), snímka 26348: a footing sunk 50 mm into the
+/// soil crosses the room's top side, so the area found turns at the footing. The hatch
+/// drawn there still follows the room's polyline: its points on the moved side slide along
+/// it, the notch the footing cuts stays where the footing is.
+#[test]
+fn a_hatch_follows_its_polyline_when_another_shape_crosses_its_side() {
+    const FOOTING: &str = concat!(
+        "0\nLWPOLYLINE\n8\nwalls\n90\n4\n70\n1\n",
+        "10\n500\n20\n150\n10\n600\n20\n150\n10\n600\n20\n300\n10\n500\n20\n300\n",
+    );
+    let mut harness = shell_of(imported_alone_with(&format!("{ROOM}{FOOTING}")));
+    click(&mut harness, Vec3::new(550.0, 0.0, 0.0));
+    settle(&mut harness);
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::HatchIntoUnderlay);
+    wait_for_regions(&mut harness);
+    click(&mut harness, Vec3::new(550.0, 100.0, 0.0));
+    settle(&mut harness);
+    assert_eq!(drawn_hatches(&harness).len(), 1);
+    let drawn = hatch_ring_now(&harness);
+    assert!(
+        drawn.contains(&[500.0, 200.0]) && drawn.contains(&[500.0, 150.0]),
+        "the notch: {drawn:?}"
+    );
+
+    harness.state_mut().dispatch_command(AppCommand::Select);
+    click(&mut harness, Vec3::new(550.0, 0.0, 0.0));
+    settle(&mut harness);
+    assert!(harness.state().underlay_grips().is_some(), "room picked");
+    // The room's top-right corner up by 100: the top side tilts, the footing's corners on
+    // it go along.
+    let undo = harness.state().undo_step_count();
+    super::underlay_grips_tests::drag(
+        &mut harness,
+        Vec3::new(700.0, 200.0, 0.0),
+        Vec3::new(700.0, 300.0, 0.0),
+    );
+    settle(&mut harness);
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    let ring = hatch_ring_now(&harness);
+    let near = |x: f64, y: f64| {
+        ring.iter()
+            .any(|p| (p[0] - x).abs() < 5.0 && (p[1] - y).abs() < 5.0)
+    };
+    assert!(
+        near(700.0, 300.0) && !ring.contains(&[700.0, 200.0]),
+        "corner: {ring:?}"
+    );
+    assert!(
+        near(500.0, 233.3) && near(600.0, 266.7),
+        "on the side: {ring:?}"
+    );
+    assert!(
+        ring.contains(&[500.0, 150.0]) && ring.contains(&[600.0, 150.0]),
+        "the notch stays: {ring:?}"
+    );
+
+    harness.state_mut().undo();
+    settle(&mut harness);
+    assert_eq!(hatch_ring_now(&harness), drawn);
+}
