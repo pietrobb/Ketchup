@@ -87,6 +87,10 @@ pub struct UnderlayEdits {
     /// bod 10): what they are now, moved, turned and scaled with them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub retexted_objects: BTreeMap<u32, super::retext::TextEdit>,
+    /// The font every text of the drawing is set in ([`super::retext::DrawingFont`], Peťo
+    /// k44420), before the changes of `retexted_objects`. Written back as its text styles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_font: Option<super::retext::DrawingFont>,
     /// Hatches, read or added, by id, changed in Kečup ([`super::rehatch`], Peťo
     /// 2026-12-08, bod 11): their boundary and pattern as they are now, drawn anew from it,
     /// moved, turned and scaled with them.
@@ -117,6 +121,7 @@ impl UnderlayEdits {
             && self.reshaped_objects.is_empty()
             && self.redimensioned_objects.is_empty()
             && self.retexted_objects.is_empty()
+            && self.text_font.is_none()
             && self.rehatched_objects.is_empty()
             && self.added.is_empty()
     }
@@ -163,6 +168,9 @@ impl UnderlayEdits {
             && (self.colored_objects.values()).all(|color| color.is_valid())
             && super::layering::are_valid(self)
             && super::retext::are_valid(self)
+            && self
+                .text_font
+                .is_none_or(super::retext::DrawingFont::is_valid)
             && super::rehatch::are_valid(self)
             && self
                 .stretched_objects

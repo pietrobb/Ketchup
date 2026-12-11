@@ -48,7 +48,8 @@
 //! text of an underlay's drawing changed (`UnderlayEdits::retexted_objects`, Peťo
 //! 2026-12-08 bod 10); 132 a hatch of an underlay's drawing changed or drawn in a pattern
 //! (`UnderlayEdits::rehatched_objects`, Peťo 2026-12-08 bod 11) or a leader drawn in one
-//! (`AddedObject::Leader`, K4). Older files have no generated ownership and need no
+//! (`AddedObject::Leader`, K4); 133 every text of an underlay's drawing set in one font
+//! (`UnderlayEdits::text_font`, Peťo k44420). Older files have no generated ownership and need no
 //! conversion; they retain their original encoding and canonical digest. An older
 //! file has none, so it reads
 //! without a conversion, and a document without them is still written as 103 when
@@ -66,7 +67,7 @@ use crate::underlay::drawn::{AddedObject, DrawnShape};
 use std::collections::BTreeMap;
 
 /// The newest format number written after the magic.
-pub(super) const SNAPSHOT_FORMAT: u16 = 132;
+pub(super) const SNAPSHOT_FORMAT: u16 = 133;
 
 /// The oldest format this version writes. A snapshot is written in the oldest format
 /// that holds it ([`format_of`]), so Kečup 0.2.0, which reads 103, opens a document
@@ -75,7 +76,8 @@ pub(super) const SNAPSHOT_FORMAT: u16 = 132;
 /// 103 document with a `program.json`, for damage (review 2026-11-01 DOC-100).
 pub(super) const OLDEST_WRITTEN_FORMAT: u16 = 103;
 
-/// 132 with a hatch of an underlay's drawing changed, which a Kečup that writes 131 would
+/// 133 with every text of an underlay's drawing set in one font, which a Kečup that writes
+/// 132 would drop, else 132 with a hatch of an underlay's drawing changed, which a Kečup that writes 131 would
 /// drop, or a leader drawn in one, which it does not know, else 131 with a text of an underlay's drawing changed, which a Kečup that writes
 /// 130 would drop, else 130 with a dimension drawn or edited in an underlay's drawing, which a Kečup
 /// that writes 129 does not know, else 129 with a color or layer given to an object of an underlay's
@@ -173,12 +175,14 @@ fn format_of(product: &ProductModel) -> u16 {
                 )
             })
     };
-    if product
+    if (product.underlays.values()).any(|underlay| underlay.edits.text_font.is_some()) {
+        SNAPSHOT_FORMAT
+    } else if product
         .underlays
         .values()
         .any(|underlay| !underlay.edits.rehatched_objects.is_empty() || led(&underlay.edits))
     {
-        SNAPSHOT_FORMAT
+        132
     } else if product
         .underlays
         .values()

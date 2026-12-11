@@ -8,6 +8,7 @@
 //! its own, ISO 3098 as AutoCAD's `isocp.shx`, bold `isoct.shx`. An italic text in ISO 3098
 //! or in the font its drawing gives it leans 15° (51 of a TEXT, `\Q15;` of an MTEXT).
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use super::super::code_page::CodePage;
@@ -19,7 +20,10 @@ use crate::underlay::drawn::AddedObject;
 use crate::underlay::edits::UnderlayEdits;
 use crate::underlay::leader::Leader;
 use crate::underlay::read_dimension::ReadDimension;
-use crate::underlay::retext::{TextEdit, TextFont};
+use crate::underlay::retext::{DrawingFont, TextEdit, TextFace, TextFont};
+
+/// The bytes that replace a range of the drawing's.
+type Replacement = (Range<usize>, Vec<u8>);
 
 /// How far an italic text without an italic font of its own leans, in degrees.
 pub(super) const LEAN_DEG: &str = "15";
@@ -40,6 +44,65 @@ pub(super) fn style_of(edit: &TextEdit) -> Option<(&'static str, &'static str)> 
         (TextFont::Technical, false, _) => ("KECUP_ISO3098", "isocp.shx"),
         (TextFont::Technical, true, _) => ("KECUP_ISO3098_BOLD", "isoct.shx"),
     })
+}
+
+/// The file of `font`, italic where its family has an italic file and `italic`.
+fn font_file(font: DrawingFont, italic: bool) -> Option<&'static str> {
+    let edit = TextEdit {
+        text: String::new(),
+        height_mm: 1.0,
+        rotation_deg: 0.0,
+        font: font.font,
+        bold: font.bold,
+        italic,
+    };
+    style_of(&edit).map(|(_, file)| file)
+}
+
+/// The letters of an MTEXT, `raw` as written, without the fonts they switch to (`\f`,
+/// `\F`); every other code stays.
+fn without_font_codes(raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(raw.len());
+    let mut at = 0;
+    while let Some(&byte) = raw.get(at) {
+        match (byte, raw.get(at + 1)) {
+            (b'\\', Some(b'f' | b'F')) => {
+                let close = (raw[at..].iter()).position(|&byte| byte == b';');
+                at = close.map_or(raw.len(), |close| at + close + 1);
+            }
+            // Another code or an escaped letter: `\\` is no start of a code.
+            (b'\\', Some(&next)) => {
+                out.extend_from_slice(&[byte, next]);
+                at += 2;
+            }
+            _ => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    out
+}
+
+/// `entity` without the extended data of `application` (group 1001 and what follows up to
+/// the next) of its first record.
+fn without_application_data(entity: &[u8], application: &[u8]) -> Result<Vec<u8>, EditedDxfError> {
+    let pairs = pairs(entity)?;
+    let record = first_record(&pairs);
+    let Some(start) = record.iter().position(|pair| {
+        pair.code == 1001
+            && entity[pair.value()]
+                .trim_ascii()
+                .eq_ignore_ascii_case(application)
+    }) else {
+        return Ok(entity.to_vec());
+    };
+    let stop = (record[start + 1..].iter())
+        .position(|pair| pair.code == 1001)
+        .map_or(record.len(), |at| start + 1 + at);
+    let mut out = entity[..record[start].start()].to_vec();
+    out.extend_from_slice(&entity[record[stop - 1].end()..]);
+    Ok(out)
 }
 
 /// Whether `edit` is italic in a font without an italic file of its own, so leans.
@@ -141,9 +204,10 @@ impl Drawing<'_> {
         let kind = pairs
             .first()
             .map_or(&b""[..], |pair| entity[pair.value()].trim_ascii());
-        let height = number(edit.height_mm / frame.mm_per_unit);
+        let high = edit.height_mm / frame.mm_per_unit;
+        let height = number(high);
         if kind.eq_ignore_ascii_case(b"MTEXT") {
-            self.retexted_mtext(entity, edit, &height)
+            self.retexted_mtext(entity, edit, high)
         } else if kind.eq_ignore_ascii_case(b"ATTDEF") && !edit.text.contains('\n') {
             // Drawn as a text, its default value (1) is what it shows.
             self.retexted_text(entity, edit, &height)
@@ -241,7 +305,7 @@ impl Drawing<'_> {
         &self,
         entity: &[u8],
         edit: &TextEdit,
-        height: &str,
+        height: f64,
     ) -> Result<Vec<u8>, EditedDxfError> {
         let eol = self.eol;
         let read = pairs(entity)?;
@@ -252,7 +316,7 @@ impl Drawing<'_> {
             .unwrap_or_else(|| self.mtext_of(edit, slanted));
         let out = without(entity, &[3, 42, 43])?;
         let out = with_set(&out, eol, 1, &letters, &[72, 71, 41, 40])?;
-        let out = with_set(&out, eol, 40, height.as_bytes(), &[30, 20, 10])?;
+        let out = with_set(&out, eol, 40, number(height).as_bytes(), &[30, 20, 10])?;
         let pairs = pairs(&out)?;
         let directed = first_record(&pairs).iter().any(|pair| pair.code == 11);
         let (sin, cos) = edit.rotation_deg.to_radians().sin_cos();
@@ -305,7 +369,7 @@ impl Drawing<'_> {
         entity: &[u8],
         record: &[Pair],
         edit: &TextEdit,
-        height: &str,
+        height: f64,
         slanted: bool,
     ) -> Option<Vec<u8>> {
         // Long letters come in pieces of group 3 before the last, group 1.
@@ -324,7 +388,7 @@ impl Drawing<'_> {
         if plain != edit.text {
             return None;
         }
-        let scale = height.parse::<f64>().ok()? / number_of(entity, record, 40)?;
+        let scale = height / number_of(entity, record, 40)?;
         let mut out = lean_code(edit, slanted);
         let mut at = 0;
         while let Some(&byte) = raw.get(at) {
@@ -530,5 +594,154 @@ impl Drawing<'_> {
         self.push_pair(out, 42, b"2.5");
         self.push_pair(out, 3, file.as_bytes());
         self.push_pair(out, 4, b"");
+    }
+
+    /// With every text in `font` (Peťo k44420), each text style of the drawing set in its
+    /// file ([`Self::style_restyled`]) and each MTEXT of its blocks without the fonts its
+    /// letters switch to, but one naming a handle `removed`, which is written apart: so its
+    /// dimensions, whose styles name text styles, and the texts and attributes of its blocks
+    /// are in it too. Each item replaces a byte range.
+    pub(super) fn fonts_restyled(
+        &self,
+        font: DrawingFont,
+        removed: &BTreeSet<u64>,
+    ) -> Result<Vec<Replacement>, EditedDxfError> {
+        let mut edits = Vec::new();
+        let tables = 0..self.body_start.unwrap_or(self.pairs.len());
+        for (start, end) in self.records_named(tables, b"STYLE") {
+            let range = self.pairs[start].start()..self.pairs[end - 1].end();
+            let restyled = self.style_restyled(&self.source[range.clone()], font)?;
+            edits.extend(restyled.map(|style| (range, style)));
+        }
+        for block in &self.blocks {
+            let Some(endblk) = block.endblk else {
+                continue;
+            };
+            for (start, end) in self.records_named(block.start..endblk, b"MTEXT") {
+                let names_removed = (start..end).any(|index| {
+                    (330..=369).contains(&self.pairs[index].code)
+                        && super::hex(self.value(index)).is_some_and(|h| removed.contains(&h))
+                });
+                if names_removed {
+                    continue;
+                }
+                let range = self.pairs[start].start()..self.pairs[end - 1].end();
+                let mtext = self.mtext_without_fonts(&self.source[range.clone()])?;
+                edits.extend(mtext.map(|mtext| (range, mtext)));
+            }
+        }
+        Ok(edits)
+    }
+
+    /// The records named `name` among the pairs `within`, each by its first pair and the
+    /// one past its last.
+    fn records_named(&self, within: Range<usize>, name: &[u8]) -> Vec<(usize, usize)> {
+        let starts = (within.clone())
+            .filter(|&index| self.pairs[index].code == 0)
+            .collect::<Vec<_>>();
+        (starts.iter().enumerate())
+            .filter(|(_, at)| self.value(**at).trim_ascii().eq_ignore_ascii_case(name))
+            .map(|(nth, &at)| (at, starts.get(nth + 1).copied().unwrap_or(within.end)))
+            .collect()
+    }
+
+    /// The STYLE record `style` set in the file of `font`, its big font and the TrueType
+    /// family it names (extended data of ACAD) left out; italic as it was: in the italic
+    /// file of Arial or Times New Roman, else leaning where it did not. `None` for one it
+    /// leaves as it is: a shape style (70 bit 1), one of Kečup's or one in that file already.
+    fn style_restyled(
+        &self,
+        style: &[u8],
+        font: DrawingFont,
+    ) -> Result<Option<Vec<u8>>, EditedDxfError> {
+        let pairs = pairs(style)?;
+        let record = first_record(&pairs);
+        let named = |code| {
+            (record.iter().find(|pair| pair.code == code))
+                .map(|pair| String::from_utf8_lossy(style[pair.value()].trim_ascii()))
+        };
+        let shape = value_of::<i64>(style, record, 70).is_some_and(|flags| flags & 1 != 0);
+        let own = named(2).is_some_and(|name| name.to_ascii_uppercase().starts_with("KECUP_"));
+        if shape || own {
+            return Ok(None);
+        }
+        let family = (record.iter().position(|pair| {
+            pair.code == 1001
+                && style[pair.value()]
+                    .trim_ascii()
+                    .eq_ignore_ascii_case(b"ACAD")
+        }))
+        .and_then(|at| record.get(at + 1).filter(|pair| pair.code == 1000))
+        .map(|pair| String::from_utf8_lossy(style[pair.value()].trim_ascii()));
+        let read = format!(
+            "{},{}",
+            named(3).as_deref().unwrap_or(""),
+            family.as_deref().unwrap_or("")
+        );
+        let italic = TextFace::of_font(&read).italic;
+        let slanted = number_of(style, record, 50).is_some_and(|angle| angle != 0.0);
+        let lean = italic && !slanted && font.font == TextFont::Technical;
+        let Some(file) = font_file(font, italic) else {
+            return Ok(None);
+        };
+        let eol = self.eol;
+        let out = with_set(style, eol, 3, file.as_bytes(), &[42])?;
+        let out = with_set(&out, eol, 4, b"", &[3])?;
+        let out = if lean {
+            with_set(&out, eol, 50, LEAN_DEG.as_bytes(), &[41, 40])?
+        } else {
+            out
+        };
+        let out = without_application_data(&out, b"ACAD")?;
+        Ok((out != style).then_some(out))
+    }
+
+    /// Each MTEXT of the ENTITIES section not left out, as `replaced` has it, without the
+    /// fonts its letters switch to.
+    pub(super) fn mtexts_without_fonts(
+        &self,
+        replaced: &mut [Option<Option<Vec<u8>>>],
+    ) -> Result<(), EditedDxfError> {
+        for (entity, replaced) in self.entities.iter().zip(replaced) {
+            let mtext = (entity.records.first()).is_some_and(|(_, kind)| kind == "MTEXT");
+            let written = match replaced {
+                _ if !mtext => continue,
+                Some(None) => continue,
+                Some(Some(written)) => self.mtext_without_fonts(written)?,
+                None => {
+                    let range = self.pairs[entity.pairs.start].start()
+                        ..self.pairs[entity.pairs.end - 1].end();
+                    self.mtext_without_fonts(&self.source[range])?
+                }
+            };
+            if let Some(written) = written {
+                *replaced = Some(Some(written));
+            }
+        }
+        Ok(())
+    }
+
+    /// The MTEXT `entity` without the fonts its letters switch to ([`without_font_codes`]);
+    /// `None` where they switch to none.
+    pub(super) fn mtext_without_fonts(
+        &self,
+        entity: &[u8],
+    ) -> Result<Option<Vec<u8>>, EditedDxfError> {
+        let pairs = pairs(entity)?;
+        let record = first_record(&pairs);
+        // Long letters come in pieces of group 3 before the last, group 1.
+        let raw = (record.iter().filter(|pair| pair.code == 3))
+            .chain(record.iter().filter(|pair| pair.code == 1))
+            .flat_map(|pair| {
+                let value = &entity[pair.value()];
+                value.strip_suffix(b"\r").unwrap_or(value).iter().copied()
+            })
+            .collect::<Vec<_>>();
+        let letters = without_font_codes(&raw);
+        if letters == raw {
+            return Ok(None);
+        }
+        let out = without(entity, &[3])?;
+        with_set(&out, self.eol, 1, &letters, &[72, 71, 41, 40]).map(Some)
     }
 }

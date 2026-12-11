@@ -13,7 +13,8 @@ use ketchup_model::underlay::edits::{
     plan_underlay_object_transform,
 };
 use ketchup_model::underlay::retext::{
-    TextEdit, TextFace, TextFont, plan_underlay_text_edit, text_edit_of,
+    DrawingFont, TextEdit, TextFace, TextFont, plan_underlay_text_edit, plan_underlay_text_font,
+    text_edit_of,
 };
 use ketchup_model::underlay::text::UnderlayText;
 use ketchup_model::underlay::{UnderlayId, UnderlayLines, plan_underlay};
@@ -836,5 +837,124 @@ fn texts_set_in_iso_3098_keep_their_tabs_formatting_and_diameter_codes() {
         let [read] = texts_of(&again, id_of(&again, handle)).try_into().unwrap();
         assert_eq!(read.text, letters, "{handle:x}");
         assert_eq!(read.face.font, TextFont::Technical, "{handle:x}");
+    }
+}
+
+/// Peťo k44420, point 4: every text of a drawing set in ISO 3098 at once, one Undo step,
+/// those of its blocks and dimensions too. Drawn so and kept in the document; written back
+/// as its text styles in `isocp.shx` (a TrueType family named by ACAD's data left out, a
+/// shape style kept) and its MTEXTs, in blocks too, without their font switches.
+#[test]
+fn every_text_of_a_drawing_is_set_in_one_font_and_written_as_its_styles() {
+    let source = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$HANDSEED\n5\n100\n\
+         9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+         0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nSTYLE\n5\n3\n100\nAcDbSymbolTable\n70\n3\n\
+         0\nSTYLE\n5\n11\n330\n3\n100\nAcDbSymbolTableRecord\n100\nAcDbTextStyleTableRecord\n\
+         2\nStandard\n70\n0\n40\n0\n41\n1\n50\n0\n71\n0\n42\n2.5\n3\ntxt\n4\n\n\
+         0\nSTYLE\n5\n12\n330\n3\n100\nAcDbSymbolTableRecord\n100\nAcDbTextStyleTableRecord\n\
+         2\nARIAL\n70\n0\n40\n0\n41\n1\n50\n0\n71\n0\n42\n2.5\n3\narial.ttf\n4\n\n\
+         1001\nACAD\n1000\nArial\n1071\n34\n\
+         0\nSTYLE\n5\n13\n330\n3\n100\nAcDbSymbolTableRecord\n100\nAcDbTextStyleTableRecord\n\
+         2\n\n70\n1\n40\n0\n41\n1\n50\n0\n71\n0\n42\n2.5\n3\nltypeshp.shx\n4\n\n\
+         0\nENDTAB\n0\nENDSEC\n\
+         0\nSECTION\n2\nBLOCKS\n\
+         0\nBLOCK\n5\n20\n100\nAcDbEntity\n8\n0\n100\nAcDbBlockBegin\n2\nLEGEND\n70\n0\n\
+         10\n0\n20\n0\n30\n0\n3\nLEGEND\n1\n\n\
+         0\nMTEXT\n5\n21\n100\nAcDbEntity\n8\nwalls\n100\nAcDbMText\n10\n0\n20\n0\n30\n0\n\
+         40\n5\n71\n1\n72\n1\n1\n{\\fArial|b1;Popis}\n\
+         0\nENDBLK\n5\n22\n100\nAcDbEntity\n8\n0\n100\nAcDbBlockEnd\n\
+         0\nENDSEC\n\
+         0\nSECTION\n2\nENTITIES\n\
+         0\nTEXT\n5\n30\n100\nAcDbEntity\n8\nwalls\n100\nAcDbText\n10\n0\n20\n80\n40\n10\n\
+         1\nWC\n7\nARIAL\n100\nAcDbText\n\
+         0\nTEXT\n5\n31\n100\nAcDbEntity\n8\nwalls\n100\nAcDbText\n10\n0\n20\n40\n40\n10\n\
+         1\nLine\n100\nAcDbText\n\
+         0\nMTEXT\n5\n40\n100\nAcDbEntity\n8\nwalls\n100\nAcDbMText\n10\n200\n20\n0\n30\n0\n\
+         40\n5\n71\n1\n72\n1\n1\n{\\fArial|b1;\\H2.5;\\LNadpis}\n\
+         0\nINSERT\n5\n60\n100\nAcDbEntity\n8\nwalls\n100\nAcDbBlockReference\n2\nLEGEND\n\
+         10\n0\n20\n500\n30\n0\n\
+         0\nENDSEC\n0\nEOF\n";
+    let read = read_dxf_underlay(source.as_bytes(), DxfImportOptions::new(None))
+        .unwrap()
+        .lines;
+    let (mut document, id) = document_of(&read);
+    let drawn = |document: &DocumentStore| {
+        let underlay = document.current().underlay(id).unwrap().clone();
+        read.clone().edited(&underlay.edits, &underlay.layers)
+    };
+    // A text changed before takes the font as well.
+    let arial = edit("WC", 10.0, 0.0, TextFont::Sans, false);
+    let wc = id_of(&read, 0x30);
+    let batch =
+        plan_underlay_text_edit(&document.current(), id, &drawn(&document), wc, arial).unwrap();
+    document.apply_batch(&batch).unwrap();
+    let iso = DrawingFont {
+        font: TextFont::Technical,
+        bold: false,
+    };
+    let as_read = DrawingFont {
+        font: TextFont::AsRead,
+        bold: false,
+    };
+    assert!(plan_underlay_text_font(&document.current(), id, as_read).is_err());
+    let batch = plan_underlay_text_font(&document.current(), id, iso).unwrap();
+    document.apply_batch(&batch).unwrap();
+
+    let faces = |lines: &UnderlayLines| {
+        (lines.layers().iter())
+            .flat_map(|layer| {
+                layer
+                    .texts()
+                    .iter()
+                    .map(|text| (text.text.clone(), text.face))
+            })
+            .collect::<Vec<_>>()
+    };
+    let now = faces(&drawn(&document));
+    assert_eq!(now.len(), 4, "{now:?}");
+    for (letters, face) in &now {
+        assert_eq!(face.font, TextFont::Technical, "{letters}");
+        assert!(!face.bold, "{letters}");
+    }
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    assert_eq!(edits.retexted_objects[&wc].font, TextFont::Technical);
+
+    // Kept in the document; one Undo step takes it back.
+    let mut container = persistence::ContainerData::default();
+    container.insert_blob(read.encode()).unwrap();
+    let file = persistence::save_container(&document.current(), &container).unwrap();
+    let opened = persistence::load(&file).unwrap();
+    assert_eq!(opened.snapshot().underlay(id).unwrap().edits, edits);
+    document.undo().unwrap();
+    assert!((faces(&drawn(&document)).iter()).any(|(_, face)| face.font != TextFont::Technical));
+    document.redo().unwrap();
+
+    let written = write_edited_dxf(
+        source.as_bytes(),
+        DxfImportOptions::new(None),
+        &read,
+        &edits,
+    )
+    .unwrap()
+    .dxf;
+    let text = trimmed(&written);
+    for kept in [
+        "2\nStandard\n70\n0\n40\n0\n41\n1\n50\n0\n71\n0\n42\n2.5\n3\nisocp.shx\n4\n\n0\nSTYLE\n",
+        "2\nARIAL\n70\n0\n40\n0\n41\n1\n50\n0\n71\n0\n42\n2.5\n3\nisocp.shx\n4\n\n0\nSTYLE\n",
+        "3\nltypeshp.shx\n",
+        "1\n{\\H2.5;\\LNadpis}\n",
+        "1\n{Popis}\n",
+        "1\nWC\n7\nKECUP_ISO3098\n",
+    ] {
+        assert!(text.contains(kept), "{kept:?} in {text}");
+    }
+    assert!(!text.contains("1001\nACAD"), "{text}");
+
+    // Read again, every text is in ISO 3098.
+    let again = read_dxf_underlay(&written, DxfImportOptions::new(None))
+        .unwrap()
+        .lines;
+    for (letters, face) in faces(&again) {
+        assert_eq!(face.font, TextFont::Technical, "{letters}");
     }
 }

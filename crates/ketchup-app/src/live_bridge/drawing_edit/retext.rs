@@ -4,7 +4,10 @@
 
 use super::dimension::DimensionRefusal;
 use super::*;
-use ketchup_model::underlay::retext::{TextFont, plan_underlay_text_edit, text_edit_of};
+use ketchup_model::underlay::UnderlayId;
+use ketchup_model::underlay::retext::{
+    DrawingFont, TextFont, plan_underlay_text_edit, plan_underlay_text_font, text_edit_of,
+};
 
 /// A font a client names.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -37,7 +40,9 @@ const fn font_name(font: TextFont) -> &'static str {
 }
 
 /// `drawing_retext`: text or leader `object_id` takes what is given; a leader's
-/// `rotation_deg` is ignored, its text staying level.
+/// `rotation_deg` is ignored, its text staying level. With `all_texts` instead, every text
+/// of the drawing, its dimensions' and its blocks' too, takes `font` and `bold` (Peťo
+/// k44420).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RetextRequest {
@@ -45,7 +50,10 @@ pub struct RetextRequest {
     expected: Option<Stamp>,
     #[serde(default)]
     underlay_id: Option<u64>,
-    object_id: u32,
+    #[serde(default)]
+    object_id: Option<u32>,
+    #[serde(default)]
+    all_texts: bool,
     #[serde(default)]
     text: Option<String>,
     #[serde(default)]
@@ -75,7 +83,10 @@ impl LiveBridge {
         let underlay = super::super::underlay_regions::one_underlay(&snapshot, request.underlay_id)
             .map_err(Recorded)?;
         let id = underlay.id;
-        let object = request.object_id;
+        if request.all_texts {
+            return self.drawing_refont(app, request, id, cancelled);
+        }
+        let object = request.object_id.ok_or(Recorded("invalid_params"))?;
         let lines = app
             .cached_underlay_lines(underlay)
             .ok_or(Recorded("entity_not_found"))?;
@@ -123,6 +134,47 @@ impl LiveBridge {
                 "font": font_name(edit.font),
                 "bold": edit.bold,
                 "italic": edit.italic,
+                "underlay_id": id.0,
+                "dirty": app.is_dirty(),
+            }),
+            &changes,
+        ))
+    }
+
+    /// Every text of the drawing of underlay `id` in the font `request` gives, one Undo
+    /// step; only `font`, other than as_read, and `bold` are taken.
+    fn drawing_refont(
+        &mut self,
+        app: &mut KetchupApp,
+        request: &RetextRequest,
+        id: UnderlayId,
+        cancelled: &AtomicBool,
+    ) -> Result<Value, DimensionRefusal> {
+        use DimensionRefusal::{Edit, Recorded};
+        let one_text = request.object_id.is_some()
+            || request.text.is_some()
+            || request.height_mm.is_some()
+            || request.rotation_deg.is_some()
+            || request.italic.is_some();
+        let font = DrawingFont {
+            font: request.font.map_or(TextFont::AsRead, TextFont::from),
+            bold: request.bold.unwrap_or(false),
+        };
+        if one_text || !font.is_valid() {
+            return Err(Recorded("invalid_params"));
+        }
+        Self::require_request_authority(cancelled).map_err(Recorded)?;
+        let changes = app
+            .edit_underlay_drawing(id, FindRegions::Here, |snapshot, _| {
+                plan_underlay_text_font(snapshot, id, font)
+            })
+            .map_err(Edit)?;
+        self.query.invalidate();
+        Ok(with_followed(
+            json!({
+                "all_texts": true,
+                "font": font_name(font.font),
+                "bold": font.bold,
                 "underlay_id": id.0,
                 "dirty": app.is_dirty(),
             }),

@@ -1246,6 +1246,10 @@ impl<'a> Drawing<'a> {
             replaced[entity] = Some(Some(written));
         }
         self.style_read(edits, frame, objects, &entity_of, &mut replaced)?;
+        if let Some(font) = edits.text_font {
+            self.mtexts_without_fonts(&mut replaced)?;
+            objects_edits.extend(self.fonts_restyled(font, &removed)?);
+        }
         let added = self.added_objects(&read, edits, frame, &removed, &mut handles, &mut blocks)?;
         self.fills_under(&added.fills, &removed, &mut handles, &mut objects_edits);
         // Each group by the handles of its members still there, read or added.
