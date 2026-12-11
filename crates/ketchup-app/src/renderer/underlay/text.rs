@@ -17,7 +17,7 @@
 
 use ab_glyph::{Font as _, FontArc, GlyphId, OutlineCurve};
 use eframe::egui::{FontDefinitions, FontFamily};
-use ketchup_geometry::linalg::{cross2, sub2};
+use ketchup_geometry::linalg::{cross2, dot2, sub2};
 use ketchup_model::underlay::lettering::{self, Lettering};
 use ketchup_model::underlay::retext::{TextFace, TextFont};
 use ketchup_model::underlay::text::{TextFit, TextHorizontal, TextVertical, UnderlayText};
@@ -360,7 +360,7 @@ pub(crate) fn backdrop(text: &UnderlayText) -> Option<[[f64; 2]; 4]> {
     for corner in cells.iter().flatten() {
         let offset = sub2(*corner, first[0]);
         for (axis, direction) in [along, up].into_iter().enumerate() {
-            let at = offset[0] * direction[0] + offset[1] * direction[1];
+            let at = dot2(offset, direction);
             low[axis] = low[axis].min(at);
             high[axis] = high[axis].max(at);
         }
@@ -751,8 +751,8 @@ mod tests {
             let (sin, cos) = turn.sin_cos();
             // In the text's own frame: along its baseline and up.
             let frame = |point: [f64; 2]| {
-                let [x, y] = sub2(point, [100.0, 50.0]);
-                [x * cos + y * sin, y * cos - x * sin]
+                let offset = sub2(point, [100.0, 50.0]);
+                [dot2(offset, [cos, sin]), dot2(offset, [-sin, cos])]
             };
             let corners = backdrop.map(frame);
             let (low, high) = (corners[0], corners[2]);
