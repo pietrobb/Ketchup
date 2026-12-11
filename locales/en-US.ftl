@@ -2036,6 +2036,7 @@ digest-underlay-ungrouped = The group of the drawing is ended: its objects are p
 digest-underlay-lineweight = { $count } lines of the drawing have lineweight { $weight }; texts and dimensions keep theirs
 digest-underlay-linetype = { $count } lines of the drawing have linetype { $linetype }; texts and dimensions keep theirs
 digest-underlay-linetype-scale = { $count } lines of the drawing have linetype scale { $scale }
+digest-underlay-linetype-scale-number = The linetype scale must be a number above zero; the lines are unchanged
 digest-linetypes-loaded = { $count } linetypes read from { $file }: choose one in the Linetype window
 digest-linetypes-complex = { $count } linetypes read from { $file }; not read, as they draw shapes or texts Kečup does not draw: { $names }
 digest-linetype-file-failed = The linetype file was not read: { $reason }

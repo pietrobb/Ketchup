@@ -2011,6 +2011,7 @@ digest-underlay-ungrouped = Skupina výkresu je zrušená: jej objekty sa opäť
 digest-underlay-lineweight = Čiary výkresu ({ $count }) majú hrúbku { $weight }; texty a kóty si nechávajú svoju
 digest-underlay-linetype = Čiary výkresu ({ $count }) majú typ čiary { $linetype }; texty a kóty si nechávajú svoj
 digest-underlay-linetype-scale = Čiary výkresu ({ $count }) majú mierku typu čiary { $scale }
+digest-underlay-linetype-scale-number = Mierka typu čiary musí byť číslo väčšie ako nula; čiary ostali nezmenené
 digest-linetypes-loaded = Zo súboru { $file } načítané typy čiar: { $count }; vyber jeden v okne Typ čiary
 digest-linetypes-complex = Zo súboru { $file } načítané typy čiar: { $count }; nenačítané, lebo kreslia tvary alebo texty, ktoré Kečup nekreslí: { $names }
 digest-linetype-file-failed = Súbor typov čiar sa nenačítal: { $reason }

@@ -238,6 +238,98 @@ fn the_properties_card_tells_how_a_line_not_changed_is_drawn() {
     assert!(snapshot.underlays().next().unwrap().edits.is_empty());
 }
 
+/// Types `text` into the card's field `label` in place of what it shows, then Enter.
+fn retype(harness: &mut Harness<'_, KetchupApp>, label: &str, text: &str) {
+    let field = harness.get_by_role_and_label(Role::TextInput, label);
+    field.focus();
+    settle(harness);
+    let shown = (harness
+        .get_by_role_and_label(Role::TextInput, label)
+        .value())
+    .unwrap_or_default();
+    for _ in shown.chars() {
+        super::underlay_transform_tests::press(harness, egui::Key::Backspace);
+    }
+    harness
+        .get_by_role_and_label(Role::TextInput, label)
+        .type_text(text);
+    settle(harness);
+    super::underlay_transform_tests::press(harness, egui::Key::Enter);
+    settle(harness);
+}
+
+/// A line's dash pattern is fitted to the drawing's scale on the Properties card, as a
+/// hatch's, one Undo step; a number not above zero changes nothing and a continuous line
+/// has no scale to give (Peťo #16414 bod 7b).
+#[test]
+fn the_properties_card_gives_a_dashed_line_its_linetype_scale() {
+    let mut harness = shell_of(imported_alone_with(TWO_LINES));
+    click(&mut harness, Vec3::new(350.0, 0.0, 0.0));
+    settle(&mut harness);
+    let line = id_of(harness.state(), 0x40);
+    assert_eq!(
+        (harness.state().selection.underlay_objects().iter())
+            .copied()
+            .collect::<Vec<_>>(),
+        [line]
+    );
+    let dashed = harness.state().catalog.text("linetype-dashed");
+    choose(&mut harness, "properties-linetype", &dashed);
+    let scale = harness.state().catalog.text("dialog-linetype-scale");
+    let shown = |harness: &Harness<'_, KetchupApp>| {
+        (harness
+            .get_by_role_and_label(Role::TextInput, &scale)
+            .value())
+        .unwrap_or_default()
+    };
+    assert_eq!(shown(&harness), "1");
+    let given = |harness: &Harness<'_, KetchupApp>| {
+        let snapshot = harness.state().document.current();
+        let edits = &snapshot.underlays().next().unwrap().edits;
+        edits.linetyped_objects.get(&line).cloned().unwrap()
+    };
+    let undo = harness.state().undo_step_count();
+
+    retype(&mut harness, &scale, "2,5");
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    let linetype = given(&harness);
+    assert_eq!(
+        linetype.name.as_deref(),
+        Some("DASHED"),
+        "the linetype stays"
+    );
+    assert!((linetype.scale - 2.5).abs() < 1e-12, "{linetype:?}");
+    assert_eq!(
+        harness
+            .state()
+            .picked_underlay_properties()
+            .unwrap()
+            .linetype_scale,
+        super::underlay_properties::Shared::One(2.5)
+    );
+    assert_eq!(shown(&harness), harness.state().user_decimal("2.5".into()));
+
+    // Zero is no scale: the digest says so and nothing changes.
+    retype(&mut harness, &scale, "0");
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1);
+    assert_eq!(
+        app.digest,
+        app.catalog.text("digest-underlay-linetype-scale-number")
+    );
+    assert!((given(&harness).scale - 2.5).abs() < 1e-12);
+
+    // A continuous line has no pattern to fit.
+    let continuous = harness.state().catalog.text("linetype-continuous");
+    choose(&mut harness, "properties-linetype", &continuous);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::TextInput, &scale)
+            .is_none()
+    );
+}
+
 /// The right-click menu's Properties opens the folded dock, whose top shows them.
 #[test]
 fn the_right_click_menu_opens_the_folded_dock_to_the_properties() {

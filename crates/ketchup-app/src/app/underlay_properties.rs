@@ -5,6 +5,7 @@
 //! differ the card says so. The right-click menu's Properties opens the dock to it.
 
 use super::underlay_edit::{FindRegions, FollowedChange, UnderlayEditError};
+use super::underlay_text_card::{parse_decimal, round_to};
 use crate::*;
 use ketchup_model::underlay::colors::{OFFERED_INDEXES, ObjectColor, plan_underlay_color};
 use ketchup_model::underlay::drawn_style::drawn_style;
@@ -43,6 +44,9 @@ pub(crate) struct PickedProperties {
     pub(crate) layer: Shared<String>,
     pub(crate) color: Shared<Option<ObjectColor>>,
     pub(crate) linetype: Shared<Option<String>>,
+    /// How many times Kečup draws their pattern larger than they were read with, 1 where
+    /// it was not changed (Peťo #16414 bod 7b).
+    pub(crate) linetype_scale: Shared<f64>,
     pub(crate) weight: Shared<Option<i16>>,
     /// Of all the lines they draw, in millimetres of the document.
     pub(crate) length_mm: f64,
@@ -91,6 +95,11 @@ pub(crate) fn picked_properties(
             .and_then(|given| given.name.clone()))
         .or_else(|| drawn.as_ref()?.linetype.clone())
     }))?;
+    let linetype_scale = Shared::of(
+        present
+            .iter()
+            .map(|(id, _)| (edits.linetyped_objects.get(id)).map_or(1.0, |given| given.scale)),
+    )?;
     let weight = Shared::of(present.iter().zip(&drawn).map(|((id, _), drawn)| {
         (edits.weighted_objects.get(id).copied()).or_else(|| Some(drawn.as_ref()?.weight))
     }))?;
@@ -113,6 +122,7 @@ pub(crate) fn picked_properties(
         layer,
         color,
         linetype,
+        linetype_scale,
         weight,
         length_mm,
         area_mm2,
@@ -258,6 +268,47 @@ impl KetchupApp {
                     .widget_info(|| list_info(&label, &linetype_text));
                 ui.end_row();
 
+                // Peťo #16414 bod 7b: the pattern fitted to the drawing's scale, as a
+                // hatch's; a continuous line has none to fit.
+                if properties.linetype != Shared::One(Some(CONTINUOUS.to_owned())) {
+                    let label = self.catalog.text("dialog-linetype-scale");
+                    ui.label(&label);
+                    let shown = match properties.linetype_scale {
+                        Shared::One(scale) => self.user_decimal(format!("{}", round_to(scale, 4))),
+                        Shared::Varies => String::new(),
+                    };
+                    let field = ui.make_persistent_id("properties-linetype-scale");
+                    let draft = field.with("draft");
+                    let mut text = ui
+                        .data(|data| data.get_temp::<String>(draft))
+                        .unwrap_or_else(|| shown.clone());
+                    let input = ui.add(
+                        egui::TextEdit::singleline(&mut text)
+                            .id(field)
+                            .hint_text(varies.as_str())
+                            .desired_width(80.0),
+                    );
+                    input.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &label)
+                    });
+                    if input.has_focus() {
+                        ui.data_mut(|data| data.insert_temp(draft, text.clone()));
+                    } else {
+                        ui.data_mut(|data| data.remove::<String>(draft));
+                    }
+                    if input.lost_focus() && text.trim() != shown {
+                        chosen = Some(match parse_decimal(&text) {
+                            Some(scale) if scale > 0.0 => Change::Linetype(GivenLinetype {
+                                name: None,
+                                definition: None,
+                                scale: Some(scale),
+                            }),
+                            _ => Change::BadScale,
+                        });
+                    }
+                    ui.end_row();
+                }
+
                 let label = self.catalog.text("properties-lineweight");
                 ui.label(&label);
                 let weight_text = match &properties.weight {
@@ -310,6 +361,9 @@ impl KetchupApp {
             }
             Some(Change::Weight(weight)) => {
                 self.weigh_picked_underlay_objects(weight);
+            }
+            Some(Change::BadScale) => {
+                self.digest = self.catalog.text("digest-underlay-linetype-scale-number");
             }
             None => {}
         }
@@ -459,6 +513,8 @@ enum Change {
     Color(ObjectColor),
     Linetype(GivenLinetype),
     Weight(i16),
+    /// A linetype scale typed that is no number above zero.
+    BadScale,
 }
 
 /// A list of the card as AccessKit names it: `label`, showing `shown`.
