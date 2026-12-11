@@ -131,8 +131,9 @@ fn the_brush_gives_clicked_and_windowed_lines_the_source_s_properties() {
 }
 
 /// Peťo #16414 k44413: the brush has its own button in the tool rail right under the
-/// hand (Pan); grey with nothing picked, it takes the picked line as the source, a click
-/// on a line brushes it, and the button pressed again puts the brush away.
+/// hand (Pan). Pressed with nothing picked, it asks for the source: the line clicked
+/// next becomes it, a click on a line brushes it, and the button pressed again puts the
+/// brush away; Esc or a right click cancels the wait for the source.
 #[test]
 fn the_brush_button_in_the_tool_rail_starts_and_ends_the_brush() {
     let mut harness = shell_of(imported_alone_with(THREE_LINES));
@@ -146,20 +147,64 @@ fn the_brush_button_in_the_tool_rail_starts_and_ends_the_brush() {
         "the brush sits right under the hand: hand {hand:?}, brush {brush:?}"
     );
     assert!((brush.center().x - hand.center().x).abs() < 1.0);
-    assert!(!harness.state().command_enabled(AppCommand::MatchProperties));
-    assert!(harness.get_by_label(&label).accesskit_node().is_disabled());
 
+    // The door line gets a lineweight, then nothing is picked.
     click(&mut harness, Vec3::new(350.0, 100.0, 0.0));
     settle(&mut harness);
     assert!(harness.state_mut().weigh_picked_underlay_objects(50));
     settle(&mut harness);
+    press(&mut harness, egui::Key::Escape);
+    settle(&mut harness);
+    assert!(harness.state().picked_underlay_objects().is_none());
+    assert!(harness.state().command_enabled(AppCommand::MatchProperties));
+    assert!(!harness.get_by_label(&label).accesskit_node().is_disabled());
+
+    // Esc and a right click cancel the wait for the source; a click picks again.
     harness.get_by_label(&label).click();
     settle(&mut harness);
-    assert_eq!(harness.state().selection.underlay_brush(), Some(door));
+    press(&mut harness, egui::Key::Escape);
+    settle(&mut harness);
+    harness.get_by_label(&label).click();
+    settle(&mut harness);
+    right_click(&mut harness, Vec3::new(350.0, 150.0, 0.0));
+    settle(&mut harness);
+    press(&mut harness, egui::Key::Escape);
+    settle(&mut harness);
+    assert!(!harness.state().gesture.brush_awaits_source);
+    let undo = harness.state().undo_step_count();
+    click(&mut harness, Vec3::new(350.0, 0.0, 0.0));
+    settle(&mut harness);
+    assert_eq!(given(harness.state(), low), (None, None, None));
+    assert_eq!(harness.state().undo_step_count(), undo);
+    press(&mut harness, egui::Key::Escape);
+    settle(&mut harness);
+
+    harness.get_by_label(&label).click();
+    settle(&mut harness);
+    assert_eq!(
+        harness.state().digest,
+        harness.state().catalog.text("digest-brush-pick-source")
+    );
+    click(&mut harness, Vec3::new(350.0, 100.0, 0.0));
+    settle(&mut harness);
+    let state = harness.state();
+    assert_eq!(
+        state.selection.underlay_brush(),
+        Some(door),
+        "{}",
+        state.digest
+    );
+    assert_eq!(
+        state.undo_step_count(),
+        undo,
+        "taking the source changes nothing"
+    );
 
     click(&mut harness, Vec3::new(350.0, 0.0, 0.0));
     settle(&mut harness);
-    assert_eq!(given(harness.state(), low).2, Some(50));
+    let state = harness.state();
+    assert_eq!(given(state, low).2, Some(50), "{}", state.digest);
+    assert_eq!(state.undo_step_count(), undo + 1);
 
     harness.get_by_label(&label).click();
     settle(&mut harness);

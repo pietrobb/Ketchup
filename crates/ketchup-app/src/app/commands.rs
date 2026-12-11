@@ -73,7 +73,9 @@ impl KetchupApp {
                 }
                 AppCommand::MatchProperties => {
                     self.selection.underlay_brush().is_some()
+                        || self.gesture.brush_awaits_source
                         || self.picked_underlay_objects().is_some()
+                        || snapshot.underlays().next().is_some()
                 }
                 AppCommand::DiscardRefusedUnderlayEdit => {
                     self.file.activity.underlay.refused_edit.is_some()

@@ -2,7 +2,8 @@
 //! takes the object picked in a drawing (the first of a group) as the source; each object
 //! clicked after, with its group, or those a selection window catches, take its layer,
 //! color, linetype and lineweight, one Undo step each. A right click, Esc or a click
-//! beside the drawing ends it.
+//! beside the drawing ends it. Started with nothing picked, it first takes the object
+//! clicked next as the source.
 
 use super::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::*;
@@ -20,16 +21,19 @@ impl KetchupApp {
         true
     }
 
-    /// The brush button and command: ends the brush when it is on, else starts it.
+    /// The brush button and command: ends the brush when it is on, else starts it; with
+    /// nothing picked, the next object clicked becomes its source (Peťo #16414 k44413).
     pub(crate) fn toggle_underlay_brush(&mut self) {
-        if !self.end_underlay_brush() {
-            self.start_underlay_brush();
+        if !self.end_underlay_brush() && !self.start_underlay_brush() {
+            self.gesture.brush_awaits_source = true;
+            self.digest = self.catalog.text("digest-brush-pick-source");
         }
     }
 
-    /// Ends the brush; `false` when it was not on.
+    /// Ends the brush, or the wait for its source; `false` when neither was on.
     pub(crate) fn end_underlay_brush(&mut self) -> bool {
-        if self.selection.underlay_brush().is_none() {
+        let awaited = std::mem::take(&mut self.gesture.brush_awaits_source);
+        if self.selection.underlay_brush().is_none() && !awaited {
             return false;
         }
         self.selection.set_underlay_brush(None);
@@ -45,7 +49,13 @@ impl KetchupApp {
 
     /// When the brush is on in `underlay`, gives `objects` and their groups the source's
     /// properties, one Undo step, and answers `true`: they are not picked.
+    /// While the brush waits for its source, `objects` are picked and become it.
     pub(crate) fn brush_underlay_objects(&mut self, underlay: UnderlayId, objects: &[u32]) -> bool {
+        if std::mem::take(&mut self.gesture.brush_awaits_source) {
+            self.pick_underlay_objects(underlay, objects, false);
+            self.start_underlay_brush();
+            return true;
+        }
         if self.selected_underlay() != Some(underlay) {
             return false;
         }

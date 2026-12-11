@@ -1554,6 +1554,7 @@ linetype-dashdot = Bodkočiarkovaná
 linetype-divide = Dvojbodkočiarkovaná
 context-properties = Vlastnosti
 context-match-properties = Preniesť vlastnosti (štetec)
+digest-brush-pick-source = Štetec: klikni na objekt výkresu, ktorého vlastnosti chceš preniesť; pravý klik alebo Esc ho zruší
 digest-brush-started = Štetec: klikni na objekty výkresu alebo ich zachyť oknom a dostanú vrstvu, farbu, typ a hrúbku čiary tohto objektu; pravý klik alebo Esc ho ukončí
 digest-brush-applied = Objekty ({ $count }) dostali vrstvu, farbu, typ a hrúbku čiary zdroja; pravý klik alebo Esc štetec ukončí
 digest-brush-ended = Štetec je odložený

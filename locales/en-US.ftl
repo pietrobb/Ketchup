@@ -1552,6 +1552,7 @@ linetype-dashdot = Dash dot
 linetype-divide = Divide (dash and two dots)
 context-properties = Properties
 context-match-properties = Match properties (brush)
+digest-brush-pick-source = Brush: click the object of the drawing whose properties to give; right click or Esc cancels
 digest-brush-started = Brush: click objects of the drawing or catch them with a window to give them this object's layer, color, linetype and lineweight; right click or Esc ends it
 digest-brush-applied = { $count } objects took the layer, color, linetype and lineweight of the source; right click or Esc ends the brush
 digest-brush-ended = The brush is put away

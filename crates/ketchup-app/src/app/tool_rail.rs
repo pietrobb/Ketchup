@@ -43,7 +43,8 @@ impl KetchupApp {
                 let spec = CommandRegistry::spec(id);
                 let active = spec.tool == Some(self.active_tool)
                     || (id == AppCommand::MatchProperties
-                        && self.selection.underlay_brush().is_some());
+                        && (self.selection.underlay_brush().is_some()
+                            || self.gesture.brush_awaits_source));
                 let enabled = self.command_enabled(id);
                 let label = self.catalog.text(spec.label_key);
                 let response = ui.add_enabled(

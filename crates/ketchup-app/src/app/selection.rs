@@ -1283,6 +1283,8 @@ impl KetchupApp {
         } else if dropped_value || cancelled_edit {
             self.status_key = "status-ready";
             self.digest = self.catalog.text("digest-cancelled");
+        } else if self.end_underlay_brush() {
+            // The brush, or its wait for the source, was in progress.
         } else if self.selection_count() > 0 || self.selection.underlay.is_some() {
             self.dispatch_command(AppCommand::Deselect);
         } else {
