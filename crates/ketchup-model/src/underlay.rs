@@ -258,8 +258,10 @@ fn point_bounds(mut points: impl Iterator<Item = [f64; 2]>) -> Option<[[f64; 2];
 /// as `KUNDRLYA`, written where that is not 1 mm); and of 10 with that unit always, 1 mm
 /// too, and what the objects take from their layers after it ([`by_layer`], 11 as
 /// `KUNDRLYB`, written where that is known); and of 11 with leaders' points, arrow, text
-/// height and text ([`ObjectDetail::Leader`], 12 as `KUNDRLYC`, written where one is read).
-const MAGICS: [&[u8; 8]; 12] = [
+/// height and text ([`ObjectDetail::Leader`], 12 as `KUNDRLYC`, written where one is read);
+/// and of 12 with hatches' patterns as the file defines them after what is ByLayer
+/// ([`objects::ReadPattern`], 13 as `KUNDRLYD`, written where one is read).
+const MAGICS: [&[u8; 8]; 13] = [
     b"KUNDRLY1",
     b"KUNDRLY2",
     b"KUNDRLY3",
@@ -272,6 +274,7 @@ const MAGICS: [&[u8; 8]; 12] = [
     b"KUNDRLYA",
     b"KUNDRLYB",
     b"KUNDRLYC",
+    b"KUNDRLYD",
 ];
 
 /// How many versions of the blob the released Kečup read: 0.3.0 to 0.3.3 know 1 to 6.
@@ -680,7 +683,9 @@ impl UnderlayLines {
     fn encode_whole_body(&self) -> (usize, Vec<u8>) {
         let leads =
             |object: &objects::UnderlayObject| matches!(object.detail, ObjectDetail::Leader { .. });
-        let version = if self.objects.objects.iter().any(leads) {
+        let version = if self.objects.has_read_patterns() {
+            13
+        } else if self.objects.objects.iter().any(leads) {
             12
         } else if self.objects.knows_by_layer() {
             11
@@ -714,6 +719,9 @@ impl UnderlayLines {
         if version >= 11 {
             body.extend_from_slice(&self.pattern_unit_mm().to_le_bytes());
             by_layer::encode(&self.objects, &mut body);
+            if version >= 13 {
+                self.objects.encode_read_patterns(&mut body);
+            }
         } else if let Some(unit) = self.pattern_unit_mm.filter(|_| version >= 10) {
             body.extend_from_slice(&unit.to_le_bytes());
         }
@@ -938,6 +946,9 @@ impl UnderlayLines {
         };
         if version >= 11 {
             by_layer::decode(&mut reader, &mut objects)?;
+        }
+        if version >= 13 {
+            objects.decode_read_patterns(&mut reader)?;
         }
         if !reader.0.is_empty() {
             return Err(UnderlayLinesError::TrailingBytes);

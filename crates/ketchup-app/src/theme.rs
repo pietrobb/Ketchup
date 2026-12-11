@@ -268,6 +268,8 @@ pub enum Icon {
     Ellipse,
     Spline,
     Offset,
+    /// A square hatched in diagonal lines.
+    Hatch,
     Mirror,
     PushPull,
     Move,
@@ -326,6 +328,7 @@ impl Icon {
                 "M8.5 9.5 h7 v5 h-7 Z",
                 "M4 7.5 a2.5 2.5 0 0 1 2.5 -2.5 h11 a2.5 2.5 0 0 1 2.5 2.5 v9 a2.5 2.5 0 0 1 -2.5 2.5 h-11 a2.5 2.5 0 0 1 -2.5 -2.5 Z",
             ],
+            Self::Hatch => ["M5 5 H19 V19 H5 Z", "M5 12 L12 5 M5 19 L19 5 M12 19 L19 12"],
             Self::Mirror => [
                 "M10 6 L4 18 L10 18 Z M14 6 L20 18 L14 18 Z",
                 "M12 3 v2 M12 7 v2 M12 11 v2 M12 15 v2 M12 19 v2",
@@ -791,6 +794,7 @@ mod tests {
             Icon::Ellipse,
             Icon::Spline,
             Icon::Offset,
+            Icon::Hatch,
             Icon::Mirror,
             Icon::PushPull,
             Icon::Move,

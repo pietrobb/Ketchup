@@ -1606,6 +1606,7 @@ digest-hatch-patterns-loaded = { $count } hatch patterns read from { $file }; ev
 digest-hatch-pattern-file-failed = The hatch pattern file was not read: { $reason }
 digest-underlay-hatch-searching = The closed areas of the drawing are still being found; click again in a moment
 digest-underlay-hatch-no-area = No closed area of the shown layers is there; click inside one, clear of its lines
+digest-underlay-hatch-model-shape = This shape is in the model, not in the drawing; hatches go into the drawing only — draw the area with Tools > Draw into drawing and click inside it
 color-by-layer = ByLayer
 color-index-1 = Red
 color-index-2 = Yellow

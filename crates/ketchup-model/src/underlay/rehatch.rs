@@ -10,7 +10,7 @@ use super::hatch_pattern::{HatchPattern, MAX_DRAWN_DASHES, PatternError, pattern
 use super::objects::{Affine, ObjectDetail, UnderlayObject, apply};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError, index};
 use crate::document::{CommandBatch, Snapshot};
-use crate::tolerance::NEGLIGIBLE;
+use crate::tolerance::{NEGLIGIBLE, same_coordinate_mm};
 use ketchup_geometry::linalg::cross2;
 
 /// The pattern name a drawing gives a solid fill.
@@ -107,6 +107,7 @@ impl Hatch {
             pattern: self.pattern_name().to_owned(),
             solid: self.pattern.is_none(),
             rings: self.rings_mm.clone(),
+            read: None,
         }
     }
 }
@@ -137,8 +138,9 @@ pub fn is_hatch(object: &UnderlayObject) -> bool {
 
 /// What hatch object `object_id` of `lines`, the lines of an underlay drawn with `edits`,
 /// is now: as kept in `edits`, or else its boundary, solid or drawn in the one of `known`
-/// its pattern is named as, at scale 1 and angle 0; `None` for an object that is no
-/// hatch. A pattern of the drawing none of `known` is named as is left `None`, solid.
+/// its pattern is named as, at scale 1 and angle 0, else in the pattern its file defines at
+/// the scale and angle read; `None` for an object that is no hatch. A pattern neither
+/// known nor defined is left `None`, solid.
 #[must_use]
 pub fn hatch_of(
     lines: &UnderlayLines,
@@ -150,7 +152,13 @@ pub fn hatch_of(
         return Some(hatch.clone());
     }
     let object = lines.objects().objects.get(index(object_id))?;
-    let ObjectDetail::Hatch { pattern, rings, .. } = &object.detail else {
+    let ObjectDetail::Hatch {
+        pattern,
+        rings,
+        read,
+        ..
+    } = &object.detail
+    else {
         return None;
     };
     let mut hatch = Hatch::solid(rings.clone());
@@ -158,6 +166,20 @@ pub fn hatch_of(
         .iter()
         .find(|known| known.name.eq_ignore_ascii_case(pattern))
         .cloned();
+    // A pattern the file defines is drawn as the file draws it, at its scale and angle
+    // (Peťo 2026-12-11, bod 11).
+    if let (None, Some(read)) = (&hatch.pattern, read) {
+        let own = HatchPattern {
+            name: pattern.clone(),
+            description: String::new(),
+            lines: read.unit_lines(),
+        };
+        if own.is_valid() {
+            hatch.pattern = Some(own);
+            hatch.scale = read.scale;
+            hatch.angle_deg = read.angle_deg;
+        }
+    }
     Some(hatch)
 }
 
@@ -222,6 +244,49 @@ pub fn plan_underlay_hatch_drawing(
         edits.rehatched_objects.insert(added, hatch);
     }
     Ok(with_edits(underlay, edits))
+}
+
+/// Keeps in `edits` each hatch of `lines` with a ring through the corners `before`, in any
+/// order, with those corners where `after` has them (Peťo 2026-12-11, bod 11: a hatch
+/// follows the polyline around it). A hatch whose pattern Kečup cannot draw anew, of none
+/// of `known` nor defined by its file, stays as it is.
+pub(super) fn follow_boundary(
+    edits: &mut UnderlayEdits,
+    lines: &UnderlayLines,
+    before: &[[f64; 2]],
+    after: &[[f64; 2]],
+    known: &[HatchPattern],
+) {
+    let same =
+        |p: [f64; 2], q: [f64; 2]| same_coordinate_mm(p[0], q[0]) && same_coordinate_mm(p[1], q[1]);
+    let corner = |point: [f64; 2]| before.iter().position(|at| same(*at, point));
+    for (at, object) in lines.objects().objects.iter().enumerate() {
+        let Ok(id) = u32::try_from(at) else { break };
+        if object.removed || object.parent.is_some() || !is_hatch(object) {
+            continue;
+        }
+        let Some(mut hatch) = hatch_of(lines, edits, id, known) else {
+            continue;
+        };
+        let undrawable = matches!(
+            &object.detail,
+            ObjectDetail::Hatch { pattern, solid: false, .. } if hatch.pattern.is_none() && pattern != SOLID
+        );
+        let mut followed = false;
+        for ring in &mut hatch.rings_mm {
+            let corners: Option<Vec<usize>> = ring.iter().map(|point| corner(*point)).collect();
+            let Some(corners) = corners.filter(|found| found.len() == before.len()) else {
+                continue;
+            };
+            for (point, corner) in ring.iter_mut().zip(corners) {
+                *point = after[corner];
+            }
+            followed = true;
+        }
+        if followed && !undrawable && hatch.is_valid() {
+            edits.rehatched_objects.insert(id, hatch);
+        }
+    }
 }
 
 /// Whether every hatch change of `edits` is one a drawing can hold.

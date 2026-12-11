@@ -1367,9 +1367,15 @@ fn a_trimmed_extended_or_offset_line_keeps_its_entity_and_properties() {
     let edit = |document: &mut DocumentStore, object: u32, line_edit: LineEdit| {
         let current = edits(document);
         let drawn = lines.clone().edited(&current.edits, &current.layers);
-        let batch =
-            plan_underlay_line_edit(&document.current(), underlay, &drawn, object, line_edit)
-                .unwrap();
+        let batch = plan_underlay_line_edit(
+            &document.current(),
+            underlay,
+            &drawn,
+            object,
+            line_edit,
+            &[],
+        )
+        .unwrap();
         document.apply_batch(&batch).unwrap();
     };
     let line = id_of(lines, 0xC0);

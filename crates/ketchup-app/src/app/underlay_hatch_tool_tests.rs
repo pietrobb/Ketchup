@@ -5,7 +5,9 @@ use super::underlay_hatch_card::HatchStyle;
 use super::underlay_snapping_tests::imported_alone_with;
 use super::underlay_transform_tests::{click, shell_of};
 use crate::*;
+use egui::accesskit::Role;
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use ketchup_model::underlay::drawn::{AddedObject, DrawnShape};
 
 fn settle(harness: &mut Harness<'_, KetchupApp>) {
@@ -42,6 +44,49 @@ fn wait_for_regions(harness: &mut Harness<'_, KetchupApp>) {
         "the closed areas found",
         KetchupApp::underlay_regions_ready,
     );
+}
+
+/// Peťo 2026-12-11, bod 11: with one drawing open and nothing picked, the drawing tools
+/// were grey, so he drew his area with the model's Rectangle, which the Hatch tool cannot
+/// hatch. Now they start into the only drawing, the Hatch tool from its own button in the
+/// tool rail too, and a click on a model shape says why it is not hatched.
+#[test]
+fn with_one_drawing_the_hatch_tool_starts_unpicked_and_names_a_model_shape() {
+    let mut harness = shell_of(imported_alone_with(ROOM));
+    harness.state_mut().selection.clear();
+    harness.state_mut().dispatch_command(AppCommand::Rectangle);
+    click(&mut harness, Vec3::new(800.0, 0.0, 0.0));
+    click(&mut harness, Vec3::new(950.0, 150.0, 0.0));
+    settle(&mut harness);
+    harness.state_mut().selection.clear();
+    let app = harness.state();
+    for command in [AppCommand::HatchIntoUnderlay, AppCommand::DrawIntoUnderlay] {
+        assert!(app.command_enabled(command), "{command:?} grey");
+    }
+    // Its button in the tool rail on the left starts it.
+    let label = app.catalog.text("tool-hatch-into-underlay");
+    harness.get_by_role_and_label(Role::Button, &label).click();
+    settle(&mut harness);
+    let app = harness.state();
+    assert_eq!(app.active_tool, ActiveTool::UnderlayHatch, "{}", app.digest);
+    let undo = app.undo_step_count();
+    wait_for_regions(&mut harness);
+
+    // Inside the model's rectangle: nothing drawn, and the status line says why.
+    click(&mut harness, Vec3::new(875.0, 75.0, 0.0));
+    settle(&mut harness);
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo);
+    assert_eq!(
+        app.digest,
+        app.catalog.text("digest-underlay-hatch-model-shape")
+    );
+
+    // Inside the drawing's room: hatched.
+    click(&mut harness, Vec3::new(550.0, 100.0, 0.0));
+    settle(&mut harness);
+    assert_eq!(harness.state().undo_step_count(), undo + 1);
+    assert_eq!(drawn_hatches(&harness).len(), 1);
 }
 
 #[test]

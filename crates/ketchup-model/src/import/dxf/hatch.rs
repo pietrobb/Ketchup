@@ -25,6 +25,7 @@ use crate::underlay::fill::sweep_crossings;
 use crate::underlay::hatch_pattern::{
     PatternError, PatternLine, pattern_pieces, standard_patterns,
 };
+use crate::underlay::objects::ReadPattern;
 use crate::underlay::{arc_chord_step, push_segment};
 use ketchup_geometry::linalg::cross2;
 use std::collections::HashMap;
@@ -42,6 +43,9 @@ pub(super) struct OrderedFill {
     pub(super) pattern: Vec<[[f64; 2]; 2]>,
     /// The rings that bound its area, painted or not, until its object takes them.
     pub(super) outline: Vec<Vec<[f64; 2]>>,
+    /// The pattern lines the record defines and the scale and angle they were laid at,
+    /// until its object takes them.
+    pub(super) read: Option<ReadPattern>,
 }
 
 /// The groups of a HATCH an underlay reads: its boundary, style, pattern and gradient.
@@ -71,6 +75,7 @@ pub(super) fn read_hatch(
         rings: Vec::new(),
         pattern: Vec::new(),
         outline: Vec::new(),
+        read: None,
     };
     let scale = units.millimetres_per_unit();
     let drawn = match hatch_rings(record, units, &fill.layer, diagnostics) {
@@ -83,6 +88,7 @@ pub(super) fn read_hatch(
                 .iter()
                 .map(|ring| ring.iter().copied().map(flip).collect())
                 .collect();
+            fill.read = defined_pattern(record, scale, mirrored);
             match fill_rings(record, rings, scale, diagnostics) {
                 Ok(drawn) => drawn
                     .map(|(mut rings, mut pattern)| {
@@ -773,6 +779,38 @@ pub(super) fn bspline_points(
         }
     }
     Ok(points)
+}
+
+/// The pattern the hatch `record` defines with lines of its own, in millimetres, mirrored
+/// as the drawing mirrors the hatch; none for a solid fill or a record that defines no
+/// lines or none it can read (Peťo 2026-12-11, bod 11).
+fn defined_pattern(record: &[DxfPair<'_>], scale: f64, mirrored: bool) -> Option<ReadPattern> {
+    if parse_optional_i64(record, 70).ok().flatten() == Some(1) {
+        return None;
+    }
+    let trailing = polygon_trailing_record(record).ok()?;
+    if !trailing.iter().any(|pair| pair.code == 53) {
+        return None;
+    }
+    let Ok(Ok(mut lines)) = pattern_lines(record, scale) else {
+        return None;
+    };
+    let mut angle_deg = parse_optional_number(trailing, 52).ok().flatten()?;
+    let factor = parse_optional_number(trailing, 41).ok().flatten()?;
+    if mirrored {
+        let flip = |[x, y]: [f64; 2]| [0.0 - x, y];
+        for line in &mut lines {
+            line.angle_deg = 180.0 - line.angle_deg;
+            line.base_mm = flip(line.base_mm);
+            line.offset_mm = flip(line.offset_mm);
+        }
+        angle_deg = 180.0 - angle_deg;
+    }
+    Some(ReadPattern {
+        lines,
+        scale: factor,
+        angle_deg,
+    })
 }
 
 /// The pattern lines of the hatch `record`, in millimetres: those it carries, or of the

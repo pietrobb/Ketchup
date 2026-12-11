@@ -221,6 +221,7 @@ impl DrawnShape {
                 pattern: "SOLID".to_owned(),
                 solid: true,
                 rings: rings_mm.clone(),
+                read: None,
             },
             _ => ObjectDetail::None,
         }

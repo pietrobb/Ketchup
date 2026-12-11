@@ -251,6 +251,7 @@ fn a_hatch_keeps_its_pattern_and_outline_with_its_islands() {
         pattern,
         solid,
         rings,
+        ..
     } = &hatch.detail
     else {
         panic!("a hatch detail")

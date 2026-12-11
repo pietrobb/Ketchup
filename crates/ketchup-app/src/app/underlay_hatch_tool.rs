@@ -45,7 +45,12 @@ impl KetchupApp {
         let height = (self.document.current().underlay(target.underlay))
             .and_then(|underlay| underlay.plan_height());
         if let Some(point) = height.and_then(|height| self.screen_to_plane(pointer, rect, height)) {
-            self.click_underlay_hatch([point.x, point.y]);
+            let missed = !self.click_underlay_hatch([point.x, point.y])
+                && self.digest == self.catalog.text("digest-underlay-hatch-no-area");
+            // Peťo 2026-12-11, bod 11: a shape drawn in the model is not an area of the drawing.
+            if missed && self.pick_result_at_screen(pointer, rect, 4.0).is_some() {
+                self.digest = self.catalog.text("digest-underlay-hatch-model-shape");
+            }
         }
     }
 

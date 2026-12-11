@@ -1608,6 +1608,7 @@ digest-hatch-patterns-loaded = Zo súboru { $file } načítaných vzorov šráf:
 digest-hatch-pattern-file-failed = Súbor vzorov šráf sa nenačítal: { $reason }
 digest-underlay-hatch-searching = Uzavreté oblasti výkresu sa ešte hľadajú; klikni znova o chvíľu
 digest-underlay-hatch-no-area = Na tom mieste nie je uzavretá oblasť zobrazených vrstiev; klikni dovnútra niektorej, mimo jej čiar
+digest-underlay-hatch-model-shape = Tento tvar je v modeli, nie vo výkrese; šrafa ide len do výkresu — nakresli oblasť cez Nástroje > Kresliť do výkresu a klikni do nej
 color-by-layer = Podľa vrstvy
 color-index-1 = Červená
 color-index-2 = Žltá

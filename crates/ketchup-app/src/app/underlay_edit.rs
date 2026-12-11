@@ -391,8 +391,9 @@ impl KetchupApp {
         edit: LineEdit,
         find: FindRegions,
     ) -> Result<Vec<FollowedChange>, UnderlayEditError> {
+        let known = self.offered_hatch_patterns();
         self.edit_underlay_drawing(underlay, find, |snapshot, lines| {
-            plan_underlay_line_edit(snapshot, underlay, lines, object, edit)
+            plan_underlay_line_edit(snapshot, underlay, lines, object, edit, &known)
         })
     }
 

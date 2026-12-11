@@ -65,9 +65,10 @@ impl KetchupApp {
                 | AppCommand::DiameterDimensionIntoUnderlay
                 | AppCommand::ElevationMarkIntoUnderlay
                 | AppCommand::LeaderIntoUnderlay
-                | AppCommand::HatchIntoUnderlay
-                | AppCommand::ExportUnderlayDxf
-                | AppCommand::ExportUnderlayDwg => {
+                | AppCommand::HatchIntoUnderlay => {
+                    self.gesture.underlay_draw.is_some() || self.drawing_to_draw_into().is_some()
+                }
+                AppCommand::ExportUnderlayDxf | AppCommand::ExportUnderlayDwg => {
                     self.gesture.underlay_draw.is_some() || self.selected_underlay().is_some()
                 }
                 AppCommand::DiscardRefusedUnderlayEdit => {
