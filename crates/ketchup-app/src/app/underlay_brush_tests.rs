@@ -130,6 +130,50 @@ fn the_brush_gives_clicked_and_windowed_lines_the_source_s_properties() {
     assert_eq!(given(harness.state(), low), doors);
 }
 
+/// The whole tool rail — the hand, the brush under it and Delete — stays on screen in a
+/// maximized window of a 1920×1080 laptop at 125 % and 150 % scaling, not only in a tall
+/// one, and the brush button there still starts the brush.
+#[test]
+fn the_hand_the_brush_and_delete_stay_on_screen_in_a_laptop_window() {
+    for size in [Vec2::new(1536.0, 800.0), Vec2::new(1280.0, 650.0)] {
+        let mut harness = Harness::builder()
+            .with_size(size)
+            .with_step_dt(1.0 / 60.0)
+            .build_state(
+                |context, app: &mut KetchupApp| app.ui(context),
+                imported_alone_with(THREE_LINES),
+            );
+        settle(&mut harness);
+        let rail_bottom = size.y - 32.0;
+        for key in ["tool-orbit", "tool-pan", "tool-match-properties"] {
+            let name = harness.state().catalog.text(key);
+            let rect = harness.get_by_label(&name).rect();
+            assert!(
+                rect.top() >= 78.0 && rect.bottom() <= rail_bottom,
+                "{key} at {size:?} is off the rail: {rect:?}"
+            );
+        }
+        let delete = harness.state().command_label(AppCommand::Delete);
+        let rect = harness.get_by_label(&delete).rect();
+        assert!(rect.bottom() <= rail_bottom, "Delete at {size:?}: {rect:?}");
+        let [hand, brush] = ["tool-pan", "tool-match-properties"].map(|key| {
+            harness
+                .get_by_label(&harness.state().catalog.text(key))
+                .rect()
+        });
+        assert!(brush.top() >= hand.bottom() && brush.top() - hand.bottom() < hand.height());
+
+        let label = harness.state().catalog.text("tool-match-properties");
+        harness.get_by_label(&label).click();
+        settle(&mut harness);
+        assert!(
+            harness.state().gesture.brush_awaits_source,
+            "{size:?}: {}",
+            harness.state().digest
+        );
+    }
+}
+
 /// Peťo #16414 k44413: the brush has its own button in the tool rail right under the
 /// hand (Pan). Pressed with nothing picked, it asks for the source: the line clicked
 /// next becomes it, a click on a line brushes it, and the button pressed again puts the
