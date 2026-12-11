@@ -11,7 +11,7 @@ use super::objects::{Affine, ObjectDetail, UnderlayObject, apply};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError, index};
 use crate::document::{CommandBatch, Snapshot};
 use crate::tolerance::{NEGLIGIBLE, same_coordinate_mm};
-use ketchup_geometry::linalg::cross2;
+use ketchup_geometry::linalg::{cross2, dot2, sub2};
 
 /// The pattern name a drawing gives a solid fill.
 pub const SOLID: &str = "SOLID";
@@ -267,12 +267,12 @@ pub(super) fn follow_boundary(
         (0..before.len()).find_map(|side| {
             let next = (side + 1) % before.len();
             let (from, to) = (before[side], before[next]);
-            let way = [to[0] - from[0], to[1] - from[1]];
-            let length2 = way[0] * way[0] + way[1] * way[1];
+            let way = sub2(to, from);
+            let length2 = dot2(way, way);
             if length2 == 0.0 {
                 return None;
             }
-            let t = ((point[0] - from[0]) * way[0] + (point[1] - from[1]) * way[1]) / length2;
+            let t = dot2(sub2(point, from), way) / length2;
             let foot = [from[0] + t * way[0], from[1] + t * way[1]];
             if !(0.0..=1.0).contains(&t) || !same(foot, point) {
                 return None;
@@ -284,8 +284,7 @@ pub(super) fn follow_boundary(
             ])
         })
     };
-    for (at, object) in lines.objects().objects.iter().enumerate() {
-        let Ok(id) = u32::try_from(at) else { break };
+    for (object, id) in lines.objects().objects.iter().zip(0_u32..) {
         if object.removed || object.parent.is_some() || !is_hatch(object) {
             continue;
         }

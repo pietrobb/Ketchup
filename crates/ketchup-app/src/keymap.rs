@@ -111,6 +111,8 @@ pub(crate) const KEYMAP: &[Binding] = &[
     on_canvas(AppCommand::Ellipse, &[chord(NONE, Key::E)]),
     on_canvas(AppCommand::Spline, &[chord(NONE, Key::S)]),
     on_canvas(AppCommand::PlanarOffset, &[chord(NONE, Key::F)]),
+    // B as in the BHATCH command of drafting programs; H is Pan.
+    on_canvas(AppCommand::HatchIntoUnderlay, &[chord(NONE, Key::B)]),
     on_canvas(AppCommand::PushPull, &[chord(NONE, Key::P)]),
     on_canvas(AppCommand::Move, &[chord(NONE, Key::M)]),
     on_canvas(AppCommand::Rotate, &[chord(NONE, Key::Q)]),

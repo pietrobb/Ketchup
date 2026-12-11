@@ -88,7 +88,14 @@ pub(super) fn read_hatch(
                 .iter()
                 .map(|ring| ring.iter().copied().map(flip).collect())
                 .collect();
-            fill.read = defined_pattern(record, scale, mirrored);
+            fill.read = match defined_pattern(record, scale, mirrored) {
+                Ok(read) => read,
+                Err(error) if error.ends_reading() => return Err(error),
+                Err(error) => {
+                    skip_hatch(&fill, &LeftOut::Unreadable(error), bounds, diagnostics)?;
+                    return Ok(None);
+                }
+            };
             match fill_rings(record, rings, scale, diagnostics) {
                 Ok(drawn) => drawn
                     .map(|(mut rings, mut pattern)| {
@@ -784,19 +791,28 @@ pub(super) fn bspline_points(
 /// The pattern the hatch `record` defines with lines of its own, in millimetres, mirrored
 /// as the drawing mirrors the hatch; none for a solid fill or a record that defines no
 /// lines or none it can read (Peťo 2026-12-11, bod 11).
-fn defined_pattern(record: &[DxfPair<'_>], scale: f64, mirrored: bool) -> Option<ReadPattern> {
-    if parse_optional_i64(record, 70).ok().flatten() == Some(1) {
-        return None;
+fn defined_pattern(
+    record: &[DxfPair<'_>],
+    scale: f64,
+    mirrored: bool,
+) -> Result<Option<ReadPattern>, DxfImportError> {
+    if parse_optional_i64(record, 70)? == Some(1) {
+        return Ok(None);
     }
-    let trailing = polygon_trailing_record(record).ok()?;
+    let trailing = polygon_trailing_record(record)?;
     if !trailing.iter().any(|pair| pair.code == 53) {
-        return None;
+        return Ok(None);
     }
-    let Ok(Ok(mut lines)) = pattern_lines(record, scale) else {
-        return None;
+    // Lines it cannot draw leave the hatch out in `fill_rings`, which reports why.
+    let Some(mut lines) = pattern_lines(record, scale)?.ok() else {
+        return Ok(None);
     };
-    let mut angle_deg = parse_optional_number(trailing, 52).ok().flatten()?;
-    let factor = parse_optional_number(trailing, 41).ok().flatten()?;
+    let (Some(mut angle_deg), Some(factor)) = (
+        parse_optional_number(trailing, 52)?,
+        parse_optional_number(trailing, 41)?,
+    ) else {
+        return Ok(None);
+    };
     if mirrored {
         let flip = |[x, y]: [f64; 2]| [0.0 - x, y];
         for line in &mut lines {
@@ -806,11 +822,11 @@ fn defined_pattern(record: &[DxfPair<'_>], scale: f64, mirrored: bool) -> Option
         }
         angle_deg = 180.0 - angle_deg;
     }
-    Some(ReadPattern {
+    Ok(Some(ReadPattern {
         lines,
         scale: factor,
         angle_deg,
-    })
+    }))
 }
 
 /// The pattern lines of the hatch `record`, in millimetres: those it carries, or of the

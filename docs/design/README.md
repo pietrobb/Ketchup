@@ -58,7 +58,7 @@ Non-wired items still emit a localized digest describing what they would do (e.g
 Buttons 40×40, radius 9px, transparent border, icon 18px stroke 1.6 `currentColor`, color `--dim`.
 Active state: `background: rgba(240,78,35,.14); color: var(--accent); border-color: rgba(240,78,35,.35)`.
 
-Order (tooltip / shortcut); a 24×1px `--line` divider, margin `6px 0`, separates the groups pick · draw · modify · measure · navigate (source of truth: `TOOLS` in `crates/ketchup-app/src/app/drawing.rs`, keys in `crates/ketchup-app/src/keymap.rs`):
+Order (tooltip / shortcut); a 24×1px `--line` divider, margin `6px 0`, separates the groups pick · draw · modify · measure · navigate (source of truth: `TOOLS` in `crates/ketchup-app/src/app/tool_rail.rs`, keys in `crates/ketchup-app/src/keymap.rs`):
 1. Select — Space (cursor arrow glyph)
 2. Line — L
 3. Rectangle — R
@@ -68,14 +68,15 @@ Order (tooltip / shortcut); a 24×1px `--line` divider, margin `6px 0`, separate
 7. Ellipse — E
 8. Spline — S
 9. Offset — F
-10. Push / Pull — P
-11. Move — M (Ctrl = copy)
-12. Rotate — Q
-13. Mirror — I
-14. Measure — T
-15. Orbit — O (or middle-drag)
-16. Pan — H (or Shift+middle-drag)
-17. Spacer, then **Delete selection** (trash icon) pinned to the bottom.
+10. Hatch — B (click inside a closed area of the drawing)
+11. Push / Pull — P
+12. Move — M (Ctrl = copy)
+13. Rotate — Q
+14. Mirror — I
+15. Measure — T
+16. Orbit — O (or middle-drag)
+17. Pan — H (or Shift+middle-drag)
+18. Spacer, then **Delete selection** (trash icon) pinned to the bottom.
 
 Tool matrix for the shapes and edits that the model, the program and the MCP tools already had and the window gained in K9. Every row: a preview that never changes the document, snapping to scene points/edges on the drawing plane, the value box for exact input, Esc leaves without touching the document, and a finished shape or edit is one Undo step. Headless tests: `crates/ketchup-app/tests/drawing_tools_ui.rs`.
 

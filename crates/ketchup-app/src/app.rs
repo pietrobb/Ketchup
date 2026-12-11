@@ -154,6 +154,7 @@ mod thread_display;
 #[path = "app/thread_display_tests.rs"]
 mod thread_display_tests;
 pub(crate) mod tool_gesture;
+mod tool_rail;
 mod transform;
 pub(crate) mod underlay;
 mod underlay_angular_dimension_tool;
