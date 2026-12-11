@@ -41,6 +41,9 @@ const FONTS: [TextFont; 4] = [
     TextFont::Technical,
 ];
 
+/// The rows of letters the card shows before they scroll.
+const LETTER_ROWS: f32 = 8.0;
+
 impl KetchupApp {
     /// The text picked alone in a drawing and what it is now: of an insert picked alone, its
     /// attribute chosen on the card (capability review 1496).
@@ -169,11 +172,19 @@ impl KetchupApp {
                 });
         }
         ui.label(&labels.letters);
-        let letters = ui.add(
-            egui::TextEdit::multiline(&mut draft.edit.text)
-                .desired_rows(2)
-                .desired_width(f32::INFINITY),
-        );
+        // A long text scrolls in its field, so the card keeps Apply in sight (Peťo bod 10).
+        let row = ui.text_style_height(&egui::TextStyle::Body);
+        let letters = egui::ScrollArea::vertical()
+            .id_salt("underlay-text-letters")
+            .max_height(LETTER_ROWS * row)
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut draft.edit.text)
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY),
+                )
+            })
+            .inner;
         letters.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &labels.letters)
         });

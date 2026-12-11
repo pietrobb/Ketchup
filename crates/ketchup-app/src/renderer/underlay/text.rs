@@ -32,6 +32,10 @@ const SLANT: f64 = 0.212_556_56;
 /// Face 9 of [`face`]: Kečup's technical lettering, and face 10 the same bold.
 const LETTERING_FACE: u8 = 9;
 const LETTERING_BOLD_FACE: u8 = 10;
+/// The copies beside each stroke of bold lettering, a tenth of a unit apart.
+const BOLD_COPIES: u8 = 6;
+/// How far a [`backdrop`] stands off a text's letter cells, of a cell's height.
+const BACKDROP_PAD: f64 = 0.15;
 
 /// What a face's letters are: a font's glyphs or the technical lettering's strokes.
 enum Shapes {
@@ -338,6 +342,41 @@ pub(crate) fn cells(text: &UnderlayText) -> Vec<[[f64; 2]; 4]> {
     cells
 }
 
+/// One box around all its letter [`cells`], square to its baseline and a little apart from
+/// them, corners in turn around: what a highlight shades behind a text, so it frames none
+/// of its letters (Peťo bod 10, príloha 26343). `None` for a text of no letters.
+pub(crate) fn backdrop(text: &UnderlayText) -> Option<[[f64; 2]; 4]> {
+    let cells = cells(text);
+    let first = cells.first()?;
+    let along = sub2(first[1], first[0]);
+    let length = along[0].hypot(along[1]);
+    if length < f64::EPSILON {
+        return None;
+    }
+    let along = [along[0] / length, along[1] / length];
+    let up = [-along[1], along[0]];
+    let mut low = [f64::MAX; 2];
+    let mut high = [f64::MIN; 2];
+    for corner in cells.iter().flatten() {
+        let offset = sub2(*corner, first[0]);
+        for (axis, direction) in [along, up].into_iter().enumerate() {
+            let at = offset[0] * direction[0] + offset[1] * direction[1];
+            low[axis] = low[axis].min(at);
+            high[axis] = high[axis].max(at);
+        }
+    }
+    let height = sub2(first[3], first[0]);
+    let pad = BACKDROP_PAD * height[0].hypot(height[1]);
+    let at = |s: f64, t: f64| {
+        [
+            first[0][0] + along[0] * s + up[0] * t,
+            first[0][1] + along[1] * s + up[1] * t,
+        ]
+    };
+    let ([s0, t0], [s1, t1]) = (low.map(|v| v - pad), high.map(|v| v + pad));
+    Some([at(s0, t0), at(s1, t0), at(s1, t1), at(s0, t1)])
+}
+
 /// Whether `point_mm` lies in the cell of one of its letters, spaces too, from the bottom
 /// of the descenders to the top of the capitals, laid out as it is drawn.
 pub(crate) fn holds(text: &UnderlayText, point_mm: [f64; 2]) -> bool {
@@ -400,19 +439,24 @@ pub(super) fn glyph_outline(glyph: Glyph) -> Vec<[f32; 2]> {
             let strokes = &lettering.letter(glyph.id).strokes;
             points.extend(strokes.iter().flatten());
             if glyph.face == LETTERING_BOLD_FACE {
-                // Each stroke again, beside it by what bold adds to type B's one unit.
+                // The stroke widened by what bold adds to type B's one unit, filled with
+                // copies close enough to read as one solid stroke: one copy at that distance
+                // showed as two thin lines, an outline (Peťo bod 10, príloha 26344).
                 let apart = lettering::BOLD_WEIGHT - 1.0;
                 for &[from, to] in strokes {
                     let along = [to[0] - from[0], to[1] - from[1]];
                     let length = along[0].hypot(along[1]);
-                    let beside = if length > 0.0 {
-                        [-along[1] / length * apart, along[0] / length * apart]
+                    let across = if length > 0.0 {
+                        [-along[1] / length, along[0] / length]
                     } else {
-                        [apart, 0.0]
+                        [1.0, 0.0]
                     };
-                    points.extend(
-                        [from, to].map(|point| [point[0] + beside[0], point[1] + beside[1]]),
-                    );
+                    for copy in 1..=BOLD_COPIES {
+                        let by = apart * f32::from(copy) / f32::from(BOLD_COPIES);
+                        points.extend(
+                            [from, to].map(|p| [p[0] + across[0] * by, p[1] + across[1] * by]),
+                        );
+                    }
                 }
             }
         }
@@ -642,13 +686,17 @@ mod tests {
         assert!((slanted_low[0] - 100.0).abs() < 0.01);
         assert!((slanted_high[0] - 106.0 - 10.0 * lettering::SLOPE).abs() < 0.01);
 
-        // Capability review 1486: bold draws every stroke twice, so it looks bold.
+        // Capability review 1486: bold widens every stroke. Peťo bod 10 (príloha 26344): it
+        // is filled, no copy farther than a tenth of a unit from the next, not two lines.
         text.face.italic = false;
         let regular = outline_of(&text);
         text.face.bold = true;
         let bold = outline_of(&text);
-        assert_eq!(bold.len(), 2 * regular.len());
+        let copies = usize::from(BOLD_COPIES);
+        assert_eq!(bold.len(), (1 + copies) * regular.len());
         assert_eq!(bold[..regular.len()], regular[..]);
+        let gap = (lettering::BOLD_WEIGHT - 1.0) / f32::from(BOLD_COPIES);
+        assert!(gap <= 0.1 + f32::EPSILON);
 
         // Slovak letters are its own, not the question mark of a missing one.
         let lettering = lettering::lettering();
@@ -690,6 +738,35 @@ mod tests {
         let mut faces = Vec::new();
         lay_out(read, &mut |letter| faces.push(letter.glyph.face));
         assert_eq!(faces, vec![LETTERING_BOLD_FACE; 7]);
+    }
+
+    /// Peťo bod 10 (príloha 26343): a highlight shades one box behind the whole text, on
+    /// two lines and turned too, standing off every letter cell.
+    #[test]
+    fn a_backdrop_is_one_box_around_all_letter_cells() {
+        let mut text = UnderlayText::new("TERASY\nPLOCHY", [100.0, 50.0], 10.0);
+        for turn in [0.0, 0.5] {
+            text.rotation_rad = turn;
+            let backdrop = backdrop(&text).expect("a box");
+            let (sin, cos) = turn.sin_cos();
+            // In the text's own frame: along its baseline and up.
+            let frame = |point: [f64; 2]| {
+                let [x, y] = sub2(point, [100.0, 50.0]);
+                [x * cos + y * sin, y * cos - x * sin]
+            };
+            let corners = backdrop.map(frame);
+            let (low, high) = (corners[0], corners[2]);
+            assert!(
+                (corners[1][1] - low[1]).abs() < 1e-9,
+                "square to the baseline"
+            );
+            assert!((corners[3][0] - low[0]).abs() < 1e-9);
+            for corner in cells(&text).into_iter().flatten().map(frame) {
+                assert!((0..2).all(|axis| low[axis] < corner[axis] - 1.0));
+                assert!((0..2).all(|axis| corner[axis] + 1.0 < high[axis]));
+            }
+        }
+        assert!(backdrop(&UnderlayText::new("", [0.0, 0.0], 10.0)).is_none());
     }
 
     /// Every point of `text`'s letter outlines, letter by letter.
