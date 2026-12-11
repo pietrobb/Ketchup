@@ -171,6 +171,21 @@ fn a_click_inside_a_closed_area_hatches_it_in_one_undo_step() {
     );
 }
 
+/// The kind of the one object picked in the drawing.
+fn picked_kind(harness: &Harness<'_, KetchupApp>) -> String {
+    let app = harness.state();
+    let (_, picked) = app.picked_underlay_objects().expect("an object picked");
+    let [object] = picked[..] else {
+        panic!("one object picked: {picked:?}");
+    };
+    let snapshot = app.document.current();
+    let lines = (app.cached_underlay_lines(snapshot.underlays().next().unwrap())).unwrap();
+    lines.objects().objects[object as usize]
+        .kind
+        .name()
+        .to_owned()
+}
+
 /// The rings of the one hatch drawn in Kečup as drawn now, sorted.
 fn hatch_ring_now(harness: &Harness<'_, KetchupApp>) -> Vec<[f64; 2]> {
     let app = harness.state();
@@ -209,10 +224,12 @@ fn a_hatch_drawn_in_kecup_follows_grips_of_the_polyline_around_it() {
     settle(&mut harness);
     assert_eq!(drawn_hatches(&harness).len(), 1);
 
+    // The room stays picked; a click on its side would take the grip there, or pick the
+    // hatch lying on that side.
     harness.state_mut().dispatch_command(AppCommand::Select);
-    click(&mut harness, Vec3::new(550.0, 0.0, 0.0));
     settle(&mut harness);
-    assert!(harness.state().underlay_grips().is_some(), "room picked");
+    assert_eq!(picked_kind(&harness), "LWPOLYLINE", "room picked");
+    assert!(harness.state().underlay_grips().is_some());
     let undo = harness.state().undo_step_count();
     super::underlay_grips_tests::drag(
         &mut harness,
@@ -283,9 +300,9 @@ fn a_hatch_follows_its_polyline_when_another_shape_crosses_its_side() {
     );
 
     harness.state_mut().dispatch_command(AppCommand::Select);
-    click(&mut harness, Vec3::new(550.0, 0.0, 0.0));
     settle(&mut harness);
-    assert!(harness.state().underlay_grips().is_some(), "room picked");
+    assert_eq!(picked_kind(&harness), "LWPOLYLINE", "room picked");
+    assert!(harness.state().underlay_grips().is_some());
     // The room's top-right corner up by 100: the top side tilts, the footing's corners on
     // it go along.
     let undo = harness.state().undo_step_count();
