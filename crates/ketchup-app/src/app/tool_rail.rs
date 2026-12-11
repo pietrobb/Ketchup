@@ -6,8 +6,10 @@ impl KetchupApp {
     pub(crate) fn show_tool_rail(&mut self, ui: &mut egui::Ui) {
         // Grouped the way the design groups them: pick, draw, modify, measure,
         // navigate. A group boundary draws a hairline.
-        const TOOLS: [(AppCommand, u8); 17] = [
+        const TOOLS: [(AppCommand, u8); 18] = [
             (AppCommand::Select, 0),
+            // Peťo #16414 bod 16: the brush right under the pointer.
+            (AppCommand::MatchProperties, 0),
             (AppCommand::Line, 1),
             (AppCommand::Rectangle, 1),
             (AppCommand::Circle, 1),
@@ -39,7 +41,9 @@ impl KetchupApp {
                     ui.add_space(5.0);
                 }
                 let spec = CommandRegistry::spec(id);
-                let active = spec.tool == Some(self.active_tool);
+                let active = spec.tool == Some(self.active_tool)
+                    || (id == AppCommand::MatchProperties
+                        && self.selection.underlay_brush().is_some());
                 let enabled = self.command_enabled(id);
                 let label = self.catalog.text(spec.label_key);
                 let response = ui.add_enabled(

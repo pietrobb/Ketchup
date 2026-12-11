@@ -71,6 +71,10 @@ impl KetchupApp {
                 AppCommand::ExportUnderlayDxf | AppCommand::ExportUnderlayDwg => {
                     self.gesture.underlay_draw.is_some() || self.selected_underlay().is_some()
                 }
+                AppCommand::MatchProperties => {
+                    self.selection.underlay_brush().is_some()
+                        || self.picked_underlay_objects().is_some()
+                }
                 AppCommand::DiscardRefusedUnderlayEdit => {
                     self.file.activity.underlay.refused_edit.is_some()
                 }
@@ -542,6 +546,11 @@ impl KetchupApp {
             AppCommand::DrawIntoUnderlay => self.toggle_underlay_draw(),
             AppCommand::ExportUnderlayDxf => self.export_selected_underlay("dxf"),
             AppCommand::ExportUnderlayDwg => self.export_selected_underlay("dwg"),
+            AppCommand::MatchProperties => {
+                if !self.end_underlay_brush() {
+                    self.start_underlay_brush();
+                }
+            }
             AppCommand::DiscardRefusedUnderlayEdit => self.discard_refused_underlay_edit(),
             AppCommand::Select
             | AppCommand::Line

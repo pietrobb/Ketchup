@@ -1524,6 +1524,7 @@ tool-elevation-mark-into-underlay = Elevation mark into drawing
 tool-quick-dimension-into-underlay = Quick dimension of picked objects
 tool-leader-into-underlay = Leader into drawing
 tool-hatch-into-underlay = Hatch into drawing
+tool-match-properties = Brush – match the picked object's properties
 tool-orbit = Orbit
 tool-pan = Pan
 action-deselect = Deselect

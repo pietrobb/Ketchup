@@ -6,7 +6,7 @@ use super::underlay_transform_tests::{click, point, press, shell_of};
 use super::underlay_window_tests::drag;
 use crate::*;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use ketchup_model::underlay::colors::ObjectColor;
 
 /// Lines at x 300 to 400: on walls at y 0 and 200, on doors at y 100.
@@ -128,4 +128,33 @@ fn the_brush_gives_clicked_and_windowed_lines_the_source_s_properties() {
     settle(&mut harness);
     assert_eq!(given(harness.state(), high), (None, None, None));
     assert_eq!(given(harness.state(), low), doors);
+}
+
+/// Peťo #16414 k44413: the brush has its own button in the tool rail under the pointer;
+/// grey with nothing picked, it takes the picked line as the source, a click on a line
+/// brushes it, and the button pressed again puts the brush away.
+#[test]
+fn the_brush_button_in_the_tool_rail_starts_and_ends_the_brush() {
+    let mut harness = shell_of(imported_alone_with(THREE_LINES));
+    let [low, door] = [0x40, 0x41].map(|handle| id_of(harness.state(), handle));
+    let label = harness.state().catalog.text("tool-match-properties");
+    settle(&mut harness);
+    assert!(!harness.state().command_enabled(AppCommand::MatchProperties));
+    assert!(harness.get_by_label(&label).accesskit_node().is_disabled());
+
+    click(&mut harness, Vec3::new(350.0, 100.0, 0.0));
+    settle(&mut harness);
+    assert!(harness.state_mut().weigh_picked_underlay_objects(50));
+    settle(&mut harness);
+    harness.get_by_label(&label).click();
+    settle(&mut harness);
+    assert_eq!(harness.state().selection.underlay_brush(), Some(door));
+
+    click(&mut harness, Vec3::new(350.0, 0.0, 0.0));
+    settle(&mut harness);
+    assert_eq!(given(harness.state(), low).2, Some(50));
+
+    harness.get_by_label(&label).click();
+    settle(&mut harness);
+    assert_eq!(harness.state().selection.underlay_brush(), None);
 }

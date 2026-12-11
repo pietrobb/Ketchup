@@ -1526,6 +1526,7 @@ tool-elevation-mark-into-underlay = Výšková kóta do výkresu
 tool-quick-dimension-into-underlay = Rýchla kóta vybraných objektov
 tool-leader-into-underlay = Odkaz do výkresu
 tool-hatch-into-underlay = Šrafa do výkresu
+tool-match-properties = Štetec – preniesť vlastnosti vybraného objektu
 tool-orbit = Obežná dráha
 tool-pan = Posun pohľadu
 action-deselect = Zrušiť výber

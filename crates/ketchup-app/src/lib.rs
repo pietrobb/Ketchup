@@ -1035,6 +1035,8 @@ pub enum AppCommand {
     QuickDimensionIntoUnderlay,
     LeaderIntoUnderlay,
     HatchIntoUnderlay,
+    /// The brush: the object picked in a drawing gives its properties to those clicked next.
+    MatchProperties,
     ExportUnderlayDxf,
     ExportUnderlayDwg,
     PrintWindowToPdf,

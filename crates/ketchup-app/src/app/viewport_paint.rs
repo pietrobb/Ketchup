@@ -648,6 +648,7 @@ const fn command_icon(id: AppCommand) -> Icon {
         AppCommand::Spline => Icon::Spline,
         AppCommand::PlanarOffset => Icon::Offset,
         AppCommand::HatchIntoUnderlay => Icon::Hatch,
+        AppCommand::MatchProperties => Icon::Brush,
         AppCommand::Mirror => Icon::Mirror,
         AppCommand::Revolve => Icon::Orbit,
         AppCommand::Shell => Icon::PushPull,
