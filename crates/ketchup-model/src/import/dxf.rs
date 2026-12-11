@@ -3808,7 +3808,8 @@ fn parse_insert_attributes(
         let record = &pairs[start..*index];
         match kind.as_str() {
             "ATTRIB" => {
-                validate_insert_attribute(record)?;
+                let (own, _) = text::attribute_parts(record);
+                validate_insert_attribute(own)?;
                 let attribute = attribute_count;
                 attribute_count = attribute_count
                     .checked_add(1)
@@ -3816,7 +3817,7 @@ fn parse_insert_attributes(
                 if diagnostics.reading.texts {
                     // An attribute it cannot read is counted; the insert's lines stay.
                     let read = text::parse_text("ATTRIB", record, units, diagnostics)
-                        .and_then(|text| Ok((text, EntityStyle::read(record)?)));
+                        .and_then(|text| Ok((text, EntityStyle::read(own)?)));
                     match read {
                         Ok((text, style)) => texts.extend(
                             text.map(|text| text.of_insert(&insert_layer, style, attribute)),

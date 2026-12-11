@@ -111,7 +111,7 @@ fn a_text_of_a_drawing_is_changed_in_one_undo_step_and_moves_with_its_change() {
             ..edit.clone()
         },
         TextEdit {
-            text: "a\tb".into(),
+            text: "a\u{7}b".into(),
             ..edit.clone()
         },
         TextEdit {
@@ -968,7 +968,7 @@ fn every_text_of_a_drawing_is_set_in_one_font_and_written_as_its_styles() {
         "3\nltypeshp.shx\n",
         "1\n{\\H2.5;\\LNadpis}\n",
         "1\n{Popis}\n",
-        "1\nWC\n7\nKECUP_ISO3098\n",
+        "1\nWC\n50\n0\n7\nKECUP_ISO3098\n",
     ] {
         assert!(text.contains(kept), "{kept:?} in {text}");
     }

@@ -2954,6 +2954,7 @@ fn pairs(source: &[u8]) -> Result<Vec<Pair>, EditedDxfError> {
         .iter()
         .position(|byte| *byte == b'\n')
         .map_or(source.len(), |at| end + at + 1);
+    let whole = source;
     let source = &source[..end];
     // A line from `start`: where it starts, where its content ends, and past its end.
     let line = |start: usize| {
@@ -2981,7 +2982,25 @@ fn pairs(source: &[u8]) -> Result<Vec<Pair>, EditedDxfError> {
             if source[code_start..code_end].trim_ascii().is_empty() {
                 break;
             }
-            return Err(DxfEditRefusal::Malformed.into());
+            // A record whose last value is empty, as a style's without a big font (`4`
+            // and an empty line): that line was taken for what follows the last line.
+            let empty = (whole.get(next..))
+                .and_then(|rest| rest.iter().position(|byte| *byte == b'\n'))
+                .filter(|&at| whole[next..next + at].trim_ascii().is_empty());
+            let Some(at) = empty else {
+                return Err(DxfEditRefusal::Malformed.into());
+            };
+            let code = std::str::from_utf8(source[code_start..code_end].trim_ascii())
+                .ok()
+                .and_then(|code| code.parse::<i32>().ok())
+                .ok_or(DxfEditRefusal::Malformed)?;
+            pairs.push(Pair {
+                code,
+                start: place(code_start)?,
+                value: [place(next)?, place(next)?],
+                end: place(next + at + 1)?,
+            });
+            break;
         }
         let (value_start, value_end, after) = line(next);
         let code = std::str::from_utf8(source[code_start..code_end].trim_ascii())
