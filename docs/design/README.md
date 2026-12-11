@@ -60,23 +60,23 @@ Active state: `background: rgba(240,78,35,.14); color: var(--accent); border-col
 
 Order (tooltip / shortcut); a 24×1px `--line` divider, margin `6px 0`, separates the groups pick · draw · modify · measure · navigate (source of truth: `TOOLS` in `crates/ketchup-app/src/app/tool_rail.rs`, keys in `crates/ketchup-app/src/keymap.rs`):
 1. Select — Space (cursor arrow glyph)
-2. Match properties (paintbrush) — none (copies the selected object's look onto clicked objects, like right-click > Match properties; Esc or right-click ends)
-3. Line — L
-4. Rectangle — R
-5. Circle — C
-6. Arc — A
-7. Polygon — N
-8. Ellipse — E
-9. Spline — S
-10. Offset — F
-11. Hatch — B (click inside a closed area of the drawing)
-12. Push / Pull — P
-13. Move — M (Ctrl = copy)
-14. Rotate — Q
-15. Mirror — I
-16. Measure — T
-17. Orbit — O (or middle-drag)
-18. Pan — H (or Shift+middle-drag)
+2. Line — L
+3. Rectangle — R
+4. Circle — C
+5. Arc — A
+6. Polygon — N
+7. Ellipse — E
+8. Spline — S
+9. Offset — F
+10. Hatch — B (click inside a closed area of the drawing)
+11. Push / Pull — P
+12. Move — M (Ctrl = copy)
+13. Rotate — Q
+14. Mirror — I
+15. Measure — T
+16. Orbit — O (or middle-drag)
+17. Pan — H (or Shift+middle-drag)
+18. Match properties (paintbrush, right under the hand) — none (copies the selected object's look onto clicked objects, like right-click > Match properties; Esc or right-click ends)
 19. Spacer, then **Delete selection** (trash icon) pinned to the bottom.
 
 Tool matrix for the shapes and edits that the model, the program and the MCP tools already had and the window gained in K9. Every row: a preview that never changes the document, snapping to scene points/edges on the drawing plane, the value box for exact input, Esc leaves without touching the document, and a finished shape or edit is one Undo step. Headless tests: `crates/ketchup-app/tests/drawing_tools_ui.rs`.

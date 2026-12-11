@@ -130,15 +130,22 @@ fn the_brush_gives_clicked_and_windowed_lines_the_source_s_properties() {
     assert_eq!(given(harness.state(), low), doors);
 }
 
-/// Peťo #16414 k44413: the brush has its own button in the tool rail under the pointer;
-/// grey with nothing picked, it takes the picked line as the source, a click on a line
-/// brushes it, and the button pressed again puts the brush away.
+/// Peťo #16414 k44413: the brush has its own button in the tool rail right under the
+/// hand (Pan); grey with nothing picked, it takes the picked line as the source, a click
+/// on a line brushes it, and the button pressed again puts the brush away.
 #[test]
 fn the_brush_button_in_the_tool_rail_starts_and_ends_the_brush() {
     let mut harness = shell_of(imported_alone_with(THREE_LINES));
     let [low, door] = [0x40, 0x41].map(|handle| id_of(harness.state(), handle));
     let label = harness.state().catalog.text("tool-match-properties");
     settle(&mut harness);
+    let hand = harness.state().catalog.text("tool-pan");
+    let [hand, brush] = [&hand, &label].map(|name| harness.get_by_label(name).rect());
+    assert!(
+        brush.top() >= hand.bottom() && brush.top() - hand.bottom() < hand.height(),
+        "the brush sits right under the hand: hand {hand:?}, brush {brush:?}"
+    );
+    assert!((brush.center().x - hand.center().x).abs() < 1.0);
     assert!(!harness.state().command_enabled(AppCommand::MatchProperties));
     assert!(harness.get_by_label(&label).accesskit_node().is_disabled());
 

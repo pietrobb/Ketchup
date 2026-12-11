@@ -8,8 +8,6 @@ impl KetchupApp {
         // navigate. A group boundary draws a hairline.
         const TOOLS: [(AppCommand, u8); 18] = [
             (AppCommand::Select, 0),
-            // Peťo #16414 bod 16: the brush right under the pointer.
-            (AppCommand::MatchProperties, 0),
             (AppCommand::Line, 1),
             (AppCommand::Rectangle, 1),
             (AppCommand::Circle, 1),
@@ -27,6 +25,8 @@ impl KetchupApp {
             (AppCommand::Measure, 3),
             (AppCommand::Orbit, 4),
             (AppCommand::Pan, 4),
+            // Peťo #16414 k44413, bod 16: the brush right under the hand (Pan).
+            (AppCommand::MatchProperties, 4),
         ];
         let palette = self.palette();
         ui.vertical_centered(|ui| {
