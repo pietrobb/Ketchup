@@ -170,3 +170,88 @@ fn a_click_inside_a_closed_area_hatches_it_in_one_undo_step() {
         "solid"
     );
 }
+
+/// The rings of the one hatch drawn in Kečup as drawn now, sorted.
+fn hatch_ring_now(harness: &Harness<'_, KetchupApp>) -> Vec<[f64; 2]> {
+    let app = harness.state();
+    let snapshot = app.document.current();
+    let underlay = snapshot.underlays().next().unwrap();
+    let lines = app.cached_underlay_lines(underlay).unwrap();
+    let id = (lines.objects().objects.iter())
+        .position(|object| object.parent.is_none() && object.kind.name() == "HATCH")
+        .expect("the hatch drawn");
+    let hatch = ketchup_model::underlay::rehatch::hatch_of(
+        &lines,
+        &underlay.edits,
+        u32::try_from(id).unwrap(),
+        &[],
+    )
+    .unwrap();
+    let round = |[x, y]: [f64; 2]| [(x * 1e3).round() / 1e3, (y * 1e3).round() / 1e3];
+    let mut ring: Vec<_> = hatch.rings_mm[0].iter().copied().map(round).collect();
+    ring.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    ring
+}
+
+/// Peťo 2026-12-11, bod 11 (k44415, snímka 26348): the room hatched with the Hatch tool, then
+/// its polyline picked and a corner, then a side, moved by grips: the hatch follows each in
+/// the same Undo step.
+#[test]
+fn a_hatch_drawn_in_kecup_follows_grips_of_the_polyline_around_it() {
+    let mut harness = shell_of(imported_alone_with(ROOM));
+    click(&mut harness, Vec3::new(550.0, 0.0, 0.0));
+    settle(&mut harness);
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::HatchIntoUnderlay);
+    wait_for_regions(&mut harness);
+    click(&mut harness, Vec3::new(550.0, 100.0, 0.0));
+    settle(&mut harness);
+    assert_eq!(drawn_hatches(&harness).len(), 1);
+
+    harness.state_mut().dispatch_command(AppCommand::Select);
+    click(&mut harness, Vec3::new(550.0, 0.0, 0.0));
+    settle(&mut harness);
+    assert!(harness.state().underlay_grips().is_some(), "room picked");
+    let undo = harness.state().undo_step_count();
+    super::underlay_grips_tests::drag(
+        &mut harness,
+        Vec3::new(700.0, 200.0, 0.0),
+        Vec3::new(800.0, 250.0, 0.0),
+    );
+    settle(&mut harness);
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    let near = |ring: &[[f64; 2]], x: f64, y: f64| {
+        ring.iter()
+            .any(|p| (p[0] - x).abs() < 5.0 && (p[1] - y).abs() < 5.0)
+    };
+    let ring = hatch_ring_now(&harness);
+    assert!(
+        near(&ring, 800.0, 250.0) && !ring.contains(&[700.0, 200.0]),
+        "corner: {ring:?}"
+    );
+
+    // The middle of the bottom side, 50 mm down: both bottom corners go along.
+    let undo = harness.state().undo_step_count();
+    super::underlay_grips_tests::drag(
+        &mut harness,
+        Vec3::new(550.0, 0.0, 0.0),
+        Vec3::new(550.0, -50.0, 0.0),
+    );
+    settle(&mut harness);
+    assert_eq!(harness.state().undo_step_count(), undo + 1);
+    let ring = hatch_ring_now(&harness);
+    assert!(
+        near(&ring, 400.0, -50.0) && near(&ring, 700.0, -50.0),
+        "side: {ring:?}"
+    );
+
+    harness.state_mut().undo();
+    harness.state_mut().undo();
+    settle(&mut harness);
+    assert_eq!(
+        hatch_ring_now(&harness),
+        vec![[400.0, 0.0], [400.0, 200.0], [700.0, 0.0], [700.0, 200.0]]
+    );
+}
