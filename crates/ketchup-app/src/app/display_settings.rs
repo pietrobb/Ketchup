@@ -113,11 +113,20 @@ impl KetchupApp {
     pub(super) fn background_brightness_slider(&mut self, ui: &mut egui::Ui) {
         let label = self.catalog.text("view-background-brightness");
         let mut percent = self.background_brightness();
-        let slider = ui.add(
-            egui::Slider::new(&mut percent, BRIGHTNESS)
-                .step_by(5.0)
-                .text(&label),
-        );
+        let palette = self.palette();
+        // Peťo #16414 bod 3: egui paints the rail in the color the menu is painted in, so
+        // it showed nothing to slide along.
+        let slider = ui
+            .scope(|ui| {
+                ui.visuals_mut().widgets.inactive.bg_fill = palette.faint;
+                ui.add(
+                    egui::Slider::new(&mut percent, BRIGHTNESS)
+                        .step_by(5.0)
+                        .trailing_fill(true)
+                        .text(&label),
+                )
+            })
+            .inner;
         if slider.changed() {
             self.set_background_brightness(percent);
         }
@@ -240,6 +249,50 @@ mod tests {
         assert_eq!(third.background_brightness(), 0, "unread is the default");
         third.set_theme(ThemeKind::Paper);
         assert_eq!(third.background_brightness(), -15);
+    }
+
+    /// Peťo #16414, point 3 (attachment 26340): the brightness slider of the View menu
+    /// showed no rail, its rail painted in the menu's own color; in every scheme it shows
+    /// one now.
+    #[test]
+    fn the_brightness_slider_shows_its_rail_in_every_scheme() {
+        use egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+        let differs = |a: egui::Color32, b: egui::Color32| {
+            let [a, b] = [a, b].map(|color| color.to_array().map(i16::from));
+            (0..3).map(|at| (a[at] - b[at]).abs()).max().unwrap_or(0) >= 40
+        };
+        for kind in ThemeKind::ALL {
+            let mut harness = super::super::underlay_transform_tests::shell();
+            harness.state_mut().set_theme(kind);
+            harness.run();
+            let view = harness.state().catalog.text("menu-view");
+            harness.get_by_role_and_label(Role::Button, &view).click();
+            harness.run();
+            let label = harness.state().catalog.text("view-background-brightness");
+            let slider = harness
+                .get_by_role_and_label(Role::Slider, &label)
+                .rect()
+                .expand(2.0);
+            let surface = crate::theme::Palette::of(kind).surface;
+            let rails = (harness.output().shapes.iter())
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect)
+                        if slider.contains_rect(rect.rect)
+                            && rect.rect.width() > 40.0
+                            && rect.rect.height() <= 8.0 =>
+                    {
+                        Some(rect.fill)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert!(!rails.is_empty(), "{kind:?}: no rail painted");
+            assert!(
+                rails.iter().any(|fill| differs(*fill, surface)),
+                "{kind:?}: the rail {rails:?} is the menu's {surface:?}"
+            );
+        }
     }
 
     /// Peťo Brieda 2026-12-08, point 7: Ortho stays as it was left.
