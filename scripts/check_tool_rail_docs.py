@@ -31,7 +31,8 @@ def code_shortcuts(root: Path = ROOT) -> list[str]:
     if block is None:
         raise SystemExit(f"{RAIL}: no TOOLS array")
     keys = dict(BINDING.findall((root / KEYMAP).read_text(encoding="utf-8")))
-    return [keys.get(command, f"<{command} has no shortcut>") for command in TOOL.findall(block.group(1))]
+    # A rail tool without a single-key shortcut is documented as "— none".
+    return [keys.get(command, "none") for command in TOOL.findall(block.group(1))]
 
 
 def documented_shortcuts(root: Path = ROOT) -> list[str]:

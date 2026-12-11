@@ -20,6 +20,13 @@ impl KetchupApp {
         true
     }
 
+    /// The brush button and command: ends the brush when it is on, else starts it.
+    pub(crate) fn toggle_underlay_brush(&mut self) {
+        if !self.end_underlay_brush() {
+            self.start_underlay_brush();
+        }
+    }
+
     /// Ends the brush; `false` when it was not on.
     pub(crate) fn end_underlay_brush(&mut self) -> bool {
         if self.selection.underlay_brush().is_none() {

@@ -164,9 +164,9 @@ fn choice(
 ) -> Option<usize> {
     ui.label(label);
     let mut chosen = None;
-    let current = names.get(shown).cloned().unwrap_or_default();
+    let current = names.get(shown).map_or("", String::as_str);
     egui::ComboBox::from_id_salt(id)
-        .selected_text(current.as_str())
+        .selected_text(current)
         .show_ui(ui, |ui| {
             for (at, name) in names.iter().enumerate() {
                 if ui.button(name).clicked() {
@@ -177,7 +177,7 @@ fn choice(
         .response
         .widget_info(|| {
             let mut info = egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, label);
-            info.current_text_value = Some(current.clone());
+            info.current_text_value = Some(current.to_owned());
             info
         });
     ui.end_row();

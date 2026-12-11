@@ -546,11 +546,7 @@ impl KetchupApp {
             AppCommand::DrawIntoUnderlay => self.toggle_underlay_draw(),
             AppCommand::ExportUnderlayDxf => self.export_selected_underlay("dxf"),
             AppCommand::ExportUnderlayDwg => self.export_selected_underlay("dwg"),
-            AppCommand::MatchProperties => {
-                if !self.end_underlay_brush() {
-                    self.start_underlay_brush();
-                }
-            }
+            AppCommand::MatchProperties => self.toggle_underlay_brush(),
             AppCommand::DiscardRefusedUnderlayEdit => self.discard_refused_underlay_edit(),
             AppCommand::Select
             | AppCommand::Line
