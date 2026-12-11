@@ -24,6 +24,25 @@ pub enum TextFont {
     Technical,
 }
 
+/// The font every text of a drawing is set in at once (Peťo k44420: 984 texts of a DWG
+/// changed one by one to ISO 3098 left out its dimensions and the attributes of its
+/// blocks): its texts, attributes, leaders and the texts of its dimensions, each as bold as
+/// this and italic as it was. Written back as the drawing's text styles set in its font
+/// file, so its dimension styles and blocks take it as well.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DrawingFont {
+    pub font: TextFont,
+    pub bold: bool,
+}
+
+impl DrawingFont {
+    /// Whether it names a font Kečup draws: the one a drawing gives each text is no font.
+    #[must_use]
+    pub fn is_valid(self) -> bool {
+        self.font != TextFont::AsRead
+    }
+}
+
 /// The part of a text's font ([`super::LineStyle::font`]) telling that its drawing slants
 /// its letters: a TEXT's oblique angle (group 51), its style's (STYLE group 50) or an
 /// MTEXT's `\Q`, as Kečup writes an italic without an italic font. It is drawn italic
@@ -135,8 +154,9 @@ impl TextEdit {
     }
 
     /// Whether a drawing can hold it: letters other than spaces and no control character
-    /// but line breaks, a finite height above zero and a finite angle. Bold is a font's, so
-    /// one in the font its drawing gives it is not: that may have no bold.
+    /// but line breaks and tabs (an MTEXT of a DWG legend has them, Peťo k44420), a finite
+    /// height above zero and a finite angle. Bold is a font's, so one in the font its
+    /// drawing gives it is not: that may have no bold.
     #[must_use]
     pub fn is_valid(&self) -> bool {
         !(self.bold && self.font == TextFont::AsRead)
@@ -144,7 +164,7 @@ impl TextEdit {
             && !self
                 .text
                 .chars()
-                .any(|letter| letter.is_control() && letter != '\n')
+                .any(|letter| letter.is_control() && !matches!(letter, '\n' | '\t'))
             && self.height_mm.is_finite()
             && self.height_mm > 0.0
             && self.rotation_deg.is_finite()
@@ -321,6 +341,50 @@ pub fn plan_underlay_text_edit(
     Ok(with_edits(underlay, edits))
 }
 
+/// One batch, so one Undo step, that sets every text of the drawing of underlay `id` in
+/// `font` ([`DrawingFont`]): the texts changed before and the leaders drawn or edited take
+/// it too, keeping their letters, height, angle and italic.
+pub fn plan_underlay_text_font(
+    snapshot: &Snapshot,
+    id: UnderlayId,
+    font: DrawingFont,
+) -> Result<CommandBatch, UnderlayObjectError> {
+    use super::drawn::AddedObject;
+    use super::read_dimension::ReadDimension;
+    let underlay = snapshot
+        .underlay(id)
+        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
+    if !font.is_valid() {
+        return Err(UnderlayObjectError::InvalidText);
+    }
+    let mut edits = underlay.edits.clone();
+    edits.text_font = Some(font);
+    for edit in edits.retexted_objects.values_mut() {
+        edit.font = font.font;
+        edit.bold = font.bold;
+    }
+    let read_leaders = edits
+        .redimensioned_objects
+        .values_mut()
+        .filter_map(|now| match now {
+            ReadDimension::Leader(leader) => Some(leader),
+            _ => None,
+        });
+    let added_leaders = edits.added.iter_mut().filter_map(|added| match added {
+        AddedObject::Redimensioned {
+            dimension: ReadDimension::Leader(leader),
+            ..
+        }
+        | AddedObject::Leader { leader, .. } => Some(leader),
+        _ => None,
+    });
+    for leader in read_leaders.chain(added_leaders) {
+        leader.font = font.font;
+        leader.bold = font.bold;
+    }
+    Ok(with_edits(underlay, edits))
+}
+
 /// The top-level insert that placed attribute `object_id` of `objects`, neither taken out;
 /// `None` for another object.
 pub(crate) fn placing_insert(objects: &[UnderlayObject], object_id: u32) -> Option<u32> {
@@ -377,8 +441,15 @@ pub(super) fn are_valid(edits: &UnderlayEdits) -> bool {
 }
 
 impl UnderlayLines {
-    /// Draws each text object of `edits.retexted_objects` not taken out as it is now.
+    /// Draws every text in `edits.text_font` where it is given, then each text object of
+    /// `edits.retexted_objects` not taken out as it is now.
     pub(super) fn retexted(&mut self, edits: &UnderlayEdits) {
+        if let Some(font) = edits.text_font {
+            for text in self.layers.iter_mut().flat_map(|layer| &mut layer.texts) {
+                text.face.font = font.font;
+                text.face.bold = font.bold;
+            }
+        }
         for (id, edit) in &edits.retexted_objects {
             let Some(object) = self.objects.objects.get(index(*id)) else {
                 continue;

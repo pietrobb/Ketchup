@@ -68,7 +68,15 @@ impl KetchupApp {
         let snapshot = self.document.current();
         let found = snapshot.underlay(underlay)?;
         let lines = self.cached_underlay_lines(found)?;
-        let hatch = hatch_of(&lines, &found.edits, object, &self.offered_hatch_patterns())?;
+        let offered = self.offered_hatch_patterns();
+        let hatch = hatch_of(&lines, &found.edits, object, &offered)?;
+        // The drawing's own pattern, which its file defines: drawn anew at any scale.
+        if let Some(own) = (hatch.pattern.as_ref())
+            .filter(|pattern| !offered.iter().any(|known| known.name == pattern.name))
+        {
+            let name = own.name.clone();
+            return Some((underlay, object, hatch, Some(name)));
+        }
         let read_name = (!found.edits.rehatched_objects.contains_key(&object))
             .then(|| {
                 let detail = &usize::try_from(object)
@@ -102,8 +110,8 @@ impl KetchupApp {
             let own = (self.dock.hatch_draft.take()).map_or_else(Default::default, |old| old.own);
             let number = |value: f64| self.user_decimal(format!("{}", round_to(value, 4)));
             let choice = match (&current.pattern, &read_name) {
-                (Some(pattern), _) => HatchChoice::Pattern(pattern.name.clone()),
-                (None, Some(name)) => HatchChoice::AsRead(name.clone()),
+                (_, Some(name)) => HatchChoice::AsRead(name.clone()),
+                (Some(pattern), None) => HatchChoice::Pattern(pattern.name.clone()),
                 (None, None) => HatchChoice::Solid,
             };
             self.dock.hatch_draft = Some(HatchDraft {
@@ -154,7 +162,9 @@ impl KetchupApp {
         );
         let mut apply = false;
         let mut load = false;
-        let as_read = matches!(draft.choice, HatchChoice::AsRead(_));
+        // A pattern of the drawing its file does not define stays as read.
+        let as_read =
+            matches!(draft.choice, HatchChoice::AsRead(_)) && draft.current.pattern.is_none();
         egui::Grid::new("underlay-hatch")
             .num_columns(2)
             .spacing([12.0, 4.0])
@@ -181,7 +191,8 @@ impl KetchupApp {
                         info
                     });
                 ui.end_row();
-                // Kečup cannot draw the drawing's own pattern anew at another scale.
+                // Kečup cannot draw a pattern the file names but does not define anew at
+                // another scale.
                 for (label, value) in [
                     (&labels.scale, &mut draft.scale),
                     (&labels.angle, &mut draft.angle),
@@ -217,7 +228,8 @@ impl KetchupApp {
                 HatchChoice::Pattern(name) => {
                     offered.iter().find(|known| known.name == *name).cloned()
                 }
-                _ => None,
+                HatchChoice::AsRead(_) => draft.current.pattern.clone(),
+                HatchChoice::Solid => None,
             };
             match (scale, angle) {
                 (Some(scale), Some(angle)) => {

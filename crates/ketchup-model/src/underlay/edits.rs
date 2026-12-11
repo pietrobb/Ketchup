@@ -87,6 +87,10 @@ pub struct UnderlayEdits {
     /// bod 10): what they are now, moved, turned and scaled with them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub retexted_objects: BTreeMap<u32, super::retext::TextEdit>,
+    /// The font every text of the drawing is set in ([`super::retext::DrawingFont`], Peťo
+    /// k44420), before the changes of `retexted_objects`. Written back as its text styles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_font: Option<super::retext::DrawingFont>,
     /// Hatches, read or added, by id, changed in Kečup ([`super::rehatch`], Peťo
     /// 2026-12-08, bod 11): their boundary and pattern as they are now, drawn anew from it,
     /// moved, turned and scaled with them.
@@ -117,6 +121,7 @@ impl UnderlayEdits {
             && self.reshaped_objects.is_empty()
             && self.redimensioned_objects.is_empty()
             && self.retexted_objects.is_empty()
+            && self.text_font.is_none()
             && self.rehatched_objects.is_empty()
             && self.added.is_empty()
     }
@@ -163,6 +168,9 @@ impl UnderlayEdits {
             && (self.colored_objects.values()).all(|color| color.is_valid())
             && super::layering::are_valid(self)
             && super::retext::are_valid(self)
+            && self
+                .text_font
+                .is_none_or(super::retext::DrawingFont::is_valid)
             && super::rehatch::are_valid(self)
             && self
                 .stretched_objects
@@ -292,6 +300,11 @@ impl UnderlayLines {
                 self.leader_text(&self.objects.objects.get(super::index(*id))?.detail)
             })
             .collect::<std::collections::BTreeSet<_>>();
+        // A dimension read and drawn anew keeps the color, lineweight and font its block
+        // drew it in (Peťo #16414 bod 9: its line went thin once a grip moved it).
+        let read_styles = (edits.redimensioned_objects.keys())
+            .filter_map(|id| Some((*id, self.capture(*id, &children)?.annotation_styles())))
+            .collect::<BTreeMap<_, _>>();
         let removed =
             self.with_children(|id| edits.removed_objects.contains(&id) || carried.contains(&id));
         let moving =
@@ -320,6 +333,9 @@ impl UnderlayLines {
             let drawn = (dimension.detail(), dimension.drawing());
             let kind = dimension.kind();
             self.draw_annotation(Some(*id), lines_layer, object_layer, kind, drawn, None);
+            if let Some(styles) = read_styles.get(id) {
+                self.restyle(*id, *styles);
+            }
         }
         for (added_by, added) in edits.added.iter().enumerate() {
             let copy = (added.copy_of()).and_then(|of| taken.get(&of)?.as_ref());
@@ -403,7 +419,7 @@ impl UnderlayLines {
                         Some(added_by),
                     );
                 }
-                (AddedObject::Redimensioned { of, dimension }, Some(_)) => {
+                (AddedObject::Redimensioned { of, dimension }, Some(captured)) => {
                     let object_layer = self.objects.objects[super::index(*of)].layer;
                     let lines_layer = self.lines_layer_of(object_layer, layers);
                     self.draw_annotation(
@@ -414,6 +430,7 @@ impl UnderlayLines {
                         (dimension.detail(), dimension.drawing()),
                         Some(added_by),
                     );
+                    self.restyle(first, captured.annotation_styles());
                 }
                 // A copy of no object of the drawing still takes its id, holding nothing.
                 (
@@ -746,7 +763,7 @@ impl std::fmt::Display for UnderlayObjectError {
                 "at this scale the pattern cannot be drawn in the area ({error}); choose a larger scale"
             ),
             Self::InvalidText => formatter.write_str(
-                "a text needs letters, no control character but a line break, a height above zero and a finite angle",
+                "a text needs letters, no control character but a line break or tab, a height above zero and a finite angle",
             ),
             Self::TooLarge(size) => write!(
                 formatter,

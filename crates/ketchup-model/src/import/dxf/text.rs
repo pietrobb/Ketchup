@@ -32,7 +32,10 @@ impl OrderedText {
         if self.layer == "0" {
             insert_layer.clone_into(&mut self.layer);
         }
+        // Its font is its own text style's.
+        let font = self.style.font.take();
         self.style = style;
+        self.style.font = font;
         self.attribute = Some(attribute);
         self
     }
@@ -49,12 +52,17 @@ pub(super) fn parse_text(
     if kind == "MTEXT" {
         return parse_mtext(record, units, diagnostics).map(Some);
     }
+    let attribute = kind != "TEXT";
+    let (record, embedded) = if attribute {
+        attribute_parts(record)
+    } else {
+        (record, None)
+    };
     let layer = parse_layer(record)?;
     // Its points are in its own coordinates: seen from below (-Z, as Mirror leaves it)
     // its X is the world's -X (review 2026-10-24 UL-22).
     let mirrored = ensure_planar_ocs(record)?;
     let flip = |[x, y]: [f64; 2]| if mirrored { [0.0 - x, y] } else { [x, y] };
-    let attribute = kind != "TEXT";
     // An attribute's vertical alignment is group 74; its group 73 is a field length.
     let vertical_code = if attribute { 74 } else { 73 };
     let mut accepted = vec![
@@ -78,6 +86,14 @@ pub(super) fn parse_text(
             diagnostics.add(ImportDiagnosticSeverity::Info, code, tag, 1)?;
             return Ok(None);
         }
+    }
+    if let Some(embedded) = embedded {
+        // Its lines are that MTEXT's, on the attribute's layer in its text style.
+        let own = (record.iter())
+            .filter(|pair| matches!(pair.code, 7 | 8))
+            .filter(|pair| !embedded.iter().any(|other| other.code == pair.code));
+        let mtext = embedded.iter().chain(own).copied().collect::<Vec<_>>();
+        return parse_mtext(&mtext, units, diagnostics).map(Some);
     }
     let scale = units.millimetres_per_unit();
     let raw = parse_optional_text(record, 1)?.ok_or(DxfImportError::MalformedPairs)?;
@@ -136,6 +152,37 @@ pub(super) fn parse_text(
         text,
         attribute: None,
     }))
+}
+
+/// The groups of an ATTRIB or ATTDEF and, of one of many lines (AutoCAD 2018 on), the
+/// MTEXT it writes its text in again after group 101.
+pub(super) fn attribute_parts<'r, 'a>(
+    record: &'r [DxfPair<'a>],
+) -> (&'r [DxfPair<'a>], Option<&'r [DxfPair<'a>]>) {
+    match record.iter().position(|pair| pair.code == 101) {
+        Some(at) => (&record[..at], Some(&record[at + 1..])),
+        None => (record, None),
+    }
+}
+
+/// An ATTRIB's own groups (see [`attribute_parts`]) have one tag that is a name and one value.
+pub(super) fn validate_insert_attribute(record: &[DxfPair<'_>]) -> Result<(), DxfImportError> {
+    let mut tags = record.iter().filter(|pair| pair.code == 2);
+    let tag = unicode_escapes(tags.next().ok_or(DxfImportError::MalformedPairs)?.value);
+    if tags.next().is_some()
+        || tag.is_empty()
+        || tag.chars().count() > MAX_DXF_NAME_CHARS
+        || tag.chars().any(char::is_control)
+    {
+        return Err(DxfImportError::MalformedPairs);
+    }
+    let mut values = record.iter().filter(|pair| pair.code == 1);
+    values.next().ok_or(DxfImportError::MalformedPairs)?;
+    if values.next().is_some() {
+        return Err(DxfImportError::MalformedPairs);
+    }
+    parse_optional_layer(record)?;
+    Ok(())
 }
 
 fn parse_mtext(
@@ -373,7 +420,11 @@ fn positive(value: f64) -> Result<f64, DxfImportError> {
 /// width, spacing and underline codes and `{}` groups are taken out. The fonts it
 /// switches to are added to `fonts`; `slanted` is set where it says how its letters slant
 /// (`\Q`): true for an angle other than 0.
-fn mtext_plain(raw: &str, fonts: &mut Vec<String>, slanted: &mut Option<bool>) -> String {
+pub(super) fn mtext_plain(
+    raw: &str,
+    fonts: &mut Vec<String>,
+    slanted: &mut Option<bool>,
+) -> String {
     let mut plain = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
     let parameter = |chars: &mut std::iter::Peekable<std::str::Chars<'_>>| {
@@ -522,7 +573,7 @@ pub(super) fn unicode_escapes(raw: &str) -> std::borrow::Cow<'_, str> {
 /// character nnn of the drawing's `code_page` (a number it has no single character for,
 /// the Unicode character of that number); the underline and overline switches `%%u` and
 /// `%%o` are taken out.
-fn special_characters(raw: &str, code_page: CodePage) -> String {
+pub(super) fn special_characters(raw: &str, code_page: CodePage) -> String {
     if !raw.contains("%%") {
         return raw.to_owned();
     }

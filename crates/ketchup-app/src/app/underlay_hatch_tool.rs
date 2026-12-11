@@ -8,6 +8,7 @@ use super::underlay_edit::{FindRegions, UnderlayEditError};
 use super::underlay_hatch_card::HatchStyle;
 use crate::live_bridge::underlay_program::underlay_area_outline;
 use crate::*;
+use ketchup_model::tolerance::same_coordinate_mm;
 use ketchup_model::underlay::hatch_pattern::standard_patterns;
 use ketchup_model::underlay::rehatch::{Hatch, plan_underlay_hatch_drawing};
 
@@ -45,8 +46,64 @@ impl KetchupApp {
         let height = (self.document.current().underlay(target.underlay))
             .and_then(|underlay| underlay.plan_height());
         if let Some(point) = height.and_then(|height| self.screen_to_plane(pointer, rect, height)) {
-            self.click_underlay_hatch([point.x, point.y]);
+            let missed = !self.click_underlay_hatch([point.x, point.y])
+                && self.digest == self.catalog.text("digest-underlay-hatch-no-area");
+            // Peťo 2026-12-11, bod 11: an area he drew with the model's tools, flat on the
+            // drawing, is hatched in the drawing with its outline drawn there too.
+            if missed && let Some(pick) = self.pick_result_at_screen(pointer, rect, 4.0) {
+                let definition = pick.primary.reference.definition_id;
+                let hatched = height.is_some_and(|height| {
+                    self.hatch_model_area(target.clone(), definition, point, height)
+                });
+                if !hatched {
+                    self.digest = self.catalog.text("digest-underlay-hatch-model-shape");
+                }
+            }
         }
+    }
+
+    /// Hatches into the drawing, outline and all, the smallest closed flat shape of the
+    /// model's `definition` holding `point` and lying at the drawing's `height`.
+    fn hatch_model_area(
+        &mut self,
+        target: UnderlayDrawTarget,
+        definition: DefinitionId,
+        point: Vec3,
+        height: f64,
+    ) -> bool {
+        let snapshot = self.document.current();
+        let Some(underlay) = snapshot.underlay(target.underlay) else {
+            return false;
+        };
+        let ring = (snapshot.occurrences())
+            .filter(|occurrence| occurrence.definition_id() == definition)
+            .filter_map(|occurrence| {
+                let world = snapshot.world_transform_for_occurrence(occurrence.id())?;
+                let local = flat_outline(&snapshot, definition)?;
+                let ring = local
+                    .into_iter()
+                    .map(|corner| world.transform_point(corner))
+                    .map(|[x, y, z]| same_coordinate_mm(z, height).then_some([x, y]))
+                    .collect::<Option<Vec<_>>>()?;
+                let area = signed_area(&ring);
+                (area.abs() > 0.0 && holds(&ring, [point.x, point.y])).then_some((area, ring))
+            })
+            .min_by(|(left, _), (right, _)| left.abs().total_cmp(&right.abs()));
+        let Some((area, mut ring)) = ring else {
+            return false;
+        };
+        if area < 0.0 {
+            ring.reverse();
+        }
+        let style = self.underlay_hatch_style();
+        let hatch = Hatch {
+            rings_mm: vec![ring.into_iter().map(|p| underlay.to_local(p)).collect()],
+            pattern: style.pattern,
+            scale: style.scale,
+            angle_deg: style.angle_deg,
+            origin_mm: [0.0; 2],
+        };
+        self.draw_underlay_hatch(target, hatch, true)
     }
 
     /// Hatches the closed area of the drawing drawn into around the document point
@@ -89,29 +146,47 @@ impl KetchupApp {
             angle_deg: style.angle_deg,
             origin_mm: [0.0; 2],
         };
-        self.draw_underlay_hatch(target, hatch)
+        self.draw_underlay_hatch(target, hatch, false)
     }
 
-    fn draw_underlay_hatch(&mut self, target: UnderlayDrawTarget, hatch: Hatch) -> bool {
+    /// Draws `hatch`, `outlined` with its rings as closed polylines too.
+    fn draw_underlay_hatch(
+        &mut self,
+        target: UnderlayDrawTarget,
+        hatch: Hatch,
+        outlined: bool,
+    ) -> bool {
         let given = hatch.clone();
         let layer = target.layer.clone();
         let result = self.edit_underlay_drawing(
             target.underlay,
             FindRegions::OffUiThread,
             |snapshot, lines| {
-                plan_underlay_hatch_drawing(snapshot, target.underlay, lines, &layer, given)
+                plan_underlay_hatch_drawing(
+                    snapshot,
+                    target.underlay,
+                    lines,
+                    &layer,
+                    given,
+                    outlined,
+                )
             },
         );
         match result {
             Err(UnderlayEditError::FindingRegions(batch)) => {
                 self.await_followed_regions(batch, move |app| {
-                    app.draw_underlay_hatch(target, hatch);
+                    app.draw_underlay_hatch(target, hatch, outlined);
                 });
                 true
             }
             Ok(changes) => {
+                let key = if outlined {
+                    "digest-underlay-hatch-model-outline"
+                } else {
+                    "digest-underlay-drawn"
+                };
                 self.digest = self.catalog.format(
-                    "digest-underlay-drawn",
+                    key,
                     &BTreeMap::from([
                         ("kind", "HATCH".to_owned()),
                         ("layer", target.layer.clone()),
@@ -128,4 +203,44 @@ impl KetchupApp {
             }
         }
     }
+}
+
+/// The corners, in its own space, of the closed profile that is all of `definition`, a
+/// flat shape with no body; none for any other part.
+fn flat_outline(snapshot: &Snapshot, definition: DefinitionId) -> Option<Vec<[f64; 3]>> {
+    let features = snapshot.definition(definition)?.feature_ids();
+    let mut profiles = features.iter().filter_map(|id| snapshot.feature(*id));
+    if profiles
+        .clone()
+        .any(|feature| feature.kind().produces_body())
+    {
+        return None;
+    }
+    profiles.find_map(|feature| {
+        crate::renderer::canonical_profile_feature_mesh(snapshot, feature.id())
+            .map(|(corners, _)| corners)
+            .or_else(|| {
+                let corners = feature.kind().polygon_points()?;
+                Some(corners.into_iter().map(|[x, y]| [x, y, 0.0]).collect())
+            })
+    })
+}
+
+/// The area of `ring`, positive counterclockwise.
+fn signed_area(ring: &[[f64; 2]]) -> f64 {
+    let pairs = ring.iter().zip(ring.iter().cycle().skip(1));
+    pairs.map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum::<f64>() / 2.0
+}
+
+/// Whether `point` lies inside `ring`, by the crossings of a ray from it.
+fn holds(ring: &[[f64; 2]], point: [f64; 2]) -> bool {
+    let pairs = ring.iter().zip(ring.iter().cycle().skip(1));
+    pairs
+        .filter(|(a, b)| {
+            (a[1] > point[1]) != (b[1] > point[1])
+                && point[0] < a[0] + (point[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+        })
+        .count()
+        % 2
+        == 1
 }

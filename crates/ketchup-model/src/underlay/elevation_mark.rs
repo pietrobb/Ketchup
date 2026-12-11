@@ -230,6 +230,7 @@ impl ElevationMark {
             DimensionMark::Arrow => fills.push([tip, right, left]),
         }
         let mut drawn = UnderlayText::new(text, self.text_middle(), style.text_height_mm);
+        drawn.face = style.face();
         drawn.horizontal = TextHorizontal::Center;
         drawn.vertical = TextVertical::Middle;
         DimensionDrawing {

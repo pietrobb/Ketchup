@@ -268,6 +268,10 @@ pub enum Icon {
     Ellipse,
     Spline,
     Offset,
+    /// A square hatched in diagonal lines.
+    Hatch,
+    /// A paintbrush: properties taken from one object and given to others.
+    Brush,
     Mirror,
     PushPull,
     Move,
@@ -325,6 +329,11 @@ impl Icon {
             Self::Offset => [
                 "M8.5 9.5 h7 v5 h-7 Z",
                 "M4 7.5 a2.5 2.5 0 0 1 2.5 -2.5 h11 a2.5 2.5 0 0 1 2.5 2.5 v9 a2.5 2.5 0 0 1 -2.5 2.5 h-11 a2.5 2.5 0 0 1 -2.5 -2.5 Z",
+            ],
+            Self::Hatch => ["M5 5 H19 V19 H5 Z", "M5 12 L12 5 M5 19 L19 5 M12 19 L19 12"],
+            Self::Brush => [
+                "M19.6 3.2 L21 4.6 L13.2 12.4 L11.8 11 Z",
+                "M11 11.8 L12.4 13.2 C12 16.4 9.6 19.2 4 19.8 C5.6 18.2 5.2 15.6 7 13.8 C8.2 12.6 9.6 12 11 11.8 Z",
             ],
             Self::Mirror => [
                 "M10 6 L4 18 L10 18 Z M14 6 L20 18 L14 18 Z",
@@ -791,6 +800,8 @@ mod tests {
             Icon::Ellipse,
             Icon::Spline,
             Icon::Offset,
+            Icon::Hatch,
+            Icon::Brush,
             Icon::Mirror,
             Icon::PushPull,
             Icon::Move,

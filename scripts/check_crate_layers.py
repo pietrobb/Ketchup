@@ -69,17 +69,17 @@ OVERSIZED = {}
 # Modules AGENTS.md §6 forbids to grow, with their size: new code goes into new
 # modules, and an entry is lowered whenever its module shrinks (review UI-7).
 FROZEN_MODULES = {
-    "crates/ketchup-app/src/lib.rs": 2201,
+    "crates/ketchup-app/src/lib.rs": 2194,
     "crates/ketchup-model/src/document.rs": 380,
     # They kept growing past 3 000 lines (review 2026-11-07 P3).
     "crates/ketchup-manufacturing/src/fabrication.rs": 4532,
-    "crates/ketchup-model/src/import/dxf.rs": 4429,
+    "crates/ketchup-model/src/import/dxf.rs": 4411,
     # Past FREEZE_AT_LINES when the check began to require it (review 2026-11-08 TST-253);
     # live_bridge.rs and exact_worker.rs are the ones that review found growing.
-    "crates/ketchup-app/src/app/drawing.rs": 3787,
+    "crates/ketchup-app/src/app/drawing.rs": 3708,
     "crates/ketchup-app/src/app/structure.rs": 3390,
     "crates/ketchup-app/src/app/transform.rs": 3876,
-    "crates/ketchup-app/src/app/viewport.rs": 4553,
+    "crates/ketchup-app/src/app/viewport.rs": 4544,
     "crates/ketchup-app/src/assembly_ui.rs": 3189,
     "crates/ketchup-app/src/feature_history_ui.rs": 3257,
     "crates/ketchup-app/src/live_bridge.rs": 3385,

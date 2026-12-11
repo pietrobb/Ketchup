@@ -15,6 +15,7 @@ mod compare;
 mod dimension;
 mod draw_order;
 mod drawn;
+mod encode;
 mod groups;
 mod leader;
 mod line_limit;
@@ -1246,6 +1247,10 @@ impl<'a> Drawing<'a> {
             replaced[entity] = Some(Some(written));
         }
         self.style_read(edits, frame, objects, &entity_of, &mut replaced)?;
+        if let Some(font) = edits.text_font {
+            self.mtexts_without_fonts(&mut replaced)?;
+            objects_edits.extend(self.fonts_restyled(font, &removed)?);
+        }
         let added = self.added_objects(&read, edits, frame, &removed, &mut handles, &mut blocks)?;
         self.fills_under(&added.fills, &removed, &mut handles, &mut objects_edits);
         // Each group by the handles of its members still there, read or added.
@@ -2582,94 +2587,6 @@ impl<'a> Drawing<'a> {
             }
         }
     }
-
-    /// How many characters `text` is as [`Self::text`] writes it, as it is read (and
-    /// escaped beyond ASCII where the drawing is).
-    fn text_characters(&self, text: &str) -> usize {
-        let percent = text.contains("%%");
-        text.chars()
-            .map(|character| match character {
-                '%' if percent => 3,
-                character if character.is_ascii() || character.is_control() || self.utf8 => 1,
-                character
-                    if !self.escapes
-                        && self
-                            .code_page
-                            .is_some_and(|page| page.encode(character).is_some()) =>
-                {
-                    1
-                }
-                character => "\\U+XXXX".len() * character.len_utf16(),
-            })
-            .sum()
-    }
-
-    /// `text` as the drawing writes an MTEXT's text that reads back as `text`: a backslash
-    /// and braces escaped, `^` as its `\U+005E`, a line break `\P`; beyond ASCII UTF-8
-    /// from DXF 2007 on, else `\U+XXXX` for each UTF-16 unit, so that the line limit can
-    /// cut it into pieces anywhere ([`line_limit::within_line_limit`]).
-    fn mtext(&self, text: &str) -> Vec<u8> {
-        let percent = text.contains("%%");
-        let mut out = Vec::with_capacity(text.len());
-        for character in text.chars() {
-            match character {
-                '%' if percent => out.extend_from_slice(b"%%%"),
-                '\\' => out.extend_from_slice(b"\\\\"),
-                '{' => out.extend_from_slice(b"\\{"),
-                '}' => out.extend_from_slice(b"\\}"),
-                '^' => out.extend_from_slice(b"\\U+005E"),
-                '\n' => out.extend_from_slice(b"\\P"),
-                character if character.is_control() => out.push(b' '),
-                character if character.is_ascii() || self.utf8 => {
-                    out.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes());
-                }
-                character => {
-                    for unit in character.encode_utf16(&mut [0; 2]) {
-                        out.extend_from_slice(format!("\\U+{unit:04X}").as_bytes());
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    /// `text` as the drawing writes a text: UTF-8 from DXF 2007 on, else what is not
-    /// ASCII in the drawing's code page, or where that has no byte for it (review
-    /// 2026-11-04 P3: it was always) as `\U+XXXX` for each of its UTF-16 units; a `%%`
-    /// that would be read as a special character is kept as written, and what would end
-    /// the line is a space.
-    fn text(&self, text: &str) -> Vec<u8> {
-        self.encoded(text, text.contains("%%"))
-    }
-
-    /// A name (of a layer) as the drawing writes it: as [`Self::text`], but a name has no
-    /// special characters, so `%%` is written as it is (review 2026-11-01 CD-102).
-    fn name(&self, name: &str) -> Vec<u8> {
-        self.encoded(name, false)
-    }
-
-    fn encoded(&self, text: &str, percent: bool) -> Vec<u8> {
-        let mut out = Vec::with_capacity(text.len());
-        for character in text.chars() {
-            match character {
-                '%' if percent => out.extend_from_slice(b"%%%"),
-                character if character.is_control() => out.push(b' '),
-                character if character.is_ascii() || self.utf8 => {
-                    out.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes());
-                }
-                character => match self.code_page.and_then(|page| page.encode(character)) {
-                    Some(bytes) => out.extend(bytes),
-                    // Beyond U+FFFF its two UTF-16 units, as a UTF-16 CAD writes it.
-                    None => {
-                        for unit in character.encode_utf16(&mut [0; 2]) {
-                            out.extend_from_slice(format!("\\U+{unit:04X}").as_bytes());
-                        }
-                    }
-                },
-            }
-        }
-        out
-    }
 }
 
 /// Byte ranges of the source and what replaces each.
@@ -2918,6 +2835,7 @@ fn pairs(source: &[u8]) -> Result<Vec<Pair>, EditedDxfError> {
         .iter()
         .position(|byte| *byte == b'\n')
         .map_or(source.len(), |at| end + at + 1);
+    let whole = source;
     let source = &source[..end];
     // A line from `start`: where it starts, where its content ends, and past its end.
     let line = |start: usize| {
@@ -2945,7 +2863,25 @@ fn pairs(source: &[u8]) -> Result<Vec<Pair>, EditedDxfError> {
             if source[code_start..code_end].trim_ascii().is_empty() {
                 break;
             }
-            return Err(DxfEditRefusal::Malformed.into());
+            // A record whose last value is empty, as a style's without a big font (`4`
+            // and an empty line): that line was taken for what follows the last line.
+            let empty = (whole.get(next..))
+                .and_then(|rest| rest.iter().position(|byte| *byte == b'\n'))
+                .filter(|&at| whole[next..next + at].trim_ascii().is_empty());
+            let Some(at) = empty else {
+                return Err(DxfEditRefusal::Malformed.into());
+            };
+            let code = std::str::from_utf8(source[code_start..code_end].trim_ascii())
+                .ok()
+                .and_then(|code| code.parse::<i32>().ok())
+                .ok_or(DxfEditRefusal::Malformed)?;
+            pairs.push(Pair {
+                code,
+                start: place(code_start)?,
+                value: [place(next)?, place(next)?],
+                end: place(next + at + 1)?,
+            });
+            break;
         }
         let (value_start, value_end, after) = line(next);
         let code = std::str::from_utf8(source[code_start..code_end].trim_ascii())

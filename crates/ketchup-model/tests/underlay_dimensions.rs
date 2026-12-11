@@ -13,6 +13,7 @@ use ketchup_model::underlay::drawn::AddedObject;
 use ketchup_model::underlay::edits::{UnderlayEdits, UnderlayObjectError};
 use ketchup_model::underlay::objects::ObjectDetail;
 use ketchup_model::underlay::read_dimension::ReadDimension as Redrawn;
+use ketchup_model::underlay::retext::TextFont;
 use ketchup_model::underlay::text::{TextHorizontal, TextVertical};
 use ketchup_model::underlay::{UnderlayId, UnderlayLines, plan_underlay};
 
@@ -469,6 +470,94 @@ fn a_dimension_of_a_drawing_is_read_in_its_style_and_edited_by_a_grip_one_undo_s
     assert_eq!(refused.unwrap_err(), UnderlayObjectError::InvalidDimension);
 }
 
+/// The dimension of [`DIMENSIONED`] in a DXF 2000 whose block draws its lines red at
+/// 0.50 mm and its text green.
+const DIMENSIONED_HEAVY: &str = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+0\nSECTION\n2\nBLOCKS\n\
+0\nBLOCK\n8\n0\n2\n*D1\n70\n1\n10\n0\n20\n0\n3\n*D1\n\
+0\nLINE\n8\ndims\n62\n1\n370\n50\n10\n0\n20\n-50\n11\n0\n21\n-1100\n\
+0\nLINE\n8\ndims\n62\n1\n370\n50\n10\n3500\n20\n-50\n11\n3500\n21\n-1100\n\
+0\nLINE\n8\ndims\n62\n1\n370\n50\n10\n0\n20\n-1000\n11\n3500\n21\n-1000\n\
+0\nTEXT\n8\ndims\n62\n3\n10\n1700\n20\n-950\n40\n125\n1\n3500\n\
+0\nENDBLK\n8\n0\n0\nENDSEC\n\
+0\nSECTION\n2\nENTITIES\n\
+0\nLINE\n5\n10\n8\nwalls\n10\n0\n20\n0\n11\n3500\n21\n0\n\
+0\nDIMENSION\n5\n40\n8\ndims\n2\n*D1\n10\n3500\n20\n-1000\n11\n1750\n21\n-900\n70\n32\n\
+13\n0\n23\n0\n14\n3500\n24\n0\n42\n3500\n\
+0\nENDSEC\n0\nEOF\n";
+
+type Color = Option<[u8; 3]>;
+
+/// The color and weight of each line and the color of each text that object `id` and
+/// all it placed draw.
+fn looks_under(lines: &UnderlayLines, id: u32) -> (Vec<(Color, u16)>, Vec<Color>) {
+    let objects = &lines.objects().objects;
+    let (mut drawn_lines, mut drawn_texts) = (Vec::new(), Vec::new());
+    for (own, object) in objects.iter().enumerate() {
+        let own = u32::try_from(own).unwrap();
+        if own != id && object.parent != Some(id) {
+            continue;
+        }
+        for part in &object.parts {
+            let layer = &lines.layers()[usize::try_from(part.layer).unwrap()];
+            let [start, end] =
+                [part.points.start, part.points.end].map(|at| usize::try_from(at).unwrap());
+            let mut polyline_start = 0;
+            for (&polyline_end, &style) in layer.polyline_ends().iter().zip(layer.polyline_styles())
+            {
+                if polyline_start >= start && polyline_end <= end {
+                    let style = lines.style(style);
+                    drawn_lines.push((style.color, style.weight_hmm));
+                }
+                polyline_start = polyline_end;
+            }
+            let texts = usize::try_from(part.texts.start).unwrap()
+                ..usize::try_from(part.texts.end).unwrap();
+            for text in &layer.texts()[texts] {
+                drawn_texts.push(lines.style(text.style).color);
+            }
+        }
+    }
+    (drawn_lines, drawn_texts)
+}
+
+/// A dimension of a drawing moved by a grip is drawn anew in the color and lineweight its
+/// block drew it in, not thin in the underlay's own color (Peťo #16414 k44410, bod 9:
+/// "po úprave kóty sa stenšila jej čiara", príloha 26341).
+#[test]
+fn a_dimension_moved_by_a_grip_keeps_its_color_and_lineweight() {
+    let (read, layers, dimension_id) = read_dimension_of(DIMENSIONED_HEAVY);
+    let (mut document, id) = document_of(&read, &layers);
+    let drawn = |document: &DocumentStore| {
+        let underlay = document.current().underlay(id).unwrap().clone();
+        (
+            read.clone().edited(&underlay.edits, &underlay.layers),
+            underlay.edits,
+        )
+    };
+    let red_heavy = (Some([255, 0, 0]), 50);
+    let green = Some([0, 255, 0]);
+    let (lines, edits) = drawn(&document);
+    let (as_read, texts) = looks_under(&lines, dimension_id);
+    assert_eq!(as_read, vec![red_heavy; 3], "as its block draws it");
+    assert_eq!(texts, vec![green]);
+
+    let dimension = lines.linear_dimension(&edits, dimension_id).unwrap();
+    let longer = dimension.with_grip_at(DimensionGrip::Second, [4200.0, 0.0]);
+    let batch = plan_underlay_dimension_edit(&document.current(), id, &lines, dimension_id, longer)
+        .unwrap();
+    document.apply_batch(&batch).unwrap();
+    let (lines, _) = drawn(&document);
+    let (moved, texts) = looks_under(&lines, dimension_id);
+    assert_eq!(
+        moved.len(),
+        5,
+        "two extension lines, the line and two ticks"
+    );
+    assert!(moved.iter().all(|look| *look == red_heavy), "{moved:?}");
+    assert_eq!(texts, vec![green]);
+}
+
 #[test]
 fn a_dimension_drawn_in_kecup_is_an_object_kept_in_the_document_as_format_130() {
     let (read, layers, _) = read_dimensioned();
@@ -662,6 +751,67 @@ fn assert_dimensions_read_again(lines: &UnderlayLines, new: &LinearDimension) {
     let again = lines.linear_dimension(&edits, old).unwrap();
     assert_eq!(again.text(), "4200");
     assert!((again.style.text_height_mm - 125.0).abs() < 1e-9);
+}
+
+/// A dimension of a drawing given a text instead of its value, ISO 3098 and its text below
+/// its line on the Dimension card is saved so, written so and read again so; once a grip
+/// changes what it measures, it shows its true length again (Peťo #16414 bod 9).
+#[test]
+fn a_dimension_given_a_text_and_a_font_is_written_so_and_a_grip_brings_back_its_length() {
+    let (read, layers, dimension_id) = read_dimension_of(DIMENSIONED_2000);
+    let (mut document, id) = document_of(&read, &layers);
+    let underlay = document.current().underlay(id).unwrap().clone();
+    let lines = read.clone().edited(&underlay.edits, &underlay.layers);
+    let mut given = (lines.linear_dimension(&underlay.edits, dimension_id)).unwrap();
+    given.text_override = "cca 3,5 m".into();
+    given.style.font = TextFont::Technical;
+    given.style.text_place = DimensionTextPlace::Below;
+    let batch =
+        plan_underlay_dimension_edit(&document.current(), id, &lines, dimension_id, given.clone())
+            .unwrap();
+    document.apply_batch(&batch).unwrap();
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    let lines = read.clone().edited(&edits, &underlay.layers);
+    assert_eq!(
+        texts_under(&lines, dimension_id),
+        vec!["cca 3,5 m".to_owned()]
+    );
+    let saved = persistence::save(&document.current());
+    assert_eq!(u16::from_le_bytes([saved[10], saved[11]]), 133, "its font");
+
+    let options = || DxfImportOptions::new(None);
+    let written = write_edited_dxf(DIMENSIONED_2000.as_bytes(), options(), &read, &edits)
+        .unwrap()
+        .dxf;
+    let text = trimmed(&written);
+    assert!(text.contains("1\ncca 3,5 m\n"), "{text}");
+    assert!(text.contains("7\nKECUP_ISO3098\n"), "{text}");
+    assert!(
+        text.contains("2\nKECUP_ISO3098\n"),
+        "its text style: {text}"
+    );
+    let again = read_dxf_underlay(&written, options()).unwrap().lines;
+    let found = (again.objects().objects.iter())
+        .position(|object| object.parent.is_none() && object.handle == 0x40)
+        .unwrap();
+    let read_again = again
+        .linear_dimension(&UnderlayEdits::default(), u32::try_from(found).unwrap())
+        .unwrap();
+    assert_eq!(read_again.text(), "cca 3,5 m");
+    assert_eq!(read_again.style.font, TextFont::Technical);
+    assert_eq!(read_again.style.text_place, DimensionTextPlace::Below);
+
+    // Its text moved along keeps what it was given; a grip changing the length does not.
+    let along = given.grip(DimensionGrip::Text);
+    let text_moved = given.with_grip_at(DimensionGrip::Text, [along[0] + 300.0, along[1]]);
+    assert_eq!(text_moved.text(), "cca 3,5 m");
+    let longer = given.with_grip_at(DimensionGrip::Second, [4200.0, 0.0]);
+    assert_eq!(longer.text(), "4200");
+    assert_eq!(longer.style.font, TextFont::Technical, "its font stays");
+    let mut named = given;
+    named.text_override = "<> mm".into();
+    let longer = named.with_grip_at(DimensionGrip::Second, [4200.0, 0.0]);
+    assert_eq!(longer.text(), "4200 mm", "one naming the value follows it");
 }
 
 #[test]

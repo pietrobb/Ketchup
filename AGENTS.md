@@ -106,11 +106,11 @@ reproduced failure that they catch, or explicit approval by the owner.
   `cargo clippy --locked --workspace --all-targets -- -D warnings` are the only other cargo
   commands. A test that starts external processes (workers, plugins) takes
   `crate::integration_support::file_turn()` first; the app harness `Shell` takes it itself.
-- Per step, run only the tests of the code you change and of its direct dependents, with the
-  canonical command and a filter (`-- <filter>`). The unfiltered suite and all
-  `scripts/check_*.py` run once at the end of a block of steps (e.g. B1–B5), and before an
-  installer build or a push. When the full suite fails, fix it and rerun only the failed tests
-  by filter; the next full run is at the end of the next block.
+- Per step, run no tests (owner 2026-12-11: development must be fast). A step only has to
+  compile: the canonical command with `--no-run`. A new test for the step is written, but it
+  runs with everything else at the end of the block. Tests run once, when all fixes of the block
+  are done: the unfiltered suite and all `scripts/check_*.py`, also before an installer build or
+  a push. When the full suite fails, fix it and rerun only the failed tests by filter.
 - Tests that need a large house or a document of its size (750-part `tiny-house.star`,
   1 855-part `house-project.star`, whole-house collisions and drawings) are named `large_house_*` and marked
   `#[ignore = "large-house: runs in full suite"]`, so per-step runs skip them. The end of a
@@ -140,9 +140,9 @@ reproduced failure that they catch, or explicit approval by the owner.
 
 ## 8. Definition of done
 
-1. A step: the filtered tests of the changed code without the large-house tests (§6),
-   `cargo clippy --locked --workspace --all-targets -- -D warnings` and
-   `cargo fmt --all -- --check` pass. A block of steps, an installer build or a push: also the
+1. A step: the code compiles (§6); commit it locally, do not push. A block of steps, an
+   installer build or a push: `cargo clippy --locked --workspace --all-targets -- -D warnings`,
+   `cargo fmt --all -- --check`, the
    unfiltered `cargo test --locked --workspace --all-targets`, the large-house tests
    (`-- --ignored large_house`) and all `scripts/check_*.py`. Push once per block, not per
    commit: a push sooner than CI finishes (~30 min) cancels the run before it. The hook

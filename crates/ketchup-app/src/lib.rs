@@ -144,6 +144,7 @@ mod face_offset_preview;
 mod keymap;
 pub mod language;
 mod length_input;
+use length_input::{parse_dimension, parse_distance_mm};
 pub mod live_bridge;
 mod mesh_conversion_ui;
 mod modal;
@@ -1035,6 +1036,7 @@ pub enum AppCommand {
     QuickDimensionIntoUnderlay,
     LeaderIntoUnderlay,
     HatchIntoUnderlay,
+    MatchProperties,
     ExportUnderlayDxf,
     ExportUnderlayDwg,
     PrintWindowToPdf,
@@ -2168,15 +2170,6 @@ const fn axis_plane_frame(axis: Axis) -> (Vec3, Vec3) {
         Axis::Y => (axis_direction(Axis::Z), axis_direction(Axis::X)),
         Axis::Z => (axis_direction(Axis::X), axis_direction(Axis::Y)),
     }
-}
-
-fn parse_distance_mm(input: &str, decimal: length_input::DecimalSeparator) -> Option<f64> {
-    length_input::parse_length_mm(input, decimal)
-}
-
-fn parse_dimension(input: &str, decimal: length_input::DecimalSeparator) -> Option<Dimension> {
-    let millimetres = parse_distance_mm(input, decimal)?;
-    Dimension::new(input.trim().to_owned(), millimetres).ok()
 }
 
 #[cfg(test)]

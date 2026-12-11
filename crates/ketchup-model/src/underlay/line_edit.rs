@@ -5,8 +5,10 @@
 
 use super::drawn::{AddedObject, DrawnShape, stretch, then};
 use super::edits::{UnderlayEdits, UnderlayObjectError, current_read, top_level, with_edits};
+use super::hatch_pattern::HatchPattern;
 use super::object_query::ObjectIndex;
 use super::objects::{ObjectDetail, UnderlayObject};
+use super::rehatch::follow_boundary;
 use super::{Underlay, UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
 use crate::tolerance::ROUNDING;
@@ -52,13 +54,16 @@ const NOT_CUTTING_KINDS: [&str; 5] = ["HATCH", "MPOLYGON", "SOLID", "TRACE", "DI
 const END: f64 = ROUNDING;
 
 /// One batch, so one Undo step, that trims, extends or offsets the straight line
-/// `object_id` of the drawing of underlay `id`, whose lines as drawn now are `lines`.
+/// `object_id` of the drawing of underlay `id`, whose lines as drawn now are `lines`. A
+/// moved corner or side of a closed polyline takes the hatches it bounds along, those in a
+/// pattern of `known` or of their file.
 pub fn plan_underlay_line_edit(
     snapshot: &Snapshot,
     id: UnderlayId,
     lines: &UnderlayLines,
     object_id: u32,
     edit: LineEdit,
+    known: &[HatchPattern],
 ) -> Result<CommandBatch, UnderlayObjectError> {
     let underlay = snapshot
         .underlay(id)
@@ -70,7 +75,7 @@ pub fn plan_underlay_line_edit(
     let object = top_level(objects, object_id)?;
     let index = ObjectIndex::new(lines);
     if let LineEdit::MoveCorner { .. } | LineEdit::MoveSide { .. } = edit {
-        return move_corners(underlay, &index, object, object_id, edit);
+        return move_corners(underlay, lines, &index, object, object_id, edit, known);
     }
     let [a, b] = match index.own_polylines(object_id).as_slice() {
         [[a, b]] => [*a, *b],
@@ -200,7 +205,7 @@ pub fn plan_underlay_line_edit(
             reshape(&mut edits, line(ends)?);
         }
         LineEdit::MoveCorner { .. } | LineEdit::MoveSide { .. } => {
-            return move_corners(underlay, &index, object, object_id, edit);
+            return move_corners(underlay, lines, &index, object, object_id, edit, known);
         }
     }
     Ok(with_edits(underlay, edits))
@@ -208,13 +213,16 @@ pub fn plan_underlay_line_edit(
 
 /// Moves a corner or a side of the polyline `object`, of id `object_id`: one drawn in
 /// Kečup, or one of the drawing whose points are its corners ([`ObjectDetail::Corners`]),
-/// read or copied. It keeps its id, layer and its other corners.
+/// read or copied. It keeps its id, layer and its other corners; a closed one takes the
+/// hatches it bounds along.
 fn move_corners(
     underlay: &Underlay,
+    lines: &UnderlayLines,
     index: &ObjectIndex<'_>,
     object: &UnderlayObject,
     object_id: u32,
     edit: LineEdit,
+    known: &[HatchPattern],
 ) -> Result<CommandBatch, UnderlayObjectError> {
     let mut edits = underlay.edits.clone();
     let added = object
@@ -225,7 +233,12 @@ fn move_corners(
         ..
     }) = added
     {
+        let before = points_mm.clone();
         move_points(points_mm, *closed, object_id, edit)?;
+        if *closed {
+            let after = points_mm.clone();
+            follow_boundary(&mut edits, lines, &before, &after, known);
+        }
         return Ok(with_edits(underlay, edits));
     }
     // A polyline of the drawing: its corners are the points it draws, the first repeated
@@ -238,9 +251,11 @@ fn move_corners(
         return Err(not_one());
     };
     let closed = run.len() >= 4 && run.first() == run.last();
-    let mut corners = run[..run.len() - usize::from(closed)].to_vec();
+    let before = run[..run.len() - usize::from(closed)].to_vec();
+    let mut corners = before.clone();
     move_points(&mut corners, closed, object_id, edit)?;
     if closed {
+        follow_boundary(&mut edits, lines, &before, &corners, known);
         corners.push(corners[0]);
     }
     let of = match object.added_by {

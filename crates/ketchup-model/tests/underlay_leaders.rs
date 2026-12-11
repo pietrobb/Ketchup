@@ -104,7 +104,9 @@ fn a_leader_without_two_points_apart_sizes_or_letters_is_not_valid() {
     assert!(!with(|leader| leader.mark_size_mm = 0.0));
     assert!(!with(|leader| leader.text_height_mm = f64::INFINITY));
     assert!(!with(|leader| leader.text = " \n ".into()));
-    assert!(!with(|leader| leader.text = "a\tb".into()));
+    assert!(!with(|leader| leader.text = "a\u{7}b".into()));
+    // A tab is kept: DWG writes it as ^I.
+    assert!(with(|leader| leader.text = "a\tb".into()));
 }
 
 /// One wall line on layer `walls`, as AutoCAD 2000 writes it.

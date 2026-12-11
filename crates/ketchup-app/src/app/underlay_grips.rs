@@ -94,6 +94,13 @@ pub(crate) enum UnderlayGrip {
         ring: usize,
         index: usize,
     },
+    /// The middle of side `index`, from corner `index` to the next, of ring `ring` of a
+    /// hatch's boundary (Peťo 2026-12-11, bod 11): it moves that side.
+    HatchSide {
+        at: [f64; 2],
+        ring: usize,
+        index: usize,
+    },
 }
 
 impl UnderlayGrip {
@@ -109,22 +116,41 @@ impl UnderlayGrip {
             | Self::Radial { at, .. }
             | Self::Elevation { at, .. }
             | Self::Leader { at, .. }
-            | Self::HatchCorner { at, .. } => at,
+            | Self::HatchCorner { at, .. }
+            | Self::HatchSide { at, .. } => at,
         }
     }
 }
 
-/// The corners of every ring of the boundary of `hatch`.
+/// Where a distance typed for `grip` is measured from: a point on a circle from its
+/// centre, any other from where the grip is.
+fn grip_origin(grip: UnderlayGrip) -> [f64; 2] {
+    match grip {
+        UnderlayGrip::Radius { center, .. } => center,
+        grip => grip.at(),
+    }
+}
+
+/// The corners and the middles of the sides of every ring of the boundary of `hatch`.
 fn hatch_grips(hatch: &Hatch) -> Vec<UnderlayGrip> {
-    (hatch.rings_mm.iter().enumerate())
-        .flat_map(|(ring, points)| {
-            (points.iter().enumerate()).map(move |(index, at)| UnderlayGrip::HatchCorner {
-                at: *at,
+    let corners = (hatch.rings_mm.iter().enumerate()).flat_map(|(ring, points)| {
+        (points.iter().enumerate()).map(move |(index, at)| UnderlayGrip::HatchCorner {
+            at: *at,
+            ring,
+            index,
+        })
+    });
+    let sides = (hatch.rings_mm.iter().enumerate()).flat_map(|(ring, points)| {
+        (0..points.len()).map(move |index| {
+            let [a, b] = [points[index], points[(index + 1) % points.len()]];
+            UnderlayGrip::HatchSide {
+                at: [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0],
                 ring,
                 index,
-            })
+            }
         })
-        .collect()
+    });
+    corners.chain(sides).collect()
 }
 
 /// The corners and the middles of the sides of the polyline through `points`, as drawn in
@@ -186,6 +212,9 @@ pub(crate) struct UnderlayGripDrag {
     pub(crate) grip: UnderlayGrip,
     pub(crate) start: Pos2,
     pub(crate) cursor: Pos2,
+    /// Taken up by a click rather than held: it follows the pointer until the next click
+    /// puts it down (Peťo #16414 bod 5).
+    pub(crate) taken: bool,
 }
 
 impl KetchupApp {
@@ -245,8 +274,7 @@ impl KetchupApp {
             // A pattern of the drawing Kečup cannot draw anew would be lost by a moved
             // corner: no grips until its .PAT file is loaded.
             let (_, _, hatch, read_name) = self.picked_underlay_hatch()?;
-            return read_name
-                .is_none()
+            return (read_name.is_none() || hatch.pattern.is_some())
                 .then(|| (id, object, hatch_grips(&hatch)));
         }
         if let Some((points, closed)) = drawn_polyline(underlay, found.added_by)
@@ -312,7 +340,29 @@ impl KetchupApp {
                 grip,
                 start: pointer,
                 cursor: pointer,
+                taken: false,
             })
+    }
+
+    /// Whether a grip was taken up by a click and waits for the click that puts it down.
+    pub(crate) fn underlay_grip_taken(&self) -> bool {
+        (self.gesture.drag.get::<UnderlayGripDrag>()).is_some_and(|drag| drag.taken)
+    }
+
+    /// A grip taken up by a click follows the pointer, no button held.
+    pub(crate) fn follow_taken_underlay_grip(&mut self, pointer: Pos2) {
+        if self.underlay_grip_taken() {
+            self.follow_select_drag(pointer);
+        }
+    }
+
+    /// How far, in millimetres of the document, the dragged grip has gone from where it
+    /// was, a point on a circle from its centre: what a distance typed then gives it.
+    pub(crate) fn underlay_grip_travel_mm(&self) -> Option<f64> {
+        let drag = self.gesture.drag.get::<UnderlayGripDrag>()?;
+        let (found, pointer) = self.underlay_grip_target(drag, self.camera.viewport_rect?)?;
+        let from = found.to_document(grip_origin(drag.grip));
+        Some((pointer[0] - from[0]).hypot(pointer[1] - from[1]))
     }
 
     /// Takes up the grip `grip` a press of Select was on, unless the press picked the whole
@@ -369,9 +419,15 @@ impl KetchupApp {
 
     /// Lets go of a dragged grip: the end goes, or the line moves, to the point under the
     /// pointer.
-    fn finish_underlay_grip_drag(&mut self, drag: UnderlayGripDrag, rect: Rect) {
-        // A click on a grip, not a drag, changes nothing.
+    fn finish_underlay_grip_drag(&mut self, mut drag: UnderlayGripDrag, rect: Rect) {
+        // A click on a grip, not a drag, takes it up; a click where it was taken puts it
+        // back unchanged (Peťo #16414 bod 5).
         if drag.start.distance(drag.cursor) < GRIP_HALF_SIDE {
+            if !drag.taken {
+                drag.taken = true;
+                self.gesture.drag.open(drag);
+                self.digest = self.catalog.text("digest-underlay-grip-taken");
+            }
             return;
         }
         if let Some((found, point)) = self.underlay_grip_target(&drag, rect) {
@@ -410,10 +466,7 @@ impl KetchupApp {
             .viewport_rect
             .and_then(|rect| self.underlay_grip_target(&drag, rect));
         let placed = target.and_then(|(found, pointer)| {
-            let from = found.to_document(match drag.grip {
-                UnderlayGrip::Radius { center, .. } => center,
-                grip => grip.at(),
-            });
+            let from = found.to_document(grip_origin(drag.grip));
             let way = [pointer[0] - from[0], pointer[1] - from[1]];
             let shown = way[0].hypot(way[1]);
             (shown >= 0.01 && distance_mm.abs() >= 0.01).then(|| {
@@ -496,32 +549,43 @@ impl KetchupApp {
                 self.selection.pick_underlay_object(drag.object, true);
                 self.digest = digest;
             }
-            UnderlayGrip::HatchCorner { ring, index, .. } => {
-                self.move_hatch_corner(drag, ring, index, found.to_local(point));
+            UnderlayGrip::HatchCorner { ring, index, at } => {
+                let to = found.to_local(point);
+                self.move_hatch_corners(drag, ring, &[index], [to[0] - at[0], to[1] - at[1]]);
+            }
+            UnderlayGrip::HatchSide { ring, index, at } => {
+                let to = found.to_local(point);
+                let by = [to[0] - at[0], to[1] - at[1]];
+                self.move_hatch_corners(drag, ring, &[index, index + 1], by);
             }
         }
     }
 
-    /// Corner `index` of ring `ring` of the hatch of `drag` taken to `to_mm`, of its lines:
-    /// the hatch drawn anew in its pattern, one Undo step. It stays picked; the status line
-    /// keeps what was done or the reason.
-    fn move_hatch_corner(
+    /// Corners `indices` of ring `ring` of the hatch of `drag`, the last one past its end
+    /// being its first, moved by `by_mm`, of its lines: the hatch drawn anew in its pattern,
+    /// one Undo step. It stays picked; the status line keeps what was done or the reason.
+    fn move_hatch_corners(
         &mut self,
         drag: UnderlayGripDrag,
         ring: usize,
-        index: usize,
-        to_mm: [f64; 2],
+        indices: &[usize],
+        by_mm: [f64; 2],
     ) {
         let picked = self
             .picked_underlay_hatch()
-            .filter(|(underlay, object, _, read)| {
-                *underlay == drag.underlay && *object == drag.object && read.is_none()
+            .filter(|(underlay, object, hatch, read)| {
+                *underlay == drag.underlay
+                    && *object == drag.object
+                    && (read.is_none() || hatch.pattern.is_some())
             });
         if let Some((_, _, mut hatch, _)) = picked
-            && let Some(corner) =
-                (hatch.rings_mm.get_mut(ring)).and_then(|ring| ring.get_mut(index))
+            && let Some(points) = hatch.rings_mm.get_mut(ring)
         {
-            *corner = to_mm;
+            let count = points.len();
+            for index in indices {
+                let corner = &mut points[index % count];
+                *corner = [corner[0] + by_mm[0], corner[1] + by_mm[1]];
+            }
             self.rehatch_underlay_object(drag.underlay, drag.object, hatch);
         }
         let digest = std::mem::take(&mut self.digest);
@@ -617,16 +681,52 @@ impl KetchupApp {
         }
     }
 
+    /// While the whole object is moved by its middle grip (Peťo #16414 bod 5): where it was,
+    /// faded to a ghost, and where it goes, in `stroke`.
+    fn paint_moved_object_ghost(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        (underlay, object): (UnderlayId, u32),
+        drag: &UnderlayGripDrag,
+        stroke: Stroke,
+    ) {
+        let snapshot = self.document.current();
+        let Some(found) = snapshot.underlay(underlay) else {
+            return;
+        };
+        let Some(lines) = self.cached_underlay_lines(found) else {
+            return;
+        };
+        let backdrop = self.palette().viewport_inner;
+        let fade = Stroke::new(
+            4.0_f32,
+            Color32::from_rgba_unmultiplied(backdrop.r(), backdrop.g(), backdrop.b(), 170),
+        );
+        let shift = drag.cursor - drag.start;
+        for polyline in ObjectIndex::new(&lines).own_polylines(object) {
+            let on_screen = (polyline.iter())
+                .filter_map(|at| self.underlay_point_on_screen(underlay, *at, rect))
+                .collect::<Vec<_>>();
+            painter.add(egui::Shape::line(on_screen.clone(), fade));
+            let moved = on_screen.into_iter().map(|at| at + shift).collect();
+            painter.add(egui::Shape::line(moved, stroke));
+        }
+    }
+
     /// Draws the grips of the picked object as green squares, and the line a dragged grip
     /// would leave.
     pub(crate) fn paint_underlay_grips(&self, painter: &egui::Painter, rect: Rect) {
-        let Some((underlay, _, grips)) = self.underlay_grips() else {
+        let Some((underlay, object, grips)) = self.underlay_grips() else {
             return;
         };
         let painter = painter.with_clip_rect(rect);
         let green = Color32::from_rgb(40, 190, 70);
         if let Some(drag) = self.gesture.drag.get::<UnderlayGripDrag>() {
             let stroke = Stroke::new(1.5_f32, green);
+            if matches!(drag.grip, UnderlayGrip::Middle(_)) {
+                self.paint_moved_object_ghost(&painter, rect, (underlay, object), drag, stroke);
+            }
             match drag.grip {
                 UnderlayGrip::End(end) => {
                     for other in grips.iter().filter_map(|grip| match grip {
@@ -688,8 +788,10 @@ impl KetchupApp {
                     }
                     painter.add(egui::Shape::line(corners, stroke));
                 }
-                UnderlayGrip::HatchCorner { ring, index, .. } => {
-                    // The ring the corner is of, closed, with that corner where it goes.
+                UnderlayGrip::HatchCorner { ring, index, .. }
+                | UnderlayGrip::HatchSide { ring, index, .. } => {
+                    // The ring the grip is of, closed, with the corners it moves where they
+                    // go.
                     let mut corners = grips
                         .iter()
                         .filter_map(|grip| match *grip {
@@ -699,8 +801,15 @@ impl KetchupApp {
                             _ => None,
                         })
                         .collect::<Vec<_>>();
-                    if let Some(point) = corners.get_mut(index) {
-                        *point += drag.cursor - drag.start;
+                    let count = corners.len().max(1);
+                    let moved = match drag.grip {
+                        UnderlayGrip::HatchSide { .. } => vec![index, (index + 1) % count],
+                        _ => vec![index],
+                    };
+                    for corner in moved {
+                        if let Some(point) = corners.get_mut(corner) {
+                            *point += drag.cursor - drag.start;
+                        }
                     }
                     if let Some(&first) = corners.first() {
                         corners.push(first);

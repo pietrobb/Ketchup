@@ -6,6 +6,7 @@
 use crate::*;
 use ketchup_model::underlay::object_query::ObjectIndex;
 use ketchup_model::underlay::{Underlay, UnderlayId};
+use std::cell::RefCell;
 
 /// The most points the preselected objects are drawn with in one frame.
 const MAX_PRESELECTED_POINTS: usize = 100_000;
@@ -118,6 +119,7 @@ impl KetchupApp {
             Color32::from_rgba_unmultiplied(20, 100, 210, 110)
         };
         let stroke = Stroke::new(4.0_f32, color);
+        let shade = color.gamma_multiply(0.35);
         let painter = painter.with_clip_rect(rect);
         let mut budget = MAX_PRESELECTED_POINTS;
         for (id, objects) in preselected {
@@ -133,19 +135,31 @@ impl KetchupApp {
                 None => Self::underlay_layer_shown(&snapshot, underlay, layer),
             };
             let placement = underlay.world_transform();
+            let on_screen = |[x, y]: &[f64; 2]| {
+                self.project(
+                    transform_model_point(placement, Vec3::new(*x, *y, 0.0)),
+                    rect,
+                )
+            };
             for object in objects {
-                for run in index.outlines(object, shown, crate::renderer::underlay::text::cells) {
+                // A text is shaded behind, not framed letter by letter (Peťo bod 10).
+                let backdrops = RefCell::new(Vec::new());
+                let runs = index.outlines(object, shown, |text| {
+                    backdrops
+                        .borrow_mut()
+                        .extend(crate::renderer::underlay::text::backdrop(text));
+                    Vec::new()
+                });
+                for backdrop in backdrops.into_inner() {
+                    let points = backdrop.iter().map(on_screen).collect();
+                    painter.add(egui::Shape::convex_polygon(points, shade, Stroke::NONE));
+                }
+                for run in runs {
                     if run.len() > budget {
                         return;
                     }
                     budget -= run.len();
-                    let points = run
-                        .iter()
-                        .map(|[x, y]| {
-                            let world = transform_model_point(placement, Vec3::new(*x, *y, 0.0));
-                            self.project(world, rect)
-                        })
-                        .collect::<Vec<_>>();
+                    let points = run.iter().map(on_screen).collect::<Vec<_>>();
                     painter.add(egui::Shape::line(points, stroke));
                 }
             }

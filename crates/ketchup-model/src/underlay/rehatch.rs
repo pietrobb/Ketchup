@@ -10,8 +10,8 @@ use super::hatch_pattern::{HatchPattern, MAX_DRAWN_DASHES, PatternError, pattern
 use super::objects::{Affine, ObjectDetail, UnderlayObject, apply};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError, index};
 use crate::document::{CommandBatch, Snapshot};
-use crate::tolerance::NEGLIGIBLE;
-use ketchup_geometry::linalg::cross2;
+use crate::tolerance::{NEGLIGIBLE, same_coordinate_mm};
+use ketchup_geometry::linalg::{cross2, dot2, sub2};
 
 /// The pattern name a drawing gives a solid fill.
 pub const SOLID: &str = "SOLID";
@@ -107,6 +107,7 @@ impl Hatch {
             pattern: self.pattern_name().to_owned(),
             solid: self.pattern.is_none(),
             rings: self.rings_mm.clone(),
+            read: None,
         }
     }
 }
@@ -137,8 +138,9 @@ pub fn is_hatch(object: &UnderlayObject) -> bool {
 
 /// What hatch object `object_id` of `lines`, the lines of an underlay drawn with `edits`,
 /// is now: as kept in `edits`, or else its boundary, solid or drawn in the one of `known`
-/// its pattern is named as, at scale 1 and angle 0; `None` for an object that is no
-/// hatch. A pattern of the drawing none of `known` is named as is left `None`, solid.
+/// its pattern is named as, at scale 1 and angle 0, else in the pattern its file defines at
+/// the scale and angle read; `None` for an object that is no hatch. A pattern neither
+/// known nor defined is left `None`, solid.
 #[must_use]
 pub fn hatch_of(
     lines: &UnderlayLines,
@@ -150,7 +152,13 @@ pub fn hatch_of(
         return Some(hatch.clone());
     }
     let object = lines.objects().objects.get(index(object_id))?;
-    let ObjectDetail::Hatch { pattern, rings, .. } = &object.detail else {
+    let ObjectDetail::Hatch {
+        pattern,
+        rings,
+        read,
+        ..
+    } = &object.detail
+    else {
         return None;
     };
     let mut hatch = Hatch::solid(rings.clone());
@@ -158,6 +166,20 @@ pub fn hatch_of(
         .iter()
         .find(|known| known.name.eq_ignore_ascii_case(pattern))
         .cloned();
+    // A pattern the file defines is drawn as the file draws it, at its scale and angle
+    // (Peťo 2026-12-11, bod 11).
+    if let (None, Some(read)) = (&hatch.pattern, read) {
+        let own = HatchPattern {
+            name: pattern.clone(),
+            description: String::new(),
+            lines: read.unit_lines(),
+        };
+        if own.is_valid() {
+            hatch.pattern = Some(own);
+            hatch.scale = read.scale;
+            hatch.angle_deg = read.angle_deg;
+        }
+    }
     Some(hatch)
 }
 
@@ -191,13 +213,16 @@ pub fn plan_underlay_hatch_edit(
 
 /// One batch, so one Undo step, that draws `hatch` as a new HATCH on the layer named
 /// `layer` of the drawing of underlay `id`, whose lines as drawn now are `lines`: its
-/// rings, and its pattern, scale and angle unless it is solid.
+/// rings, and its pattern, scale and angle unless it is solid. `outlined`, each ring is
+/// drawn there too as a closed polyline the hatch then follows (Peťo 2026-12-11, bod 11:
+/// an area drawn in the model has no lines in the drawing).
 pub fn plan_underlay_hatch_drawing(
     snapshot: &Snapshot,
     id: UnderlayId,
     lines: &UnderlayLines,
     layer: &str,
     hatch: Hatch,
+    outlined: bool,
 ) -> Result<CommandBatch, UnderlayObjectError> {
     let underlay = snapshot
         .underlay(id)
@@ -209,9 +234,21 @@ pub fn plan_underlay_hatch_drawing(
         return Err(UnderlayObjectError::InvalidHatch);
     }
     hatch.dashes().map_err(UnderlayObjectError::HatchTooDense)?;
-    // The object it adds comes after those drawn now, of ids a drawing keeps in a u32.
-    let added = u32::try_from(lines.objects().objects.len()).unwrap_or(u32::MAX);
     let mut edits = underlay.edits.clone();
+    let outlines = outlined.then_some(&hatch.rings_mm).into_iter().flatten();
+    for ring in outlines {
+        edits.added.push(AddedObject::Drawn {
+            layer: layer.to_owned(),
+            shape: DrawnShape::Polyline {
+                points_mm: ring.clone(),
+                closed: true,
+            },
+        });
+    }
+    // The hatch comes after those drawn now and its outlines, of ids a drawing keeps in a
+    // u32.
+    let outline_count = if outlined { hatch.rings_mm.len() } else { 0 };
+    let added = u32::try_from(lines.objects().objects.len() + outline_count).unwrap_or(u32::MAX);
     edits.added.push(AddedObject::Drawn {
         layer: layer.to_owned(),
         shape: DrawnShape::Hatch {
@@ -222,6 +259,77 @@ pub fn plan_underlay_hatch_drawing(
         edits.rehatched_objects.insert(added, hatch);
     }
     Ok(with_edits(underlay, edits))
+}
+
+/// Keeps in `edits` each hatch of `lines` with a ring through all the corners `before`, in
+/// any order, with those corners where `after` has them (Peťo 2026-12-11, bod 11: a hatch
+/// follows the polyline around it). Its other points on a side go along that side; those
+/// off the polyline, where another shape cuts into the area, stay (capability review run
+/// 1533: a footing crossing the side). A hatch whose pattern Kečup cannot draw anew, of none
+/// of `known` nor defined by its file, stays as it is.
+pub(super) fn follow_boundary(
+    edits: &mut UnderlayEdits,
+    lines: &UnderlayLines,
+    before: &[[f64; 2]],
+    after: &[[f64; 2]],
+    known: &[HatchPattern],
+) {
+    let same =
+        |p: [f64; 2], q: [f64; 2]| same_coordinate_mm(p[0], q[0]) && same_coordinate_mm(p[1], q[1]);
+    let corner = |point: [f64; 2]| before.iter().position(|at| same(*at, point));
+    // A point on a side of `before` goes along it, at the same fraction of the side.
+    let along_side = |point: [f64; 2]| {
+        (0..before.len()).find_map(|side| {
+            let next = (side + 1) % before.len();
+            let (from, to) = (before[side], before[next]);
+            let way = sub2(to, from);
+            let length2 = dot2(way, way);
+            if length2 == 0.0 {
+                return None;
+            }
+            let t = dot2(sub2(point, from), way) / length2;
+            let foot = [from[0] + t * way[0], from[1] + t * way[1]];
+            if !(0.0..=1.0).contains(&t) || !same(foot, point) {
+                return None;
+            }
+            let (from, to) = (after[side], after[next]);
+            Some([
+                from[0] + t * (to[0] - from[0]),
+                from[1] + t * (to[1] - from[1]),
+            ])
+        })
+    };
+    for (object, id) in lines.objects().objects.iter().zip(0_u32..) {
+        if object.removed || object.parent.is_some() || !is_hatch(object) {
+            continue;
+        }
+        let Some(mut hatch) = hatch_of(lines, edits, id, known) else {
+            continue;
+        };
+        let undrawable = matches!(
+            &object.detail,
+            ObjectDetail::Hatch { pattern, solid: false, .. } if hatch.pattern.is_none() && pattern != SOLID
+        );
+        let mut followed = false;
+        for ring in &mut hatch.rings_mm {
+            if !before
+                .iter()
+                .all(|at| ring.iter().any(|point| same(*at, *point)))
+            {
+                continue;
+            }
+            for point in ring.iter_mut() {
+                *point = match corner(*point) {
+                    Some(corner) => after[corner],
+                    None => along_side(*point).unwrap_or(*point),
+                };
+            }
+            followed = true;
+        }
+        if followed && !undrawable && hatch.is_valid() {
+            edits.rehatched_objects.insert(id, hatch);
+        }
+    }
 }
 
 /// Whether every hatch change of `edits` is one a drawing can hold.

@@ -131,6 +131,10 @@ pub(super) fn claim(
                 .get_mut(counts[3])
                 .map(|fill| std::mem::take(&mut fill.outline))
                 .unwrap_or_default(),
+            read: output
+                .fills
+                .get_mut(counts[3])
+                .and_then(|fill| fill.read.take()),
         },
         "LWPOLYLINE"
             if corners_are_points(

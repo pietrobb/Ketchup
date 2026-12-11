@@ -263,6 +263,39 @@ fn a_block_attribute_is_chosen_and_changed_on_the_text_card() {
     assert_eq!((still, now.text.as_str()), (miesto, "Kosice"));
 }
 
+/// Peťo bod 10 (príloha 26342): a long text scrolls in its field, so Apply stays in the
+/// window and applies it.
+#[test]
+fn a_long_text_keeps_apply_in_the_window() {
+    let mut harness = shell_of(imported_alone_with(LABEL));
+    let label = Vec3::new(130.0, 64.0, 0.0);
+    click(&mut harness, label);
+    click(&mut harness, label);
+    settle(&mut harness);
+    let long = (1..=80)
+        .map(|line| format!("Riadok legendy {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    harness
+        .state_mut()
+        .dock
+        .text_draft
+        .as_mut()
+        .unwrap()
+        .edit
+        .text = long.clone();
+    settle(&mut harness);
+    let apply = harness.state().catalog.text("text-card-apply");
+    let button = harness.get_by_role_and_label(Role::Button, &apply).rect();
+    assert!(button.max.y < 1000.0, "Apply at {button:?}");
+    let undo = harness.state().undo_step_count();
+    harness.get_by_role_and_label(Role::Button, &apply).click();
+    settle(&mut harness);
+    assert_eq!(harness.state().undo_step_count(), undo + 1);
+    let (_, _, now) = harness.state().picked_underlay_text().unwrap();
+    assert_eq!(now.text, long);
+}
+
 /// The label as drawn now: its face and the cells of its letters.
 fn drawn_label(harness: &Harness<'_, KetchupApp>) -> (TextFace, Vec<[[f64; 2]; 4]>) {
     let state = harness.state();

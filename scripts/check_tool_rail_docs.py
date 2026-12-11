@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail when the documented tool rail no longer matches the window.
 
-The rail order lives in `TOOLS` in crates/ketchup-app/src/app/drawing.rs and each
+The rail order lives in `TOOLS` in crates/ketchup-app/src/app/tool_rail.rs and each
 tool's shortcut in `KEYMAP` in crates/ketchup-app/src/keymap.rs. The numbered
 "Order (tooltip / shortcut)" list in docs/design/README.md describes the same rail;
 this check compares the shortcut of every documented entry with the code, in order,
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-RAIL = "crates/ketchup-app/src/app/drawing.rs"
+RAIL = "crates/ketchup-app/src/app/tool_rail.rs"
 KEYMAP = "crates/ketchup-app/src/keymap.rs"
 DOC = "docs/design/README.md"
 
@@ -31,7 +31,8 @@ def code_shortcuts(root: Path = ROOT) -> list[str]:
     if block is None:
         raise SystemExit(f"{RAIL}: no TOOLS array")
     keys = dict(BINDING.findall((root / KEYMAP).read_text(encoding="utf-8")))
-    return [keys.get(command, f"<{command} has no shortcut>") for command in TOOL.findall(block.group(1))]
+    # A rail tool without a single-key shortcut is documented as "— none".
+    return [keys.get(command, "none") for command in TOOL.findall(block.group(1))]
 
 
 def documented_shortcuts(root: Path = ROOT) -> list[str]:

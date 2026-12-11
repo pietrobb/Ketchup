@@ -25,6 +25,7 @@ use crate::underlay::fill::sweep_crossings;
 use crate::underlay::hatch_pattern::{
     PatternError, PatternLine, pattern_pieces, standard_patterns,
 };
+use crate::underlay::objects::ReadPattern;
 use crate::underlay::{arc_chord_step, push_segment};
 use ketchup_geometry::linalg::cross2;
 use std::collections::HashMap;
@@ -42,6 +43,9 @@ pub(super) struct OrderedFill {
     pub(super) pattern: Vec<[[f64; 2]; 2]>,
     /// The rings that bound its area, painted or not, until its object takes them.
     pub(super) outline: Vec<Vec<[f64; 2]>>,
+    /// The pattern lines the record defines and the scale and angle they were laid at,
+    /// until its object takes them.
+    pub(super) read: Option<ReadPattern>,
 }
 
 /// The groups of a HATCH an underlay reads: its boundary, style, pattern and gradient.
@@ -71,6 +75,7 @@ pub(super) fn read_hatch(
         rings: Vec::new(),
         pattern: Vec::new(),
         outline: Vec::new(),
+        read: None,
     };
     let scale = units.millimetres_per_unit();
     let drawn = match hatch_rings(record, units, &fill.layer, diagnostics) {
@@ -83,6 +88,14 @@ pub(super) fn read_hatch(
                 .iter()
                 .map(|ring| ring.iter().copied().map(flip).collect())
                 .collect();
+            fill.read = match defined_pattern(record, scale, mirrored) {
+                Ok(read) => read,
+                Err(error) if error.ends_reading() => return Err(error),
+                Err(error) => {
+                    skip_hatch(&fill, &LeftOut::Unreadable(error), bounds, diagnostics)?;
+                    return Ok(None);
+                }
+            };
             match fill_rings(record, rings, scale, diagnostics) {
                 Ok(drawn) => drawn
                     .map(|(mut rings, mut pattern)| {
@@ -773,6 +786,47 @@ pub(super) fn bspline_points(
         }
     }
     Ok(points)
+}
+
+/// The pattern the hatch `record` defines with lines of its own, in millimetres, mirrored
+/// as the drawing mirrors the hatch; none for a solid fill or a record that defines no
+/// lines or none it can read (Peťo 2026-12-11, bod 11).
+fn defined_pattern(
+    record: &[DxfPair<'_>],
+    scale: f64,
+    mirrored: bool,
+) -> Result<Option<ReadPattern>, DxfImportError> {
+    if parse_optional_i64(record, 70)? == Some(1) {
+        return Ok(None);
+    }
+    let trailing = polygon_trailing_record(record)?;
+    if !trailing.iter().any(|pair| pair.code == 53) {
+        return Ok(None);
+    }
+    // Lines it cannot draw leave the hatch out in `fill_rings`, which reports why.
+    let Some(mut lines) = pattern_lines(record, scale)?.ok() else {
+        return Ok(None);
+    };
+    let (Some(mut angle_deg), Some(factor)) = (
+        parse_optional_number(trailing, 52)?,
+        parse_optional_number(trailing, 41)?,
+    ) else {
+        return Ok(None);
+    };
+    if mirrored {
+        let flip = |[x, y]: [f64; 2]| [0.0 - x, y];
+        for line in &mut lines {
+            line.angle_deg = 180.0 - line.angle_deg;
+            line.base_mm = flip(line.base_mm);
+            line.offset_mm = flip(line.offset_mm);
+        }
+        angle_deg = 180.0 - angle_deg;
+    }
+    Ok(Some(ReadPattern {
+        lines,
+        scale: factor,
+        angle_deg,
+    }))
 }
 
 /// The pattern lines of the hatch `record`, in millimetres: those it carries, or of the

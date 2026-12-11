@@ -135,6 +135,66 @@ fn a_client_changes_a_text_and_a_leaders_text_in_one_undo_step_each() {
     assert_eq!(app.canonical_digest(), digest);
 }
 
+/// Peťo k44420: a client sets every text of the drawing in ISO 3098 at once, one Undo step,
+/// a leader drawn before too; with a text's own values it is refused.
+#[test]
+fn a_client_sets_every_text_of_a_drawing_in_one_font_in_one_undo_step() {
+    let (mut app, mut bridge, _) = imported(DRAWING);
+    call(
+        &mut bridge,
+        &mut app,
+        "drawing_leader",
+        json!({"layer": "dims", "points_mm": [[0, 0]], "at_mm": [300, 200], "text": "A"}),
+    );
+    let undo = app.undo_step_count();
+    let digest = app.canonical_digest();
+    for arguments in [
+        json!({"all_texts": true}),
+        json!({"all_texts": true, "font": "as_read"}),
+        json!({"all_texts": true, "font": "technical", "height_mm": 50}),
+        json!({"all_texts": true, "font": "technical", "object_id": 0}),
+        json!({"font": "technical"}),
+    ] {
+        let refused = bridge
+            .execute(&mut app, ask("drawing_retext", arguments.clone()), false)
+            .unwrap_err();
+        assert_eq!(refused, "invalid_params", "{arguments}");
+    }
+    assert_eq!(app.canonical_digest(), digest);
+
+    let answer = call(
+        &mut bridge,
+        &mut app,
+        "drawing_retext",
+        json!({"all_texts": true, "font": "technical"}),
+    );
+    assert_eq!(app.undo_step_count(), undo + 1, "{answer}");
+    assert_eq!(answer["font"], "technical");
+    assert_eq!(answer["bold"], false);
+    let snapshot = app.document.current();
+    let underlay = snapshot.underlays().next().unwrap();
+    assert_eq!(
+        underlay.edits.text_font.map(|font| font.font),
+        Some(TextFont::Technical)
+    );
+    assert_eq!(leader_of(&app).font, TextFont::Technical);
+    let lines = app.cached_underlay_lines(underlay).unwrap();
+    let texts = (lines.layers().iter())
+        .flat_map(|layer| layer.texts())
+        .collect::<Vec<_>>();
+    assert!(!texts.is_empty());
+    assert!(
+        texts
+            .iter()
+            .all(|text| text.face.font == TextFont::Technical)
+    );
+
+    bridge
+        .execute(&mut app, Request::Undo { expected: None }, false)
+        .unwrap();
+    assert_eq!(app.canonical_digest(), digest);
+}
+
 /// The one leader drawn into the drawing.
 fn leader_of(app: &KetchupApp) -> ketchup_model::underlay::leader::Leader {
     let snapshot = app.document.current();

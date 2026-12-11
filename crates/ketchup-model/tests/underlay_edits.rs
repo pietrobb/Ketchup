@@ -823,7 +823,8 @@ fn a_line_of_the_drawing_is_trimmed_extended_and_offset() {
     let steps = document.visible_undo_steps();
     let edit = |document: &mut DocumentStore, object: u32, edit: LineEdit| {
         let snapshot = document.current();
-        let batch = plan_underlay_line_edit(&snapshot, id, &drawn(document, id), object, edit)?;
+        let batch =
+            plan_underlay_line_edit(&snapshot, id, &drawn(document, id), object, edit, &[])?;
         document.apply_batch(&batch).unwrap();
         Ok::<_, UnderlayObjectError>(())
     };
@@ -993,6 +994,7 @@ fn an_end_of_a_line_of_the_drawing_goes_where_its_grip_is_dragged() {
             &drawn(document, id),
             object,
             LineEdit::MoveEnd { end_mm, to_mm },
+            &[],
         )?;
         document.apply_batch(&batch).unwrap();
         Ok::<_, UnderlayObjectError>(())
@@ -1093,7 +1095,7 @@ fn a_corner_of_a_polyline_of_the_drawing_goes_where_its_grip_is_dragged() {
     };
     let edit = |document: &mut DocumentStore, object: u32, edit: LineEdit| {
         let snapshot = document.current();
-        let batch = plan_underlay_line_edit(&snapshot, id, &drawn(document), object, edit)?;
+        let batch = plan_underlay_line_edit(&snapshot, id, &drawn(document), object, edit, &[])?;
         document.apply_batch(&batch).unwrap();
         Ok::<_, UnderlayObjectError>(())
     };
@@ -1315,8 +1317,8 @@ fn trim_and_extend_stop_only_at_shown_lines_of_the_drawing() {
     };
     let edit = |document: &mut DocumentStore, object: u32, edit: LineEdit| {
         let snapshot = document.current();
-        let batch =
-            plan_underlay_line_edit(&snapshot, id, &lines_now(document), object, edit).unwrap();
+        let batch = plan_underlay_line_edit(&snapshot, id, &lines_now(document), object, edit, &[])
+            .unwrap();
         document.apply_batch(&batch).unwrap();
     };
     let wall = id_of(&read.lines, 0x10);

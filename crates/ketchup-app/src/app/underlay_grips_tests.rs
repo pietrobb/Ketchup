@@ -1,7 +1,7 @@
 //! Grips of a line of a drawing picked alone, dragged in a headless window (Peťo
 //! 2026-12-08, bod 5): an end grip takes that end where it is let go, the other staying;
-//! the middle grip moves the whole line; each is one Undo step, and a click on a grip
-//! changes nothing.
+//! the middle grip moves the whole line; each is one Undo step. A click on a grip takes it
+//! up until the next click puts it down or Esc puts it back.
 use super::underlay_edit::FindRegions;
 use super::underlay_grips::UnderlayGrip;
 use super::underlay_snapping_tests::imported_alone_with;
@@ -316,9 +316,14 @@ fn the_grips_of_a_picked_line_move_its_end_or_the_whole_line() {
     );
     let undo = harness.state().undo_step_count();
 
-    // A click on a grip, not a drag, changes nothing and keeps the line picked.
+    // A click on a grip, not a drag, takes it up; Esc puts it back, changing nothing and
+    // keeping the line picked.
     click(&mut harness, Vec3::new(140.0, 20.0, 0.0));
     settle(&mut harness);
+    assert!(harness.state().underlay_grip_taken());
+    press(&mut harness, egui::Key::Escape);
+    settle(&mut harness);
+    assert!(!harness.state().underlay_grip_taken());
     assert_eq!(harness.state().undo_step_count(), undo);
     assert_eq!(grips(&harness).1, Some([140.0, 20.0]));
 
@@ -351,6 +356,50 @@ fn the_grips_of_a_picked_line_move_its_end_or_the_whole_line() {
     // Another tool shows no grips.
     harness.state_mut().active_tool = ActiveTool::Line;
     assert_eq!(grips(&harness), (Vec::new(), None));
+}
+
+/// A grip is moved without holding the button (Peťo #16414 bod 5): a click takes it up, it
+/// follows the pointer with the way it has gone shown live in the value box and the line
+/// drawn where it goes, and the next click puts it down, one Undo step.
+#[test]
+fn a_grip_taken_by_a_click_follows_the_pointer_and_the_next_click_puts_it_down() {
+    let mut harness = shell_of(imported_alone_with(""));
+    click(&mut harness, Vec3::new(140.0, 20.0, 0.0));
+    settle(&mut harness);
+    let undo = harness.state().undo_step_count();
+
+    // The middle grip of the wall line taken up by a click.
+    click(&mut harness, Vec3::new(140.0, 20.0, 0.0));
+    settle(&mut harness);
+    let app = harness.state();
+    assert!(app.underlay_grip_taken(), "{}", app.digest);
+    assert_eq!(app.digest, app.catalog.text("digest-underlay-grip-taken"));
+    assert_eq!(app.undo_step_count(), undo);
+
+    // The pointer, no button held, over the middle of the upper axis 100 mm above.
+    let over = point(&mut harness, Vec3::new(140.0, 120.0, 0.0));
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(over));
+    settle(&mut harness);
+    let app = harness.state();
+    assert_eq!(app.value_label_key(), "value-label-distance");
+    let shown = app.value_box_length_preview().unwrap_or_default();
+    let travel = app.underlay_grip_travel_mm().unwrap();
+    assert!((travel - 100.0).abs() < 1.0, "{travel}");
+    assert!(shown.contains(&app.user_decimal("100".into())), "{shown}");
+
+    // The next click there puts it down: the whole line moved, one Undo step.
+    click(&mut harness, Vec3::new(140.0, 120.0, 0.0));
+    settle(&mut harness);
+    let app = harness.state();
+    assert!(!app.underlay_grip_taken());
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    assert_eq!(
+        grips(&harness),
+        (vec![[40.0, 120.0], [240.0, 120.0]], Some([140.0, 120.0]))
+    );
 }
 
 /// A grip dragged toward a point with a distance typed before it is let go goes that far

@@ -221,6 +221,7 @@ impl DrawnShape {
                 pattern: "SOLID".to_owned(),
                 solid: true,
                 rings: rings_mm.clone(),
+                read: None,
             },
             _ => ObjectDetail::None,
         }
@@ -536,6 +537,20 @@ struct CapturedObject {
 pub(super) struct Captured(Vec<CapturedObject>);
 
 impl Captured {
+    /// The styles an annotation it is drawn anew in keeps: the first line's for its lines
+    /// and fills, the first text's (else the line's) for its text; 0 for none.
+    pub(super) fn annotation_styles(&self) -> [u32; 2] {
+        let pieces = || self.0.iter().flat_map(|object| &object.pieces);
+        let first = |text: bool| {
+            pieces().find_map(|(_, style, piece)| {
+                (matches!(piece, Piece::Text(_)) == text && !matches!(piece, Piece::Fill(_)))
+                    .then_some(*style)
+            })
+        };
+        let line = first(false).unwrap_or(0);
+        [line, first(true).unwrap_or(line)]
+    }
+
     /// The same with `points` instead of the points of the polyline it draws, when it is
     /// one object drawing one polyline of as many points ([`AddedObject::Reshaped`]).
     pub(super) fn with_points(&self, points: &[[f64; 2]]) -> Self {
@@ -804,6 +819,36 @@ impl UnderlayLines {
                     points.push(ring[0]);
                     self.put_piece(id, layer, style, &Piece::Line(points));
                 }
+            }
+        }
+    }
+
+    /// Draws what object `id` draws itself in the styles `[line, text]`: its lines and
+    /// fills in `line`, its texts in `text`.
+    pub(super) fn restyle(&mut self, id: u32, [line, text]: [u32; 2]) {
+        let Some(object) = self.objects.objects.get(index(id)) else {
+            return;
+        };
+        for part in object.parts.clone() {
+            let Some(layer) = self.layers.get_mut(index(part.layer)) else {
+                continue;
+            };
+            let [start, end] = [part.points.start, part.points.end].map(index);
+            let first = layer.ends.partition_point(|&ends| ends <= start);
+            for polyline in first..layer.ends.len() {
+                let polyline_start = polyline.checked_sub(1).map_or(0, |at| layer.ends[at]);
+                if polyline_start >= end {
+                    break;
+                }
+                layer.styles[polyline] = line;
+            }
+            let texts = index(part.texts.start)..index(part.texts.end);
+            for own in layer.texts.get_mut(texts).into_iter().flatten() {
+                own.style = text;
+            }
+            let fills = index(part.fills.start)..index(part.fills.end);
+            for fill in layer.fills.get_mut(fills).into_iter().flatten() {
+                fill.style = line;
             }
         }
     }

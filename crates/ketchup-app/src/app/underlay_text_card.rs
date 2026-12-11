@@ -34,12 +34,15 @@ pub(crate) struct TextDraft {
 type CardText = (u32, TextEdit, Vec<(u32, String)>);
 
 /// The fonts offered, in the order of the list.
-const FONTS: [TextFont; 4] = [
+pub(super) const FONTS: [TextFont; 4] = [
     TextFont::AsRead,
     TextFont::Sans,
     TextFont::Serif,
     TextFont::Technical,
 ];
+
+/// The rows of letters the card shows before they scroll.
+const LETTER_ROWS: f32 = 8.0;
 
 impl KetchupApp {
     /// The text picked alone in a drawing and what it is now: of an insert picked alone, its
@@ -169,11 +172,19 @@ impl KetchupApp {
                 });
         }
         ui.label(&labels.letters);
-        let letters = ui.add(
-            egui::TextEdit::multiline(&mut draft.edit.text)
-                .desired_rows(2)
-                .desired_width(f32::INFINITY),
-        );
+        // A long text scrolls in its field, so the card keeps Apply in sight (Peťo bod 10).
+        let row = ui.text_style_height(&egui::TextStyle::Body);
+        let letters = egui::ScrollArea::vertical()
+            .id_salt("underlay-text-letters")
+            .max_height(LETTER_ROWS * row)
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut draft.edit.text)
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY),
+                )
+            })
+            .inner;
         letters.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, &labels.letters)
         });
@@ -319,7 +330,7 @@ impl TextLabels {
     }
 }
 
-fn font_key(font: TextFont) -> &'static str {
+pub(super) fn font_key(font: TextFont) -> &'static str {
     match font {
         TextFont::AsRead => "text-font-as-read",
         TextFont::Sans => "text-font-sans",

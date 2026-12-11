@@ -3,7 +3,7 @@
 use crate::*;
 
 impl CommandRegistry {
-    pub(crate) const COMMANDS: [CommandSpec; 165] = [
+    pub(crate) const COMMANDS: [CommandSpec; 166] = [
         CommandSpec {
             id: AppCommand::New,
             label_key: "file-new",
@@ -464,6 +464,12 @@ impl CommandRegistry {
             id: AppCommand::HatchIntoUnderlay,
             label_key: "tool-hatch-into-underlay",
             tool: Some(ActiveTool::UnderlayHatch),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::MatchProperties,
+            label_key: "tool-match-properties",
+            tool: None,
             implemented: true,
         },
         CommandSpec {

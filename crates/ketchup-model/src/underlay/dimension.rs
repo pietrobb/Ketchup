@@ -16,6 +16,7 @@ use super::drawn::AddedObject;
 use super::edits::{UnderlayObjectError, top_level, with_edits};
 use super::objects::{Affine, ObjectDetail, apply};
 use super::read_dimension::ReadDimension;
+use super::retext::{TextFace, TextFont};
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
@@ -60,6 +61,14 @@ pub struct DimensionStyle {
     pub extension_beyond_mm: f64,
     /// Decimal places of the value, written with a decimal comma.
     pub decimals: u8,
+    /// The font its text is drawn and written in (Peťo #16414 bod 9: a font for one
+    /// dimension); as read, the one its drawing gives it.
+    #[serde(default, skip_serializing_if = "is_as_read")]
+    pub font: TextFont,
+}
+
+fn is_as_read(font: &TextFont) -> bool {
+    *font == TextFont::AsRead
 }
 
 impl DimensionStyle {
@@ -76,6 +85,16 @@ impl DimensionStyle {
             extension_gap_mm: 1.0 * scale,
             extension_beyond_mm: 2.0 * scale,
             decimals: 0,
+            font: TextFont::AsRead,
+        }
+    }
+
+    /// The face its text is drawn in: its font, upright and not bold.
+    #[must_use]
+    pub fn face(&self) -> TextFace {
+        TextFace {
+            font: self.font,
+            ..TextFace::default()
         }
     }
 
@@ -304,11 +323,13 @@ impl LinearDimension {
         }
     }
 
-    /// Whether its numbers are finite, its points apart along it and its style sound.
+    /// Whether its numbers are finite, its points apart along it, its style sound and the
+    /// text it is given one line without control characters.
     #[must_use]
     pub fn is_valid(&self) -> bool {
         let finite = |point: [f64; 2]| point.iter().all(|value| value.is_finite());
-        finite(self.first_mm)
+        !self.text_override.chars().any(char::is_control)
+            && finite(self.first_mm)
             && finite(self.second_mm)
             && finite(self.line_mm)
             && self.angle_deg.is_finite()
@@ -401,6 +422,22 @@ impl LinearDimension {
             }
             DimensionGrip::Text => moved.text_shift_mm += dot(shift, u),
         }
+        // A text written instead of the value goes once what it measures changes: the
+        // dimension shows its true length again (Peťo #16414 bod 9). One naming the
+        // value by `<>` follows it.
+        let measures = matches!(
+            grip,
+            DimensionGrip::First
+                | DimensionGrip::Second
+                | DimensionGrip::FirstEnd
+                | DimensionGrip::SecondEnd
+        );
+        if measures
+            && !self.text_override.contains("<>")
+            && (moved.measurement() - self.measurement()).abs() > NEGLIGIBLE
+        {
+            moved.text_override.clear();
+        }
         moved
     }
 
@@ -486,6 +523,7 @@ impl LinearDimension {
             }
         }
         let mut drawn = UnderlayText::new(text, middle, style.text_height_mm);
+        drawn.face = style.face();
         drawn.rotation_rad = readable_angle(self.angle_deg).to_radians();
         drawn.horizontal = TextHorizontal::Center;
         drawn.vertical = TextVertical::Middle;

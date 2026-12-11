@@ -7,7 +7,7 @@ use super::underlay_transform_tests::shell_of;
 use crate::*;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use ketchup_model::underlay::rehatch::is_hatch;
 
 fn settle(harness: &mut Harness<'_, KetchupApp>) {
@@ -22,6 +22,64 @@ pub(super) const SQUARE: &str = concat!(
     "92\n3\n72\n0\n73\n1\n93\n4\n10\n0\n20\n0\n10\n100\n20\n0\n10\n100\n20\n100\n",
     "10\n0\n20\n100\n97\n0\n75\n0\n76\n1\n98\n0\n",
 );
+
+/// The 100 mm square hatched in HONEYISH, a pattern Kečup does not know by name but the file
+/// defines, at scale 2 and 30°: lines 20 mm apart.
+const OWN_PATTERN: &str = concat!(
+    "0\nHATCH\n8\nwalls\n10\n0\n20\n0\n30\n0\n2\nHONEYISH\n70\n0\n71\n0\n91\n1\n",
+    "92\n3\n72\n0\n73\n1\n93\n4\n10\n0\n20\n0\n10\n100\n20\n0\n10\n100\n20\n100\n",
+    "10\n0\n20\n100\n97\n0\n75\n0\n76\n1\n52\n30\n41\n2\n77\n0\n78\n1\n",
+    "53\n30\n43\n0\n44\n0\n45\n-10\n46\n17.32050807568877\n79\n0\n98\n0\n",
+);
+
+#[test]
+fn a_hatch_in_a_pattern_the_drawing_defines_takes_another_scale_and_angle() {
+    // Peťo 2026-12-11, bod 11: on a hatch of a DWG the scale and angle were grey.
+    let mut harness = shell_of(imported_alone_with(OWN_PATTERN));
+    let hatch = pick_hatch(&mut harness);
+    let (_, _, now, read_name) = harness.state().picked_underlay_hatch().unwrap();
+    assert_eq!(read_name.as_deref(), Some("HONEYISH"));
+    assert!((now.scale - 2.0).abs() < 1e-9 && (now.angle_deg - 30.0).abs() < 1e-9);
+    // Drawn anew at any scale, it keeps its grips: four corners, four sides.
+    let (.., grips) = harness.state().underlay_grips().expect("its grips");
+    assert_eq!(grips.len(), 8);
+    let draft = harness.state().dock.hatch_draft.as_ref().unwrap();
+    assert_eq!(draft.choice, HatchChoice::AsRead("HONEYISH".into()));
+    assert_eq!((draft.scale.as_str(), draft.angle.as_str()), ("2", "30"));
+    let scale = harness.state().catalog.text("hatch-card-scale");
+    assert!(
+        !harness
+            .get_by_role_and_label(Role::TextInput, &scale)
+            .accesskit_node()
+            .is_disabled(),
+        "the scale can be typed"
+    );
+    let undo = harness.state().undo_step_count();
+    {
+        let draft = harness.state_mut().dock.hatch_draft.as_mut().unwrap();
+        draft.scale = "4".into();
+        draft.angle = "120".into();
+    }
+    let apply = harness.state().catalog.text("hatch-card-apply");
+    harness.get_by_role_and_label(Role::Button, &apply).click();
+    settle(&mut harness);
+    let state = harness.state();
+    assert_eq!(state.undo_step_count(), undo + 1, "{}", state.digest);
+    let given = (state.document.current().underlays().next().unwrap())
+        .edits
+        .rehatched_objects
+        .get(&hatch)
+        .cloned()
+        .expect("the hatch changed");
+    assert_eq!(given.pattern_name(), "HONEYISH");
+    assert!((given.scale - 4.0).abs() < 1e-9 && (given.angle_deg - 120.0).abs() < 1e-9);
+    assert!(!given.dashes().unwrap().is_empty(), "drawn in lines");
+    // Still offered as the drawing's own pattern.
+    assert_eq!(
+        state.dock.hatch_draft.as_ref().unwrap().choice,
+        HatchChoice::AsRead("HONEYISH".into())
+    );
+}
 
 /// A Czech concrete pattern as a `.PAT` file of one writes it.
 const CSN_BETON: &str = "*CSN_BETON, Beton\n45, 0,0, 0,4, 3,-1.5\n135, 1,0, 2,4, 0,-2.5\n";

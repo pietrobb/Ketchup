@@ -35,6 +35,9 @@ pub(crate) struct Gesture {
     /// The first point, in document XY, of the line Mirror flips objects picked in a
     /// drawing across.
     pub(crate) underlay_mirror_from: Option<[f64; 2]>,
+    /// The brush started with nothing picked (Peťo #16414 k44413): the next object of a
+    /// drawing clicked becomes its source.
+    pub(crate) brush_awaits_source: bool,
     /// Where the text the Text into drawing tool places starts, and the text, until its
     /// height is clicked or typed.
     pub(crate) underlay_text: Option<(Vec3, String)>,

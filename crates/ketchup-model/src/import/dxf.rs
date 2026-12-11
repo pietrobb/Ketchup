@@ -3808,7 +3808,8 @@ fn parse_insert_attributes(
         let record = &pairs[start..*index];
         match kind.as_str() {
             "ATTRIB" => {
-                validate_insert_attribute(record)?;
+                let (own, _) = text::attribute_parts(record);
+                text::validate_insert_attribute(own)?;
                 let attribute = attribute_count;
                 attribute_count = attribute_count
                     .checked_add(1)
@@ -3816,7 +3817,7 @@ fn parse_insert_attributes(
                 if diagnostics.reading.texts {
                     // An attribute it cannot read is counted; the insert's lines stay.
                     let read = text::parse_text("ATTRIB", record, units, diagnostics)
-                        .and_then(|text| Ok((text, EntityStyle::read(record)?)));
+                        .and_then(|text| Ok((text, EntityStyle::read(own)?)));
                     match read {
                         Ok((text, style)) => texts.extend(
                             text.map(|text| text.of_insert(&insert_layer, style, attribute)),
@@ -3850,25 +3851,6 @@ fn parse_insert_attributes(
         )?;
     }
     Ok(texts)
-}
-
-fn validate_insert_attribute(record: &[DxfPair<'_>]) -> Result<(), DxfImportError> {
-    let mut tags = record.iter().filter(|pair| pair.code == 2);
-    let tag = text::unicode_escapes(tags.next().ok_or(DxfImportError::MalformedPairs)?.value);
-    if tags.next().is_some()
-        || tag.is_empty()
-        || tag.chars().count() > MAX_DXF_NAME_CHARS
-        || tag.chars().any(char::is_control)
-    {
-        return Err(DxfImportError::MalformedPairs);
-    }
-    let mut values = record.iter().filter(|pair| pair.code == 1);
-    values.next().ok_or(DxfImportError::MalformedPairs)?;
-    if values.next().is_some() {
-        return Err(DxfImportError::MalformedPairs);
-    }
-    parse_optional_layer(record)?;
-    Ok(())
 }
 
 /// A point of a block where an INSERT places it: from the block's base, scaled, turned and

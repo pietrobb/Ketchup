@@ -116,7 +116,7 @@ impl Leader {
 
     /// Whether it has two to [`MAX_LEADER_POINTS`] finite points, its first two apart, sizes
     /// finite and above zero, and a text with letters and no control character but a line
-    /// break.
+    /// break or tab.
     #[must_use]
     pub fn is_valid(&self) -> bool {
         let positive = |value: f64| value.is_finite() && value > 0.0;
@@ -131,7 +131,8 @@ impl Leader {
             && positive(self.text_height_mm)
             && !(self.bold && self.font == TextFont::AsRead)
             && !self.text.trim().is_empty()
-            && !(self.text.chars()).any(|letter| letter.is_control() && letter != '\n')
+            && !(self.text.chars())
+                .any(|letter| letter.is_control() && !matches!(letter, '\n' | '\t'))
     }
 
     /// The unit direction from its tip along its first piece; `None` when the two lie on one

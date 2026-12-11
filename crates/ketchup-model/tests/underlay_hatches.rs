@@ -391,3 +391,73 @@ fn hatches_changed_in_kecup_are_written_back_and_read_again_alike() {
     );
     assert!(!text.contains("62\n254\n"), "{text}");
 }
+
+/// A 1000 mm square hatched in HONEYISH, a pattern Kečup does not know by name, at scale 2
+/// and 30°: its one family of lines 20 mm apart, as the file defines them.
+const OWN_PATTERN: &str = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1018\n9\n$HANDSEED\n5\n100\n\
+     9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+     0\nSECTION\n2\nENTITIES\n\
+     0\nHATCH\n5\n20\n100\nAcDbEntity\n8\nwalls\n100\nAcDbHatch\n10\n0\n20\n0\n30\n0\n2\nHONEYISH\n\
+     70\n0\n71\n0\n91\n1\n92\n3\n72\n0\n73\n1\n93\n4\n10\n0\n20\n0\n10\n1000\n20\n0\n\
+     10\n1000\n20\n1000\n10\n0\n20\n1000\n97\n0\n75\n0\n76\n1\n52\n30\n41\n2\n77\n0\n78\n1\n\
+     53\n30\n43\n0\n44\n0\n45\n-10\n46\n17.32050807568877\n79\n0\n98\n0\n\
+     0\nENDSEC\n0\nEOF\n";
+
+#[test]
+fn a_pattern_the_file_defines_takes_another_scale_and_angle_and_is_kept() {
+    // Peťo 2026-12-11, bod 11: on a hatch of a DWG the scale and angle were grey.
+    let read = read_dxf_underlay(OWN_PATTERN.as_bytes(), DxfImportOptions::new(None))
+        .unwrap()
+        .lines;
+    let hatch = id_of(&read, 0x20);
+    let known = standard_patterns();
+    let as_read = hatch_of(&read, &Default::default(), hatch, &known).unwrap();
+    let pattern = as_read
+        .pattern
+        .clone()
+        .expect("the pattern the file defines");
+    assert_eq!(pattern.name, "HONEYISH");
+    assert!((as_read.scale - 2.0).abs() < 1e-9);
+    assert!((as_read.angle_deg - 30.0).abs() < 1e-9);
+    // At its scale and angle it draws what was read.
+    let (read_dashes, _) = drawn_by(&read, hatch);
+    assert!(read_dashes.len() > 40, "{}", read_dashes.len());
+    assert_eq!(
+        sorted(as_read.dashes().unwrap()),
+        sorted(read_dashes.clone())
+    );
+
+    // The lines held in the drawing's blob, a version that keeps the pattern.
+    let blob = read.encode();
+    assert!(blob.starts_with(b"KUNDRLYD"));
+    let decoded = UnderlayLines::decode(&blob, read.layers().len()).unwrap();
+    assert_eq!(
+        hatch_of(&decoded, &Default::default(), hatch, &known),
+        Some(as_read.clone())
+    );
+
+    // Twice the scale and a quarter turn: half as many lines, at 120°, one Undo step.
+    let (mut document, id) = document_of(&read);
+    let steps = document.visible_undo_steps();
+    let edit = Hatch {
+        scale: 4.0,
+        angle_deg: 120.0,
+        ..as_read
+    };
+    let batch = plan_underlay_hatch_edit(&document.current(), id, &read, hatch, edit).unwrap();
+    document.apply_batch(&batch).unwrap();
+    assert_eq!(document.visible_undo_steps(), steps + 1);
+    let underlay = document.current().underlay(id).unwrap().clone();
+    let lines = read.clone().edited(&underlay.edits, &underlay.layers);
+    let (dashes, _) = drawn_by(&lines, hatch);
+    let ratio = read_dashes.len() as f64 / dashes.len() as f64;
+    assert!(
+        (1.7..=2.3).contains(&ratio),
+        "{} / {}",
+        read_dashes.len(),
+        dashes.len()
+    );
+    for piece in &dashes {
+        assert!((direction_deg(*piece) - 120.0).abs() < 1e-6);
+    }
+}

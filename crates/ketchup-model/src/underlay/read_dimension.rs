@@ -70,6 +70,18 @@ impl ReadDimension {
         }
     }
 
+    /// The style it is drawn in; a leader has none.
+    #[must_use]
+    pub fn style(&self) -> Option<&DimensionStyle> {
+        match self {
+            Self::Linear(dimension) => Some(&dimension.style),
+            Self::Angular(dimension) => Some(&dimension.style),
+            Self::Radial(dimension) => Some(&dimension.style),
+            Self::Elevation(mark) => Some(&mark.style),
+            Self::Leader(_) => None,
+        }
+    }
+
     #[must_use]
     pub fn is_valid(&self) -> bool {
         match self {
@@ -239,11 +251,11 @@ impl ElevationMark {
 
 impl UnderlayLines {
     /// The style a dimension of the drawing as read, object `id`, is drawn in: taken from
-    /// what its block draws (the height of its text; arrows when it fills any, else ticks)
-    /// with the other sizes in Peťo's proportions to that height.
+    /// what its block draws (the height and font of its text; arrows when it fills any, else
+    /// ticks) with the other sizes in Peťo's proportions to that height.
     pub(super) fn read_dimension_style(&self, id: u32) -> DimensionStyle {
         let children = self.children_index();
-        let mut text_height = None;
+        let mut text = None;
         let mut fills = false;
         let mut queue = vec![id];
         while let Some(at) = queue.pop() {
@@ -255,9 +267,12 @@ impl UnderlayLines {
                     continue;
                 };
                 let texts = super::index(part.texts.start)..super::index(part.texts.end);
-                if text_height.is_none() {
-                    text_height = layer.texts.get(texts).and_then(|texts| {
-                        texts.iter().map(|text| text.height_mm).find(|h| *h > 0.0)
+                if text.is_none() {
+                    text = layer.texts.get(texts).and_then(|texts| {
+                        texts
+                            .iter()
+                            .find(|text| text.height_mm > 0.0)
+                            .map(|text| (text.height_mm, text.face.font))
                     });
                 }
                 fills |= part.fills.start < part.fills.end;
@@ -265,7 +280,9 @@ impl UnderlayLines {
             queue.extend(children.get(super::index(at)).into_iter().flatten());
         }
         // Peťo's style is 2.5 mm text at 1 : 50; the drawing's text gives its scale.
-        let mut style = DimensionStyle::for_scale(text_height.map_or(50.0, |height| height / 2.5));
+        let mut style = DimensionStyle::for_scale(text.map_or(50.0, |(height, _)| height / 2.5));
+        // A text its block sets in a font Kečup draws stays in it, drawn anew.
+        style.font = text.map_or_else(Default::default, |(_, font)| font);
         if fills {
             style.mark = DimensionMark::Arrow;
         }

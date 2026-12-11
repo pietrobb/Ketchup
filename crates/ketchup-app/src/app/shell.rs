@@ -690,6 +690,9 @@ impl KetchupApp {
         self.reset_transform_interaction();
         self.gesture.drag.close::<ZoomWindowDrag>();
         self.gesture.drag.close::<SelectionWindowDrag>();
+        self.gesture
+            .drag
+            .close::<super::underlay_grips::UnderlayGripDrag>();
         self.clear_measurement();
         self.gesture.underlay_fit.clear_points();
         self.gesture.underlay_offset = None;
@@ -724,6 +727,13 @@ impl KetchupApp {
             ActiveTool::Hole => "value-label-hole",
             ActiveTool::Scale => "value-label-scale-factor",
             ActiveTool::PushPull | ActiveTool::Move | ActiveTool::Measure => "value-label-distance",
+            ActiveTool::Select
+                if (self.gesture.drag)
+                    .get::<super::underlay_grips::UnderlayGripDrag>()
+                    .is_some() =>
+            {
+                "value-label-distance"
+            }
             _ => "value-label-dimensions",
         }
     }
@@ -736,6 +746,15 @@ impl KetchupApp {
         }
         if self.active_tool == ActiveTool::Move {
             return self.move_preview();
+        }
+        // How far a grip has gone, live, until a distance is typed (Peťo #16414 bod 5).
+        if self.value_box.input.trim().is_empty()
+            && let Some(travel) = self.underlay_grip_travel_mm()
+        {
+            return Some(self.catalog.format(
+                "value-length-preview",
+                &BTreeMap::from([("value", self.preview_number(travel))]),
+            ));
         }
         if self.active_tool == ActiveTool::Rectangle {
             return self.rectangle_preview();

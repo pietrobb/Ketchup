@@ -204,7 +204,7 @@ fn draw_into_drawing_in_a_project_with_no_drawing_makes_one_and_draws_into_it() 
 }
 
 /// A document with a drawing to draw into makes no other: nothing selected, Draw into
-/// drawing stays off, as before.
+/// drawing draws into that one (Peťo 2026-12-11, bod 11: it used to stay off).
 #[test]
 fn a_project_with_a_drawing_gets_no_blank_one() {
     let mut harness = shell_of(super::underlay_snapping_tests::imported_alone_with(""));
@@ -216,5 +216,9 @@ fn a_project_with_a_drawing_gets_no_blank_one() {
     let app = harness.state();
     assert_eq!(app.undo_step_count(), undo);
     assert_eq!(app.document.current().underlays().count(), 1);
-    assert!(app.gesture.underlay_draw.is_none());
+    let only = app.document.current().underlays().next().unwrap().id;
+    assert_eq!(
+        app.underlay_draw_target().map(|target| target.underlay),
+        Some(only)
+    );
 }

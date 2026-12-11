@@ -204,6 +204,18 @@ pub fn parse_length_mm(input: &str, decimal: DecimalSeparator) -> Option<f64> {
     read_length(input, decimal).ok()
 }
 
+pub(crate) fn parse_distance_mm(input: &str, decimal: DecimalSeparator) -> Option<f64> {
+    parse_length_mm(input, decimal)
+}
+
+pub(crate) fn parse_dimension(
+    input: &str,
+    decimal: DecimalSeparator,
+) -> Option<ketchup_model::document::Dimension> {
+    let millimetres = parse_distance_mm(input, decimal)?;
+    ketchup_model::document::Dimension::new(input.trim().to_owned(), millimetres).ok()
+}
+
 fn evaluate(input: &str, decimal: DecimalSeparator) -> Option<Quantity> {
     let mut parser = Parser {
         chars: input.chars().collect(),
