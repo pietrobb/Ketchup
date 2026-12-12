@@ -83,6 +83,40 @@ fn a_part_machined_from_both_faces_gets_programs_a_and_b() {
     );
 }
 
+/// Machine X runs along the part's longest side even when the model draws
+/// that side along Y. JAF laid their 731×810 panels (P02/P03) with X=731; the
+/// operator chose to keep the longest side (#3079), so the program needs no
+/// per-part setting and goes to the machine as exported.
+#[test]
+fn machine_x_runs_along_the_longest_side_of_the_part() {
+    let _turn = crate::integration_support::file_turn();
+    let mut worker = worker();
+    let snapshot = apply(
+        "side = board('side', (731, 810, 29))\n\
+         hole(side, 'z+', at = (100, 700), diameter = 8, depth = 12)\n",
+    );
+    let side = snapshot.scene_query()[0].instance_path.clone();
+    let snapshot = snapshot
+        .preview_batch(&CommandBatch::new(vec![
+            CanonicalCommand::SetProductionCode {
+                instance_path: side,
+                code: Some("STOL2611P02A".into()),
+            },
+        ]))
+        .unwrap();
+    let projection = fabrication(&mut worker, &snapshot).unwrap_or_else(|error| panic!("{error}"));
+    let programs = projection
+        .woodwop_mpr_4_0_production_package(&snapshot, ROUTER)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let [program] = programs.as_slice() else {
+        panic!("{programs:?}");
+    };
+    let mpr = String::from_utf8(program.mpr.clone())
+        .unwrap()
+        .replace("\r\n", "\n");
+    assert!(mpr.contains("_BSX=810\n_BSY=731\n_BSZ=29\n"), "{mpr}");
+}
+
 /// The second program needs a name: a code that does not end in A has no B.
 #[test]
 fn a_two_sided_part_needs_a_code_ending_in_a() {
