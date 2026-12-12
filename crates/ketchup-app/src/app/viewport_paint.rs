@@ -13,6 +13,24 @@ pub(crate) fn facing(normal: Vec3, forward: Vec3, sheet: bool) -> (bool, Vec3) {
     }
 }
 
+pub(crate) fn paint_dashed_segment(painter: &egui::Painter, points: [Pos2; 2], stroke: Stroke) {
+    let delta = points[1] - points[0];
+    let length = delta.length();
+    if length <= f32::EPSILON {
+        return;
+    }
+    let direction = delta / length;
+    let mut offset = 0.0_f32;
+    while offset < length {
+        let end = (offset + 5.0).min(length);
+        painter.line_segment(
+            [points[0] + direction * offset, points[0] + direction * end],
+            stroke,
+        );
+        offset += 9.0;
+    }
+}
+
 impl KetchupApp {
     /// Paint the Rotate protractor: the coloured axis through the body, the
     /// ring it turns in, its snap ticks, and the swept angle once a gesture has
@@ -442,9 +460,12 @@ impl KetchupApp {
         rect: Rect,
         scene_plan: Option<Arc<InstancedRenderPlan>>,
     ) {
-        if self.view.contains(ViewFlag::GridAxes) {
-            self.paint_ground_plane(painter, rect);
-        }
+        self.paint_ground_plane(
+            painter,
+            rect,
+            self.view.contains(ViewFlag::Grid),
+            self.view.contains(ViewFlag::Axes),
+        );
         self.paint_underlays(painter, rect);
         if let Some(plan) = scene_plan {
             let (_, _, forward) = self.camera_basis();
@@ -459,15 +480,30 @@ impl KetchupApp {
                 .with_section(self.section_clip_plane()),
             ));
         }
+        self.paint_open_underlay_group(painter, rect);
+        self.paint_preselected_underlay_objects(painter, rect);
         self.paint_picked_underlay_objects(painter, rect);
+        self.paint_underlay_grips(painter, rect);
+        self.paint_underlay_dimension_preview(painter, rect);
+        self.paint_print_window_preview(painter, rect);
     }
 
-    /// Paint an adaptive construction grid and the three world axes on Z = 0.
+    /// Paint an adaptive construction grid on Z = 0 when `grid`, and the three
+    /// world axes when `axes`.
     ///
     /// The painted patch follows the visible part of the ground plane. Its
     /// spacing advances through metric 1/2/5 steps so lines stay legible while
     /// the camera moves between millimetre details and kilometre-scale scenes.
-    pub(crate) fn paint_ground_plane(&self, painter: &egui::Painter, rect: Rect) {
+    pub(crate) fn paint_ground_plane(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        grid: bool,
+        axes: bool,
+    ) {
+        if !grid && !axes {
+            return;
+        }
         let palette = self.palette();
         let scale = self.view_scale(rect).max(ROUNDING);
         let step = adaptive_grid_step(scale);
@@ -497,27 +533,28 @@ impl KetchupApp {
                 painter.line_segment(points, stroke);
             }
         };
-        for index in x_start..=x_end {
-            if index != 0 {
-                segment(
-                    Vec3::new(index as f64 * step, y_min, 0.0),
-                    Vec3::new(index as f64 * step, y_max, 0.0),
-                    index % 5 == 0,
-                );
-            }
+        // Where an axis is drawn, the grid line under it is left out.
+        let grid_line = |index: i64| grid && (index != 0 || !axes);
+        for index in (x_start..=x_end).filter(|index| grid_line(*index)) {
+            segment(
+                Vec3::new(index as f64 * step, y_min, 0.0),
+                Vec3::new(index as f64 * step, y_max, 0.0),
+                index % 5 == 0,
+            );
         }
-        for index in y_start..=y_end {
-            if index != 0 {
-                segment(
-                    Vec3::new(x_min, index as f64 * step, 0.0),
-                    Vec3::new(x_max, index as f64 * step, 0.0),
-                    index % 5 == 0,
-                );
-            }
+        for index in (y_start..=y_end).filter(|index| grid_line(*index)) {
+            segment(
+                Vec3::new(x_min, index as f64 * step, 0.0),
+                Vec3::new(x_max, index as f64 * step, 0.0),
+                index % 5 == 0,
+            );
         }
         // The axes are the one place the viewport does not use the palette: red,
         // green and blue for X, Y and Z is a convention the user already knows
         // from every other modeller, and it must not shift with the theme.
+        if !axes {
+            return;
+        }
         for (from, to, color) in [
             (
                 Vec3::new(x_min, 0.0, 0.0),
@@ -610,6 +647,8 @@ const fn command_icon(id: AppCommand) -> Icon {
         AppCommand::Ellipse => Icon::Ellipse,
         AppCommand::Spline => Icon::Spline,
         AppCommand::PlanarOffset => Icon::Offset,
+        AppCommand::HatchIntoUnderlay => Icon::Hatch,
+        AppCommand::MatchProperties => Icon::Brush,
         AppCommand::Mirror => Icon::Mirror,
         AppCommand::Revolve => Icon::Orbit,
         AppCommand::Shell => Icon::PushPull,

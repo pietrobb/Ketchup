@@ -1676,13 +1676,21 @@ impl DigestV3 {
     }
 
     /// An imported body's tolerance, then where its source assembly places
-    /// it: absent from bodies saved before format 121, so their digest stays.
+    /// it, then what its import repaired: absent from bodies saved before
+    /// formats 121 and 124, so their digest stays.
     fn tolerance_and_placement(&mut self, spec: &crate::document::ImportedExactBodySpec) {
         self.bytes(spec.tolerance.as_bytes());
         if let Some(placement) = spec.source_placement {
             self.byte(0xA2);
             for value in placement.matrix() {
                 self.u64(value.to_bits());
+            }
+        }
+        if !spec.repairs.is_empty() {
+            self.byte(0xA3);
+            self.length(spec.repairs.len());
+            for line in &spec.repairs {
+                self.bytes(line.as_bytes());
             }
         }
     }

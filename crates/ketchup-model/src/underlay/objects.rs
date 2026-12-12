@@ -6,6 +6,7 @@
 
 use std::ops::Range;
 
+use super::hatch_pattern::{MAX_LINE_DASHES, MAX_PATTERN_LINES, PatternLine};
 use super::{Reader, UnderlayLinesError, f64_at, push_count};
 
 /// The kinds of entity an object can be, by their DXF names.
@@ -37,7 +38,18 @@ const KINDS: [&str; 21] = [
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ObjectKind(u8);
 
+const _: () = assert!(matches!(KINDS[13].as_bytes(), b"DIMENSION"));
+const _: () = assert!(matches!(KINDS[17].as_bytes(), b"LEADER"));
+const _: () = assert!(matches!(KINDS[10].as_bytes(), b"ATTRIB"));
+
 impl ObjectKind {
+    /// An ATTRIB, a text an INSERT placed.
+    pub const ATTRIB: Self = Self(10);
+    /// A DIMENSION, as Kečup draws one.
+    pub const DIMENSION: Self = Self(13);
+    /// A LEADER, as Kečup draws one.
+    pub const LEADER: Self = Self(17);
+
     /// The kind of the DXF entity `name` (any case), or `None` for one no object is kept
     /// of.
     #[must_use]
@@ -156,7 +168,107 @@ pub enum ObjectDetail {
         pattern: String,
         solid: bool,
         rings: Vec<Vec<[f64; 2]>>,
+        /// The pattern as the drawing's file defines it, when it does.
+        read: Option<ReadPattern>,
     },
+    /// A polyline of straight sides read from an LWPOLYLINE seen from above: the points it
+    /// draws are its vertices, in order, the first repeated at the end when it is closed.
+    /// Its corners can be moved one by one (Peťo 2026-12-08, bod 5), and a corner moved is
+    /// written back as its vertex.
+    Corners,
+    /// A straight LEADER: its points from the one it points at, whether it draws an arrow
+    /// there (71), the height of its text (40, 0 for none) and the handle of the MTEXT it
+    /// carries (340, 0 for none), so it can be edited as a leader with its text
+    /// (capability review 1477).
+    Leader {
+        points_mm: Vec<[f64; 2]>,
+        arrow: bool,
+        text_height_mm: f64,
+        annotation: u64,
+    },
+}
+
+/// The pattern of a hatch as the drawing's file defines it (Peťo 2026-12-11, bod 11): its
+/// line families as drawn, in millimetres of the underlay, and the scale (41) and angle
+/// (52) they were laid at; so a pattern Kečup does not know by name is drawn anew at
+/// another scale or angle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReadPattern {
+    pub lines: Vec<PatternLine>,
+    pub scale: f64,
+    pub angle_deg: f64,
+}
+
+impl ReadPattern {
+    /// The same once mapped by `map`: each family's lines go where `map` takes them, the
+    /// scale and angle with it.
+    #[must_use]
+    pub fn transformed(&self, map: &Affine) -> Self {
+        let linear =
+            |[x, y]: [f64; 2]| [map[0][0] * x + map[0][1] * y, map[1][0] * x + map[1][1] * y];
+        let turned = |degrees: f64| {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            linear([cos, sin])
+        };
+        let lines = (self.lines.iter())
+            .map(|line| {
+                let along = turned(line.angle_deg);
+                let stretch = along[0].hypot(along[1]);
+                PatternLine {
+                    angle_deg: along[1].atan2(along[0]).to_degrees(),
+                    base_mm: apply(map, line.base_mm),
+                    offset_mm: linear(line.offset_mm),
+                    dashes_mm: line.dashes_mm.iter().map(|dash| dash * stretch).collect(),
+                }
+            })
+            .collect();
+        let axis = turned(self.angle_deg);
+        Self {
+            lines,
+            scale: self.scale * super::drawn::scale_of(map),
+            angle_deg: axis[1].atan2(axis[0]).to_degrees(),
+        }
+    }
+
+    /// Its lines at scale 1 and angle 0, laid about the underlay's origin: drawn at its
+    /// scale and angle they are its lines again.
+    #[must_use]
+    pub fn unit_lines(&self) -> Vec<PatternLine> {
+        let (sin, cos) = (-self.angle_deg).to_radians().sin_cos();
+        let back = |[x, y]: [f64; 2]| {
+            [
+                (x * cos - y * sin) / self.scale,
+                (x * sin + y * cos) / self.scale,
+            ]
+        };
+        (self.lines.iter())
+            .map(|line| PatternLine {
+                angle_deg: line.angle_deg - self.angle_deg,
+                base_mm: back(line.base_mm),
+                offset_mm: back(line.offset_mm),
+                dashes_mm: line
+                    .dashes_mm
+                    .iter()
+                    .map(|dash| dash / self.scale)
+                    .collect(),
+            })
+            .collect()
+    }
+
+    fn is_valid(&self) -> bool {
+        let finite = |values: &[f64]| values.iter().all(|value| value.is_finite());
+        self.scale.is_finite()
+            && self.scale > 0.0
+            && self.angle_deg.is_finite()
+            && (1..=MAX_PATTERN_LINES).contains(&self.lines.len())
+            && self.lines.iter().all(|line| {
+                line.angle_deg.is_finite()
+                    && finite(&line.base_mm)
+                    && finite(&line.offset_mm)
+                    && finite(&line.dashes_mm)
+                    && line.dashes_mm.len() <= MAX_LINE_DASHES
+            })
+    }
 }
 
 impl ObjectDetail {
@@ -165,6 +277,7 @@ impl ObjectDetail {
     pub fn transformed(&self, map: &Affine) -> Self {
         match self {
             Self::None => Self::None,
+            Self::Corners => Self::Corners,
             Self::Insert {
                 block,
                 transform,
@@ -194,6 +307,7 @@ impl ObjectDetail {
                 pattern,
                 solid,
                 rings,
+                read,
             } => Self::Hatch {
                 pattern: pattern.clone(),
                 solid: *solid,
@@ -201,6 +315,19 @@ impl ObjectDetail {
                     .iter()
                     .map(|ring| ring.iter().map(|point| apply(map, *point)).collect())
                     .collect(),
+                read: read.as_ref().map(|read| read.transformed(map)),
+            },
+            Self::Leader {
+                points_mm,
+                arrow,
+                text_height_mm,
+                annotation,
+            } => Self::Leader {
+                points_mm: points_mm.iter().map(|point| apply(map, *point)).collect(),
+                arrow: *arrow,
+                text_height_mm: text_height_mm
+                    * (map[0][0] * map[1][1] - map[0][1] * map[1][0]).abs().sqrt(),
+                annotation: *annotation,
             },
         }
     }
@@ -208,7 +335,7 @@ impl ObjectDetail {
     /// Whether every number it holds is finite.
     fn is_finite(&self) -> bool {
         match self {
-            Self::None => true,
+            Self::None | Self::Corners => true,
             Self::Insert { transform, .. } => {
                 transform.iter().flatten().all(|value| value.is_finite())
             }
@@ -223,11 +350,19 @@ impl ObjectDetail {
                         .flat_map(|(_, point)| point)
                         .all(|value| value.is_finite())
             }
-            Self::Hatch { rings, .. } => rings
-                .iter()
-                .flatten()
-                .flatten()
-                .all(|value| value.is_finite()),
+            Self::Hatch { rings, read, .. } => {
+                rings
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .all(|value| value.is_finite())
+                    && read.as_ref().is_none_or(ReadPattern::is_valid)
+            }
+            Self::Leader {
+                points_mm,
+                text_height_mm,
+                ..
+            } => text_height_mm.is_finite() && points_mm.iter().flatten().all(|v| v.is_finite()),
         }
     }
 }
@@ -319,6 +454,15 @@ pub struct UnderlayObjects {
     /// Every layer an object is on, those that draw nothing of their own too.
     pub layers: Vec<String>,
     pub objects: Vec<UnderlayObject>,
+    /// The groups the drawing itself names ([`super::groups::ReadGroup`]); none in a blob
+    /// before version 9.
+    pub groups: Vec<super::groups::ReadGroup>,
+    /// Of each object read, what it takes from its layer ([`super::by_layer`]); none in a
+    /// blob before version 11.
+    pub read_by_layer: Vec<u8>,
+    /// Of each of [`Self::layers`], the style it draws what takes it ByLayer in, `None`
+    /// for one the drawing does not define; none in a blob before version 11.
+    pub layer_styles: Vec<Option<super::style::LineStyle>>,
 }
 
 /// For one layer of the underlay, where each point, text and fill went when the layer was
@@ -427,6 +571,82 @@ impl UnderlayObjects {
         }
     }
 
+    /// Whether a hatch holds the pattern its drawing's file defines, which only blob
+    /// version 13 keeps.
+    pub(super) fn has_read_patterns(&self) -> bool {
+        (self.objects.iter())
+            .any(|object| matches!(object.detail, ObjectDetail::Hatch { read: Some(_), .. }))
+    }
+
+    /// Writes each hatch's pattern as its drawing's file defines it: how many, then each
+    /// with the object's index.
+    pub(super) fn encode_read_patterns(&self, bytes: &mut Vec<u8>) {
+        let read = (self.objects.iter().enumerate())
+            .filter_map(|(at, object)| match &object.detail {
+                ObjectDetail::Hatch {
+                    read: Some(read), ..
+                } => Some((at, read)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        push_count(bytes, read.len());
+        for (at, read) in read {
+            push_count(bytes, at);
+            bytes.extend_from_slice(&read.scale.to_le_bytes());
+            bytes.extend_from_slice(&read.angle_deg.to_le_bytes());
+            push_count(bytes, read.lines.len());
+            for line in &read.lines {
+                bytes.extend_from_slice(&line.angle_deg.to_le_bytes());
+                push_point(bytes, line.base_mm);
+                push_point(bytes, line.offset_mm);
+                push_count(bytes, line.dashes_mm.len());
+                for dash in &line.dashes_mm {
+                    bytes.extend_from_slice(&dash.to_le_bytes());
+                }
+            }
+        }
+    }
+
+    /// Reads what [`Self::encode_read_patterns`] wrote into the hatches it names.
+    pub(super) fn decode_read_patterns(
+        &mut self,
+        reader: &mut Reader<'_>,
+    ) -> Result<(), UnderlayLinesError> {
+        for _ in 0..reader.count()? {
+            let at = reader.count()?;
+            let scale = take_f64(reader)?;
+            let angle_deg = take_f64(reader)?;
+            let mut lines = Vec::new();
+            for _ in 0..reader.count()? {
+                let angle_deg = take_f64(reader)?;
+                let base_mm = take_point(reader)?;
+                let offset_mm = take_point(reader)?;
+                let mut dashes_mm = Vec::new();
+                for _ in 0..reader.count()? {
+                    dashes_mm.push(take_f64(reader)?);
+                }
+                lines.push(PatternLine {
+                    angle_deg,
+                    base_mm,
+                    offset_mm,
+                    dashes_mm,
+                });
+            }
+            let given = ReadPattern {
+                lines,
+                scale,
+                angle_deg,
+            };
+            match self.objects.get_mut(at).map(|object| &mut object.detail) {
+                Some(ObjectDetail::Hatch { read, .. }) if read.is_none() && given.is_valid() => {
+                    *read = Some(given);
+                }
+                _ => return Err(UnderlayLinesError::InvalidObject),
+            }
+        }
+        Ok(())
+    }
+
     /// Reads what [`Self::encode`] wrote for an underlay whose layers hold `sizes`
     /// points, texts and fills each.
     pub(super) fn decode(
@@ -490,7 +710,13 @@ impl UnderlayObjects {
                 added_by: None,
             });
         }
-        Ok(Self { layers, objects })
+        Ok(Self {
+            layers,
+            objects,
+            groups: Vec::new(),
+            read_by_layer: Vec::new(),
+            layer_styles: Vec::new(),
+        })
     }
 }
 
@@ -572,10 +798,12 @@ fn encode_detail(detail: &ObjectDetail, bytes: &mut Vec<u8>) {
                 push_point(bytes, *point);
             }
         }
+        // Its pattern as read is written after the objects, in version 13 only.
         ObjectDetail::Hatch {
             pattern,
             solid,
             rings,
+            read: _,
         } => {
             bytes.push(3);
             push_text(bytes, pattern);
@@ -587,6 +815,22 @@ fn encode_detail(detail: &ObjectDetail, bytes: &mut Vec<u8>) {
                     push_point(bytes, *point);
                 }
             }
+        }
+        ObjectDetail::Corners => bytes.push(4),
+        ObjectDetail::Leader {
+            points_mm,
+            arrow,
+            text_height_mm,
+            annotation,
+        } => {
+            bytes.push(5);
+            push_count(bytes, points_mm.len());
+            for point in points_mm {
+                push_point(bytes, *point);
+            }
+            bytes.push(u8::from(*arrow));
+            bytes.extend_from_slice(&text_height_mm.to_le_bytes());
+            bytes.extend_from_slice(&annotation.to_le_bytes());
         }
     }
 }
@@ -647,6 +891,25 @@ fn decode_detail(reader: &mut Reader<'_>) -> Result<ObjectDetail, UnderlayLinesE
                 pattern,
                 solid,
                 rings,
+                read: None,
+            }
+        }
+        4 => ObjectDetail::Corners,
+        5 => {
+            let mut points_mm = Vec::new();
+            for _ in 0..reader.count()? {
+                points_mm.push(take_point(reader)?);
+            }
+            let arrow = take_u8(reader)? != 0;
+            let text_height_mm = take_f64(reader)?;
+            let mut annotation = [0; 8];
+            annotation.copy_from_slice(reader.take(1, 8)?);
+            let annotation = u64::from_le_bytes(annotation);
+            ObjectDetail::Leader {
+                points_mm,
+                arrow,
+                text_height_mm,
+                annotation,
             }
         }
         _ => return Err(UnderlayLinesError::InvalidObject),

@@ -40,7 +40,7 @@ from happening:
    REL-404). This runs with the variants.
 
 `--tag vX` checks one release instead of all. Needs the tags (`git fetch --no-tags
---depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0` in a shallow clone). The old crates and their
+--depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1` in a shallow clone). The old crates and their
 build go to `<target>/release-<version>`; `--variants-only` skips the build.
 """
 
@@ -61,7 +61,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Not v0.1.0: it takes every newer format and a document with a program for damage,
 # so no file Save writes can be kept safe from it; the README warns against it
 # (review 2026-11-01 DOC-100: 46 of 148 saved files opened its `.recovery`).
-RELEASES = ("v0.2.0", "v0.3.0", "v0.3.1", "v0.3.2", "v0.3.3", "v0.4.0")
+RELEASES = ("v0.2.0", "v0.3.0", "v0.3.1", "v0.3.2", "v0.3.3", "v0.4.0", "v0.5.0", "v0.6.0", "v0.6.1")
 SAVED_CRATES = ("crates/ketchup-model", "crates/ketchup-geometry", "crates/ketchup-tolerance")
 # `ketchup-test-env` is a dev-dependency of the model: the workspace needs its manifest.
 OLD_CRATES = (*SAVED_CRATES, "crates/ketchup-test-env")
@@ -79,17 +79,26 @@ REVIEWED = {
     },
     "v0.3.0": {
         # CD-61: `format_of` writes a document with a stretched line as 107.
-        "AddedObject": {"Stretched"},
+        # Peto 2026-12-08 bod 5: `format_of` writes one with a polyline whose corners were
+        # moved by their grips as 125.
+        # Peto 2026-12-08 bod 9: `format_of` writes one with a dimension drawn or edited in an
+        # underlay's drawing, an angular, radius, diameter or elevation one included, as 130,
+        # and one with a leader drawn in it (K4) as 132.
+        "AddedObject": {"Stretched", "Reshaped", "Dimension", "Redimensioned", "Angular", "Radial", "Elevation", "Leader"},
         # The program worker's answer to a drawing export, never part of a document;
         # ChangedInFile and DeletedInFile too (review 2026-11-04 r19 CD-163 and P3), and
         # Several, every refusal of one export at once (review 2026-11-06 DXF P3), and
         # TextTooLong, a value over the DXF line limit (review 2026-11-07 UL-220), and
         # DrawnTextTooLong, a text drawn so into a DXF 12 drawing (r26 UL-240).
         # DrawnHatchInDxf12, a filled area drawn so into a DXF 12 drawing (review 2026-11-08
-        # §5.3 room areas).
+        # §5.3 room areas), and LineweightBeforeDxf2000, a lineweight given in Kečup to an
+        # object of a drawing older than DXF 2000 (Peťo 2026-12-08 bod 6), and
+        # LinetypeScaleInDxf12, a linetype scale given so in a DXF 12 drawing (bod 7b), and
+        # TextLinesInDxf12, a one-line text given more lines so (bod 10).
         "DxfEditRefusal": {
             "ReadDifferently", "TooLarge", "ChangedInFile", "DeletedInFile", "Several",
-            "TextTooLong", "DrawnTextTooLong", "DrawnHatchInDxf12",
+            "TextTooLong", "DrawnTextTooLong", "DrawnHatchInDxf12", "LineweightBeforeDxf2000",
+            "LinetypeScaleInDxf12", "TextLinesInDxf12",
         },
         # `format_of` writes a document with a drawn hatch as 109 (review 2026-11-08 §5.3).
         "DrawnShape": {"Hatch"},
@@ -99,9 +108,11 @@ REVIEWED = {
         "ExactBRepOperation": {"BoundarySurface", "SurfaceBlend", "SurfaceControlPoint"},
     },
     "v0.3.1": {
+        "AddedObject": {"Reshaped", "Dimension", "Redimensioned", "Angular", "Radial", "Elevation", "Leader"},
         "DxfEditRefusal": {
             "ChangedInFile", "DeletedInFile", "Several", "TextTooLong", "DrawnTextTooLong",
-            "DrawnHatchInDxf12",
+            "DrawnHatchInDxf12", "LineweightBeforeDxf2000", "LinetypeScaleInDxf12",
+            "TextLinesInDxf12",
         },
         "DrawnShape": {"Hatch"},
         # `format_of` writes a document with a boundary surface as 115, a blend between two
@@ -110,9 +121,11 @@ REVIEWED = {
         "ExactBRepOperation": {"BoundarySurface", "SurfaceBlend", "SurfaceControlPoint"},
     },
     "v0.3.2": {
+        "AddedObject": {"Reshaped", "Dimension", "Redimensioned", "Angular", "Radial", "Elevation", "Leader"},
         "DxfEditRefusal": {
             "ChangedInFile", "DeletedInFile", "Several", "TextTooLong", "DrawnTextTooLong",
-            "DrawnHatchInDxf12",
+            "DrawnHatchInDxf12", "LineweightBeforeDxf2000", "LinetypeScaleInDxf12",
+            "TextLinesInDxf12",
         },
         "DrawnShape": {"Hatch"},
         # `format_of` writes a document with a boundary surface as 115, a blend between two
@@ -121,16 +134,40 @@ REVIEWED = {
         "ExactBRepOperation": {"BoundarySurface", "SurfaceBlend", "SurfaceControlPoint"},
     },
     "v0.3.3": {
+        "AddedObject": {"Reshaped", "Dimension", "Redimensioned", "Angular", "Radial", "Elevation", "Leader"},
         # Style comes only from comparing two revisions of a drawing, an answer never kept in
         # a document; an edit's `DxfEditRefusal::ChangedInFile` never carries it (review
         # 2026-11-10 og:R1110-UL-400).
         "Difference": {"Style"},
+        # The edit a refusal of a drawing export names, and the refusals of a lineweight
+        # in a drawing older than DXF 2000 and of a linetype scale in a DXF 12 one: a
+        # worker's answer, never part of a document (Peťo 2026-12-08 bod 6 and 7b;
+        # Colored and Layered, bod 8; Retexted, bod 10; Rehatched, bod 11).
+        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered", "Retexted", "Rehatched"},
+        "DxfEditRefusal": {
+            "LineweightBeforeDxf2000", "LinetypeScaleInDxf12", "TextLinesInDxf12",
+        },
         # `format_of` writes a document with a boundary surface as 115, a blend between two
         # surfaces as 118 and a moved control point of a surface as 119.
         "SurfaceBodySpec": {"Boundary", "Blend", "ControlPoint"},
         "ExactBRepOperation": {"BoundarySurface", "SurfaceBlend", "SurfaceControlPoint"},
     },
-    "v0.4.0": {},
+    "v0.4.0": {
+        "AddedObject": {"Reshaped", "Dimension", "Redimensioned", "Angular", "Radial", "Elevation", "Leader"},
+        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered", "Retexted", "Rehatched"},
+        "DxfEditRefusal": {
+            "LineweightBeforeDxf2000", "LinetypeScaleInDxf12", "TextLinesInDxf12",
+        },
+    },
+    "v0.5.0": {
+        "AddedObject": {"Reshaped", "Dimension", "Redimensioned", "Angular", "Radial", "Elevation", "Leader"},
+        "EditOfObject": {"Weighed", "Linetyped", "Colored", "Layered", "Retexted", "Rehatched"},
+        "DxfEditRefusal": {
+            "LineweightBeforeDxf2000", "LinetypeScaleInDxf12", "TextLinesInDxf12",
+        },
+    },
+    "v0.6.0": {},
+    "v0.6.1": {},
 }
 
 # Structs kept as JSON in container extensions and read without `deny_unknown_fields`: a
@@ -309,8 +346,12 @@ def what_it_reads(tag: str) -> list[str]:
     source."""
     codec = git("show", f"{tag}:crates/ketchup-model/src/persistence/snapshot_codec.rs")
     persistence = git("show", f"{tag}:crates/ketchup-model/src/persistence.rs")
+    # 0.6.0 keeps a container schema in `persistence/container.rs` too (underlay corners).
+    container = f"{tag}:crates/ketchup-model/src/persistence/container.rs"
+    listed = subprocess.run(["git", "cat-file", "-e", container], cwd=ROOT, capture_output=True, check=False)
+    schema_source = persistence + (git("show", container) if listed.returncode == 0 else "")
     newest = re.search(r"const SNAPSHOT_FORMAT: u16 = (\d+);", codec)
-    schemas = re.findall(r"const \w*CONTAINER_SCHEMA: u16 = (\d+);", persistence)
+    schemas = sorted(set(re.findall(r"const \w*CONTAINER_SCHEMA: u16 = (\d+);", schema_source)), key=int)
     if not newest or not schemas:
         sys.exit(f"{tag}: no SNAPSHOT_FORMAT or CONTAINER_SCHEMA in its persistence")
     limit = re.search(r"const MAX_NATIVE_DOCUMENT_BYTES: usize = ([\d_ *]+);", persistence)

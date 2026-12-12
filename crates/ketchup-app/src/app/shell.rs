@@ -147,6 +147,10 @@ impl KetchupApp {
             status_key: "status-ready",
             window: app_state::WindowSettings {
                 theme: ThemeKind::default(),
+                background_brightness: [0; 4],
+                ortho: false,
+                lineweights: true,
+                dimension: super::dimension_style::DimensionSettings::default(),
                 decimal: crate::length_input::DecimalSeparator::Point,
                 remember_language: false,
                 panes: app_state::Panes {
@@ -163,7 +167,10 @@ impl KetchupApp {
                 written_drawings: None,
                 btlx: app_state::BtlxSettings::default(),
                 btlx_settings: None,
-                btlx_saving: app_state::BtlxSaving::default(),
+                btlx_saving: Default::default(),
+                display_settings: None,
+                display_saving: Default::default(),
+                styles: Default::default(),
             },
             camera: app_state::CameraState {
                 projection_mode: ProjectionMode::Parallel,
@@ -203,10 +210,13 @@ impl KetchupApp {
                 exact_projection_cache: RefCell::new(None),
                 mesh_projection_cache: RefCell::new(None),
                 mesh_share: Default::default(),
+                mesh_indexing: Default::default(),
                 triangle_indices:
                     ketchup_interaction::exact_projection::TriangleIndexStore::background(),
                 presses: [None, None],
                 press_points: [None, None],
+                underlay_object: None,
+                layer_row: None,
             },
             active_tool: ActiveTool::Select,
             dock: app_state::Dock::default(),
@@ -315,6 +325,12 @@ impl KetchupApp {
         if let Some(file) = crate::app::btlx_settings::of_user() {
             app.keep_btlx_settings_in(file);
         }
+        if let Some(file) = crate::app::display_settings::of_user() {
+            app.keep_display_settings_in(file);
+        }
+        if let Some(file) = crate::app::style_library::of_user() {
+            app.keep_style_library_in(file);
+        }
         app.window.decimal = crate::length_input::DecimalSeparator::at_startup();
         app.live.stale_clients = crate::app::stale_ai_clients::StaleClientCheck::Due;
         app.dialogs = Box::new(NativeFileDialogs::with_parent(
@@ -333,10 +349,14 @@ impl KetchupApp {
                 )
                 .with_frame_upload_budget(24 << 20, context.egui_ctx.clone()),
             );
-            resources.insert(crate::renderer::underlay::GpuUnderlayRenderer::new(
-                &render_state.device,
-                render_state.target_format,
-            ));
+            // The same for an orthophoto: 256 MB of an 8 192² one took a 112 ms frame.
+            resources.insert(
+                crate::renderer::underlay::GpuUnderlayRenderer::new(
+                    &render_state.device,
+                    render_state.target_format,
+                )
+                .with_frame_upload_budget(24 << 20, context.egui_ctx.clone()),
+            );
             app.render.wgpu_target_format = Some(render_state.target_format);
             app.render.wgpu_device = Some(render_state.device.clone());
             app.render.wgpu_queue = Some(render_state.queue.clone());
@@ -513,6 +533,7 @@ impl KetchupApp {
             definition_id,
             OverlayEdges {
                 identity: identity.to_owned(),
+                mesh: None,
                 edges: Arc::clone(&edges),
             },
         );
@@ -669,11 +690,20 @@ impl KetchupApp {
         self.reset_transform_interaction();
         self.gesture.drag.close::<ZoomWindowDrag>();
         self.gesture.drag.close::<SelectionWindowDrag>();
+        self.gesture
+            .drag
+            .close::<super::underlay_grips::UnderlayGripDrag>();
         self.clear_measurement();
         self.gesture.underlay_fit.clear_points();
         self.gesture.underlay_offset = None;
         self.gesture.underlay_mirror_from = None;
         self.gesture.underlay_text = None;
+        self.gesture.underlay_dimension.clear();
+        self.gesture.underlay_angle_lines.clear();
+        self.gesture.underlay_circle = None;
+        self.gesture.underlay_elevation_datum = None;
+        self.gesture.underlay_quick_points = None;
+        self.gesture.underlay_leader.clear();
         self.gesture.mirror = None;
         self.gesture.planar_offset_mm = None;
     }
@@ -697,6 +727,13 @@ impl KetchupApp {
             ActiveTool::Hole => "value-label-hole",
             ActiveTool::Scale => "value-label-scale-factor",
             ActiveTool::PushPull | ActiveTool::Move | ActiveTool::Measure => "value-label-distance",
+            ActiveTool::Select
+                if (self.gesture.drag)
+                    .get::<super::underlay_grips::UnderlayGripDrag>()
+                    .is_some() =>
+            {
+                "value-label-distance"
+            }
             _ => "value-label-dimensions",
         }
     }
@@ -709,6 +746,15 @@ impl KetchupApp {
         }
         if self.active_tool == ActiveTool::Move {
             return self.move_preview();
+        }
+        // How far a grip has gone, live, until a distance is typed (Peťo #16414 bod 5).
+        if self.value_box.input.trim().is_empty()
+            && let Some(travel) = self.underlay_grip_travel_mm()
+        {
+            return Some(self.catalog.format(
+                "value-length-preview",
+                &BTreeMap::from([("value", self.preview_number(travel))]),
+            ));
         }
         if self.active_tool == ActiveTool::Rectangle {
             return self.rectangle_preview();
@@ -852,8 +898,8 @@ impl KetchupApp {
 
     /// Colours every surface of the shell paints with.
     #[must_use]
-    pub const fn palette(&self) -> Palette {
-        Palette::of(self.window.theme)
+    pub fn palette(&self) -> Palette {
+        Palette::of(self.window.theme).with_background_brightness(self.background_brightness())
     }
 
     /// Which of the four appearances is showing.
@@ -866,6 +912,7 @@ impl KetchupApp {
     pub fn set_theme(&mut self, theme: ThemeKind) {
         self.window.theme = theme;
         self.digest = self.catalog.text(theme.label_key());
+        self.remember_display_settings();
     }
 
     pub(crate) fn show_top_bar(&mut self, ui: &mut egui::Ui) {
@@ -1130,9 +1177,11 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::ZoomIn);
                 self.menu_command(ui, AppCommand::ZoomOut);
                 ui.separator();
+                self.background_brightness_slider(ui);
                 ui.horizontal(|ui| {
                     self.menu_command(ui, AppCommand::ViewProjection);
-                    self.menu_command(ui, AppCommand::View(ViewFlag::GridAxes));
+                    self.menu_command(ui, AppCommand::View(ViewFlag::Grid));
+                    self.menu_command(ui, AppCommand::View(ViewFlag::Axes));
                     self.menu_command(ui, AppCommand::View(ViewFlag::WhiteBackground));
                 });
                 ui.horizontal(|ui| {
@@ -1201,6 +1250,23 @@ impl KetchupApp {
                 );
                 self.menu_command(ui, AppCommand::DrawIntoUnderlay);
                 self.menu_command(ui, AppCommand::TextIntoUnderlay);
+                self.menu_command(ui, AppCommand::DimensionIntoUnderlay);
+                self.menu_command(ui, AppCommand::AlignedDimensionIntoUnderlay);
+                self.menu_command(ui, AppCommand::ContinuedDimensionIntoUnderlay);
+                self.menu_command(ui, AppCommand::AngularDimensionIntoUnderlay);
+                self.menu_command(ui, AppCommand::RadiusDimensionIntoUnderlay);
+                self.menu_command(ui, AppCommand::DiameterDimensionIntoUnderlay);
+                self.menu_command(ui, AppCommand::ElevationMarkIntoUnderlay);
+                self.menu_command(ui, AppCommand::QuickDimensionIntoUnderlay);
+                self.menu_command(ui, AppCommand::LeaderIntoUnderlay);
+                self.menu_command(ui, AppCommand::HatchIntoUnderlay);
+                if ui
+                    .button(self.catalog.text("menu-dimension-style"))
+                    .clicked()
+                {
+                    self.open_dimension_style();
+                    ui.close();
+                }
                 self.menu_command(ui, AppCommand::TrimUnderlayLine);
                 self.menu_command(ui, AppCommand::ExtendUnderlayLine);
                 self.menu_command(ui, AppCommand::OffsetUnderlayLine);
@@ -1485,7 +1551,7 @@ impl KetchupApp {
                 } else {
                     "status-snap-off"
                 }),
-                if self.view.contains(ViewFlag::GridAxes) {
+                if self.view.contains(ViewFlag::Grid) {
                     self.catalog
                         .format("status-grid", &BTreeMap::from([("step", "10".to_owned())]))
                 } else {
@@ -1530,6 +1596,8 @@ impl KetchupApp {
                 for text in chips.into_iter().rev() {
                     status_chip(ui, palette, &text);
                 }
+                self.ortho_button(ui);
+                self.lineweights_button(ui);
             });
         });
     }
@@ -1552,6 +1620,8 @@ impl KetchupApp {
         self.poll_feature_history_exact(context);
         self.poll_recent_pick();
         self.poll_btlx_saving();
+        self.poll_display_saving();
+        self.poll_style_library_saving(false);
         if let Some(program) = self.document.current_rule_program() {
             self.program_evaluations.warm(program, context);
         } else {
@@ -1647,6 +1717,9 @@ impl KetchupApp {
         self.show_linear_pattern_window(context);
         self.show_rectangular_pattern_window(context);
         self.show_circular_pattern_window(context);
+        self.show_linetype_window(context);
+        self.show_dimension_style_window(context);
+        self.show_print_window_dialog(context);
         self.show_cam_export_window(context);
         self.show_presentation_window(context);
         self.show_fea_review_window(context);

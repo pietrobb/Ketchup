@@ -6,8 +6,10 @@
 /// `digest-<name>-shown` / `digest-<name>-hidden`.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ViewFlag {
-    /// The adaptive construction grid and world axes.
-    GridAxes,
+    /// The adaptive construction grid on the ground plane.
+    Grid,
+    /// The three world axes through the origin.
+    Axes,
     /// A clean white presentation background.
     WhiteBackground,
     /// Deterministic ground shadows of visible model bounds.
@@ -56,8 +58,9 @@ pub enum ViewFlag {
 
 impl ViewFlag {
     /// Every switch, in menu order.
-    pub const ALL: [Self; 23] = [
-        Self::GridAxes,
+    pub const ALL: [Self; 24] = [
+        Self::Grid,
+        Self::Axes,
         Self::WhiteBackground,
         Self::Shadows,
         Self::Fog,
@@ -97,7 +100,7 @@ impl Default for ViewSettings {
     /// Grid, axes and edges on; everything else off.
     fn default() -> Self {
         Self {
-            on: ViewFlag::GridAxes.bit() | ViewFlag::Edges.bit(),
+            on: ViewFlag::Grid.bit() | ViewFlag::Axes.bit() | ViewFlag::Edges.bit(),
         }
     }
 }
@@ -134,7 +137,7 @@ mod tests {
             .into_iter()
             .filter(|flag| view.contains(*flag))
             .collect();
-        assert_eq!(on, [ViewFlag::GridAxes, ViewFlag::Edges]);
+        assert_eq!(on, [ViewFlag::Grid, ViewFlag::Axes, ViewFlag::Edges]);
         for flag in ViewFlag::ALL {
             let before = view;
             assert_eq!(view.toggle(flag), !before.contains(flag));

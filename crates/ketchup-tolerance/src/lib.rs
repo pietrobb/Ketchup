@@ -110,6 +110,12 @@ pub const SURFACE_BLEND_CURVATURE_SHARE: f64 = 0.05;
 /// PRG-8).
 pub const CONTACT_FIT_MM: f64 = 0.01;
 
+/// The widest gap, in mm, across which a declared joint still joins its parts: a
+/// support pin's reach (12 mm) with room for a shim. A joint's `max_gap` had no bound,
+/// so a screw with `max_gap=1000` held a part a metre away (R1202ac §4); parts
+/// farther apart need the connector modelled as a part of its own.
+pub const MAX_JOINT_GAP_MM: f64 = 25.0;
+
 /// Agreement between a vertex of a picked face's display mesh and the program shape it
 /// was built from (a hole's wall or bottom), in mm. The mesh puts its vertices on the
 /// exact surface, so only rounding separates them.
@@ -186,6 +192,10 @@ pub const BOUNDARY_MIN_ANGLE_RAD: f64 = 0.001;
 /// the triangles. Far above the `f32` rounding of a display mesh and below the facet
 /// angle of any curved face's tessellation.
 pub const MESH_FACET_ANGLE_RAD: f64 = 0.001;
+/// How far, in radians, the camera's pitch and yaw may lie from a quarter turn while the
+/// view still counts as a plan, elevation or side view. Far above the `f32` rounding of a
+/// view snapped to an axis and far below any angle a user turns the view by.
+pub const STRAIGHT_VIEW_ANGLE_RAD: f64 = 0.001;
 /// Fraction of an edge interval used to sample either side of a Boolean boundary.
 pub const BOUNDARY_PROBE_FRACTION: f64 = 1.0e-4;
 

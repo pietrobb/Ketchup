@@ -106,13 +106,57 @@ pub(crate) struct OverlayKey {
     viewport: [u32; 4],
 }
 
+/// The key of an overlay: one occurrence seen by one camera.
+pub(crate) trait OccurrenceKey: PartialEq {
+    fn occurrence(&self) -> (DefinitionId, &InstancePath);
+}
+
+impl OccurrenceKey for OverlayKey {
+    fn occurrence(&self) -> (DefinitionId, &InstancePath) {
+        self.job.occurrence()
+    }
+}
+
+/// The memory an overlay holds.
+pub(crate) trait OverlayBytes {
+    fn bytes(&self) -> usize;
+    /// What the overlay of a part of `triangles` triangles over `vertices` vertices
+    /// holds, before it is worked out.
+    fn reckoned_bytes(triangles: usize, vertices: usize) -> usize;
+}
+
+impl OverlayBytes for OccurrenceOverlay {
+    /// Its vertices placed and projected, each triangle's element, and each
+    /// triangle's place in its element's list.
+    fn bytes(&self) -> usize {
+        let screen = self.vertices.screen.as_ref().map_or(0, Vec::capacity);
+        let by_element = self
+            .by_element
+            .values()
+            .map(|triangles| size_of::<ElementId>() + triangles.capacity() * size_of::<usize>())
+            .sum::<usize>();
+        self.vertices.world_mm.capacity() * size_of::<Vec3>()
+            + screen * size_of::<Pos2>()
+            + self.elements.capacity() * size_of::<ElementId>()
+            + by_element
+    }
+
+    fn reckoned_bytes(triangles: usize, vertices: usize) -> usize {
+        vertices * (size_of::<Vec3>() + size_of::<Pos2>())
+            + triangles * (size_of::<ElementId>() + size_of::<usize>())
+    }
+}
+
 /// The overlays kept from earlier frames, newest first, and those another
 /// thread is working out: of exact parts, or (`MeshOverlay`) of mesh bodies.
+/// One occurrence's together hold at most `occurrence_bytes`.
 pub(crate) struct OccurrenceOverlays<K = OverlayKey, V = OccurrenceOverlay> {
     kept: Vec<(K, Arc<V>)>,
-    building: Vec<(K, Receiver<Arc<V>>)>,
+    /// Each with the bytes it is reckoned to hold.
+    building: Vec<(K, usize, Receiver<Arc<V>>)>,
     /// Parts with at least this many triangles are worked out elsewhere.
     background_triangles: usize,
+    occurrence_bytes: usize,
     #[cfg(test)]
     builds: usize,
     /// While `Some`, the overlays worked out elsewhere reach no frame until
@@ -127,6 +171,7 @@ impl<K, V> Default for OccurrenceOverlays<K, V> {
             kept: Vec::new(),
             building: Vec::new(),
             background_triangles: BACKGROUND_OVERLAY_TRIANGLES,
+            occurrence_bytes: ketchup_model::tolerance::limits::OCCURRENCE_OVERLAY_BYTES,
             #[cfg(test)]
             builds: 0,
             #[cfg(test)]
@@ -135,14 +180,14 @@ impl<K, V> Default for OccurrenceOverlays<K, V> {
     }
 }
 
-impl<K: PartialEq, V: Send + Sync + 'static> OccurrenceOverlays<K, V> {
+impl<K: OccurrenceKey, V: OverlayBytes + Send + Sync + 'static> OccurrenceOverlays<K, V> {
     /// The overlay of `key`: kept, worked out now, or — for a part of
-    /// `triangles` triangles that may be worked out `elsewhere` — `None`
-    /// while another thread works it out.
+    /// `triangles` triangles over `vertices` vertices that may be worked out
+    /// `elsewhere` — `None` while another thread works it out.
     pub(crate) fn get(
         &mut self,
         key: K,
-        (elsewhere, triangles): (bool, usize),
+        (elsewhere, triangles, vertices): (bool, usize, usize),
         build: impl FnOnce() -> V + Send + 'static,
     ) -> Option<Arc<V>> {
         self.receive();
@@ -163,8 +208,12 @@ impl<K: PartialEq, V: Send + Sync + 'static> OccurrenceOverlays<K, V> {
         }
         // A wheel zoom asks for a new camera every frame: no more threads than
         // `KEPT`, the newest camera is started once one of them is done.
-        if self.building.len() < KEPT && !self.building.iter().any(|(building, _)| *building == key)
+        if self.building.len() >= KEPT
+            || self.building.iter().any(|(building, ..)| *building == key)
         {
+            return None;
+        }
+        if let Some(bytes) = self.room_for(&key, triangles, vertices) {
             let (sender, receiver) = mpsc::channel();
             std::thread::spawn(move || {
                 // Nobody waits for the overlay of a camera or part gone meanwhile.
@@ -172,9 +221,52 @@ impl<K: PartialEq, V: Send + Sync + 'static> OccurrenceOverlays<K, V> {
             });
             #[cfg(test)]
             let receiver = held_back(&mut self.held, receiver);
-            self.building.insert(0, (key, receiver));
+            self.building.insert(0, (key, bytes, receiver));
         }
         None
+    }
+
+    /// The bytes the overlay of `key` is reckoned to hold, if its occurrence has room
+    /// for it beside those of its overlays being worked out. Its overlays kept for
+    /// other cameras go, oldest first, to make room; this frame paints none of them.
+    /// With none being worked out, it always has room.
+    fn room_for(&mut self, key: &K, triangles: usize, vertices: usize) -> Option<usize> {
+        let occurrence = key.occurrence();
+        // An earlier camera's overlay of the same part holds as much as this one will.
+        let bytes = self
+            .kept
+            .iter()
+            .find(|(kept, _)| kept.occurrence() == occurrence)
+            .map_or_else(
+                || V::reckoned_bytes(triangles, vertices),
+                |(_, overlay)| overlay.bytes(),
+            );
+        let building = self
+            .building
+            .iter()
+            .filter(|(building, ..)| building.occurrence() == occurrence)
+            .map(|(_, bytes, _)| bytes)
+            .sum::<usize>();
+        while building + bytes + self.kept_bytes(occurrence) > self.occurrence_bytes {
+            let Some(oldest) = self
+                .kept
+                .iter()
+                .rposition(|(kept, _)| kept.occurrence() == occurrence)
+            else {
+                break;
+            };
+            self.kept.remove(oldest);
+        }
+        (building == 0 || building + bytes <= self.occurrence_bytes).then_some(bytes)
+    }
+
+    /// The bytes the kept overlays of `occurrence` hold.
+    fn kept_bytes(&self, occurrence: (DefinitionId, &InstancePath)) -> usize {
+        self.kept
+            .iter()
+            .filter(|(kept, _)| kept.occurrence() == occurrence)
+            .map(|(_, overlay)| overlay.bytes())
+            .sum()
     }
 
     /// Receives the overlays worked out elsewhere; whether any was still
@@ -195,9 +287,9 @@ impl<K: PartialEq, V: Send + Sync + 'static> OccurrenceOverlays<K, V> {
     fn receive(&mut self) {
         let mut index = 0;
         while index < self.building.len() {
-            match self.building[index].1.try_recv() {
+            match self.building[index].2.try_recv() {
                 Ok(overlay) => {
-                    let (key, _) = self.building.remove(index);
+                    let (key, ..) = self.building.remove(index);
                     self.keep(key, overlay);
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -208,10 +300,47 @@ impl<K: PartialEq, V: Send + Sync + 'static> OccurrenceOverlays<K, V> {
         }
     }
 
+    /// Keeps `overlay` as the newest; its occurrence's older ones go, oldest first,
+    /// while they and those being worked out hold more than its budget.
     fn keep(&mut self, key: K, overlay: Arc<V>) {
         self.kept.retain(|(kept, _)| *kept != key);
         self.kept.insert(0, (key, overlay));
         self.kept.truncate(KEPT);
+        loop {
+            let occurrence = self.kept[0].0.occurrence();
+            let building = self
+                .building
+                .iter()
+                .filter(|(building, ..)| building.occurrence() == occurrence)
+                .map(|(_, bytes, _)| bytes)
+                .sum::<usize>();
+            if building + self.kept_bytes(occurrence) <= self.occurrence_bytes {
+                break;
+            }
+            let oldest = self
+                .kept
+                .iter()
+                .rposition(|(kept, _)| kept.occurrence() == occurrence)
+                .filter(|oldest| *oldest > 0);
+            let Some(oldest) = oldest else {
+                break;
+            };
+            self.kept.remove(oldest);
+        }
+    }
+
+    /// The bytes the kept overlays hold and those being worked out are reckoned to.
+    #[cfg(test)]
+    pub(crate) fn resident_bytes(&self) -> usize {
+        let kept = self.kept.iter().map(|(_, overlay)| overlay.bytes());
+        kept.chain(self.building.iter().map(|(_, bytes, _)| *bytes))
+            .sum()
+    }
+
+    /// Holds one occurrence's overlays to `bytes`.
+    #[cfg(test)]
+    pub(crate) fn set_occurrence_bytes(&mut self, bytes: usize) {
+        self.occurrence_bytes = bytes;
     }
 
     /// Drops the kept overlays and stops waiting for those worked out
@@ -237,7 +366,7 @@ impl<K: PartialEq, V: Send + Sync + 'static> OccurrenceOverlays<K, V> {
     /// Waits until the overlays worked out elsewhere have arrived.
     #[cfg(test)]
     pub(crate) fn wait_for_builds(&mut self) {
-        for (key, receiver) in std::mem::take(&mut self.building) {
+        for (key, _, receiver) in std::mem::take(&mut self.building) {
             if let Ok(overlay) = receiver.recv() {
                 self.keep(key, overlay);
             }
@@ -351,7 +480,11 @@ impl KetchupApp {
         };
         let overlay = self.render.occurrence_overlays.borrow_mut().get(
             key,
-            (!cpu_fill, package.triangles().len()),
+            (
+                !cpu_fill,
+                package.triangles().len(),
+                package.vertices().len(),
+            ),
             build,
         )?;
         let edges = self

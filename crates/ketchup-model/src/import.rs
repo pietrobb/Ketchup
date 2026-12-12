@@ -3,6 +3,7 @@ use crate::tolerance::{APPROXIMATION, MAX_COORDINATE_MM, ROUNDING};
 use ketchup_tolerance::limits;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::document::{
     BodyKind, CanonicalCommand, CommandBatch, DefinitionId, FeatureId, FeatureKind, GroupId,
@@ -374,7 +375,7 @@ impl fmt::Display for ImportContractError {
 
 impl std::error::Error for ImportContractError {}
 
-mod dxf;
+pub(crate) mod dxf;
 pub use dxf::*;
 mod sketchup_scene;
 pub use sketchup_scene::*;
@@ -526,6 +527,59 @@ fn diagnostic_subject(text: &str) -> String {
         subject.push(character);
     }
     subject
+}
+
+/// Repair lines an imported body keeps at most; past them one line counts
+/// the rest.
+pub const MAX_REPAIR_LINES: usize = 32;
+
+/// What an import repaired in a part to keep it, as the body records it
+/// (`ImportedExactBodySpec::repairs`): one line per shape, each within the
+/// text limit, and past [`MAX_REPAIR_LINES`] one line counting the rest.
+#[must_use]
+pub fn repair_record(shapes: &[ImportRejectedShape], entity_prefix: char) -> Vec<String> {
+    let mut lines = shapes
+        .iter()
+        .take(MAX_REPAIR_LINES)
+        .map(|shape| diagnostic_subject(&shape.describe(entity_prefix)))
+        .collect::<Vec<_>>();
+    if shapes.len() > MAX_REPAIR_LINES {
+        lines.push(format!(
+            "and {} more shapes repaired",
+            shapes.len() - MAX_REPAIR_LINES
+        ));
+    }
+    lines
+}
+
+/// A part of the document its import repaired: the part's name and what was
+/// repaired, as production and statics name it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepairedPart {
+    pub definition_id: DefinitionId,
+    pub name: String,
+    pub repairs: Vec<String>,
+}
+
+/// Every part of `snapshot` whose imported body its import repaired, by
+/// definition.
+#[must_use]
+pub fn repaired_parts(snapshot: &Snapshot) -> Vec<RepairedPart> {
+    snapshot
+        .features()
+        .filter_map(|feature| match feature.kind() {
+            FeatureKind::ImportedExactBody(spec) if !spec.repairs.is_empty() => {
+                Some(RepairedPart {
+                    definition_id: feature.definition_id(),
+                    name: snapshot
+                        .definition(feature.definition_id())
+                        .map_or_else(|| feature.name().to_owned(), |d| d.name().to_owned()),
+                    repairs: spec.repairs.clone(),
+                })
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// What a STEP entity number is written after: "#720".
@@ -1079,6 +1133,7 @@ pub fn plan_step_import(
                 backend: evidence.backend.clone(),
                 tolerance: evidence.tolerance.clone(),
                 source_placement: None,
+                repairs: Vec::new(),
             }),
         },
         CanonicalCommand::CreateOccurrence {
@@ -1329,6 +1384,7 @@ pub fn plan_step_xde_import(
                 backend: part.exact.backend.clone(),
                 tolerance: part.exact.tolerance.clone(),
                 source_placement: None,
+                repairs: repair_record(&part.repaired_shapes, STEP_ENTITY),
             }),
         });
         outputs.push(ImportOutputRef::Definition(definition_id));
@@ -1525,6 +1581,8 @@ const MAX_STL_ASCII_LINES_PER_TRIANGLE: usize = 8;
 // Each facet requires seven structural lines; the ASCII subset permits one
 // additional blank line per facet.
 const MAX_STL_ASCII_LINES: usize = (limits::MESH_TRIANGLES * MAX_STL_ASCII_LINES_PER_TRIANGLE) + 2;
+/// The facets parsed between two looks at whether the parse was cancelled.
+const STL_CANCEL_STRIDE: usize = 1 << 16;
 const STL_AREA_EPSILON: f64 = ROUNDING * ROUNDING;
 const STL_VOLUME_EPSILON: f64 = APPROXIMATION;
 
@@ -1558,19 +1616,88 @@ pub enum StlImportError {
     NoTriangles,
     TooManyLines,
     UnrecognizedEncoding,
-    InvalidBinaryLength,
+    /// The header's triangle count takes `expected` bytes; the file holds `actual`.
+    InvalidBinaryLength {
+        triangles: u32,
+        expected: u64,
+        actual: u64,
+    },
     InvalidAscii,
     InvalidUtf8(std::str::Utf8Error),
     InvalidNumber,
     UnitsMustBeUserDeclared,
-    TooManyTriangles,
+    /// `triangles` is the count the file declares or holds, when it is known.
+    TooManyTriangles {
+        triangles: Option<u64>,
+    },
     TooManyVertices,
     CoordinateOutOfRange,
-    DegenerateTriangle,
-    DuplicateTriangle,
-    NonManifoldEdge,
-    InconsistentOrientation,
+    /// Two corners of a facet at `at`.
+    DegenerateTriangle {
+        at: StlPoint,
+    },
+    /// Two facets on the same three corners.
+    DuplicateTriangle {
+        corners: [StlPoint; 3],
+    },
+    /// An edge with one facet, or more than two.
+    NonManifoldEdge {
+        from: StlPoint,
+        to: StlPoint,
+    },
+    /// The facets around the vertex `at` form more than one fan, or none.
+    NonManifoldVertex {
+        at: StlPoint,
+    },
+    /// The two facets of the edge run it in the same direction.
+    InconsistentOrientation {
+        from: StlPoint,
+        to: StlPoint,
+    },
     NonPositiveVolume,
+    /// A shell wound inwards that lies in no other shell (R1202ac-STL-1302).
+    InvertedShell,
+    /// So many shells wound inwards, in so many others, that telling cavities from solids
+    /// turned inside out would take too long.
+    TooManyShells,
+    /// The file holds more bytes than any STL the parser accepts.
+    SourceTooLarge {
+        bytes: u64,
+        limit: u64,
+    },
+    Cancelled,
+}
+
+/// A point of an imported mesh in millimetres, as the bits of its coordinates, so a
+/// refusal can name where it lies (review 2026-12-02 R1202ac §4 P3) and stay comparable.
+pub type StlPoint = [u64; 3];
+
+struct ShownPoint(StlPoint);
+
+impl fmt::Display for ShownPoint {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [x, y, z] = self.0.map(f64::from_bits);
+        write!(formatter, "({x:.3}, {y:.3}, {z:.3}) mm")
+    }
+}
+
+/// The most bytes an STL the parser accepts can hold, by its first bytes `head`: one that
+/// begins `solid` may be ASCII, of [`MAX_STL_ASCII_LINES`] lines of at most
+/// [`MAX_STL_ASCII_LINE_BYTES`] and their line breaks; any other is binary, of at most
+/// [`limits::MESH_TRIANGLES`] records. Review 2026-12-02 R1202ac-STL-1300: a 5 GB file
+/// that can be no STL was read whole (5.1 GB) before it was refused.
+#[must_use]
+pub fn max_stl_source_bytes(head: &[u8]) -> u64 {
+    let wide = |count: usize| u64::try_from(count).unwrap_or(u64::MAX);
+    let binary = wide(limits::MESH_TRIANGLES)
+        .saturating_mul(50)
+        .saturating_add(84);
+    if head.starts_with(b"solid") {
+        let ascii = wide(MAX_STL_ASCII_LINES).saturating_mul(wide(MAX_STL_ASCII_LINE_BYTES) + 2);
+        ascii.max(binary)
+    } else {
+        binary
+    }
 }
 
 impl fmt::Display for StlImportError {
@@ -1586,7 +1713,18 @@ impl fmt::Display for StlImportError {
                 );
             }
             Self::UnrecognizedEncoding => "source is neither a bounded binary nor ASCII STL",
-            Self::InvalidBinaryLength => "binary STL triangle count does not match its byte length",
+            Self::InvalidBinaryLength {
+                triangles,
+                expected,
+                actual,
+            } => {
+                return write!(
+                    formatter,
+                    "binary STL triangle count does not match its byte length: its header \
+                     declares {triangles} triangles, which take {expected} bytes, but the file \
+                     holds {actual}"
+                );
+            }
             Self::InvalidAscii => "ASCII STL structure is malformed or contains unsupported text",
             Self::InvalidUtf8(error) => {
                 return write!(formatter, "ASCII STL text is not valid UTF-8: {error}");
@@ -1595,12 +1733,19 @@ impl fmt::Display for StlImportError {
             Self::UnitsMustBeUserDeclared => {
                 "STL has no authoritative units; choose the source length unit explicitly"
             }
-            Self::TooManyTriangles => {
-                return write!(
-                    formatter,
-                    "STL has more than {} triangles, the most one mesh may have",
-                    limits::MESH_TRIANGLES
-                );
+            Self::TooManyTriangles { triangles } => {
+                return match triangles {
+                    Some(triangles) => write!(
+                        formatter,
+                        "STL has {triangles} triangles, more than the {} one mesh may have",
+                        limits::MESH_TRIANGLES
+                    ),
+                    None => write!(
+                        formatter,
+                        "STL has more than {} triangles, the most one mesh may have",
+                        limits::MESH_TRIANGLES
+                    ),
+                };
             }
             Self::TooManyVertices => {
                 return write!(
@@ -1612,33 +1757,106 @@ impl fmt::Display for StlImportError {
             Self::CoordinateOutOfRange => {
                 "scaled STL coordinates exceed the canonical ±1,000,000 mm envelope"
             }
-            Self::DegenerateTriangle => {
-                "STL contains a triangle with two corners at one point; geometry was not repaired"
+            Self::DegenerateTriangle { at } => {
+                return write!(
+                    formatter,
+                    "STL contains a triangle with two corners at {}; geometry was not repaired",
+                    ShownPoint(*at)
+                );
             }
-            Self::DuplicateTriangle => "STL contains duplicate facets; geometry was not repaired",
-            Self::NonManifoldEdge => {
-                "STL is not a closed two-manifold; every edge must have exactly two facets"
+            Self::DuplicateTriangle { corners: [a, b, c] } => {
+                return write!(
+                    formatter,
+                    "STL contains two facets on the corners {}, {} and {}; geometry was not \
+                     repaired",
+                    ShownPoint(*a),
+                    ShownPoint(*b),
+                    ShownPoint(*c)
+                );
             }
-            Self::InconsistentOrientation => {
-                "STL facet winding is inconsistent; orientation was not silently changed"
+            Self::NonManifoldEdge { from, to } => {
+                return write!(
+                    formatter,
+                    "STL is not a closed two-manifold; every edge must have exactly two facets, \
+                     but the edge from {} to {} has one or more than two",
+                    ShownPoint(*from),
+                    ShownPoint(*to)
+                );
+            }
+            Self::NonManifoldVertex { at } => {
+                return write!(
+                    formatter,
+                    "STL is not a closed two-manifold; the facets around the vertex at {} do \
+                     not form one fan",
+                    ShownPoint(*at)
+                );
+            }
+            Self::InconsistentOrientation { from, to } => {
+                return write!(
+                    formatter,
+                    "STL facet winding is inconsistent: both facets of the edge from {} to {} \
+                     run it in the same direction; orientation was not silently changed",
+                    ShownPoint(*from),
+                    ShownPoint(*to)
+                );
             }
             Self::NonPositiveVolume => {
                 "STL winding does not define a strictly positive enclosed volume"
             }
+            Self::InvertedShell => {
+                "STL has a shell wound inwards that lies in no other shell: a solid turned \
+                 inside out, not a cavity; orientation was not silently changed"
+            }
+            Self::TooManyShells => {
+                "STL has so many shells wound inwards inside others that telling its cavities \
+                 from solids turned inside out would take too long"
+            }
+            Self::SourceTooLarge { bytes, limit } => {
+                return write!(
+                    formatter,
+                    "the file holds {bytes} bytes, more than the {limit} any STL it may be \
+                     can hold; it was not read"
+                );
+            }
+            Self::Cancelled => "reading the STL was cancelled",
         })
     }
 }
 
-impl From<MeshTopologyError> for StlImportError {
-    fn from(error: MeshTopologyError) -> Self {
+impl StlImportError {
+    /// `error` of the mesh `vertices_mm`, `triangles`, at the points it concerns. The
+    /// parser numbers every corner from the vertices it keeps, so each triangle and
+    /// vertex an error names is in the mesh, and no corner is out of range.
+    fn located(error: MeshTopologyError, vertices_mm: &[[f64; 3]], triangles: &[[u32; 3]]) -> Self {
+        let point = |vertex: u32| vertices_mm[at(vertex)].map(f64::to_bits);
+        let corners = |triangle: usize| triangles[triangle];
         match error {
-            MeshTopologyError::IndexOutOfRange { .. }
-            | MeshTopologyError::RepeatedCorner { .. } => Self::DegenerateTriangle,
-            MeshTopologyError::DuplicateTriangle { .. } => Self::DuplicateTriangle,
-            MeshTopologyError::OpenEdge { .. }
-            | MeshTopologyError::NonManifoldVertex { .. }
-            | MeshTopologyError::UnusedVertex { .. } => Self::NonManifoldEdge,
-            MeshTopologyError::InconsistentOrientation { .. } => Self::InconsistentOrientation,
+            MeshTopologyError::RepeatedCorner { triangle }
+            | MeshTopologyError::IndexOutOfRange { triangle } => {
+                let [a, b, c] = corners(triangle);
+                Self::DegenerateTriangle {
+                    at: point(if a == b || a == c { a } else { b }),
+                }
+            }
+            MeshTopologyError::DuplicateTriangle { triangle } => Self::DuplicateTriangle {
+                corners: corners(triangle).map(point),
+            },
+            MeshTopologyError::OpenEdge {
+                vertices: [from, to],
+            } => Self::NonManifoldEdge {
+                from: point(from),
+                to: point(to),
+            },
+            MeshTopologyError::NonManifoldVertex { vertex }
+            | MeshTopologyError::UnusedVertex { vertex } => {
+                Self::NonManifoldVertex { at: point(vertex) }
+            }
+            MeshTopologyError::InconsistentOrientation {
+                vertices: [from, to],
+            } => Self::InconsistentOrientation {
+                from: point(from),
+                to: point(to),
+            },
         }
     }
 }
@@ -1658,6 +1876,24 @@ pub fn parse_stl(
     source: &[u8],
     units: ImportUnitDecision,
 ) -> Result<ParsedStlMesh, StlImportError> {
+    parse_stl_until(source, units, &AtomicBool::new(false))
+}
+
+/// [`parse_stl`] that stops with [`StlImportError::Cancelled`] soon after `cancelled` is
+/// set, so a cancelled import of millions of facets does not parse on and hold their
+/// memory (review 2026-12-02 R1202ac-STL-1300).
+pub fn parse_stl_until(
+    source: &[u8],
+    units: ImportUnitDecision,
+    cancelled: &AtomicBool,
+) -> Result<ParsedStlMesh, StlImportError> {
+    let stride = |done: usize| {
+        if done.is_multiple_of(STL_CANCEL_STRIDE) && cancelled.load(Ordering::Relaxed) {
+            Err(StlImportError::Cancelled)
+        } else {
+            Ok(())
+        }
+    };
     if source.is_empty() {
         return Err(StlImportError::Empty);
     }
@@ -1676,20 +1912,32 @@ pub fn parse_stl(
     });
     let (facets, encoding) = match expected_binary_len {
         Some((count, Some(expected))) if expected == source.len() => {
-            (parse_binary_stl(source, count)?, "binary")
+            (parse_binary_stl(source, count, &stride)?, "binary")
         }
-        _ if source.starts_with(b"solid") => (parse_ascii_stl(source)?, "ascii"),
-        Some((_, Some(_))) => return Err(StlImportError::InvalidBinaryLength),
+        _ if source.starts_with(b"solid") => (parse_ascii_stl(source, &stride)?, "ascii"),
+        Some((count, Some(expected))) => {
+            let wide = |count: usize| u64::try_from(count).unwrap_or(u64::MAX);
+            return Err(StlImportError::InvalidBinaryLength {
+                triangles: u32::try_from(count).unwrap_or(u32::MAX),
+                expected: wide(expected),
+                actual: wide(source.len()),
+            });
+        }
         _ => return Err(StlImportError::UnrecognizedEncoding),
     };
     if facets.is_empty() {
         return Err(StlImportError::NoTriangles);
     }
     if facets.len() > limits::MESH_TRIANGLES {
-        return Err(StlImportError::TooManyTriangles);
+        return Err(StlImportError::TooManyTriangles {
+            triangles: u64::try_from(facets.len()).ok(),
+        });
     }
-    normalize_and_validate_stl(facets, units.millimetres_per_unit(), encoding)
+    normalize_and_validate_stl(facets, units.millimetres_per_unit(), encoding, &stride)
 }
+
+/// Whether the parse goes on after `done` facets: an error once cancelled.
+type StlStride<'a> = dyn Fn(usize) -> Result<(), StlImportError> + 'a;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StlImportPlanError {
@@ -1825,12 +2073,19 @@ fn next_product_id(ids: impl Iterator<Item = u64>) -> Result<u64, StlImportPlanE
 
 type StlFacet = ([[f64; 3]; 3], [f64; 3]);
 
-fn parse_binary_stl(source: &[u8], count: usize) -> Result<Vec<StlFacet>, StlImportError> {
+fn parse_binary_stl(
+    source: &[u8],
+    count: usize,
+    stride: &StlStride<'_>,
+) -> Result<Vec<StlFacet>, StlImportError> {
     if count > limits::MESH_TRIANGLES {
-        return Err(StlImportError::TooManyTriangles);
+        return Err(StlImportError::TooManyTriangles {
+            triangles: u64::try_from(count).ok(),
+        });
     }
     let mut facets = Vec::with_capacity(count);
-    for record in source[84..].chunks_exact(50) {
+    for (done, record) in source[84..].chunks_exact(50).enumerate() {
+        stride(done)?;
         let mut values = [0.0; 12];
         for (index, value) in values.iter_mut().enumerate() {
             let start = index * 4;
@@ -1855,13 +2110,14 @@ fn parse_binary_stl(source: &[u8], count: usize) -> Result<Vec<StlFacet>, StlImp
     Ok(facets)
 }
 
-fn parse_ascii_stl(source: &[u8]) -> Result<Vec<StlFacet>, StlImportError> {
+fn parse_ascii_stl(source: &[u8], stride: &StlStride<'_>) -> Result<Vec<StlFacet>, StlImportError> {
     let text = std::str::from_utf8(source).map_err(StlImportError::InvalidUtf8)?;
     if !text.is_ascii() {
         return Err(StlImportError::InvalidAscii);
     }
     let mut source_line_count = 0_usize;
     for line in text.lines() {
+        stride(source_line_count)?;
         source_line_count += 1;
         if source_line_count > MAX_STL_ASCII_LINES {
             return Err(StlImportError::TooManyLines);
@@ -1885,8 +2141,9 @@ fn parse_ascii_stl(source: &[u8]) -> Result<Vec<StlFacet>, StlImportError> {
             return Ok(facets);
         }
         if facets.len() == limits::MESH_TRIANGLES {
-            return Err(StlImportError::TooManyTriangles);
+            return Err(StlImportError::TooManyTriangles { triangles: None });
         }
+        stride(facets.len())?;
         let normal = parse_ascii_vector(line, "facet normal")?;
         if lines.next() != Some("outer loop") {
             return Err(StlImportError::InvalidAscii);
@@ -1932,6 +2189,7 @@ fn normalize_and_validate_stl(
     facets: Vec<StlFacet>,
     scale: f64,
     encoding: &str,
+    stride: &StlStride<'_>,
 ) -> Result<ParsedStlMesh, StlImportError> {
     // Corners at bit-identical scaled coordinates are one vertex. Vertices are numbered
     // as first seen, then renumbered in coordinate order, so the mesh does not depend
@@ -1940,7 +2198,8 @@ fn normalize_and_validate_stl(
     let mut points = Vec::<[f64; 3]>::new();
     let mut corners = Vec::with_capacity(facets.len());
     let mut normal_mismatches = 0_u32;
-    for (vertices, normal) in facets {
+    for (done, (vertices, normal)) in facets.into_iter().enumerate() {
+        stride(done)?;
         let mut scaled = [[0.0; 3]; 3];
         let mut triangle = [0_u32; 3];
         for ((destination, corner), source_vertex) in
@@ -1997,11 +2256,20 @@ fn normalize_and_validate_stl(
             .expect("three rotations")
         })
         .collect::<Vec<_>>();
+    stride(0)?;
     triangles.sort_unstable();
-    mesh_topology::check_triangles(vertices_mm.len(), &triangles).map_err(StlImportError::from)?;
-    mesh_topology::check_closed(vertices_mm.len(), &triangles).map_err(StlImportError::from)?;
+    stride(0)?;
+    mesh_topology::check_triangles(vertices_mm.len(), &triangles)
+        .and_then(|()| mesh_topology::check_closed(vertices_mm.len(), &triangles))
+        .map_err(|error| StlImportError::located(error, &vertices_mm, &triangles))?;
     if mesh_topology::signed_volume_times_six(&vertices_mm, &triangles) <= STL_VOLUME_EPSILON {
         return Err(StlImportError::NonPositiveVolume);
+    }
+    stride(0)?;
+    match mesh_topology::inverted_free_shell(&vertices_mm, &triangles) {
+        mesh_topology::ShellCheck::Sound => {}
+        mesh_topology::ShellCheck::Inverted(_) => return Err(StlImportError::InvertedShell),
+        mesh_topology::ShellCheck::TooManyShells => return Err(StlImportError::TooManyShells),
     }
 
     let mut diagnostics = vec![

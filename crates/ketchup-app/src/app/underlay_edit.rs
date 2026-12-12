@@ -184,14 +184,20 @@ impl KetchupApp {
         segment: u32,
         additive: bool,
     ) {
+        let object = self.underlay_object_at(underlay, segment);
+        if let Some(object) = object
+            && self.brush_underlay_objects(underlay, &[object])
+        {
+            return;
+        }
         let keep = additive && self.selected_underlay() == Some(underlay);
         if !keep {
             self.select_underlay(underlay);
         }
-        let Some(object) = self.underlay_object_at(underlay, segment) else {
+        let Some(object) = object else {
             return;
         };
-        self.selection.pick_underlay_object(object, keep);
+        self.pick_underlay_object_with_group(underlay, object, keep);
         self.digest = self.picked_underlay_objects_readout(underlay);
     }
 
@@ -226,11 +232,74 @@ impl KetchupApp {
         object: u32,
         additive: bool,
     ) {
+        if self.brush_underlay_objects(underlay, &[object]) {
+            return;
+        }
         let keep = additive && self.selected_underlay() == Some(underlay);
         if !keep {
             self.select_underlay(underlay);
         }
-        self.selection.pick_underlay_object(object, keep);
+        self.pick_underlay_object_with_group(underlay, object, keep);
+        self.digest = self.picked_underlay_objects_readout(underlay);
+    }
+
+    /// The top-level objects of a shown underlay the selection window from `start` to
+    /// `cursor` catches, of the underlay drawn last where several do: those it holds whole
+    /// when drawn left to right, those it touches when drawn right to left.
+    pub(crate) fn underlay_objects_in_window(
+        &self,
+        start: Pos2,
+        cursor: Pos2,
+        rect: Rect,
+    ) -> Option<(UnderlayId, Vec<u32>)> {
+        let window = Rect::from_two_pos(start, cursor).intersect(rect);
+        let crossing = cursor.x < start.x;
+        let snapshot = self.document.current();
+        let underlays = snapshot.underlays().collect::<Vec<_>>();
+        underlays.into_iter().rev().find_map(|underlay| {
+            let height = underlay.plan_height()?;
+            let corners = [
+                window.left_top(),
+                window.right_top(),
+                window.right_bottom(),
+                window.left_bottom(),
+            ];
+            let ring = corners
+                .into_iter()
+                .map(|corner| {
+                    let point = self.screen_to_plane(corner, rect, height)?;
+                    Some(underlay.to_local([point.x, point.y]))
+                })
+                .collect::<Option<Vec<_>>>()?;
+            let lines = self.cached_underlay_lines(underlay)?;
+            let index = ObjectIndex::with_tree(&lines, self.cached_object_tree(underlay, &lines));
+            let caught = index.in_window(
+                &ring,
+                crossing,
+                |layer| Self::underlay_layer_shown(&snapshot, underlay, layer),
+                crate::renderer::underlay::text::cells,
+            );
+            (!caught.is_empty()).then_some((underlay.id, caught))
+        })
+    }
+
+    /// Picks the objects `objects` of `underlay`; `additive` adds those not picked in the
+    /// same underlay yet and takes away those that were.
+    pub(crate) fn pick_underlay_objects(
+        &mut self,
+        underlay: UnderlayId,
+        objects: &[u32],
+        additive: bool,
+    ) {
+        if self.brush_underlay_objects(underlay, objects) {
+            return;
+        }
+        let keep = additive && self.selected_underlay() == Some(underlay);
+        if !keep {
+            self.select_underlay(underlay);
+        }
+        let objects = self.with_underlay_groups(underlay, objects);
+        self.selection.pick_underlay_objects(&objects, keep);
         self.digest = self.picked_underlay_objects_readout(underlay);
     }
 
@@ -322,14 +391,15 @@ impl KetchupApp {
         edit: LineEdit,
         find: FindRegions,
     ) -> Result<Vec<FollowedChange>, UnderlayEditError> {
+        let known = self.offered_hatch_patterns();
         self.edit_underlay_drawing(underlay, find, |snapshot, lines| {
-            plan_underlay_line_edit(snapshot, underlay, lines, object, edit)
+            plan_underlay_line_edit(snapshot, underlay, lines, object, edit, &known)
         })
     }
 
     /// Commits the batch `plan` makes of the document and the lines of `underlay` as drawn
     /// now.
-    fn edit_underlay_drawing(
+    pub(crate) fn edit_underlay_drawing(
         &mut self,
         underlay: UnderlayId,
         find: FindRegions,

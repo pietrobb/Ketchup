@@ -27,7 +27,7 @@ impl KetchupApp {
             self.digest = self.catalog.text("digest-underlay-draw-off");
             return;
         }
-        if self.selected_underlay().is_none() {
+        if self.drawing_to_draw_into().is_none() && self.has_drawing_to_draw_into() {
             return;
         }
         if !matches!(
@@ -37,16 +37,53 @@ impl KetchupApp {
                 | ActiveTool::Circle
                 | ActiveTool::Arc
                 | ActiveTool::UnderlayText
+                | ActiveTool::UnderlayDimension
+                | ActiveTool::UnderlayAlignedDimension
+                | ActiveTool::UnderlayContinuedDimension
+                | ActiveTool::UnderlayAngularDimension
+                | ActiveTool::UnderlayRadiusDimension
+                | ActiveTool::UnderlayDiameterDimension
+                | ActiveTool::UnderlayElevationMark
+                | ActiveTool::UnderlayQuickDimension
+                | ActiveTool::UnderlayLeader
+                | ActiveTool::UnderlayHatch
         ) {
             self.dispatch_command(AppCommand::Line);
         }
         self.start_underlay_draw();
     }
 
-    /// Drawing into the selected drawing on, on the layer it starts on; says so.
-    fn start_underlay_draw(&mut self) -> bool {
-        let Some(underlay) = self.selected_underlay() else {
-            return false;
+    /// The drawing the drawing tools draw into when started: the selected one, else the
+    /// only drawing of the document (Peťo 2026-12-11, bod 11: with one drawing open, the
+    /// tools stayed grey until it was clicked).
+    pub(crate) fn drawing_to_draw_into(&self) -> Option<UnderlayId> {
+        self.selected_underlay().or_else(|| {
+            let snapshot = self.document.current();
+            let mut drawings = (snapshot.underlays()).filter(|found| !found.layers.is_empty());
+            match (drawings.next(), drawings.next()) {
+                (Some(only), None) => Some(only.id),
+                _ => None,
+            }
+        })
+    }
+
+    /// Drawing into the drawing to draw into on, on the layer it starts on, or, in a
+    /// document with no drawing to draw into, into an empty one made for it; says so.
+    pub(super) fn start_underlay_draw(&mut self) -> bool {
+        let mut made = None;
+        let underlay = match self.drawing_to_draw_into() {
+            Some(underlay) => underlay,
+            None if !self.has_drawing_to_draw_into() => match self.add_blank_drawing() {
+                Ok(underlay) => {
+                    made = Some(self.catalog.text("digest-blank-drawing-added"));
+                    underlay
+                }
+                Err(error) => {
+                    self.digest = error.to_string();
+                    return false;
+                }
+            },
+            None => return false,
         };
         let snapshot = self.document.current();
         if snapshot
@@ -63,6 +100,9 @@ impl KetchupApp {
             "digest-underlay-draw-on",
             &BTreeMap::from([("layer", layer.clone())]),
         );
+        if let Some(made) = made {
+            self.digest = format!("{made} {}", self.digest);
+        }
         self.gesture.underlay_draw = Some(UnderlayDrawTarget { underlay, layer });
         true
     }

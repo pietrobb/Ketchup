@@ -12,6 +12,7 @@ use super::{
     OccurrenceId, Pos2, PushPullSourcePlan, SelectionId, SnapshotBoundTopologicalSelection, Vec2,
     Vec3, planar_push_pull,
 };
+use crate::app::underlay_grips::UnderlayGripDrag;
 use crate::slot::slot_variants;
 
 #[derive(Default)]
@@ -34,9 +35,38 @@ pub(crate) struct Gesture {
     /// The first point, in document XY, of the line Mirror flips objects picked in a
     /// drawing across.
     pub(crate) underlay_mirror_from: Option<[f64; 2]>,
+    /// The brush started with nothing picked (Peťo #16414 k44413): the next object of a
+    /// drawing clicked becomes its source.
+    pub(crate) brush_awaits_source: bool,
     /// Where the text the Text into drawing tool places starts, and the text, until its
     /// height is clicked or typed.
     pub(crate) underlay_text: Option<(Vec3, String)>,
+    /// The points the Dimension tool measures, as clicked in the document, until the
+    /// third click places its line.
+    pub(crate) underlay_dimension: Vec<Vec3>,
+    /// The straight pieces of a drawing the Angular dimension tool measures the angle of,
+    /// in the millimetres of its lines, until the click that places its arc.
+    pub(crate) underlay_angle_lines: Vec<[[f64; 2]; 2]>,
+    /// The centre and radius of the circle or arc of a drawing the Radius or Diameter
+    /// dimension tool measures, in the millimetres of its lines, until its text is placed.
+    pub(crate) underlay_circle: Option<([f64; 2], f64)>,
+    /// The point of the ±0,000 level the Elevation mark tool measures from, in the
+    /// millimetres of the lines of the drawing drawn into, once it is clicked.
+    pub(crate) underlay_elevation_datum: Option<[f64; 2]>,
+    /// The point a leader points at and its bends, in the millimetres of the lines of the
+    /// drawing drawn into, as the Leader tool clicked them, until Enter draws it.
+    pub(crate) underlay_leader: Vec<[f64; 2]>,
+    /// The drawing of the objects the Quick dimension tool measures and their corners, ends
+    /// and centres, in the millimetres of its lines, until the click that places the chain.
+    pub(crate) underlay_quick_points: Option<(ketchup_model::underlay::UnderlayId, Vec<[f64; 2]>)>,
+    /// The first corner the Print window tool marked, in the document, until the second.
+    pub(crate) print_window_from: Option<Vec3>,
+    /// The dimension last drawn into a drawing, which the Continued dimension tool goes on
+    /// from; kept when a tool is left.
+    pub(crate) underlay_dimension_chain: Option<(
+        ketchup_model::underlay::UnderlayId,
+        ketchup_model::underlay::dimension::LinearDimension,
+    )>,
 }
 
 /// A point on a picked face and the face's outward normal; the Mirror tool
@@ -114,6 +144,7 @@ pub(crate) enum PointerDrag {
     SelectionWindow(Box<SelectionWindowDrag>),
     PushPull(Box<PushPullDrag>),
     PushPullAnchor(Box<PushPullAnchor>),
+    UnderlayGrip(Box<UnderlayGripDrag>),
 }
 
 /// A zoom window being dragged, in screen points.
@@ -132,6 +163,7 @@ slot_variants!(PointerDrag {
     SelectionWindowDrag => SelectionWindow,
     PushPullDrag => PushPull,
     PushPullAnchor => PushPullAnchor,
+    UnderlayGripDrag => UnderlayGrip,
 });
 
 #[derive(Clone)]

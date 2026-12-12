@@ -39,10 +39,21 @@ impl ActiveTool {
             Self::ExtendUnderlayLine => "tool-extend-underlay-line",
             Self::OffsetUnderlayLine => "tool-offset-underlay-line",
             Self::UnderlayText => "tool-text-into-underlay",
+            Self::UnderlayDimension => "tool-dimension-into-underlay",
+            Self::UnderlayAlignedDimension => "tool-aligned-dimension-into-underlay",
+            Self::UnderlayContinuedDimension => "tool-continued-dimension-into-underlay",
+            Self::UnderlayAngularDimension => "tool-angular-dimension-into-underlay",
+            Self::UnderlayRadiusDimension => "tool-radius-dimension-into-underlay",
+            Self::UnderlayDiameterDimension => "tool-diameter-dimension-into-underlay",
+            Self::UnderlayElevationMark => "tool-elevation-mark-into-underlay",
+            Self::UnderlayQuickDimension => "tool-quick-dimension-into-underlay",
+            Self::UnderlayLeader => "tool-leader-into-underlay",
+            Self::UnderlayHatch => "tool-hatch-into-underlay",
             Self::ExtrudeUnderlayArea => "tool-extrude-underlay-area",
             Self::Orbit => "tool-orbit",
             Self::Pan => "tool-pan",
             Self::ZoomWindow => "view-zoom-window",
+            Self::PrintWindow => "tool-print-window",
         }
     }
 
@@ -82,10 +93,21 @@ impl ActiveTool {
             Self::ExtendUnderlayLine => "hint-extend-underlay-line",
             Self::OffsetUnderlayLine => "hint-offset-underlay-line",
             Self::UnderlayText => "hint-text-into-underlay",
+            Self::UnderlayDimension => "hint-dimension-into-underlay",
+            Self::UnderlayAlignedDimension => "hint-aligned-dimension-into-underlay",
+            Self::UnderlayContinuedDimension => "hint-continued-dimension-into-underlay",
+            Self::UnderlayAngularDimension => "hint-angular-dimension-into-underlay",
+            Self::UnderlayRadiusDimension => "hint-radius-dimension-into-underlay",
+            Self::UnderlayDiameterDimension => "hint-diameter-dimension-into-underlay",
+            Self::UnderlayElevationMark => "hint-elevation-mark-into-underlay",
+            Self::UnderlayQuickDimension => "hint-quick-dimension-into-underlay",
+            Self::UnderlayLeader => "hint-leader-into-underlay",
+            Self::UnderlayHatch => "hint-hatch-into-underlay",
             Self::ExtrudeUnderlayArea => "hint-extrude-underlay-area",
             Self::Orbit => "hint-orbit",
             Self::Pan => "hint-pan",
             Self::ZoomWindow => "hint-zoom-window",
+            Self::PrintWindow => "hint-print-window",
         }
     }
 }

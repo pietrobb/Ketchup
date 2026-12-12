@@ -298,6 +298,9 @@ fn has_effect(request: &Request) -> bool {
         | Request::DrawingRemove { .. }
         | Request::DrawingDiscardRefused(_)
         | Request::DrawingDraw { .. }
+        | Request::DrawingDimension(_)
+        | Request::DrawingLeader(_)
+        | Request::DrawingRetext(_)
         | Request::DrawingRooms(_)
         | Request::DrawingAnnotate(_)
         | Request::DrawingMove { .. }

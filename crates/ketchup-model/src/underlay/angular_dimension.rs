@@ -1,0 +1,463 @@
+//! Angular dimensions of a drawing as live objects (Peťo Brieda 2026-12-08, bod 9), as
+//! AutoCAD's DIMANGULAR by three points: the vertex of the angle, a point on each of its
+//! two arms, and a point the dimension arc goes through. Of the two angles the arms make,
+//! it measures the one that point lies in. What it draws (extension lines along the arms,
+//! the arc, its two marks and the text of its value in degrees) is made from these and its
+//! [`DimensionStyle`], so the value follows its points.
+
+use std::f64::consts::{SQRT_2, TAU};
+
+use ketchup_geometry::linalg::sub2 as sub;
+
+use super::dimension::{
+    DimensionDrawing, DimensionMark, DimensionStyle, DimensionTextPlace, estimated_width,
+    readable_angle,
+};
+use super::drawn::AddedObject;
+use super::edits::{UnderlayObjectError, top_level, with_edits};
+use super::objects::{Affine, ObjectDetail, apply};
+use super::read_dimension::ReadDimension;
+use super::text::{TextHorizontal, TextVertical, UnderlayText};
+use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
+use crate::document::{CommandBatch, Snapshot};
+use crate::tolerance::{NEGLIGIBLE, ROUNDING};
+
+/// An angular dimension: the angle at `vertex_mm` between its arms through `first_mm` and
+/// `second_mm`, its arc through `arc_mm`.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AngularDimension {
+    /// The vertex of the angle (DXF group 15).
+    pub vertex_mm: [f64; 2],
+    /// A point of the first arm, where its extension line starts (DXF group 13).
+    pub first_mm: [f64; 2],
+    /// A point of the second arm (DXF group 14).
+    pub second_mm: [f64; 2],
+    /// A point the dimension arc goes through (DXF group 10).
+    pub arc_mm: [f64; 2],
+    /// The text it is given instead of its value, empty for none; `<>` in it stands for
+    /// the value.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text_override: String,
+    pub style: DimensionStyle,
+}
+
+/// One of the grips of an angular dimension, as AutoCAD's: each moves its point freely.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AngularGrip {
+    /// The vertex of the angle.
+    Vertex,
+    /// The point of the first arm.
+    First,
+    /// The point of the second arm.
+    Second,
+    /// The point of the arc: its radius, and which of the two angles is measured.
+    Arc,
+}
+
+impl AngularGrip {
+    pub const ALL: [Self; 4] = [Self::Vertex, Self::First, Self::Second, Self::Arc];
+}
+
+fn add(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    [a[0] + b[0], a[1] + b[1]]
+}
+
+fn scaled(a: [f64; 2], by: f64) -> [f64; 2] {
+    [a[0] * by, a[1] * by]
+}
+
+fn direction(radians: f64) -> [f64; 2] {
+    let (sin, cos) = radians.sin_cos();
+    [cos, sin]
+}
+
+impl AngularDimension {
+    #[must_use]
+    pub fn new(
+        vertex_mm: [f64; 2],
+        first_mm: [f64; 2],
+        second_mm: [f64; 2],
+        arc_mm: [f64; 2],
+        style: DimensionStyle,
+    ) -> Self {
+        Self {
+            vertex_mm,
+            first_mm,
+            second_mm,
+            arc_mm,
+            text_override: String::new(),
+            style,
+        }
+    }
+
+    /// The angle between the lines `first` and `second`, each two points, as AutoCAD's
+    /// DIMANGULAR of two lines: its vertex where they cross, each arm toward the end of its
+    /// line further from it, its arc through `arc`. Of the four angles they make it
+    /// measures the one `arc` lies in. `None` for lines that do not cross.
+    #[must_use]
+    pub fn of_lines(
+        first: [[f64; 2]; 2],
+        second: [[f64; 2]; 2],
+        arc: [f64; 2],
+        style: DimensionStyle,
+    ) -> Option<Self> {
+        let along = |line: [[f64; 2]; 2]| sub(line[1], line[0]);
+        let (u, v) = (along(first), along(second));
+        let cross = u[0] * v[1] - u[1] * v[0];
+        if cross.abs() <= NEGLIGIBLE * u[0].hypot(u[1]) * v[0].hypot(v[1]) {
+            return None;
+        }
+        let w = sub(second[0], first[0]);
+        let t = (w[0] * v[1] - w[1] * v[0]) / cross;
+        let vertex = add(first[0], scaled(u, t));
+        // The arc point as a·u + b·v: the signs of a and b give the arms of the angle it
+        // lies in.
+        let p = sub(arc, vertex);
+        let a = (p[0] * v[1] - p[1] * v[0]) / cross;
+        let b = (u[0] * p[1] - u[1] * p[0]) / cross;
+        let arm = |along: [f64; 2], share: f64| {
+            if share >= 0.0 {
+                add(vertex, along)
+            } else {
+                sub(vertex, along)
+            }
+        };
+        Some(Self::new(vertex, arm(u, a), arm(v, b), arc, style)).filter(Self::is_valid)
+    }
+
+    /// Where its arc starts, counterclockwise from +X, and how far it sweeps
+    /// counterclockwise, both in radians: of the two angles between the arms, the one the
+    /// arc point lies in.
+    fn sweep(&self) -> (f64, f64) {
+        let angle = |point: [f64; 2]| {
+            let [x, y] = sub(point, self.vertex_mm);
+            y.atan2(x)
+        };
+        let (first, second, arc) = (
+            angle(self.first_mm),
+            angle(self.second_mm),
+            angle(self.arc_mm),
+        );
+        let span = (second - first).rem_euclid(TAU);
+        if (arc - first).rem_euclid(TAU) <= span {
+            (first, span)
+        } else {
+            (second, TAU - span)
+        }
+    }
+
+    /// The radius of its arc.
+    #[must_use]
+    pub fn radius(&self) -> f64 {
+        let [x, y] = sub(self.arc_mm, self.vertex_mm);
+        x.hypot(y)
+    }
+
+    /// The angle it measures, in degrees.
+    #[must_use]
+    pub fn measurement(&self) -> f64 {
+        self.sweep().1.to_degrees()
+    }
+
+    /// Whether its numbers are finite, its arms and arc of some length, its angle neither
+    /// none nor a whole turn and its style sound.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        let finite = |point: [f64; 2]| point.iter().all(|value| value.is_finite());
+        let apart = |point: [f64; 2]| {
+            let [x, y] = sub(point, self.vertex_mm);
+            x.hypot(y) > NEGLIGIBLE
+        };
+        let points = [self.vertex_mm, self.first_mm, self.second_mm, self.arc_mm];
+        if !points.into_iter().all(finite) || !self.style.is_valid() {
+            return false;
+        }
+        if ![self.first_mm, self.second_mm, self.arc_mm]
+            .into_iter()
+            .all(apart)
+        {
+            return false;
+        }
+        let (_, span) = self.sweep();
+        let least = ROUNDING * TAU;
+        span > least && span < TAU - least
+    }
+
+    /// The text it shows: its value in degrees with its style's decimals, a decimal comma
+    /// and `°`, or its own text with `<>` standing for the value.
+    #[must_use]
+    pub fn text(&self) -> String {
+        let decimals = usize::from(self.style.decimals);
+        let value = format!("{:.*}°", decimals, self.measurement()).replace('.', ",");
+        if self.text_override.is_empty() {
+            value
+        } else {
+            self.text_override.replace("<>", &value)
+        }
+    }
+
+    /// The middle of its text: at the middle of the arc, outside it when above, inside it
+    /// when below.
+    #[must_use]
+    pub fn text_middle(&self) -> [f64; 2] {
+        let (start, span) = self.sweep();
+        let out = direction(start + span / 2.0);
+        let off = self.style.text_gap_mm + self.style.text_height_mm / 2.0;
+        let radius = match self.style.text_place {
+            DimensionTextPlace::Above => self.radius() + off,
+            DimensionTextPlace::On => self.radius(),
+            DimensionTextPlace::Below => (self.radius() - off).max(0.0),
+        };
+        add(self.vertex_mm, scaled(out, radius))
+    }
+
+    /// Where `grip` is.
+    #[must_use]
+    pub const fn grip(&self, grip: AngularGrip) -> [f64; 2] {
+        match grip {
+            AngularGrip::Vertex => self.vertex_mm,
+            AngularGrip::First => self.first_mm,
+            AngularGrip::Second => self.second_mm,
+            AngularGrip::Arc => self.arc_mm,
+        }
+    }
+
+    /// The same with `grip` dragged to `to`.
+    #[must_use]
+    pub fn with_grip_at(&self, grip: AngularGrip, to: [f64; 2]) -> Self {
+        let mut moved = self.clone();
+        *match grip {
+            AngularGrip::Vertex => &mut moved.vertex_mm,
+            AngularGrip::First => &mut moved.first_mm,
+            AngularGrip::Second => &mut moved.second_mm,
+            AngularGrip::Arc => &mut moved.arc_mm,
+        } = to;
+        moved
+    }
+
+    /// The same mapped by `map`, a similarity: its points mapped, its sizes scaled.
+    #[must_use]
+    pub fn transformed(&self, map: &Affine) -> Self {
+        let scale = (map[0][0] * map[1][1] - map[0][1] * map[1][0]).abs().sqrt();
+        let style = &self.style;
+        Self {
+            vertex_mm: apply(map, self.vertex_mm),
+            first_mm: apply(map, self.first_mm),
+            second_mm: apply(map, self.second_mm),
+            arc_mm: apply(map, self.arc_mm),
+            text_override: self.text_override.clone(),
+            style: DimensionStyle {
+                mark_size_mm: style.mark_size_mm * scale,
+                text_height_mm: style.text_height_mm * scale,
+                text_gap_mm: style.text_gap_mm * scale,
+                extension_gap_mm: style.extension_gap_mm * scale,
+                extension_beyond_mm: style.extension_beyond_mm * scale,
+                ..*style
+            },
+        }
+    }
+
+    /// What an object drawing it holds: an angular dimension by three points (type 5) with
+    /// its value in degrees and its points 10 (on the arc), 11 (the middle of the text),
+    /// 13, 14 and 15 (the vertex).
+    #[must_use]
+    pub fn detail(&self) -> ObjectDetail {
+        ObjectDetail::Dimension {
+            dimension_type: 5,
+            measurement: Some(self.measurement()),
+            text_override: self.text_override.clone(),
+            points_mm: vec![
+                (10, self.arc_mm),
+                (11, self.text_middle()),
+                (13, self.first_mm),
+                (14, self.second_mm),
+                (15, self.vertex_mm),
+            ],
+        }
+    }
+
+    /// What it draws.
+    #[must_use]
+    pub fn drawing(&self) -> DimensionDrawing {
+        let style = &self.style;
+        let (start, span) = self.sweep();
+        let radius = self.radius();
+        let mut lines = Vec::new();
+        // An extension line along each arm, from near its point to past the arc.
+        for (point, angle) in [(self.first_mm, start), (self.second_mm, start + span)] {
+            let out = direction(angle);
+            let [x, y] = sub(point, self.vertex_mm);
+            let distance = x.hypot(y);
+            let off = radius - distance;
+            if off.abs() > style.extension_gap_mm {
+                let side = off.signum();
+                lines.push(vec![
+                    add(
+                        self.vertex_mm,
+                        scaled(out, distance + side * style.extension_gap_mm),
+                    ),
+                    add(
+                        self.vertex_mm,
+                        scaled(out, radius + side * style.extension_beyond_mm),
+                    ),
+                ]);
+            }
+        }
+        let text = self.text();
+        let at = |angle: f64| add(self.vertex_mm, scaled(direction(angle), radius));
+        let arc = |from: f64, to: f64| {
+            // A step of at most 2°, at most 180 steps.
+            let degrees = (to - from).to_degrees();
+            let count = (1..=180_u32)
+                .find(|count| f64::from(*count) * 2.0 >= degrees)
+                .unwrap_or(180);
+            (0..=count)
+                .map(|step| at(from + (to - from) * f64::from(step) / f64::from(count)))
+                .collect::<Vec<_>>()
+        };
+        // The arc, broken around a text on it.
+        if style.text_place == DimensionTextPlace::On && radius > NEGLIGIBLE {
+            let half =
+                (estimated_width(&text, style.text_height_mm) / 2.0 + style.text_gap_mm) / radius;
+            let middle = start + span / 2.0;
+            if middle - half > start {
+                lines.push(arc(start, middle - half));
+            }
+            if middle + half < start + span {
+                lines.push(arc(middle + half, start + span));
+            }
+        } else {
+            lines.push(arc(start, start + span));
+        }
+        let mut fills = Vec::new();
+        for (angle, inward) in [(start, 1.0), (start + span, -1.0)] {
+            let foot = at(angle);
+            let out = direction(angle);
+            // Along the arc, toward its other end.
+            let toward = scaled([-out[1], out[0]], inward);
+            match style.mark {
+                DimensionMark::Tick => {
+                    let slant = scaled(add(toward, out), style.mark_size_mm / 2.0 / SQRT_2);
+                    lines.push(vec![sub(foot, slant), add(foot, slant)]);
+                }
+                DimensionMark::Arrow => {
+                    let base = add(foot, scaled(toward, style.mark_size_mm));
+                    let half = scaled(out, style.mark_size_mm / 6.0);
+                    fills.push([foot, add(base, half), sub(base, half)]);
+                }
+            }
+        }
+        let middle = start + span / 2.0;
+        let mut drawn = UnderlayText::new(text, self.text_middle(), style.text_height_mm);
+        drawn.face = style.face();
+        drawn.rotation_rad = readable_angle(middle.to_degrees() - 90.0).to_radians();
+        drawn.horizontal = TextHorizontal::Center;
+        drawn.vertical = TextVertical::Middle;
+        DimensionDrawing {
+            lines,
+            fills,
+            text: drawn,
+        }
+    }
+}
+
+/// One batch, so one Undo step, that draws `dimension` as a new object on the layer named
+/// `layer` of the drawing of underlay `id`.
+pub fn plan_underlay_angular_dimension(
+    snapshot: &Snapshot,
+    id: UnderlayId,
+    layer: &str,
+    dimension: AngularDimension,
+) -> Result<CommandBatch, UnderlayObjectError> {
+    let underlay = snapshot
+        .underlay(id)
+        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
+    if !underlay.layers.iter().any(|known| known.name == layer) {
+        return Err(UnderlayObjectError::UnknownLayer(layer.to_owned()));
+    }
+    if !dimension.is_valid() {
+        return Err(UnderlayObjectError::InvalidDimension);
+    }
+    let mut edits = underlay.edits.clone();
+    edits.added.push(AddedObject::Angular {
+        layer: layer.to_owned(),
+        dimension,
+    });
+    Ok(with_edits(underlay, edits))
+}
+
+/// One batch, so one Undo step, that makes the angular dimension `object` of the drawing of
+/// underlay `id`, whose lines as drawn now are `lines`, `dimension`: one of its grips
+/// moved. One read from the drawing is then drawn anew.
+pub fn plan_underlay_angular_dimension_edit(
+    snapshot: &Snapshot,
+    id: UnderlayId,
+    lines: &UnderlayLines,
+    object: u32,
+    dimension: AngularDimension,
+) -> Result<CommandBatch, UnderlayObjectError> {
+    let underlay = snapshot
+        .underlay(id)
+        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
+    if !dimension.is_valid() {
+        return Err(UnderlayObjectError::InvalidDimension);
+    }
+    let found = top_level(&lines.objects().objects, object)?;
+    if lines.angular_dimension(&underlay.edits, object).is_none() {
+        return Err(UnderlayObjectError::NotADimension(object));
+    }
+    let mut edits = underlay.edits.clone();
+    match found.added_by {
+        Some(added_by) => match edits.added.get_mut(super::index(added_by)) {
+            Some(
+                AddedObject::Angular { dimension: own, .. }
+                | AddedObject::Redimensioned {
+                    dimension: ReadDimension::Angular(own),
+                    ..
+                },
+            ) => *own = dimension,
+            _ => return Err(UnderlayObjectError::NotADimension(object)),
+        },
+        None => edits.place_read(
+            object,
+            &AddedObject::Redimensioned {
+                of: object,
+                dimension: ReadDimension::Angular(dimension),
+            },
+        ),
+    }
+    Ok(with_edits(underlay, edits))
+}
+
+impl UnderlayLines {
+    /// Object `id` of these lines, drawn now with `edits`, as an angular dimension: as it
+    /// was drawn or edited in Kečup, or as the drawing records it
+    /// ([`AngularDimension::from_detail`]) in the style its block draws in; `None` for any
+    /// other object.
+    #[must_use]
+    pub fn angular_dimension(
+        &self,
+        edits: &super::edits::UnderlayEdits,
+        id: u32,
+    ) -> Option<AngularDimension> {
+        let object = self.objects.objects.get(super::index(id))?;
+        if object.removed {
+            return None;
+        }
+        if let Some(added_by) = object.added_by {
+            return match edits.added.get(super::index(added_by))? {
+                AddedObject::Angular { dimension, .. }
+                | AddedObject::Redimensioned {
+                    dimension: ReadDimension::Angular(dimension),
+                    ..
+                } => Some(dimension.clone()),
+                _ => None,
+            };
+        }
+        match edits.redimensioned_objects.get(&id) {
+            Some(ReadDimension::Angular(dimension)) => Some(dimension.clone()),
+            Some(_) => None,
+            None => AngularDimension::from_detail(&object.detail, self.read_dimension_style(id)),
+        }
+    }
+}

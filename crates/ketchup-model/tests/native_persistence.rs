@@ -898,6 +898,49 @@ fn a_field_this_version_does_not_know_is_refused_not_dropped() {
     assert_eq!(persistence::save(&document.current()), bytes);
 }
 
+/// Review 2026-11-26 R1126ac P3: a map holding the same key twice opened with the
+/// last entry and the other silently dropped. It is refused, naming the key.
+#[test]
+fn a_map_holding_a_key_twice_is_refused_by_its_path() {
+    let bytes = persistence::save(&graph_document().current());
+    let twice = ketchup_model::testing::rewrite_saved_snapshot(&bytes, |saved| {
+        let product = ketchup_model::testing::cbor_entry(saved, "product");
+        let overrides = ketchup_model::testing::cbor_entry(product, "overrides")
+            .as_map_mut()
+            .unwrap();
+        let repeated = overrides[0].clone();
+        overrides.push(repeated);
+    });
+    assert_eq!(
+        load_error(&twice),
+        PersistenceError::DuplicateKeys(vec!["product.overrides.1".to_owned()])
+    );
+    assert!(
+        load_error(&twice)
+            .to_string()
+            .contains("stores the same key twice (product.overrides.1)")
+    );
+}
+
+/// Review 2026-11-26 R1126ac P3: an override filed under another key than its own
+/// id opened as if filed right. It is refused, naming the collection and both ids.
+#[test]
+fn an_override_filed_under_another_id_is_refused() {
+    let bytes = persistence::save(&graph_document().current());
+    let misfiled = ketchup_model::testing::rewrite_saved_snapshot(&bytes, |saved| {
+        let product = ketchup_model::testing::cbor_entry(saved, "product");
+        let overrides = ketchup_model::testing::cbor_entry(product, "overrides")
+            .as_map_mut()
+            .unwrap();
+        overrides[0].0 = ciborium::Value::Integer(5.into());
+    });
+    let message = load_error(&misfiled).to_string();
+    assert!(
+        message.contains("overrides entry 5 names itself 1"),
+        "{message}"
+    );
+}
+
 #[test]
 fn exact_override_declarations_round_trip_and_lossless_load_is_editable() {
     let store = graph_document();
@@ -3269,6 +3312,52 @@ fn a_save_keeps_the_permissions_of_the_file_and_its_recovery() {
     );
 }
 
+/// R1126ac-PS-1200: the checkpoint of unsaved work holds the whole document,
+/// yet the first one took the permissions of the checkpoint itself, which was
+/// not there yet, so a private (0600) document's work was left readable by
+/// everyone (0644 under umask 022). It has the document's permissions, the
+/// first time and after.
+#[cfg(unix)]
+#[test]
+fn a_work_checkpoint_has_the_permissions_of_its_document() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode =
+        |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let directory = tempfile::tempdir().unwrap();
+    let container_data = persistence::ContainerData::default();
+    for document_mode in [0o600, 0o664] {
+        let path = directory
+            .path()
+            .join(format!("private-{document_mode:o}.ketchup"));
+        let mut store = graph_document();
+        publish(
+            &path,
+            &store,
+            &container_data,
+            persistence::Publish::Replace,
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(document_mode)).unwrap();
+        let base_identity = persistence::read_native_document_identity(&path).unwrap();
+        let work_recovery = persistence::work_recovery_path(&path);
+        assert!(!work_recovery.exists());
+        let mut identity = None;
+        for value in [17.0, 18.0] {
+            store
+                .apply_batch(&CommandBatch::new(vec![
+                    CanonicalCommand::SetEvaluatorDimension {
+                        id: NodeId(1),
+                        dimension: Dimension::new(value.to_string(), value).unwrap(),
+                    },
+                ]))
+                .unwrap();
+            identity =
+                Some(checkpoint(&path, &store, &container_data, base_identity, identity).unwrap());
+            assert_eq!(mode(&work_recovery), document_mode, "{document_mode:o}");
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_save_through_a_symbolic_link_writes_the_file_it_points_to() {
@@ -3294,4 +3383,43 @@ fn a_save_through_a_symbolic_link_writes_the_file_it_points_to() {
         opened.source_path(),
         directory.path().join("real.ketchup.recovery")
     );
+}
+
+/// R1202ac §4: a save through a link to a FIFO waited on reading it for ever,
+/// and one through a link to a socket replaced the socket with a file.
+#[cfg(unix)]
+#[test]
+fn a_save_through_a_link_to_a_pipe_or_socket_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let fifo = directory.path().join("pipe");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let socket = directory.path().join("socket");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    for (target, name) in [(fifo, "pipe"), (socket, "socket")] {
+        let link = directory.path().join(format!("{name}.ketchup"));
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let saving = link.clone();
+        std::thread::spawn(move || {
+            let snapshot = graph_document().current();
+            sender
+                .send(persistence::save_atomic(&saving, &snapshot).is_err())
+                .unwrap();
+        });
+        let refused = receiver
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap_or_else(|_| panic!("the save through a link to a {name} never returned"));
+        assert!(refused, "{name}");
+        assert!(!std::fs::metadata(&target).unwrap().is_file(), "{name}");
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
 }

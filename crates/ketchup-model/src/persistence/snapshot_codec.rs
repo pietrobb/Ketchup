@@ -33,7 +33,24 @@
 //! (`ImportedExactBodySpec::source_placement`); 122 the image of an underlay, an
 //! orthophoto laid out by its world file (Měchenice MECH-10(a),
 //! [`crate::underlay::raster`]); 123 a contact joint that fastens its parts
-//! (`ContactJoint::fastens`, GRAV-1). Older files have no generated ownership and need no
+//! (`ContactJoint::fastens`, GRAV-1); 124 what its import repaired in an imported part
+//! (`ImportedExactBodySpec::repairs`, review 2026-12-02 ac P3); 125 a polyline of an
+//! underlay's drawing whose corners were moved by their grips (`UnderlayEdits::reshaped_objects`,
+//! `AddedObject::Reshaped`, Peťo 2026-12-08 bod 5); 126 a group of objects of an underlay's
+//! drawing, or one it names ended (`UnderlayEdits::groups`, `ungrouped`, Peťo 2026-12-08 bod 15);
+//! 127 a lineweight given to an object of an underlay's drawing
+//! (`UnderlayEdits::weighted_objects`, Peťo 2026-12-08 bod 6); 128 a linetype given to an
+//! object of an underlay's drawing (`UnderlayEdits::linetyped_objects`, `linetypes`, Peťo
+//! 2026-12-08 bod 7b); 129 a color or layer given to an object of an underlay's drawing
+//! (`UnderlayEdits::colored_objects`, `layered_objects`, Peťo 2026-12-08 bod 8); 130 a
+//! dimension drawn or edited in an underlay's drawing (`AddedObject::Dimension`,
+//! `Angular`, `Radial`, `Elevation`, `Redimensioned`, `UnderlayEdits::redimensioned_objects`, Peťo 2026-12-08 bod 9); 131 a
+//! text of an underlay's drawing changed (`UnderlayEdits::retexted_objects`, Peťo
+//! 2026-12-08 bod 10); 132 a hatch of an underlay's drawing changed or drawn in a pattern
+//! (`UnderlayEdits::rehatched_objects`, Peťo 2026-12-08 bod 11) or a leader drawn in one
+//! (`AddedObject::Leader`, K4); 133 every text of an underlay's drawing set in one font
+//! (`UnderlayEdits::text_font`, Peťo k44420) or a dimension's text given a font
+//! (`DimensionStyle::font`, Peťo #16414 bod 9). Older files have no generated ownership and need no
 //! conversion; they retain their original encoding and canonical digest. An older
 //! file has none, so it reads
 //! without a conversion, and a document without them is still written as 103 when
@@ -51,7 +68,7 @@ use crate::underlay::drawn::{AddedObject, DrawnShape};
 use std::collections::BTreeMap;
 
 /// The newest format number written after the magic.
-pub(super) const SNAPSHOT_FORMAT: u16 = 123;
+pub(super) const SNAPSHOT_FORMAT: u16 = 133;
 
 /// The oldest format this version writes. A snapshot is written in the oldest format
 /// that holds it ([`format_of`]), so Kečup 0.2.0, which reads 103, opens a document
@@ -60,7 +77,17 @@ pub(super) const SNAPSHOT_FORMAT: u16 = 123;
 /// 103 document with a `program.json`, for damage (review 2026-11-01 DOC-100).
 pub(super) const OLDEST_WRITTEN_FORMAT: u16 = 103;
 
-/// 123 with a contact joint that fastens its parts, which a Kečup that writes 122 would
+/// 133 with every text of an underlay's drawing set in one font, or a dimension's text given
+/// a font, which a Kečup that writes 132 would drop, else 132 with a hatch of an underlay's drawing changed, which a Kečup that writes 131 would
+/// drop, or a leader drawn in one, which it does not know, else 131 with a text of an underlay's drawing changed, which a Kečup that writes
+/// 130 would drop, else 130 with a dimension drawn or edited in an underlay's drawing, which a Kečup
+/// that writes 129 does not know, else 129 with a color or layer given to an object of an underlay's
+/// drawing, which a Kečup that writes 128 would drop, else 128 with a linetype given to an object of an underlay's drawing,
+/// which a Kečup that writes 127 would drop, else 127 with a lineweight given to an object of an underlay's
+/// drawing, which a Kečup that writes 126 would drop, else 126 with a group of objects of an underlay's drawing, which a
+/// Kečup that writes 125 would drop, else 125 with a polyline of an underlay's drawing whose corners were moved,
+/// which a Kečup that writes 124 does not know, else 124 with an imported part its import repaired,
+/// which a Kečup that writes 123 would keep as one read as drawn, else 123 with a contact joint that fastens its parts, which a Kečup that writes 122 would
 /// keep as one that does not, else 122 with an image underlay, which a Kečup that writes 121 would drop, else 121 with
 /// an imported assembly part's placement in its source, which a Kečup
 /// that writes 120 would drop, else 120 with a drill point angle in a CAM plan,
@@ -114,8 +141,110 @@ fn format_of(product: &ProductModel) -> u16 {
             matches!(feature.kind(), crate::document::FeatureKind::SurfaceBody(spec) if is(spec))
         })
     };
-    if product.contact_joints.iter().any(|joint| joint.fastens) {
+    let reshaped = |edits: &crate::underlay::edits::UnderlayEdits| {
+        !edits.reshaped_objects.is_empty()
+            || edits
+                .added
+                .iter()
+                .any(|added| matches!(added, AddedObject::Reshaped { .. }))
+    };
+    let dimensioned = |edits: &crate::underlay::edits::UnderlayEdits| {
+        !edits.redimensioned_objects.is_empty()
+            || edits.added.iter().any(|added| {
+                matches!(
+                    added,
+                    AddedObject::Dimension { .. }
+                        | AddedObject::Redimensioned { .. }
+                        | AddedObject::Angular { .. }
+                        | AddedObject::Radial { .. }
+                        | AddedObject::Elevation { .. }
+                )
+            })
+    };
+    // A hatch edited in Kečup (bod 11) or a leader drawn (K4) is 132.
+    let led = |edits: &crate::underlay::edits::UnderlayEdits| {
+        use crate::underlay::read_dimension::ReadDimension::Leader;
+        (edits.redimensioned_objects.values()).any(|now| matches!(now, Leader(_)))
+            || (edits.added.iter()).any(|added| {
+                matches!(
+                    added,
+                    AddedObject::Leader { .. }
+                        | AddedObject::Redimensioned {
+                            dimension: Leader(_),
+                            ..
+                        }
+                )
+            })
+    };
+    // A dimension whose text is given a font (bod 9) is 133 too.
+    let lettered = |edits: &crate::underlay::edits::UnderlayEdits| {
+        use crate::underlay::dimension::DimensionStyle;
+        let font = |style: &DimensionStyle| style.font != crate::underlay::retext::TextFont::AsRead;
+        (edits.redimensioned_objects.values()).any(|now| now.style().is_some_and(font))
+            || (edits.added.iter()).any(|added| match added {
+                AddedObject::Dimension { dimension, .. } => font(&dimension.style),
+                AddedObject::Angular { dimension, .. } => font(&dimension.style),
+                AddedObject::Radial { dimension, .. } => font(&dimension.style),
+                AddedObject::Elevation { mark, .. } => font(&mark.style),
+                AddedObject::Redimensioned { dimension, .. } => dimension.style().is_some_and(font),
+                _ => false,
+            })
+    };
+    if (product.underlays.values())
+        .any(|underlay| underlay.edits.text_font.is_some() || lettered(&underlay.edits))
+    {
         SNAPSHOT_FORMAT
+    } else if product
+        .underlays
+        .values()
+        .any(|underlay| !underlay.edits.rehatched_objects.is_empty() || led(&underlay.edits))
+    {
+        132
+    } else if product
+        .underlays
+        .values()
+        .any(|underlay| !underlay.edits.retexted_objects.is_empty())
+    {
+        131
+    } else if product
+        .underlays
+        .values()
+        .any(|underlay| dimensioned(&underlay.edits))
+    {
+        130
+    } else if product.underlays.values().any(|underlay| {
+        !underlay.edits.colored_objects.is_empty() || !underlay.edits.layered_objects.is_empty()
+    }) {
+        129
+    } else if product.underlays.values().any(|underlay| {
+        !underlay.edits.linetyped_objects.is_empty() || !underlay.edits.linetypes.is_empty()
+    }) {
+        128
+    } else if product
+        .underlays
+        .values()
+        .any(|underlay| !underlay.edits.weighted_objects.is_empty())
+    {
+        127
+    } else if product
+        .underlays
+        .values()
+        .any(|underlay| !underlay.edits.groups.is_empty() || !underlay.edits.ungrouped.is_empty())
+    {
+        126
+    } else if product
+        .underlays
+        .values()
+        .any(|underlay| reshaped(&underlay.edits))
+    {
+        125
+    } else if product.features.values().any(|feature| {
+        matches!(feature.kind(), crate::document::FeatureKind::ImportedExactBody(spec)
+            if !spec.repairs.is_empty())
+    }) {
+        124
+    } else if product.contact_joints.iter().any(|joint| joint.fastens) {
+        123
     } else if product
         .underlays
         .values()
@@ -370,6 +499,7 @@ pub(super) fn decode(format: u16, body: &[u8]) -> Result<Decoded, PersistenceErr
         });
     }
     let mut value: ciborium::Value = ciborium::from_reader(payload).map_err(invalid_snapshot)?;
+    refuse_duplicate_keys(&value)?;
     let format_98 = format < 99;
     if format_98 && let Some(product) = field(&mut value, "product") {
         rename_format_98_fields(product, |(old, new)| (old, new));
@@ -436,6 +566,7 @@ fn refuse_unknown_fields(
         return Ok(());
     }
     let stored: ciborium::Value = ciborium::from_reader(payload).map_err(invalid_snapshot)?;
+    refuse_duplicate_keys(&stored)?;
     let known: ciborium::Value =
         ciborium::from_reader(known.as_slice()).map_err(invalid_snapshot)?;
     let mut unknown = Vec::new();
@@ -477,12 +608,7 @@ fn unknown_fields(
                 index.entry(MapKey::of(key)).or_insert(value);
             }
             for (key, value) in stored {
-                let segment = match key {
-                    ciborium::Value::Text(name) => name.clone(),
-                    ciborium::Value::Integer(number) => i128::from(*number).to_string(),
-                    other => format!("{other:?}"),
-                };
-                descend(segment, value, index.get(&MapKey::of(key)).copied());
+                descend(segment(key), value, index.get(&MapKey::of(key)).copied());
             }
         }
         (ciborium::Value::Array(stored), ciborium::Value::Array(known))
@@ -495,6 +621,86 @@ fn unknown_fields(
         (ciborium::Value::Tag(_, stored), ciborium::Value::Tag(_, known)) => {
             unknown_fields(stored, known, path, unknown);
         }
+        _ => {}
+    }
+}
+
+/// How a map key reads in the path of a field.
+fn segment(key: &ciborium::Value) -> String {
+    match key {
+        ciborium::Value::Text(name) => name.clone(),
+        ciborium::Value::Integer(number) => i128::from(*number).to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// Refuses a snapshot in which a map holds the same key twice (review R1126ac P3).
+/// Serde keeps the last of them, so the document would open with the other entries
+/// silently dropped; the file was damaged or written by something other than Kečup.
+fn refuse_duplicate_keys(stored: &ciborium::Value) -> Result<(), PersistenceError> {
+    let mut duplicates = Vec::new();
+    duplicate_keys(stored, &mut String::new(), &mut duplicates);
+    if duplicates.is_empty() {
+        Ok(())
+    } else {
+        Err(PersistenceError::DuplicateKeys(duplicates))
+    }
+}
+
+/// The message of `PersistenceError::UnknownFields`.
+pub(super) fn write_unknown_fields(
+    formatter: &mut std::fmt::Formatter<'_>,
+    paths: &[String],
+) -> std::fmt::Result {
+    write!(
+        formatter,
+        "the document holds data this version of Kečup does not know ({}); it was \
+         probably saved by a newer version, and opening it here would lose that data",
+        paths.join(", ")
+    )
+}
+
+/// The message of `PersistenceError::DuplicateKeys`.
+pub(super) fn write_duplicate_keys(
+    formatter: &mut std::fmt::Formatter<'_>,
+    paths: &[String],
+) -> std::fmt::Result {
+    write!(
+        formatter,
+        "the document stores the same key twice ({}); the file is damaged or was \
+         not written by Kečup, and opening it would silently keep only one entry",
+        paths.join(", ")
+    )
+}
+
+/// Appends the path of every map key of `value` that its map already held.
+fn duplicate_keys(value: &ciborium::Value, path: &mut String, duplicates: &mut Vec<String>) {
+    let mut descend = |segment: String, value: &ciborium::Value, repeated: bool| {
+        let length = path.len();
+        if !path.is_empty() {
+            path.push('.');
+        }
+        path.push_str(&segment);
+        if repeated {
+            duplicates.push(path.clone());
+        }
+        duplicate_keys(value, path, duplicates);
+        path.truncate(length);
+    };
+    match value {
+        ciborium::Value::Map(entries) => {
+            let mut seen = std::collections::HashSet::with_capacity(entries.len());
+            for (key, value) in entries {
+                let repeated = !seen.insert(MapKey::of(key));
+                descend(segment(key), value, repeated);
+            }
+        }
+        ciborium::Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                descend(index.to_string(), item, false);
+            }
+        }
+        ciborium::Value::Tag(_, inner) => duplicate_keys(inner, path, duplicates),
         _ => {}
     }
 }

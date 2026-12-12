@@ -54,6 +54,10 @@ fn new_keeps_the_windows_decimal_separator_language_choice_and_dock_page() {
 fn new_keeps_every_setting_of_the_window() {
     let mut app = KetchupApp::new();
     app.set_theme(ThemeKind::Paper);
+    app.window.background_brightness = [10, -20, 30, -40];
+    app.window.ortho = true;
+    app.window.lineweights = false;
+    app.window.dimension.scale = 100.0;
     app.window.decimal = DecimalSeparator::Comma;
     app.window.remember_language = true;
     app.window.panes = crate::app_state::Panes {
@@ -73,11 +77,25 @@ fn new_keeps_every_setting_of_the_window() {
         "btlx.txt".into(),
     ));
     app.window.btlx.largest_drill_mm = 20.0;
+    app.window.display_settings = Some(crate::recent_files::user_settings::SettingsFile::at(
+        "display.txt".into(),
+    ));
+    app.window.styles.linetypes.push((
+        "PLOT".to_owned(),
+        ketchup_model::underlay::linetypes::Linetype {
+            description: String::new(),
+            pattern: vec![10.0, -5.0],
+        },
+    ));
 
     app.new_document();
 
     let crate::app_state::WindowSettings {
         theme,
+        background_brightness,
+        ortho,
+        lineweights,
+        dimension,
         decimal,
         remember_language,
         panes,
@@ -87,14 +105,30 @@ fn new_keeps_every_setting_of_the_window() {
         btlx,
         btlx_settings,
         btlx_saving: _,
+        display_settings,
+        display_saving: _,
+        styles,
     } = &app.window;
     assert!(written_drawings.is_some());
+    assert_eq!(
+        styles.linetypes.first().map(|(name, _)| name.as_str()),
+        Some("PLOT"),
+        "File > New keeps the style library"
+    );
     assert!(btlx_settings.is_some());
+    assert!(display_settings.is_some());
     assert_eq!(
         btlx.largest_drill_mm, 20.0,
         "File > New keeps the BTLx options"
     );
     assert_eq!(*theme, ThemeKind::Paper);
+    assert_eq!(*background_brightness, [10, -20, 30, -40]);
+    assert!(*ortho);
+    assert!(!*lineweights);
+    assert_eq!(
+        dimension.scale, 100.0,
+        "File > New keeps the dimension style"
+    );
     assert_eq!(*decimal, DecimalSeparator::Comma);
     assert!(*remember_language);
     let crate::app_state::Panes {

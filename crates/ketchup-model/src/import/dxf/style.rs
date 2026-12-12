@@ -7,6 +7,7 @@
 //! or linetype scale that is none is drawn by the layer's (or at scale 1).
 
 use super::*;
+use crate::underlay::retext::SLANTED;
 use crate::underlay::style::LineStyle;
 
 /// The groups of an entity an underlay reads as its style, not reported ignored; 430 names
@@ -67,6 +68,9 @@ pub(super) struct TextFont {
     pub(super) style: String,
     /// The fonts it switches to, in order.
     pub(super) switched: Vec<String>,
+    /// Whether the text slants its letters, where it says: a TEXT's oblique angle (51), an
+    /// MTEXT's `\Q`. Where it says, that decides over its style's (capability review 1489).
+    pub(super) slanted: Option<bool>,
 }
 
 /// The object of what no entity has claimed yet.
@@ -161,6 +165,20 @@ impl EntityStyle {
             font: own.font.take(),
             ..self.clone()
         }
+    }
+
+    /// Which of its color, linetype and lineweight it takes from the layer it is on
+    /// ([`crate::underlay::by_layer`]): ByLayer, or a value that names none, drawn so.
+    pub(super) fn by_layer(&self) -> u8 {
+        use crate::underlay::by_layer::{COLOR, LINETYPE, WEIGHT};
+        fn of<T>(named: &Named<T>, flag: u8) -> u8 {
+            if matches!(named, Named::ByLayer | Named::Unknown(_)) {
+                flag
+            } else {
+                0
+            }
+        }
+        of(&self.color, COLOR) | of(&self.linetype, LINETYPE) | of(&self.weight, WEIGHT)
     }
 
     /// Its style where an insert on `layer` places the block it belongs to: an insert on
@@ -335,17 +353,58 @@ impl DrawingStyles {
                 };
                 // The font file (3), big font file (4) and, in its ACAD extended data,
                 // the family (1000) of a TrueType font.
+                // A style with an oblique angle (50), as ISOCP slanted, draws italic.
+                let slanted = record
+                    .iter()
+                    .find(|pair| pair.code == 50)
+                    .and_then(|pair| pair.value.trim().parse::<f64>().ok())
+                    .is_some_and(|angle| angle != 0.0);
                 let font = [3, 4, 1000]
                     .iter()
                     .filter_map(|code| record.iter().find(|pair| pair.code == *code))
                     .map(|pair| pair.value.trim())
                     .filter(|value| !value.is_empty())
+                    .chain(slanted.then_some(SLANTED))
                     .collect::<Vec<_>>()
                     .join(", ");
                 styles.text_styles.insert(name, font);
             }
         }
         Ok(styles)
+    }
+
+    /// Millimetres a linetype's pattern unit draws at linetype scale 1: `$LTSCALE` times
+    /// the millimetres of a drawing unit.
+    pub(super) fn pattern_unit_mm(&self) -> f64 {
+        self.pattern_scale
+    }
+
+    /// How layer `layer` draws what takes its style ByLayer, as [`Self::line_style`] draws
+    /// it; `None` for a layer the drawing does not define.
+    pub(super) fn layer_style(&self, layer: &str) -> Option<LineStyle> {
+        let own = self.layers.get(&layer.to_ascii_uppercase())?;
+        // Continuous, undefined or dots only, it is drawn without dashes.
+        let mut pattern_mm = Vec::new();
+        if let Some(linetype) = self.linetypes.get(&own.linetype)
+            && own.linetype != "CONTINUOUS"
+            && linetype.pattern.iter().any(|length| *length != 0.0)
+        {
+            pattern_mm = (linetype.pattern.iter())
+                .map(|length| length * self.pattern_scale)
+                .collect();
+        }
+        Some(LineStyle {
+            color: own.color,
+            weight_hmm: u16::try_from(if own.weight < 0 {
+                self.default_weight
+            } else {
+                own.weight
+            })
+            .unwrap_or(0),
+            pattern_mm,
+            width_mm: 0.0,
+            font: String::new(),
+        })
     }
 
     /// How an entity of `style` on `layer` is drawn; a linetype it cannot draw as asked is
@@ -427,11 +486,26 @@ impl DrawingStyles {
                 .get(&font.style)
                 .filter(|file| !file.is_empty())
                 .unwrap_or(&font.style);
-            if named == "STANDARD" && font.switched.is_empty() {
+            // A text upright of its own is drawn so in a slanted style.
+            let named = if font.slanted == Some(false) {
+                (named.split(", ").filter(|part| part.trim() != SLANTED))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            } else {
+                named.clone()
+            };
+            let named = if named.is_empty() {
+                font.style.clone()
+            } else {
+                named
+            };
+            let slanted = font.slanted == Some(true);
+            if named == "STANDARD" && font.switched.is_empty() && !slanted {
                 return String::new();
             }
             std::iter::once(named.as_str())
                 .chain(font.switched.iter().map(String::as_str))
+                .chain(slanted.then_some(SLANTED))
                 .collect::<Vec<_>>()
                 .join("; ")
         });
@@ -495,6 +569,13 @@ fn lineweight(value: i64) -> Option<i16> {
 fn true_color(value: i64) -> [u8; 3] {
     let [.., red, green, blue] = value.to_be_bytes();
     [red, green, blue]
+}
+
+/// The sRGB color of AutoCAD Color Index `aci` (1 to 255); `None` for 7, the foreground,
+/// drawn black or white with the background, and for 0, no index.
+#[must_use]
+pub(crate) fn aci_rgb(aci: u8) -> Option<[u8; 3]> {
+    aci_color(i64::from(aci)).flatten()
 }
 
 /// The color of AutoCAD Color Index `aci` (1 to 255), `Some(None)` for 7, the foreground,

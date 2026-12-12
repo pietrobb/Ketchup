@@ -25,10 +25,25 @@ use wgpu::util::DeviceExt as _;
 /// Pixels a line of a lineweight of one millimetre is wide: as a 96 dpi screen shows it.
 const PX_PER_WEIGHT_MM: f32 = 96.0 / 25.4;
 
+/// How wide on screen a line of `weight_hmm` hundredths of a millimetre is drawn, in
+/// pixels: with `real` weights (Peťo 2026-12-08, bod 6) a hairline of one pixel plus its
+/// weight as a 96 dpi screen shows it, so each weight of the drawing is told from the next
+/// one; else rounded to whole pixels, at least one, so thin, middle and heavy lines still
+/// differ.
+#[must_use]
+pub fn line_width_px(weight_hmm: u16, real: bool) -> f32 {
+    let weight_px = f32::from(weight_hmm) / 100.0 * PX_PER_WEIGHT_MM;
+    if real {
+        1.0 + weight_px
+    } else {
+        weight_px.round().max(1.0)
+    }
+}
+
 /// Bytes of one [`Segment`] on the GPU.
 const SEGMENT_STRIDE: u64 = 40;
 /// Bytes of one [`GpuStyle`] on the GPU.
-const STYLE_STRIDE: usize = 32;
+const STYLE_STRIDE: usize = 48;
 /// Bytes of one corner of a [`FillTriangle`] on the GPU.
 const FILL_VERTEX_STRIDE: u64 = 20;
 /// Bytes of the underlay's color and viewport on the GPU.
@@ -100,24 +115,32 @@ impl SplitPoint {
 }
 
 /// A style as the shader reads it: linear RGBA, alpha 0 for the underlay's own color; its
-/// width in pixels; its pattern's lengths in [`UnderlayGeometry::patterns`] and how long
-/// it repeats, in millimetres.
+/// width in pixels in whole pixels and with real weights ([`line_width_px`]); its
+/// pattern's lengths in [`UnderlayGeometry::patterns`] and how long it repeats, in
+/// millimetres.
 #[derive(Clone, Debug, PartialEq)]
 struct GpuStyle {
     color: [f32; 4],
     width_px: f32,
+    real_width_px: f32,
     pattern: Range<u32>,
     period_mm: f32,
 }
 
 impl GpuStyle {
     fn write(&self, bytes: &mut Vec<u8>) {
-        for value in self.color.iter().chain([&self.width_px]) {
+        for value in self
+            .color
+            .iter()
+            .chain([&self.width_px, &self.real_width_px])
+        {
             bytes.extend(value.to_ne_bytes());
         }
         bytes.extend(self.pattern.start.to_ne_bytes());
         bytes.extend(vertex_index(self.pattern.len()).to_ne_bytes());
         bytes.extend(self.period_mm.to_ne_bytes());
+        // To the 16-byte alignment of the next style's color.
+        bytes.extend([0; 12]);
     }
 }
 
@@ -245,9 +268,8 @@ fn gpu_style(style: &LineStyle, patterns: &mut Vec<f32>, gpu: impl Fn(f64) -> f3
     patterns.extend(style.pattern_mm.iter().map(|length| gpu(*length)));
     GpuStyle {
         color: style.color.map_or([0.0; 4], linear_rgba),
-        width_px: (f32::from(style.weight_hmm) / 100.0 * PX_PER_WEIGHT_MM)
-            .round()
-            .max(1.0),
+        width_px: line_width_px(style.weight_hmm, false),
+        real_width_px: line_width_px(style.weight_hmm, true),
         pattern: first..vertex_index(patterns.len()),
         period_mm: gpu(style.pattern_mm.iter().map(|length| length.abs()).sum()),
     }
@@ -616,12 +638,12 @@ impl GpuUnderlayRenderer {
         draws: &[UnderlayDraw],
         (world_to_clip, sight): ([f64; 16], [[f64; 3]; 2]),
         viewport_px: [f32; 2],
-        color: [f32; 4],
+        (color, real_weights): ([f32; 4], bool),
     ) {
         let uniform = color
             .into_iter()
             .chain(viewport_px)
-            .chain([0.0; 2])
+            .chain([f32::from(u8::from(real_weights)), 0.0])
             .flat_map(f32::to_ne_bytes)
             .collect::<Vec<_>>();
         queue.write_buffer(&self.uniform, 0, &uniform);
@@ -863,6 +885,14 @@ impl GpuUnderlayRenderer {
         }
     }
 
+    /// Write at most `bytes` of an image underlay's pixels a frame, asking `repaint` for
+    /// the frames that write the rest; without it an image is written whole at once.
+    #[must_use]
+    pub fn with_frame_upload_budget(mut self, bytes: u64, repaint: eframe::egui::Context) -> Self {
+        self.rasters.set_frame_upload_budget(bytes, repaint);
+        self
+    }
+
     #[must_use]
     pub fn uploads(&self) -> u64 {
         self.uploads
@@ -883,18 +913,20 @@ pub struct UnderlayPaintCallback {
     sight: [[f64; 3]; 2],
     viewport_px: [f32; 2],
     color: [f32; 4],
+    real_weights: bool,
 }
 
 impl UnderlayPaintCallback {
     /// `world_to_clip` column-major, as the scene's in double precision, the camera's line
     /// of sight `[point, direction]` in the world, onto a viewport `viewport_px` pixels wide
-    /// and high; `color` opaque sRGB, of what the drawing draws in its foreground color.
+    /// and high; `color` opaque sRGB, of what the drawing draws in its foreground color;
+    /// lines as wide as their `real_weights`, or in whole pixels ([`line_width_px`]).
     #[must_use]
     pub fn new(
         draws: Vec<UnderlayDraw>,
         (world_to_clip, sight): ([f64; 16], [[f64; 3]; 2]),
         viewport_px: [f32; 2],
-        color: [u8; 3],
+        (color, real_weights): ([u8; 3], bool),
     ) -> Self {
         Self {
             draws,
@@ -902,6 +934,7 @@ impl UnderlayPaintCallback {
             sight,
             viewport_px,
             color: linear_rgba(color),
+            real_weights,
         }
     }
 }
@@ -922,7 +955,7 @@ impl CallbackTrait for UnderlayPaintCallback {
                 &self.draws,
                 (self.world_to_clip, self.sight),
                 self.viewport_px,
-                self.color,
+                (self.color, self.real_weights),
             );
         }
         Vec::new()
@@ -941,16 +974,19 @@ impl CallbackTrait for UnderlayPaintCallback {
 }
 
 const UNDERLAY_SHADER: &str = r"
+// `real_weights` 1 draws each line as wide as its real weight, smoothed at its sides.
 struct Underlay {
     color: vec4<f32>,
     viewport_px: vec2<f32>,
+    real_weights: f32,
 };
 
-// Linear RGBA, alpha 0 for the underlay's own color; `count` pattern lengths from
-// `first`, repeated every `period_mm`.
+// Linear RGBA, alpha 0 for the underlay's own color; its width in whole pixels and as its
+// real weight; `count` pattern lengths from `first`, repeated every `period_mm`.
 struct Style {
     color: vec4<f32>,
     width_px: f32,
+    real_width_px: f32,
     first: u32,
     count: u32,
     period_mm: f32,
@@ -994,7 +1030,19 @@ struct Drawn {
     @location(0) @interpolate(flat) style: u32,
     // How far along its polyline, in millimetres.
     @location(1) along_mm: f32,
+    // Pixels off the middle of a line drawn as wide as its real weight, signed by side.
+    @location(2) across_px: f32,
 };
+
+const REAL_WEIGHTS = 0.5;
+
+// Pixels across a line: its real width and a pixel more each side to smooth, or whole.
+fn quad_width_px(style: Style) -> f32 {
+    if (underlay.real_weights > REAL_WEIGHTS) {
+        return style.real_width_px + 2.0;
+    }
+    return style.width_px;
+}
 
 // Outside the clip volume, where nothing of it is drawn.
 const NOWHERE = vec4<f32>(2.0, 2.0, 2.0, 1.0);
@@ -1014,6 +1062,7 @@ fn vs_line(
     var drawn: Drawn;
     drawn.style = style;
     drawn.along_mm = 0.0;
+    drawn.across_px = 0.0;
     let start = from_eye(start_high, start_low);
     let end = from_eye(end_high, end_low);
     let a = to_clip(start);
@@ -1042,8 +1091,11 @@ fn vs_line(
         normal = vec2<f32>(-on_screen.y, on_screen.x) / length(on_screen);
     }
     let point = select(first, last, at_end);
-    let offset = normal * styles[style].width_px / underlay.viewport_px;
-    drawn.position = point + vec4<f32>(offset * select(-1.0, 1.0, left) * point.w, 0.0, 0.0);
+    let width = quad_width_px(styles[style]);
+    let offset = normal * width / underlay.viewport_px;
+    let side = select(-1.0, 1.0, left);
+    drawn.position = point + vec4<f32>(offset * side * point.w, 0.0, 0.0);
+    drawn.across_px = side * width * 0.5;
     drawn.along_mm = from_mm + distance(start, end) * select(cut.x, cut.y, at_end);
     return drawn;
 }
@@ -1086,7 +1138,14 @@ fn fs_line(drawn: Drawn) -> @location(0) vec4<f32> {
             at -= abs(length);
         }
     }
-    return color_of(style);
+    var color = color_of(style);
+    // As much of the pixel as the line covers: whole inside its real width, fading over
+    // the pixel at each side, so a fraction of a pixel wider shows.
+    if (underlay.real_weights > REAL_WEIGHTS) {
+        let half = style.real_width_px * 0.5;
+        color.a *= clamp(half + 0.5 - abs(drawn.across_px), 0.0, 1.0);
+    }
+    return color;
 }
 
 // A letter of a hidden layer goes outside the clip volume.
@@ -1143,6 +1202,36 @@ mod tests {
     use super::*;
     use ketchup_model::document::ProfileSegment;
     use ketchup_model::underlay::UnderlayLinesBuilder;
+
+    /// Peťo Brieda 2026-12-08, bod 6: the weights he draws with, in hundredths of a
+    /// millimetre. Rounded to whole pixels, 0.00 to 0.35 mm were all one pixel.
+    const PETOS_WEIGHTS: [u16; 11] = [0, 5, 9, 13, 15, 18, 25, 35, 50, 70, 100];
+
+    #[test]
+    fn with_real_weights_each_weight_is_drawn_wider_than_the_one_before() {
+        let widths = PETOS_WEIGHTS.map(|weight| line_width_px(weight, true));
+        assert_eq!(
+            widths[0], 1.0,
+            "0.00 mm is the thinnest line a screen shows"
+        );
+        for pair in widths.windows(2) {
+            // A tenth of a pixel more covers a tenth more of each pixel at its sides.
+            assert!(pair[1] - pair[0] >= 0.07, "{widths:?}");
+        }
+        assert!(widths[10] > 4.5, "{widths:?}");
+    }
+
+    #[test]
+    fn in_whole_pixels_thin_middle_and_heavy_lines_still_differ() {
+        let widths = PETOS_WEIGHTS.map(|weight| line_width_px(weight, false));
+        assert!(
+            widths
+                .iter()
+                .all(|width| width.fract() == 0.0 && *width >= 1.0)
+        );
+        let [thin, middle, heavy] = [25, 50, 100].map(|weight| line_width_px(weight, false));
+        assert!(thin < middle && middle < heavy, "{widths:?}");
+    }
 
     #[test]
     fn each_layer_gets_the_range_of_its_segments() {
@@ -1202,12 +1291,14 @@ mod tests {
                 GpuStyle {
                     color: [0.0; 4],
                     width_px: 1.0,
+                    real_width_px: 1.0,
                     pattern: 0..0,
                     period_mm: 0.0,
                 },
                 GpuStyle {
                     color: linear_rgba([255, 0, 0]),
                     width_px: 2.0,
+                    real_width_px: line_width_px(50, true),
                     pattern: 0..4,
                     period_mm: 40.0,
                 },

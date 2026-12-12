@@ -124,7 +124,7 @@ point and outward normal in the part's frame and in the world. An edge gives
 | `hole(part, face, at=(u, v) or world=(x, y, z), diameter=, depth=, through=False, id=)` | a hole drilled along the face's inward normal; returns an operation reference for `joint_link`; `face` is a name or a `face()` value; on a round face `at=(angle, v)` |
 | `pocket(part, face, rect=(u0, v0, u1, v1), depth=, id=)` | a rectangular pocket in a flat face; may run off the face edges. Holes and pockets are operations like `cut` and `push_pull`: each is machined where the part is when the program writes it, in that order, and its `id` shares the part's operation names |
 | `contact(a, b)` | where two parts touch: `axis`, `face_a`, `face_b`, `min`, `max`, or `None` |
-| `joint(a, b, kind=, fasteners=, fastener=, volume=, max_gap=, name=, links=[], bearing=, rating=, hardware=)` | a declared connection; links explicitly associate operations and optional physical hardware; `hardware` {item: count} is what one connection is bought as when no rating counts it |
+| `joint(a, b, kind=, fasteners=, fastener=, volume=, max_gap=, name=, links=[], bearing=, rating=, hardware=, axis=)` | a declared connection; links explicitly associate operations and optional physical hardware; `hardware` {item: count} is what one connection is bought as when no rating counts it; sliding hardware (`kind="drawer slide"`, `"runner"` and their Slovak, Czech and German names) takes its world travel direction `axis=(x, y, z)` and holds a part up only when that lies level (within 0.5°), and never braces a member |
 | `expect(name, terms=, op=, value=, tolerance=, unit=, hint=)` | a condition on the final model: a sum of `reach`/`distance`/`contact_area` measures compared with a value; the library's `expect_contact`, `expect_gap`, `expect_flush`, `expect_symmetric` and `expect_inside` are built on it |
 | `extrude(name, profile=, distance=, at=, tool=)`, `revolve(name, profile=, axis=, angle=, at=, tool=)` | a closed profile in the local XY plane padded along local +z or turned about `axis` |
 | `sweep(name, profile=, path=, bend=None, up=None, at=, tool=)`, `loft(name, sections=[(profile, z), ...], at=, tool=)` | a closed profile carried along a smooth path; a solid through 2 to 16 stacked sections |
@@ -440,7 +440,7 @@ sits where that assembly places it. The part is listed in `bom.hardware` as
 `"<supplier> <article>"` with `article` and `supplier` attributes, counted once
 per call (`qty` pieces), so five calls with one article are one row of 5; it is
 never in the cut list, CNC or BTLx output. An empty `article` or `supplier`, or
-a `qty` below 1, stops the program. On apply the host reads each file once,
+a `qty` below 1 or above 2147483647, stops the program. On apply the host reads each file once,
 however many parts use it; a file it cannot read stops the apply with
 `program_import_failed` naming the part, the file and why. Applying by source
 alone, without the program's file, reuses the bodies the document already
@@ -726,6 +726,11 @@ again or repair a separated joint; contact validation still reports that separat
   become text: `str()`, `repr()`, `%`, `format` and f-strings of a deeper one, and
   `json.encode`, are refused with the line. A `fail()` message, a missing-key error and
   `print` write the part past that depth as `...`.
+- The program's own text nests at most 200 levels, counted before it runs: each open
+  bracket is a level and so is each operator, call or closed bracket inside it, and
+  each indented block is two. A list literal therefore nests at most 196 deep and
+  `if` blocks at most 98 deep inside each other; a deeper program is refused as
+  `syntax_error` with its line. Give inner parts names and build the value in steps.
 - Program apply/patch retains the parametrically owned source and reconciles surviving
   parts. Editing a part the program makes, in the window or by a typed edit, is written
   into the source: a move edits a literal `at=` or adds `move()`, a turn adds `rotate()`,

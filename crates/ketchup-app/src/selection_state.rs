@@ -9,6 +9,12 @@ use ketchup_model::underlay::UnderlayId;
 pub(crate) struct UnderlaySelection {
     pub(crate) id: UnderlayId,
     objects: BTreeSet<u32>,
+    /// The group of its drawing open to be edited (Peťo 2026-12-08, bod 15): a click picks
+    /// one member of it, and the rest of the drawing is drawn faded.
+    open_group: Option<BTreeSet<u32>>,
+    /// The source of the brush (bod 16): objects clicked or caught by a window take its
+    /// properties instead of being picked.
+    brush: Option<u32>,
 }
 
 /// No objects picked.
@@ -24,13 +30,44 @@ impl SelectionState {
         self.underlay = None;
     }
 
-    /// Selects the underlay `id` alone.
+    /// Selects the underlay `id` alone; a group of it open stays open.
     pub(crate) fn select_underlay(&mut self, id: UnderlayId) {
+        let open_group = (self.underlay.take())
+            .filter(|selected| selected.id == id)
+            .and_then(|selected| selected.open_group);
         self.clear();
         self.underlay = Some(UnderlaySelection {
             id,
             objects: BTreeSet::new(),
+            open_group,
+            brush: None,
         });
+    }
+
+    /// The source of the brush in the selected underlay, while it is on.
+    pub(crate) fn underlay_brush(&self) -> Option<u32> {
+        self.underlay.as_ref()?.brush
+    }
+
+    /// Takes object `source` of the selected underlay as the brush's source, or ends the
+    /// brush with `None`.
+    pub(crate) fn set_underlay_brush(&mut self, source: Option<u32>) {
+        if let Some(selected) = self.underlay.as_mut() {
+            selected.brush = source;
+        }
+    }
+
+    /// The group of the selected underlay's drawing open to be edited.
+    pub(crate) fn open_underlay_group(&self) -> Option<&BTreeSet<u32>> {
+        self.underlay.as_ref()?.open_group.as_ref()
+    }
+
+    /// Opens `group` of the selected underlay's drawing to be edited, or closes the one
+    /// open with `None`.
+    pub(crate) fn set_open_underlay_group(&mut self, group: Option<BTreeSet<u32>>) {
+        if let Some(selected) = self.underlay.as_mut() {
+            selected.open_group = group;
+        }
     }
 
     /// The underlay selected, if one is.
@@ -57,6 +94,19 @@ impl SelectionState {
             return;
         }
         selected.objects.insert(object);
+    }
+
+    /// Picks `objects` in the selected underlay; `toggle` takes away each of them that
+    /// was picked already and adds the rest, as Shift with a click does one by one.
+    pub(crate) fn pick_underlay_objects(&mut self, objects: &[u32], toggle: bool) {
+        let Some(selected) = self.underlay.as_mut() else {
+            return;
+        };
+        for object in objects {
+            if !(toggle && selected.objects.remove(object)) {
+                selected.objects.insert(*object);
+            }
+        }
     }
 
     /// Keeps picked only the objects `keep` holds.

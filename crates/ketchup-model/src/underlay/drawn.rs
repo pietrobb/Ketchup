@@ -3,7 +3,13 @@
 //! the shapes and the maps ([`super::edits::UnderlayEdits`]); here they become lines, texts
 //! and fills of the drawing with objects of their own, as the read ones have.
 
+use super::angular_dimension::AngularDimension;
+use super::dimension::{DimensionDrawing, LinearDimension};
+use super::elevation_mark::ElevationMark;
+use super::leader::Leader;
 use super::objects::{Affine, ObjectDetail, ObjectKind, ObjectPart, UnderlayObject, apply};
+use super::radial_dimension::RadialDimension;
+use super::read_dimension::ReadDimension;
 use super::{LayerLines, UnderlayFill, UnderlayLines, UnderlayText, add_part, index, push_segment};
 use crate::document::ProfileSegment;
 use crate::tolerance::{NEGLIGIBLE, ROUNDING};
@@ -59,6 +65,39 @@ pub enum AddedObject {
     /// A copy of the drawing's own straight line `of`, as it was read, its ends mapped by
     /// `map` and its widths as read: a piece of a trimmed line, or a line offset from one.
     Stretched { of: u32, map: Affine },
+    /// A copy of the drawing's own polyline `of`, whose points are its corners
+    /// ([`ObjectDetail::Corners`]), with these points instead, as many as it has: one or
+    /// more of its corners moved by their grips (Peťo 2026-12-08, bod 5). It keeps all
+    /// else it has, its widths and bulges as read.
+    Reshaped { of: u32, points_mm: Vec<[f64; 2]> },
+    /// A linear dimension made in Kečup on the layer of that name (Peťo 2026-12-08, bod 9):
+    /// one object of kind DIMENSION drawing what [`LinearDimension::drawing`] makes.
+    Dimension {
+        layer: String,
+        dimension: LinearDimension,
+    },
+    /// A copy of the drawing's own dimension `of` (rotated, aligned, angular, radius or
+    /// diameter) drawn anew as `dimension`: one of its grips moved (bod 9). Written back,
+    /// its entity keeps all else it has and gets new points, value and a block of its own.
+    Redimensioned { of: u32, dimension: ReadDimension },
+    /// An angular dimension made in Kečup on the layer of that name (bod 9): one object of
+    /// kind DIMENSION drawing what [`AngularDimension::drawing`] makes.
+    Angular {
+        layer: String,
+        dimension: AngularDimension,
+    },
+    /// A radius or diameter dimension made in Kečup on the layer of that name (bod 9): one
+    /// object of kind DIMENSION drawing what [`RadialDimension::drawing`] makes.
+    Radial {
+        layer: String,
+        dimension: RadialDimension,
+    },
+    /// An elevation mark made in Kečup on the layer of that name (bod 9): one object of
+    /// kind DIMENSION drawing what [`ElevationMark::drawing`] makes.
+    Elevation { layer: String, mark: ElevationMark },
+    /// A leader with its text made in Kečup on the layer of that name (K4 "odkaz s
+    /// popisom"): one object of kind LEADER drawing what [`Leader::drawing`] makes.
+    Leader { layer: String, leader: Leader },
 }
 
 impl AddedObject {
@@ -66,8 +105,16 @@ impl AddedObject {
     #[must_use]
     pub fn copy_of(&self) -> Option<u32> {
         match self {
-            Self::Copy { of, .. } | Self::Stretched { of, .. } => Some(*of),
-            Self::Drawn { .. } => None,
+            Self::Copy { of, .. }
+            | Self::Stretched { of, .. }
+            | Self::Reshaped { of, .. }
+            | Self::Redimensioned { of, .. } => Some(*of),
+            Self::Drawn { .. }
+            | Self::Dimension { .. }
+            | Self::Angular { .. }
+            | Self::Radial { .. }
+            | Self::Elevation { .. }
+            | Self::Leader { .. } => None,
         }
     }
 
@@ -86,6 +133,34 @@ impl AddedObject {
             Self::Stretched { of, map: before } => Self::Stretched {
                 of: *of,
                 map: then(before, map),
+            },
+            Self::Reshaped { of, points_mm } => Self::Reshaped {
+                of: *of,
+                points_mm: points_mm.iter().map(|point| apply(map, *point)).collect(),
+            },
+            Self::Dimension { layer, dimension } => Self::Dimension {
+                layer: layer.clone(),
+                dimension: dimension.transformed(map),
+            },
+            Self::Redimensioned { of, dimension } => Self::Redimensioned {
+                of: *of,
+                dimension: dimension.transformed(map),
+            },
+            Self::Angular { layer, dimension } => Self::Angular {
+                layer: layer.clone(),
+                dimension: dimension.transformed(map),
+            },
+            Self::Radial { layer, dimension } => Self::Radial {
+                layer: layer.clone(),
+                dimension: dimension.transformed(map),
+            },
+            Self::Elevation { layer, mark } => Self::Elevation {
+                layer: layer.clone(),
+                mark: mark.transformed(map),
+            },
+            Self::Leader { layer, leader } => Self::Leader {
+                layer: layer.clone(),
+                leader: leader.transformed(map),
             },
         }
     }
@@ -146,6 +221,7 @@ impl DrawnShape {
                 pattern: "SOLID".to_owned(),
                 solid: true,
                 rings: rings_mm.clone(),
+                read: None,
             },
             _ => ObjectDetail::None,
         }
@@ -192,20 +268,7 @@ impl DrawnShape {
                     && rotation_deg.is_finite()
                     && !text.trim().is_empty()
             }
-            Self::Hatch { rings_mm } => {
-                let area = |ring: &Vec<[f64; 2]>| {
-                    let mut twice = 0.0;
-                    for (at, point) in ring.iter().enumerate() {
-                        twice += cross2(*point, ring[(at + 1) % ring.len()]);
-                    }
-                    twice.abs() / 2.0
-                };
-                !rings_mm.is_empty()
-                    && rings_mm
-                        .iter()
-                        .all(|ring| ring.len() >= 3 && ring.iter().all(finite))
-                    && area(&rings_mm[0]) > NEGLIGIBLE
-            }
+            Self::Hatch { rings_mm } => super::rehatch::rings_are_valid(rings_mm),
         }
     }
 
@@ -426,7 +489,7 @@ fn area_scale(map: &Affine) -> f64 {
     cross2([map[0][0], map[0][1]], [map[1][0], map[1][1]])
 }
 
-fn scale_of(map: &Affine) -> f64 {
+pub(super) fn scale_of(map: &Affine) -> f64 {
     area_scale(map).abs().sqrt()
 }
 
@@ -472,6 +535,47 @@ struct CapturedObject {
 /// they are edited.
 #[derive(Clone, Debug)]
 pub(super) struct Captured(Vec<CapturedObject>);
+
+impl Captured {
+    /// The styles an annotation it is drawn anew in keeps: the first line's for its lines
+    /// and fills, the first text's (else the line's) for its text; 0 for none.
+    pub(super) fn annotation_styles(&self) -> [u32; 2] {
+        let pieces = || self.0.iter().flat_map(|object| &object.pieces);
+        let first = |text: bool| {
+            pieces().find_map(|(_, style, piece)| {
+                (matches!(piece, Piece::Text(_)) == text && !matches!(piece, Piece::Fill(_)))
+                    .then_some(*style)
+            })
+        };
+        let line = first(false).unwrap_or(0);
+        [line, first(true).unwrap_or(line)]
+    }
+
+    /// The same with `points` instead of the points of the polyline it draws, when it is
+    /// one object drawing one polyline of as many points ([`AddedObject::Reshaped`]).
+    pub(super) fn with_points(&self, points: &[[f64; 2]]) -> Self {
+        let mut reshaped = self.clone();
+        if let [object] = &mut reshaped.0[..]
+            && let [(_, _, Piece::Line(own))] = &mut object.pieces[..]
+            && own.len() == points.len()
+        {
+            own.copy_from_slice(points);
+        }
+        reshaped
+    }
+
+    /// The same with all it draws on the lines' layer `lines_layer`, and the objects on
+    /// the objects' layer `object_layer` ([`super::layering`]).
+    pub(super) fn on_layer(mut self, lines_layer: usize, object_layer: u32) -> Self {
+        for object in &mut self.0 {
+            object.layer = object_layer;
+            for (layer, _, _) in &mut object.pieces {
+                *layer = lines_layer;
+            }
+        }
+        self
+    }
+}
 
 impl UnderlayLines {
     /// The children of every object, by its index.
@@ -577,6 +681,7 @@ impl UnderlayLines {
             let id = if keep_ids {
                 let kept = &mut self.objects.objects[index(object.id)];
                 kept.detail = detail;
+                kept.layer = object.layer;
                 kept.parts.clear();
                 object.id
             } else {
@@ -623,6 +728,127 @@ impl UnderlayLines {
         if let Some(layer) = layer {
             for piece in shape.pieces() {
                 self.put_piece(id, layer, 0, &piece);
+            }
+        }
+    }
+
+    /// Draws a dimension, whose object holds `detail` and which draws `drawing`, on the
+    /// lines' layer `layer` into object `into`, emptied first, or else as a new object of
+    /// kind DIMENSION on the objects' layer `object_layer` made by edit `added_by`; with no
+    /// layer it holds nothing.
+    pub(super) fn draw_dimension(
+        &mut self,
+        into: Option<u32>,
+        layer: Option<usize>,
+        object_layer: u32,
+        drawn: (ObjectDetail, DimensionDrawing),
+        added_by: Option<u32>,
+    ) {
+        let kind = ObjectKind::DIMENSION;
+        self.draw_annotation(into, layer, object_layer, kind, drawn, added_by);
+    }
+
+    /// Draws as [`Self::draw_dimension`] does, a new object being of kind `kind`.
+    pub(super) fn draw_annotation(
+        &mut self,
+        into: Option<u32>,
+        layer: Option<usize>,
+        object_layer: u32,
+        kind: ObjectKind,
+        (detail, drawing): (ObjectDetail, DimensionDrawing),
+        added_by: Option<u32>,
+    ) {
+        let id = match into {
+            Some(id) => {
+                let kept = &mut self.objects.objects[index(id)];
+                kept.detail = detail;
+                kept.parts.clear();
+                id
+            }
+            None => self.push_object(UnderlayObject {
+                kind,
+                handle: 0,
+                layer: object_layer,
+                parent: None,
+                parts: Vec::new(),
+                detail,
+                removed: false,
+                added_by,
+            }),
+        };
+        let Some(layer) = layer else {
+            return;
+        };
+        for line in drawing.lines {
+            self.put_piece(id, layer, 0, &Piece::Line(line));
+        }
+        for fill in drawing.fills {
+            let fill = UnderlayFill::new(0, &[fill.to_vec()]);
+            self.put_piece(id, layer, 0, &Piece::Fill(fill));
+        }
+        self.put_piece(id, layer, 0, &Piece::Text(drawing.text));
+    }
+
+    /// Draws `hatch` into object `id`, which holds nothing, on the lines' layer `layer` in
+    /// style `style`: a solid fill, or its pattern's dashes; a pattern too dense to draw
+    /// draws the outline of its rings.
+    pub(super) fn draw_hatch(
+        &mut self,
+        id: u32,
+        layer: usize,
+        style: u32,
+        hatch: &super::rehatch::Hatch,
+    ) {
+        if hatch.pattern.is_none() {
+            let fill = UnderlayFill::new(0, &hatch.rings_mm);
+            self.put_piece(id, layer, style, &Piece::Fill(fill));
+            return;
+        }
+        match hatch.dashes() {
+            Ok(dashes) => {
+                for dash in dashes {
+                    self.put_piece(id, layer, style, &Piece::Line(dash.to_vec()));
+                }
+            }
+            Err(error) => {
+                ketchup_rejection::log!(
+                    "a hatch whose pattern draws nothing is drawn as its outline: {error}"
+                );
+                for ring in &hatch.rings_mm {
+                    let mut points = ring.clone();
+                    points.push(ring[0]);
+                    self.put_piece(id, layer, style, &Piece::Line(points));
+                }
+            }
+        }
+    }
+
+    /// Draws what object `id` draws itself in the styles `[line, text]`: its lines and
+    /// fills in `line`, its texts in `text`.
+    pub(super) fn restyle(&mut self, id: u32, [line, text]: [u32; 2]) {
+        let Some(object) = self.objects.objects.get(index(id)) else {
+            return;
+        };
+        for part in object.parts.clone() {
+            let Some(layer) = self.layers.get_mut(index(part.layer)) else {
+                continue;
+            };
+            let [start, end] = [part.points.start, part.points.end].map(index);
+            let first = layer.ends.partition_point(|&ends| ends <= start);
+            for polyline in first..layer.ends.len() {
+                let polyline_start = polyline.checked_sub(1).map_or(0, |at| layer.ends[at]);
+                if polyline_start >= end {
+                    break;
+                }
+                layer.styles[polyline] = line;
+            }
+            let texts = index(part.texts.start)..index(part.texts.end);
+            for own in layer.texts.get_mut(texts).into_iter().flatten() {
+                own.style = text;
+            }
+            let fills = index(part.fills.start)..index(part.fills.end);
+            for fill in layer.fills.get_mut(fills).into_iter().flatten() {
+                fill.style = line;
             }
         }
     }

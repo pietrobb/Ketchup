@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::drawn::{AddedObject, DrawnShape, is_similarity};
 use super::objects::{Affine, LayerMaps, ObjectDetail, ObjectKind, UnderlayObject};
+use super::read_dimension::ReadDimension;
 use super::{LayerLines, Underlay, UnderlayLayer, UnderlayLines, UnderlayPlanError, kept_at};
 use crate::document::{CanonicalCommand, CommandBatch, Snapshot};
 
@@ -31,18 +32,106 @@ pub struct UnderlayEdits {
     /// is in this or in `moved_objects`, not both.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stretched_objects: BTreeMap<u32, Affine>,
+    /// Polylines of the drawing as read whose points are their corners
+    /// ([`super::objects::ObjectDetail::Corners`]), by id, with the points they have now:
+    /// a corner or a side moved by its grip (Peťo 2026-12-08, bod 5). Written back, only
+    /// their vertices change. An id is in this or in `moved_objects` or
+    /// `stretched_objects`, not two of them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reshaped_objects: BTreeMap<u32, Vec<[f64; 2]>>,
+    /// Dimensions of the drawing as read (rotated, aligned, angular, radius, diameter), by
+    /// id, with what they are now: one of their grips moved (Peťo 2026-12-08, bod 9). Drawn
+    /// anew in their style instead of their block; written back with new points, value and
+    /// block. An id is in this or in one of `moved_objects`, `stretched_objects` and
+    /// `reshaped_objects`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub redimensioned_objects: BTreeMap<u32, ReadDimension>,
     /// What was drawn or copied into the drawing, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub added: Vec<AddedObject>,
+    /// Groups of top-level objects, read or added, by id: a click on one picks them all
+    /// (Peťo 2026-12-08, bod 15; [`super::groups`]). An object is in one group at most;
+    /// one taken out stays named but is no member. They change no line, so they are not
+    /// in [`Underlay::lines_key`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<BTreeSet<u32>>,
+    /// The groups the drawing names ([`super::groups::ReadGroup`]) ended in Kečup, or
+    /// joined into one of `groups`, by handle: a click picks their members one by one, and
+    /// the drawing written back keeps each GROUP without members. Not in
+    /// [`Underlay::lines_key`] either.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub ungrouped: BTreeSet<u64>,
+    /// Lines, arcs, circles and polylines, read or added, by id, given a lineweight in
+    /// Kečup ([`super::weights`], Peťo 2026-12-08, bod 6): as group 370 names it, hundredths
+    /// of a millimetre or [`super::weights::BY_LAYER`]. Written back as their 370.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub weighted_objects: BTreeMap<u32, i16>,
+    /// Lines, arcs, circles and polylines, read or added, by id, given a linetype or a
+    /// linetype scale in Kečup ([`super::linetypes`], Peťo 2026-12-08, bod 7b). Written
+    /// back as their groups 6 and 48.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub linetyped_objects: BTreeMap<u32, super::linetypes::ObjectLinetype>,
+    /// The linetypes `linetyped_objects` name, by upper-case name, as they were given:
+    /// written into the drawing's LTYPE table where it does not define them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub linetypes: BTreeMap<String, super::linetypes::Linetype>,
+    /// Lines, arcs, circles and polylines, read or added, by id, given a color in Kečup
+    /// ([`super::colors`], Peťo 2026-12-08, bod 8). Written back as their 62 and 420.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub colored_objects: BTreeMap<u32, super::colors::ObjectColor>,
+    /// Objects, read or added, by id, moved to another of the drawing's layers in Kečup
+    /// ([`super::layering`], Peťo 2026-12-08, bod 8). Written back as their group 8.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub layered_objects: BTreeMap<u32, String>,
+    /// Texts, read or added, by id, changed in Kečup ([`super::retext`], Peťo 2026-12-08,
+    /// bod 10): what they are now, moved, turned and scaled with them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub retexted_objects: BTreeMap<u32, super::retext::TextEdit>,
+    /// The font every text of the drawing is set in ([`super::retext::DrawingFont`], Peťo
+    /// k44420), before the changes of `retexted_objects`. Written back as its text styles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_font: Option<super::retext::DrawingFont>,
+    /// Hatches, read or added, by id, changed in Kečup ([`super::rehatch`], Peťo
+    /// 2026-12-08, bod 11): their boundary and pattern as they are now, drawn anew from it,
+    /// moved, turned and scaled with them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rehatched_objects: BTreeMap<u32, super::rehatch::Hatch>,
 }
 
 impl UnderlayEdits {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.removed_objects.is_empty()
+        self.draws_as_read()
+            && self.groups.is_empty()
+            && self.ungrouped.is_empty()
+            && self.linetypes.is_empty()
+    }
+
+    /// Whether the lines are drawn as read: nothing taken out, moved, reshaped, added or
+    /// given a lineweight, linetype, color or layer.
+    #[must_use]
+    pub fn draws_as_read(&self) -> bool {
+        self.weighted_objects.is_empty()
+            && self.colored_objects.is_empty()
+            && self.layered_objects.is_empty()
+            && self.linetyped_objects.is_empty()
+            && self.removed_objects.is_empty()
             && self.moved_objects.is_empty()
             && self.stretched_objects.is_empty()
+            && self.reshaped_objects.is_empty()
+            && self.redimensioned_objects.is_empty()
+            && self.retexted_objects.is_empty()
+            && self.text_font.is_none()
+            && self.rehatched_objects.is_empty()
             && self.added.is_empty()
+    }
+
+    /// Whether read object `id` lies elsewhere or otherwise than it was read.
+    #[must_use]
+    pub fn changes(&self, id: u32) -> bool {
+        self.map_of(id).is_some()
+            || self.reshaped_objects.contains_key(&id)
+            || self.redimensioned_objects.contains_key(&id)
     }
 
     /// The map of read object `id` from where it was read to where it is, and whether it
@@ -55,29 +144,71 @@ impl UnderlayEdits {
             .or_else(|| self.moved_objects.get(&id).map(|map| (*map, false)))
     }
 
-    /// Whether every shape can be drawn, every map is a similarity and no more objects are
-    /// added than a drawing may hold ([`super::edited_size`] counts what they add).
+    /// Whether every shape can be drawn, every map is a similarity, every polyline
+    /// reshaped has two finite points or more, and no more objects are added than a
+    /// drawing may hold ([`super::edited_size`] counts what they add).
     #[must_use]
     pub fn is_valid(&self) -> bool {
+        let reshaped = |points: &Vec<[f64; 2]>| {
+            points.len() >= 2 && points.iter().flatten().all(|value| value.is_finite())
+        };
+        let mut grouped = BTreeSet::new();
         self.added.len() <= ketchup_tolerance::limits::DRAWING_ENTITIES
+            && self
+                .groups
+                .iter()
+                .flatten()
+                .all(|member| grouped.insert(*member))
+            && self.groups.iter().all(|group| group.len() >= 2)
             && self.moved_objects.values().all(is_similarity)
             && self.stretched_objects.values().all(is_similarity)
+            && self.reshaped_objects.values().all(reshaped)
+            && (self.weighted_objects.values()).all(|weight| super::weights::is_lineweight(*weight))
+            && super::linetypes::are_valid(self)
+            && (self.colored_objects.values()).all(|color| color.is_valid())
+            && super::layering::are_valid(self)
+            && super::retext::are_valid(self)
+            && self
+                .text_font
+                .is_none_or(super::retext::DrawingFont::is_valid)
+            && super::rehatch::are_valid(self)
             && self
                 .stretched_objects
                 .keys()
                 .all(|id| !self.moved_objects.contains_key(id))
+            && self
+                .reshaped_objects
+                .keys()
+                .all(|id| self.map_of(*id).is_none())
+            && self.redimensioned_objects.iter().all(|(id, dimension)| {
+                dimension.is_valid()
+                    && self.map_of(*id).is_none()
+                    && !self.reshaped_objects.contains_key(id)
+            })
             && self.added.iter().all(|added| match added {
                 AddedObject::Drawn { shape, .. } => shape.is_valid(),
                 AddedObject::Copy { map, .. } | AddedObject::Stretched { map, .. } => {
                     is_similarity(map)
                 }
+                AddedObject::Reshaped { points_mm, .. } => reshaped(points_mm),
+                AddedObject::Dimension { dimension, .. } => dimension.is_valid(),
+                AddedObject::Redimensioned { dimension, .. } => dimension.is_valid(),
+                AddedObject::Angular { dimension, .. } => dimension.is_valid(),
+                AddedObject::Radial { dimension, .. } => dimension.is_valid(),
+                AddedObject::Elevation { mark, .. } => mark.is_valid(),
+                AddedObject::Leader { leader, .. } => leader.is_valid(),
             })
     }
 
-    /// The bytes that name the edits in [`Underlay::lines_key`].
+    /// The bytes that name the edits in [`Underlay::lines_key`]: all but the groups.
     fn key_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::new();
-        ciborium::into_writer(self, &mut bytes).expect("edits serialize into memory");
+        let lines = Self {
+            groups: Vec::new(),
+            ungrouped: BTreeSet::new(),
+            ..self.clone()
+        };
+        ciborium::into_writer(&lines, &mut bytes).expect("edits serialize into memory");
         bytes
     }
 }
@@ -88,7 +219,7 @@ impl Underlay {
     /// snapped lines are kept under it.
     #[must_use]
     pub fn lines_key(&self) -> [u8; 32] {
-        if self.edits.is_empty() {
+        if self.edits.draws_as_read() {
             return self.lines_sha256;
         }
         use sha2::Digest;
@@ -130,7 +261,7 @@ impl UnderlayLines {
     /// others keep theirs, but it holds nothing and is [`UnderlayObject::removed`].
     #[must_use]
     pub fn edited(mut self, edits: &UnderlayEdits, layers: &[UnderlayLayer]) -> Self {
-        if edits.is_empty() {
+        if edits.draws_as_read() {
             return self;
         }
         let children = self.children_index();
@@ -141,6 +272,16 @@ impl UnderlayLines {
             .chain(&edits.stretched_objects)
             .filter(|(id, _)| !edits.removed_objects.contains(id))
             .filter_map(|(id, map)| Some((self.capture(*id, &children)?, *map)))
+            .chain(
+                edits
+                    .reshaped_objects
+                    .iter()
+                    .filter(|(id, _)| !edits.removed_objects.contains(id))
+                    .filter_map(|(id, points)| {
+                        let captured = self.capture(*id, &children)?;
+                        Some((captured.with_points(points), IDENTITY))
+                    }),
+            )
             .collect::<Vec<_>>();
         // Each object copied is taken once, however many times it is copied
         // (review 2026-11-01 MD-101).
@@ -150,9 +291,24 @@ impl UnderlayLines {
                 .entry(of)
                 .or_insert_with(|| self.capture(of, &children));
         }
-        let removed = self.with_children(|id| edits.removed_objects.contains(&id));
-        let moving = self
-            .with_children(|id| edits.map_of(id).is_some() && !edits.removed_objects.contains(&id));
+        // A leader read edited draws its text itself: the MTEXT it carried goes.
+        let carried = (edits.redimensioned_objects.iter())
+            .filter(|(id, now)| {
+                matches!(now, ReadDimension::Leader(_)) && !edits.removed_objects.contains(id)
+            })
+            .filter_map(|(id, _)| {
+                self.leader_text(&self.objects.objects.get(super::index(*id))?.detail)
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        // A dimension read and drawn anew keeps the color, lineweight and font its block
+        // drew it in (Peťo #16414 bod 9: its line went thin once a grip moved it).
+        let read_styles = (edits.redimensioned_objects.keys())
+            .filter_map(|id| Some((*id, self.capture(*id, &children)?.annotation_styles())))
+            .collect::<BTreeMap<_, _>>();
+        let removed =
+            self.with_children(|id| edits.removed_objects.contains(&id) || carried.contains(&id));
+        let moving =
+            self.with_children(|id| edits.changes(id) && !edits.removed_objects.contains(&id));
         let gone = removed
             .iter()
             .zip(&moving)
@@ -164,6 +320,22 @@ impl UnderlayLines {
         }
         for (captured, map) in &moved {
             self.put(captured, map, true, None, false);
+        }
+        for (id, dimension) in &edits.redimensioned_objects {
+            if edits.removed_objects.contains(id) {
+                continue;
+            }
+            let Some(object) = self.objects.objects.get(super::index(*id)) else {
+                continue;
+            };
+            let object_layer = object.layer;
+            let lines_layer = self.lines_layer_of(object_layer, layers);
+            let drawn = (dimension.detail(), dimension.drawing());
+            let kind = dimension.kind();
+            self.draw_annotation(Some(*id), lines_layer, object_layer, kind, drawn, None);
+            if let Some(styles) = read_styles.get(id) {
+                self.restyle(*id, *styles);
+            }
         }
         for (added_by, added) in edits.added.iter().enumerate() {
             let copy = (added.copy_of()).and_then(|of| taken.get(&of)?.as_ref());
@@ -187,8 +359,87 @@ impl UnderlayLines {
                 ) => {
                     self.put(captured, map, false, Some(added_by), removed);
                 }
+                (AddedObject::Reshaped { points_mm, .. }, Some(captured)) => {
+                    let reshaped = captured.with_points(points_mm);
+                    self.put(&reshaped, &IDENTITY, false, Some(added_by), removed);
+                }
+                (AddedObject::Dimension { layer, dimension }, _) => {
+                    let lines_layer = layers.iter().position(|known| known.name == *layer);
+                    let object_layer = self.objects.layer_index(layer);
+                    self.draw_dimension(
+                        None,
+                        lines_layer.filter(|_| !removed),
+                        object_layer,
+                        (dimension.detail(), dimension.drawing()),
+                        Some(added_by),
+                    );
+                }
+                (AddedObject::Angular { layer, dimension }, _) => {
+                    let lines_layer = layers.iter().position(|known| known.name == *layer);
+                    let object_layer = self.objects.layer_index(layer);
+                    self.draw_dimension(
+                        None,
+                        lines_layer.filter(|_| !removed),
+                        object_layer,
+                        (dimension.detail(), dimension.drawing()),
+                        Some(added_by),
+                    );
+                }
+                (AddedObject::Radial { layer, dimension }, _) => {
+                    let lines_layer = layers.iter().position(|known| known.name == *layer);
+                    let object_layer = self.objects.layer_index(layer);
+                    self.draw_dimension(
+                        None,
+                        lines_layer.filter(|_| !removed),
+                        object_layer,
+                        (dimension.detail(), dimension.drawing()),
+                        Some(added_by),
+                    );
+                }
+                (AddedObject::Elevation { layer, mark }, _) => {
+                    let lines_layer = layers.iter().position(|known| known.name == *layer);
+                    let object_layer = self.objects.layer_index(layer);
+                    self.draw_dimension(
+                        None,
+                        lines_layer.filter(|_| !removed),
+                        object_layer,
+                        (mark.detail(), mark.drawing()),
+                        Some(added_by),
+                    );
+                }
+                (AddedObject::Leader { layer, leader }, _) => {
+                    let lines_layer = layers.iter().position(|known| known.name == *layer);
+                    let object_layer = self.objects.layer_index(layer);
+                    self.draw_annotation(
+                        None,
+                        lines_layer.filter(|_| !removed),
+                        object_layer,
+                        ObjectKind::LEADER,
+                        (ObjectDetail::None, leader.drawing()),
+                        Some(added_by),
+                    );
+                }
+                (AddedObject::Redimensioned { of, dimension }, Some(captured)) => {
+                    let object_layer = self.objects.objects[super::index(*of)].layer;
+                    let lines_layer = self.lines_layer_of(object_layer, layers);
+                    self.draw_annotation(
+                        None,
+                        lines_layer.filter(|_| !removed),
+                        object_layer,
+                        dimension.kind(),
+                        (dimension.detail(), dimension.drawing()),
+                        Some(added_by),
+                    );
+                    self.restyle(first, captured.annotation_styles());
+                }
                 // A copy of no object of the drawing still takes its id, holding nothing.
-                (AddedObject::Copy { .. } | AddedObject::Stretched { .. }, None) => {
+                (
+                    AddedObject::Copy { .. }
+                    | AddedObject::Stretched { .. }
+                    | AddedObject::Reshaped { .. }
+                    | AddedObject::Redimensioned { .. },
+                    None,
+                ) => {
                     self.objects.objects.push(UnderlayObject {
                         kind: ObjectKind::from_dxf("INSERT").expect("a kind objects are kept of"),
                         handle: 0,
@@ -206,11 +457,25 @@ impl UnderlayLines {
                 object.removed = true;
             }
         }
+        self.retexted(edits);
+        self.rehatched(edits);
+        self.relayered(&edits.layered_objects, layers);
+        self.reweighed(&edits.weighted_objects);
+        self.relinetyped(edits);
+        self.recolored(&edits.colored_objects);
+        self.by_layer_restyled(edits);
         self
     }
 
+    /// The index among `layers`, the underlay's, of the layer the objects' layer
+    /// `object_layer` names.
+    fn lines_layer_of(&self, object_layer: u32, layers: &[UnderlayLayer]) -> Option<usize> {
+        let name = self.objects.layers.get(super::index(object_layer))?;
+        layers.iter().position(|known| known.name == *name)
+    }
+
     /// For each object, whether it or an object that placed it is one `named`.
-    fn with_children(&self, named: impl Fn(u32) -> bool) -> Vec<bool> {
+    pub(super) fn with_children(&self, named: impl Fn(u32) -> bool) -> Vec<bool> {
         let objects = &self.objects.objects;
         let mut marks = vec![false; objects.len()];
         for (index, object) in objects.iter().enumerate() {
@@ -226,7 +491,7 @@ impl UnderlayLines {
 
     /// Takes out the lines, texts and fills of each object marked in `gone`, which then
     /// holds nothing.
-    fn cut(&mut self, gone: &[bool]) {
+    pub(super) fn cut(&mut self, gone: &[bool]) {
         let objects = &self.objects.objects;
         let removed = gone;
         // Per layer: which straight pieces (from point k to k + 1), texts and fills go.
@@ -357,6 +622,54 @@ pub enum UnderlayObjectError {
     NoCrossing(u32),
     /// An offset distance not finite and above zero, or a side on the line itself.
     InvalidDistance,
+    /// A group needs two objects or more, counting those of the groups they are in.
+    TooFewToGroup,
+    /// No object named is in a group.
+    NotGrouped,
+    /// Group 370 names no such lineweight.
+    InvalidLineweight(i16),
+    /// No object named is a line, arc, circle or polyline, which alone take a lineweight.
+    NoLineToWeigh,
+    /// A linetype a drawing cannot name or hold, or one named without its definition.
+    InvalidLinetype(String),
+    /// A linetype scale not finite and above zero.
+    InvalidLinetypeScale,
+    /// No object named is a line, arc, circle or polyline, which alone take a linetype.
+    NoLineForLinetype,
+    /// A color index 0, which names no color.
+    InvalidColor,
+    /// No object named is a line, arc, circle or polyline, which alone take a color here.
+    NoLineToColor,
+    /// No object named can be moved to another layer: inserts and dimensions keep theirs.
+    NoObjectForLayer,
+    /// The objects named have the source's layer, color, linetype and lineweight already,
+    /// or take none of them.
+    NothingToMatch,
+    /// A dimension with a number not finite, its points not apart along it, or a size of
+    /// its style not above zero.
+    InvalidDimension,
+    /// The object is not a rotated or aligned dimension, so it has no grips of one.
+    NotADimension(u32),
+    /// A leader of fewer than two points or more than
+    /// [`super::leader::MAX_LEADER_POINTS`], its first two on one another, a number not
+    /// finite, a size not above zero, or a text without letters or with a control character
+    /// other than a line break.
+    InvalidLeader,
+    /// The object is not a leader drawn in Kečup, so it has no grips of one.
+    NotALeader(u32),
+    /// The object is not a text, so it has no letters to change.
+    NotAText(u32),
+    /// A text without letters, with a control character other than a line break, or a
+    /// height or angle not finite, or a height not above zero.
+    InvalidText,
+    /// The object is not a hatch, so it has no boundary or pattern to change.
+    NotAHatch(u32),
+    /// A hatch boundary of no area or of points not finite, a scale not finite and above
+    /// zero, an angle or origin not finite, or a pattern that cannot be drawn.
+    InvalidHatch,
+    /// The pattern at this scale draws more dashes in the area than a hatch may
+    /// ([`super::hatch_pattern::MAX_DRAWN_DASHES`]), or lines on one another.
+    HatchTooDense(super::hatch_pattern::PatternError),
     /// With the copies the drawing would hold this, more than a drawing read may
     /// ([`super::edited_size`]).
     TooLarge(super::edited_size::DrawingSize),
@@ -394,6 +707,64 @@ impl std::fmt::Display for UnderlayObjectError {
             Self::InvalidDistance => formatter.write_str(
                 "the offset needs a distance above zero and a side off the line",
             ),
+            Self::TooFewToGroup => {
+                formatter.write_str("a group needs two objects or more of the drawing")
+            }
+            Self::NotGrouped => formatter.write_str("no object named is in a group"),
+            Self::InvalidLineweight(weight) => {
+                write!(formatter, "{weight} is no lineweight a drawing names")
+            }
+            Self::NoLineToWeigh => formatter.write_str(
+                "only a line, arc, circle or polyline takes a lineweight; texts, dimensions, fills and inserts keep theirs",
+            ),
+            Self::InvalidLinetype(name) => write!(
+                formatter,
+                "linetype {name:?} needs a name without <>/\\\":;?*|,=` and 1 to {} dashes, gaps and dots, not all of them dots",
+                super::linetypes::MAX_PATTERN
+            ),
+            Self::InvalidLinetypeScale => {
+                formatter.write_str("a linetype scale must be a number above zero")
+            }
+            Self::NoLineForLinetype => formatter.write_str(
+                "only a line, arc, circle or polyline takes a linetype; texts, dimensions, fills and inserts keep theirs",
+            ),
+            Self::InvalidColor => formatter.write_str("a color index must be 1 to 255"),
+            Self::NoLineToColor => formatter.write_str(
+                "only a line, arc, circle or polyline takes a color here; texts, dimensions, fills and inserts keep theirs",
+            ),
+            Self::NoObjectForLayer => formatter
+                .write_str("inserts and dimensions keep their layer; nothing else was named"),
+            Self::NothingToMatch => formatter.write_str(
+                "the objects have the source's layer, color, linetype and lineweight already, or take none of them",
+            ),
+            Self::InvalidDimension => formatter.write_str(
+                "a dimension needs two points apart along it, finite numbers and sizes above zero",
+            ),
+            Self::NotADimension(id) => write!(
+                formatter,
+                "object {id} is not a linear dimension, so it has no dimension grips"
+            ),
+            Self::InvalidLeader => write!(
+                formatter,
+                "a leader needs 2 to {} finite points, its first two apart, sizes above zero and a text with letters",
+                super::leader::MAX_LEADER_POINTS
+            ),
+            Self::NotALeader(id) => write!(
+                formatter,
+                "object {id} is not a leader drawn in Kečup, so it has no leader grips"
+            ),
+            Self::NotAText(id) => write!(formatter, "object {id} is not a text"),
+            Self::NotAHatch(id) => write!(formatter, "object {id} is not a hatch"),
+            Self::InvalidHatch => formatter.write_str(
+                "a hatch needs a boundary of some area, a scale above zero, a finite angle and a pattern that can be drawn",
+            ),
+            Self::HatchTooDense(error) => write!(
+                formatter,
+                "at this scale the pattern cannot be drawn in the area ({error}); choose a larger scale"
+            ),
+            Self::InvalidText => formatter.write_str(
+                "a text needs letters, no control character but a line break or tab, a height above zero and a finite angle",
+            ),
             Self::TooLarge(size) => write!(
                 formatter,
                 "with these copies the drawing would hold {} objects in {} MiB, more than the {} objects and {} MiB a drawing may hold",
@@ -406,7 +777,14 @@ impl std::fmt::Display for UnderlayObjectError {
     }
 }
 
-impl std::error::Error for UnderlayObjectError {}
+impl std::error::Error for UnderlayObjectError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::HatchTooDense(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// One batch, so one Undo step, that takes the top-level objects `ids` out of the drawing
 /// of underlay `id`, whose lines as drawn now are `lines`; ids named twice count once.
@@ -467,6 +845,22 @@ pub fn plan_underlay_edit_discard(
         edits.removed_objects.remove(object);
         edits.moved_objects.remove(object);
         edits.stretched_objects.remove(object);
+        edits.reshaped_objects.remove(object);
+        edits.redimensioned_objects.remove(object);
+        edits.weighted_objects.remove(object);
+        edits.linetyped_objects.remove(object);
+        edits.colored_objects.remove(object);
+        edits.layered_objects.remove(object);
+        edits.retexted_objects.remove(object);
+        // And of its attributes.
+        for (id, child) in lines.objects().objects.iter().enumerate() {
+            if child.parent == Some(*object)
+                && let Ok(id) = u32::try_from(id)
+            {
+                edits.retexted_objects.remove(&id);
+            }
+        }
+        edits.rehatched_objects.remove(object);
         for (added_by, added) in edits.added.iter().enumerate() {
             let first = u32::try_from(added_by)
                 .ok()
@@ -542,6 +936,9 @@ pub fn plan_underlay_object_transform(
     }
     let mut edits = underlay.edits.clone();
     let unique = ids.iter().copied().collect::<BTreeSet<_>>();
+    if copy {
+        super::weights::carry_to_copies(&mut edits, lines, &unique, map);
+    }
     for object_id in unique {
         let object = top_level(objects, object_id)?;
         // What the object is now, as an added object or a map of a read one.
@@ -554,6 +951,15 @@ pub fn plan_underlay_object_transform(
             None => current_read(&edits, object_id),
         };
         let mapped = current.transformed(map);
+        if !copy && let Some(edit) = edits.retexted_objects.get_mut(&object_id) {
+            *edit = edit.transformed(map);
+        }
+        if !copy {
+            super::retext::carry_attribute_edits(&mut edits, objects, object_id, map, None);
+        }
+        if !copy && let Some(hatch) = edits.rehatched_objects.get_mut(&object_id) {
+            *hatch = hatch.transformed(map);
+        }
         if copy {
             edits.added.push(mapped);
         } else if let Some(added_by) = object.added_by {
@@ -574,10 +980,23 @@ pub fn plan_underlay_object_transform(
     Ok(with_edits(underlay, edits))
 }
 
-const IDENTITY: Affine = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+pub(super) const IDENTITY: Affine = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 
-/// What the read object `id` is now, as a copy of it as read: moved or stretched.
+/// What the read object `id` is now, as a copy of it as read: moved, stretched or
+/// reshaped.
 pub(super) fn current_read(edits: &UnderlayEdits, id: u32) -> AddedObject {
+    if let Some(dimension) = edits.redimensioned_objects.get(&id) {
+        return AddedObject::Redimensioned {
+            of: id,
+            dimension: dimension.clone(),
+        };
+    }
+    if let Some(points) = edits.reshaped_objects.get(&id) {
+        return AddedObject::Reshaped {
+            of: id,
+            points_mm: points.clone(),
+        };
+    }
     match edits.map_of(id) {
         Some((map, true)) => AddedObject::Stretched { of: id, map },
         Some((map, false)) => AddedObject::Copy { of: id, map },
@@ -594,6 +1013,22 @@ impl UnderlayEdits {
     /// the unchanged drawing was saved in a format older readers refuse (review 2026-10-29
     /// on test 05699e9).
     pub(super) fn place_read(&mut self, id: u32, now: &AddedObject) {
+        if let AddedObject::Reshaped { points_mm, .. } = now {
+            self.moved_objects.remove(&id);
+            self.stretched_objects.remove(&id);
+            self.reshaped_objects.insert(id, points_mm.clone());
+            self.redimensioned_objects.remove(&id);
+            return;
+        }
+        if let AddedObject::Redimensioned { dimension, .. } = now {
+            self.moved_objects.remove(&id);
+            self.stretched_objects.remove(&id);
+            self.reshaped_objects.remove(&id);
+            self.redimensioned_objects.insert(id, dimension.clone());
+            return;
+        }
+        self.reshaped_objects.remove(&id);
+        self.redimensioned_objects.remove(&id);
         match now {
             AddedObject::Stretched { map, .. } | AddedObject::Copy { map, .. }
                 if is_identity(map) =>
@@ -609,7 +1044,14 @@ impl UnderlayEdits {
                 self.stretched_objects.remove(&id);
                 self.moved_objects.insert(id, *map);
             }
-            AddedObject::Drawn { .. } => {}
+            AddedObject::Drawn { .. }
+            | AddedObject::Reshaped { .. }
+            | AddedObject::Dimension { .. }
+            | AddedObject::Redimensioned { .. }
+            | AddedObject::Angular { .. }
+            | AddedObject::Radial { .. }
+            | AddedObject::Elevation { .. }
+            | AddedObject::Leader { .. } => {}
         }
     }
 }
@@ -645,7 +1087,7 @@ pub(super) fn top_level(
 }
 
 pub(super) fn with_edits(underlay: &Underlay, edits: UnderlayEdits) -> CommandBatch {
-    CommandBatch::new(vec![CanonicalCommand::UpsertUnderlay(Underlay {
+    CommandBatch::new(vec![CanonicalCommand::upsert_underlay(Underlay {
         edits,
         ..underlay.clone()
     })])

@@ -12,27 +12,40 @@ use std::io::Cursor;
 use std::ops::Range;
 
 mod compare;
+mod dimension;
 mod draw_order;
 mod drawn;
+mod encode;
+mod groups;
+mod leader;
+mod line_limit;
+mod linetypes;
 mod refusal;
+mod rehatch;
+mod retext;
 mod revisions;
+mod weights;
 
 pub use compare::Difference;
+use dimension::{DimensionHead, Measured};
+use line_limit::{escaped_beyond_ascii, within_line_limit};
 pub use refusal::{DxfEditRefusal, EditOfObject, EditedDxfError, TextWritten};
 pub use revisions::{
     OverlayLayers, RevisedEntity, Revision, RevisionComparison, compare_revisions, revision_overlay,
 };
 
+use super::DxfImportOptions;
 use super::code_page::CodePage;
 use super::text::unicode_escapes;
+use super::underlay::read_dxf_underlay_or_empty;
 use super::underlay::text_encoding;
-use super::{DxfImportOptions, read_dxf_underlay};
 use crate::import::{ImportLengthUnit, ImportUnitAuthority};
 use crate::tolerance::NEGLIGIBLE;
 use crate::underlay::UnderlayLines;
 use crate::underlay::drawn::{AddedObject, DrawnShape, readable_rotation};
 use crate::underlay::edits::UnderlayEdits;
 use crate::underlay::objects::{Affine, ObjectKind, UnderlayObject, apply};
+use crate::underlay::read_dimension::ReadDimension;
 
 /// The units a drawing that declares none may have been read in.
 const UNITS: [ImportLengthUnit; 9] = [
@@ -131,256 +144,6 @@ pub fn write_edited_dxf(
     })
 }
 
-/// `dxf`, written in `code_page` or else in UTF-8 under a header naming a code page, with
-/// each character beyond ASCII written as `\U+XXXX` (each UTF-16 unit), which reads alike
-/// in any code page however few texts are left to tell the encoding by (review 2026-11-06
-/// UL-180, r23 UL-200). A byte order mark stays as it is; so does what is not UTF-8, or
-/// a drawing the code page does not read. A line other than a text that escaping would
-/// make longer than a DXF line holds keeps its bytes as read, as a layer of 150 „𝔸“
-/// (review 2026-11-07 r26 P3: no save of such a drawing was written); a text is left to
-/// [`within_line_limit`], which cuts an MTEXT and names any other.
-fn escaped_beyond_ascii(dxf: &[u8], code_page: Option<CodePage>) -> Vec<u8> {
-    if code_page.is_some_and(|page| page.decode(dxf).is_none()) {
-        return dxf.to_vec();
-    }
-    let (mark, rest) = match dxf.strip_prefix(super::BYTE_ORDER_MARK) {
-        Some(rest) => (super::BYTE_ORDER_MARK, rest),
-        None => (&[][..], dxf),
-    };
-    let mut out = Vec::with_capacity(dxf.len());
-    out.extend_from_slice(mark);
-    let mut block = false;
-    let mut code = None;
-    for line in rest.split_inclusive(|byte| *byte == b'\n') {
-        let value_of = code.take();
-        if value_of.is_none() {
-            code = Some(
-                std::str::from_utf8(line)
-                    .ok()
-                    .and_then(|code| code.trim().parse::<i32>().ok()),
-            );
-        }
-        if line.is_ascii() {
-            if value_of == Some(Some(0)) {
-                block = line.trim_ascii() == b"BLOCK";
-            }
-            out.extend_from_slice(line);
-            continue;
-        }
-        let decoded;
-        let bytes = match code_page.map(|page| page.decode(line)) {
-            Some(Some(text)) => {
-                decoded = text;
-                decoded.as_bytes()
-            }
-            Some(None) => {
-                out.extend_from_slice(line);
-                continue;
-            }
-            None => line,
-        };
-        let start = out.len();
-        let mut characters = 0;
-        for chunk in bytes.utf8_chunks() {
-            characters += chunk.invalid().len();
-            for character in chunk.valid().chars() {
-                if character.is_ascii() {
-                    out.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes());
-                    characters += usize::from(!character.is_ascii_control());
-                } else {
-                    for unit in character.encode_utf16(&mut [0; 2]) {
-                        out.extend_from_slice(format!("\\U+{unit:04X}").as_bytes());
-                        characters += "\\U+XXXX".len();
-                    }
-                }
-            }
-            out.extend_from_slice(chunk.invalid());
-        }
-        let text = matches!(value_of, Some(Some(1))) || (value_of == Some(Some(3)) && !block);
-        if characters > super::MAX_DXF_LINE_CHARS && !text {
-            out.truncate(start);
-            out.extend_from_slice(line);
-        }
-    }
-    out
-}
-
-/// The characters of a piece of an MTEXT's text, as AutoCAD writes a long one.
-const MTEXT_PIECE_CHARS: usize = 250;
-
-/// `dxf` with each value line longer than a DXF line holds, as [`escaped_beyond_ascii`]
-/// can make one (seven characters for each not ASCII): an MTEXT's text in pieces of group 3
-/// before its last, group 1, as AutoCAD writes it and the reader joins it; any other
-/// text refused, naming its entity (review 2026-11-07 UL-220: Kečup wrote a drawing it
-/// could not read back), each of them at once (r26 P3: the first only). A line holds
-/// characters as read: in `code_page`, else UTF-8; an MTEXT in a code page is cut only
-/// where it is ASCII, so no character is cut in two. An entity of handle `new_from` or
-/// later was made in Kečup, drawn or copied, and is named by its text, not by a handle no
-/// file of the user's has (review 2026-11-08 CD-241).
-fn within_line_limit(
-    dxf: Vec<u8>,
-    code_page: Option<CodePage>,
-    written: TextWritten,
-    new_from: Option<u64>,
-) -> Result<Vec<u8>, DxfEditRefusal> {
-    let value = |line: &[u8]| {
-        let line = line.strip_suffix(b"\n").unwrap_or(line);
-        line.strip_suffix(b"\r").unwrap_or(line).len()
-    };
-    let characters = |text: &[u8]| match code_page {
-        Some(page) => page
-            .decode(text)
-            .map_or(text.len(), |text| text.chars().count()),
-        None => std::str::from_utf8(text).map_or(text.len(), |text| text.chars().count()),
-    };
-    let too_long = |text: &[u8]| {
-        text.len() > super::MAX_DXF_LINE_CHARS && characters(text) > super::MAX_DXF_LINE_CHARS
-    };
-    // Every drawing written passes here, so its lines are walked, not held: a drawing
-    // within the limit takes nothing more (review 2026-10-29 CD-63).
-    if !(dxf.split_inclusive(|byte| *byte == b'\n')).any(|line| too_long(&line[..value(line)])) {
-        return Ok(dxf);
-    }
-    let mut out = Vec::with_capacity(dxf.len() + dxf.len() / MTEXT_PIECE_CHARS * 8);
-    let mut refused = Vec::new();
-    let mut kind: &[u8] = b"";
-    let mut handle = 0;
-    let mut lines = dxf.split_inclusive(|byte| *byte == b'\n');
-    while let Some(code_line) = lines.next() {
-        let Some(value_line) = lines.next() else {
-            out.extend_from_slice(code_line);
-            break;
-        };
-        let code = std::str::from_utf8(code_line).ok().and_then(|code| {
-            code.trim()
-                .trim_start_matches('\u{FEFF}')
-                .parse::<i32>()
-                .ok()
-        });
-        let text = &value_line[..value(value_line)];
-        match code {
-            Some(0) => (kind, handle) = (text, 0),
-            Some(5) => {
-                handle = std::str::from_utf8(text)
-                    .ok()
-                    .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok())
-                    .unwrap_or(0);
-            }
-            _ => {}
-        }
-        if !too_long(text) {
-            out.extend_from_slice(code_line);
-            out.extend_from_slice(value_line);
-            continue;
-        }
-        let code = code.ok_or(DxfEditRefusal::Malformed)?;
-        let cuttable = code_page.is_none() || text.is_ascii();
-        if !(matches!(code, 1 | 3) && kind == b"MTEXT" && cuttable) {
-            if handle != 0 && new_from.is_some_and(|first| handle >= first) {
-                let characters = characters(text);
-                let text = match code_page {
-                    Some(page) => page.decode(text).map(|text| text.into_owned()),
-                    None => std::str::from_utf8(text).map(str::to_owned).ok(),
-                }
-                .unwrap_or_else(|| String::from_utf8_lossy(text).into_owned());
-                refused.push(DxfEditRefusal::DrawnTextTooLong {
-                    starts: unicode_escapes(&text).chars().take(20).collect(),
-                    characters,
-                    written: Some(written),
-                });
-                continue;
-            }
-            refused.push(DxfEditRefusal::TextTooLong {
-                kind: String::from_utf8_lossy(kind).into_owned(),
-                handle,
-                code,
-                characters: characters(text),
-                written,
-            });
-            continue;
-        }
-        let end = &value_line[text.len()..];
-        let pieces = mtext_pieces(text);
-        for (index, piece) in pieces.iter().enumerate() {
-            let last = code == 1 && index + 1 == pieces.len();
-            out.extend(with_code(code_line, if last { b"1" } else { b"3" }));
-            out.extend_from_slice(piece);
-            out.extend_from_slice(end);
-        }
-    }
-    match refused.len() {
-        0 => Ok(out),
-        1 => Err(refused.remove(0)),
-        _ => Err(DxfEditRefusal::Several(refused)),
-    }
-}
-
-/// `text` in pieces of [`MTEXT_PIECE_CHARS`], each cut before the format code the cut
-/// would split, `\U+XXXX` or `\fArial|b1|i0;` alike (review 2026-11-08 CD-243: only a
-/// backslash in the last seven bytes was looked for, so a font code was cut in two), and
-/// never inside a character of UTF-8. Only a code longer than a piece is cut.
-fn mtext_pieces(mut text: &[u8]) -> Vec<&[u8]> {
-    let mut pieces = Vec::with_capacity(text.len() / MTEXT_PIECE_CHARS + 1);
-    while text.len() > MTEXT_PIECE_CHARS {
-        let mut cut = MTEXT_PIECE_CHARS;
-        let mut at = 0;
-        while at < MTEXT_PIECE_CHARS {
-            if text[at] != b'\\' {
-                at += 1;
-                continue;
-            }
-            let end = format_code_end(text, at);
-            if end > MTEXT_PIECE_CHARS {
-                if at > 0 {
-                    cut = at;
-                }
-                break;
-            }
-            at = end;
-        }
-        // A character of UTF-8 has at most three bytes after its first.
-        let first = cut.saturating_sub(3);
-        while cut > first && text[cut] & 0xC0 == 0x80 {
-            cut -= 1;
-        }
-        let (piece, rest) = text.split_at(cut);
-        pieces.push(piece);
-        text = rest;
-    }
-    pieces.push(text);
-    pieces
-}
-
-/// Where the MTEXT format code of the backslash at `at` in `text` ends: a code of
-/// arguments at its `;`, `\U+XXXX` and `\M+NXXXX` after their digits, any other (`\P`,
-/// `\\`, `\{`) after its letter.
-fn format_code_end(text: &[u8], at: usize) -> usize {
-    let code = &text[at..];
-    let length = match (code.get(1), code.get(2)) {
-        (Some(b'U'), Some(b'+')) => "\\U+XXXX".len(),
-        (Some(b'M'), Some(b'+')) => "\\M+NXXXX".len(),
-        (Some(b'f' | b'F' | b'H' | b'C' | b'c' | b'A' | b'Q' | b'T' | b'W' | b'p' | b'S'), _) => {
-            code.iter()
-                .position(|byte| *byte == b';')
-                .map_or(code.len(), |end| end + 1)
-        }
-        (Some(_), _) => 2,
-        (None, _) => 1,
-    };
-    (at + length).min(text.len())
-}
-
-/// `line`, a group code line, with its code replaced by `code`, its spaces and line end
-/// kept.
-fn with_code(line: &[u8], code: &[u8]) -> Vec<u8> {
-    let start = line.iter().position(u8::is_ascii_digit).unwrap_or(0);
-    let digits = line[start..]
-        .iter()
-        .take_while(|byte| byte.is_ascii_digit())
-        .count();
-    [&line[..start], code, &line[start + digits..]].concat()
-}
-
 /// How `lines` lie against the units of `source`, when reading it gives them (or, for
 /// `edits`, binds them again: [`rebinds`]): as `options` read it, or for a drawing that
 /// declares no unit, in the unit its lines are scaled by against that read; with the
@@ -392,11 +155,14 @@ fn frame_of(
     lines: &UnderlayLines,
     edits: &UnderlayEdits,
 ) -> Result<Bound, EditedDxfError> {
-    let read = read_dxf_underlay(source, options).map_err(EditedDxfError::Read)?;
+    let read = read_dxf_underlay_or_empty(source, options).map_err(EditedDxfError::Read)?;
     // Bound as read, or again (review 2026-11-04 P3: also in the unit a drawing that
     // declares none was read in).
     let bound = |read: &super::underlay::DxfUnderlay| {
-        let changed = if read.lines == *lines {
+        // A drawing made in Kečup with no file of its own has no object of the file: its
+        // layers are not the empty file's, which has none either.
+        let none_read = |lines: &UnderlayLines| lines.objects().objects.is_empty();
+        let changed = if read.lines == *lines || (none_read(lines) && none_read(&read.lines)) {
             Ok(Rebound::default())
         } else {
             rebinds(&read.lines, lines, edits, read.offset_mm)
@@ -405,6 +171,7 @@ fn frame_of(
             let frame = Frame {
                 mm_per_unit: read.units.millimetres_per_unit(),
                 offset_mm: read.offset_mm,
+                pattern_units: lines.pattern_unit_mm() / read.lines.pattern_unit_mm(),
             };
             (frame, changed)
         })
@@ -417,7 +184,7 @@ fn frame_of(
         return Ok(first);
     };
     drop(read);
-    let other = read_dxf_underlay(
+    let other = read_dxf_underlay_or_empty(
         source,
         DxfImportOptions::new(Some(unit)).with_geo_origin(options.geo_origin_mm()),
     )
@@ -541,9 +308,45 @@ fn rebinds(
             edits.moved_objects.keys().copied().collect(),
             EditOfObject::Moved,
         ),
+        // A polyline whose corners were moved is reshaped as a stretched line is, and so is
+        // a dimension drawn anew.
         (
-            edits.stretched_objects.keys().copied().collect(),
+            (edits.stretched_objects.keys())
+                .chain(edits.reshaped_objects.keys())
+                .chain(edits.redimensioned_objects.keys())
+                .copied()
+                .collect(),
             EditOfObject::Stretched,
+        ),
+        // Its 370 is written into the entity the file has now.
+        (
+            edits.weighted_objects.keys().copied().collect(),
+            EditOfObject::Weighed,
+        ),
+        // So are its 6 and 48.
+        (
+            edits.linetyped_objects.keys().copied().collect(),
+            EditOfObject::Linetyped,
+        ),
+        // So are its 62 and 420.
+        (
+            edits.colored_objects.keys().copied().collect(),
+            EditOfObject::Colored,
+        ),
+        // And its 8.
+        (
+            edits.layered_objects.keys().copied().collect(),
+            EditOfObject::Layered,
+        ),
+        // And its letters, height, angle and style.
+        (
+            edits.retexted_objects.keys().copied().collect(),
+            EditOfObject::Retexted,
+        ),
+        // And its boundary and pattern.
+        (
+            edits.rehatched_objects.keys().copied().collect(),
+            EditOfObject::Rehatched,
         ),
     ] {
         for id in ids {
@@ -659,12 +462,22 @@ fn unit_scaled_to(
 struct Frame {
     mm_per_unit: f64,
     offset_mm: [f64; 2],
+    /// How many of the drawing's linetype scale a linetype scale of the underlay's lines
+    /// is: the millimetres a pattern unit draws in the lines over those it draws in the
+    /// drawing (its `$LTSCALE` and unit), 1 unless the lines were read before Kečup kept it
+    /// or the drawing's `$LTSCALE` changed since.
+    pattern_units: f64,
 }
 
 impl Frame {
     /// The point of the underlay's lines `point` in the drawing's units.
     fn point(&self, point: [f64; 2]) -> [f64; 2] {
         [0, 1].map(|axis| (point[axis] + self.offset_mm[axis]) / self.mm_per_unit)
+    }
+
+    /// The points `points` of the underlay's lines in the drawing's units.
+    fn points(&self, points: &[[f64; 2]]) -> Vec<[f64; 2]> {
+        points.iter().map(|point| self.point(*point)).collect()
     }
 
     /// `map`, of the underlay's lines, as the map of the drawing's units.
@@ -753,12 +566,16 @@ struct Drawing<'a> {
     subclassed: bool,
     /// Whether it knows LWPOLYLINE: DXF 14 or later.
     lightweight: bool,
+    /// Whether its entities may have a lineweight (group 370): DXF 2000 or later.
+    lineweights: bool,
+    /// Whether its entities may have a true color (group 420): DXF 2004 or later.
+    true_colors: bool,
     /// Whether its texts are UTF-8: DXF 2007 or later.
     utf8: bool,
     /// Whether its entities may be transparent (group 440): DXF 2010 or later.
     transparency: bool,
     /// Whether what it is written with beyond ASCII is then escaped `\U+XXXX`
-    /// ([`escaped_beyond_ascii`]).
+    /// ([`line_limit::escaped_beyond_ascii`]).
     escapes: bool,
     /// The code page its texts are read in, if any.
     code_page: Option<CodePage>,
@@ -786,6 +603,20 @@ struct Drawing<'a> {
     /// Where each record of the OBJECTS section starts, and the pair `ENDSEC` closing it.
     objects: Vec<usize>,
     objects_end: Option<usize>,
+    /// The pattern of each linetype of the LTYPE table, by upper-case name.
+    linetypes: BTreeMap<String, Vec<f64>>,
+    /// The pair `ENDTAB` closing the LTYPE table, with the table's handle.
+    linetype_table: Option<(usize, Option<Vec<u8>>)>,
+    /// The names of the text styles of the STYLE table, upper case, and the pair `ENDTAB`
+    /// closing it, with the table's handle.
+    text_styles: BTreeSet<String>,
+    /// The names of those with an oblique angle (50), upper case.
+    slanted_text_styles: BTreeSet<String>,
+    text_style_table: Option<(usize, Option<Vec<u8>>)>,
+    /// The pair `ENDSEC` closing the TABLES section.
+    tables_end: Option<usize>,
+    /// The pair `SECTION` of the BLOCKS or ENTITIES section, whichever comes first.
+    body_start: Option<usize>,
 }
 
 /// A block of the BLOCKS section: the pair `BLOCK` it starts at, its name upper case, the
@@ -801,7 +632,23 @@ struct BlockAt {
 /// no handles.
 struct ReadObjects<'o> {
     objects: &'o [UnderlayObject],
+    /// The names of their layers.
+    layers: &'o [String],
     by_order: Option<Vec<Option<usize>>>,
+}
+
+impl ReadObjects<'_> {
+    /// The name of the layer of read object `object`, `0` for none.
+    fn layer_name(&self, object: u32) -> &str {
+        let object = usize::try_from(object)
+            .ok()
+            .and_then(|at| self.objects.get(at));
+        (object.and_then(|object| {
+            self.layers
+                .get(usize::try_from(object.layer).unwrap_or(usize::MAX))
+        }))
+        .map_or("0", String::as_str)
+    }
 }
 
 /// How [`Drawing::map_groups`] maps the groups of one record.
@@ -834,6 +681,8 @@ struct Added {
     under: Vec<u8>,
     fills: Vec<u64>,
     over: Vec<u8>,
+    /// The handle of the entity of each object added, by its id.
+    handles: BTreeMap<u32, u64>,
 }
 
 impl<'a> Drawing<'a> {
@@ -868,6 +717,8 @@ impl<'a> Drawing<'a> {
             next_handle: None,
             subclassed: false,
             lightweight: false,
+            lineweights: false,
+            true_colors: false,
             utf8: false,
             transparency: false,
             escapes: false,
@@ -884,7 +735,16 @@ impl<'a> Drawing<'a> {
             model_space: None,
             objects: Vec::new(),
             objects_end: None,
+            linetypes: BTreeMap::new(),
+            linetype_table: None,
+            text_styles: BTreeSet::new(),
+            slanted_text_styles: BTreeSet::new(),
+            text_style_table: None,
+            tables_end: None,
+            body_start: None,
         };
+        let mut linetype = String::new();
+        let mut text_style = String::new();
         let mut section = String::new();
         let mut record = String::new();
         let mut record_at = 0;
@@ -898,6 +758,9 @@ impl<'a> Drawing<'a> {
                 0 if name(pair) == "SECTION" => {
                     let next = pairs.get(index + 1).ok_or(DxfEditRefusal::Malformed)?;
                     section = name(next);
+                    if matches!(section.as_str(), "BLOCKS" | "ENTITIES") {
+                        drawing.body_start.get_or_insert(index);
+                    }
                     index += 2;
                     if section == "ENTITIES" {
                         index = drawing.parse_entities(&pairs, index)?;
@@ -928,6 +791,13 @@ impl<'a> Drawing<'a> {
                         ("TABLES", "ENDTAB") if table.0 == "BLOCK_RECORD" => {
                             drawing.block_records = Some((index, table.1.take()));
                         }
+                        ("TABLES", "ENDTAB") if table.0 == "LTYPE" => {
+                            drawing.linetype_table = Some((index, table.1.take()));
+                        }
+                        ("TABLES", "ENDTAB") if table.0 == "STYLE" => {
+                            drawing.text_style_table = Some((index, table.1.take()));
+                        }
+                        ("TABLES", "ENDSEC") => drawing.tables_end = Some(index),
                         _ => {}
                     }
                 }
@@ -961,6 +831,32 @@ impl<'a> Drawing<'a> {
                     && name(pair) == "*MODEL_SPACE" =>
                 {
                     drawing.model_space = Some(record_at);
+                }
+                2 if section == "TABLES" && record == "LTYPE" => {
+                    linetype = name(pair);
+                    drawing.linetypes.entry(linetype.clone()).or_default();
+                }
+                49 if section == "TABLES" && record == "LTYPE" => {
+                    let length = std::str::from_utf8(value(pair))
+                        .ok()
+                        .and_then(|text| text.parse::<f64>().ok());
+                    if let (Some(length), Some(pattern)) =
+                        (length, drawing.linetypes.get_mut(&linetype))
+                    {
+                        pattern.push(length);
+                    }
+                }
+                2 if section == "TABLES" && record == "STYLE" => {
+                    text_style = name(pair);
+                    drawing.text_styles.insert(text_style.clone());
+                }
+                50 if section == "TABLES" && record == "STYLE" => {
+                    let angle = std::str::from_utf8(value(pair))
+                        .ok()
+                        .and_then(|text| text.trim().parse::<f64>().ok());
+                    if angle.is_some_and(|angle| angle != 0.0) {
+                        drawing.slanted_text_styles.insert(text_style.clone());
+                    }
                 }
                 2 if section == "TABLES" && record == "LAYER" => {
                     if let Some(name) = decode(value(pair)) {
@@ -1008,6 +904,8 @@ impl<'a> Drawing<'a> {
             .map_or(1, |last| last.saturating_add(1));
         drawing.subclassed = version.as_slice() >= b"AC1012".as_slice();
         drawing.lightweight = version.as_slice() >= b"AC1014".as_slice();
+        drawing.lineweights = version.as_slice() >= b"AC1015".as_slice();
+        drawing.true_colors = version.as_slice() >= b"AC1018".as_slice();
         drawing.utf8 = version.as_slice() >= b"AC1021".as_slice();
         drawing.transparency = version.as_slice() >= b"AC1024".as_slice();
         for (index, entity) in drawing.entities.iter().enumerate() {
@@ -1202,6 +1100,7 @@ impl<'a> Drawing<'a> {
         let read_count = u32::try_from(objects.len()).unwrap_or(u32::MAX);
         let read = ReadObjects {
             objects,
+            layers: &lines.objects().layers,
             by_order: self.entities_by_order(objects),
         };
         let entity_of = |object: u32| self.entity_of(&read, object);
@@ -1215,6 +1114,20 @@ impl<'a> Drawing<'a> {
                 Err(error) => return Err(error),
             }
         }
+        // A leader read edited is written with its text: the MTEXT it carried goes.
+        let carried = |object: u32| {
+            let detail = &objects
+                .get(usize::try_from(object).unwrap_or(usize::MAX))?
+                .detail;
+            lines.leader_text(detail)
+        };
+        for (&object, dimension) in &edits.redimensioned_objects {
+            if let (ReadDimension::Leader(_), Some(text)) = (dimension, carried(object))
+                && !edits.removed_objects.contains(&object)
+            {
+                replaced[entity_of(text)?] = Some(None);
+            }
+        }
         let removed: BTreeSet<u64> = self
             .entities
             .iter()
@@ -1225,13 +1138,18 @@ impl<'a> Drawing<'a> {
             .filter_map(|index| hex(self.value(index)))
             .collect();
         // Where each moved entity went, by handle; a stretch reshapes it, so it goes apart
-        // from everything (review 2026-10-31 CD-80).
+        // from everything (review 2026-10-31 CD-80), as a dimension drawn anew goes apart
+        // from what it measured and a hatch drawn anew from the boundary it followed.
         let mut moves = Moves::new();
         let moved = edits
             .moved_objects
             .iter()
             .map(|(object, map)| (object, Some(*map)));
-        let stretched = edits.stretched_objects.keys().map(|object| (object, None));
+        let stretched = (edits.stretched_objects.keys())
+            .chain(edits.reshaped_objects.keys())
+            .chain(edits.redimensioned_objects.keys())
+            .chain(edits.rehatched_objects.keys())
+            .map(|object| (object, None));
         for (&object, map) in moved.chain(stretched) {
             if !edits.removed_objects.contains(&object)
                 && let Some(handle) = entity_of(object)
@@ -1242,8 +1160,11 @@ impl<'a> Drawing<'a> {
             }
         }
         let detached = self.detached_hatches(&moves);
-        let (mut objects_edits, removed) =
-            self.objects_without(removed, (!moves.is_empty()).then_some(&moves));
+        let (mut objects_edits, removed) = self.objects_without(
+            removed,
+            (!moves.is_empty()).then_some(&moves),
+            &edits.ungrouped,
+        );
         // The handles each entity names no more: the removed, and for a hatch let go of its
         // boundary each the other.
         let names_dropped = |entity: &Entity| match entity.handle.and_then(|h| detached.get(&h)) {
@@ -1264,16 +1185,26 @@ impl<'a> Drawing<'a> {
             records: Vec::new(),
             next_dimension: self.next_dimension_block,
         };
-        let moved = edits.moved_objects.iter().map(|moved| (moved, false));
-        let stretched = edits.stretched_objects.iter().map(|moved| (moved, true));
-        for ((&object, map), stretch) in moved.chain(stretched) {
+        let moved = edits
+            .moved_objects
+            .iter()
+            .map(|(object, map)| (object, *map, false));
+        let stretched = (edits.stretched_objects.iter()).map(|(object, map)| (object, *map, true));
+        // A polyline reshaped is written with its corners where they are now.
+        let corners = edits
+            .reshaped_objects
+            .iter()
+            .map(|(object, points)| (*object, frame.points(points)))
+            .collect::<BTreeMap<_, _>>();
+        let reshaped = corners.keys().map(|object| (object, IDENTITY, true));
+        for (&object, map, stretch) in moved.chain(stretched).chain(reshaped) {
             if edits.removed_objects.contains(&object) {
                 continue;
             }
             let entity = entity_of(object)?;
             let names = names_dropped(&self.entities[entity]);
             let map = Mapping {
-                map: frame.map(map),
+                map: frame.map(&map),
                 stretch,
                 removed: &names,
                 vertices_minus_z: false,
@@ -1281,12 +1212,64 @@ impl<'a> Drawing<'a> {
                     && self.entities[entity]
                         .handle
                         .is_some_and(|handle| !detached.contains_key(&handle)),
+                corners: corners.get(&object).map(Vec::as_slice),
             };
             let mapped = self.mapped(object, entity, &map, false, &mut handles, &mut blocks)?;
             replaced[entity] = Some(Some(mapped));
         }
+        // A dimension drawn anew keeps its entity, with new points, value and block.
+        for (&object, dimension) in &edits.redimensioned_objects {
+            if edits.removed_objects.contains(&object) {
+                continue;
+            }
+            let entity = entity_of(object)?;
+            let written = match Measured::of(dimension) {
+                Ok(measured) => {
+                    let head = DimensionHead::Of {
+                        entity,
+                        copy: false,
+                        removed: &names_dropped(&self.entities[entity]),
+                    };
+                    let (handles, blocks) = (&mut handles, &mut blocks);
+                    self.dimension_entity(object, measured, &head, frame, handles, blocks)?
+                }
+                // Kept in its entity and its MTEXT's, so what names them still does.
+                Err(leader) => {
+                    let text = carried(object)
+                        .and_then(|text| objects.get(usize::try_from(text).unwrap_or(usize::MAX)))
+                        .map(|text| text.handle);
+                    let own = [self.entities[entity].handle, text.filter(|h| *h != 0)];
+                    let layer = read.layer_name(object);
+                    let hook = self.leader_hook(entity);
+                    self.leader_entities(layer, leader, frame, &mut handles, own, hook)?
+                }
+            };
+            replaced[entity] = Some(Some(written));
+        }
+        self.style_read(edits, frame, objects, &entity_of, &mut replaced)?;
+        if let Some(font) = edits.text_font {
+            self.mtexts_without_fonts(&mut replaced)?;
+            objects_edits.extend(self.fonts_restyled(font, &removed)?);
+        }
         let added = self.added_objects(&read, edits, frame, &removed, &mut handles, &mut blocks)?;
         self.fills_under(&added.fills, &removed, &mut handles, &mut objects_edits);
+        // Each group by the handles of its members still there, read or added.
+        let groups = (edits.groups.iter())
+            .map(|group| {
+                (group.iter())
+                    .filter(|id| !edits.removed_objects.contains(id))
+                    .filter_map(|&id| match id.checked_sub(read_count) {
+                        None => entity_of(id).ok().and_then(|at| self.entities[at].handle),
+                        Some(_) => added.handles.get(&id).copied(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|members| members.len() >= 2)
+            .collect::<Vec<_>>();
+        self.groups_written(&groups, &mut handles, &mut objects_edits);
+        let linetypes = self.linetypes_written(edits, &mut handles);
+        let styles = self.text_styles_written(edits, &mut handles);
+        objects_edits.extend(self.tables_written([linetypes, styles]));
         Ok(self.spliced(handles, objects_edits, &removed, replaced, added, blocks))
     }
 
@@ -1304,12 +1287,11 @@ impl<'a> Drawing<'a> {
         blocks: &mut NewBlocks,
     ) -> Result<Added, EditedDxfError> {
         let mut added = Added::default();
-        let kept: Vec<&AddedObject> = edits
+        let kept: Vec<(&AddedObject, u32)> = edits
             .added
             .iter()
             .zip(added_ids(read.objects, edits))
             .filter(|(_, first)| !edits.removed_objects.contains(first))
-            .map(|(edit, _)| edit)
             .collect();
         let is_fill = |edit: &AddedObject| {
             matches!(
@@ -1320,8 +1302,13 @@ impl<'a> Drawing<'a> {
                 }
             )
         };
-        let (fills, others): (Vec<_>, Vec<_>) = kept.into_iter().partition(|edit| is_fill(edit));
-        for edit in fills.into_iter().chain(others) {
+        let (fills, others): (Vec<_>, Vec<_>) =
+            kept.into_iter().partition(|(edit, _)| is_fill(edit));
+        for (edit, first) in fills.into_iter().chain(others) {
+            // Its entity takes the next handle, the first of those it takes.
+            added.handles.extend(handles.map(|handle| (first, handle)));
+            // With the lineweight and linetype it was given, if any.
+            let weigh = |entity: Vec<u8>| self.styled(first, entity, edits, frame);
             match edit {
                 AddedObject::Copy { of, map } | AddedObject::Stretched { of, map } => {
                     let entity = self.entity_of(read, *of)?;
@@ -1331,21 +1318,98 @@ impl<'a> Drawing<'a> {
                         removed,
                         vertices_minus_z: false,
                         follows: false,
+                        corners: None,
                     };
-                    added
-                        .over
-                        .extend(self.mapped(*of, entity, &map, true, handles, blocks)?);
+                    let mapped = self.mapped(*of, entity, &map, true, handles, blocks)?;
+                    let mapped =
+                        self.copied_attributes(mapped, read.objects, *of, first, edits, frame)?;
+                    added.over.extend(weigh(mapped)?);
+                }
+                AddedObject::Reshaped { of, points_mm } => {
+                    let entity = self.entity_of(read, *of)?;
+                    let corners = frame.points(points_mm);
+                    let map = Mapping {
+                        map: IDENTITY,
+                        stretch: true,
+                        removed,
+                        vertices_minus_z: false,
+                        follows: false,
+                        corners: Some(&corners),
+                    };
+                    let mapped = self.mapped(*of, entity, &map, true, handles, blocks)?;
+                    added.over.extend(weigh(mapped)?);
                 }
                 AddedObject::Drawn { layer, shape } => {
                     // A HATCH takes one handle, the next.
                     let handle = *handles;
-                    let drawn = self.drawn(layer, shape, frame, handles)?;
+                    let mut drawn = self.drawn(layer, shape, frame, handles)?;
+                    // Drawn in a pattern, it is in its layer's color, not the see-through
+                    // grey of a solid fill.
+                    if (edits.rehatched_objects.get(&first))
+                        .is_some_and(|hatch| hatch.pattern.is_some())
+                    {
+                        drawn = weights::without_group(&drawn, 62)?;
+                        drawn = weights::without_group(&drawn, 440)?;
+                    }
+                    let drawn = weigh(drawn)?;
                     if is_fill(edit) {
                         added.under.extend(drawn);
                         added.fills.extend(handle);
                     } else {
                         added.over.extend(drawn);
                     }
+                }
+                AddedObject::Dimension { layer, dimension } => {
+                    let head = DimensionHead::New(layer);
+                    let dimension = Measured::Linear(dimension);
+                    let written =
+                        self.dimension_entity(first, dimension, &head, frame, handles, blocks)?;
+                    added.over.extend(weigh(written)?);
+                }
+                AddedObject::Angular { layer, dimension } => {
+                    let head = DimensionHead::New(layer);
+                    let dimension = Measured::Angular(dimension);
+                    let written =
+                        self.dimension_entity(first, dimension, &head, frame, handles, blocks)?;
+                    added.over.extend(weigh(written)?);
+                }
+                AddedObject::Radial { layer, dimension } => {
+                    let head = DimensionHead::New(layer);
+                    let dimension = Measured::Radial(dimension);
+                    let written =
+                        self.dimension_entity(first, dimension, &head, frame, handles, blocks)?;
+                    added.over.extend(weigh(written)?);
+                }
+                AddedObject::Elevation { layer, mark } => {
+                    let head = DimensionHead::New(layer);
+                    let dimension = Measured::Elevation(mark);
+                    let written =
+                        self.dimension_entity(first, dimension, &head, frame, handles, blocks)?;
+                    added.over.extend(weigh(written)?);
+                }
+                AddedObject::Leader { layer, leader } => {
+                    let none = [None; 2];
+                    let written =
+                        self.leader_entities(layer, leader, frame, handles, none, [false; 2])?;
+                    added.over.extend(weigh(written)?);
+                }
+                AddedObject::Redimensioned { of, dimension } => {
+                    let entity = self.entity_of(read, *of)?;
+                    let written = match Measured::of(dimension) {
+                        Ok(measured) => {
+                            let head = DimensionHead::Of {
+                                entity,
+                                copy: true,
+                                removed,
+                            };
+                            self.dimension_entity(*of, measured, &head, frame, handles, blocks)?
+                        }
+                        Err(leader) => {
+                            let (layer, hook) = (read.layer_name(*of), self.leader_hook(entity));
+                            self.leader_entities(layer, leader, frame, handles, [None; 2], hook)?
+                        }
+                    };
+                    added.over.extend(weigh(written)?);
                 }
             }
         }
@@ -1468,16 +1532,19 @@ impl<'a> Drawing<'a> {
     /// moved `apart` (review 2026-10-31 CD-80). A record of a structure not known here, an
     /// application's XRECORD, keeps the places of its data: a removed handle in it is
     /// written as 0 (CD-81). Each item replaces a byte range; the handles removed come back
-    /// with those of the records left out.
+    /// with those of the records left out. A GROUP `emptied` names, one ended in Kečup,
+    /// is kept without members (Peťo 2026-12-08, bod 15); its members keep it as a
+    /// reactor, which AutoCAD's audit takes off.
     fn objects_without(
         &self,
         mut removed: BTreeSet<u64>,
         moves: Option<&Moves>,
+        emptied: &BTreeSet<u64>,
     ) -> (ObjectEdits, BTreeSet<u64>) {
         let Some(end) = self.objects_end else {
             return (Vec::new(), removed);
         };
-        if removed.is_empty() && moves.is_none() {
+        if removed.is_empty() && moves.is_none() && emptied.is_empty() {
             return (Vec::new(), removed);
         }
         let records: Vec<Range<usize>> = self
@@ -1563,10 +1630,16 @@ impl<'a> Drawing<'a> {
             let mut skip = vec![false; record.len()];
             let mut nulled = vec![false; record.len()];
             let mut in_group = false;
+            let empty = self.value(record.start).eq_ignore_ascii_case(b"GROUP")
+                && handle_of(record, 5).is_some_and(|handle| emptied.contains(&handle));
             for (at, index) in record.clone().enumerate() {
                 let code = self.pairs[index].code;
                 if code == 102 {
                     in_group = self.value(index).starts_with(b"{");
+                }
+                if empty && code == 340 && !in_group {
+                    skip[at] = true;
+                    continue;
                 }
                 if !(330..=369).contains(&code)
                     || !hex(self.value(index)).is_some_and(|handle| removed.contains(&handle))
@@ -1842,21 +1915,7 @@ impl<'a> Drawing<'a> {
         blocks.next_dimension = blocks.next_dimension.saturating_add(1);
         let old_owner = block.owner.as_deref().and_then(hex);
         // Its block record, in the drawings that have them.
-        let new_owner = match &self.block_records {
-            Some(_) if self.subclassed => take_handle(handles),
-            _ => None,
-        };
-        if let (Some(handle), Some((_, table))) = (new_owner, &self.block_records) {
-            let out = &mut blocks.records;
-            self.push_pair(out, 0, b"BLOCK_RECORD");
-            self.push_pair(out, 5, format!("{handle:X}").as_bytes());
-            if let Some(table) = table {
-                self.push_pair(out, 330, table);
-            }
-            self.push_pair(out, 100, b"AcDbSymbolTableRecord");
-            self.push_pair(out, 100, b"AcDbBlockTableRecord");
-            self.push_pair(out, 2, name.as_bytes());
-        }
+        let new_owner = self.block_record(&name, handles, blocks);
         let copy = |handles: &mut Option<u64>| Some((take_handle(handles), new_owner, old_owner));
         // The BLOCK, named anew, its base point turned as the clone point (group 12) of
         // the dimension is, while its entities are mapped whole: what the block draws
@@ -1889,6 +1948,7 @@ impl<'a> Drawing<'a> {
             removed: &BTreeSet::new(),
             vertices_minus_z: false,
             follows: false,
+            corners: None,
         };
         while start < endblk {
             let end = next_record(start)?;
@@ -2081,7 +2141,45 @@ impl<'a> Drawing<'a> {
         }
         self.map_arc_angles(&rules, own, main, &mut out, turn_deg, mirrored)?;
         self.map_placement(own, main, &mut out, &groups)?;
+        if let Some(corners) = mapping.corners {
+            self.set_corners(own, &mut out, corners, ocs)
+                .ok_or_else(not_mappable)?;
+        }
         Ok(out)
+    }
+
+    /// The vertices (groups 10 and 20) of the LWPOLYLINE `own` set to `corners` in `out`,
+    /// the first repeated at their end when it is closed; `None` when it is seen from below,
+    /// has an arc (a bulge) or has another number of vertices: the drawing was changed since
+    /// it was read.
+    fn set_corners(
+        &self,
+        own: &[usize],
+        out: &mut [Out],
+        corners: &[[f64; 2]],
+        ocs: bool,
+    ) -> Option<()> {
+        let code_of = |at: usize| self.pairs[own[at]].code;
+        let arc = (0..own.len())
+            .filter(|at| code_of(*at) == 42)
+            .any(|at| self.number(own[at]).map_or(true, |bulge| bulge != 0.0));
+        let closed = (0..own.len())
+            .find(|at| code_of(*at) == 70)
+            .and_then(|at| self.integer(own[at]).ok())
+            .is_some_and(|flags| flags & 1 != 0);
+        let vertices = (0..own.len())
+            .filter(|at| code_of(*at) == 10 && own.get(at + 1).is_some())
+            .filter(|at| code_of(at + 1) == 20)
+            .collect::<Vec<_>>();
+        let repeated = usize::from(closed);
+        if ocs || arc || vertices.len() + repeated != corners.len() {
+            return None;
+        }
+        for (at, [x, y]) in vertices.into_iter().zip(corners) {
+            out[at] = Out::Set(own[at], number(*x));
+            out[at + 1] = Out::Set(own[at + 1], number(*y));
+        }
+        Some(())
     }
 
     /// A text's rotation turned to read from left to right, and an insert's scales and
@@ -2489,94 +2587,6 @@ impl<'a> Drawing<'a> {
             }
         }
     }
-
-    /// How many characters `text` is as [`Self::text`] writes it, as it is read (and
-    /// escaped beyond ASCII where the drawing is).
-    fn text_characters(&self, text: &str) -> usize {
-        let percent = text.contains("%%");
-        text.chars()
-            .map(|character| match character {
-                '%' if percent => 3,
-                character if character.is_ascii() || character.is_control() || self.utf8 => 1,
-                character
-                    if !self.escapes
-                        && self
-                            .code_page
-                            .is_some_and(|page| page.encode(character).is_some()) =>
-                {
-                    1
-                }
-                character => "\\U+XXXX".len() * character.len_utf16(),
-            })
-            .sum()
-    }
-
-    /// `text` as the drawing writes an MTEXT's text that reads back as `text`: a backslash
-    /// and braces escaped, `^` as its `\U+005E`, a line break `\P`; beyond ASCII UTF-8
-    /// from DXF 2007 on, else `\U+XXXX` for each UTF-16 unit, so that the line limit can
-    /// cut it into pieces anywhere ([`within_line_limit`]).
-    fn mtext(&self, text: &str) -> Vec<u8> {
-        let percent = text.contains("%%");
-        let mut out = Vec::with_capacity(text.len());
-        for character in text.chars() {
-            match character {
-                '%' if percent => out.extend_from_slice(b"%%%"),
-                '\\' => out.extend_from_slice(b"\\\\"),
-                '{' => out.extend_from_slice(b"\\{"),
-                '}' => out.extend_from_slice(b"\\}"),
-                '^' => out.extend_from_slice(b"\\U+005E"),
-                '\n' => out.extend_from_slice(b"\\P"),
-                character if character.is_control() => out.push(b' '),
-                character if character.is_ascii() || self.utf8 => {
-                    out.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes());
-                }
-                character => {
-                    for unit in character.encode_utf16(&mut [0; 2]) {
-                        out.extend_from_slice(format!("\\U+{unit:04X}").as_bytes());
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    /// `text` as the drawing writes a text: UTF-8 from DXF 2007 on, else what is not
-    /// ASCII in the drawing's code page, or where that has no byte for it (review
-    /// 2026-11-04 P3: it was always) as `\U+XXXX` for each of its UTF-16 units; a `%%`
-    /// that would be read as a special character is kept as written, and what would end
-    /// the line is a space.
-    fn text(&self, text: &str) -> Vec<u8> {
-        self.encoded(text, text.contains("%%"))
-    }
-
-    /// A name (of a layer) as the drawing writes it: as [`Self::text`], but a name has no
-    /// special characters, so `%%` is written as it is (review 2026-11-01 CD-102).
-    fn name(&self, name: &str) -> Vec<u8> {
-        self.encoded(name, false)
-    }
-
-    fn encoded(&self, text: &str, percent: bool) -> Vec<u8> {
-        let mut out = Vec::with_capacity(text.len());
-        for character in text.chars() {
-            match character {
-                '%' if percent => out.extend_from_slice(b"%%%"),
-                character if character.is_control() => out.push(b' '),
-                character if character.is_ascii() || self.utf8 => {
-                    out.extend_from_slice(character.encode_utf8(&mut [0; 4]).as_bytes());
-                }
-                character => match self.code_page.and_then(|page| page.encode(character)) {
-                    Some(bytes) => out.extend(bytes),
-                    // Beyond U+FFFF its two UTF-16 units, as a UTF-16 CAD writes it.
-                    None => {
-                        for unit in character.encode_utf16(&mut [0; 2]) {
-                            out.extend_from_slice(format!("\\U+{unit:04X}").as_bytes());
-                        }
-                    }
-                },
-            }
-        }
-        out
-    }
 }
 
 /// Byte ranges of the source and what replaces each.
@@ -2594,7 +2604,9 @@ enum Out {
 /// shorter or longer, so that its widths stay as they are. The entity written no longer
 /// names the handles `removed`. With `vertices_minus_z` the VERTEX records mapped are of a
 /// POLYLINE of extrusion −Z. With `follows` an associative hatch moved by the same map as
-/// every boundary it follows still follows them (review 2026-11-01 CD-105).
+/// every boundary it follows still follows them (review 2026-11-01 CD-105). With `corners`
+/// an LWPOLYLINE of straight sides gets these vertices, of the drawing's units, the first
+/// repeated at the end when it is closed ([`AddedObject::Reshaped`]).
 #[derive(Clone, Copy)]
 struct Mapping<'r> {
     map: Affine,
@@ -2602,6 +2614,7 @@ struct Mapping<'r> {
     removed: &'r BTreeSet<u64>,
     vertices_minus_z: bool,
     follows: bool,
+    corners: Option<&'r [[f64; 2]]>,
 }
 
 /// How a hatch's angles, lengths and boundary handles go with its map: turned by `turn`
@@ -2614,6 +2627,9 @@ struct HatchMap {
     scale: f64,
     follows: bool,
 }
+
+/// The map of a polyline whose corners alone are written anew ([`Mapping::corners`]).
+const IDENTITY: Affine = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
 
 /// The records of the straight lines that are stretched ([`UnderlayEdits::stretched_objects`]).
 const STRETCHED_RECORDS: [&str; 5] = ["LINE", "LWPOLYLINE", "POLYLINE", "VERTEX", "SEQEND"];
@@ -2819,6 +2835,7 @@ fn pairs(source: &[u8]) -> Result<Vec<Pair>, EditedDxfError> {
         .iter()
         .position(|byte| *byte == b'\n')
         .map_or(source.len(), |at| end + at + 1);
+    let whole = source;
     let source = &source[..end];
     // A line from `start`: where it starts, where its content ends, and past its end.
     let line = |start: usize| {
@@ -2846,7 +2863,25 @@ fn pairs(source: &[u8]) -> Result<Vec<Pair>, EditedDxfError> {
             if source[code_start..code_end].trim_ascii().is_empty() {
                 break;
             }
-            return Err(DxfEditRefusal::Malformed.into());
+            // A record whose last value is empty, as a style's without a big font (`4`
+            // and an empty line): that line was taken for what follows the last line.
+            let empty = (whole.get(next..))
+                .and_then(|rest| rest.iter().position(|byte| *byte == b'\n'))
+                .filter(|&at| whole[next..next + at].trim_ascii().is_empty());
+            let Some(at) = empty else {
+                return Err(DxfEditRefusal::Malformed.into());
+            };
+            let code = std::str::from_utf8(source[code_start..code_end].trim_ascii())
+                .ok()
+                .and_then(|code| code.parse::<i32>().ok())
+                .ok_or(DxfEditRefusal::Malformed)?;
+            pairs.push(Pair {
+                code,
+                start: place(code_start)?,
+                value: [place(next)?, place(next)?],
+                end: place(next + at + 1)?,
+            });
+            break;
         }
         let (value_start, value_end, after) = line(next);
         let code = std::str::from_utf8(source[code_start..code_end].trim_ascii())

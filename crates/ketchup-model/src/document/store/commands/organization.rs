@@ -38,7 +38,7 @@ pub(super) fn apply(
             validate_underlay(&edit.product, underlay)?;
             edit.product
                 .underlays
-                .insert(underlay.id, Arc::new(underlay.clone()));
+                .insert(underlay.id, Arc::new(Underlay::clone(underlay)));
         }
         CanonicalCommand::DeleteUnderlay { id } => {
             edit.product

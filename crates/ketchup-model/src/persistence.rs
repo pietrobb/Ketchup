@@ -20,6 +20,7 @@ mod container;
 pub(crate) mod history_chunks;
 mod legacy;
 mod pipeline;
+mod regular_file;
 use container::{
     ContainerEntry, EntryFlag, container_directory, container_entries, encode_container,
 };
@@ -1190,7 +1191,7 @@ fn remove_regular_file_if_unchanged_after_check(
     maximum_bytes: u64,
     after_check: impl FnOnce(),
 ) -> io::Result<bool> {
-    if bounded_regular_file_identity(path, maximum_bytes)? != Some(expected) {
+    if regular_file::bounded_identity(path, maximum_bytes)? != Some(expected) {
         return Ok(false);
     }
     after_check();
@@ -1210,7 +1211,7 @@ fn remove_regular_file_if_unchanged_after_check(
         Err(error) => return Err(error),
     }
 
-    if bounded_regular_file_identity(&claimed_path, maximum_bytes)? == Some(expected) {
+    if regular_file::bounded_identity(&claimed_path, maximum_bytes)? == Some(expected) {
         fs::remove_file(claimed_path)?;
         return Ok(true);
     }
@@ -1230,33 +1231,8 @@ fn remove_regular_file_if_unchanged_after_check(
     }
 }
 
-fn bounded_regular_file_identity(
-    path: &Path,
-    maximum_bytes: u64,
-) -> io::Result<Option<FileIdentity>> {
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    if !metadata.file_type().is_file() || metadata.len() > maximum_bytes {
-        return Ok(None);
-    }
-    let file = fs::File::open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.len() > maximum_bytes {
-        return Ok(None);
-    }
-    let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
-    file.take(maximum_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > maximum_bytes {
-        return Ok(None);
-    }
-    Ok(Some(FileIdentity::from_bytes(&bytes)))
-}
-
 pub fn read_native_document_file(path: impl AsRef<Path>) -> Result<Vec<u8>, FilePersistenceError> {
+    regular_file::require(path.as_ref())?;
     Ok(fs::read(path)?)
 }
 
@@ -1294,6 +1270,8 @@ fn publish_bytes(
             return write_atomic_after_prepare(path, bytes, false, before_persist, sync_parent);
         }
     };
+    // A FIFO held the save for ever, a socket was replaced (R1202ac §4).
+    regular_file::require(path)?;
     match read_native_document_file(path) {
         Ok(previous)
             if expected.is_some_and(|identity| identity != FileIdentity::from_bytes(&previous)) =>
@@ -1350,7 +1328,7 @@ fn write_atomic(path: &Path, bytes: &[u8], like: &Path) -> Result<(), FilePersis
 }
 
 /// Writes `bytes` to a temporary file beside `path` and moves it there, over an
-/// existing file (keeping its permissions) only when `replace`; without it an
+/// existing file (keeping its permissions on Unix) only when `replace`; without it an
 /// existing `path` is a conflict.
 fn write_atomic_after_prepare(
     path: &Path,
@@ -3109,6 +3087,9 @@ pub enum PersistenceError {
     /// The document holds fields this version does not know (by path), which opening it
     /// would drop and the next Save would lose.
     UnknownFields(Vec<String>),
+    /// A map of the document holds a key twice (by path of the repeated key); opening
+    /// it would keep one entry and silently drop the other.
+    DuplicateKeys(Vec<String>),
     InvalidRuleProgram(crate::document::RuleProgramError),
     ResourceLimit,
     /// A container entry, or the whole file, is larger than a document may be.
@@ -3188,12 +3169,8 @@ impl fmt::Display for PersistenceError {
             Self::InvalidPayload { section, error } => {
                 write!(formatter, "{section} of the document {error}")
             }
-            Self::UnknownFields(paths) => write!(
-                formatter,
-                "the document holds data this version of Kečup does not know ({}); it was \
-                 probably saved by a newer version, and opening it here would lose that data",
-                paths.join(", ")
-            ),
+            Self::UnknownFields(paths) => snapshot_codec::write_unknown_fields(formatter, paths),
+            Self::DuplicateKeys(paths) => snapshot_codec::write_duplicate_keys(formatter, paths),
             Self::InvalidRuleProgram(error) => {
                 write!(formatter, "the document's program is invalid: {error}")
             }

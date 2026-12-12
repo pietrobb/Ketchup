@@ -4,6 +4,9 @@
 //! mirrors or scales objects or adds such copies of them; each is one Undo step, and
 //! everything that draws, snaps to or asks about the underlay then sees the edited drawing.
 
+pub(super) mod dimension;
+pub(super) mod leader;
+pub(super) mod retext;
 pub(super) mod sheet_annotations;
 use super::*;
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
@@ -38,6 +41,9 @@ impl Request {
             Self::DrawingRemove { .. }
                 | Self::DrawingDiscardRefused(_)
                 | Self::DrawingDraw { .. }
+                | Self::DrawingDimension(_)
+                | Self::DrawingLeader(_)
+                | Self::DrawingRetext(_)
                 | Self::DrawingRooms(_)
                 | Self::DrawingSheet(_)
                 | Self::DrawingAnnotate(_)
@@ -99,6 +105,15 @@ impl LiveBridge {
                 ))
             }
             Request::DrawingDraw { .. } => self.drawing_draw(app, request, ui_busy, cancelled),
+            Request::DrawingDimension(dimension) => self
+                .drawing_dimension(app, dimension, ui_busy, cancelled)
+                .map_err(dimension::DimensionRefusal::code),
+            Request::DrawingLeader(leader) => self
+                .drawing_leader(app, leader, ui_busy, cancelled)
+                .map_err(dimension::DimensionRefusal::code),
+            Request::DrawingRetext(retext) => self
+                .drawing_retext(app, retext, ui_busy, cancelled)
+                .map_err(dimension::DimensionRefusal::code),
             Request::DrawingSheet(request) => {
                 Self::drawing_sheet(app, request, ui_busy).map_err(sheet_annotations::record)
             }
@@ -453,6 +468,7 @@ impl LiveBridge {
             "removed": edits.removed_objects.len(),
             "moved": edits.moved_objects.len(),
             "stretched": edits.stretched_objects.len(),
+            "reshaped": edits.reshaped_objects.len(),
             "added": edits.added.len(),
         });
         let id = underlay.id;
@@ -638,7 +654,10 @@ fn not_written_code(refusal: &ketchup_model::import::DxfEditRefusal) -> &'static
         | DxfEditRefusal::NotMappable { .. }
         | DxfEditRefusal::ChangedInFile { .. }
         | DxfEditRefusal::DeletedInFile { .. }
-        | DxfEditRefusal::DrawnHatchInDxf12 { .. } => "drawing_edit_not_writable",
+        | DxfEditRefusal::DrawnHatchInDxf12 { .. }
+        | DxfEditRefusal::LineweightBeforeDxf2000 { .. }
+        | DxfEditRefusal::LinetypeScaleInDxf12 { .. }
+        | DxfEditRefusal::TextLinesInDxf12 { .. } => "drawing_edit_not_writable",
         DxfEditRefusal::TextTooLong { .. } | DxfEditRefusal::DrawnTextTooLong { .. } => {
             "drawing_text_too_long"
         }
@@ -770,6 +789,7 @@ pub(super) fn edit_failure(error: UnderlayEditError) -> &'static str {
         UnderlayEditError::Plan(
             UnderlayObjectError::NotFound(object)
             | UnderlayObjectError::NotALine(object)
+            | UnderlayObjectError::NotAText(object)
             | UnderlayObjectError::NoCrossing(object),
         ) => {
             json!({"object_id": object})

@@ -38,6 +38,31 @@ pub(super) fn placement(
     })
 }
 
+/// Whether the LWPOLYLINE `record`, read as `profiles`, draws its vertices as they are
+/// ([`ObjectDetail::Corners`]): one profile of straight sides only, one side for each
+/// vertex but the last of an open one (none repeated and dropped), seen from above.
+fn corners_are_points(record: &[DxfPair<'_>], profiles: &[OrderedProfile]) -> bool {
+    let [profile] = profiles else {
+        return false;
+    };
+    let vertices = record.iter().filter(|pair| pair.code == 10).count();
+    let sides = if profile.closed {
+        vertices
+    } else {
+        vertices.saturating_sub(1)
+    };
+    let from_above = parse_optional_number(record, 230)
+        .ok()
+        .flatten()
+        .is_none_or(|z| z > 0.0);
+    from_above
+        && profile.segments.len() == sides
+        && profile
+            .segments
+            .iter()
+            .all(|segment| matches!(segment, ProfileSegment::Line { .. }))
+}
+
 /// Makes an entity of `kind` that could not be read an object that draws nothing: it is
 /// still an entity of the drawing, and an edit of a drawing without handles finds each
 /// entity by its place among the objects (review 2026-11-01 CD-101). What it placed
@@ -94,6 +119,7 @@ pub(super) fn claim(
     let detail = match kind {
         "INSERT" => insert_detail(record, following, placement),
         "DIMENSION" => dimension_detail(record, units),
+        "LEADER" => leader_detail(record, units),
         "HATCH" => ObjectDetail::Hatch {
             pattern: parse_optional_string(record, 2)
                 .ok()
@@ -105,7 +131,19 @@ pub(super) fn claim(
                 .get_mut(counts[3])
                 .map(|fill| std::mem::take(&mut fill.outline))
                 .unwrap_or_default(),
+            read: output
+                .fills
+                .get_mut(counts[3])
+                .and_then(|fill| fill.read.take()),
         },
+        "LWPOLYLINE"
+            if corners_are_points(
+                record,
+                output.explicit_profiles.get(counts[1]..).unwrap_or(&[]),
+            ) =>
+        {
+            ObjectDetail::Corners
+        }
         _ => ObjectDetail::None,
     };
     let block = text(2)
@@ -170,6 +208,61 @@ pub(super) fn claim(
         output.fills[start[3]..end[3]]
             .iter_mut()
             .for_each(|fill| assign(&mut fill.style.object));
+        if kind == "INSERT" && placements.len() <= 1 {
+            claim_attributes(output, own, record, following, start[2]..end[2])?;
+        }
+    }
+    Ok(())
+}
+
+/// Makes each ATTRIB that follows the INSERT `record`, object `own`, an object it placed,
+/// with its handle and layer, and gives it its text among `texts` (capability review 1496):
+/// a title block's field or a door's tag is a text one picks and changes alone.
+fn claim_attributes(
+    output: &mut ParsedEntities,
+    own: u32,
+    record: &[DxfPair<'_>],
+    following: &[DxfPair<'_>],
+    texts: std::ops::Range<usize>,
+) -> Result<(), DxfImportError> {
+    let first = count(output.objects.len())?;
+    let insert_layer = parse_layer(record)?;
+    let kind = ObjectKind::ATTRIB;
+    let mut rest = following;
+    while let Some((head, tail)) = rest.split_first() {
+        let end = (tail.iter())
+            .position(|pair| pair.code == 0)
+            .unwrap_or(tail.len());
+        let (attribute, after) = tail.split_at(end);
+        if head.value.eq_ignore_ascii_case("ATTRIB") {
+            let handle = parse_optional_text(attribute, 5)
+                .ok()
+                .flatten()
+                .and_then(|handle| u64::from_str_radix(handle.trim(), 16).ok())
+                .unwrap_or(0);
+            // Read once already: the insert would have failed on an unreadable one.
+            let layer = parse_layer(attribute)?;
+            output.objects.push(SourceObject {
+                kind,
+                handle,
+                layer: if layer == "0" {
+                    insert_layer.clone()
+                } else {
+                    layer
+                },
+                parent: Some(own),
+                detail: ObjectDetail::None,
+            });
+        }
+        rest = after;
+    }
+    let attributes = count(output.objects.len())? - first;
+    for text in &mut output.texts[texts] {
+        if let Some(attribute) = text.attribute.filter(|at| *at < attributes)
+            && text.style.object == own
+        {
+            text.style.object = first + attribute;
+        }
     }
     Ok(())
 }
@@ -220,6 +313,35 @@ fn insert_detail(
         transform: placement.unwrap_or([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
         copies,
         attributes,
+    }
+}
+
+/// The points, arrow, text height and MTEXT of a LEADER `record` drawn as it is read:
+/// straight (72 0), a hook line (75 1) being the last piece of its points, as AutoCAD's
+/// QLEADER draws its landing; [`ObjectDetail::None`] for a spline.
+fn leader_detail(record: &[DxfPair<'_>], units: ImportUnitDecision) -> ObjectDetail {
+    let whole = |code| parse_optional_i64(record, code).ok().flatten();
+    if whole(72).unwrap_or(0) != 0 {
+        return ObjectDetail::None;
+    }
+    let scale = units.millimetres_per_unit();
+    // Points that do not read were refused with their error by its import (`parse_leader`).
+    let points = match parse_spline_points(record, 10, 20, 30) {
+        Ok(points) if points.len() >= 2 => points,
+        _ => return ObjectDetail::None,
+    };
+    ObjectDetail::Leader {
+        points_mm: points.iter().map(|[x, y]| [x * scale, y * scale]).collect(),
+        arrow: whole(71) == Some(1),
+        text_height_mm: parse_optional_number(record, 40)
+            .ok()
+            .flatten()
+            .map_or(0.0, |height| height * scale),
+        annotation: parse_optional_text(record, 340)
+            .ok()
+            .flatten()
+            .and_then(|handle| u64::from_str_radix(handle.trim(), 16).ok())
+            .unwrap_or(0),
     }
 }
 

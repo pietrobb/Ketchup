@@ -2365,7 +2365,7 @@ impl KetchupApp {
     ///
     /// The first sample after a pin only establishes where the gesture sits on
     /// that axis, so pinning mid-drag never makes the body jump.
-    pub(crate) fn advance_move(&self, drag: &mut MoveDrag, pointer: Pos2, rect: Rect, free: bool) {
+    pub(crate) fn track_move(&self, drag: &mut MoveDrag, pointer: Pos2, rect: Rect, free: bool) {
         let Some(axis) = drag.axis else {
             if let Some(snap) = self.hover.snap.as_ref().filter(|snap| {
                 // An underlay's lines share one path; those of what moves are not

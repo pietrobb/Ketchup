@@ -193,19 +193,31 @@ pub enum LocalPdmError {
     NoChangesAgainstParent,
     InvalidLogicalPath,
     DuplicateLogicalPath,
+    /// A dependency file named outside the folder it must come from.
+    DependencyOutsideFolder(PathBuf),
     DependencyTooLarge,
     DependenciesTooLarge,
     InvalidReleaseId,
     ManifestTooLarge,
     InvalidManifest,
     NonUtf8ReleaseEntry(std::ffi::OsString),
+    /// An entry of `releases/` that is neither hidden nor a release manifest.
+    InvalidReleaseEntry(String),
     InvalidRepositoryPath,
     ManifestIdentityMismatch,
     ReleaseAlreadyExists,
-    MissingRelease { release_id: String },
-    MissingObject { sha256: String },
-    ObjectTampered { sha256: String },
-    ObjectConflict { sha256: String },
+    MissingRelease {
+        release_id: String,
+    },
+    MissingObject {
+        sha256: String,
+    },
+    ObjectTampered {
+        sha256: String,
+    },
+    ObjectConflict {
+        sha256: String,
+    },
     DocumentIdentityMismatch,
 }
 
@@ -216,6 +228,10 @@ impl fmt::Display for LocalPdmError {
                 formatter,
                 "release catalog entry {} is not a UTF-8 file name",
                 name.to_string_lossy()
+            ),
+            Self::InvalidReleaseEntry(name) => write!(
+                formatter,
+                "release catalog entry {name} is not a release manifest (<sha256>.json)"
             ),
             Self::Io(error) => write!(formatter, "local PDM I/O failed: {error}"),
             Self::Json(error) => write!(formatter, "local PDM manifest JSON is invalid: {error}"),
@@ -239,6 +255,12 @@ impl fmt::Display for LocalPdmError {
             Self::DuplicateLogicalPath => {
                 formatter.write_str("dependency logical path is duplicated")
             }
+            Self::DependencyOutsideFolder(path) => write!(
+                formatter,
+                "dependency file {} is not in the document's folder, or is reached \
+                 through a link",
+                path.display()
+            ),
             Self::DependencyTooLarge => {
                 formatter.write_str("release dependency exceeds its resource bound")
             }
@@ -382,6 +404,12 @@ pub fn create_child_release_with_container(
     if parent.document.document_id != snapshot.document_id().0 {
         return Err(LocalPdmError::ParentDocumentMismatch);
     }
+    // A child past the deepest lineage the catalog reads would be written and
+    // then refuse the catalog of the whole repository for good, as releases
+    // are immutable (review 2026-11-26 R1126ac-PDM-1200).
+    if release_ancestry(repository, &parent)?.len() >= MAX_RELEASE_LINEAGE_DEPTH {
+        return Err(LocalPdmError::LineageTooDeep);
+    }
     create_release_internal(
         repository,
         Some(&parent),
@@ -391,6 +419,42 @@ pub fn create_child_release_with_container(
         dependencies,
         audit,
     )
+}
+
+/// The file `source` names inside `folder`: a path relative to the folder, or
+/// an absolute one under it, that steps through no link, junction or `..`.
+/// A client that may not read the whole disk names a release's files with it
+/// (review 2026-11-26 R1126ac P3 PDM: `ketchup-headless` copied any readable
+/// file into the repository). The text is checked before the disk is touched,
+/// so a share named by the client is never contacted.
+pub fn dependency_source_in_folder(folder: &Path, source: &Path) -> Result<PathBuf, LocalPdmError> {
+    let outside = || LocalPdmError::DependencyOutsideFolder(source.to_path_buf());
+    let relative = if source.is_absolute() {
+        source
+            .strip_prefix(folder)
+            .map_err(|_elsewhere: std::path::StripPrefixError| outside())?
+    } else {
+        source
+    };
+    let mut names = Vec::new();
+    for component in relative.components() {
+        match component {
+            Component::Normal(name) => names.push(name),
+            Component::CurDir => {}
+            _ => return Err(outside()),
+        }
+    }
+    if names.is_empty() {
+        return Err(outside());
+    }
+    let mut current = folder.to_path_buf();
+    for name in names {
+        current.push(name);
+        if repository_metadata_is_link(&fs::symlink_metadata(&current)?) {
+            return Err(outside());
+        }
+    }
+    Ok(current)
 }
 
 fn read_release_dependencies(
@@ -553,20 +617,28 @@ pub fn release_catalog(
     let mut release_ids = Vec::new();
     for entry in entries {
         let entry = entry?;
-        if release_ids.len() == MAX_RELEASE_CATALOG_ENTRIES {
-            return Err(LocalPdmError::TooManyReleases);
-        }
-        if !entry.file_type()?.is_file() {
-            return Err(LocalPdmError::InvalidManifest);
-        }
         let name = entry
             .file_name()
             .into_string()
             .map_err(LocalPdmError::NonUtf8ReleaseEntry)?;
-        let release_id = name
+        // What a file manager, a sync service or a save cut short leaves here
+        // (`.DS_Store`, `desktop.ini`, a `.tmp…` file, a sync service's
+        // conflicted copy of a release) is no release: one such file refused
+        // the whole repository (review 2026-11-26 R1126ac-PDM-1201). Only a
+        // name that is a release id is a release.
+        let Some(release_id) = name
             .strip_suffix(".json")
-            .ok_or(LocalPdmError::InvalidManifest)?;
-        validate_sha256(release_id)?;
+            .filter(|_| !name.starts_with('.'))
+            .filter(|release_id| validate_sha256(release_id).is_ok())
+        else {
+            continue;
+        };
+        if release_ids.len() == MAX_RELEASE_CATALOG_ENTRIES {
+            return Err(LocalPdmError::TooManyReleases);
+        }
+        if !entry.file_type()?.is_file() {
+            return Err(LocalPdmError::InvalidReleaseEntry(name));
+        }
         release_ids.push(release_id.to_owned());
     }
     release_ids.sort();
@@ -968,8 +1040,25 @@ fn read_bounded_file(
     limit: usize,
     limit_error: LocalPdmError,
 ) -> Result<Vec<u8>, LocalPdmError> {
-    let file = fs::File::open(path)?;
-    if file.metadata()?.len() > limit as u64 {
+    // A FIFO named as a dependency kept the window waiting for a writer for
+    // ever, on opening it and on reading it (review 2026-11-26 R1126ac §3 P3):
+    // the open does not wait, and only a regular file is read.
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(LocalPdmError::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} is not a regular file", path.display()),
+        )));
+    }
+    if metadata.len() > limit as u64 {
         return Err(limit_error);
     }
     let mut bytes = Vec::new();
@@ -1044,9 +1133,15 @@ fn write_manifest(repository: &Path, release_id: &str, bytes: &[u8]) -> Result<(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(LocalPdmError::Io(error)),
     }
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    // Written beside `releases/`, not in it: a save cut short leaves its
+    // temporary file where the catalog does not read (review 2026-11-26
+    // R1126ac-PDM-1201).
+    let staging = repository.join("tmp");
+    ensure_repository_directory(repository, &staging, true)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(&staging)?;
     temporary.write_all(bytes)?;
     temporary.as_file_mut().sync_all()?;
+    ensure_repository_directory(repository, &staging, false)?;
     ensure_repository_directory(repository, parent, false)?;
     match temporary.persist_noclobber(path) {
         Ok(_) => Ok(()),
@@ -1089,6 +1184,44 @@ fn read_object(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dependency_names_a_file_in_the_folder_relative_or_absolute() {
+        let directory = tempfile::tempdir().unwrap();
+        let folder = std::path::absolute(directory.path().join("project")).unwrap();
+        fs::create_dir_all(folder.join("supplier")).unwrap();
+        let part = folder.join("supplier").join("part.step");
+        fs::write(&part, b"part").unwrap();
+
+        assert_eq!(
+            dependency_source_in_folder(&folder, Path::new("supplier/part.step")).unwrap(),
+            part
+        );
+        assert_eq!(dependency_source_in_folder(&folder, &part).unwrap(), part);
+        assert_eq!(
+            dependency_source_in_folder(&folder, Path::new("./supplier/part.step")).unwrap(),
+            part
+        );
+        for outside in [
+            directory.path().join("part.step"),
+            folder
+                .join("supplier")
+                .join("..")
+                .join("..")
+                .join("part.step"),
+            PathBuf::from("."),
+            PathBuf::new(),
+        ] {
+            assert!(
+                matches!(
+                    dependency_source_in_folder(&folder, &outside),
+                    Err(LocalPdmError::DependencyOutsideFolder(path)) if path == outside
+                ),
+                "{}",
+                outside.display()
+            );
+        }
+    }
 
     #[test]
     fn dependency_collection_rejects_aggregate_bytes_before_retaining_them() {

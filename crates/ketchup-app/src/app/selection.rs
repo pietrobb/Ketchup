@@ -373,6 +373,17 @@ impl KetchupApp {
             }
             return;
         }
+        // Objects of a drawing the window catches are picked as a click picks them, unless
+        // Shift adds to parts already selected (Peťo 2026-12-08, bod 4).
+        let adds_to_parts = drag.additive && !self.selection.occurrences.is_empty();
+        if !adds_to_parts
+            && let Some((underlay, objects)) =
+                self.underlay_objects_in_window(drag.start, drag.cursor, viewport)
+        {
+            self.end_transform_correction();
+            self.pick_underlay_objects(underlay, &objects, drag.additive);
+            return;
+        }
         let paths = self.selection_window_paths(drag.start, drag.cursor, viewport);
         self.end_transform_correction();
         if !drag.additive {
@@ -1221,6 +1232,16 @@ impl KetchupApp {
                 | ActiveTool::ExtendUnderlayLine
                 | ActiveTool::OffsetUnderlayLine
                 | ActiveTool::UnderlayText
+                | ActiveTool::UnderlayDimension
+                | ActiveTool::UnderlayAlignedDimension
+                | ActiveTool::UnderlayContinuedDimension
+                | ActiveTool::UnderlayAngularDimension
+                | ActiveTool::UnderlayRadiusDimension
+                | ActiveTool::UnderlayDiameterDimension
+                | ActiveTool::UnderlayElevationMark
+                | ActiveTool::UnderlayQuickDimension
+                | ActiveTool::UnderlayLeader
+                | ActiveTool::UnderlayHatch
                 | ActiveTool::ExtrudeUnderlayArea
         ) {
             self.clear_ephemeral_edit_state();
@@ -1230,6 +1251,11 @@ impl KetchupApp {
         } else if self.active_tool == ActiveTool::Mirror {
             self.gesture.mirror = None;
             self.gesture.underlay_mirror_from = None;
+            self.active_tool = ActiveTool::Select;
+            self.status_key = "status-ready";
+            self.digest = self.catalog.text("digest-cancelled");
+        } else if self.active_tool == ActiveTool::PrintWindow {
+            self.gesture.print_window_from = None;
             self.active_tool = ActiveTool::Select;
             self.status_key = "status-ready";
             self.digest = self.catalog.text("digest-cancelled");
@@ -1257,6 +1283,8 @@ impl KetchupApp {
         } else if dropped_value || cancelled_edit {
             self.status_key = "status-ready";
             self.digest = self.catalog.text("digest-cancelled");
+        } else if self.end_underlay_brush() {
+            // The brush, or its wait for the source, was in progress.
         } else if self.selection_count() > 0 || self.selection.underlay.is_some() {
             self.dispatch_command(AppCommand::Deselect);
         } else {

@@ -3,7 +3,7 @@
 use crate::*;
 
 impl CommandRegistry {
-    pub(crate) const COMMANDS: [CommandSpec; 151] = [
+    pub(crate) const COMMANDS: [CommandSpec; 166] = [
         CommandSpec {
             id: AppCommand::New,
             label_key: "file-new",
@@ -407,6 +407,72 @@ impl CommandRegistry {
             implemented: true,
         },
         CommandSpec {
+            id: AppCommand::DimensionIntoUnderlay,
+            label_key: "tool-dimension-into-underlay",
+            tool: Some(ActiveTool::UnderlayDimension),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::AlignedDimensionIntoUnderlay,
+            label_key: "tool-aligned-dimension-into-underlay",
+            tool: Some(ActiveTool::UnderlayAlignedDimension),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::ContinuedDimensionIntoUnderlay,
+            label_key: "tool-continued-dimension-into-underlay",
+            tool: Some(ActiveTool::UnderlayContinuedDimension),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::AngularDimensionIntoUnderlay,
+            label_key: "tool-angular-dimension-into-underlay",
+            tool: Some(ActiveTool::UnderlayAngularDimension),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::RadiusDimensionIntoUnderlay,
+            label_key: "tool-radius-dimension-into-underlay",
+            tool: Some(ActiveTool::UnderlayRadiusDimension),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::DiameterDimensionIntoUnderlay,
+            label_key: "tool-diameter-dimension-into-underlay",
+            tool: Some(ActiveTool::UnderlayDiameterDimension),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::ElevationMarkIntoUnderlay,
+            label_key: "tool-elevation-mark-into-underlay",
+            tool: Some(ActiveTool::UnderlayElevationMark),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::QuickDimensionIntoUnderlay,
+            label_key: "tool-quick-dimension-into-underlay",
+            tool: Some(ActiveTool::UnderlayQuickDimension),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::LeaderIntoUnderlay,
+            label_key: "tool-leader-into-underlay",
+            tool: Some(ActiveTool::UnderlayLeader),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::HatchIntoUnderlay,
+            label_key: "tool-hatch-into-underlay",
+            tool: Some(ActiveTool::UnderlayHatch),
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::MatchProperties,
+            label_key: "tool-match-properties",
+            tool: None,
+            implemented: true,
+        },
+        CommandSpec {
             id: AppCommand::ExportUnderlayDxf,
             label_key: "tool-export-underlay-dxf",
             tool: None,
@@ -416,6 +482,12 @@ impl CommandRegistry {
             id: AppCommand::ExportUnderlayDwg,
             label_key: "tool-export-underlay-dwg",
             tool: None,
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::PrintWindowToPdf,
+            label_key: "tool-print-window",
+            tool: Some(ActiveTool::PrintWindow),
             implemented: true,
         },
         CommandSpec {
@@ -701,8 +773,14 @@ impl CommandRegistry {
             implemented: true,
         },
         CommandSpec {
-            id: AppCommand::View(ViewFlag::GridAxes),
-            label_key: "view-grid-axes",
+            id: AppCommand::View(ViewFlag::Grid),
+            label_key: "view-grid",
+            tool: None,
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::View(ViewFlag::Axes),
+            label_key: "view-axes",
             tool: None,
             implemented: true,
         },
@@ -889,6 +967,18 @@ impl CommandRegistry {
         CommandSpec {
             id: AppCommand::Shortcuts,
             label_key: "help-shortcuts",
+            tool: None,
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::Ortho,
+            label_key: "command-ortho",
+            tool: None,
+            implemented: true,
+        },
+        CommandSpec {
+            id: AppCommand::Lineweights,
+            label_key: "command-lineweights",
             tool: None,
             implemented: true,
         },

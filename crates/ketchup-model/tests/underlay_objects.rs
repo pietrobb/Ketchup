@@ -114,8 +114,13 @@ fn an_insert_keeps_its_block_placement_attributes_and_nested_children() {
     // Turned a quarter: the block's x axis runs along the drawing's y.
     assert!(near(apply(transform, [0.0, 0.0]), [1000.0, 0.0]));
     assert!(near(apply(transform, [10.0, 0.0]), [1000.0, 10.0]));
-    // The attribute is drawn by the insert itself.
-    assert_eq!(drawn(lines, insert).1, ["D-01"]);
+    // The attribute is an object of its own the insert placed, on the insert's layer, and
+    // draws its text (capability review 1496).
+    assert!(drawn(lines, insert).1.is_empty());
+    let (_, attribute) = child(lines, Some(door), 0);
+    assert_eq!(attribute.kind.name(), "ATTRIB");
+    assert_eq!(lines.objects().layer_name(attribute), "doors");
+    assert_eq!(drawn(lines, attribute).1, ["D-01"]);
 
     let (_, own_line) = child(lines, Some(door), 0xB2);
     assert_eq!(own_line.kind.name(), "LINE");
@@ -246,6 +251,7 @@ fn a_hatch_keeps_its_pattern_and_outline_with_its_islands() {
         pattern,
         solid,
         rings,
+        ..
     } = &hatch.detail
     else {
         panic!("a hatch detail")

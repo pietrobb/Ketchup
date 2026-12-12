@@ -38,15 +38,49 @@ impl KetchupApp {
                         || self.picked_joint_id().is_some()
                         || self.picked_underlay_objects().is_some()
                 }
+                // With no drawing to draw into, drawing into one makes one.
                 AppCommand::DrawIntoUnderlay
                 | AppCommand::TextIntoUnderlay
-                | AppCommand::ExportUnderlayDxf
-                | AppCommand::ExportUnderlayDwg => {
+                | AppCommand::DimensionIntoUnderlay
+                | AppCommand::AlignedDimensionIntoUnderlay
+                | AppCommand::AngularDimensionIntoUnderlay
+                | AppCommand::RadiusDimensionIntoUnderlay
+                | AppCommand::DiameterDimensionIntoUnderlay
+                | AppCommand::ElevationMarkIntoUnderlay
+                | AppCommand::LeaderIntoUnderlay
+                    if !self.has_drawing_to_draw_into() =>
+                {
+                    true
+                }
+                AppCommand::ContinuedDimensionIntoUnderlay => {
+                    self.underlay_dimension_to_continue().is_some()
+                }
+                AppCommand::QuickDimensionIntoUnderlay => self.quick_dimension_points().is_some(),
+                AppCommand::DrawIntoUnderlay
+                | AppCommand::TextIntoUnderlay
+                | AppCommand::DimensionIntoUnderlay
+                | AppCommand::AlignedDimensionIntoUnderlay
+                | AppCommand::AngularDimensionIntoUnderlay
+                | AppCommand::RadiusDimensionIntoUnderlay
+                | AppCommand::DiameterDimensionIntoUnderlay
+                | AppCommand::ElevationMarkIntoUnderlay
+                | AppCommand::LeaderIntoUnderlay
+                | AppCommand::HatchIntoUnderlay => {
+                    self.gesture.underlay_draw.is_some() || self.drawing_to_draw_into().is_some()
+                }
+                AppCommand::ExportUnderlayDxf | AppCommand::ExportUnderlayDwg => {
                     self.gesture.underlay_draw.is_some() || self.selected_underlay().is_some()
+                }
+                AppCommand::MatchProperties => {
+                    self.selection.underlay_brush().is_some()
+                        || self.gesture.brush_awaits_source
+                        || self.picked_underlay_objects().is_some()
+                        || snapshot.underlays().next().is_some()
                 }
                 AppCommand::DiscardRefusedUnderlayEdit => {
                     self.file.activity.underlay.refused_edit.is_some()
                 }
+                AppCommand::PrintWindowToPdf => snapshot.underlays().next().is_some(),
                 AppCommand::Deselect => self.deselect_source_plan().is_some(),
                 AppCommand::SelectAll => self.select_all_source_plan().is_some(),
                 AppCommand::InvertSelection => self.invert_selection_source_plan().is_some(),
@@ -111,8 +145,14 @@ impl KetchupApp {
                 AppCommand::Mirror => {
                     self.mirror_sources().is_some() || self.picked_underlay_objects().is_some()
                 }
-                AppCommand::Group => self.group_selection_source_plan().is_some(),
-                AppCommand::Ungroup => self.ungroup_selection_source_plan().is_some(),
+                AppCommand::Group => {
+                    self.group_selection_source_plan().is_some()
+                        || self.underlay_grouping_source().is_some()
+                }
+                AppCommand::Ungroup => {
+                    self.ungroup_selection_source_plan().is_some()
+                        || self.picked_underlay_objects_grouped()
+                }
                 AppCommand::MakeComponent => self.make_component_source_plan().is_some(),
                 AppCommand::MakeUnique => self.make_unique_source_plan().is_some(),
                 AppCommand::ConvertSelectedMeshToExact => {
@@ -206,22 +246,16 @@ impl KetchupApp {
                             && self.selection.primary.as_ref() == Some(selection)
                     })
                     .map(|(_, selection)| selection);
+                let is_face = |selection: &SelectionId| {
+                    matches!(
+                        selection.element,
+                        ElementId::Face { .. } | ElementId::TopologicalFace(_)
+                    )
+                };
                 let target = drawn
                     .or_else(|| self.hover.target.clone())
-                    .filter(|selection| {
-                        matches!(
-                            selection.element,
-                            ElementId::Face { .. } | ElementId::TopologicalFace(_)
-                        )
-                    })
-                    .or_else(|| {
-                        self.selection.primary.clone().filter(|selection| {
-                            matches!(
-                                selection.element,
-                                ElementId::Face { .. } | ElementId::TopologicalFace(_)
-                            )
-                        })
-                    });
+                    .filter(is_face)
+                    .or_else(|| self.selection.primary.clone().filter(is_face));
                 if let Some(target) = target {
                     self.select_push_pull_reference(target);
                 }
@@ -241,11 +275,8 @@ impl KetchupApp {
                 tool,
                 ActiveTool::Shell | ActiveTool::Fillet | ActiveTool::Chamfer
             ) {
-                self.value_box.input = if tool == ActiveTool::Shell {
-                    "2".to_owned()
-                } else {
-                    "1".to_owned()
-                };
+                let thickness = if tool == ActiveTool::Shell { "2" } else { "1" };
+                self.value_box.input = thickness.to_owned();
                 self.refresh_general_finish_preview();
             } else if matches!(
                 tool,
@@ -291,8 +322,8 @@ impl KetchupApp {
                 self.status_key = "status-underlay-trim";
             } else if tool == ActiveTool::ExtendUnderlayLine {
                 self.status_key = "status-underlay-extend";
-            } else if tool == ActiveTool::UnderlayText {
-                self.begin_underlay_text();
+            } else if tool.works_on_drawings() {
+                self.begin_underlay_annotation(tool);
             } else if tool == ActiveTool::OffsetUnderlayLine {
                 self.gesture.underlay_offset = None;
                 self.status_key = "status-underlay-offset-line";
@@ -409,10 +440,10 @@ impl KetchupApp {
                 self.invert_selection();
             }
             AppCommand::Group => {
-                self.group_selected();
+                self.group_command();
             }
             AppCommand::Ungroup => {
-                self.ungroup_selected();
+                self.ungroup_command();
             }
             AppCommand::MakeComponent => {
                 self.make_component();
@@ -506,6 +537,8 @@ impl KetchupApp {
             AppCommand::ZoomIn => self.zoom_by(CAMERA_ZOOM_STEP, "digest-zoom-in"),
             AppCommand::ZoomOut => self.zoom_by(CAMERA_ZOOM_STEP.recip(), "digest-zoom-out"),
             AppCommand::Shortcuts => self.window.panes.shortcuts_open = true,
+            AppCommand::Ortho => self.set_ortho(!self.window.ortho),
+            AppCommand::Lineweights => self.set_lineweights(!self.window.lineweights),
             AppCommand::CommandSearch => {
                 self.command_search.focus = true;
                 self.command_search.highlight = 0;
@@ -515,6 +548,7 @@ impl KetchupApp {
             AppCommand::DrawIntoUnderlay => self.toggle_underlay_draw(),
             AppCommand::ExportUnderlayDxf => self.export_selected_underlay("dxf"),
             AppCommand::ExportUnderlayDwg => self.export_selected_underlay("dwg"),
+            AppCommand::MatchProperties => self.toggle_underlay_brush(),
             AppCommand::DiscardRefusedUnderlayEdit => self.discard_refused_underlay_edit(),
             AppCommand::Select
             | AppCommand::Line
@@ -550,10 +584,21 @@ impl KetchupApp {
             | AppCommand::ExtendUnderlayLine
             | AppCommand::OffsetUnderlayLine
             | AppCommand::TextIntoUnderlay
+            | AppCommand::DimensionIntoUnderlay
+            | AppCommand::AlignedDimensionIntoUnderlay
+            | AppCommand::ContinuedDimensionIntoUnderlay
+            | AppCommand::AngularDimensionIntoUnderlay
+            | AppCommand::RadiusDimensionIntoUnderlay
+            | AppCommand::DiameterDimensionIntoUnderlay
+            | AppCommand::ElevationMarkIntoUnderlay
+            | AppCommand::QuickDimensionIntoUnderlay
+            | AppCommand::LeaderIntoUnderlay
+            | AppCommand::HatchIntoUnderlay
             | AppCommand::ExtrudeUnderlayArea
             | AppCommand::Orbit
             | AppCommand::Pan
-            | AppCommand::ZoomWindow => {}
+            | AppCommand::ZoomWindow
+            | AppCommand::PrintWindowToPdf => {}
         }
         if let Some(before) = camera_before {
             self.remember_camera_change(before);

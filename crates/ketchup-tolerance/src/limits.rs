@@ -28,6 +28,13 @@ pub const MESH_VERTICES: usize = 5_000_000;
 /// Most triangles in one mesh, including a tessellated display mesh.
 pub const MESH_TRIANGLES: usize = 2 * MESH_VERTICES;
 
+/// Most bytes the window's overlays of one occurrence hold together: those kept for
+/// earlier cameras and those being worked out for new ones. The overlay of a mesh at
+/// [`MESH_TRIANGLES`] holds some 0.6 GB; counted by number, a wheel zoom over it kept
+/// four and worked four more out (review 2026-12-02 R1202ac-STL-1301). The newest
+/// overlay is kept, and one worked out, however large.
+pub const OCCURRENCE_OVERLAY_BYTES: usize = 1024 * 1024 * 1024;
+
 /// Most group-code pairs one drawing import (DXF, or the DXF of a DWG) reads, some
 /// 120 MB of DXF text: the project of a building, tens of megabytes, passes; a runaway
 /// file stops.

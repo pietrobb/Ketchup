@@ -91,6 +91,12 @@ def test_counts_building_words_as_whole_words_or_name_parts(tmp_path):
     }
 
 
+def test_the_baseline_holds_no_slack():
+    """R1126ac P3: the baseline stayed 37 above the source, so 37 new occurrences
+    passed. It holds what the source has, and a removal must lock it in."""
+    assert checker.read_baseline() == checker.current_counts()
+
+
 def test_core_and_application_crates_name_no_product_domain():
     assert [
         key

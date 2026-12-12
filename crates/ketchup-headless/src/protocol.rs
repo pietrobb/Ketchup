@@ -6,9 +6,7 @@ use ketchup_application::evaluation::{
     ExactEvaluationTask, ExactSource, ProducerKey, exact_worker_candidates,
 };
 use ketchup_application::fea_workflow::FeaReviewWorkflow;
-use ketchup_application::pdm_workflow::{
-    LocalPdmWorkflow, PdmCreateReleaseRequest, PdmDocumentState, PdmWorkflowError,
-};
+use ketchup_application::pdm_workflow::{LocalPdmWorkflow, PdmDocumentState};
 use ketchup_application::thermal_workflow::ThermalReviewWorkflow;
 use ketchup_application::validation_rules::ValidationRules;
 use ketchup_model::tolerance::limits;
@@ -16,6 +14,8 @@ use ketchup_rejection::{Reason, dropped};
 mod cam_input;
 mod fea_input;
 mod model_tools;
+mod pdm_error;
+mod pdm_request;
 mod production;
 mod program_check;
 mod thermal_input;
@@ -39,9 +39,8 @@ use ketchup_model::document::{
 };
 use ketchup_model::exact_product::{ExactBodyPackage, ExactResultRegistry};
 use ketchup_pdm::local::{
-    DependencyChangeKind, LocalPdmError, ReleaseAudit, ReleaseCatalogEntry, ReleaseComparison,
-    ReleaseConflictVerdict, ReleaseDependencyInput, ReleaseManifest, ReleaseRelationship,
-    VerifiedRelease,
+    DependencyChangeKind, ReleaseCatalogEntry, ReleaseComparison, ReleaseConflictVerdict,
+    ReleaseManifest, ReleaseRelationship, VerifiedRelease,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -49,7 +48,7 @@ use std::{
     collections::{BTreeSet, VecDeque, hash_map::RandomState},
     hash::BuildHasher,
     io::{self, BufRead, Write},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, atomic::AtomicBool},
     time::Instant,
 };
@@ -170,45 +169,6 @@ impl Error {
         Self::caused_by("invalid_params", error)
     }
 }
-impl From<PdmWorkflowError> for Error {
-    fn from(error: PdmWorkflowError) -> Self {
-        let code = match &error {
-            PdmWorkflowError::ConfirmationRequired => "confirmation_required",
-            PdmWorkflowError::Cancelled => "cancelled",
-            PdmWorkflowError::StaleState => "stale_state",
-            PdmWorkflowError::Core(error) => match error {
-                LocalPdmError::Io(_) | LocalPdmError::Json(_) | LocalPdmError::Persistence(_) => {
-                    "pdm_io_error"
-                }
-                LocalPdmError::StaleSnapshot => "stale_state",
-                LocalPdmError::InvalidAudit => "pdm_audit_invalid",
-                LocalPdmError::TooManyDependencies
-                | LocalPdmError::DependencyTooLarge
-                | LocalPdmError::DependenciesTooLarge => "pdm_dependency_limit",
-                LocalPdmError::TooManyReleases | LocalPdmError::LineageTooDeep => "pdm_limit",
-                LocalPdmError::ParentDocumentMismatch => "pdm_parent_document_mismatch",
-                LocalPdmError::NoChangesAgainstParent => "pdm_no_changes",
-                LocalPdmError::InvalidLogicalPath | LocalPdmError::DuplicateLogicalPath => {
-                    "pdm_dependency_invalid"
-                }
-                LocalPdmError::InvalidReleaseId
-                | LocalPdmError::ManifestTooLarge
-                | LocalPdmError::InvalidManifest
-                | LocalPdmError::NonUtf8ReleaseEntry(_)
-                | LocalPdmError::ManifestIdentityMismatch => "pdm_manifest_invalid",
-                LocalPdmError::InvalidRepositoryPath => "pdm_repository_invalid",
-                LocalPdmError::ReleaseAlreadyExists => "pdm_release_exists",
-                LocalPdmError::MissingRelease { .. } => "pdm_release_missing",
-                LocalPdmError::MissingObject { .. }
-                | LocalPdmError::ObjectTampered { .. }
-                | LocalPdmError::ObjectConflict { .. }
-                | LocalPdmError::DocumentIdentityMismatch => "pdm_verification_failed",
-            },
-        };
-        Self::caused_by(code, &error)
-    }
-}
-
 impl From<RuleProgramApplyError> for Error {
     fn from(error: RuleProgramApplyError) -> Self {
         match error {
@@ -355,21 +315,6 @@ struct Request {
     id: Value,
     method: String,
     params: Value,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PdmDependencyInput {
-    logical_path: String,
-    source_path: PathBuf,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PdmAuditInput {
-    actor: String,
-    created_unix_ms: u64,
-    note: String,
 }
 
 struct BatchJob {
@@ -939,7 +884,7 @@ impl Server {
                     self.session.mutation_epoch(),
                 );
                 let source = current.source_identity();
-                let request = pdm_create_request(p)?;
+                let request = pdm_request::pdm_create_request(p, self.session.path())?;
                 let manifest = self.pdm.create(
                     &current,
                     self.session.container_data(),
@@ -1209,41 +1154,6 @@ fn ids(p: &Map<String, Value>, key: &str, empty: bool) -> Result<Vec<u64>> {
     }
     Ok(ids)
 }
-fn pdm_create_request(p: &Map<String, Value>) -> Result<PdmCreateReleaseRequest> {
-    let dependencies: Vec<PdmDependencyInput> = serde_json::from_value(
-        p.get("dependencies")
-            .cloned()
-            .unwrap_or_else(|| Value::Array(Vec::new())),
-    )
-    .map_err(|error| Error::invalid_because(&error))?;
-    let audit: PdmAuditInput = serde_json::from_value(
-        p.get("audit")
-            .cloned()
-            .ok_or_else(|| Error::invalid("missing audit"))?,
-    )
-    .map_err(|error| Error::invalid_because(&error))?;
-    let parent_release_id = match p.get("parent_release_id") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(value)) if !value.is_empty() => Some(value.clone()),
-        _ => {
-            return Err(Error::invalid(
-                "parent_release_id must be null or nonempty string",
-            ));
-        }
-    };
-    Ok(PdmCreateReleaseRequest {
-        repository: PathBuf::from(string(p, "repository")?),
-        parent_release_id,
-        dependencies: dependencies
-            .into_iter()
-            .map(|dependency| {
-                ReleaseDependencyInput::new(dependency.logical_path, dependency.source_path)
-            })
-            .collect(),
-        audit: ReleaseAudit::new(audit.actor, audit.created_unix_ms, audit.note),
-    })
-}
-
 fn pdm_manifest_value(manifest: &ReleaseManifest) -> Value {
     json!({
         "schema":manifest.schema,
@@ -1492,6 +1402,7 @@ mod tests {
     use super::*;
     mod cam_faces;
     mod fea_assembly;
+    mod pdm_release_source;
     mod thermal;
 
     #[test]
@@ -1743,6 +1654,8 @@ mod tests {
 
     #[test]
     fn invalid_pdm_repository_path_has_a_stable_protocol_code() {
+        use ketchup_application::pdm_workflow::PdmWorkflowError;
+        use ketchup_pdm::local::LocalPdmError;
         let error = Error::from(PdmWorkflowError::Core(LocalPdmError::InvalidRepositoryPath));
         assert_eq!(error.code, "pdm_repository_invalid");
     }
@@ -2865,6 +2778,14 @@ mod tests {
             ]))
             .unwrap();
         server.session.apply_proposal(&seed).unwrap();
+        // A release reads its files from the document's folder.
+        server
+            .session
+            .save(
+                directory.path().join("bracket.ketchup"),
+                SaveOptions::default(),
+            )
+            .unwrap();
         let root_state = server.state();
         let root_params = |confirmed| {
             json!({

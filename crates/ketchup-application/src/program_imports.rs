@@ -205,6 +205,7 @@ fn body_of(spec: &ImportedExactBodySpec, receipt: &ImportReceipt) -> ImportedBod
             tolerance: spec.tolerance.clone(),
         },
         placement: spec.source_placement,
+        repairs: spec.repairs.clone(),
     }
 }
 
@@ -394,6 +395,7 @@ pub(crate) fn append_imported(
                     backend: evidence.backend.clone(),
                     tolerance: evidence.tolerance.clone(),
                     source_placement: body.placement,
+                    repairs: body.repairs.clone(),
                 }),
             },
             CanonicalCommand::CreateOccurrence {

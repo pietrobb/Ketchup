@@ -1,7 +1,7 @@
 //! Contact checks for physical declarations; kinematic joints do not imply contact.
 use crate::collision::ExactPairFacts;
 use ketchup_model::document::{ContactJoint, InstancePath, Snapshot};
-use ketchup_model::tolerance::CONTACT_FIT_MM;
+use ketchup_model::tolerance::{CONTACT_FIT_MM, MAX_JOINT_GAP_MM};
 use ketchup_program::ExactPair;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,11 +38,13 @@ fn pair_key(joint: &ContactJoint) -> (InstancePath, InstancePath) {
 
 /// Whether the exact pass measured the joint's parts within its allowed gap,
 /// with the allowance the program's joint check adds (review PRG-5), or
-/// overlapping. `None` when the pair was not measured.
+/// overlapping. `None` when the pair was not measured. No gap wider than
+/// [`MAX_JOINT_GAP_MM`] joins, whatever a document declares (R1202ac §4).
 fn joined(joint: &ContactJoint, fact: Option<&ExactPair>) -> Option<bool> {
     let fact = fact?;
     let distance = fact.distance_mm?;
-    Some(distance <= joint.max_gap_mm + CONTACT_FIT_MM || fact.penetrating())
+    let reach = joint.max_gap_mm.min(MAX_JOINT_GAP_MM) + CONTACT_FIT_MM;
+    Some(distance <= reach || fact.penetrating())
 }
 
 /// The declared fastening joints whose parts the exact pass measured as joined.

@@ -833,7 +833,11 @@ class Document:
 
     def pdm_release(self, repository, *, parent_release_id=None, dependencies=(),
                     actor, created_unix_ms, note="", confirmed=False):
-        """Create an immutable local release; disk writes require explicit confirmation."""
+        """Create an immutable local release; disk writes require explicit confirmation.
+
+        Each dependency's ``source_path`` names a file in the saved document's
+        folder, relative to it or absolute under it, reached through no link.
+        """
         if parent_release_id is not None and (
                 not isinstance(parent_release_id, str) or not parent_release_id):
             raise ValueError("parent_release_id must be None or a nonempty string")

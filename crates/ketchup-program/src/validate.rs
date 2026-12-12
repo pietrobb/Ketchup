@@ -556,6 +556,26 @@ fn collision(
         return false;
     }
     let (min, max) = region;
+    if crate::imported::same_part_twice(a, b) {
+        issues.push(Issue {
+            source_lines: Vec::new(),
+            severity: Severity::Error,
+            kind: "collision",
+            parts: vec![a.name.clone(), b.name.clone()],
+            message: format!(
+                "{} and {} are the same part of {:?} placed twice in one place: their \
+                 solids overlap whole, and the hardware list counts the part once",
+                a.name,
+                b.name,
+                a.imported().map_or("", |import| import.file.as_str())
+            ),
+            where_mm: Some((min.map(round), max.map(round))),
+            hint: "Keep one of them; two `part=` names may name one part of the file \
+                   (by its product and by its placement)."
+                .to_owned(),
+        });
+        return false;
+    }
     if needs_exact_shapes(a, b) {
         match exact.between(a, b) {
             Some(pair) if pair.penetrating() && crate::imported::same_assembly_placement(a, b) => {
@@ -818,9 +838,16 @@ fn joints<'a>(
         }
         // `None`: apart by an unknown clearance above the contact tolerance.
         let apart = match exact.decides(a, b) {
-            Some(pair) => pair.gap_mm().map_or(Some(None), |gap| {
-                (gap > joint.max_gap_mm + CONTACT_FIT_MM).then_some(Some(gap))
-            }),
+            Some(pair) => match pair.gap_mm() {
+                Some(gap) => (gap > joint.max_gap_mm + CONTACT_FIT_MM).then_some(Some(gap)),
+                // Solids are no closer than their boxes, so the boxes' gap is
+                // a least clearance: one past the allowed gap is a joint
+                // without contact (review 2026-11-26 R1126ac-PG-1200).
+                None => {
+                    let boxes = gap(a, b);
+                    Some((boxes > joint.max_gap_mm + CONTACT_FIT_MM).then_some(boxes))
+                }
+            },
             // Boxes within the allowed gap settle it before any face is
             // measured.
             None => {
@@ -831,34 +858,53 @@ fn joints<'a>(
                 .then_some(Some(gap))
             }
         };
-        if let Some(apart) = apart {
-            if apart.is_none() && joint.max_gap_mm > CONTACT_FIT_MM {
-                continue;
+        let why = match apart {
+            Some(apart) => {
+                if apart.is_none() && joint.max_gap_mm > CONTACT_FIT_MM {
+                    continue;
+                }
+                apart.map_or("their solids do not touch".to_owned(), |gap| {
+                    format!("they are {} mm apart", round(gap))
+                })
             }
-            issues.push(Issue {
-                source_lines: Vec::new(),
-                severity: Severity::Error,
-                kind: "joint_without_contact",
-                parts: joint.parts.to_vec(),
-                message: format!(
-                    "joint {} connects {} and {}, but {} (allowed gap {} mm)",
-                    joint.name,
-                    a.name,
-                    b.name,
-                    apart.map_or("their solids do not touch".to_owned(), |gap| format!(
-                        "they are {} mm apart",
-                        round(gap)
-                    )),
-                    joint.max_gap_mm
-                ),
-                where_mm: Some((
-                    std::array::from_fn(|i| a.world_bounds().0[i].min(b.world_bounds().0[i])),
-                    std::array::from_fn(|i| a.world_bounds().1[i].max(b.world_bounds().1[i])),
-                )),
-                hint: "Move the parts face to face or remove the joint.".to_owned(),
-            });
-        }
+            // Boxes within the gap that share no face (R1126ac P3: two cubes
+            // meeting at an edge passed as joined).
+            None if meet_without_face(a, b) => "they meet only at an edge or a corner".to_owned(),
+            None => continue,
+        };
+        issues.push(Issue {
+            source_lines: Vec::new(),
+            severity: Severity::Error,
+            kind: "joint_without_contact",
+            parts: joint.parts.to_vec(),
+            message: format!(
+                "joint {} connects {} and {}, but {why} (allowed gap {} mm)",
+                joint.name, a.name, b.name, joint.max_gap_mm
+            ),
+            where_mm: Some((
+                std::array::from_fn(|i| a.world_bounds().0[i].min(b.world_bounds().0[i])),
+                std::array::from_fn(|i| a.world_bounds().1[i].max(b.world_bounds().1[i])),
+            )),
+            hint: "Move the parts face to face or remove the joint.".to_owned(),
+        });
     }
+}
+
+/// Whether the boxes of `a` and `b`, turned alike, overlap along fewer than two
+/// axes: then they meet at most along an edge or at a corner, and no face of one
+/// can lie on a face of the other, whatever their solids inside the boxes are.
+/// Parts turned differently are not decided here.
+fn meet_without_face(a: &Part, b: &Part) -> bool {
+    let Some((b_min, b_max)) = in_frame_of(a, b) else {
+        return false;
+    };
+    let (a_min, a_max) = a.local_bounds();
+    (0..3)
+        .filter(|&axis| {
+            a_max[axis].min(b_max[axis]) - a_min[axis].max(b_min[axis]) > CONTACT_FIT_MM
+        })
+        .count()
+        < 2
 }
 
 fn params(model: &ProgramModel, issues: &mut Vec<Issue>) {
@@ -1008,12 +1054,14 @@ fn support<'a>(
         .collect();
     // A bought part whose file is not read yet is a point: what it touches is
     // not known, which the statics and collisions say, not that it floats
-    // (review 2026-11-24 R1124og-STEP-902).
+    // (review 2026-11-24 R1124og-STEP-902). Nor is what rests on it known: a
+    // part on one was said to float (review 2026-11-26 R1126ac P3).
+    let any_unread = model
+        .parts
+        .iter()
+        .any(|part| part.unread_import().is_some());
     for (index, part) in model.parts.iter().enumerate() {
-        if part.is_solid()
-            && part.unread_import().is_none()
-            && !standing.contains(&root(&groups, index))
-        {
+        if part.is_solid() && !any_unread && !standing.contains(&root(&groups, index)) {
             issues.push(Issue {
                 source_lines: Vec::new(),
                 severity: Severity::Warning,

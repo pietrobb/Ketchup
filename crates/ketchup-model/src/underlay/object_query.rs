@@ -12,6 +12,8 @@ use super::UnderlayLines;
 use super::objects::{ObjectDetail, ObjectPart, UnderlayObject};
 use super::text::UnderlayText;
 
+mod window;
+
 /// The children and bounds of every object of an underlay's lines, worked out once.
 pub struct ObjectIndex<'a> {
     lines: &'a UnderlayLines,
@@ -135,28 +137,65 @@ impl<'a> ObjectIndex<'a> {
     /// The polylines it draws itself: each run of points of one polyline in its parts.
     #[must_use]
     pub fn own_polylines(&self, id: u32) -> Vec<&'a [[f64; 2]]> {
+        self.own_polylines_on(id, |_| true)
+    }
+
+    /// The index in [`UnderlayLines::style`] of the style of each polyline it draws itself.
+    #[must_use]
+    pub fn own_polyline_styles(&self, id: u32) -> Vec<u32> {
+        (self.own_styled_polylines_on(id, |_| true).into_iter())
+            .map(|(style, _)| style)
+            .collect()
+    }
+
+    /// The polylines it draws itself on layers `keep` keeps.
+    fn own_polylines_on(&self, id: u32, keep: impl Fn(usize) -> bool) -> Vec<&'a [[f64; 2]]> {
+        (self.own_styled_polylines_on(id, keep).into_iter())
+            .map(|(_, run)| run)
+            .collect()
+    }
+
+    /// The polylines it draws itself on layers `keep` keeps, each with its style's index.
+    fn own_styled_polylines_on(
+        &self,
+        id: u32,
+        keep: impl Fn(usize) -> bool,
+    ) -> Vec<(u32, &'a [[f64; 2]])> {
         let Some(object) = self.object(id) else {
             return Vec::new();
         };
         let mut runs = Vec::new();
-        for part in &object.parts {
+        for part in object
+            .parts
+            .iter()
+            .filter(|part| keep(as_index(part.layer)))
+        {
             let Some(layer) = self.lines.layers().get(as_index(part.layer)) else {
                 continue;
             };
             let (start, end) = (as_index(part.points.start), as_index(part.points.end));
+            let ends = layer.polyline_ends();
+            // The style of the polyline the point at `at` belongs to: the one ending after it.
+            let style = |at: usize| {
+                let polyline = ends.partition_point(|polyline_end| *polyline_end <= at);
+                (layer.polyline_styles().get(polyline)).map_or(u32::MAX, |style| *style)
+            };
             let mut run_start = start;
             // A polyline ends inside the range where one of its ends lies.
-            for polyline_end in layer.polyline_ends() {
+            for polyline_end in ends {
                 if *polyline_end > run_start && *polyline_end < end {
-                    runs.push(&layer.points_mm()[run_start..*polyline_end]);
+                    runs.push((
+                        style(run_start),
+                        &layer.points_mm()[run_start..*polyline_end],
+                    ));
                     run_start = *polyline_end;
                 }
             }
             if end > run_start {
-                runs.push(&layer.points_mm()[run_start..end]);
+                runs.push((style(run_start), &layer.points_mm()[run_start..end]));
             }
         }
-        runs.retain(|run| run.len() >= 2);
+        runs.retain(|(_, run)| run.len() >= 2);
         runs
     }
 
@@ -374,7 +413,12 @@ impl<'a> ObjectIndex<'a> {
                 Some(ObjectDetail::Dimension { points_mm, .. }) => {
                     points.extend(points_mm.iter().map(|(_, point)| *point));
                 }
-                Some(ObjectDetail::Insert { .. } | ObjectDetail::None) => {}
+                Some(
+                    ObjectDetail::Insert { .. }
+                    | ObjectDetail::None
+                    | ObjectDetail::Corners
+                    | ObjectDetail::Leader { .. },
+                ) => {}
             }
             for run in self.own_polylines(*id) {
                 points.extend_from_slice(run);
@@ -488,7 +532,8 @@ fn own_bounds(lines: &UnderlayLines, object: &UnderlayObject) -> Option<[[f64; 2
         ObjectDetail::Dimension { points_mm, .. } => {
             points_mm.iter().for_each(|(_, point)| add(*point));
         }
-        ObjectDetail::Insert { .. } | ObjectDetail::None => {}
+        ObjectDetail::Leader { points_mm, .. } => points_mm.iter().for_each(|point| add(*point)),
+        ObjectDetail::Insert { .. } | ObjectDetail::None | ObjectDetail::Corners => {}
     }
     bounds
 }

@@ -1,6 +1,6 @@
 //! DWG files read in the program worker: a file that declares a section of
-//! hundreds of gigabytes ends that worker instead of the process that asked
-//! (review SEC-5), and a normal file reads exactly as it does in process.
+//! hundreds of gigabytes is refused with its cause (review SEC-5, 2026-11-26 ac),
+//! and a normal file reads exactly as it does in process.
 use ketchup_program::CancelToken;
 use ketchup_scheduler::program_worker::{DwgConversionError, DwgRefusal, ProgramWorker};
 
@@ -21,19 +21,28 @@ fn drawing_dwg() -> Vec<u8> {
     ketchup_dwg::dxf_to_dwg(DRAWING_DXF.as_bytes()).unwrap()
 }
 
+/// The reader would allocate the 300 GiB at once; the size is refused with its cause
+/// before, and the worker stays (review 2026-11-26 ac, R1126ac-DWG-1).
 #[test]
-fn a_dwg_declaring_a_huge_section_ends_the_worker_not_the_caller() {
+fn a_dwg_declaring_a_huge_section_is_refused_and_the_worker_stays() {
     let _turn = crate::integration_support::file_turn();
     let mut worker = worker();
     let dwg = drawing_dwg();
-    // Read in this process, the reader would abort it on the 300 GiB allocation.
+    let first = worker
+        .convert_dwg(&dwg, usize::MAX, &CancelToken::default())
+        .unwrap();
+    assert_eq!(first.version, ketchup_dwg::WRITTEN_VERSION);
+    let process = worker.process_id().unwrap();
     let hostile = ketchup_dwg::testing::with_declared_header_section(&dwg, 300 << 30);
     let error = worker
         .convert_dwg(&hostile, usize::MAX, &CancelToken::default())
         .unwrap_err();
-    assert_eq!(error, DwgConversionError::MemoryLimit, "{error}");
-    assert!(error.to_string().contains("2 GiB"), "{error}");
-    assert_eq!(worker.process_id(), None);
+    let DwgConversionError::Refused(DwgRefusal::Reader { report }) = &error else {
+        panic!("{error:?}");
+    };
+    assert!(report.contains("AcDb:Header"), "{report}");
+    assert!(report.contains("322122547200 bytes"), "{report}");
+    assert_eq!(worker.process_id(), Some(process));
 
     let read = worker
         .convert_dwg(&dwg, usize::MAX, &CancelToken::default())
@@ -308,6 +317,188 @@ fn a_line_deleted_from_a_dwg_group_leaves_the_group_and_no_dangling_reference() 
     write(&dwg);
     let back = ketchup_dwg::dwg_to_whole_dxf(&std::fs::read(&dwg).unwrap(), usize::MAX).unwrap();
     assert_one_member(&String::from_utf8(back.dxf).unwrap());
+}
+
+/// Peťo 2026-12-08, bod 15: group `WALL1` of the DWG is read with it as a group of its two
+/// lines; ended in Kečup, the DWG and the DXF written back keep it without members.
+#[test]
+fn a_dwg_group_is_read_as_a_group_and_written_back_empty_when_ended() {
+    use ketchup_model::import::ImportLengthUnit;
+    use ketchup_model::underlay::UnderlayLines;
+    use ketchup_scheduler::protocol::{UnderlayInput, UnderlayWriteInput};
+
+    let _turn = crate::integration_support::file_turn();
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("plan.dwg");
+    std::fs::write(&source, ketchup_dwg::testing::styled_drawing_dwg()).unwrap();
+    let lines = directory.path().join("lines.bin");
+    let mut worker = worker();
+    let layers = worker
+        .read_underlay(
+            UnderlayInput {
+                source: source.clone(),
+                dwg: true,
+                unit_if_unitless: Some(ImportLengthUnit::Millimetre),
+                geo_origin_mm: None,
+                code_page: None,
+                code_page_inherited: false,
+                output: lines.clone(),
+            },
+            &CancelToken::default(),
+        )
+        .unwrap()
+        .layers
+        .len();
+    let read = UnderlayLines::decode(&std::fs::read(&lines).unwrap(), layers).unwrap();
+    let [group] = read.objects().groups.as_slice() else {
+        panic!("{:?}", read.objects().groups);
+    };
+    assert_eq!(group.members.len(), 2);
+    let mut edits = ketchup_model::underlay::edits::UnderlayEdits::default();
+    edits.ungrouped.insert(group.handle);
+    let mut write = |output: &std::path::Path| {
+        worker
+            .write_underlay(
+                UnderlayWriteInput {
+                    source: source.clone(),
+                    dwg: true,
+                    unit_if_unitless: Some(ImportLengthUnit::Millimetre),
+                    geo_origin_mm: None,
+                    code_page: None,
+                    lines: lines.clone(),
+                    layers,
+                    edits: edits.clone(),
+                    output: output.to_owned(),
+                },
+                std::time::Duration::from_secs(120),
+                &CancelToken::default(),
+            )
+            .unwrap()
+    };
+    let assert_empty_group = |dxf: &str| {
+        let pairs = pairs(dxf);
+        assert!(pairs.contains(&("3", "WALL1")), "the group stays");
+        assert!(
+            group_members(&pairs).is_empty(),
+            "{:?}",
+            group_members(&pairs)
+        );
+        assert!(pairs.contains(&("1000", "wall-1")), "its lines stay");
+        assert_references_resolve(&pairs);
+    };
+
+    let dxf = directory.path().join("written.dxf");
+    write(&dxf);
+    assert_empty_group(&std::fs::read_to_string(&dxf).unwrap());
+
+    let dwg = directory.path().join("written.dwg");
+    write(&dwg);
+    let back = ketchup_dwg::dwg_to_whole_dxf(&std::fs::read(&dwg).unwrap(), usize::MAX).unwrap();
+    assert_empty_group(&String::from_utf8(back.dxf).unwrap());
+}
+
+/// The linetype scales (48) of the entities of the DXF pairs that have linetype `name` (6).
+fn linetype_scales(pairs: &[(&str, &str)], name: &str) -> Vec<f64> {
+    let mut scales = Vec::new();
+    let mut record: Vec<(&str, &str)> = Vec::new();
+    let mut finish = |record: &[(&str, &str)]| {
+        if record.contains(&("6", name)) {
+            let scale = record.iter().find(|(code, _)| *code == "48");
+            scales.push(scale.map_or(1.0, |(_, value)| value.parse::<f64>().unwrap()));
+        }
+    };
+    for &(code, value) in pairs {
+        if code == "0" {
+            finish(&record);
+            record.clear();
+        }
+        record.push((code, value));
+    }
+    finish(&record);
+    scales
+}
+
+/// Peťo 2026-12-08, bod 7b: a line of the DWG given an own linetype at scale 2 in Kečup is
+/// written back, as DXF and as DWG, with the linetype's record and its name and scale.
+#[test]
+fn a_linetype_given_in_ketchup_is_written_back_into_a_dwg() {
+    use ketchup_model::import::ImportLengthUnit;
+    use ketchup_model::underlay::linetypes::{Linetype, ObjectLinetype};
+    use ketchup_scheduler::protocol::{UnderlayInput, UnderlayWriteInput};
+
+    let _turn = crate::integration_support::file_turn();
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("plan.dwg");
+    std::fs::write(&source, ketchup_dwg::testing::styled_drawing_dwg()).unwrap();
+    let lines = directory.path().join("lines.bin");
+    let mut worker = worker();
+    let layers = worker
+        .read_underlay(
+            UnderlayInput {
+                source: source.clone(),
+                dwg: true,
+                unit_if_unitless: Some(ImportLengthUnit::Millimetre),
+                geo_origin_mm: None,
+                code_page: None,
+                code_page_inherited: false,
+                output: lines.clone(),
+            },
+            &CancelToken::default(),
+        )
+        .unwrap()
+        .layers
+        .len();
+    let mut edits = ketchup_model::underlay::edits::UnderlayEdits::default();
+    edits.linetypes.insert(
+        "PLOT".to_owned(),
+        Linetype {
+            description: "Plot __ . __ .".to_owned(),
+            pattern: vec![10.0, -5.0, 0.0, -5.0],
+        },
+    );
+    edits.linetyped_objects.insert(
+        0,
+        ObjectLinetype {
+            name: Some("PLOT".to_owned()),
+            scale: 2.0,
+        },
+    );
+    let mut write = |output: &std::path::Path| {
+        worker
+            .write_underlay(
+                UnderlayWriteInput {
+                    source: source.clone(),
+                    dwg: true,
+                    unit_if_unitless: Some(ImportLengthUnit::Millimetre),
+                    geo_origin_mm: None,
+                    code_page: None,
+                    lines: lines.clone(),
+                    layers,
+                    edits: edits.clone(),
+                    output: output.to_owned(),
+                },
+                std::time::Duration::from_secs(120),
+                &CancelToken::default(),
+            )
+            .unwrap()
+    };
+    let assert_linetype = |dxf: &str| {
+        let pairs = pairs(dxf);
+        assert!(has_record(&pairs, "LTYPE", "PLOT"), "the linetype's record");
+        let scales = linetype_scales(&pairs, "PLOT");
+        assert_eq!(scales.len(), 1, "{scales:?}");
+        assert!((scales[0] - 2.0).abs() < 1e-9, "{scales:?}");
+        assert_whole_drawing(dxf);
+    };
+
+    let dxf = directory.path().join("written.dxf");
+    write(&dxf);
+    assert_linetype(&std::fs::read_to_string(&dxf).unwrap());
+
+    let dwg = directory.path().join("written.dwg");
+    write(&dwg);
+    let back = ketchup_dwg::dwg_to_whole_dxf(&std::fs::read(&dwg).unwrap(), usize::MAX).unwrap();
+    assert_linetype(&String::from_utf8(back.dxf).unwrap());
 }
 
 /// Review 2026-10-29 CD-71: a drawing with an application's own entity, which a DWG cannot

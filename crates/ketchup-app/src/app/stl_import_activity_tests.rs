@@ -42,14 +42,20 @@ fn an_stl_review_being_prepared_leaves_the_window_working_and_cancel_drops_it() 
     let (release, gate) = std::sync::mpsc::channel::<()>();
     let (finished, completion) = std::sync::mpsc::channel();
     let context = harness.ctx.clone();
-    harness
-        .state_mut()
-        .queue_stl_review(PathBuf::from("large.stl"), false, &context, move |_| {
+    harness.state_mut().queue_stl_review(
+        PathBuf::from("large.stl"),
+        false,
+        &context,
+        move |_, cancelled| {
             // Held until the test has pressed Escape, as a large file still parsed.
             gate.recv_timeout(Duration::from_secs(10)).unwrap();
-            finished.send(()).unwrap();
+            // R1202ac-STL-1300: the parse sees the cancel and stops.
+            finished
+                .send(cancelled.load(std::sync::atomic::Ordering::Relaxed))
+                .unwrap();
             Err(ImportError::failed(ImportFormat::Stl, "late"))
-        });
+        },
+    );
     let label = harness.state().file_activity_label().expect("busy");
     for _ in 0..4 {
         harness.step();
@@ -71,7 +77,10 @@ fn an_stl_review_being_prepared_leaves_the_window_working_and_cancel_drops_it() 
     harness.step();
     assert!(harness.state().file.activity.stl_reviewing.is_none());
     release.send(()).unwrap();
-    completion.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(
+        completion.recv_timeout(Duration::from_secs(10)).unwrap(),
+        "Cancel tells the thread to stop"
+    );
     harness.step();
     assert!(harness.state().modal.get::<PendingStlImport>().is_none());
     assert!(!harness.state().digest.contains("late"));
@@ -273,6 +282,57 @@ fn an_edit_during_a_threaded_checkpoint_does_not_wait_for_it() {
     assert!(harness.state().file.work_recovery_identity.is_some());
 }
 
+/// Review R1202ac §4: a document changed while Import is verified, as by an
+/// exact result, without the review going stale has the Import verified again
+/// on a thread; the window verified and built it itself, as long as the first time.
+#[test]
+fn an_stl_import_the_document_outran_is_verified_again_on_a_thread() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut harness = shell(KetchupApp::new());
+    harness.step();
+    let context = harness.ctx.clone();
+    let app = harness.state_mut();
+    assert!(app.create_box());
+    let pending = reviewed_tetrahedron(app, directory.path());
+    let receipts = app.import_receipt_count();
+    app.file.activity.context = Some(context.clone());
+    app.start_stl_import(pending);
+    app.file.activity.context = None;
+    // A checkpoint named meanwhile replaces the current revision without a
+    // new one, as the evidence an exact result binds does: the review stands.
+    let current = app.document.current();
+    app.document
+        .create_checkpoint(
+            current.revision_id(),
+            &current.canonical_digest(),
+            "while importing",
+        )
+        .unwrap();
+    let restaged = |app: &KetchupApp| {
+        app.file
+            .activity
+            .stl_importing
+            .as_ref()
+            .map(|task| task.restaged)
+    };
+    for _ in 0..60_000 {
+        if restaged(app) != Some(0) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+        app.poll_stl_import(&context);
+    }
+    assert_eq!(
+        app.import_receipt_count(),
+        receipts,
+        "the window imported it: {}",
+        app.digest
+    );
+    assert_eq!(restaged(app), Some(1));
+    publish_import(app, &context);
+    assert_eq!(app.import_receipt_count(), receipts + 1, "{}", app.digest);
+}
+
 /// An Undo while Import is verified makes the review stale, so nothing is
 /// imported; a cancelled Import imports nothing either.
 #[test]
@@ -323,7 +383,7 @@ fn an_stl_review_prepared_across_an_edit_is_refused() {
     let snapshot = harness.state().document.current();
     harness
         .state_mut()
-        .queue_stl_review(path.clone(), false, &context, move |path| {
+        .queue_stl_review(path.clone(), false, &context, move |path, _| {
             gate.recv_timeout(Duration::from_secs(10)).unwrap();
             let source = ImportSourcePlan::seal(
                 ImportFormat::Stl,

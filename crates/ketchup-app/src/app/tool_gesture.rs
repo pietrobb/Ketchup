@@ -6,6 +6,7 @@
 //! typed value go through. Whether a gesture still stands, what ends it and
 //! which tool a typed value is for are decided once, not once per tool.
 
+use super::underlay_grips::UnderlayGripDrag;
 use crate::length_input::DecimalSeparator;
 use crate::*;
 
@@ -30,7 +31,8 @@ pub(crate) trait ToolGesture: Sync {
 }
 
 /// Every tool with a gesture, in the order a typed value is offered to them.
-pub(crate) static GESTURES: [&dyn ToolGesture; 12] = [
+pub(crate) static GESTURES: [&dyn ToolGesture; 13] = [
+    &UnderlayGripTool,
     &DrawTool,
     &ScaleTool,
     &RotateTool,
@@ -58,6 +60,8 @@ struct FinishTool;
 struct SweepTool;
 struct LoftTool;
 struct HelixTool;
+/// A grip of a picked object of a drawing, dragged by Select (Peťo 2026-12-08, bod 5).
+struct UnderlayGripTool;
 
 impl ToolGesture for DrawTool {
     fn is_open(&self, app: &KetchupApp) -> bool {
@@ -400,6 +404,36 @@ impl ToolGesture for HelixTool {
     }
 }
 
+impl ToolGesture for UnderlayGripTool {
+    fn is_open(&self, app: &KetchupApp) -> bool {
+        app.gesture.drag.get::<UnderlayGripDrag>().is_some()
+    }
+
+    /// The object it drags is still picked alone, with its grips shown.
+    fn is_current(&self, app: &KetchupApp) -> bool {
+        app.gesture
+            .drag
+            .get::<UnderlayGripDrag>()
+            .is_some_and(|drag| {
+                app.underlay_grips().is_some_and(|(underlay, object, _)| {
+                    underlay == drag.underlay && object == drag.object
+                })
+            })
+    }
+
+    fn cancel(&self, app: &mut KetchupApp) {
+        app.gesture.drag.remove::<UnderlayGripDrag>();
+    }
+
+    fn takes_typed(&self, app: &KetchupApp) -> bool {
+        self.is_open(app)
+    }
+
+    fn apply_typed(&self, app: &mut KetchupApp) -> bool {
+        app.apply_typed_underlay_grip()
+    }
+}
+
 impl KetchupApp {
     /// A gesture is in progress in any tool, current or not.
     pub(crate) fn gesture_open(&self) -> bool {
@@ -441,6 +475,9 @@ impl KetchupApp {
         // The Text into drawing tool's field holds the text, commas and all.
         if self.active_tool == ActiveTool::UnderlayText {
             return self.confirm_underlay_text();
+        }
+        if self.active_tool == ActiveTool::UnderlayLeader {
+            return self.confirm_underlay_leader();
         }
         // A comma is refused the same way in every field, before any tool
         // reads it, so nothing is guessed from `80,60`.

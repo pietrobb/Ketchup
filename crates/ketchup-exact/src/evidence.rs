@@ -375,6 +375,19 @@ impl ExactOpOutput {
         self.evidence_bytes().saturating_add(native)
     }
 
+    /// The memory a manifest part kept beside its source document is charged
+    /// (review 2026-12-02 ac P3): its evidence alone while its native shape is
+    /// the document's own, but all of [`Self::retained_bytes`] once a repair
+    /// made the part a new shape the document does not hold.
+    #[must_use]
+    pub fn part_retained_bytes(&self) -> usize {
+        if self.repaired_shapes.is_empty() {
+            self.evidence_bytes()
+        } else {
+            self.retained_bytes()
+        }
+    }
+
     /// The memory its evidence takes as allocated, without its native shape:
     /// what keeping it costs where something else already holds that shape.
     #[must_use]

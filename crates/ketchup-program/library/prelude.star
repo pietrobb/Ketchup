@@ -2061,8 +2061,9 @@ def bearing_envelope(name, designation, at = (0, 0, 0), axis = (0, 0, 1), tags =
 def purchased(name, step, article, supplier, at = (0, 0, 0), z = (0, 0, 1), x = (1, 0, 0), part = None,
               qty = 1, tags = None):
     """A bought part whose body is the STEP file `step`, ordered as `supplier` `article`."""
-    if type(qty) != "int" or qty < 1:
-        fail("purchased(%r): qty must be a whole number of at least 1, got %r" % (name, qty))
+    # Bounded as a joint's hardware= count; a larger one was 1 in the hardware list (R1126ac §3).
+    if type(qty) != "int" or qty < 1 or qty > 2147483647:
+        fail("purchased(%r): qty must be a whole number from 1 to 2147483647, got %r" % (name, qty))
     for (field, value) in (("article", article), ("supplier", supplier)):
         if type(value) != "string" or not value.strip():
             fail("purchased(%r): %s must be the text the part is ordered by, got %r" % (name, field, value))

@@ -94,6 +94,10 @@ impl KetchupApp {
 
     pub(crate) fn show_right_dock(&mut self, ui: &mut egui::Ui) {
         self.show_selection_card(ui);
+        self.show_underlay_properties_card(ui);
+        self.show_underlay_text_card(ui);
+        self.show_underlay_dimension_card(ui);
+        self.show_underlay_hatch_card(ui);
         self.show_dock_tabs(ui);
         ui.add_space(8.0);
         let tab = self.dock_tab();

@@ -549,7 +549,7 @@ fn a_format_105_document_with_an_edited_underlay_saves_the_format_106_file() {
         AddedObject::Copy { of: 1, map: moved },
     ];
     document
-        .apply_batch(&CommandBatch::new(vec![CanonicalCommand::UpsertUnderlay(
+        .apply_batch(&CommandBatch::new(vec![CanonicalCommand::upsert_underlay(
             underlay.clone(),
         )]))
         .unwrap();
@@ -576,7 +576,7 @@ fn a_format_106_document_with_a_stretched_line_saves_the_format_107_file() {
         .added
         .push(AddedObject::Stretched { of: 2, map: longer });
     document
-        .apply_batch(&CommandBatch::new(vec![CanonicalCommand::UpsertUnderlay(
+        .apply_batch(&CommandBatch::new(vec![CanonicalCommand::upsert_underlay(
             underlay.clone(),
         )]))
         .unwrap();
@@ -649,7 +649,7 @@ fn a_format_108_document_with_a_drawn_fill_saves_the_format_109_file() {
         .added
         .push(drawn_fill(&underlay.layers[0].name));
     document
-        .apply_batch(&CommandBatch::new(vec![CanonicalCommand::UpsertUnderlay(
+        .apply_batch(&CommandBatch::new(vec![CanonicalCommand::upsert_underlay(
             underlay.clone(),
         )]))
         .unwrap();
@@ -671,7 +671,7 @@ fn a_format_109_document_with_a_chosen_code_page_saves_the_format_110_file() {
     let mut underlay = document.current().underlays().next().unwrap().clone();
     underlay.code_page = DxfCodePage::parse("ANSI_1250");
     document
-        .apply_batch(&CommandBatch::new(vec![CanonicalCommand::UpsertUnderlay(
+        .apply_batch(&CommandBatch::new(vec![CanonicalCommand::upsert_underlay(
             underlay.clone(),
         )]))
         .unwrap();
@@ -932,7 +932,7 @@ fn a_chosen_code_page_needs_format_110() {
     let mut saved_format = |code_page: Option<DxfCodePage>| {
         underlay.code_page = code_page;
         document
-            .apply_batch(&CommandBatch::new(vec![CanonicalCommand::UpsertUnderlay(
+            .apply_batch(&CommandBatch::new(vec![CanonicalCommand::upsert_underlay(
                 underlay.clone(),
             )]))
             .unwrap();
@@ -952,7 +952,7 @@ fn a_drawn_fill_needs_format_109_and_a_drawn_line_does_not() {
     let mut saved_format = |added: AddedObject| {
         underlay.edits.added.push(added);
         document
-            .apply_batch(&CommandBatch::new(vec![CanonicalCommand::UpsertUnderlay(
+            .apply_batch(&CommandBatch::new(vec![CanonicalCommand::upsert_underlay(
                 underlay.clone(),
             )]))
             .unwrap();
@@ -1023,7 +1023,7 @@ fn a_drawing_standing_as_a_view_is_saved_as_format_106() {
         at_mm: 250.0,
     };
     document
-        .apply_batch(&CommandBatch::new(vec![CanonicalCommand::UpsertUnderlay(
+        .apply_batch(&CommandBatch::new(vec![CanonicalCommand::upsert_underlay(
             underlay.clone(),
         )]))
         .unwrap();
@@ -1062,8 +1062,9 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "document/entities.rs: logical",
     "document/entities.rs: look",
     "document/entities.rs: modeled",
-    "document/entities.rs: rail", // Format 116.
-    "document/entities.rs: rail", // Format 116.
+    "document/entities.rs: rail",    // Format 116.
+    "document/entities.rs: rail",    // Format 116.
+    "document/entities.rs: repairs", // Format 124.
     "document/entities.rs: section",
     "document/entities.rs: source_placement", // Format 121.
     "document/entities.rs: up",
@@ -1101,10 +1102,34 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "underlay.rs: placement",
     "underlay.rs: raster", // Format 122.
     "underlay.rs: view",
+    "underlay/angular_dimension.rs: text_override", // Format 130.
+    "underlay/dimension.rs: font",                  // Format 133.
+    "underlay/dimension.rs: text_override",         // Format 130.
     "underlay/edits.rs: added",
+    "underlay/edits.rs: colored_objects",   // Format 129.
+    "underlay/edits.rs: groups",            // Format 126.
+    "underlay/edits.rs: layered_objects",   // Format 129.
+    "underlay/edits.rs: linetyped_objects", // Format 128.
+    "underlay/edits.rs: linetypes",         // Format 128.
     "underlay/edits.rs: moved_objects",
+    "underlay/edits.rs: redimensioned_objects", // Format 130.
+    "underlay/edits.rs: rehatched_objects",     // Format 132.
     "underlay/edits.rs: removed_objects",
+    "underlay/edits.rs: reshaped_objects", // Format 125.
+    "underlay/edits.rs: retexted_objects", // Format 131.
     "underlay/edits.rs: stretched_objects",
+    "underlay/edits.rs: text_font",                // Format 133.
+    "underlay/edits.rs: ungrouped",                // Format 126.
+    "underlay/edits.rs: weighted_objects",         // Format 127.
+    "underlay/elevation_mark.rs: text_override",   // Format 130.
+    "underlay/hatch_pattern.rs: dashes_mm",        // Format 132.
+    "underlay/hatch_pattern.rs: description",      // Format 132.
+    "underlay/leader.rs: bold",                    // Format 132, with the leader.
+    "underlay/leader.rs: font",                    // Format 132, with the leader.
+    "underlay/leader.rs: italic",                  // Format 132, with the leader.
+    "underlay/linetypes.rs: name",                 // Format 128.
+    "underlay/radial_dimension.rs: text_override", // Format 130.
+    "underlay/rehatch.rs: pattern",                // Format 132.
 ];
 
 #[test]

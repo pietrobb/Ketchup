@@ -1,7 +1,7 @@
 use ketchup_model::document::{DocumentStore, FeatureKind, MeshAuthority, ProposalCommitError};
 use ketchup_model::import::{
     ImportFormat, ImportLengthUnit, ImportUnitAuthority, ImportUnitDecision, StlImportError,
-    StlImportPlanError, parse_stl, plan_stl_import,
+    StlImportPlanError, parse_stl, parse_stl_until, plan_stl_import,
 };
 use ketchup_model::persistence;
 
@@ -136,6 +136,92 @@ fn empty_binary_and_unbounded_ascii_records_are_typed_refusals_without_panics() 
     );
 }
 
+/// Review 2026-12-02 R1202ac-STL-1302: a file of a large tetrahedron and a small one wound
+/// inwards is refused when the small one lies beside it, a solid turned inside out, and
+/// read as a solid with a cavity when it lies inside.
+#[test]
+fn an_inverted_shell_beside_a_sound_one_is_refused_and_inside_it_is_a_cavity() {
+    let placed = |at: f32, size: f32, inwards: bool| {
+        tetrahedron_facets().map(|(mut vertices, normal)| {
+            for vertex in &mut vertices {
+                *vertex = vertex.map(|value| at + size * value);
+            }
+            if inwards {
+                vertices.swap(1, 2);
+                (vertices, normal.map(|value| -value))
+            } else {
+                (vertices, normal)
+            }
+        })
+    };
+    let two = |small_at: f32| {
+        let mut facets = placed(0.0, 10.0, false).to_vec();
+        facets.extend(placed(small_at, 1.0, true));
+        binary_stl(&facets)
+    };
+    assert_eq!(
+        parse_stl(&two(20.0), millimetres()),
+        Err(StlImportError::InvertedShell)
+    );
+    let cavity = parse_stl(&two(1.0), millimetres()).unwrap();
+    assert_eq!(cavity.triangles().len(), 8);
+}
+
+/// Review 2026-12-02 R1202ac-STL-1300: a cancelled parse, binary or ASCII, stops with
+/// `Cancelled` instead of parsing on; one not cancelled reads the mesh.
+#[test]
+fn a_cancelled_stl_parse_stops() {
+    use std::sync::atomic::AtomicBool;
+    for source in [binary_tetrahedron(), ascii_tetrahedron()] {
+        assert_eq!(
+            parse_stl_until(&source, millimetres(), &AtomicBool::new(true)),
+            Err(StlImportError::Cancelled)
+        );
+        assert_eq!(
+            parse_stl_until(&source, millimetres(), &AtomicBool::new(false)),
+            parse_stl(&source, millimetres())
+        );
+    }
+}
+
+/// Review 2026-12-02 R1202ac §4 P3: a refused STL said what was wrong but not where, nor
+/// how many bytes or triangles the file has.
+#[test]
+fn an_stl_refusal_names_the_place_and_the_counts() {
+    let refusal = |source: &[u8]| parse_stl(source, millimetres()).unwrap_err().to_string();
+
+    let mut truncated = binary_tetrahedron();
+    truncated.pop();
+    let message = refusal(&truncated);
+    for count in ["4 triangles", "284 bytes", "283"] {
+        assert!(message.contains(count), "{message}");
+    }
+
+    let mut open = tetrahedron_facets().to_vec();
+    open.pop();
+    let message = refusal(&binary_stl(&open));
+    assert!(
+        message.contains("edge from (") && message.contains(") mm"),
+        "{message}"
+    );
+
+    let mut duplicated = tetrahedron_facets().to_vec();
+    duplicated.push(duplicated[3]);
+    let message = refusal(&binary_stl(&duplicated));
+    assert!(message.contains("(1.000, 0.000, 0.000) mm"), "{message}");
+
+    let mut repeated = tetrahedron_facets().to_vec();
+    repeated[3].0[1] = repeated[3].0[0];
+    let message = refusal(&binary_stl(&repeated));
+    assert!(message.contains("(1.000, 0.000, 0.000) mm"), "{message}");
+
+    let message = StlImportError::TooManyTriangles {
+        triangles: Some(12_345_678),
+    }
+    .to_string();
+    assert!(message.contains("12345678 triangles"), "{message}");
+}
+
 #[test]
 fn invalid_topology_and_structure_are_actionable_refusals() {
     let mut open = ascii_tetrahedron();
@@ -145,16 +231,20 @@ fn invalid_topology_and_structure_are_actionable_refusals() {
         .unwrap();
     open.truncate(start);
     open.extend_from_slice(b"endsolid tetrahedron\n");
-    assert_eq!(
+    assert!(matches!(
         parse_stl(&open, millimetres()),
-        Err(StlImportError::NonManifoldEdge)
-    );
+        Err(StlImportError::NonManifoldEdge { .. })
+    ));
 
     let mut truncated = binary_tetrahedron();
     truncated.pop();
     assert_eq!(
         parse_stl(&truncated, millimetres()),
-        Err(StlImportError::InvalidBinaryLength)
+        Err(StlImportError::InvalidBinaryLength {
+            triangles: 4,
+            expected: 284,
+            actual: 283
+        })
     );
 
     let mut inverted = ascii_tetrahedron();
@@ -167,7 +257,7 @@ fn invalid_topology_and_structure_are_actionable_refusals() {
         .into_bytes();
     assert!(matches!(
         parse_stl(&inverted, millimetres()),
-        Err(StlImportError::InconsistentOrientation | StlImportError::NonPositiveVolume)
+        Err(StlImportError::InconsistentOrientation { .. } | StlImportError::NonPositiveVolume)
     ));
 }
 

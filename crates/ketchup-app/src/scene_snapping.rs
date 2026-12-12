@@ -775,6 +775,28 @@ fn build_scene_snap_geometry(
     geometry
 }
 
+fn tangent_points(anchor: Vec3, center: Vec3, radius: f64) -> Vec<Vec3> {
+    let delta = anchor - center;
+    let distance_squared = delta.x * delta.x + delta.y * delta.y;
+    if !radius.is_finite() || radius <= 0.0 || distance_squared <= radius * radius + ROUNDING {
+        return Vec::new();
+    }
+    let base_scale = radius * radius / distance_squared;
+    let perpendicular_scale =
+        radius * (distance_squared - radius * radius).sqrt() / distance_squared;
+    let base = Vec3::new(
+        center.x + delta.x * base_scale,
+        center.y + delta.y * base_scale,
+        center.z,
+    );
+    let offset = Vec3::new(
+        -delta.y * perpendicular_scale,
+        delta.x * perpendicular_scale,
+        0.0,
+    );
+    vec![base + offset, base - offset]
+}
+
 #[cfg(test)]
 thread_local! {
     static SCENE_SNAP_WAITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -798,7 +820,8 @@ impl KetchupApp {
 
     /// Waits for the current scene's snaps if they are still being built on
     /// another thread: a click snaps to what the hovers after the build
-    /// would, and only a click within the build's ~0.7 s waits. A camera
+    /// would, and only a click within the build's ~0.7 s waits. So does it
+    /// for the triangle indices of the meshes it may pick. A camera
     /// tool's press snaps nothing and moves the camera at once.
     pub(super) fn wait_for_scene_snaps(&self) {
         if matches!(
@@ -812,6 +835,12 @@ impl KetchupApp {
         self.refresh_interaction_projection_cache(&self.document.current());
         if let Some(cache) = self.hover.projection_cache.borrow().as_ref() {
             cache.snap_geometry.wait_for_build();
+            // A hover skips a mesh whose index is still being built; a click
+            // picks it (R1202ac-MESH-1300).
+            cache.mesh.finish_indexing();
+        }
+        if let Some(mesh) = self.hover.mesh_projection_cache.borrow().as_ref() {
+            mesh.finish_indexing();
         }
     }
 

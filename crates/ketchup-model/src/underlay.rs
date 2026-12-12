@@ -11,20 +11,40 @@
 //! lines. What the lines are — the entities, inserts, dimensions and hatches of the
 //! drawing — its objects say ([`objects::UnderlayObjects`]).
 
+pub mod angular_dimension;
+pub mod by_layer;
+pub mod colors;
+pub mod dimension;
 pub mod drawn;
+pub mod drawn_style;
 pub mod edited_size;
 pub mod edits;
+pub mod elevation_mark;
 pub mod fill;
+pub mod groups;
+pub mod hatch_pattern;
+pub mod layering;
+pub mod leader;
+pub mod lettering;
 pub mod line_edit;
+pub mod linetypes;
+pub mod matching;
 pub mod object_query;
 pub mod objects;
 pub mod placement;
+pub mod print;
+pub mod quick_dimension;
+pub mod radial_dimension;
 pub mod raster;
+pub mod read_dimension;
 pub mod regions;
+pub mod rehatch;
+pub mod retext;
 pub mod snap;
 pub mod style;
 pub mod text;
 pub mod view;
+pub mod weights;
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -116,11 +136,23 @@ pub struct UnderlayLayer {
 
 /// The lines of an underlay: per layer, polylines in the XY plane in millimetres; and the
 /// styles they are drawn in.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct UnderlayLines {
     layers: Vec<LayerLines>,
     styles: Vec<LineStyle>,
     objects: UnderlayObjects,
+    /// Millimetres a linetype's pattern unit draws at linetype scale 1: the drawing's
+    /// `$LTSCALE` times its millimetres per unit; `None` for 1, and in a blob older than
+    /// version 10. A linetype given in Kečup is drawn so ([`linetypes`]).
+    pattern_unit_mm: Option<f64>,
+}
+
+/// Lines are the same when they draw the same: how a linetype given in Kečup would be
+/// scaled is no line, and a blob older than version 10 does not say it.
+impl PartialEq for UnderlayLines {
+    fn eq(&self, other: &Self) -> bool {
+        self.layers == other.layers && self.styles == other.styles && self.objects == other.objects
+    }
 }
 
 /// The polylines of one layer: their points one after another, where each ends and its
@@ -217,9 +249,19 @@ fn point_bounds(mut points: impl Iterator<Item = [f64; 2]>) -> Option<[[f64; 2];
 /// (2); the styles first, and the style of each polyline and text (3); the bytes of 3
 /// deflated after their length (4, written without fills); of 3 with each layer's
 /// fills after its texts (5, written with fills and no objects); of 5 with the
-/// objects after the layers (6, written with objects); and of 6 with each style's
-/// width and font after its pattern (7, written where a style has either).
-const MAGICS: [&[u8; 8]; 7] = [
+/// objects after the layers (6, written with objects); of 6 with each style's width
+/// and font after its pattern (7, written where a style has either); and of 7 with
+/// polylines whose corners are their points ([`ObjectDetail::Corners`], 8, written where
+/// an object is one); and of 8 with the groups the drawing names after the objects
+/// ([`groups::ReadGroup`], 9, written where it names one); and of 9 with how long a
+/// linetype's pattern unit draws after the groups ([`UnderlayLines::pattern_unit_mm`], 10
+/// as `KUNDRLYA`, written where that is not 1 mm); and of 10 with that unit always, 1 mm
+/// too, and what the objects take from their layers after it ([`by_layer`], 11 as
+/// `KUNDRLYB`, written where that is known); and of 11 with leaders' points, arrow, text
+/// height and text ([`ObjectDetail::Leader`], 12 as `KUNDRLYC`, written where one is read);
+/// and of 12 with hatches' patterns as the file defines them after what is ByLayer
+/// ([`objects::ReadPattern`], 13 as `KUNDRLYD`, written where one is read).
+const MAGICS: [&[u8; 8]; 13] = [
     b"KUNDRLY1",
     b"KUNDRLY2",
     b"KUNDRLY3",
@@ -227,6 +269,12 @@ const MAGICS: [&[u8; 8]; 7] = [
     b"KUNDRLY5",
     b"KUNDRLY6",
     b"KUNDRLY7",
+    b"KUNDRLY8",
+    b"KUNDRLY9",
+    b"KUNDRLYA",
+    b"KUNDRLYB",
+    b"KUNDRLYC",
+    b"KUNDRLYD",
 ];
 
 /// How many versions of the blob the released Kečup read: 0.3.0 to 0.3.3 know 1 to 6.
@@ -241,7 +289,20 @@ impl UnderlayLines {
             .iter()
             .any(|magic| blob.starts_with(*magic))
     }
+
+    /// Whether `blob` is lines in a version Kečup 0.4.0 to 0.5.x, which read versions 1
+    /// to 7, do not draw: one with polylines whose corners are their points (8) or with
+    /// the groups the drawing names (9).
+    #[must_use]
+    pub fn newer_than_0_5_draws(blob: &[u8]) -> bool {
+        MAGICS[VERSIONS_READ_BY_0_5..]
+            .iter()
+            .any(|magic| blob.starts_with(*magic))
+    }
 }
+
+/// How many versions of the blob Kečup 0.4.0 to 0.5.x read.
+const VERSIONS_READ_BY_0_5: usize = 7;
 
 /// The deflate level of a written blob: the default, which keeps a 12 MB drawing to a
 /// third of its bytes in about a third of a second.
@@ -618,9 +679,28 @@ impl UnderlayLines {
         Ok(Self::deflate(version, &body))
     }
 
-    /// The oldest version that holds the lines (4 to 7), and its body.
+    /// The oldest version that holds the lines (4 to 12), and its body.
     fn encode_whole_body(&self) -> (usize, Vec<u8>) {
-        let version = if self.styles.iter().any(LineStyle::needs_width_and_font) {
+        let leads =
+            |object: &objects::UnderlayObject| matches!(object.detail, ObjectDetail::Leader { .. });
+        let version = if self.objects.has_read_patterns() {
+            13
+        } else if self.objects.objects.iter().any(leads) {
+            12
+        } else if self.objects.knows_by_layer() {
+            11
+        } else if self.pattern_unit_mm.is_some() {
+            10
+        } else if !self.objects.groups.is_empty() {
+            9
+        } else if self
+            .objects
+            .objects
+            .iter()
+            .any(|object| object.detail == ObjectDetail::Corners)
+        {
+            8
+        } else if self.styles.iter().any(LineStyle::needs_width_and_font) {
             7
         } else if !self.objects.is_empty() {
             6
@@ -632,6 +712,18 @@ impl UnderlayLines {
         let mut body = self.encode_body(version >= 5, version >= 7);
         if version >= 6 {
             self.objects.encode(&mut body);
+        }
+        if version >= 9 {
+            groups::encode_read_groups(&self.objects.groups, &mut body);
+        }
+        if version >= 11 {
+            body.extend_from_slice(&self.pattern_unit_mm().to_le_bytes());
+            by_layer::encode(&self.objects, &mut body);
+            if version >= 13 {
+                self.objects.encode_read_patterns(&mut body);
+            }
+        } else if let Some(unit) = self.pattern_unit_mm.filter(|_| version >= 10) {
+            body.extend_from_slice(&unit.to_le_bytes());
         }
         (version, body)
     }
@@ -726,7 +818,10 @@ impl UnderlayLines {
         }
         let body = inflate_exactly(deflated, length)?;
         // Version 4 deflates the body of 3; 5 that of 3 with fills; 6 that of 5 with
-        // objects; 7 that of 6 with the styles' widths and fonts.
+        // objects; 7 that of 6 with the styles' widths and fonts; 8 that of 7 with
+        // polylines whose corners are their points; 9 that of 8 with the drawing's groups;
+        // 10 that of 9 with the length of a linetype's pattern unit; 11 that of 10 with
+        // that length always and what is ByLayer; 12 that of 11 with leaders read.
         Self::decode_body(if version == 4 { 3 } else { version }, &body, layers)
     }
 
@@ -811,6 +906,11 @@ impl UnderlayLines {
             if !indices.all(|style| named(*style)) {
                 return Err(UnderlayLinesError::InvalidStyle);
             }
+            for text in &mut texts {
+                if let Some(style) = styles.get(index(text.style)) {
+                    text.face = retext::TextFace::of_font(&style.font);
+                }
+            }
             layers.push(LayerLines {
                 points_mm,
                 ends,
@@ -819,15 +919,37 @@ impl UnderlayLines {
                 fills,
             });
         }
-        let objects = if version >= 6 {
+        let mut objects = if version >= 6 {
             let sizes = layers
                 .iter()
                 .map(|layer| [layer.points_mm.len(), layer.texts.len(), layer.fills.len()])
                 .collect::<Vec<_>>();
-            UnderlayObjects::decode(&mut reader, &sizes)?
+            let mut objects = UnderlayObjects::decode(&mut reader, &sizes)?;
+            if version >= 9 {
+                objects.groups = groups::decode_read_groups(&mut reader, &objects.objects)?;
+            }
+            objects
         } else {
             UnderlayObjects::default()
         };
+        let pattern_unit_mm = if version >= 10 {
+            let unit = f64_at(reader.take(1, 8)?);
+            if version >= 11 && unit == 1.0 {
+                None
+            } else if is_pattern_unit(unit) {
+                Some(unit)
+            } else {
+                return Err(UnderlayLinesError::InvalidStyle);
+            }
+        } else {
+            None
+        };
+        if version >= 11 {
+            by_layer::decode(&mut reader, &mut objects)?;
+        }
+        if version >= 13 {
+            objects.decode_read_patterns(&mut reader)?;
+        }
         if !reader.0.is_empty() {
             return Err(UnderlayLinesError::TrailingBytes);
         }
@@ -846,8 +968,15 @@ impl UnderlayLines {
             layers,
             styles,
             objects,
+            pattern_unit_mm,
         })
     }
+}
+
+/// Whether `unit` may be the length of a linetype's pattern unit: finite, above zero and
+/// other than 1 mm, which is said by saying none.
+fn is_pattern_unit(unit: f64) -> bool {
+    unit.is_finite() && unit > 0.0 && unit != 1.0
 }
 
 /// What [`UnderlayLines::move_near_origin`] moved the drawing by, and what it left out.
@@ -1026,11 +1155,14 @@ impl UnderlayLinesBuilder {
         self.claim(index, before);
     }
 
-    /// Adds a text of `layer`.
+    /// Adds a text of `layer`, in the face its style's font names.
     pub fn add_text(&mut self, layer: &str, mut text: UnderlayText) {
         let index = self.layer_index(layer);
         let before = self.sizes(index);
         text.style = self.style;
+        if let Some(style) = self.styles.get(self::index(self.style)) {
+            text.face = retext::TextFace::of_font(&style.font);
+        }
         self.layers[index].texts.push(text);
         self.claim(index, before);
     }
@@ -1124,6 +1256,7 @@ impl UnderlayLinesBuilder {
                 layers: self.layers,
                 styles: self.styles,
                 objects: self.objects,
+                pattern_unit_mm: None,
             },
         )
     }
@@ -1574,7 +1707,7 @@ fn plan_placed(
             })
         })
         .collect::<Result<Vec<_>, UnderlayPlanError>>()?;
-    commands.push(CanonicalCommand::UpsertUnderlay(Underlay {
+    commands.push(CanonicalCommand::upsert_underlay(Underlay {
         id,
         name: name.to_owned(),
         tag,

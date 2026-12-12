@@ -83,6 +83,7 @@ mod program_navigation;
 pub use program_access::{ReportSection, SourceEdit};
 pub use program_variant_export::CsvDecimal;
 mod mcp_config;
+mod methods;
 pub(crate) use mcp_config::write_keeping_file;
 pub mod mcp_setup;
 pub(crate) mod measurement;
@@ -454,8 +455,7 @@ pub enum Request {
     },
     /// Discards edits of an underlay's drawing ([`drawing_edit::DiscardRefused`]).
     DrawingDiscardRefused(drawing_edit::DiscardRefused),
-    /// Draws `shapes`, in document millimetres, on layer `layer` of an underlay's drawing
-    /// as new objects, one Undo step.
+    /// Draws `shapes` (document mm) as new objects on layer `layer` of a drawing, one Undo step.
     DrawingDraw {
         #[serde(default)]
         expected: Option<Stamp>,
@@ -464,6 +464,9 @@ pub enum Request {
         layer: String,
         shapes: Vec<ketchup_model::underlay::drawn::DrawnShape>,
     },
+    DrawingDimension(drawing_edit::dimension::DimensionRequest),
+    DrawingLeader(drawing_edit::leader::LeaderRequest),
+    DrawingRetext(drawing_edit::retext::RetextRequest),
     /// Writes the areas of rooms back into an underlay's drawing ([`room_areas`]).
     DrawingRooms(room_areas::RoomsRequest),
     DrawingSheet(drawing_edit::sheet_annotations::SheetRequest),
@@ -869,8 +872,7 @@ edit detached it, so parameters no longer drive the model and program read retur
 Undo this step (edit action=undo) to get the program back, and change program parts through \
 program action=apply.";
 
-/// The user is holding the mouse in the window or typing into a focused field.
-/// A text field left focused in a window the user switched away from does not count.
+/// The user holds the mouse in the window or types into a field focused in it.
 fn ui_busy(context: &egui::Context) -> bool {
     busy::sample_input(context).is_busy()
 }
@@ -1058,7 +1060,7 @@ fn program_edit_result(
         "removed_total": removed_total,
         "truncated": truncated,
         "report": {
-            "ok": report.ok,
+            "ok": if report.checks_pending() { Value::Null } else { json!(report.ok) },
             "errors": report.errors,
             "warnings": report.warnings,
             "issues": issues,
@@ -1447,15 +1449,15 @@ impl KetchupApp {
         }
     }
 
-    /// Ends every connection of `bridge`, which the window already let go of,
-    /// because another client takes the window over; each one gets a last
-    /// frame saying so instead of a bare end of stream, and a client whose
-    /// request was running is told whether the document changed while it ran
-    /// (MCP 16a), after its job put back what it kept (review 2026-11-04
-    /// MCP-141).
+    /// Ends every connection of `bridge`, let go of as another client takes the window over:
+    /// each gets a last frame saying so instead of a bare end of stream, a client whose request
+    /// was running is told whether the document changed while it ran (MCP 16a), after its job
+    /// put back what it kept (review 2026-11-04 MCP-141), and the user's answers to the old
+    /// client's file replacements are forgotten (R1202ac §7).
     pub(crate) fn supersede_bridge(&mut self, mut bridge: LiveBridge) {
         bridge.abandon_jobs(self);
         bridge.supersede(self.live_bridge_stamp(), &self.file.container_data);
+        self.forget_client_replace_answers();
     }
 
     pub fn live_bridge_stamp(&self) -> Stamp {
@@ -1492,25 +1494,7 @@ impl KetchupApp {
             if queued.cancelled.load(Ordering::Acquire) {
                 continue;
             }
-            if !matches!(
-                queued.request,
-                Request::Status {}
-                    | Request::Summary {}
-                    | Request::ListValidators {}
-                    | Request::Operations { .. }
-                    | Request::EditContext { .. }
-                    | Request::Query { .. }
-                    | Request::Detail { .. }
-                    | Request::Mass { .. }
-                    | Request::SurfaceControlNet(_)
-                    | Request::WorksetStatus { .. }
-                    | Request::BatchJobStatus { .. }
-                    | Request::Program { .. }
-                    | Request::ProgramContext { .. }
-                    | Request::ProgramPiece { .. }
-                    | Request::ProgramReport { .. }
-                    | Request::Hello { .. }
-            ) {
+            if !program_check::edits_nothing(&queued.request) {
                 bridge.supersede_answered_check();
             }
             if bridge.session != queued.session
@@ -3040,12 +3024,10 @@ impl LiveBridge {
                 "image_protocol":{"version":IMAGE_PROTOCOL_VERSION,"capabilities":["capture_mode","capture_metadata","render_metadata","variable_size","selection_framing","detail_selection_framing"],"capture_modes":["offscreen","visible_viewport"],"default_capture_mode":"offscreen","framing_modes":["viewport","selection","detail_selection"],"default_framing":"viewport","min_side_px":MIN_IMAGE_SIDE_PX,"max_side_px":MAX_IMAGE_SIDE_PX,"default_side_px":512},
                 "busy":!self.busy_diagnostics(app, ui_busy).is_empty(),"busy_reasons":self.busy_diagnostics(app, ui_busy),"read_only":app.file.review_candidate.is_some(),
                 "selection":Self::viewed_selection(app).ok(),"selection_scope":"root_occurrences_only",
-                "selected_context":Self::selected_context(app),
-                "picked_annotation":app.picked_annotation_summary(),
+                "selected_context":Self::selected_context(app),"picked_annotation":app.picked_annotation_summary(),
                 "undo_steps":app.undo_step_count(),"redo_steps":app.redo_step_count(),
                 "pending_proposal_id":self.pending.as_ref().map(|p|p.id),
-                "limits":{"request_frame_bytes":MAX_REQUEST_FRAME_BYTES,"response_frame_bytes":MAX_RESPONSE_FRAME_BYTES,"image_frame_bytes":MAX_IMAGE_FRAME_BYTES,"queue":QUEUE_CAPACITY,"selection":MAX_SELECTION,"apply_verify_timeout_ms":MAX_APPLY_VERIFY_TIMEOUT_MS,"batch_jobs":limits::BATCH_JOBS},
-                "methods":["status","summary","operations","list_validators","edit_context","query","detail","mass","surface_control_net","workset_create","workset_status","batch_job_start","batch_job_status","batch_job_step","batch_job_cancel","propose","commit","apply_and_verify","run_plugin","program","program_context","program_piece","patch_program","set_program_params","save_program_variant","use_program_variant","delete_program_variant","export_program_variants","program_report","validate_program","check_program","measure_faces","apply_program","undo","redo","save","save_as","open","export_drawings","import","remove_underlay","fit_underlay","drawing_remove","drawing_discard_refused","drawing_draw","drawing_rooms","drawing_move","drawing_trim","drawing_extend","drawing_offset","drawing_export","drawing_extrude","drawing_view","drawing_solid_from_views","underlay_snap","underlay_objects","underlay_regions","underlay_parallel","program_from_underlay","export","selection","view","saved_views","save_view","show_view","tag_visibility","section","image","disconnect"]}),
+                "limits":{"request_frame_bytes":MAX_REQUEST_FRAME_BYTES,"response_frame_bytes":MAX_RESPONSE_FRAME_BYTES,"image_frame_bytes":MAX_IMAGE_FRAME_BYTES,"queue":QUEUE_CAPACITY,"selection":MAX_SELECTION,"apply_verify_timeout_ms":MAX_APPLY_VERIFY_TIMEOUT_MS,"batch_jobs":limits::BATCH_JOBS},"methods":methods::METHODS}),
             ),
             Request::Summary {} => Ok(self.query.summary(&app.document.current())),
             Request::ListValidators {} => Ok(validator_catalog::catalog()),

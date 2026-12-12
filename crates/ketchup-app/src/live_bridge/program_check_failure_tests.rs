@@ -107,6 +107,77 @@ fn an_answered_exact_check_names_its_report_and_gives_way_to_the_next_edit() {
     );
 }
 
+/// Review R1126ac §4 P3 (open in R1202ac §3): a picture, view, selection, section or
+/// save right after an apply, as an AI commonly asks, edits nothing, so the check the
+/// apply answered before keeps running instead of ending as exact_check_superseded.
+#[test]
+fn requests_that_edit_nothing_leave_an_answered_exact_check_running() {
+    let (mut app, mut bridge) = setup();
+    let applied = bridge.apply_program(
+        &mut app,
+        apply_source("box('a',(10,10,10))"),
+        false,
+        &AtomicBool::new(false),
+    );
+    let ((reply, response), (_sender, receiver)) = (mpsc::sync_channel(1), mpsc::sync_channel(1));
+    let worker_cancelled = Arc::new(AtomicBool::new(false));
+    bridge.program_check_job = Some(ProgramCheckJob::Checking(Box::new(ExactCheckJob {
+        id: 1,
+        reply: Some(reply),
+        cancelled: Arc::default(),
+        worker_cancelled: Arc::clone(&worker_cancelled),
+        started: Instant::now() - PROGRAM_EXACT_RUNNING_AFTER,
+        time: PROGRAM_EXACT_TIMEOUT,
+        answer_after: PROGRAM_EXACT_RUNNING_AFTER,
+        applied: applied.unwrap(),
+        receiver,
+        verdict: None,
+        completion: None,
+    })));
+    bridge.poll_program_check_job(&mut app, &egui::Context::default());
+    response.try_recv().unwrap();
+
+    let (queue, queued) = mpsc::sync_channel(4);
+    bridge.queue = queued;
+    let client = bridge.session;
+    app.live.bridge = Some(bridge);
+    for request in [
+        Request::View {
+            expected: None,
+            view: View::Top,
+        },
+        Request::Selection {
+            expected: None,
+            occurrence_ids: Vec::new(),
+        },
+        Request::Section {
+            expected: None,
+            normal: None,
+            offset_mm: None,
+        },
+        Request::SavedViews { expected: None },
+        Request::Save { expected: None },
+    ] {
+        let (reply, answer) = mpsc::sync_channel(1);
+        let method = format!("{request:?}");
+        queue
+            .send(Queued {
+                session: client,
+                id: 2,
+                request,
+                connection_closed: false,
+                cancelled: Arc::default(),
+                reply,
+            })
+            .unwrap();
+        app.poll_live_bridge(&egui::Context::default());
+        answer.try_recv().unwrap();
+        assert!(!worker_cancelled.load(Ordering::Acquire), "{method}");
+        let bridge = app.live.bridge.as_ref().unwrap();
+        assert!(bridge.program_check_job.is_some(), "{method}");
+    }
+}
+
 /// Boxes that overlap, one through a hole (unverified on boxes), one plainly,
 /// and a part far off: issues of other checks than collisions, and relations.
 const OVERLAPS: &str = "a=box('a',(10,10,10))\nhole(a,'z+',at=(5,5),diameter=2,depth=2)\n\
@@ -229,7 +300,13 @@ fn a_report_left_for_the_exact_check_answers_whole_when_the_check_does_not() {
         let answered = answer(&mut app, &mut bridge, &response);
         assert_eq!(answered, expected, "{reason}");
         assert_eq!(answered["report"]["checks_pending"], true, "{reason}");
-        // With its checks still running the answer claims no pass.
+        // With its checks still running the answer claims no pass (R1126ac §3 P3: it
+        // said `ok: true` and joints and holes `checked`, though their issues were missing).
+        assert_eq!(answered["report"]["ok"], Value::Null, "{reason}");
+        assert_eq!(
+            answered["validation"]["joints_and_holes"]["state"], "pending",
+            "{reason}"
+        );
         assert_ne!(answered["validation"]["state"], "passed", "{reason}");
         assert_ne!(
             answered["validation"]["collisions"]["state"], "passed",
@@ -311,6 +388,51 @@ fn a_check_superseded_before_its_report_is_whole_stops_its_checks_and_says_so() 
     assert_eq!(
         exact.as_ref().unwrap()["not_evaluated"][0]["reason"],
         "exact_check_superseded"
+    );
+}
+
+/// R1126ac P3 (row 6): a check its apply answered ends with the document it
+/// checked. Closing that document stops the exact check and the report's own
+/// checks, and the window's job is free in the next frame instead of busy for
+/// up to [`PROGRAM_BACKGROUND_CHECK_TIME`]. The report says why its checks
+/// did not finish.
+#[test]
+fn closing_the_document_ends_its_answered_check_in_the_next_frame() {
+    let (mut app, mut bridge) = setup();
+    let (mut applied, pending) = applied_before_exact(&mut app, &mut bridge);
+    applied.report = pending;
+    // Neither the exact check nor the report's own checks answer by themselves.
+    let (_exact, receiver) = mpsc::sync_channel(1);
+    let (job, _response) = check_job(applied, Instant::now(), receiver, false);
+    let ProgramCheckJob::Checking(mut job) = job else {
+        unreachable!()
+    };
+    job.reply = None;
+    job.time = PROGRAM_BACKGROUND_CHECK_TIME;
+    let (_checks, receiver) = mpsc::sync_channel(1);
+    let checks = Arc::new(AtomicBool::new(false));
+    job.completion = Some(PendingChecks {
+        cancelled: Arc::clone(&checks),
+        receiver,
+    });
+    let worker = Arc::clone(&job.worker_cancelled);
+    bridge.program_check_job = Some(ProgramCheckJob::Checking(job));
+    bridge.invalidate_document_context();
+    bridge.poll_program_check_job(&mut app, &egui::Context::default());
+    assert!(
+        bridge.program_check_job.is_none(),
+        "the job outlives its document"
+    );
+    assert!(worker.load(Ordering::Acquire));
+    assert!(checks.load(Ordering::Acquire));
+    let (_, report, _, _) = bridge.program_report.as_ref().unwrap();
+    assert!(!report.checks_pending());
+    assert!(
+        report
+            .issues
+            .iter()
+            .any(|issue| issue.message.contains("(document_closed:")),
+        "{report:#?}"
     );
 }
 

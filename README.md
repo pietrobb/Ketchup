@@ -17,17 +17,17 @@ Ketchup is a 2D/3D modeler for anyone who designs things to be made: furniture, 
 > [!NOTE]
 > Ketchup is young and changes quickly. It is usable for the jobs described below, but expect rough edges, and keep copies of important work: the file format can still change between versions. What it does not do yet is listed [near the end](#what-ketchup-does-not-do-yet).
 
-## What's new in 0.4.0
+## What's new in 0.6.1
 
-- **Make metal and plastic parts on a CNC mill.** Select a face of the part (**File → Manufacturing**) and Ketchup writes a 2.5D program for it: an outside or inside contour, a pocket cleared around its islands, holes drilled to depth, or facing the stock. Every program is simulated against the exact part before you confirm it, the window keeps working while it plans, and **Cancel** stops it. [More below](#make-it-cut-lists-and-cnc-files).
-- **Check more than a single part.** The FEA now solves assemblies with rigid or spring joints, 3D frames, large models, natural frequencies and mode shapes, and steady heat conduction through a part (**Tools → Analysis**).
-- **Project drawings on the real site.** With a cadastral DXF/DWG underlay the drawing set starts with a site plan at 1:250 or 1:500; an orthophoto can be imported under it and is printed in the PDF. **Preview sheets** shows the drawings in the app before you export them, and mechanical sheets get hole and thread callouts, angular, radius and diameter dimensions, datums and GD&T frames.
-- **Bought parts in rule programs.** `purchased(...)` places a supplier's STEP part where your parameters say and lists it in the hardware list; a first set of standard machine parts (bearings, ball screws, linear guides, stepper motors) comes with catalogue dimensions.
-- **Freeform surfaces.** Fill a closed loop of curves, blend two surfaces, move a control point, or run a Loft along a rail.
-- **Linux.** `Ketchup-0.4.0-Linux-x86_64.tar.gz` runs on Ubuntu 24.04 or newer, beside the Windows and Mac downloads.
-- **Safer AI connections.** An AI may write new files where it is asked, but replacing a file you already have is asked in the window first, and the Connect tab lists every file it wrote.
+Drafting fixes and additions from a user testing 0.6.0 on real building drawings:
 
-Files from 0.3.3 open in 0.4.0. Everything that changed, with the known issues, is in the [release notes](https://github.com/pietrobb/Ketchup/releases/tag/v0.4.0) and [CHANGELOG.md](CHANGELOG.md).
+- **Hatch areas drawn by hand.** The Hatch tool has a button in the tool rail and hatches an area drawn with Line or Rectangle; a hatch follows the corners and sides of its outline when they are moved, and DWG hatch patterns take another scale and angle.
+- **Set a whole DWG in ISO 3098 at once**, dimensions and block attributes too, keeping tabs, MTEXT formatting and the ⌀ ° ± signs of SHX fonts. Block attributes (title-block fields, room names, door tags) are editable texts.
+- **Dimensions keep their color and lineweight when edited**, and one dimension can get its own text, font and text place.
+- **Grips without holding the button**: click to take a grip, click to put it down, with the distance shown live and a ghost of where the object was.
+- **A linetype scale per object**, the **brush in the tool rail** under the hand, a tool rail that fits a laptop window, and a visible rail on the background brightness slider.
+
+Files from 0.6.0 open in 0.6.1. Everything that changed, with the known issues, is in the [release notes](https://github.com/pietrobb/Ketchup/releases/tag/v0.6.1) and [CHANGELOG.md](CHANGELOG.md).
 
 ## What people make with it
 
@@ -127,19 +127,19 @@ See [Connect your AI harness](#connect-your-ai-harness-mcp) below for the one-cl
 
 ## Download and try it
 
-1. Download **`Ketchup-0.4.0-Setup.exe`** from the [latest release](https://github.com/pietrobb/Ketchup/releases/latest) and run it. It installs for the current user only, without administrator rights, into `%LOCALAPPDATA%\Programs\Ketchup` and adds **Ketchup** and **Ketchup Viewer** to the Start menu. If you prefer not to install anything, use `Ketchup-0.4.0-Portable.zip` from the same release.
-2. Download **`Ketchup-0.4.0-Examples.zip`** from the release, unpack it, and double-click any `.ketchup` file to open it in Ketchup. Double-click `kitchen.ketchup-view` to open it in Ketchup Viewer.
+1. Download **`Ketchup-0.6.1-Setup.exe`** from the [latest release](https://github.com/pietrobb/Ketchup/releases/latest) and run it. It installs for the current user only, without administrator rights, into `%LOCALAPPDATA%\Programs\Ketchup` and adds **Ketchup** and **Ketchup Viewer** to the Start menu. If you prefer not to install anything, use `Ketchup-0.6.1-Portable.zip` from the same release.
+2. Download **`Ketchup-0.6.1-Examples.zip`** from the release, unpack it, and double-click any `.ketchup` file to open it in Ketchup. Double-click `kitchen.ketchup-view` to open it in Ketchup Viewer.
 3. Optional: connect your AI harness (below) and ask it to *"model a 120 × 60 cm desk with two drawers"*.
 
 Requires Windows 10 or 11 x64. The Visual C++ runtime comes with the programs (only the older 0.3.1 also needs the [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) for x64, 14.29 or later). The installer and the programs are signed by AEON GROUP spol. s r.o. No account, API key or Python is needed. What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
 
-**On a Mac** (since 0.3.3): download **`Ketchup-0.4.0-macOS.dmg`** from the [latest release](https://github.com/pietrobb/Ketchup/releases/latest), open it and drag **Ketchup** into Applications; if you had 0.3.3, delete its `Kečup.app`. **`Ketchup-Viewer-0.4.0-macOS.dmg`** holds **Ketchup Viewer** the same way. Ketchup needs a Mac with Apple Silicon (M1 or newer) and macOS 11 or later; the Viewer also runs on Intel Macs. Both are signed by CENTAURY Plus s.r.o. and notarized by Apple, so they open without a warning. The examples are `Ketchup-0.4.0-Examples.zip` from the same release.
+**On a Mac** (since 0.3.3): download **`Ketchup-0.6.0-macOS.dmg`** from the [0.6.0 release](https://github.com/pietrobb/Ketchup/releases/tag/v0.6.0), open it and drag **Ketchup** into Applications; if you had 0.3.3, delete its `Kečup.app`. **`Ketchup-Viewer-0.6.0-macOS.dmg`** holds **Ketchup Viewer** the same way. Ketchup needs a Mac with Apple Silicon (M1 or newer) and macOS 11 or later; the Viewer also runs on Intel Macs. Both are signed by CENTAURY Plus s.r.o. and notarized by Apple, so they open without a warning. The examples are `Ketchup-0.6.0-Examples.zip` from the same release.
 
 **On Linux** (since 0.4.0): download **`Ketchup-<version>-Linux-x86_64.tar.gz`** from the release, unpack it anywhere and run `ketchup-app` (Ketchup) or `ketchup-viewer` (Ketchup Viewer) in the folder; the workers and the OCCT libraries are beside them, nothing is installed. It needs an x86-64 Linux with glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40 or newer), Vulkan drivers and X11 or Wayland: on Ubuntu the packages in [`scripts/linux/runtime-packages.txt`](scripts/linux/runtime-packages.txt). `sha256sum -c SHA256SUMS.txt --ignore-missing` checks the download.
 
 ## Examples you can open right away
 
-The examples are in `Ketchup-0.4.0-Examples.zip` on the [release page](https://github.com/pietrobb/Ketchup/releases/latest) and in the [`examples`](examples) folder. Double-click a file or use **File → Open**.
+The examples are in `Ketchup-0.6.1-Examples.zip` on the [release page](https://github.com/pietrobb/Ketchup/releases/latest) and in the [`examples`](examples) folder. Double-click a file or use **File → Open**.
 
 | Example | Try it for |
 |---|---|

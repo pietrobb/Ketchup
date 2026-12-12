@@ -1,0 +1,120 @@
+//! A selection window dragged over a drawing in a headless window picks its objects as a
+//! 2D CAD does (Peťo 2026-12-08, bod 4): drawn left to right it picks those it holds
+//! whole, drawn right to left also those it touches, and with Shift it adds those not
+//! picked yet and takes away those that were.
+use super::underlay_snapping_tests::imported_alone_with;
+use super::underlay_transform_tests::{point, shell_of};
+use crate::*;
+use egui_kittest::Harness;
+
+/// A room label, and a solid hatch with no boundary object, beside the plan's lines.
+const LABEL_AND_FLOOR: &str = concat!(
+    "0\nTEXT\n8\nlabels\n10\n120\n20\n60\n40\n10\n1\n1.02 WC\n",
+    "0\nHATCH\n8\nfloor\n10\n0\n20\n0\n30\n0\n2\nSOLID\n70\n1\n71\n0\n91\n1\n92\n3\n",
+    "72\n0\n73\n1\n93\n4\n10\n100\n20\n180\n10\n180\n20\n180\n10\n180\n20\n240\n",
+    "10\n100\n20\n240\n97\n0\n75\n0\n76\n1\n98\n0\n",
+);
+
+pub(super) fn drag(harness: &mut Harness<'_, KetchupApp>, from: Vec3, to: Vec3, shift: bool) {
+    let modifiers = if shift {
+        egui::Modifiers::SHIFT
+    } else {
+        egui::Modifiers::NONE
+    };
+    let start = point(harness, from);
+    let end = harness.state().viewport_position(to).unwrap() + Vec2::new(2.0, 1.0);
+    harness.input_mut().modifiers = modifiers;
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers,
+    };
+    harness.input_mut().events.push(button(start, true));
+    harness.step();
+    for step in 1..=4 {
+        let at = start + (end - start) * (step as f32 / 4.0);
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(at));
+        harness.step();
+    }
+    harness.input_mut().events.push(button(end, false));
+    harness.step();
+    harness.input_mut().modifiers = egui::Modifiers::NONE;
+    // Apart from the next press, so the two are not taken for a double click.
+    for _ in 0..40 {
+        harness.step();
+    }
+}
+
+fn picked(harness: &Harness<'_, KetchupApp>) -> usize {
+    harness.state().selection.underlay_objects().len()
+}
+
+#[test]
+fn a_selection_window_picks_objects_of_a_drawing_inside_or_touched() {
+    let mut harness = shell_of(imported_alone_with(LABEL_AND_FLOOR));
+    let id = harness
+        .state()
+        .document
+        .current()
+        .underlays()
+        .next()
+        .unwrap()
+        .id;
+    let digest = harness.state().canonical_digest();
+    let (low, high) = (Vec3::new(20.0, -20.0, 0.0), Vec3::new(250.0, 135.0, 0.0));
+
+    // Left to right: the wall line, the axes line above it and the label lie inside; the
+    // arc runs out to x = 290, the cross axis down to y = 0 and up to 150, the floor
+    // hatch lies above.
+    drag(&mut harness, low, high, false);
+    assert_eq!(harness.state().selected_underlay(), Some(id));
+    assert_eq!(picked(&harness), 3, "{}", harness.state().digest);
+
+    // Right to left: the arc and the cross axis it touches too.
+    drag(&mut harness, high, low, false);
+    assert_eq!(picked(&harness), 5, "{}", harness.state().digest);
+
+    // Inside the hatch, right to left: the hatch it lies in; left to right: nothing, and
+    // the picks are dropped.
+    let (in_low, in_high) = (Vec3::new(130.0, 200.0, 0.0), Vec3::new(150.0, 220.0, 0.0));
+    drag(&mut harness, in_high, in_low, false);
+    assert_eq!(picked(&harness), 1, "{}", harness.state().digest);
+    let app = harness.state();
+    assert!(app.digest.contains("HATCH"), "{}", app.digest);
+    drag(&mut harness, in_low, in_high, false);
+    assert_eq!(picked(&harness), 0, "{}", harness.state().digest);
+
+    // Shift adds: the three inside, then the whole hatch.
+    drag(&mut harness, low, high, false);
+    drag(
+        &mut harness,
+        Vec3::new(90.0, 170.0, 0.0),
+        Vec3::new(190.0, 250.0, 0.0),
+        true,
+    );
+    assert_eq!(picked(&harness), 4, "{}", harness.state().digest);
+
+    // Shift takes away what is picked already: the three inside go, the hatch stays; a
+    // second Shift window brings them back.
+    drag(&mut harness, low, high, true);
+    assert_eq!(picked(&harness), 1, "{}", harness.state().digest);
+    drag(&mut harness, low, high, true);
+    assert_eq!(picked(&harness), 4, "{}", harness.state().digest);
+    assert_eq!(
+        harness.state().canonical_digest(),
+        digest,
+        "picking changes nothing"
+    );
+
+    // Delete takes all four out in one Undo step.
+    let undo = harness.state().undo_step_count();
+    harness.key_press(egui::Key::Delete);
+    harness.step();
+    assert_eq!(harness.state().undo_step_count(), undo + 1);
+    drag(&mut harness, high, low, false);
+    assert_eq!(picked(&harness), 2, "the arc and the cross axis are left");
+}

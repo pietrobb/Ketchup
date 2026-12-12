@@ -278,7 +278,11 @@ fn plan_evaluated(
     deadline: crate::program_isolation::CheckDeadline,
     cancel: &ketchup_program::CancelToken,
 ) -> Result<RuleProgramPlan, RuleProgramApplyError> {
+    // Each step after the evaluation stops when the request is given up, as the
+    // evaluation does (R1126ac P3).
+    let step = || stop_planning_if(cancel.is_cancelled());
     read_evaluated(&mut evaluated, &document.current(), files)?;
+    step()?;
     let change = match document.current_rule_program() {
         // The same program only reads its contact joints again (GRAV-1): one stored
         // before a joint knew whether it fastens is published anew, nothing else.
@@ -321,6 +325,7 @@ fn plan_evaluated(
                     .apply_batch(&CommandBatch::new(commands.clone()))
                     .map_err(SessionError::Canonical)?;
             }
+            step()?;
             let prepared = crate::rule_continuity::prepare(
                 &baseline,
                 old.reference_model().clone(),
@@ -328,15 +333,20 @@ fn plan_evaluated(
             )?;
             let document = &prepared.document;
             let old = &prepared.model;
+            step()?;
             let batch = if old.components.is_empty() && reference.components.is_empty() {
                 let batch = incremental_batch(document, old, reference)?
                     .ok_or(RuleProgramApplyError::IncrementalUnsupported)?;
+                step()?;
                 crate::rule_groups::reconcile(&document.current(), old, reference, batch)?
             } else {
                 crate::rule_components::incremental(document, old, reference)?
             };
+            step()?;
             let batch = crate::rule_support::append(document, reference, Some(old), batch)?;
+            step()?;
             let batch = crate::rule_motion::append_pose(document, reference, batch)?;
+            step()?;
             let batch =
                 crate::rule_sheets::append(document, &previous, reference, Some(old), batch)?;
             commands.extend(prepared.commands);
@@ -691,6 +701,26 @@ fn replacement_batch(
     }
     commands.extend(other_commands);
     Ok(CommandBatch::new(commands))
+}
+
+/// The code of a plan stopped between its steps, as of an evaluation stopped
+/// between its statements.
+pub(crate) const PLANNING_CANCELLED: &str = "cancelled";
+
+/// Ends a plan whose request was given up (`stopped`) before its next step.
+pub(crate) fn stop_planning_if(stopped: bool) -> Result<(), RuleProgramApplyError> {
+    if stopped {
+        return Err(planning_cancelled());
+    }
+    Ok(())
+}
+
+pub(crate) fn planning_cancelled() -> RuleProgramApplyError {
+    RuleProgramApplyError::Program {
+        code: PLANNING_CANCELLED.to_owned(),
+        message: "program planning cancelled: the request was given up".to_owned(),
+        location: None,
+    }
 }
 
 pub(crate) fn evaluate(
@@ -1057,6 +1087,93 @@ mod tests {
         assert_eq!(stopped.snapshot().canonical_digest(), empty);
     }
 
+    /// R1126ac P3 (row 6): a plan whose request was given up stops before its
+    /// next step instead of planning the whole model. A small program ends its
+    /// evaluation before the evaluation looks at the flag, so the steps after it
+    /// are what stop: a first plan (replacement) and a change of a program
+    /// already in the document (incremental), and the model batch between its
+    /// own steps.
+    #[test]
+    fn a_plan_given_up_stops_before_its_next_step() {
+        let program = |source: &str| RuleProgramSource {
+            variants: Default::default(),
+            file_name: "model.star".to_owned(),
+            source: source.to_owned(),
+            overrides: Default::default(),
+        };
+        let first = program("box(\"a\", (100, 60, 40))\n");
+        let changed = program("box(\"a\", (100, 60, 50))\n");
+        let given_up = ketchup_program::CancelToken::default();
+        given_up.cancel();
+        let code = |result: Result<RuleProgramPlan, RuleProgramApplyError>| match result {
+            Err(RuleProgramApplyError::Program { code, .. }) => code,
+            Err(other) => panic!("not stopped: {other:?}"),
+            Ok(_) => panic!("planned in full"),
+        };
+        let empty = DocumentStore::new();
+        assert_eq!(
+            code(plan_rule_program_cancellable(&empty, &first, &given_up)),
+            PLANNING_CANCELLED
+        );
+        let mut session = DocumentSession::new(SessionSettings::default());
+        session.apply_rule_program(first.clone(), false).unwrap();
+        assert_eq!(
+            code(plan_rule_program_cancellable(
+                session.document_store(),
+                &changed,
+                &given_up
+            )),
+            PLANNING_CANCELLED
+        );
+        let evaluated = evaluate(&first).unwrap();
+        let asked = std::cell::Cell::new(0);
+        let second_step = || {
+            asked.set(asked.get() + 1);
+            asked.get() > 1
+        };
+        let stopped = crate::rule_groups::plan_rule_model_batch(
+            &empty,
+            evaluated.reference_model(),
+            &second_step,
+        );
+        assert!(
+            matches!(&stopped, Err(RuleProgramApplyError::Program { code, .. }) if code == PLANNING_CANCELLED),
+            "{stopped:?}"
+        );
+        assert_eq!(asked.get(), 2);
+    }
+
+    /// R1126ac P3 (row 6): a request given up while the parts of a large
+    /// model are being planned stops at the next part, not after the whole
+    /// part batch: the plan ends as soon as `stop` first answers yes.
+    #[test]
+    fn a_plan_given_up_among_many_parts_stops_at_the_next_part() {
+        let source = RuleProgramSource {
+            variants: Default::default(),
+            file_name: "model.star".to_owned(),
+            source: "for i in range(300):\n    box(\"b%d\" % i, (10, 10, 10), at=(20 * i, 0, 0))\n"
+                .to_owned(),
+            overrides: Default::default(),
+        };
+        let evaluated = evaluate(&source).unwrap();
+        let asked = std::cell::Cell::new(0);
+        let tenth_ask = || {
+            asked.set(asked.get() + 1);
+            asked.get() >= 10
+        };
+        let stopped = crate::rule_groups::plan_rule_model_batch(
+            &DocumentStore::new(),
+            evaluated.reference_model(),
+            &tenth_ask,
+        );
+        assert!(
+            matches!(&stopped, Err(RuleProgramApplyError::Program { code, .. }) if code == PLANNING_CANCELLED),
+            "a plan of 300 parts was not stopped among its parts: {:?}",
+            stopped.map(|batch| batch.commands().len())
+        );
+        assert_eq!(asked.get(), 10, "planning went on after stop answered yes");
+    }
+
     /// The scratch build goes around the proposal gate but not its size
     /// limit: the budget check it runs answers as the gate does.
     #[test]
@@ -1073,9 +1190,12 @@ mod tests {
         };
         let evaluated = evaluate(&program).unwrap();
         let document = DocumentStore::new();
-        let batch =
-            crate::rule_groups::plan_rule_model_batch(&document, evaluated.reference_model())
-                .unwrap();
+        let batch = crate::rule_groups::plan_rule_model_batch(
+            &document,
+            evaluated.reference_model(),
+            &|| false,
+        )
+        .unwrap();
         assert!(batch.commands().len() > 1);
         document
             .validate_batch_budget(&batch, ProposalBudget::RULE_PROGRAM)

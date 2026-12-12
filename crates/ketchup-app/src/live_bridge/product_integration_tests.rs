@@ -538,7 +538,8 @@ fn verified_geometry_is_render_ready_in_same_gui_across_history_and_preserves_vi
     app.camera.zoom = 3.1;
     app.camera.pan = egui::vec2(12.0, -18.0);
     app.camera.target_z = 15.0;
-    app.view.set(ViewFlag::GridAxes, false);
+    app.view.set(ViewFlag::Grid, false);
+    app.view.set(ViewFlag::Axes, false);
     app.view.set(ViewFlag::Profiles, false);
     app.window.panes.dimensions_visible = false;
     app.window.panes.tags_visible = true;

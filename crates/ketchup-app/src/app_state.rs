@@ -192,6 +192,9 @@ pub(crate) struct HoverState {
     pub(crate) mesh_projection_cache: RefCell<Option<MeshInteractionProjection>>,
     /// The mesh bodies and triangle indices that projection and the hover's share.
     pub(crate) mesh_share: ketchup_interaction::mesh_projection::MeshShare,
+    /// The last pick under the pointer passed a mesh whose triangle index is
+    /// still being built, so it picked nothing yet (R1202ac-MESH-1300).
+    pub(crate) mesh_indexing: std::cell::Cell<bool>,
     /// The triangle indices both cached projections pick with, built off the
     /// UI thread and kept for parts an edit leaves as they were.
     pub(crate) triangle_indices: ketchup_interaction::exact_projection::TriangleIndexStore,
@@ -202,6 +205,12 @@ pub(crate) struct HoverState {
     /// Where on screen the last two Select presses were: a double click selects a whole
     /// drawing only when both were on the same spot, not two quick picks of two objects.
     pub(crate) press_points: [Option<Pos2>; 2],
+    /// The top-level object of a drawing under the pointer while Select waits for a
+    /// click: drawn faintly highlighted before it is picked (Peťo 2026-12-08, bod 4).
+    pub(crate) underlay_object: Option<(ketchup_model::underlay::UnderlayId, u32)>,
+    /// The layer whose row in Layers the pointer is over: all its objects are drawn
+    /// faintly highlighted (bod 13).
+    pub(crate) layer_row: Option<TagId>,
 }
 
 /// The window's settings: they outlive the document, so File > New keeps the
@@ -209,6 +218,15 @@ pub(crate) struct HoverState {
 /// where that list missed the theme).
 pub(crate) struct WindowSettings {
     pub(crate) theme: ThemeKind,
+    /// How much lighter (positive) or darker the drawing area is than each
+    /// theme paints it, in percent, by [`ThemeKind::index`].
+    pub(crate) background_brightness: [i8; 4],
+    /// Lines drawn, moves and grips go only along an axis (bod 7).
+    pub(crate) ortho: bool,
+    /// The lines of drawings are as wide as their real weights (bod 6), else whole pixels.
+    pub(crate) lineweights: bool,
+    /// The style new dimensions are drawn in (bod 9).
+    pub(crate) dimension: crate::app::dimension_style::DimensionSettings,
     /// How every field of the window reads a decimal number: the system's
     /// separator, read once at startup.
     pub(crate) decimal: crate::length_input::DecimalSeparator,
@@ -229,19 +247,14 @@ pub(crate) struct WindowSettings {
     /// this window only.
     pub(crate) btlx_settings: Option<crate::recent_files::user_settings::SettingsFile>,
     /// The BTLx options being kept on a worker.
-    pub(crate) btlx_saving: BtlxSaving,
-}
-
-/// The BTLx options being kept on a worker, as the settings' lock may be
-/// waited for (review 2026-11-07 r26 P3: three times on the window).
-#[derive(Default)]
-pub(crate) struct BtlxSaving {
-    pub(crate) worker: Option<std::thread::JoinHandle<std::io::Result<()>>>,
-    /// They changed while the worker kept them, so are kept again after.
-    pub(crate) again: bool,
-    /// Each key and value as last read or kept by this window, so it keeps
-    /// only what it changed (review 2026-11-08).
-    pub(crate) kept: Vec<(&'static str, String)>,
+    pub(crate) btlx_saving: crate::recent_files::user_settings::SettingsSaving,
+    /// Where the color scheme is kept between starts; `None` keeps it for
+    /// this window only.
+    pub(crate) display_settings: Option<crate::recent_files::user_settings::SettingsFile>,
+    /// The color scheme being kept on a worker.
+    pub(crate) display_saving: crate::recent_files::user_settings::SettingsSaving,
+    /// The user's linetypes offered in every document (bod 8, 11).
+    pub(crate) styles: crate::app::style_library::StyleLibrary,
 }
 
 /// Which side panes and windows are open.
@@ -261,6 +274,19 @@ pub(crate) struct Panes {
 pub(crate) struct Dock {
     /// The program page brings the selected part's lines into view again.
     pub(crate) reveal_program_lines: bool,
+    /// The Properties card of objects picked in a drawing scrolls into view.
+    pub(crate) reveal_properties: bool,
+    /// The Text card of a text picked alone in a drawing.
+    pub(crate) text_draft: Option<crate::app::underlay_text_card::TextDraft>,
+    /// A double-click on a text asked for the cursor in its letters.
+    pub(crate) focus_text: bool,
+    /// The attribute shown on the Text card of an insert picked alone; its first while none
+    /// of its own is chosen.
+    pub(crate) text_attribute: Option<u32>,
+    /// The Hatch card of a hatch picked alone in a drawing.
+    pub(crate) hatch_draft: Option<crate::app::underlay_hatch_card::HatchDraft>,
+    /// The Dimension card of a linear dimension picked alone in a drawing.
+    pub(crate) dimension_draft: Option<crate::app::underlay_dimension_card::DimensionDraft>,
 }
 
 /// The command search field: typed text, highlighted result, focus request.
@@ -496,10 +522,9 @@ pub(crate) struct RenderState {
     /// picking and painting picked objects does not work them out each frame (UI-62).
     pub(crate) underlay_object_trees:
         RefCell<BTreeMap<[u8; 32], Arc<ketchup_model::underlay::object_query::ObjectTree>>>,
-    /// The decoded images of the raster underlays, by the SHA-256 of their file; none for
-    /// one that cannot be decoded, so it is not decoded again each frame.
-    pub(crate) underlay_rasters:
-        BTreeMap<[u8; 32], Option<Arc<crate::renderer::underlay::raster::RasterImage>>>,
+    /// The images of the raster underlays, by the SHA-256 of their file, decoding or
+    /// decoded.
+    pub(crate) underlay_rasters: BTreeMap<[u8; 32], crate::app::underlay::RasterSlot>,
     /// What the viewport paints of them this frame.
     pub(crate) underlay_frame: Vec<crate::renderer::underlay::UnderlayDraw>,
     pub(crate) wgpu_target_format: Option<eframe::wgpu::TextureFormat>,
@@ -510,29 +535,39 @@ pub(crate) struct RenderState {
 /// An underlay's blob by its SHA-256 and the layer count it is decoded with.
 pub(crate) type DecodedBlobKey = ([u8; 32], usize);
 
+/// The placements of a preview: the instances moved, and those copied to a place.
+pub(crate) type Placements = (
+    BTreeMap<InstancePath, Transform>,
+    BTreeMap<InstancePath, Transform>,
+);
+
 pub(crate) type MovedPlan = (
     Arc<InstancedRenderPlan>,
-    BTreeMap<InstancePath, Transform>,
+    Placements,
     Arc<InstancedRenderPlan>,
 );
 
 impl RenderState {
-    /// `plan` with a Move/Rotate/Scale preview's instances placed. A frame
-    /// whose placements did not change (the camera turned, the pointer
-    /// rested) gets the same plan back, so the GPU keeps its upload.
+    /// `plan` with a Move/Rotate/Scale preview's instances placed and Rotate's
+    /// copies added; `plan` itself without either. A frame whose placements did not
+    /// change (the camera turned, the pointer rested) gets the same plan back, so the
+    /// GPU keeps its upload.
     pub(crate) fn moved_plan(
         &mut self,
         plan: &Arc<InstancedRenderPlan>,
-        overrides: BTreeMap<InstancePath, Transform>,
+        placements: Placements,
     ) -> Arc<InstancedRenderPlan> {
+        if placements.0.is_empty() && placements.1.is_empty() {
+            return Arc::clone(plan);
+        }
         if let Some((base, placed, moved)) = &self.moved_plan
             && Arc::ptr_eq(base, plan)
-            && *placed == overrides
+            && *placed == placements
         {
             return Arc::clone(moved);
         }
-        let moved = Arc::new(plan.with_transform_overrides(&overrides));
-        self.moved_plan = Some((Arc::clone(plan), overrides, Arc::clone(&moved)));
+        let moved = Arc::new(plan.with_transform_overrides(&placements.0, &placements.1));
+        self.moved_plan = Some((Arc::clone(plan), placements, Arc::clone(&moved)));
         moved
     }
 }

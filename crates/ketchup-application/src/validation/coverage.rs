@@ -16,6 +16,16 @@ pub(super) fn occurrence_names(occurrences: &[SceneOccurrence]) -> BTreeMap<Occu
         .collect()
 }
 
+/// Each part whose imported body its import repaired, with what was
+/// repaired: checks of its geometry rest on a body that is not exactly what
+/// its source drew (review 2026-12-02 ac P3).
+pub(super) fn repaired_parts(snapshot: &ketchup_model::document::Snapshot) -> Value {
+    ketchup_model::import::repaired_parts(snapshot)
+        .into_iter()
+        .map(|part| json!({"part": part.name, "repairs": part.repairs}))
+        .collect()
+}
+
 pub(super) fn with_nested_scope(mut report: Value, occurrences: &[SceneOccurrence]) -> Value {
     let nested = occurrences.iter().filter(|item| !item.instance_path.steps().is_empty())
         .take(super::MAX_ASSISTANT_VALIDATION_ISSUES).map(|item| json!({

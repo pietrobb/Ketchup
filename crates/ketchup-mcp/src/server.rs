@@ -7,7 +7,7 @@ use crate::{
 use serde_json::{Map, Value, json};
 use std::{
     borrow::{Borrow, BorrowMut},
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     io::{self, BufRead, Write},
     path::PathBuf,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
@@ -44,7 +44,8 @@ pub fn serve_stdio(app_executable: Option<PathBuf>) -> io::Result<()> {
 /// faster than the window works does not fill the memory with messages of up
 /// to [`MAX_LINE_BYTES`] (review 2026-11-04 r19 MCP-161). One more is refused
 /// as [`BUSY`] at once; reading never waits, so a cancellation, a ping or the
-/// end of the input is always seen (review 2026-11-06 MCP-180).
+/// end of the input is always seen (review 2026-11-06 MCP-180). Each call of
+/// a batch counts (review 2026-11-26 R1126ac P3: a batch counted as one call).
 const QUEUED_CALLS: usize = 16;
 
 /// JSON-RPC error code (implementation-defined server error) of a tool call
@@ -57,7 +58,7 @@ fn refusal(id: Value) -> Value {
         id,
         BUSY,
         &format!(
-            "Kečup is busy: {QUEUED_CALLS} tool calls already wait for their turn; send this one again once one of them is answered"
+            "Kečup is busy: at most {QUEUED_CALLS} tool calls wait for their turn, each call of a batch counted, and this one does not fit; send it again once those waiting are answered, a batch of at most {QUEUED_CALLS} calls"
         ),
     )
 }
@@ -101,9 +102,10 @@ type Turn = Box<dyn FnOnce() -> Option<Value> + Send>;
 /// The reply to a tool call refused when [`QUEUED_CALLS`] wait already.
 type Refusal = Box<dyn FnOnce() -> Value + Send>;
 
-/// Whether a queued tool call still waits for its turn: false once it was
-/// cancelled, or has started.
-type Waits = Box<dyn Fn() -> bool + Send>;
+/// Whether a queued message still waits for its turn, and how many of its tool
+/// calls do: `None` once it was cancelled or has started; a batch whose calls
+/// were all cancelled waits only for the replies to its other requests.
+type Waits = Box<dyn Fn() -> Option<usize> + Send>;
 
 /// What [`serve`] does with a message.
 enum Routed {
@@ -152,9 +154,18 @@ impl Queue {
         if state.stopped {
             return Queued::WorkerStopped;
         }
-        state.waiting.retain(|(_, waits, _)| waits());
-        let queued: usize = state.waiting.iter().map(|(_, _, bytes)| bytes).sum();
-        if state.waiting.len() >= QUEUED_CALLS || queued + bytes > QUEUED_BYTES {
+        // A batch whose calls were cancelled within it has nothing to wait for.
+        let Some(calls) = waits() else {
+            return Queued::Waits;
+        };
+        let (mut queued_calls, mut queued_bytes) = (0, 0);
+        state.waiting.retain(|(_, waits, bytes)| {
+            let still = waits();
+            queued_calls += still.unwrap_or(0);
+            queued_bytes += if still.is_some() { *bytes } else { 0 };
+            still.is_some()
+        });
+        if queued_calls + calls.max(1) > QUEUED_CALLS || queued_bytes + bytes > QUEUED_BYTES {
             return Queued::Full;
         }
         state.waiting.push_back((turn, waits, bytes));
@@ -221,7 +232,7 @@ fn route(session: &Arc<Session<Tools>>, message: Value) -> Routed {
             refused.forget(turn);
             refusal(id)
         }),
-        Box::new(move || waits.waits(turn)),
+        Box::new(move || waits.waits(turn).then_some(1)),
     )
 }
 
@@ -358,23 +369,39 @@ fn invalid(message: &Value) -> Option<Value> {
 /// together after its calls have run, as JSON-RPC asks; refused as busy, the
 /// array holds each call's refusal. A batch of notifications gets no reply.
 fn batch(parts: Vec<Routed>) -> Routed {
-    fn replies(parts: Vec<Routed>, call: impl Fn(Turn, Refusal) -> Option<Value>) -> Option<Value> {
+    enum Part {
+        Now(Option<Value>),
+        InTurn(Turn, Refusal),
+    }
+    fn replies(parts: Vec<Part>, call: impl Fn(Turn, Refusal) -> Option<Value>) -> Option<Value> {
         let replies: Vec<Value> = parts
             .into_iter()
             .filter_map(|part| match part {
-                Routed::Now(reply) => reply,
-                Routed::InTurn(turn, refused, _) => call(turn, refused),
+                Part::Now(reply) => reply,
+                Part::InTurn(turn, refused) => call(turn, refused),
             })
             .collect();
         (!replies.is_empty()).then_some(Value::Array(replies))
     }
-    if parts.iter().all(|part| matches!(part, Routed::Now(_))) {
+    let mut waits = Vec::new();
+    let parts: Vec<Part> = parts
+        .into_iter()
+        .map(|part| match part {
+            Routed::Now(reply) => Part::Now(reply),
+            Routed::InTurn(turn, refused, waiting) => {
+                waits.push(waiting);
+                Part::InTurn(turn, refused)
+            }
+        })
+        .collect();
+    if waits.is_empty() {
         return Routed::Now(replies(parts, |_, _| None));
     }
+    let answers_now = parts.iter().any(|part| matches!(part, Part::Now(Some(_))));
     // Only one of the turn and the refusal runs, and takes the parts.
     let parts = Arc::new(Mutex::new(parts));
     let refused = Arc::clone(&parts);
-    let take = |parts: &Mutex<Vec<Routed>>| {
+    let take = |parts: &Mutex<Vec<Part>>| {
         std::mem::take(&mut *parts.lock().unwrap_or_else(PoisonError::into_inner))
     };
     Routed::InTurn(
@@ -382,8 +409,13 @@ fn batch(parts: Vec<Routed>) -> Routed {
         Box::new(move || {
             replies(take(&refused), |_, refused| Some(refused())).unwrap_or(Value::Null)
         }),
-        // A call of it cancelled meanwhile is not run in its turn.
-        Box::new(|| true),
+        // Each call of it waits as one; the batch leaves the queue once all of
+        // them are cancelled, unless it has other replies to give (review
+        // 2026-11-26 R1126ac P3: a batch waited whatever became of its calls).
+        Box::new(move || {
+            let calls = waits.iter().filter_map(|waits| waits()).sum::<usize>();
+            (calls > 0 || answers_now).then_some(calls)
+        }),
     )
 }
 
@@ -442,9 +474,35 @@ struct Calls {
     next: u64,
     /// By turn: the call's request id and whether the client cancelled it.
     known: BTreeMap<u64, (String, bool)>,
+    /// The turns of [`Calls::known`] by request id, so a cancellation finds its
+    /// calls without reading all of them (review 2026-11-26 R1126ac P3: a batch
+    /// of 40 000 calls and 40 000 cancellations took 15 s on the thread that
+    /// answers pings).
+    by_id: HashMap<String, BTreeSet<u64>>,
     running: Option<u64>,
     /// Calls cancelled after they reached the window, told with the next reply.
     cancelled_after_sent: Vec<Value>,
+    /// The known calls a cancellation has looked at.
+    #[cfg(test)]
+    looked_at: usize,
+}
+
+impl Calls {
+    fn insert(&mut self, turn: u64, id: String) {
+        self.by_id.entry(id.clone()).or_default().insert(turn);
+        self.known.insert(turn, (id, false));
+    }
+
+    fn remove(&mut self, turn: u64) -> Option<(String, bool)> {
+        let call = self.known.remove(&turn)?;
+        if let Some(turns) = self.by_id.get_mut(&call.0) {
+            turns.remove(&turn);
+            if turns.is_empty() {
+                self.by_id.remove(&call.0);
+            }
+        }
+        Some(call)
+    }
 }
 
 impl<T: BorrowMut<Tools>> Session<T> {
@@ -474,13 +532,13 @@ impl<T: BorrowMut<Tools>> Session<T> {
         let mut calls = self.calls();
         let turn = calls.next;
         calls.next += 1;
-        calls.known.insert(turn, (id.to_string(), false));
+        calls.insert(turn, id.to_string());
         turn
     }
 
     /// Forgets a tool call refused before its turn.
     fn forget(&self, turn: u64) {
-        self.calls().known.remove(&turn);
+        self.calls().remove(turn);
     }
 
     /// Whether the queued call of `turn` still waits for it. One cancelled
@@ -493,7 +551,7 @@ impl<T: BorrowMut<Tools>> Session<T> {
         match calls.known.get(&turn) {
             Some((_, false)) => true,
             Some((_, true)) => {
-                calls.known.remove(&turn);
+                calls.remove(turn);
                 false
             }
             None => false,
@@ -519,7 +577,7 @@ impl<T: BorrowMut<Tools>> Session<T> {
                 .get(&turn)
                 .is_none_or(|(_, cancelled)| *cancelled)
             {
-                calls.known.remove(&turn);
+                calls.remove(turn);
                 return None;
             }
             self.cancel.clear();
@@ -528,11 +586,7 @@ impl<T: BorrowMut<Tools>> Session<T> {
         let output = BorrowMut::<Tools>::borrow_mut(&mut *tools).call(name, arguments);
         let mut calls = self.calls();
         calls.running = None;
-        if calls
-            .known
-            .remove(&turn)
-            .is_none_or(|(_, cancelled)| !cancelled)
-        {
+        if calls.remove(turn).is_none_or(|(_, cancelled)| !cancelled) {
             return Some(output);
         }
         if let Some(outcome) = cancelled_outcome(id, name, &output) {
@@ -565,11 +619,18 @@ impl<T: BorrowMut<Tools>> Session<T> {
         let mut running = false;
         let Calls {
             known,
+            by_id,
             running: now,
+            #[cfg(test)]
+            looked_at,
             ..
         } = &mut *calls;
-        for (turn, (id, cancelled)) in known.iter_mut() {
-            if *id == key {
+        for turn in by_id.get(&key).into_iter().flatten() {
+            #[cfg(test)]
+            {
+                *looked_at += 1;
+            }
+            if let Some((_, cancelled)) = known.get_mut(turn) {
                 *cancelled = true;
                 running |= *now == Some(*turn);
             }
@@ -1256,7 +1317,7 @@ mod tests {
     }
 
     fn always_waits() -> Waits {
-        Box::new(|| true)
+        Box::new(|| Some(1))
     }
 
     /// Review 2026-11-06 r23 P3: calls cancelled while waiting still took
@@ -1274,7 +1335,7 @@ mod tests {
             let (flag, message) = (Arc::clone(flag), Arc::clone(&dropped));
             let pushed = queue.push(
                 Box::new(move || Some(json!(Arc::strong_count(&message)))),
-                Box::new(move || flag.load(Ordering::Acquire)),
+                Box::new(move || flag.load(Ordering::Acquire).then_some(1)),
                 0,
             );
             assert!(matches!(pushed, Queued::Waits));
@@ -1305,12 +1366,99 @@ mod tests {
         let Routed::InTurn(_, _, waits) = route(&session, tool_call(9)) else {
             panic!("a tool call waits for its turn");
         };
-        assert!(waits());
+        assert_eq!(waits(), Some(1));
         let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
             "params": {"requestId": 9}});
         assert!(matches!(route(&session, cancel), Routed::Now(None)));
-        assert!(!waits());
+        assert_eq!(waits(), None);
         assert!(session.calls().known.is_empty());
+    }
+
+    fn cancel(id: u64) -> Value {
+        json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id}})
+    }
+
+    /// Review 2026-11-26 R1126ac P3: each cancellation read every known call,
+    /// so a batch of 40 000 calls and as many cancellations held the thread
+    /// that answers pings for 15 s. A cancellation looks only at the calls
+    /// sent under its id.
+    #[test]
+    fn a_cancellation_looks_only_at_the_calls_of_its_id() {
+        let root = tempfile::tempdir().expect("a temporary folder");
+        let session = Arc::new(Session::new(Tools::new(None, Some(root.path().to_owned()))));
+        let calls = 2_000;
+        let batch = (0..calls)
+            .map(tool_call)
+            .chain((0..calls).map(cancel))
+            .collect::<Vec<_>>();
+        let Routed::InTurn(_, _, waits) =
+            routed(Value::Array(batch), &|message| route(&session, message))
+        else {
+            panic!("a batch of tool calls waits for its turn");
+        };
+        assert_eq!(
+            session.calls().looked_at,
+            2_000,
+            "one call per cancellation"
+        );
+        assert_eq!(waits(), None, "every call of the batch was cancelled");
+        assert!(session.calls().known.is_empty());
+        assert!(session.calls().by_id.is_empty());
+    }
+
+    /// Review 2026-11-26 R1126ac P3: a batch waited as one call whatever its
+    /// size, so 16 batches held any number of calls; and it kept its place
+    /// after its calls were cancelled. Each call of it counts, and a batch
+    /// whose calls are all cancelled leaves the queue and is not answered.
+    #[test]
+    fn a_batch_waits_as_its_calls_and_leaves_when_they_are_cancelled() {
+        let root = tempfile::tempdir().expect("a temporary folder");
+        let session = Arc::new(Session::new(Tools::new(None, Some(root.path().to_owned()))));
+        let route = |message| route(&session, message);
+        let queue = Queue::default();
+        let push = |message: Value| {
+            let Routed::InTurn(turn, _, waits) = routed(message, &route) else {
+                panic!("tool calls wait for their turn");
+            };
+            queue.push(turn, waits, 0)
+        };
+        let calls = u64::try_from(QUEUED_CALLS).expect("a few");
+        let full = Value::Array((1..calls).map(tool_call).collect());
+        assert!(matches!(push(full), Queued::Waits));
+        assert!(matches!(push(tool_call(100)), Queued::Waits));
+        assert!(
+            matches!(push(tool_call(101)), Queued::Full),
+            "{QUEUED_CALLS} calls wait, {} of them in a batch",
+            QUEUED_CALLS - 1
+        );
+        for id in 1..calls {
+            assert!(matches!(route(cancel(id)), Routed::Now(None)));
+        }
+        assert!(
+            matches!(push(tool_call(102)), Queued::Waits),
+            "the cancelled batch left its places"
+        );
+        assert_eq!(
+            queue.state().waiting.len(),
+            2,
+            "the call behind the batch and the new one"
+        );
+        // A batch that cancels its own call has nothing to wait for.
+        let own = Value::Array(vec![tool_call(200), cancel(200)]);
+        assert!(matches!(push(own), Queued::Waits));
+        assert_eq!(queue.state().waiting.len(), 2);
+        // One larger than the queue is refused whole.
+        let larger = Value::Array((300..300 + calls + 1).map(tool_call).collect());
+        let Routed::InTurn(turn, refused, waits) = routed(larger, &route) else {
+            panic!("tool calls wait for their turn");
+        };
+        assert_eq!(waits(), Some(QUEUED_CALLS + 1));
+        assert!(matches!(
+            Queue::default().push(turn, waits, 0),
+            Queued::Full
+        ));
+        let refusals = refused();
+        assert_eq!(refusals.as_array().map(Vec::len), Some(QUEUED_CALLS + 1));
     }
 
     /// Review 2026-11-06 MCP-180: with [`QUEUED_CALLS`] waiting the reader
@@ -1436,19 +1584,22 @@ mod tests {
             panic!("a tool call waits for its turn");
         };
         assert_eq!(refused()["error"]["code"], json!(BUSY));
-        assert!(waits(), "refusing the first forgot the last");
+        assert!(waits().is_some(), "refusing the first forgot the last");
         assert!(ran().is_some(), "the second is answered");
-        assert!(waits(), "running the second forgot the last");
+        assert!(waits().is_some(), "running the second forgot the last");
         // A cancellation of the id stops the call still waiting.
         let cancel = json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
             "params": {"requestId": 7}});
         assert!(matches!(route(&session, cancel), Routed::Now(None)));
-        assert!(!waits());
+        assert!(waits().is_none());
         // It reaches no call sent under the id after it.
         let Routed::InTurn(again, _, waits_again) = route(&session, tool_call(7)) else {
             panic!("a tool call waits for its turn");
         };
-        assert!(waits_again(), "a call sent after the cancellation waits");
+        assert!(
+            waits_again().is_some(),
+            "a call sent after the cancellation waits"
+        );
         assert!(again().is_some(), "and is answered");
     }
 }

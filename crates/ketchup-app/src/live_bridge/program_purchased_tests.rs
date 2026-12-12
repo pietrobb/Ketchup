@@ -1036,11 +1036,41 @@ fn a_broken_step_file_is_refused_with_its_part_and_name() {
 
     // A file that is no STEP body at all names no parts.
     assert!(!reason.contains("part="), "{details}");
+}
 
-    // A folder that is not absolute is refused before anything runs.
-    let mut request = apply(WARDROBE, None, 2000.0);
-    if let Request::ApplyProgram { source_folder, .. } = &mut request {
-        *source_folder = Some("relative/folder".to_owned());
+/// A folder that is not absolute, or not on a local drive, is refused by its
+/// text before anything runs or looks at it: looking at a share sends it the
+/// user's NTLM hash (review 2026-11-26 R1126ac-SEC-1200).
+#[test]
+fn a_program_folder_off_the_local_drives_is_refused_unlooked() {
+    let (mut app, mut bridge) = setup();
+    let before = (app.live_bridge_stamp(), app.undo_step_count());
+    let mut folders = vec![
+        "relative/folder",
+        r"\\attacker.example\s",
+        r"\\?\UNC\attacker.example\s",
+    ];
+    if cfg!(windows) {
+        // A share however its separators are written (`//` is `/` on Linux).
+        folders.push("//attacker.example/s");
     }
-    assert!(bridge.execute(&mut app, request, false).is_err());
+    for folder in folders {
+        let mut request = apply(WARDROBE, None, 2000.0);
+        if let Request::ApplyProgram { source_folder, .. } = &mut request {
+            *source_folder = Some(folder.to_owned());
+        }
+        take_error_details();
+        assert_eq!(
+            bridge.execute(&mut app, request, false).unwrap_err(),
+            "invalid_params",
+            "{folder}"
+        );
+        let details = take_error_details().unwrap();
+        assert_eq!(details["target"], "source_folder", "{folder}: {details}");
+        assert!(
+            details["reason"].as_str().unwrap().contains("local drive"),
+            "{folder}: {details}"
+        );
+        assert_eq!((app.live_bridge_stamp(), app.undo_step_count()), before);
+    }
 }

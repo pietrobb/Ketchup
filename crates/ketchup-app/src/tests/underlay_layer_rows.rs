@@ -48,13 +48,9 @@ fn layers_panel_counts_each_arc_circle_and_polyline_as_one_line() {
     let rows = app
         .tag_rows()
         .into_iter()
-        .map(|(_, _, _, label)| label)
+        .map(|row| row.label)
         .collect::<Vec<_>>();
-    for row in [
-        "plan (3 lines)",
-        "plan · round (2 lines)",
-        "plan · frame (1 line)",
-    ] {
+    for row in ["plan (3 lines)", "round (2 lines)", "frame (1 line)"] {
         assert!(
             rows.iter().any(|label| label == row),
             "no {row:?} in {rows:?}"
@@ -85,8 +81,8 @@ fn layers_panel_counts_the_lines_and_texts_of_an_underlays_tags() {
     harness.run_steps(3);
     for row in [
         "house (5 lines, 1 text)",
-        "house · walls (4 lines, 1 text)",
-        "house · far (1 line)",
+        "walls (4 lines, 1 text)",
+        "far (1 line)",
     ] {
         assert!(
             harness
@@ -97,9 +93,109 @@ fn layers_panel_counts_the_lines_and_texts_of_an_underlays_tags() {
     }
     assert!(harness.query_by_label("house (0 occurrences)").is_none());
 
+    // Peťo Brieda 2026-12-08, point 13: one line per layer. The drawing's name
+    // heads its layers once, each layer below it is indented and named by itself,
+    // and what can be done with a layer waits in the menu at the end of its line.
+    let catalog = LocaleCatalog::english();
+    let named =
+        |key: &str, name: &str| catalog.format(key, &BTreeMap::from([("name", name.to_owned())]));
+    let drawing_row = harness
+        .get_by_role_and_label(Role::CheckBox, "house (5 lines, 1 text)")
+        .rect();
+    let far_row = harness
+        .get_by_role_and_label(Role::CheckBox, "far (1 line)")
+        .rect();
+    assert!(far_row.left() > drawing_row.left() + 4.0, "{far_row:?}");
+    let far_menu = harness
+        .get_by_role_and_label(Role::Button, &named("tags-actions", "house · far"))
+        .rect();
+    assert!(
+        far_row.y_range().contains(far_menu.center().y),
+        "{far_menu:?}"
+    );
+    assert!(far_menu.left() > far_row.right(), "{far_menu:?}");
+    for key in ["tags-isolate", "tags-delete", "tags-rename"] {
+        assert!(harness.query_by_label(&named(key, "house · far")).is_none());
+    }
+    harness
+        .get_by_role_and_label(Role::Button, &named("tags-actions", "house · far"))
+        .click();
+    harness.run_steps(2);
+    for key in [
+        "tags-isolate",
+        "tags-select",
+        "tags-assign-selection",
+        "tags-remove-selection",
+        "tags-rename",
+        "tags-clear",
+        "tags-delete",
+    ] {
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, &named(key, "house · far"))
+                .is_some(),
+            "{key}"
+        );
+    }
+    harness.key_press(eframe::egui::Key::Escape);
+    harness.run_steps(2);
+    assert!(
+        harness
+            .query_by_label(&named("tags-isolate", "house · far"))
+            .is_none()
+    );
+
+    // Point 13: while the pointer is over a layer's row, all objects of that layer are
+    // drawn highlighted in the drawing, and only they; the drawing's row holds all of
+    // its layers. Leaving the row takes the highlight away.
+    let preselected = |harness: &egui_kittest::Harness<'_, KetchupApp>| {
+        harness
+            .state()
+            .preselected_underlay_objects()
+            .into_iter()
+            .map(|(_, objects)| objects.len())
+            .sum::<usize>()
+    };
+    let away = |harness: &mut egui_kittest::Harness<'_, KetchupApp>| {
+        harness
+            .input_mut()
+            .events
+            .push(eframe::egui::Event::PointerMoved(eframe::egui::pos2(
+                800.0, 5.0,
+            )));
+        harness.run_steps(2);
+    };
+    away(&mut harness);
+    assert_eq!(preselected(&harness), 0);
+    for (row, objects) in [
+        ("far (1 line)", 1),
+        ("walls (4 lines, 1 text)", 5),
+        ("house (5 lines, 1 text)", 6),
+    ] {
+        harness.get_by_role_and_label(Role::CheckBox, row).hover();
+        harness.run_steps(2);
+        assert_eq!(preselected(&harness), objects, "{row}");
+    }
+    harness
+        .get_by_role_and_label(Role::CheckBox, "far (1 line)")
+        .hover();
+    harness.run_steps(2);
+    let state = harness.state();
+    let snapshot = state.document.current();
+    let underlay = snapshot.underlays().next().unwrap();
+    let lines = state.cached_underlay_lines(underlay).unwrap();
+    for (_, objects) in state.preselected_underlay_objects() {
+        for object in objects {
+            let object = &lines.objects().objects[object as usize];
+            assert_eq!(lines.objects().layer_name(object), "far");
+        }
+    }
+    away(&mut harness);
+    assert_eq!(preselected(&harness), 0, "the pointer left the rows");
+
     // The row still turns the layer off, and its count stays while it is hidden.
     harness
-        .get_by_role_and_label(Role::CheckBox, "house · far (1 line)")
+        .get_by_role_and_label(Role::CheckBox, "far (1 line)")
         .click();
     harness.run_steps(2);
     let far = harness
@@ -117,7 +213,7 @@ fn layers_panel_counts_the_lines_and_texts_of_an_underlays_tags() {
     );
     assert!(
         harness
-            .query_by_role_and_label(Role::CheckBox, "house · far (1 line)")
+            .query_by_role_and_label(Role::CheckBox, "far (1 line)")
             .is_some()
     );
 

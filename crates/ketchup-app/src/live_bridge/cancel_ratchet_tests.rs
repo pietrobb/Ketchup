@@ -53,6 +53,23 @@ const NOT_WAITED_ON: &[(&str, &str, &str)] = &[
     ),
     ("app/underlay.rs", "start_underlay_read", "no frame"),
     (
+        "app/stl_import_activity.rs",
+        "start_stl_import_review",
+        "no frame",
+    ),
+    (
+        "app/stl_import_activity.rs",
+        "start_stl_unit_review",
+        "no frame",
+    ),
+    // `import_file` of an STL, as before this flag existed; the file's size is checked
+    // against the facet limit before it is read (R1202ac-STL-1300), which bounds the wait.
+    (
+        "app/stl_import_activity.rs",
+        "review_stl_source",
+        "size-bounded",
+    ),
+    (
         "app/underlay_export.rs",
         "export_selected_underlay",
         "no frame",

@@ -6,15 +6,21 @@ pub(crate) mod annotations_view;
 #[cfg(test)]
 #[path = "app/annotations_view_tests.rs"]
 mod annotations_view_tests;
+pub(crate) mod blank_drawing;
+#[cfg(test)]
+#[path = "app/blank_drawing_tests.rs"]
+mod blank_drawing_tests;
 pub(crate) mod btlx_settings;
 mod cad_program;
 mod cam_export;
 mod commands;
 pub(crate) mod connect_ai;
+pub(crate) mod dimension_style;
 pub(crate) mod dimensions_ui;
 #[cfg(test)]
 #[path = "app/dimensions_ui_tests.rs"]
 mod dimensions_ui_tests;
+pub(crate) mod display_settings;
 pub(crate) mod dock;
 mod dock_fold;
 #[cfg(test)]
@@ -47,6 +53,7 @@ mod file_menu;
 #[path = "app/hidden_selection_tests.rs"]
 mod hidden_selection_tests;
 pub(crate) mod hole;
+mod hover_readout;
 #[cfg(test)]
 #[path = "app/icon_button_tests.rs"]
 mod icon_button_tests;
@@ -59,6 +66,10 @@ pub(crate) mod joints_ui;
 #[cfg(test)]
 #[path = "app/joints_ui_tests.rs"]
 mod joints_ui_tests;
+pub(crate) mod lineweights;
+#[cfg(test)]
+#[path = "app/lineweights_tests.rs"]
+mod lineweights_tests;
 mod local_outliner;
 pub(crate) mod local_time;
 pub(crate) mod measure_axis;
@@ -66,11 +77,20 @@ pub(crate) mod mesh_export_activity;
 pub(crate) mod mesh_overlay;
 mod mirror;
 pub(crate) mod occurrence_overlay;
+mod opening_view;
+pub(crate) mod ortho;
+#[cfg(test)]
+#[path = "app/ortho_tests.rs"]
+mod ortho_tests;
 mod outliner;
 pub(crate) mod overlay_edges;
 mod patterns;
 pub(crate) mod presentation_dialog;
 pub(crate) mod presentation_export;
+pub(crate) mod print_window;
+#[cfg(test)]
+#[path = "app/print_window_tests.rs"]
+mod print_window_tests;
 #[cfg(test)]
 #[path = "app/production_export_tests.rs"]
 mod production_export_tests;
@@ -119,6 +139,7 @@ pub(crate) mod stl_import_activity;
 mod stl_import_activity_tests;
 mod storey_table;
 mod structure;
+pub(crate) mod style_library;
 #[cfg(test)]
 #[path = "app/tag_toggle_tests.rs"]
 mod tag_toggle_tests;
@@ -133,17 +154,85 @@ mod thread_display;
 #[path = "app/thread_display_tests.rs"]
 mod thread_display_tests;
 pub(crate) mod tool_gesture;
+mod tool_rail;
 mod transform;
 pub(crate) mod underlay;
+mod underlay_angular_dimension_tool;
+#[cfg(test)]
+#[path = "app/underlay_angular_dimension_tool_tests.rs"]
+mod underlay_angular_dimension_tool_tests;
+mod underlay_brush;
+#[cfg(test)]
+#[path = "app/underlay_brush_tests.rs"]
+mod underlay_brush_tests;
+pub(crate) mod underlay_dimension_card;
+#[cfg(test)]
+#[path = "app/underlay_dimension_card_tests.rs"]
+mod underlay_dimension_card_tests;
+mod underlay_dimension_tool;
+#[cfg(test)]
+#[path = "app/underlay_dimension_tool_tests.rs"]
+mod underlay_dimension_tool_tests;
 pub(crate) mod underlay_draw;
 pub(crate) mod underlay_edit;
 #[cfg(test)]
 #[path = "app/underlay_edit_tests.rs"]
 mod underlay_edit_tests;
+mod underlay_elevation_mark_tool;
+#[cfg(test)]
+#[path = "app/underlay_elevation_mark_tool_tests.rs"]
+mod underlay_elevation_mark_tool_tests;
 pub(crate) mod underlay_export;
 pub(crate) mod underlay_extrude;
 pub(crate) mod underlay_fit_tool;
+pub(crate) mod underlay_grips;
+#[cfg(test)]
+#[path = "app/underlay_grips_tests.rs"]
+mod underlay_grips_tests;
+mod underlay_groups;
+#[cfg(test)]
+#[path = "app/underlay_groups_tests.rs"]
+mod underlay_groups_tests;
+pub(crate) mod underlay_hatch_card;
+#[cfg(test)]
+#[path = "app/underlay_hatch_card_tests.rs"]
+mod underlay_hatch_card_tests;
+mod underlay_hatch_editor;
+#[cfg(test)]
+#[path = "app/underlay_hatch_editor_tests.rs"]
+mod underlay_hatch_editor_tests;
+#[cfg(test)]
+#[path = "app/underlay_hatch_grips_tests.rs"]
+mod underlay_hatch_grips_tests;
+mod underlay_hatch_tool;
+#[cfg(test)]
+#[path = "app/underlay_hatch_tool_tests.rs"]
+mod underlay_hatch_tool_tests;
+mod underlay_leader_tool;
+#[cfg(test)]
+#[path = "app/underlay_leader_tool_tests.rs"]
+mod underlay_leader_tool_tests;
 mod underlay_line_tool;
+pub(crate) mod underlay_linetypes;
+#[cfg(test)]
+#[path = "app/underlay_linetypes_tests.rs"]
+mod underlay_linetypes_tests;
+mod underlay_preselect;
+#[cfg(test)]
+#[path = "app/underlay_preselect_tests.rs"]
+mod underlay_preselect_tests;
+mod underlay_properties;
+#[cfg(test)]
+#[path = "app/underlay_properties_tests.rs"]
+mod underlay_properties_tests;
+mod underlay_quick_dimension_tool;
+#[cfg(test)]
+#[path = "app/underlay_quick_dimension_tool_tests.rs"]
+mod underlay_quick_dimension_tool_tests;
+mod underlay_radial_dimension_tool;
+#[cfg(test)]
+#[path = "app/underlay_radial_dimension_tool_tests.rs"]
+mod underlay_radial_dimension_tool_tests;
 pub(crate) mod underlay_snapping;
 #[cfg(test)]
 #[path = "app/underlay_snapping_tests.rs"]
@@ -151,11 +240,24 @@ mod underlay_snapping_tests;
 #[cfg(test)]
 #[path = "app/underlay_tests.rs"]
 mod underlay_tests;
+pub(crate) mod underlay_text_card;
+#[cfg(test)]
+#[path = "app/underlay_text_card_tests.rs"]
+mod underlay_text_card_tests;
 pub(crate) mod underlay_transform;
 #[cfg(test)]
 #[path = "app/underlay_transform_tests.rs"]
 mod underlay_transform_tests;
 mod underlay_view;
+mod underlay_weights;
+#[cfg(test)]
+#[path = "app/underlay_weights_tests.rs"]
+mod underlay_weights_tests;
+#[cfg(test)]
+#[path = "app/underlay_window_tests.rs"]
+mod underlay_window_tests;
+mod view_context_menu;
+mod view_drag;
 mod viewer_export;
 mod viewer_export_activity;
 pub(crate) mod viewer_settings;

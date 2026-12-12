@@ -15,6 +15,30 @@ pub(super) struct OrderedText {
     pub(super) layer: String,
     pub(super) style: EntityStyle,
     pub(super) text: UnderlayText,
+    /// Of an ATTRIB of an INSERT, which of the insert's ATTRIBs it is, from 0: it is the
+    /// text of its own object, placed by the insert (capability review 1496).
+    pub(super) attribute: Option<u32>,
+}
+
+impl OrderedText {
+    /// This text as the `attribute`-th ATTRIB of an insert on `insert_layer`, styled by
+    /// its own record; one on layer 0 is drawn on the insert's layer.
+    pub(super) fn of_insert(
+        mut self,
+        insert_layer: &str,
+        style: EntityStyle,
+        attribute: u32,
+    ) -> Self {
+        if self.layer == "0" {
+            insert_layer.clone_into(&mut self.layer);
+        }
+        // Its font is its own text style's.
+        let font = self.style.font.take();
+        self.style = style;
+        self.style.font = font;
+        self.attribute = Some(attribute);
+        self
+    }
 }
 
 /// The text of a TEXT, ATTRIB, ATTDEF or MTEXT record. `None`, counted, for an attribute
@@ -28,12 +52,17 @@ pub(super) fn parse_text(
     if kind == "MTEXT" {
         return parse_mtext(record, units, diagnostics).map(Some);
     }
+    let attribute = kind != "TEXT";
+    let (record, embedded) = if attribute {
+        attribute_parts(record)
+    } else {
+        (record, None)
+    };
     let layer = parse_layer(record)?;
     // Its points are in its own coordinates: seen from below (-Z, as Mirror leaves it)
     // its X is the world's -X (review 2026-10-24 UL-22).
     let mirrored = ensure_planar_ocs(record)?;
     let flip = |[x, y]: [f64; 2]| if mirrored { [0.0 - x, y] } else { [x, y] };
-    let attribute = kind != "TEXT";
     // An attribute's vertical alignment is group 74; its group 73 is a field length.
     let vertical_code = if attribute { 74 } else { 73 };
     let mut accepted = vec![
@@ -57,6 +86,14 @@ pub(super) fn parse_text(
             diagnostics.add(ImportDiagnosticSeverity::Info, code, tag, 1)?;
             return Ok(None);
         }
+    }
+    if let Some(embedded) = embedded {
+        // Its lines are that MTEXT's, on the attribute's layer in its text style.
+        let own = (record.iter())
+            .filter(|pair| matches!(pair.code, 7 | 8))
+            .filter(|pair| !embedded.iter().any(|other| other.code == pair.code));
+        let mtext = embedded.iter().chain(own).copied().collect::<Vec<_>>();
+        return parse_mtext(&mtext, units, diagnostics).map(Some);
     }
     let scale = units.millimetres_per_unit();
     let raw = parse_optional_text(record, 1)?.ok_or(DxfImportError::MalformedPairs)?;
@@ -106,19 +143,46 @@ pub(super) fn parse_text(
             1,
         )?;
     }
-    if parse_optional_number(record, 51)?.is_some_and(|angle| angle != 0.0) {
-        diagnostics.add(
-            ImportDiagnosticSeverity::Warning,
-            "dxf.text-oblique-ignored",
-            Some(kind.to_owned()),
-            1,
-        )?;
-    }
+    // Its oblique angle slants its letters: it is drawn italic (capability review 1488); one
+    // of 0 keeps it upright in a slanted style (1489).
+    let slanted = parse_optional_number(record, 51)?.map(|angle| angle != 0.0);
     Ok(Some(OrderedText {
         layer,
-        style: EntityStyle::of_text(text_font(record, &[])?),
+        style: EntityStyle::of_text(text_font(record, &[], slanted)?),
         text,
+        attribute: None,
     }))
+}
+
+/// The groups of an ATTRIB or ATTDEF and, of one of many lines (AutoCAD 2018 on), the
+/// MTEXT it writes its text in again after group 101.
+pub(super) fn attribute_parts<'r, 'a>(
+    record: &'r [DxfPair<'a>],
+) -> (&'r [DxfPair<'a>], Option<&'r [DxfPair<'a>]>) {
+    match record.iter().position(|pair| pair.code == 101) {
+        Some(at) => (&record[..at], Some(&record[at + 1..])),
+        None => (record, None),
+    }
+}
+
+/// An ATTRIB's own groups (see [`attribute_parts`]) have one tag that is a name and one value.
+pub(super) fn validate_insert_attribute(record: &[DxfPair<'_>]) -> Result<(), DxfImportError> {
+    let mut tags = record.iter().filter(|pair| pair.code == 2);
+    let tag = unicode_escapes(tags.next().ok_or(DxfImportError::MalformedPairs)?.value);
+    if tags.next().is_some()
+        || tag.is_empty()
+        || tag.chars().count() > MAX_DXF_NAME_CHARS
+        || tag.chars().any(char::is_control)
+    {
+        return Err(DxfImportError::MalformedPairs);
+    }
+    let mut values = record.iter().filter(|pair| pair.code == 1);
+    values.next().ok_or(DxfImportError::MalformedPairs)?;
+    if values.next().is_some() {
+        return Err(DxfImportError::MalformedPairs);
+    }
+    parse_optional_layer(record)?;
+    Ok(())
 }
 
 fn parse_mtext(
@@ -147,7 +211,11 @@ fn parse_mtext(
         .collect::<String>();
     report_field("MTEXT", &raw, diagnostics)?;
     let mut fonts = Vec::new();
-    let plain = special_characters(&mtext_plain(&raw, &mut fonts), diagnostics.code_page);
+    let mut slanted = None;
+    let plain = special_characters(
+        &mtext_plain(&raw, &mut fonts, &mut slanted),
+        diagnostics.code_page,
+    );
     let scale = units.millimetres_per_unit();
     let height_mm = positive(scale_coordinate(parse_required_number(record, 40)?, scale)?)?;
     let mut text = UnderlayText::new(plain, parse_xy(record, 10, 20, scale)?, height_mm);
@@ -168,6 +236,22 @@ fn parse_mtext(
     text.line_pitch_mm = height_mm
         * LINE_PITCH_PER_HEIGHT
         * positive(parse_optional_number(record, 44)?.unwrap_or(1.0))?;
+    // Its one line keeps the width its drawing measured in its own font (group 42), so
+    // the pieces Revit cuts a word into at an accented letter, each placed after the one
+    // before, meet as in the drawing: „TEPELN“, „Á“ and „ IZOL“ were drawn apart in a
+    // narrower font (Peťo Brieda 2026-12-08). An actual height (group 43) under two lines
+    // says a wrapping box did not break it.
+    let one_line = !text.text.contains('\n')
+        && (text.wrap_width_mm == 0.0
+            || parse_optional_number(record, 43)?
+                .is_some_and(|actual| actual * scale < text.height_mm + text.line_pitch_mm));
+    match parse_optional_number(record, 42)? {
+        Some(measured) if one_line && measured > 0.0 => {
+            text.fit = TextFit::Width(scale_coordinate(measured, scale)?);
+            text.wrap_width_mm = 0.0;
+        }
+        _ => {}
+    }
     let attachment = parse_optional_i64(record, 71)?.unwrap_or(1);
     if (1..=9).contains(&attachment) {
         let index = usize::try_from(attachment - 1)
@@ -193,8 +277,9 @@ fn parse_mtext(
     report_style("MTEXT", record, &fonts, diagnostics)?;
     Ok(OrderedText {
         layer,
-        style: EntityStyle::of_text(text_font(record, &fonts)?),
+        style: EntityStyle::of_text(text_font(record, &fonts, slanted)?),
         text,
+        attribute: None,
     })
 }
 
@@ -269,15 +354,17 @@ fn unsupported_justification(
 
 /// The font a text's record names: its text style, STANDARD where it names none, and the
 /// fonts it switches to (R1124og-DXF-902: a text set in another font in a revision was
-/// taken as unchanged).
+/// taken as unchanged), and whether it slants its letters, where it says.
 fn text_font(
     record: &[DxfPair<'_>],
     fonts: &[String],
+    slanted: Option<bool>,
 ) -> Result<super::style::TextFont, DxfImportError> {
     Ok(super::style::TextFont {
         style: parse_optional_string(record, 7)?
             .map_or_else(|| "STANDARD".to_owned(), |style| style.to_ascii_uppercase()),
         switched: fonts.to_vec(),
+        slanted,
     })
 }
 
@@ -331,8 +418,13 @@ fn positive(value: f64) -> Result<f64, DxfImportError> {
 /// The text of an MTEXT without its formatting codes: `\P` breaks a line, a stacked
 /// fraction `\S1^2;` reads `1/2`, `\U+00B0` is its character, and font, height, color,
 /// width, spacing and underline codes and `{}` groups are taken out. The fonts it
-/// switches to are added to `fonts`.
-fn mtext_plain(raw: &str, fonts: &mut Vec<String>) -> String {
+/// switches to are added to `fonts`; `slanted` is set where it says how its letters slant
+/// (`\Q`): true for an angle other than 0.
+pub(super) fn mtext_plain(
+    raw: &str,
+    fonts: &mut Vec<String>,
+    slanted: &mut Option<bool>,
+) -> String {
     let mut plain = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
     let parameter = |chars: &mut std::iter::Peekable<std::str::Chars<'_>>| {
@@ -372,13 +464,28 @@ fn mtext_plain(raw: &str, fonts: &mut Vec<String>) -> String {
                     plain.push(character);
                 }
                 Some('F' | 'f') => {
+                    // `\fArial|b1|i0|c238|p34;`: its family, then whether bold and italic.
                     let font = parameter(&mut chars);
-                    let name = font.split('|').next().unwrap_or_default().to_owned();
+                    let mut flags = font.split('|');
+                    let mut name = flags.next().unwrap_or_default().to_owned();
+                    let flags = flags.collect::<Vec<_>>();
+                    if !name.is_empty() {
+                        for (flag, word) in [("b1", " Bold"), ("i1", " Italic")] {
+                            if flags.contains(&flag) {
+                                name.push_str(word);
+                            }
+                        }
+                    }
                     if !name.is_empty() && !fonts.contains(&name) {
                         fonts.push(name);
                     }
                 }
-                Some('A' | 'C' | 'c' | 'H' | 'h' | 'Q' | 'q' | 'T' | 't' | 'W' | 'w' | 'p') => {
+                Some('Q' | 'q') => {
+                    let angle = parameter(&mut chars);
+                    let leans = angle.trim().parse::<f64>().is_ok_and(|angle| angle != 0.0);
+                    *slanted = Some(slanted.unwrap_or(false) || leans);
+                }
+                Some('A' | 'C' | 'c' | 'H' | 'h' | 'T' | 't' | 'W' | 'w' | 'p') => {
                     parameter(&mut chars);
                 }
                 Some(_) | None => {}
@@ -466,7 +573,7 @@ pub(super) fn unicode_escapes(raw: &str) -> std::borrow::Cow<'_, str> {
 /// character nnn of the drawing's `code_page` (a number it has no single character for,
 /// the Unicode character of that number); the underline and overline switches `%%u` and
 /// `%%o` are taken out.
-fn special_characters(raw: &str, code_page: CodePage) -> String {
+pub(super) fn special_characters(raw: &str, code_page: CodePage) -> String {
     if !raw.contains("%%") {
         return raw.to_owned();
     }
@@ -569,6 +676,8 @@ pub(super) fn place_texts(
                     line_pitch_mm: text.line_pitch_mm * height,
                     ..text.clone()
                 },
+                // An attribute placed with a block is its insert's, which the block placed.
+                attribute: None,
             })
         })
         .collect()

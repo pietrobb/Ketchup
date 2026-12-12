@@ -56,6 +56,7 @@ fn kit() -> ProgramModel {
                 part_index: Some(u32::try_from(index).unwrap()),
                 evidence: evidence([[-20.0, -20.0, -10.0], [20.0, 20.0, 10.0]]),
                 placement: Some(placement),
+                repairs: Vec::new(),
             },
         );
     }
@@ -151,6 +152,61 @@ fn one_part_of_a_file_twice_or_a_whole_file_is_no_assembly_contact() {
     assert!(!same_assembly_placement(&model.parts[0], &model.parts[1]));
 }
 
+/// Review 2026-11-26 R1126ac P3: two `part=` names that take the same part of
+/// the file (its product and its placement) gave a contact warning, and the
+/// hardware list counted the one part twice. It is a collision, counted once.
+#[test]
+fn one_part_of_a_file_placed_twice_in_one_place_collides_and_counts_once() {
+    let mut model = kit();
+    let pieces = |model: &ProgramModel| {
+        let bom = crate::bom::bom(model);
+        let row = bom
+            .hardware
+            .iter()
+            .find(|row| row.parts.iter().any(|part| part == "plate"))
+            .unwrap();
+        (row.count, row.parts.len())
+    };
+    let (count, listed) = pieces(&model);
+    let mut twin = model.part("plate").unwrap().clone();
+    twin.name = "twin".to_owned();
+    if let ProgramPartBody::Imported(import) = &mut twin.body {
+        import.part = Some("Plate placement 1".to_owned());
+    }
+    model.parts.push(twin);
+    assert!(same_part_twice(
+        model.part("plate").unwrap(),
+        model.part("twin").unwrap()
+    ));
+    assert!(!same_part_twice(
+        model.part("plate").unwrap(),
+        model.part("loose").unwrap()
+    ));
+
+    let issues = validate_with(&model, &overlapping(&model));
+    assert!(
+        pairs(&issues, "collision").contains(&vec!["plate", "twin"]),
+        "{issues:#?}"
+    );
+    assert!(
+        !pairs(&issues, PURCHASED_ASSEMBLY_CONTACT).contains(&vec!["plate", "twin"]),
+        "{issues:#?}"
+    );
+    let twice = issues
+        .iter()
+        .find(|issue| issue.kind == "collision" && issue.parts.contains(&"twin".to_owned()))
+        .unwrap();
+    assert_eq!(twice.severity, crate::Severity::Error);
+    assert!(
+        twice
+            .message
+            .contains("same part of \"kit.step\" placed twice"),
+        "{}",
+        twice.message
+    );
+    assert_eq!(pieces(&model), (count, listed + 1));
+}
+
 /// A beam on two posts with a steel block 100 x 80 x 100 mm on it, 200 mm
 /// along, read from a STEP file (review 2026-11-24 R1124og-STEP-902/904).
 const BLOCK_ON_BEAM: &str = "load_path(only = ['frame'])\n\
@@ -202,6 +258,83 @@ fn a_bought_part_not_read_yet_is_unchecked_not_weightless_or_floating() {
     );
 }
 
+/// Review 2026-11-26 R1126ac P3: `CON.step` and `COM1.step` passed the check
+/// of a program's file, though Windows opens a device for them.
+#[test]
+fn a_windows_device_name_is_no_file_of_the_program() {
+    for file in [
+        "CON.step",
+        "com1.step",
+        "parts/NUL.step",
+        "Lpt9.stp",
+        "aux",
+        "COM¹.step",
+    ] {
+        let error = check_inside_program_folder("p", file)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("names a device of Windows"),
+            "{file}: {error}"
+        );
+    }
+    for file in [
+        "console.step",
+        "com10.step",
+        "parts/conveyor.step",
+        "CON/x.step",
+    ] {
+        let result = check_inside_program_folder("p", file);
+        assert_eq!(
+            result.is_ok(),
+            !file.starts_with("CON/"),
+            "{file}: {result:?}"
+        );
+    }
+}
+
+/// A bracket read from a STEP file on the beam, a member of the load path,
+/// and a cap 100 mm over the beam that the bracket may hold.
+const BRACKET_ON_BEAM: &str = "load_path(only = ['frame'])\n\
+    box('post a', (100, 80, 1000), material = 'C24', grounded = True)\n\
+    box('post b', (100, 80, 1000), at = (2900, 0, 0), material = 'C24', grounded = True)\n\
+    box('beam', (3000, 80, 200), at = (0, 0, 1000), material = 'C24', tags = ['frame'])\n\
+    imported('bracket', 'bracket.step', at = (1500, 0, 1200), tags = ['frame'])\n\
+    box('cap', (100, 80, 50), at = (1500, 0, 1300))\n";
+
+/// Review 2026-11-26 R1126ac P3: the cap on the unread bracket was said to
+/// float, and the bracket as a member was not carried (an error, exit 1) for
+/// being "not a straight extrusion". Neither is known until the file is read:
+/// the check is not verified, exit 3.
+#[test]
+fn a_part_on_or_a_member_of_a_bought_part_not_read_yet_is_unverified_not_wrong() {
+    let (_, report) = crate::run("bracket.star", BRACKET_ON_BEAM, &BTreeMap::new())
+        .unwrap_or_else(|error| panic!("{error}"));
+    let found = |kind: &str, part: &str| {
+        (report.issues.iter()).find(|issue| issue.kind == kind && issue.parts == [part])
+    };
+    assert!(
+        found("floating_part", "cap").is_none(),
+        "{:#?}",
+        report.issues
+    );
+    assert!(
+        found("member_not_carried", "bracket").is_none(),
+        "{:#?}",
+        report.issues
+    );
+    assert!(
+        !(report.issues.iter())
+            .any(|issue| issue.kind == "member_not_carried"
+                && issue.severity == crate::Severity::Error),
+        "{:#?}",
+        report.issues
+    );
+    let text = serde_json::to_string(&report).unwrap();
+    assert!(!text.contains("not a straight extrusion"), "{text}");
+    assert_eq!(report.exit_code(), 3, "{:#?}", report.issues);
+}
+
 /// A hinge read from a STEP file, set into a door and joined to it
 /// (review 2026-11-24 R1124og-STEP-902: before its file is read it was a
 /// point, `boxes_only` against the door, and the check passed with exit 0).
@@ -250,6 +383,7 @@ fn a_bought_part_not_read_yet_has_its_contacts_and_collisions_unchecked() {
             part_index: None,
             evidence: evidence([[-20.0, -20.0, -5.0], [20.0, 20.0, 5.0]]),
             placement: None,
+            repairs: Vec::new(),
         },
     );
     let issues = crate::validate::validate(&model);
@@ -280,6 +414,7 @@ fn a_bought_part_weighs_its_own_volume_not_its_box() {
                 ..evidence([[0.0; 3], [100.0, 80.0, 100.0]])
             },
             placement: None,
+            repairs: Vec::new(),
         },
     );
     // The statics finds no face of a read body to stand on and says so with

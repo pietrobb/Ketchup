@@ -60,7 +60,9 @@ fn icon_glyphs() -> Vec<(String, String)> {
 fn every_icon_button_glyph_exists_in_the_ui_font() {
     let harness = harness();
     let glyphs = icon_glyphs();
-    assert!(glyphs.len() >= 20, "{glyphs:?}");
+    // The scan finds the calls: a layer's actions left its row for a menu (Peťo Brieda
+    // 2026-12-08), so fewer than the 20 of before.
+    assert!(glyphs.len() >= 12, "{glyphs:?}");
     let font = egui::FontId::proportional(14.0);
     let missing: Vec<_> = glyphs
         .iter()

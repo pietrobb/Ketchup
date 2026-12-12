@@ -321,6 +321,7 @@ impl KetchupApp {
         ];
         // A client hears of every file the window asks about at once, not one per request.
         let mut awaiting = None;
+        let asks = self.client_replace_asks_mark();
         for ((path, existing), operation) in replaced.into_iter().zip(consent.overwrite_operations)
         {
             if existing.is_some() {
@@ -337,7 +338,11 @@ impl KetchupApp {
                     Err(error) if error.code() == AWAITING_USER => {
                         awaiting.get_or_insert(error);
                     }
-                    result => result?,
+                    Err(declined) => {
+                        self.withdraw_client_replace_asks(asks);
+                        return Err(declined.into());
+                    }
+                    Ok(()) => {}
                 }
             }
         }

@@ -84,6 +84,17 @@ fn worktop_with_pocket(
     degrees: f64,
     pocket: [[f64; 2]; 2],
 ) -> DocumentStore {
+    worktop_of(transform, degrees, pocket, "18", "Worktop")
+}
+
+/// The worktop `thickness_mm` thick, its definition named `name`.
+fn worktop_of(
+    transform: impl Fn(f64) -> Transform,
+    degrees: f64,
+    pocket: [[f64; 2]; 2],
+    thickness_mm: &str,
+    name: &str,
+) -> DocumentStore {
     let profile = |id, name: &str, segments: Vec<ProfileSegment>| CanonicalCommand::CreateFeature {
         id,
         definition_id: GRAPH_DEFINITION,
@@ -118,7 +129,7 @@ fn worktop_with_pocket(
         .apply_batch(&CommandBatch::new(vec![
             CanonicalCommand::CreateDefinition {
                 id: GRAPH_DEFINITION,
-                name: "Worktop".to_owned(),
+                name: name.to_owned(),
             },
             profile(
                 GRAPH_BASE_PROFILE,
@@ -142,7 +153,7 @@ fn worktop_with_pocket(
                 name: "18 mm worktop".to_owned(),
                 kind: FeatureKind::extrusion(
                     GRAPH_BASE_PROFILE,
-                    Dimension::from_decimal("18").unwrap(),
+                    Dimension::from_decimal(thickness_mm).unwrap(),
                 ),
             },
             profile(
@@ -412,6 +423,57 @@ fn a_pocket_drawn_past_the_edge_is_cut_only_on_the_part() {
     assert_eq!(pocket.1.as_deref(), Some("5mm"));
 }
 
+/// Review R1202ac §4: a pocket drawn round the worktop's R50 corner is cut
+/// only to the rounding; clipped to the plan rectangle, it ran on into the
+/// corner the rounding takes away.
+#[test]
+fn a_pocket_drawn_round_a_rounded_corner_ends_at_the_rounding() {
+    let (snapshot, projection) = exact_graph_document_fabrication_projection(
+        worktop_with_pocket(upright, 0.0, [[560.0, 300.0], [620.0, 420.0]]),
+        "shaper-corner-pocket-result",
+        POCKET_CUT,
+    );
+    let export = projection.shaper_origin_svgs(&snapshot).unwrap();
+    assert!(export.not_cut.is_empty(), "{:?}", export.not_cut);
+    let top = std::str::from_utf8(&export.files[0].svg).unwrap();
+    let pocket = shapes(top)
+        .into_iter()
+        .find(|(kind, _, _)| kind == "pocket")
+        .unwrap_or_else(|| panic!("no pocket in {top}"));
+    assert_eq!(pocket.1.as_deref(), Some("5mm"));
+    // Seen from above (y down from the top edge at 400 mm), the rounding
+    // leaves the pocket's corner at x 560 at 400 - (350 + sqrt(50² - 10²)).
+    let top_edge = 400.0 - (350.0 + (50.0_f64 * 50.0 - 10.0 * 10.0).sqrt());
+    let [x0, y0, x1, y1] = pocket.2;
+    assert!(
+        (x0 - 560.0).abs() < 1e-3 && (x1 - 600.0).abs() < 1e-3 && (y1 - 100.0).abs() < 1e-3,
+        "{pocket:?}"
+    );
+    assert!((y0 - top_edge).abs() < 1e-3, "{pocket:?} {top}");
+}
+
+/// Review R1202ac §4: Origin cuts an opening only with a bit narrower than
+/// it, and which bit Origin holds is not known here, so the report names each
+/// part's narrowest opening: a 2.5 mm slot needs a bit under 2.5 mm.
+#[test]
+fn a_part_s_narrowest_opening_is_named_in_the_report() {
+    let (snapshot, projection) = exact_graph_document_fabrication_projection(
+        worktop_with_pocket(upright, 0.0, [[400.0, 50.0], [402.5, 100.0]]),
+        "shaper-slot-pocket-result",
+        POCKET_CUT,
+    );
+    let report = projection.shaper_origin_svgs(&snapshot).unwrap().report();
+    assert!(report.contains("; narrowest opening 2.5 mm\n"), "{report}");
+    // The 20 mm tap hole is narrower than the sink and the 100 x 50 pocket.
+    let (snapshot, projection) = exact_graph_document_fabrication_projection(
+        worktop_document(upright),
+        "shaper-worktop-opening-result",
+        POCKET_CUT,
+    );
+    let report = projection.shaper_origin_svgs(&snapshot).unwrap().report();
+    assert!(report.contains("; narrowest opening 20 mm\n"), "{report}");
+}
+
 /// The face turned up in the model is face A: a worktop placed upside down
 /// has its pocket in the face turned down, which face B holds, seen from
 /// below, with the outline as a guide to line the part up.
@@ -475,9 +537,25 @@ fn a_cut_into_the_end_of_a_member_is_named_as_left_to_other_means() {
     assert_eq!(export.files.len(), 1);
     let svg = std::str::from_utf8(&export.files[0].svg).unwrap();
     assert_eq!(shapes(svg).len(), 1, "only the outline: {svg}");
-    assert_eq!(export.losses.len(), 1, "{:?}", export.losses);
-    assert_eq!(export.losses[0].part, "Timber with rectangular profile cut");
-    assert_eq!(export.losses[0].element, ShopElement::CutNotFromAFace);
+    // The 50 mm deep outline is also deeper than Origin reaches (R1202ac §4).
+    let elements = export
+        .losses
+        .iter()
+        .map(|loss| (loss.part.as_str(), loss.element.clone()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        elements,
+        [
+            (
+                "Timber with rectangular profile cut",
+                ShopElement::CutNotFromAFace
+            ),
+            (
+                "Timber with rectangular profile cut",
+                ShopElement::CutDeeperThanOriginReaches
+            )
+        ]
+    );
     let report = export.report();
     assert!(
         report.contains(
@@ -485,6 +563,70 @@ fn a_cut_into_the_end_of_a_member_is_named_as_left_to_other_means() {
              through a face of the part: Origin stands on a face"
         ),
         "{report}"
+    );
+}
+
+/// R1202ac §4: a 50 mm board gave `shaper:cutDepth="50mm"` without a word, though
+/// Origin cuts at most 43 mm deep. The SVG keeps the model's depths; the report names
+/// each cut deeper than Origin reaches.
+#[test]
+fn a_cut_deeper_than_origin_reaches_is_named_in_the_report() {
+    let (snapshot, projection) = exact_graph_document_fabrication_projection(
+        worktop_of(
+            upright,
+            0.0,
+            [[400.0, 50.0], [500.0, 100.0]],
+            "50",
+            "Worktop",
+        ),
+        "shaper-thick-worktop-result",
+        POCKET_CUT,
+    );
+    let export = projection.shaper_origin_svgs(&snapshot).unwrap();
+    let svg = std::str::from_utf8(&export.files[0].svg).unwrap();
+    let outline = shape(&shapes(svg), "outside", [0.0, 0.0, 600.0, 400.0]).clone();
+    assert_eq!(outline.1.as_deref(), Some("50mm"));
+    let deep = export
+        .losses
+        .iter()
+        .filter(|loss| loss.element == ShopElement::CutDeeperThanOriginReaches)
+        .count();
+    assert_eq!(
+        deep, 3,
+        "the outline, the sink and the hole: {:?}",
+        export.losses
+    );
+    let report = export.report();
+    assert!(
+        report.contains("- Worktop: a cut deeper than 43 mm: Origin cuts at most 43 mm deep"),
+        "{report}"
+    );
+}
+
+/// R1202ac §4: a control character in a part's name made its SVG unreadable XML.
+#[test]
+fn a_part_name_with_a_control_character_still_gives_readable_xml() {
+    let (snapshot, projection) = exact_graph_document_fabrication_projection(
+        worktop_of(
+            upright,
+            0.0,
+            [[400.0, 50.0], [500.0, 100.0]],
+            "18",
+            "Work\u{1}top\u{FFFE}",
+        ),
+        "shaper-control-name-result",
+        POCKET_CUT,
+    );
+    let export = projection.shaper_origin_svgs(&snapshot).unwrap();
+    let svg = std::str::from_utf8(&export.files[0].svg).unwrap();
+    assert!(
+        svg.contains("<title>01 Work\u{FFFD}top\u{FFFD}, face A</title>"),
+        "{svg}"
+    );
+    assert!(
+        !svg.chars()
+            .any(|character| character == '\u{1}' || character == '\u{FFFE}'),
+        "{svg:?}"
     );
 }
 

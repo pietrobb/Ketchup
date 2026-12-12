@@ -11,6 +11,7 @@ use crate::cam_offset::{
 use crate::exact_product::{ExactBRepGraphEdgeEvidence, ExactBRepGraphPackage};
 use crate::tolerance::ROUNDING;
 use ketchup_geometry::linalg::{cross, dot};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Most boundary segments one region holds.
 const MAX_REGION_SEGMENTS: usize = 1_024;
@@ -29,21 +30,96 @@ const LANE_WALL_GAP_STEPOVERS: f64 = 0.1;
 /// optimised build, the slowest pocket planned or refused takes under a second,
 /// and the plate is planned at a tenth of the cutter with 22 M (R1127-CAM-1).
 const MAX_POCKET_WORK: usize = 48_000_000;
+/// The most work, as [`MAX_POCKET_WORK`] counts it, all the pockets of one plan may
+/// take together: four of the slowest pocket, a few seconds. Each pocket had its own
+/// limit only, so a client's 64 pockets took about a minute while every other request
+/// was answered busy (review 2026-12-02 R1202ac-CAM-1300).
+const MAX_PLAN_WORK: usize = 4 * MAX_POCKET_WORK;
 
 /// Counts the boundary segments a pocket's planning tests against, and refuses
-/// the pocket once they pass `limit`.
-struct PocketWork {
+/// the pocket once they pass `limit`; stops once `cancelled` is set.
+struct PocketWork<'a> {
     used: usize,
     limit: usize,
+    /// `limit` is what is left of the plan's work: passing it refuses the plan.
+    plan_bound: bool,
+    cancelled: &'a AtomicBool,
 }
 
-impl PocketWork {
+#[cfg(test)]
+static NEVER_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(test)]
+impl PocketWork<'static> {
+    fn new(limit: usize) -> Self {
+        Self {
+            used: 0,
+            limit,
+            plan_bound: false,
+            cancelled: &NEVER_CANCELLED,
+        }
+    }
+}
+
+impl PocketWork<'_> {
+    fn refused(&self) -> CamPlannerError {
+        if self.plan_bound {
+            CamPlannerError::PlanTooMuchWork
+        } else {
+            CamPlannerError::PocketTooFine
+        }
+    }
+
     fn charge(&mut self, segments: usize) -> Result<(), CamPlannerError> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(CamPlannerError::Cancelled);
+        }
         self.used = self.used.saturating_add(segments);
         if self.used > self.limit {
-            return Err(CamPlannerError::PocketTooFine);
+            return Err(self.refused());
         }
         Ok(())
+    }
+}
+
+/// The work left to one plan's pockets, and whether it was cancelled.
+pub(crate) struct PlanWork<'a> {
+    left: usize,
+    cancelled: &'a AtomicBool,
+}
+
+impl<'a> PlanWork<'a> {
+    pub(crate) fn new(cancelled: &'a AtomicBool) -> Self {
+        Self {
+            left: MAX_PLAN_WORK,
+            cancelled,
+        }
+    }
+
+    /// Refused once the plan is cancelled.
+    pub(crate) fn go_on(&self) -> Result<(), CamPlannerError> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(CamPlannerError::Cancelled);
+        }
+        Ok(())
+    }
+
+    /// The [`pocket_paths_within`] of one of the plan's pockets, within what is left of its work.
+    pub(crate) fn pocket_paths(
+        &mut self,
+        region: &CamRegion2d,
+        clearance_mm: f64,
+        stepover_mm: f64,
+    ) -> Result<Vec<CamPath2d>, CamPlannerError> {
+        let mut work = PocketWork {
+            used: 0,
+            limit: MAX_POCKET_WORK.min(self.left),
+            plan_bound: self.left < MAX_POCKET_WORK,
+            cancelled: self.cancelled,
+        };
+        let paths = pocket_paths_within(region, clearance_mm, stepover_mm, &mut work);
+        self.left = self.left.saturating_sub(work.used);
+        paths
     }
 }
 
@@ -859,23 +935,25 @@ fn pocket_boundaries(
 /// `stepover_mm` apart across the area the cutter centre may reach, then one
 /// pass along every wall and round every island. Lanes are joined while the
 /// joining move stays clear of the walls.
+#[cfg(test)]
 pub(crate) fn pocket_paths(
     region: &CamRegion2d,
     clearance_mm: f64,
     stepover_mm: f64,
 ) -> Result<Vec<CamPath2d>, CamPlannerError> {
-    let mut work = PocketWork {
-        used: 0,
-        limit: MAX_POCKET_WORK,
-    };
-    pocket_paths_within(region, clearance_mm, stepover_mm, &mut work)
+    pocket_paths_within(
+        region,
+        clearance_mm,
+        stepover_mm,
+        &mut PocketWork::new(MAX_POCKET_WORK),
+    )
 }
 
 fn pocket_paths_within(
     region: &CamRegion2d,
     clearance_mm: f64,
     stepover_mm: f64,
-    work: &mut PocketWork,
+    work: &mut PocketWork<'_>,
 ) -> Result<Vec<CamPath2d>, CamPlannerError> {
     let walls = pocket_boundaries(region, clearance_mm)?;
     // Lanes stop short of the walls, whose own pass finishes them: a lane
@@ -898,7 +976,7 @@ fn pocket_paths_within(
     // cut), so a pocket whose fewest cuts already pass the cap is refused
     // before any lane is built (R1127-CAM-1).
     if fewest_pocket_cuts(&boundaries, stepover_mm).saturating_mul(2) > MAX_CAM_MOTIONS {
-        return Err(CamPlannerError::InvalidOperations);
+        return Err(CamPlannerError::TooManyMotions);
     }
     let middle = (minimum[1] + maximum[1]) * 0.5;
     let mut rows: Vec<(f64, Vec<[f64; 2]>)> = Vec::new();
@@ -930,7 +1008,7 @@ fn pocket_paths_within(
         // later one a link and a cut. Past the cap, joining them could only
         // be refused, so it is refused before it starts (R1127-CAM-1).
         if cut_spans.saturating_mul(2) > MAX_CAM_MOTIONS {
-            return Err(CamPlannerError::InvalidOperations);
+            return Err(CamPlannerError::TooManyMotions);
         }
         rows.push((y, spans));
     }
@@ -943,14 +1021,14 @@ fn pocket_paths_within(
         .saturating_add(looked_on.saturating_mul(all_segments))
         > work.limit
     {
-        return Err(CamPlannerError::PocketTooFine);
+        return Err(work.refused());
     }
     let mut paths = zigzag(&boundaries, &mut rows, work)?;
     paths.extend(walls.iter().map(|boundary| path_of(boundary)));
     Ok(paths)
 }
 
-/// A lower bound on the cuts the lanes of [`pocket_paths`] make, from the
+/// A lower bound on the cuts the lanes of [`pocket_paths_within`] make, from the
 /// islands' heights and the stepover alone, before any lane is built.
 ///
 /// Lanes are at most `stepover_mm` apart, so at least `height / stepover` of
@@ -1017,7 +1095,7 @@ fn grazes(boundaries: &[Vec<Segment>], y: f64, from_x: f64, to_x: f64) -> bool {
 fn zigzag(
     boundaries: &[Vec<Segment>],
     rows: &mut [(f64, Vec<[f64; 2]>)],
-    work: &mut PocketWork,
+    work: &mut PocketWork<'_>,
 ) -> Result<Vec<CamPath2d>, CamPlannerError> {
     let all_segments = segment_count(boundaries);
     let mut paths = Vec::new();
@@ -1065,7 +1143,7 @@ fn zigzag(
             }
             motions += path.segments.len() + 2;
             if motions > MAX_CAM_MOTIONS {
-                return Err(CamPlannerError::InvalidOperations);
+                return Err(CamPlannerError::TooManyMotions);
             }
             paths.push(path);
         }

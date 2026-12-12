@@ -89,8 +89,8 @@ use ketchup_model::graph::{EvaluationStatus, EvaluatorNodeKind, sha256_bytes};
 use ketchup_model::import::{
     DxfImportOptions, IgesXdeImportEvidence, ImportDiagnosticSeverity, ImportFormat,
     ImportLengthUnit, ImportUnitAuthority, ImportUnitDecision, ParsedDxf, ParsedSketchupScene,
-    ParsedStlMesh, StepXdeImportEvidence, inspect_dxf, parse_stl, plan_dxf_import,
-    plan_iges_xde_import, plan_parsed_stl_import, plan_step_xde_import,
+    ParsedStlMesh, StepXdeImportEvidence, inspect_dxf, plan_dxf_import, plan_iges_xde_import,
+    plan_parsed_stl_import, plan_step_xde_import,
 };
 #[cfg(test)]
 use ketchup_model::import::{
@@ -144,6 +144,7 @@ mod face_offset_preview;
 mod keymap;
 pub mod language;
 mod length_input;
+use length_input::{parse_dimension, parse_distance_mm};
 pub mod live_bridge;
 mod mesh_conversion_ui;
 mod modal;
@@ -184,6 +185,11 @@ mod rectangle_authoring;
 mod scene_snapping;
 mod screen_geometry;
 use screen_geometry::{screen_segments_intersect, screen_triangle_contains_point};
+mod bounds;
+use bounds::{
+    bounds_of, box_corners, exact_surface_element, face_element_from_normal, transform_model_point,
+    triangle_normal,
+};
 pub mod theme;
 use theme::{Icon, Palette, ThemeKind};
 pub mod renderer;
@@ -362,12 +368,6 @@ struct RenderBox {
     instance_path: InstancePath,
     origin_mm: Vec3,
     size_mm: Vec3,
-}
-
-/// Any closed profile can cut or pocket a solid; the exact evaluator decides
-/// whether the result is valid.
-fn is_closed_profile(segments: &[ProfileSegment], closed: bool) -> bool {
-    closed && !segments.is_empty()
 }
 
 fn exact_solid_tool_feature_id(
@@ -937,10 +937,21 @@ enum ActiveTool {
     ExtendUnderlayLine,
     OffsetUnderlayLine,
     UnderlayText,
+    UnderlayDimension,
+    UnderlayAlignedDimension,
+    UnderlayContinuedDimension,
+    UnderlayAngularDimension,
+    UnderlayRadiusDimension,
+    UnderlayDiameterDimension,
+    UnderlayElevationMark,
+    UnderlayQuickDimension,
+    UnderlayLeader,
+    UnderlayHatch,
     ExtrudeUnderlayArea,
     Orbit,
     Pan,
     ZoomWindow,
+    PrintWindow,
 }
 
 /// Every command the designed shell can dispatch. The variant is a command's stable
@@ -1015,8 +1026,20 @@ pub enum AppCommand {
     FitUnderlay,
     DrawIntoUnderlay,
     TextIntoUnderlay,
+    DimensionIntoUnderlay,
+    AlignedDimensionIntoUnderlay,
+    ContinuedDimensionIntoUnderlay,
+    AngularDimensionIntoUnderlay,
+    RadiusDimensionIntoUnderlay,
+    DiameterDimensionIntoUnderlay,
+    ElevationMarkIntoUnderlay,
+    QuickDimensionIntoUnderlay,
+    LeaderIntoUnderlay,
+    HatchIntoUnderlay,
+    MatchProperties,
     ExportUnderlayDxf,
     ExportUnderlayDwg,
+    PrintWindowToPdf,
     DiscardRefusedUnderlayEdit,
     TrimUnderlayLine,
     ExtendUnderlayLine,
@@ -1074,6 +1097,8 @@ pub enum AppCommand {
     ZoomIn,
     ZoomOut,
     Shortcuts,
+    Ortho,
+    Lineweights,
     CommandSearch,
     About,
     MaterialTakeoff,
@@ -1134,12 +1159,12 @@ enum EditContext {
     },
 }
 
-/// Feature edges of one body, kept between frames.
-///
-/// `identity` names the geometry the edges were derived from, so a recomputed
-/// body invalidates them without a document-wide cache flush.
+/// Feature edges of one body, kept between frames. `identity` names the geometry
+/// they were derived from, so a recomputed body invalidates them without a
+/// document-wide cache flush; a mesh's is its feature, held so it cannot change.
 struct OverlayEdges {
     identity: String,
+    mesh: Option<Arc<ketchup_model::document::Feature>>,
     edges: Arc<Vec<([u32; 2], Vec<u32>)>>,
 }
 
@@ -2039,8 +2064,7 @@ pub struct KetchupApp {
     catalog: LocaleCatalog,
     /// The language `catalog` is in; `None` for a test catalog such as pseudo.
     language: Option<language::UiLanguage>,
-    /// The program the last edit detached, while the one-time notice about it
-    /// is on screen.
+    /// The program the last edit detached, while the one-time notice about it is on screen.
     program_detach_notice: Option<program_detach::ProgramDetachNotice>,
     /// The notice is shown for the first detaching edit of a session only.
     program_detach_warned: bool,
@@ -2067,8 +2091,7 @@ pub struct KetchupApp {
     /// The section plane cutting the viewport open; display only, never the model.
     section: Option<SectionPlane>,
     selection: SelectionState,
-    /// The mass the dock last showed for the selection, until it or the
-    /// document changes.
+    /// The mass the dock last showed for the selection, until it or the document changes.
     selection_mass: RefCell<selection_mass_ui::SelectionMassCache>,
     /// The space or clearance volume picked in the dock or by a validator
     /// finding, with the part selection it was picked together with.
@@ -2119,27 +2142,6 @@ impl eframe::App for KetchupApp {
     }
 }
 
-fn bounds_of(points: impl Iterator<Item = Vec3>) -> Option<[Vec3; 2]> {
-    points.fold(None, |bounds, point| {
-        Some(
-            bounds.map_or([point, point], |[minimum, maximum]: [Vec3; 2]| {
-                [
-                    Vec3::new(
-                        minimum.x.min(point.x),
-                        minimum.y.min(point.y),
-                        minimum.z.min(point.z),
-                    ),
-                    Vec3::new(
-                        maximum.x.max(point.x),
-                        maximum.y.max(point.y),
-                        maximum.z.max(point.z),
-                    ),
-                ]
-            }),
-        )
-    })
-}
-
 const fn axis_direction(axis: Axis) -> Vec3 {
     match axis {
         Axis::X => Vec3 {
@@ -2168,150 +2170,6 @@ const fn axis_plane_frame(axis: Axis) -> (Vec3, Vec3) {
         Axis::Y => (axis_direction(Axis::Z), axis_direction(Axis::X)),
         Axis::Z => (axis_direction(Axis::X), axis_direction(Axis::Y)),
     }
-}
-
-fn exact_surface_element(normal: Vec3) -> Option<ElementId> {
-    let components = [normal.x.abs(), normal.y.abs(), normal.z.abs()];
-    let (axis_index, magnitude) = components
-        .into_iter()
-        .enumerate()
-        .max_by(|left, right| left.1.total_cmp(&right.1))?;
-    if magnitude <= ROUNDING {
-        return None;
-    }
-    let (axis, signed_component) = match axis_index {
-        0 => (Axis::X, normal.x),
-        1 => (Axis::Y, normal.y),
-        _ => (Axis::Z, normal.z),
-    };
-    Some(ElementId::Face {
-        axis,
-        side: if signed_component >= 0.0 {
-            Side::Maximum
-        } else {
-            Side::Minimum
-        },
-    })
-}
-
-fn transform_model_point(transform: Transform, point: Vec3) -> Vec3 {
-    let matrix = transform.matrix();
-    Vec3::new(
-        matrix[0] * point.x + matrix[1] * point.y + matrix[2] * point.z + matrix[3],
-        matrix[4] * point.x + matrix[5] * point.y + matrix[6] * point.z + matrix[7],
-        matrix[8] * point.x + matrix[9] * point.y + matrix[10] * point.z + matrix[11],
-    )
-}
-
-fn triangle_normal([first, second, third]: [Vec3; 3]) -> Vec3 {
-    let first_edge = second - first;
-    let second_edge = third - first;
-    Vec3::new(
-        first_edge.y * second_edge.z - first_edge.z * second_edge.y,
-        first_edge.z * second_edge.x - first_edge.x * second_edge.z,
-        first_edge.x * second_edge.y - first_edge.y * second_edge.x,
-    )
-}
-
-fn face_element_from_normal(normal: Vec3) -> ElementId {
-    let (axis, direction) = if normal.x.abs() >= normal.y.abs() && normal.x.abs() >= normal.z.abs()
-    {
-        (Axis::X, normal.x)
-    } else if normal.y.abs() >= normal.z.abs() {
-        (Axis::Y, normal.y)
-    } else {
-        (Axis::Z, normal.z)
-    };
-    ElementId::Face {
-        axis,
-        side: if direction < 0.0 {
-            Side::Minimum
-        } else {
-            Side::Maximum
-        },
-    }
-}
-
-fn tangent_points(anchor: Vec3, center: Vec3, radius: f64) -> Vec<Vec3> {
-    let delta = anchor - center;
-    let distance_squared = delta.x * delta.x + delta.y * delta.y;
-    if !radius.is_finite() || radius <= 0.0 || distance_squared <= radius * radius + ROUNDING {
-        return Vec::new();
-    }
-    let base_scale = radius * radius / distance_squared;
-    let perpendicular_scale =
-        radius * (distance_squared - radius * radius).sqrt() / distance_squared;
-    let base = Vec3::new(
-        center.x + delta.x * base_scale,
-        center.y + delta.y * base_scale,
-        center.z,
-    );
-    let offset = Vec3::new(
-        -delta.y * perpendicular_scale,
-        delta.x * perpendicular_scale,
-        0.0,
-    );
-    vec![base + offset, base - offset]
-}
-
-fn point_line_signed_distance(point: Vec3, start: Vec3, end: Vec3) -> f64 {
-    let chord = end - start;
-    let length = chord.x.hypot(chord.y);
-    if length <= ROUNDING {
-        0.0
-    } else {
-        (chord.x * (point.y - start.y) - chord.y * (point.x - start.x)) / length
-    }
-}
-
-fn arc_geometry(start: Vec3, end: Vec3, bulge: Vec3) -> Option<ArcGeometry> {
-    if (start.z - end.z).abs() > APPROXIMATION || (start.z - bulge.z).abs() > APPROXIMATION {
-        return None;
-    }
-    if 2.0 * length(cross(end - start, bulge - start)) <= ROUNDING {
-        return None;
-    }
-    let center = Vec3 {
-        z: start.z,
-        ..circumcenter(start, end, bulge)?
-    };
-    let radius = length(center - start);
-    let end_radius = length(center - end);
-    if !radius.is_finite()
-        || radius <= 0.01
-        || (radius - end_radius).abs() > ACCUMULATED_ROUNDING * radius.max(end_radius).max(1.0)
-    {
-        return None;
-    }
-    let cross = (end.x - start.x) * (bulge.y - start.y) - (end.y - start.y) * (bulge.x - start.x);
-    Some(ArcGeometry {
-        start,
-        end,
-        center,
-        clockwise: cross > 0.0,
-    })
-}
-
-fn parse_distance_mm(input: &str, decimal: length_input::DecimalSeparator) -> Option<f64> {
-    length_input::parse_length_mm(input, decimal)
-}
-
-fn parse_dimension(input: &str, decimal: length_input::DecimalSeparator) -> Option<Dimension> {
-    let millimetres = parse_distance_mm(input, decimal)?;
-    Dimension::new(input.trim().to_owned(), millimetres).ok()
-}
-
-fn box_corners(width: f64, depth: f64, height: f64) -> [Vec3; 8] {
-    [
-        Vec3::new(0.0, 0.0, 0.0),
-        Vec3::new(width, 0.0, 0.0),
-        Vec3::new(0.0, depth, 0.0),
-        Vec3::new(width, depth, 0.0),
-        Vec3::new(0.0, 0.0, height),
-        Vec3::new(width, 0.0, height),
-        Vec3::new(0.0, depth, height),
-        Vec3::new(width, depth, height),
-    ]
 }
 
 #[cfg(test)]

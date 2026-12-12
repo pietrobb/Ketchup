@@ -330,7 +330,15 @@ fn drawn_shapes(harness: &Harness<'_, KetchupApp>) -> Vec<(String, DrawnShape)> 
         .iter()
         .filter_map(|added| match added {
             AddedObject::Drawn { layer, shape } => Some((layer.clone(), shape.clone())),
-            AddedObject::Copy { .. } | AddedObject::Stretched { .. } => None,
+            AddedObject::Copy { .. }
+            | AddedObject::Stretched { .. }
+            | AddedObject::Reshaped { .. }
+            | AddedObject::Dimension { .. }
+            | AddedObject::Redimensioned { .. }
+            | AddedObject::Angular { .. }
+            | AddedObject::Radial { .. }
+            | AddedObject::Elevation { .. }
+            | AddedObject::Leader { .. } => None,
         })
         .collect()
 }
