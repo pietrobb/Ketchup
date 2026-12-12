@@ -734,7 +734,12 @@ fn homag_pin_macro_and_code128_label_share_the_machine_program_identity() {
             "<102 \\BohrVert\\\nXA=\"50\"\nYA=\"20\"\nBM=\"LS\"\nTI=\"16\"\nDU=\"8\"\n"
         )
     );
-    let mpr = woodwop_mpr_output(stock, &[drilling], HOMAG_BHX_PRODUCTION_PACKAGE_V1).unwrap();
+    let program = woodwop_part::WoodwopProgram {
+        frame: stock,
+        contours: String::new(),
+        macros: vec![drilling],
+    };
+    let mpr = woodwop_mpr_output(&program, HOMAG_BHX_PRODUCTION_PACKAGE_V1).unwrap();
     let mpr = String::from_utf8(mpr).unwrap();
     assert!(mpr.contains("\\ketchup.homag-bhx-production-package.v1\\"));
     assert_eq!(mpr.matches("\\BohrVert\\").count(), 1);
@@ -773,7 +778,12 @@ fn a_value_out_of_range_is_refused_with_the_value_and_the_limit() {
         height_mm: 19.0,
     }))
     .unwrap();
-    let refused = woodwop_mpr_output(stock, &["\\Kúpeľ\\\n".to_owned()], "contract")
+    let program = woodwop_part::WoodwopProgram {
+        frame: stock,
+        contours: String::new(),
+        macros: vec!["\\Kúpeľ\\\n".to_owned()],
+    };
+    let refused = woodwop_mpr_output(&program, "contract")
         .unwrap_err()
         .to_string();
     for named in ["\"ú\"", "plain ASCII"] {
@@ -1446,27 +1456,31 @@ fn a_spline_is_a_free_form_blank_and_a_circle_or_holed_outline_is_not() {
             end_bits: point(1.0, 0.0),
         }],
     };
-    assert!(!is_free_form_outline(&lines));
-    assert!(!is_free_form_outline(&ExactBRepPlanarGeometry::Circle {
-        center_bits: point(0.0, 0.0),
-        radius_bits: 100.0_f64.to_bits(),
-    }));
-    assert!(is_free_form_outline(&ExactBRepPlanarGeometry::Spline {
-        control_point_bits: vec![point(0.0, 0.0), point(1.0, 0.0), point(0.0, 1.0)],
-    }));
+    assert!(!openings::is_free_form_outline(&lines));
+    assert!(!openings::is_free_form_outline(
+        &ExactBRepPlanarGeometry::Circle {
+            center_bits: point(0.0, 0.0),
+            radius_bits: 100.0_f64.to_bits(),
+        }
+    ));
+    assert!(openings::is_free_form_outline(
+        &ExactBRepPlanarGeometry::Spline {
+            control_point_bits: vec![point(0.0, 0.0), point(1.0, 0.0), point(0.0, 1.0)],
+        }
+    ));
     let holed = |hole| ExactBRepPlanarGeometry::Region {
         outer: ketchup_model::exact_brep_graph::ExactBRepPlanarLoop::Boundary {
             segments: Vec::new(),
         },
         holes: vec![hole],
     };
-    assert!(!is_free_form_outline(&holed(
+    assert!(!openings::is_free_form_outline(&holed(
         ketchup_model::exact_brep_graph::ExactBRepPlanarLoop::Circle {
             center_bits: point(0.0, 0.0),
             radius_bits: 10.0_f64.to_bits(),
         }
     )));
-    assert!(is_free_form_outline(&holed(
+    assert!(openings::is_free_form_outline(&holed(
         ketchup_model::exact_brep_graph::ExactBRepPlanarLoop::Boundary {
             segments: vec![ExactBRepPlanarSegment::CubicBezier {
                 start_bits: point(0.0, 0.0),

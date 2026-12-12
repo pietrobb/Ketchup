@@ -152,6 +152,13 @@ pub enum GeneralFabricationError {
     DrilledFromBothFaces {
         part: String,
     },
+    /// `part` is machined from both faces, so its HOMAG programs are setups A
+    /// and B, named by its production code ending in A and that code ending
+    /// in B; `code` does not end in A (#2706).
+    TwoSidedCodeWithoutSide {
+        part: String,
+        code: String,
+    },
     /// A hole of `part` cannot be written as a BTLx drilling, for `reason`.
     BtlxDrillingRefused {
         part: String,
@@ -331,7 +338,12 @@ impl fmt::Display for GeneralFabricationError {
             ),
             Self::DrilledFromBothFaces { part } => write!(
                 formatter,
-                "part \"{part}\" is drilled into both its top and its bottom face, and a woodWOP program machines one face and the edges in one setup; export a production job, or drill the part from one face",
+                "part \"{part}\" is drilled into both its top and its bottom face, and one woodWOP program machines one face and the edges in one setup; export the HOMAG production package, which programs it as setup A underside up and setup B top up when its production code ends in A, or drill the part from one face",
+            ),
+            Self::TwoSidedCodeWithoutSide { part, code } => write!(
+                formatter,
+                "part \"{part}\" is machined from both faces, so it gets two HOMAG programs, setup A underside up and setup B top up, named by its production code and that code with its last letter A turned to B; its code \"{code}\" does not end in A, so give it a code of 12 characters that does (for example \"{}A\")",
+                code.get(..11).unwrap_or(code),
             ),
             Self::CannotCarry {
                 format,

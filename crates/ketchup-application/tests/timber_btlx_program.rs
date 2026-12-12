@@ -8,7 +8,7 @@ use ketchup_scheduler::ExactWorkerSupervisor;
 const ROLE: &str =
     "attributes={'classification:ketchup.fabrication-role.v1':'fabrication.timber-member.v1'}";
 
-fn apply(source: &str) -> Snapshot {
+pub(crate) fn apply(source: &str) -> Snapshot {
     let mut session = DocumentSession::default();
     session
         .apply_rule_program(
@@ -86,7 +86,7 @@ fn projection(
 
 /// The fabrication of every part of `snapshot`, on its exact bodies and
 /// collision check.
-fn fabrication(
+pub(crate) fn fabrication(
     worker: &mut ExactWorkerSupervisor,
     snapshot: &Snapshot,
 ) -> Result<
@@ -923,7 +923,7 @@ fn a_piece_with_nothing_to_machine_does_not_block_the_homag_package() {
 /// A worktop of 1200 x 600 x 38 mm drawn on XY with `openings`, made as a
 /// manufactured item with a production code, and its fabrication; the
 /// openings make `hole_count` holes of its region.
-fn manufactured_worktop(
+pub(crate) fn manufactured_worktop(
     worker: &mut ExactWorkerSupervisor,
     openings: Vec<ketchup_assistant::sidecar::AssistantSketchEntity>,
     hole_count: usize,

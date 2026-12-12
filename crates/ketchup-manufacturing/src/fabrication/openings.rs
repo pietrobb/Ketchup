@@ -2,6 +2,35 @@
 
 use super::*;
 
+/// Whether the blank `graph` starts from, its first extrusion, is no outline
+/// of lines and circular arcs: a Bezier edge or a closed spline (review
+/// 2026-11-02 MF-121). The holes of an outline are openings cut through it.
+pub(super) fn has_free_form_blank(graph: &ExactBRepGraph) -> bool {
+    let Some(ExactBRepOperation::Extrude { profile, .. }) =
+        graph.nodes.first().map(|node| &node.operation)
+    else {
+        return false;
+    };
+    usize::try_from(profile.0)
+        .ok()
+        .and_then(|index| graph.profiles.get(index))
+        .is_some_and(|profile| is_free_form_outline(&profile.geometry))
+}
+
+pub(super) fn is_free_form_outline(geometry: &ExactBRepPlanarGeometry) -> bool {
+    match geometry {
+        ExactBRepPlanarGeometry::Boundary { segments, .. } => segments
+            .iter()
+            .any(|segment| matches!(segment, ExactBRepPlanarSegment::CubicBezier { .. })),
+        ExactBRepPlanarGeometry::Region { outer, holes } => std::iter::once(outer)
+            .chain(holes)
+            .flat_map(loop_segments)
+            .any(|segment| matches!(segment, ExactBRepPlanarSegment::CubicBezier { .. })),
+        ExactBRepPlanarGeometry::Spline { .. } => true,
+        ExactBRepPlanarGeometry::Circle { .. } => false,
+    }
+}
+
 /// The cuts through a blank of the openings its outline has, each with the
 /// extent it spans: each hole of a region extruded as the stock, cut along the
 /// whole extrusion, a machine depth, not the cutter of a through-all hole
