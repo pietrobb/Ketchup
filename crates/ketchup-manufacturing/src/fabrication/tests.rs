@@ -734,7 +734,12 @@ fn homag_pin_macro_and_code128_label_share_the_machine_program_identity() {
             "<102 \\BohrVert\\\nXA=\"50\"\nYA=\"20\"\nBM=\"LS\"\nTI=\"16\"\nDU=\"8\"\n"
         )
     );
-    let mpr = woodwop_mpr_output(stock, &[drilling], HOMAG_BHX_PRODUCTION_PACKAGE_V1).unwrap();
+    let program = woodwop_part::WoodwopProgram {
+        frame: stock,
+        contours: String::new(),
+        macros: vec![drilling],
+    };
+    let mpr = woodwop_mpr_output(&program, HOMAG_BHX_PRODUCTION_PACKAGE_V1).unwrap();
     let mpr = String::from_utf8(mpr).unwrap();
     assert!(mpr.contains("\\ketchup.homag-bhx-production-package.v1\\"));
     assert_eq!(mpr.matches("\\BohrVert\\").count(), 1);
@@ -773,7 +778,12 @@ fn a_value_out_of_range_is_refused_with_the_value_and_the_limit() {
         height_mm: 19.0,
     }))
     .unwrap();
-    let refused = woodwop_mpr_output(stock, &["\\Kúpeľ\\\n".to_owned()], "contract")
+    let program = woodwop_part::WoodwopProgram {
+        frame: stock,
+        contours: String::new(),
+        macros: vec!["\\Kúpeľ\\\n".to_owned()],
+    };
+    let refused = woodwop_mpr_output(&program, "contract")
         .unwrap_err()
         .to_string();
     for named in ["\"ú\"", "plain ASCII"] {

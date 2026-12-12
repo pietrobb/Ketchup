@@ -51,7 +51,8 @@ use projection_bytes::*;
 pub use shaper::{SHAPER_REPORT, ShaperFace, ShaperOriginExport, ShaperOriginFile};
 use stock_clip::{box_corners, cuts_stock, extent_along, stock_hull, within_stock};
 pub use woodwop_part::{HOMAG_PACKAGE_REPORT, HomagPartialPackage, NotProgrammed};
-use woodwop_part::{homag_production_program, same_pin_holes, woodwop_part_macros};
+use woodwop_part::{homag_production_program, mills_outline, same_pin_holes};
+use woodwop_part::{woodwop_mpr_output, woodwop_program, woodwop_stock_frame};
 
 pub const FABRICATION_PROJECTION_V1: &str = "ketchup.fabrication-projection.v1";
 pub const BEAM_FABRICATION_EVALUATOR_V1: &str = "ketchup.beam-fabrication-evaluator.v1";
@@ -1133,7 +1134,10 @@ impl GeneralFabricationProjection {
         {
             return Err(blocked(ExportBlock::CopiesDrilledApart));
         }
-        if stock.kind == GeneralManufacturingKind::Stock && machining.is_empty() && holes.is_empty()
+        if stock.kind == GeneralManufacturingKind::Stock
+            && machining.is_empty()
+            && holes.is_empty()
+            && !mills_outline(&stock.machining, options.vertical_pocket_tool_number)
         {
             return Err(GeneralFabricationError::NothingToMachine {
                 part: part.to_owned(),
@@ -1156,25 +1160,23 @@ impl GeneralFabricationProjection {
         {
             return Err(GeneralFabricationError::PocketToolNumberInvalid { tool });
         }
-        let stock_frame = woodwop_stock_frame(&stock.machining)
-            .ok_or_else(|| blocked(ExportBlock::UnsupportedMachining))?;
-        let (stock_frame, macros) = woodwop_part_macros(
-            stock_frame,
+        let program = woodwop_program(
+            &stock.machining,
             machining,
             &holes,
             options.vertical_pocket_tool_number,
         )
         .map_err(|error| error.at_part(part))?;
-        let export_contract = if machining
-            .iter()
-            .any(|operation| operation.kind == GeneralManufacturingKind::ProfileCut)
+        let export_contract = if !program.contours.is_empty()
+            || machining
+                .iter()
+                .any(|operation| operation.kind == GeneralManufacturingKind::ProfileCut)
         {
             WOODWOP_MPR_4_0_MACHINING_EXPORT_V2
         } else {
             WOODWOP_MPR_4_0_DRILL_EXPORT_V1
         };
-        woodwop_mpr_output(stock_frame, &macros, export_contract)
-            .map_err(|error| error.at_part(part))
+        woodwop_mpr_output(&program, export_contract).map_err(|error| error.at_part(part))
     }
 
     pub fn woodwop_mpr_4_0_production_package(
@@ -1518,26 +1520,6 @@ fn woodwop_setup<T>(
     })
 }
 
-fn woodwop_stock_frame(geometry: &GeneralMachiningGeometry) -> Option<WoodwopStockFrame> {
-    let blank = rectangular_stock(geometry)?;
-    let definition_dimensions = blank.extents_mm;
-    let mut definition_axes = [0, 1, 2];
-    definition_axes.sort_by(|left, right| {
-        definition_dimensions[*right]
-            .total_cmp(&definition_dimensions[*left])
-            .then(left.cmp(right))
-    });
-    let [a, b, c] = definition_axes;
-    let inversions = usize::from(a > b) + usize::from(a > c) + usize::from(b > c);
-    Some(WoodwopStockFrame {
-        blank,
-        definition_axes,
-        dimensions_mm: definition_axes.map(|axis| definition_dimensions[axis]),
-        reversed_y: inversions % 2 == 1,
-        turned_over: false,
-    })
-}
-
 fn woodwop_coordinate(definition_coordinate: [f64; 3], stock_frame: WoodwopStockFrame) -> [f64; 3] {
     let mut point = woodwop_direction(stock_frame.blank.local(definition_coordinate), stock_frame);
     if stock_frame.reversed_y != stock_frame.turned_over {
@@ -1594,41 +1576,6 @@ fn homag_program_label(
         part: part.to_owned(),
         code: code.map(str::to_owned),
     })
-}
-
-fn woodwop_mpr_output(
-    stock_frame: WoodwopStockFrame,
-    macros: &[String],
-    export_contract: &str,
-) -> Result<Vec<u8>, GeneralFabricationError> {
-    let [length_mm, width_mm, thickness_mm] = stock_frame.dimensions_mm;
-    let length = GeneralFabricationError::positive_length("the length of a part", length_mm)?;
-    let width = GeneralFabricationError::positive_length("the width of a part", width_mm)?;
-    let thickness =
-        GeneralFabricationError::positive_length("the thickness of a part", thickness_mm)?;
-    // A part machined from below lies underside (as drawn) up; tell the operator.
-    let face_up = if stock_frame.turned_over {
-        WOODWOP_UNDERSIDE_UP_NOTE
-    } else {
-        ""
-    };
-    let mut output = format!(
-        "[H\nVERSION=\"4.0\"\nOP=\"1\"\nINCH=\"0\"\nMAT=\"HOMAG\"\n_BSX={length}\n_BSY={width}\n_BSZ={thickness}\n\\{export_contract}\\\n{face_up}<100 \\WerkStck\\\nLA=\"{length}\"\nBR=\"{width}\"\nDI=\"{thickness}\"\nFNX=\"0\"\nFNY=\"0\"\nAX=\"0\"\nAY=\"0\"\nRNX=\"0\"\nRNY=\"0\"\nRNZ=\"0\"\n"
-    );
-    for processing in macros {
-        output.push_str(processing);
-    }
-    output.push_str("!\n");
-    if let Some(character) = output.chars().find(|character| !character.is_ascii()) {
-        return Err(GeneralFabricationError::ValueOutOfRange {
-            what: "a character of the program",
-            value: format!("\"{character}\""),
-            limit: "plain ASCII",
-            part: None,
-        });
-    }
-    // woodWOP expects CRLF; with bare LF it reads an empty part, no machining.
-    Ok(output.replace('\n', "\r\n").into_bytes())
 }
 
 fn woodwop_pin_macro(hole: &PinHole, stock_frame: WoodwopStockFrame) -> Option<String> {
@@ -2058,6 +2005,15 @@ fn profile_bounds(cross_section: &[GeneralMachiningSegment]) -> Option<[[f64; 2]
 }
 
 fn rectangular_stock(geometry: &GeneralMachiningGeometry) -> Option<StockBlank> {
+    stock_blank(geometry, rectangular_stock_profile)
+}
+
+/// The blank of a prismatic stock whose axes lie along the definition axes,
+/// in definition mm, of its blank in profile coordinates `profile` measures.
+fn stock_blank(
+    geometry: &GeneralMachiningGeometry,
+    profile: fn(&[GeneralMachiningSegment], f64, f64, f64) -> Option<StockBlank>,
+) -> Option<StockBlank> {
     let GeneralMachiningGeometry::PrismaticStock {
         frame,
         cross_section,
@@ -2083,7 +2039,7 @@ fn rectangular_stock(geometry: &GeneralMachiningGeometry) -> Option<StockBlank> 
     {
         return None;
     }
-    let local = rectangular_stock_profile(
+    let local = profile(
         cross_section,
         *length_mm,
         *cross_section_width_mm,

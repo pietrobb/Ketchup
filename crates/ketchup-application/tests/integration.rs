@@ -64,6 +64,7 @@ mod thermal_review;
 mod timber_btlx_program;
 mod typed_ops_review_and_commit;
 mod validation_selection;
+mod woodwop_outline;
 mod workflow_trace;
 
 #[path = "../../ketchup-model/tests/support/integration_support.rs"]

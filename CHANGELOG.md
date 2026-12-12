@@ -5,6 +5,8 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+- woodWOP: a part whose outline is not a rectangle (a table top with rounded corners, an L-shaped shelf) gets a program when a router (the vertical pocket tool number) is chosen. The program is set up on the rectangle around the outline, which is sawn first, and mills each part of the outline off that rectangle through the part with contour macro 105, as JAF Holz programmed its studio table by hand. Without a router the part is refused by name as before; an outline drawn on the part's edge is refused, as the router mills from the face.
+
 ## 0.6.1 — 2026-12-12
 
 Drafting fixes and additions asked for by a user testing 0.6.0 on real building drawings (2026-12-11).
