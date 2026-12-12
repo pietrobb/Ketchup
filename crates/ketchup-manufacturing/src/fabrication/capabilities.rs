@@ -145,12 +145,14 @@ pub(super) const UNMADE_PIN_HOLE: &str = "the joint's holes are drilled into its
      this part is bought, built on site or outside the production scope, so no file drills its \
      holes; drill them before assembly, or make the part";
 const THROUGH_HOLE: &str = "it drills only holes with a depth that stops inside the part, and a \
-     through-all hole has no machine depth, only the Boolean cutter that runs past the part; export \
-     BTLx, which drills it through the stock, or the production job or the drawing, which carry \
-     the hole as through-all";
+     through-all hole has no machine depth, only the Boolean cutter that runs past the part; choose \
+     the vertical pocket tool number, so the router mills it as a round pocket that leaves 1 mm to \
+     finish by hand, or export BTLx, which drills it through the stock, or the production job or \
+     the drawing, which carry the hole as through-all";
 const WOODWOP_HOLE_TO_FAR_FACE: &str = "its drilling macros drill only holes that stop inside \
-     the part, and this hole's depth reaches the opposite face; make it shallower than the part, \
-     or export BTLx or the production job, which drill it through";
+     the part, and this hole's depth reaches the opposite face; choose the vertical pocket tool \
+     number, so the router mills it as a round pocket that leaves 1 mm to finish by hand, make it \
+     shallower than the part, or export BTLx or the production job, which drill it through";
 /// Printed on the drawing of a part whose machining is not described.
 pub(super) const DRAWING_UNDESCRIBED: &str = "the drawing shows the part's outline only, \
      without its holes and cuts; do not machine the part from this drawing";
@@ -165,7 +167,7 @@ const WOODWOP_SHAPED_BLANK: &str = "this part's outline has arcs or edges off it
      which a woodWOP program mills with the router from the rectangle sawn around it; choose the \
      vertical pocket tool number for the router, or export the production job, which carries the \
      outline";
-pub(super) const WOODWOP_EDGE_OUTLINE: &str = "this part's outline has arcs or edges off its \
+const WOODWOP_EDGE_OUTLINE: &str = "this part's outline has arcs or edges off its \
      rectangle and is drawn on its edge, so the router, which mills from the face, does not see \
      it; draw the outline on the part's face and extrude it by the thickness, or export the \
      production job, which carries the outline";
@@ -176,9 +178,11 @@ const WOODWOP_PROFILE_WITHOUT_TOOL: &str =
     "a profile cut is milled as a vertical pocket; choose the vertical pocket tool number";
 const WOODWOP_OTHER_CUT: &str =
     "woodWOP takes drillings and vertical pockets only; export BTLx or the production job";
-const WOODWOP_THROUGH_CUT: &str = "this part has an opening cut through it, round or not, which \
-     a woodWOP program here does not mill; make a round one a drilling of the part, or export \
-     BTLx or the production job, which carry the opening";
+const WOODWOP_THROUGH_CUT: &str = "this part has an opening cut through it, which a \
+     woodWOP program mills with the router as a pocket that leaves 1 mm to finish by hand when the \
+     opening is round or a rectangle along the part's edges, its corners rounded alike or square; \
+     choose the vertical pocket tool number and draw the opening so, or export BTLx or the \
+     production job, which carry the opening";
 const SHAPER_THREAD: &str = "Origin cuts the core hole of the thread only; tap the thread by \
      hand after cutting";
 pub(super) const SHAPER_NOT_FROM_A_FACE: &str = "Origin stands on a face of the part and cuts \
@@ -230,6 +234,15 @@ pub fn carriage(format: ShopFormat, element: &ShopElement) -> Carriage {
         (ShopFormat::Woodwop { .. }, ShopElement::ShapedBlank) => {
             Carriage::Refuses(WOODWOP_SHAPED_BLANK)
         }
+        // The router mills a cut through the part as a pocket leaving a skin.
+        (
+            ShopFormat::Woodwop {
+                vertical_pocket_tool: true,
+            },
+            ShopElement::ThroughHole
+            | ShopElement::HoleToFarFace
+            | ShopElement::Operation(Kind::ThroughCut),
+        ) => Carriage::Carries,
         (ShopFormat::Btlx, ShopElement::ShapedBlank) => Carriage::Refuses(BTLX_SHAPED_BLANK),
         (ShopFormat::ProductionJob, ShopElement::ShapedBlank) => Carriage::Carries,
         (
@@ -396,6 +409,17 @@ impl GeneralFabricationProjection {
             elements.push(ShopElement::ShapedBlank);
         }
         for operation in operations {
+            if format == router
+                && operation.kind == GeneralManufacturingKind::ThroughCut
+                && !woodwop_part::mills_through(&operation.machining)
+            {
+                return Err(GeneralFabricationError::CannotCarry {
+                    format,
+                    part,
+                    element: ShopElement::Operation(operation.kind),
+                    reason: WOODWOP_THROUGH_CUT,
+                });
+            }
             elements.push(ShopElement::Operation(operation.kind));
             if let GeneralMachiningGeometry::CircularDrill { through: true, .. } =
                 operation.machining
@@ -560,7 +584,9 @@ mod tests {
         };
         assert!(carries(false, Kind::CircularDrill) && carries(false, Kind::Stock));
         assert!(!carries(false, Kind::ProfileCut) && carries(true, Kind::ProfileCut));
-        assert!(!carries(true, Kind::ThroughCut) && !carries(true, Kind::BooleanCut));
+        // The router mills an opening through the part as a pocket (#2706).
+        assert!(!carries(false, Kind::ThroughCut) && carries(true, Kind::ThroughCut));
+        assert!(!carries(true, Kind::BooleanCut));
         for kind in [Kind::ThroughCut, Kind::BooleanCut, Kind::ProfileCut] {
             assert_eq!(
                 carriage(ShopFormat::Btlx, &ShopElement::Operation(kind)),
@@ -576,34 +602,30 @@ mod tests {
     fn woodwop_names_an_opening_cut_through_a_part() {
         let Carriage::Refuses(reason) = carriage(
             ShopFormat::Woodwop {
-                vertical_pocket_tool: true,
+                vertical_pocket_tool: false,
             },
             &ShopElement::Operation(GeneralManufacturingKind::ThroughCut),
         ) else {
-            panic!("woodWOP carried a through cut");
+            panic!("woodWOP carried a through cut without the router");
         };
+        assert!(reason.contains("opening cut through it"), "{reason}");
         assert!(
-            reason.contains("opening cut through it, round or not"),
-            "{reason}"
-        );
-        assert!(
-            reason.contains("drilling") && reason.contains("BTLx"),
+            reason.contains("vertical pocket tool number") && reason.contains("BTLx"),
             "{reason}"
         );
     }
 
     #[test]
-    fn only_woodwop_refuses_a_through_all_hole() {
+    fn only_woodwop_without_the_router_refuses_a_through_all_hole() {
+        let woodwop = |router| ShopFormat::Woodwop {
+            vertical_pocket_tool: router,
+        };
         for (format, carried) in [
             (ShopFormat::Drawing, true),
             (ShopFormat::ProductionJob, true),
             (ShopFormat::Btlx, true),
-            (
-                ShopFormat::Woodwop {
-                    vertical_pocket_tool: true,
-                },
-                false,
-            ),
+            (woodwop(true), true),
+            (woodwop(false), false),
         ] {
             let carriage = carriage(format, &ShopElement::ThroughHole);
             assert_eq!(carriage == Carriage::Carries, carried, "{format}");
