@@ -122,6 +122,7 @@ mod chain;
 mod code_page;
 mod extrusion;
 mod hatch;
+mod layer;
 mod objects;
 mod options;
 mod point;
@@ -138,6 +139,7 @@ pub use code_page::DxfCodePage;
 use code_page::{CodePage, TextEncoding, TextSeen, code_page_encoding, dxf_source_text};
 use extrusion::{ensure_planar, ensure_planar_ocs, ensure_planar_wcs, extrusion_sign, mirror_ocs};
 use hatch::OrderedFill;
+use layer::{ensure_matching_optional_layer, layer_name, parse_layer, parse_optional_layer};
 pub use options::DxfImportOptions;
 use polyline::{PolylineVertex, build_polyline_profile, parse_lwpolyline, parse_polyline};
 pub use rewrite::*;
@@ -954,14 +956,7 @@ fn finish_report(
     units: ImportUnitDecision,
     offset_mm: [f64; 2],
 ) -> Result<Vec<ImportDiagnostic>, DxfImportError> {
-    for layer in layers {
-        diagnostics.add(
-            ImportDiagnosticSeverity::Info,
-            "dxf.layer",
-            Some(layer.clone()),
-            1,
-        )?;
-    }
+    layer::report_layers(&mut diagnostics, layers)?;
     if offset_mm == [0.0, 0.0] {
         diagnostics.add(
             ImportDiagnosticSeverity::Info,
@@ -1553,7 +1548,7 @@ fn left_out(
     } else if parse_optional_i64(record, 60)? == Some(1) {
         Some((ImportDiagnosticSeverity::Warning, "dxf.entity-invisible"))
     } else if parse_optional_text(record, 8)?.is_some_and(|layer| {
-        let layer = text::unicode_escapes(layer).to_ascii_uppercase();
+        let layer = layer_name(layer).to_ascii_uppercase();
         diagnostics.hidden_layers.contains(&layer)
             && (!places || diagnostics.frozen_layers.contains(&layer))
     }) {
@@ -1593,7 +1588,7 @@ fn hidden_layers(tables: &[DxfPair<'_>], turned_off: bool) -> BTreeSet<String> {
                 || integer(70).is_some_and(|flags| flags & 1 != 0))
             && let Some(name) = group(2)
         {
-            hidden.insert(text::unicode_escapes(name).to_ascii_uppercase());
+            hidden.insert(layer_name(name).to_ascii_uppercase());
         }
     }
     hidden
@@ -4047,42 +4042,6 @@ fn block_name_key(name: &str) -> Result<String, DxfImportError> {
         return Err(DxfImportError::InvalidBlock);
     }
     Ok(key.to_ascii_uppercase())
-}
-
-fn parse_layer(record: &[DxfPair<'_>]) -> Result<String, DxfImportError> {
-    Ok(parse_optional_layer(record)?.unwrap_or_else(|| "0".to_owned()))
-}
-
-fn parse_optional_layer(record: &[DxfPair<'_>]) -> Result<Option<String>, DxfImportError> {
-    let mut values = record.iter().filter(|pair| pair.code == 8);
-    // A name escapes what its code page lacks as a text does (review 2026-10-24 UL-23).
-    let layer = values.next().map(|pair| text::unicode_escapes(pair.value));
-    if values.next().is_some() {
-        return Err(DxfImportError::MalformedPairs);
-    }
-    layer
-        .map(|layer| {
-            if layer.is_empty()
-                || layer.chars().count() > MAX_DXF_NAME_CHARS
-                || layer.chars().any(char::is_control)
-                || layer.contains(['/', '\\'])
-            {
-                return Err(DxfImportError::MalformedPairs);
-            }
-            Ok(layer.into_owned())
-        })
-        .transpose()
-}
-
-fn ensure_matching_optional_layer(
-    record: &[DxfPair<'_>],
-    expected: &str,
-) -> Result<(), DxfImportError> {
-    if parse_optional_layer(record)?.is_some_and(|layer| layer != expected) {
-        Err(DxfImportError::AmbiguousGeometry)
-    } else {
-        Ok(())
-    }
 }
 
 fn report_ignored_groups(
