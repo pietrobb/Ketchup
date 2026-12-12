@@ -2578,7 +2578,9 @@ name = "ketchup-pdm"
 version = "0.6.2-dev"
 dependencies = [
  "ketchup-model",
+ "ketchup-rejection",
  "libc",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "tempfile",
