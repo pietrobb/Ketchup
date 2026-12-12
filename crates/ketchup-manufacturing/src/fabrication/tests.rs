@@ -758,6 +758,44 @@ fn homag_pin_macro_and_code128_label_share_the_machine_program_identity() {
     assert!(homag_code128_svg("12345678901!").is_none());
 }
 
+/// Capability review run 1592 (#2706): every program carried a free-text
+/// `\ketchup...\` line in its header, and a part laid underside up a
+/// `\turned over...\` line. None of the 15 programs JAF Holz loaded into
+/// woodWOP and machined the studio table with has such a line; their header
+/// goes from `_BSZ` straight to the contours or the workpiece macro.
+#[test]
+fn a_woodwop_program_header_holds_only_what_jaf_holz_loaded() {
+    let stock = woodwop_stock_frame(&test_stock_geometry(PieceDimensions {
+        length_mm: 600.0,
+        width_mm: 400.0,
+        height_mm: 19.0,
+    }))
+    .unwrap();
+    for turned_over in [false, true] {
+        let program = woodwop_part::WoodwopProgram {
+            frame: WoodwopStockFrame {
+                turned_over,
+                ..stock
+            },
+            contours: String::new(),
+            macros: Vec::new(),
+        };
+        let mpr = woodwop_mpr_output(&program, HOMAG_BHX_PRODUCTION_PACKAGE_V1).unwrap();
+        let mpr = String::from_utf8(mpr).unwrap();
+        assert!(
+            mpr.starts_with(
+                "[H\r\nVERSION=\"4.0\"\r\nOP=\"1\"\r\nINCH=\"0\"\r\nMAT=\"HOMAG\"\r\n\
+                 _BSX=600\r\n_BSY=400\r\n_BSZ=19\r\n<100 \\WerkStck\\\r\n"
+            ),
+            "turned over {turned_over}:\n{mpr}"
+        );
+        assert!(
+            !mpr.lines().any(|line| line.starts_with('\\')),
+            "turned over {turned_over}:\n{mpr}"
+        );
+    }
+}
+
 /// Review 2026-11-06 P3: a value out of what the file writes was refused naming
 /// neither the value nor what the file writes.
 #[test]
