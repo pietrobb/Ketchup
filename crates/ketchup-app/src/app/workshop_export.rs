@@ -18,7 +18,7 @@ impl KetchupApp {
         self.rebind_exact_results(&snapshot);
         let options = WorkshopPackageOptions {
             btlx: self.btlx_export_options(),
-            woodwop: Default::default(),
+            woodwop: self.woodwop_options(),
         };
         let result = (|| -> Result<Written, ExportError> {
             if !path

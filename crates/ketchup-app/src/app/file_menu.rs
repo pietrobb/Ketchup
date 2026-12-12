@@ -77,6 +77,7 @@ impl KetchupApp {
             for (command, key) in MANUFACTURING {
                 self.menu_command_as(ui, command, key);
             }
+            self.homag_router_tool_field(ui);
             ui.separator();
             self.menu_command_as(ui, AppCommand::ExportHundeggerBtlx, "file-short-btlx");
             self.btlx_options_menu(ui);
@@ -110,6 +111,21 @@ impl KetchupApp {
                 self.menu_command_as(ui, command, key);
             }
         });
+    }
+
+    /// The HOMAG router's tool number, kept with the BTLx options; 0 leaves
+    /// outlines and pockets unmilled (#2706 review run 1587).
+    fn homag_router_tool_field(&mut self, ui: &mut egui::Ui) {
+        let label = self.catalog.text("file-export-homag-router-tool");
+        let response = ui.add(
+            egui::DragValue::new(&mut self.window.btlx.homag_router_tool)
+                .range(0..=9999)
+                .prefix(format!("{label}: ")),
+        );
+        name_widget(&response, true, &label);
+        if response.drag_stopped() || (response.changed() && !response.dragged()) {
+            self.remember_btlx_settings();
+        }
     }
 
     fn btlx_options_menu(&mut self, ui: &mut egui::Ui) {

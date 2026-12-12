@@ -308,3 +308,42 @@ fn a_hidden_production_part_colliding_with_another_blocks_the_machine_files() {
             .is_err()
     );
 }
+
+/// #2706 review run 1587: File > Manufacturing > HOMAG MPR wrote the package
+/// with no router, so the hole JAF mills through a 29 mm plate was refused and
+/// a shaped blank lost its outline. The router tool chosen in the menu mills it.
+#[test]
+fn the_homag_package_mills_a_through_hole_with_the_router_tool_of_the_menu() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("jaf.zip");
+    let dialogs = crate::dialogs::ScriptedFileDialogs::new().always_confirm_high_risk_as(84);
+    let mut app = KetchupApp::new().with_dialogs(Box::new(dialogs));
+    app.apply_program_source(
+        ketchup_model::document::RuleProgramSource {
+            variants: Default::default(),
+            file_name: "plate.star".into(),
+            source: [
+                "plate = board('plate', (600, 400, 29))",
+                "hole(plate, 'z+', at = (300, 100), diameter = 40, depth = 29, through = True)",
+            ]
+            .join("\n"),
+            overrides: BTreeMap::new(),
+        },
+        true,
+    )
+    .unwrap();
+    crate::drawn_shape::tests::evaluate_exact(&mut app);
+    assert!(app.assign_production_codes(), "{}", app.digest);
+    let refused = app.export_current_model_homag_mpr_to(&path).unwrap_err();
+    assert!(
+        refused.to_string().contains("vertical pocket tool number"),
+        "{refused}"
+    );
+    app.window.btlx.homag_router_tool = 101;
+    app.export_current_model_homag_mpr_to(&path)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let zip = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).replace("\r\n", "\n");
+    assert_eq!(zip.matches("<112 \\Tasche\\").count(), 1, "{zip}");
+    assert!(zip.contains("RD=\"20\"\nWI=\"0\"\nTI=\"28\"\n"), "{zip}");
+    assert!(zip.contains("T_=\"101\""), "{zip}");
+}

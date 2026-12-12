@@ -1093,6 +1093,7 @@ file-export-btlx-portable-contour = Iba prenositeľná kontúra
 file-export-btlx-saw-then-mill = Predrezať okraje, potom vyfrézovať vnútro
 file-export-btlx-intermediate-saw-cuts = Medzirezy pílou
 file-export-btlx-largest-drill = Najväčší vrták, mm (0: každý okrúhly obrys frézovať; deklarované vŕtania sa vŕtajú)
+file-export-homag-router-tool = Nástroj frézy HOMAG (0: žiadny; obrysy a otvory skrz sa nefrézujú)
 dialog-export-dxf-title = Potvrdiť stratový export profilov DXF/DWG
 dialog-export-dxf-risk = exportovať rovinnú geometriu profilov, vrstvy a anotácie programu ako DXF, alebo do cesty .dwg ako DWG AutoCAD 2018, bez väzieb, topológie telies, materiálov, farieb a histórie Undo
 dialog-export-lossy-title = Potvrdiť stratový export STL

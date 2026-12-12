@@ -1,3 +1,4 @@
+use super::homag_label::WOODWOP_UNDERSIDE_UP_NOTE;
 use super::stock_clip::{rectangle, rectangle_segments};
 use super::*;
 
@@ -734,23 +735,73 @@ fn homag_pin_macro_and_code128_label_share_the_machine_program_identity() {
             "<102 \\BohrVert\\\nXA=\"50\"\nYA=\"20\"\nBM=\"LS\"\nTI=\"16\"\nDU=\"8\"\n"
         )
     );
-    let mpr = woodwop_mpr_output(stock, &[drilling], HOMAG_BHX_PRODUCTION_PACKAGE_V1).unwrap();
+    let program = woodwop_part::WoodwopProgram {
+        frame: stock,
+        contours: String::new(),
+        macros: vec![drilling],
+    };
+    let mpr = woodwop_mpr_output(&program).unwrap();
     let mpr = String::from_utf8(mpr).unwrap();
-    assert!(mpr.contains("\\ketchup.homag-bhx-production-package.v1\\"));
     assert_eq!(mpr.matches("\\BohrVert\\").count(), 1);
     // woodWOP reads a program with bare LF line ends as an empty part.
     assert!(!mpr.replace("\r\n", "").contains('\n'), "{mpr:?}");
     assert!(mpr.starts_with("[H\r\nVERSION=\"4.0\"\r\n") && mpr.ends_with("\r\n!\r\n"));
 
-    let label = homag_code128_svg("ABCDEF123456").unwrap();
-    let label_again = homag_code128_svg("ABCDEF123456").unwrap();
+    let label = homag_code128_svg("ABCDEF123456", false).unwrap();
+    let label_again = homag_code128_svg("ABCDEF123456", false).unwrap();
     assert_eq!(label, label_again);
     let label = String::from_utf8(label).unwrap();
     assert!(label.contains(HOMAG_CODE128_LABEL_V1));
     assert!(label.contains(">ABCDEF123456</text>"));
     assert!(label.contains("aria-label=\"HOMAG program ABCDEF123456\""));
-    assert!(homag_code128_svg("SHORT").is_none());
-    assert!(homag_code128_svg("12345678901!").is_none());
+    assert!(!label.contains("underside"));
+    // A part laid underside up: its label, not its program, says so.
+    let turned = String::from_utf8(homag_code128_svg("ABCDEF123456", true).unwrap()).unwrap();
+    assert!(
+        turned.contains(&format!(">{WOODWOP_UNDERSIDE_UP_NOTE}</text>")),
+        "{turned}"
+    );
+    assert!(turned.contains(">ABCDEF123456</text>"), "{turned}");
+    assert!(homag_code128_svg("SHORT", false).is_none());
+    assert!(homag_code128_svg("12345678901!", false).is_none());
+}
+
+/// Capability review run 1592 (#2706): every program carried a free-text
+/// `\ketchup...\` line in its header, and a part laid underside up a
+/// `\turned over...\` line. None of the 15 programs JAF Holz loaded into
+/// woodWOP and machined the studio table with has such a line; their header
+/// goes from `_BSZ` straight to the contours or the workpiece macro.
+#[test]
+fn a_woodwop_program_header_holds_only_what_jaf_holz_loaded() {
+    let stock = woodwop_stock_frame(&test_stock_geometry(PieceDimensions {
+        length_mm: 600.0,
+        width_mm: 400.0,
+        height_mm: 19.0,
+    }))
+    .unwrap();
+    for turned_over in [false, true] {
+        let program = woodwop_part::WoodwopProgram {
+            frame: WoodwopStockFrame {
+                turned_over,
+                ..stock
+            },
+            contours: String::new(),
+            macros: Vec::new(),
+        };
+        let mpr = woodwop_mpr_output(&program).unwrap();
+        let mpr = String::from_utf8(mpr).unwrap();
+        assert!(
+            mpr.starts_with(
+                "[H\r\nVERSION=\"4.0\"\r\nOP=\"1\"\r\nINCH=\"0\"\r\nMAT=\"HOMAG\"\r\n\
+                 _BSX=600\r\n_BSY=400\r\n_BSZ=19\r\n<100 \\WerkStck\\\r\n"
+            ),
+            "turned over {turned_over}:\n{mpr}"
+        );
+        assert!(
+            !mpr.lines().any(|line| line.starts_with('\\')),
+            "turned over {turned_over}:\n{mpr}"
+        );
+    }
 }
 
 /// Review 2026-11-06 P3: a value out of what the file writes was refused naming
@@ -773,9 +824,12 @@ fn a_value_out_of_range_is_refused_with_the_value_and_the_limit() {
         height_mm: 19.0,
     }))
     .unwrap();
-    let refused = woodwop_mpr_output(stock, &["\\Kúpeľ\\\n".to_owned()], "contract")
-        .unwrap_err()
-        .to_string();
+    let program = woodwop_part::WoodwopProgram {
+        frame: stock,
+        contours: String::new(),
+        macros: vec!["\\Kúpeľ\\\n".to_owned()],
+    };
+    let refused = woodwop_mpr_output(&program).unwrap_err().to_string();
     for named in ["\"ú\"", "plain ASCII"] {
         assert!(refused.contains(named), "{named}: {refused}");
     }
@@ -1446,27 +1500,31 @@ fn a_spline_is_a_free_form_blank_and_a_circle_or_holed_outline_is_not() {
             end_bits: point(1.0, 0.0),
         }],
     };
-    assert!(!is_free_form_outline(&lines));
-    assert!(!is_free_form_outline(&ExactBRepPlanarGeometry::Circle {
-        center_bits: point(0.0, 0.0),
-        radius_bits: 100.0_f64.to_bits(),
-    }));
-    assert!(is_free_form_outline(&ExactBRepPlanarGeometry::Spline {
-        control_point_bits: vec![point(0.0, 0.0), point(1.0, 0.0), point(0.0, 1.0)],
-    }));
+    assert!(!openings::is_free_form_outline(&lines));
+    assert!(!openings::is_free_form_outline(
+        &ExactBRepPlanarGeometry::Circle {
+            center_bits: point(0.0, 0.0),
+            radius_bits: 100.0_f64.to_bits(),
+        }
+    ));
+    assert!(openings::is_free_form_outline(
+        &ExactBRepPlanarGeometry::Spline {
+            control_point_bits: vec![point(0.0, 0.0), point(1.0, 0.0), point(0.0, 1.0)],
+        }
+    ));
     let holed = |hole| ExactBRepPlanarGeometry::Region {
         outer: ketchup_model::exact_brep_graph::ExactBRepPlanarLoop::Boundary {
             segments: Vec::new(),
         },
         holes: vec![hole],
     };
-    assert!(!is_free_form_outline(&holed(
+    assert!(!openings::is_free_form_outline(&holed(
         ketchup_model::exact_brep_graph::ExactBRepPlanarLoop::Circle {
             center_bits: point(0.0, 0.0),
             radius_bits: 10.0_f64.to_bits(),
         }
     )));
-    assert!(is_free_form_outline(&holed(
+    assert!(openings::is_free_form_outline(&holed(
         ketchup_model::exact_brep_graph::ExactBRepPlanarLoop::Boundary {
             segments: vec![ExactBRepPlanarSegment::CubicBezier {
                 start_bits: point(0.0, 0.0),

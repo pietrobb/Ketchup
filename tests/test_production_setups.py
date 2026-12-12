@@ -106,6 +106,7 @@ def test_native_part_drilled_only_from_below_exports_laid_drilled_face_up(tmp_pa
 
 @pytest.mark.parametrize("machining", ["through-drill", "through-pocket"])
 def test_native_unqualified_jaf_machining_never_publishes(tmp_path, machining):
+    # A cut through the part needs the router tool it is milled with (#2706).
     executable = os.environ.get("KETCHUP_HEADLESS")
     if not executable:
         pytest.skip("Set KETCHUP_HEADLESS for native setup regressions")
@@ -116,7 +117,25 @@ def test_native_unqualified_jaf_machining_never_publishes(tmp_path, machining):
         with pytest.raises(HeadlessError) as rejected:
             doc.export_production(tmp_path / "unsafe", [HomagWoodwopAdapter()],
                                   machine_adapters=["homag-woodwop4"],
-                                  vertical_pocket_tool_number=101 if machining == "through-pocket" else None,
                                   confirmed=True, setup_codes={"PANEL-42": {"A": "000000000042"}})
         assert rejected.value.code == "production_blocked"
         assert not (tmp_path / "unsafe").exists()
+
+
+def test_native_through_opening_is_a_pocket_leaving_one_millimetre(tmp_path):
+    # #2706 W2: with the router tool chosen, a rectangular opening through the
+    # 18 mm panel is milled as JAF Holz mills it: pocket 112, 17 deep, 1 mm
+    # skin left to finish by hand.
+    executable = os.environ.get("KETCHUP_HEADLESS")
+    if not executable:
+        pytest.skip("Set KETCHUP_HEADLESS for native setup regressions")
+    with Session(executable=executable) as session:
+        doc = make_document(session, tmp_path, "through-pocket")
+        doc.export_production(tmp_path / "order", [HomagWoodwopAdapter()],
+                              machine_adapters=["homag-woodwop4"],
+                              vertical_pocket_tool_number=101,
+                              confirmed=True, setup_codes={"PANEL-42": {"A": "000000000042"}})
+        mpr = (tmp_path / "order" / "000000000042.mpr").read_text("ascii")
+        assert mpr.count("<112 \\Tasche\\") == 1
+        assert 'LA="100"\nBR="80"\nRD="0"\nWI="0"\nTI="17"\n' in mpr
+        assert 'T_="101"\n' in mpr

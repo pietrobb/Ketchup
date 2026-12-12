@@ -4,7 +4,7 @@ use super::mesh_export_activity::MeshFormat;
 use crate::*;
 use ketchup_manufacturing::dxf_annotations::DEFAULT_PLAN_SCALE;
 use ketchup_manufacturing::fabrication::{
-    GeneralFabricationError, ShopElement, ShopFormat, ShopLoss,
+    GeneralFabricationError, ShopElement, ShopFormat, ShopLoss, WoodwopMprOptions,
 };
 
 impl KetchupApp {
@@ -465,6 +465,14 @@ impl KetchupApp {
         self.report_export_outcome("general-fabrication", path, result)
     }
 
+    /// The woodWOP options of File > Manufacturing: the router tool chosen there.
+    pub(crate) fn woodwop_options(&self) -> WoodwopMprOptions {
+        WoodwopMprOptions {
+            vertical_pocket_tool_number: Some(self.window.btlx.homag_router_tool)
+                .filter(|tool| *tool != 0),
+        }
+    }
+
     pub(crate) fn export_current_model_homag_mpr_to(
         &mut self,
         path: &Path,
@@ -474,9 +482,10 @@ impl KetchupApp {
         let result = (|| -> Result<Written, ExportError> {
             Self::validate_homag_mpr_path(path)?;
             let package = Self::is_homag_mpr_package_path(path);
+            let options = self.woodwop_options();
             let render = |projection: &GeneralFabricationProjection, snapshot: &Snapshot| {
                 if package {
-                    projection.woodwop_mpr_4_0_production_zip(snapshot, Default::default())
+                    projection.woodwop_mpr_4_0_production_zip(snapshot, options)
                 } else {
                     projection.woodwop_mpr_4_0_drill_export(snapshot)
                 }
@@ -485,7 +494,7 @@ impl KetchupApp {
             let projection = self.current_general_fabrication_projection()?;
             let mpr = render(&projection, &snapshot)?;
             let woodwop = ShopFormat::Woodwop {
-                vertical_pocket_tool: false,
+                vertical_pocket_tool: package && options.vertical_pocket_tool_number.is_some(),
             };
             let lost = lost(projection.admit(&snapshot, woodwop))?;
             let expected_sha256 = export_target_sha256(path)?;
