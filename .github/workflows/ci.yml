@@ -195,6 +195,10 @@ jobs:
         run: mkdir -m 700 -p "$XDG_RUNTIME_DIR"
       - name: rustfmt
         run: cargo fmt --all -- --check
+      # fuzz/ is a workspace of its own, which `--all` does not reach.
+      - name: rustfmt (fuzz)
+        if: ${{ !cancelled() }}
+        run: cargo fmt --manifest-path fuzz/Cargo.toml -- --check
       # Code behind a feature off by default is linted with it on (review
       # 2026-11-01 TST-102).
       - name: clippy

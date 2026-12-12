@@ -61,7 +61,10 @@ fuzz_target!(|bytes: &[u8]| {
     QUIET_CAUGHT_PANICS.call_once(|| {
         std::panic::set_hook(Box::new(|_| {}));
         std::alloc::set_alloc_error_hook(|layout| {
-            panic!("an allocation of {} bytes is past the malloc limit", layout.size())
+            panic!(
+                "an allocation of {} bytes is past the malloc limit",
+                layout.size()
+            )
         });
     });
     let _ = ketchup_dwg::dwg_to_dxf(bytes, usize::MAX);
