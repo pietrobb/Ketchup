@@ -1456,27 +1456,31 @@ fn a_spline_is_a_free_form_blank_and_a_circle_or_holed_outline_is_not() {
             end_bits: point(1.0, 0.0),
         }],
     };
-    assert!(!is_free_form_outline(&lines));
-    assert!(!is_free_form_outline(&ExactBRepPlanarGeometry::Circle {
-        center_bits: point(0.0, 0.0),
-        radius_bits: 100.0_f64.to_bits(),
-    }));
-    assert!(is_free_form_outline(&ExactBRepPlanarGeometry::Spline {
-        control_point_bits: vec![point(0.0, 0.0), point(1.0, 0.0), point(0.0, 1.0)],
-    }));
+    assert!(!openings::is_free_form_outline(&lines));
+    assert!(!openings::is_free_form_outline(
+        &ExactBRepPlanarGeometry::Circle {
+            center_bits: point(0.0, 0.0),
+            radius_bits: 100.0_f64.to_bits(),
+        }
+    ));
+    assert!(openings::is_free_form_outline(
+        &ExactBRepPlanarGeometry::Spline {
+            control_point_bits: vec![point(0.0, 0.0), point(1.0, 0.0), point(0.0, 1.0)],
+        }
+    ));
     let holed = |hole| ExactBRepPlanarGeometry::Region {
         outer: ketchup_model::exact_brep_graph::ExactBRepPlanarLoop::Boundary {
             segments: Vec::new(),
         },
         holes: vec![hole],
     };
-    assert!(!is_free_form_outline(&holed(
+    assert!(!openings::is_free_form_outline(&holed(
         ketchup_model::exact_brep_graph::ExactBRepPlanarLoop::Circle {
             center_bits: point(0.0, 0.0),
             radius_bits: 10.0_f64.to_bits(),
         }
     )));
-    assert!(is_free_form_outline(&holed(
+    assert!(openings::is_free_form_outline(&holed(
         ketchup_model::exact_brep_graph::ExactBRepPlanarLoop::Boundary {
             segments: vec![ExactBRepPlanarSegment::CubicBezier {
                 start_bits: point(0.0, 0.0),

@@ -90,6 +90,154 @@ fn round_and_rounded_openings_of_a_worktop_are_pockets() {
     );
 }
 
+/// JAF P05: the monitor bay of a 2200 x 320 x 29 shelf, a notch 1016 x 150
+/// at the front edge pocketed as deep as the shelf (a blind cut, not a cut
+/// through), its two inner corners then rounded R20 by picked edges, is the
+/// pocket JAF wrote by hand: 1016 x 180 R20, 28 deep, run 30 mm past the
+/// front edge. Before, the rounding of the notch's corners left the shelf
+/// undescribed and every export refused it.
+#[test]
+fn a_notch_with_rounded_inner_corners_is_a_pocket_past_the_edge() {
+    use ketchup_application::DocumentSession;
+    use ketchup_application::model_query::{EntityKind, ModelQuery, PageRequest};
+    use ketchup_assistant::sidecar::*;
+    use ketchup_manufacturing::fabrication::{
+        FABRICATION_ROLE_DIMENSION_V1, MANUFACTURED_ITEM_ROLE_V1,
+    };
+    use ketchup_model::document::{
+        CanonicalCommand, ClassificationCategoryId, ClassificationDimensionId, CommandBatch,
+    };
+    let _turn = crate::integration_support::file_turn();
+    let mut worker = worker();
+    let mut session = DocumentSession::default();
+    let corners = [[0.0, 0.0], [2200.0, 0.0], [2200.0, 320.0], [0.0, 320.0]];
+    session
+        .apply_cad_program(
+            &AssistantCadEditProgram {
+                operations: vec![AssistantCadEditOperation::CreatePart {
+                    holes: Vec::new(),
+                    pockets: vec![AssistantPartPocket {
+                        id: "monitor bay".into(),
+                        min_local_mm: [592.0, 0.0, 0.0],
+                        max_local_mm: [1608.0, 150.0, 29.0],
+                        inward_unit_local: [0.0, 0.0, 1.0],
+                    }],
+                    name: "monitor shelf".into(),
+                    workplane: AssistantWorkplaneSpec::Principal {
+                        plane: AssistantPrincipalPlane::Xy,
+                    },
+                    entities: (0..4)
+                        .map(|index| AssistantSketchEntity::Line {
+                            id: 1 + index as u64,
+                            start_mm: corners[index],
+                            end_mm: corners[(index + 1) % 4],
+                        })
+                        .collect(),
+                    constraints: vec![],
+                    feature: AssistantCadPartFeature::Extrusion { distance_mm: 29.0 },
+                    translation_mm: [0.0, 0.0, 0.0],
+                    rotation: None,
+                }],
+            },
+            &std::collections::BTreeSet::new(),
+        )
+        .unwrap();
+    let report = session.evaluate().unwrap();
+    assert!(report.complete && report.topology_complete, "{report:?}");
+    let notched = session.snapshot();
+    let page = ModelQuery::default()
+        .page_with_topology(
+            &notched,
+            session.topology_results(),
+            &PageRequest {
+                kind: EntityKind::Edges,
+                limit: 100,
+                search: String::new(),
+                definition_id: Some(1),
+                tag_id: None,
+                classification_dimension_id: None,
+                classification_category_id: None,
+                world_bounds_mm: None,
+                cursor: None,
+                compact: false,
+                direction: None,
+                min_draft_degrees: None,
+            },
+        )
+        .unwrap();
+    // The two upright edges at the inner corners of the notch.
+    let inner_corners = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|edge| {
+            let centroid = |axis: usize| edge["geometry"]["centroid_mm"][axis].as_f64().unwrap();
+            [592.0, 1608.0].contains(&centroid(0))
+                && centroid(1) == 150.0
+                && (centroid(2) - 14.5).abs() < 1e-6
+        })
+        .map(|edge| edge["reference_id"].as_str().unwrap().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(inner_corners.len(), 2, "{page:#}");
+    let definition = notched
+        .definition(ketchup_model::document::DefinitionId(1))
+        .unwrap();
+    session
+        .apply_cad_program(
+            &AssistantCadEditProgram {
+                operations: vec![AssistantCadEditOperation::FilletEdges {
+                    definition_id: 1,
+                    name: "notch inner corners R20".into(),
+                    target_feature_id: definition.feature_ids().last().unwrap().0,
+                    edge_reference_ids: inner_corners,
+                    radius_mm: 20.0,
+                }],
+            },
+            &std::collections::BTreeSet::new(),
+        )
+        .unwrap();
+    let shelf = session.snapshot();
+    let occurrence = shelf.scene_query()[0].instance_path.root_occurrence();
+    let (dimension, category) = (
+        ClassificationDimensionId(900),
+        ClassificationCategoryId(901),
+    );
+    let shelf = shelf
+        .preview_batch(&CommandBatch::new(vec![
+            CanonicalCommand::UpsertClassificationDimension {
+                id: dimension,
+                name: FABRICATION_ROLE_DIMENSION_V1.into(),
+                categories: vec![(category, MANUFACTURED_ITEM_ROLE_V1.into())],
+            },
+            CanonicalCommand::SetOccurrenceClassification {
+                occurrence_id: occurrence,
+                dimension_id: dimension,
+                category_id: Some(category),
+            },
+        ]))
+        .unwrap();
+    let projection = fabrication(&mut worker, &shelf).unwrap_or_else(|error| panic!("{error}"));
+    let mpr = projection
+        .woodwop_mpr_4_0_machining_export(&shelf, ROUTER)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let mpr = String::from_utf8(mpr).unwrap().replace("\r\n", "\n");
+    assert_eq!(mpr.matches("<112 \\Tasche\\").count(), 1, "{mpr}");
+    assert!(!mpr.contains("<105 "), "{mpr}");
+    assert!(
+        mpr.contains(
+            "XA=\"1100\"\nYA=\"60\"\nLA=\"1016\"\nBR=\"180\"\nRD=\"20\"\nWI=\"0\"\nTI=\"28\"\n"
+        ),
+        "{mpr}"
+    );
+    assert!(
+        mpr.contains(
+            "KM=\"through opening 1016x150 R20: depth 28, 1 mm left to finish by hand; \
+             the pocket runs 30 mm past the edge\""
+        ),
+        "{mpr}"
+    );
+}
+
 /// An opening the pocket macro cannot describe, a triangle, is refused by name.
 #[test]
 fn an_opening_the_pocket_cannot_describe_is_refused() {

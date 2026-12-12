@@ -23,6 +23,45 @@ pub(super) fn extent_along(
         })
 }
 
+/// The range the stock of `hull` covers along `interval`, measured as it is.
+fn stock_along(
+    hull: &[[f64; 3]],
+    profile: &ExactBRepProfile,
+    interval: ExactBRepLinearInterval,
+) -> (f64, f64) {
+    extent_along(
+        hull,
+        profile.frame().origin.to_array(),
+        interval.direction(),
+    )
+}
+
+/// A blind cut is machined from the stock face it opens on. Returns whether
+/// that face is at the end of `interval` rather than at its start.
+pub(super) fn blind_cut_enters_at_end(
+    hull: &[[f64; 3]],
+    profile: &ExactBRepProfile,
+    interval: ExactBRepLinearInterval,
+) -> bool {
+    let (low, high) = stock_along(hull, profile, interval);
+    (interval.end_mm() - high).abs() <= ROUNDING && interval.start_mm() > low + ROUNDING
+}
+
+/// Whether the blind cut `machining` along `interval` reaches from face to
+/// face of the stock, so it cuts through it (JAF P05: a notch cut 30 deep into
+/// a 29 mm part). A drilling keeps its depth.
+pub(super) fn spans_stock(
+    hull: &[[f64; 3]],
+    profile: &ExactBRepProfile,
+    interval: ExactBRepLinearInterval,
+    machining: &GeneralMachiningGeometry,
+) -> bool {
+    let (low, high) = stock_along(hull, profile, interval);
+    !matches!(machining, GeneralMachiningGeometry::CircularDrill { .. })
+        && interval.start_mm() <= low + ROUNDING
+        && interval.end_mm() >= high - ROUNDING
+}
+
 /// The corners of the box `[minimum, maximum]`.
 pub(super) fn box_corners([minimum, maximum]: [[f64; 3]; 2]) -> Vec<[f64; 3]> {
     (0..8)
