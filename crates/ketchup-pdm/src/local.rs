@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use ketchup_model::document::{Snapshot, UnitSystem};
 use ketchup_model::graph::sha256_hex;
 use ketchup_model::persistence::{self, ContainerData, PersistenceError};
+
+use crate::repository::{Placed, RepositoryFolder};
 
 pub const LOCAL_PDM_RELEASE_SCHEMA_V1: &str = "ketchup.local-pdm.release.v1";
 pub const MAX_RELEASE_DEPENDENCIES: usize = 256;
@@ -1084,19 +1086,16 @@ fn write_content_addressed_object(
         Err(error) => return Err(LocalPdmError::Io(error)),
     }
     let parent = path.parent().ok_or(LocalPdmError::InvalidRepositoryPath)?;
-    ensure_repository_directory(repository, parent, true)?;
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-    temporary.write_all(bytes)?;
-    temporary.as_file_mut().sync_all()?;
-    ensure_repository_directory(repository, parent, false)?;
-    crate::repository::before_placing(parent);
-    match temporary.persist_noclobber(&path) {
-        Ok(_) => Ok(()),
-        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+    let name = path
+        .file_name()
+        .ok_or(LocalPdmError::InvalidRepositoryPath)?;
+    let folder = RepositoryFolder::open(repository, parent, true)?;
+    match folder.place_new(bytes, &folder, name)? {
+        Placed::Written => Ok(()),
+        Placed::AlreadyExists => {
             validate_repository_file(&path)?;
             verify_existing_object(repository, &path, identity, bytes)
         }
-        Err(error) => Err(LocalPdmError::Io(error.error)),
     }
 }
 
@@ -1125,7 +1124,10 @@ fn verify_existing_object(
 fn write_manifest(repository: &Path, release_id: &str, bytes: &[u8]) -> Result<(), LocalPdmError> {
     let path = release_manifest_path(repository, release_id)?;
     let parent = path.parent().ok_or(LocalPdmError::InvalidRepositoryPath)?;
-    ensure_repository_directory(repository, parent, true)?;
+    let name = path
+        .file_name()
+        .ok_or(LocalPdmError::InvalidRepositoryPath)?;
+    let releases = RepositoryFolder::open(repository, parent, true)?;
     match fs::symlink_metadata(&path) {
         Ok(_) => {
             validate_repository_file(&path)?;
@@ -1137,20 +1139,10 @@ fn write_manifest(repository: &Path, release_id: &str, bytes: &[u8]) -> Result<(
     // Written beside `releases/`, not in it: a save cut short leaves its
     // temporary file where the catalog does not read (review 2026-11-26
     // R1126ac-PDM-1201).
-    let staging = repository.join("tmp");
-    ensure_repository_directory(repository, &staging, true)?;
-    let mut temporary = tempfile::NamedTempFile::new_in(&staging)?;
-    temporary.write_all(bytes)?;
-    temporary.as_file_mut().sync_all()?;
-    ensure_repository_directory(repository, &staging, false)?;
-    ensure_repository_directory(repository, parent, false)?;
-    crate::repository::before_placing(parent);
-    match temporary.persist_noclobber(path) {
-        Ok(_) => Ok(()),
-        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
-            Err(LocalPdmError::ReleaseAlreadyExists)
-        }
-        Err(error) => Err(LocalPdmError::Io(error.error)),
+    let staging = RepositoryFolder::open(repository, &repository.join("tmp"), true)?;
+    match staging.place_new(bytes, &releases, name)? {
+        Placed::Written => Ok(()),
+        Placed::AlreadyExists => Err(LocalPdmError::ReleaseAlreadyExists),
     }
 }
 

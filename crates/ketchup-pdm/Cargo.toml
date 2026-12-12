@@ -17,6 +17,8 @@ tempfile = "3.23.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+ketchup-rejection = { path = "../ketchup-rejection" }
+rustix = { version = "1.1", features = ["fs"] }
 
 [dev-dependencies]
 
