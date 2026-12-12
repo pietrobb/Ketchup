@@ -41,7 +41,7 @@ pub(super) struct FacePart {
 impl FacePart {
     /// The parts of `corners`, three a triangle, each corner the same in every value
     /// kept once.
-    fn of(corners: &[RenderVertex]) -> Vec<Self> {
+    pub(super) fn of(corners: &[RenderVertex]) -> Vec<Self> {
         corners
             .chunks(3 * PART_TRIANGLES)
             .map(|corners| {
@@ -113,9 +113,8 @@ impl std::fmt::Debug for GeometryVertices {
 }
 
 impl GeometryVertices {
-    /// Of `corners`, three a triangle, and `edges`.
-    pub(super) fn new(corners: &[RenderVertex], edges: Vec<EdgeVertex>) -> Self {
-        let faces = FacePart::of(corners);
+    /// Of the face parts `faces` and `edges`.
+    pub(super) fn new(faces: Vec<FacePart>, edges: Vec<EdgeVertex>) -> Self {
         Self {
             parts: faces
                 .iter()

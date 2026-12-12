@@ -357,13 +357,13 @@ impl DerivedRenderCache {
             std::thread::Builder::new()
                 .name("ketchup-mesh-geometry".into())
                 .spawn(move || {
-                    sender.deliver(geometry_sources(
-                        &snapshot,
-                        &[],
-                        definition_id,
-                        &lines,
-                        None,
-                    ));
+                    let sources = geometry_sources(&snapshot, &[], definition_id, &lines, None);
+                    sender.deliver(
+                        sources
+                            .into_iter()
+                            .map(GeometrySource::with_faces)
+                            .collect(),
+                    );
                 })
         };
         let building = spawned.is_ok();
@@ -527,7 +527,9 @@ impl DerivedRenderCache {
             return Arc::clone(geometry);
         }
         let mut fingerprint = source.fingerprint;
-        let mut vertices = source.vertices;
+        let mut faces = source
+            .faces
+            .unwrap_or_else(|| vertices::FacePart::of(&source.vertices));
         let mut awaiting = false;
         let picture = source.picture.and_then(|image| {
             let picture = self.picture(&image, blobs).unwrap_or_else(|| {
@@ -536,7 +538,7 @@ impl DerivedRenderCache {
             });
             if picture.is_none() {
                 // Shown in the face's own colour instead, for now or for good.
-                for vertex in &mut vertices {
+                for vertex in faces.iter_mut().flat_map(|part| &mut part.vertices) {
                     vertex.picture[2] = 0.0;
                 }
             }
@@ -550,7 +552,7 @@ impl DerivedRenderCache {
         let geometry = Arc::new(RenderGeometry {
             fingerprint: fingerprint.clone(),
             index_count: source.indices.len(),
-            vertices: vertices::GeometryVertices::new(&vertices, source.edge_vertices),
+            vertices: vertices::GeometryVertices::new(faces, source.edge_vertices),
             picture,
         });
         if !awaiting {
@@ -1040,6 +1042,19 @@ struct GeometrySource {
     picture: Option<MeshImage>,
     /// Its feature edges, each with the triangles that use it.
     edge_triangles: OverlayEdgeTriangles,
+    /// Its `vertices` with their shared corners merged, once the thread that built it
+    /// did so: merged in the frame that keeps it, a 2.6M-triangle STL's held that frame
+    /// some 0.6 s.
+    faces: Option<Vec<vertices::FacePart>>,
+}
+
+impl GeometrySource {
+    /// It with its shared corners merged, its `vertices` then dropped.
+    fn with_faces(mut self) -> Self {
+        self.faces = Some(vertices::FacePart::of(&self.vertices));
+        self.vertices = Vec::new();
+        self
+    }
 }
 
 /// Feature edges, each with the triangles that use it, as overlay painting names them.
@@ -1377,6 +1392,7 @@ fn build_render_geometry<G: Copy + Ord>(
         edge_vertices,
         picture: None,
         edge_triangles,
+        faces: None,
     }
 }
 
@@ -1431,6 +1447,7 @@ fn split_by_picture(geometry: GeometrySource, look: &MeshLook, kind: &str) -> Ve
                 edge_vertices,
                 picture,
                 edge_triangles: Arc::clone(&edge_triangles),
+                faces: None,
             }
         })
         .collect()
