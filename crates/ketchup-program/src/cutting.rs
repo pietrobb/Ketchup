@@ -62,7 +62,8 @@ pub struct Stock {
     pub sizes_mm: Vec<Vec<f64>>,
     /// Width of one saw cut.
     pub kerf_mm: f64,
-    /// Cut off every edge (each end of a bar) before the pieces.
+    /// Cut off every edge (each end of a bar) before the pieces, except where
+    /// a piece spans the stock and keeps its factory edge or end.
     pub trim_mm: f64,
     /// Sheets: the part attribute naming the local axis ("x", "y", "z")
     /// that must run along the sheet's length; a part without it may turn.
@@ -424,16 +425,33 @@ pub fn plans<'a>(
 
 /// Longest first, each bar the stock length its pieces fill best; a plan of a
 /// few dozen pieces then takes the least total stock length a bounded search
-/// finds, when that is less.
+/// finds, when that is less. A piece longer than a stock bar less its trim at
+/// both ends, up to the whole bar, keeps the bar's factory end at its start and
+/// is cut to length at most, as a sheet piece keeps the sheet's factory edge;
+/// pieces after it end inside the trim of the bar's other end.
 fn cut_lengths(stock: &Stock, pieces: Vec<Piece>, unplaced: &mut Vec<Unplaced>) -> Vec<Layout> {
     let mut lengths: Vec<f64> = stock.sizes_mm.iter().map(|size| size[0]).collect();
     lengths.sort_by(f64::total_cmp);
-    let usable = |length: f64| length - 2.0 * stock.trim_mm;
+    let trim = stock.trim_mm;
+    let spanned = |piece: f64, length: f64| {
+        trim > EPS && piece > length - 2.0 * trim + EPS && piece <= length + EPS
+    };
+    // The length from the start of a bar its pieces may end at, when `first`
+    // opens it, or `None` when it does not fit the bar.
+    let room = |first: f64, length: f64| {
+        if spanned(first, length) {
+            Some(length - trim)
+        } else if first <= length - 2.0 * trim + EPS {
+            Some(length - 2.0 * trim)
+        } else {
+            None
+        }
+    };
     let longest = lengths.last().copied().unwrap_or(0.0);
     let mut left = Vec::new();
     for piece in pieces {
         let length = piece.size[0];
-        if length > usable(longest) + EPS {
+        if !lengths.iter().any(|stock| room(length, *stock).is_some()) {
             unplaced.push(Unplaced {
                 part: piece.part,
                 reason: format!(
@@ -445,14 +463,14 @@ fn cut_lengths(stock: &Stock, pieces: Vec<Piece>, unplaced: &mut Vec<Unplaced>) 
         }
     }
     let sizes: Vec<f64> = left.iter().map(|piece| piece.size[0]).collect();
-    // The indices into `sizes` of `open` a bar of `length` takes: the first, then
-    // each next that still fits, kerfs between them.
-    let fill = |open: &[usize], length: f64| {
+    // The indices into `sizes` of `open` a bar filled up to `room` from its start
+    // takes: the first, then each next that still fits, kerfs between them.
+    let fill = |open: &[usize], room: f64| {
         let mut taken = sizes[open[0]];
         let mut cut = vec![open[0]];
         for &index in &open[1..] {
             let needs = taken + stock.kerf_mm + sizes[index];
-            if needs <= usable(length) + EPS {
+            if needs <= room + EPS {
                 taken = needs;
                 cut.push(index);
             }
@@ -469,8 +487,9 @@ fn cut_lengths(stock: &Stock, pieces: Vec<Piece>, unplaced: &mut Vec<Unplaced>) 
         let (length, cut) = lengths
             .iter()
             .copied()
-            .filter(|length| sizes[open[0]] <= usable(*length) + EPS)
-            .map(|length| (length, fill(&open, length)))
+            .filter_map(|length| {
+                room(sizes[open[0]], length).map(|room| (length, fill(&open, room)))
+            })
             .max_by(|(a, a_cut), (b, b_cut)| {
                 let filled = |length: f64, cut: &[usize]| {
                     cut.iter().map(|index| sizes[*index]).sum::<f64>() / length
@@ -486,13 +505,16 @@ fn cut_lengths(stock: &Stock, pieces: Vec<Piece>, unplaced: &mut Vec<Unplaced>) 
     // Filled one at a time, the bars need not be the least stock: 2 x 1 500 and
     // 3 x 1 000 on [3 000, 5 000] took 9 m where 8 m hold them (review 2026-10-31 P3).
     let greedy: f64 = bars.iter().map(|(_, length)| length).sum();
-    if let Some(better) = least_stock(&sizes, &lengths, &usable, stock.kerf_mm, greedy) {
+    if let Some(better) = least_stock(&sizes, &lengths, &room, stock.kerf_mm, greedy) {
         bars = better;
     }
     let mut left: Vec<Option<Piece>> = left.into_iter().map(Some).collect();
     bars.into_iter()
         .map(|(cut, length)| {
-            let mut at = stock.trim_mm;
+            let mut at = match cut.first() {
+                Some(first) if spanned(sizes[*first], length) => 0.0,
+                _ => trim,
+            };
             let placed: Vec<Placed> = cut
                 .into_iter()
                 .filter_map(|index| left[index].take())
@@ -511,7 +533,7 @@ fn cut_lengths(stock: &Stock, pieces: Vec<Piece>, unplaced: &mut Vec<Unplaced>) 
             Layout {
                 stock_mm: vec![length],
                 used_percent: percent(pieces, length),
-                offcut_mm: Some(((length - stock.trim_mm - at).max(0.0) * 10.0).round() / 10.0),
+                offcut_mm: Some(((length - trim - at).max(0.0) * 10.0).round() / 10.0),
                 pieces: placed,
             }
         })
@@ -526,23 +548,25 @@ const SEARCH_STEPS: usize = 200_000;
 
 /// Bars of less total stock length than `bound` holding every piece of
 /// `sizes` (longest first), each with the indices of its pieces and its stock
-/// length, or `None` when the search finds none within its steps.
+/// length, or `None` when the search finds none within its steps. `room` gives
+/// how far from its start a bar of a stock length its first piece opens may be
+/// filled, or `None` when that piece does not fit it.
 fn least_stock(
     sizes: &[f64],
     lengths: &[f64],
-    usable: &dyn Fn(f64) -> f64,
+    room: &dyn Fn(f64, f64) -> Option<f64>,
     kerf: f64,
     bound: f64,
 ) -> Option<Vec<(Vec<usize>, f64)>> {
     struct Search<'a> {
         sizes: &'a [f64],
         lengths: &'a [f64],
-        room: Vec<f64>,
+        room: &'a dyn Fn(f64, f64) -> Option<f64>,
         kerf: f64,
         /// What is left of the pieces from each index on.
         rest: Vec<f64>,
-        /// Open bars: pieces, stock length index, length taken.
-        bars: Vec<(Vec<usize>, usize, f64)>,
+        /// Open bars: pieces, stock length index, length taken, room.
+        bars: Vec<(Vec<usize>, usize, f64, f64)>,
         best: Option<Vec<(Vec<usize>, f64)>>,
         best_total: f64,
         steps: usize,
@@ -559,28 +583,29 @@ fn least_stock(
                     self.best = Some(
                         self.bars
                             .iter()
-                            .map(|(pieces, length, _)| (pieces.clone(), self.lengths[*length]))
+                            .map(|(pieces, length, _, _)| (pieces.clone(), self.lengths[*length]))
                             .collect(),
                     );
                 }
                 return;
             }
-            // Every new bar is at least as long as the pieces it takes.
+            // Every new bar is at least as long as the pieces it takes; a bar
+            // kept whole at its start by its piece has none left.
             let free: f64 = self
                 .bars
                 .iter()
-                .map(|(_, length, taken)| self.room[*length] - taken)
+                .map(|(_, _, taken, room)| (room - taken).max(0.0))
                 .sum();
             if total + (self.rest[index] - free).max(0.0) >= self.best_total - EPS {
                 return;
             }
             let size = self.sizes[index];
-            let mut tried: Vec<(usize, i64)> = Vec::new();
+            let mut tried: Vec<(usize, i64, i64)> = Vec::new();
             for bar in 0..self.bars.len() {
-                let (_, length, taken) = self.bars[bar];
+                let (_, length, taken, room) = self.bars[bar];
                 let needs = taken + self.kerf + size;
-                let state = (length, key(taken));
-                if needs > self.room[length] + EPS || tried.contains(&state) {
+                let state = (length, key(taken), key(room));
+                if needs > room + EPS || tried.contains(&state) {
                     continue;
                 }
                 tried.push(state);
@@ -591,8 +616,8 @@ fn least_stock(
                 self.bars[bar].2 = taken;
             }
             for length in 0..self.lengths.len() {
-                if size <= self.room[length] + EPS {
-                    self.bars.push((vec![index], length, size));
+                if let Some(room) = (self.room)(size, self.lengths[length]) {
+                    self.bars.push((vec![index], length, size, room));
                     self.place(index + 1, total + self.lengths[length]);
                     self.bars.pop();
                 }
@@ -609,7 +634,7 @@ fn least_stock(
     let mut search = Search {
         sizes,
         lengths,
-        room: lengths.iter().map(|length| usable(*length)).collect(),
+        room,
         kerf,
         rest,
         bars: Vec::new(),
