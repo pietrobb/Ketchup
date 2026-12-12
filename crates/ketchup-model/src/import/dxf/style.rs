@@ -303,7 +303,10 @@ impl DrawingStyles {
             if kind.eq_ignore_ascii_case("TABLE") {
                 table = name().unwrap_or_default();
             } else if table == "LAYER" && kind.eq_ignore_ascii_case("LAYER") {
-                let Some(name) = name() else {
+                // Named as its entities name their layer.
+                let layer = record.iter().find(|pair| pair.code == 2);
+                let Some(name) = layer.map(|pair| layer_name(pair.value).to_ascii_uppercase())
+                else {
                     unnamed()?;
                     continue;
                 };
