@@ -13,7 +13,11 @@ use std::collections::BTreeSet;
 /// name shows where it could not be read, two names that differ only there stay two
 /// layers, and no control character reaches a saved file.
 pub(super) fn layer_name(raw: &str) -> Cow<'_, str> {
-    let name = text::unicode_escapes(raw);
+    shown(text::unicode_escapes(raw))
+}
+
+/// `name`, read, with each control character shown as [`layer_name`] shows it.
+fn shown(name: Cow<'_, str>) -> Cow<'_, str> {
     if !name.chars().any(char::is_control) {
         return name;
     }
@@ -41,19 +45,20 @@ pub(super) fn parse_optional_layer(
     record: &[DxfPair<'_>],
 ) -> Result<Option<String>, DxfImportError> {
     let mut values = record.iter().filter(|pair| pair.code == 8);
-    let layer = values.next().map(|pair| layer_name(pair.value));
+    let layer = values.next().map(|pair| text::unicode_escapes(pair.value));
     if values.next().is_some() {
         return Err(DxfImportError::MalformedPairs);
     }
     layer
         .map(|layer| {
+            // The drawing's limit counts a character as one, before it is shown in three.
             if layer.is_empty()
                 || layer.chars().count() > MAX_DXF_NAME_CHARS
                 || layer.contains(['/', '\\'])
             {
                 return Err(DxfImportError::MalformedPairs);
             }
-            Ok(layer.into_owned())
+            Ok(shown(layer).into_owned())
         })
         .transpose()
 }

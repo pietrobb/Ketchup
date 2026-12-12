@@ -89,6 +89,25 @@ fn a_layer_name_with_a_byte_its_code_page_leaves_undefined_opens_under_a_visible
         ["Wall\u{FFFD}81", "Wall\u{FFFD}9D"]
     );
 
+    // The drawing's own limit of 255 characters counts the byte as the one character it
+    // is, not as the three it is shown in.
+    let long = [b"A".repeat(254), b"\x9D".to_vec()].concat();
+    let source = drawing("AC1015", "ANSI_1252", &[&long, b"Floor"]);
+    let parsed = inspect_dxf(&source, western())
+        .unwrap_or_else(|error| panic!("the drawing opens: {error}"));
+    let shown = format!("{}\u{FFFD}9D", "A".repeat(254));
+    assert_eq!(parsed.layers(), [shown.as_str(), "Floor"]);
+    assert_eq!(parsed.profiles().len(), 2);
+
+    // Without a code page given, a byte both Windows-1252 and Windows-1250 leave undefined
+    // is read so too.
+    let source = drawing("AC1015", "ANSI_1252", &[b"Wall\x81", b"Floor"]);
+    let parsed = inspect_dxf(&source, DxfImportOptions::new(None))
+        .unwrap_or_else(|error| panic!("the drawing opens: {error}"));
+    assert_eq!(parsed.layers(), ["Floor", "Wall\u{FFFD}81"]);
+    assert_eq!(parsed.profiles().len(), 2);
+    assert_eq!(unreadable(parsed.diagnostics()), ["Wall\u{FFFD}81"]);
+
     // A control character a UTF-8 drawing writes, or one an escape names, is shown so too
     // and never reaches a name.
     let source = drawing("AC1021", "ANSI_1252", &[b"Tab\there", b"Nul\\U+0000"]);
