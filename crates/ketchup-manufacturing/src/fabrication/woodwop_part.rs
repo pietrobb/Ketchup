@@ -4,7 +4,20 @@
 use super::*;
 
 mod contour;
+mod through;
 pub(super) use contour::shaped_stock_frame;
+pub(super) use through::mills_through;
+
+/// Whether a woodWOP program takes an operation of `kind` (with the router
+/// only a pocket or a cut through the part).
+pub(super) fn woodwop_takes(kind: GeneralManufacturingKind) -> bool {
+    matches!(
+        kind,
+        GeneralManufacturingKind::CircularDrill
+            | GeneralManufacturingKind::ProfileCut
+            | GeneralManufacturingKind::ThroughCut
+    )
+}
 
 /// The woodWOP program of one part: its stock frame, the contours the outline
 /// macros of a blank that is not a rectangle mill, and its macros.
@@ -13,6 +26,22 @@ pub(super) struct WoodwopProgram {
     pub(super) frame: WoodwopStockFrame,
     pub(super) contours: String,
     pub(super) macros: Vec<String>,
+}
+
+impl WoodwopProgram {
+    /// The contract of the program of one part: the drilling export, or the
+    /// machining export once it mills (a pocket or an outline).
+    pub(super) fn export_contract(&self) -> &'static str {
+        if self
+            .macros
+            .iter()
+            .any(|processing| processing.starts_with("<112 ") || processing.starts_with("<105 "))
+        {
+            WOODWOP_MPR_4_0_MACHINING_EXPORT_V2
+        } else {
+            WOODWOP_MPR_4_0_DRILL_EXPORT_V1
+        }
+    }
 }
 
 /// Whether the woodWOP program of a part mills its outline: its blank is not
@@ -127,22 +156,33 @@ fn woodwop_part_macros(
     holes: &[&PinHole],
     pocket_tool: Option<u32>,
 ) -> Result<(WoodwopStockFrame, Vec<String>), GeneralFabricationError> {
+    // A cut through the part is milled from whichever face is up.
     woodwop_setup(
         stock_frame,
         &machining_normals(
-            machining.iter().copied(),
+            machining
+                .iter()
+                .copied()
+                .filter(|operation| !through::cuts_through(operation)),
             holes.iter().map(|hole| hole.inward_unit_local),
         ),
         |stock_frame| {
+            let through = |operation: &GeneralManufacturingOperation| {
+                pocket_tool.and_then(|tool| {
+                    through::through_pocket_macro(&operation.machining, stock_frame, tool)
+                })
+            };
             let mut macros = machining
                 .iter()
                 .map(|operation| match operation.kind {
                     GeneralManufacturingKind::CircularDrill => {
                         woodwop_drilling_macro(&operation.machining, stock_frame)
+                            .or_else(|| through(operation))
                     }
                     GeneralManufacturingKind::ProfileCut => pocket_tool.and_then(|tool| {
                         woodwop_vertical_pocket_macro(&operation.machining, stock_frame, tool)
                     }),
+                    GeneralManufacturingKind::ThroughCut => through(operation),
                     _ => None,
                 })
                 .collect::<Option<Vec<_>>>()?;
@@ -373,13 +413,9 @@ impl GeneralFabricationProjection {
                     };
                     if stock.kind != GeneralManufacturingKind::Stock
                         || !stock.semantic_inputs.is_empty()
-                        || machining.iter().any(|operation| {
-                            !matches!(
-                                operation.kind,
-                                GeneralManufacturingKind::CircularDrill
-                                    | GeneralManufacturingKind::ProfileCut
-                            )
-                        })
+                        || machining
+                            .iter()
+                            .any(|operation| !woodwop_takes(operation.kind))
                     {
                         return Err(GeneralFabricationError::ExportBlocked(
                             ExportBlock::UnsupportedMachining,

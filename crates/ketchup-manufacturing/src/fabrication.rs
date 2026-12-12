@@ -52,7 +52,7 @@ pub use shaper::{SHAPER_REPORT, ShaperFace, ShaperOriginExport, ShaperOriginFile
 use stock_clip::{box_corners, cuts_stock, extent_along, stock_hull, within_stock};
 pub use woodwop_part::{HOMAG_PACKAGE_REPORT, HomagPartialPackage, NotProgrammed};
 use woodwop_part::{homag_production_program, mills_outline, same_pin_holes};
-use woodwop_part::{woodwop_mpr_output, woodwop_program, woodwop_stock_frame};
+use woodwop_part::{woodwop_mpr_output, woodwop_program, woodwop_stock_frame, woodwop_takes};
 
 pub const FABRICATION_PROJECTION_V1: &str = "ketchup.fabrication-projection.v1";
 pub const BEAM_FABRICATION_EVALUATOR_V1: &str = "ketchup.beam-fabrication-evaluator.v1";
@@ -1145,12 +1145,9 @@ impl GeneralFabricationProjection {
         }
         if stock.kind != GeneralManufacturingKind::Stock
             || !stock.semantic_inputs.is_empty()
-            || machining.iter().any(|operation| {
-                !matches!(
-                    operation.kind,
-                    GeneralManufacturingKind::CircularDrill | GeneralManufacturingKind::ProfileCut
-                )
-            })
+            || machining
+                .iter()
+                .any(|operation| !woodwop_takes(operation.kind))
         {
             return Err(blocked(ExportBlock::UnsupportedMachining));
         }
@@ -1167,16 +1164,7 @@ impl GeneralFabricationProjection {
             options.vertical_pocket_tool_number,
         )
         .map_err(|error| error.at_part(part))?;
-        let export_contract = if !program.contours.is_empty()
-            || machining
-                .iter()
-                .any(|operation| operation.kind == GeneralManufacturingKind::ProfileCut)
-        {
-            WOODWOP_MPR_4_0_MACHINING_EXPORT_V2
-        } else {
-            WOODWOP_MPR_4_0_DRILL_EXPORT_V1
-        };
-        woodwop_mpr_output(&program, export_contract).map_err(|error| error.at_part(part))
+        woodwop_mpr_output(&program, program.export_contract()).map_err(|error| error.at_part(part))
     }
 
     pub fn woodwop_mpr_4_0_production_package(
