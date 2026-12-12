@@ -13,6 +13,7 @@ mod component_replacement_impact_verifier;
 mod digest_formats;
 mod document_revisions;
 mod dxf_import;
+mod dxf_layer_names;
 mod dxf_resilience;
 mod dxf_revision_overlay;
 mod exact_brep_graph;

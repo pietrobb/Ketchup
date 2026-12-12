@@ -36,7 +36,7 @@ pub use revisions::{
 
 use super::DxfImportOptions;
 use super::code_page::CodePage;
-use super::text::unicode_escapes;
+use super::layer::layer_name;
 use super::underlay::read_dxf_underlay_or_empty;
 use super::underlay::text_encoding;
 use crate::import::{ImportLengthUnit, ImportUnitAuthority};
@@ -703,7 +703,7 @@ impl<'a> Drawing<'a> {
             let text = encoding
                 .unwrap_or(CodePage::Standard(encoding_rs::UTF_8))
                 .decode(bytes)?;
-            Some(unicode_escapes(text.trim()).into_owned())
+            Some(layer_name(text.trim()).into_owned())
         };
         let mut drawing = Self {
             source,
