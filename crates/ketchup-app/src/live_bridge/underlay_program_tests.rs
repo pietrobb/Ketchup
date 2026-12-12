@@ -1628,3 +1628,80 @@ pad = extrude(\"pad\", profile = [(min(xs), min(ys)), (max(xs), min(ys)), (max(x
         "{volume} != {expected}"
     );
 }
+
+/// A program that replaces a saved document with a model drawn by hand keeps the
+/// document's underlay: it is the drawing the model is built on, not part of the model.
+/// Undo brings the hand-drawn model back under the same underlay, and the saved file
+/// holds the program's model on it.
+#[test]
+fn a_program_that_replaces_a_saved_model_keeps_its_underlay() {
+    let (mut app, mut bridge, _) = imported(DRAWING);
+    assert!(app.create_box());
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("plan.ketchup");
+    assert!(app.save_document_to(&path), "{}", app.digest);
+    let underlays = |app: &KetchupApp| {
+        app.document
+            .current()
+            .underlays()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let parts = |app: &KetchupApp| {
+        app.document
+            .current()
+            .occurrences()
+            .map(|occurrence| occurrence.name().to_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let read = |app: &mut KetchupApp, bridge: &mut LiveBridge| {
+        bridge
+            .execute(app, ask("underlay_objects", json!({})), false)
+            .unwrap_or_else(|code| panic!("{code}: {:?}", take_error_details()))
+    };
+    let drawing = underlays(&app);
+    assert_eq!(drawing.len(), 1);
+    let drawn = parts(&app);
+    let objects = read(&mut app, &mut bridge);
+    let source = "box(\"pad\", (1000, 1000, 200))\n";
+    let apply = Request::ApplyProgram {
+        source_folder: None,
+        expected: None,
+        source: source.to_owned(),
+        overrides: Some(BTreeMap::new()),
+        file_name: Some("pad.star".to_owned()),
+        replace_document: true,
+    };
+    bridge
+        .execute(&mut app, apply, false)
+        .unwrap_or_else(|code| panic!("{code}: {:?}", take_error_details()));
+    let program = std::collections::BTreeSet::from(["pad".to_owned()]);
+    assert_eq!(parts(&app), program);
+    assert_eq!(
+        underlays(&app),
+        drawing,
+        "the program replaced the underlay"
+    );
+    assert_eq!(read(&mut app, &mut bridge), objects);
+
+    assert!(app.undo(), "{}", app.digest);
+    assert_eq!(parts(&app), drawn);
+    assert_eq!(underlays(&app), drawing);
+    assert!(app.redo(), "{}", app.digest);
+    assert_eq!(underlays(&app), drawing);
+    let saved = bridge
+        .execute(&mut app, Request::Save { expected: None }, false)
+        .unwrap_or_else(|code| panic!("{code}: {:?}", take_error_details()));
+    assert_eq!(saved["saved"], true, "{saved}");
+    drop((app, bridge));
+
+    let (mut reopened, mut bridge) = setup();
+    assert!(reopened.open_document_path(&path), "{}", reopened.digest);
+    assert_eq!(
+        reopened.document.current_rule_program().unwrap().source,
+        source
+    );
+    assert_eq!(parts(&reopened), program);
+    assert_eq!(underlays(&reopened), drawing);
+    assert_eq!(read(&mut reopened, &mut bridge), objects);
+}
