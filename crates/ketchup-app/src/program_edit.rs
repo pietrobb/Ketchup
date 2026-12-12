@@ -226,9 +226,10 @@ impl KetchupApp {
         Ok((ProgramEdit::SourceOnly, evaluated))
     }
 
-    /// Publishes the model of `evaluated`, built in a document of its own, in place of
-    /// the window's model as one Undo step on the same document, so Undo brings back
-    /// the model it replaced and the window keeps its file (review 2026-10-24 UI-22).
+    /// Publishes the model of `evaluated`, built in a document of its own that keeps the
+    /// window's underlays, in place of the window's model as one Undo step on the same
+    /// document, so Undo brings back the model it replaced and the window keeps its file
+    /// (review 2026-10-24 UI-22).
     fn publish_program_replacement(
         &mut self,
         source: RuleProgramSource,
