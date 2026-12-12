@@ -1,4 +1,4 @@
-use crate::tolerance::{APPROXIMATION, MAX_COORDINATE_MM};
+use crate::tolerance::{APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, MAX_COORDINATE_MM};
 use ketchup_geometry::linalg::{Affine3, Mat3, Vec3};
 use ketchup_tolerance::limits;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1289,10 +1289,21 @@ fn weld_indexed_geometry(
         }
         welded_triangles.push(welded);
     }
-    if welded_vertices.len() < 4 {
+    // A solid needs four corners; three make a sheet only when they span an area.
+    if welded_vertices.len() < 4 && !spans_area(&welded_vertices) {
         return Err(GlbImportError::InvalidGeometry);
     }
     Ok((welded_vertices, welded_triangles))
+}
+
+/// Whether `corners` are three points of a triangle wider than the linear tolerance.
+fn spans_area(corners: &[[f64; 3]]) -> bool {
+    let [a, b, c] = corners else {
+        return false;
+    };
+    let [a, b, c] = [a, b, c].map(|corner| Vec3::from(*corner));
+    let longest = a.distance(b).max(b.distance(c)).max(c.distance(a));
+    (b - a).cross(c - a).length() > DEFAULT_LINEAR_TOLERANCE_MM * longest
 }
 
 fn decode_positions(
@@ -1307,7 +1318,7 @@ fn decode_positions(
     if accessor.kind != AccessorKind::Vec3
         || accessor.component_type != FLOAT
         || accessor.count > limits::MESH_VERTICES
-        || accessor.count < 4
+        || accessor.count < 3
     {
         return Err(GlbImportError::InvalidAccessor);
     }
