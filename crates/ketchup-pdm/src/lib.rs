@@ -4,3 +4,4 @@
 #![deny(clippy::let_underscore_must_use)]
 
 pub mod local;
+mod repository;

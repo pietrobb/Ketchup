@@ -1089,6 +1089,7 @@ fn write_content_addressed_object(
     temporary.write_all(bytes)?;
     temporary.as_file_mut().sync_all()?;
     ensure_repository_directory(repository, parent, false)?;
+    crate::repository::before_placing(parent);
     match temporary.persist_noclobber(&path) {
         Ok(_) => Ok(()),
         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
@@ -1143,6 +1144,7 @@ fn write_manifest(repository: &Path, release_id: &str, bytes: &[u8]) -> Result<(
     temporary.as_file_mut().sync_all()?;
     ensure_repository_directory(repository, &staging, false)?;
     ensure_repository_directory(repository, parent, false)?;
+    crate::repository::before_placing(parent);
     match temporary.persist_noclobber(path) {
         Ok(_) => Ok(()),
         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
