@@ -81,6 +81,12 @@ pub enum GeneralFabricationError {
     TimberMemberRoleMissing,
     TimberMemberRoleAmbiguous,
     InvalidBomMetadata,
+    /// The material name of `part` is empty or holds a control character (a
+    /// line break, a tab), which no exported file can carry as one name.
+    MaterialNameUnusable {
+        part: String,
+        material: String,
+    },
     /// A made part with a body has no fabrication role, so no BOM row or
     /// machine file would make it.
     PartWithoutFabricationRole {
@@ -254,9 +260,14 @@ impl fmt::Display for GeneralFabricationError {
             Self::TimberMemberRoleAmbiguous => {
                 formatter.write_str("the timber-member fabrication role is ambiguous")
             }
-            Self::InvalidBomMetadata => {
-                formatter.write_str("a BOM role or material token is invalid")
-            }
+            Self::InvalidBomMetadata => formatter.write_str(
+                "a part's fabrication role or material names a category its classification does not have",
+            ),
+            Self::MaterialNameUnusable { part, material } => write!(
+                formatter,
+                "part \"{part}\" has the material \"{}\", which no exported file can carry: a material name must not be empty or hold a line break, a tab or another control character; rename the material",
+                material.escape_debug(),
+            ),
             Self::PartWithoutFabricationRole { part } => write!(
                 formatter,
                 "part \"{part}\" has no fabrication role, so it would be in no BOM row or machine file; make it a member, a manufactured or a purchased item (in a program: member(), or attributes={{FABRICATION_ROLE: MANUFACTURED_ITEM}} on extrude() or box()), hide it, or name its tag in production(tags=…), which makes the parts it names",

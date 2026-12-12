@@ -61,7 +61,7 @@ pub(crate) const GRAPH_BASE_PROFILE: FeatureId = FeatureId(41);
 pub(crate) const GRAPH_BASE_BODY: FeatureId = FeatureId(42);
 const GRAPH_TOOL_PROFILE: FeatureId = FeatureId(43);
 const GRAPH_TOOL_BODY: FeatureId = FeatureId(44);
-const GRAPH_BOOLEAN: FeatureId = FeatureId(45);
+pub(crate) const GRAPH_BOOLEAN: FeatureId = FeatureId(45);
 pub(crate) const GRAPH_LEFT: OccurrenceId = OccurrenceId(46);
 pub(crate) const GRAPH_RIGHT: OccurrenceId = OccurrenceId(47);
 const SPACE_LEFT: SpaceId = SpaceId(30);
@@ -3612,7 +3612,7 @@ fn exact_document_fabrication_projection(
 }
 
 /// The fabrication of the shown parts, as without a production scope.
-fn project_shown(
+pub(crate) fn project_shown(
     snapshot: &Snapshot,
     registry: &ExactResultRegistry,
     cases: &[GeneralClearanceCase],
@@ -3629,7 +3629,7 @@ fn project_shown(
     )
 }
 
-fn general_report(
+pub(crate) fn general_report(
     snapshot: &ketchup_model::document::Snapshot,
     cases: &[GeneralClearanceCase],
     tolerance: TolerancePolicy,
@@ -3814,7 +3814,7 @@ fn tessellated_graph_document_fabrication_projection(
     (snapshot, projection)
 }
 
-fn circular_drill_document() -> DocumentStore {
+pub(crate) fn circular_drill_document() -> DocumentStore {
     circular_drill_document_at([50.0, 25.0])
 }
 fn circular_drill_document_at(center: [f64; 2]) -> DocumentStore {

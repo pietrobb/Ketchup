@@ -5,6 +5,7 @@ mod blender_glb_export;
 mod collada_export;
 mod dxf_export;
 mod fabrication_validation;
+mod material_names;
 mod presentation;
 mod shaper_svg;
 mod three_mf_export;
