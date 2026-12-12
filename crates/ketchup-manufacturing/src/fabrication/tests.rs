@@ -1477,3 +1477,32 @@ fn a_spline_is_a_free_form_blank_and_a_circle_or_holed_outline_is_not() {
         }
     )));
 }
+
+/// The parts list and the weldment cut list write a material name through
+/// `record_field`: a name holding `%`, `;` or `=` stays one field and reads
+/// back unchanged, even one that already looks escaped, and any other name is
+/// written as it is.
+#[test]
+fn record_field_escapes_only_the_separators_and_reads_back_unchanged() {
+    let plain = "Dub (JAF 15177/0032, 2800x2070) žltý";
+    assert!(matches!(
+        record_field(plain),
+        std::borrow::Cow::Borrowed(field) if field == plain
+    ));
+    let name = "Oak;grade=A 100% a%3Bb";
+    let field = record_field(name);
+    assert_eq!(field, "Oak%3Bgrade%3DA 100%25 a%253Bb");
+    assert!(!field.contains([';', '=']));
+    let decoded = field
+        .split('%')
+        .enumerate()
+        .map(|(index, piece)| {
+            if index == 0 {
+                return piece.to_owned();
+            }
+            let byte = u8::from_str_radix(&piece[..2], 16).unwrap();
+            format!("{}{}", char::from(byte), &piece[2..])
+        })
+        .collect::<String>();
+    assert_eq!(decoded, name);
+}

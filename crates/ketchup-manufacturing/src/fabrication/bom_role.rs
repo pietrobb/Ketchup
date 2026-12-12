@@ -1,5 +1,7 @@
 //! The fabrication role of each occurrence: the BOM item it is, the role name
-//! no fabrication knows, or the made item a production scope implies.
+//! no fabrication knows, or the made item a production scope implies; and its
+//! material name, the user's own text, which every writer escapes for its own
+//! syntax.
 
 use super::*;
 
@@ -73,8 +75,18 @@ pub(super) fn bom_occurrence_metadata(
                 UNSPECIFIED_MATERIAL_V1.to_owned()
             }
         });
-        if !manufacturing_export_token_is_safe(&material_key) {
-            return Err(GeneralFabricationError::InvalidBomMetadata);
+        if material_key.is_empty() || material_key.chars().any(char::is_control) {
+            let part = if occurrence.name().is_empty() {
+                snapshot
+                    .definition(occurrence.definition_id())
+                    .map_or("", |definition| definition.name())
+            } else {
+                occurrence.name()
+            };
+            return Err(GeneralFabricationError::MaterialNameUnusable {
+                part: part.to_owned(),
+                material: material_key,
+            });
         }
         metadata.insert(
             occurrence.id(),
@@ -85,4 +97,24 @@ pub(super) fn bom_occurrence_metadata(
         );
     }
     Ok(metadata)
+}
+
+/// `value` as one field of a `key=value;…` line (the bill of materials and
+/// the cut list): `%`, `;` and `=` are written `%25`, `%3B` and `%3D`, so a
+/// material name holding them stays one field and reads back unchanged. A
+/// name without them is written as it is.
+pub(super) fn record_field(value: &str) -> std::borrow::Cow<'_, str> {
+    if !value.contains(['%', ';', '=']) {
+        return value.into();
+    }
+    let mut field = String::with_capacity(value.len() + 6);
+    for character in value.chars() {
+        match character {
+            '%' => field.push_str("%25"),
+            ';' => field.push_str("%3B"),
+            '=' => field.push_str("%3D"),
+            other => field.push(other),
+        }
+    }
+    field.into()
 }

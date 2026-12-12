@@ -40,7 +40,7 @@ mod shaper;
 mod stock_clip;
 mod taps;
 mod woodwop_part;
-use bom_role::{BomRole, bom_occurrence_metadata};
+use bom_role::{BomRole, bom_occurrence_metadata, record_field};
 pub use btlx::BtlxDrillRefusal;
 use btlx::*;
 pub use capabilities::{Carriage, ShopElement, ShopFormat, ShopLoss, carriage};
@@ -674,7 +674,7 @@ impl WeldmentCutListProjection {
                 format_number(row.start_cut.angle_degrees),
                 row.end_cut.treatment.token(),
                 format_number(row.end_cut.angle_degrees),
-                row.material_key,
+                record_field(&row.material_key),
                 evidence_token(&row.evidence_class),
             ));
         }
@@ -770,7 +770,7 @@ impl GeneralFabricationProjection {
                 format_number(length_mm),
                 format_number(width_mm),
                 format_number(height_mm),
-                row.material_key,
+                record_field(&row.material_key),
                 evidence_token(&row.evidence_class)
             ));
             if row.mirrored {
