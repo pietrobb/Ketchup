@@ -62,16 +62,70 @@ pub(super) fn woodwop_program(
     holes: &[&PinHole],
     pocket_tool: Option<u32>,
 ) -> Result<WoodwopProgram, GeneralFabricationError> {
+    woodwop_setup_program(stock, machining, holes, pocket_tool, true)
+}
+
+/// The woodWOP programs of one part: one setup, or a part machined from both
+/// faces as setups A, laid underside up for what enters its underside, and B,
+/// laid top up for the rest and its outline, as JAF Holz programs it (#2706).
+pub(super) fn woodwop_programs(
+    stock: &GeneralMachiningGeometry,
+    machining: &[&GeneralManufacturingOperation],
+    holes: &[&PinHole],
+    pocket_tool: Option<u32>,
+) -> Result<Vec<(Option<WoodwopSide>, WoodwopProgram)>, GeneralFabricationError> {
+    match woodwop_program(stock, machining, holes, pocket_tool) {
+        Err(GeneralFabricationError::DrilledFromBothFaces { .. }) => {}
+        one => return one.map(|program| vec![(None, program)]),
+    }
     let unsupported = || GeneralFabricationError::ExportBlocked(ExportBlock::UnsupportedMachining);
-    let outline_tool = pocket_tool.filter(|_| mills_outline(stock, pocket_tool));
-    let stock_frame = match outline_tool {
-        Some(_) => contour::shaped_stock_frame(stock),
-        None => woodwop_stock_frame(stock),
+    let frame = woodwop_stock_frame(stock)
+        .or_else(|| contour::shaped_stock_frame(stock))
+        .ok_or_else(unsupported)?;
+    let from_below = |normal: [f64; 3]| woodwop_direction(normal, frame)[2] >= 1.0 - ROUNDING;
+    let (below, above): (Vec<_>, Vec<_>) = machining.iter().copied().partition(|operation| {
+        !through::cuts_through(operation)
+            && machining_normals(std::iter::once(*operation), std::iter::empty())
+                .into_iter()
+                .any(from_below)
+    });
+    let (holes_below, holes_above): (Vec<_>, Vec<_>) = holes
+        .iter()
+        .copied()
+        .partition(|hole| from_below(hole.inward_unit_local));
+    let a = woodwop_setup_program(stock, &below, &holes_below, pocket_tool, false)?;
+    let b = woodwop_setup_program(stock, &above, &holes_above, pocket_tool, true)?;
+    Ok(vec![(Some(WoodwopSide::A), a), (Some(WoodwopSide::B), b)])
+}
+
+/// The setup of a part machined from both faces a program machines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WoodwopSide {
+    /// Laid underside up.
+    A,
+    /// Laid top up, after A.
+    B,
+}
+
+/// The program of one setup of a part, milling its outline with `outline`.
+fn woodwop_setup_program(
+    stock: &GeneralMachiningGeometry,
+    machining: &[&GeneralManufacturingOperation],
+    holes: &[&PinHole],
+    pocket_tool: Option<u32>,
+    outline: bool,
+) -> Result<WoodwopProgram, GeneralFabricationError> {
+    let unsupported = || GeneralFabricationError::ExportBlocked(ExportBlock::UnsupportedMachining);
+    let shaped = mills_outline(stock, pocket_tool);
+    let stock_frame = if shaped {
+        contour::shaped_stock_frame(stock)
+    } else {
+        woodwop_stock_frame(stock)
     }
     .ok_or_else(unsupported)?;
     let (frame, mut macros) = woodwop_part_macros(stock_frame, machining, holes, pocket_tool)?;
     let mut contours = String::new();
-    if let Some(tool) = outline_tool {
+    if let Some(tool) = pocket_tool.filter(|_| shaped && outline) {
         let outline = contour::outline(stock, frame, tool).ok_or_else(unsupported)?;
         contours = outline.contours;
         macros.extend(outline.macros);
@@ -211,10 +265,11 @@ pub(super) fn same_pin_holes(first: &[&PinHole], other: &[&PinHole]) -> bool {
 }
 
 /// The woodWOP programs of each made part, by part name, or why it gets none.
-pub(super) type PartPrograms = Vec<(
-    String,
-    Result<Vec<(InstancePath, Vec<u8>)>, GeneralFabricationError>,
-)>;
+pub(super) type PartPrograms = Vec<(String, Result<Vec<PieceProgram>, GeneralFabricationError>)>;
+
+/// The woodWOP program of one piece, or of one setup of a piece machined from
+/// both faces.
+pub(super) type PieceProgram = (InstancePath, Option<WoodwopSide>, Vec<u8>);
 
 /// What a partial HOMAG package says it does not program, and why.
 pub const HOMAG_PACKAGE_REPORT: &str = "not_programmed.txt";
@@ -264,13 +319,31 @@ impl HomagPartialPackage {
     }
 }
 
-/// The production program of a piece with its label.
-pub(super) fn homag_production_program(
+/// The production program of a piece, or of its setup `side`, with its label:
+/// setup B is named by the piece's code ending in A with that A turned to B.
+fn homag_production_program(
     snapshot: &Snapshot,
-    instance_path: InstancePath,
-    mpr: Vec<u8>,
+    part: &str,
+    (instance_path, side, mpr): PieceProgram,
 ) -> Result<HomagProductionProgram, GeneralFabricationError> {
-    let (program_name, barcode_svg) = homag_program_label(snapshot, &instance_path)?;
+    let (mut program_name, mut barcode_svg) = homag_program_label(snapshot, &instance_path)?;
+    if let Some(side) = side {
+        let Some(base) = program_name.strip_suffix('A') else {
+            return Err(GeneralFabricationError::TwoSidedCodeWithoutSide {
+                part: part.to_owned(),
+                code: program_name,
+            });
+        };
+        if side == WoodwopSide::B {
+            program_name = format!("{base}B");
+            barcode_svg = homag_code128_svg(&program_name).ok_or_else(|| {
+                GeneralFabricationError::HomagProgramCodeUnusable {
+                    part: part.to_owned(),
+                    code: Some(program_name.clone()),
+                }
+            })?;
+        }
+    }
     Ok(HomagProductionProgram {
         schema: HOMAG_BHX_PRODUCTION_PACKAGE_V1,
         program_name,
@@ -311,6 +384,50 @@ fn programs_zip(
 }
 
 impl GeneralFabricationProjection {
+    /// The production program of every piece, both setups of a piece
+    /// machined from both faces; the first part the machine cannot make
+    /// refuses them all.
+    pub fn woodwop_mpr_4_0_production_package(
+        &self,
+        snapshot: &Snapshot,
+        options: WoodwopMprOptions,
+    ) -> Result<Vec<HomagProductionProgram>, GeneralFabricationError> {
+        let mut programs = Vec::new();
+        for (part, written) in self.woodwop_programs_by_part(snapshot, options, true)? {
+            for program in written? {
+                programs.push(homag_production_program(snapshot, &part, program)?);
+            }
+        }
+        if programs.is_empty() {
+            return Err(GeneralFabricationError::NoPieceToProgram);
+        }
+        Ok(programs)
+    }
+
+    /// Only the existing top-face/edge setup; no inferred workpiece flip or labels.
+    /// Program identifiers belong to the destination adapter, not physical identity.
+    /// A piece machined from both faces, which needs setups A and B, is refused
+    /// by name.
+    pub fn woodwop_mpr_4_0_setup_a_programs(
+        &self,
+        snapshot: &Snapshot,
+        options: WoodwopMprOptions,
+    ) -> Result<Vec<(InstancePath, Vec<u8>)>, GeneralFabricationError> {
+        let mut programs = Vec::new();
+        for (part, written) in self.woodwop_programs_by_part(snapshot, options, true)? {
+            for (path, side, mpr) in written? {
+                if side.is_some() {
+                    return Err(GeneralFabricationError::DrilledFromBothFaces { part });
+                }
+                programs.push((path, mpr));
+            }
+        }
+        if programs.is_empty() {
+            return Err(GeneralFabricationError::NoPieceToProgram);
+        }
+        Ok(programs)
+    }
+
     /// The production package as one stored ZIP: `<code>.mpr` and its
     /// barcode label `<code>.svg` for every piece the package programs.
     pub fn woodwop_mpr_4_0_production_zip(
@@ -343,7 +460,7 @@ impl GeneralFabricationProjection {
             let programs = written.and_then(|programs| {
                 programs
                     .into_iter()
-                    .map(|(path, mpr)| homag_production_program(snapshot, path, mpr))
+                    .map(|program| homag_production_program(snapshot, &part, program))
                     .collect::<Result<Vec<_>, _>>()
             });
             match programs {
@@ -391,83 +508,82 @@ impl GeneralFabricationProjection {
             let part = snapshot
                 .definition(row.definition_id)
                 .map_or("", |definition| definition.name());
-            let mut write_part =
-                || -> Result<Vec<(InstancePath, Vec<u8>)>, GeneralFabricationError> {
-                    let mut programs = Vec::new();
-                    self.admit_row(snapshot, format, row, &pin_holes)?;
-                    let GeneralBodySource::Exact(_) = &row.source else {
-                        return Err(GeneralFabricationError::ExportBlocked(
-                            ExportBlock::NotExactBody,
-                        ));
-                    };
-                    let matching = self
-                        .manufacturing
-                        .operations
-                        .iter()
-                        .filter(|operation| is_row_operation(row, operation))
-                        .collect::<Vec<_>>();
-                    let [stock, machining @ ..] = matching.as_slice() else {
-                        return Err(GeneralFabricationError::ExportBlocked(
-                            ExportBlock::ResultMismatch,
-                        ));
-                    };
-                    if stock.kind != GeneralManufacturingKind::Stock
-                        || !stock.semantic_inputs.is_empty()
-                        || machining
-                            .iter()
-                            .any(|operation| !woodwop_takes(operation.kind))
-                    {
-                        return Err(GeneralFabricationError::ExportBlocked(
-                            ExportBlock::UnsupportedMachining,
-                        ));
-                    }
-                    // No copy gets a program, so the blank need not be one a
-                    // program is set up on (review 2026-11-03 MF-141).
-                    let outline =
-                        mills_outline(&stock.machining, options.vertical_pocket_tool_number);
-                    if machining.is_empty()
-                        && !outline
-                        && !holes
-                            .iter()
-                            .any(|hole| row.instances.contains(&hole.instance_path))
-                    {
-                        return Ok(programs);
-                    }
-                    for instance_path in &row.instances {
-                        let resolved = snapshot
-                            .resolve_instance_path(instance_path)
-                            .map_err(GeneralFabricationError::UnresolvedInstance)?;
-                        if resolved.definition_id != row.definition_id
-                            || !is_production_transform(resolved.world_transform)
-                        {
-                            return Err(GeneralFabricationError::ExportBlocked(
-                                ExportBlock::UnusablePlacement,
-                            ));
-                        }
-                        let instance_holes = holes
-                            .iter()
-                            .copied()
-                            .filter(|hole| hole.instance_path == *instance_path)
-                            .collect::<Vec<_>>();
-                        if machining.is_empty() && !outline && instance_holes.is_empty() {
-                            continue;
-                        }
-                        let program = woodwop_program(
-                            &stock.machining,
-                            machining,
-                            &instance_holes,
-                            options.vertical_pocket_tool_number,
-                        )?;
-                        if !program_paths.insert(instance_path.clone()) {
-                            return Err(GeneralFabricationError::ExportBlocked(
-                                ExportBlock::DuplicateName,
-                            ));
-                        }
-                        let mpr = woodwop_mpr_output(&program, HOMAG_BHX_PRODUCTION_PACKAGE_V1)?;
-                        programs.push((instance_path.clone(), mpr));
-                    }
-                    Ok(programs)
+            let mut write_part = || -> Result<Vec<PieceProgram>, GeneralFabricationError> {
+                let mut programs = Vec::new();
+                self.admit_row(snapshot, format, row, &pin_holes)?;
+                let GeneralBodySource::Exact(_) = &row.source else {
+                    return Err(GeneralFabricationError::ExportBlocked(
+                        ExportBlock::NotExactBody,
+                    ));
                 };
+                let matching = self
+                    .manufacturing
+                    .operations
+                    .iter()
+                    .filter(|operation| is_row_operation(row, operation))
+                    .collect::<Vec<_>>();
+                let [stock, machining @ ..] = matching.as_slice() else {
+                    return Err(GeneralFabricationError::ExportBlocked(
+                        ExportBlock::ResultMismatch,
+                    ));
+                };
+                if stock.kind != GeneralManufacturingKind::Stock
+                    || !stock.semantic_inputs.is_empty()
+                    || machining
+                        .iter()
+                        .any(|operation| !woodwop_takes(operation.kind))
+                {
+                    return Err(GeneralFabricationError::ExportBlocked(
+                        ExportBlock::UnsupportedMachining,
+                    ));
+                }
+                // No copy gets a program, so the blank need not be one a
+                // program is set up on (review 2026-11-03 MF-141).
+                let outline = mills_outline(&stock.machining, options.vertical_pocket_tool_number);
+                if machining.is_empty()
+                    && !outline
+                    && !holes
+                        .iter()
+                        .any(|hole| row.instances.contains(&hole.instance_path))
+                {
+                    return Ok(programs);
+                }
+                for instance_path in &row.instances {
+                    let resolved = snapshot
+                        .resolve_instance_path(instance_path)
+                        .map_err(GeneralFabricationError::UnresolvedInstance)?;
+                    if resolved.definition_id != row.definition_id
+                        || !is_production_transform(resolved.world_transform)
+                    {
+                        return Err(GeneralFabricationError::ExportBlocked(
+                            ExportBlock::UnusablePlacement,
+                        ));
+                    }
+                    let instance_holes = holes
+                        .iter()
+                        .copied()
+                        .filter(|hole| hole.instance_path == *instance_path)
+                        .collect::<Vec<_>>();
+                    if machining.is_empty() && !outline && instance_holes.is_empty() {
+                        continue;
+                    }
+                    if !program_paths.insert(instance_path.clone()) {
+                        return Err(GeneralFabricationError::ExportBlocked(
+                            ExportBlock::DuplicateName,
+                        ));
+                    }
+                    for (side, program) in woodwop_programs(
+                        &stock.machining,
+                        machining,
+                        &instance_holes,
+                        options.vertical_pocket_tool_number,
+                    )? {
+                        let mpr = woodwop_mpr_output(&program, HOMAG_BHX_PRODUCTION_PACKAGE_V1)?;
+                        programs.push((instance_path.clone(), side, mpr));
+                    }
+                }
+                Ok(programs)
+            };
             parts.push((
                 part.to_owned(),
                 write_part().map_err(|error| error.at_part(part)),
