@@ -156,6 +156,47 @@ fn trim_comes_off_each_end_of_a_bar_before_the_first_piece() {
     assert_eq!(plans[0].layouts[0].pieces[1].at_mm, [2005.0]);
 }
 
+/// A piece as long as a stock bar, or longer than the bar less its trim at both
+/// ends, keeps the bar's factory end at its start and is cut to length at most,
+/// as a sheet piece keeps the sheet's factory edge: a 3 000 mm piece on 3 000 mm
+/// bars trimmed 10 was not planned, 3 000 against 2 980 usable.
+#[test]
+fn a_piece_as_long_as_a_bar_keeps_its_factory_ends() {
+    let mut source = "bar_stock(\"KVH\", [3000], kerf = 4, trim = 10)\n".to_owned();
+    source += &bar("whole", 3000.0, (60.0, 120.0), 0.0);
+    source += &bar("near", 2990.0, (60.0, 120.0), 200.0);
+    source += &bar("short", 1000.0, (60.0, 120.0), 400.0);
+    source += &bar("long", 3001.0, (60.0, 120.0), 600.0);
+    let plan = &plans(&source)[0];
+    let bar_of = |part: &str| {
+        plan.layouts
+            .iter()
+            .find(|layout| names(layout).contains(&part))
+            .unwrap_or_else(|| panic!("{part} not laid out: {plan:#?}"))
+    };
+    let whole = bar_of("whole");
+    assert_eq!(names(whole), ["whole"], "{plan:#?}");
+    assert_eq!(whole.stock_mm, [3000.0]);
+    assert_eq!(whole.pieces[0].at_mm, [0.0]);
+    assert_eq!(whole.used_percent, 100.0);
+    assert_eq!(whole.offcut_mm, Some(0.0));
+    let near = bar_of("near");
+    assert_eq!(names(near), ["near"], "{plan:#?}");
+    assert_eq!(near.pieces[0].at_mm, [0.0]);
+    // A piece the trimmed bar holds is still cut inside the trim.
+    let short = bar_of("short");
+    assert_eq!(short.pieces[0].at_mm, [10.0]);
+    assert_eq!(plan.layouts.len(), 3, "{plan:#?}");
+    assert_eq!(plan.unplaced.len(), 1, "{plan:#?}");
+    assert_eq!(plan.unplaced[0].part, "long");
+    assert!(
+        plan.unplaced[0]
+            .reason
+            .contains("3001 mm is longer than the longest stock length 3000 mm"),
+        "{plan:#?}"
+    );
+}
+
 /// Every piece lies inside the trimmed sheet, a kerf clear of the others.
 fn assert_sheet_cuttable(layout: &Layout, kerf: f64, trim: f64) {
     let [length, width] = [layout.stock_mm[0], layout.stock_mm[1]];

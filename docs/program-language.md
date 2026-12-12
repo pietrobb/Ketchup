@@ -336,7 +336,8 @@ cut from a plank along its slope. Report section `cutting` (`bom.cutting`) then 
 on bars per cross-section, rectangles guillotine-packed on sheets per thickness
 (`grain=True` keeps a part's grain along the sheet; a piece as long or as wide
 as a stock sheet, like a buildup layer's whole board, keeps the sheet's factory
-edges there instead of losing the trim), each bar or sheet shrunk to
+edges there instead of losing the trim, and a piece as long as a stock bar keeps
+the bar's factory ends), each bar or sheet shrunk to
 the smallest stock size holding its pieces, with used percent, offcuts and the
 pieces no stock holds and why. It is a heuristic, not a proven optimum. The
 drawing set draws every plan and the takeoff window exports it as CSV or XLSX.
