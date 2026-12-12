@@ -95,7 +95,9 @@ fn round_and_rounded_openings_of_a_worktop_are_pockets() {
 /// through), its two inner corners then rounded R20 by picked edges, is the
 /// pocket JAF wrote by hand: 1016 x 180 R20, 28 deep, run 30 mm past the
 /// front edge. Before, the rounding of the notch's corners left the shelf
-/// undescribed and every export refused it.
+/// undescribed and every export refused it. This notch sits at the Y=0 edge,
+/// so the pocket lands at YA=60; on the real JAF model the notch is at the
+/// far edge and the export gives JAF's YA=260.
 #[test]
 fn a_notch_with_rounded_inner_corners_is_a_pocket_past_the_edge() {
     use ketchup_application::DocumentSession;
