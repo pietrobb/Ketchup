@@ -5,6 +5,22 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+## 0.6.1 — 2026-12-12
+
+Drafting fixes and additions asked for by a user testing 0.6.0 on real building drawings (2026-12-11).
+
+- Hatches: with one drawing open and nothing picked, **Draw**, **Text**, **Dimension** and **Hatch into drawing** draw into that drawing instead of staying grey. The Hatch tool has its own button in the tool rail (shortcut B) and hatches an area drawn with the model's Line or Rectangle on the drawing, its outline redrawn there as a closed polyline, in one Undo step; a click on a model shape that is not on the drawing says so. A hatch in a pattern its DWG/DXF defines takes another scale and angle on the **Hatch** card. A hatch's grips include the middles of its sides, and a moved corner or side of a closed polyline takes the hatches it bounds along, in the same Undo step, also when another shape cuts into the area (#378).
+- Texts: a long text scrolls in the **Text** card so **Apply** stays in view; bold ISO 3098 fills its strokes instead of drawing two thin lines; a hovered text is shaded behind instead of framed letter by letter. ISO 3098 lettering draws &, @, µ, Slovak quotes, dashes, the ellipsis, braces, tilde, caret, § and € instead of "?" (#370, #378).
+- Texts of a DWG/DXF: italic ISO 3098 and as-read texts stay italic after the drawing is saved and opened again, and one made upright stays upright (#371). Block attributes are editable texts: a double-click on a title-block field, room name or door tag opens its **Text** card, and the change is written back into that ATTRIB; a multi-line attribute is read whole (#373, #378).
+- Setting a whole drawing in ISO 3098: every text of a drawing, its dimensions and block attributes too, is set in one font at once. A text may hold a tab (written as `^I`), an MTEXT keeps its own height, stacking and line codes when only its font, height or angle changes, and ⌀, ° and ± are written as `%%c`, `%%d` and `%%p` so SHX fonts draw them (#378).
+- Dimensions keep their color and lineweight when edited, and a **Dimension** card gives one dimension its own text, font and text place (#378).
+- The **Properties** card has a **Linetype scale** field that fits the dash pattern of the lines picked to the drawing's scale, in one Undo step; it is hidden for continuous lines (#378).
+- Grips: a click takes a grip up and the next click puts it down (Esc puts it back), the distance moved is shown live in the value box, and an object moved by its middle grip is drawn where it goes over a faded ghost of where it was (#378).
+- The **Brush** has a button in the tool rail under the hand: it takes the picked object's properties to the objects clicked next, or with nothing picked first asks for the source; Esc, a right click or the button again puts it away. The tool rail fits a laptop window (1920×1080 at 125–150 %), its buttons getting smaller before any is cut off (#378).
+- The background brightness slider in the **View** menu shows its rail and the part slid over in every color scheme, and the Select help card names the right drag that moves a flat view (#377, #378).
+
+Files from 0.6.0 open in 0.6.1. A file in which every text of a drawing was set in one font, or a dimension's text was given a font (format 133), needs 0.6.1.
+
 ## 0.6.0 — 2026-12-10
 
 Drafting by hand on a DWG/DXF drawing or an empty one, so a usual building project can be drawn without AutoCAD (requests of a user, 2026-12-08).
