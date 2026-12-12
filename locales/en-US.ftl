@@ -1095,6 +1095,7 @@ file-export-btlx-portable-contour = Portable contour only
 file-export-btlx-saw-then-mill = Edge saw cuts, then mill interior
 file-export-btlx-intermediate-saw-cuts = Intermediate saw cuts
 file-export-btlx-largest-drill = Largest drill, mm (0: mill every round outline; declared drillings stay drilled)
+file-export-homag-router-tool = HOMAG router tool (0: none; outlines and through holes are not milled)
 dialog-export-dxf-title = Confirm lossy DXF/DWG profile export
 dialog-export-dxf-risk = export planar profile geometry, layers and program annotations as DXF, or as AutoCAD 2018 DWG to a .dwg path, while omitting constraints, body topology, materials, colors, and Undo history
 dialog-export-lossy-title = Confirm lossy STL export

@@ -12,6 +12,7 @@ const FILE_NAME: &str = "btlx.txt";
 const PROFILE: &str = "profile";
 const INTERMEDIATE_SAW_CUTS: &str = "intermediate-saw-cuts";
 const LARGEST_DRILL_MM: &str = "largest-drill-mm";
+const HOMAG_ROUTER_TOOL: &str = "homag-router-tool";
 const PORTABLE: &str = "portable-contour";
 const SAW_THEN_MILL: &str = "saw-then-mill";
 
@@ -68,11 +69,18 @@ fn read_telling(file: &SettingsFile) -> (BtlxSettings, Vec<String>) {
         }
         true
     });
+    last(HOMAG_ROUTER_TOOL, &mut |text| {
+        match text.parse::<u32>().ok() {
+            Some(tool) => settings.homag_router_tool = tool,
+            None => return false,
+        }
+        true
+    });
     (settings, unread)
 }
 
 /// Each key of `settings` and its value as kept.
-fn keyed(settings: &BtlxSettings) -> [(&'static str, String); 3] {
+fn keyed(settings: &BtlxSettings) -> [(&'static str, String); 4] {
     let profile = match settings.profile_strategy {
         BtlxProfileStrategy::PortableFreeContour => PORTABLE,
         BtlxProfileStrategy::EdgeSawCutsThenMillContour => SAW_THEN_MILL,
@@ -84,6 +92,7 @@ fn keyed(settings: &BtlxSettings) -> [(&'static str, String); 3] {
             settings.intermediate_saw_cuts.to_string(),
         ),
         (LARGEST_DRILL_MM, settings.largest_drill_mm.to_string()),
+        (HOMAG_ROUTER_TOOL, settings.homag_router_tool.to_string()),
     ]
 }
 
@@ -174,12 +183,14 @@ mod tests {
             profile_strategy: BtlxProfileStrategy::PortableFreeContour,
             intermediate_saw_cuts: 7,
             largest_drill_mm: 20.0,
+            homag_router_tool: 101,
         };
         save(&file, &chosen).unwrap();
         let kept = read(&SettingsFile::at(folder.path().join(FILE_NAME)));
         assert_eq!(kept.profile_strategy, chosen.profile_strategy);
         assert_eq!(kept.intermediate_saw_cuts, 7);
         assert_eq!(kept.largest_drill_mm, 20.0);
+        assert_eq!(kept.homag_router_tool, 101);
 
         std::fs::write(
             folder.path().join(FILE_NAME),

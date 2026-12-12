@@ -439,13 +439,16 @@ pub(crate) struct TakeoffCache {
     pub(crate) takeoff: Result<Arc<ketchup_program::takeoff::Takeoff>, TakeoffError>,
 }
 
-/// How the File menu writes BTLX for the machine.
+/// How the File menu writes BTLX and the HOMAG programs for the machine.
 pub(crate) struct BtlxSettings {
     pub(crate) profile_strategy: BtlxProfileStrategy,
     pub(crate) intermediate_saw_cuts: u8,
     /// The machine's largest drill, mm; 0 mills every round hole (review
     /// 2026-11-06 r23 MF-202: it was never set, so every one was milled).
     pub(crate) largest_drill_mm: f64,
+    /// The HOMAG router's tool number that mills outlines and pockets; 0 none,
+    /// so a through hole is refused (#2706 review run 1587).
+    pub(crate) homag_router_tool: u32,
 }
 
 impl Default for BtlxSettings {
@@ -454,6 +457,7 @@ impl Default for BtlxSettings {
             profile_strategy: BtlxProfileStrategy::EdgeSawCutsThenMillContour,
             intermediate_saw_cuts: 0,
             largest_drill_mm: ketchup_manufacturing::fabrication::DEFAULT_LARGEST_DRILL_MM,
+            homag_router_tool: 0,
         }
     }
 }
