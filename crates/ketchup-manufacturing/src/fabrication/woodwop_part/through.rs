@@ -33,10 +33,19 @@ pub(in crate::fabrication) fn mills_through(machining: &GeneralMachiningGeometry
     }
 }
 
-/// The rectangle, corner radius and roundness of a profile that is a circle
-/// of arcs, or lines along its axes on the sides of a rectangle with or
-/// without four equal corner arcs.
-fn rounded_rectangle(segments: &[GeneralMachiningSegment]) -> Option<([[f64; 2]; 2], f64, bool)> {
+/// A profile the pocket macro takes: its rectangle, corner radius, roundness
+/// and the corners of the rectangle its corner arcs leave sharp.
+struct RoundedRectangle {
+    corners: [[f64; 2]; 2],
+    radius: f64,
+    round: bool,
+    sharp: Vec<[f64; 2]>,
+}
+
+/// The rectangle of a profile that is a circle of arcs, or lines along its
+/// axes on the sides of a rectangle with or without equal corner arcs; a
+/// corner without one (a notch rounded only inside, JAF P05) is sharp.
+fn rounded_rectangle(segments: &[GeneralMachiningSegment]) -> Option<RoundedRectangle> {
     let [minimum, maximum] = profile_bounds(segments)?;
     let near = |first: f64, second: f64| (first - second).abs() <= DEFAULT_LINEAR_TOLERANCE_MM;
     let on_one_side = |start: [f64; 2], end: [f64; 2]| {
@@ -47,6 +56,7 @@ fn rounded_rectangle(segments: &[GeneralMachiningSegment]) -> Option<([[f64; 2];
         })
     };
     let (mut lines, mut arcs, mut radius) = (0, 0, None::<f64>);
+    let mut rounded_corners = Vec::<[f64; 2]>::new();
     for segment in segments {
         match *segment {
             GeneralMachiningSegment::Line { start_mm, end_mm } => {
@@ -76,17 +86,41 @@ fn rounded_rectangle(segments: &[GeneralMachiningSegment]) -> Option<([[f64; 2];
                     return None;
                 }
                 radius = Some(arc_radius);
+                let corner: [f64; 2] = std::array::from_fn(|axis| {
+                    if near(center_mm[axis], minimum[axis] + arc_radius) {
+                        minimum[axis]
+                    } else {
+                        maximum[axis]
+                    }
+                });
                 arcs += 1;
+                if !rounded_corners.contains(&corner) {
+                    rounded_corners.push(corner);
+                }
             }
         }
     }
     let radius = radius.unwrap_or(0.0);
     let round = lines == 0 && (0..2).all(|axis| near(maximum[axis] - minimum[axis], 2.0 * radius));
-    (round || (lines == 4 && arcs == 0) || (arcs == 4 && lines <= 4)).then_some((
-        [minimum, maximum],
+    // Not a circle, each corner has one arc at most.
+    if !round && arcs != rounded_corners.len() {
+        return None;
+    }
+    let sharp = if arcs == 0 {
+        Vec::new()
+    } else {
+        [minimum[0], maximum[0]]
+            .into_iter()
+            .flat_map(|x| [[x, minimum[1]], [x, maximum[1]]])
+            .filter(|corner| !rounded_corners.contains(corner))
+            .collect()
+    };
+    (round || (lines == 4 && arcs == 0) || (arcs > 0 && lines <= 4)).then_some(RoundedRectangle {
+        corners: [minimum, maximum],
         radius,
         round,
-    ))
+        sharp: if round { Vec::new() } else { sharp },
+    })
 }
 
 /// Macro 112 of a cut through the part laid in `frame`, milled from the face
@@ -98,7 +132,7 @@ pub(super) fn through_pocket_macro(
     tool: u32,
 ) -> Option<String> {
     let [length, width, thickness] = frame.dimensions_mm;
-    let (profile, [low, high], radius, round) = match machining {
+    let (profile, [low, high], radius, round, sharp) = match machining {
         GeneralMachiningGeometry::CircularDrill {
             frame: profile,
             center_mm,
@@ -112,15 +146,21 @@ pub(super) fn through_pocket_macro(
             }
             let radius = diameter_mm / 2.0;
             let corners = [-radius, radius].map(|offset| center_mm.map(|value| value + offset));
-            (profile, corners, radius, true)
+            (profile, corners, radius, true, Vec::new())
         }
         GeneralMachiningGeometry::ProfileCut {
             frame: profile,
             segments,
             ..
         } => {
-            let (corners, radius, round) = rounded_rectangle(segments)?;
-            (profile, corners, radius, round)
+            let shape = rounded_rectangle(segments)?;
+            (
+                profile,
+                shape.corners,
+                shape.radius,
+                shape.round,
+                shape.sharp,
+            )
         }
         GeneralMachiningGeometry::PrismaticStock { .. } => return None,
     };
@@ -158,6 +198,25 @@ pub(super) fn through_pocket_macro(
             maximum[axis] = extent + PAST_THE_EDGE_MM;
             opens_an_edge = true;
         }
+    }
+    // The pocket rounds every corner alike: a corner the opening keeps sharp
+    // must lie on an edge the pocket runs past, so its rounding falls outside.
+    let on_an_edge = |corner: [f64; 2]| {
+        let point = machine(corner);
+        [length, width]
+            .into_iter()
+            .enumerate()
+            .any(|(axis, extent)| {
+                point[axis] <= DEFAULT_LINEAR_TOLERANCE_MM
+                    || point[axis] >= extent - DEFAULT_LINEAR_TOLERANCE_MM
+            })
+    };
+    if radius > 0.0
+        && !sharp
+            .iter()
+            .all(|corner| on_an_edge(*corner) && radius <= PAST_THE_EDGE_MM)
+    {
+        return None;
     }
     let depth = thickness - SKIN_MM;
     let values = [
@@ -300,6 +359,37 @@ mod tests {
                  the pocket runs 30 mm past the edge\""
             ),
             "{pocket}"
+        );
+    }
+
+    /// JAF P05 as drawn: a notch from the near edge whose inner corners only
+    /// are rounded R20. Its sharp corners lie on the edge the pocket runs
+    /// past, so the pocket rounds them outside the part; inside the part a
+    /// sharp corner would be rounded into it, and the opening is no pocket.
+    #[test]
+    fn a_notch_rounded_inside_only_is_a_pocket_past_its_edge() {
+        let notch = |y0: f64| {
+            let mut segments = rounded([592.0, y0], [1608.0, 150.0], 20.0);
+            let line = |start_mm, end_mm| GeneralMachiningSegment::Line { start_mm, end_mm };
+            // The two corners at y0 sharp: the bottom line and its arcs.
+            segments.splice(0..2, [line([592.0, y0], [1608.0, y0])]);
+            segments[1] = line([1608.0, y0], [1608.0, 130.0]);
+            segments.pop();
+            *segments.last_mut().unwrap() = line([592.0, 130.0], [592.0, y0]);
+            cut(segments)
+        };
+        let pocket = through_pocket_macro(&notch(0.0), frame(2200.0, 320.0), 101).unwrap();
+        assert!(
+            pocket.contains(
+                "XA=\"1100\"\nYA=\"60\"\nLA=\"1016\"\nBR=\"180\"\nRD=\"20\"\nWI=\"0\"\nTI=\"28\"\n"
+            ),
+            "{pocket}"
+        );
+        assert!(pocket.contains("through opening 1016x150 R20"), "{pocket}");
+        assert!(mills_through(&notch(50.0)));
+        assert_eq!(
+            through_pocket_macro(&notch(50.0), frame(2200.0, 320.0), 101),
+            None
         );
     }
 
