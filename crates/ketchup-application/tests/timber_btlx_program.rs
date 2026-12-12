@@ -8,7 +8,7 @@ use ketchup_scheduler::ExactWorkerSupervisor;
 const ROLE: &str =
     "attributes={'classification:ketchup.fabrication-role.v1':'fabrication.timber-member.v1'}";
 
-fn apply(source: &str) -> Snapshot {
+pub(crate) fn apply(source: &str) -> Snapshot {
     let mut session = DocumentSession::default();
     session
         .apply_rule_program(
@@ -86,7 +86,7 @@ fn projection(
 
 /// The fabrication of every part of `snapshot`, on its exact bodies and
 /// collision check.
-fn fabrication(
+pub(crate) fn fabrication(
     worker: &mut ExactWorkerSupervisor,
     snapshot: &Snapshot,
 ) -> Result<

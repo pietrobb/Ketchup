@@ -161,9 +161,14 @@ const FREE_FORM_BLANK: &str = "the outline of the part's blank or of an opening 
      free-form edge (a Bezier curve or a spline), and a blank is an outline of lines and circular \
      arcs, so its holes and cuts have no frame; make the outlines of lines and arcs, or make the \
      part from the model";
-const WOODWOP_SHAPED_BLANK: &str = "a woodWOP program here is set up on a rectangular blank, and \
-     this part's outline has arcs or edges off its rectangle, which the program would not cut; \
-     export the production job, which carries the outline, or make the part's blank a rectangle";
+const WOODWOP_SHAPED_BLANK: &str = "this part's outline has arcs or edges off its rectangle, \
+     which a woodWOP program mills with the router from the rectangle sawn around it; choose the \
+     vertical pocket tool number for the router, or export the production job, which carries the \
+     outline";
+pub(super) const WOODWOP_EDGE_OUTLINE: &str = "this part's outline has arcs or edges off its \
+     rectangle and is drawn on its edge, so the router, which mills from the face, does not see \
+     it; draw the outline on the part's face and extrude it by the thickness, or export the \
+     production job, which carries the outline";
 const BTLX_SHAPED_BLANK: &str = "a BTLx part is a rectangular raw member, and this part's \
      outline has arcs or edges off its rectangle, which BTLx would not cut; export the production \
      job, which carries the outline, or make the member's cross-section a rectangle";
@@ -216,6 +221,12 @@ pub fn carriage(format: ShopFormat, element: &ShopElement) -> Carriage {
             Carriage::Refuses(UNDESCRIBED)
         }
         (_, ShopElement::FreeFormBlank) => Carriage::Refuses(FREE_FORM_BLANK),
+        (
+            ShopFormat::Woodwop {
+                vertical_pocket_tool: true,
+            },
+            ShopElement::ShapedBlank,
+        ) => Carriage::Carries,
         (ShopFormat::Woodwop { .. }, ShopElement::ShapedBlank) => {
             Carriage::Refuses(WOODWOP_SHAPED_BLANK)
         }
@@ -350,10 +361,16 @@ impl GeneralFabricationProjection {
         let pin_hole = pin_holes
             .iter()
             .find(|(_, hole)| row.instances.contains(&hole.instance_path));
+        let blank = stock.and_then(|stock| rectangular_stock(&stock.machining));
         // A piece with nothing to machine gets no woodWOP program, so its
-        // blank cannot refuse the package (review 2026-11-03 MF-141).
+        // blank cannot refuse the package (review 2026-11-03 MF-141); with
+        // the router its outline off the rectangle is milled.
+        let router = ShopFormat::Woodwop {
+            vertical_pocket_tool: true,
+        };
         if matches!(format, ShopFormat::Woodwop { .. })
             && stock.is_some()
+            && (blank.is_some() || format != router)
             && !elements.iter().any(|element| {
                 matches!(
                     element,
@@ -365,8 +382,17 @@ impl GeneralFabricationProjection {
         {
             return Ok(losses);
         }
-        let blank = stock.and_then(|stock| rectangular_stock(&stock.machining));
-        if stock.is_some() && blank.is_none() && !elements.contains(&ShopElement::FreeFormBlank) {
+        if let Some(stock) = stock.filter(|_| blank.is_none())
+            && !elements.contains(&ShopElement::FreeFormBlank)
+        {
+            if format == router && woodwop_part::shaped_stock_frame(&stock.machining).is_none() {
+                return Err(GeneralFabricationError::CannotCarry {
+                    format,
+                    part,
+                    element: ShopElement::ShapedBlank,
+                    reason: WOODWOP_EDGE_OUTLINE,
+                });
+            }
             elements.push(ShopElement::ShapedBlank);
         }
         for operation in operations {

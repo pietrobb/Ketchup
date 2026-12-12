@@ -3,12 +3,125 @@
 
 use super::*;
 
-/// The stock frame and macros of the woodWOP program of one part: its
-/// drillings and pockets and the holes of its logical pin joints, laid as
-/// [`woodwop_setup`] lays them. The program of one part and each program of
-/// the production package are written by it alike (review 2026-11-08 MF-140:
-/// the program of one part left the pin holes out).
-pub(super) fn woodwop_part_macros(
+mod contour;
+pub(super) use contour::shaped_stock_frame;
+
+/// The woodWOP program of one part: its stock frame, the contours the outline
+/// macros of a blank that is not a rectangle mill, and its macros.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct WoodwopProgram {
+    pub(super) frame: WoodwopStockFrame,
+    pub(super) contours: String,
+    pub(super) macros: Vec<String>,
+}
+
+/// Whether the woodWOP program of a part mills its outline: its blank is not
+/// a rectangle and a router tool is chosen, so the program is set up on the
+/// rectangle around the outline, sawn first, and mills the rest of it.
+pub(super) fn mills_outline(stock: &GeneralMachiningGeometry, tool: Option<u32>) -> bool {
+    tool.is_some() && rectangular_stock(stock).is_none()
+}
+
+/// The woodWOP program of one part of `stock`: its drillings and pockets,
+/// the holes of its logical pin joints and, with a router tool, the outline of
+/// a blank that is not a rectangle. The program of one part and each program
+/// of the production package are written by it alike (review 2026-11-08
+/// MF-140: the program of one part left the pin holes out).
+pub(super) fn woodwop_program(
+    stock: &GeneralMachiningGeometry,
+    machining: &[&GeneralManufacturingOperation],
+    holes: &[&PinHole],
+    pocket_tool: Option<u32>,
+) -> Result<WoodwopProgram, GeneralFabricationError> {
+    let unsupported = || GeneralFabricationError::ExportBlocked(ExportBlock::UnsupportedMachining);
+    let outline_tool = pocket_tool.filter(|_| mills_outline(stock, pocket_tool));
+    let stock_frame = match outline_tool {
+        Some(_) => contour::shaped_stock_frame(stock),
+        None => woodwop_stock_frame(stock),
+    }
+    .ok_or_else(unsupported)?;
+    let (frame, mut macros) = woodwop_part_macros(stock_frame, machining, holes, pocket_tool)?;
+    let mut contours = String::new();
+    if let Some(tool) = outline_tool {
+        let outline = contour::outline(stock, frame, tool).ok_or_else(unsupported)?;
+        contours = outline.contours;
+        macros.extend(outline.macros);
+    }
+    Ok(WoodwopProgram {
+        frame,
+        contours,
+        macros,
+    })
+}
+
+/// The woodWOP stock frame of a rectangular blank.
+pub(super) fn woodwop_stock_frame(
+    geometry: &GeneralMachiningGeometry,
+) -> Option<WoodwopStockFrame> {
+    rectangular_stock(geometry).map(woodwop_blank_frame)
+}
+
+/// The woodWOP frame of `blank`: X along its longest extent, Z its thickness.
+fn woodwop_blank_frame(blank: StockBlank) -> WoodwopStockFrame {
+    let definition_dimensions = blank.extents_mm;
+    let mut definition_axes = [0, 1, 2];
+    definition_axes.sort_by(|left, right| {
+        definition_dimensions[*right]
+            .total_cmp(&definition_dimensions[*left])
+            .then(left.cmp(right))
+    });
+    let [a, b, c] = definition_axes;
+    let inversions = usize::from(a > b) + usize::from(a > c) + usize::from(b > c);
+    WoodwopStockFrame {
+        blank,
+        definition_axes,
+        dimensions_mm: definition_axes.map(|axis| definition_dimensions[axis]),
+        reversed_y: inversions % 2 == 1,
+        turned_over: false,
+    }
+}
+
+/// The MPR 4.0 text of `program`, with CRLF line ends.
+pub(super) fn woodwop_mpr_output(
+    program: &WoodwopProgram,
+    export_contract: &str,
+) -> Result<Vec<u8>, GeneralFabricationError> {
+    let stock_frame = program.frame;
+    let [length_mm, width_mm, thickness_mm] = stock_frame.dimensions_mm;
+    let length = GeneralFabricationError::positive_length("the length of a part", length_mm)?;
+    let width = GeneralFabricationError::positive_length("the width of a part", width_mm)?;
+    let thickness =
+        GeneralFabricationError::positive_length("the thickness of a part", thickness_mm)?;
+    // A part machined from below lies underside (as drawn) up; tell the operator.
+    let face_up = if stock_frame.turned_over {
+        WOODWOP_UNDERSIDE_UP_NOTE
+    } else {
+        ""
+    };
+    // woodWOP reads the contours before the workpiece macro.
+    let contours = &program.contours;
+    let mut output = format!(
+        "[H\nVERSION=\"4.0\"\nOP=\"1\"\nINCH=\"0\"\nMAT=\"HOMAG\"\n_BSX={length}\n_BSY={width}\n_BSZ={thickness}\n\\{export_contract}\\\n{contours}{face_up}<100 \\WerkStck\\\nLA=\"{length}\"\nBR=\"{width}\"\nDI=\"{thickness}\"\nFNX=\"0\"\nFNY=\"0\"\nAX=\"0\"\nAY=\"0\"\nRNX=\"0\"\nRNY=\"0\"\nRNZ=\"0\"\n"
+    );
+    for processing in &program.macros {
+        output.push_str(processing);
+    }
+    output.push_str("!\n");
+    if let Some(character) = output.chars().find(|character| !character.is_ascii()) {
+        return Err(GeneralFabricationError::ValueOutOfRange {
+            what: "a character of the program",
+            value: format!("\"{character}\""),
+            limit: "plain ASCII",
+            part: None,
+        });
+    }
+    // woodWOP expects CRLF; with bare LF it reads an empty part, no machining.
+    Ok(output.replace('\n', "\r\n").into_bytes())
+}
+
+/// The stock frame and macros of the drillings and pockets of one part and
+/// the holes of its logical pin joints, laid as [`woodwop_setup`] lays them.
+fn woodwop_part_macros(
     stock_frame: WoodwopStockFrame,
     machining: &[&GeneralManufacturingOperation],
     holes: &[&PinHole],
@@ -274,16 +387,16 @@ impl GeneralFabricationProjection {
                     }
                     // No copy gets a program, so the blank need not be one a
                     // program is set up on (review 2026-11-03 MF-141).
+                    let outline =
+                        mills_outline(&stock.machining, options.vertical_pocket_tool_number);
                     if machining.is_empty()
+                        && !outline
                         && !holes
                             .iter()
                             .any(|hole| row.instances.contains(&hole.instance_path))
                     {
                         return Ok(programs);
                     }
-                    let stock_frame = woodwop_stock_frame(&stock.machining).ok_or(
-                        GeneralFabricationError::ExportBlocked(ExportBlock::UnsupportedMachining),
-                    )?;
                     for instance_path in &row.instances {
                         let resolved = snapshot
                             .resolve_instance_path(instance_path)
@@ -300,11 +413,11 @@ impl GeneralFabricationProjection {
                             .copied()
                             .filter(|hole| hole.instance_path == *instance_path)
                             .collect::<Vec<_>>();
-                        if machining.is_empty() && instance_holes.is_empty() {
+                        if machining.is_empty() && !outline && instance_holes.is_empty() {
                             continue;
                         }
-                        let (stock_frame, macros) = woodwop_part_macros(
-                            stock_frame,
+                        let program = woodwop_program(
+                            &stock.machining,
                             machining,
                             &instance_holes,
                             options.vertical_pocket_tool_number,
@@ -314,11 +427,7 @@ impl GeneralFabricationProjection {
                                 ExportBlock::DuplicateName,
                             ));
                         }
-                        let mpr = woodwop_mpr_output(
-                            stock_frame,
-                            &macros,
-                            HOMAG_BHX_PRODUCTION_PACKAGE_V1,
-                        )?;
+                        let mpr = woodwop_mpr_output(&program, HOMAG_BHX_PRODUCTION_PACKAGE_V1)?;
                         programs.push((instance_path.clone(), mpr));
                     }
                     Ok(programs)
