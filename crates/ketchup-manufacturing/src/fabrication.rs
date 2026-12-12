@@ -51,7 +51,7 @@ use projection_bytes::*;
 pub use shaper::{SHAPER_REPORT, ShaperFace, ShaperOriginExport, ShaperOriginFile};
 use stock_clip::{box_corners, cuts_stock, extent_along, stock_hull, within_stock};
 pub use woodwop_part::{HOMAG_PACKAGE_REPORT, HomagPartialPackage, NotProgrammed};
-use woodwop_part::{homag_production_program, mills_outline, same_pin_holes};
+use woodwop_part::{mills_outline, same_pin_holes};
 use woodwop_part::{woodwop_mpr_output, woodwop_program, woodwop_stock_frame, woodwop_takes};
 
 pub const FABRICATION_PROJECTION_V1: &str = "ketchup.fabrication-projection.v1";
@@ -1165,34 +1165,6 @@ impl GeneralFabricationProjection {
         )
         .map_err(|error| error.at_part(part))?;
         woodwop_mpr_output(&program, program.export_contract()).map_err(|error| error.at_part(part))
-    }
-
-    pub fn woodwop_mpr_4_0_production_package(
-        &self,
-        snapshot: &Snapshot,
-        options: WoodwopMprOptions,
-    ) -> Result<Vec<HomagProductionProgram>, GeneralFabricationError> {
-        self.woodwop_mpr_4_0_setup_a_programs(snapshot, options)?
-            .into_iter()
-            .map(|(instance_path, mpr)| homag_production_program(snapshot, instance_path, mpr))
-            .collect()
-    }
-
-    /// Only the existing top-face/edge setup; no inferred workpiece flip or labels.
-    /// Program identifiers belong to the destination adapter, not physical identity.
-    pub fn woodwop_mpr_4_0_setup_a_programs(
-        &self,
-        snapshot: &Snapshot,
-        options: WoodwopMprOptions,
-    ) -> Result<Vec<(InstancePath, Vec<u8>)>, GeneralFabricationError> {
-        let mut programs = Vec::new();
-        for (_, written) in self.woodwop_programs_by_part(snapshot, options, true)? {
-            programs.extend(written?);
-        }
-        if programs.is_empty() {
-            return Err(GeneralFabricationError::NoPieceToProgram);
-        }
-        Ok(programs)
     }
 
     pub fn btlx_2_3_1_export(

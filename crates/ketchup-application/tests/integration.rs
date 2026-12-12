@@ -65,6 +65,7 @@ mod timber_btlx_program;
 mod typed_ops_review_and_commit;
 mod validation_selection;
 mod woodwop_outline;
+mod woodwop_sides;
 mod woodwop_through;
 mod workflow_trace;
 
