@@ -28,22 +28,6 @@ pub(super) struct WoodwopProgram {
     pub(super) macros: Vec<String>,
 }
 
-impl WoodwopProgram {
-    /// The contract of the program of one part: the drilling export, or the
-    /// machining export once it mills (a pocket or an outline).
-    pub(super) fn export_contract(&self) -> &'static str {
-        if self
-            .macros
-            .iter()
-            .any(|processing| processing.starts_with("<112 ") || processing.starts_with("<105 "))
-        {
-            WOODWOP_MPR_4_0_MACHINING_EXPORT_V2
-        } else {
-            WOODWOP_MPR_4_0_DRILL_EXPORT_V1
-        }
-    }
-}
-
 /// Whether the woodWOP program of a part mills its outline: its blank is not
 /// a rectangle and a router tool is chosen, so the program is set up on the
 /// rectangle around the outline, sawn first, and mills the rest of it.
@@ -164,10 +148,11 @@ fn woodwop_blank_frame(blank: StockBlank) -> WoodwopStockFrame {
     }
 }
 
-/// The MPR 4.0 text of `program`, with CRLF line ends.
+/// The MPR 4.0 text of `program`, with CRLF line ends. Its header holds only
+/// what JAF Holz's woodWOP loaded and machined: no free-text `\...\` line
+/// (capability review 1592); the label says which face goes up.
 pub(super) fn woodwop_mpr_output(
     program: &WoodwopProgram,
-    export_contract: &str,
 ) -> Result<Vec<u8>, GeneralFabricationError> {
     let stock_frame = program.frame;
     let [length_mm, width_mm, thickness_mm] = stock_frame.dimensions_mm;
@@ -175,16 +160,10 @@ pub(super) fn woodwop_mpr_output(
     let width = GeneralFabricationError::positive_length("the width of a part", width_mm)?;
     let thickness =
         GeneralFabricationError::positive_length("the thickness of a part", thickness_mm)?;
-    // A part machined from below lies underside (as drawn) up; tell the operator.
-    let face_up = if stock_frame.turned_over {
-        WOODWOP_UNDERSIDE_UP_NOTE
-    } else {
-        ""
-    };
     // woodWOP reads the contours before the workpiece macro.
     let contours = &program.contours;
     let mut output = format!(
-        "[H\nVERSION=\"4.0\"\nOP=\"1\"\nINCH=\"0\"\nMAT=\"HOMAG\"\n_BSX={length}\n_BSY={width}\n_BSZ={thickness}\n\\{export_contract}\\\n{contours}{face_up}<100 \\WerkStck\\\nLA=\"{length}\"\nBR=\"{width}\"\nDI=\"{thickness}\"\nFNX=\"0\"\nFNY=\"0\"\nAX=\"0\"\nAY=\"0\"\nRNX=\"0\"\nRNY=\"0\"\nRNZ=\"0\"\n"
+        "[H\nVERSION=\"4.0\"\nOP=\"1\"\nINCH=\"0\"\nMAT=\"HOMAG\"\n_BSX={length}\n_BSY={width}\n_BSZ={thickness}\n{contours}<100 \\WerkStck\\\nLA=\"{length}\"\nBR=\"{width}\"\nDI=\"{thickness}\"\nFNX=\"0\"\nFNY=\"0\"\nAX=\"0\"\nAY=\"0\"\nRNX=\"0\"\nRNY=\"0\"\nRNZ=\"0\"\n"
     );
     for processing in &program.macros {
         output.push_str(processing);
@@ -268,8 +247,8 @@ pub(super) fn same_pin_holes(first: &[&PinHole], other: &[&PinHole]) -> bool {
 pub(super) type PartPrograms = Vec<(String, Result<Vec<PieceProgram>, GeneralFabricationError>)>;
 
 /// The woodWOP program of one piece, or of one setup of a piece machined from
-/// both faces.
-pub(super) type PieceProgram = (InstancePath, Option<WoodwopSide>, Vec<u8>);
+/// both faces, and whether its part is laid underside up.
+pub(super) type PieceProgram = (InstancePath, Option<WoodwopSide>, bool, Vec<u8>);
 
 /// What a partial HOMAG package says it does not program, and why.
 pub const HOMAG_PACKAGE_REPORT: &str = "not_programmed.txt";
@@ -324,9 +303,10 @@ impl HomagPartialPackage {
 fn homag_production_program(
     snapshot: &Snapshot,
     part: &str,
-    (instance_path, side, mpr): PieceProgram,
+    (instance_path, side, underside_up, mpr): PieceProgram,
 ) -> Result<HomagProductionProgram, GeneralFabricationError> {
-    let (mut program_name, mut barcode_svg) = homag_program_label(snapshot, &instance_path)?;
+    let (mut program_name, mut barcode_svg) =
+        homag_program_label(snapshot, &instance_path, underside_up)?;
     if let Some(side) = side {
         let Some(base) = program_name.strip_suffix('A') else {
             return Err(GeneralFabricationError::TwoSidedCodeWithoutSide {
@@ -336,7 +316,7 @@ fn homag_production_program(
         };
         if side == WoodwopSide::B {
             program_name = format!("{base}B");
-            barcode_svg = homag_code128_svg(&program_name).ok_or_else(|| {
+            barcode_svg = homag_code128_svg(&program_name, underside_up).ok_or_else(|| {
                 GeneralFabricationError::HomagProgramCodeUnusable {
                     part: part.to_owned(),
                     code: Some(program_name.clone()),
@@ -415,7 +395,7 @@ impl GeneralFabricationProjection {
     ) -> Result<Vec<(InstancePath, Vec<u8>)>, GeneralFabricationError> {
         let mut programs = Vec::new();
         for (part, written) in self.woodwop_programs_by_part(snapshot, options, true)? {
-            for (path, side, mpr) in written? {
+            for (path, side, _, mpr) in written? {
                 if side.is_some() {
                     return Err(GeneralFabricationError::DrilledFromBothFaces { part });
                 }
@@ -578,8 +558,13 @@ impl GeneralFabricationProjection {
                         &instance_holes,
                         options.vertical_pocket_tool_number,
                     )? {
-                        let mpr = woodwop_mpr_output(&program, HOMAG_BHX_PRODUCTION_PACKAGE_V1)?;
-                        programs.push((instance_path.clone(), side, mpr));
+                        let mpr = woodwop_mpr_output(&program)?;
+                        programs.push((
+                            instance_path.clone(),
+                            side,
+                            program.frame.turned_over,
+                            mpr,
+                        ));
                     }
                 }
                 Ok(programs)

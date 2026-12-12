@@ -36,6 +36,7 @@ mod capabilities;
 mod cut_corners;
 mod edge_finish;
 mod error;
+mod homag_label;
 mod openings;
 pub mod production;
 mod projection_bytes;
@@ -50,6 +51,7 @@ pub use capabilities::{Carriage, ShopElement, ShopFormat, ShopLoss, carriage};
 pub use edge_finish::EdgeFinishes;
 use edge_finish::{EDGE_BREAK_MM, cap_edge_finish};
 pub use error::{ExportBlock, GeneralFabricationError};
+use homag_label::{homag_code128_svg, homag_program_label};
 use projection_bytes::*;
 pub use shaper::{SHAPER_REPORT, ShaperFace, ShaperOriginExport, ShaperOriginFile};
 use stock_clip::{
@@ -245,10 +247,6 @@ pub const UNSPECIFIED_MATERIAL_V1: &str = "ketchup.material.unspecified.v1";
 pub const GENERAL_BOM_EXPORT_V3: &str = "ketchup.general-bom-export.v3";
 pub const GENERAL_DRAWING_SVG_V3: &str = "ketchup.general-drawing-svg.v3";
 pub const GENERAL_MANUFACTURING_EXPORT_V2: &str = "ketchup.general-manufacturing-export.v2";
-pub const WOODWOP_MPR_4_0_DRILL_EXPORT_V1: &str = "ketchup.woodwop-mpr-4.0-drill-export.v1";
-pub const WOODWOP_MPR_4_0_MACHINING_EXPORT_V2: &str = "ketchup.woodwop-mpr-4.0-machining-export.v2";
-/// The header line of a woodWOP program whose part is laid the other face up.
-const WOODWOP_UNDERSIDE_UP_NOTE: &str = "\\turned over: lay the part underside (as drawn) up\\\n";
 pub const HOMAG_BHX_PRODUCTION_PACKAGE_V1: &str = "ketchup.homag-bhx-production-package.v1";
 pub const HOMAG_CODE128_LABEL_V1: &str = "ketchup.homag-code128-label.v1";
 pub const WELDMENT_CUT_LIST_EXPORT_V1: &str = "ketchup.weldment-cut-list-export.v1";
@@ -1170,7 +1168,7 @@ impl GeneralFabricationProjection {
             options.vertical_pocket_tool_number,
         )
         .map_err(|error| error.at_part(part))?;
-        woodwop_mpr_output(&program, program.export_contract()).map_err(|error| error.at_part(part))
+        woodwop_mpr_output(&program).map_err(|error| error.at_part(part))
     }
 
     pub fn btlx_2_3_1_export(
@@ -1521,29 +1519,6 @@ pub fn is_homag_program_code(code: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
-/// The production code naming the HOMAG program of the piece at
-/// `instance_path` with its barcode label, or a refusal naming its part
-/// (review 2026-11-02 MF-120; the label's too, review 2026-11-06 P3).
-fn homag_program_label(
-    snapshot: &Snapshot,
-    instance_path: &InstancePath,
-) -> Result<(String, Vec<u8>), GeneralFabricationError> {
-    let code = snapshot.production_code(instance_path);
-    if let Some(label) = code.and_then(|code| Some((code.to_owned(), homag_code128_svg(code)?))) {
-        return Ok(label);
-    }
-    let resolved = snapshot
-        .resolve_instance_path(instance_path)
-        .map_err(GeneralFabricationError::UnresolvedInstance)?;
-    let part = snapshot
-        .definition(resolved.definition_id)
-        .map_or("", |definition| definition.name());
-    Err(GeneralFabricationError::HomagProgramCodeUnusable {
-        part: part.to_owned(),
-        code: code.map(str::to_owned),
-    })
-}
-
 fn woodwop_pin_macro(hole: &PinHole, stock_frame: WoodwopStockFrame) -> Option<String> {
     let normal = hole.inward_unit_local;
     let tolerance = ROUNDING;
@@ -1596,75 +1571,6 @@ fn woodwop_pin_macro(hole: &PinHole, stock_frame: WoodwopStockFrame) -> Option<S
         },
         stock_frame,
     )
-}
-
-fn homag_code128_svg(program_name: &str) -> Option<Vec<u8>> {
-    if !is_homag_program_code(program_name) {
-        return None;
-    }
-    const PATTERNS: [&str; 107] = [
-        "212222", "222122", "222221", "121223", "121322", "131222", "122213", "122312", "132212",
-        "221213", "221312", "231212", "112232", "122132", "122231", "113222", "123122", "123221",
-        "223211", "221132", "221231", "213212", "223112", "312131", "311222", "321122", "321221",
-        "312212", "322112", "322211", "212123", "212321", "232121", "111323", "131123", "131321",
-        "112313", "132113", "132311", "211313", "231113", "231311", "112133", "112331", "132131",
-        "113123", "113321", "133121", "313121", "211331", "231131", "213113", "213311", "213131",
-        "311123", "311321", "331121", "312113", "312311", "332111", "314111", "221411", "431111",
-        "111224", "111422", "121124", "121421", "141122", "141221", "112214", "112412", "122114",
-        "122411", "142112", "142211", "241211", "221114", "413111", "241112", "134111", "111242",
-        "121142", "121241", "114212", "124112", "124211", "411212", "421112", "421211", "212141",
-        "214121", "412121", "111143", "111341", "131141", "114113", "114311", "411113", "411311",
-        "113141", "114131", "311141", "411131", "211412", "211214", "211232", "2331112",
-    ];
-    let values = program_name
-        .bytes()
-        .map(|byte| usize::from(byte - 32))
-        .collect::<Vec<_>>();
-    let checksum = (104
-        + values
-            .iter()
-            .enumerate()
-            .map(|(index, value)| (index + 1) * value)
-            .sum::<usize>())
-        % 103;
-    let symbols = std::iter::once(104)
-        .chain(values)
-        .chain([checksum, 106])
-        .collect::<Vec<_>>();
-    let module_count = 20
-        + symbols
-            .iter()
-            .map(|symbol| {
-                PATTERNS[*symbol]
-                    .bytes()
-                    .map(|digit| usize::from(digit - b'0'))
-                    .sum::<usize>()
-            })
-            .sum::<usize>();
-    let mut svg = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" data-schema=\"{HOMAG_CODE128_LABEL_V1}\" viewBox=\"0 0 {module_count} 80\" role=\"img\" aria-label=\"HOMAG program {program_name}\"><rect width=\"100%\" height=\"100%\" fill=\"white\"/>"
-    );
-    let mut x = 10usize;
-    for symbol in symbols {
-        let mut bar = true;
-        for width in PATTERNS[symbol]
-            .bytes()
-            .map(|digit| usize::from(digit - b'0'))
-        {
-            if bar {
-                svg.push_str(&format!(
-                    "<rect x=\"{x}\" y=\"4\" width=\"{width}\" height=\"56\" fill=\"black\"/>"
-                ));
-            }
-            x += width;
-            bar = !bar;
-        }
-    }
-    svg.push_str(&format!(
-        "<text x=\"{}\" y=\"74\" text-anchor=\"middle\" font-family=\"monospace\" font-size=\"9\">{program_name}</text></svg>\n",
-        module_count / 2
-    ));
-    Some(svg.into_bytes())
 }
 
 fn woodwop_drilling_macro(

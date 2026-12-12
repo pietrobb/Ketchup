@@ -2527,10 +2527,9 @@ fn exact_profile_cut_projects_btl_ready_timber_stock_and_circular_drilling() {
     assert_woodwop_reads_it_as_jaf_writes_it(&mpr);
     let mpr = mpr.replace("\r\n", "\n");
     assert!(mpr.starts_with("[H\nVERSION=\"4.0\"\n"));
-    assert!(
-        mpr.contains("_BSX=1000\n_BSY=100\n_BSZ=50\n\\ketchup.woodwop-mpr-4.0-drill-export.v1\\\n")
-    );
-    assert!(mpr.contains("<100 \\WerkStck\\\nLA=\"1000\"\nBR=\"100\"\nDI=\"50\"\n"));
+    assert!(mpr.contains(
+        "_BSX=1000\n_BSY=100\n_BSZ=50\n<100 \\WerkStck\\\nLA=\"1000\"\nBR=\"100\"\nDI=\"50\"\n"
+    ));
     assert!(mpr.contains(
         "<103 \\BohrHoriz\\\nXA=\"1000\"\nYA=\"50\"\nZA=\"25\"\nBM=\"XM\"\nTI=\"50\"\nDU=\"10\"\n"
     ));
@@ -2558,7 +2557,7 @@ fn exact_profile_cut_projects_btl_ready_timber_stock_and_circular_drilling() {
                 .all(|byte| byte.is_ascii_hexdigit())
         );
         let mpr = String::from_utf8(program.mpr.clone()).unwrap();
-        assert!(mpr.contains("\\ketchup.homag-bhx-production-package.v1\\"));
+        assert_eq!(program.schema, "ketchup.homag-bhx-production-package.v1");
         assert_woodwop_reads_it_as_jaf_writes_it(&mpr);
         let label = String::from_utf8(program.barcode_svg.clone()).unwrap();
         assert!(label.contains("ketchup.homag-code128-label.v1"));
@@ -4458,6 +4457,11 @@ fn assert_woodwop_reads_it_as_jaf_writes_it(mpr: &str) {
         .iter()
         .position(|line| line.starts_with('<'))
         .unwrap()];
+    // No line of a program JAF Holz loaded is free text in backslashes
+    // (capability review 1592); a macro names itself after its number.
+    for lines in [&reference, &program] {
+        assert!(!lines.iter().any(|line| line.starts_with('\\')), "{mpr}");
+    }
     for (variable, key) in [("_BSX", "LA"), ("_BSY", "BR"), ("_BSZ", "DI")] {
         let size = ours.iter().find(|(name, _)| *name == key).unwrap().1;
         assert!(

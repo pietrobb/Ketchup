@@ -68,8 +68,15 @@ fn a_part_machined_from_both_faces_gets_programs_a_and_b() {
             b.contains("LA=\"30\"\nBR=\"30\"\nRD=\"15\"\nWI=\"0\"\nTI=\"28\"\n"),
             "{b}"
         );
-        assert_ne!(a.contains("underside"), b.contains("underside"), "{a}\n{b}");
-        assert!(a.contains("underside"), "{a}");
+        // The label of A, not its program, says to lay the part underside up.
+        let [label_a, label_b] =
+            [0, 1].map(|index| String::from_utf8(programs[index].barcode_svg.clone()).unwrap());
+        assert!(label_a.contains("underside"), "{label_a}");
+        assert!(!label_b.contains("underside"), "{label_b}");
+        assert!(
+            !a.contains("underside") && !b.contains("underside"),
+            "{a}\n{b}"
+        );
     }
     // One program file, or the job's single setup, cannot hold both faces;
     // they say where both are programmed.

@@ -1,3 +1,4 @@
+use super::homag_label::WOODWOP_UNDERSIDE_UP_NOTE;
 use super::stock_clip::{rectangle, rectangle_segments};
 use super::*;
 
@@ -739,23 +740,30 @@ fn homag_pin_macro_and_code128_label_share_the_machine_program_identity() {
         contours: String::new(),
         macros: vec![drilling],
     };
-    let mpr = woodwop_mpr_output(&program, HOMAG_BHX_PRODUCTION_PACKAGE_V1).unwrap();
+    let mpr = woodwop_mpr_output(&program).unwrap();
     let mpr = String::from_utf8(mpr).unwrap();
-    assert!(mpr.contains("\\ketchup.homag-bhx-production-package.v1\\"));
     assert_eq!(mpr.matches("\\BohrVert\\").count(), 1);
     // woodWOP reads a program with bare LF line ends as an empty part.
     assert!(!mpr.replace("\r\n", "").contains('\n'), "{mpr:?}");
     assert!(mpr.starts_with("[H\r\nVERSION=\"4.0\"\r\n") && mpr.ends_with("\r\n!\r\n"));
 
-    let label = homag_code128_svg("ABCDEF123456").unwrap();
-    let label_again = homag_code128_svg("ABCDEF123456").unwrap();
+    let label = homag_code128_svg("ABCDEF123456", false).unwrap();
+    let label_again = homag_code128_svg("ABCDEF123456", false).unwrap();
     assert_eq!(label, label_again);
     let label = String::from_utf8(label).unwrap();
     assert!(label.contains(HOMAG_CODE128_LABEL_V1));
     assert!(label.contains(">ABCDEF123456</text>"));
     assert!(label.contains("aria-label=\"HOMAG program ABCDEF123456\""));
-    assert!(homag_code128_svg("SHORT").is_none());
-    assert!(homag_code128_svg("12345678901!").is_none());
+    assert!(!label.contains("underside"));
+    // A part laid underside up: its label, not its program, says so.
+    let turned = String::from_utf8(homag_code128_svg("ABCDEF123456", true).unwrap()).unwrap();
+    assert!(
+        turned.contains(&format!(">{WOODWOP_UNDERSIDE_UP_NOTE}</text>")),
+        "{turned}"
+    );
+    assert!(turned.contains(">ABCDEF123456</text>"), "{turned}");
+    assert!(homag_code128_svg("SHORT", false).is_none());
+    assert!(homag_code128_svg("12345678901!", false).is_none());
 }
 
 /// Capability review run 1592 (#2706): every program carried a free-text
@@ -780,7 +788,7 @@ fn a_woodwop_program_header_holds_only_what_jaf_holz_loaded() {
             contours: String::new(),
             macros: Vec::new(),
         };
-        let mpr = woodwop_mpr_output(&program, HOMAG_BHX_PRODUCTION_PACKAGE_V1).unwrap();
+        let mpr = woodwop_mpr_output(&program).unwrap();
         let mpr = String::from_utf8(mpr).unwrap();
         assert!(
             mpr.starts_with(
@@ -821,9 +829,7 @@ fn a_value_out_of_range_is_refused_with_the_value_and_the_limit() {
         contours: String::new(),
         macros: vec!["\\Kúpeľ\\\n".to_owned()],
     };
-    let refused = woodwop_mpr_output(&program, "contract")
-        .unwrap_err()
-        .to_string();
+    let refused = woodwop_mpr_output(&program).unwrap_err().to_string();
     for named in ["\"ú\"", "plain ASCII"] {
         assert!(refused.contains(named), "{named}: {refused}");
     }
