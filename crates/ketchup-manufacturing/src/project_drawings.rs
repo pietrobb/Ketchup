@@ -62,7 +62,7 @@ pub use storey_table::{
 };
 pub use threads::DrawingThread;
 use threads::ThreadMarks;
-use view_page::draw_view_on_page;
+use view_page::{HowDrawn, draw_view_on_page};
 pub use view_page::{MarkRole, PlacedView};
 
 type Point = [f64; 3];
@@ -887,13 +887,13 @@ const DIMENSION_GAP_MM: f64 = 8.0;
 const BELOW_VIEW_MM: f64 = 2.0 * DIMENSION_GAP_MM + VIEW_TITLE_MM;
 pub const SCALES: [u32; 10] = [10, 20, 25, 50, 75, 100, 200, 250, 500, 1000];
 
-// not a tolerance: marks a line of a view drawn as a visible edge, which the pen table's
-// visible edge pen draws.
+// Marks a line of a view drawn as a visible edge, which the pen table's visible edge pen
+// draws; not a tolerance: a tag, compared only for equality.
 const EDGE_STROKE_MM: f64 = 0.18;
 const EDGE_COLOR: [u8; 3] = [34, 34, 34];
 const UNDERLAY_COLOR: [u8; 3] = [160, 160, 160];
-// not a tolerance: marks a line of a view drawn as a cut outline, which the pen table's
-// cut outline pen draws.
+// Marks a line of a view drawn as a cut outline, which the pen table's cut outline pen
+// draws; not a tolerance: a tag, compared only for equality.
 const CUT_STROKE_MM: f64 = 0.5;
 const DIMENSION_TEXT_MM: f64 = 2.5;
 const VIEW_TITLE_MM: f64 = 4.0;

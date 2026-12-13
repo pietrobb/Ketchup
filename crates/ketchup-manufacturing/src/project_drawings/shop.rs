@@ -17,8 +17,8 @@
 use super::table::{draw_table, table_size};
 use super::visible::VisibleLine;
 use super::{
-    DIMENSION_TEXT_MM, DrawingSolid, DrawnView, Point, ProjectDrawingError, ProjectView, SCALES,
-    ViewFrame, draw_view, draw_view_on_page, extent, solid_edges, tick, whole_mm,
+    DIMENSION_TEXT_MM, DrawingSolid, DrawnView, HowDrawn, Point, ProjectDrawingError, ProjectView,
+    SCALES, ViewFrame, draw_view, draw_view_on_page, extent, solid_edges, tick, whole_mm,
 };
 use crate::title_block::{SheetFormat, TITLE_BLOCK_MM, drawing_area};
 use ketchup_geometry::linalg::{cross, dot, normalize_within};
@@ -484,9 +484,11 @@ impl PlannedShop {
                 title,
                 origins[index],
                 scale,
-                lines,
-                lines.is_none(),
-                pens,
+                HowDrawn {
+                    visible: lines,
+                    on_paper: lines.is_none(),
+                    pens,
+                },
             );
         }
         let origin = origins[0];

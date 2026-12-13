@@ -25,9 +25,9 @@ use super::situation::{self, SituationCross, SituationSheet, SituationSummary, U
 use super::visible::{VisibleLine, visible_lines};
 use super::{Annotation, AnnotationCounts, PlanAnnotations};
 use super::{
-    DrawingSolid, DrawnView, PlacedView, ProjectDrawingError, ProjectView, SheetViews, Storey,
-    VIEW_PAD_MM, ViewFrame, ViewSummary, annotation_bounds, bounds, choose_layout_scale, draw_view,
-    draw_view_on_page, extent, finished_floors, format_at_scale, ground_floor, lerp,
+    DrawingSolid, DrawnView, HowDrawn, PlacedView, ProjectDrawingError, ProjectView, SheetViews,
+    Storey, VIEW_PAD_MM, ViewFrame, ViewSummary, annotation_bounds, bounds, choose_layout_scale,
+    draw_view, draw_view_on_page, extent, finished_floors, format_at_scale, ground_floor, lerp,
     marked_floor_levels, paged_rows, solid_edges, table_ground_floor, view_frames,
 };
 use super::{Point, SolidEdges, StoreyTableError};
@@ -451,9 +451,11 @@ fn draw_views(
                 &sheet.titles[index],
                 origin,
                 scale,
-                visible.map(|lines| lines[index].as_slice()),
-                on_paper,
-                pens,
+                HowDrawn {
+                    visible: visible.map(|lines| lines[index].as_slice()),
+                    on_paper,
+                    pens,
+                },
             ));
             left += width / scale + 2.0 * VIEW_PAD_MM;
         }
@@ -769,16 +771,7 @@ pub fn drawing_set_until(
         let number = sheets.len() + 1;
         let title = titled(shop.title.clone(), number);
         let values = title_values(&title, format!("1:{}", shop.scale), shop.format, number);
-        let mut sheet = shop_sheet(
-            drawing,
-            shop,
-            number,
-            &options.shop.columns,
-            options,
-            &values,
-            &pens,
-            stop,
-        )?;
+        let mut sheet = shop_sheet(drawing, shop, number, options, &values, &pens, stop)?;
         sheet.title = title;
         sheets.push(sheet);
         stopped()?;
@@ -1211,17 +1204,16 @@ fn draw_frame(
 }
 
 /// Shop drawing `drawing` as sheet `number`, its title block filled with `values`.
-#[allow(clippy::too_many_arguments)]
 fn shop_sheet(
     drawing: usize,
     shop: PlannedShop,
     number: usize,
-    columns: &[String; 4],
     options: &DrawingSetOptions,
     values: &TitleBlock,
     pens: &PenTable,
     stop: &AtomicBool,
 ) -> Result<SetSheet, ProjectDrawingError> {
+    let columns = &options.shop.columns;
     let blank = || Page {
         size_mm: shop.format.size_mm(),
         marks: Vec::new(),

@@ -80,22 +80,32 @@ impl Runs<'_> {
     }
 }
 
-/// Draws one view with its lower-left model corner at `origin` (page mm):
-/// painted far to near, or with `visible` its visible lines (no face fill).
-/// `on_paper` keeps what only paper shows, the pixels of an image underlay
-/// and the white behind a boxed mark; a DXF carries neither. Returns where
-/// the view lies and its runs of marks.
-#[allow(clippy::too_many_arguments)]
+/// How a view is drawn: painted far to near, or with `visible` its visible
+/// lines (no face fill); `on_paper` keeps what only paper shows, the pixels of
+/// an image underlay and the white behind a boxed mark, which a DXF carries
+/// neither of; every kind of line with its pen in `pens`.
+#[derive(Clone, Copy)]
+pub(super) struct HowDrawn<'a> {
+    pub visible: Option<&'a [visible::VisibleLine]>,
+    pub on_paper: bool,
+    pub pens: &'a PenTable,
+}
+
+/// Draws one view with its lower-left model corner at `origin` (page mm), as
+/// `how` says. Returns where the view lies and its runs of marks.
 pub(super) fn draw_view_on_page(
     page: &mut Page,
     view: &DrawnView,
     title: &str,
     origin: [f64; 2],
     scale: f64,
-    visible: Option<&[visible::VisibleLine]>,
-    on_paper: bool,
-    pens: &PenTable,
+    how: HowDrawn<'_>,
 ) -> PlacedView {
+    let HowDrawn {
+        visible,
+        on_paper,
+        pens,
+    } = how;
     let at = |point: [f64; 2]| {
         [
             origin[0] + (point[0] - view.min[0]) / scale,

@@ -680,17 +680,8 @@ fn storey_problem(problem: StoreyTableProblem) -> Value {
 }
 
 /// The standard pen table with the user's `pen_table` laid over it.
-fn pens(pen_table: &Value) -> Result<PenTable, &'static str> {
-    let refused = |error: PenTableError| {
-        record_rejection(
-            &rejected("invalid_params").caused_by(error),
-            json!({"field": "pen_table"}),
-        );
-        "invalid_params"
-    };
-    PenTable::standard()
-        .and_then(|standard| standard.with_user_json(&pen_table.to_string()))
-        .map_err(refused)
+fn pens(pen_table: &Value) -> Result<PenTable, PenTableError> {
+    PenTable::standard().and_then(|standard| standard.with_user_json(&pen_table.to_string()))
 }
 
 /// The field and sheet index of the first sheet number, title or view caption
@@ -791,7 +782,13 @@ pub(super) fn start_export(
         plan_only,
         scale: drawing_scale.map(sheet_scale).transpose()?,
         labels: sheet_labels(sheet_numbers, sheet_titles, sheet_view_titles),
-        pens: pen_table.as_ref().map(pens).transpose()?,
+        pens: pen_table.as_ref().map(pens).transpose().map_err(|error| {
+            record_rejection(
+                &rejected("invalid_params").caused_by(error),
+                json!({"field": "pen_table"}),
+            );
+            "invalid_params"
+        })?,
     };
     let path = path.as_str();
     let target = Path::new(path);
