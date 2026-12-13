@@ -347,3 +347,27 @@ fn the_homag_package_mills_a_through_hole_with_the_router_tool_of_the_menu() {
     assert!(zip.contains("RD=\"20\"\nWI=\"0\"\nTI=\"28\"\n"), "{zip}");
     assert!(zip.contains("T_=\"101\""), "{zip}");
 }
+
+/// A machine file names what it leaves unmade as work by hand: a slot cutter
+/// groove in an edge left out of a Shaper package is not a hole to drill into
+/// a bought part (kitchen worktops A, B, C, operator 2026-12-13).
+#[test]
+fn a_machine_file_leaves_what_it_does_not_make_for_the_hand() {
+    let mut app = KetchupApp::new();
+    let path = std::path::Path::new("kitchen-shaper.zip");
+    let slot = "worktop A: the slot Pero 1 into an edge, not described as machining";
+    app.show_lost(
+        path,
+        &Ok(crate::export_bundle::Written {
+            lost: vec![slot.to_owned()],
+            ..crate::export_bundle::Written::alone(path)
+        }),
+    );
+    assert!(
+        app.digest.contains(slot)
+            && app.digest.contains("by hand")
+            && !app.digest.contains("drill"),
+        "{}",
+        app.digest
+    );
+}
