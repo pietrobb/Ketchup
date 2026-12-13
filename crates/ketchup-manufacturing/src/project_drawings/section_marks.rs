@@ -71,8 +71,6 @@ const OVERRUN_MM: f64 = 1.0;
 const END_MM: f64 = 2.0;
 const ARROW_MM: f64 = 4.0;
 const LETTER_MM: f64 = 3.5;
-// not a tolerance: the pen width of the arrows.
-const LINE_STROKE_MM: f64 = 0.18;
 // not a tolerance: the pen width of its ends past the view.
 const END_STROKE_MM: f64 = 0.7;
 
@@ -130,13 +128,13 @@ pub(super) fn draw_section_mark(
         let inner = past(point, outward, OVERRUN_MM);
         let outer = past(point, outward, OVERRUN_MM + END_MM);
         page.line(vec![inner, outer], Stroke::solid(END_STROKE_MM));
-        draw_arrow(page, outer, toward, mark.letter);
+        draw_arrow(page, outer, toward, mark.letter, axis.width_mm);
     }
 }
 
 /// An arrow from `foot` along `toward` (page), its head filled, and `letter`
-/// past its tip.
-fn draw_arrow(page: &mut Page, foot: [f64; 2], toward: [f64; 2], letter: &str) {
+/// past its tip, its shaft as wide as the section line.
+fn draw_arrow(page: &mut Page, foot: [f64; 2], toward: [f64; 2], letter: &str, width_mm: f64) {
     let across = [-toward[1], toward[0]];
     let point = |forward: f64, side: f64| {
         [
@@ -144,10 +142,7 @@ fn draw_arrow(page: &mut Page, foot: [f64; 2], toward: [f64; 2], letter: &str) {
             foot[1] + toward[1] * forward + across[1] * side,
         ]
     };
-    page.line(
-        vec![foot, point(ARROW_MM, 0.0)],
-        Stroke::solid(LINE_STROKE_MM),
-    );
+    page.line(vec![foot, point(ARROW_MM, 0.0)], Stroke::solid(width_mm));
     let head = ARROW_MM * 0.4;
     page.marks.push(Mark::Fill {
         loops: vec![vec![

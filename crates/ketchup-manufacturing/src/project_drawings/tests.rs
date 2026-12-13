@@ -1546,8 +1546,8 @@ fn the_pen_table_draws_the_cut_outline_and_section_line_and_a_user_file_changes_
     let section_lines = dashed_lines(&standard);
     assert_eq!(section_lines.len(), 2, "{section_lines:?}");
     for stroke in &section_lines {
-        assert!((stroke.width_mm - 0.18).abs() < 1e-12, "{stroke:?}");
-        let expected = [24.0, 3.0, 0.5, 3.0].map(|multiple| multiple * 0.18);
+        assert!((stroke.width_mm - 0.25).abs() < 1e-12, "{stroke:?}");
+        let expected = [24.0, 3.0, 0.5, 3.0].map(|multiple| multiple * 0.25);
         assert_eq!(stroke.dash_mm.len(), 4, "{stroke:?}");
         for (dash, want) in stroke.dash_mm.iter().zip(expected) {
             assert!((dash - want).abs() < 1e-12, "{stroke:?}");
@@ -1556,14 +1556,14 @@ fn the_pen_table_draws_the_cut_outline_and_section_line_and_a_user_file_changes_
     assert_eq!(layer(&standard, "CUT"), Some((50, LinePattern::Continuous)));
     assert_eq!(
         layer(&standard, "VISIBLE"),
-        Some((18, LinePattern::Continuous))
+        Some((25, LinePattern::Continuous))
     );
 
     let user = PenTable::standard()
         .unwrap()
         .with_user_json(
             r#"{"schema": "ketchup.drawing-pens.v1", "name": "Office",
-                "pens": {"axis": {"width_mm": 0.25, "line_type": "dash_dot_dot"}},
+                "pens": {"axis": {"width_mm": 0.35, "line_type": "dash_dot_dot"}},
                 "roles": {"cut_outline": "very thick", "axis": "axis"}}"#,
         )
         .unwrap();
@@ -1582,14 +1582,14 @@ fn the_pen_table_draws_the_cut_outline_and_section_line_and_a_user_file_changes_
         "the office's very thick pen"
     );
     for stroke in dashed_lines(&drawn) {
-        assert!((stroke.width_mm - 0.25).abs() < 1e-12, "{stroke:?}");
+        assert!((stroke.width_mm - 0.35).abs() < 1e-12, "{stroke:?}");
         assert_eq!(stroke.dash_mm.len(), 6, "dash, dot, dot: {stroke:?}");
     }
     assert_eq!(layer(&drawn, "CUT"), Some((100, LinePattern::Continuous)));
     // What the office's file leaves out keeps the standard's pen.
     assert_eq!(
         layer(&drawn, "VISIBLE"),
-        Some((18, LinePattern::Continuous))
+        Some((25, LinePattern::Continuous))
     );
     let dash_dot_dot = drawn.cad()[0]
         .model

@@ -3,6 +3,7 @@
   "name": "STN 01 3420 / ČSN 01 3420",
   "sources": [
     "STN 01 3420 / ČSN 01 3420 Výkresy pozemných stavieb: line widths from the ISO 128 series, thin : thick : very thick = 1 : 2 : 4; the cut outline thick, edges seen beyond the cut, dimensions and axes thin",
+    "ISO 128-20 line group 0.5: thin 0.25, thick 0.5, very thick 1 mm, so the cut outline stays 0.5 mm in the 1 : 2 : 4 ratio; 0.35 and 0.7 mm the neighbouring widths of the series",
     "ISO 128-20: line widths 0.13, 0.18, 0.25, 0.35, 0.5, 0.7, 1, 1.4 and 2 mm; dash 12 d, gap 3 d, long dash 24 d, dot 0.5 d (d the line width)",
     "ISO 3098-1: the stroke of a letter is a tenth of its height, 0.25 mm for 2.5 mm text"
   ],
@@ -13,12 +14,13 @@
   },
   "pens": {
     "hairline": {"width_mm": 0.13, "line_type": "continuous"},
-    "thin": {"width_mm": 0.18, "line_type": "continuous"},
-    "thin dashed": {"width_mm": 0.18, "line_type": "dashed"},
-    "thin dash-dot": {"width_mm": 0.18, "line_type": "dash_dot"},
-    "thin dash-dot-dot": {"width_mm": 0.18, "line_type": "dash_dot_dot"},
-    "medium": {"width_mm": 0.25, "line_type": "continuous"},
+    "thin": {"width_mm": 0.25, "line_type": "continuous"},
+    "thin dashed": {"width_mm": 0.25, "line_type": "dashed"},
+    "thin dash-dot": {"width_mm": 0.25, "line_type": "dash_dot"},
+    "thin dash-dot-dot": {"width_mm": 0.25, "line_type": "dash_dot_dot"},
+    "medium": {"width_mm": 0.35, "line_type": "continuous"},
     "thick": {"width_mm": 0.5, "line_type": "continuous"},
+    "heavy": {"width_mm": 0.7, "line_type": "continuous"},
     "very thick": {"width_mm": 1.0, "line_type": "continuous"}
   },
   "roles": {
@@ -27,7 +29,7 @@
     "hidden_edge": "thin dashed",
     "axis": "thin dash-dot",
     "dimension": "thin",
-    "text": "medium",
+    "text": "thin",
     "underlay": "hairline"
   }
 }
