@@ -1,5 +1,5 @@
 //! The revisions of the drawing set in the drawings window (review 2026-11-08
-//! §5.3): index, date and what changed, oldest first, which every sheet lists
+//! §5.3): index, date, what changed and by whom, oldest first, which every sheet lists
 //! beside its title block.
 
 use eframe::egui;
@@ -35,6 +35,11 @@ pub(crate) fn show_revisions(
                     egui::TextEdit::singleline(&mut revision.change)
                         .hint_text(catalog.text("drawings-sheet-revision-change"))
                         .desired_width(240.0),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut revision.by)
+                        .hint_text(catalog.text("drawings-sheet-revision-by"))
+                        .desired_width(100.0),
                 );
                 if ui
                     .button(catalog.text("drawings-revision-remove"))

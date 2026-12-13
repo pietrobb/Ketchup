@@ -809,6 +809,7 @@ fn the_sheets_are_titled_in_the_language_the_client_names_and_the_document_keeps
                 scale: Some(250),
                 labels: Vec::new(),
                 pens: None,
+                title_template: None,
             })
             .unwrap()
             .render(
@@ -1127,6 +1128,8 @@ fn a_plan_of_its_own_is_drawn_as_a_pdf_at_the_scale_the_client_names() {
                 sheet_titles: Vec::new(),
                 sheet_view_titles: Vec::new(),
                 pen_table: None,
+                title_free_fields: Default::default(),
+                title_block_template: None,
             })
         };
 
@@ -1148,6 +1151,7 @@ fn a_plan_of_its_own_is_drawn_as_a_pdf_at_the_scale_the_client_names() {
             scale: Some(250),
             labels: Vec::new(),
             pens: None,
+            title_template: None,
         })
         .unwrap()
         .render(
@@ -1250,6 +1254,8 @@ fn a_sheet_names_the_letters_it_prints_as_question_marks() {
                 sheet_titles: Vec::new(),
                 sheet_view_titles: Vec::new(),
                 pen_table: None,
+                title_free_fields: Default::default(),
+                title_block_template: None,
             }),
             false,
         )

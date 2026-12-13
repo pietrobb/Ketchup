@@ -24,7 +24,7 @@ use ketchup_manufacturing::project_drawings::{
 use ketchup_manufacturing::revision_table::RevisionCaptions;
 use ketchup_manufacturing::title_block::{
     DEFAULT_PLAN_CUT_ABOVE_FLOOR_MM, SheetFormat, SheetLanguage, SheetSettings, StoreyLevels,
-    TitleField,
+    TitleBlockTemplate, TitleField, TitleTemplateError,
 };
 use ketchup_model::annotation::{DecimalMark, dimension_text_with};
 use ketchup_model::exact_product::ExactResultRegistry;
@@ -135,14 +135,16 @@ pub(crate) fn underlay_unreadable_reason(
 }
 
 /// What a client asks of the set beyond the settings the document keeps: the
-/// plans alone, a fixed scale 1:N, the numbers and titles of its sheets, and
-/// the pens; the standard pen table when absent.
+/// plans alone, a fixed scale 1:N, the numbers and titles of its sheets, the
+/// pens and the title block layout; the standard pen table and the library's
+/// layout for the sheet language when absent.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SheetRequest {
     pub(crate) plan_only: bool,
     pub(crate) scale: Option<u32>,
     pub(crate) labels: Vec<SheetLabel>,
     pub(crate) pens: Option<ketchup_model::drawing_pens::PenTable>,
+    pub(crate) title_template: Option<TitleBlockTemplate>,
 }
 
 /// What the set is written as: one PDF of all sheets, or a DXF or a DWG
@@ -1577,6 +1579,18 @@ impl KetchupApp {
             })
     }
 
+    /// The title block layout of the sheets: the client's `asked`, else the
+    /// library's for the sheet language (permit roadmap WP-1.8).
+    pub(crate) fn title_template_for(
+        &self,
+        asked: Option<&TitleBlockTemplate>,
+    ) -> Result<TitleBlockTemplate, TitleTemplateError> {
+        asked.map_or_else(
+            || TitleBlockTemplate::standard(self.sheet_language()),
+            |template| Ok(template.clone()),
+        )
+    }
+
     /// The texts the sheets are titled with: those of `language`, the
     /// window's when none (Měchenice MECH-5).
     pub(crate) fn sheet_catalog(&self, language: Option<SheetLanguage>) -> Cow<'_, LocaleCatalog> {
@@ -2146,6 +2160,13 @@ impl KetchupApp {
                 format: settings.format,
                 coarsest_scale: Some(settings.coarsest_scale()),
                 title_labels: Self::title_labels(&catalog),
+                title_template: Some(
+                    self.title_template_for(request.title_template.as_ref())
+                        .map_err(|error| {
+                            ProjectDrawingsError::Drawing(ProjectDrawingError::TitleTemplate(error))
+                        })?,
+                ),
+                title_free_values: settings.free_fields,
                 title_block: settings.title_block,
                 plan_only: request.plan_only,
                 scale: request.scale,
@@ -2168,6 +2189,7 @@ impl KetchupApp {
                     index: catalog.text("drawings-sheet-revision-index"),
                     date: catalog.text("drawings-sheet-revision-date"),
                     change: catalog.text("drawings-sheet-revision-change"),
+                    by: catalog.text("drawings-sheet-revision-by"),
                 },
                 situation,
                 sheet_labels: request.labels,
@@ -2216,8 +2238,16 @@ impl KetchupApp {
                     &BTreeMap::from([
                         (
                             "field",
-                            self.catalog
-                                .text(&format!("title-field-{}", error.field.key())),
+                            // A template's free field is named by its key.
+                            TitleField::ALL
+                                .into_iter()
+                                .find(|field| field.key() == error.field)
+                                .map_or_else(
+                                    || error.field.clone(),
+                                    |field| {
+                                        self.catalog.text(&format!("title-field-{}", field.key()))
+                                    },
+                                ),
                         ),
                         ("lines", error.lines.to_string()),
                         ("characters", error.characters.to_string()),
@@ -2241,6 +2271,12 @@ impl KetchupApp {
                 "drawings-pens-unreadable",
                 &BTreeMap::from([("reason", error.to_string())]),
             ),
+            ProjectDrawingsError::Drawing(ProjectDrawingError::TitleTemplate(error)) => {
+                self.catalog.format(
+                    "drawings-title-template-unreadable",
+                    &BTreeMap::from([("reason", error.to_string())]),
+                )
+            }
             ProjectDrawingsError::Drawing(ProjectDrawingError::Hatches(error)) => {
                 self.catalog.format(
                     "drawings-hatches-unreadable",
@@ -2631,6 +2667,29 @@ impl KetchupApp {
                                 .desired_width(300.0),
                             );
                             ui.end_row();
+                        }
+                        // The free fields of the sheet language's template, labelled
+                        // as the template labels them (permit roadmap WP-1.8).
+                        let language = editing.language.unwrap_or_else(|| self.sheet_language());
+                        if let Ok(template) = TitleBlockTemplate::standard(language) {
+                            for free in &template.free_fields {
+                                ui.label(&free.label);
+                                // Kept only once written, so opening the window changes nothing.
+                                let mut value = editing
+                                    .free_fields
+                                    .get(&free.key)
+                                    .map_or("", String::as_str)
+                                    .to_owned();
+                                let edited = ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut value).desired_width(300.0),
+                                    )
+                                    .changed();
+                                if edited {
+                                    editing.free_fields.insert(free.key.clone(), value);
+                                }
+                                ui.end_row();
+                            }
                         }
                         ui.label(self.catalog.text("drawings-revisions"));
                         super::revision_rows::show_revisions(ui, &self.catalog, &mut editing);

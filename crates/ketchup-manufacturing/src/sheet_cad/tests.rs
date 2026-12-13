@@ -184,6 +184,7 @@ fn a_plans_north_arrow_and_section_marks_go_with_it_and_the_revisions_stay_on_pa
             index: "A".to_owned(),
             date: "9. 11. 2026".to_owned(),
             change: "Vydanie".to_owned(),
+            by: String::new(),
         }],
         plans: vec![PlanSheet {
             storey: Storey {

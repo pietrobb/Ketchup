@@ -181,14 +181,14 @@ fn a_title_value_too_long_for_its_cell_stops_the_export_and_says_what_fits() {
     else {
         panic!("the drawing number must not be drawn past its cell: {error:?}");
     };
-    assert_eq!(refused.field, TitleField::DrawingNumber);
-    assert_eq!(refused.lines, 4, "a 13 mm row holds four lines of 1.6 mm");
+    assert_eq!(refused.field, TitleField::DrawingNumber.key());
+    assert_eq!(refused.lines, 3, "a 12 mm row holds three lines of 1.6 mm");
     assert_eq!(refused.length, 280);
     let text = app.project_drawings_error_text(&error);
     for wanted in [
         app.catalog.text("title-field-drawing_number"),
         format!(
-            "na 4 riadkoch sa zmestí {} znakov z 280",
+            "na 3 riadkoch sa zmestí {} znakov z 280",
             refused.characters
         ),
     ] {
@@ -1187,6 +1187,39 @@ fn the_title_block_keeps_only_what_the_user_wrote_and_defaults_follow_the_docume
         .insert(TitleField::Project, "Dom Novák".to_owned());
     harness.step();
     assert_eq!(stored(harness.state())[&TitleField::Project], "Dom Novák");
+}
+
+/// Permit roadmap WP-1.8: the window offers the free fields of the sheet
+/// language's title block template under the template's labels, and the
+/// document keeps what the user writes in them.
+#[test]
+fn the_drawings_window_offers_the_templates_free_fields_and_keeps_them() {
+    use egui_kittest::kittest::Queryable;
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1600.0, 1400.0))
+        .build_state(
+            |context, app: &mut KetchupApp| app.ui(context),
+            KetchupApp::new(),
+        );
+    harness.state_mut().open_project_drawings_window();
+    harness.state_mut().drawings.editing.language = Some(SheetLanguage::Slovak);
+    harness.step();
+    harness.get_by_label("Parcela č.");
+    harness.get_by_label("Katastrálne územie");
+    harness
+        .state_mut()
+        .drawings
+        .editing
+        .free_fields
+        .insert("parcel".to_owned(), "1234/5".to_owned());
+    harness.step();
+    let stored = harness.state().stored_sheet_settings().unwrap();
+    assert_eq!(stored.free_fields["parcel"], "1234/5");
+
+    harness.state_mut().drawings.editing.language = Some(SheetLanguage::English);
+    harness.step();
+    harness.get_by_label("Parcel no.");
+    assert!(harness.query_by_label("Parcela č.").is_none());
 }
 
 /// Měchenice MECH-5: the user picks the language of the drawings in the

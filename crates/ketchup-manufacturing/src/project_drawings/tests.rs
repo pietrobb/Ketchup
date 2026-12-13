@@ -1439,6 +1439,7 @@ fn every_sheet_lists_the_revisions_of_the_set() {
         index: index.to_owned(),
         date: "8. 11. 2026".to_owned(),
         change: change.to_owned(),
+        by: "Ing. Brieda".to_owned(),
     };
     let revised = DrawingSetOptions {
         revisions: vec![
@@ -1449,6 +1450,7 @@ fn every_sheet_lists_the_revisions_of_the_set() {
             index: "Index".to_owned(),
             date: "Dátum".to_owned(),
             change: "Popis zmeny".to_owned(),
+            by: "Vypracoval".to_owned(),
         },
         ..options(&room(), Some(1200.0))
     };
@@ -1456,7 +1458,14 @@ fn every_sheet_lists_the_revisions_of_the_set() {
     assert_eq!(set.sheets.len(), 3);
     for (sheet, dxf) in set.sheets.iter().zip(set.dxf().unwrap()) {
         let dxf = String::from_utf8(dxf).unwrap();
-        for text in ["Popis zmeny", "A", "B", "Zväčšené okno v obývačke"] {
+        for text in [
+            "Popis zmeny",
+            "A",
+            "B",
+            "Zväčšené okno v obývačke",
+            "Vypracoval",
+            "Ing. Brieda",
+        ] {
             assert!(
                 texts(&sheet.page).contains(&text),
                 "{text} on {}",
@@ -1486,6 +1495,59 @@ fn every_sheet_lists_the_revisions_of_the_set() {
         drawing_set(&room(), &crowded),
         Err(ProjectDrawingError::RevisionsDoNotFit(refused)) if refused.revisions == 12
     ));
+}
+
+/// Permit roadmap WP-1.8: every sheet lays its title block out by the
+/// template, writes the free fields under the template's captions, keeps the
+/// frame for the authorised stamp empty and the revisions left of it; a
+/// user's own layout replaces the standard one.
+#[test]
+fn every_sheet_draws_the_title_block_template_with_its_free_fields_and_stamp_frame() {
+    use crate::title_block::{SheetLanguage, TitleBlockTemplate};
+    let slovak = TitleBlockTemplate::standard(SheetLanguage::Slovak).unwrap();
+    let stamp = slovak.stamp.clone().unwrap();
+    let templated = DrawingSetOptions {
+        title_template: Some(slovak),
+        title_free_values: BTreeMap::from([
+            ("parcel".to_owned(), "1234/5".to_owned()),
+            ("cadastral_area".to_owned(), "Vratimov".to_owned()),
+        ]),
+        ..options(&room(), Some(1200.0))
+    };
+    let set = drawing_set(&room(), &templated).unwrap();
+    for sheet in &set.sheets {
+        let written = texts(&sheet.page);
+        for text in [
+            "Parcela č.",
+            "1234/5",
+            "Katastrálne územie",
+            "Vratimov",
+            stamp.label.as_str(),
+        ] {
+            assert!(written.contains(&text), "{text} on {}", sheet.number);
+        }
+    }
+    let user = TitleBlockTemplate::from_json(
+        r#"{"schema": "ketchup.title-block.v1",
+            "free_fields": [{"key": "permit", "label": "Povolenie č."}],
+            "rows": [{"height_mm": 12, "cells": [
+                {"field": "project", "width_mm": 100},
+                {"field": "permit", "width_mm": 40},
+                {"field": "scale", "width_mm": 40}]}]}"#,
+    )
+    .unwrap();
+    let own = DrawingSetOptions {
+        title_template: Some(user),
+        title_free_values: BTreeMap::from([("permit".to_owned(), "OU-123/2026".to_owned())]),
+        ..options(&room(), Some(1200.0))
+    };
+    let set = drawing_set(&room(), &own).unwrap();
+    let written = texts(&set.sheets[0].page);
+    assert!(written.contains(&"Povolenie č.") && written.contains(&"OU-123/2026"));
+    assert!(
+        !written.contains(&"Parcela č."),
+        "the user's layout replaces the standard one"
+    );
 }
 
 #[test]
@@ -2188,11 +2250,11 @@ fn dimension_lines_and_the_title_block_sit_where_the_scale_puts_them() {
     assert!(text_at(sections, "3000", [236.0, 82.0]));
     assert!(text_at(sections, "2700", [197.0, 48.0]));
     // The scale and the sheet number in their cells of the 180 × 49 title
-    // block in the lower right corner of the 420 × 297 sheet.
+    // block in the lower right corner of the 420 × 297 sheet, its last row 8 mm high.
     assert!(plan.marks.contains(&Mark::Line {
         points: vec![
-            [295.0, 278.0],
-            [325.0, 278.0],
+            [295.0, 279.0],
+            [325.0, 279.0],
             [325.0, 287.0],
             [295.0, 287.0]
         ],
