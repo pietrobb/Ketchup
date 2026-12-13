@@ -895,10 +895,11 @@ impl LocaleCatalog {
 
     /// The prefixes of the keys a drawing sheet is titled with: a locale of
     /// the sheets alone holds exactly these keys.
-    pub const SHEET_KEY_PREFIXES: [&str; 8] = [
+    pub const SHEET_KEY_PREFIXES: [&str; 9] = [
         "drawings-view-",
         "drawings-sheet-",
         "drawings-openings-",
+        "drawings-rooms-",
         "drawings-mark-",
         "drawings-shop-",
         "drawings-cutting-",
