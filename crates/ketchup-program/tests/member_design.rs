@@ -2539,8 +2539,8 @@ fn large_house_every_member_of_the_house_has_a_utilization_and_passes_once_the_s
     // Review 2026-11-08 PG-243: at 30 degrees two 29 mm pieces of a gable stud
     // over a plate pocket were checked as beams across the wall and failed in
     // shear (1.997); PG-147: only a steep roof gives a trimmer lateral torsional
-    // buckling to check.
-    for pitch in [30.0, 50.0] {
+    // buckling to check. Permit roadmap WP-0.1: the golden runs at 30, 40 and 50.
+    for pitch in [30.0, 40.0, 50.0] {
         let steep = report(HOUSE, &[("snow_sk", 1.5), ("roof_pitch", pitch)]);
         assert!(steep.design.members.len() > 200);
         every_member_passes(&steep, &format!("pitch {pitch}"));
