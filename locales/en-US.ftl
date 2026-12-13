@@ -2572,6 +2572,7 @@ drawings-sheet-register-number = No.
 drawings-sheet-register-title = Drawing
 drawings-sheet-register-scale = Scale
 drawings-sheet-register-format = Format
+drawings-sheet-buildup = Build-up, outside in,
 drawings-view-situation = Site plan
 drawings-unavailable = There are no visible exact solids to draw yet; wait until the model is evaluated.
 drawings-do-not-fit = At 1:{ $scale } the views do not fit an { $format } sheet; choose a coarser scale or a larger format.

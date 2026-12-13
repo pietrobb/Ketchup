@@ -1155,6 +1155,7 @@ pub(super) fn finish_export(
                 "underlay_images_left_out": sheet.underlay_images_left_out,
                 "legend": sheet.legend,
                 "legend_left_out": sheet.legend_left_out,
+                "buildups": sheet.buildups,
                 "situation": sheet.situation,
                 "path": file.map(|file| file.display().to_string()),
             })

@@ -32,6 +32,7 @@ fn cuboid(name: &str, min: Point, max: Point) -> DrawingSolid {
         name: name.to_owned(),
         color: [200, 160, 110],
         hatch: None,
+        material: None,
         triangles,
         faces: (0..6).flat_map(|face| [face, face]).collect(),
         threads: Vec::new(),
@@ -60,6 +61,7 @@ fn cylinder(radius: f64, height: f64, segments: u32) -> DrawingSolid {
         name: "pin".to_owned(),
         color: [200, 160, 110],
         hatch: None,
+        material: None,
         triangles,
         faces,
         threads: Vec::new(),
@@ -121,6 +123,7 @@ fn a_shallow_fold_between_two_faces_is_drawn() {
         name: "roof".to_owned(),
         color: [200, 160, 110],
         hatch: None,
+        material: None,
         triangles: vec![
             [south_west, south_east, ridge_east],
             [south_west, ridge_east, ridge_west],
@@ -1928,6 +1931,167 @@ fn the_legend_draws_each_kind_of_line_of_the_sheet_with_its_pen() {
             assert!(drawn, "{label} has no piece of line drawn with {stroke:?}");
         }
     }
+}
+
+/// The room with west and east walls of 30 mm wood fibre board outside, 140 mm wool and
+/// 12.5 mm plasterboard inside, under a ceiling of plasterboard, 220 mm wool between
+/// joists and 22 mm OSB on top.
+fn layered_walls() -> Vec<DrawingSolid> {
+    let layer = |name: String, material: &str, min: Point, max: Point| DrawingSolid {
+        material: Some(material.to_owned()),
+        ..cuboid(&name, min, max)
+    };
+    let mut house = room();
+    house.retain(|solid| solid.name != "west" && solid.name != "east");
+    let wall = [
+        ("boarding", "wood fibre board", 30.0),
+        ("wool", "mineral wool", 140.0),
+        ("board", "plasterboard", 12.5),
+    ];
+    for (side, outer, inward) in [("west", 0.0, 1.0), ("east", 6000.0, -1.0)] {
+        let mut face: f64 = outer;
+        for (name, material, thickness) in wall {
+            let inner = face + inward * thickness;
+            house.push(layer(
+                format!("{side} {name}"),
+                material,
+                [face.min(inner), 150.0, 200.0],
+                [face.max(inner), 2850.0, 2700.0],
+            ));
+            face = inner;
+        }
+    }
+    for (name, material, low, high) in [
+        ("lining", "plasterboard", 2700.0, 2712.5),
+        ("joists", "mineral wool", 2712.5, 2932.5),
+        ("deck", "OSB", 2932.5, 2954.5),
+    ] {
+        house.push(layer(
+            name.to_owned(),
+            material,
+            [0.0, 0.0, low],
+            [6000.0, 3000.0, high],
+        ));
+    }
+    house
+}
+
+/// WP-1.7: each build-up the sections cut, layers of the model lying face to face, is
+/// tagged S1, S2, … once on its sheet: in each section that cuts it a leader runs from its
+/// outer face across its layers to the tag, and the legend lists its layers from the
+/// outside in, a wall from its outer face and a floor from its top, each with its material
+/// and thickness. One solid alone, as the room's slab, is no build-up; the plans call none
+/// out.
+#[test]
+fn the_sections_call_out_each_build_up_they_cut_with_its_layers_outside_in() {
+    let house = layered_walls();
+    let options = DrawingSetOptions {
+        scale: Some(50),
+        decimal_separator: ketchup_model::annotation::DecimalMark::Comma,
+        legend_caption: "Legenda".to_owned(),
+        buildup_caption: "Skladba".to_owned(),
+        ..options(&house, Some(1200.0))
+    };
+    let set = drawing_set(&house, &options).unwrap();
+    let sections = sheet_of(&set, SheetKind::Sections);
+    let layers = |buildup: &BuildUp| {
+        buildup
+            .layers
+            .iter()
+            .map(|layer| (layer.material.clone(), layer.thickness_mm))
+            .collect::<Vec<_>>()
+    };
+    let wall = [
+        ("wood fibre board", 30.0),
+        ("mineral wool", 140.0),
+        ("plasterboard", 12.5),
+    ]
+    .map(|(material, mm)| (material.to_owned(), mm));
+    let ceiling = [
+        ("OSB", 22.0),
+        ("mineral wool", 220.0),
+        ("plasterboard", 12.5),
+    ]
+    .map(|(material, mm)| (material.to_owned(), mm));
+    let mut found = sections.buildups.iter().map(layers).collect::<Vec<_>>();
+    found.sort_by(|a, b| a[0].0.cmp(&b[0].0));
+    assert_eq!(found, [ceiling.to_vec(), wall.to_vec()]);
+    let mut tags = sections
+        .buildups
+        .iter()
+        .map(|buildup| buildup.tag.as_str())
+        .collect::<Vec<_>>();
+    tags.sort_unstable();
+    assert_eq!(tags, ["S1", "S2"]);
+    for kind in [SheetKind::Plan { storey: 0 }, SheetKind::Elevations] {
+        assert!(sheet_of(&set, kind).buildups.is_empty(), "{kind:?}");
+    }
+    let tag_of = |first: &str| {
+        sections
+            .buildups
+            .iter()
+            .find(|buildup| buildup.layers[0].material == first)
+            .unwrap()
+            .tag
+            .clone()
+    };
+    let (wall_tag, ceiling_tag) = (tag_of("wood fibre board"), tag_of("OSB"));
+
+    let band = legend_band_top(sections.format);
+    for page in [&sections.page, &sections.lines] {
+        let tags_at = |tag: &str| {
+            page.marks
+                .iter()
+                .filter_map(|mark| match mark {
+                    Mark::Text { text, at, .. } if text == tag && at[1] < band => Some(*at),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        // The walls only the longitudinal section cuts, west and east alike: one
+        // callout; the ceiling both sections cut.
+        let walls = tags_at(&wall_tag);
+        assert_eq!(walls.len(), 1, "{walls:?}");
+        assert_eq!(tags_at(&ceiling_tag).len(), 2);
+        // A leader at least as long as the wall is thick on paper ends at the tag.
+        let leader = page.marks.iter().any(|mark| match mark {
+            Mark::Line { points, .. } if points.len() == 2 => {
+                let [a, b] = [points[0], points[1]];
+                let near = |p: [f64; 2]| (p[0] - walls[0][0]).hypot(p[1] - walls[0][1]) < 8.0;
+                (b[0] - a[0]).hypot(b[1] - a[1]) >= 182.5 / 50.0 && (near(a) || near(b))
+            }
+            _ => false,
+        });
+        assert!(leader, "no leader to {wall_tag}");
+        // The legend lists the layers, outside in.
+        let texts = page.texts().collect::<Vec<_>>();
+        let rows = |labels: [&str; 4]| {
+            let at = texts
+                .iter()
+                .position(|text| *text == labels[0])
+                .unwrap_or_else(|| panic!("{} is not written: {texts:?}", labels[0]));
+            assert_eq!(texts[at..at + 4], labels, "{texts:?}");
+        };
+        rows([
+            "Skladba 182,5 mm",
+            "wood fibre board 30 mm",
+            "mineral wool 140 mm",
+            "plasterboard 12,5 mm",
+        ]);
+        rows([
+            "Skladba 254,5 mm",
+            "OSB 22 mm",
+            "mineral wool 220 mm",
+            "plasterboard 12,5 mm",
+        ]);
+    }
+    assert!(
+        sections
+            .legend
+            .contains(&"wood fibre board 30 mm".to_owned()),
+        "{:?}",
+        sections.legend
+    );
 }
 
 /// WP-1.1: the sheets draw each kind of line with its pen of the pen table, the standard

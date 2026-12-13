@@ -32,6 +32,7 @@ fn cuboid(name: &str, min: [f64; 3], max: [f64; 3]) -> DrawingSolid {
         name: name.to_owned(),
         color: [200, 160, 110],
         hatch: None,
+        material: None,
         triangles: quads
             .iter()
             .flat_map(|[a, b, c, d]| {

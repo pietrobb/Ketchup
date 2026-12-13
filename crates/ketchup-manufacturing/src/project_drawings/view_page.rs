@@ -14,7 +14,7 @@ use ketchup_model::underlay::hatch_pattern::{
 
 use super::{
     CUT_STROKE_MM, DIMENSION_GAP_MM, DrawnView, EDGE_COLOR, EDGE_STROKE_MM, Hatch, Item,
-    ProjectView, UNDERLAY_COLOR, VIEW_PAD_MM, VIEW_TITLE_MM, compass, dimension_chains,
+    ProjectView, UNDERLAY_COLOR, VIEW_PAD_MM, VIEW_TITLE_MM, buildups, compass, dimension_chains,
     floor_level, levels, openings, overall_dimensions, room_dimensions, rooms, scale_bar,
     section_marks, situation, visible,
 };
@@ -303,6 +303,16 @@ pub(super) fn draw_view_on_page(
         // A plan's decimal mark is its scale bar's.
         if let Some(separator) = view.scale_bar {
             rooms::draw_room_labels(page, &view.named_rooms.measured, at, separator);
+        }
+        for callout in &view.callouts {
+            buildups::draw_callout(
+                page,
+                callout,
+                at,
+                scale,
+                &pens.stroke(PenRole::Dimension),
+                on_paper,
+            );
         }
     });
     runs.draw(MarkRole::Level, |page| {

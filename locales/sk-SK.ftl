@@ -2489,6 +2489,7 @@ drawings-sheet-register-number = Č. výkresu
 drawings-sheet-register-title = Názov výkresu
 drawings-sheet-register-scale = Mierka
 drawings-sheet-register-format = Formát
+drawings-sheet-buildup = Skladba zvonka dnu,
 drawings-view-situation = Situácia stavby
 drawings-unavailable = Zatiaľ nie sú viditeľné žiadne presné telesá na kreslenie; počkaj, kým sa model vyhodnotí.
 drawings-do-not-fit = V mierke 1:{ $scale } sa pohľady nezmestia na hárok { $format }; zvoľ hrubšiu mierku alebo väčší formát.
