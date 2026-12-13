@@ -80,18 +80,13 @@ fn free_place(cuts: &[Vec<[f64; 2]>], extent: [[f64; 2]; 2], size: [f64; 2]) -> 
                 .map(|(a, b)| [*a, *b])
         })
         .collect::<Vec<_>>();
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let steps = [0, 1].map(|axis| ((max[axis] - min[axis]) / STEP_MM).ceil().max(0.0) as usize);
-    let mut places = (0..=steps[0])
-        .flat_map(|column| (0..=steps[1]).map(move |row| (column, row)))
-        .map(|(column, row)| {
-            #[allow(clippy::cast_precision_loss)]
-            let place = [
-                min[0] + column as f64 * STEP_MM,
-                min[1] + row as f64 * STEP_MM,
-            ];
-            place
-        })
+    // Every step from the least corner until one past the greatest.
+    let steps = |axis: usize| {
+        std::iter::successors(Some(min[axis]), |at| Some(at + STEP_MM))
+            .take_while(move |at| *at < max[axis] + STEP_MM)
+    };
+    let mut places = steps(0)
+        .flat_map(|x| steps(1).map(move |y| [x, y]))
         .collect::<Vec<_>>();
     let centre_of = |place: [f64; 2]| [place[0] + size[0] / 2.0, place[1]];
     let distance = |place: [f64; 2]| {

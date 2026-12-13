@@ -715,6 +715,7 @@ pub fn drawing_set_until(
                 extent_mm: extent(view).map(|value| (value * 10.0).round() / 10.0),
                 levels: view.levels.iter().map(|(_, text)| text.clone()).collect(),
                 floor_level: placed.floor_level.clone(),
+                scale_bar_m: placed.scale_bar_m,
                 facing: view.facing,
                 north_arrow: view.north.is_some(),
                 section_marks: view
@@ -914,6 +915,7 @@ fn plan_sheets(
             .collect::<Vec<_>>();
         drawn.mark_openings(&frame, &marks);
         drawn.north = north_arrow(&frame, options);
+        drawn.scale_bar = Some(options.decimal_separator);
         drawn.floor_level = plan
             .storey
             .floor_mm
@@ -1241,6 +1243,7 @@ fn shop_sheet(
         extent_mm: extent(view).map(|value| (value * 10.0).round() / 10.0),
         levels: Vec::new(),
         floor_level: None,
+        scale_bar_m: None,
         facing: None,
         north_arrow: false,
         section_marks: Vec::new(),
