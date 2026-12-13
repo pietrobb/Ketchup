@@ -17,13 +17,13 @@
 use super::table::{draw_table, table_size};
 use super::visible::VisibleLine;
 use super::{
-    DIMENSION_TEXT_MM, DrawingSolid, DrawnView, EDGE_STROKE_MM, Point, ProjectDrawingError,
-    ProjectView, SCALES, ViewFrame, draw_view, draw_view_on_page, extent, solid_edges, tick,
-    whole_mm,
+    DIMENSION_TEXT_MM, DrawingSolid, DrawnView, HowDrawn, Point, ProjectDrawingError, ProjectView,
+    SCALES, ViewFrame, draw_view, draw_view_on_page, extent, solid_edges, tick, whole_mm,
 };
 use crate::title_block::{SheetFormat, TITLE_BLOCK_MM, drawing_area};
 use ketchup_geometry::linalg::{cross, dot, normalize_within};
-use ketchup_model::sheet_pdf::{Anchor, Mark, Page, Stroke};
+use ketchup_model::drawing_pens::{PenRole, PenTable};
+use ketchup_model::sheet_pdf::{Anchor, Mark, Page};
 use ketchup_model::tolerance::{HIDDEN_LINE_TOUCH_MM, NEGLIGIBLE, ROUNDING};
 use serde::Serialize;
 
@@ -466,6 +466,7 @@ impl PlannedShop {
         page: &mut Page,
         columns: &[String; 4],
         visible: Option<&[Vec<VisibleLine>]>,
+        pens: &PenTable,
     ) {
         let scale = f64::from(self.scale);
         let [[area_left, area_top], _] = drawing_area(self.format);
@@ -483,8 +484,11 @@ impl PlannedShop {
                 title,
                 origins[index],
                 scale,
-                lines,
-                lines.is_none(),
+                HowDrawn {
+                    visible: lines,
+                    on_paper: lines.is_none(),
+                    pens,
+                },
             );
         }
         let origin = origins[0];
@@ -498,7 +502,7 @@ impl PlannedShop {
         let Some((low, high)) = self.view.solids else {
             return;
         };
-        let thin = Stroke::solid(EDGE_STROKE_MM);
+        let thin = pens.stroke(PenRole::Dimension);
         let [view_right, view_top] = at(high);
 
         // Across, above the view: each edge from the left one, read upward.

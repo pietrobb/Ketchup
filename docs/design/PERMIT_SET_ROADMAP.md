@@ -105,6 +105,13 @@ coding the conventions in.
   - A drawing-set setting maps each role to a pen. The roles are cut outline, visible edge, hidden
     edge, axis, dimension, text and underlay.
   - Done when the defaults match the national standard and a user file can override them.
+  - **Status:** done. The standard table is `crates/ketchup-model/library/drawing-pens.json`
+    (`ketchup_model::drawing_pens`), one ISO 128-20 line group (thin 0.25, thick 0.5, very
+    thick 1.0 mm, 1 : 2 : 4), which `tests/drawing_pens.rs` checks as a ratio. The current
+    edition of STN 01 3420 has not been read against it yet; if it names another group, only
+    the library file changes. `export_drawings` takes the user's table as `pen_table`
+    for one export. The PDF sheets and the DXF/DWG layers print with it. Still open: keeping
+    the user's table in the document, and hidden edges, which no view draws yet.
 - **WP-1.2 (M). Material hatching in cuts.**
   - A hatch is a generic property of a material: families of parallel lines (angle, spacing,
     offset, dashes), solid, or a band pattern drawn along the band's midline. The band pattern is

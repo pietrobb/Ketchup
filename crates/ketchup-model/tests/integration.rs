@@ -12,6 +12,7 @@ mod component_replacement_impact;
 mod component_replacement_impact_verifier;
 mod digest_formats;
 mod document_revisions;
+mod drawing_pens;
 mod dxf_import;
 mod dxf_layer_names;
 mod dxf_resilience;

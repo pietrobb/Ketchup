@@ -132,12 +132,14 @@ pub(crate) fn underlay_unreadable_reason(
 }
 
 /// What a client asks of the set beyond the settings the document keeps: the
-/// plans alone, a fixed scale 1:N, and the numbers and titles of its sheets.
+/// plans alone, a fixed scale 1:N, the numbers and titles of its sheets, and
+/// the pens; the standard pen table when absent.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SheetRequest {
     pub(crate) plan_only: bool,
     pub(crate) scale: Option<u32>,
     pub(crate) labels: Vec<SheetLabel>,
+    pub(crate) pens: Option<ketchup_model::drawing_pens::PenTable>,
 }
 
 /// What the set is written as: one PDF of all sheets, or a DXF or a DWG
@@ -2136,6 +2138,7 @@ impl KetchupApp {
                 },
                 situation,
                 sheet_labels: request.labels,
+                pens: request.pens,
             },
             images,
             info,
@@ -2201,6 +2204,10 @@ impl KetchupApp {
             ProjectDrawingsError::Drawing(ProjectDrawingError::StoreyTable(error)) => {
                 super::storey_table::storey_table_error_text(&self.catalog, error)
             }
+            ProjectDrawingsError::Drawing(ProjectDrawingError::Pens(error)) => self.catalog.format(
+                "drawings-pens-unreadable",
+                &BTreeMap::from([("reason", error.to_string())]),
+            ),
             ProjectDrawingsError::NotEvaluated(parts) => self.catalog.format(
                 "drawings-parts-not-evaluated",
                 &BTreeMap::from([

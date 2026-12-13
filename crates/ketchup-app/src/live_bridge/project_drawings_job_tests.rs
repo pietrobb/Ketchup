@@ -52,6 +52,7 @@ fn export(path: &Path) -> Request {
         sheet_numbers: Vec::new(),
         sheet_titles: Vec::new(),
         sheet_view_titles: Vec::new(),
+        pen_table: None,
     })
 }
 

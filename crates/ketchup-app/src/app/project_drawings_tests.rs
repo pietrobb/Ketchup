@@ -870,12 +870,12 @@ fn in_groove(
         .count()
 }
 
-/// The 0.18 mm lines of a set (the solids' edges) and its filled faces.
+/// The 0.25 mm (thin) lines of a set (the solids' edges) and its filled faces.
 fn edge_lines_and_faces(set: &DrawingSet) -> [usize; 2] {
     let count = |wanted: fn(&Mark) -> bool| marks(set).filter(|mark| wanted(mark)).count();
     [
         count(
-            |mark| matches!(mark, Mark::Line { stroke, .. } if (stroke.width_mm - 0.18).abs() < 1e-9),
+            |mark| matches!(mark, Mark::Line { stroke, .. } if (stroke.width_mm - 0.25).abs() < 1e-9),
         ),
         count(|mark| matches!(mark, Mark::Fill { .. })),
     ]

@@ -31,6 +31,8 @@ pub enum LinePattern {
     Dashed,
     /// Axes and cutting planes.
     DashDot,
+    /// Outlines of adjacent or former parts, limits of a site.
+    DashDotDot,
 }
 
 impl LinePattern {
@@ -41,6 +43,7 @@ impl LinePattern {
             Self::Continuous => "Continuous",
             Self::Dashed => "DASHED",
             Self::DashDot => "CENTER",
+            Self::DashDotDot => "PHANTOM",
         }
     }
 }
@@ -243,8 +246,21 @@ fn add_line_types(document: &mut CadDocument) {
     ] {
         center.add_element(element);
     }
+    let mut phantom = LineType::new(LinePattern::DashDotDot.name());
+    phantom.description = "Phantom ______  __  __  ______".to_owned();
+    for element in [
+        LineTypeElement::dash(31.75),
+        LineTypeElement::space(6.35),
+        LineTypeElement::dash(6.35),
+        LineTypeElement::space(6.35),
+        LineTypeElement::dash(6.35),
+        LineTypeElement::space(6.35),
+    ] {
+        phantom.add_element(element);
+    }
     document.line_types.add_or_replace(dashed);
     document.line_types.add_or_replace(center);
+    document.line_types.add_or_replace(phantom);
     document.header.linetype_scale = 1.0;
     document.header.paper_space_linetype_scaling = true;
 }
