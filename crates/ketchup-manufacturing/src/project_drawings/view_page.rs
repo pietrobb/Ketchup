@@ -7,16 +7,21 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use ketchup_model::drawing_pens::{PenRole, PenTable};
-use ketchup_model::sheet_pdf::{Anchor, Mark, Page, Stroke};
+use ketchup_model::sheet_pdf::{Anchor, Mark, Page, SheetFont, Stroke};
 use ketchup_model::underlay::hatch_pattern::{
     MAX_DRAWN_DASHES, PatternError, PatternLine, band_pieces, pattern_pieces,
 };
 
 use super::{
     CUT_STROKE_MM, DIMENSION_GAP_MM, DrawnView, EDGE_COLOR, EDGE_STROKE_MM, Hatch, Item,
-    ProjectView, UNDERLAY_COLOR, VIEW_PAD_MM, VIEW_TITLE_MM, compass, levels, openings,
-    overall_dimensions, section_marks, situation, visible,
+    ProjectView, UNDERLAY_COLOR, VIEW_PAD_MM, VIEW_TITLE_MM, compass, floor_level, levels,
+    openings, overall_dimensions, scale_bar, section_marks, situation, visible,
 };
+
+// Page millimetres: the gap from a view's title to its graphic scale, and how far the
+// number at the end of the scale reaches past it at most ("500 m" centred on the end).
+const SCALE_BAR_GAP_MM: f64 = 8.0;
+const SCALE_BAR_END_TEXT_MM: f64 = 5.0;
 
 /// What a run of a view's marks shows.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -55,6 +60,10 @@ pub struct PlacedView {
     /// up is the world's z.
     pub plan_axes: Option<[[f64; 2]; 2]>,
     pub marks: Vec<(MarkRole, Range<usize>)>,
+    /// The floor level a plan marks inside it, when its walls enclose room for it.
+    pub floor_level: Option<String>,
+    /// The metres of the graphic scale a plan draws beside its title.
+    pub scale_bar_m: Option<f64>,
 }
 
 impl PlacedView {
@@ -300,6 +309,21 @@ pub(super) fn draw_view_on_page(
             &levels,
         );
     });
+    let mut floor_level = None;
+    runs.draw(MarkRole::Level, |page| {
+        let (Some(text), Some((low, high))) = (&view.floor_level, view.solids) else {
+            return;
+        };
+        let cuts = view
+            .cuts
+            .iter()
+            .flat_map(|(loops, ..)| loops)
+            .map(|points| points.iter().map(|point| at(*point)).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        if floor_level::draw_floor_level(page, &cuts, [at(low), at(high)], text) {
+            floor_level = Some(text.clone());
+        }
+    });
     runs.draw(MarkRole::Mark, |page| {
         if let Some(arrow) = &view.north {
             // In the room right of the view's top, which a plan leaves free.
@@ -331,15 +355,36 @@ pub(super) fn draw_view_on_page(
             );
         }
     });
+    let mut scale_bar_m = None;
     runs.draw(MarkRole::Title, |page| {
+        let title_at = [outer_left, below + DIMENSION_GAP_MM];
         page.marks.push(Mark::Text {
-            at: [outer_left, below + DIMENSION_GAP_MM],
+            at: title_at,
             text: title.to_owned(),
             height_mm: VIEW_TITLE_MM,
             anchor: Anchor::Start,
             angle_deg: 0.0,
             bold: true,
         });
+        let Some(separator) = view.scale_bar else {
+            return;
+        };
+        // On the title's line after it, up to half the pad right of the view, which keeps
+        // clear of the next view; the last part's number reaches past the bar's end.
+        let start =
+            outer_left + SheetFont::standard().width_mm(title, VIEW_TITLE_MM) + SCALE_BAR_GAP_MM;
+        let room = at(view.max)[0] + VIEW_PAD_MM / 2.0 - SCALE_BAR_END_TEXT_MM - start;
+        if let Some(bar) = scale_bar::bar_for(scale, room) {
+            scale_bar::draw_scale_bar(
+                page,
+                [start, title_at[1]],
+                bar,
+                scale,
+                separator,
+                &pens.stroke(PenRole::Dimension),
+            );
+            scale_bar_m = Some(bar.0);
+        }
     });
     let horizontal = |axis: [f64; 3]| [axis[0], axis[1]];
     PlacedView {
@@ -349,5 +394,7 @@ pub(super) fn draw_view_on_page(
         plan_axes: (view.view == ProjectView::Plan)
             .then(|| [horizontal(view.frame.right), horizontal(view.frame.up)]),
         marks: runs.runs,
+        floor_level,
+        scale_bar_m,
     }
 }

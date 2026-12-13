@@ -1364,6 +1364,38 @@ fn with_north_the_plan_has_an_arrow_and_each_elevation_is_named_by_its_side() {
     assert_eq!((front.facing, front.title.as_str()), (None, "Front"));
 }
 
+/// Permit WP-1.6: a plan draws a graphic scale beside its title, metres over a bar its
+/// sheet's scale makes long enough to read, so a sheet printed at another size still
+/// measures; the sections and elevations draw none.
+#[test]
+fn a_plan_draws_a_graphic_scale_its_sheet_measures_and_the_other_views_none() {
+    let set = drawing_set(&room(), &options(&room(), Some(1200.0))).unwrap();
+    let plan = sheet_of(&set, SheetKind::Plan { storey: 0 });
+    let metres = plan.views[0].scale_bar_m.expect("the plan has a scale bar");
+    let paper_mm = metres * 1000.0 / f64::from(set.scale);
+    assert!(
+        (15.0..=60.0).contains(&paper_mm),
+        "{metres} m at 1:{}",
+        set.scale
+    );
+    let end = format!("{metres} m");
+    for page in [&plan.page, &plan.lines] {
+        assert!(texts(page).contains(&"0"), "{:?}", texts(page));
+        assert!(texts(page).contains(&end.as_str()), "{:?}", texts(page));
+    }
+    for view in [ProjectView::CrossSection, ProjectView::Front] {
+        assert_eq!(summary(&set, view).scale_bar_m, None, "{view:?}");
+    }
+}
+
+#[test]
+fn a_scale_bar_is_the_longest_that_fits_its_room_and_none_when_nothing_does() {
+    assert_eq!(scale_bar::bar_for(100.0, 200.0), Some((5.0, 5)));
+    assert_eq!(scale_bar::bar_for(50.0, 200.0), Some((2.0, 4)));
+    assert_eq!(scale_bar::bar_for(100.0, 25.0), Some((2.0, 4)));
+    assert_eq!(scale_bar::bar_for(100.0, 10.0), None);
+}
+
 /// Review 2026-11-08 §5.2: the plan of a set with sections marks where they
 /// cut it, A along the model and B across it, each letter at both ends, and
 /// the sections are titled with their letters; a set of plans alone marks
@@ -1847,6 +1879,13 @@ fn each_storey_has_a_plan_sheet_of_its_own_with_its_annotations() {
         assert!(texts.contains(&title.as_str()), "{texts:?}");
         assert!(texts.contains(&number.as_str()), "{texts:?}");
     }
+    // WP-1.4: each plan marks its floor against ±0,000 inside its walls.
+    let floor_levels = set.sheets[..2]
+        .iter()
+        .map(|sheet| sheet.views[0].floor_level.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(floor_levels, [Some("±0.000"), Some("+2.700")]);
+    assert!(texts(&set.sheets[1].page).contains(&"+2.700"));
 
     // Review 2026-10-24 MF-29: plans given by their cuts alone have no
     // floor, and each drew the annotations of every storey.
@@ -1897,7 +1936,15 @@ fn every_sheet_is_a_dxf_of_its_visible_lines_with_its_title_block() {
             sheet.number
         );
         // No face is painted: a fill is the outline of a cut, or an
-        // arrowhead of a section mark, a few millimetres long.
+        // arrowhead of a section mark, a few millimetres long; a view's title
+        // and its graphic scale stay on paper.
+        let titles = sheet
+            .placed
+            .iter()
+            .flat_map(|placed| &placed.marks)
+            .filter(|(role, _)| *role == MarkRole::Title)
+            .flat_map(|(_, range)| range.clone())
+            .collect::<std::collections::BTreeSet<_>>();
         let painted = |loops: &Vec<Vec<[f64; 2]>>| {
             let points = loops.iter().flatten().collect::<Vec<_>>();
             points.iter().any(|a| {
@@ -1907,9 +1954,10 @@ fn every_sheet_is_a_dxf_of_its_visible_lines_with_its_title_block() {
             })
         };
         assert!(
-            sheet.lines.marks.iter().all(
-                |mark| !matches!(mark, Mark::Fill { outline: None, loops, .. } if painted(loops))
-            ),
+            sheet.lines.marks.iter().enumerate().all(|(index, mark)| {
+                titles.contains(&index)
+                    || !matches!(mark, Mark::Fill { outline: None, loops, .. } if painted(loops))
+            }),
             "sheet {}",
             sheet.number
         );

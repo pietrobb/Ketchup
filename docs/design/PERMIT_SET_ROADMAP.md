@@ -142,6 +142,14 @@ coding the conventions in.
     height (+/-0.000 = 245.300 Bpv).
   - Plans get floor-level marks.
   - Built on WP-0.2.
+  - **Status:** sections and elevations mark ±0,000 with its altitude (`zero_altitude`), every
+    finished floor and structural level of the table of storeys, the top and the bottom below
+    ±0,000 (`project_drawings/levels.rs`). Each plan marks its floor against ±0,000 inside its
+    walls (`project_drawings/floor_level.rs`): a circle with two opposite quarters filled and the
+    level beside it, at the free place nearest the plan's middle that cut walls enclose on all
+    four sides; a plan with no enclosed room gets none, and the export answer's `floor_level`
+    says which plans got one. The symbols have not been read against the current edition of
+    STN 01 3420 yet.
 - **WP-1.5 (M). Rooms (generic labelled regions).**
   - A region is a closed area on a storey with these fields:
     - number;
@@ -161,6 +169,11 @@ coding the conventions in.
   - A graphic scale bar.
   - Elevations named by the side they face (south, north, ...) from the north angle, in the
     sheet language.
+  - **Status:** done. A plan draws its north arrow when north is set
+    (`project_drawings/compass.rs`) and marks where the sections cut it (`section_marks.rs`);
+    elevations are titled by their side. Each plan draws a graphic scale on its title's line (`scale_bar.rs`): black and white
+    parts, the longest of 0.5 to 500 m that its sheet's scale draws 15 to 60 mm long in the room
+    beside the title, metres over it; the export answer's `scale_bar_m` gives its length.
 - **WP-1.7 (M). Legend and build-up callouts.**
   - A legend of the hatches and line types used on the sheet.
   - A callout for every build-up a section cuts, such as a wall, floor or roof: a leader to the
