@@ -53,6 +53,8 @@ fn export(path: &Path) -> Request {
         sheet_titles: Vec::new(),
         sheet_view_titles: Vec::new(),
         pen_table: None,
+        title_free_fields: Default::default(),
+        title_block_template: None,
     })
 }
 

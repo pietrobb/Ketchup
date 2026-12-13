@@ -22,7 +22,7 @@ use ketchup_manufacturing::dxf_annotations::MAX_PLAN_SCALE;
 use ketchup_manufacturing::project_drawings::{DrawingSet, SheetLabel, StoreyTableProblem};
 use ketchup_manufacturing::revision_table::SheetRevision;
 use ketchup_manufacturing::title_block::{
-    SheetFormat, SheetLanguage, SheetSettings, StoreyLevels, TitleField,
+    SheetFormat, SheetLanguage, SheetSettings, StoreyLevels, TitleBlockTemplate, TitleField,
 };
 use ketchup_model::drawing::DrawingSheetId;
 use ketchup_model::drawing_export::{DxfCurves, SheetAnnotations};
@@ -106,6 +106,14 @@ pub struct ExportDrawingsRequest {
     /// this export alone: the pens and roles it names change, the rest stay.
     #[serde(default)]
     pub pen_table: Option<Value>,
+    /// The values of the title block template's free fields by their keys, kept in the
+    /// document; an empty value empties its cell (permit roadmap WP-1.8).
+    #[serde(default)]
+    pub title_free_fields: BTreeMap<String, String>,
+    /// The user's title block layout (`ketchup.title-block.v1`) in place of the library's
+    /// for the sheet language, for this export alone.
+    #[serde(default)]
+    pub title_block_template: Option<Box<Value>>,
 }
 
 fn sheet_format(name: &str) -> Result<Option<SheetFormat>, &'static str> {
@@ -165,6 +173,8 @@ impl LiveBridge {
             sheet_titles,
             sheet_view_titles,
             pen_table,
+            title_free_fields,
+            title_block_template,
         }) = request
         else {
             return Err(failure(
@@ -190,10 +200,12 @@ impl LiveBridge {
             || !sheet_titles.is_empty()
             || !sheet_view_titles.is_empty()
             || pen_table.is_some()
+            || !title_free_fields.is_empty()
+            || title_block_template.is_some()
         {
             return Err(failure(
                 "invalid_params",
-                "format, title_block, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
+                "format, title_block, title_free_fields, title_block_template, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
                 json!({"sheet_id": id}),
             ));
         }
@@ -761,6 +773,8 @@ pub(super) fn start_export(
         sheet_titles,
         sheet_view_titles,
         pen_table,
+        title_free_fields,
+        title_block_template,
     }) = request
     else {
         return Err("invalid_request");
@@ -789,6 +803,17 @@ pub(super) fn start_export(
             );
             "invalid_params"
         })?,
+        title_template: title_block_template
+            .as_ref()
+            .map(|template| TitleBlockTemplate::from_json(&template.to_string()))
+            .transpose()
+            .map_err(|error| {
+                failure(
+                    "invalid_params",
+                    format!("title_block_template: {error}."),
+                    json!({"field": "title_block_template"}),
+                )
+            })?,
     };
     let path = path.as_str();
     let target = Path::new(path);
@@ -948,8 +973,36 @@ pub(super) fn start_export(
         settings.revisions = revisions;
     }
     settings.title_block.extend(title_block);
+    let free_keys = title_free_fields.keys().cloned().collect::<Vec<_>>();
+    settings.free_fields.extend(title_free_fields);
     app.store_sheet_settings(settings);
     started.kept = app.stored_sheet_settings().ok();
+    // Checked against the template of the language just stored: a value no cell shows
+    // would be kept and never drawn.
+    if let Ok(template) = app.title_template_for(request.title_template.as_ref())
+        && let Some(key) = free_keys
+            .iter()
+            .find(|key| !template.free_fields.iter().any(|free| &free.key == *key))
+    {
+        started.undo(app);
+        let keys = template
+            .free_fields
+            .iter()
+            .map(|free| free.key.as_str())
+            .collect::<Vec<_>>();
+        return Err(failure(
+            "invalid_params",
+            format!(
+                "title_free_fields.{key} is not a free field of the title block template; its free fields are {}.",
+                if keys.is_empty() {
+                    "none".to_owned()
+                } else {
+                    keys.join(", ")
+                }
+            ),
+            json!({"field": format!("title_free_fields.{key}"), "free_fields": keys}),
+        ));
+    }
     match app.project_drawings_job_for(request) {
         Ok(job) => Ok((started, job)),
         Err(error) => {
@@ -1066,6 +1119,7 @@ pub(super) fn finish_export(
         "north_deg": settings.north_deg().map_or(json!("none"), |north| json!(north)),
         "revisions": settings.revisions,
         "title_block": settings.title_block,
+        "title_free_fields": settings.free_fields,
         "basis": "visible_layers_exact_solids",
         "dirty": app.is_dirty(),
     }))
@@ -1251,6 +1305,8 @@ mod tests {
                 sheet_titles: Vec::new(),
                 sheet_view_titles: Vec::new(),
                 pen_table: None,
+                title_free_fields: BTreeMap::new(),
+                title_block_template: None,
             }),
             false,
         )
@@ -1283,6 +1339,93 @@ mod tests {
             text.contains(&format!("{}…", &long[..SHEET_NAME_CHARS])),
             "{text}"
         );
+    }
+
+    /// Permit roadmap WP-1.8: a free field value is checked against the template of
+    /// the sheet language, the library's or the one the export brings, and a broken
+    /// template refuses the export; neither keeps anything in the document.
+    #[test]
+    fn free_fields_are_those_of_the_template_and_a_broken_template_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("set.pdf");
+        let mut app = KetchupApp::new();
+        let before = app.stored_sheet_settings().unwrap();
+        let mut asked = |free: &[(&str, &str)], template: Option<Value>| {
+            let answer = LiveBridge::export_drawings(
+                &mut app,
+                Request::ExportDrawings(ExportDrawingsRequest {
+                    expected: None,
+                    path: target.display().to_string(),
+                    sheet_id: None,
+                    format: None,
+                    title_block: BTreeMap::new(),
+                    plan_only: false,
+                    drawing_scale: None,
+                    sheet_language: Some("sk".to_owned()),
+                    replace: false,
+                    take_over: false,
+                    zero_level_mm: None,
+                    storeys: None,
+                    zero_altitude_mm: None,
+                    north_deg: None,
+                    revisions: None,
+                    sheet_numbers: Vec::new(),
+                    sheet_titles: Vec::new(),
+                    sheet_view_titles: Vec::new(),
+                    pen_table: None,
+                    title_free_fields: free
+                        .iter()
+                        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                        .collect(),
+                    title_block_template: template.map(Box::new),
+                }),
+                false,
+            );
+            (answer, crate::live_bridge::take_error_details())
+        };
+        let (answer, details) = asked(&[("permit_no", "12/2026")], None);
+        assert_eq!(answer, Err("invalid_params"));
+        let details = details.unwrap();
+        assert_eq!(
+            details["details"]["field"], "title_free_fields.permit_no",
+            "{details}"
+        );
+        assert_eq!(
+            details["details"]["free_fields"],
+            json!(["parcel", "cadastral_area", "client_address"]),
+            "{details}"
+        );
+        // A free field of the library's template passes; the empty document has
+        // nothing to draw.
+        let (answer, _) = asked(&[("parcel", "1234/5")], None);
+        assert_eq!(answer, Err("drawings_unavailable"));
+        let own = json!({
+            "schema": "ketchup.title-block.v1",
+            "name": "Office",
+            "free_fields": [{"key": "permit_no", "label": "Permit no."}],
+            "rows": [
+                {"height_mm": 10, "cells": [
+                    {"field": "project", "width_mm": 120},
+                    {"field": "permit_no", "width_mm": 60}
+                ]},
+                {"height_mm": 12, "cells": [
+                    {"field": "drawing", "width_mm": 140},
+                    {"field": "sheet", "width_mm": 40}
+                ]}
+            ]
+        });
+        let (answer, _) = asked(&[("permit_no", "12/2026")], Some(own.clone()));
+        assert_eq!(answer, Err("drawings_unavailable"));
+        let mut crooked = own;
+        crooked["rows"][1]["cells"][1]["width_mm"] = json!(30);
+        let (answer, details) = asked(&[], Some(crooked));
+        assert_eq!(answer, Err("invalid_params"));
+        let details = details.unwrap();
+        assert_eq!(
+            details["details"]["field"], "title_block_template",
+            "{details}"
+        );
+        assert_eq!(app.stored_sheet_settings().unwrap(), before);
     }
 
     #[test]
@@ -1334,6 +1477,8 @@ mod tests {
             sheet_titles: Vec::new(),
             sheet_view_titles: Vec::new(),
             pen_table: None,
+            title_free_fields: BTreeMap::new(),
+            title_block_template: None,
         });
         // The window asks once the request is answered (VRAT-8b).
         let answered = |app: &mut KetchupApp| {
