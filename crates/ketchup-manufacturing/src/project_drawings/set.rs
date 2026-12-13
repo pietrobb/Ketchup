@@ -1105,7 +1105,7 @@ fn plan_room_table(
             .iter()
             .filter(|sheet| matches!(sheet.kind, SheetKind::Plan { .. }))
             .flat_map(|sheet| sheet.views.views.iter().zip(&sheet.titles))
-            .map(|(view, title)| (title.clone(), view.named_rooms.measured.clone()))
+            .map(|(view, title)| (title.clone(), view.named_rooms.clone()))
             .collect(),
     );
     let cells = table.cells(&options.room_table, options.decimal_separator);

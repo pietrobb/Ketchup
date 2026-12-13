@@ -3012,8 +3012,9 @@ fn large_house_the_tiny_house_rooms_are_labelled_and_tabled() {
             assert!(written.contains(&wanted.as_str()), "{wanted}: {written:?}");
         }
     }
-    // The room table sums the storeys to the usable floor area, within 0.01 m² of the
-    // rooms' areas unrounded, and writes it.
+    // The room table sums the storeys to the usable floor area, and the named rooms
+    // alone come within 0.01 m² of the floor the walls close (named or not), and it
+    // writes it.
     let table = &set.rooms;
     let storeys = table
         .storeys
@@ -3021,8 +3022,9 @@ fn large_house_the_tiny_house_rooms_are_labelled_and_tabled() {
         .map(|storey| storey.area_m2)
         .sum::<f64>();
     assert!((table.area_m2 - storeys).abs() < 1e-9, "{table:?}");
+    assert!(table.is_complete(), "{table:?}");
     assert!(
-        (table.area_m2 - table.usable_area_m2).abs() <= 0.01 + 1e-9,
+        (table.rooms_area_m2 - table.usable_area_m2).abs() <= 0.01 + 1e-9,
         "{table:?}"
     );
     let unrounded = measured.iter().map(|room| room.area_mm2).sum::<f64>() / 1e6;

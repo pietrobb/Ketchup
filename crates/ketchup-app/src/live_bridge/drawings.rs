@@ -1318,16 +1318,21 @@ pub(super) fn finish_export(
         "printed_as_question_mark": set.printed_as_question_mark(),
         "underlay_images_left_out": set.underlay_images_left_out(),
         "rooms_not_dimensioned": set.rooms_not_dimensioned(),
-        // Each storey's measured rooms and area, and the usable floor area
-        // the room table states, with the unrounded sum it rounds.
+        // Each storey's measured rooms, unnamed spaces, unmeasured rooms and
+        // area, the usable floor area the room table states, the named rooms'
+        // sum and the floor the walls close unrounded.
         "room_table": json!({
             "storeys": set.rooms.storeys.iter().map(|storey| json!({
                 "storey": storey.storey,
                 "rooms": storey.rooms.len(),
+                "unnamed_spaces": storey.unnamed_spaces.len(),
+                "rooms_not_measured": storey.rooms_not_measured.len(),
                 "area_m2": storey.area_m2,
             })).collect::<Vec<_>>(),
             "area_m2": set.rooms.area_m2,
+            "rooms_area_m2": set.rooms.rooms_area_m2,
             "usable_area_m2": set.rooms.usable_area_m2,
+            "complete": set.rooms.is_complete(),
             // The spreadsheet room_table_path asked for, written with the set.
             "file": started.room_table.as_ref().map(|target| target.path.display().to_string()),
         }),

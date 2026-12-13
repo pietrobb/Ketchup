@@ -3130,7 +3130,10 @@ fn each_plan_labels_the_rooms_of_its_storey_with_their_areas() {
 
 /// Permit roadmap WP-1.5: the last sheet tables the rooms of every plan, each
 /// storey's area under its rooms and the usable floor area under them all,
-/// which is the sum of the rooms' areas to the hundredth.
+/// which is the floor the walls close: the rooms' areas sum to it within a
+/// hundredth only when every space is a named, measured room, and a space no
+/// room names or a room not measured is a row of the table, never a silently
+/// smaller total.
 #[test]
 fn the_last_sheet_tables_the_rooms_with_each_storeys_area_and_the_usable_floor_area() {
     let mut house = two_storeys();
@@ -3171,8 +3174,15 @@ fn the_last_sheet_tables_the_rooms_with_each_storeys_area_and_the_usable_floor_a
         [(2, 15.13), (1, 15.39)]
     );
     assert!((set.rooms.area_m2 - 30.52).abs() < 1e-9, "{:?}", set.rooms);
+    // The floor the walls close: 2850 × 2700 + 2750 × 2700 + 5700 × 2700.
     assert!(
-        (set.rooms.area_m2 - set.rooms.usable_area_m2).abs() <= 0.01 + 1e-9,
+        (set.rooms.usable_area_m2 - 30.51).abs() < 1e-9,
+        "{:?}",
+        set.rooms
+    );
+    assert!(set.rooms.is_complete(), "{:?}", set.rooms);
+    assert!(
+        (set.rooms.rooms_area_m2 - set.rooms.usable_area_m2).abs() <= 0.01 + 1e-9,
         "{:?}",
         set.rooms
     );
@@ -3196,6 +3206,55 @@ fn the_last_sheet_tables_the_rooms_with_each_storeys_area_and_the_usable_floor_a
         written.iter().any(|text| text.starts_with("Spolu ")),
         "{written:?}"
     );
+    // The kitchen unnamed, or its point in the partition: the usable floor
+    // area is still the floor the walls close, the named rooms fall short of
+    // it, and the sheet writes the space and the room it could not measure.
+    let kitchen = options.rooms.remove(1);
+    let unnamed = drawing_set(&house, &options).unwrap();
+    assert!(!unnamed.rooms.is_complete());
+    assert!(
+        (unnamed.rooms.usable_area_m2 - 30.51).abs() < 1e-9,
+        "{:?}",
+        unnamed.rooms
+    );
+    assert!(
+        (unnamed.rooms.area_m2 - 30.52).abs() < 1e-9,
+        "{:?}",
+        unnamed.rooms
+    );
+    assert!(
+        (unnamed.rooms.rooms_area_m2 - 23.09).abs() < 1e-9,
+        "{:?}",
+        unnamed.rooms
+    );
+    let written = texts(&unnamed.sheets.last().unwrap().page);
+    for wanted in ["Unnamed space", "7,43 m²", "30,52 m²"] {
+        assert!(written.contains(&wanted), "{wanted}: {written:?}");
+    }
+    options.rooms.insert(
+        1,
+        Room {
+            at_mm: [3050, 1000, 300],
+            ..kitchen
+        },
+    );
+    let in_wall = drawing_set(&house, &options).unwrap();
+    assert_eq!(
+        in_wall.rooms.storeys[0].rooms_not_measured,
+        [NotMeasured::InWall {
+            number: "1.02".to_owned()
+        }]
+    );
+    assert!(
+        (in_wall.rooms.usable_area_m2 - 30.51).abs() < 1e-9,
+        "{:?}",
+        in_wall.rooms
+    );
+    let written = texts(&in_wall.sheets.last().unwrap().page);
+    for wanted in ["1.02", "Not measured", "Unnamed space", "7,43 m²"] {
+        assert!(written.contains(&wanted), "{wanted}: {written:?}");
+    }
+    options.rooms[1].at_mm = [4000, 1000, 300];
     // Without rooms, or for the plans alone, there is no such sheet.
     options.plan_only = true;
     let plans = drawing_set(&house, &options).unwrap();
