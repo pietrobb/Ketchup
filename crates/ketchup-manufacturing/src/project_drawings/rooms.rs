@@ -143,17 +143,13 @@ pub(super) struct PlanRooms {
 
 /// The rooms `rooms` (each with its point in view millimetres) in the spaces
 /// the cut `walls` and the plan outlines of `openings` (closed loops, view mm)
-/// close, in their order. A plan of a storey no room is named on reads nothing,
-/// as its spaces would all be unnamed.
+/// close, in their order. With no room named every space is unnamed.
 pub(super) fn plan_rooms(
     walls: &[Vec<[f64; 2]>],
     openings: &[Vec<[f64; 2]>],
     rooms: &[(&Room, [f64; 2])],
 ) -> PlanRooms {
     let mut plan = PlanRooms::default();
-    if rooms.is_empty() {
-        return plan;
-    }
     let gaps = openings
         .iter()
         .map(|opening| wall_gap(walls, opening))
@@ -544,6 +540,23 @@ mod tests {
         assert_eq!(plan.unnamed.len(), 1, "{plan:?}");
         assert_eq!(plan.unnamed[0].area_m2, 7.82);
         assert!(plan.unnamed[0].at[0] > 3400.0 && plan.unnamed[0].at[0] < 5700.0);
+    }
+
+    /// A plan no room is named on still reads the floor its walls close, as
+    /// unnamed spaces, so the usable floor area does not lose it.
+    #[test]
+    fn a_plan_with_no_room_named_reads_every_space_unnamed() {
+        let (walls, openings) = house();
+        let plan = plan_rooms(&walls, &openings, &[]);
+        assert!(plan.measured.is_empty() && plan.not_measured.is_empty());
+        assert_eq!(plan.unnamed.len(), 2, "{plan:?}");
+        let named = room("1.01", "Living room");
+        let living = plan_rooms(&walls, &openings, &[(&named, [1000.0, 1000.0])]);
+        let enclosed = |plan: &PlanRooms| {
+            plan.measured.iter().map(|room| room.area_mm2).sum::<f64>()
+                + plan.unnamed.iter().map(|space| space.area_mm2).sum::<f64>()
+        };
+        assert!((enclosed(&plan) - enclosed(&living)).abs() < 1.0);
     }
 
     #[test]
