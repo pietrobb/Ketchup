@@ -2511,6 +2511,61 @@ fn a_plan_dimensions_its_sides_with_chains_that_add_up_to_the_overall_size() {
     }
 }
 
+/// Capability review 2026-12-13 (run 1633): the house of the chains above
+/// turned 30° on its site measures the same rooms, along its walls, and its
+/// plan names no room it could not measure (the rooms were read along the
+/// sheet alone, and a turned house lost them unsaid).
+#[test]
+fn a_turned_house_measures_the_same_rooms_along_its_walls() {
+    let mut house = room();
+    house.retain(|solid| solid.name != "south" && solid.name != "east");
+    house.extend([
+        cuboid("south-a", [0.0, 0.0, 200.0], [1200.0, 150.0, 2700.0]),
+        cuboid("south-b", [2400.0, 0.0, 200.0], [6000.0, 150.0, 2700.0]),
+        cuboid("w1/glass", [1200.0, 40.0, 900.0], [2400.0, 110.0, 2300.0]),
+        cuboid(
+            "partition",
+            [3000.0, 150.0, 200.0],
+            [3100.0, 2850.0, 2700.0],
+        ),
+        cuboid("east", [5850.0, 150.0, 200.0], [6000.0, 1500.0, 2700.0]),
+        cuboid("bay", [6000.0, 1500.0, 200.0], [6500.0, 3000.0, 2700.0]),
+    ]);
+    let (sin, cos) = 30f64.to_radians().sin_cos();
+    let turned = house
+        .iter()
+        .cloned()
+        .map(|mut solid| {
+            for triangle in &mut solid.triangles {
+                for [x, y, _] in triangle {
+                    [*x, *y] = [*x * cos - *y * sin, *x * sin + *y * cos];
+                }
+            }
+            solid
+        })
+        .collect::<Vec<_>>();
+    let lengths = |solids: &[DrawingSolid]| {
+        let mut options = options(solids, Some(1200.0));
+        options.openings.openings = vec![DrawingOpening {
+            mark: "W1".to_owned(),
+            designation: "window".to_owned(),
+            parts: vec!["w1/glass".to_owned()],
+        }];
+        let set = drawing_set(solids, &options).unwrap();
+        let plan = summary(&set, ProjectView::Plan);
+        assert!(plan.rooms_not_dimensioned.is_empty(), "{plan:?}");
+        let mut lengths = plan
+            .room_dimensions
+            .iter()
+            .map(|room| room.length().round())
+            .collect::<Vec<_>>();
+        lengths.sort_by(f64::total_cmp);
+        lengths
+    };
+    assert_eq!(lengths(&house), [2700.0, 2700.0, 2750.0, 2850.0, 2900.0]);
+    assert_eq!(lengths(&turned), lengths(&house));
+}
+
 /// R9-C step 14: the plan marks every window and door it shows, and the
 /// last sheet lists each mark with its designation and how many openings
 /// carry it; each sheet's DXF carries the same marks and table.

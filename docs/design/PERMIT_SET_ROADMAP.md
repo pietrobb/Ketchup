@@ -144,7 +144,13 @@ coding the conventions in.
     is the room's; a gap an opening bounds would measure its frame and is left out; an L-shaped
     room gets a dimension for each part. The dimension stands a third of the way across the
     room, clear of its label, and is left out where its text would not fit; the export answer's
-    `room_dimensions` lists them. Under
+    `room_dimensions` lists them. The lines run along each direction the wall faces take (the
+    eight with the most face), not along the sheet, so a building turned on its site or a wing at
+    an angle keeps its room dimensions, and a window or door closes a room by the plan outline
+    of its solids, not by a box square to the sheet (capability review run 1633). A room the
+    walls close all round that no direction measures (no two of its walls face one another) is
+    found by flooding the plan's outside on a 50 mm grid and named in `rooms_not_dimensioned` (a
+    point inside it per plan, a count for the set) and in the window's export message. Under
     each opening's mark a plan writes its width/height ("1200/1250", the longer of its plan
     extents over its height, from the opening's solids) and, when it stands above the storey's
     floor (±0,000 without one), its sill ("parapet 900", `drawings-openings-sill`); a door has

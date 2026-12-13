@@ -1093,6 +1093,7 @@ pub(super) fn finish_export(
         "annotations": set.annotations(),
         "printed_as_question_mark": set.printed_as_question_mark(),
         "underlay_images_left_out": set.underlay_images_left_out(),
+        "rooms_not_dimensioned": set.rooms_not_dimensioned(),
         "format_setting": settings.format.map_or("auto", SheetFormat::name),
         "sheet_language": settings.language.map_or("auto", SheetLanguage::code),
         "zero_level_mm": settings.zero_level_mm.map_or(json!("auto"), |height| json!(height)),

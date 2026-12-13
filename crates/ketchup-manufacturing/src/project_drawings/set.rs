@@ -19,7 +19,8 @@ use super::compass::{CompassSide, NorthArrow, elevation_side};
 use super::cutting::{CuttingSheet, CuttingSummary, plan_cutting};
 use super::levels::{level_heights, level_text};
 use super::openings::{
-    OpeningSchedule, draw_schedule, opening_boxes, opening_points, schedule_format, size_lines,
+    OpeningSchedule, draw_schedule, opening_boxes, opening_corners, opening_points,
+    schedule_format, size_lines,
 };
 use super::section_marks::{lettered, section_marks};
 use super::shop::{PlannedShop, ShopDrawings, ShopSummary, plan_shop};
@@ -324,6 +325,16 @@ impl DrawingSet {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
+    }
+
+    /// How many rooms the plans close but measure no clear dimension of.
+    #[must_use]
+    pub fn rooms_not_dimensioned(&self) -> usize {
+        self.sheets
+            .iter()
+            .flat_map(|sheet| &sheet.views)
+            .map(|view| view.rooms_not_dimensioned.len())
+            .sum()
     }
 }
 
@@ -733,7 +744,13 @@ pub fn drawing_set_until(
                     .map(|mark| mark.letter.to_owned())
                     .collect(),
                 dimension_chains: view.chains.clone(),
-                room_dimensions: view.room_dimensions.clone(),
+                room_dimensions: view.rooms.dimensions.clone(),
+                rooms_not_dimensioned: view
+                    .rooms
+                    .not_dimensioned
+                    .iter()
+                    .map(|point| point.map(|value| (value * 10.0).round() / 10.0))
+                    .collect(),
             })
             .collect();
         let mut annotations = AnnotationCounts::default();
@@ -886,6 +903,7 @@ fn plan_sheets(
 ) -> Vec<Planned> {
     let opening_points = opening_points(&options.openings.openings, solids);
     let opening_boxes = opening_boxes(&options.openings.openings, solids);
+    let opening_corners = opening_corners(&options.openings.openings, solids);
     let datum = zero_level(solids, options);
     let mut planned = Vec::new();
     for (index, plan) in options.plans.iter().enumerate() {
@@ -920,11 +938,20 @@ fn plan_sheets(
         let (underlay, images) = storey_underlay(options, below..above);
         drawn.lay_underlay(&frame, &underlay);
         drawn.lay_images(&frame, &images);
-        // Both lists keep the openings whose solids are drawn, in their order.
+        // The lists keep the openings whose solids are drawn, in their order.
         let shown = opening_points
             .iter()
             .zip(&opening_boxes)
-            .filter(|((_, point), _)| (below..above).contains(&point[2]))
+            .zip(&opening_corners)
+            .filter(|(((_, point), _), _)| (below..above).contains(&point[2]))
+            .collect::<Vec<_>>();
+        let corners = shown
+            .iter()
+            .map(|(_, corners)| corners.as_slice())
+            .collect::<Vec<_>>();
+        let shown = shown
+            .into_iter()
+            .map(|(shown, _)| shown)
             .collect::<Vec<_>>();
         let marks = shown
             .iter()
@@ -942,7 +969,7 @@ fn plan_sheets(
             })
             .collect();
         let boxes = shown.iter().map(|(_, bounds)| **bounds).collect::<Vec<_>>();
-        drawn.chain_dimensions(solids, &options.openings.openings, &boxes);
+        drawn.chain_dimensions(solids, &options.openings.openings, &boxes, &corners);
         drawn.north = north_arrow(&frame, options);
         drawn.scale_bar = Some(options.decimal_separator);
         drawn.floor_level = plan
@@ -1298,6 +1325,7 @@ fn shop_sheet(
         section_marks: Vec::new(),
         dimension_chains: Vec::new(),
         room_dimensions: Vec::new(),
+        rooms_not_dimensioned: Vec::new(),
     };
     let views = std::iter::once(summary(&shop.title, &shop.view))
         .chain(

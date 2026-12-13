@@ -366,7 +366,7 @@ pub(super) fn draw_view_on_page(
             );
             room_dimensions::draw_room_dimensions(
                 page,
-                &view.room_dimensions,
+                &view.rooms.dimensions,
                 at,
                 &pens.stroke(PenRole::Dimension),
             );
