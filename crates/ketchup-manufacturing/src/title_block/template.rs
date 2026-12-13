@@ -3,10 +3,16 @@
 //! adds (parcel, cadastral area…) and the empty frame left for the authorised
 //! designer's stamp and signature. The standard layouts are library data
 //! (`library/title-block-*.json`, one per sheet language); a user's own JSON
-//! of the same shape replaces the layout whole.
+//! of the same shape replaces the layout whole, and may carry the office logo
+//! for a cell of its own.
 
 use super::{SheetLanguage, TITLE_BLOCK_MM, TitleField, VALUE_MARGINS_MM};
+use ketchup_model::sheet_pdf::SheetImage;
 use serde::Deserialize;
+use std::sync::Arc;
+
+/// The field key of the cell that shows the template's logo.
+pub const LOGO_FIELD: &str = "logo";
 
 pub const TITLE_BLOCK_SCHEMA_V1: &str = "ketchup.title-block.v1";
 
@@ -27,6 +33,8 @@ pub enum CellField {
     Standard(TitleField),
     /// A free field by its key in the template's `free_fields`.
     Free(String),
+    /// The template's logo, without a caption.
+    Logo,
 }
 
 impl CellField {
@@ -36,6 +44,7 @@ impl CellField {
         match self {
             Self::Standard(field) => field.key(),
             Self::Free(key) => key,
+            Self::Logo => LOGO_FIELD,
         }
     }
 }
@@ -82,6 +91,8 @@ pub struct TitleBlockTemplate {
     /// The free fields in the order a form lists them.
     pub free_fields: Vec<FreeField>,
     pub stamp: Option<StampFrame>,
+    /// The office logo its `logo` cell shows.
+    pub logo: Option<Arc<SheetImage>>,
     /// From the top.
     pub rows: Vec<TemplateRow>,
 }
@@ -132,6 +143,9 @@ struct TemplateSource {
     free_fields: Vec<FreeFieldSource>,
     #[serde(default)]
     stamp: Option<StampSource>,
+    /// A `data:image/png;base64,…` or `data:image/jpeg;base64,…` URI.
+    #[serde(default)]
+    logo: Option<String>,
     rows: Vec<RowSource>,
 }
 
@@ -173,7 +187,8 @@ impl TitleBlockTemplate {
             })
             .collect::<Vec<_>>();
         for (index, free) in free_fields.iter().enumerate() {
-            let standard = TitleField::ALL.iter().any(|field| field.key() == free.key);
+            let standard = TitleField::ALL.iter().any(|field| field.key() == free.key)
+                || free.key == LOGO_FIELD;
             let repeated = free_fields[..index].iter().any(|seen| seen.key == free.key);
             if standard || repeated || free.key.trim().is_empty() {
                 return Err(TitleTemplateError::FreeFieldKey {
@@ -198,6 +213,7 @@ impl TitleBlockTemplate {
                     .find(|field| field.key() == cell.field)
                 {
                     Some(field) => CellField::Standard(*field),
+                    None if cell.field == LOGO_FIELD => CellField::Logo,
                     None if free_fields.iter().any(|free| free.key == cell.field) => {
                         CellField::Free(cell.field)
                     }
@@ -236,6 +252,16 @@ impl TitleBlockTemplate {
                 cells,
             });
         }
+        if used.contains(&CellField::Logo) != source.logo.is_some() {
+            return Err(TitleTemplateError::LogoCell {
+                has_logo: source.logo.is_some(),
+            });
+        }
+        let logo = source
+            .logo
+            .map(|uri| super::logo::decode_logo(&uri).map(Arc::new))
+            .transpose()
+            .map_err(|why| TitleTemplateError::Logo { why })?;
         let template = Self {
             name: source.name,
             sources: source.sources,
@@ -244,6 +270,7 @@ impl TitleBlockTemplate {
                 width_mm: stamp.width_mm,
                 label: stamp.label,
             }),
+            logo,
             rows,
         };
         template.check_size()?;
@@ -349,6 +376,14 @@ pub enum TitleTemplateError {
     StampWidth {
         width_mm: f64,
     },
+    /// A logo without a `logo` cell, or a `logo` cell without a logo.
+    LogoCell {
+        has_logo: bool,
+    },
+    /// The logo cannot be read: `why` is a phrase about "it".
+    Logo {
+        why: String,
+    },
 }
 
 impl std::fmt::Display for TitleTemplateError {
@@ -360,7 +395,7 @@ impl std::fmt::Display for TitleTemplateError {
                 category,
             } => write!(
                 formatter,
-                "the title block template is not valid template JSON ({category:?} at line {line}, column {column}); it has schema, name, sources, free_fields, stamp and rows"
+                "the title block template is not valid template JSON ({category:?} at line {line}, column {column}); it has schema, name, sources, free_fields, stamp, logo and rows"
             ),
             Self::Schema { found } => write!(
                 formatter,
@@ -413,6 +448,18 @@ impl std::fmt::Display for TitleTemplateError {
             Self::StampWidth { width_mm } => write!(
                 formatter,
                 "the stamp frame is {width_mm} mm wide; give it a positive width"
+            ),
+            Self::LogoCell { has_logo: true } => write!(
+                formatter,
+                "the title block template has a logo but no cell with the field \"{LOGO_FIELD}\" to show it in"
+            ),
+            Self::LogoCell { has_logo: false } => write!(
+                formatter,
+                "a title block cell shows the field \"{LOGO_FIELD}\" but the template has no logo; give it one as \"logo\": \"data:image/png;base64,…\""
+            ),
+            Self::Logo { why } => write!(
+                formatter,
+                "the title block template's logo cannot be used: {why}"
             ),
         }
     }
@@ -522,4 +569,65 @@ mod tests {
             "{message}"
         );
     }
+
+    use super::super::logo::png_logo;
+
+    fn with_logo(logo: Option<&str>, cell: bool) -> Result<TitleBlockTemplate, TitleTemplateError> {
+        let logo = logo.map_or(String::new(), |uri| format!(r#""logo": "{uri}","#));
+        let cell = if cell {
+            r#"{"field": "logo", "width_mm": 30},"#
+        } else {
+            ""
+        };
+        TitleBlockTemplate::from_json(&format!(
+            r#"{{"schema": "ketchup.title-block.v1", {logo}
+                "rows": [{{"height_mm": 14, "cells": [{cell}
+                    {{"field": "project", "width_mm": 120}}]}}]}}"#
+        ))
+    }
+
+    /// An office's logo travels in its template, a half-transparent red PNG
+    /// laid on white paper as it prints.
+    #[test]
+    fn a_template_carries_its_office_logo_on_paper() {
+        let template = with_logo(Some(&png_logo(4, 2, [255, 0, 0, 128])), true).unwrap();
+        let logo = template.logo.expect("the logo");
+        assert_eq!([logo.width_px, logo.height_px], [4, 2]);
+        assert_eq!(&logo.rgb[..3], &[255, 127, 127]);
+        assert_eq!(template.rows[0].cells[0].field, CellField::Logo);
+    }
+
+    #[test]
+    fn a_logo_without_its_cell_or_that_cannot_be_read_is_refused_with_why() {
+        let png = png_logo(2, 2, [0, 0, 0, 255]);
+        assert_eq!(
+            with_logo(Some(&png), false).unwrap_err(),
+            TitleTemplateError::LogoCell { has_logo: true }
+        );
+        assert_eq!(
+            with_logo(None, true).unwrap_err(),
+            TitleTemplateError::LogoCell { has_logo: false }
+        );
+        let why = |uri: &str| match with_logo(Some(uri), true).unwrap_err() {
+            TitleTemplateError::Logo { why } => why,
+            other => panic!("{uri}: {other:?}"),
+        };
+        assert!(why("logo.png").contains("data URI"));
+        assert!(why("data:image/gif;base64,R0lG").contains("image/gif"));
+        assert!(why("data:image/png;base64,!!").contains("base64"));
+        assert!(why("data:image/png;base64,AAAA").contains("PNG"));
+        let huge = png_logo(MAX_SIDE + 1, 1, [0, 0, 0, 255]);
+        assert!(why(&huge).contains("px a side"));
+        let free_logo = TitleBlockTemplate::from_json(
+            r#"{"schema": "ketchup.title-block.v1",
+                "free_fields": [{"key": "logo", "label": "Logo"}],
+                "rows": [{"height_mm": 9, "cells": [{"field": "project", "width_mm": 50}]}]}"#,
+        );
+        assert_eq!(
+            free_logo.unwrap_err(),
+            TitleTemplateError::FreeFieldKey { key: "logo".into() }
+        );
+    }
+
+    const MAX_SIDE: u32 = super::super::MAX_LOGO_SIDE;
 }

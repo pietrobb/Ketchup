@@ -17,6 +17,7 @@ ketchup-rejection = { path = "../ketchup-rejection" }
 ketchup-geometry = { path = "../ketchup-geometry" }
 ketchup-tolerance = { path = "../ketchup-tolerance" }
 ab_glyph = "0.2.32"
+base64 = "0.23"
 epaint_default_fonts = "0.32.3"
 png = "0.18"
 serde = { version = "1.0", features = ["derive"] }

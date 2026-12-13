@@ -2519,6 +2519,7 @@ name = "ketchup-manufacturing"
 version = "0.6.2-dev"
 dependencies = [
  "ab_glyph",
+ "base64",
  "epaint_default_fonts",
  "ketchup-dwg",
  "ketchup-geometry",

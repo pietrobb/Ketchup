@@ -6,9 +6,11 @@ use ketchup_model::sheet_pdf::{Anchor, Mark, Page, SheetFont, Stroke};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod logo;
 mod template;
+pub use logo::{MAX_LOGO_BYTES, MAX_LOGO_SIDE};
 pub use template::{
-    CellField, FreeField, StampFrame, TITLE_BLOCK_SCHEMA_V1, TemplateCell, TemplateRow,
+    CellField, FreeField, LOGO_FIELD, StampFrame, TITLE_BLOCK_SCHEMA_V1, TemplateCell, TemplateRow,
     TitleBlockTemplate, TitleTemplateError,
 };
 
@@ -434,6 +436,13 @@ pub fn draw_frame_and_title_block(
         for cell in &row.cells {
             let width = cell.width_mm;
             page.rect([x, y], [x + width, y + height], Stroke::solid(0.25));
+            if cell.field == CellField::Logo {
+                if let Some(logo) = &template.logo {
+                    page.marks.push(logo_in_cell(logo, [x, y], [width, height]));
+                }
+                x += width;
+                continue;
+            }
             let (label, value) = match &cell.field {
                 CellField::Standard(field) => (
                     cell.label.as_ref().or_else(|| text.labels.get(field)),
@@ -449,6 +458,7 @@ pub fn draw_frame_and_title_block(
                     }),
                     text.free_values.get(key),
                 ),
+                CellField::Logo => (None, None),
             };
             if let Some(label) = label {
                 page.text([x + 1.2, y + 2.4], label, LABEL_MM, Anchor::Start);
@@ -481,6 +491,29 @@ pub fn draw_frame_and_title_block(
         y += height;
     }
     Ok(())
+}
+
+/// The space kept between a logo and the lines of its cell.
+const LOGO_MARGIN_MM: f64 = 1.0;
+
+/// `logo` as large as fits the cell at `corner` of `size` inside its margin,
+/// in the middle of it, its proportions kept.
+fn logo_in_cell(
+    logo: &std::sync::Arc<ketchup_model::sheet_pdf::SheetImage>,
+    corner: [f64; 2],
+    [width, height]: [f64; 2],
+) -> Mark {
+    let room = [width, height].map(|side| (side - 2.0 * LOGO_MARGIN_MM).max(0.0));
+    let pixels = [logo.width_px, logo.height_px].map(|side| f64::from(side.max(1)));
+    let scale = (room[0] / pixels[0]).min(room[1] / pixels[1]);
+    let size = pixels.map(|side| side * scale);
+    let left = corner[0] + (width - size[0]) / 2.0;
+    let top = corner[1] + (height - size[1]) / 2.0;
+    Mark::Image {
+        image: std::sync::Arc::clone(logo),
+        corners: [[left, top], [left + size[0], top], [left, top + size[1]]],
+        clip: None,
+    }
 }
 
 #[cfg(test)]
@@ -543,6 +576,52 @@ mod tests {
             .map(|(text, _, _)| text.as_str())
             .collect::<Vec<_>>();
         assert_eq!(in_stamp, ["Pečiatka a podpis autorizovanej osoby"]);
+    }
+
+    /// The logo fills its cell inside a margin, in the middle, its proportions
+    /// kept: a 4 × 1 logo in a 30 × 14 mm cell is 28 × 7 mm.
+    #[test]
+    fn the_logo_is_drawn_in_its_cell_with_its_proportions() {
+        let template = TitleBlockTemplate::from_json(&format!(
+            r#"{{"schema": "ketchup.title-block.v1", "logo": "{}",
+                "rows": [{{"height_mm": 14, "cells": [{{"field": "logo", "width_mm": 30}},
+                    {{"field": "project", "width_mm": 150}}]}}]}}"#,
+            logo::png_logo(4, 1, [0, 0, 255, 255])
+        ))
+        .unwrap();
+        let mut page = a3();
+        let labels = BTreeMap::new();
+        let text = TitleBlockText {
+            labels: &labels,
+            values: &TitleBlock::new(),
+            free_values: &BTreeMap::new(),
+        };
+        draw_frame_and_title_block(&mut page, SheetFormat::A3, &template, text).unwrap();
+        let [_, [right, bottom]] = drawing_area(SheetFormat::A3);
+        let cell = [right - 180.0, bottom - 14.0];
+        let images = page
+            .marks
+            .iter()
+            .filter_map(|mark| match mark {
+                Mark::Image { corners, clip, .. } => Some((*corners, *clip)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let [(corners, clip)] = images.as_slice() else {
+            panic!("one logo: {images:?}");
+        };
+        assert!(clip.is_none());
+        let expected = [
+            [cell[0] + 1.0, cell[1] + 3.5],
+            [cell[0] + 29.0, cell[1] + 3.5],
+            [cell[0] + 1.0, cell[1] + 10.5],
+        ];
+        for (corner, wanted) in corners.iter().zip(expected) {
+            assert!(
+                (corner[0] - wanted[0]).abs() < 1e-9 && (corner[1] - wanted[1]).abs() < 1e-9,
+                "{corners:?}"
+            );
+        }
     }
 
     /// The value lines written into the title block: text, baseline and height.
