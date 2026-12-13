@@ -1596,6 +1596,23 @@ fn plan_and_sections_fill_the_parts_the_plane_cuts() {
     assert!(elevations.contains(&"2700"));
 }
 
+/// Where the band beside the title block, which holds the legend, begins: the views stand
+/// above it.
+fn legend_band_top(format: SheetFormat) -> f64 {
+    let [_, [_, bottom]] = crate::title_block::drawing_area(format);
+    bottom - TITLE_BLOCK_MM[1]
+}
+
+fn named_hatch(
+    table: &ketchup_model::drawing_hatches::HatchTable,
+    name: &str,
+) -> Option<NamedHatch> {
+    table.hatch(name).map(|hatch| NamedHatch {
+        name: name.to_owned(),
+        hatch: hatch.clone(),
+    })
+}
+
 /// WP-1.2: a cut is drawn with the hatch of its part's material, lines on white paper at
 /// the same spacing whatever the scale, solid black for steel; a part of no known material
 /// keeps a darker shade of its colour. The DXF puts the hatch on a layer of its own over
@@ -1607,7 +1624,7 @@ fn a_cut_is_hatched_by_its_material_on_paper_and_in_the_dxf() {
     use ketchup_model::drawing_pens::{PenRole, PenTable};
 
     let table = HatchTable::standard().expect("the library table reads");
-    let hatch = |name: &str| table.hatch(name).cloned();
+    let hatch = |name: &str| named_hatch(&table, name);
     let mut solids = room();
     solids[1].hatch = hatch("concrete");
     solids[2].hatch = hatch("masonry");
@@ -1622,6 +1639,8 @@ fn a_cut_is_hatched_by_its_material_on_paper_and_in_the_dxf() {
     };
     let set = plan_at(50);
     let plan = sheet_of(&set, SheetKind::Plan { storey: 0 });
+    // The views, not the legend beside the title block.
+    let in_views = |point: [f64; 2]| point[1] < legend_band_top(plan.format);
     let fills = plan
         .page
         .marks
@@ -1630,8 +1649,8 @@ fn a_cut_is_hatched_by_its_material_on_paper_and_in_the_dxf() {
             Mark::Fill {
                 color,
                 outline: Some(stroke),
-                ..
-            } if stroke.width_mm == CUT_STROKE_MM => Some(*color),
+                loops,
+            } if stroke.width_mm == CUT_STROKE_MM && in_views(loops[0][0]) => Some(*color),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -1644,7 +1663,9 @@ fn a_cut_is_hatched_by_its_material_on_paper_and_in_the_dxf() {
         page.marks
             .iter()
             .filter_map(|mark| match mark {
-                Mark::Line { points, stroke, .. } if stroke.width_mm == hatch_width => {
+                Mark::Line { points, stroke, .. }
+                    if stroke.width_mm == hatch_width && in_views(points[0]) =>
+                {
                     Some([points[0], points[1]])
                 }
                 _ => None,
@@ -1702,8 +1723,11 @@ fn soft_insulation_is_cut_as_a_zigzag_across_its_layer() {
 
     let table = HatchTable::standard().expect("the library table reads");
     let mut solids = room();
-    solids[1].hatch = table.hatch("mineral wool").cloned();
-    assert_eq!(solids[1].hatch, Some(Hatch::Band));
+    solids[1].hatch = named_hatch(&table, "mineral wool");
+    assert_eq!(
+        solids[1].hatch.as_ref().map(|named| &named.hatch),
+        Some(&Hatch::Band)
+    );
     let hatch_width = PenTable::standard().unwrap().pen(PenRole::Hatch).width_mm;
     let options = DrawingSetOptions {
         scale: Some(50),
@@ -1711,12 +1735,15 @@ fn soft_insulation_is_cut_as_a_zigzag_across_its_layer() {
     };
     let set = drawing_set(&solids, &options).unwrap();
     let plan = sheet_of(&set, SheetKind::Plan { storey: 0 });
+    let band = legend_band_top(plan.format);
     let strokes = plan
         .page
         .marks
         .iter()
         .filter_map(|mark| match mark {
-            Mark::Line { points, stroke, .. } if stroke.width_mm == hatch_width => {
+            Mark::Line { points, stroke, .. }
+                if stroke.width_mm == hatch_width && points[0][1] < band =>
+            {
                 Some([points[0], points[1]])
             }
             _ => None,
@@ -1727,6 +1754,105 @@ fn soft_insulation_is_cut_as_a_zigzag_across_its_layer() {
         assert!(((b[0] - a[0]).abs() - 1.5).abs() < 1e-6, "{a:?} {b:?}");
         assert!(((b[1] - a[1]).abs() - 3.0).abs() < 1e-6, "{a:?} {b:?}");
     }
+}
+
+/// WP-1.7: a sheet's legend shows a swatch of each hatch its cuts are drawn with, once,
+/// labelled in the sheet's language, in the band beside the title block that the views
+/// keep free; the PDF and the DXF alike. A sheet with no hatched cut has none, and what
+/// the band has no room for is named, not dropped unsaid.
+#[test]
+fn the_legend_shows_each_hatch_of_the_sheet_once_beside_the_title_block() {
+    use ketchup_model::drawing_hatches::HatchTable;
+    use ketchup_model::drawing_pens::{PenRole, PenTable};
+
+    let table = HatchTable::standard().expect("the library table reads");
+    let mut solids = room();
+    solids[0].hatch = named_hatch(&table, "concrete");
+    solids[1].hatch = named_hatch(&table, "concrete");
+    solids[2].hatch = named_hatch(&table, "masonry");
+    solids[3].hatch = named_hatch(&table, "steel");
+    let hatch_labels = table
+        .hatch_names()
+        .map(|name| (name.to_owned(), table.label(name, "sk").to_owned()))
+        .collect();
+    let options = DrawingSetOptions {
+        scale: Some(50),
+        hatch_labels,
+        legend_caption: "Legenda".to_owned(),
+        ..options(&solids, Some(1200.0))
+    };
+    let set = drawing_set(&solids, &options).unwrap();
+    let plan = sheet_of(&set, SheetKind::Plan { storey: 0 });
+    assert_eq!(plan.legend, ["murivo", "oceľ", "prostý betón"]);
+    assert!(plan.legend_left_out.is_empty());
+    // Elevations cut nothing, so they have no legend.
+    assert!(sheet_of(&set, SheetKind::Elevations).legend.is_empty());
+
+    let band = legend_band_top(plan.format);
+    let [[left, _], [right, bottom]] = crate::title_block::drawing_area(plan.format);
+    for page in [&plan.page, &plan.lines] {
+        let texts = page
+            .marks
+            .iter()
+            .filter_map(|mark| match mark {
+                Mark::Text { text, at, .. } => Some((text.as_str(), *at)),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        for label in ["Legenda", "murivo", "oceľ", "prostý betón"] {
+            let at = texts
+                .iter()
+                .find(|(text, _)| *text == label)
+                .unwrap_or_else(|| panic!("{label} is not written: {texts:?}"))
+                .1;
+            assert!(
+                at[1] > band && at[1] <= bottom,
+                "{label} at {at:?} is not in the band"
+            );
+            assert!(
+                at[0] > left && at[0] < right - TITLE_BLOCK_MM[0],
+                "{label} at {at:?} is not left of the title block"
+            );
+        }
+    }
+    // Each swatch is hatched: lines of the hatch pen inside the band, a solid swatch of
+    // steel, outlined with the cut pen.
+    let hatch_width = PenTable::standard().unwrap().pen(PenRole::Hatch).width_mm;
+    let swatch_lines = plan
+        .page
+        .marks
+        .iter()
+        .filter(|mark| {
+            matches!(mark, Mark::Line { points, stroke, .. }
+                if stroke.width_mm == hatch_width && points[0][1] > band)
+        })
+        .count();
+    assert!(swatch_lines > 0);
+    let black = plan.page.marks.iter().any(|mark| {
+        matches!(mark, Mark::Fill { loops, color: [0, 0, 0], outline: Some(stroke) }
+            if stroke.width_mm == CUT_STROKE_MM && loops[0][0][1] > band)
+    });
+    assert!(black, "steel's swatch is solid black");
+
+    // Revisions take the band left of the title block; a legend too wide for what is
+    // left names what it leaves out.
+    let crowded = DrawingSetOptions {
+        format: Some(SheetFormat::A3),
+        revisions: vec![crate::revision_table::SheetRevision {
+            index: "A".to_owned(),
+            date: "13. 12. 2026".to_owned(),
+            change: "Prvé vydanie".to_owned(),
+            by: String::new(),
+        }],
+        ..options.clone()
+    };
+    let set = drawing_set(&solids, &crowded).unwrap();
+    let plan = sheet_of(&set, SheetKind::Plan { storey: 0 });
+    let mut all = plan.legend.clone();
+    all.extend(plan.legend_left_out.iter().cloned());
+    all.sort();
+    assert_eq!(all, ["murivo", "oceľ", "prostý betón"]);
+    assert!(!plan.legend_left_out.is_empty(), "{:?}", plan.legend);
 }
 
 /// WP-1.1: the sheets draw each kind of line with its pen of the pen table, the standard

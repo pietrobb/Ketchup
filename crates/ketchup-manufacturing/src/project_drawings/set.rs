@@ -17,6 +17,7 @@
 
 use super::compass::{CompassSide, NorthArrow, elevation_side};
 use super::cutting::{CuttingSheet, CuttingSummary, plan_cutting};
+use super::legend::{draw_legend, legend_entries};
 use super::levels::{level_heights, level_text};
 use super::openings::{
     OpeningSchedule, draw_schedule, opening_boxes, opening_corners, opening_points,
@@ -154,6 +155,11 @@ pub struct DrawingSetOptions {
     pub sheet_labels: Vec<SheetLabel>,
     /// The pens each kind of line is drawn with; the library's standard table when absent.
     pub pens: Option<PenTable>,
+    /// What the legend of a sheet calls each hatch, by its name in the hatch table; a
+    /// hatch missing here is called by that name (permit roadmap WP-1.7).
+    pub hatch_labels: BTreeMap<String, String>,
+    /// The heading of the legend, such as "Legend".
+    pub legend_caption: String,
 }
 
 /// A sheet's number and title as the caller names them, each blank to keep its own.
@@ -228,6 +234,11 @@ pub struct SetSheet {
     pub cutting: Option<CuttingSummary>,
     /// The scale and grid crosses of the site plan.
     pub situation: Option<SituationSummary>,
+    /// What its legend shows, a label per hatch its cuts are drawn with (permit roadmap
+    /// WP-1.7).
+    pub legend: Vec<String>,
+    /// The hatches its legend had no room for beside the title block.
+    pub legend_left_out: Vec<String>,
 }
 
 /// The sheets, numbered in order, and the scale 1:`scale` of every view.
@@ -709,7 +720,10 @@ pub fn drawing_set_until(
             &pens,
         );
         let situation = situation_summary(&sheet, &painted, scale);
-        draw_frame(&mut page, format, options, &values)?;
+        let beside_mm = draw_frame(&mut page, format, options, &values)?;
+        let entries = legend_entries(&sheet.views.views, &options.hatch_labels);
+        let caption = &options.legend_caption;
+        let legend = draw_legend(&mut page, format, beside_mm, caption, &entries, &pens);
         let mut lines = blank();
         let placed = draw_views(
             &mut lines,
@@ -721,6 +735,7 @@ pub fn drawing_set_until(
             &pens,
         );
         draw_frame(&mut lines, format, options, &values)?;
+        draw_legend(&mut lines, format, beside_mm, caption, &entries, &pens);
         let views = sheet
             .views
             .views
@@ -796,6 +811,8 @@ pub fn drawing_set_until(
             shop: None,
             cutting: None,
             situation,
+            legend: legend.shown,
+            legend_left_out: legend.left_out,
         });
     }
     for (drawing, shop) in shops {
@@ -846,6 +863,8 @@ pub fn drawing_set_until(
             shop: None,
             cutting: Some(summary),
             situation: None,
+            legend: Vec::new(),
+            legend_left_out: Vec::new(),
         });
         page_of_plan += 1;
     }
@@ -881,6 +900,8 @@ pub fn drawing_set_until(
             shop: None,
             cutting: None,
             situation: None,
+            legend: Vec::new(),
+            legend_left_out: Vec::new(),
         });
     }
     Ok(DrawingSet {
@@ -1257,13 +1278,14 @@ fn level_label(above_datum_mm: f64, options: &DrawingSetOptions) -> String {
 }
 
 /// The frame of a `format` sheet, its title block filled with `values` and
-/// the set's revisions beside it.
+/// the set's revisions beside it. Returns how far left of the frame's right edge
+/// they reach together.
 fn draw_frame(
     page: &mut Page,
     format: SheetFormat,
     options: &DrawingSetOptions,
     values: &TitleBlock,
-) -> Result<(), ProjectDrawingError> {
+) -> Result<f64, ProjectDrawingError> {
     let standard;
     let template = match &options.title_template {
         Some(template) => template,
@@ -1279,14 +1301,15 @@ fn draw_frame(
         free_values: &options.title_free_values,
     };
     draw_frame_and_title_block(page, format, template, text)?;
-    draw_revisions(
+    let footprint = template.footprint_width_mm();
+    let revisions = draw_revisions(
         page,
         format,
-        template.footprint_width_mm(),
+        footprint,
         &options.revision_captions,
         &options.revisions,
     )?;
-    Ok(())
+    Ok(footprint + revisions)
 }
 
 /// Shop drawing `drawing` as sheet `number`, its title block filled with `values`.
@@ -1351,5 +1374,7 @@ fn shop_sheet(
         shop: Some(shop.summary),
         cutting: None,
         situation: None,
+        legend: Vec::new(),
+        legend_left_out: Vec::new(),
     })
 }

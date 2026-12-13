@@ -81,7 +81,7 @@ impl PlacedView {
 /// The lines of a hatch, in paper millimetres from the page's origin, inside `loops`
 /// (page millimetres, y down), at most `budget` of them; or why there are none to draw.
 /// The pattern is laid with y up, so its 45° rises to the right on paper as drawn.
-fn hatch_lines(
+pub(super) fn hatch_lines(
     loops: &[Vec<[f64; 2]>],
     lines: &[PatternLine],
     budget: usize,
@@ -231,6 +231,7 @@ pub(super) fn draw_view_on_page(
                 .map(|polyline| polyline.iter().map(|point| at(*point)).collect::<Vec<_>>())
                 .collect::<Vec<_>>();
             let outline = pens.stroke(PenRole::CutOutline);
+            let hatch = hatch.as_ref().map(|named| &named.hatch);
             let drawn = match hatch {
                 Some(Hatch::Lines(lines)) => Some(hatch_lines(&loops, lines, budget)),
                 Some(Hatch::Band) => Some(band_pieces(&loops, budget)),

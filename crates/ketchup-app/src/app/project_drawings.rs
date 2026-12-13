@@ -16,10 +16,11 @@ use ketchup_application::threads::{
 };
 use ketchup_manufacturing::project_drawings::{
     CompassSide, CuttingPiece, CuttingSheet, CuttingStock, DrawingOpening, DrawingSet,
-    DrawingSetOptions, DrawingSolid, DrawingThread, HatchTable, ModelFloors, OpeningSchedule,
-    PlanSheet, ProjectDrawingError, ProjectView, SCALES, SITUATION_SCALES, SheetLabel, SheetTitles,
-    ShopDrawings, ShopPosition, ShopSheet, SituationSheet, Storey, UnderlayImage,
-    drawing_set_until, ground_floor, storeys_until, table_ground_floor, table_storeys,
+    DrawingSetOptions, DrawingSolid, DrawingThread, HatchTable, ModelFloors, NamedHatch,
+    OpeningSchedule, PlanSheet, ProjectDrawingError, ProjectView, SCALES, SITUATION_SCALES,
+    SheetLabel, SheetTitles, ShopDrawings, ShopPosition, ShopSheet, SituationSheet, Storey,
+    UnderlayImage, drawing_set_until, ground_floor, storeys_until, table_ground_floor,
+    table_storeys,
 };
 use ketchup_manufacturing::revision_table::RevisionCaptions;
 use ketchup_manufacturing::title_block::{
@@ -1520,7 +1521,10 @@ impl KetchupApp {
                 color: occurrence.color.unwrap_or(DEFAULT_SOLID_COLOR),
                 hatch: material
                     .and_then(|material| hatches.for_material(material))
-                    .map(|(_, hatch)| hatch.clone()),
+                    .map(|(name, hatch)| NamedHatch {
+                        name: name.to_owned(),
+                        hatch: hatch.clone(),
+                    }),
                 triangles,
                 faces,
                 threads,
@@ -2127,6 +2131,14 @@ impl KetchupApp {
         let solids = self.visible_job_solids(&snapshot, &hatches)?;
         let settings = self.sheet_settings();
         let catalog = self.sheet_catalog(settings.language);
+        let language = settings
+            .language
+            .unwrap_or_else(|| self.sheet_language())
+            .code();
+        let hatch_labels = hatches
+            .hatch_names()
+            .map(|name| (name.to_owned(), hatches.label(name, language).to_owned()))
+            .collect();
         let solid_names = Self::drawing_solid_names(&snapshot);
         let openings = Self::drawing_openings(&catalog, evaluated.as_deref(), &solid_names);
         let shop = Self::drawing_shop(&catalog, evaluated.as_deref(), &solid_names);
@@ -2251,6 +2263,8 @@ impl KetchupApp {
                 situation,
                 sheet_labels: request.labels,
                 pens: request.pens,
+                hatch_labels,
+                legend_caption: catalog.text("drawings-sheet-legend"),
             },
             images,
             info,

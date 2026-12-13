@@ -62,6 +62,9 @@ struct TableSource {
     #[serde(default)]
     sources: Vec<String>,
     hatches: BTreeMap<String, HatchSource>,
+    /// Language code → hatch name → what a legend calls the hatch in that language.
+    #[serde(default)]
+    labels: BTreeMap<String, BTreeMap<String, String>>,
     /// Material name → hatch name.
     #[serde(default)]
     materials: BTreeMap<String, String>,
@@ -73,6 +76,7 @@ pub struct HatchTable {
     pub name: String,
     pub sources: Vec<String>,
     hatches: BTreeMap<String, Hatch>,
+    labels: BTreeMap<String, BTreeMap<String, String>>,
     materials: BTreeMap<String, String>,
 }
 
@@ -98,10 +102,19 @@ impl HatchTable {
             .into_iter()
             .map(|(name, hatch)| Ok((name.clone(), hatch_of(name, hatch)?)))
             .collect::<Result<BTreeMap<_, _>, HatchTableError>>()?;
+        for (language, labels) in &source.labels {
+            if let Some(hatch) = labels.keys().find(|hatch| !hatches.contains_key(*hatch)) {
+                return Err(HatchTableError::UnknownLabel {
+                    language: language.clone(),
+                    hatch: hatch.clone(),
+                });
+            }
+        }
         Self {
             name: source.name,
             sources: source.sources,
             hatches,
+            labels: source.labels,
             materials: BTreeMap::new(),
         }
         .with_materials(source.materials)
@@ -138,6 +151,16 @@ impl HatchTable {
     #[must_use]
     pub fn hatch(&self, name: &str) -> Option<&Hatch> {
         self.hatches.get(name)
+    }
+
+    /// What a legend in `language` (a code such as "sk") calls the hatch `name`: its label
+    /// in that language, else its name, which is English.
+    #[must_use]
+    pub fn label<'a>(&'a self, name: &'a str, language: &str) -> &'a str {
+        self.labels
+            .get(language)
+            .and_then(|labels| labels.get(name))
+            .map_or(name, String::as_str)
     }
 
     /// The hatch `material` is drawn with, and its name: the one the table gives the
@@ -214,6 +237,11 @@ pub enum HatchTableError {
         hatch: String,
         known: Vec<String>,
     },
+    /// A label for a hatch the table has not got.
+    UnknownLabel {
+        language: String,
+        hatch: String,
+    },
 }
 
 impl std::fmt::Display for HatchTableError {
@@ -243,6 +271,10 @@ impl std::fmt::Display for HatchTableError {
                 formatter,
                 "the material {material:?} is given the hatch {hatch:?}, which the hatch table has not got; the hatches are {}",
                 known.join(", ")
+            ),
+            Self::UnknownLabel { language, hatch } => write!(
+                formatter,
+                "the hatch table labels the hatch {hatch:?} in {language:?}, but has no hatch of that name"
             ),
         }
     }
@@ -321,6 +353,19 @@ mod tests {
             .expect_err("no hatch is named beton");
         assert!(refused.to_string().contains("\"beton\""), "{refused}");
         assert!(refused.to_string().contains("concrete"), "{refused}");
+    }
+
+    #[test]
+    fn every_hatch_has_a_slovak_and_a_czech_label_and_english_is_its_name() {
+        let table = HatchTable::standard().expect("the library table reads");
+        for name in table.hatch_names() {
+            for language in ["sk", "cs"] {
+                assert_ne!(table.label(name, language), name, "{name} in {language}");
+            }
+            assert_eq!(table.label(name, "en"), name);
+        }
+        assert_eq!(table.label("reinforced concrete", "sk"), "železobetón");
+        assert_eq!(table.label("mineral wool", "cs"), "minerální vata");
     }
 
     #[test]

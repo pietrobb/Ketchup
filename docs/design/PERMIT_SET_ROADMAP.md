@@ -122,7 +122,7 @@ coding the conventions in.
     and membranes. Membranes are a single thick line, not a hatch.
   - Done when every section and plan of tiny-house and house-project shows each material with its
     own hatch, and the legend (WP-1.7) lists them.
-  - **Status:** done but for the legend, which comes with WP-1.7. The table is
+  - **Status:** done; the legend of WP-1.7 lists the hatches of each sheet. The table is
     `crates/ketchup-model/library/drawing-hatches.json` (`ketchup_model::drawing_hatches`): line
     families in paper millimetres, solid, the insulation band (`band_pieces`, a stroke from face to
     face every half thickness) and the membrane. A program names its own materials' hatches with
@@ -207,6 +207,12 @@ coding the conventions in.
   - A callout for every build-up a section cuts, such as a wall, floor or roof: a leader to the
     section and a table of its layers outside-in, with material and thickness.
   - The build-ups come from the model, because the program library already describes them.
+  - **Status:** the legend of hatches is done; the line types and the build-up callouts are
+    open. Every sheet whose cuts are hatched draws a legend (`project_drawings/legend.rs`) in
+    the band the views keep free beside the title block: a swatch of each hatch once, drawn as
+    the cut is, labelled in the sheet language from the `labels` of `drawing-hatches.json`. The
+    PDF and the DXF/DWG carry it. What the band has no room for, beside revisions on a narrow
+    sheet, is named in the sheet's `legend_left_out`, not dropped unsaid.
 - **WP-1.8 (S). Title block template as data.**
   - The title block layout is a user file: its fields, their sizes and an office logo.
   - It has free fields such as parcel number, cadastral area, client address and design stage.

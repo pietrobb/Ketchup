@@ -46,6 +46,7 @@ drawings-sheet-revision-index = Index
 drawings-sheet-revision-date = Datum
 drawings-sheet-revision-change = Popis změny
 drawings-sheet-revision-by = Vypracoval
+drawings-sheet-legend = Legenda
 drawings-view-situation = Situace stavby
 drawings-default-sheet = Projektová dokumentace
 title-field-office = Zpracovatel

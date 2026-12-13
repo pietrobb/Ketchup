@@ -2483,6 +2483,7 @@ drawings-sheet-revision-index = Index
 drawings-sheet-revision-date = Dátum
 drawings-sheet-revision-change = Popis zmeny
 drawings-sheet-revision-by = Vypracoval
+drawings-sheet-legend = Legenda
 drawings-view-situation = Situácia stavby
 drawings-unavailable = Zatiaľ nie sú viditeľné žiadne presné telesá na kreslenie; počkaj, kým sa model vyhodnotí.
 drawings-do-not-fit = V mierke 1:{ $scale } sa pohľady nezmestia na hárok { $format }; zvoľ hrubšiu mierku alebo väčší formát.

@@ -2566,6 +2566,7 @@ drawings-sheet-revision-index = Rev.
 drawings-sheet-revision-date = Date
 drawings-sheet-revision-change = Change
 drawings-sheet-revision-by = By
+drawings-sheet-legend = Legend
 drawings-view-situation = Site plan
 drawings-unavailable = There are no visible exact solids to draw yet; wait until the model is evaluated.
 drawings-do-not-fit = At 1:{ $scale } the views do not fit an { $format } sheet; choose a coarser scale or a larger format.
