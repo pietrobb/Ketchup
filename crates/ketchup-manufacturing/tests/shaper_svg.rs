@@ -11,9 +11,9 @@ use ketchup_manufacturing::fabrication::{
     SHAPER_REPORT, ShaperFace, ShopElement, ShopFormat,
 };
 use ketchup_model::document::{
-    CanonicalCommand, ChamferMode, CommandBatch, Dimension, DocumentStore, EdgeFinishKind, EdgeRef,
-    FeatureId, FeatureKind, OccurrenceId, ProfileEdgeReference, ProfileFaceReference,
-    ProfileSegment, Transform,
+    BooleanOperation, CanonicalCommand, ChamferMode, CommandBatch, Dimension, DocumentStore,
+    EdgeFinishKind, EdgeRef, FeatureId, FeatureKind, OccurrenceId, ProfileEdgeReference,
+    ProfileFaceReference, ProfileSegment, Transform,
 };
 
 const SINK_PROFILE: FeatureId = FeatureId(60);
@@ -913,4 +913,151 @@ fn a_strip_drawn_on_its_edge_with_a_large_rounding_is_not_cut() {
         panic!("a strip with a large rounding of its ends was cut square");
     };
     assert_eq!(element, ShopElement::EdgeFinish(1));
+}
+
+const SLOT_PROFILE: FeatureId = FeatureId(67);
+const SLOT_TOOL: FeatureId = FeatureId(68);
+const SLOT_PLACED: FeatureId = FeatureId(69);
+const SLOT_CUT: FeatureId = FeatureId(70);
+
+/// The worktop with a 4 mm slot cut by a 32 mm disc into its front edge,
+/// 9 mm deep, with the round bottom the disc leaves: the half disc drawn on
+/// the face, extruded 4 mm and placed by `placement`, then cut away.
+fn worktop_with_edge_slot(placement: Transform) -> DocumentStore {
+    let mut document = worktop_document(upright);
+    document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::CreateFeature {
+                id: SLOT_PROFILE,
+                definition_id: GRAPH_DEFINITION,
+                name: "slot cutter".to_owned(),
+                kind: FeatureKind::Profile {
+                    segments: vec![
+                        line([184.0, -7.0], [216.0, -7.0]),
+                        ProfileSegment::CircularArc {
+                            start_mm: [216.0, -7.0],
+                            end_mm: [184.0, -7.0],
+                            center_mm: [200.0, -7.0],
+                            clockwise: false,
+                        },
+                    ],
+                    closed: true,
+                },
+            },
+            CanonicalCommand::CreateFeature {
+                id: SLOT_TOOL,
+                definition_id: GRAPH_DEFINITION,
+                name: "groove tool".to_owned(),
+                kind: FeatureKind::extrusion(SLOT_PROFILE, Dimension::from_decimal("4").unwrap()),
+            },
+            CanonicalCommand::CreateFeature {
+                id: SLOT_PLACED,
+                definition_id: GRAPH_DEFINITION,
+                name: "groove tool placed".to_owned(),
+                kind: FeatureKind::RigidTransform {
+                    target: SLOT_TOOL,
+                    transform: placement,
+                },
+            },
+            CanonicalCommand::CreateFeature {
+                id: SLOT_CUT,
+                definition_id: GRAPH_DEFINITION,
+                name: "tongue groove".to_owned(),
+                kind: FeatureKind::Boolean {
+                    operation: BooleanOperation::Cut,
+                    target: POCKET_CUT,
+                    tool: SLOT_PLACED,
+                },
+            },
+        ]))
+        .unwrap();
+    document
+}
+
+/// Operator kitchen 2026-12-13: a worktop with a slot from a slot cutter in
+/// its front edge (round bottom, inside the thickness) was not cut at all,
+/// as no operation describes the slot. Origin does not make such a slot from
+/// a face anyway: it cuts the outline, the openings and the pocket, and the
+/// report names the slot to be cut otherwise. The drawing still says the part
+/// is not described, and every other format still refuses it.
+#[test]
+fn a_slot_cutter_groove_in_an_edge_is_named_and_the_faces_are_cut() {
+    let (snapshot, projection) = exact_graph_document_fabrication_projection(
+        worktop_with_edge_slot(Transform::from_translation(0.0, 0.0, 7.0).unwrap()),
+        "shaper-edge-slot-result",
+        SLOT_CUT,
+    );
+    let export = projection.shaper_origin_svgs(&snapshot).unwrap();
+    assert!(export.not_cut.is_empty(), "{:?}", export.not_cut);
+    assert_eq!(export.files.len(), 1);
+    let top_shapes = shapes(std::str::from_utf8(&export.files[0].svg).unwrap());
+    assert_eq!(top_shapes.len(), 4, "{top_shapes:?}");
+    shape(&top_shapes, "outside", [0.0, 0.0, 600.0, 400.0]);
+    shape(&top_shapes, "inside", [100.0, 150.0, 300.0, 300.0]);
+    shape(&top_shapes, "pocket", [400.0, 300.0, 500.0, 350.0]);
+    assert_eq!(
+        export
+            .losses
+            .iter()
+            .map(|loss| (loss.part.as_str(), &loss.element))
+            .collect::<Vec<_>>(),
+        [(
+            "Worktop",
+            &ShopElement::UndescribedEdgeCut(Some("tongue groove".to_owned()))
+        )]
+    );
+    let report = export.report();
+    assert!(
+        report.contains(
+            "Cut without:\n- Worktop: the slot tongue groove into an edge, not described as \
+             machining: Origin stands on a face"
+        ),
+        "{report}"
+    );
+
+    assert!(projection.manufacturing.operations.is_empty());
+    let drawing = projection.admit(&snapshot, ShopFormat::Drawing).unwrap();
+    assert!(
+        drawing
+            .iter()
+            .any(|loss| loss.element == ShopElement::UndescribedMachining),
+        "{drawing:?}"
+    );
+    for format in [
+        ShopFormat::ProductionJob,
+        ShopFormat::Woodwop {
+            vertical_pocket_tool: true,
+        },
+    ] {
+        let Err(GeneralFabricationError::CannotCarry { element, .. }) =
+            projection.admit(&snapshot, format)
+        else {
+            panic!("{format:?} took a part whose slot it does not describe");
+        };
+        assert_eq!(element, ShopElement::UndescribedMachining);
+    }
+}
+
+/// The same tool turned upright through the worktop opens both its faces:
+/// left out, Origin would cut those faces wrong, so the part is not cut.
+#[test]
+fn an_undescribed_cut_that_opens_a_face_leaves_the_part_not_cut() {
+    let upright_slot = Transform::from_matrix([
+        1.0, 0.0, 0.0, 0.0, //
+        0.0, 0.0, -1.0, 11.0, //
+        0.0, 1.0, 0.0, 12.0, //
+        0.0, 0.0, 0.0, 1.0,
+    ])
+    .unwrap();
+    let (snapshot, projection) = exact_graph_document_fabrication_projection(
+        worktop_with_edge_slot(upright_slot),
+        "shaper-upright-slot-result",
+        SLOT_CUT,
+    );
+    let Err(GeneralFabricationError::CannotCarry { element, .. }) =
+        projection.shaper_origin_svgs(&snapshot)
+    else {
+        panic!("a cut through the faces was left out of them");
+    };
+    assert_eq!(element, ShopElement::UndescribedMachining);
 }
