@@ -24,12 +24,13 @@ const LAYER_FILL: f64 = 0.9;
 /// How far past the inner face a leader runs to its tag, on paper.
 const LEADER_MM: f64 = 8.0;
 /// The dot a leader starts with on the outer face, on paper.
+// not a tolerance: the size of a dot printed on the sheet.
 const DOT_MM: f64 = 0.6;
 
 /// One layer of a build-up.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BuildUpLayer {
-    /// The materials of the solids it is cut from, as studs and the wool between them.
+    /// The materials of the solids it is cut from, as the framing members and the insulation between them.
     pub material: String,
     pub thickness_mm: f64,
     #[serde(skip)]
@@ -40,7 +41,7 @@ pub struct BuildUpLayer {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BuildUp {
     pub tag: String,
-    /// From the outside in: a wall from its outer face, a floor or a roof from its top.
+    /// From the outside in: a wall from its outer face, one lying flat or sloped from its top.
     pub layers: Vec<BuildUpLayer>,
 }
 
@@ -257,7 +258,7 @@ fn found(view: &DrawnView, solids: &[DrawingSolid]) -> Vec<Found> {
             let across = [-along[1], along[0]];
             let (mut layers, at) = stack(&strips, &members, along, across)?;
             let (inner, outer) = (layers[0].0, layers[layers.len() - 1].1);
-            // A floor or roof reads from its top, a wall from the face away from the
+            // One lying flat or sloped reads from its top, a wall from the face away from the
             // middle of the view.
             let top_first = if across[1].abs() > across[0].abs() {
                 across[1] > 0.0
