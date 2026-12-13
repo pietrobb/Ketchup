@@ -13,8 +13,8 @@ use crate::app::drawing_sheet_export::{
 };
 use crate::app::project_drawings::{
     ExportedSet, ProjectDrawingsError, ProjectDrawingsJob, SetFileFormat, SetOwner, SetTargets,
-    SheetRequest, project_drawings_targets, publish_project_drawings, removed_sheets,
-    set_list_path, written_files,
+    SheetRequest, keep_free_fields_of, project_drawings_targets, publish_project_drawings,
+    removed_sheets, set_list_path, written_files,
 };
 use crate::app::underlay_export::PublishGate;
 use crate::export_bundle::ExportTransactionError;
@@ -110,8 +110,9 @@ pub struct ExportDrawingsRequest {
     /// document; an empty value empties its cell (permit roadmap WP-1.8).
     #[serde(default)]
     pub title_free_fields: BTreeMap<String, String>,
-    /// The user's title block layout (`ketchup.title-block.v1`) in place of the library's
-    /// for the sheet language, for this export alone.
+    /// The office's title block layout (`ketchup.title-block.v1`) in place of the
+    /// library's for the sheet language, kept in the document for every later
+    /// export; the string `standard` goes back to the library's.
     #[serde(default)]
     pub title_block_template: Option<Box<Value>>,
 }
@@ -803,17 +804,22 @@ pub(super) fn start_export(
             );
             "invalid_params"
         })?,
-        title_template: title_block_template
-            .as_ref()
-            .map(|template| TitleBlockTemplate::from_json(&template.to_string()))
-            .transpose()
-            .map_err(|error| {
+    };
+    // Kept in the document: "standard" goes back to the library's layout.
+    let title_template = match title_block_template.as_deref() {
+        None => None,
+        Some(Value::String(name)) if name == "standard" => Some(None),
+        Some(template) => {
+            let json = template.to_string();
+            let template = TitleBlockTemplate::from_json(&json).map_err(|error| {
                 record_rejection(
                     &rejected("invalid_params").caused_by(error),
                     json!({"field": "title_block_template"}),
                 );
                 "invalid_params"
-            })?,
+            })?;
+            Some(Some((json, template)))
+        }
     };
     let path = path.as_str();
     let target = Path::new(path);
@@ -973,13 +979,18 @@ pub(super) fn start_export(
         settings.revisions = revisions;
     }
     settings.title_block.extend(title_block);
+    let replaces_template = title_template.is_some();
+    if let Some(template) = title_template {
+        settings.title_template = template.map(|(json, _)| json);
+    }
     let free_keys = title_free_fields.keys().cloned().collect::<Vec<_>>();
     settings.free_fields.extend(title_free_fields);
     app.store_sheet_settings(settings);
     started.kept = app.stored_sheet_settings().ok();
-    // Checked against the template of the language just stored: a value no cell shows
-    // would be kept and never drawn.
-    if let Ok(template) = app.title_template_for(request.title_template.as_ref())
+    // Checked against the template just kept, in the language just stored: a
+    // value no cell shows would be kept and never drawn.
+    let template = app.title_template();
+    if let Ok(template) = &template
         && let Some(key) = free_keys
             .iter()
             .find(|key| !template.free_fields.iter().any(|free| &free.key == *key))
@@ -1002,6 +1013,15 @@ pub(super) fn start_export(
             ),
             json!({"field": format!("title_free_fields.{key}"), "free_fields": keys}),
         ));
+    }
+    // Another template keeps only the free values it shows.
+    if replaces_template
+        && let Ok(template) = &template
+        && let Ok(mut kept) = app.stored_sheet_settings()
+    {
+        keep_free_fields_of(&mut kept, template);
+        app.store_sheet_settings(kept);
+        started.kept = app.stored_sheet_settings().ok();
     }
     match app.project_drawings_job_for(request) {
         Ok(job) => Ok((started, job)),
@@ -1052,6 +1072,11 @@ pub(super) fn finish_export(
         }
     };
     let settings = app.sheet_settings();
+    // The kept office template by its name, else the library's.
+    let template_name = match app.title_template() {
+        Ok(template) if settings.title_template.is_some() => template.name,
+        _ => "standard".to_owned(),
+    };
     let set = &exported.set;
     let sheets = set
         .sheets
@@ -1119,6 +1144,7 @@ pub(super) fn finish_export(
         "north_deg": settings.north_deg().map_or(json!("none"), |north| json!(north)),
         "revisions": settings.revisions,
         "title_block": settings.title_block,
+        "title_block_template": template_name,
         "title_free_fields": settings.free_fields,
         "basis": "visible_layers_exact_solids",
         "dirty": app.is_dirty(),
@@ -1426,6 +1452,94 @@ mod tests {
             "{details}"
         );
         assert_eq!(app.stored_sheet_settings().unwrap(), before);
+    }
+
+    /// Permit roadmap WP-1.8 (capability review run 1630): the office's own
+    /// title block is kept in the document, so the window's next export draws
+    /// it with its free field again; going back to the library's drops the
+    /// value no cell of it shows.
+    #[test]
+    fn the_offices_title_block_template_is_kept_for_every_later_export() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("set.pdf");
+        // The initial box, with its exact solid to draw.
+        let mut app = KetchupApp::new();
+        crate::drawn_shape::tests::evaluate_exact(&mut app);
+        let asked = |app: &mut KetchupApp, free: &[(&str, &str)], template: Option<Value>| {
+            LiveBridge::export_drawings(
+                app,
+                Request::ExportDrawings(ExportDrawingsRequest {
+                    expected: None,
+                    path: target.display().to_string(),
+                    sheet_id: None,
+                    format: None,
+                    title_block: BTreeMap::new(),
+                    plan_only: false,
+                    drawing_scale: None,
+                    sheet_language: Some("sk".to_owned()),
+                    replace: true,
+                    take_over: false,
+                    zero_level_mm: None,
+                    storeys: None,
+                    zero_altitude_mm: None,
+                    north_deg: None,
+                    revisions: None,
+                    sheet_numbers: Vec::new(),
+                    sheet_titles: Vec::new(),
+                    sheet_view_titles: Vec::new(),
+                    pen_table: None,
+                    title_free_fields: free
+                        .iter()
+                        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                        .collect(),
+                    title_block_template: template.map(Box::new),
+                }),
+                false,
+            )
+        };
+        let office = json!({
+            "schema": "ketchup.title-block.v1",
+            "name": "Ateliér Novák",
+            "free_fields": [{"key": "permit", "label": "Číslo konania"}],
+            "rows": [
+                {"height_mm": 10, "cells": [
+                    {"field": "project", "width_mm": 120},
+                    {"field": "permit", "width_mm": 60}
+                ]},
+                {"height_mm": 12, "cells": [
+                    {"field": "drawing", "width_mm": 140},
+                    {"field": "sheet", "width_mm": 40}
+                ]}
+            ]
+        });
+        let answer = asked(&mut app, &[("permit", "OU-123/2026")], Some(office)).unwrap();
+        assert_eq!(answer["title_block_template"], "Ateliér Novák", "{answer}");
+        // The window's export brings no template: the kept one is drawn.
+        let texts = |app: &KetchupApp| {
+            let set = app.project_drawings().unwrap();
+            set.sheets
+                .iter()
+                .flat_map(|sheet| sheet.page.texts())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let drawn = texts(&app);
+        assert!(drawn.iter().any(|text| text == "OU-123/2026"), "{drawn:?}");
+        assert!(
+            drawn.iter().any(|text| text == "Číslo konania"),
+            "{drawn:?}"
+        );
+        // A client's later export without the template keeps it too.
+        let answer = asked(&mut app, &[], None).unwrap();
+        assert_eq!(answer["title_block_template"], "Ateliér Novák", "{answer}");
+        assert_eq!(answer["title_free_fields"]["permit"], "OU-123/2026");
+        // Back to the library's: the permit value has no cell there.
+        let answer = asked(&mut app, &[], Some(json!("standard"))).unwrap();
+        assert_eq!(answer["title_block_template"], "standard", "{answer}");
+        let kept = app.stored_sheet_settings().unwrap();
+        assert_eq!(kept.title_template, None);
+        assert!(kept.free_fields.is_empty(), "{:?}", kept.free_fields);
+        assert!(!texts(&app).iter().any(|text| text == "OU-123/2026"));
     }
 
     #[test]

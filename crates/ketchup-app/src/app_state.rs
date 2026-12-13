@@ -415,6 +415,8 @@ pub(crate) struct DrawingsState {
     /// The set at this path the user takes over: the next export to it
     /// replaces its sheets.
     pub(crate) taking_over: Option<std::path::PathBuf>,
+    /// Why the title block template the user last picked was not taken.
+    pub(crate) template_refused: Option<String>,
     /// The ground floor found for ±0,000 in the document as it was then,
     /// shown in the window, which asks every frame; found on a worker.
     pub(crate) found_zero:

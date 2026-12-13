@@ -1220,6 +1220,29 @@ fn the_drawings_window_offers_the_templates_free_fields_and_keeps_them() {
     harness.step();
     harness.get_by_label("Parcel no.");
     assert!(harness.query_by_label("Parcela č.").is_none());
+
+    // The office's own template kept in the document offers its free fields
+    // (capability review run 1630).
+    let office = r#"{"schema": "ketchup.title-block.v1", "name": "Office",
+        "free_fields": [{"key": "permit", "label": "Case no."}],
+        "rows": [{"height_mm": 10, "cells": [
+            {"field": "project", "width_mm": 120}, {"field": "permit", "width_mm": 60}]},
+            {"height_mm": 12, "cells": [
+            {"field": "drawing", "width_mm": 140}, {"field": "sheet", "width_mm": 40}]}]}"#;
+    harness.state_mut().drawings.editing.title_template = Some(office.to_owned());
+    harness.step();
+    harness.get_by_label("Case no.");
+    harness.get_by_label("Office");
+    assert!(harness.query_by_label("Parcel no.").is_none());
+    assert_eq!(
+        harness
+            .state()
+            .stored_sheet_settings()
+            .unwrap()
+            .title_template
+            .as_deref(),
+        Some(office)
+    );
 }
 
 /// Měchenice MECH-5: the user picks the language of the drawings in the
