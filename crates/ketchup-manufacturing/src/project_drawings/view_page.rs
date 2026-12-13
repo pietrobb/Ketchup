@@ -14,8 +14,9 @@ use ketchup_model::underlay::hatch_pattern::{
 
 use super::{
     CUT_STROKE_MM, DIMENSION_GAP_MM, DrawnView, EDGE_COLOR, EDGE_STROKE_MM, Hatch, Item,
-    ProjectView, UNDERLAY_COLOR, VIEW_PAD_MM, VIEW_TITLE_MM, compass, floor_level, levels,
-    openings, overall_dimensions, scale_bar, section_marks, situation, visible,
+    ProjectView, UNDERLAY_COLOR, VIEW_PAD_MM, VIEW_TITLE_MM, compass, dimension_chains,
+    floor_level, levels, openings, overall_dimensions, scale_bar, section_marks, situation,
+    visible,
 };
 
 // Page millimetres: the gap from a view's title to its graphic scale, and how far the
@@ -292,6 +293,9 @@ pub(super) fn draw_view_on_page(
         for (point, mark) in &view.marks {
             openings::draw_mark(page, at(*point), mark, on_paper);
         }
+        for (point, lines) in &view.opening_sizes {
+            openings::draw_size(page, at(*point), lines);
+        }
         for cross in &view.grid {
             situation::draw_cross(page, cross, at(cross.at));
         }
@@ -324,11 +328,16 @@ pub(super) fn draw_view_on_page(
             floor_level = Some(text.clone());
         }
     });
+    let chain_room = view.chain_room_mm();
     runs.draw(MarkRole::Mark, |page| {
         if let Some(arrow) = &view.north {
-            // In the room right of the view's top, which a plan leaves free.
+            // In the room right of the view's top and its chains, which a plan leaves free.
             let [right, top] = at(view.max);
-            compass::draw_north_arrow(page, [right + VIEW_PAD_MM / 2.0, top + 7.0], arrow);
+            compass::draw_north_arrow(
+                page,
+                [right + chain_room + VIEW_PAD_MM / 2.0, top + 7.0],
+                arrow,
+            );
         }
         for mark in &view.sections {
             section_marks::draw_section_mark(
@@ -337,15 +346,25 @@ pub(super) fn draw_view_on_page(
                 [view.min, view.max],
                 at,
                 &pens.stroke(PenRole::Axis),
+                chain_room,
             );
         }
     });
     let [outer_left, outer_bottom] = at(view.min);
+    let [outer_right, outer_top] = at(view.max);
     // Overall width below the view and overall height on its left, outside
-    // whatever the view draws.
-    let below = outer_bottom + DIMENSION_GAP_MM;
+    // whatever the view draws; a plan's chains instead on every side.
+    let below = outer_bottom + chain_room.max(DIMENSION_GAP_MM);
     runs.draw(MarkRole::Dimension, |page| {
-        if let Some((low, high)) = view.solids {
+        if !view.chains.is_empty() {
+            dimension_chains::draw_chains(
+                page,
+                &view.chains,
+                [outer_left, outer_top, outer_right, outer_bottom],
+                at,
+                &pens.stroke(PenRole::Dimension),
+            );
+        } else if let Some((low, high)) = view.solids {
             overall_dimensions(
                 page,
                 [at(low), at(high)],
@@ -373,7 +392,7 @@ pub(super) fn draw_view_on_page(
         // clear of the next view; the last part's number reaches past the bar's end.
         let start =
             outer_left + SheetFont::standard().width_mm(title, VIEW_TITLE_MM) + SCALE_BAR_GAP_MM;
-        let room = at(view.max)[0] + VIEW_PAD_MM / 2.0 - SCALE_BAR_END_TEXT_MM - start;
+        let room = outer_right + chain_room + VIEW_PAD_MM / 2.0 - SCALE_BAR_END_TEXT_MM - start;
         if let Some(bar) = scale_bar::bar_for(scale, room) {
             scale_bar::draw_scale_bar(
                 page,

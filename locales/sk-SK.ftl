@@ -2453,6 +2453,7 @@ drawings-sheet-openings = Okná a dvere
 drawings-openings-mark = Značka
 drawings-openings-designation = Označenie
 drawings-openings-count = Počet
+drawings-openings-sill = parapet
 drawings-mark-window = O{ $number }
 drawings-mark-door = D{ $number }
 drawings-sheet-shop = Dielenský výkres { $name }

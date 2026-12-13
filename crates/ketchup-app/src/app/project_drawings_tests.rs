@@ -437,6 +437,35 @@ fn large_house_the_house_sheet_has_plan_sections_and_elevations_of_the_visible_l
     ] {
         assert!(cut_solids(&concept, view) > 0, "{view:?} cuts nothing");
     }
+    // Permit roadmap WP-1.3: the plan's sides carry their chains, a facade with
+    // windows all three, and each chain adds up to the overall size of its side.
+    let plan = views(&concept)
+        .find(|summary| summary.view == ProjectView::Plan)
+        .unwrap();
+    assert_eq!(
+        plan.dimension_chains.len(),
+        4,
+        "{:?}",
+        plan.dimension_chains
+    );
+    assert!(
+        plan.dimension_chains
+            .iter()
+            .any(|side| side.chains.len() == 3),
+        "{:?}",
+        plan.dimension_chains
+    );
+    for side in &plan.dimension_chains {
+        let overall = side.chains.last().unwrap();
+        for chain in &side.chains {
+            let total = chain.windows(2).map(|pair| pair[1] - pair[0]).sum::<f64>();
+            assert!(
+                (total - (overall[1] - overall[0])).abs() < 1e-6,
+                "{side:?}: {chain:?}"
+            );
+            assert_eq!([chain[0], chain[chain.len() - 1]], [overall[0], overall[1]]);
+        }
+    }
 
     let app = harness.state_mut();
     let tag = app

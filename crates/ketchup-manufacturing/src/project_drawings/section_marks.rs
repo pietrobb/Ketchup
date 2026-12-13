@@ -75,7 +75,8 @@ const LETTER_MM: f64 = 3.5;
 const END_STROKE_MM: f64 = 0.7;
 
 /// Draws `mark` across the view `min`..`max` (view millimetres), which `at`
-/// puts on the page (page millimetres, y down), its line with the `axis` pen;
+/// puts on the page (page millimetres, y down), its line with the `axis` pen,
+/// its ends `beyond_mm` further out, past the plan's dimension chains;
 /// nothing when the plane misses the view.
 pub(super) fn draw_section_mark(
     page: &mut Page,
@@ -83,7 +84,9 @@ pub(super) fn draw_section_mark(
     [min, max]: [[f64; 2]; 2],
     at: impl Fn([f64; 2]) -> [f64; 2],
     axis: &Stroke,
+    beyond_mm: f64,
 ) {
+    let overrun = OVERRUN_MM + beyond_mm;
     let along = [-mark.toward[1], mark.toward[0]];
     let corners = [min, [max[0], min[1]], max, [min[0], max[1]]];
     let offsets = corners.map(|corner| {
@@ -119,14 +122,14 @@ pub(super) fn draw_section_mark(
         ]
     };
     page.line(
-        vec![past(start, -1.0, OVERRUN_MM), past(end, 1.0, OVERRUN_MM)],
+        vec![past(start, -1.0, overrun), past(end, 1.0, overrun)],
         axis.clone(),
     );
     // On the page y runs down.
     let toward = [mark.toward[0], -mark.toward[1]];
     for (point, outward) in [(start, -1.0), (end, 1.0)] {
-        let inner = past(point, outward, OVERRUN_MM);
-        let outer = past(point, outward, OVERRUN_MM + END_MM);
+        let inner = past(point, outward, overrun);
+        let outer = past(point, outward, overrun + END_MM);
         page.line(vec![inner, outer], Stroke::solid(END_STROKE_MM));
         draw_arrow(page, outer, toward, mark.letter, axis.width_mm);
     }
@@ -193,7 +196,7 @@ mod tests {
         let view = [[0.0, 0.0], [6000.0, 3000.0]];
         let axis = Stroke::solid(0.18);
         let mut page = Page::default();
-        draw_section_mark(&mut page, a, view, at, &axis);
+        draw_section_mark(&mut page, a, view, at, &axis, 0.0);
         let letters = letters_at(&page);
         assert_eq!(letters.len(), 2, "{letters:?}");
         for (letter, [x, y]) in &letters {
@@ -203,7 +206,7 @@ mod tests {
             assert!(*y < 185.0, "{letters:?}");
         }
         let mut page = Page::default();
-        draw_section_mark(&mut page, b, view, at, &axis);
+        draw_section_mark(&mut page, b, view, at, &axis, 0.0);
         for (letter, [x, y]) in letters_at(&page) {
             assert_eq!(letter, "B");
             // Below and above the view, right of its line (80).
@@ -217,7 +220,7 @@ mod tests {
             through: [0.0, 9000.0],
             ..a.clone()
         };
-        draw_section_mark(&mut page, &away, view, at, &axis);
+        draw_section_mark(&mut page, &away, view, at, &axis, 0.0);
         assert!(page.marks.is_empty());
     }
 }

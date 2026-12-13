@@ -18,7 +18,9 @@
 use super::compass::{CompassSide, NorthArrow, elevation_side};
 use super::cutting::{CuttingSheet, CuttingSummary, plan_cutting};
 use super::levels::{level_heights, level_text};
-use super::openings::{OpeningSchedule, draw_schedule, opening_points, schedule_format};
+use super::openings::{
+    OpeningSchedule, draw_schedule, opening_boxes, opening_points, schedule_format, size_lines,
+};
 use super::section_marks::{lettered, section_marks};
 use super::shop::{PlannedShop, ShopDrawings, ShopSummary, plan_shop};
 use super::situation::{self, SituationCross, SituationSheet, SituationSummary, UnderlayImage};
@@ -443,13 +445,15 @@ fn draw_views(
     for row in &sheet.views.rows {
         let row_height = row
             .iter()
-            .map(|index| extent(&views[*index])[1] / scale + 2.0 * VIEW_PAD_MM)
+            .map(|index| extent(&views[*index])[1] / scale + 2.0 * views[*index].pad_mm())
             .fold(0.0, f64::max);
         let mut left = area_left;
         for &index in row {
             let view = &views[index];
             let [width, height] = extent(view);
-            let origin = [left + VIEW_PAD_MM, top + VIEW_PAD_MM / 2.0 + height / scale];
+            // Half the pad above a view, its chains' room besides.
+            let pad = view.pad_mm();
+            let origin = [left + pad, top + pad - VIEW_PAD_MM / 2.0 + height / scale];
             placed.push(draw_view_on_page(
                 page,
                 view,
@@ -462,7 +466,7 @@ fn draw_views(
                     pens,
                 },
             ));
-            left += width / scale + 2.0 * VIEW_PAD_MM;
+            left += width / scale + 2.0 * pad;
         }
         top += row_height;
     }
@@ -728,6 +732,7 @@ pub fn drawing_set_until(
                     .iter()
                     .map(|mark| mark.letter.to_owned())
                     .collect(),
+                dimension_chains: view.chains.clone(),
             })
             .collect();
         let mut annotations = AnnotationCounts::default();
@@ -879,6 +884,7 @@ fn plan_sheets(
     first_cut: f64,
 ) -> Vec<Planned> {
     let opening_points = opening_points(&options.openings.openings, solids);
+    let opening_boxes = opening_boxes(&options.openings.openings, solids);
     let datum = zero_level(solids, options);
     let mut planned = Vec::new();
     for (index, plan) in options.plans.iter().enumerate() {
@@ -913,12 +919,29 @@ fn plan_sheets(
         let (underlay, images) = storey_underlay(options, below..above);
         drawn.lay_underlay(&frame, &underlay);
         drawn.lay_images(&frame, &images);
-        let marks = opening_points
+        // Both lists keep the openings whose solids are drawn, in their order.
+        let shown = opening_points
             .iter()
-            .filter(|(_, point)| (below..above).contains(&point[2]))
-            .cloned()
+            .zip(&opening_boxes)
+            .filter(|((_, point), _)| (below..above).contains(&point[2]))
+            .collect::<Vec<_>>();
+        let marks = shown
+            .iter()
+            .map(|(mark, _)| (*mark).clone())
             .collect::<Vec<_>>();
         drawn.mark_openings(&frame, &marks);
+        let floor = plan.storey.floor_mm.unwrap_or(datum);
+        drawn.opening_sizes = shown
+            .iter()
+            .map(|((_, point), bounds)| {
+                (
+                    frame.project(*point),
+                    size_lines(**bounds, floor, &options.openings.sill),
+                )
+            })
+            .collect();
+        let boxes = shown.iter().map(|(_, bounds)| **bounds).collect::<Vec<_>>();
+        drawn.chain_dimensions(solids, &options.openings.openings, &boxes);
         drawn.north = north_arrow(&frame, options);
         drawn.scale_bar = Some(options.decimal_separator);
         drawn.floor_level = plan
@@ -1272,6 +1295,7 @@ fn shop_sheet(
         facing: None,
         north_arrow: false,
         section_marks: Vec::new(),
+        dimension_chains: Vec::new(),
     };
     let views = std::iter::once(summary(&shop.title, &shop.view))
         .chain(

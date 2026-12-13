@@ -31,6 +31,7 @@ use std::sync::atomic::AtomicBool;
 mod annotations;
 mod compass;
 mod cutting;
+mod dimension_chains;
 mod floor_level;
 mod levels;
 mod openings;
@@ -50,6 +51,7 @@ use annotations::PlanAnnotations;
 pub use annotations::{AnnotationCounts, annotation_marks};
 pub use compass::{CompassSide, facing_side};
 pub use cutting::{CuttingPiece, CuttingSheet, CuttingStock, CuttingSummary};
+pub use dimension_chains::{PlanChains, Side as PlanSide};
 use ketchup_model::annotation::Annotation;
 pub use openings::{DrawingOpening, OpeningSchedule, ScheduleRow};
 pub use set::{
@@ -157,6 +159,11 @@ pub struct ViewSummary {
     /// the model and B across it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub section_marks: Vec<String>,
+    /// The dimension chains a plan draws outside each side: the openings, the
+    /// walls' corners and offsets, the overall size, each only where finer than
+    /// the next.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dimension_chains: Vec<PlanChains>,
 }
 
 /// Why no sheet could be drawn.
@@ -549,6 +556,10 @@ struct DrawnView {
     items: Vec<Item>,
     /// Cut fill per solid: loops, colour and hatch.
     cuts: Vec<(Vec<Polyline>, [u8; 3], Option<Hatch>)>,
+    /// The index of the solid each of `cuts` is of.
+    cut_solids: Vec<usize>,
+    /// The dimension chains a plan draws outside each side, nearest it first.
+    chains: Vec<PlanChains>,
     /// Thread lines on the cut, drawn over its fill.
     on_cut: Vec<Item>,
     /// What the view draws, annotations included.
@@ -564,6 +575,9 @@ struct DrawnView {
     /// Boxed marks where they stand: the windows and doors a plan shows, the
     /// position numbers of a shop drawing.
     marks: Vec<([f64; 2], String)>,
+    /// The lines a plan writes under an opening's mark (its size and sill),
+    /// where the mark stands.
+    opening_sizes: Vec<([f64; 2], Vec<String>)>,
     /// The level marks right of a section or an elevation: view height and text.
     levels: Vec<(f64, String)>,
     /// The level of a plan's floor against ±0,000, marked inside the plan.
@@ -640,6 +654,73 @@ impl DrawnView {
             .map(|laid| (laid.name.as_str(), laid.image.is_some()))
     }
 
+    /// The room the dimension chains take outside the view, on every side, in page
+    /// millimetres: a chain step for each chain of the side that has the most.
+    fn chain_room_mm(&self) -> f64 {
+        let most = self
+            .chains
+            .iter()
+            .map(|side| side.chains.len())
+            .max()
+            .unwrap_or(0);
+        f64::from(u32::try_from(most).unwrap_or(u32::MAX)) * dimension_chains::CHAIN_STEP_MM
+    }
+
+    /// The room around the view on its sheet for its dimensions and title, in page
+    /// millimetres: its chains' outside the usual pad.
+    fn pad_mm(&self) -> f64 {
+        VIEW_PAD_MM + self.chain_room_mm()
+    }
+
+    /// The paper below the view its pad keeps that it draws nothing on: all of
+    /// it past its dimensions and title. Its pad lies half above it, the rest
+    /// below; the chains are drawn where the overall width would be.
+    fn spare_below_mm(&self) -> f64 {
+        let below = self.chain_room_mm().max(DIMENSION_GAP_MM) + BELOW_VIEW_MM - DIMENSION_GAP_MM;
+        self.pad_mm() + VIEW_PAD_MM / 2.0 - below
+    }
+
+    /// Lays the dimension chains of each side of this plan from the walls it cuts,
+    /// all but the solids of `openings`, and the openings' plan extents
+    /// `opening_boxes` (lowest and highest corner, world).
+    fn chain_dimensions(
+        &mut self,
+        solids: &[DrawingSolid],
+        openings: &[openings::DrawingOpening],
+        opening_boxes: &[(Point, Point)],
+    ) {
+        let walls = self
+            .cuts
+            .iter()
+            .zip(&self.cut_solids)
+            .filter(|(_, index)| {
+                !openings
+                    .iter()
+                    .any(|opening| opening.parts.contains(&solids[**index].name))
+            })
+            .flat_map(|((loops, ..), _)| loops.iter().cloned())
+            .collect::<Vec<_>>();
+        let rects = opening_boxes
+            .iter()
+            .map(|(low, high)| {
+                let [a, b] = [*low, *high].map(|corner| self.frame.project(corner));
+                [
+                    [a[0].min(b[0]), a[1].min(b[1])],
+                    [a[0].max(b[0]), a[1].max(b[1])],
+                ]
+            })
+            .collect::<Vec<_>>();
+        self.chains = dimension_chains::Side::ALL
+            .into_iter()
+            .filter_map(|side| {
+                dimension_chains::side_chains(&walls, &rects, side).map(|chains| PlanChains {
+                    side,
+                    chains: chains.drawn(),
+                })
+            })
+            .collect();
+    }
+
     /// Marks the windows and doors standing at `points` in this view.
     fn mark_openings(&mut self, frame: &ViewFrame, points: &[(String, Point)]) {
         self.marks = points
@@ -671,7 +752,8 @@ fn draw_view(
     let mut sorted: Vec<(f64, Item)> = Vec::new();
     let mut cuts = Vec::new();
     let mut threads = ThreadMarks::default();
-    for (solid, solid_edges) in solids.iter().zip(edges) {
+    let mut cut_solids = Vec::new();
+    for (index, (solid, solid_edges)) in solids.iter().zip(edges).enumerate() {
         for thread in &solid.threads {
             threads.add(&frame, thread);
         }
@@ -738,6 +820,7 @@ fn draw_view(
         let loops = cut_loops(&frame, solid);
         if !loops.is_empty() {
             cuts.push((loops, solid.color, solid.hatch.clone()));
+            cut_solids.push(index);
         }
     }
     sorted.extend(threads.sorted);
@@ -762,6 +845,8 @@ fn draw_view(
         frame,
         items: sorted.into_iter().map(|(_, item)| item).collect(),
         cuts,
+        cut_solids,
+        chains: Vec::new(),
         on_cut: threads.on_cut,
         min,
         max,
@@ -770,6 +855,7 @@ fn draw_view(
         underlay: Vec::new(),
         images: Vec::new(),
         marks: Vec::new(),
+        opening_sizes: Vec::new(),
         levels: Vec::new(),
         floor_level: None,
         scale_bar: None,
@@ -953,8 +1039,9 @@ fn fits(SheetViews { views, rows }: &SheetViews, format: SheetFormat, scale: u32
 fn rows_fit(views: &[DrawnView], rows: &[Vec<usize>], format: SheetFormat, scale: u32) -> bool {
     let [[left, top], [right, bottom]] = drawing_area(format);
     let scale = f64::from(scale);
-    let size =
-        |index: &usize, axis: usize| extent(&views[*index])[axis] / scale + 2.0 * VIEW_PAD_MM;
+    let size = |index: &usize, axis: usize| {
+        extent(&views[*index])[axis] / scale + 2.0 * views[*index].pad_mm()
+    };
     let widths_fit = rows
         .iter()
         .all(|row| row.iter().map(|index| size(index, 0)).sum::<f64>() <= right - left);
@@ -962,11 +1049,11 @@ fn rows_fit(views: &[DrawnView], rows: &[Vec<usize>], format: SheetFormat, scale
         .iter()
         .map(|row| row.iter().map(|index| size(index, 1)).fold(0.0, f64::max))
         .sum::<f64>();
-    let spare_below = if rows.is_empty() {
-        0.0
-    } else {
-        1.5 * VIEW_PAD_MM - BELOW_VIEW_MM
-    };
+    let spare_below = rows.last().map_or(0.0, |row| {
+        row.iter()
+            .map(|index| views[*index].spare_below_mm())
+            .fold(f64::INFINITY, f64::min)
+    });
     widths_fit && height - spare_below <= bottom - top - TITLE_BLOCK_MM[1]
 }
 

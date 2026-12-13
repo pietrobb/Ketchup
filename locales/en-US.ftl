@@ -2536,6 +2536,7 @@ drawings-sheet-openings = Windows and doors
 drawings-openings-mark = Mark
 drawings-openings-designation = Designation
 drawings-openings-count = Count
+drawings-openings-sill = sill
 drawings-mark-window = W{ $number }
 drawings-mark-door = D{ $number }
 drawings-sheet-shop = Shop drawing { $name }

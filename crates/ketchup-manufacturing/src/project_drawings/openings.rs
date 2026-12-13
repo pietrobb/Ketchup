@@ -11,6 +11,9 @@ use serde::Serialize;
 
 const MARK_TEXT_MM: f64 = 3.5;
 const MARK_PAD_MM: f64 = 1.0;
+const SIZE_TEXT_MM: f64 = 2.5;
+/// The line pitch of the size lines, in their text heights.
+const SIZE_LEADING: f64 = 1.3;
 
 /// One window or door: the mark the plans and the schedule show it by, the
 /// designation it is bought by and the names of the solids it is made of.
@@ -29,6 +32,8 @@ pub struct OpeningSchedule {
     pub title: String,
     /// Captions of the mark, designation and count columns.
     pub columns: [String; 3],
+    /// What a plan writes before an opening's sill height ("parapet").
+    pub sill: String,
 }
 
 /// One row of the schedule: the openings of one mark.
@@ -80,30 +85,45 @@ pub(super) fn opening_points(
     openings
         .iter()
         .filter_map(|opening| {
-            let mut min = [f64::INFINITY; 3];
-            let mut max = [f64::NEG_INFINITY; 3];
-            for point in solids
-                .iter()
-                .filter(|solid| opening.parts.contains(&solid.name))
-                .flat_map(|solid| solid.triangles.iter().flatten())
-            {
-                for axis in 0..3 {
-                    min[axis] = min[axis].min(point[axis]);
-                    max[axis] = max[axis].max(point[axis]);
-                }
-            }
-            min[0].is_finite().then(|| {
-                (
-                    opening.mark.clone(),
-                    [
-                        f64::midpoint(min[0], max[0]),
-                        f64::midpoint(min[1], max[1]),
-                        min[2],
-                    ],
-                )
-            })
+            let (min, max) = opening_box(opening, solids)?;
+            Some((
+                opening.mark.clone(),
+                [
+                    f64::midpoint(min[0], max[0]),
+                    f64::midpoint(min[1], max[1]),
+                    min[2],
+                ],
+            ))
         })
         .collect()
+}
+
+/// The lowest and the highest corner of each opening's solids; an opening none
+/// of whose solids is drawn has none.
+pub(super) fn opening_boxes(
+    openings: &[DrawingOpening],
+    solids: &[DrawingSolid],
+) -> Vec<(Point, Point)> {
+    openings
+        .iter()
+        .filter_map(|opening| opening_box(opening, solids))
+        .collect()
+}
+
+fn opening_box(opening: &DrawingOpening, solids: &[DrawingSolid]) -> Option<(Point, Point)> {
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for point in solids
+        .iter()
+        .filter(|solid| opening.parts.contains(&solid.name))
+        .flat_map(|solid| solid.triangles.iter().flatten())
+    {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(point[axis]);
+            max[axis] = max[axis].max(point[axis]);
+        }
+    }
+    min[0].is_finite().then_some((min, max))
 }
 
 /// The mark `text` boxed and centred at `at` (page mm); `painted` lays a white
@@ -129,6 +149,34 @@ pub(super) fn draw_mark(page: &mut Page, at: [f64; 2], text: &str, painted: bool
         MARK_TEXT_MM,
         Anchor::Middle,
     );
+}
+
+/// What a plan writes under an opening's mark, from the lowest and highest
+/// corner of its solids: its width (the longer of its plan extents) over its
+/// height as "1200/1500", then its sill above the storey's `floor` after the
+/// caption `sill` when it stands above the floor, as a door does not.
+pub(super) fn size_lines((low, high): (Point, Point), floor: f64, sill: &str) -> Vec<String> {
+    let width = (high[0] - low[0]).max(high[1] - low[1]);
+    let mut lines = vec![format!(
+        "{}/{}",
+        super::whole_mm(width),
+        super::whole_mm(high[2] - low[2])
+    )];
+    let above = low[2] - floor;
+    let written = super::whole_mm(above);
+    if above > 0.0 && written != "0" {
+        lines.push(format!("{sill} {written}"));
+    }
+    lines
+}
+
+/// Writes `lines` centred under the mark boxed at `at` (page mm).
+pub(super) fn draw_size(page: &mut Page, at: [f64; 2], lines: &[String]) {
+    let mut baseline = at[1] + MARK_TEXT_MM / 2.0 + MARK_PAD_MM;
+    for line in lines {
+        baseline += SIZE_TEXT_MM * SIZE_LEADING;
+        page.text([at[0], baseline], line, SIZE_TEXT_MM, Anchor::Middle);
+    }
 }
 
 fn cells(rows: &[ScheduleRow]) -> Vec<Vec<String>> {

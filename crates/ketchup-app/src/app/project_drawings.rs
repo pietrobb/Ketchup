@@ -1922,6 +1922,7 @@ impl KetchupApp {
             title: catalog.text("drawings-sheet-openings"),
             columns: ["mark", "designation", "count"]
                 .map(|column| catalog.text(&format!("drawings-openings-{column}"))),
+            sill: catalog.text("drawings-openings-sill"),
         };
         let Some(evaluated) = evaluated else {
             return schedule;
