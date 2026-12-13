@@ -55,6 +55,7 @@ fn export(path: &Path) -> Request {
         pen_table: None,
         title_free_fields: Default::default(),
         title_block_template: None,
+        rooms: None,
     })
 }
 

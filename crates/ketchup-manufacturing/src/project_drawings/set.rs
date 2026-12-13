@@ -111,6 +111,9 @@ pub struct DrawingSetOptions {
     /// like the annotations, by their lowest point), and their schedule is
     /// the last sheet.
     pub openings: OpeningSchedule,
+    /// The named rooms: each plan measures and labels those of its storey
+    /// (parted like the annotations, by the height of their point).
+    pub rooms: Vec<super::Room>,
     /// A sheet per shop drawing, after the elevations, each at its own scale.
     pub shop: ShopDrawings,
     /// The cutting plans, after the shop drawings: each on as many sheets as
@@ -751,6 +754,9 @@ pub fn drawing_set_until(
                     .iter()
                     .map(|point| point.map(|value| (value * 10.0).round() / 10.0))
                     .collect(),
+                rooms: view.named_rooms.measured.clone(),
+                rooms_not_measured: view.named_rooms.not_measured.clone(),
+                unnamed_spaces: view.named_rooms.unnamed.clone(),
             })
             .collect();
         let mut annotations = AnnotationCounts::default();
@@ -969,7 +975,12 @@ fn plan_sheets(
             })
             .collect();
         let boxes = shown.iter().map(|(_, bounds)| **bounds).collect::<Vec<_>>();
-        drawn.chain_dimensions(solids, &options.openings.openings, &boxes, &corners);
+        let rooms = options
+            .rooms
+            .iter()
+            .filter(|room| (below..above).contains(&room.at()[2]))
+            .collect::<Vec<_>>();
+        drawn.chain_dimensions(solids, &options.openings.openings, &boxes, &corners, &rooms);
         drawn.north = north_arrow(&frame, options);
         drawn.scale_bar = Some(options.decimal_separator);
         drawn.floor_level = plan
@@ -1326,6 +1337,9 @@ fn shop_sheet(
         dimension_chains: Vec::new(),
         room_dimensions: Vec::new(),
         rooms_not_dimensioned: Vec::new(),
+        rooms: Vec::new(),
+        rooms_not_measured: Vec::new(),
+        unnamed_spaces: Vec::new(),
     };
     let views = std::iter::once(summary(&shop.title, &shop.view))
         .chain(

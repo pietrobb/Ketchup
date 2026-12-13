@@ -2232,6 +2232,7 @@ impl KetchupApp {
                 // Filled where the set is drawn, decoded for a PDF.
                 images: Vec::new(),
                 openings,
+                rooms: settings.rooms,
                 shop,
                 cutting,
                 decimal_separator,

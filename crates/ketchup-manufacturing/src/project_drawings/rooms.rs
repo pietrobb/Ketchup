@@ -1,0 +1,474 @@
+//! The rooms of a plan (permit roadmap WP-1.5): each a space the plan's cut walls
+//! close, named by the designer with a point inside it, a number and a name, its
+//! floor finish, clear height and free fields. Nothing is assumed of what a room
+//! is: a living room, a shaft and a garage are found alike, as the face of the
+//! plan's cut outlines (walls, and windows and doors by their plan outline, which
+//! close a room like its wall) the point lies in.
+//!
+//! Its area and perimeter are those of that face, to the finished inner face of
+//! whatever the plan cuts round it; a column standing in it is a hole. A room
+//! whose point lies in a wall, in a space open to the outside, or in a space
+//! another room names already is named as not measured, never left out unsaid,
+//! and each space the walls close that no room names is named with its area.
+
+use super::DIMENSION_TEXT_MM;
+use super::floor_level::inside;
+use ketchup_model::annotation::DecimalMark;
+use ketchup_model::sheet_pdf::{Anchor, Page};
+use ketchup_model::underlay::regions::{DEFAULT_JOIN_MM, Region, RegionError, find_regions};
+use serde::{Deserialize, Serialize, Serializer};
+use std::collections::BTreeMap;
+
+/// How far inside a face, from the middle of one of its sides, the point that
+/// tells air from material is taken, view millimetres: a sampling step finer
+/// than [`DEFAULT_JOIN_MM`] (not a tolerance: a sampling step).
+const INSIDE_MM: f64 = 0.1;
+/// The least area of a space the walls close that is reported unnamed, square
+/// view millimetres: a smaller one is a cavity in a wall (not a tolerance: the
+/// floor of the narrowest room, 300 mm by 300 mm).
+const SMALLEST_SPACE_MM2: f64 = 90_000.0;
+/// The height of a room's number on paper; its other lines are as high as a
+/// dimension's text.
+const NUMBER_TEXT_MM: f64 = 3.5;
+/// The pitch of a label's lines, in their heights.
+const LEADING: f64 = 1.6;
+
+/// A room as the designer names it.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Room {
+    /// A point in the room, whole world millimetres: the plan of the storey its
+    /// height lies in measures the space around its x and y.
+    pub at_mm: [i32; 3],
+    pub number: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub floor_finish: String,
+    /// The clear height, floor to ceiling, whole millimetres.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_height_mm: Option<u32>,
+    /// Further values by their captions, such as the room's use class.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fields: BTreeMap<String, String>,
+}
+
+impl Room {
+    /// [`Self::at_mm`] in world millimetres.
+    #[must_use]
+    pub fn at(&self) -> [f64; 3] {
+        self.at_mm.map(f64::from)
+    }
+}
+
+/// A room as a plan measures it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MeasuredRoom {
+    pub number: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub floor_finish: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clear_height_mm: Option<u32>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub fields: BTreeMap<String, String>,
+    /// Square metres to the hundredth.
+    pub area_m2: f64,
+    /// Metres to the hundredth, round its holes too.
+    pub perimeter_m: f64,
+    /// Where its label stands, view millimetres.
+    #[serde(skip)]
+    pub at: [f64; 2],
+}
+
+/// Why a room is not measured.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "reason")]
+pub enum NotMeasured {
+    /// Its point lies in what the plan cuts: a wall, a window or a door.
+    InWall { number: String },
+    /// Its point lies in no space the plan's walls close: outside, or in a
+    /// space a gap in the walls opens to the outside.
+    NotEnclosed { number: String },
+    /// Its point lies in the space room `by` names already.
+    SpaceNamedBy { number: String, by: String },
+    /// The plan cuts more outlines than the search for its spaces takes, `why`.
+    PlanNotSearched {
+        number: String,
+        #[serde(serialize_with = "written")]
+        why: RegionError,
+    },
+}
+
+/// `error` as its message.
+fn written<S: Serializer>(error: &RegionError, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(error)
+}
+
+/// A space the walls close that no room names.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct UnnamedSpace {
+    /// A point inside it, view millimetres to the tenth.
+    pub at: [f64; 2],
+    /// Square metres to the hundredth.
+    pub area_m2: f64,
+}
+
+/// What a plan reads of its named rooms.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct PlanRooms {
+    pub measured: Vec<MeasuredRoom>,
+    pub not_measured: Vec<NotMeasured>,
+    pub unnamed: Vec<UnnamedSpace>,
+}
+
+/// The rooms `rooms` (each with its point in view millimetres) in the spaces
+/// the cut `walls` and the plan outlines of `openings` (closed loops, view mm)
+/// close, in their order. A plan of a storey no room is named on reads nothing,
+/// as its spaces would all be unnamed.
+pub(super) fn plan_rooms(
+    walls: &[Vec<[f64; 2]>],
+    openings: &[Vec<[f64; 2]>],
+    rooms: &[(&Room, [f64; 2])],
+) -> PlanRooms {
+    let mut plan = PlanRooms::default();
+    if rooms.is_empty() {
+        return plan;
+    }
+    let solid = walls.iter().chain(openings).collect::<Vec<_>>();
+    let in_material = |point: [f64; 2]| solid.iter().any(|points| inside(points, point));
+    let segments = solid
+        .iter()
+        .flat_map(|points| {
+            points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .map(|(a, b)| [*a, *b])
+        })
+        .collect::<Vec<_>>();
+    // Ends and crossings of the cut outlines as close as an underlay's are one point.
+    let spaces = match find_regions(&segments, DEFAULT_JOIN_MM) {
+        Ok(spaces) => spaces,
+        Err(error) => {
+            plan.not_measured = rooms
+                .iter()
+                .map(|(room, _)| NotMeasured::PlanNotSearched {
+                    number: room.number.clone(),
+                    why: error,
+                })
+                .collect();
+            return plan;
+        }
+    };
+    let spaces = spaces
+        .into_iter()
+        .filter(|region| inner_point(region).is_some_and(|point| !in_material(point)))
+        .collect::<Vec<_>>();
+    let mut named_by: Vec<Option<&str>> = vec![None; spaces.len()];
+    for (room, at) in rooms {
+        let number = room.number.clone();
+        if in_material(*at) {
+            plan.not_measured.push(NotMeasured::InWall { number });
+            continue;
+        }
+        let Some(index) = spaces.iter().position(|space| space.contains(*at)) else {
+            plan.not_measured.push(NotMeasured::NotEnclosed { number });
+            continue;
+        };
+        if let Some(by) = named_by[index] {
+            plan.not_measured.push(NotMeasured::SpaceNamedBy {
+                number,
+                by: by.to_owned(),
+            });
+            continue;
+        }
+        named_by[index] = Some(&room.number);
+        let space = &spaces[index];
+        plan.measured.push(MeasuredRoom {
+            number,
+            name: room.name.clone(),
+            floor_finish: room.floor_finish.clone(),
+            clear_height_mm: room.clear_height_mm,
+            fields: room.fields.clone(),
+            area_m2: square_metres(space.area_mm2),
+            perimeter_m: metres(perimeter(space)),
+            at: *at,
+        });
+    }
+    plan.unnamed = spaces
+        .iter()
+        .zip(&named_by)
+        .filter(|(space, named)| named.is_none() && space.area_mm2 >= SMALLEST_SPACE_MM2)
+        .filter_map(|(space, _)| {
+            inner_point(space).map(|at| UnnamedSpace {
+                at: at.map(|value| (value * 10.0).round() / 10.0),
+                area_m2: square_metres(space.area_mm2),
+            })
+        })
+        .collect();
+    plan
+}
+
+/// Square millimetres as square metres to the hundredth, rounded from the
+/// millimetres themselves: 7 695 000 mm² is 7.70 m², not 7.69.
+fn square_metres(mm2: f64) -> f64 {
+    (mm2 / 1e4).round() / 100.0
+}
+
+/// Millimetres as metres to the hundredth.
+fn metres(mm: f64) -> f64 {
+    (mm / 10.0).round() / 100.0
+}
+
+/// The length round `region`'s outline and its holes.
+fn perimeter(region: &Region) -> f64 {
+    std::iter::once(&region.outline)
+        .chain(&region.holes)
+        .flat_map(|ring| {
+            ring.iter()
+                .zip(ring.iter().cycle().skip(1))
+                .map(|(a, b)| (b[0] - a[0]).hypot(b[1] - a[1]))
+        })
+        .sum()
+}
+
+/// A point just inside `region`, off the middle of one of its outline's sides,
+/// the longest first; none when every such point falls in a hole.
+fn inner_point(region: &Region) -> Option<[f64; 2]> {
+    let ring = &region.outline;
+    let mut sides = ring
+        .iter()
+        .zip(ring.iter().cycle().skip(1))
+        .map(|(a, b)| (*a, *b, (b[0] - a[0]).hypot(b[1] - a[1])))
+        .filter(|(.., length)| *length > 2.0 * INSIDE_MM)
+        .collect::<Vec<_>>();
+    sides.sort_by(|a, b| b.2.total_cmp(&a.2));
+    // The outline runs counter-clockwise: its inside is on each side's left.
+    sides
+        .into_iter()
+        .map(|(a, b, length)| {
+            let left = [-(b[1] - a[1]) / length, (b[0] - a[0]) / length];
+            [
+                (a[0] + b[0]) / 2.0 + left[0] * INSIDE_MM,
+                (a[1] + b[1]) / 2.0 + left[1] * INSIDE_MM,
+            ]
+        })
+        .find(|point| region.contains(*point))
+}
+
+/// A room's area as its label and the table write it: "24,50 m²".
+pub(super) fn area_text(area_m2: f64, separator: DecimalMark) -> String {
+    format!("{} m²", separator.written(&format!("{area_m2:.2}")))
+}
+
+/// Writes each measured room's label centred on its point (`at` gives page
+/// millimetres): its number, larger, then its name, its area and its floor
+/// finish when it has one.
+pub(super) fn draw_room_labels(
+    page: &mut Page,
+    rooms: &[MeasuredRoom],
+    at: impl Fn([f64; 2]) -> [f64; 2],
+    separator: DecimalMark,
+) {
+    for room in rooms {
+        let mut lines = vec![room.name.clone(), area_text(room.area_m2, separator)];
+        if !room.floor_finish.trim().is_empty() {
+            lines.push(room.floor_finish.clone());
+        }
+        lines.retain(|line| !line.trim().is_empty());
+        let pitch = DIMENSION_TEXT_MM * LEADING;
+        let height = NUMBER_TEXT_MM + pitch * count(lines.len());
+        let [x, y] = at(room.at);
+        let mut baseline = y - height / 2.0 + NUMBER_TEXT_MM;
+        page.text([x, baseline], &room.number, NUMBER_TEXT_MM, Anchor::Middle);
+        for line in &lines {
+            baseline += pitch;
+            page.text([x, baseline], line, DIMENSION_TEXT_MM, Anchor::Middle);
+        }
+    }
+}
+
+/// A label's few lines as a number of lines.
+fn count(lines: usize) -> f64 {
+    f64::from(u32::try_from(lines).unwrap_or(u32::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Loops = Vec<Vec<[f64; 2]>>;
+
+    fn rect([x0, y0]: [f64; 2], [x1, y1]: [f64; 2]) -> Vec<[f64; 2]> {
+        vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+    }
+
+    /// Two rooms, 3000 by 3400 and 2300 by 3400 clear, 300 mm outer walls and a
+    /// 100 mm partition with a door 900 mm wide; the door's leaf is the
+    /// opening, its outline across the partition.
+    fn house() -> (Loops, Loops) {
+        let walls = vec![
+            rect([0.0, 0.0], [6000.0, 300.0]),
+            rect([0.0, 3700.0], [6000.0, 4000.0]),
+            rect([0.0, 300.0], [300.0, 3700.0]),
+            rect([5700.0, 300.0], [6000.0, 3700.0]),
+            rect([3300.0, 300.0], [3400.0, 1500.0]),
+            rect([3300.0, 2400.0], [3400.0, 3700.0]),
+        ];
+        let openings = vec![rect([3300.0, 1500.0], [3400.0, 2400.0])];
+        (walls, openings)
+    }
+
+    fn room(number: &str, name: &str) -> Room {
+        Room {
+            number: number.to_owned(),
+            name: name.to_owned(),
+            ..Room::default()
+        }
+    }
+
+    #[test]
+    fn each_named_room_measures_its_space_to_the_wall_faces_and_the_door_closes_it() {
+        let (walls, openings) = house();
+        let (living, kitchen) = (room("1.01", "Living room"), room("1.02", "Kitchen"));
+        let plan = plan_rooms(
+            &walls,
+            &openings,
+            &[(&living, [1000.0, 1000.0]), (&kitchen, [4500.0, 2000.0])],
+        );
+        let measured = plan
+            .measured
+            .iter()
+            .map(|room| (room.number.as_str(), room.area_m2, room.perimeter_m))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            measured,
+            [("1.01", 10.2, 12.8), ("1.02", 7.82, 11.4)],
+            "{plan:?}"
+        );
+        assert!(
+            plan.not_measured.is_empty() && plan.unnamed.is_empty(),
+            "{plan:?}"
+        );
+    }
+
+    #[test]
+    fn a_column_in_a_room_is_a_hole_of_its_floor() {
+        let (mut walls, openings) = house();
+        walls.push(rect([1000.0, 1000.0], [1300.0, 1300.0]));
+        let living = room("1.01", "Living room");
+        let plan = plan_rooms(&walls, &openings, &[(&living, [600.0, 600.0])]);
+        assert_eq!(plan.measured[0].area_m2, 10.11, "{plan:?}");
+        assert_eq!(plan.measured[0].perimeter_m, 14.0, "{plan:?}");
+    }
+
+    #[test]
+    fn a_room_in_a_wall_outside_or_in_a_named_space_is_named_not_measured() {
+        let (walls, openings) = house();
+        let rooms = [
+            room("1.01", "Living room"),
+            room("1.02", "Wall"),
+            room("1.03", "Garden"),
+            room("1.04", "Sofa corner"),
+        ];
+        let at = [
+            [1000.0, 1000.0],
+            [150.0, 1000.0],
+            [-2000.0, 1000.0],
+            [2000.0, 3000.0],
+        ];
+        let named = rooms.iter().zip(at).collect::<Vec<_>>();
+        let plan = plan_rooms(&walls, &openings, &named);
+        assert_eq!(plan.measured.len(), 1);
+        assert_eq!(
+            plan.not_measured,
+            [
+                NotMeasured::InWall {
+                    number: "1.02".to_owned()
+                },
+                NotMeasured::NotEnclosed {
+                    number: "1.03".to_owned()
+                },
+                NotMeasured::SpaceNamedBy {
+                    number: "1.04".to_owned(),
+                    by: "1.01".to_owned()
+                },
+            ]
+        );
+        // The kitchen no room names is named with its area.
+        assert_eq!(plan.unnamed.len(), 1, "{plan:?}");
+        assert_eq!(plan.unnamed[0].area_m2, 7.82);
+        assert!(plan.unnamed[0].at[0] > 3400.0 && plan.unnamed[0].at[0] < 5700.0);
+    }
+
+    #[test]
+    fn a_gap_in_the_walls_opens_a_room_to_the_outside() {
+        let (mut walls, openings) = house();
+        walls.remove(2);
+        walls.push(rect([0.0, 300.0], [300.0, 1500.0]));
+        walls.push(rect([0.0, 2400.0], [300.0, 3700.0]));
+        let living = room("1.01", "Living room");
+        let plan = plan_rooms(&walls, &openings, &[(&living, [1000.0, 1000.0])]);
+        assert_eq!(
+            plan.not_measured,
+            [NotMeasured::NotEnclosed {
+                number: "1.01".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_turned_room_measures_the_same() {
+        let (walls, openings) = house();
+        let angle = 30_f64.to_radians();
+        let turn = |loops: &Loops| -> Loops {
+            loops
+                .iter()
+                .map(|points| {
+                    points
+                        .iter()
+                        .map(|[x, y]| {
+                            [
+                                x * angle.cos() - y * angle.sin(),
+                                x * angle.sin() + y * angle.cos(),
+                            ]
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+        let [x, y] = [4500.0, 2000.0];
+        let at = [
+            x * angle.cos() - y * angle.sin(),
+            x * angle.sin() + y * angle.cos(),
+        ];
+        let kitchen = room("1.02", "Kitchen");
+        let plan = plan_rooms(&turn(&walls), &turn(&openings), &[(&kitchen, at)]);
+        assert_eq!(
+            (plan.measured[0].area_m2, plan.measured[0].perimeter_m),
+            (7.82, 11.4)
+        );
+    }
+
+    #[test]
+    fn a_label_writes_the_number_name_area_and_finish_centred_on_its_point() {
+        let mut page = Page {
+            size_mm: [420.0, 297.0],
+            marks: Vec::new(),
+        };
+        let rooms = [MeasuredRoom {
+            number: "1.01".to_owned(),
+            name: "Obývacia izba".to_owned(),
+            floor_finish: "dlažba".to_owned(),
+            clear_height_mm: Some(2600),
+            fields: BTreeMap::new(),
+            area_m2: 24.5,
+            perimeter_m: 20.0,
+            at: [100.0, 100.0],
+        }];
+        draw_room_labels(&mut page, &rooms, |point| point, DecimalMark::Comma);
+        assert_eq!(
+            page.texts().collect::<Vec<_>>(),
+            ["1.01", "Obývacia izba", "24,50 m²", "dlažba"]
+        );
+        assert!(page.printed_as_question_mark().is_empty());
+    }
+}

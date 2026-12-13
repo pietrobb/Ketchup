@@ -37,6 +37,7 @@ mod levels;
 mod openings;
 mod plan_overlap;
 mod room_dimensions;
+mod rooms;
 mod scale_bar;
 mod section_marks;
 mod set;
@@ -56,6 +57,7 @@ pub use dimension_chains::{PlanChains, Side as PlanSide};
 use ketchup_model::annotation::Annotation;
 pub use openings::{DrawingOpening, OpeningSchedule, ScheduleRow};
 pub use room_dimensions::RoomDimension;
+pub use rooms::{MeasuredRoom, NotMeasured, Room, UnnamedSpace};
 pub use set::{
     DrawingSet, DrawingSetOptions, PlanSheet, SetSheet, SheetKind, SheetLabel, SheetTitles,
     drawing_set, drawing_set_until,
@@ -174,6 +176,15 @@ pub struct ViewSummary {
     /// dimension measures, as no two of its walls face one another.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rooms_not_dimensioned: Vec<[f64; 2]>,
+    /// The named rooms a plan measures and labels, in the order they are named.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rooms: Vec<MeasuredRoom>,
+    /// The named rooms of a plan's storey it cannot measure, and why.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rooms_not_measured: Vec<NotMeasured>,
+    /// The spaces a plan's walls close that no room names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unnamed_spaces: Vec<UnnamedSpace>,
 }
 
 /// Why no sheet could be drawn.
@@ -572,6 +583,8 @@ struct DrawnView {
     chains: Vec<PlanChains>,
     /// The clear dimensions a plan draws inside its rooms, and those it cannot.
     rooms: room_dimensions::Rooms,
+    /// The named rooms a plan measures and labels.
+    named_rooms: rooms::PlanRooms,
     /// Thread lines on the cut, drawn over its fill.
     on_cut: Vec<Item>,
     /// What the view draws, annotations included.
@@ -696,13 +709,15 @@ impl DrawnView {
     /// dimensions of its rooms from the walls it cuts, all but the solids of
     /// `openings`, the openings' plan extents `opening_boxes` (lowest and
     /// highest corner, world) and the corners of their solids `opening_corners`
-    /// (world), whose outline in the plan closes a room.
+    /// (world), whose outline in the plan closes a room; and measures and labels
+    /// the named `rooms` of its storey in the spaces those close.
     fn chain_dimensions(
         &mut self,
         solids: &[DrawingSolid],
         openings: &[openings::DrawingOpening],
         opening_boxes: &[(Point, Point)],
         opening_corners: &[&[Point]],
+        rooms: &[&rooms::Room],
     ) {
         let walls = self
             .cuts
@@ -746,6 +761,11 @@ impl DrawnView {
             })
             .collect::<Vec<_>>();
         self.rooms = room_dimensions::room_dimensions(&walls, &outlines);
+        let named = rooms
+            .iter()
+            .map(|room| (*room, self.frame.project(room.at())))
+            .collect::<Vec<_>>();
+        self.named_rooms = rooms::plan_rooms(&walls, &outlines, &named);
     }
 
     /// Marks the windows and doors standing at `points` in this view.
@@ -875,6 +895,7 @@ fn draw_view(
         cut_solids,
         chains: Vec::new(),
         rooms: room_dimensions::Rooms::default(),
+        named_rooms: rooms::PlanRooms::default(),
         on_cut: threads.on_cut,
         min,
         max,

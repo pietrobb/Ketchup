@@ -110,7 +110,7 @@ fn free_place(cuts: &[Vec<[f64; 2]>], extent: [[f64; 2]; 2], size: [f64; 2]) -> 
 }
 
 /// Whether `point` is inside the closed `polygon` (even-odd).
-fn inside(polygon: &[[f64; 2]], point: [f64; 2]) -> bool {
+pub(super) fn inside(polygon: &[[f64; 2]], point: [f64; 2]) -> bool {
     let mut inside = false;
     for (a, b) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
         if (a[1] > point[1]) != (b[1] > point[1]) {

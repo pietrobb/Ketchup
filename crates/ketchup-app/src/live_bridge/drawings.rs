@@ -19,7 +19,7 @@ use crate::app::project_drawings::{
 use crate::app::underlay_export::PublishGate;
 use crate::export_bundle::ExportTransactionError;
 use ketchup_manufacturing::dxf_annotations::MAX_PLAN_SCALE;
-use ketchup_manufacturing::project_drawings::{DrawingSet, SheetLabel, StoreyTableProblem};
+use ketchup_manufacturing::project_drawings::{DrawingSet, Room, SheetLabel, StoreyTableProblem};
 use ketchup_manufacturing::revision_table::SheetRevision;
 use ketchup_manufacturing::title_block::{
     SheetFormat, SheetLanguage, SheetSettings, StoreyLevels, TitleBlockTemplate, TitleField,
@@ -105,7 +105,7 @@ pub struct ExportDrawingsRequest {
     /// The user's pen table (`ketchup.drawing-pens.v1`) laid over the standard one, for
     /// this export alone: the pens and roles it names change, the rest stay.
     #[serde(default)]
-    pub pen_table: Option<Value>,
+    pub pen_table: Option<Box<Value>>,
     /// The values of the title block template's free fields by their keys, kept in the
     /// document; an empty value empties its cell (permit roadmap WP-1.8).
     #[serde(default)]
@@ -115,6 +115,11 @@ pub struct ExportDrawingsRequest {
     /// export; the string `standard` goes back to the library's.
     #[serde(default)]
     pub title_block_template: Option<Box<Value>>,
+    /// The named rooms (permit roadmap WP-1.5), kept in the document in place of
+    /// its own: each a point inside it and its number, name, floor finish,
+    /// clear height and free fields; absent keeps the document's.
+    #[serde(default)]
+    pub rooms: Option<Vec<Room>>,
 }
 
 fn sheet_format(name: &str) -> Result<Option<SheetFormat>, &'static str> {
@@ -176,6 +181,7 @@ impl LiveBridge {
             pen_table,
             title_free_fields,
             title_block_template,
+            rooms,
         }) = request
         else {
             return Err(failure(
@@ -203,10 +209,11 @@ impl LiveBridge {
             || pen_table.is_some()
             || !title_free_fields.is_empty()
             || title_block_template.is_some()
+            || rooms.is_some()
         {
             return Err(failure(
                 "invalid_params",
-                "format, title_block, title_free_fields, title_block_template, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
+                "format, title_block, title_free_fields, title_block_template, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table, rooms and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
                 json!({"sheet_id": id}),
             ));
         }
@@ -737,6 +744,35 @@ fn sheet_labels(
     labels
 }
 
+/// The most rooms a document names.
+const MOST_ROOMS: usize = 5000;
+
+/// The index of the first of the named `rooms` a plan cannot label, and why.
+fn room_problem(rooms: &[Room]) -> Option<(usize, &'static str)> {
+    if rooms.len() > MOST_ROOMS {
+        return Some((MOST_ROOMS, "a document names at most 5000 rooms."));
+    }
+    let mut numbers = std::collections::BTreeSet::new();
+    rooms.iter().enumerate().find_map(|(index, room)| {
+        let mut texts = [&room.number, &room.name, &room.floor_finish]
+            .into_iter()
+            .chain(room.fields.keys())
+            .chain(room.fields.values());
+        let problem = if room.number.trim().is_empty() {
+            Some("a room is labelled by its number, which is empty.")
+        } else if texts.any(|text| text.chars().any(char::is_control)) {
+            Some(
+                "a room's number, name, floor finish and fields are one line each, without a line break, tab or other control character.",
+            )
+        } else if !numbers.insert(room.number.trim()) {
+            Some("another room has the same number.")
+        } else {
+            None
+        };
+        problem.map(|problem| (index, problem))
+    })
+}
+
 /// The table of storeys as an answer names it, and where its storeys came from.
 fn storeys_answer(settings: &SheetSettings) -> Value {
     if settings.storeys.is_empty() {
@@ -776,6 +812,7 @@ pub(super) fn start_export(
         pen_table,
         title_free_fields,
         title_block_template,
+        rooms,
     }) = request
     else {
         return Err("invalid_request");
@@ -797,13 +834,17 @@ pub(super) fn start_export(
         plan_only,
         scale: drawing_scale.map(sheet_scale).transpose()?,
         labels: sheet_labels(sheet_numbers, sheet_titles, sheet_view_titles),
-        pens: pen_table.as_ref().map(pens).transpose().map_err(|error| {
-            record_rejection(
-                &rejected("invalid_params").caused_by(error),
-                json!({"field": "pen_table"}),
-            );
-            "invalid_params"
-        })?,
+        pens: pen_table
+            .as_deref()
+            .map(pens)
+            .transpose()
+            .map_err(|error| {
+                record_rejection(
+                    &rejected("invalid_params").caused_by(error),
+                    json!({"field": "pen_table"}),
+                );
+                "invalid_params"
+            })?,
     };
     // Kept in the document: "standard" goes back to the library's layout.
     let title_template = match title_block_template.as_deref() {
@@ -892,6 +933,13 @@ pub(super) fn start_export(
             })
         })
         .transpose()?;
+    if let Some((index, problem)) = rooms.as_deref().and_then(room_problem) {
+        return Err(failure(
+            "invalid_params",
+            format!("rooms[{index}]: {problem}"),
+            json!({"field": "rooms", "index": index}),
+        ));
+    }
     if app.exact.task.is_some() {
         return Err(failure(
             "drawings_unavailable",
@@ -977,6 +1025,9 @@ pub(super) fn start_export(
     }
     if let Some(revisions) = revisions {
         settings.revisions = revisions;
+    }
+    if let Some(rooms) = rooms {
+        settings.rooms = rooms;
     }
     settings.title_block.extend(title_block);
     let replaces_template = title_template.is_some();
@@ -1334,9 +1385,46 @@ mod tests {
                 pen_table: None,
                 title_free_fields: BTreeMap::new(),
                 title_block_template: None,
+                rooms: None,
             }),
             false,
         )
+    }
+
+    /// Permit roadmap WP-1.5: a room a plan could not label is refused by its
+    /// index before anything is kept.
+    #[test]
+    fn a_room_without_a_number_with_a_line_break_or_a_taken_number_is_refused() {
+        let room = |number: &str, name: &str| Room {
+            at_mm: [1000, 1000, 100],
+            number: number.to_owned(),
+            name: name.to_owned(),
+            ..Room::default()
+        };
+        assert_eq!(
+            room_problem(&[room("1.01", "Hala"), room("1.02", "Kuchyňa")]),
+            None
+        );
+        assert_eq!(
+            room_problem(&[room("1.01", "Hala"), room(" ", "Sklad")]).map(|p| p.0),
+            Some(1)
+        );
+        assert_eq!(
+            room_problem(&[room("1.01", "Obývacia\nizba")]).map(|p| p.0),
+            Some(0)
+        );
+        assert_eq!(
+            room_problem(&[
+                room("1.01", "Hala"),
+                room("1.02", "WC"),
+                room(" 1.01", "Sklad")
+            ])
+            .map(|p| p.0),
+            Some(2)
+        );
+        let mut fields = room("1.01", "Hala");
+        fields.fields.insert("trieda".to_owned(), "A\tB".to_owned());
+        assert_eq!(room_problem(&[fields]).map(|p| p.0), Some(0));
     }
 
     /// Review 2026-11-07 P3: a list of no sheets was told as "It has 0 sheets,
@@ -1405,6 +1493,7 @@ mod tests {
                         .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
                         .collect(),
                     title_block_template: template.map(Box::new),
+                    rooms: None,
                 }),
                 false,
             );
@@ -1494,6 +1583,7 @@ mod tests {
                         .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
                         .collect(),
                     title_block_template: template.map(Box::new),
+                    rooms: None,
                 }),
                 false,
             )
@@ -1594,6 +1684,7 @@ mod tests {
             pen_table: None,
             title_free_fields: BTreeMap::new(),
             title_block_template: None,
+            rooms: None,
         });
         // The window asks once the request is answered (VRAT-8b).
         let answered = |app: &mut KetchupApp| {
