@@ -110,6 +110,25 @@ pub(super) fn opening_boxes(
         .collect()
 }
 
+/// Every corner of each opening's solids, in the order of [`opening_boxes`]:
+/// an opening none of whose solids is drawn has none.
+pub(super) fn opening_corners(
+    openings: &[DrawingOpening],
+    solids: &[DrawingSolid],
+) -> Vec<Vec<Point>> {
+    openings
+        .iter()
+        .map(|opening| {
+            solids
+                .iter()
+                .filter(|solid| opening.parts.contains(&solid.name))
+                .flat_map(|solid| solid.triangles.iter().flatten().copied())
+                .collect::<Vec<_>>()
+        })
+        .filter(|corners| !corners.is_empty())
+        .collect()
+}
+
 fn opening_box(opening: &DrawingOpening, solids: &[DrawingSolid]) -> Option<(Point, Point)> {
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];

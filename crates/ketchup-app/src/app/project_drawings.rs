@@ -2490,6 +2490,13 @@ impl KetchupApp {
                         ]),
                     );
                 }
+                let rooms = set.rooms_not_dimensioned();
+                if rooms > 0 {
+                    digest = self.catalog.format(
+                        "digest-exported-project-drawings-rooms-not-dimensioned",
+                        &BTreeMap::from([("digest", digest), ("count", rooms.to_string())]),
+                    );
+                }
                 for issue in &set.storey_table_issues {
                     digest.push(' ');
                     digest.push_str(&super::storey_table::storey_table_error_text(

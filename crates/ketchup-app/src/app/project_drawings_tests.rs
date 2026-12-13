@@ -5,7 +5,7 @@ use crate::app::project_drawings::ProjectDrawingsError;
 use crate::tests::shell::step_until;
 use crate::*;
 use ketchup_manufacturing::project_drawings::{
-    DrawingSet, MarkRole, ModelFloors, ProjectView, ViewSummary,
+    DrawingSet, MarkRole, ModelFloors, PlanSide, ProjectView, ViewSummary,
 };
 use ketchup_manufacturing::title_block::{SheetFormat, SheetLanguage, TitleField};
 use ketchup_model::sheet_pdf::Mark;
@@ -465,6 +465,32 @@ fn large_house_the_house_sheet_has_plan_sections_and_elevations_of_the_visible_l
             );
             assert_eq!([chain[0], chain[chain.len() - 1]], [overall[0], overall[1]]);
         }
+    }
+    // Inside, each room measures its clear width and depth, within the walls.
+    let [x, y] = [PlanSide::Bottom, PlanSide::Left].map(|side| {
+        plan.dimension_chains
+            .iter()
+            .find(|chains| chains.side == side)
+            .map(|chains| chains.chains.last().unwrap().clone())
+            .unwrap()
+    });
+    assert!(
+        [0, 1].into_iter().all(|axis| plan
+            .room_dimensions
+            .iter()
+            .any(|room| (room.to[axis] - room.from[axis]).abs() > 0.0)),
+        "{:?}",
+        plan.room_dimensions
+    );
+    for room in &plan.room_dimensions {
+        assert!(
+            room.length() >= 300.0
+                && [room.from, room.to].iter().all(|point| x[0] < point[0]
+                    && point[0] < x[1]
+                    && y[0] < point[1]
+                    && point[1] < y[1]),
+            "{room:?} outside {x:?} {y:?}"
+        );
     }
 
     let app = harness.state_mut();
