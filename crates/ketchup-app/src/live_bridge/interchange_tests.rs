@@ -1131,6 +1131,7 @@ fn a_plan_of_its_own_is_drawn_as_a_pdf_at_the_scale_the_client_names() {
                 title_free_fields: Default::default(),
                 title_block_template: None,
                 rooms: None,
+                room_table_path: None,
                 drawing_register: false,
             })
         };
@@ -1259,6 +1260,7 @@ fn a_sheet_names_the_letters_it_prints_as_question_marks() {
                 title_free_fields: Default::default(),
                 title_block_template: None,
                 rooms: None,
+                room_table_path: None,
                 drawing_register: false,
             }),
             false,
