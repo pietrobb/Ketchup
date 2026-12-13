@@ -742,6 +742,7 @@ impl DrawnView {
         opening_boxes: &[(Point, Point)],
         opening_corners: &[&[Point]],
         rooms: &[&rooms::Room],
+        project_names_rooms: bool,
     ) {
         let walls = self
             .cuts
@@ -789,7 +790,13 @@ impl DrawnView {
             .iter()
             .map(|room| (*room, self.frame.project(room.at())))
             .collect::<Vec<_>>();
-        self.named_rooms = rooms::plan_rooms(&walls, &outlines, &named);
+        // A project naming no room has no room table; one that names rooms
+        // reads every storey's floor, named or not.
+        self.named_rooms = if project_names_rooms {
+            rooms::plan_rooms(&walls, &outlines, &named)
+        } else {
+            rooms::PlanRooms::default()
+        };
     }
 
     /// Marks the windows and doors standing at `points` in this view.

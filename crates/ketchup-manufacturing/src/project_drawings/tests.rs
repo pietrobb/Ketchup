@@ -3255,6 +3255,25 @@ fn the_last_sheet_tables_the_rooms_with_each_storeys_area_and_the_usable_floor_a
         assert!(written.contains(&wanted), "{wanted}: {written:?}");
     }
     options.rooms[1].at_mm = [4000, 1000, 300];
+    // No room named upstairs: its floor is still in the usable floor area,
+    // as a space the sheet writes unnamed.
+    let bedroom = options.rooms.remove(2);
+    let upstairs = drawing_set(&house, &options).unwrap();
+    assert_eq!(upstairs.rooms.storeys.len(), 2, "{:?}", upstairs.rooms);
+    assert!(upstairs.rooms.storeys[1].rooms.is_empty());
+    assert_eq!(upstairs.rooms.storeys[1].unnamed_spaces.len(), 1);
+    assert!(!upstairs.rooms.is_complete());
+    assert!(
+        (upstairs.rooms.usable_area_m2 - 30.51).abs() < 1e-9,
+        "{:?}",
+        upstairs.rooms
+    );
+    assert!((upstairs.rooms.rooms_area_m2 - 15.13).abs() < 1e-9);
+    let written = texts(&upstairs.sheets.last().unwrap().page);
+    for wanted in ["Unnamed space", "15,39 m²", "30,52 m²"] {
+        assert!(written.contains(&wanted), "{wanted}: {written:?}");
+    }
+    options.rooms.push(bedroom);
     // Without rooms, or for the plans alone, there is no such sheet.
     options.plan_only = true;
     let plans = drawing_set(&house, &options).unwrap();

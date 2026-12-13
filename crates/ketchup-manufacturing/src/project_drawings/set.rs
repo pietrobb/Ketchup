@@ -1206,7 +1206,14 @@ fn plan_sheets(
             .iter()
             .filter(|room| (below..above).contains(&room.at()[2]))
             .collect::<Vec<_>>();
-        drawn.chain_dimensions(solids, &options.openings.openings, &boxes, &corners, &rooms);
+        drawn.chain_dimensions(
+            solids,
+            &options.openings.openings,
+            &boxes,
+            &corners,
+            &rooms,
+            !options.rooms.is_empty(),
+        );
         drawn.north = north_arrow(&frame, options);
         drawn.scale_bar = Some(options.decimal_separator);
         drawn.floor_level = plan
