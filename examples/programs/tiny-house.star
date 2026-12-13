@@ -599,5 +599,9 @@ self_weight(["konštrukcia"], weights = {
 for material, hatch in [("betón", "concrete"), ("sadrokartón", "gypsum board"),
                         ("minerálna vlna", "mineral wool"), ("drevovláknitá doska", "wood fibre board"),
                         ("plechová krytina", "membrane"), ("drevo", "solid timber"), ("dub", "solid timber"),
-                        ("drevo terasa", "solid timber"), ("oceľ", "steel"), ("liatina", "steel"), ("nerez", "steel")]:
+                        ("drevo terasa", "solid timber"), ("oceľ", "steel"), ("liatina", "steel"), ("nerez", "steel"),
+                        ("nerez, dvojplášťový izolovaný", "steel"), ("drevostavba", "timber frame"),
+                        ("drevený strop", "timber frame"), ("strešný plášť", "timber frame"),
+                        ("izolačné sklo", "glass"), ("lamino", "particle board"), ("matrac", "upholstery"),
+                        ("textil", "upholstery")]:
     material_hatch(material, hatch)

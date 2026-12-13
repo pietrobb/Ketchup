@@ -1598,6 +1598,43 @@ fn a_cut_is_hatched_by_its_material_on_paper_and_in_the_dxf() {
     assert!(!white, "a DXF has no white fill under a hatch");
 }
 
+/// WP-1.2: the cut of soft insulation is the zigzag across its layer, from face to face,
+/// whatever the scale: a 150 mm wall is 3 mm on paper at 1:50, so its 6 m run 120 mm
+/// long takes a stroke every 1.5 mm.
+#[test]
+fn soft_insulation_is_cut_as_a_zigzag_across_its_layer() {
+    use ketchup_model::drawing_hatches::{Hatch, HatchTable};
+    use ketchup_model::drawing_pens::{PenRole, PenTable};
+
+    let table = HatchTable::standard().expect("the library table reads");
+    let mut solids = room();
+    solids[1].hatch = table.hatch("mineral wool").cloned();
+    assert_eq!(solids[1].hatch, Some(Hatch::Band));
+    let hatch_width = PenTable::standard().unwrap().pen(PenRole::Hatch).width_mm;
+    let options = DrawingSetOptions {
+        scale: Some(50),
+        ..options(&solids, Some(1200.0))
+    };
+    let set = drawing_set(&solids, &options).unwrap();
+    let plan = sheet_of(&set, SheetKind::Plan { storey: 0 });
+    let strokes = plan
+        .page
+        .marks
+        .iter()
+        .filter_map(|mark| match mark {
+            Mark::Line { points, stroke, .. } if stroke.width_mm == hatch_width => {
+                Some([points[0], points[1]])
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(strokes.len(), 80);
+    for [a, b] in &strokes {
+        assert!(((b[0] - a[0]).abs() - 1.5).abs() < 1e-6, "{a:?} {b:?}");
+        assert!(((b[1] - a[1]).abs() - 3.0).abs() < 1e-6, "{a:?} {b:?}");
+    }
+}
+
 /// WP-1.1: the sheets draw each kind of line with its pen of the pen table, the standard
 /// one (STN 01 3420) unless the user's file changes it, and the DXF layers print with the
 /// same pens.

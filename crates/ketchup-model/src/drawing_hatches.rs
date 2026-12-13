@@ -1,8 +1,8 @@
 //! The hatches a cut is drawn with, by material, as data.
 //!
 //! A hatch is a property of a material: families of thin parallel lines (angle, spacing,
-//! shift and dashes, all on paper, so it reads the same at 1:50 and 1:100), solid black, or
-//! the single heavy line of a membrane. The standard table is library data
+//! shift and dashes, all on paper, so it reads the same at 1:50 and 1:100), solid black, the
+//! zigzag band of soft insulation, or the single heavy line of a membrane. The standard table is library data
 //! (`library/drawing-hatches.json`, after STN 01 3420 and ISO 128-50): its hatches by name,
 //! and the material names it knows. A model names its own materials, so a program says
 //! which hatch each of them takes ([`HatchTable::with_materials`]); a material named as a
@@ -25,6 +25,8 @@ pub enum Hatch {
     Lines(Vec<PatternLine>),
     /// Solid black.
     Solid,
+    /// Soft insulation: a zigzag from face to face along its layer, as thick as the layer.
+    Band,
     /// A layer too thin to hatch, drawn as one heavy line: solid black inside its outline.
     Membrane,
 }
@@ -157,6 +159,7 @@ fn hatch_of(name: String, source: HatchSource) -> Result<Hatch, HatchTableError>
     match (fill, source.lines.is_empty()) {
         (None, false) => {}
         (Some("solid"), true) => return Ok(Hatch::Solid),
+        (Some("band"), true) => return Ok(Hatch::Band),
         (Some("membrane"), true) => return Ok(Hatch::Membrane),
         _ => return Err(HatchTableError::Hatch { name }),
     }
@@ -230,7 +233,7 @@ impl std::fmt::Display for HatchTableError {
             ),
             Self::Hatch { name } => write!(
                 formatter,
-                "the hatch {name:?} needs either lines, each with a finite angle, a positive spacing and dashes not all gaps, or a fill \"solid\" or \"membrane\""
+                "the hatch {name:?} needs either lines, each with a finite angle, a positive spacing and dashes not all gaps, or a fill \"solid\", \"band\" or \"membrane\""
             ),
             Self::UnknownHatch {
                 material,
@@ -280,7 +283,7 @@ mod tests {
             .iter()
             .filter_map(|(name, hatch)| match hatch {
                 Hatch::Lines(lines) => Some((name, lines)),
-                Hatch::Solid | Hatch::Membrane => None,
+                Hatch::Solid | Hatch::Band | Hatch::Membrane => None,
             })
             .collect::<Vec<_>>();
         for (at, (name, lines)) in lined.iter().enumerate() {
@@ -289,6 +292,9 @@ mod tests {
             }
         }
         assert_eq!(table.hatch("membrane"), Some(&Hatch::Membrane));
+        // Soft insulation is the zigzag across its layer, hard boards are lines.
+        assert_eq!(table.hatch("mineral wool"), Some(&Hatch::Band));
+        assert!(matches!(table.hatch("EPS"), Some(Hatch::Lines(_))));
     }
 
     #[test]

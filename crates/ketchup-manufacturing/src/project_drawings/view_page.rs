@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use ketchup_model::drawing_pens::{PenRole, PenTable};
 use ketchup_model::sheet_pdf::{Anchor, Mark, Page, Stroke};
-use ketchup_model::underlay::hatch_pattern::{MAX_DRAWN_DASHES, PatternLine, pattern_pieces};
+use ketchup_model::underlay::hatch_pattern::{
+    MAX_DRAWN_DASHES, PatternError, PatternLine, band_pieces, pattern_pieces,
+};
 
 use super::{
     CUT_STROKE_MM, DIMENSION_GAP_MM, DrawnView, EDGE_COLOR, EDGE_STROKE_MM, Hatch, Item,
@@ -67,20 +69,20 @@ impl PlacedView {
 }
 
 /// The lines of a hatch, in paper millimetres from the page's origin, inside `loops`
-/// (page millimetres, y down), at most `budget` of them; none when it would draw more.
+/// (page millimetres, y down), at most `budget` of them; or why there are none to draw.
 /// The pattern is laid with y up, so its 45° rises to the right on paper as drawn.
 fn hatch_lines(
     loops: &[Vec<[f64; 2]>],
     lines: &[PatternLine],
     budget: usize,
-) -> Option<Vec<[[f64; 2]; 2]>> {
+) -> Result<Vec<[[f64; 2]; 2]>, PatternError> {
     let flip = |[x, y]: [f64; 2]| [x, -y];
     let rings = loops
         .iter()
         .map(|ring| ring.iter().copied().map(flip).collect::<Vec<_>>())
         .collect::<Vec<_>>();
-    let pieces = pattern_pieces(&rings, lines, budget).ok()?;
-    Some(pieces.into_iter().map(|piece| piece.map(flip)).collect())
+    let pieces = pattern_pieces(&rings, lines, budget)?;
+    Ok(pieces.into_iter().map(|piece| piece.map(flip)).collect())
 }
 
 /// Records the marks `page` gains, run by run.
@@ -219,10 +221,20 @@ pub(super) fn draw_view_on_page(
                 .map(|polyline| polyline.iter().map(|point| at(*point)).collect::<Vec<_>>())
                 .collect::<Vec<_>>();
             let outline = pens.stroke(PenRole::CutOutline);
-            // A hatch too dense to draw leaves the cut its colour.
-            let lines = match hatch {
-                Some(Hatch::Lines(lines)) => hatch_lines(&loops, lines, budget),
+            let drawn = match hatch {
+                Some(Hatch::Lines(lines)) => Some(hatch_lines(&loops, lines, budget)),
+                Some(Hatch::Band) => Some(band_pieces(&loops, budget)),
                 _ => None,
+            };
+            // A hatch too dense to draw on a sheet leaves the cut its colour, as no hatch does.
+            let lines = match drawn {
+                Some(Ok(lines)) => Some(lines),
+                Some(Err(
+                    PatternError::StackedLines
+                    | PatternError::TooManyLines { .. }
+                    | PatternError::TooManyDashes { .. },
+                ))
+                | None => None,
             };
             let fill = match (hatch, &lines) {
                 (Some(Hatch::Solid | Hatch::Membrane), _) => Some([0, 0, 0]),

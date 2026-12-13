@@ -26,3 +26,34 @@ material_hatch(\"betón\", \"concrete\")
     assert!(error.contains("\"beton\""), "{error}");
     assert!(error.contains("reinforced concrete"), "{error}");
 }
+
+/// WP-1.2 done: every material of the two house programs is cut with a hatch of its own on
+/// their plans and sections, none left a shade of its colour.
+#[test]
+#[ignore = "large-house: runs in full suite"]
+fn large_house_programs_cut_every_material_with_its_hatch() {
+    use ketchup_model::drawing_hatches::HatchTable;
+
+    let standard = HatchTable::standard().expect("the library table reads");
+    for name in ["tiny-house.star", "house-project.star"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/programs")
+            .join(name);
+        let source = std::fs::read_to_string(&path).unwrap();
+        let (evaluated, _) =
+            run(name, &source, &BTreeMap::new()).unwrap_or_else(|error| panic!("{error}"));
+        let table = standard
+            .with_materials(evaluated.model.material_hatches.clone())
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let mut unhatched = evaluated
+            .model
+            .parts
+            .iter()
+            .map(|part| part.material.as_deref().unwrap_or("(none)"))
+            .filter(|material| table.for_material(material).is_none())
+            .collect::<Vec<_>>();
+        unhatched.sort_unstable();
+        unhatched.dedup();
+        assert_eq!(unhatched, Vec::<&str>::new(), "{name}");
+    }
+}

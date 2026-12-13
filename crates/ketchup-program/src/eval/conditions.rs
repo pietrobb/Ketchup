@@ -175,22 +175,6 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         Ok(NoneType)
     }
 
-    /// The hatch of the drawing library a material's cut is drawn with.
-    fn material_hatch<'v>(
-        #[starlark(require = pos)] material: &str,
-        #[starlark(require = pos)] hatch: &str,
-        eval: &mut Evaluator<'v, '_, '_>,
-    ) -> anyhow::Result<NoneType> {
-        ketchup_model::drawing_hatches::HatchTable::standard()?
-            .with_materials([(material.to_owned(), hatch.to_owned())])?;
-        state(eval)?
-            .model
-            .borrow_mut()
-            .material_hatches
-            .insert(material.to_owned(), hatch.to_owned());
-        Ok(NoneType)
-    }
-
     /// Parts with one of these tags load the members with their own weight.
     fn weight_scope<'v>(
         #[starlark(require = pos)] tags: Value<'v>,
