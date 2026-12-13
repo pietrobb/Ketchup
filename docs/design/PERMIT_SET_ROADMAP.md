@@ -191,6 +191,13 @@ coding the conventions in.
   - Names and finishes come from a library list, not from code.
   - Done when tiny-house has its rooms labelled and the table's sum equals the usable floor area
     within 0.01 m2.
+  - **Status (part 1):** rooms are named in the document (`rooms` of `export_drawings`: a point
+    inside, number, name, floor finish, clear height, free fields) and each plan finds the space
+    its cut walls, windows and doors close round the point (`project_drawings/rooms.rs`), measures
+    its area and perimeter (a column in it is a hole) and writes the label there. The answer lists
+    each plan's rooms, the rooms it could not measure and why, and the closed spaces no room
+    names. Still to do: the room table on the sheet and in CSV/XLSX, and the library list of
+    names and finishes.
 - **WP-1.6 (S). Plan symbols.**
   - A north arrow; the model holds the angle of north.
   - Section markers (A-A, B-B) with view direction, placed where the sections are cut.

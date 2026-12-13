@@ -2566,6 +2566,71 @@ fn a_turned_house_measures_the_same_rooms_along_its_walls() {
     assert_eq!(lengths(&turned), lengths(&house));
 }
 
+/// Permit roadmap WP-1.5: each storey's plan measures the rooms named on it in
+/// the spaces its walls close and labels them; their areas add up to the floor
+/// the walls close, and a space no room names is listed with its area.
+#[test]
+fn each_plan_labels_the_rooms_of_its_storey_with_their_areas() {
+    let mut house = two_storeys();
+    house.push(cuboid(
+        "partition",
+        [3000.0, 150.0, 200.0],
+        [3100.0, 2850.0, 2700.0],
+    ));
+    let room = |at_mm: [i32; 3], number: &str, name: &str| Room {
+        at_mm,
+        number: number.to_owned(),
+        name: name.to_owned(),
+        floor_finish: "dlažba".to_owned(),
+        clear_height_mm: Some(2500),
+        ..Room::default()
+    };
+    let mut options = options(&house, None);
+    options.decimal_separator = ketchup_model::annotation::DecimalMark::Comma;
+    options.rooms = vec![
+        room([1000, 1000, 300], "1.01", "Obývačka"),
+        room([4000, 1000, 300], "1.02", "Kuchyňa"),
+        room([1000, 1000, 3000], "2.01", "Spálňa"),
+    ];
+    let set = drawing_set(&house, &options).unwrap();
+    let plan = |storey: usize| {
+        let sheet = sheet_of(&set, SheetKind::Plan { storey });
+        (&sheet.views[0], sheet)
+    };
+    let (ground, sheet) = plan(0);
+    let measured = ground
+        .rooms
+        .iter()
+        .map(|room| (room.number.as_str(), room.area_m2, room.perimeter_m))
+        .collect::<Vec<_>>();
+    // 2850 × 2700 and 2750 × 2700 to the wall faces.
+    assert_eq!(
+        measured,
+        [("1.01", 7.7, 11.1), ("1.02", 7.43, 10.9)],
+        "{ground:?}"
+    );
+    assert!(ground.rooms_not_measured.is_empty() && ground.unnamed_spaces.is_empty());
+    let written = texts(&sheet.page);
+    for wanted in ["1.01", "Obývačka", "7,70 m²", "1.02", "Kuchyňa", "7,43 m²"] {
+        assert!(written.contains(&wanted), "{wanted}: {written:?}");
+    }
+    assert!(!written.contains(&"2.01"), "{written:?}");
+    // Upstairs the partition is not built: the bedroom takes the whole floor.
+    let (upper, sheet) = plan(1);
+    assert_eq!(upper.rooms.len(), 1);
+    assert_eq!(
+        (upper.rooms[0].number.as_str(), upper.rooms[0].area_m2),
+        ("2.01", 15.39)
+    );
+    assert!(texts(&sheet.page).contains(&"15,39 m²"));
+    // Without the kitchen named, its space is listed with its area.
+    options.rooms.remove(1);
+    let set = drawing_set(&house, &options).unwrap();
+    let ground = &sheet_of(&set, SheetKind::Plan { storey: 0 }).views[0];
+    assert_eq!(ground.unnamed_spaces.len(), 1, "{ground:?}");
+    assert_eq!(ground.unnamed_spaces[0].area_m2, 7.43);
+}
+
 /// R9-C step 14: the plan marks every window and door it shows, and the
 /// last sheet lists each mark with its designation and how many openings
 /// carry it; each sheet's DXF carries the same marks and table.
