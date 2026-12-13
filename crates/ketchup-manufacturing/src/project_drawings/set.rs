@@ -706,13 +706,15 @@ pub fn drawing_set_until(
             .views
             .iter()
             .zip(&sheet.titles)
-            .map(|(view, title)| ViewSummary {
+            .zip(&placed)
+            .map(|((view, title), placed)| ViewSummary {
                 view: view.view,
                 title: title.clone(),
                 cut_solids: view.cuts.len(),
                 cut_at_mm: view.cut_at_mm,
                 extent_mm: extent(view).map(|value| (value * 10.0).round() / 10.0),
                 levels: view.levels.iter().map(|(_, text)| text.clone()).collect(),
+                floor_level: placed.floor_level.clone(),
                 facing: view.facing,
                 north_arrow: view.north.is_some(),
                 section_marks: view
@@ -871,6 +873,7 @@ fn plan_sheets(
     first_cut: f64,
 ) -> Vec<Planned> {
     let opening_points = opening_points(&options.openings.openings, solids);
+    let datum = zero_level(solids, options);
     let mut planned = Vec::new();
     for (index, plan) in options.plans.iter().enumerate() {
         let (view, frame) = view_frames(min, max, plan.storey.cut_mm, options.plan_only)[0];
@@ -911,6 +914,10 @@ fn plan_sheets(
             .collect::<Vec<_>>();
         drawn.mark_openings(&frame, &marks);
         drawn.north = north_arrow(&frame, options);
+        drawn.floor_level = plan
+            .storey
+            .floor_mm
+            .map(|floor| level_label(floor - datum, options));
         if !options.plan_only {
             drawn.sections = section_marks(&frame, &view_frames(min, max, first_cut, false));
         }
@@ -1162,7 +1169,6 @@ fn section_levels(
         return Ok(Vec::new());
     };
     let datum = zero_level(solids, options);
-    let separator = options.decimal_separator;
     let floors = if options.storeys.is_empty() {
         marked_floor_levels(solids, stop).ok_or(ProjectDrawingError::Cancelled)?
     } else {
@@ -1178,16 +1184,18 @@ fn section_levels(
     };
     Ok(level_heights(datum, &floors, low[2], high[2])
         .into_iter()
-        .map(|height| {
-            let mut text = level_text(height - datum, separator);
-            if let Some(altitude) = &options.zero_altitude
-                && text.starts_with('±')
-            {
-                text = format!("{text} {altitude}");
-            }
-            (height, text)
-        })
+        .map(|height| (height, level_label(height - datum, options)))
         .collect())
+}
+
+/// A level `above_datum_mm` over ±0,000 as its mark writes it, ±0,000 followed
+/// by its altitude when the options give one ("±0,000 = 245,300 m n. m. Bpv").
+fn level_label(above_datum_mm: f64, options: &DrawingSetOptions) -> String {
+    let text = level_text(above_datum_mm, options.decimal_separator);
+    match &options.zero_altitude {
+        Some(altitude) if text.starts_with('±') => format!("{text} {altitude}"),
+        _ => text,
+    }
 }
 
 /// The frame of a `format` sheet, its title block filled with `values` and
@@ -1232,6 +1240,7 @@ fn shop_sheet(
         cut_at_mm: None,
         extent_mm: extent(view).map(|value| (value * 10.0).round() / 10.0),
         levels: Vec::new(),
+        floor_level: None,
         facing: None,
         north_arrow: false,
         section_marks: Vec::new(),

@@ -1847,6 +1847,13 @@ fn each_storey_has_a_plan_sheet_of_its_own_with_its_annotations() {
         assert!(texts.contains(&title.as_str()), "{texts:?}");
         assert!(texts.contains(&number.as_str()), "{texts:?}");
     }
+    // WP-1.4: each plan marks its floor against ±0,000 inside its walls.
+    let floor_levels = set.sheets[..2]
+        .iter()
+        .map(|sheet| sheet.views[0].floor_level.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(floor_levels, [Some("±0.000"), Some("+2.700")]);
+    assert!(texts(&set.sheets[1].page).contains(&"+2.700"));
 
     // Review 2026-10-24 MF-29: plans given by their cuts alone have no
     // floor, and each drew the annotations of every storey.

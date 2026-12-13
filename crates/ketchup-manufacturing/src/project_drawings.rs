@@ -30,6 +30,7 @@ use std::sync::atomic::AtomicBool;
 mod annotations;
 mod compass;
 mod cutting;
+mod floor_level;
 mod levels;
 mod openings;
 mod plan_overlap;
@@ -137,6 +138,9 @@ pub struct ViewSummary {
     /// The level marks of a section or an elevation, lowest first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub levels: Vec<String>,
+    /// The floor level a plan marks inside it, when its walls enclose room for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub floor_level: Option<String>,
     /// The side of the world an elevation shows, when north is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub facing: Option<CompassSide>,
@@ -553,6 +557,8 @@ struct DrawnView {
     marks: Vec<([f64; 2], String)>,
     /// The level marks right of a section or an elevation: view height and text.
     levels: Vec<(f64, String)>,
+    /// The level of a plan's floor against ±0,000, marked inside the plan.
+    floor_level: Option<String>,
     /// The north arrow a plan draws right of its top, when north is set.
     north: Option<compass::NorthArrow>,
     /// The side of the world an elevation shows, when north is set.
@@ -754,6 +760,7 @@ fn draw_view(
         images: Vec::new(),
         marks: Vec::new(),
         levels: Vec::new(),
+        floor_level: None,
         north: None,
         facing: None,
         sections: Vec::new(),
