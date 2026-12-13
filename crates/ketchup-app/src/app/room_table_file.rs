@@ -17,12 +17,14 @@ pub(crate) fn room_table_captions(catalog: &LocaleCatalog) -> RoomTableCaptions 
             .map(|column| catalog.text(&format!("drawings-rooms-{column}"))),
         storey_sum: catalog.text("drawings-rooms-storey-sum"),
         total: catalog.text("drawings-rooms-total"),
+        unnamed: catalog.text("drawings-rooms-unnamed"),
+        not_measured: catalog.text("drawings-rooms-not-measured"),
     }
 }
 
-/// `rooms` as a spreadsheet captioned by `catalog`: a row per room, then one
-/// with its storey's area, and last the usable floor area, the sums the sheet
-/// states.
+/// `rooms` as a spreadsheet captioned by `catalog`: a row per room, per unnamed
+/// space and per unmeasured room, then one with its storey's area, and last the
+/// usable floor area, the rows and sums the sheet states.
 pub(crate) fn room_table_sheet(rooms: &RoomTable, catalog: &LocaleCatalog) -> Table {
     let captions = room_table_captions(catalog);
     let [number, name, floor, height, perimeter, area] = captions.columns();
@@ -78,6 +80,17 @@ pub(crate) fn room_table_sheet(rooms: &RoomTable, catalog: &LocaleCatalog) -> Ta
                         None => blank(),
                     }),
             );
+            rows.push(row);
+        }
+        for space in &storey.unnamed_spaces {
+            let mut row = sum(storey.storey.clone(), captions.unnamed(), space.area_m2);
+            row[1] = Cell::Text("?".to_owned());
+            rows.push(row);
+        }
+        for room in &storey.rooms_not_measured {
+            let mut row = sum(storey.storey.clone(), captions.not_measured(), 0.0);
+            row[1] = Cell::Text(room.number().to_owned());
+            row[6] = Cell::Text("?".to_owned());
             rows.push(row);
         }
         rows.push(sum(
@@ -143,15 +156,20 @@ mod tests {
                         room("1.01", 12.34, &[("heating", "floor")]),
                         room("1.02", 5.66, &[]),
                     ],
+                    unnamed_spaces: Vec::new(),
+                    rooms_not_measured: Vec::new(),
                     area_m2: 18.0,
                 },
                 StoreyRooms {
                     storey: "2.NP".to_owned(),
                     rooms: vec![room("2.01", 9.5, &[("ventilation", "yes")])],
+                    unnamed_spaces: Vec::new(),
+                    rooms_not_measured: Vec::new(),
                     area_m2: 9.5,
                 },
             ],
             area_m2: 27.5,
+            rooms_area_m2: 27.5,
             usable_area_m2: 27.5,
         }
     }

@@ -103,6 +103,19 @@ pub enum NotMeasured {
     },
 }
 
+impl NotMeasured {
+    /// The room's number.
+    #[must_use]
+    pub fn number(&self) -> &str {
+        match self {
+            Self::InWall { number }
+            | Self::NotEnclosed { number }
+            | Self::SpaceNamedBy { number, .. }
+            | Self::PlanNotSearched { number, .. } => number,
+        }
+    }
+}
+
 /// `error` as its message.
 fn written<S: Serializer>(error: &RegionError, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.collect_str(error)
@@ -115,6 +128,9 @@ pub struct UnnamedSpace {
     pub at: [f64; 2],
     /// Square metres to the hundredth.
     pub area_m2: f64,
+    /// Its area unrounded, square view millimetres.
+    #[serde(skip)]
+    pub area_mm2: f64,
 }
 
 /// What a plan reads of its named rooms.
@@ -211,6 +227,7 @@ pub(super) fn plan_rooms(
             inner_point(space).map(|at| UnnamedSpace {
                 at: at.map(|value| (value * 10.0).round() / 10.0),
                 area_m2: square_metres(space.area_mm2),
+                area_mm2: space.area_mm2,
             })
         })
         .collect();
