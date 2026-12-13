@@ -88,7 +88,7 @@ fn row(font: &SheetFont, revision: &SheetRevision) -> ([Vec<String>; 4], f64) {
 /// Draws the table of `revisions` (oldest first; blank ones left out) to the
 /// left of the title block of a `format` sheet, which with its stamp frame
 /// reaches `beside_mm` left of the frame's right edge, its bottom on the frame;
-/// none without a revision.
+/// none without a revision. Returns how wide the table is, 0 when there is none.
 ///
 /// # Errors
 /// [`RevisionsDoNotFit`] when the rows are higher than the title block's band.
@@ -98,13 +98,13 @@ pub fn draw_revisions(
     beside_mm: f64,
     captions: &RevisionCaptions,
     revisions: &[SheetRevision],
-) -> Result<(), RevisionsDoNotFit> {
+) -> Result<f64, RevisionsDoNotFit> {
     let revisions = revisions
         .iter()
         .filter(|revision| !revision.is_blank())
         .collect::<Vec<_>>();
     if revisions.is_empty() {
-        return Ok(());
+        return Ok(0.0);
     }
     let font = SheetFont::standard();
     let rows = revisions
@@ -162,7 +162,7 @@ pub fn draw_revisions(
         }
     }
     page.rect([left, top], [right - beside_mm, bottom], Stroke::solid(0.5));
-    Ok(())
+    Ok(REVISION_TABLE_MM)
 }
 
 #[cfg(test)]

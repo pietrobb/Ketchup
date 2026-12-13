@@ -33,6 +33,7 @@ mod compass;
 mod cutting;
 mod dimension_chains;
 mod floor_level;
+mod legend;
 mod levels;
 mod openings;
 mod plan_overlap;
@@ -87,11 +88,19 @@ pub struct DrawingSolid {
     pub name: String,
     pub color: [u8; 3],
     /// How a cut through it is drawn; a darker shade of its colour when none.
-    pub hatch: Option<Hatch>,
+    pub hatch: Option<NamedHatch>,
     pub triangles: Vec<[Point; 3]>,
     /// In step with `triangles`.
     pub faces: Vec<u32>,
     pub threads: Vec<DrawingThread>,
+}
+
+/// A hatch with its name in the hatch table, which the legend of a sheet lists it by
+/// (permit roadmap WP-1.7).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NamedHatch {
+    pub name: String,
+    pub hatch: Hatch,
 }
 
 /// The views on the sheet, in layout order.
@@ -576,7 +585,7 @@ struct DrawnView {
     /// Far-to-near faces and edges.
     items: Vec<Item>,
     /// Cut fill per solid: loops, colour and hatch.
-    cuts: Vec<(Vec<Polyline>, [u8; 3], Option<Hatch>)>,
+    cuts: Vec<(Vec<Polyline>, [u8; 3], Option<NamedHatch>)>,
     /// The index of the solid each of `cuts` is of.
     cut_solids: Vec<usize>,
     /// The dimension chains a plan draws outside each side, nearest it first.

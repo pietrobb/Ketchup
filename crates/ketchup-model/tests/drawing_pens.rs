@@ -116,6 +116,21 @@ fn a_user_file_that_is_not_a_pen_table_is_refused_naming_what_to_fix() {
         }
     );
     assert!(error.to_string().contains("cut_outline"), "{error}");
+    assert_eq!(
+        refused(&format!(
+            r#"{{{schema}, "labels": {{"sk": {{"cut": "rez"}}}}}}"#
+        )),
+        PenTableError::UnknownRole {
+            name: "cut".to_owned()
+        }
+    );
+    // A user file relabels a line in one language and keeps the rest.
+    let office = user(&format!(
+        r#"{{{schema}, "labels": {{"sk": {{"axis": "os"}}}}}}"#
+    ))
+    .unwrap();
+    assert_eq!(office.label(PenRole::Axis, "sk"), "os");
+    assert_eq!(office.label(PenRole::Axis, "cs"), "osa, rovina řezu");
 
     assert_eq!(
         refused(&format!(r#"{{{schema}, "roles": {{"axis": "chain"}}}}"#)),
