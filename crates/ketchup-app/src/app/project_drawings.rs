@@ -28,6 +28,7 @@ use ketchup_manufacturing::title_block::{
     TitleBlockTemplate, TitleField, TitleTemplateError,
 };
 use ketchup_model::annotation::{DecimalMark, dimension_text_with};
+use ketchup_model::drawing_pens::{PenRole, PenTable};
 use ketchup_model::exact_product::ExactResultRegistry;
 use ketchup_model::sheet_pdf::PdfInfo;
 use ketchup_model::underlay::raster::UnderlayRaster;
@@ -208,7 +209,7 @@ pub(crate) struct SheetRequest {
     pub(crate) plan_only: bool,
     pub(crate) scale: Option<u32>,
     pub(crate) labels: Vec<SheetLabel>,
-    pub(crate) pens: Option<ketchup_model::drawing_pens::PenTable>,
+    pub(crate) pens: Option<PenTable>,
 }
 
 /// What the set is written as: one PDF of all sheets, or a DXF or a DWG
@@ -2139,6 +2140,15 @@ impl KetchupApp {
             .hatch_names()
             .map(|name| (name.to_owned(), hatches.label(name, language).to_owned()))
             .collect();
+        let pens = match &request.pens {
+            Some(pens) => pens.clone(),
+            None => PenTable::standard()
+                .map_err(|error| ProjectDrawingsError::Drawing(ProjectDrawingError::Pens(error)))?,
+        };
+        let line_labels = PenRole::ALL
+            .into_iter()
+            .map(|role| (role, pens.label(role, language).to_owned()))
+            .collect();
         let solid_names = Self::drawing_solid_names(&snapshot);
         let openings = Self::drawing_openings(&catalog, evaluated.as_deref(), &solid_names);
         let shop = Self::drawing_shop(&catalog, evaluated.as_deref(), &solid_names);
@@ -2264,6 +2274,7 @@ impl KetchupApp {
                 sheet_labels: request.labels,
                 pens: request.pens,
                 hatch_labels,
+                line_labels,
                 legend_caption: catalog.text("drawings-sheet-legend"),
             },
             images,

@@ -32,5 +32,37 @@
     "text": "thin",
     "underlay": "hairline",
     "hatch": "hairline"
+  },
+  "labels": {
+    "en": {
+      "cut_outline": "outline of the cut",
+      "visible_edge": "visible edge",
+      "hidden_edge": "hidden edge",
+      "axis": "axis, cutting plane",
+      "dimension": "dimension line",
+      "text": "lettering",
+      "underlay": "underlay",
+      "hatch": "hatch"
+    },
+    "sk": {
+      "cut_outline": "obrys konštrukcie v reze",
+      "visible_edge": "viditeľná hrana",
+      "hidden_edge": "zakrytá hrana",
+      "axis": "os, rovina rezu",
+      "dimension": "kótovacia čiara",
+      "text": "popis",
+      "underlay": "podklad",
+      "hatch": "šrafa"
+    },
+    "cs": {
+      "cut_outline": "obrys konstrukce v řezu",
+      "visible_edge": "viditelná hrana",
+      "hidden_edge": "zakrytá hrana",
+      "axis": "osa, rovina řezu",
+      "dimension": "kótovací čára",
+      "text": "popis",
+      "underlay": "podklad",
+      "hatch": "šrafa"
+    }
   }
 }

@@ -42,7 +42,7 @@ use crate::title_block::{
     TitleBlockTemplate, TitleBlockText, TitleField, draw_frame_and_title_block, drawing_area,
 };
 
-use ketchup_model::drawing_pens::PenTable;
+use ketchup_model::drawing_pens::{PenRole, PenTable};
 use ketchup_model::sheet_pdf::{Page, PdfInfo, pages_pdf};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -158,6 +158,9 @@ pub struct DrawingSetOptions {
     /// What the legend of a sheet calls each hatch, by its name in the hatch table; a
     /// hatch missing here is called by that name (permit roadmap WP-1.7).
     pub hatch_labels: BTreeMap<String, String>,
+    /// What the legend of a sheet calls the line of each role; a role missing here is
+    /// called as the pen table says in English.
+    pub line_labels: BTreeMap<PenRole, String>,
     /// The heading of the legend, such as "Legend".
     pub legend_caption: String,
 }
@@ -721,7 +724,12 @@ pub fn drawing_set_until(
         );
         let situation = situation_summary(&sheet, &painted, scale);
         let beside_mm = draw_frame(&mut page, format, options, &values)?;
-        let entries = legend_entries(&sheet.views.views, &options.hatch_labels);
+        let entries = legend_entries(
+            &sheet.views.views,
+            &options.line_labels,
+            &options.hatch_labels,
+            &pens,
+        );
         let caption = &options.legend_caption;
         let legend = draw_legend(&mut page, format, beside_mm, caption, &entries, &pens);
         let mut lines = blank();

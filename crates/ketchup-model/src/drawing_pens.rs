@@ -182,6 +182,9 @@ struct TableSource {
     /// Role name → pen name.
     #[serde(default)]
     roles: BTreeMap<String, String>,
+    /// Language code → role name → what a legend calls the role's line in that language.
+    #[serde(default)]
+    labels: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// Which pen draws each role of a drawing.
@@ -202,6 +205,7 @@ struct Merged {
     patterns: BTreeMap<LineType, Vec<f64>>,
     pens: BTreeMap<String, (f64, LineType)>,
     roles: BTreeMap<PenRole, String>,
+    labels: BTreeMap<String, BTreeMap<PenRole, String>>,
 }
 
 impl PenTable {
@@ -217,6 +221,7 @@ impl PenTable {
             patterns: BTreeMap::new(),
             pens: BTreeMap::new(),
             roles: BTreeMap::new(),
+            labels: BTreeMap::new(),
         }
         .with(source)?;
         Self::build(name, sources, merged)
@@ -250,6 +255,16 @@ impl PenTable {
     #[must_use]
     pub fn stroke(&self, role: PenRole) -> Stroke {
         self.pen(role).stroke()
+    }
+
+    /// What a legend calls the line of `role` in `language` (a code such as "sk"), else
+    /// in English, else the role's name.
+    #[must_use]
+    pub fn label(&self, role: PenRole, language: &str) -> &str {
+        [language, "en"]
+            .into_iter()
+            .find_map(|language| self.source.labels.get(language)?.get(&role))
+            .map_or(role.name(), String::as_str)
     }
 
     fn build(name: String, sources: Vec<String>, source: Merged) -> Result<Self, PenTableError> {
@@ -341,6 +356,15 @@ impl Merged {
             let role = PenRole::named(&name).ok_or(PenTableError::UnknownRole { name })?;
             self.roles.insert(role, pen);
         }
+        for (language, labels) in source.labels {
+            for (name, label) in labels {
+                let role = PenRole::named(&name).ok_or(PenTableError::UnknownRole { name })?;
+                self.labels
+                    .entry(language.clone())
+                    .or_default()
+                    .insert(role, label);
+            }
+        }
         Ok(self)
     }
 }
@@ -411,7 +435,7 @@ impl std::fmt::Display for PenTableError {
                 category,
             } => write!(
                 formatter,
-                "the pen table is not valid pen table JSON ({category:?} at line {line}, column {column}); it has schema, name, sources, line_types, pens and roles"
+                "the pen table is not valid pen table JSON ({category:?} at line {line}, column {column}); it has schema, name, sources, line_types, pens, roles and labels"
             ),
             Self::Schema { found } => write!(
                 formatter,

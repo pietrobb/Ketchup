@@ -1781,9 +1781,15 @@ fn the_legend_shows_each_hatch_of_the_sheet_once_beside_the_title_block() {
         legend_caption: "Legenda".to_owned(),
         ..options(&solids, Some(1200.0))
     };
+    let hatches = ["murivo", "oceľ", "prostý betón"];
     let set = drawing_set(&solids, &options).unwrap();
     let plan = sheet_of(&set, SheetKind::Plan { storey: 0 });
-    assert_eq!(plan.legend, ["murivo", "oceľ", "prostý betón"]);
+    // After the kinds of line, which the next test checks.
+    assert!(
+        plan.legend.ends_with(&hatches.map(str::to_owned)),
+        "{:?}",
+        plan.legend
+    );
     assert!(plan.legend_left_out.is_empty());
     // Elevations cut nothing, so they have no legend.
     assert!(sheet_of(&set, SheetKind::Elevations).legend.is_empty());
@@ -1850,9 +1856,78 @@ fn the_legend_shows_each_hatch_of_the_sheet_once_beside_the_title_block() {
     let plan = sheet_of(&set, SheetKind::Plan { storey: 0 });
     let mut all = plan.legend.clone();
     all.extend(plan.legend_left_out.iter().cloned());
+    all.retain(|label| hatches.contains(&label.as_str()));
     all.sort();
-    assert_eq!(all, ["murivo", "oceľ", "prostý betón"]);
+    assert_eq!(all, hatches);
     assert!(!plan.legend_left_out.is_empty(), "{:?}", plan.legend);
+}
+
+/// WP-1.7: the legend also draws a piece of each kind of line the views of its sheet draw,
+/// with that line's pen, labelled in the sheet's language from the pen table, before the
+/// hatches. A sheet drawn with one kind of line alone has nothing to tell apart, so no
+/// line in its legend.
+#[test]
+fn the_legend_draws_each_kind_of_line_of_the_sheet_with_its_pen() {
+    use ketchup_model::drawing_pens::{PenRole, PenTable};
+
+    let pens = PenTable::standard().expect("the library table reads");
+    let line_labels = PenRole::ALL
+        .into_iter()
+        .map(|role| (role, pens.label(role, "sk").to_owned()))
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(
+        line_labels[&PenRole::CutOutline],
+        "obrys konštrukcie v reze"
+    );
+    assert_eq!(pens.label(PenRole::Axis, "cs"), "osa, rovina řezu");
+    // A language the table has no labels in reads English.
+    assert_eq!(pens.label(PenRole::VisibleEdge, "de"), "visible edge");
+    let options = DrawingSetOptions {
+        scale: Some(50),
+        line_labels: line_labels.clone(),
+        legend_caption: "Legenda".to_owned(),
+        ..options(&room(), Some(1200.0))
+    };
+    let set = drawing_set(&room(), &options).unwrap();
+    let plan = sheet_of(&set, SheetKind::Plan { storey: 0 });
+    // The walls are cut, the slab is seen beyond them and the sections are marked.
+    let cut = &line_labels[&PenRole::CutOutline];
+    let seen = &line_labels[&PenRole::VisibleEdge];
+    let axis = &line_labels[&PenRole::Axis];
+    assert_eq!(plan.legend, [cut, seen, axis].map(String::as_str));
+    // The elevations draw seen edges alone.
+    assert!(sheet_of(&set, SheetKind::Elevations).legend.is_empty());
+
+    let band = legend_band_top(plan.format);
+    let role_of = |label: &str| {
+        *line_labels
+            .iter()
+            .find(|(_, text)| text.as_str() == label)
+            .unwrap_or_else(|| panic!("{label} is no line's label"))
+            .0
+    };
+    for page in [&plan.page, &plan.lines] {
+        for label in &plan.legend {
+            let stroke = pens.stroke(role_of(label));
+            let [x, y] = page
+                .marks
+                .iter()
+                .find_map(|mark| match mark {
+                    Mark::Text { text, at, .. } if text == label => Some(*at),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{label} is not written"));
+            assert!(y > band, "{label} at {y} is not in the band");
+            // Left of its label, a piece of line drawn with the pen of its kind.
+            let drawn = page.marks.iter().any(|mark| {
+                matches!(mark, Mark::Line { points, stroke: drawn, .. }
+                    if *drawn == stroke
+                        && points.len() == 2
+                        && points.iter().all(|point| point[0] < x && (point[1] - y).abs() < 3.0))
+            });
+            assert!(drawn, "{label} has no piece of line drawn with {stroke:?}");
+        }
+    }
 }
 
 /// WP-1.1: the sheets draw each kind of line with its pen of the pen table, the standard
@@ -1877,13 +1952,19 @@ fn the_pen_table_draws_the_cut_outline_and_section_line_and_a_user_file_changes_
             })
             .collect::<Vec<_>>()
     };
+    // In the views, above the legend, which draws a piece of the section line too.
     let dashed_lines = |set: &DrawingSet| {
-        sheet_of(set, SheetKind::Plan { storey: 0 })
-            .page
+        let plan = sheet_of(set, SheetKind::Plan { storey: 0 });
+        let band = legend_band_top(plan.format);
+        plan.page
             .marks
             .iter()
             .filter_map(|mark| match mark {
-                Mark::Line { stroke, .. } if !stroke.dash_mm.is_empty() => Some(stroke.clone()),
+                Mark::Line { stroke, points, .. }
+                    if !stroke.dash_mm.is_empty() && points[0][1] < band =>
+                {
+                    Some(stroke.clone())
+                }
                 _ => None,
             })
             .collect::<Vec<_>>()
