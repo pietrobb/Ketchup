@@ -15,11 +15,14 @@ pub struct SheetRevision {
     pub date: String,
     /// What changed.
     pub change: String,
+    /// Who made the change (permit roadmap WP-1.8).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub by: String,
 }
 
 impl SheetRevision {
     fn is_blank(&self) -> bool {
-        [&self.index, &self.date, &self.change]
+        [&self.index, &self.date, &self.change, &self.by]
             .iter()
             .all(|text| text.trim().is_empty())
     }
@@ -31,11 +34,13 @@ pub struct RevisionCaptions {
     pub index: String,
     pub date: String,
     pub change: String,
+    pub by: String,
 }
 
-/// The table's width and its columns', left to right: index, date, change.
+/// The table's width and its columns', left to right: index, date, change
+/// and by whom.
 pub const REVISION_TABLE_MM: f64 = 150.0;
-const COLUMNS_MM: [f64; 3] = [15.0, 25.0, 110.0];
+const COLUMNS_MM: [f64; 4] = [15.0, 22.0, 85.0, 28.0];
 const HEADING_ROW_MM: f64 = 5.0;
 const CAPTION_MM: f64 = 1.6;
 const TEXT_MM: f64 = 2.0;
@@ -66,9 +71,14 @@ impl std::fmt::Display for RevisionsDoNotFit {
 impl std::error::Error for RevisionsDoNotFit {}
 
 /// The lines of each cell of `revision` and the height of its row.
-fn row(font: &SheetFont, revision: &SheetRevision) -> ([Vec<String>; 3], f64) {
-    let cells = [&revision.index, &revision.date, &revision.change];
-    let lines: [Vec<String>; 3] =
+fn row(font: &SheetFont, revision: &SheetRevision) -> ([Vec<String>; 4], f64) {
+    let cells = [
+        &revision.index,
+        &revision.date,
+        &revision.change,
+        &revision.by,
+    ];
+    let lines: [Vec<String>; 4] =
         std::array::from_fn(|column| wrap(font, cells[column], TEXT_MM, COLUMNS_MM[column] - 3.0));
     let count = lines.iter().map(Vec::len).max().unwrap_or(0).max(1);
     let height = TEXT_MM + (1..count).map(|_| PITCH_MM).sum::<f64>() + ROW_MARGINS_MM;
@@ -76,14 +86,16 @@ fn row(font: &SheetFont, revision: &SheetRevision) -> ([Vec<String>; 3], f64) {
 }
 
 /// Draws the table of `revisions` (oldest first; blank ones left out) to the
-/// left of the title block of a `format` sheet, its bottom on the frame; none
-/// without a revision.
+/// left of the title block of a `format` sheet, which with its stamp frame
+/// reaches `beside_mm` left of the frame's right edge, its bottom on the frame;
+/// none without a revision.
 ///
 /// # Errors
-/// [`RevisionsDoNotFit`] when the rows are higher than the title block.
+/// [`RevisionsDoNotFit`] when the rows are higher than the title block's band.
 pub fn draw_revisions(
     page: &mut Page,
     format: SheetFormat,
+    beside_mm: f64,
     captions: &RevisionCaptions,
     revisions: &[SheetRevision],
 ) -> Result<(), RevisionsDoNotFit> {
@@ -116,8 +128,13 @@ pub fn draw_revisions(
         });
     }
     let [_, [right, bottom]] = drawing_area(format);
-    let left = right - TITLE_BLOCK_MM[0] - REVISION_TABLE_MM;
-    let headings = [&captions.index, &captions.date, &captions.change];
+    let left = right - beside_mm - REVISION_TABLE_MM;
+    let headings = [
+        &captions.index,
+        &captions.date,
+        &captions.change,
+        &captions.by,
+    ];
     let mut top = bottom - HEADING_ROW_MM;
     let mut x = left;
     for (heading, width) in headings.into_iter().zip(COLUMNS_MM) {
@@ -144,11 +161,7 @@ pub fn draw_revisions(
             x += width;
         }
     }
-    page.rect(
-        [left, top],
-        [right - TITLE_BLOCK_MM[0], bottom],
-        Stroke::solid(0.5),
-    );
+    page.rect([left, top], [right - beside_mm, bottom], Stroke::solid(0.5));
     Ok(())
 }
 
@@ -172,6 +185,7 @@ mod tests {
             index: index.to_owned(),
             date: "8. 11. 2026".to_owned(),
             change: change.to_owned(),
+            by: "Ing. Brieda".to_owned(),
         }
     }
 
@@ -180,8 +194,12 @@ mod tests {
             index: "Index".to_owned(),
             date: "Dátum".to_owned(),
             change: "Popis zmeny".to_owned(),
+            by: "Vypracoval".to_owned(),
         }
     }
+
+    /// The title block and a 45 mm stamp frame beside it.
+    const BESIDE_MM: f64 = TITLE_BLOCK_MM[0] + 45.0;
 
     #[test]
     fn the_revisions_stand_beside_the_title_block_newest_on_top() {
@@ -193,7 +211,14 @@ mod tests {
             revision("A", "Prvé vydanie"),
             revision("B", "Posunuté okno v kuchyni"),
         ];
-        draw_revisions(&mut page, SheetFormat::A3, &captions(), &revisions).unwrap();
+        draw_revisions(
+            &mut page,
+            SheetFormat::A3,
+            BESIDE_MM,
+            &captions(),
+            &revisions,
+        )
+        .unwrap();
         let written = texts(&page);
         let at = |text: &str| {
             written
@@ -203,11 +228,11 @@ mod tests {
                 .1
         };
         let [_, [right, bottom]] = drawing_area(SheetFormat::A3);
-        let title_left = right - TITLE_BLOCK_MM[0];
+        let stamp_left = right - BESIDE_MM;
         for (text, [x, y]) in &written {
             assert!(
-                *x >= title_left - REVISION_TABLE_MM && *x < title_left,
-                "{text} at {x} is not left of the title block"
+                *x >= stamp_left - REVISION_TABLE_MM && *x < stamp_left,
+                "{text} at {x} is not left of the title block and its stamp frame"
             );
             assert!(
                 *y <= bottom && *y >= bottom - TITLE_BLOCK_MM[1],
@@ -218,6 +243,25 @@ mod tests {
         assert!(at("Popis zmeny")[1] > at("Prvé vydanie")[1]);
         assert!(at("Prvé vydanie")[1] > at("Posunuté okno v kuchyni")[1]);
         assert!(at("A")[0] < at("Prvé vydanie")[0]);
+        // Who made each change, in the last column.
+        assert!(at("Vypracoval")[0] > at("Prvé vydanie")[0]);
+        let by = written
+            .iter()
+            .filter(|(text, _)| text == "Ing. Brieda")
+            .collect::<Vec<_>>();
+        assert_eq!(by.len(), 2, "{written:?}");
+        // In the heading's column: its caption 1.2 mm in from the rule, a value 1.5 mm.
+        assert!(
+            by.iter()
+                .all(|(_, at)| (at[0] - at_x("Vypracoval", &written) - 0.3).abs() < 1e-9)
+        );
+    }
+
+    fn at_x(text: &str, written: &[(String, [f64; 2])]) -> f64 {
+        written
+            .iter()
+            .find(|(written, _)| written == text)
+            .map_or(f64::NAN, |(_, at)| at[0])
     }
 
     #[test]
@@ -229,6 +273,7 @@ mod tests {
         draw_revisions(
             &mut page,
             SheetFormat::A3,
+            BESIDE_MM,
             &captions(),
             &[SheetRevision::default()],
         )
@@ -246,6 +291,7 @@ mod tests {
         draw_revisions(
             &mut page,
             SheetFormat::A3,
+            BESIDE_MM,
             &captions(),
             &[revision("A", &long)],
         )
@@ -265,7 +311,7 @@ mod tests {
         let many = (0..12)
             .map(|index| revision(&index.to_string(), "Zmena"))
             .collect::<Vec<_>>();
-        let refused = draw_revisions(&mut page, SheetFormat::A3, &captions(), &many)
+        let refused = draw_revisions(&mut page, SheetFormat::A3, BESIDE_MM, &captions(), &many)
             .expect_err("twelve rows are higher than the title block");
         assert_eq!(refused.revisions, 12);
         assert_eq!(refused.fit, 8, "eight rows of 5 mm fit 44 mm");

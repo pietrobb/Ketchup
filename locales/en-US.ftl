@@ -2564,6 +2564,7 @@ drawings-sheet-north-letter = N
 drawings-sheet-revision-index = Rev.
 drawings-sheet-revision-date = Date
 drawings-sheet-revision-change = Change
+drawings-sheet-revision-by = By
 drawings-view-situation = Site plan
 drawings-unavailable = There are no visible exact solids to draw yet; wait until the model is evaluated.
 drawings-do-not-fit = At 1:{ $scale } the views do not fit an { $format } sheet; choose a coarser scale or a larger format.
@@ -2581,6 +2582,7 @@ drawings-parts-not-evaluated = { $count ->
     } until the model is evaluated.
 drawings-settings-unreadable = The title block and sheet format stored in the document cannot be read ({ $reason }); they are kept as they are. Fill in the title block again in Project drawings to replace them.
 drawings-pens-unreadable = The pen table of the drawings cannot be read ({ $reason }), so no sheet was written. Correct the pen table or leave it out to draw with the library's pens.
+drawings-title-template-unreadable = The title block template cannot be read ({ $reason }), so no sheet was written. Correct the template or leave it out to use the library's title block.
 drawings-materials-unreadable = The materials of the parts cannot be read ({ $reason }), so their cuts cannot be hatched by material and no sheet was written. Set the material of the parts again, then draw again.
 drawings-hatches-unreadable = The hatches of the materials cannot be read ({ $reason }), so no sheet was written. Give each material in material_hatch() one of the hatches the message lists.
 drawings-set-of-another-project = The drawing set listed in { $list } was exported from { $project }, not from this document, so none of its sheets is replaced. It has { $sheets ->

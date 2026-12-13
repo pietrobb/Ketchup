@@ -6,6 +6,12 @@ use ketchup_model::sheet_pdf::{Anchor, Mark, Page, SheetFont, Stroke};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod template;
+pub use template::{
+    CellField, FreeField, StampFrame, TITLE_BLOCK_SCHEMA_V1, TemplateCell, TemplateRow,
+    TitleBlockTemplate, TitleTemplateError,
+};
+
 /// A field of the title block. `Scale`, `Format` and `Sheet` come from the sheet itself.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,6 +40,24 @@ pub enum TitleField {
 }
 
 impl TitleField {
+    pub const ALL: [Self; 15] = [
+        Self::Office,
+        Self::Designer,
+        Self::Author,
+        Self::CheckedBy,
+        Self::Client,
+        Self::Project,
+        Self::Location,
+        Self::Drawing,
+        Self::Stage,
+        Self::Date,
+        Self::DrawingNumber,
+        Self::JobNumber,
+        Self::Scale,
+        Self::Format,
+        Self::Sheet,
+    ];
+
     /// The fields a user fills in, in the order a form lists them.
     pub const EDITABLE: [Self; 12] = [
         Self::Project,
@@ -119,6 +143,10 @@ pub struct SheetSettings {
     /// every sheet lists them beside its title block.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub revisions: Vec<crate::revision_table::SheetRevision>,
+    /// The values of the title block template's free fields (permit roadmap
+    /// WP-1.8), such as the parcel number, by the field's key.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub free_fields: BTreeMap<String, String>,
 }
 
 impl SheetSettings {
@@ -126,7 +154,7 @@ impl SheetSettings {
     /// missing and drop them at its next Save: Kečup 0.2.0 to 0.3.1 know only
     /// the format, the title block, the plan cut and the coarsest scale, 0.3.2
     /// no storeys, altitude, north or revisions either (review 2026-11-10
-    /// REL-404). A document keeping them is written so that every release
+    /// REL-404), and none a template's free fields. A document keeping them is written so that every release
     /// refuses it as newer. A new field must be added here.
     #[must_use]
     pub fn lost_by_released_readers(&self) -> bool {
@@ -141,6 +169,7 @@ impl SheetSettings {
             zero_altitude_mm,
             north_tenths_deg,
             revisions,
+            free_fields,
         } = self;
         language.is_some()
             || zero_level_mm.is_some()
@@ -148,6 +177,7 @@ impl SheetSettings {
             || zero_altitude_mm.is_some()
             || north_tenths_deg.is_some()
             || !revisions.is_empty()
+            || !free_fields.is_empty()
     }
 
     /// [`Self::north_tenths_deg`] in degrees.
@@ -235,53 +265,6 @@ pub fn drawing_area(format: SheetFormat) -> [[f64; 2]; 2] {
     ]
 }
 
-/// One cell: field, width in mm and whether its value is the prominent one.
-type Cell = (TitleField, f64, bool);
-
-/// Rows from the top: height and cells left to right, 180 mm each.
-const ROWS: [(f64, &[Cell]); 5] = [
-    (
-        9.0,
-        &[
-            (TitleField::Office, 95.0, false),
-            (TitleField::Designer, 85.0, false),
-        ],
-    ),
-    (
-        9.0,
-        &[
-            (TitleField::Author, 55.0, false),
-            (TitleField::CheckedBy, 40.0, false),
-            (TitleField::Client, 85.0, false),
-        ],
-    ),
-    (
-        9.0,
-        &[
-            (TitleField::Project, 95.0, true),
-            (TitleField::Location, 85.0, false),
-        ],
-    ),
-    (
-        13.0,
-        &[
-            (TitleField::Drawing, 135.0, true),
-            (TitleField::DrawingNumber, 45.0, true),
-        ],
-    ),
-    (
-        9.0,
-        &[
-            (TitleField::Stage, 30.0, false),
-            (TitleField::Date, 35.0, false),
-            (TitleField::Scale, 30.0, true),
-            (TitleField::Format, 20.0, false),
-            (TitleField::Sheet, 20.0, false),
-            (TitleField::JobNumber, 45.0, false),
-        ],
-    ),
-];
-
 const LABEL_MM: f64 = 1.6;
 /// The smallest value height, and the step it shrinks by, in tenths of a millimetre.
 const SMALLEST_VALUE_TENTHS: u32 = 16;
@@ -292,9 +275,10 @@ const VALUE_MARGINS_MM: f64 = 3.8;
 
 /// A title block value that does not fit its cell even in lines of the
 /// smallest height: the export would lose part of it, so it is refused.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TitleValueDoesNotFit {
-    pub field: TitleField,
+    /// The field's key: a [`TitleField::key`] or a template's free field.
+    pub field: String,
     /// The lines of the smallest height the cell holds.
     pub lines: usize,
     /// The characters of the value those lines hold.
@@ -308,10 +292,7 @@ impl std::fmt::Display for TitleValueDoesNotFit {
         write!(
             formatter,
             "the title block value {} does not fit its cell: {} lines of {LABEL_MM} mm hold {} of its {} characters",
-            self.field.key(),
-            self.lines,
-            self.characters,
-            self.length
+            self.field, self.lines, self.characters, self.length
         )
     }
 }
@@ -362,19 +343,27 @@ pub(crate) fn wrap(font: &SheetFont, text: &str, height: f64, room: f64) -> Vec<
     lines
 }
 
+/// The value heights tried, largest first: tenths of a millimetre from 10 mm
+/// down to the smallest.
+const LARGEST_VALUE_TENTHS: u32 = 100;
+
 /// The lines of `value` and their height in a cell `width` × `cell_height`:
-/// the largest height from `wanted_tenths` down at which the whole value fits,
-/// on one line when it can.
+/// the largest height from `wanted_mm` down, in steps of a tenth of a
+/// millimetre, at which the whole value fits, on one line when it can.
 fn fit_value(
     font: &SheetFont,
-    field: TitleField,
+    field: &str,
     value: &str,
-    wanted_tenths: u32,
+    wanted_mm: f64,
     [width, cell_height]: [f64; 2],
 ) -> Result<(Vec<String>, f64), TitleValueDoesNotFit> {
     let room = width - 3.0;
-    for tenths in (SMALLEST_VALUE_TENTHS..=wanted_tenths).rev() {
-        let height = f64::from(tenths) / 10.0;
+    let heights = (SMALLEST_VALUE_TENTHS..=LARGEST_VALUE_TENTHS)
+        .rev()
+        .map(|tenths| f64::from(tenths) / 10.0)
+        // not a tolerance: a height written in JSON reads back to the same double.
+        .filter(|height| *height <= wanted_mm + 1e-9);
+    for height in heights {
         let capacity = lines_in_cell(cell_height, height);
         if capacity == 0 {
             continue;
@@ -390,7 +379,7 @@ fn fit_value(
     let smallest = f64::from(SMALLEST_VALUE_TENTHS) / 10.0;
     let lines = lines_in_cell(cell_height, smallest);
     Err(TitleValueDoesNotFit {
-        field,
+        field: field.to_owned(),
         lines,
         characters: wrap(font, value, smallest, room)
             .iter()
@@ -401,7 +390,17 @@ fn fit_value(
     })
 }
 
-/// Draws the sheet frame and the title block with `labels` and `values`.
+/// What the title block writes: the captions of the standard fields in the
+/// sheet language, their values and the values of the template's free fields.
+#[derive(Clone, Copy, Debug)]
+pub struct TitleBlockText<'a> {
+    pub labels: &'a BTreeMap<TitleField, String>,
+    pub values: &'a TitleBlock,
+    pub free_values: &'a BTreeMap<String, String>,
+}
+
+/// Draws the sheet frame and the title block laid out by `template`, the
+/// template's stamp frame left of it.
 ///
 /// # Errors
 /// [`TitleValueDoesNotFit`] when a value does not fit its cell even in lines
@@ -409,34 +408,57 @@ fn fit_value(
 pub fn draw_frame_and_title_block(
     page: &mut Page,
     format: SheetFormat,
-    labels: &BTreeMap<TitleField, String>,
-    values: &TitleBlock,
+    template: &TitleBlockTemplate,
+    text: TitleBlockText<'_>,
 ) -> Result<(), TitleValueDoesNotFit> {
     let font = SheetFont::standard();
     let [[left, top], [right, bottom]] = drawing_area(format);
     page.rect([left, top], [right, bottom], Stroke::solid(0.7));
-    let origin = [right - TITLE_BLOCK_MM[0], bottom - TITLE_BLOCK_MM[1]];
+    let origin = [right - template.width_mm(), bottom - template.height_mm()];
     page.rect(origin, [right, bottom], Stroke::solid(0.5));
+    if let Some(stamp) = &template.stamp {
+        // Left empty for the stamp, as high as the block.
+        let corner = [origin[0] - stamp.width_mm, origin[1]];
+        page.rect(corner, [origin[0], bottom], Stroke::solid(0.5));
+        page.text(
+            [corner[0] + 1.2, corner[1] + 2.4],
+            &stamp.label,
+            LABEL_MM,
+            Anchor::Start,
+        );
+    }
     let mut y = origin[1];
-    for (height, cells) in ROWS {
+    for row in &template.rows {
+        let height = row.height_mm;
         let mut x = origin[0];
-        for (field, width, prominent) in cells {
+        for cell in &row.cells {
+            let width = cell.width_mm;
             page.rect([x, y], [x + width, y + height], Stroke::solid(0.25));
-            if let Some(label) = labels.get(field) {
+            let (label, value) = match &cell.field {
+                CellField::Standard(field) => (
+                    cell.label.as_ref().or_else(|| text.labels.get(field)),
+                    text.values.get(field),
+                ),
+                CellField::Free(key) => (
+                    cell.label.as_ref().or_else(|| {
+                        template
+                            .free_fields
+                            .iter()
+                            .find(|free| &free.key == key)
+                            .map(|free| &free.label)
+                    }),
+                    text.free_values.get(key),
+                ),
+            };
+            if let Some(label) = label {
                 page.text([x + 1.2, y + 2.4], label, LABEL_MM, Anchor::Start);
             }
-            if let Some(value) = values
-                .get(field)
+            if let Some(value) = value
                 .map(|value| value.trim())
                 .filter(|value| !value.is_empty())
             {
-                let wanted_tenths = match (prominent, height > 10.0) {
-                    (true, true) => 45,
-                    (true, false) => 30,
-                    (false, _) => 25,
-                };
                 let (lines, size) =
-                    fit_value(font, *field, value, wanted_tenths, [*width, height])?;
+                    fit_value(font, cell.field.key(), value, cell.text_mm, [width, height])?;
                 // The block of lines sits in the middle of the cell below its label.
                 let pitch = LINE_PITCH * size;
                 let block = size + lines.iter().skip(1).map(|_| pitch).sum::<f64>();
@@ -449,7 +471,7 @@ pub fn draw_frame_and_title_block(
                         height_mm: size,
                         anchor: Anchor::Start,
                         angle_deg: 0.0,
-                        bold: *prominent,
+                        bold: cell.bold,
                     });
                     baseline += pitch;
                 }
@@ -465,14 +487,62 @@ pub fn draw_frame_and_title_block(
 mod tests {
     use super::*;
 
-    #[test]
-    fn every_title_block_row_spans_the_block() {
-        for (_, cells) in ROWS {
-            let width: f64 = cells.iter().map(|(_, width, _)| width).sum();
-            assert!((width - TITLE_BLOCK_MM[0]).abs() < 1e-9);
+    fn slovak() -> TitleBlockTemplate {
+        TitleBlockTemplate::standard(SheetLanguage::Slovak).expect("the library template")
+    }
+
+    fn draw(
+        page: &mut Page,
+        values: &TitleBlock,
+        free_values: &BTreeMap<String, String>,
+    ) -> Result<(), TitleValueDoesNotFit> {
+        let labels = BTreeMap::new();
+        let text = TitleBlockText {
+            labels: &labels,
+            values,
+            free_values,
+        };
+        draw_frame_and_title_block(page, SheetFormat::A3, &slovak(), text)
+    }
+
+    fn a3() -> Page {
+        Page {
+            size_mm: SheetFormat::A3.size_mm(),
+            marks: Vec::new(),
         }
-        let height: f64 = ROWS.iter().map(|(height, _)| height).sum();
-        assert!((height - TITLE_BLOCK_MM[1]).abs() < 1e-9);
+    }
+
+    /// The parcel number goes into its cell under the template's caption, and
+    /// the frame for the stamp stays empty but for its caption.
+    #[test]
+    fn a_free_field_is_written_in_its_cell_and_the_stamp_frame_is_left_empty() {
+        let mut page = a3();
+        let free = BTreeMap::from([("parcel".to_owned(), "1234/5".to_owned())]);
+        draw(&mut page, &TitleBlock::new(), &free).unwrap();
+        let [_, [right, bottom]] = drawing_area(SheetFormat::A3);
+        let left = right - TITLE_BLOCK_MM[0];
+        // The parcel cell: the fourth row (under 7 + 7 + 8 mm), 40 mm wide.
+        let top = bottom - TITLE_BLOCK_MM[1] + 22.0;
+        let inside =
+            |[x, y]: [f64; 2], [x0, y0, x1, y1]: [f64; 4]| x >= x0 && x <= x1 && y >= y0 && y <= y1;
+        let texts = value_lines(&page);
+        let at = |wanted: &str| {
+            texts
+                .iter()
+                .find(|(text, _, _)| text == wanted)
+                .map(|(_, at, _)| *at)
+                .unwrap_or_else(|| panic!("{wanted:?} is written: {texts:?}"))
+        };
+        let cell = [left, top, left + 40.0, top + 7.0];
+        assert!(inside(at("Parcela č."), cell));
+        assert!(inside(at("1234/5"), cell));
+        let stamp = [left - 45.0, bottom - TITLE_BLOCK_MM[1], left, bottom];
+        let in_stamp = texts
+            .iter()
+            .filter(|(_, at, _)| inside(*at, stamp))
+            .map(|(text, _, _)| text.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(in_stamp, ["Pečiatka a podpis autorizovanej osoby"]);
     }
 
     /// The value lines written into the title block: text, baseline and height.
@@ -495,28 +565,27 @@ mod tests {
     fn project_cell() -> [f64; 4] {
         let [_, [right, bottom]] = drawing_area(SheetFormat::A3);
         let left = right - TITLE_BLOCK_MM[0];
-        let top = bottom - TITLE_BLOCK_MM[1] + 18.0;
-        [left, top, left + 95.0, top + 9.0]
+        let top = bottom - TITLE_BLOCK_MM[1] + 14.0;
+        [left, top, left + 95.0, top + 8.0]
     }
 
     #[test]
     fn a_long_value_shrinks_to_fit_its_cell() {
-        let mut page = Page {
-            size_mm: SheetFormat::A3.size_mm(),
-            marks: Vec::new(),
-        };
+        let mut page = a3();
         // Two lines of 1.6 mm hold it; one line of 1.6 mm does not.
         let long = "Rodinný dom s podkrovím a garážou, prístavba a nadstavba ".repeat(2);
         let values = TitleBlock::from([(TitleField::Project, long.clone())]);
-        draw_frame_and_title_block(&mut page, SheetFormat::A3, &BTreeMap::new(), &values)
-            .expect("the project fits in lines");
+        draw(&mut page, &values, &BTreeMap::new()).expect("the project fits in lines");
         let font = SheetFont::standard();
         let [left, top, right, bottom] = project_cell();
         assert!(
             font.width_mm(long.trim(), LABEL_MM) > right - left,
             "on one line even the smallest height overflows the cell"
         );
-        let lines = value_lines(&page);
+        let lines = value_lines(&page)
+            .into_iter()
+            .filter(|(text, _, _)| long.contains(text.as_str()))
+            .collect::<Vec<_>>();
         assert!(lines.len() > 1, "the project is wrapped: {lines:?}");
         for (text, [x, baseline], height) in &lines {
             assert!(*height >= LABEL_MM, "{text:?} is {height} mm high");
@@ -538,17 +607,13 @@ mod tests {
 
     #[test]
     fn a_value_too_long_even_for_the_smallest_lines_is_refused_not_cut_short() {
-        let mut page = Page {
-            size_mm: SheetFormat::A3.size_mm(),
-            marks: Vec::new(),
-        };
+        let mut page = a3();
         let long = "Rodinný dom s podkrovím a garážou, prístavba a nadstavba ".repeat(8);
         let values = TitleBlock::from([(TitleField::Project, long.clone())]);
-        let refused =
-            draw_frame_and_title_block(&mut page, SheetFormat::A3, &BTreeMap::new(), &values)
-                .expect_err("the project cannot be written whole");
-        assert_eq!(refused.field, TitleField::Project);
-        assert_eq!(refused.lines, 2, "a 9 mm row holds two lines of 1.6 mm");
+        let refused = draw(&mut page, &values, &BTreeMap::new())
+            .expect_err("the project cannot be written whole");
+        assert_eq!(refused.field, "project");
+        assert_eq!(refused.lines, 2, "an 8 mm row holds two lines of 1.6 mm");
         assert_eq!(refused.length, long.trim().chars().count());
         assert!(refused.characters > 0 && refused.characters < refused.length);
         assert!(refused.to_string().contains("project"), "{refused}");

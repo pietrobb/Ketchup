@@ -15,7 +15,8 @@
 
 use crate::revision_table::RevisionsDoNotFit;
 use crate::title_block::{
-    SheetFormat, StoreyLevels, TITLE_BLOCK_MM, TitleValueDoesNotFit, drawing_area,
+    SheetFormat, StoreyLevels, TITLE_BLOCK_MM, TitleTemplateError, TitleValueDoesNotFit,
+    drawing_area,
 };
 use ketchup_geometry::linalg::{Vec3, cross, cross2, dot, dot2, normalize_within, sub};
 pub use ketchup_model::drawing_hatches::{Hatch, HatchTable, HatchTableError};
@@ -179,6 +180,8 @@ pub enum ProjectDrawingError {
     Pens(PenTableError),
     /// The hatch table of the library, or a material a program gives a hatch it has not got.
     Hatches(HatchTableError),
+    /// The standard title block template of the library is not a whole template.
+    TitleTemplate(TitleTemplateError),
     /// The caller stopped the set before it was drawn.
     Cancelled,
 }
@@ -214,6 +217,7 @@ impl std::fmt::Display for ProjectDrawingError {
             Self::StoreyTable(error) => error.fmt(formatter),
             Self::Pens(error) => error.fmt(formatter),
             Self::Hatches(error) => error.fmt(formatter),
+            Self::TitleTemplate(error) => error.fmt(formatter),
             Self::Cancelled => formatter.write_str("the drawing was cancelled"),
         }
     }

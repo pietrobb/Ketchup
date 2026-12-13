@@ -1,0 +1,46 @@
+{
+  "schema": "ketchup.title-block.v1",
+  "name": "Title block (building design)",
+  "sources": [
+    "ISO 7200: data fields of the title block, 180 mm wide",
+    "The layout and the free fields (parcel, cadastral area, client's address, the frame for the authorised designer's stamp) are Ketchup's default for building drawings, not prescribed by a standard"
+  ],
+  "free_fields": [
+    { "key": "parcel", "label": "Parcel no." },
+    { "key": "cadastral_area", "label": "Cadastral area" },
+    { "key": "client_address", "label": "Client's address" }
+  ],
+  "stamp": { "width_mm": 45, "label": "Stamp and signature of the authorised designer" },
+  "rows": [
+    { "height_mm": 7, "cells": [
+      { "field": "office", "width_mm": 95 },
+      { "field": "designer", "width_mm": 85 }
+    ] },
+    { "height_mm": 7, "cells": [
+      { "field": "author", "width_mm": 55 },
+      { "field": "checked_by", "width_mm": 40 },
+      { "field": "client", "width_mm": 85 }
+    ] },
+    { "height_mm": 8, "cells": [
+      { "field": "project", "width_mm": 95, "text_mm": 3.0, "bold": true },
+      { "field": "location", "width_mm": 85 }
+    ] },
+    { "height_mm": 7, "cells": [
+      { "field": "parcel", "width_mm": 40 },
+      { "field": "cadastral_area", "width_mm": 55 },
+      { "field": "client_address", "width_mm": 85 }
+    ] },
+    { "height_mm": 12, "cells": [
+      { "field": "drawing", "width_mm": 135, "text_mm": 4.5, "bold": true },
+      { "field": "drawing_number", "width_mm": 45, "text_mm": 4.5, "bold": true }
+    ] },
+    { "height_mm": 8, "cells": [
+      { "field": "stage", "width_mm": 30 },
+      { "field": "date", "width_mm": 35 },
+      { "field": "scale", "width_mm": 30, "text_mm": 3.0, "bold": true },
+      { "field": "format", "width_mm": 20 },
+      { "field": "sheet", "width_mm": 20 },
+      { "field": "job_number", "width_mm": 45 }
+    ] }
+  ]
+}

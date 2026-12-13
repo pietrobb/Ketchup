@@ -34,8 +34,8 @@ use super::{Point, SolidEdges, StoreyTableError};
 use crate::revision_table::{RevisionCaptions, SheetRevision, draw_revisions};
 use crate::sheet_cad::sheet_cad;
 use crate::title_block::{
-    DEFAULT_COARSEST_SCALE, SheetFormat, StoreyLevels, TitleBlock, TitleField,
-    draw_frame_and_title_block, drawing_area,
+    DEFAULT_COARSEST_SCALE, SheetFormat, SheetLanguage, StoreyLevels, TitleBlock,
+    TitleBlockTemplate, TitleBlockText, TitleField, draw_frame_and_title_block, drawing_area,
 };
 
 use ketchup_model::drawing_pens::PenTable;
@@ -78,6 +78,11 @@ pub struct DrawingSetOptions {
     pub coarsest_scale: Option<u32>,
     /// Captions of the title block cells.
     pub title_labels: BTreeMap<TitleField, String>,
+    /// The layout of the title block (permit roadmap WP-1.8); the library's
+    /// English one when absent.
+    pub title_template: Option<TitleBlockTemplate>,
+    /// The values of the template's free fields by their keys.
+    pub title_free_values: BTreeMap<String, String>,
     /// The title block values. A drawing title, when given, names the set
     /// before each sheet's own; scale, format and the sheet number are filled
     /// in by each sheet.
@@ -1208,8 +1213,28 @@ fn draw_frame(
     options: &DrawingSetOptions,
     values: &TitleBlock,
 ) -> Result<(), ProjectDrawingError> {
-    draw_frame_and_title_block(page, format, &options.title_labels, values)?;
-    draw_revisions(page, format, &options.revision_captions, &options.revisions)?;
+    let standard;
+    let template = match &options.title_template {
+        Some(template) => template,
+        None => {
+            standard = TitleBlockTemplate::standard(SheetLanguage::English)
+                .map_err(ProjectDrawingError::TitleTemplate)?;
+            &standard
+        }
+    };
+    let text = TitleBlockText {
+        labels: &options.title_labels,
+        values,
+        free_values: &options.title_free_values,
+    };
+    draw_frame_and_title_block(page, format, template, text)?;
+    draw_revisions(
+        page,
+        format,
+        template.footprint_width_mm(),
+        &options.revision_captions,
+        &options.revisions,
+    )?;
     Ok(())
 }
 

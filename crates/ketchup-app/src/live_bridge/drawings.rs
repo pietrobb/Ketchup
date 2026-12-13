@@ -1092,7 +1092,7 @@ pub(super) fn export_failed(error: ProjectDrawingsError) -> &'static str {
             "title_value_does_not_fit",
             format!("{error}. Shorten the value; it is never cut short."),
             json!({
-                "field": error.field.key(),
+                "field": error.field,
                 "lines": error.lines,
                 "characters_that_fit": error.characters,
                 "length": error.length,
@@ -1493,7 +1493,7 @@ mod tests {
     #[test]
     fn a_title_value_too_long_for_its_cell_answers_with_the_field_and_what_fits() {
         let refused = ketchup_manufacturing::title_block::TitleValueDoesNotFit {
-            field: ketchup_manufacturing::title_block::TitleField::DrawingNumber,
+            field: "drawing_number".to_owned(),
             lines: 4,
             characters: 96,
             length: 240,

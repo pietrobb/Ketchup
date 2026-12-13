@@ -24,7 +24,7 @@ use ketchup_manufacturing::project_drawings::{
 use ketchup_manufacturing::revision_table::RevisionCaptions;
 use ketchup_manufacturing::title_block::{
     DEFAULT_PLAN_CUT_ABOVE_FLOOR_MM, SheetFormat, SheetLanguage, SheetSettings, StoreyLevels,
-    TitleField,
+    TitleBlockTemplate, TitleField,
 };
 use ketchup_model::annotation::{DecimalMark, dimension_text_with};
 use ketchup_model::exact_product::ExactResultRegistry;
@@ -2146,6 +2146,12 @@ impl KetchupApp {
                 format: settings.format,
                 coarsest_scale: Some(settings.coarsest_scale()),
                 title_labels: Self::title_labels(&catalog),
+                title_template: Some(TitleBlockTemplate::standard(self.sheet_language()).map_err(
+                    |error| {
+                        ProjectDrawingsError::Drawing(ProjectDrawingError::TitleTemplate(error))
+                    },
+                )?),
+                title_free_values: settings.free_fields,
                 title_block: settings.title_block,
                 plan_only: request.plan_only,
                 scale: request.scale,
@@ -2168,6 +2174,7 @@ impl KetchupApp {
                     index: catalog.text("drawings-sheet-revision-index"),
                     date: catalog.text("drawings-sheet-revision-date"),
                     change: catalog.text("drawings-sheet-revision-change"),
+                    by: catalog.text("drawings-sheet-revision-by"),
                 },
                 situation,
                 sheet_labels: request.labels,
@@ -2216,8 +2223,16 @@ impl KetchupApp {
                     &BTreeMap::from([
                         (
                             "field",
-                            self.catalog
-                                .text(&format!("title-field-{}", error.field.key())),
+                            // A template's free field is named by its key.
+                            TitleField::ALL
+                                .into_iter()
+                                .find(|field| field.key() == error.field)
+                                .map_or_else(
+                                    || error.field.clone(),
+                                    |field| {
+                                        self.catalog.text(&format!("title-field-{}", field.key()))
+                                    },
+                                ),
                         ),
                         ("lines", error.lines.to_string()),
                         ("characters", error.characters.to_string()),
@@ -2241,6 +2256,12 @@ impl KetchupApp {
                 "drawings-pens-unreadable",
                 &BTreeMap::from([("reason", error.to_string())]),
             ),
+            ProjectDrawingsError::Drawing(ProjectDrawingError::TitleTemplate(error)) => {
+                self.catalog.format(
+                    "drawings-title-template-unreadable",
+                    &BTreeMap::from([("reason", error.to_string())]),
+                )
+            }
             ProjectDrawingsError::Drawing(ProjectDrawingError::Hatches(error)) => {
                 self.catalog.format(
                     "drawings-hatches-unreadable",

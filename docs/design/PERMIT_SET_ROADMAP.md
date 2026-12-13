@@ -185,6 +185,15 @@ coding the conventions in.
   - It keeps an empty frame for the authorised designer's stamp and signature.
   - The sheets carry a revision table: index, date, description, by whom.
   - Default templates for SK and CZ are in the library.
+  - **Status:** in progress. The layout is a `ketchup.title-block.v1` JSON
+    (`crates/ketchup-manufacturing/library/title-block-{sk,cs,en}.json`, read by
+    `title_block/template.rs`): rows of cells, each naming a standard field or a free field of
+    the template, with its width, text height and weight; free fields parcel, cadastral area and
+    client address; an empty 45 mm frame for the authorised stamp left of the block. A template is
+    at most 49 mm high, the band the views keep clear of, so a user's layout never moves a view.
+    The sheets take the library template of their language; the free fields' values are kept in
+    the document (`free_fields`). The revision table has a fourth column, by whom. Open: a user's
+    template and the free fields through MCP and the drawings window, and the office logo.
 - **WP-1.9 (M). Sheet composition.**
   - Several views per sheet, at their own scales, placed by the user and kept between exports.
   - Detail views: a crop of a section at 1:5 to 1:20.

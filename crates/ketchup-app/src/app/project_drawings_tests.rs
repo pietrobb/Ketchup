@@ -181,14 +181,14 @@ fn a_title_value_too_long_for_its_cell_stops_the_export_and_says_what_fits() {
     else {
         panic!("the drawing number must not be drawn past its cell: {error:?}");
     };
-    assert_eq!(refused.field, TitleField::DrawingNumber);
-    assert_eq!(refused.lines, 4, "a 13 mm row holds four lines of 1.6 mm");
+    assert_eq!(refused.field, TitleField::DrawingNumber.key());
+    assert_eq!(refused.lines, 3, "a 12 mm row holds three lines of 1.6 mm");
     assert_eq!(refused.length, 280);
     let text = app.project_drawings_error_text(&error);
     for wanted in [
         app.catalog.text("title-field-drawing_number"),
         format!(
-            "na 4 riadkoch sa zmestí {} znakov z 280",
+            "na 3 riadkoch sa zmestí {} znakov z 280",
             refused.characters
         ),
     ] {
