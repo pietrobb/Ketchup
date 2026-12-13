@@ -1,0 +1,40 @@
+{
+  "schema": "ketchup.drawing-hatches.v1",
+  "name": "STN 01 3420 / ČSN 01 3420",
+  "sources": [
+    "ISO 128-50: the area a section cuts is hatched with thin lines, preferably at 45°; different materials take different hatches",
+    "STN 01 3420 / ČSN 01 3420 Výkresy pozemných stavieb: each material cut has its own symbol, membranes and thin layers a single very thick line or solid black, soft insulation a zigzag band across its layer",
+    "A timber-frame wall, floor or roof drawn as one block before its layers are modelled takes the timber frame hatch; glass, particle board and upholstery of the fittings have hatches of their own so no cut is left unhatched",
+    "Spacing on paper in millimetres, so a hatch reads the same at 1:50 and 1:100; lines are drawn with the hatch pen of the pen table"
+  ],
+  "hatches": {
+    "solid timber": {"lines": [{"angle_deg": 45, "spacing_mm": 2.0}, {"angle_deg": 135, "spacing_mm": 6.0}]},
+    "glulam": {"lines": [{"angle_deg": 45, "spacing_mm": 2.0}, {"angle_deg": 0, "spacing_mm": 4.0}]},
+    "CLT": {"lines": [{"angle_deg": 45, "spacing_mm": 2.0}, {"angle_deg": 90, "spacing_mm": 4.0}]},
+    "OSB": {"lines": [{"angle_deg": 30, "spacing_mm": 1.5, "dashes_mm": [1.5, -0.75]}, {"angle_deg": 150, "spacing_mm": 3.0, "dashes_mm": [0.75, -1.5]}]},
+    "gypsum board": {"lines": [{"angle_deg": 0, "spacing_mm": 1.0, "dashes_mm": [0, -1.0]}]},
+    "gypsum fibre board": {"lines": [{"angle_deg": 0, "spacing_mm": 1.0, "dashes_mm": [0, -1.0]}, {"angle_deg": 45, "spacing_mm": 3.0}]},
+    "wood fibre board": {"lines": [{"angle_deg": 135, "spacing_mm": 1.5, "dashes_mm": [2.0, -1.0]}]},
+    "mineral wool": {"fill": "band"},
+    "EPS": {"lines": [{"angle_deg": 0, "spacing_mm": 2.0, "dashes_mm": [1.0, -1.0]}, {"angle_deg": 90, "spacing_mm": 2.0, "dashes_mm": [1.0, -1.0]}]},
+    "XPS": {"lines": [{"angle_deg": 0, "spacing_mm": 2.0}, {"angle_deg": 90, "spacing_mm": 2.0}]},
+    "concrete": {"lines": [{"angle_deg": 45, "spacing_mm": 3.0, "dashes_mm": [3.0, -1.0, 0, -1.0]}]},
+    "reinforced concrete": {"lines": [{"angle_deg": 45, "spacing_mm": 3.0}, {"angle_deg": 45, "spacing_mm": 3.0, "shift_mm": 0.75}]},
+    "masonry": {"lines": [{"angle_deg": 45, "spacing_mm": 1.5}]},
+    "gravel": {"lines": [{"angle_deg": 0, "spacing_mm": 1.5, "dashes_mm": [0, -1.5]}, {"angle_deg": 60, "spacing_mm": 1.5, "dashes_mm": [0, -2.0]}]},
+    "soil": {"lines": [{"angle_deg": 0, "spacing_mm": 2.0, "dashes_mm": [2.0, -2.0]}, {"angle_deg": 45, "spacing_mm": 4.0, "dashes_mm": [1.0, -3.0]}]},
+    "timber frame": {"lines": [{"angle_deg": 45, "spacing_mm": 4.0}, {"angle_deg": 135, "spacing_mm": 4.0, "dashes_mm": [1.0, -1.0]}]},
+    "particle board": {"lines": [{"angle_deg": 45, "spacing_mm": 1.5, "dashes_mm": [0, -1.5]}, {"angle_deg": 135, "spacing_mm": 1.5, "dashes_mm": [0, -1.5]}]},
+    "glass": {"lines": [{"angle_deg": 45, "spacing_mm": 1.0, "dashes_mm": [0.5, -3.0]}]},
+    "upholstery": {"lines": [{"angle_deg": 0, "spacing_mm": 1.0, "dashes_mm": [0.5, -1.0]}, {"angle_deg": 90, "spacing_mm": 1.0, "dashes_mm": [0.5, -1.0]}]},
+    "steel": {"fill": "solid"},
+    "membrane": {"fill": "membrane"}
+  },
+  "materials": {
+    "C24": "solid timber",
+    "KVH C24": "solid timber",
+    "GL24h": "glulam",
+    "BSH GL24h": "glulam",
+    "OSB 3": "OSB"
+  }
+}

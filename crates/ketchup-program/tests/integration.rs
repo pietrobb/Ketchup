@@ -30,6 +30,7 @@ mod ground_paths;
 mod joint_links;
 mod joint_ratings;
 mod load_path;
+mod material_hatch;
 mod member_design;
 mod member_loads;
 mod member_orientation;

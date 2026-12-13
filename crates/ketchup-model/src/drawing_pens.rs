@@ -36,10 +36,12 @@ pub enum PenRole {
     Text,
     /// The lines of an underlay drawing beneath the model.
     Underlay,
+    /// The lines of a material's hatch in a cut.
+    Hatch,
 }
 
 impl PenRole {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::CutOutline,
         Self::VisibleEdge,
         Self::HiddenEdge,
@@ -47,6 +49,7 @@ impl PenRole {
         Self::Dimension,
         Self::Text,
         Self::Underlay,
+        Self::Hatch,
     ];
 
     /// The role's name in a pen table's JSON.
@@ -60,6 +63,7 @@ impl PenRole {
             Self::Dimension => "dimension",
             Self::Text => "text",
             Self::Underlay => "underlay",
+            Self::Hatch => "hatch",
         }
     }
 
@@ -137,6 +141,7 @@ struct RolePens {
     dimension: DrawingPen,
     text: DrawingPen,
     underlay: DrawingPen,
+    hatch: DrawingPen,
 }
 
 impl RolePens {
@@ -149,6 +154,7 @@ impl RolePens {
             PenRole::Dimension => &self.dimension,
             PenRole::Text => &self.text,
             PenRole::Underlay => &self.underlay,
+            PenRole::Hatch => &self.hatch,
         }
     }
 }
@@ -285,6 +291,7 @@ impl PenTable {
             dimension: resolve(PenRole::Dimension)?,
             text: resolve(PenRole::Text)?,
             underlay: resolve(PenRole::Underlay)?,
+            hatch: resolve(PenRole::Hatch)?,
         });
         Ok(Self {
             name,

@@ -4,7 +4,9 @@
 use crate::app::project_drawings::ProjectDrawingsError;
 use crate::tests::shell::step_until;
 use crate::*;
-use ketchup_manufacturing::project_drawings::{DrawingSet, ModelFloors, ProjectView, ViewSummary};
+use ketchup_manufacturing::project_drawings::{
+    DrawingSet, MarkRole, ModelFloors, ProjectView, ViewSummary,
+};
 use ketchup_manufacturing::title_block::{SheetFormat, SheetLanguage, TitleField};
 use ketchup_model::sheet_pdf::Mark;
 use std::time::Duration;
@@ -486,6 +488,95 @@ fn large_house_the_house_sheet_has_plan_sections_and_elevations_of_the_visible_l
         "{}",
         app.digest
     );
+}
+
+/// WP-1.2: every solid the sheets of both houses cut is drawn with its
+/// material's hatch, none as a shade — read from the solids the sheet is
+/// drawn from, not from the program's parts.
+#[test]
+#[ignore = "large-house: runs in full suite"]
+fn large_house_every_drawn_solid_of_both_houses_has_its_hatch() {
+    let worker = ketchup_application::evaluation::exact_worker_candidates()
+        .into_iter()
+        .find(|path| path.is_file())
+        .expect("build ketchup-exact-worker alongside the app tests");
+    for (file_name, source) in [
+        ("tiny-house.star", HOUSE),
+        (
+            "house-project.star",
+            include_str!("../../../../examples/programs/house-project.star"),
+        ),
+    ] {
+        let mut app = KetchupApp::new();
+        app.apply_program_source(
+            ketchup_model::document::RuleProgramSource {
+                variants: Default::default(),
+                file_name: file_name.into(),
+                source: source.into(),
+                overrides: BTreeMap::new(),
+            },
+            true,
+        )
+        .unwrap();
+        app.headless_force_exact_worker_path(&worker);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(Vec2::new(1600.0, 1200.0))
+            .build_state(|context, app: &mut KetchupApp| app.ui(context), app);
+        step_until(
+            &mut harness,
+            Duration::from_secs(900),
+            "exact house never finished",
+            |app| app.exact.task.is_none() && app.exact.source.is_some(),
+        );
+        let app = harness.state();
+        let solids = app.visible_drawing_solids(&app.document.current()).unwrap();
+        let unhatched = solids
+            .iter()
+            .filter(|solid| solid.hatch.is_none())
+            .map(|solid| solid.name.as_str())
+            .collect::<Vec<_>>();
+        assert!(solids.len() > 100, "{file_name}: {} solids", solids.len());
+        assert!(
+            unhatched.is_empty(),
+            "{file_name}: {} of {} drawn solids have no hatch: {:?}",
+            unhatched.len(),
+            solids.len(),
+            &unhatched[..unhatched.len().min(40)]
+        );
+
+        // And the sheet keeps them: no cut of a view falls back to its shade (a
+        // fill other than the black of a solid hatch) and every view that cuts
+        // draws hatch lines. Read from the DXF page, whose runs are placed.
+        let set = harness.state_mut().project_drawings().unwrap();
+        let mut cut_views = 0;
+        let mut shaded = Vec::new();
+        for sheet in &set.sheets {
+            for placed in &sheet.placed {
+                let run = |role: MarkRole| {
+                    placed
+                        .marks
+                        .iter()
+                        .filter(move |(of, _)| *of == role)
+                        .flat_map(|(_, range)| &sheet.lines.marks[range.clone()])
+                };
+                if run(MarkRole::Cut).next().is_none() {
+                    continue;
+                }
+                cut_views += 1;
+                let fallen_back = run(MarkRole::Cut)
+                    .filter(|mark| matches!(mark, Mark::Fill { color, .. } if *color != [0, 0, 0]))
+                    .count();
+                if fallen_back > 0 || run(MarkRole::Hatch).next().is_none() {
+                    shaded.push(format!("{} {:?}", sheet.title, placed.view));
+                }
+            }
+        }
+        assert!(cut_views >= 3, "{file_name}: {cut_views} views cut");
+        assert!(
+            shaded.is_empty(),
+            "{file_name}: views that drop a hatch to its shade: {shaded:?}"
+        );
+    }
 }
 
 /// A plate tapped M8 from its top and an M8 × 40 bolt lying along x.

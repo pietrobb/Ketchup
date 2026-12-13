@@ -18,6 +18,7 @@ use crate::title_block::{
     SheetFormat, StoreyLevels, TITLE_BLOCK_MM, TitleValueDoesNotFit, drawing_area,
 };
 use ketchup_geometry::linalg::{Vec3, cross, cross2, dot, dot2, normalize_within, sub};
+pub use ketchup_model::drawing_hatches::{Hatch, HatchTable, HatchTableError};
 use ketchup_model::drawing_pens::PenTableError;
 use ketchup_model::sheet_pdf::{Anchor, Mark, Page, SheetImage, Stroke};
 use ketchup_model::tolerance::{HIDDEN_LINE_TOUCH_MM, NEGLIGIBLE, ROUNDING};
@@ -70,11 +71,14 @@ type Point = [f64; 3];
 type Polyline = Vec<[f64; 2]>;
 
 /// One solid to draw: its triangles in world millimetres, the exact face each
-/// triangle was meshed from, its colour and the threads on its cylinders.
+/// triangle was meshed from, its colour, the hatch of its material and the
+/// threads on its cylinders.
 #[derive(Clone, Debug)]
 pub struct DrawingSolid {
     pub name: String,
     pub color: [u8; 3],
+    /// How a cut through it is drawn; a darker shade of its colour when none.
+    pub hatch: Option<Hatch>,
     pub triangles: Vec<[Point; 3]>,
     /// In step with `triangles`.
     pub faces: Vec<u32>,
@@ -164,6 +168,8 @@ pub enum ProjectDrawingError {
     StoreyTable(StoreyTableError),
     /// The standard pen table of the library is not a whole table.
     Pens(PenTableError),
+    /// The hatch table of the library, or a material a program gives a hatch it has not got.
+    Hatches(HatchTableError),
     /// The caller stopped the set before it was drawn.
     Cancelled,
 }
@@ -198,6 +204,7 @@ impl std::fmt::Display for ProjectDrawingError {
             Self::RevisionsDoNotFit(error) => error.fmt(formatter),
             Self::StoreyTable(error) => error.fmt(formatter),
             Self::Pens(error) => error.fmt(formatter),
+            Self::Hatches(error) => error.fmt(formatter),
             Self::Cancelled => formatter.write_str("the drawing was cancelled"),
         }
     }
@@ -527,8 +534,8 @@ struct DrawnView {
     frame: ViewFrame,
     /// Far-to-near faces and edges.
     items: Vec<Item>,
-    /// Cut fill per solid: loops and colour.
-    cuts: Vec<(Vec<Polyline>, [u8; 3])>,
+    /// Cut fill per solid: loops, colour and hatch.
+    cuts: Vec<(Vec<Polyline>, [u8; 3], Option<Hatch>)>,
     /// Thread lines on the cut, drawn over its fill.
     on_cut: Vec<Item>,
     /// What the view draws, annotations included.
@@ -713,7 +720,7 @@ fn draw_view(
 
         let loops = cut_loops(&frame, solid);
         if !loops.is_empty() {
-            cuts.push((loops, solid.color));
+            cuts.push((loops, solid.color, solid.hatch.clone()));
         }
     }
     sorted.extend(threads.sorted);

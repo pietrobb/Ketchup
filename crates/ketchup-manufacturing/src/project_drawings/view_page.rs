@@ -8,11 +8,14 @@ use std::sync::Arc;
 
 use ketchup_model::drawing_pens::{PenRole, PenTable};
 use ketchup_model::sheet_pdf::{Anchor, Mark, Page, Stroke};
+use ketchup_model::underlay::hatch_pattern::{
+    MAX_DRAWN_DASHES, PatternError, PatternLine, band_pieces, pattern_pieces,
+};
 
 use super::{
-    CUT_STROKE_MM, DIMENSION_GAP_MM, DrawnView, EDGE_COLOR, EDGE_STROKE_MM, Item, ProjectView,
-    UNDERLAY_COLOR, VIEW_PAD_MM, VIEW_TITLE_MM, compass, levels, openings, overall_dimensions,
-    section_marks, situation, visible,
+    CUT_STROKE_MM, DIMENSION_GAP_MM, DrawnView, EDGE_COLOR, EDGE_STROKE_MM, Hatch, Item,
+    ProjectView, UNDERLAY_COLOR, VIEW_PAD_MM, VIEW_TITLE_MM, compass, levels, openings,
+    overall_dimensions, section_marks, situation, visible,
 };
 
 /// What a run of a view's marks shows.
@@ -24,6 +27,8 @@ pub enum MarkRole {
     Visible,
     /// The parts the cutting plane passes through: fill and outline.
     Cut,
+    /// The lines of the hatches of their materials.
+    Hatch,
     /// Thread lines drawn over a cut.
     OnCut,
     /// The program's texts, dimensions, leaders and lines.
@@ -61,6 +66,23 @@ impl PlacedView {
             self.min[1] + (self.origin[1] - point[1]) * scale,
         ]
     }
+}
+
+/// The lines of a hatch, in paper millimetres from the page's origin, inside `loops`
+/// (page millimetres, y down), at most `budget` of them; or why there are none to draw.
+/// The pattern is laid with y up, so its 45° rises to the right on paper as drawn.
+fn hatch_lines(
+    loops: &[Vec<[f64; 2]>],
+    lines: &[PatternLine],
+    budget: usize,
+) -> Result<Vec<[[f64; 2]; 2]>, PatternError> {
+    let flip = |[x, y]: [f64; 2]| [x, -y];
+    let rings = loops
+        .iter()
+        .map(|ring| ring.iter().copied().map(flip).collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let pieces = pattern_pieces(&rings, lines, budget)?;
+    Ok(pieces.into_iter().map(|piece| piece.map(flip)).collect())
 }
 
 /// Records the marks `page` gains, run by run.
@@ -190,16 +212,59 @@ pub(super) fn draw_view_on_page(
             }
         }
     });
+    let mut hatching = Vec::new();
     runs.draw(MarkRole::Cut, |page| {
-        for (loops, color) in &view.cuts {
-            page.marks.push(Mark::Fill {
-                loops: loops
-                    .iter()
-                    .map(|polyline| polyline.iter().map(|point| at(*point)).collect())
-                    .collect(),
-                color: color.map(|channel| channel / 2),
-                outline: Some(pens.stroke(PenRole::CutOutline)),
-            });
+        let mut budget = MAX_DRAWN_DASHES;
+        for (loops, color, hatch) in &view.cuts {
+            let loops = loops
+                .iter()
+                .map(|polyline| polyline.iter().map(|point| at(*point)).collect::<Vec<_>>())
+                .collect::<Vec<_>>();
+            let outline = pens.stroke(PenRole::CutOutline);
+            let drawn = match hatch {
+                Some(Hatch::Lines(lines)) => Some(hatch_lines(&loops, lines, budget)),
+                Some(Hatch::Band) => Some(band_pieces(&loops, budget)),
+                _ => None,
+            };
+            // A hatch too dense to draw on a sheet leaves the cut its colour, as no hatch does.
+            let lines = match drawn {
+                Some(Ok(lines)) => Some(lines),
+                Some(Err(
+                    PatternError::StackedLines
+                    | PatternError::TooManyLines { .. }
+                    | PatternError::TooManyDashes { .. },
+                ))
+                | None => None,
+            };
+            let fill = match (hatch, &lines) {
+                (Some(Hatch::Solid | Hatch::Membrane), _) => Some([0, 0, 0]),
+                // White paper under the hatch; a DXF has no white, only the outline.
+                (_, Some(_)) => on_paper.then_some([255, 255, 255]),
+                (_, None) => Some(color.map(|channel| channel / 2)),
+            };
+            if let Some(lines) = lines {
+                budget -= lines.len();
+                hatching.extend(lines);
+            }
+            match fill {
+                Some(color) => page.marks.push(Mark::Fill {
+                    loops,
+                    color,
+                    outline: Some(outline),
+                }),
+                None => page
+                    .marks
+                    .extend(loops.into_iter().map(|points| Mark::Line {
+                        points,
+                        closed: true,
+                        stroke: outline.clone(),
+                    })),
+            }
+        }
+    });
+    runs.draw(MarkRole::Hatch, |page| {
+        for [a, b] in hatching {
+            page.line(vec![a, b], pens.stroke(PenRole::Hatch));
         }
     });
     runs.draw(MarkRole::OnCut, |page| {

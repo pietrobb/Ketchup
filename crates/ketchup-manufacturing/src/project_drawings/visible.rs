@@ -266,7 +266,7 @@ pub(super) fn visible_lines(view: &DrawnView, stop: &AtomicBool) -> Vec<VisibleL
         }
     }
     let cut_order = view.items.len();
-    for (loops, _) in &view.cuts {
+    for (loops, ..) in &view.cuts {
         occluders.push(Occluder::new(cut_order, loops.clone()));
     }
     for item in &view.on_cut {

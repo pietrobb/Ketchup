@@ -13,6 +13,7 @@ mod cam_region;
 pub mod document;
 pub mod drawing;
 pub mod drawing_export;
+pub mod drawing_hatches;
 pub mod drawing_pens;
 pub mod exact_brep_graph;
 pub mod exact_product;

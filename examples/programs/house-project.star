@@ -5195,3 +5195,8 @@ tram("Schody 018", (45, 145, 2540.1), (1168.3, 4034.8, 2388), (0, 0, 1), (0, 1, 
     ("zárez pre Schody 001", [(0, 0), (120.02, 0), (120.02, 3.96), (0, 3.96)], 3.67, (1167.3, 4259.99, 2387), (0, 1, 0), (1, 0, 0)),
     ("zárez pre Schody 002", [(0, 0), (53.04, 0), (53.04, 120.02), (0, 120.02)], 5.19, (1167.3, 5057.09, 2387), (1, 0, 0), (0, 0, 1))
 ])
+
+# Šrafy rezov na výkresoch: C24 a GL24h knižnica pozná, ostatné mená sú slovenské.
+material_hatch("betón", "concrete")
+material_hatch("drevo", "solid timber")
+material_hatch("komín", "masonry")

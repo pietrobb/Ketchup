@@ -122,6 +122,12 @@ coding the conventions in.
     and membranes. Membranes are a single thick line, not a hatch.
   - Done when every section and plan of tiny-house and house-project shows each material with its
     own hatch, and the legend (WP-1.7) lists them.
+  - **Status:** done but for the legend, which comes with WP-1.7. The table is
+    `crates/ketchup-model/library/drawing-hatches.json` (`ketchup_model::drawing_hatches`): line
+    families in paper millimetres, solid, the insulation band (`band_pieces`, a stroke from face to
+    face every half thickness) and the membrane. A program names its own materials' hatches with
+    `material_hatch()`; the `large_house_programs_cut_every_material_with_its_hatch` test checks
+    that no material of either house is left a shade of its colour.
 - **WP-1.3 (M). Dimension chains on plans.**
   - Three chains outside each facade: openings, walls and offsets, overall.
   - Room dimensions inside.

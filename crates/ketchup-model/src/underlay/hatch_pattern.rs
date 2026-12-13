@@ -414,6 +414,127 @@ pub fn pattern_pieces(
     Ok(pieces)
 }
 
+/// The zigzag of a soft insulation layer inside the even-odd area of `rings`, at most
+/// `budget` strokes; or why there are none to draw. The layer runs along the edge across
+/// which the area is thinnest; each stroke goes from one face to the other, half the
+/// layer's thickness further along, so the band reads the same at any scale.
+pub fn band_pieces(
+    rings: &[Vec<[f64; 2]>],
+    budget: usize,
+) -> Result<Vec<[[f64; 2]; 2]>, PatternError> {
+    let points = rings.iter().flatten().copied().collect::<Vec<_>>();
+    let extent = |direction: [f64; 2]| {
+        points
+            .iter()
+            .map(|point| dot2(direction, *point))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), at| {
+                (low.min(at), high.max(at))
+            })
+    };
+    let mut layer: Option<([f64; 2], f64)> = None;
+    for (start, end) in rings
+        .iter()
+        .flat_map(|ring| ring.iter().zip(ring.iter().cycle().skip(1)))
+    {
+        let length = (end[0] - start[0]).hypot(end[1] - start[1]);
+        if length <= STACKED_MM {
+            continue;
+        }
+        let along = [(end[0] - start[0]) / length, (end[1] - start[1]) / length];
+        let (low, high) = extent([-along[1], along[0]]);
+        if layer.is_none_or(|(_, thickness)| high - low < thickness) {
+            layer = Some((along, high - low));
+        }
+    }
+    let Some((along, thickness)) = layer.filter(|(_, thickness)| *thickness > STACKED_MM) else {
+        return Ok(Vec::new());
+    };
+    let across = [-along[1], along[0]];
+    let (low, high) = extent(across);
+    let (first, last) = extent(along);
+    let step = thickness / 2.0;
+    let strokes = ((last - first - STACKED_MM) / step).ceil();
+    let budget_strokes = f64::from(u32::try_from(budget).unwrap_or(u32::MAX));
+    if strokes > budget_strokes {
+        return Err(PatternError::TooManyLines {
+            lines: strokes,
+            left: budget,
+        });
+    }
+    let point = |at: f64, height: f64| {
+        [
+            along[0] * at + across[0] * height,
+            along[1] * at + across[1] * height,
+        ]
+    };
+    let mut pieces = Vec::new();
+    let (mut at, mut faces) = (first, (low, high));
+    while at < last - STACKED_MM {
+        let start = point(at, faces.0);
+        let end = point(at + step, faces.1);
+        clip_into(rings, [start, end], &mut pieces);
+        at += step;
+        faces = (faces.1, faces.0);
+    }
+    Ok(pieces)
+}
+
+/// The parts of the segment `[start, end]` inside the even-odd area of `rings`, added to
+/// `pieces`.
+fn clip_into(
+    rings: &[Vec<[f64; 2]>],
+    [start, end]: [[f64; 2]; 2],
+    pieces: &mut Vec<[[f64; 2]; 2]>,
+) {
+    let direction = [end[0] - start[0], end[1] - start[1]];
+    let at = |share: f64| {
+        [
+            start[0] + direction[0] * share,
+            start[1] + direction[1] * share,
+        ]
+    };
+    let mut shares = vec![0.0, 1.0];
+    for (a, b) in rings
+        .iter()
+        .flat_map(|ring| ring.iter().zip(ring.iter().cycle().skip(1)))
+    {
+        let edge = [b[0] - a[0], b[1] - a[1]];
+        let denominator = direction[0] * edge[1] - direction[1] * edge[0];
+        if denominator.abs() <= f64::EPSILON {
+            continue;
+        }
+        let offset = [a[0] - start[0], a[1] - start[1]];
+        let share = (offset[0] * edge[1] - offset[1] * edge[0]) / denominator;
+        let on_edge = (offset[0] * direction[1] - offset[1] * direction[0]) / denominator;
+        if (0.0..=1.0).contains(&share) && (0.0..=1.0).contains(&on_edge) {
+            shares.push(share);
+        }
+    }
+    shares.sort_by(f64::total_cmp);
+    for pair in shares.windows(2) {
+        let (from, to) = (pair[0], pair[1]);
+        if (to - from) * direction[0].hypot(direction[1]) > STACKED_MM
+            && inside(rings, at((from + to) / 2.0))
+        {
+            pieces.push([at(from), at(to)]);
+        }
+    }
+}
+
+/// Whether `point` lies in the even-odd area of `rings`.
+fn inside(rings: &[Vec<[f64; 2]>], point: [f64; 2]) -> bool {
+    rings
+        .iter()
+        .flat_map(|ring| ring.iter().zip(ring.iter().cycle().skip(1)))
+        .filter(|(a, b)| {
+            (a[1] > point[1]) != (b[1] > point[1])
+                && point[0] < a[0] + (b[0] - a[0]) * (point[1] - a[1]) / (b[1] - a[1])
+        })
+        .count()
+        % 2
+        == 1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -542,6 +663,49 @@ mod tests {
         assert!(matches!(
             pattern_pieces(&[square(100_000.0)], &beton.lines, 1_000),
             Err(PatternError::TooManyLines { left: 1_000, .. })
+        ));
+    }
+
+    #[test]
+    fn a_band_zigzags_from_face_to_face_along_its_layer_however_it_lies() {
+        // A layer 10 thick and 100 long, turned 30°.
+        let (sin, cos) = 30f64.to_radians().sin_cos();
+        let turn = |[x, y]: [f64; 2]| [x * cos - y * sin, x * sin + y * cos];
+        let layer = [[0.0, 0.0], [100.0, 0.0], [100.0, 10.0], [0.0, 10.0]].map(turn);
+        let pieces = band_pieces(&[layer.to_vec()], MAX_DRAWN_DASHES).expect("the band draws");
+        // One stroke from face to face every half thickness along it.
+        assert_eq!(pieces.len(), 20);
+        let unturn = |[x, y]: [f64; 2]| [x * cos + y * sin, -x * sin + y * cos];
+        for piece in &pieces {
+            let [start, end] = piece.map(unturn);
+            assert!((end[0] - start[0] - 5.0).abs() < 1e-9, "{piece:?}");
+            assert!(((end[1] - start[1]).abs() - 10.0).abs() < 1e-9, "{piece:?}");
+            for [_, across] in [start, end] {
+                assert!((-1e-9..=10.0 + 1e-9).contains(&across), "{piece:?}");
+            }
+        }
+        // The strokes of a cut that is not a rectangle stay inside it.
+        let notched = vec![
+            [0.0, 0.0],
+            [100.0, 0.0],
+            [100.0, 10.0],
+            [60.0, 10.0],
+            [60.0, 5.0],
+            [40.0, 5.0],
+            [40.0, 10.0],
+            [0.0, 10.0],
+        ];
+        let pieces = band_pieces(&[notched], MAX_DRAWN_DASHES).expect("the band draws");
+        for [start, end] in &pieces {
+            let middle = [(start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0];
+            assert!(
+                !(middle[0] > 40.0 && middle[0] < 60.0 && middle[1] > 5.0),
+                "{start:?} {end:?} crosses the notch"
+            );
+        }
+        assert!(matches!(
+            band_pieces(&[layer.to_vec()], 10),
+            Err(PatternError::TooManyLines { left: 10, .. })
         ));
     }
 }
