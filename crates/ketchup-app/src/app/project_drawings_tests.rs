@@ -4,7 +4,9 @@
 use crate::app::project_drawings::ProjectDrawingsError;
 use crate::tests::shell::step_until;
 use crate::*;
-use ketchup_manufacturing::project_drawings::{DrawingSet, ModelFloors, ProjectView, ViewSummary};
+use ketchup_manufacturing::project_drawings::{
+    DrawingSet, MarkRole, ModelFloors, ProjectView, ViewSummary,
+};
 use ketchup_manufacturing::title_block::{SheetFormat, SheetLanguage, TitleField};
 use ketchup_model::sheet_pdf::Mark;
 use std::time::Duration;
@@ -540,6 +542,39 @@ fn large_house_every_drawn_solid_of_both_houses_has_its_hatch() {
             unhatched.len(),
             solids.len(),
             &unhatched[..unhatched.len().min(40)]
+        );
+
+        // And the sheet keeps them: no cut of a view falls back to its shade (a
+        // fill other than the black of a solid hatch) and every view that cuts
+        // draws hatch lines. Read from the DXF page, whose runs are placed.
+        let set = harness.state_mut().project_drawings().unwrap();
+        let mut cut_views = 0;
+        let mut shaded = Vec::new();
+        for sheet in &set.sheets {
+            for placed in &sheet.placed {
+                let run = |role: MarkRole| {
+                    placed
+                        .marks
+                        .iter()
+                        .filter(move |(of, _)| *of == role)
+                        .flat_map(|(_, range)| &sheet.lines.marks[range.clone()])
+                };
+                if run(MarkRole::Cut).next().is_none() {
+                    continue;
+                }
+                cut_views += 1;
+                let fallen_back = run(MarkRole::Cut)
+                    .filter(|mark| matches!(mark, Mark::Fill { color, .. } if *color != [0, 0, 0]))
+                    .count();
+                if fallen_back > 0 || run(MarkRole::Hatch).next().is_none() {
+                    shaded.push(format!("{} {:?}", sheet.title, placed.view));
+                }
+            }
+        }
+        assert!(cut_views >= 3, "{file_name}: {cut_views} views cut");
+        assert!(
+            shaded.is_empty(),
+            "{file_name}: views that drop a hatch to its shade: {shaded:?}"
         );
     }
 }
