@@ -253,7 +253,12 @@ coding the conventions in.
   - **Status:** the drawing register is done (`project_drawings/register.rs`): asked for
     (`DrawingSetOptions::register`, MCP `export_drawings` `drawing_register: true`), it is the
     last sheet and lists every sheet, itself too, with its number as the title block writes it,
-    its title, scale and format, captioned in the sheet language. The rest of WP-1.9 is open.
+    its title, scale and format, captioned in the sheet language. The folding marks are done
+    (`project_drawings/folding.rs`): every sheet of the set is ticked at its edges, outside
+    the frame, where it folds to an A4 packet, a 210 mm strip with the filing margin at the
+    back and the 190 mm with the title block in front, the width between in an odd count of
+    equal panels no wider than the front, the height in 297 mm panels from the bottom.
+    Several views per sheet and detail views are open.
 - **WP-1.10 (S). PDF/A.**
   - Write PDF/A-2b with embedded fonts, an output intent and document metadata.
   - Both the set as one file and one file per sheet.

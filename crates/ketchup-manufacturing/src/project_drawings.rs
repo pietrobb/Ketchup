@@ -33,6 +33,7 @@ mod compass;
 mod cutting;
 mod dimension_chains;
 mod floor_level;
+mod folding;
 mod legend;
 mod levels;
 mod openings;
