@@ -2603,6 +2603,7 @@ drawings-pens-unreadable = The pen table of the drawings cannot be read ({ $reas
 drawings-title-template-unreadable = The title block template cannot be read ({ $reason }), so no sheet was written. Correct the template or leave it out to use the library's title block.
 drawings-materials-unreadable = The materials of the parts cannot be read ({ $reason }), so their cuts cannot be hatched by material and no sheet was written. Set the material of the parts again, then draw again.
 drawings-hatches-unreadable = The hatches of the materials cannot be read ({ $reason }), so no sheet was written. Give each material in material_hatch() one of the hatches the message lists.
+drawings-room-names-unreadable = The library's list of room names cannot be read ({ $reason }), so no sheet was written.
 drawings-set-of-another-project = The drawing set listed in { $list } was exported from { $project }, not from this document, so none of its sheets is replaced. It has { $sheets ->
         [0] no sheets listed, so taking it over only writes this project's set there
         [one] { $sheets } sheet, { $names }: taking it over replaces it and deletes those beyond the last sheet of this project's set

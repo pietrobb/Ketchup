@@ -2882,3 +2882,42 @@ fn group_thousands(value: f64) -> String {
     }
     grouped
 }
+
+/// Permit roadmap WP-1.5: a room named, or floored, as in the library's room list, in any of
+/// its languages and letter cases, is written in the sheet language; other words as given.
+#[test]
+fn rooms_named_from_the_library_list_are_written_in_the_sheet_language() {
+    use ketchup_manufacturing::project_drawings::Room;
+    let room = |name: &str, floor_finish: &str| Room {
+        number: "1.01".to_owned(),
+        name: name.to_owned(),
+        floor_finish: floor_finish.to_owned(),
+        ..Room::default()
+    };
+    let rooms = vec![
+        room("obývacia izba", "Ceramic tiles"),
+        room("Sauna", "Terazzo"),
+    ];
+    let written = |language| {
+        crate::app::project_drawings::library_rooms(rooms.clone(), language)
+            .unwrap()
+            .into_iter()
+            .map(|room| (room.name, room.floor_finish))
+            .collect::<Vec<_>>()
+    };
+    let pair = |name: &str, finish: &str| (name.to_owned(), finish.to_owned());
+    assert_eq!(
+        written(SheetLanguage::Czech),
+        [
+            pair("Obývací pokoj", "Keramická dlažba"),
+            pair("Sauna", "Terazzo")
+        ]
+    );
+    assert_eq!(
+        written(SheetLanguage::English),
+        [
+            pair("Living room", "Ceramic tiles"),
+            pair("Sauna", "Terazzo")
+        ]
+    );
+}

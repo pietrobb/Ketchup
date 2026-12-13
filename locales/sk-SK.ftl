@@ -2518,6 +2518,7 @@ drawings-pens-unreadable = Tabuľka pier výkresov sa nedá prečítať ({ $reas
 drawings-title-template-unreadable = Šablóna rohovej pečiatky sa nedá prečítať ({ $reason }), preto sa nezapísal žiadny list. Oprav šablónu alebo ju vynechaj a použije sa pečiatka z knižnice.
 drawings-materials-unreadable = Materiály dielov sa nedajú prečítať ({ $reason }), preto sa ich rezy nedajú šrafovať podľa materiálu a nezapísal sa žiadny list. Nastav dielom materiál znova a výkresy nakresli znova.
 drawings-hatches-unreadable = Šrafy materiálov sa nedajú prečítať ({ $reason }), preto sa nezapísal žiadny list. Daj každému materiálu v material_hatch() jednu zo šráf, ktoré správa vymenúva.
+drawings-room-names-unreadable = Zoznam názvov miestností z knižnice sa nedá prečítať ({ $reason }), preto sa nezapísal žiadny list.
 drawings-set-of-another-project = Sada výkresov so zoznamom { $list } bola exportovaná z { $project }, nie z tohto dokumentu, takže sa žiaden jej list nenahradí. { $sheets ->
         [0] Nemá žiadny list, takže sa prevzatím len zapíše sada tohto projektu
         [one] Má { $sheets } list, { $names }; prevzatím sa nahradí a tie nad posledným listom sady tohto projektu sa zmažú
