@@ -31,6 +31,7 @@ fn cuboid(name: &str, min: Point, max: Point) -> DrawingSolid {
     DrawingSolid {
         name: name.to_owned(),
         color: [200, 160, 110],
+        hatch: None,
         triangles,
         faces: (0..6).flat_map(|face| [face, face]).collect(),
         threads: Vec::new(),
@@ -58,6 +59,7 @@ fn cylinder(radius: f64, height: f64, segments: u32) -> DrawingSolid {
     DrawingSolid {
         name: "pin".to_owned(),
         color: [200, 160, 110],
+        hatch: None,
         triangles,
         faces,
         threads: Vec::new(),
@@ -118,6 +120,7 @@ fn a_shallow_fold_between_two_faces_is_drawn() {
     let roof = DrawingSolid {
         name: "roof".to_owned(),
         color: [200, 160, 110],
+        hatch: None,
         triangles: vec![
             [south_west, south_east, ridge_east],
             [south_west, ridge_east, ridge_west],
@@ -1497,6 +1500,102 @@ fn plan_and_sections_fill_the_parts_the_plane_cuts() {
     let elevations = texts(&sheet_of(&set, SheetKind::Elevations).page);
     assert!(elevations.contains(&"6000"));
     assert!(elevations.contains(&"2700"));
+}
+
+/// WP-1.2: a cut is drawn with the hatch of its part's material, lines on white paper at
+/// the same spacing whatever the scale, solid black for steel; a part of no known material
+/// keeps a darker shade of its colour. The DXF puts the hatch on a layer of its own over
+/// the bare outline.
+#[test]
+fn a_cut_is_hatched_by_its_material_on_paper_and_in_the_dxf() {
+    use ketchup_dwg::sheet::SheetEntity;
+    use ketchup_model::drawing_hatches::HatchTable;
+    use ketchup_model::drawing_pens::{PenRole, PenTable};
+
+    let table = HatchTable::standard().expect("the library table reads");
+    let hatch = |name: &str| table.hatch(name).cloned();
+    let mut solids = room();
+    solids[1].hatch = hatch("concrete");
+    solids[2].hatch = hatch("masonry");
+    solids[3].hatch = hatch("steel");
+    let hatch_width = PenTable::standard().unwrap().pen(PenRole::Hatch).width_mm;
+    let plan_at = |scale: u32| {
+        let options = DrawingSetOptions {
+            scale: Some(scale),
+            ..options(&solids, Some(1200.0))
+        };
+        drawing_set(&solids, &options).unwrap()
+    };
+    let set = plan_at(50);
+    let plan = sheet_of(&set, SheetKind::Plan { storey: 0 });
+    let fills = plan
+        .page
+        .marks
+        .iter()
+        .filter_map(|mark| match mark {
+            Mark::Fill {
+                color,
+                outline: Some(stroke),
+                ..
+            } if stroke.width_mm == CUT_STROKE_MM => Some(*color),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        fills,
+        [[255, 255, 255], [255, 255, 255], [0, 0, 0], [100, 80, 55]],
+        "concrete and masonry on white, steel black, the east wall its colour"
+    );
+    let hatching = |page: &Page| {
+        page.marks
+            .iter()
+            .filter_map(|mark| match mark {
+                Mark::Line { points, stroke, .. } if stroke.width_mm == hatch_width => {
+                    Some([points[0], points[1]])
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let lines = hatching(&plan.page);
+    assert!(!lines.is_empty());
+    // On paper, y down: the 45° lines rise to the right.
+    assert!(lines.iter().all(|[a, b]| {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        (dx + dy).abs() < 1e-6 * dx.abs().max(1.0)
+    }));
+    // The walls are half as long on paper at 1:100: about half as many lines, drawn as
+    // far apart on paper.
+    let coarser = plan_at(100);
+    let fewer = hatching(&sheet_of(&coarser, SheetKind::Plan { storey: 0 }).page).len();
+    assert!(
+        fewer * 3 > lines.len() && fewer * 3 < lines.len() * 2,
+        "{fewer} at 1:100, {} at 1:50",
+        lines.len()
+    );
+    let at = set
+        .sheets
+        .iter()
+        .position(|sheet| sheet.kind == SheetKind::Plan { storey: 0 })
+        .unwrap();
+    let plan_cad = &set.cad()[at];
+    let on_hatch = plan_cad
+        .model
+        .iter()
+        .filter(|entity| matches!(entity, SheetEntity::Polyline { layer, .. } if layer == "HATCH"))
+        .count();
+    assert_eq!(on_hatch, hatching(&plan.lines).len());
+    assert!(on_hatch > 0);
+    let white = plan_cad.model.iter().any(|entity| {
+        matches!(
+            entity,
+            SheetEntity::Fill {
+                color: Some([255, 255, 255]),
+                ..
+            }
+        )
+    });
+    assert!(!white, "a DXF has no white fill under a hatch");
 }
 
 /// WP-1.1: the sheets draw each kind of line with its pen of the pen table, the standard

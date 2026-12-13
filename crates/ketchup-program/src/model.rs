@@ -2288,6 +2288,10 @@ pub struct ProgramModel {
     /// Weights of materials (`material_weight()`), by material name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub material_weights: BTreeMap<String, crate::loads::MaterialWeight>,
+    /// The hatch of the library each material's cut is drawn with (`material_hatch()`),
+    /// by material name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub material_hatches: BTreeMap<String, String>,
     /// Tags of the parts whose own weight loads the members (`weight_scope()`).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub weight_scope: BTreeSet<String>,

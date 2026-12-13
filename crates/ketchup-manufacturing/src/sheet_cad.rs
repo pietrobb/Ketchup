@@ -30,11 +30,12 @@ pub enum LayerPen {
 use LayerPen::{Fixed, Role};
 
 /// The layers of a sheet: name, AutoCAD colour index and what it prints with.
-pub const LAYERS: [(&str, u8, LayerPen); 12] = [
+pub const LAYERS: [(&str, u8, LayerPen); 13] = [
     (UNDERLAY, 8, Role(PenRole::Underlay)),
     (VISIBLE, 7, Role(PenRole::VisibleEdge)),
     (CUT, 7, Role(PenRole::CutOutline)),
     (CUT_FILL, 8, Fixed(0)),
+    (HATCH, 7, Role(PenRole::Hatch)),
     (ON_CUT, 7, Role(PenRole::VisibleEdge)),
     (ANNOTATION, 7, Role(PenRole::Dimension)),
     (MARK, 7, Role(PenRole::Text)),
@@ -50,6 +51,8 @@ pub const VISIBLE: &str = "VISIBLE";
 pub const CUT: &str = "CUT";
 /// The fill of the parts the cutting plane passes through, in each part's colour.
 pub const CUT_FILL: &str = "CUT-FILL";
+/// The lines of the materials' hatches in the cut.
+pub const HATCH: &str = "HATCH";
 pub const ON_CUT: &str = "ON-CUT";
 pub const ANNOTATION: &str = "ANNOTATION";
 pub const MARK: &str = "MARK";
@@ -284,6 +287,7 @@ fn layers_of(role: MarkRole) -> (&'static str, &'static str, &'static str) {
         MarkRole::Underlay => (UNDERLAY, UNDERLAY, UNDERLAY),
         MarkRole::Visible => (VISIBLE, VISIBLE, VISIBLE),
         MarkRole::Cut => (CUT, CUT_FILL, CUT),
+        MarkRole::Hatch => (HATCH, HATCH, HATCH),
         MarkRole::OnCut => (ON_CUT, ON_CUT, ON_CUT),
         MarkRole::Annotation => (ANNOTATION, ANNOTATION, ANNOTATION),
         MarkRole::Mark => (MARK, MARK, MARK),

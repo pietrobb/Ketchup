@@ -50,6 +50,7 @@ fn the_standard_pens_draw_each_role_as_stn_01_3420_and_iso_128_have_it() {
             (PenRole::Dimension, thin, LineType::Continuous),
             (PenRole::Text, 0.25, LineType::Continuous),
             (PenRole::Underlay, 0.13, LineType::Continuous),
+            (PenRole::Hatch, 0.13, LineType::Continuous),
         ]
     );
     // Dashes in multiples of the width (ISO 128-20): 12 d dash, 3 d gap.

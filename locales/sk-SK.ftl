@@ -2496,6 +2496,8 @@ drawings-title-value-does-not-fit = Hodnota poľa „{ $field }“ sa do bunky p
 drawings-parts-not-evaluated = Viditeľné diely bez presného telesa ({ $count }) by vo výkrese chýbali: { $parts }. Oprav ich alebo skry, prípadne počkaj, kým sa model vyhodnotí.
 drawings-settings-unreadable = Rohová pečiatka a formát výkresu uložené v dokumente sa nedajú prečítať ({ $reason }); ostávajú, ako sú. Vyplň pečiatku znova v okne Projektové výkresy, tým ich nahradíš.
 drawings-pens-unreadable = Tabuľka pier výkresov sa nedá prečítať ({ $reason }), preto sa nezapísal žiadny list. Oprav tabuľku pier alebo ju vynechaj a výkresy sa nakreslia perami z knižnice.
+drawings-materials-unreadable = Materiály dielov sa nedajú prečítať ({ $reason }), preto sa ich rezy nedajú šrafovať podľa materiálu a nezapísal sa žiadny list. Nastav dielom materiál znova a výkresy nakresli znova.
+drawings-hatches-unreadable = Šrafy materiálov sa nedajú prečítať ({ $reason }), preto sa nezapísal žiadny list. Daj každému materiálu v material_hatch() jednu zo šráf, ktoré správa vymenúva.
 drawings-set-of-another-project = Sada výkresov so zoznamom { $list } bola exportovaná z { $project }, nie z tohto dokumentu, takže sa žiaden jej list nenahradí. { $sheets ->
         [0] Nemá žiadny list, takže sa prevzatím len zapíše sada tohto projektu
         [one] Má { $sheets } list, { $names }; prevzatím sa nahradí a tie nad posledným listom sady tohto projektu sa zmažú

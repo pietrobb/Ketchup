@@ -223,6 +223,16 @@ _FABRICATION_ROLES = [TIMBER_MEMBER, MANUFACTURED_ITEM, PURCHASED_ITEM, SITE_BUI
 # table of the positions; buildup() gives it to every piece of its panel.
 SHOP_DRAWING = "drawing:sheet"
 
+# Hatches: the plans and sections draw the cut of a part with the hatch of its material.
+#   material_hatch(material, hatch)  (builtin) gives a material one of the drawing
+#   library's hatches: "solid timber", "glulam", "CLT", "OSB", "gypsum board",
+#   "gypsum fibre board", "wood fibre board", "mineral wool", "EPS", "XPS", "concrete",
+#   "reinforced concrete", "masonry", "gravel", "soil", "steel" or "membrane". A material
+#   named as a hatch, or as the library knows it ("C24", "KVH C24", "GL24h", "BSH GL24h",
+#   "OSB 3"), takes that hatch without it; any other keeps a darker shade of its colour.
+#   Example:
+#     material_hatch("betón", "concrete")
+
 # Stock: a part's LENGTH_AXIS ("x", "y" or "z") is the local axis its bar's length
 # runs along, the other two its section (member() gives "z"); its THICKNESS_AXIS the
 # axis of its sheet's thickness or of a layer's thickness in a bar's section

@@ -30,6 +30,7 @@
     "axis": "thin dash-dot",
     "dimension": "thin",
     "text": "thin",
-    "underlay": "hairline"
+    "underlay": "hairline",
+    "hatch": "hairline"
   }
 }

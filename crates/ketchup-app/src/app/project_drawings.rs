@@ -16,8 +16,8 @@ use ketchup_application::threads::{
 };
 use ketchup_manufacturing::project_drawings::{
     CompassSide, CuttingPiece, CuttingSheet, CuttingStock, DrawingOpening, DrawingSet,
-    DrawingSetOptions, DrawingSolid, DrawingThread, ModelFloors, OpeningSchedule, PlanSheet,
-    ProjectDrawingError, ProjectView, SCALES, SITUATION_SCALES, SheetLabel, SheetTitles,
+    DrawingSetOptions, DrawingSolid, DrawingThread, HatchTable, ModelFloors, OpeningSchedule,
+    PlanSheet, ProjectDrawingError, ProjectView, SCALES, SITUATION_SCALES, SheetLabel, SheetTitles,
     ShopDrawings, ShopPosition, ShopSheet, SituationSheet, Storey, UnderlayImage,
     drawing_set_until, ground_floor, storeys_until, table_ground_floor, table_storeys,
 };
@@ -73,6 +73,9 @@ pub(crate) enum ProjectDrawingsError {
     /// The named part's modelled threads could not be made cosmetic for the
     /// sheet, which would otherwise draw every edge of their helices.
     CosmeticThreads(String, CosmeticThreadBodyError),
+    /// The materials of the parts do not read, so their cuts could not be
+    /// hatched by material.
+    Materials(ketchup_model::drawing::DrawingError),
     /// The named shown underlay's lines do not read, the plans would leave it
     /// out: `None` when the document holds no blob of them.
     UnderlayUnreadable(String, Option<ketchup_model::underlay::UnderlayLinesError>),
@@ -230,6 +233,7 @@ fn level_solid(package: &ExactBodyPackage, transform: &Transform) -> DrawingSoli
     DrawingSolid {
         name: String::new(),
         color: DEFAULT_SOLID_COLOR,
+        hatch: None,
         triangles,
         faces,
         threads: Vec::new(),
@@ -1267,8 +1271,24 @@ impl KetchupApp {
         snapshot: &Snapshot,
     ) -> Result<Vec<DrawingSolid>, ProjectDrawingsError> {
         let executable = self.drawing_worker();
-        self.visible_job_solids(snapshot)?
+        let evaluated = self.drawing_program()?;
+        let hatches = Self::drawing_hatches(evaluated.as_deref())?;
+        self.visible_job_solids(snapshot, &hatches)?
             .drawn(executable.as_deref(), &AtomicBool::new(false))
+    }
+
+    /// The hatches the cuts are drawn with: the library's, each material the
+    /// program gives a hatch (`material_hatch()`) drawn with that one.
+    fn drawing_hatches(evaluated: Option<&Evaluated>) -> Result<HatchTable, ProjectDrawingsError> {
+        let hatch_error =
+            |error| ProjectDrawingsError::Drawing(ProjectDrawingError::Hatches(error));
+        let table = HatchTable::standard().map_err(hatch_error)?;
+        match evaluated {
+            Some(evaluated) => table
+                .with_materials(evaluated.model.material_hatches.clone())
+                .map_err(hatch_error),
+            None => Ok(table),
+        }
     }
 
     /// The exact worker that makes the cosmetic bodies of modelled threads.
@@ -1370,7 +1390,10 @@ impl KetchupApp {
     pub(crate) fn visible_job_solids(
         &self,
         snapshot: &Snapshot,
+        hatches: &HatchTable,
     ) -> Result<JobSolids, ProjectDrawingsError> {
+        let materials = ketchup_model::drawing::BomItems::new(snapshot)
+            .map_err(ProjectDrawingsError::Materials)?;
         let mut threads = BTreeMap::<DefinitionId, Vec<ThreadCylinder>>::new();
         for thread in self
             .document_threads(snapshot)
@@ -1421,9 +1444,18 @@ impl KetchupApp {
             };
             cosmetic_graphs.extend(cosmetic);
             let (triangles, faces) = world_mesh(&package, &occurrence.transform);
+            let item = materials
+                .item(&occurrence.instance_path)
+                .map_err(ProjectDrawingsError::Materials)?;
+            let material = materials
+                .material_name(&item)
+                .map_err(ProjectDrawingsError::Materials)?;
             solids.push(DrawingSolid {
                 name: occurrence.occurrence_name,
                 color: occurrence.color.unwrap_or(DEFAULT_SOLID_COLOR),
+                hatch: material
+                    .and_then(|material| hatches.for_material(material))
+                    .map(|(_, hatch)| hatch.clone()),
                 triangles,
                 faces,
                 threads,
@@ -2018,8 +2050,9 @@ impl KetchupApp {
         self.stored_sheet_settings()
             .map_err(ProjectDrawingsError::SettingsUnreadable)?;
         let snapshot = self.document.current();
-        let solids = self.visible_job_solids(&snapshot)?;
         let evaluated = self.drawing_program()?;
+        let hatches = Self::drawing_hatches(evaluated.as_deref())?;
+        let solids = self.visible_job_solids(&snapshot, &hatches)?;
         let settings = self.sheet_settings();
         let catalog = self.sheet_catalog(settings.language);
         let solid_names = Self::drawing_solid_names(&snapshot);
@@ -2208,6 +2241,12 @@ impl KetchupApp {
                 "drawings-pens-unreadable",
                 &BTreeMap::from([("reason", error.to_string())]),
             ),
+            ProjectDrawingsError::Drawing(ProjectDrawingError::Hatches(error)) => {
+                self.catalog.format(
+                    "drawings-hatches-unreadable",
+                    &BTreeMap::from([("reason", error.to_string())]),
+                )
+            }
             ProjectDrawingsError::NotEvaluated(parts) => self.catalog.format(
                 "drawings-parts-not-evaluated",
                 &BTreeMap::from([
@@ -2231,6 +2270,10 @@ impl KetchupApp {
             ProjectDrawingsError::CosmeticThreads(part, cause) => self.catalog.format(
                 "drawings-cosmetic-threads-failed",
                 &BTreeMap::from([("part", part.clone()), ("reason", cause.to_string())]),
+            ),
+            ProjectDrawingsError::Materials(cause) => self.catalog.format(
+                "drawings-materials-unreadable",
+                &BTreeMap::from([("reason", cause.to_string())]),
             ),
             ProjectDrawingsError::UnderlayUnreadable(name, cause) => self.catalog.format(
                 "drawings-underlay-unreadable",

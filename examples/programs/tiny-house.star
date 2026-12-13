@@ -594,3 +594,10 @@ self_weight(["konštrukcia"], weights = {
     "drevovláknitá doska": MATERIAL_WEIGHTS["wood fibre board"],
     "plechová krytina": MATERIAL_WEIGHTS["sheet metal roofing"],
 })
+
+# Šrafy rezov na výkresoch: tie isté slovenské mená, šrafy knižnice pod anglickými.
+for material, hatch in [("betón", "concrete"), ("sadrokartón", "gypsum board"),
+                        ("minerálna vlna", "mineral wool"), ("drevovláknitá doska", "wood fibre board"),
+                        ("plechová krytina", "membrane"), ("drevo", "solid timber"), ("dub", "solid timber"),
+                        ("drevo terasa", "solid timber"), ("oceľ", "steel"), ("liatina", "steel"), ("nerez", "steel")]:
+    material_hatch(material, hatch)
