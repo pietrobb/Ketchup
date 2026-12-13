@@ -137,6 +137,17 @@ coding the conventions in.
     kept.
   - Done when the tiny-house plan carries all three chains and they add up to the overall
     dimension.
+  - **Status:** the chains are done; room dimensions and opening labels are not yet. Each side
+    of a plan reads the walls it cuts from outside (`project_drawings/dimension_chains.rs`):
+    nearest the plan the openings that face it (their jambs), then the walls (the corners, every
+    wall meeting the facade from inside, where the material behind it runs 1 m or more into the
+    house across cavities up to 300 mm, and the facade's offsets), outermost the overall size. A
+    chain no finer than the next one out is left out, so a plain box draws its corners and its
+    overall size. They replace a plan's two overall dimensions, with ticks, and the export
+    answer's `dimension_chains` lists them per side. The
+    `large_house_the_house_sheet_has_plan_sections_and_elevations_of_the_visible_layers` test
+    checks that the tiny-house plan has all three on a side and that each adds up to the overall
+    size. A wardrobe cut by the plan against a facade counts as a wall meeting it.
 - **WP-1.4 (S). Level marks.**
   - A level mark symbol per STN 01 3420 in sections and elevations, with relative and absolute
     height (+/-0.000 = 245.300 Bpv).

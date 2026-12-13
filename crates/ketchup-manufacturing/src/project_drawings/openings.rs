@@ -80,30 +80,45 @@ pub(super) fn opening_points(
     openings
         .iter()
         .filter_map(|opening| {
-            let mut min = [f64::INFINITY; 3];
-            let mut max = [f64::NEG_INFINITY; 3];
-            for point in solids
-                .iter()
-                .filter(|solid| opening.parts.contains(&solid.name))
-                .flat_map(|solid| solid.triangles.iter().flatten())
-            {
-                for axis in 0..3 {
-                    min[axis] = min[axis].min(point[axis]);
-                    max[axis] = max[axis].max(point[axis]);
-                }
-            }
-            min[0].is_finite().then(|| {
-                (
-                    opening.mark.clone(),
-                    [
-                        f64::midpoint(min[0], max[0]),
-                        f64::midpoint(min[1], max[1]),
-                        min[2],
-                    ],
-                )
-            })
+            let (min, max) = opening_box(opening, solids)?;
+            Some((
+                opening.mark.clone(),
+                [
+                    f64::midpoint(min[0], max[0]),
+                    f64::midpoint(min[1], max[1]),
+                    min[2],
+                ],
+            ))
         })
         .collect()
+}
+
+/// The lowest and the highest corner of each opening's solids; an opening none
+/// of whose solids is drawn has none.
+pub(super) fn opening_boxes(
+    openings: &[DrawingOpening],
+    solids: &[DrawingSolid],
+) -> Vec<(Point, Point)> {
+    openings
+        .iter()
+        .filter_map(|opening| opening_box(opening, solids))
+        .collect()
+}
+
+fn opening_box(opening: &DrawingOpening, solids: &[DrawingSolid]) -> Option<(Point, Point)> {
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for point in solids
+        .iter()
+        .filter(|solid| opening.parts.contains(&solid.name))
+        .flat_map(|solid| solid.triangles.iter().flatten())
+    {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(point[axis]);
+            max[axis] = max[axis].max(point[axis]);
+        }
+    }
+    min[0].is_finite().then_some((min, max))
 }
 
 /// The mark `text` boxed and centred at `at` (page mm); `painted` lays a white

@@ -2196,9 +2196,11 @@ fn cut_loops_close_around_each_wall() {
 
 /// The plan sheet of the room on A3 at 1:50, worked out by hand. The frame
 /// starts 20 mm from the left and 10 mm from the top and every view is
-/// padded by 22 mm, so the plan's 6000 mm run from x = 42 to 42 + 6000/50 =
-/// 162 and its 3000 mm from y = 21 to 21 + 60 = 81; the width line lies
-/// 8 mm below, the height line 8 mm to the left. On the sections sheet the
+/// padded by 22 mm, half of it above; a plan by 14 mm more for its two chains a
+/// side, the corners and the overall size. So the plan's 6000 mm run from x = 56
+/// to 56 + 6000/50 = 176 and its 3000 mm from y = 35 to 35 + 60 = 95; the overall
+/// width lies 14 mm below, the height 14 mm to the left. A section's width line
+/// lies 8 mm below it, its height line 8 mm to its left. On the sections sheet the
 /// cross section starts after the longitudinal one, 20 + 120 + 44 + 22 =
 /// 206, and is 3000/50 = 60 wide and 2700/50 = 54 high.
 #[test]
@@ -2227,7 +2229,7 @@ fn dimension_lines_and_the_title_block_sit_where_the_scale_puts_them() {
     for (page, wanted) in [
         (
             plan,
-            [[42.0, 89.0], [162.0, 89.0], [34.0, 81.0], [34.0, 21.0]],
+            [[56.0, 109.0], [176.0, 109.0], [42.0, 95.0], [42.0, 35.0]],
         ),
         (
             sections,
@@ -2245,8 +2247,8 @@ fn dimension_lines_and_the_title_block_sit_where_the_scale_puts_them() {
         }
     }
     // Each value sits over the middle of its line, 1 mm clear of it.
-    assert!(text_at(plan, "6000", [102.0, 88.0]));
-    assert!(text_at(plan, "3000", [33.0, 51.0]));
+    assert!(text_at(plan, "6000", [116.0, 108.0]));
+    assert!(text_at(plan, "3000", [41.0, 65.0]));
     assert!(text_at(sections, "3000", [236.0, 82.0]));
     assert!(text_at(sections, "2700", [197.0, 48.0]));
     // The scale and the sheet number in their cells of the 180 × 49 title
@@ -2383,8 +2385,8 @@ fn a_plan_of_its_own_draws_its_annotations_at_the_scale_it_is_given() {
         assert!((value[0] - f64::midpoint(pair[0][0], pair[1][0])).abs() < 1e-9);
         assert!(value[1] > pair[0][1], "below the points on the sheet");
     }
-    // The overall dimensions measure the marker, not the annotations.
-    assert_eq!(text_at(&sheet.page, "200").len(), 2);
+    // The overall dimensions measure the marker on each side, not the annotations.
+    assert_eq!(text_at(&sheet.page, "200").len(), 4);
     assert!(text_at(&sheet.page, "35000").is_empty());
     // The DXF carries the same annotations.
     assert_eq!(text_at(&sheet.lines, "5000").len(), 7);
@@ -2411,6 +2413,86 @@ fn a_plan_of_its_own_draws_its_annotations_at_the_scale_it_is_given() {
             format: None
         })
     );
+}
+
+/// Permit roadmap WP-1.3: a plan dimensions each side with its chains, nearest it the
+/// openings, then the walls: the corners, the walls meeting the facade from inside and
+/// its offsets; outermost the overall size. A chain no finer than the next one out is
+/// not drawn, and each adds up to the overall size.
+#[test]
+fn a_plan_dimensions_its_sides_with_chains_that_add_up_to_the_overall_size() {
+    // The 6 × 3 m room, its south wall parted by a 1.2 m window from 1.2 m, a
+    // partition from 3 m, its east wall stepped out 500 mm along the north 1.5 m.
+    let mut house = room();
+    house.retain(|solid| solid.name != "south" && solid.name != "east");
+    house.extend([
+        cuboid("south-a", [0.0, 0.0, 200.0], [1200.0, 150.0, 2700.0]),
+        cuboid("south-b", [2400.0, 0.0, 200.0], [6000.0, 150.0, 2700.0]),
+        cuboid("w1/glass", [1200.0, 40.0, 900.0], [2400.0, 110.0, 2300.0]),
+        cuboid(
+            "partition",
+            [3000.0, 150.0, 200.0],
+            [3100.0, 2850.0, 2700.0],
+        ),
+        cuboid("east", [5850.0, 150.0, 200.0], [6000.0, 1500.0, 2700.0]),
+        cuboid("bay", [6000.0, 1500.0, 200.0], [6500.0, 3000.0, 2700.0]),
+    ]);
+    let mut options = options(&house, Some(1200.0));
+    options.openings.openings = vec![DrawingOpening {
+        mark: "W1".to_owned(),
+        designation: "window".to_owned(),
+        parts: vec!["w1/glass".to_owned()],
+    }];
+    let set = drawing_set(&house, &options).unwrap();
+    let chains = |side: PlanSide| {
+        summary(&set, ProjectView::Plan)
+            .dimension_chains
+            .iter()
+            .find(|chains| chains.side == side)
+            .map(|chains| chains.chains.clone())
+            .unwrap()
+    };
+    // South: the window's jambs; the west wall, the partition, the east wall and
+    // the bay; the overall size.
+    assert_eq!(
+        chains(PlanSide::Bottom),
+        [
+            vec![
+                0.0, 150.0, 1200.0, 2400.0, 3000.0, 3100.0, 5850.0, 6000.0, 6500.0
+            ],
+            vec![0.0, 150.0, 3000.0, 3100.0, 5850.0, 6000.0, 6500.0],
+            vec![0.0, 6500.0],
+        ]
+    );
+    // East: the south wall, the bay's offset, the north wall. North: the window
+    // stands behind the south wall, so its chain is the walls'.
+    assert_eq!(
+        chains(PlanSide::Right),
+        [vec![0.0, 150.0, 1500.0, 2850.0, 3000.0], vec![0.0, 3000.0]]
+    );
+    assert_eq!(
+        chains(PlanSide::Top),
+        [
+            vec![0.0, 150.0, 3000.0, 3100.0, 6000.0, 6500.0],
+            vec![0.0, 6500.0]
+        ]
+    );
+    assert_eq!(
+        chains(PlanSide::Left),
+        [vec![0.0, 150.0, 2850.0, 3000.0], vec![0.0, 3000.0]]
+    );
+    // On paper each piece of the south chains, and the overall size of both sides.
+    let plan = sheet_of(&set, SheetKind::Plan { storey: 0 });
+    let count = |wanted: &str| plan.page.texts().filter(|text| *text == wanted).count();
+    for (wanted, times) in [
+        ("1050", 1),
+        ("1200", 1),
+        ("600", 1),
+        ("2750", 2),
+        ("6500", 2),
+    ] {
+        assert_eq!(count(wanted), times, "{wanted}: {:?}", texts(&plan.page));
+    }
 }
 
 /// R9-C step 14: the plan marks every window and door it shows, and the
