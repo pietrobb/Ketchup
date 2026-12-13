@@ -2668,6 +2668,29 @@ impl KetchupApp {
                             );
                             ui.end_row();
                         }
+                        // The free fields of the sheet language's template, labelled
+                        // as the template labels them (permit roadmap WP-1.8).
+                        let language = editing.language.unwrap_or_else(|| self.sheet_language());
+                        if let Ok(template) = TitleBlockTemplate::standard(language) {
+                            for free in &template.free_fields {
+                                ui.label(&free.label);
+                                // Kept only once written, so opening the window changes nothing.
+                                let mut value = editing
+                                    .free_fields
+                                    .get(&free.key)
+                                    .cloned()
+                                    .unwrap_or_default();
+                                let edited = ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut value).desired_width(300.0),
+                                    )
+                                    .changed();
+                                if edited {
+                                    editing.free_fields.insert(free.key.clone(), value);
+                                }
+                                ui.end_row();
+                            }
+                        }
                         ui.label(self.catalog.text("drawings-revisions"));
                         super::revision_rows::show_revisions(ui, &self.catalog, &mut editing);
                         ui.end_row();
