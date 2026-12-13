@@ -2481,14 +2481,30 @@ fn a_plan_dimensions_its_sides_with_chains_that_add_up_to_the_overall_size() {
         chains(PlanSide::Left),
         [vec![0.0, 150.0, 2850.0, 3000.0], vec![0.0, 3000.0]]
     );
-    // On paper each piece of the south chains, and the overall size of both sides.
+    // Inside, the west room's width and depth; the east room is 2750 wide
+    // beside the east wall and 2900 where the bay steps out.
+    let rooms = &summary(&set, ProjectView::Plan).room_dimensions;
+    let lengths = |along: usize| {
+        let mut lengths = rooms
+            .iter()
+            .filter(|room| room.to[along] != room.from[along])
+            .map(|room| room.length().round())
+            .collect::<Vec<_>>();
+        lengths.sort_by(f64::total_cmp);
+        lengths
+    };
+    assert_eq!(lengths(0), [2750.0, 2850.0, 2900.0], "{rooms:?}");
+    assert_eq!(lengths(1), [2700.0, 2700.0], "{rooms:?}");
+    // On paper each piece of the south chains, the overall size of both sides
+    // and the rooms' dimensions.
     let plan = sheet_of(&set, SheetKind::Plan { storey: 0 });
     let count = |wanted: &str| plan.page.texts().filter(|text| *text == wanted).count();
     for (wanted, times) in [
         ("1050", 1),
         ("1200", 1),
         ("600", 1),
-        ("2750", 2),
+        ("2750", 3),
+        ("2900", 2),
         ("6500", 2),
     ] {
         assert_eq!(count(wanted), times, "{wanted}: {:?}", texts(&plan.page));

@@ -733,6 +733,7 @@ pub fn drawing_set_until(
                     .map(|mark| mark.letter.to_owned())
                     .collect(),
                 dimension_chains: view.chains.clone(),
+                room_dimensions: view.room_dimensions.clone(),
             })
             .collect();
         let mut annotations = AnnotationCounts::default();
@@ -1296,6 +1297,7 @@ fn shop_sheet(
         north_arrow: false,
         section_marks: Vec::new(),
         dimension_chains: Vec::new(),
+        room_dimensions: Vec::new(),
     };
     let views = std::iter::once(summary(&shop.title, &shop.view))
         .chain(

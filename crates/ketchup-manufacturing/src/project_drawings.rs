@@ -36,6 +36,7 @@ mod floor_level;
 mod levels;
 mod openings;
 mod plan_overlap;
+mod room_dimensions;
 mod scale_bar;
 mod section_marks;
 mod set;
@@ -54,6 +55,7 @@ pub use cutting::{CuttingPiece, CuttingSheet, CuttingStock, CuttingSummary};
 pub use dimension_chains::{PlanChains, Side as PlanSide};
 use ketchup_model::annotation::Annotation;
 pub use openings::{DrawingOpening, OpeningSchedule, ScheduleRow};
+pub use room_dimensions::RoomDimension;
 pub use set::{
     DrawingSet, DrawingSetOptions, PlanSheet, SetSheet, SheetKind, SheetLabel, SheetTitles,
     drawing_set, drawing_set_until,
@@ -164,6 +166,10 @@ pub struct ViewSummary {
     /// the next.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dimension_chains: Vec<PlanChains>,
+    /// The clear dimensions a plan draws inside its rooms, wall face to wall
+    /// face, along the plan and across it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub room_dimensions: Vec<RoomDimension>,
 }
 
 /// Why no sheet could be drawn.
@@ -560,6 +566,8 @@ struct DrawnView {
     cut_solids: Vec<usize>,
     /// The dimension chains a plan draws outside each side, nearest it first.
     chains: Vec<PlanChains>,
+    /// The clear dimensions a plan draws inside its rooms.
+    room_dimensions: Vec<RoomDimension>,
     /// Thread lines on the cut, drawn over its fill.
     on_cut: Vec<Item>,
     /// What the view draws, annotations included.
@@ -680,9 +688,10 @@ impl DrawnView {
         self.pad_mm() + VIEW_PAD_MM / 2.0 - below
     }
 
-    /// Lays the dimension chains of each side of this plan from the walls it cuts,
-    /// all but the solids of `openings`, and the openings' plan extents
-    /// `opening_boxes` (lowest and highest corner, world).
+    /// Lays the dimension chains of each side of this plan and the clear
+    /// dimensions of its rooms from the walls it cuts, all but the solids of
+    /// `openings`, and the openings' plan extents `opening_boxes` (lowest and
+    /// highest corner, world).
     fn chain_dimensions(
         &mut self,
         solids: &[DrawingSolid],
@@ -719,6 +728,7 @@ impl DrawnView {
                 })
             })
             .collect();
+        self.room_dimensions = room_dimensions::room_dimensions(&walls, &rects);
     }
 
     /// Marks the windows and doors standing at `points` in this view.
@@ -847,6 +857,7 @@ fn draw_view(
         cuts,
         cut_solids,
         chains: Vec::new(),
+        room_dimensions: Vec::new(),
         on_cut: threads.on_cut,
         min,
         max,

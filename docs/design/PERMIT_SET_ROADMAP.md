@@ -137,7 +137,14 @@ coding the conventions in.
     kept.
   - Done when the tiny-house plan carries all three chains and they add up to the overall
     dimension.
-  - **Status:** the chains and the opening labels are done; room dimensions are not yet. Under
+  - **Status:** done. Inside, each room gets its clear width and depth from wall face to wall
+    face (`project_drawings/room_dimensions.rs`), read off the cut walls, not off named regions:
+    parallel lines 50 mm apart cross the plan, and a gap between two walls that walls (or an
+    opening) also close above and below is a room's width there. The same gap on the most lines
+    is the room's; a gap an opening bounds would measure its frame and is left out; an L-shaped
+    room gets a dimension for each part. The dimension stands a third of the way across the
+    room, clear of its label, and is left out where its text would not fit; the export answer's
+    `room_dimensions` lists them. Under
     each opening's mark a plan writes its width/height ("1200/1250", the longer of its plan
     extents over its height, from the opening's solids) and, when it stands above the storey's
     floor (±0,000 without one), its sill ("parapet 900", `drawings-openings-sill`); a door has
