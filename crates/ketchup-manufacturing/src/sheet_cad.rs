@@ -13,26 +13,37 @@
 use ketchup_dwg::sheet::{
     LinePattern, Pen, Sheet, SheetEntity, SheetLayer, SheetViewport, TextAlign, lineweight,
 };
+use ketchup_model::drawing_pens::{LineType, PenRole, PenTable};
 use ketchup_model::sheet_pdf::{Anchor, Mark, Page, Stroke};
 use ketchup_model::underlay::text::LINE_PITCH_PER_HEIGHT;
 
 use crate::project_drawings::{MarkRole, PlacedView, SetSheet};
 
-/// The layers of a sheet: name, AutoCAD colour index, lineweight in hundredths of a
-/// millimetre and line pattern.
-pub const LAYERS: [(&str, u8, i16, LinePattern); 12] = [
-    (UNDERLAY, 8, 13, LinePattern::Continuous),
-    (VISIBLE, 7, 18, LinePattern::Continuous),
-    (CUT, 7, 50, LinePattern::Continuous),
-    (CUT_FILL, 8, 0, LinePattern::Continuous),
-    (ON_CUT, 7, 18, LinePattern::Continuous),
-    (ANNOTATION, 7, 18, LinePattern::Continuous),
-    (MARK, 7, 25, LinePattern::Continuous),
-    (LEVEL, 7, 18, LinePattern::Continuous),
-    (DIMENSION, 7, 18, LinePattern::Continuous),
-    (VIEW_TITLE, 7, 25, LinePattern::Continuous),
-    (SHEET, 7, 35, LinePattern::Continuous),
-    (SHEET_TEXT, 7, 18, LinePattern::Continuous),
+/// What a layer prints with.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LayerPen {
+    /// The pen of the drawing's pen table for the role.
+    Role(PenRole),
+    /// A fixed lineweight in hundredths of a millimetre, continuous.
+    Fixed(i16),
+}
+use LayerPen::{Fixed, Role};
+
+/// The layers of a sheet: name, AutoCAD colour index and what it prints with.
+pub const LAYERS: [(&str, u8, LayerPen); 12] = [
+    (UNDERLAY, 8, Role(PenRole::Underlay)),
+    (VISIBLE, 7, Role(PenRole::VisibleEdge)),
+    (CUT, 7, Role(PenRole::CutOutline)),
+    (CUT_FILL, 8, Fixed(0)),
+    (ON_CUT, 7, Role(PenRole::VisibleEdge)),
+    (ANNOTATION, 7, Role(PenRole::Dimension)),
+    (MARK, 7, Role(PenRole::Text)),
+    (LEVEL, 7, Role(PenRole::Dimension)),
+    (DIMENSION, 7, Role(PenRole::Dimension)),
+    (VIEW_TITLE, 7, Role(PenRole::Text)),
+    // The frame and title block, as heavy as ISO 5457 draws a frame.
+    (SHEET, 7, Fixed(35)),
+    (SHEET_TEXT, 7, Role(PenRole::Text)),
 ];
 pub const UNDERLAY: &str = "UNDERLAY";
 pub const VISIBLE: &str = "VISIBLE";
@@ -62,9 +73,10 @@ const TEXT_WIDTH_PER_HEIGHT: f64 = 0.8;
 /// next lines.
 const TEXT_CHARACTERS: usize = 250;
 
-/// `sheet`, whose views are drawn at 1:`scale`, as a CAD drawing named `layout`.
+/// `sheet`, whose views are drawn at 1:`scale`, as a CAD drawing named `layout`, its layers
+/// printing with `pens`.
 #[must_use]
-pub fn sheet_cad(sheet: &SetSheet, scale: u32, layout: &str) -> Sheet {
+pub fn sheet_cad(sheet: &SetSheet, scale: u32, layout: &str, pens: &PenTable) -> Sheet {
     let scale = f64::from(scale);
     let page = &sheet.lines;
     let height = page.size_mm[1];
@@ -128,11 +140,20 @@ pub fn sheet_cad(sheet: &SetSheet, scale: u32, layout: &str) -> Sheet {
         paper_mm: page.size_mm,
         layers: LAYERS
             .iter()
-            .map(|(name, color, lineweight, pattern)| SheetLayer {
-                name: (*name).to_owned(),
-                color: *color,
-                lineweight: *lineweight,
-                pattern: *pattern,
+            .map(|(name, color, pen)| {
+                let (lineweight, pattern) = match pen {
+                    Role(role) => {
+                        let pen = pens.pen(*role);
+                        (lineweight(pen.width_mm), line_pattern(pen.line_type))
+                    }
+                    Fixed(fixed) => (*fixed, LinePattern::Continuous),
+                };
+                SheetLayer {
+                    name: (*name).to_owned(),
+                    color: *color,
+                    lineweight,
+                    pattern,
+                }
             })
             .collect(),
         model,
@@ -315,12 +336,22 @@ fn pen(stroke: &Stroke) -> Pen {
     let pattern = match stroke.dash_mm.len() {
         0 => None,
         1 | 2 => Some(LinePattern::Dashed),
-        _ => Some(LinePattern::DashDot),
+        3 | 4 => Some(LinePattern::DashDot),
+        _ => Some(LinePattern::DashDotDot),
     };
     Pen {
         color: own_color(stroke.color),
         lineweight: Some(lineweight(stroke.width_mm)),
         pattern,
+    }
+}
+
+const fn line_pattern(line_type: LineType) -> LinePattern {
+    match line_type {
+        LineType::Continuous => LinePattern::Continuous,
+        LineType::Dashed => LinePattern::Dashed,
+        LineType::DashDot => LinePattern::DashDot,
+        LineType::DashDotDot => LinePattern::DashDotDot,
     }
 }
 

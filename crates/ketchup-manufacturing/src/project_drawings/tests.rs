@@ -1499,6 +1499,108 @@ fn plan_and_sections_fill_the_parts_the_plane_cuts() {
     assert!(elevations.contains(&"2700"));
 }
 
+/// WP-1.1: the sheets draw each kind of line with its pen of the pen table, the standard
+/// one (STN 01 3420) unless the user's file changes it, and the DXF layers print with the
+/// same pens.
+#[test]
+fn the_pen_table_draws_the_cut_outline_and_section_line_and_a_user_file_changes_them() {
+    use ketchup_dwg::sheet::{LinePattern, SheetEntity};
+    use ketchup_model::drawing_pens::{LineType, PenRole, PenTable};
+
+    let outlines = |set: &DrawingSet| {
+        sheet_of(set, SheetKind::Sections)
+            .page
+            .marks
+            .iter()
+            .filter_map(|mark| match mark {
+                Mark::Fill {
+                    outline: Some(stroke),
+                    ..
+                } => Some(stroke.width_mm),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let dashed_lines = |set: &DrawingSet| {
+        sheet_of(set, SheetKind::Plan { storey: 0 })
+            .page
+            .marks
+            .iter()
+            .filter_map(|mark| match mark {
+                Mark::Line { stroke, .. } if !stroke.dash_mm.is_empty() => Some(stroke.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let layer = |set: &DrawingSet, name: &str| {
+        set.cad()[0]
+            .layers
+            .iter()
+            .find(|layer| layer.name == name)
+            .map(|layer| (layer.lineweight, layer.pattern))
+    };
+
+    let standard = room_set(Some(1200.0));
+    assert_eq!(outlines(&standard), vec![0.5; 6], "a thick cut outline");
+    // The section lines A and B on the plan: thin, long dash, gap, dot, gap (ISO 128-20).
+    let section_lines = dashed_lines(&standard);
+    assert_eq!(section_lines.len(), 2, "{section_lines:?}");
+    for stroke in &section_lines {
+        assert!((stroke.width_mm - 0.18).abs() < 1e-12, "{stroke:?}");
+        let expected = [24.0, 3.0, 0.5, 3.0].map(|multiple| multiple * 0.18);
+        assert_eq!(stroke.dash_mm.len(), 4, "{stroke:?}");
+        for (dash, want) in stroke.dash_mm.iter().zip(expected) {
+            assert!((dash - want).abs() < 1e-12, "{stroke:?}");
+        }
+    }
+    assert_eq!(layer(&standard, "CUT"), Some((50, LinePattern::Continuous)));
+    assert_eq!(
+        layer(&standard, "VISIBLE"),
+        Some((18, LinePattern::Continuous))
+    );
+
+    let user = PenTable::standard()
+        .unwrap()
+        .with_user_json(
+            r#"{"schema": "ketchup.drawing-pens.v1", "name": "Office",
+                "pens": {"axis": {"width_mm": 0.25, "line_type": "dash_dot_dot"}},
+                "roles": {"cut_outline": "very thick", "axis": "axis"}}"#,
+        )
+        .unwrap();
+    assert_eq!(user.pen(PenRole::Axis).line_type, LineType::DashDotDot);
+    let drawn = drawing_set(
+        &room(),
+        &DrawingSetOptions {
+            pens: Some(user),
+            ..options(&room(), Some(1200.0))
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        outlines(&drawn),
+        vec![1.0; 6],
+        "the office's very thick pen"
+    );
+    for stroke in dashed_lines(&drawn) {
+        assert!((stroke.width_mm - 0.25).abs() < 1e-12, "{stroke:?}");
+        assert_eq!(stroke.dash_mm.len(), 6, "dash, dot, dot: {stroke:?}");
+    }
+    assert_eq!(layer(&drawn, "CUT"), Some((100, LinePattern::Continuous)));
+    // What the office's file leaves out keeps the standard's pen.
+    assert_eq!(
+        layer(&drawn, "VISIBLE"),
+        Some((18, LinePattern::Continuous))
+    );
+    let dash_dot_dot = drawn.cad()[0]
+        .model
+        .iter()
+        .filter(|entity| {
+            matches!(entity, SheetEntity::Polyline { pen, .. } if pen.pattern == Some(LinePattern::DashDotDot))
+        })
+        .count();
+    assert_eq!(dash_dot_dot, 2, "the section lines of the plan's DXF");
+}
+
 #[test]
 fn the_default_plan_cut_is_measured_from_the_floor_not_from_the_footings() {
     // The room on four footings reaching 1312 mm below the slab.

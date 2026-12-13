@@ -38,6 +38,7 @@ use crate::title_block::{
     draw_frame_and_title_block, drawing_area,
 };
 
+use ketchup_model::drawing_pens::PenTable;
 use ketchup_model::sheet_pdf::{Page, PdfInfo, pages_pdf};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -143,6 +144,8 @@ pub struct DrawingSetOptions {
     /// number in the title block ("C.1") for "n / N" and its title; a blank or
     /// missing one keeps the sheet's own (Vratimov VRAT-9).
     pub sheet_labels: Vec<SheetLabel>,
+    /// The pens each kind of line is drawn with; the library's standard table when absent.
+    pub pens: Option<PenTable>,
 }
 
 /// A sheet's number and title as the caller names them, each blank to keep its own.
@@ -231,6 +234,8 @@ pub struct DrawingSet {
     /// do not refuse the drawings (review 2026-11-10 R1110-MF-400), then the
     /// storeys of the model no row covers (review 2026-11-10 r2 MF-501).
     pub storey_table_issues: Vec<StoreyTableError>,
+    /// The pens the sheets were drawn with, which their CAD drawings' layers keep.
+    pub pens: PenTable,
 }
 
 impl DrawingSet {
@@ -251,7 +256,7 @@ impl DrawingSet {
     pub fn cad(&self) -> Vec<ketchup_dwg::sheet::Sheet> {
         self.sheets
             .iter()
-            .map(|sheet| sheet_cad(sheet, self.scale, &layout_name(sheet)))
+            .map(|sheet| sheet_cad(sheet, self.scale, &layout_name(sheet), &self.pens))
             .collect()
     }
 
@@ -424,6 +429,7 @@ fn draw_views(
     scale: u32,
     visible: Option<&[Vec<VisibleLine>]>,
     on_paper: bool,
+    pens: &PenTable,
 ) -> Vec<PlacedView> {
     let scale = f64::from(scale);
     let views = &sheet.views.views;
@@ -447,6 +453,7 @@ fn draw_views(
                 scale,
                 visible.map(|lines| lines[index].as_slice()),
                 on_paper,
+                pens,
             ));
             left += width / scale + 2.0 * VIEW_PAD_MM;
         }
@@ -488,6 +495,10 @@ pub fn drawing_set_until(
         } else {
             Ok(())
         }
+    };
+    let pens = match &options.pens {
+        Some(pens) => pens.clone(),
+        None => PenTable::standard().map_err(ProjectDrawingError::Pens)?,
     };
     let annotated = annotation_bounds(&options.annotations);
     let (min, max) = match (bounds(solids), annotated) {
@@ -666,11 +677,27 @@ pub fn drawing_set_until(
         // was 755 821 shaded pieces of its mesh on one sheet, 49 MB, and its
         // plan and site plan 15 MB more (Vratimov VRAT-10).
         let mut page = blank();
-        let painted = draw_views(&mut page, &sheet, format, scale, Some(&visible), true);
+        let painted = draw_views(
+            &mut page,
+            &sheet,
+            format,
+            scale,
+            Some(&visible),
+            true,
+            &pens,
+        );
         let situation = situation_summary(&sheet, &painted, scale);
         draw_frame(&mut page, format, options, &values)?;
         let mut lines = blank();
-        let placed = draw_views(&mut lines, &sheet, format, scale, Some(&visible), false);
+        let placed = draw_views(
+            &mut lines,
+            &sheet,
+            format,
+            scale,
+            Some(&visible),
+            false,
+            &pens,
+        );
         draw_frame(&mut lines, format, options, &values)?;
         let views = sheet
             .views
@@ -749,6 +776,7 @@ pub fn drawing_set_until(
             &options.shop.columns,
             options,
             &values,
+            &pens,
             stop,
         )?;
         sheet.title = title;
@@ -836,6 +864,7 @@ pub fn drawing_set_until(
         scale,
         zero_level_mm: zero_level(solids, options),
         storey_table_issues,
+        pens,
     })
 }
 
@@ -1182,6 +1211,7 @@ fn draw_frame(
 }
 
 /// Shop drawing `drawing` as sheet `number`, its title block filled with `values`.
+#[allow(clippy::too_many_arguments)]
 fn shop_sheet(
     drawing: usize,
     shop: PlannedShop,
@@ -1189,6 +1219,7 @@ fn shop_sheet(
     columns: &[String; 4],
     options: &DrawingSetOptions,
     values: &TitleBlock,
+    pens: &PenTable,
     stop: &AtomicBool,
 ) -> Result<SetSheet, ProjectDrawingError> {
     let blank = || Page {
@@ -1196,11 +1227,11 @@ fn shop_sheet(
         marks: Vec::new(),
     };
     let mut page = blank();
-    shop.draw(&mut page, columns, None);
+    shop.draw(&mut page, columns, None, pens);
     draw_frame(&mut page, shop.format, options, values)?;
     let visible = shop.visible_lines(stop);
     let mut lines = blank();
-    shop.draw(&mut lines, columns, Some(&visible));
+    shop.draw(&mut lines, columns, Some(&visible), pens);
     draw_frame(&mut lines, shop.format, options, values)?;
     let summary = |title: &str, view: &DrawnView| ViewSummary {
         view: ProjectView::Shop,

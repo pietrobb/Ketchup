@@ -6,12 +6,13 @@ use std::ops::Range;
 
 use std::sync::Arc;
 
+use ketchup_model::drawing_pens::{PenRole, PenTable};
 use ketchup_model::sheet_pdf::{Anchor, Mark, Page, Stroke};
 
 use super::{
     CUT_STROKE_MM, DIMENSION_GAP_MM, DrawnView, EDGE_COLOR, EDGE_STROKE_MM, Item, ProjectView,
-    UNDERLAY_COLOR, UNDERLAY_STROKE_MM, VIEW_PAD_MM, VIEW_TITLE_MM, compass, levels, openings,
-    overall_dimensions, section_marks, situation, visible,
+    UNDERLAY_COLOR, VIEW_PAD_MM, VIEW_TITLE_MM, compass, levels, openings, overall_dimensions,
+    section_marks, situation, visible,
 };
 
 /// What a run of a view's marks shows.
@@ -84,6 +85,7 @@ impl Runs<'_> {
 /// `on_paper` keeps what only paper shows, the pixels of an image underlay
 /// and the white behind a boxed mark; a DXF carries neither. Returns where
 /// the view lies and its runs of marks.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_view_on_page(
     page: &mut Page,
     view: &DrawnView,
@@ -92,6 +94,7 @@ pub(super) fn draw_view_on_page(
     scale: f64,
     visible: Option<&[visible::VisibleLine]>,
     on_paper: bool,
+    pens: &PenTable,
 ) -> PlacedView {
     let at = |point: [f64; 2]| {
         [
@@ -100,17 +103,25 @@ pub(super) fn draw_view_on_page(
         ]
     };
     let edge = Stroke {
-        width_mm: EDGE_STROKE_MM,
         color: EDGE_COLOR,
-        dash_mm: Vec::new(),
+        ..pens.stroke(PenRole::VisibleEdge)
     };
+    // A line drawn as an edge or a cut outline takes that role's pen; a thread's root
+    // keeps its own, thinner width.
     let thread_line = |page: &mut Page, points: &[[f64; 2]], width_mm: f64| {
+        let role = if width_mm == EDGE_STROKE_MM {
+            Some(PenRole::VisibleEdge)
+        } else if width_mm == CUT_STROKE_MM {
+            Some(PenRole::CutOutline)
+        } else {
+            None
+        };
+        let stroke = role.map_or_else(|| Stroke::solid(width_mm), |role| pens.stroke(role));
         page.line(
             points.iter().map(|point| at(*point)).collect(),
             Stroke {
-                width_mm,
                 color: EDGE_COLOR,
-                dash_mm: Vec::new(),
+                ..stroke
             },
         );
     };
@@ -140,9 +151,8 @@ pub(super) fn draw_view_on_page(
             page.line(
                 vec![at(*a), at(*b)],
                 Stroke {
-                    width_mm: UNDERLAY_STROKE_MM,
                     color: UNDERLAY_COLOR,
-                    dash_mm: Vec::new(),
+                    ..pens.stroke(PenRole::Underlay)
                 },
             );
         }
@@ -178,7 +188,7 @@ pub(super) fn draw_view_on_page(
                     .map(|polyline| polyline.iter().map(|point| at(*point)).collect())
                     .collect(),
                 color: color.map(|channel| channel / 2),
-                outline: Some(Stroke::solid(CUT_STROKE_MM)),
+                outline: Some(pens.stroke(PenRole::CutOutline)),
             });
         }
     });
@@ -222,7 +232,13 @@ pub(super) fn draw_view_on_page(
             compass::draw_north_arrow(page, [right + VIEW_PAD_MM / 2.0, top + 7.0], arrow);
         }
         for mark in &view.sections {
-            section_marks::draw_section_mark(page, mark, [view.min, view.max], at);
+            section_marks::draw_section_mark(
+                page,
+                mark,
+                [view.min, view.max],
+                at,
+                &pens.stroke(PenRole::Axis),
+            );
         }
     });
     let [outer_left, outer_bottom] = at(view.min);
@@ -236,6 +252,7 @@ pub(super) fn draw_view_on_page(
                 [at(low), at(high)],
                 [high[0] - low[0], high[1] - low[1]],
                 [below, outer_left - DIMENSION_GAP_MM],
+                &pens.stroke(PenRole::Dimension),
             );
         }
     });

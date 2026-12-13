@@ -26,6 +26,7 @@ use ketchup_manufacturing::title_block::{
 };
 use ketchup_model::drawing::DrawingSheetId;
 use ketchup_model::drawing_export::{DxfCurves, SheetAnnotations};
+use ketchup_model::drawing_pens::{PenTable, PenTableError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -101,6 +102,10 @@ pub struct ExportDrawingsRequest {
     /// (review 2026-11-27 R1127-SH-1).
     #[serde(default)]
     pub sheet_view_titles: Vec<Vec<String>>,
+    /// The user's pen table (`ketchup.drawing-pens.v1`) laid over the standard one, for
+    /// this export alone: the pens and roles it names change, the rest stay.
+    #[serde(default)]
+    pub pen_table: Option<Value>,
 }
 
 fn sheet_format(name: &str) -> Result<Option<SheetFormat>, &'static str> {
@@ -159,6 +164,7 @@ impl LiveBridge {
             sheet_numbers,
             sheet_titles,
             sheet_view_titles,
+            pen_table,
         }) = request
         else {
             return Err(failure(
@@ -183,10 +189,11 @@ impl LiveBridge {
             || !sheet_numbers.is_empty()
             || !sheet_titles.is_empty()
             || !sheet_view_titles.is_empty()
+            || pen_table.is_some()
         {
             return Err(failure(
                 "invalid_params",
-                "format, title_block, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
+                "format, title_block, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
                 json!({"sheet_id": id}),
             ));
         }
@@ -672,6 +679,20 @@ fn storey_problem(problem: StoreyTableProblem) -> Value {
     }
 }
 
+/// The standard pen table with the user's `pen_table` laid over it.
+fn pens(pen_table: &Value) -> Result<PenTable, &'static str> {
+    let refused = |error: PenTableError| {
+        record_rejection(
+            &rejected("invalid_params").caused_by(error),
+            json!({"field": "pen_table"}),
+        );
+        "invalid_params"
+    };
+    PenTable::standard()
+        .and_then(|standard| standard.with_user_json(&pen_table.to_string()))
+        .map_err(refused)
+}
+
 /// The field and sheet index of the first sheet number, title or view caption
 /// holding a control character. Each is one line of the title block or of a
 /// DXF/DWG TEXT, so a line break among them is refused (review 2026-11-27 LBL-1).
@@ -748,6 +769,7 @@ pub(super) fn start_export(
         sheet_numbers,
         sheet_titles,
         sheet_view_titles,
+        pen_table,
     }) = request
     else {
         return Err("invalid_request");
@@ -769,6 +791,7 @@ pub(super) fn start_export(
         plan_only,
         scale: drawing_scale.map(sheet_scale).transpose()?,
         labels: sheet_labels(sheet_numbers, sheet_titles, sheet_view_titles),
+        pens: pen_table.as_ref().map(pens).transpose()?,
     };
     let path = path.as_str();
     let target = Path::new(path);
@@ -1229,6 +1252,7 @@ mod tests {
                 sheet_numbers: Vec::new(),
                 sheet_titles: Vec::new(),
                 sheet_view_titles: Vec::new(),
+                pen_table: None,
             }),
             false,
         )
@@ -1311,6 +1335,7 @@ mod tests {
             sheet_numbers: Vec::new(),
             sheet_titles: Vec::new(),
             sheet_view_titles: Vec::new(),
+            pen_table: None,
         });
         // The window asks once the request is answered (VRAT-8b).
         let answered = |app: &mut KetchupApp| {
@@ -1448,8 +1473,9 @@ mod tests {
         let unreadable = serde_json::from_slice::<Value>(b"{").unwrap_err();
         let unreadable_reason = unreadable.to_string();
         let empty = ketchup_manufacturing::project_drawings::ProjectDrawingError::Empty;
+        let empty_reason = empty.to_string();
         for (error, cause) in [
-            (ProjectDrawingsError::Drawing(empty), empty.to_string()),
+            (ProjectDrawingsError::Drawing(empty), empty_reason),
             (
                 ProjectDrawingsError::SettingsUnreadable(unreadable),
                 unreadable_reason,

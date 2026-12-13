@@ -18,6 +18,7 @@ use crate::title_block::{
     SheetFormat, StoreyLevels, TITLE_BLOCK_MM, TitleValueDoesNotFit, drawing_area,
 };
 use ketchup_geometry::linalg::{Vec3, cross, cross2, dot, dot2, normalize_within, sub};
+use ketchup_model::drawing_pens::PenTableError;
 use ketchup_model::sheet_pdf::{Anchor, Mark, Page, SheetImage, Stroke};
 use ketchup_model::tolerance::{HIDDEN_LINE_TOUCH_MM, NEGLIGIBLE, ROUNDING};
 use serde::Serialize;
@@ -145,7 +146,7 @@ pub struct ViewSummary {
 }
 
 /// Why no sheet could be drawn.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ProjectDrawingError {
     /// There is nothing visible to draw.
     Empty,
@@ -161,6 +162,8 @@ pub enum ProjectDrawingError {
     RevisionsDoNotFit(RevisionsDoNotFit),
     /// A row of the table of storeys the model contradicts.
     StoreyTable(StoreyTableError),
+    /// The standard pen table of the library is not a whole table.
+    Pens(PenTableError),
     /// The caller stopped the set before it was drawn.
     Cancelled,
 }
@@ -194,6 +197,7 @@ impl std::fmt::Display for ProjectDrawingError {
             Self::TitleValueDoesNotFit(error) => error.fmt(formatter),
             Self::RevisionsDoNotFit(error) => error.fmt(formatter),
             Self::StoreyTable(error) => error.fmt(formatter),
+            Self::Pens(error) => error.fmt(formatter),
             Self::Cancelled => formatter.write_str("the drawing was cancelled"),
         }
     }
@@ -883,13 +887,13 @@ const DIMENSION_GAP_MM: f64 = 8.0;
 const BELOW_VIEW_MM: f64 = 2.0 * DIMENSION_GAP_MM + VIEW_TITLE_MM;
 pub const SCALES: [u32; 10] = [10, 20, 25, 50, 75, 100, 200, 250, 500, 1000];
 
-// not a tolerance: the pen width of a visible edge on the sheet.
+// not a tolerance: marks a line of a view drawn as a visible edge, which the pen table's
+// visible edge pen draws.
 const EDGE_STROKE_MM: f64 = 0.18;
 const EDGE_COLOR: [u8; 3] = [34, 34, 34];
-// not a tolerance: the pen width of an underlay line, thinner than an edge.
-const UNDERLAY_STROKE_MM: f64 = 0.13;
 const UNDERLAY_COLOR: [u8; 3] = [160, 160, 160];
-// not a tolerance: the pen width of a cut edge on the sheet.
+// not a tolerance: marks a line of a view drawn as a cut outline, which the pen table's
+// cut outline pen draws.
 const CUT_STROKE_MM: f64 = 0.5;
 const DIMENSION_TEXT_MM: f64 = 2.5;
 const VIEW_TITLE_MM: f64 = 4.0;
@@ -1032,15 +1036,15 @@ fn tick(page: &mut Page, [x, y]: [f64; 2]) {
 }
 
 /// The overall width of the solids at `below` and their height at `aside`, from
-/// their lower-left and upper-right corners on the page; `size` is in model
-/// millimetres.
+/// their lower-left and upper-right corners on the page, drawn with `thin`; `size`
+/// is in model millimetres.
 fn overall_dimensions(
     page: &mut Page,
     [[left, bottom], [right, top]]: [[f64; 2]; 2],
     [width, height]: [f64; 2],
     [below, aside]: [f64; 2],
+    thin: &Stroke,
 ) {
-    let thin = Stroke::solid(EDGE_STROKE_MM);
     page.line(
         vec![[left - 2.0, below], [right + 2.0, below]],
         thin.clone(),
