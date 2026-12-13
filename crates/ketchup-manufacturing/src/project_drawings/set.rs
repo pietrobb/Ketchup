@@ -9,7 +9,8 @@
 //! of parts the caller names, at its own scale (see [`super::shop`]), then the
 //! cutting plans the caller gives (see [`super::cutting`]). When the
 //! model has windows or doors, each plan marks those of its storey and a last
-//! sheet lists them (see [`super::openings`]). The sections and elevations mark
+//! sheet lists them (see [`super::openings`]); a drawing register, when asked
+//! for, comes after it (see [`super::register`]). The sections and elevations mark
 //! their levels against ±0,000 (see [`super::levels`]).
 //!
 //! Each sheet is drawn twice: painted far to near for the PDF, and as its
@@ -23,6 +24,7 @@ use super::openings::{
     OpeningSchedule, draw_schedule, opening_boxes, opening_corners, opening_points,
     schedule_format, size_lines,
 };
+use super::register::{DrawingRegister, draw_register, register_format};
 use super::section_marks::{lettered, section_marks};
 use super::shop::{PlannedShop, ShopDrawings, ShopSummary, plan_shop};
 use super::situation::{self, SituationCross, SituationSheet, SituationSummary, UnderlayImage};
@@ -166,6 +168,9 @@ pub struct DrawingSetOptions {
     pub line_labels: BTreeMap<PenRole, String>,
     /// The heading of the legend, such as "Legend".
     pub legend_caption: String,
+    /// The drawing register, the last sheet, listing every sheet (permit
+    /// roadmap WP-1.9); none when absent.
+    pub register: Option<DrawingRegister>,
 }
 
 /// A sheet's number and title as the caller names them, each blank to keep its own.
@@ -203,6 +208,8 @@ pub enum SheetKind {
     },
     /// The schedule of windows and doors.
     Openings,
+    /// The drawing register, which lists every sheet.
+    Register,
 }
 
 /// One sheet of the set.
@@ -650,8 +657,11 @@ pub fn drawing_set_until(
         cuttings
     };
 
-    let count =
-        planned.len() + shops.len() + cuttings.len() + usize::from(schedule_format.is_some());
+    let count = planned.len()
+        + shops.len()
+        + cuttings.len()
+        + usize::from(schedule_format.is_some())
+        + usize::from(options.register.is_some());
     let set_title = options
         .title_block
         .get(&TitleField::Drawing)
@@ -665,7 +675,18 @@ pub fn drawing_set_until(
             .filter(|title| !title.is_empty())
             .map_or(own, str::to_owned)
     };
+    // A row of the drawing register per sheet: its number, title, scale and format.
+    let register_rows = std::cell::RefCell::new(Vec::with_capacity(count));
     let title_values = |title: &str, scale: String, format: SheetFormat, number: usize| {
+        register_rows.borrow_mut().push(vec![
+            label(number)
+                .map(|label| label.number.trim())
+                .filter(|named| !named.is_empty())
+                .map_or_else(|| number.to_string(), str::to_owned),
+            title.to_owned(),
+            scale.clone(),
+            format.name().to_owned(),
+        ]);
         let mut values = options.title_block.clone();
         values.insert(
             TitleField::Drawing,
@@ -857,66 +878,46 @@ pub fn drawing_set_until(
         };
         let summary = cutting.draw(&mut page);
         draw_frame(&mut page, cutting.format, options, &values)?;
+        let kind = SheetKind::Cutting {
+            plan: cutting.plan,
+            page: page_of_plan,
+        };
         sheets.push(SetSheet {
-            kind: SheetKind::Cutting {
-                plan: cutting.plan,
-                page: page_of_plan,
-            },
-            number,
-            title,
-            format: cutting.format,
-            lines: page.clone(),
-            page,
-            placed: Vec::new(),
-            views: Vec::new(),
-            annotations: AnnotationCounts::default(),
-            underlay_lines: 0,
-            underlay_images: Vec::new(),
-            underlay_images_left_out: Vec::new(),
-            openings: Vec::new(),
-            shop: None,
             cutting: Some(summary),
-            situation: None,
-            legend: Vec::new(),
-            legend_left_out: Vec::new(),
+            ..table_sheet(kind, number, title, cutting.format, page)
         });
         page_of_plan += 1;
     }
     if let Some(format) = schedule_format {
-        let own = if options.openings.title.trim().is_empty() {
-            "Windows and doors".to_owned()
-        } else {
-            options.openings.title.clone()
-        };
-        let title = titled(own, count);
+        let number = sheets.len() + 1;
+        let title = titled(schedule_title(&options.openings), number);
         // A table has no scale.
-        let values = title_values(&title, "–".to_owned(), format, count);
-        let mut page = Page {
-            size_mm: format.size_mm(),
-            marks: Vec::new(),
-        };
-        draw_schedule(&mut page, format, &options.openings.columns, &schedule);
-        draw_frame(&mut page, format, options, &values)?;
-        sheets.push(SetSheet {
-            kind: SheetKind::Openings,
-            number: count,
+        let values = title_values(&title, "–".to_owned(), format, number);
+        let page = framed_table(format, options, &values, |page| {
+            draw_schedule(page, format, &options.openings.columns, &schedule);
+        })?;
+        sheets.push(table_sheet(
+            SheetKind::Openings,
+            number,
             title,
             format,
-            lines: page.clone(),
             page,
-            placed: Vec::new(),
-            views: Vec::new(),
-            annotations: AnnotationCounts::default(),
-            underlay_lines: 0,
-            underlay_images: Vec::new(),
-            underlay_images_left_out: Vec::new(),
-            openings: Vec::new(),
-            shop: None,
-            cutting: None,
-            situation: None,
-            legend: Vec::new(),
-            legend_left_out: Vec::new(),
-        });
+        ));
+    }
+    if let Some(register) = &options.register {
+        let title = titled(register.title_or_own(), count);
+        let format = register_format(register, &register_rows.borrow(), &title, options.format)
+            .ok_or(ProjectDrawingError::DoesNotFit {
+                scale,
+                format: options.format,
+            })?;
+        // A table has no scale.
+        let values = title_values(&title, "–".to_owned(), format, count);
+        let rows = register_rows.take();
+        let page = framed_table(format, options, &values, |page| {
+            draw_register(page, format, register, &rows);
+        })?;
+        sheets.push(table_sheet(SheetKind::Register, count, title, format, page));
     }
     Ok(DrawingSet {
         sheets,
@@ -925,6 +926,62 @@ pub fn drawing_set_until(
         storey_table_issues,
         pens,
     })
+}
+
+/// The title of the windows and doors sheet: the schedule's own, else "Windows and doors".
+fn schedule_title(openings: &OpeningSchedule) -> String {
+    if openings.title.trim().is_empty() {
+        "Windows and doors".to_owned()
+    } else {
+        openings.title.clone()
+    }
+}
+
+/// A `format` page with what `draw` puts on it inside the frame, the title block
+/// filled with `values`.
+fn framed_table(
+    format: SheetFormat,
+    options: &DrawingSetOptions,
+    values: &TitleBlock,
+    draw: impl FnOnce(&mut Page),
+) -> Result<Page, ProjectDrawingError> {
+    let mut page = Page {
+        size_mm: format.size_mm(),
+        marks: Vec::new(),
+    };
+    draw(&mut page);
+    draw_frame(&mut page, format, options, values)?;
+    Ok(page)
+}
+
+/// A sheet without views of the set, such as a table: its DXF carries its page as it is.
+fn table_sheet(
+    kind: SheetKind,
+    number: usize,
+    title: String,
+    format: SheetFormat,
+    page: Page,
+) -> SetSheet {
+    SetSheet {
+        kind,
+        number,
+        title,
+        format,
+        lines: page.clone(),
+        page,
+        placed: Vec::new(),
+        views: Vec::new(),
+        annotations: AnnotationCounts::default(),
+        underlay_lines: 0,
+        underlay_images: Vec::new(),
+        underlay_images_left_out: Vec::new(),
+        openings: Vec::new(),
+        shop: None,
+        cutting: None,
+        situation: None,
+        legend: Vec::new(),
+        legend_left_out: Vec::new(),
+    }
 }
 
 /// The plan of each storey in `options`, a sheet each, those that draw

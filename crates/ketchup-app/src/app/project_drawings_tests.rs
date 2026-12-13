@@ -1699,6 +1699,46 @@ fn a_czech_or_slovak_sheet_writes_no_decimal_point() {
     }
 }
 
+/// Permit WP-1.9: a set asked for with its drawing register ends with it,
+/// captioned in the sheet language, listing every sheet with its scale.
+#[test]
+fn a_slovak_set_ends_with_its_drawing_register() {
+    let mut app = KetchupApp::new();
+    add_box(&mut app, 901, "Wall", 0.0);
+    crate::drawn_shape::tests::evaluate_exact(&mut app);
+    let mut settings = app.sheet_settings();
+    settings.language = Some(SheetLanguage::Slovak);
+    app.store_sheet_settings(settings);
+    let (set, _) = app
+        .project_drawings_job_for(crate::app::project_drawings::SheetRequest {
+            register: true,
+            ..Default::default()
+        })
+        .unwrap()
+        .set(true, &std::sync::atomic::AtomicBool::new(false))
+        .unwrap();
+    let register = set.sheets.last().unwrap();
+    assert_eq!(
+        register.kind,
+        ketchup_manufacturing::project_drawings::SheetKind::Register
+    );
+    assert_eq!(register.title, "Zoznam výkresov");
+    let texts = register.page.texts().collect::<Vec<_>>();
+    for wanted in ["Č. výkresu", "Názov výkresu", "Mierka", "Formát"] {
+        assert!(texts.contains(&wanted), "{wanted}: {texts:?}");
+    }
+    for sheet in &set.sheets {
+        assert!(
+            texts.contains(&sheet.title.as_str()),
+            "{}: {texts:?}",
+            sheet.title
+        );
+    }
+    // Without it the set ends with what it draws.
+    let plain = app.project_drawings().unwrap();
+    assert_eq!(plain.sheets.len() + 1, set.sheets.len());
+}
+
 /// Review 2026-10-19 P3: the open window read the document's sheet settings
 /// in every frame and wrote its own fields back whenever they differed, so
 /// settings the AI wrote, or those of a document opened meanwhile, were

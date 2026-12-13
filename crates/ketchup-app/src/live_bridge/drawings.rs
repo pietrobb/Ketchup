@@ -120,6 +120,10 @@ pub struct ExportDrawingsRequest {
     /// clear height and free fields; absent keeps the document's.
     #[serde(default)]
     pub rooms: Option<Vec<Room>>,
+    /// Ends the set with a drawing register listing every sheet: its number,
+    /// title, scale and format (permit roadmap WP-1.9).
+    #[serde(default)]
+    pub drawing_register: bool,
 }
 
 fn sheet_format(name: &str) -> Result<Option<SheetFormat>, &'static str> {
@@ -182,6 +186,7 @@ impl LiveBridge {
             title_free_fields,
             title_block_template,
             rooms,
+            drawing_register,
         }) = request
         else {
             return Err(failure(
@@ -210,10 +215,11 @@ impl LiveBridge {
             || !title_free_fields.is_empty()
             || title_block_template.is_some()
             || rooms.is_some()
+            || drawing_register
         {
             return Err(failure(
                 "invalid_params",
-                "format, title_block, title_free_fields, title_block_template, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table, rooms and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
+                "format, title_block, title_free_fields, title_block_template, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table, rooms, drawing_register and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
                 json!({"sheet_id": id}),
             ));
         }
@@ -813,6 +819,7 @@ pub(super) fn start_export(
         title_free_fields,
         title_block_template,
         rooms,
+        drawing_register,
     }) = request
     else {
         return Err("invalid_request");
@@ -832,6 +839,7 @@ pub(super) fn start_export(
     }
     let request = SheetRequest {
         plan_only,
+        register: drawing_register,
         scale: drawing_scale.map(sheet_scale).transpose()?,
         labels: sheet_labels(sheet_numbers, sheet_titles, sheet_view_titles),
         pens: pen_table
@@ -1388,6 +1396,7 @@ mod tests {
                 title_free_fields: BTreeMap::new(),
                 title_block_template: None,
                 rooms: None,
+                drawing_register: false,
             }),
             false,
         )
@@ -1496,6 +1505,7 @@ mod tests {
                         .collect(),
                     title_block_template: template.map(Box::new),
                     rooms: None,
+                    drawing_register: false,
                 }),
                 false,
             );
@@ -1586,6 +1596,7 @@ mod tests {
                         .collect(),
                     title_block_template: template.map(Box::new),
                     rooms: None,
+                    drawing_register: false,
                 }),
                 false,
             )
@@ -1687,6 +1698,7 @@ mod tests {
             title_free_fields: BTreeMap::new(),
             title_block_template: None,
             rooms: None,
+            drawing_register: false,
         });
         // The window asks once the request is answered (VRAT-8b).
         let answered = |app: &mut KetchupApp| {

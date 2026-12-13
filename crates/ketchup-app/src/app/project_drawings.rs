@@ -15,12 +15,12 @@ use ketchup_application::threads::{
     CosmeticThreadBodyError, CosmeticThreadGraph, ThreadCylinder, cosmetic_thread_graph,
 };
 use ketchup_manufacturing::project_drawings::{
-    CompassSide, CuttingPiece, CuttingSheet, CuttingStock, DrawingOpening, DrawingSet,
-    DrawingSetOptions, DrawingSolid, DrawingThread, HatchTable, ModelFloors, NamedHatch,
-    OpeningSchedule, PlanSheet, ProjectDrawingError, ProjectView, SCALES, SITUATION_SCALES,
-    SheetLabel, SheetTitles, ShopDrawings, ShopPosition, ShopSheet, SituationSheet, Storey,
-    UnderlayImage, drawing_set_until, ground_floor, storeys_until, table_ground_floor,
-    table_storeys,
+    CompassSide, CuttingPiece, CuttingSheet, CuttingStock, DrawingOpening, DrawingRegister,
+    DrawingSet, DrawingSetOptions, DrawingSolid, DrawingThread, HatchTable, ModelFloors,
+    NamedHatch, OpeningSchedule, PlanSheet, ProjectDrawingError, ProjectView, SCALES,
+    SITUATION_SCALES, SheetLabel, SheetTitles, ShopDrawings, ShopPosition, ShopSheet,
+    SituationSheet, Storey, UnderlayImage, drawing_set_until, ground_floor, storeys_until,
+    table_ground_floor, table_storeys,
 };
 use ketchup_manufacturing::revision_table::RevisionCaptions;
 use ketchup_manufacturing::title_block::{
@@ -203,10 +203,11 @@ pub(crate) fn keep_free_fields_of(settings: &mut SheetSettings, template: &Title
 
 /// What a client asks of the set beyond the settings the document keeps: the
 /// plans alone, a fixed scale 1:N, the numbers and titles of its sheets and
-/// the pens; the standard pen table when absent.
+/// the pens; the standard pen table when absent; and a drawing register.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SheetRequest {
     pub(crate) plan_only: bool,
+    pub(crate) register: bool,
     pub(crate) scale: Option<u32>,
     pub(crate) labels: Vec<SheetLabel>,
     pub(crate) pens: Option<PenTable>,
@@ -2277,6 +2278,15 @@ impl KetchupApp {
                 hatch_labels,
                 line_labels,
                 legend_caption: catalog.text("drawings-sheet-legend"),
+                register: request.register.then(|| DrawingRegister {
+                    title: catalog.text("drawings-sheet-register"),
+                    columns: [
+                        catalog.text("drawings-sheet-register-number"),
+                        catalog.text("drawings-sheet-register-title"),
+                        catalog.text("drawings-sheet-register-scale"),
+                        catalog.text("drawings-sheet-register-format"),
+                    ],
+                }),
             },
             images,
             info,
