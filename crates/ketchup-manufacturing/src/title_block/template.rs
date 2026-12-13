@@ -6,6 +6,7 @@
 //! of the same shape replaces the layout whole, and may carry the office logo
 //! for a cell of its own.
 
+use super::logo::LogoError;
 use super::{SheetLanguage, TITLE_BLOCK_MM, TitleField, VALUE_MARGINS_MM};
 use ketchup_model::sheet_pdf::SheetImage;
 use serde::Deserialize;
@@ -25,7 +26,7 @@ const DEFAULT_TEXT_MM: f64 = 2.5;
 /// The smallest value height: a cell must hold one line of it below its label.
 const SMALLEST_TEXT_MM: f64 = 1.6;
 /// Where the cells' widths of two rows may differ by rounding alone.
-const WIDTH_SLACK_MM: f64 = 1e-6;
+const WIDTH_SLACK_MM: f64 = ketchup_tolerance::DEFAULT_LINEAR_TOLERANCE_MM;
 
 /// What a cell shows: a field Ketchup knows, or one the template adds.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -261,7 +262,7 @@ impl TitleBlockTemplate {
             .logo
             .map(|uri| super::logo::decode_logo(&uri).map(Arc::new))
             .transpose()
-            .map_err(|why| TitleTemplateError::Logo { why })?;
+            .map_err(TitleTemplateError::Logo)?;
         let template = Self {
             name: source.name,
             sources: source.sources,
@@ -380,10 +381,8 @@ pub enum TitleTemplateError {
     LogoCell {
         has_logo: bool,
     },
-    /// The logo cannot be read: `why` is a phrase about "it".
-    Logo {
-        why: String,
-    },
+    /// The logo cannot be read.
+    Logo(LogoError),
 }
 
 impl std::fmt::Display for TitleTemplateError {
@@ -457,15 +456,22 @@ impl std::fmt::Display for TitleTemplateError {
                 formatter,
                 "a title block cell shows the field \"{LOGO_FIELD}\" but the template has no logo; give it one as \"logo\": \"data:image/png;base64,…\""
             ),
-            Self::Logo { why } => write!(
+            Self::Logo(logo) => write!(
                 formatter,
-                "the title block template's logo cannot be used: {why}"
+                "the title block template's logo cannot be used: {logo}"
             ),
         }
     }
 }
 
-impl std::error::Error for TitleTemplateError {}
+impl std::error::Error for TitleTemplateError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Logo(logo) => Some(logo),
+            _ => None,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -609,15 +615,32 @@ mod tests {
             TitleTemplateError::LogoCell { has_logo: false }
         );
         let why = |uri: &str| match with_logo(Some(uri), true).unwrap_err() {
-            TitleTemplateError::Logo { why } => why,
+            TitleTemplateError::Logo(logo) => logo,
             other => panic!("{uri}: {other:?}"),
         };
-        assert!(why("logo.png").contains("data URI"));
-        assert!(why("data:image/gif;base64,R0lG").contains("image/gif"));
-        assert!(why("data:image/png;base64,!!").contains("base64"));
-        assert!(why("data:image/png;base64,AAAA").contains("PNG"));
+        assert_eq!(why("logo.png"), LogoError::NotDataUri);
+        assert!(why("logo.png").to_string().contains("data URI"));
+        assert_eq!(
+            why("data:image/gif;base64,R0lG"),
+            LogoError::MediaType {
+                found: "image/gif".to_owned()
+            }
+        );
+        assert!(matches!(
+            why("data:image/png;base64,!!"),
+            LogoError::Base64(_)
+        ));
+        let unreadable = why("data:image/png;base64,AAAA");
+        assert!(matches!(unreadable, LogoError::Png(_)));
+        assert!(std::error::Error::source(&unreadable).is_some());
         let huge = png_logo(MAX_SIDE + 1, 1, [0, 0, 0, 255]);
-        assert!(why(&huge).contains("px a side"));
+        assert_eq!(
+            why(&huge),
+            LogoError::TooManyPixels {
+                width: MAX_SIDE + 1,
+                height: 1
+            }
+        );
         let free_logo = TitleBlockTemplate::from_json(
             r#"{"schema": "ketchup.title-block.v1",
                 "free_fields": [{"key": "logo", "label": "Logo"}],

@@ -808,11 +808,11 @@ pub(super) fn start_export(
             .map(|template| TitleBlockTemplate::from_json(&template.to_string()))
             .transpose()
             .map_err(|error| {
-                failure(
-                    "invalid_params",
-                    format!("title_block_template: {error}."),
+                record_rejection(
+                    &rejected("invalid_params").caused_by(error),
                     json!({"field": "title_block_template"}),
-                )
+                );
+                "invalid_params"
             })?,
     };
     let path = path.as_str();

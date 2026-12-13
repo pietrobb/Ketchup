@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 mod logo;
 mod template;
-pub use logo::{MAX_LOGO_BYTES, MAX_LOGO_SIDE};
+pub use logo::{LogoError, MAX_LOGO_BYTES, MAX_LOGO_SIDE};
 pub use template::{
     CellField, FreeField, LOGO_FIELD, StampFrame, TITLE_BLOCK_SCHEMA_V1, TemplateCell, TemplateRow,
     TitleBlockTemplate, TitleTemplateError,

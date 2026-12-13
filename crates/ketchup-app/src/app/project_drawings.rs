@@ -2678,8 +2678,8 @@ impl KetchupApp {
                                 let mut value = editing
                                     .free_fields
                                     .get(&free.key)
-                                    .cloned()
-                                    .unwrap_or_default();
+                                    .map_or("", String::as_str)
+                                    .to_owned();
                                 let edited = ui
                                     .add(
                                         egui::TextEdit::singleline(&mut value).desired_width(300.0),
