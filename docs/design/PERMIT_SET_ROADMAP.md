@@ -206,8 +206,12 @@ coding the conventions in.
     sheet language's decimal mark) or XLSX: a row per room with its storey, numbers as numbers in
     m and m², a column per free field, each storey's area and the usable floor area
     (`app/room_table_file.rs`). It is written with the set or not at all, and a file there the
-    document did not write is replaced only once the user agrees. Still to do: the library list
-    of names and finishes, and the tiny-house rooms.
+    document did not write is replaced only once the user agrees.
+  - **Status (part 4):** names and finishes come from `crates/ketchup-model/library/room-names.json`
+    (`ketchup_model::room_names`): each room and floor finish named in English and labelled in
+    Slovak and Czech. A room named by any of them, in any letter case, is drawn and tabled in the
+    sheet language; other text as given, and the document keeps what the designer wrote. Still
+    to do: the tiny-house rooms.
 - **WP-1.6 (S). Plan symbols.**
   - A north arrow; the model holds the angle of north.
   - Section markers (A-A, B-B) with view direction, placed where the sections are cut.
