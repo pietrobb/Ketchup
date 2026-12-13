@@ -210,8 +210,13 @@ coding the conventions in.
   - **Status (part 4):** names and finishes come from `crates/ketchup-model/library/room-names.json`
     (`ketchup_model::room_names`): each room and floor finish named in English and labelled in
     Slovak and Czech. A room named by any of them, in any letter case, is drawn and tabled in the
-    sheet language; other text as given, and the document keeps what the designer wrote. Still
-    to do: the tiny-house rooms.
+    sheet language; other text as given, and the document keeps what the designer wrote.
+  - **Status:** done. A window or door closes its room from jamb to jamb at the wall's inner
+    face, so the reveals are no part of the floor (`rooms.rs`, `wall_gap`). The tiny house names
+    its two rooms ("Kitchen and living room" 20.77 m² inside the 5.80 × 3.60 m walls less the
+    stairs and stove, "Sleeping loft" 20.39 m²), labels them in Slovak, and its table's 41.16 m²
+    is the usable floor area within 0.01 m²
+    (`large_house_the_tiny_house_rooms_are_labelled_and_tabled`).
 - **WP-1.6 (S). Plan symbols.**
   - A north arrow; the model holds the angle of north.
   - Section markers (A-A, B-B) with view direction, placed where the sections are cut.

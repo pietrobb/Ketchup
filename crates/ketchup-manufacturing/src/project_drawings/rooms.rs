@@ -2,17 +2,19 @@
 //! close, named by the designer with a point inside it, a number and a name, its
 //! floor finish, clear height and free fields. Nothing is assumed of what a room
 //! is: a living room, a shaft and a garage are found alike, as the face of the
-//! plan's cut outlines (walls, and windows and doors by their plan outline, which
-//! close a room like its wall) the point lies in.
+//! plan's cut outlines (walls, and windows and doors, which close a room like its
+//! wall from jamb to jamb) the point lies in.
 //!
 //! Its area and perimeter are those of that face, to the finished inner face of
-//! whatever the plan cuts round it; a column standing in it is a hole. A room
+//! whatever the plan cuts round it, across a window's or a door's reveal as along
+//! the wall beside it; a column standing in it is a hole. A room
 //! whose point lies in a wall, in a space open to the outside, or in a space
 //! another room names already is named as not measured, never left out unsaid,
 //! and each space the walls close that no room names is named with its area.
 
 use super::DIMENSION_TEXT_MM;
 use super::floor_level::inside;
+use ketchup_geometry::linalg::{cross2, dot2};
 use ketchup_model::annotation::DecimalMark;
 use ketchup_model::sheet_pdf::{Anchor, Page};
 use ketchup_model::underlay::regions::{DEFAULT_JOIN_MM, Region, RegionError, find_regions};
@@ -136,7 +138,11 @@ pub(super) fn plan_rooms(
     if rooms.is_empty() {
         return plan;
     }
-    let solid = walls.iter().chain(openings).collect::<Vec<_>>();
+    let gaps = openings
+        .iter()
+        .map(|opening| wall_gap(walls, opening))
+        .collect::<Vec<_>>();
+    let solid = walls.iter().chain(&gaps).collect::<Vec<_>>();
     let in_material = |point: [f64; 2]| solid.iter().any(|points| inside(points, point));
     let segments = solid
         .iter()
@@ -209,6 +215,84 @@ pub(super) fn plan_rooms(
         })
         .collect();
     plan
+}
+
+/// What `opening` (a window's or a door's plan outline) closes of the room: the
+/// gap in its wall from jamb to jamb, as deep as the wall's faces of its jambs
+/// reach, so the room ends at the wall's inner face across the opening as beside
+/// it and the reveals are no part of it. The outline itself where no wall face
+/// lies on the line of either of its ends.
+fn wall_gap(walls: &[Vec<[f64; 2]>], opening: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    // Along the opening's longest side (its width), and across it.
+    let Some(along) = opening
+        .iter()
+        .zip(opening.iter().cycle().skip(1))
+        .map(|(a, b)| [b[0] - a[0], b[1] - a[1]])
+        .max_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])))
+        .map(|[x, y]| [x / x.hypot(y), y / x.hypot(y)])
+        .filter(|[x, y]| x.is_finite() && y.is_finite())
+    else {
+        return opening.to_vec();
+    };
+    let across = [-along[1], along[0]];
+    let at = dot2;
+    let range = |axis| {
+        opening
+            .iter()
+            .fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], point| {
+                let value = at(*point, axis);
+                [low.min(value), high.max(value)]
+            })
+    };
+    let ([u0, u1], [v0, v1]) = (range(along), range(across));
+    // The wall faces lying across the line of each end, as far as they run on
+    // from the opening without a break.
+    let mut depth = [v0, v1];
+    for end in [u0, u1] {
+        let mut faces = walls
+            .iter()
+            .flat_map(|points| points.iter().zip(points.iter().cycle().skip(1)))
+            .filter(|(a, b)| {
+                (at(**a, along) - end).abs() <= DEFAULT_JOIN_MM
+                    && (at(**b, along) - end).abs() <= DEFAULT_JOIN_MM
+            })
+            .map(|(a, b)| {
+                let [p, q] = [at(*a, across), at(*b, across)];
+                [p.min(q), p.max(q)]
+            })
+            .collect::<Vec<_>>();
+        faces.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let mut reach = [v0, v1];
+        // Grown downward from the opening, then upward, by each face that meets it.
+        while let Some(index) = faces.iter().position(|face| {
+            face[0] <= reach[1] + DEFAULT_JOIN_MM && face[1] >= reach[0] - DEFAULT_JOIN_MM
+        }) {
+            let face = faces.swap_remove(index);
+            reach = [reach[0].min(face[0]), reach[1].max(face[1])];
+        }
+        depth = [depth[0].min(reach[0]), depth[1].max(reach[1])];
+    }
+    if depth[0] >= v0 && depth[1] <= v1 {
+        return opening.to_vec();
+    }
+    let point = |u: f64, v: f64| [u * along[0] + v * across[0], u * along[1] + v * across[1]];
+    let gap = vec![
+        point(u0, depth[0]),
+        point(u1, depth[0]),
+        point(u1, depth[1]),
+        point(u0, depth[1]),
+    ];
+    // Counter-clockwise, as the other outlines run.
+    let doubled = gap
+        .iter()
+        .zip(gap.iter().cycle().skip(1))
+        .map(|(a, b)| cross2(*a, *b))
+        .sum::<f64>();
+    if doubled < 0.0 {
+        gap.into_iter().rev().collect()
+    } else {
+        gap
+    }
 }
 
 /// Square millimetres as square metres to the hundredth, rounded from the
@@ -352,6 +436,48 @@ mod tests {
             plan.not_measured.is_empty() && plan.unnamed.is_empty(),
             "{plan:?}"
         );
+    }
+
+    /// The tiny house measured its room 0.19 m² larger than the floor inside its walls:
+    /// each window's frame, thinner than its wall, left the reveals in the room. A room
+    /// ends at the inner face of the wall, across a window or a door as beside it.
+    #[test]
+    fn a_window_thinner_than_its_wall_leaves_its_reveal_out_of_the_room() {
+        let (mut walls, mut openings) = house();
+        // The south wall with a 1000 mm window in it, its frame 100 mm deep in the
+        // middle of the 300 mm wall; a turned house measures the same.
+        walls[0] = rect([0.0, 0.0], [1000.0, 300.0]);
+        walls.push(rect([2000.0, 0.0], [6000.0, 300.0]));
+        openings.push(rect([1000.0, 100.0], [2000.0, 200.0]));
+        let living = room("1.01", "Living room");
+        let plan = plan_rooms(&walls, &openings, &[(&living, [1500.0, 1000.0])]);
+        assert_eq!(
+            (plan.measured[0].area_m2, plan.measured[0].perimeter_m),
+            (10.2, 12.8),
+            "{plan:?}"
+        );
+        let angle = 0.3_f64;
+        let turn = |loops: &Loops| -> Loops {
+            loops
+                .iter()
+                .map(|points| points.iter().map(|point| turned(*point, angle)).collect())
+                .collect()
+        };
+        let plan = plan_rooms(
+            &turn(&walls),
+            &turn(&openings),
+            &[(&living, turned([1500.0, 1000.0], angle))],
+        );
+        assert_eq!(
+            (plan.measured[0].area_m2, plan.measured[0].perimeter_m),
+            (10.2, 12.8),
+            "{plan:?}"
+        );
+    }
+
+    fn turned([x, y]: [f64; 2], angle: f64) -> [f64; 2] {
+        let (sin, cos) = angle.sin_cos();
+        [x * cos - y * sin, x * sin + y * cos]
     }
 
     #[test]
