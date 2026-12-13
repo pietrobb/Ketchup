@@ -19,6 +19,7 @@ drawings-openings-count = Počet
 drawings-openings-sill = parapet
 drawings-sheet-rooms = Místnosti
 drawings-rooms-number = Č.
+drawings-rooms-storey = Podlaží
 drawings-rooms-name = Místnost
 drawings-rooms-floor = Podlaha
 drawings-rooms-height = Světlá výška

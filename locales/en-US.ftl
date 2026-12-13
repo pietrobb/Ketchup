@@ -2539,6 +2539,7 @@ drawings-openings-count = Count
 drawings-openings-sill = sill
 drawings-sheet-rooms = Rooms
 drawings-rooms-number = No.
+drawings-rooms-storey = Storey
 drawings-rooms-name = Room
 drawings-rooms-floor = Floor
 drawings-rooms-height = Clear height

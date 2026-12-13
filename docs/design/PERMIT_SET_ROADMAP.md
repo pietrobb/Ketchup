@@ -201,8 +201,13 @@ coding the conventions in.
     storey (number, name, floor, clear height, perimeter, area), each storey's area under its
     rooms and the usable floor area under them all (`project_drawings/room_table.rs`, captions
     in sk/cs/en). The table's sums add the areas as written; the answer's `room_table` also gives
-    `usable_area_m2`, the rooms' areas summed unrounded, so the two can be compared. Still to do:
-    the table in CSV/XLSX, the library list of names and finishes, and the tiny-house rooms.
+    `usable_area_m2`, the rooms' areas summed unrounded, so the two can be compared.
+  - **Status (part 3):** `room_table_path` of `export_drawings` also writes the table as CSV (the
+    sheet language's decimal mark) or XLSX: a row per room with its storey, numbers as numbers in
+    m and m², a column per free field, each storey's area and the usable floor area
+    (`app/room_table_file.rs`). It is written with the set or not at all, and a file there the
+    document did not write is replaced only once the user agrees. Still to do: the library list
+    of names and finishes, and the tiny-house rooms.
 - **WP-1.6 (S). Plan symbols.**
   - A north arrow; the model holds the angle of north.
   - Section markers (A-A, B-B) with view direction, placed where the sections are cut.
