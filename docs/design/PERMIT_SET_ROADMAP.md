@@ -196,8 +196,13 @@ coding the conventions in.
     its cut walls, windows and doors close round the point (`project_drawings/rooms.rs`), measures
     its area and perimeter (a column in it is a hole) and writes the label there. The answer lists
     each plan's rooms, the rooms it could not measure and why, and the closed spaces no room
-    names. Still to do: the room table on the sheet and in CSV/XLSX, and the library list of
-    names and finishes.
+    names.
+  - **Status (part 2):** the last sheet of a whole set tables the measured rooms storey by
+    storey (number, name, floor, clear height, perimeter, area), each storey's area under its
+    rooms and the usable floor area under them all (`project_drawings/room_table.rs`, captions
+    in sk/cs/en). The table's sums add the areas as written; the answer's `room_table` also gives
+    `usable_area_m2`, the rooms' areas summed unrounded, so the two can be compared. Still to do:
+    the table in CSV/XLSX, the library list of names and finishes, and the tiny-house rooms.
 - **WP-1.6 (S). Plan symbols.**
   - A north arrow; the model holds the angle of north.
   - Section markers (A-A, B-B) with view direction, placed where the sections are cut.

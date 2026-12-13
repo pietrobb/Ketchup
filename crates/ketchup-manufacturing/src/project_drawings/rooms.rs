@@ -72,6 +72,9 @@ pub struct MeasuredRoom {
     pub fields: BTreeMap<String, String>,
     /// Square metres to the hundredth.
     pub area_m2: f64,
+    /// Its area unrounded, square view millimetres.
+    #[serde(skip)]
+    pub area_mm2: f64,
     /// Metres to the hundredth, round its holes too.
     pub perimeter_m: f64,
     /// Where its label stands, view millimetres.
@@ -189,6 +192,7 @@ pub(super) fn plan_rooms(
             clear_height_mm: room.clear_height_mm,
             fields: room.fields.clone(),
             area_m2: square_metres(space.area_mm2),
+            area_mm2: space.area_mm2,
             perimeter_m: metres(perimeter(space)),
             at: *at,
         });
@@ -461,6 +465,7 @@ mod tests {
             clear_height_mm: Some(2600),
             fields: BTreeMap::new(),
             area_m2: 24.5,
+            area_mm2: 24.5e6,
             perimeter_m: 20.0,
             at: [100.0, 100.0],
         }];

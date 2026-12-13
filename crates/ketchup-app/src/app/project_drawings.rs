@@ -17,8 +17,8 @@ use ketchup_application::threads::{
 use ketchup_manufacturing::project_drawings::{
     CompassSide, CuttingPiece, CuttingSheet, CuttingStock, DrawingOpening, DrawingRegister,
     DrawingSet, DrawingSetOptions, DrawingSolid, DrawingThread, HatchTable, ModelFloors,
-    NamedHatch, OpeningSchedule, PlanSheet, ProjectDrawingError, ProjectView, SCALES,
-    SITUATION_SCALES, SheetLabel, SheetTitles, ShopDrawings, ShopPosition, ShopSheet,
+    NamedHatch, OpeningSchedule, PlanSheet, ProjectDrawingError, ProjectView, RoomTableCaptions,
+    SCALES, SITUATION_SCALES, SheetLabel, SheetTitles, ShopDrawings, ShopPosition, ShopSheet,
     SituationSheet, Storey, UnderlayImage, drawing_set_until, ground_floor, storeys_until,
     table_ground_floor, table_storeys,
 };
@@ -2256,6 +2256,13 @@ impl KetchupApp {
                 images: Vec::new(),
                 openings,
                 rooms: settings.rooms,
+                room_table: RoomTableCaptions {
+                    title: catalog.text("drawings-sheet-rooms"),
+                    columns: ["number", "name", "floor", "height", "perimeter", "area"]
+                        .map(|column| catalog.text(&format!("drawings-rooms-{column}"))),
+                    storey_sum: catalog.text("drawings-rooms-storey-sum"),
+                    total: catalog.text("drawings-rooms-total"),
+                },
                 shop,
                 cutting,
                 decimal_separator,

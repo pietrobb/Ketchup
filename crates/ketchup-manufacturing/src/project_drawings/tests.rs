@@ -2838,6 +2838,95 @@ fn each_plan_labels_the_rooms_of_its_storey_with_their_areas() {
     assert_eq!(ground.unnamed_spaces[0].area_m2, 7.43);
 }
 
+/// Permit roadmap WP-1.5: the last sheet tables the rooms of every plan, each
+/// storey's area under its rooms and the usable floor area under them all,
+/// which is the sum of the rooms' areas to the hundredth.
+#[test]
+fn the_last_sheet_tables_the_rooms_with_each_storeys_area_and_the_usable_floor_area() {
+    let mut house = two_storeys();
+    house.push(cuboid(
+        "partition",
+        [3000.0, 150.0, 200.0],
+        [3100.0, 2850.0, 2700.0],
+    ));
+    let room = |at_mm: [i32; 3], number: &str, name: &str| Room {
+        at_mm,
+        number: number.to_owned(),
+        name: name.to_owned(),
+        floor_finish: "dlažba".to_owned(),
+        clear_height_mm: Some(2500),
+        ..Room::default()
+    };
+    let mut options = options(&house, None);
+    options.decimal_separator = ketchup_model::annotation::DecimalMark::Comma;
+    options.room_table.storey_sum = "Spolu".to_owned();
+    options.room_table.total = "Úžitková plocha".to_owned();
+    options.rooms = vec![
+        room([1000, 1000, 300], "1.01", "Obývačka"),
+        room([4000, 1000, 300], "1.02", "Kuchyňa"),
+        room([1000, 1000, 3000], "2.01", "Spálňa"),
+    ];
+    let set = drawing_set(&house, &options).unwrap();
+    let last = set.sheets.last().unwrap();
+    assert_eq!(
+        (last.kind, last.number),
+        (SheetKind::Rooms, set.sheets.len())
+    );
+    assert_eq!(
+        set.rooms
+            .storeys
+            .iter()
+            .map(|storey| (storey.rooms.len(), storey.area_m2))
+            .collect::<Vec<_>>(),
+        [(2, 15.13), (1, 15.39)]
+    );
+    assert!((set.rooms.area_m2 - 30.52).abs() < 1e-9, "{:?}", set.rooms);
+    assert!(
+        (set.rooms.area_m2 - set.rooms.usable_area_m2).abs() <= 0.01 + 1e-9,
+        "{:?}",
+        set.rooms
+    );
+    let written = texts(&last.page);
+    for wanted in [
+        "Obývačka",
+        "7,70 m²",
+        "Kuchyňa",
+        "7,43 m²",
+        "15,13 m²",
+        "Spálňa",
+        "15,39 m²",
+        "Úžitková plocha",
+        "30,52 m²",
+        "2,50 m",
+        "11,10 m",
+    ] {
+        assert!(written.contains(&wanted), "{wanted}: {written:?}");
+    }
+    assert!(
+        written.iter().any(|text| text.starts_with("Spolu ")),
+        "{written:?}"
+    );
+    // Without rooms, or for the plans alone, there is no such sheet.
+    options.plan_only = true;
+    let plans = drawing_set(&house, &options).unwrap();
+    assert!(
+        plans
+            .sheets
+            .iter()
+            .all(|sheet| sheet.kind != SheetKind::Rooms)
+    );
+    assert!(!plans.rooms.is_empty());
+    options.plan_only = false;
+    options.rooms.clear();
+    let bare = drawing_set(&house, &options).unwrap();
+    assert!(bare.rooms.is_empty());
+    assert!(
+        bare.sheets
+            .iter()
+            .all(|sheet| sheet.kind != SheetKind::Rooms)
+    );
+}
+
 /// R9-C step 14: the plan marks every window and door it shows, and the
 /// last sheet lists each mark with its designation and how many openings
 /// carry it; each sheet's DXF carries the same marks and table.

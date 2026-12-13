@@ -1,6 +1,7 @@
 //! A ruled table on a sheet: a bold caption row, then a row per entry, the
 //! last column aligned right.
 
+use crate::title_block::{SheetFormat, TITLE_BLOCK_MM, drawing_area};
 use ketchup_model::sheet_pdf::{Anchor, Mark, Page, SheetFont, Stroke};
 
 // not a tolerance: the pen width of the table rules and of a mark's box.
@@ -29,6 +30,23 @@ pub(super) fn table_size(columns: &[String], rows: &[Vec<String>]) -> [f64; 2] {
         column_widths(columns, rows).iter().sum(),
         rows.iter().fold(ROW_MM, |height, _| height + ROW_MM),
     ]
+}
+
+/// The requested format, or the smallest whose drawing area above the title
+/// block holds the table; `None` when it does not hold it.
+pub(super) fn table_format(
+    columns: &[String],
+    rows: &[Vec<String>],
+    requested: Option<SheetFormat>,
+) -> Option<SheetFormat> {
+    let [width, height] = table_size(columns, rows);
+    requested
+        .map_or_else(|| SheetFormat::ALL.to_vec(), |format| vec![format])
+        .into_iter()
+        .find(|format| {
+            let [[left, top], [right, bottom]] = drawing_area(*format);
+            width <= right - left && height <= bottom - top - TITLE_BLOCK_MM[1]
+        })
 }
 
 /// Draws the table with its top left corner at `[left, top]`.

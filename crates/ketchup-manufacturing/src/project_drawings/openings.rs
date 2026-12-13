@@ -3,9 +3,9 @@
 //! designation it is bought by and how many openings carry it, as the
 //! hardware list counts them.
 
-use super::table::{RULE_MM, draw_table, table_size};
+use super::table::{RULE_MM, draw_table, table_format};
 use super::{DrawingSolid, Point};
-use crate::title_block::{SheetFormat, TITLE_BLOCK_MM, drawing_area};
+use crate::title_block::{SheetFormat, drawing_area};
 use ketchup_model::sheet_pdf::{Anchor, Mark, Page, SheetFont, Stroke};
 use serde::Serialize;
 
@@ -209,14 +209,7 @@ pub(super) fn schedule_format(
     rows: &[ScheduleRow],
     requested: Option<SheetFormat>,
 ) -> Option<SheetFormat> {
-    let [width, height] = table_size(columns, &cells(rows));
-    requested
-        .map_or_else(|| SheetFormat::ALL.to_vec(), |format| vec![format])
-        .into_iter()
-        .find(|format| {
-            let [[left, top], [right, bottom]] = drawing_area(*format);
-            width <= right - left && height <= bottom - top - TITLE_BLOCK_MM[1]
-        })
+    table_format(columns, &cells(rows), requested)
 }
 
 /// Draws the table at the top left of the drawing area: the captions, then a

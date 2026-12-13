@@ -39,6 +39,7 @@ mod openings;
 mod plan_overlap;
 mod register;
 mod room_dimensions;
+mod room_table;
 mod rooms;
 mod scale_bar;
 mod section_marks;
@@ -60,6 +61,7 @@ use ketchup_model::annotation::Annotation;
 pub use openings::{DrawingOpening, OpeningSchedule, ScheduleRow};
 pub use register::DrawingRegister;
 pub use room_dimensions::RoomDimension;
+pub use room_table::{RoomTable, RoomTableCaptions, StoreyRooms};
 pub use rooms::{MeasuredRoom, NotMeasured, Room, UnnamedSpace};
 pub use set::{
     DrawingSet, DrawingSetOptions, PlanSheet, SetSheet, SheetKind, SheetLabel, SheetTitles,
