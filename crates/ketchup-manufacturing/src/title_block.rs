@@ -149,6 +149,11 @@ pub struct SheetSettings {
     /// WP-1.8), such as the parcel number, by the field's key.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub free_fields: BTreeMap<String, String>,
+    /// The office's own title block template (`ketchup.title-block.v1` JSON,
+    /// its logo inside), drawn on every sheet in place of the library's for
+    /// the sheet language; the library's when absent (permit roadmap WP-1.8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_template: Option<String>,
 }
 
 impl SheetSettings {
@@ -172,6 +177,7 @@ impl SheetSettings {
             north_tenths_deg,
             revisions,
             free_fields,
+            title_template,
         } = self;
         language.is_some()
             || zero_level_mm.is_some()
@@ -180,6 +186,22 @@ impl SheetSettings {
             || north_tenths_deg.is_some()
             || !revisions.is_empty()
             || !free_fields.is_empty()
+            || title_template.is_some()
+    }
+
+    /// The title block template of the sheets: the kept one, else the
+    /// library's for `language`.
+    ///
+    /// # Errors
+    /// The kept template no longer reads, or the library's does not.
+    pub fn title_template(
+        &self,
+        language: SheetLanguage,
+    ) -> Result<TitleBlockTemplate, TitleTemplateError> {
+        self.title_template.as_deref().map_or_else(
+            || TitleBlockTemplate::standard(language),
+            TitleBlockTemplate::from_json,
+        )
     }
 
     /// [`Self::north_tenths_deg`] in degrees.

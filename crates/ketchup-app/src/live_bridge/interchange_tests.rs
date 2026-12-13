@@ -809,7 +809,6 @@ fn the_sheets_are_titled_in_the_language_the_client_names_and_the_document_keeps
                 scale: Some(250),
                 labels: Vec::new(),
                 pens: None,
-                title_template: None,
             })
             .unwrap()
             .render(
@@ -1151,7 +1150,6 @@ fn a_plan_of_its_own_is_drawn_as_a_pdf_at_the_scale_the_client_names() {
             scale: Some(250),
             labels: Vec::new(),
             pens: None,
-            title_template: None,
         })
         .unwrap()
         .render(

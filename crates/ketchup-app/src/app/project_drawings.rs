@@ -134,17 +134,80 @@ pub(crate) fn underlay_unreadable_reason(
     )
 }
 
+/// The largest title block template file read: its logo in base64 with room
+/// for its rows.
+const MAX_TITLE_TEMPLATE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Why a title block template file the user picked is not taken.
+#[derive(Debug)]
+enum TitleTemplateFileError {
+    Read(std::io::Error),
+    TooLarge,
+    Template(TitleTemplateError),
+}
+
+impl std::fmt::Display for TitleTemplateFileError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Read(error) => write!(formatter, "{error}"),
+            Self::TooLarge => write!(
+                formatter,
+                "larger than {} MB",
+                MAX_TITLE_TEMPLATE_BYTES / 1024 / 1024
+            ),
+            Self::Template(error) => write!(formatter, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for TitleTemplateFileError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Read(error) => Some(error),
+            Self::TooLarge => None,
+            Self::Template(error) => Some(error),
+        }
+    }
+}
+
+/// The text of the title block template at `path` and the template it lays
+/// out.
+fn read_title_template(
+    path: &Path,
+) -> Result<(String, TitleBlockTemplate), TitleTemplateFileError> {
+    use std::io::Read as _;
+    let mut json = String::new();
+    let length = std::fs::File::open(path)
+        .and_then(|file| {
+            file.take(MAX_TITLE_TEMPLATE_BYTES + 1)
+                .read_to_string(&mut json)
+        })
+        .map_err(TitleTemplateFileError::Read)?;
+    if !u64::try_from(length).is_ok_and(|length| length <= MAX_TITLE_TEMPLATE_BYTES) {
+        return Err(TitleTemplateFileError::TooLarge);
+    }
+    let template =
+        TitleBlockTemplate::from_json(&json).map_err(TitleTemplateFileError::Template)?;
+    Ok((json, template))
+}
+
+/// Keeps of `settings` only the free field values `template` has a cell
+/// for: a value no cell shows would be kept and never drawn.
+pub(crate) fn keep_free_fields_of(settings: &mut SheetSettings, template: &TitleBlockTemplate) {
+    settings
+        .free_fields
+        .retain(|key, _| template.free_fields.iter().any(|free| &free.key == key));
+}
+
 /// What a client asks of the set beyond the settings the document keeps: the
-/// plans alone, a fixed scale 1:N, the numbers and titles of its sheets, the
-/// pens and the title block layout; the standard pen table and the library's
-/// layout for the sheet language when absent.
+/// plans alone, a fixed scale 1:N, the numbers and titles of its sheets and
+/// the pens; the standard pen table when absent.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SheetRequest {
     pub(crate) plan_only: bool,
     pub(crate) scale: Option<u32>,
     pub(crate) labels: Vec<SheetLabel>,
     pub(crate) pens: Option<ketchup_model::drawing_pens::PenTable>,
-    pub(crate) title_template: Option<TitleBlockTemplate>,
 }
 
 /// What the set is written as: one PDF of all sheets, or a DXF or a DWG
@@ -1579,16 +1642,10 @@ impl KetchupApp {
             })
     }
 
-    /// The title block layout of the sheets: the client's `asked`, else the
-    /// library's for the sheet language (permit roadmap WP-1.8).
-    pub(crate) fn title_template_for(
-        &self,
-        asked: Option<&TitleBlockTemplate>,
-    ) -> Result<TitleBlockTemplate, TitleTemplateError> {
-        asked.map_or_else(
-            || TitleBlockTemplate::standard(self.sheet_language()),
-            |template| Ok(template.clone()),
-        )
+    /// The title block layout of the sheets: the one the document keeps, else
+    /// the library's for the sheet language (permit roadmap WP-1.8).
+    pub(crate) fn title_template(&self) -> Result<TitleBlockTemplate, TitleTemplateError> {
+        self.sheet_settings().title_template(self.sheet_language())
     }
 
     /// The texts the sheets are titled with: those of `language`, the
@@ -2161,12 +2218,11 @@ impl KetchupApp {
                 format: settings.format,
                 coarsest_scale: Some(settings.coarsest_scale()),
                 title_labels: Self::title_labels(&catalog),
-                title_template: Some(
-                    self.title_template_for(request.title_template.as_ref())
-                        .map_err(|error| {
-                            ProjectDrawingsError::Drawing(ProjectDrawingError::TitleTemplate(error))
-                        })?,
-                ),
+                title_template: Some(settings.title_template(self.sheet_language()).map_err(
+                    |error| {
+                        ProjectDrawingsError::Drawing(ProjectDrawingError::TitleTemplate(error))
+                    },
+                )?),
                 title_free_values: settings.free_fields,
                 title_block: settings.title_block,
                 plan_only: request.plan_only,
@@ -2453,6 +2509,31 @@ impl KetchupApp {
         };
     }
 
+    /// The office title block template the user picks, kept in `editing` with
+    /// only the free fields it has; one that does not read changes nothing
+    /// and says why (permit roadmap WP-1.8).
+    fn load_title_template(&mut self, editing: &mut SheetSettings) {
+        let label = self.catalog.text("file-filter-title-block");
+        let Some(path) = self.dialogs.pick_review_path(&label, &["json"]) else {
+            return;
+        };
+        let refused = match read_title_template(&path) {
+            Ok((json, template)) => {
+                keep_free_fields_of(editing, &template);
+                editing.title_template = Some(json);
+                None
+            }
+            Err(reason) => Some(self.catalog.format(
+                "drawings-title-template-refused",
+                &BTreeMap::from([
+                    ("path", path.display().to_string()),
+                    ("reason", reason.to_string()),
+                ]),
+            )),
+        };
+        self.drawings.template_refused = refused;
+    }
+
     pub(crate) fn open_project_drawings_window(&mut self) {
         self.read_sheet_settings_into_window();
         self.drawings.open = true;
@@ -2489,6 +2570,7 @@ impl KetchupApp {
         let mut preview = false;
         let mut export_sheet = None;
         let mut take_over = None;
+        let mut load_template = false;
         let mut editing = std::mem::take(&mut self.drawings.editing);
         // A field still showing its default follows it when the default
         // changes: past midnight, after Save As, in another language.
@@ -2669,10 +2751,43 @@ impl KetchupApp {
                             );
                             ui.end_row();
                         }
-                        // The free fields of the sheet language's template, labelled
-                        // as the template labels them (permit roadmap WP-1.8).
+                        // The office's own template kept in the document, else the
+                        // library's for the sheet language (permit roadmap WP-1.8).
                         let language = editing.language.unwrap_or_else(|| self.sheet_language());
-                        if let Ok(template) = TitleBlockTemplate::standard(language) {
+                        let template = editing.title_template(language);
+                        ui.label(self.catalog.text("drawings-title-template"));
+                        ui.horizontal(|ui| {
+                            match (&template, editing.title_template.is_some()) {
+                                (Ok(template), true) => ui.label(&template.name),
+                                (Ok(_), false) => {
+                                    ui.label(self.catalog.text("drawings-title-template-library"))
+                                }
+                                (Err(error), _) => {
+                                    ui.colored_label(ui.visuals().warn_fg_color, error.to_string())
+                                }
+                            };
+                            load_template |= ui
+                                .button(self.catalog.text("drawings-title-template-load"))
+                                .clicked();
+                            if editing.title_template.is_some()
+                                && ui
+                                    .button(self.catalog.text("drawings-title-template-standard"))
+                                    .clicked()
+                            {
+                                editing.title_template = None;
+                                if let Ok(standard) = editing.title_template(language) {
+                                    keep_free_fields_of(&mut editing, &standard);
+                                }
+                            }
+                        });
+                        ui.end_row();
+                        if let Some(refused) = &self.drawings.template_refused {
+                            ui.label("");
+                            ui.colored_label(ui.visuals().warn_fg_color, refused);
+                            ui.end_row();
+                        }
+                        // Its free fields, labelled as the template labels them.
+                        if let Ok(template) = template {
                             for free in &template.free_fields {
                                 ui.label(&free.label);
                                 // Kept only once written, so opening the window changes nothing.
@@ -2732,6 +2847,9 @@ impl KetchupApp {
                     self.show_annotatable_sheet_row(ui, sheet, &mut export_sheet);
                 }
             });
+        if load_template {
+            self.load_title_template(&mut editing);
+        }
         // Merely opening the window with the filled-in defaults changes
         // nothing, nor does a default that changes; unreadable stored
         // settings are replaced only by an edit.

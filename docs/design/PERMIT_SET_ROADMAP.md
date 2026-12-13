@@ -206,11 +206,14 @@ coding the conventions in.
     the template, with its width, text height and weight; free fields parcel, cadastral area and
     client address; an empty 45 mm frame for the authorised stamp left of the block. A template is
     at most 49 mm high, the band the views keep clear of, so a user's layout never moves a view.
-    The sheets take the library template of their language; the free fields' values are kept in
-    the document (`free_fields`). The revision table has a fourth column, by whom. MCP
-    `export_drawings` takes the free fields' values (`title_free_fields`, kept) and a user's
-    template for one export (`title_block_template`); the drawings window offers the template's
-    free fields under its labels. A template carries the office logo as a PNG or JPEG data URI
+    The sheets take the office's own template the document keeps (`title_template` in the sheet
+    settings, the template's JSON with its logo), else the library template of their language;
+    the free fields' values are kept in the document (`free_fields`), only those the template
+    has a cell for. The revision table has a fourth column, by whom. MCP `export_drawings` takes
+    the free fields' values (`title_free_fields`, kept) and the office template
+    (`title_block_template`, kept for every later export; `"standard"` goes back to the
+    library's). The drawings window loads a template from a `.json` file, can go back to the
+    library's, and offers the template's free fields under its labels. A template carries the office logo as a PNG or JPEG data URI
     (`logo`) for a cell of its own, the logo fitted in it with its proportions, a transparent PNG
     on white.
 - **WP-1.9 (M). Sheet composition.**
