@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use ketchup_model::drawing_pens::{PenRole, PenTable};
 use ketchup_model::sheet_pdf::{Anchor, Mark, Page, SheetFont};
-use ketchup_model::underlay::hatch_pattern::{MAX_DRAWN_DASHES, band_pieces};
+use ketchup_model::underlay::hatch_pattern::{MAX_DRAWN_DASHES, PatternError, band_pieces};
 
 use super::view_page::hatch_lines;
 use super::{DrawnView, Hatch};
@@ -15,6 +15,7 @@ use crate::title_block::{SheetFormat, TITLE_BLOCK_MM, drawing_area};
 /// A swatch on paper: as wide as a hatch reads, as high as a row allows.
 const SWATCH_MM: [f64; 2] = [12.0, 4.0];
 /// A membrane is a single heavy line, so its swatch is one.
+// not a tolerance: the height of a swatch on paper.
 const MEMBRANE_MM: f64 = 0.8;
 const ROW_MM: f64 = 5.5;
 const TEXT_MM: f64 = 2.0;
@@ -25,6 +26,8 @@ const LABEL_GAP_MM: f64 = 2.0;
 const GAP_MM: f64 = 4.0;
 /// Inside the band, above the caption and left of the first column.
 const MARGIN_MM: f64 = 2.0;
+/// The swatch of a hatch too dense to draw.
+const BARE_SWATCH_COLOR: [u8; 3] = [128, 128, 128];
 
 /// One hatch the legend shows: what the sheet calls it and how it is drawn.
 pub(super) struct LegendEntry<'a> {
@@ -81,45 +84,48 @@ pub(super) fn draw_legend(
     let font = SheetFont::standard();
     let [[left, _], [right, bottom]] = drawing_area(format);
     let top = bottom - TITLE_BLOCK_MM[1];
-    let room = right - beside_mm - GAP_MM - left - MARGIN_MM;
+    // Where the legend must end, and how wide a column is without the gap after it.
+    let end = right - beside_mm - GAP_MM;
     let widest = entries
         .iter()
         .map(|entry| font.width_mm(&entry.label, TEXT_MM))
         .fold(0.0, f64::max);
-    let column_mm = SWATCH_MM[0] + LABEL_GAP_MM + widest + GAP_MM;
+    let column_mm = SWATCH_MM[0] + LABEL_GAP_MM + widest;
     let first_row = top + MARGIN_MM + CAPTION_MM + MARGIN_MM;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let (rows, columns) = (
-        ((bottom - first_row) / ROW_MM).floor().max(0.0) as usize,
-        ((room + GAP_MM) / column_mm).floor().max(0.0) as usize,
-    );
-    let fit = (rows * columns).min(entries.len());
+    let [mut x, mut y] = [left + MARGIN_MM, first_row];
+    let mut fit = 0;
+    for entry in entries {
+        if y + ROW_MM > bottom {
+            [x, y] = [x + column_mm + GAP_MM, first_row];
+        }
+        if x + column_mm > end || y + ROW_MM > bottom {
+            break;
+        }
+        let swatch_top = y + (ROW_MM - SWATCH_MM[1]) / 2.0;
+        swatch(page, [x, swatch_top], entry.hatch, pens);
+        page.text(
+            [
+                x + SWATCH_MM[0] + LABEL_GAP_MM,
+                swatch_top + (SWATCH_MM[1] + TEXT_MM) / 2.0,
+            ],
+            &entry.label,
+            TEXT_MM,
+            Anchor::Start,
+        );
+        y += ROW_MM;
+        fit += 1;
+    }
     let (shown, left_out) = entries.split_at(fit);
-    if !shown.is_empty() && font.width_mm(caption, CAPTION_MM) <= room {
+    let caption_at = [left + MARGIN_MM, top + MARGIN_MM + CAPTION_MM];
+    if !shown.is_empty() && caption_at[0] + font.width_mm(caption, CAPTION_MM) <= end {
         page.marks.push(Mark::Text {
-            at: [left + MARGIN_MM, top + MARGIN_MM + CAPTION_MM],
+            at: caption_at,
             text: caption.to_owned(),
             height_mm: CAPTION_MM,
             anchor: Anchor::Start,
             angle_deg: 0.0,
             bold: true,
         });
-    }
-    for (index, entry) in shown.iter().enumerate() {
-        #[allow(clippy::cast_precision_loss)]
-        let (column, row) = ((index / rows) as f64, (index % rows) as f64);
-        let x = left + MARGIN_MM + column * column_mm;
-        let y = first_row + row * ROW_MM + (ROW_MM - SWATCH_MM[1]) / 2.0;
-        swatch(page, [x, y], entry.hatch, pens);
-        page.text(
-            [
-                x + SWATCH_MM[0] + LABEL_GAP_MM,
-                y + (SWATCH_MM[1] + TEXT_MM) / 2.0,
-            ],
-            &entry.label,
-            TEXT_MM,
-            Anchor::Start,
-        );
     }
     let labels = |entries: &[LegendEntry<'_>]| {
         entries
@@ -148,25 +154,36 @@ fn swatch(page: &mut Page, [x, y]: [f64; 2], hatch: &Hatch, pens: &PenTable) {
         [x, y + height],
     ];
     let rings = std::slice::from_ref(&ring);
-    // A swatch is a few square millimetres: no library hatch is too dense for it.
-    let lines = match hatch {
-        Hatch::Lines(lines) => hatch_lines(rings, lines, MAX_DRAWN_DASHES).unwrap_or_default(),
-        Hatch::Band => band_pieces(rings, MAX_DRAWN_DASHES).unwrap_or_default(),
-        Hatch::Solid | Hatch::Membrane => Vec::new(),
+    let drawn = match hatch {
+        Hatch::Lines(lines) => hatch_lines(rings, lines, MAX_DRAWN_DASHES),
+        Hatch::Band => band_pieces(rings, MAX_DRAWN_DASHES),
+        Hatch::Solid | Hatch::Membrane => Ok(Vec::new()),
+    };
+    // A hatch too dense to draw leaves the swatch grey, as it leaves a cut a shade of its
+    // colour.
+    let (lines, fill) = match drawn {
+        Ok(lines) => {
+            let solid = matches!(hatch, Hatch::Solid | Hatch::Membrane);
+            (lines, solid.then_some([0, 0, 0]))
+        }
+        Err(
+            PatternError::StackedLines
+            | PatternError::TooManyLines { .. }
+            | PatternError::TooManyDashes { .. },
+        ) => (Vec::new(), Some(BARE_SWATCH_COLOR)),
     };
     let outline = pens.stroke(PenRole::CutOutline);
-    if matches!(hatch, Hatch::Solid | Hatch::Membrane) {
-        page.marks.push(Mark::Fill {
+    match fill {
+        Some(color) => page.marks.push(Mark::Fill {
             loops: vec![ring],
-            color: [0, 0, 0],
+            color,
             outline: Some(outline),
-        });
-    } else {
-        page.marks.push(Mark::Line {
+        }),
+        None => page.marks.push(Mark::Line {
             points: ring,
             closed: true,
             stroke: outline,
-        });
+        }),
     }
     for [a, b] in lines {
         page.line(vec![a, b], pens.stroke(PenRole::Hatch));
