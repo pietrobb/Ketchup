@@ -239,6 +239,25 @@ impl GeneralFabricationProjection {
             }]
             .push(shape);
         }
+        let left_out = self
+            .manufacturing
+            .edge_finishes(ShopFormat::ShaperSvg, &row.source)
+            .map_or(&[][..], |finishes| &finishes.left_out);
+        for (name, cut) in left_out {
+            // A slot that opens a face Origin cuts would leave that face
+            // wrong, so the part is not cut at all.
+            if layout.reaches_a_face(&cut.machining) {
+                return Err(refuse(
+                    ShopElement::UndescribedMachining,
+                    capabilities::UNDESCRIBED,
+                ));
+            }
+            left.push(ShopLoss {
+                part: part.to_owned(),
+                element: ShopElement::UndescribedEdgeCut(name.clone()),
+                reason: capabilities::SHAPER_EDGE_CUT,
+            });
+        }
         let too_deep = faces.iter().flatten().filter(|shape| {
             shape.cut != Cut::Guide
                 && shape.depth_mm
@@ -678,6 +697,53 @@ impl FaceLayout {
                 outline,
             },
         ))
+    }
+
+    /// Whether the prism tool `machining` reaches face A or face B: its
+    /// profile (an arc by the square about its circle) at both ends.
+    fn reaches_a_face(&self, machining: &GeneralMachiningGeometry) -> bool {
+        let GeneralMachiningGeometry::ProfileCut {
+            frame,
+            segments,
+            start_mm,
+            end_mm,
+        } = machining
+        else {
+            return true;
+        };
+        let mut planar = Vec::new();
+        for segment in segments {
+            match *segment {
+                GeneralMachiningSegment::Line { start_mm, end_mm } => {
+                    planar.extend([start_mm, end_mm]);
+                }
+                GeneralMachiningSegment::CircularArc {
+                    start_mm,
+                    center_mm,
+                    ..
+                } => {
+                    let radius = distance(start_mm, center_mm);
+                    for [x, y] in [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]] {
+                        planar.push([center_mm[0] + x * radius, center_mm[1] + y * radius]);
+                    }
+                }
+            }
+        }
+        let (low, high) = planar
+            .iter()
+            .flat_map(|point| {
+                let point = Self::frame_point(frame, *point);
+                [*start_mm, *end_mm].map(|along| {
+                    self.depth_of(std::array::from_fn(|axis| {
+                        point[axis] + frame.normal[axis] * along
+                    }))
+                })
+            })
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), depth| {
+                (low.min(depth), high.max(depth))
+            });
+        low <= self.depth[0] + DEFAULT_LINEAR_TOLERANCE_MM
+            || high >= self.depth[1] - DEFAULT_LINEAR_TOLERANCE_MM
     }
 
     /// `outline` cut only where the part is: a tool drawn past the part's edge

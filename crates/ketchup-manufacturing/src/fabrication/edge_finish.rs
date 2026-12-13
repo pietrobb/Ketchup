@@ -5,13 +5,19 @@
 use super::*;
 use ketchup_model::exact_brep_graph::ExactBRepProfileFaceReference;
 
-/// The fillets and chamfers Shaper Origin leaves out of a part.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// The fillets and chamfers Shaper Origin leaves out of a part, and its cuts
+/// that enter through no face.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct EdgeFinishes {
     pub count: usize,
     /// The largest radius or chamfer distance on the part's own edges (not
     /// on a cut's tool); infinite for a fillet of varying radius.
     pub largest_body_mm: f64,
+    /// Boolean cuts by a prism tool that no operation describes, each by the
+    /// tool's name: a slot milled into an edge that stays inside the part
+    /// along the tool's extrusion (a slot cutter's groove with a round
+    /// bottom), entering through no face. Their tools as placed, unclipped.
+    pub left_out: Vec<(Option<String>, GeneralManufacturingOperation)>,
 }
 
 /// The size of `operation` if it fillets or chamfers only edges where a side

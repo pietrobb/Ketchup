@@ -90,6 +90,10 @@ pub enum ShopElement {
     /// meets its top or bottom face, this many: they leave the outline seen
     /// from the face as it is (operator kitchen 2026-11-28).
     EdgeFinish(usize),
+    /// A slot milled into an edge or an end, inside the part's thickness,
+    /// that no operation describes (a slot cutter's groove with a round
+    /// bottom), by its tool's name (operator kitchen 2026-12-13).
+    UndescribedEdgeCut(Option<String>),
 }
 
 impl fmt::Display for ShopElement {
@@ -116,6 +120,13 @@ impl fmt::Display for ShopElement {
             }
             Self::EdgeFinish(1) => formatter.write_str("a fillet or chamfer of an edge"),
             Self::EdgeFinish(count) => write!(formatter, "{count} fillets or chamfers of edges"),
+            Self::UndescribedEdgeCut(None) => {
+                formatter.write_str("a slot into an edge that is not described as machining")
+            }
+            Self::UndescribedEdgeCut(Some(name)) => write!(
+                formatter,
+                "the slot {name} into an edge, not described as machining"
+            ),
         }
     }
 }
@@ -156,7 +167,7 @@ const WOODWOP_HOLE_TO_FAR_FACE: &str = "its drilling macros drill only holes tha
 /// Printed on the drawing of a part whose machining is not described.
 pub(super) const DRAWING_UNDESCRIBED: &str = "the drawing shows the part's outline only, \
      without its holes and cuts; do not machine the part from this drawing";
-const UNDESCRIBED: &str = "the part's cuts could not be described as drillings, profile or \
+pub(super) const UNDESCRIBED: &str = "the part's cuts could not be described as drillings, profile or \
      through cuts, so it would be made without them; model its machining as holes, pockets and \
      cuts, or make it from the model";
 const FREE_FORM_BLANK: &str = "the outline of the part's blank or of an opening in it has a \
@@ -194,6 +205,9 @@ pub(super) const SHAPER_DEEP_CUT: &str = "Origin cuts at most 43 mm deep, so it 
      of this cut; cut it through from the other face, or by other means";
 const SHAPER_EDGE_FINISH: &str = "Origin cuts the outline and the cuts with square edges; round \
      or bevel those edges afterwards with a roundover or chamfer bit or by hand";
+pub(super) const SHAPER_EDGE_CUT: &str = "Origin stands on a face of the part and cuts straight down, so it \
+     does not make a slot inside the thickness of an edge; cut it afterwards with a slot cutter or \
+     by hand as the model shows it, since the drawing gives the part's outline only";
 pub(super) const SHAPER_FINISHED_SIDE_PROFILE: &str = "the outline of this part is drawn on its \
      edge, so a fillet or chamfer larger than 2 mm of its ends changes the outline Origin would \
      cut; draw the outline on the part's face and extrude it by the thickness, or make the part \
@@ -217,13 +231,20 @@ pub fn carriage(format: ShopFormat, element: &ShopElement) -> Carriage {
             ShopFormat::Drawing,
             ShopElement::UndescribedMachining
             | ShopElement::FreeFormBlank
-            | ShopElement::EdgeFinish(_),
+            | ShopElement::EdgeFinish(_)
+            | ShopElement::UndescribedEdgeCut(_),
         ) => Carriage::Loses(DRAWING_UNDESCRIBED),
         (ShopFormat::ShaperSvg, ShopElement::EdgeFinish(_)) => Carriage::Loses(SHAPER_EDGE_FINISH),
-        // The other formats know a finished part as undescribed only.
-        (_, ShopElement::UndescribedMachining | ShopElement::EdgeFinish(_)) => {
-            Carriage::Refuses(UNDESCRIBED)
+        (ShopFormat::ShaperSvg, ShopElement::UndescribedEdgeCut(_)) => {
+            Carriage::Loses(SHAPER_EDGE_CUT)
         }
+        // The other formats know a finished part as undescribed only.
+        (
+            _,
+            ShopElement::UndescribedMachining
+            | ShopElement::EdgeFinish(_)
+            | ShopElement::UndescribedEdgeCut(_),
+        ) => Carriage::Refuses(UNDESCRIBED),
         (_, ShopElement::FreeFormBlank) => Carriage::Refuses(FREE_FORM_BLANK),
         (
             ShopFormat::Woodwop {
@@ -360,7 +381,8 @@ impl GeneralFabricationProjection {
         if self.manufacturing.free_form_sources.contains(&row.source) {
             elements.push(ShopElement::FreeFormBlank);
         } else if self.manufacturing.undescribed_sources.contains(&row.source) {
-            // None left out: Shaper makes the part whole (a round outline cut).
+            // No finish left out: Shaper makes the part whole (a round outline
+            // cut), but for the slots it names once it has laid the part out.
             match self.manufacturing.edge_finishes(format, &row.source) {
                 Some(finishes) if finishes.count == 0 => {}
                 Some(finishes) => elements.push(ShopElement::EdgeFinish(finishes.count)),
