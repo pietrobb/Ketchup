@@ -31,6 +31,7 @@ use std::sync::atomic::AtomicBool;
 mod annotations;
 mod compass;
 mod cutting;
+mod dimension_chains;
 mod floor_level;
 mod levels;
 mod openings;
