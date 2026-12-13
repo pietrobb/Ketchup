@@ -137,7 +137,11 @@ coding the conventions in.
     kept.
   - Done when the tiny-house plan carries all three chains and they add up to the overall
     dimension.
-  - **Status:** the chains are done; room dimensions and opening labels are not yet. Each side
+  - **Status:** the chains and the opening labels are done; room dimensions are not yet. Under
+    each opening's mark a plan writes its width/height ("1200/1250", the longer of its plan
+    extents over its height, from the opening's solids) and, when it stands above the storey's
+    floor (±0,000 without one), its sill ("parapet 900", `drawings-openings-sill`); a door has
+    none. A slanted opening's width is the longer side of its plan box. Each side
     of a plan reads the walls it cuts from outside (`project_drawings/dimension_chains.rs`):
     nearest the plan the openings that face it (their jambs), then the walls (the corners, every
     wall meeting the facade from inside, where the material behind it runs 1 m or more into the

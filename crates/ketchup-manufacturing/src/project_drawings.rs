@@ -575,6 +575,9 @@ struct DrawnView {
     /// Boxed marks where they stand: the windows and doors a plan shows, the
     /// position numbers of a shop drawing.
     marks: Vec<([f64; 2], String)>,
+    /// The lines a plan writes under an opening's mark (its size and sill),
+    /// where the mark stands.
+    opening_sizes: Vec<([f64; 2], Vec<String>)>,
     /// The level marks right of a section or an elevation: view height and text.
     levels: Vec<(f64, String)>,
     /// The level of a plan's floor against ±0,000, marked inside the plan.
@@ -852,6 +855,7 @@ fn draw_view(
         underlay: Vec::new(),
         images: Vec::new(),
         marks: Vec::new(),
+        opening_sizes: Vec::new(),
         levels: Vec::new(),
         floor_level: None,
         scale_bar: None,

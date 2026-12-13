@@ -19,7 +19,7 @@ use super::compass::{CompassSide, NorthArrow, elevation_side};
 use super::cutting::{CuttingSheet, CuttingSummary, plan_cutting};
 use super::levels::{level_heights, level_text};
 use super::openings::{
-    OpeningSchedule, draw_schedule, opening_boxes, opening_points, schedule_format,
+    OpeningSchedule, draw_schedule, opening_boxes, opening_points, schedule_format, size_lines,
 };
 use super::section_marks::{lettered, section_marks};
 use super::shop::{PlannedShop, ShopDrawings, ShopSummary, plan_shop};
@@ -919,17 +919,28 @@ fn plan_sheets(
         let (underlay, images) = storey_underlay(options, below..above);
         drawn.lay_underlay(&frame, &underlay);
         drawn.lay_images(&frame, &images);
-        let marks = opening_points
+        // Both lists keep the openings whose solids are drawn, in their order.
+        let shown = opening_points
             .iter()
-            .filter(|(_, point)| (below..above).contains(&point[2]))
-            .cloned()
+            .zip(&opening_boxes)
+            .filter(|((_, point), _)| (below..above).contains(&point[2]))
+            .collect::<Vec<_>>();
+        let marks = shown
+            .iter()
+            .map(|(mark, _)| (*mark).clone())
             .collect::<Vec<_>>();
         drawn.mark_openings(&frame, &marks);
-        let boxes = opening_boxes
+        let floor = plan.storey.floor_mm.unwrap_or(datum);
+        drawn.opening_sizes = shown
             .iter()
-            .filter(|(low, _)| (below..above).contains(&low[2]))
-            .copied()
-            .collect::<Vec<_>>();
+            .map(|((_, point), bounds)| {
+                (
+                    frame.project(*point),
+                    size_lines(**bounds, floor, &options.openings.sill),
+                )
+            })
+            .collect();
+        let boxes = shown.iter().map(|(_, bounds)| **bounds).collect::<Vec<_>>();
         drawn.chain_dimensions(solids, &options.openings.openings, &boxes);
         drawn.north = north_arrow(&frame, options);
         drawn.scale_bar = Some(options.decimal_separator);

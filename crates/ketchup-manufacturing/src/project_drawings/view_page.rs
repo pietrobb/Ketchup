@@ -293,6 +293,9 @@ pub(super) fn draw_view_on_page(
         for (point, mark) in &view.marks {
             openings::draw_mark(page, at(*point), mark, on_paper);
         }
+        for (point, lines) in &view.opening_sizes {
+            openings::draw_size(page, at(*point), lines);
+        }
         for cross in &view.grid {
             situation::draw_cross(page, cross, at(cross.at));
         }

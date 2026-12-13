@@ -2527,6 +2527,7 @@ fn the_plan_marks_windows_and_doors_and_the_last_sheet_lists_them() {
         ],
         title: "Windows and doors".to_owned(),
         columns: ["Mark", "Designation", "Count"].map(str::to_owned),
+        sill: "sill".to_owned(),
     };
     let set = drawing_set(&house, &options).unwrap();
     assert_eq!(
@@ -2554,6 +2555,18 @@ fn the_plan_marks_windows_and_doors_and_the_last_sheet_lists_them() {
         panic!("one door mark")
     };
     assert!(text_at(&plan.page, "W1").iter().all(|w| w[0] < door[0]));
+    // WP-1.3: under each mark its width/height and, for the windows, the sill
+    // above the floor (±0,000 at the floor's top, 200); the door has none.
+    for page in [&plan.page, &plan.lines] {
+        assert_eq!(text_at(page, "1200/1250").len(), 2);
+        assert_eq!(text_at(page, "sill 900").len(), 2);
+        assert_eq!(text_at(page, "900/2100").len(), 1);
+        assert!(!page.texts().any(|text| text == "sill 0"));
+    }
+    let [size] = text_at(&plan.page, "900/2100")[..] else {
+        panic!("one door size")
+    };
+    assert!((size[0] - door[0]).abs() < 0.01 && size[1] > door[1]);
 
     assert_eq!(
         options.openings.rows(),
