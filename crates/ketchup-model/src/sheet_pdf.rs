@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::{Arc, OnceLock};
 
+mod pdfa;
+
 const POINTS_PER_MM: f64 = 72.0 / 25.4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -644,27 +646,38 @@ pub fn pages_pdf(pages: &[&Page], info: &PdfInfo) -> Vec<u8> {
     }
     // Objects 1–8 are the catalog, the page tree, the font, its information
     // and the document information; then a page and its content per page,
-    // then the images.
+    // then the images, then the XMP metadata and the sRGB profile PDF/A-2b
+    // asks for.
     let first_page = 9;
     let first_image = first_page + 2 * pages.len();
+    let metadata = first_image + images.len();
+    let profile = metadata + 1;
     let kids = (0..pages.len())
         .map(|index| format!("{} 0 R", first_page + 2 * index))
         .collect::<Vec<_>>()
         .join(" ");
     let mut objects: Vec<Vec<u8>> = vec![
-        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /Metadata {metadata} 0 R /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB IEC61966-2.1) /DestOutputProfile {profile} 0 R >>] >>"
+        )
+        .into_bytes(),
         format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", pages.len()).into_bytes(),
     ];
     objects.extend(font_objects(font, &glyphs, 3));
-    objects.push(
-        format!(
-            "<< /Title {} /Author {} /Subject {} /Creator (Ketchup) /Producer (Ketchup) >>",
-            pdf_text(&info.title),
-            pdf_text(&info.author),
-            pdf_text(&info.subject)
-        )
-        .into_bytes(),
-    );
+    let [title, author, subject] =
+        [&info.title, &info.author, &info.subject].map(|text| pdfa::metadata_text(text));
+    let mut information = String::from("<<");
+    for (key, value) in [
+        ("Title", &title),
+        ("Author", &author),
+        ("Subject", &subject),
+    ] {
+        if !value.is_empty() {
+            information.push_str(&format!(" /{key} {}", pdf_text(value)));
+        }
+    }
+    information.push_str(" /Creator (Ketchup) /Producer (Ketchup) >>");
+    objects.push(information.into_bytes());
     for (index, ((page, content), painted)) in
         pages.iter().zip(&streams).zip(&page_images).enumerate()
     {
@@ -701,6 +714,18 @@ pub fn pages_pdf(pages: &[&Page], info: &PdfInfo) -> Vec<u8> {
             None => stream(&dictionary, &image.rgb),
         });
     }
+    // PDF/A keeps the metadata stream unfiltered, readable without a PDF
+    // reader.
+    let packet = pdfa::xmp(&title, &author, &subject);
+    let mut metadata_object = format!(
+        "<< /Type /Metadata /Subtype /XML /Length {} >>\nstream\n",
+        packet.len()
+    )
+    .into_bytes();
+    metadata_object.extend_from_slice(packet.as_bytes());
+    metadata_object.extend_from_slice(b"\nendstream");
+    objects.push(metadata_object);
+    objects.push(stream("/N 3", &pdfa::srgb_profile()));
     let mut pdf = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec();
     let mut offsets = Vec::with_capacity(objects.len());
     for (index, object) in objects.iter().enumerate() {
@@ -714,9 +739,10 @@ pub fn pages_pdf(pages: &[&Page], info: &PdfInfo) -> Vec<u8> {
     for offset in offsets {
         writeln!(table, "{offset:010} 00000 n ").expect("a String takes every write");
     }
+    let id = pdfa::file_id(&pdf);
     write!(
         table,
-        "trailer\n<< /Size {} /Root 1 0 R /Info 8 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        "trailer\n<< /Size {} /Root 1 0 R /Info 8 0 R /ID [<{id}> <{id}>] >>\nstartxref\n{xref}\n%%EOF\n",
         objects.len() + 1
     )
     .expect("a String takes every write");
@@ -850,6 +876,60 @@ mod tests {
                 .unwrap();
             assert_eq!(entry, format!("<{question:04X}> <003F>"), "{text}");
         }
+    }
+
+    /// Permit WP-1.10: the sheets are a PDF/A-2b file. Its catalog carries the
+    /// XMP metadata, unfiltered, naming part 2 level B and repeating the
+    /// document information, and an output intent with the sRGB profile the
+    /// colours are meant in; its trailer carries the file identifier.
+    #[test]
+    fn a_pdf_is_pdf_a_2b_with_its_metadata_output_intent_and_identifier() {
+        let mut page = Page {
+            size_mm: [420.0, 297.0],
+            marks: Vec::new(),
+        };
+        page.text([20.0, 20.0], "Pôdorys", 3.5, Anchor::Start);
+        let info = PdfInfo {
+            title: "Dom & garáž – Pôdorys".to_owned(),
+            author: String::new(),
+            subject: "Stavebné povolenie".to_owned(),
+        };
+        let pdf = pages_pdf(&[&page], &info);
+        let text = String::from_utf8_lossy(&pdf);
+        let catalog = text
+            .lines()
+            .find(|line| line.contains("/Type /Catalog"))
+            .expect("a catalog");
+        assert!(catalog.contains("/Metadata 11 0 R"), "{catalog}");
+        assert!(
+            catalog.contains("/OutputIntents [<< /Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB IEC61966-2.1) /DestOutputProfile 12 0 R >>]"),
+            "{catalog}"
+        );
+        assert!(
+            text.contains("11 0 obj\n<< /Type /Metadata /Subtype /XML /Length "),
+            "the metadata is not filtered"
+        );
+        assert!(text.contains("<pdfaid:part>2</pdfaid:part>"));
+        assert!(text.contains("<pdfaid:conformance>B</pdfaid:conformance>"));
+        assert!(text.contains("<rdf:li xml:lang=\"x-default\">Dom &amp; garáž – Pôdorys</rdf:li>"));
+        assert!(text.contains("<pdf:Producer>Ketchup</pdf:Producer>"));
+        assert!(text.contains("12 0 obj\n<< /N 3 /Filter /FlateDecode"));
+        // No author: neither the information nor the XMP names one.
+        assert!(!text.contains("/Author"), "{text}");
+        assert!(!text.contains("dc:creator"));
+        let trailer = &text[text.rfind("trailer").expect("a trailer")..];
+        let id = trailer
+            .split("/ID [<")
+            .nth(1)
+            .and_then(|rest| rest.split('>').next())
+            .expect("the trailer names the file");
+        assert_eq!(id.len(), 32);
+        assert!(trailer.contains(&format!("/ID [<{id}> <{id}>]")));
+        assert_eq!(
+            pdf,
+            pages_pdf(&[&page], &info),
+            "the same sheets, the same file"
+        );
     }
 
     #[test]
