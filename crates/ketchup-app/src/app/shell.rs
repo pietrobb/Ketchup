@@ -129,6 +129,7 @@ impl KetchupApp {
                 pocket_depth_input: String::new(),
                 pocket_depth_source: String::new(),
                 area_click_awaits_regions: None,
+                hatch_clicks_await_regions: Vec::new(),
                 drawing_edit_awaits_regions: None,
             },
             helix_tool: helix_ui::HelixUiState::default(),
@@ -1645,6 +1646,7 @@ impl KetchupApp {
             self.render.plan = None;
         }
         if self.poll_area_click()
+            | self.poll_hatch_clicks()
             | self.poll_drawing_edit()
             | self.render.cache.decoding_pictures()
             | self.render.cache.building_meshes()
