@@ -1,0 +1,104 @@
+//! Permit WP-1.10: a sheet with every kind of mark the drawing set draws is a PDF/A-2b
+//! file as veraPDF, the reference validator, reads it. veraPDF is a Java program the
+//! crate does not ship, so the test runs only when asked for (`--ignored`) and then
+//! needs `KETCHUP_VERAPDF`, the path of its command line launcher; without it the test
+//! fails rather than passing unchecked.
+
+use std::process::Command;
+use std::sync::Arc;
+
+use ketchup_model::sheet_pdf::{Anchor, Mark, Page, PdfInfo, SheetImage, Stroke, pages_pdf};
+
+/// An A3 sheet with what a permit set puts on paper: solid and dashed lines in
+/// colour, an even-odd fill with a hole and an outline, plain, bold and turned text
+/// with Slovak diacritics, and a clipped raster image.
+fn every_mark() -> Page {
+    let mut page = Page {
+        size_mm: [420.0, 297.0],
+        marks: Vec::new(),
+    };
+    page.rect([10.0, 10.0], [410.0, 287.0], Stroke::solid(0.7));
+    page.line(
+        vec![[20.0, 40.0], [200.0, 40.0], [200.0, 120.0]],
+        Stroke {
+            width_mm: 0.25,
+            color: [200, 30, 30],
+            dash_mm: vec![6.0, 1.5, 0.5, 1.5],
+        },
+    );
+    page.marks.push(Mark::Fill {
+        loops: vec![
+            vec![[220.0, 40.0], [300.0, 40.0], [300.0, 120.0], [220.0, 120.0]],
+            vec![[240.0, 60.0], [280.0, 60.0], [280.0, 100.0], [240.0, 100.0]],
+        ],
+        color: [180, 180, 180],
+        outline: Some(Stroke::solid(0.5)),
+    });
+    page.text(
+        [20.0, 20.0],
+        "Pôdorys 1. NP – ľúbezná šťava",
+        3.5,
+        Anchor::Start,
+    );
+    page.marks.push(Mark::Text {
+        at: [210.0, 150.0],
+        text: "Rez A–A".to_owned(),
+        height_mm: 5.0,
+        anchor: Anchor::Middle,
+        angle_deg: 90.0,
+        bold: true,
+    });
+    let (width_px, height_px) = (8, 4);
+    let rgb = (0..width_px * height_px)
+        .flat_map(|pixel| [(pixel * 8) as u8, 120, 255 - (pixel * 8) as u8])
+        .collect();
+    page.marks.push(Mark::Image {
+        image: Arc::new(SheetImage {
+            width_px,
+            height_px,
+            rgb,
+            jpeg: None,
+        }),
+        corners: [[320.0, 200.0], [400.0, 200.0], [320.0, 240.0]],
+        clip: Some([[330.0, 205.0], [390.0, 235.0]]),
+    });
+    page
+}
+
+#[test]
+#[ignore = "needs veraPDF: set KETCHUP_VERAPDF to its launcher and run with --ignored"]
+fn a_sheet_with_every_kind_of_mark_passes_verapdf_as_pdf_a_2b() {
+    let verapdf = std::env::var("KETCHUP_VERAPDF")
+        .expect("KETCHUP_VERAPDF names the veraPDF launcher (verapdf or verapdf.bat)");
+    let pdf = pages_pdf(
+        &[&every_mark(), &every_mark()],
+        &PdfInfo {
+            title: "Rodinný dom – Pôdorys".to_owned(),
+            author: "Ing. arch. Ján Šťastný".to_owned(),
+            subject: "Stavebné povolenie".to_owned(),
+        },
+    );
+    let dir = std::env::temp_dir().join(format!("ketchup-pdfa-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("every_mark.pdf");
+    std::fs::write(&path, &pdf).unwrap();
+    let mut command = if cfg!(windows) {
+        let mut command = Command::new("cmd");
+        command.args(["/C", &verapdf]);
+        command
+    } else {
+        Command::new(&verapdf)
+    };
+    let output = command
+        .args(["--flavour", "2b", "--format", "text"])
+        .arg(&path)
+        .output()
+        .expect("veraPDF runs");
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        report.lines().any(|line| line.starts_with("PASS ")),
+        "veraPDF does not pass {}:\n{report}\n{}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

@@ -41,6 +41,7 @@ mod pad_migration;
 mod pad_pocket;
 mod parameter_graph;
 mod parser_fuzz;
+mod pdfa_validation;
 mod product_document;
 mod production_codes;
 mod profile_migration;
