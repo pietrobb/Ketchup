@@ -535,23 +535,30 @@ impl KetchupApp {
                 edit.compose(underlay.world_transform())
             });
         let stroke = Stroke::new(2.5_f32, self.palette().accent);
+        // A text picked stays shaded behind for as long as it is picked, as the pointer
+        // over it shades it (Peťo #16428 k44459, bod 10).
+        let shade = self.palette().accent.gamma_multiply(0.3);
         let painter = painter.with_clip_rect(rect);
+        let on_screen = |[x, y]: &[f64; 2]| {
+            let world = transform_model_point(placement, Vec3::new(*x, *y, 0.0));
+            self.project(world, rect)
+        };
         let mut budget = MAX_PICKED_POINTS;
         let mut objects = picked;
         while let Some(object) = objects.pop() {
             objects.extend_from_slice(index.children(object));
+            for backdrop in (index.own_texts(object).into_iter())
+                .filter_map(crate::renderer::underlay::text::backdrop)
+            {
+                let points = backdrop.iter().map(on_screen).collect();
+                painter.add(egui::Shape::convex_polygon(points, shade, Stroke::NONE));
+            }
             for run in index.own_polylines(object) {
                 if run.len() > budget {
                     return;
                 }
                 budget -= run.len();
-                let points = run
-                    .iter()
-                    .map(|[x, y]| {
-                        let world = transform_model_point(placement, Vec3::new(*x, *y, 0.0));
-                        self.project(world, rect)
-                    })
-                    .collect::<Vec<_>>();
+                let points = run.iter().map(on_screen).collect::<Vec<_>>();
                 painter.add(egui::Shape::line(points, stroke));
             }
         }

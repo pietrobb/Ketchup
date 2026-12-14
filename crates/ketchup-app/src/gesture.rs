@@ -30,6 +30,9 @@ pub(crate) struct Gesture {
     /// The drawing and layer the Line, Rectangle, Circle and Arc tools draw into instead
     /// of the model, while on.
     pub(crate) underlay_draw: Option<crate::app::underlay_draw::UnderlayDrawTarget>,
+    /// Draw into drawing turned off by hand: the drawing tools no longer start into the
+    /// drawing of a document that is only a drawing.
+    pub(crate) underlay_draw_declined: bool,
     /// The drawing and its line the Offset line tool picked, until the side is clicked.
     pub(crate) underlay_offset: Option<(ketchup_model::underlay::UnderlayId, u32)>,
     /// The first point, in document XY, of the line Mirror flips objects picked in a

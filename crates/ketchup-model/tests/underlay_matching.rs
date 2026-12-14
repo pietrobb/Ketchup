@@ -6,12 +6,17 @@ use ketchup_model::graph::sha256_bytes;
 use ketchup_model::import::{DxfImportOptions, read_dxf_underlay, write_edited_dxf};
 use ketchup_model::underlay::by_layer::{COLOR, LINETYPE, WEIGHT};
 use ketchup_model::underlay::colors::{ObjectColor, plan_underlay_color};
+use ketchup_model::underlay::dimension::{
+    DimensionStyle, LinearDimension, plan_underlay_dimension,
+};
 use ketchup_model::underlay::edits::UnderlayObjectError;
+use ketchup_model::underlay::hatch_pattern::standard_patterns;
 use ketchup_model::underlay::linetypes::{
     GivenLinetype, ObjectLinetype, plan_underlay_linetype, standard_linetypes,
 };
 use ketchup_model::underlay::matching::plan_underlay_match;
 use ketchup_model::underlay::object_query::ObjectIndex;
+use ketchup_model::underlay::rehatch::{Hatch, plan_underlay_hatch_drawing};
 use ketchup_model::underlay::weights::{BY_LAYER as WEIGHT_BY_LAYER, plan_underlay_lineweight};
 use ketchup_model::underlay::{UnderlayId, UnderlayLines, plan_underlay};
 
@@ -92,6 +97,7 @@ fn the_brush_gives_objects_the_source_s_layer_color_linetype_and_lineweight() {
         &drawn(&document),
         door,
         &[wall, text, door],
+        &[],
     )
     .unwrap();
     document.apply_batch(&batch).unwrap();
@@ -117,9 +123,10 @@ fn the_brush_gives_objects_the_source_s_layer_color_linetype_and_lineweight() {
             scale: 2.0
         })
     );
-    assert!(
-        !edits.colored_objects.contains_key(&text),
-        "a text keeps its color"
+    // As MATCHPROP, a text takes the color too (Peťo #16428 k44459, bod 16).
+    assert_eq!(
+        edits.colored_objects.get(&text),
+        Some(&ObjectColor::Index(1))
     );
     assert_eq!(
         plan_underlay_match(
@@ -127,7 +134,8 @@ fn the_brush_gives_objects_the_source_s_layer_color_linetype_and_lineweight() {
             id,
             &drawn(&document),
             door,
-            &[wall, text]
+            &[wall, text],
+            &[]
         )
         .unwrap_err(),
         UnderlayObjectError::NothingToMatch
@@ -145,7 +153,15 @@ fn the_brush_gives_objects_the_source_s_layer_color_linetype_and_lineweight() {
 
     // A text as the source gives its layer alone; the line is on it already.
     assert_eq!(
-        plan_underlay_match(&document.current(), id, &drawn(&document), text, &[wall]).unwrap_err(),
+        plan_underlay_match(
+            &document.current(),
+            id,
+            &drawn(&document),
+            text,
+            &[wall],
+            &[]
+        )
+        .unwrap_err(),
         UnderlayObjectError::NothingToMatch
     );
 
@@ -162,8 +178,15 @@ fn the_brush_gives_objects_the_source_s_layer_color_linetype_and_lineweight() {
             .layered_objects
             .contains_key(&wall)
     );
-    let batch =
-        plan_underlay_match(&document.current(), id, &drawn(&document), wall, &[door]).unwrap();
+    let batch = plan_underlay_match(
+        &document.current(),
+        id,
+        &drawn(&document),
+        wall,
+        &[door],
+        &[],
+    )
+    .unwrap();
     document.apply_batch(&batch).unwrap();
     let edits = document.current().underlay(id).unwrap().edits.clone();
     assert_eq!(
@@ -229,7 +252,7 @@ fn the_brush_from_a_source_by_layer_leaves_targets_by_layer() {
     .unwrap();
     document.apply_batch(&batch).unwrap();
     let batch =
-        plan_underlay_match(&document.current(), id, &read, source, &[plain, green]).unwrap();
+        plan_underlay_match(&document.current(), id, &read, source, &[plain, green], &[]).unwrap();
     document.apply_batch(&batch).unwrap();
     let underlay = document.current().underlay(id).unwrap().clone();
     let edits = &underlay.edits;
@@ -319,7 +342,7 @@ fn the_brush_gives_what_a_source_not_changed_is_drawn_with() {
     )
     .unwrap();
     document.apply_batch(&batch).unwrap();
-    let batch = plan_underlay_match(&document.current(), id, &read, red, &[plain]).unwrap();
+    let batch = plan_underlay_match(&document.current(), id, &read, red, &[plain], &[]).unwrap();
     document.apply_batch(&batch).unwrap();
     let edits = document.current().underlay(id).unwrap().edits.clone();
     assert_eq!(
@@ -346,7 +369,183 @@ fn the_brush_gives_what_a_source_not_changed_is_drawn_with() {
         .clone()
         .edited(&edits, &document.current().underlay(id).unwrap().layers);
     assert_eq!(
-        plan_underlay_match(&document.current(), id, &drawn, red, &[plain]).unwrap_err(),
+        plan_underlay_match(&document.current(), id, &drawn, red, &[plain], &[]).unwrap_err(),
         UnderlayObjectError::NothingToMatch
+    );
+}
+
+/// A line and two texts, 10 and 20 high, on layer walls, DXF 2004.
+const KINDS: &str = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1018\n9\n$HANDSEED\n5\n100\n\
+     9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+     0\nSECTION\n2\nENTITIES\n\
+     0\nLINE\n5\n10\n100\nAcDbEntity\n8\nwalls\n100\nAcDbLine\n10\n0\n20\n0\n11\n100\n21\n0\n\
+     0\nTEXT\n5\n30\n100\nAcDbEntity\n8\nwalls\n100\nAcDbText\n10\n0\n20\n80\n40\n10\n1\nWC\n\
+     0\nTEXT\n5\n31\n100\nAcDbEntity\n8\nwalls\n100\nAcDbText\n10\n0\n20\n120\n40\n20\n1\nKU\n\
+     0\nENDSEC\n0\nEOF\n";
+
+#[test]
+fn the_brush_matches_properties_across_kinds_and_its_own_between_one_kind() {
+    // Peťo #16428 k44459, bod 16: a line's color and lineweight go to a hatch, a text and a
+    // dimension, as AutoCAD's MATCHPROP gives them; a hatch gives a hatch its pattern, a
+    // text a text its height, a dimension a dimension its style.
+    let read = read_dxf_underlay(KINDS.as_bytes(), DxfImportOptions::new(None)).unwrap();
+    let names = read.layers.clone();
+    let read = read.lines;
+    let [line, small, large] = [0x10, 0x30, 0x31].map(|handle| id_of(&read, handle));
+    let mut document = DocumentStore::new();
+    let (batch, id): (_, UnderlayId) = plan_underlay(
+        &document.current(),
+        "plan",
+        &names,
+        &[],
+        sha256_bytes(&read.encode()),
+        [0.0, 0.0],
+        None,
+    )
+    .unwrap();
+    document.apply_batch(&batch).unwrap();
+    let drawn = |document: &DocumentStore| {
+        let underlay = document.current().underlay(id).unwrap().clone();
+        read.clone().edited(&underlay.edits, &underlay.layers)
+    };
+    let patterns = standard_patterns();
+    let square = |x: f64| {
+        vec![vec![
+            [x, 200.0],
+            [x + 100.0, 200.0],
+            [x + 100.0, 300.0],
+            [x, 300.0],
+        ]]
+    };
+    let mut striped = Hatch::solid(square(0.0));
+    striped.pattern = Some(patterns[0].clone());
+    let mut crossed = Hatch::solid(square(200.0));
+    crossed.pattern = Some(patterns[1].clone());
+    crossed.scale = 2.0;
+    crossed.angle_deg = 30.0;
+    for hatch in [striped, crossed] {
+        let lines = drawn(&document);
+        let batch =
+            plan_underlay_hatch_drawing(&document.current(), id, &lines, "walls", hatch, false);
+        document.apply_batch(&batch.unwrap()).unwrap();
+    }
+    for scale in [50.0, 100.0] {
+        let dimension = LinearDimension::new(
+            [0.0, -100.0 * scale / 50.0],
+            [100.0 * scale / 50.0, -100.0 * scale / 50.0],
+            [0.0, -150.0 * scale / 50.0],
+            0.0,
+            DimensionStyle::for_scale(scale),
+        );
+        let batch = plan_underlay_dimension(&document.current(), id, "walls", dimension);
+        document.apply_batch(&batch.unwrap()).unwrap();
+    }
+    let lines = drawn(&document);
+    let added = |nth: u32| {
+        let at = (lines.objects().objects.iter())
+            .position(|object| object.parent.is_none() && object.added_by == Some(nth))
+            .unwrap();
+        u32::try_from(at).unwrap()
+    };
+    let [striped, crossed, dimension, wide] = [0, 1, 2, 3].map(added);
+    let batch = plan_underlay_color(
+        &document.current(),
+        id,
+        &lines,
+        &[line],
+        ObjectColor::Index(1),
+    );
+    document.apply_batch(&batch.unwrap()).unwrap();
+    let batch = plan_underlay_lineweight(&document.current(), id, &lines, &[line], 50);
+    document.apply_batch(&batch.unwrap()).unwrap();
+
+    // The line to a hatch, a text and a dimension.
+    let steps = document.visible_undo_steps();
+    let targets = [striped, small, dimension];
+    let batch = plan_underlay_match(
+        &document.current(),
+        id,
+        &drawn(&document),
+        line,
+        &targets,
+        &patterns,
+    );
+    document.apply_batch(&batch.unwrap()).unwrap();
+    assert_eq!(document.visible_undo_steps(), steps + 1);
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    for target in targets {
+        assert_eq!(
+            edits.colored_objects.get(&target),
+            Some(&ObjectColor::Index(1))
+        );
+        assert_eq!(edits.weighted_objects.get(&target), Some(&50));
+    }
+    // Drawn so, the text's letters and the dimension's are red.
+    let now = drawn(&document);
+    let red = Some([255, 0, 0]);
+    let text_colors = (now.layers().iter())
+        .flat_map(|layer| layer.texts())
+        .filter(|text| text.text == "WC" || text.text == "100")
+        .map(|text| now.style(text.style).color)
+        .collect::<Vec<_>>();
+    assert_eq!(text_colors, vec![red, red], "{text_colors:?}");
+    // Written back, the text has the line's groups.
+    let options = DxfImportOptions::new(None);
+    let written = write_edited_dxf(KINDS.as_bytes(), options, &read, &edits)
+        .unwrap()
+        .dxf;
+    let text = entity(&written, "30");
+    for group in ["62=1", "370=50"] {
+        assert!(text.lines().any(|kept| kept == group), "{group}: {text}");
+    }
+
+    // A hatch to a hatch: its pattern, scale and angle, its area kept.
+    let batch = plan_underlay_match(
+        &document.current(),
+        id,
+        &drawn(&document),
+        crossed,
+        &[striped],
+        &patterns,
+    );
+    document.apply_batch(&batch.unwrap()).unwrap();
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    let hatch = &edits.rehatched_objects[&striped];
+    assert_eq!(hatch.pattern_name(), patterns[1].name);
+    assert_eq!((hatch.scale, hatch.angle_deg), (2.0, 30.0));
+    assert_eq!(hatch.rings_mm, square(0.0));
+
+    // A text to a text: its height, its letters kept.
+    let batch = plan_underlay_match(
+        &document.current(),
+        id,
+        &drawn(&document),
+        large,
+        &[small],
+        &patterns,
+    );
+    document.apply_batch(&batch.unwrap()).unwrap();
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    let text = &edits.retexted_objects[&small];
+    assert_eq!((text.text.as_str(), text.height_mm), ("WC", 20.0));
+
+    // A dimension to a dimension: its style, what it measures kept.
+    let batch = plan_underlay_match(
+        &document.current(),
+        id,
+        &drawn(&document),
+        wide,
+        &[dimension],
+        &patterns,
+    );
+    document.apply_batch(&batch.unwrap()).unwrap();
+    let edits = document.current().underlay(id).unwrap().edits.clone();
+    let now = drawn(&document)
+        .linear_dimension(&edits, dimension)
+        .unwrap();
+    assert_eq!(now.style, DimensionStyle::for_scale(100.0));
+    assert_eq!(
+        (now.first_mm, now.second_mm),
+        ([0.0, -100.0], [100.0, -100.0])
     );
 }

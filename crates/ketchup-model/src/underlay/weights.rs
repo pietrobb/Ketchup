@@ -204,6 +204,29 @@ impl UnderlayLines {
                 let Some(layer) = self.layers.get_mut(index(part.layer)) else {
                     continue;
                 };
+                let mut restyle = |style: u32| {
+                    *restyled.entry((style, key)).or_insert_with(|| {
+                        let made = make(
+                            self.styles
+                                .get(index(style))
+                                .unwrap_or(&super::style::CONTINUOUS),
+                            key,
+                        );
+                        self.styles.push(made);
+                        u32::try_from(self.styles.len() - 1).unwrap_or(u32::MAX)
+                    })
+                };
+                // Its texts and fills are drawn in their style's color too (bod 16).
+                let texts = index(part.texts.start).min(layer.texts.len())
+                    ..index(part.texts.end).min(layer.texts.len());
+                for text in &mut layer.texts[texts] {
+                    text.style = restyle(text.style);
+                }
+                let fills = index(part.fills.start).min(layer.fills.len())
+                    ..index(part.fills.end).min(layer.fills.len());
+                for fill in &mut layer.fills[fills] {
+                    fill.style = restyle(fill.style);
+                }
                 let (start, end) = (index(part.points.start), index(part.points.end));
                 let first = layer
                     .ends
@@ -213,17 +236,7 @@ impl UnderlayLines {
                     if polyline_start >= end {
                         break;
                     }
-                    let style = layer.styles[polyline];
-                    layer.styles[polyline] = *restyled.entry((style, key)).or_insert_with(|| {
-                        let made = make(
-                            self.styles
-                                .get(index(style))
-                                .unwrap_or(&super::style::CONTINUOUS),
-                            key,
-                        );
-                        self.styles.push(made);
-                        u32::try_from(self.styles.len() - 1).unwrap_or(u32::MAX)
-                    });
+                    layer.styles[polyline] = restyle(layer.styles[polyline]);
                 }
             }
         }

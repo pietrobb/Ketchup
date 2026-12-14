@@ -63,8 +63,9 @@ impl KetchupApp {
             return false;
         };
         let targets = self.with_underlay_groups(underlay, objects);
+        let known = self.offered_hatch_patterns();
         let brushed = self.edit_underlay_drawing(underlay, FindRegions::OffUiThread, |s, lines| {
-            plan_underlay_match(s, underlay, lines, source, &targets)
+            plan_underlay_match(s, underlay, lines, source, &targets, &known)
         });
         match brushed {
             Err(UnderlayEditError::FindingRegions(batch)) => {

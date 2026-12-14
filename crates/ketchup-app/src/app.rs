@@ -29,6 +29,9 @@ mod dock_fold_tests;
 mod document;
 pub(crate) mod draft;
 mod drawing;
+#[cfg(test)]
+#[path = "app/drawing_document_tests.rs"]
+mod drawing_document_tests;
 pub(crate) mod drawing_export_activity;
 pub(crate) mod drawing_sheet_export;
 #[cfg(test)]
@@ -85,6 +88,7 @@ mod ortho_tests;
 mod outliner;
 pub(crate) mod overlay_edges;
 mod patterns;
+mod polygon_tool;
 pub(crate) mod presentation_dialog;
 pub(crate) mod presentation_export;
 pub(crate) mod print_window;

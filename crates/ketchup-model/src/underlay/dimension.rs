@@ -581,7 +581,19 @@ pub fn plan_underlay_dimension_edit(
         return Err(UnderlayObjectError::NotADimension(object));
     }
     let mut edits = underlay.edits.clone();
-    match found.added_by {
+    redimension(&mut edits, found.added_by, object, dimension)?;
+    Ok(with_edits(underlay, edits))
+}
+
+/// Makes the linear dimension `object`, added by `added_by` of `edits` or read, `dimension`
+/// in `edits`.
+pub(super) fn redimension(
+    edits: &mut super::edits::UnderlayEdits,
+    added_by: Option<u32>,
+    object: u32,
+    dimension: LinearDimension,
+) -> Result<(), UnderlayObjectError> {
+    match added_by {
         Some(added_by) => match edits.added.get_mut(super::index(added_by)) {
             Some(
                 AddedObject::Dimension { dimension: own, .. }
@@ -600,7 +612,7 @@ pub fn plan_underlay_dimension_edit(
             },
         ),
     }
-    Ok(with_edits(underlay, edits))
+    Ok(())
 }
 
 impl super::UnderlayLines {
