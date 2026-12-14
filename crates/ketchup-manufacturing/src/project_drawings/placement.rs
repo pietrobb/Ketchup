@@ -1,7 +1,7 @@
 //! Where the views of a sheet lie: in rows, as the set lays them out, or where the user
 //! placed them, which the document keeps between exports (permit roadmap WP-1.9).
 
-use super::{DrawnView, ProjectView, SheetKind, SheetViews, VIEW_PAD_MM, extent};
+use super::{DrawnView, ProjectView, SCALES, SheetKind, SheetViews, VIEW_PAD_MM, extent};
 use crate::title_block::{SheetFormat, TITLE_BLOCK_MM, drawing_area};
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +54,41 @@ pub(super) fn view_id(kind: SheetKind, view: &DrawnView) -> Option<ViewId> {
 pub struct ViewPlace {
     pub view: ViewId,
     pub at_mm: [i32; 2],
+}
+
+/// The scale 1:`scale` the user gives view `view` of its own, one of [`SCALES`]: a plan, a
+/// section or an elevation drawn at it on its sheet of the set's scale. A detail keeps its
+/// own ([`super::DetailView::scale`]), the site plan its sheet's.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ViewScale {
+    pub view: ViewId,
+    pub scale: u32,
+}
+
+/// The scale `scales` gives view `id` of its own: the first given for it, when it is a
+/// plan, a section or an elevation and the scale a standard one.
+pub(super) fn asked_scale(scales: &[ViewScale], id: ViewId) -> Option<u32> {
+    let first = scales.iter().find(|scale| scale.view == id)?;
+    let own = !matches!(id, ViewId::Situation | ViewId::Detail { .. });
+    (own && SCALES.contains(&first.scale)).then_some(first.scale)
+}
+
+/// The indices of the scales of `scales` that scale no view: of a view the set does not
+/// lay out (in `laid`), of a detail or the site plan, off [`SCALES`], or of a view an
+/// earlier scale is given for.
+pub(super) fn unused_scales(scales: &[ViewScale], laid: &[ViewId]) -> Vec<usize> {
+    scales
+        .iter()
+        .enumerate()
+        .filter(|(index, scale)| {
+            !laid.contains(&scale.view)
+                || asked_scale(scales, scale.view).is_none()
+                || scales[..*index]
+                    .iter()
+                    .any(|earlier| earlier.view == scale.view)
+        })
+        .map(|(index, _)| index)
+        .collect()
 }
 
 /// How a view came to lie where it does.

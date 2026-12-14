@@ -29,7 +29,8 @@ use super::openings::{
     schedule_format, size_lines,
 };
 use super::placement::{
-    ViewPlace, ViewPlacing, asked_places, lay_out, origin, unused_places, view_id,
+    ViewPlace, ViewPlacing, ViewScale, asked_places, asked_scale, lay_out, origin, unused_places,
+    unused_scales, view_id,
 };
 use super::register::{DrawingRegister, draw_register, register_format};
 use super::room_table::{RoomTable, RoomTableCaptions, draw_room_table, room_table_format};
@@ -193,6 +194,9 @@ pub struct DrawingSetOptions {
     /// exports (permit roadmap WP-1.9); a view without a place, or whose place runs off
     /// its sheet or overlaps another view, lies in its row.
     pub view_places: Vec<ViewPlace>,
+    /// The scales the user gives plans, sections and elevations of their own, each drawn
+    /// at it on its sheet of the set's scale (permit roadmap WP-1.9).
+    pub view_scales: Vec<ViewScale>,
 }
 
 /// A sheet's number and title as the caller names them, each blank to keep its own.
@@ -303,6 +307,8 @@ pub struct DrawingSet {
     pub rooms: RoomTable,
     /// The indices of the options' view places that place no view ([`unused_places`]).
     pub view_places_unused: Vec<usize>,
+    /// The indices of the options' view scales that scale no view ([`unused_scales`]).
+    pub view_scales_unused: Vec<usize>,
 }
 
 impl DrawingSet {
@@ -614,7 +620,8 @@ fn scales_text(views: &[DrawnView], scale: u32) -> String {
 
 /// The views of `sheet` a CAD drawing puts in model space, of those `placed`: it puts
 /// every one at the set's scale, so it keeps a view at a scale of its own on paper alone,
-/// as a shop drawing: the site plan, the details and a detail beside its section.
+/// as a shop drawing: the site plan, the details, a detail beside its section and a view
+/// given a scale of its own.
 fn in_model_space(sheet: &Planned, placed: Vec<PlacedView>) -> Vec<PlacedView> {
     if matches!(sheet.kind, SheetKind::Situation | SheetKind::Details { .. }) {
         return Vec::new();
@@ -700,6 +707,7 @@ pub fn drawing_set_until(
     if planned.is_empty() {
         return Err(ProjectDrawingError::Empty);
     }
+    own_scales(&mut planned, &options.view_scales);
 
     let scale = match options.scale {
         Some(scale) => scale,
@@ -1002,6 +1010,7 @@ pub fn drawing_set_until(
         .filter_map(|view| view.id)
         .collect::<Vec<_>>();
     let view_places_unused = unused_places(&options.view_places, &laid);
+    let view_scales_unused = unused_scales(&options.view_scales, &laid);
     Ok(DrawingSet {
         sheets,
         scale,
@@ -1010,6 +1019,7 @@ pub fn drawing_set_until(
         pens,
         rooms: room_table,
         view_places_unused,
+        view_scales_unused,
     })
 }
 
@@ -1527,6 +1537,20 @@ fn section_and_elevation_sheets(
         })
         .collect();
     Ok((sheets, details))
+}
+
+/// Draws each view of `planned` `scales` gives a scale of its own ([`asked_scale`]) at it,
+/// its caption stating it as a detail's beside its section does.
+fn own_scales(planned: &mut [Planned], scales: &[ViewScale]) {
+    for sheet in planned {
+        for (view, title) in sheet.views.views.iter_mut().zip(&mut sheet.titles) {
+            let asked = view_id(sheet.kind, view).and_then(|id| asked_scale(scales, id));
+            if let (None, Some(scale)) = (view.own_scale, asked) {
+                view.own_scale = Some(scale);
+                *title = format!("{title} (1:{scale})");
+            }
+        }
+    }
 }
 
 /// The crops the `details` take of `section`, each with its number, from 1 in the order

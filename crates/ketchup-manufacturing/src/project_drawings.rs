@@ -66,7 +66,7 @@ pub use details::{DETAIL_SCALES, DetailError, DetailView};
 pub use dimension_chains::{PlanChains, Side as PlanSide};
 use ketchup_model::annotation::Annotation;
 pub use openings::{DrawingOpening, OpeningSchedule, ScheduleRow};
-pub use placement::{Placement, ViewId, ViewPlace, ViewPlacing};
+pub use placement::{Placement, ViewId, ViewPlace, ViewPlacing, ViewScale};
 pub use register::DrawingRegister;
 pub use room_dimensions::RoomDimension;
 pub use room_table::{RoomTable, RoomTableCaptions, StoreyRooms};
@@ -170,7 +170,8 @@ pub struct ViewSummary {
     pub cut_at_mm: Option<f64>,
     /// Model extent of the view: width and height.
     pub extent_mm: [f64; 2],
-    /// The scale 1:N it is drawn at when it is not the sheet's, a detail beside its section.
+    /// The scale 1:N it is drawn at when it is not the sheet's: a detail beside its section,
+    /// or a view the user gives a scale of its own ([`ViewScale`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub own_scale: Option<u32>,
     /// The level marks of a section or an elevation, lowest first.
