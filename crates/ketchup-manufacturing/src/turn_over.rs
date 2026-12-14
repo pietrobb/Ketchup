@@ -5,11 +5,28 @@
 //! machine X axis: X stays and the edge at Y=0 goes to Y=width. Each setup
 //! marks the same physical edge, named by the way it faces in the model, and
 //! its corner at X=0.
+//!
+//! Every program and drawing also says what X and Y are measured from: the
+//! edges of the part as modelled, its finished size with any edge banding,
+//! which nothing makes smaller by the banding (CENTAURY 8203: pins of the
+//! table were 185 against 190 mm and nothing said whether a coordinate
+//! counts the banding).
 
 use ketchup_model::tolerance::ROUNDING;
 
 /// What a part laid underside up says first.
 pub const UNDERSIDE_UP_NOTE: &str = "turned over: lay the part underside (as drawn) up";
+
+/// What X and Y of a part `size` long and wide are measured from: its
+/// finished edges, edge banding included, the size not reduced by it.
+#[must_use]
+pub fn origin_note([length, width]: [f64; 2]) -> String {
+    format!(
+        "X/Y from finished edge incl. banding: {} x {}",
+        shop_mm(length),
+        shop_mm(width)
+    )
+}
 
 /// The edge a setup lays a part by: one of its long edges, along X.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,6 +129,14 @@ mod tests {
                 "turn about long edge: X stays, Y=0 goes to Y=400".to_owned(),
                 "back edge at Y=0, back-left corner X=0 Y=0".to_owned(),
             ]
+        );
+    }
+
+    #[test]
+    fn the_origin_note_gives_the_finished_size_banding_included() {
+        assert_eq!(
+            origin_note([1200.0, 600.25]),
+            "X/Y from finished edge incl. banding: 1200 x 600.3"
         );
     }
 }

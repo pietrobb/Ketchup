@@ -371,8 +371,10 @@ drawn as a line, its axis 9 above the face below, `TAP_M6X1_Z8` the thread of a
 tapped hole, size, pitch and depth, on the same circle (`_BOTTOM` from below;
 `HTAP_M6X1_Z8_H9` in an edge hole), `POCKET_Z5` a pocket or blind
 cut 5 deep (`_BOTTOM` from below) and `PART_NAME` the name (accents as
-`\U+XXXX`); a part laid underside up (drilled or pocketed from below only) says
-on `SETUP_NOTE` that it is turned about its long edge, X staying, and marks on
+`\U+XXXX`); every part says on `SETUP_NOTE`, as its woodWOP label does, that X
+and Y are measured from its finished edge, edge banding included, its size not
+reduced by the banding; a part laid underside up (drilled or pocketed from below
+only) also says there that it is turned about its long edge, X staying, and marks on
 `SETUP_EDGE`, which nothing machines, the edge and corner it is laid by: the
 long edge facing back in the model, else up, else right, as its woodWOP label
 and setup drawing mark it; a decimal point in a layer is `_` (`DRILL_D4_5_Z10`). A part with a
