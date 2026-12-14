@@ -66,7 +66,7 @@ pub use details::{DETAIL_SCALES, DetailError, DetailView};
 pub use dimension_chains::{PlanChains, Side as PlanSide};
 use ketchup_model::annotation::Annotation;
 pub use openings::{DrawingOpening, OpeningSchedule, ScheduleRow};
-pub use placement::{Placement, ViewId, ViewPlace, ViewPlacing, ViewScale};
+pub use placement::{FARTHEST_PLACE_MM, Placement, ViewId, ViewPlace, ViewPlacing, ViewScale};
 pub use register::DrawingRegister;
 pub use room_dimensions::RoomDimension;
 pub use room_table::{RoomTable, RoomTableCaptions, StoreyRooms};

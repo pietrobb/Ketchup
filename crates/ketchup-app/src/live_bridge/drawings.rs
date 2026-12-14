@@ -21,8 +21,8 @@ use crate::app::underlay_export::PublishGate;
 use crate::export_bundle::ExportTransactionError;
 use ketchup_manufacturing::dxf_annotations::MAX_PLAN_SCALE;
 use ketchup_manufacturing::project_drawings::{
-    DetailError, DetailView, DrawingSet, ProjectView, Room, SCALES, SheetLabel, StoreyTableProblem,
-    ViewId, ViewPlace, ViewScale,
+    DetailError, DetailView, DrawingSet, FARTHEST_PLACE_MM, ProjectView, Room, SCALES, SheetLabel,
+    StoreyTableProblem, ViewId, ViewPlace, ViewScale,
 };
 use ketchup_manufacturing::revision_table::SheetRevision;
 use ketchup_manufacturing::title_block::{
@@ -917,8 +917,6 @@ const MOST_ROOMS: usize = 5000;
 
 /// The most view places a document keeps.
 const MOST_VIEW_PLACES: usize = 1000;
-/// The farthest a view's corner is placed from its sheet's, in millimetres: past A0.
-const FARTHEST_PLACE_MM: i32 = 10_000;
 
 /// The index of the first of `places` no sheet can take, and why.
 fn view_place_problem(places: &[ViewPlace]) -> Option<(usize, &'static str)> {
@@ -2085,10 +2083,11 @@ mod tests {
         };
         let answer = asked(&mut app, Some(vec![place])).unwrap();
         let placed = &sections(&answer)["views"][1]["place"];
-        assert_eq!(
-            *placed,
-            json!({"at_mm": [30.0, 300.0], "how": "placed"}),
-            "{answer}"
+        assert_eq!(placed["at_mm"], json!([30.0, 300.0]), "{answer}");
+        assert_eq!(placed["how"], "placed", "{answer}");
+        assert!(
+            placed["size_mm"][0].as_f64().unwrap() > 0.0,
+            "the room's width and height: {answer}"
         );
         assert_eq!(answer["view_places_unused"], json!([]));
         // A later export that names no places keeps the document's.

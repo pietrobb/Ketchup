@@ -321,8 +321,12 @@ coding the conventions in.
     `export_drawings` `view_scales`, kept in `SheetSettings::view_scales`): the view, named
     by its `ViewId`, is drawn at one of the standard scales on its sheet of the set's scale,
     with the same caption, title block, answer and CAD treatment; a detail keeps its own and
-    the site plan its sheet's. Still open: placing views by dragging them in the drawings
-    window.
+    the site plan its sheet's. Views are also placed by dragging them in the sheet preview
+    of the drawings window (`app/sheet_preview.rs`): the view under the pointer is
+    outlined, the one dragged is outlined where it would go, and dropped its place in whole
+    millimetres is kept in the document in place of any earlier one and the preview drawn
+    again; a place the sheet does not take is named under the hint with why the view
+    stays in its row.
 - **WP-1.10 (S). PDF/A.**
   - Write PDF/A-2b with embedded fonts, an output intent and document metadata.
   - Both the set as one file and one file per sheet.
