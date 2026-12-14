@@ -316,7 +316,12 @@ coding the conventions in.
     (PDF/A-2b profile) passes a three-sheet set (144 rules, 0 failed; main before failed
     6.1.3, 6.2.4.3 and 6.6.2.1). A PAdES signature added as an incremental update (pyHanko,
     a test certificate rather than a qualified one) covers the whole file, validates, and veraPDF
-    still passes the signed file.
+    still passes the signed file. Both are kept by the Linux CI step "sheet PDFs pass veraPDF,
+    also when signed": `tests/pdfa_validation.rs` checks a sheet with every kind of mark, and
+    signs a copy with `scripts/pdf_signature_check.py` (a key made for the run, pyHanko pinned
+    in `tests/requirements-pdf-sign.txt`), which must be intact, trusted, cover the whole file
+    with no change, and still pass veraPDF. A qualified signature from a real card stays a
+    manual check.
   - **One file per sheet:** done. The drawings window's "Export PDF (a file per sheet)" and MCP
     `export_drawings` `pdf_per_sheet: true` write a PDF of each sheet (`DrawingSet::sheet_pdfs`)
     beside the `.pdf` path, numbered and listed (`plan.pdf.sheets.txt`) as a DXF set's sheets

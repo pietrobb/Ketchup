@@ -19,13 +19,20 @@ def test_every_action_is_pinned_to_a_commit():
 def test_python_packages_install_only_by_hash():
     installs = [line for line in WORKFLOW.splitlines() if "pip install" in line]
     assert installs
+    files = set()
     for line in installs:
-        assert "--require-hashes -r tests/requirements-ci.txt" in line, line
-    requirements = (ROOT / "tests" / "requirements-ci.txt").read_text(encoding="utf-8")
-    packages = re.findall(r"^([\w.-]+)==\S+", requirements, re.MULTILINE)
-    assert {"pytest", "openpyxl"} <= set(packages)
-    for block in re.split(r"\n(?=[\w.-]+==)", requirements.split("\n", 2)[2]):
-        assert "--hash=sha256:" in block, block
+        pinned = re.search(r"--require-hashes -r (tests/requirements-[\w-]+\.txt)", line)
+        assert pinned, line
+        files.add(pinned.group(1))
+    assert "tests/requirements-ci.txt" in files
+    for name in files:
+        requirements = (ROOT / name).read_text(encoding="utf-8")
+        packages = re.findall(r"^([\w.-]+)==\S+", requirements, re.MULTILINE)
+        assert packages, name
+        if name == "tests/requirements-ci.txt":
+            assert {"pytest", "openpyxl"} <= set(packages)
+        for block in re.split(r"\n(?=[\w.-]+==)", requirements.split("\n", 2)[2]):
+            assert "--hash=sha256:" in block, (name, block)
 
 
 def test_a_push_to_main_is_never_cancelled_by_the_next():
