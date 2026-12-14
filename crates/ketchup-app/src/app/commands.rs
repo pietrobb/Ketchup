@@ -288,20 +288,7 @@ impl KetchupApp {
                     | ActiveTool::Ellipse
                     | ActiveTool::Spline
             ) {
-                self.gesture.sketch.armed = true;
-                self.status_key = match tool {
-                    ActiveTool::Line => "status-line-start",
-                    ActiveTool::Circle => "status-circle-center",
-                    ActiveTool::Arc => "status-arc-start",
-                    ActiveTool::Polygon => "status-polygon-center",
-                    ActiveTool::Ellipse => "status-ellipse-center",
-                    ActiveTool::Spline => "status-spline-start",
-                    _ => "status-sketch-first-point",
-                };
-                if tool == ActiveTool::Polygon {
-                    self.value_box.input = self.gesture.sketch.polygon_sides().to_string();
-                }
-                if self.draw_into_drawing_document(tool) {
+                if self.arm_sketch_tool(tool) {
                     return;
                 }
             } else if tool == ActiveTool::Mirror {
