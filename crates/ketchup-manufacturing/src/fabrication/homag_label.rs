@@ -106,8 +106,8 @@ pub(super) fn homag_code128_svg(program_name: &str, notes: &[String]) -> Option<
     ));
     for (index, note) in notes.iter().enumerate() {
         // A monospace character at size 6 is 3.6 wide; a longer note is
-        // squeezed into the width of the bars, a shorter one keeps its size.
-        let squeezed = if note.len() * 36 > (module_count - 20) * 10 {
+        // narrowed to the width of the bars, a shorter one keeps its size.
+        let narrowed = if note.len() * 36 > (module_count - 20) * 10 {
             format!(
                 " textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\"",
                 module_count - 20
@@ -116,7 +116,7 @@ pub(super) fn homag_code128_svg(program_name: &str, notes: &[String]) -> Option<
             String::new()
         };
         svg.push_str(&format!(
-            "<text x=\"{}\" y=\"{}\" text-anchor=\"middle\" font-family=\"monospace\" font-size=\"6\"{squeezed}>{note}</text>",
+            "<text x=\"{}\" y=\"{}\" text-anchor=\"middle\" font-family=\"monospace\" font-size=\"6\"{narrowed}>{note}</text>",
             module_count / 2,
             86 + 10 * index,
         ));
