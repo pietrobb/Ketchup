@@ -727,12 +727,19 @@ pub fn drawing_set_until(
                 named.trim().clone_into(own);
             }
         }
+        let buildups = tag_buildups(&mut sheet.views.views, solids);
+        let (format, entries) = legend_format(
+            &sheet.views.views,
+            &buildups,
+            (format, scale),
+            options,
+            &pens,
+        )?;
         let values = title_values(&title, format!("1:{scale}"), format, number);
         let blank = || Page {
             size_mm: format.size_mm(),
             marks: Vec::new(),
         };
-        let buildups = tag_buildups(&mut sheet.views.views, solids);
         let visible = sheet
             .views
             .views
@@ -756,7 +763,6 @@ pub fn drawing_set_until(
         );
         let situation = situation_summary(&sheet, &painted, scale);
         let beside_mm = draw_frame(&mut page, format, options, &values)?;
-        let entries = sheet_legend_entries(&sheet.views.views, &buildups, options, &pens);
         let caption = &options.legend_caption;
         let legend = draw_legend(&mut page, format, beside_mm, caption, &entries, &pens);
         let mut lines = blank();
@@ -960,6 +966,46 @@ fn sheet_legend_entries<'a>(
             options.decimal_separator,
         ),
     )
+}
+
+/// The format a sheet is drawn on, and its legend entries, so that the legend lists every layer of each build-up
+/// `views` call out: `format` when they fit beside its title block, else, when the caller
+/// chose no format, the next larger one they fit. A build-up's rows come last in the
+/// legend, so it is the first a crowded band would leave out, and a tag with no layers on
+/// paper says nothing (WP-1.7, capability review run 1639).
+///
+/// # Errors
+/// [`ProjectDrawingError::DoesNotFit`] when no format allowed has room for them.
+fn legend_format<'a>(
+    views: &'a [DrawnView],
+    buildups: &'a [BuildUp],
+    (format, scale): (SheetFormat, u32),
+    options: &DrawingSetOptions,
+    pens: &PenTable,
+) -> Result<(SheetFormat, Vec<LegendEntry<'a>>), ProjectDrawingError> {
+    let entries = sheet_legend_entries(views, buildups, options, pens);
+    if buildups.is_empty() {
+        return Ok((format, entries));
+    }
+    let larger = SheetFormat::ALL
+        .into_iter()
+        .filter(|larger| options.format.is_none() && *larger > format);
+    for candidate in std::iter::once(format).chain(larger) {
+        let mut page = Page {
+            size_mm: candidate.size_mm(),
+            marks: Vec::new(),
+        };
+        let beside_mm = draw_frame(&mut page, candidate, options, &TitleBlock::new())?;
+        let caption = &options.legend_caption;
+        let legend = draw_legend(&mut page, candidate, beside_mm, caption, &entries, pens);
+        if legend.left_out.is_empty() {
+            return Ok((candidate, entries));
+        }
+    }
+    Err(ProjectDrawingError::DoesNotFit {
+        scale,
+        format: options.format,
+    })
 }
 
 /// A `format` page with what `draw` puts on it inside the frame, the title block

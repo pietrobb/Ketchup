@@ -2094,6 +2094,120 @@ fn the_sections_call_out_each_build_up_they_cut_with_its_layers_outside_in() {
     );
 }
 
+/// A house as a permit set draws it: walls of six layers, a ground floor of six and a roof
+/// deck of seven, each layer of its own material.
+fn permit_house() -> Vec<DrawingSolid> {
+    let layer = |name: String, material: &str, min: Point, max: Point| DrawingSolid {
+        material: Some(material.to_owned()),
+        ..cuboid(&name, min, max)
+    };
+    let mut house = room();
+    house.retain(|solid| !["west", "east", "floor"].contains(&solid.name.as_str()));
+    let wall = [
+        ("render", "silicate render", 5.0),
+        ("fibre", "wood fibre board", 60.0),
+        ("studs", "mineral wool", 160.0),
+        ("osb", "OSB", 15.0),
+        ("service", "flax insulation", 45.0),
+        ("board", "plasterboard", 12.5),
+    ];
+    for (side, outer, inward) in [("west", 0.0, 1.0), ("east", 6000.0, -1.0)] {
+        let mut face: f64 = outer;
+        for (name, material, thickness) in wall {
+            let inner = face + inward * thickness;
+            house.push(layer(
+                format!("{side} {name}"),
+                material,
+                [face.min(inner), 150.0, 200.0],
+                [face.max(inner), 2850.0, 2700.0],
+            ));
+            face = inner;
+        }
+    }
+    let floor = [
+        ("tiles", "ceramic tiles", 10.0),
+        ("screed", "cement screed", 50.0),
+        ("foil", "PE foil", 0.2),
+        ("eps", "EPS 100", 100.0),
+        ("membrane", "bitumen membrane", 4.0),
+        ("slab", "reinforced concrete", 35.8),
+    ];
+    let roof = [
+        ("lining", "gypsum fibre board", 12.5),
+        ("battens", "spruce battens", 27.0),
+        ("vapour", "vapour barrier", 0.5),
+        ("joists", "glass wool", 220.0),
+        ("deck", "softwood boarding", 24.0),
+        ("underlay", "diffusion foil", 0.5),
+        ("counter", "counter battens", 40.0),
+    ];
+    for (build_up, start) in [(&floor[..], 200.0), (&roof[..], 2700.0)] {
+        let mut face: f64 = start;
+        // The floor from its top down, the roof from its ceiling up.
+        let step = if start < 1000.0 { -1.0 } else { 1.0 };
+        for (name, material, thickness) in build_up {
+            let next = face + step * thickness;
+            house.push(layer(
+                (*name).to_owned(),
+                material,
+                [0.0, 0.0, face.min(next)],
+                [6000.0, 3000.0, face.max(next)],
+            ));
+            face = next;
+        }
+    }
+    house
+}
+
+/// WP-1.7 (capability review run 1639): a house of three build-ups of six and seven layers
+/// lists every layer of every build-up its sections call out, on a sheet larger than the
+/// views alone need when the band beside an A3 title block has no room for them; an A3 the
+/// caller asks for is refused rather than drawn with a tag whose layers are left out.
+#[test]
+fn every_layer_of_a_house_s_build_ups_is_on_its_sections_sheet() {
+    let house = permit_house();
+    let options = |format| DrawingSetOptions {
+        scale: Some(50),
+        format,
+        buildup_caption: "Skladba".to_owned(),
+        ..options(&house, Some(1200.0))
+    };
+    let set = drawing_set(&house, &options(None)).unwrap();
+    let sections = sheet_of(&set, SheetKind::Sections);
+    assert_eq!(sections.buildups.len(), 3, "{:?}", sections.buildups);
+    assert!(sections.format > SheetFormat::A3);
+    assert!(
+        sections.legend_left_out.is_empty(),
+        "{:?}",
+        sections.legend_left_out
+    );
+    for page in [&sections.page, &sections.lines] {
+        let texts = page.texts().collect::<Vec<_>>();
+        for buildup in &sections.buildups {
+            for layer in &buildup.layers {
+                assert!(
+                    texts.iter().any(|text| text.starts_with(&layer.material)),
+                    "{} of {} is not on the sheet",
+                    layer.material,
+                    buildup.tag
+                );
+            }
+        }
+    }
+    // The plans call out no build-up and stay on the format their views need.
+    assert_eq!(
+        sheet_of(&set, SheetKind::Plan { storey: 0 }).format,
+        SheetFormat::A3
+    );
+    assert!(matches!(
+        drawing_set(&house, &options(Some(SheetFormat::A3))),
+        Err(ProjectDrawingError::DoesNotFit {
+            scale: 50,
+            format: Some(SheetFormat::A3),
+        })
+    ));
+}
+
 /// WP-1.1: the sheets draw each kind of line with its pen of the pen table, the standard
 /// one (STN 01 3420) unless the user's file changes it, and the DXF layers print with the
 /// same pens.
