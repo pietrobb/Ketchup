@@ -17,8 +17,8 @@ use ketchup_application::threads::{
 use ketchup_manufacturing::project_drawings::{
     CompassSide, CuttingPiece, CuttingSheet, CuttingStock, DrawingOpening, DrawingRegister,
     DrawingSet, DrawingSetOptions, DrawingSolid, DrawingThread, HatchTable, ModelFloors,
-    NamedHatch, OpeningSchedule, PlanSheet, ProjectDrawingError, ProjectView, SCALES,
-    SITUATION_SCALES, SheetLabel, SheetTitles, ShopDrawings, ShopPosition, ShopSheet,
+    NamedHatch, OpeningSchedule, PlanSheet, ProjectDrawingError, ProjectView, Room, RoomNames,
+    SCALES, SITUATION_SCALES, SheetLabel, SheetTitles, ShopDrawings, ShopPosition, ShopSheet,
     SituationSheet, Storey, UnderlayImage, drawing_set_until, ground_floor, storeys_until,
     table_ground_floor, table_storeys,
 };
@@ -1276,6 +1276,25 @@ pub(crate) fn sheet_decimal_mark(catalog: &LocaleCatalog) -> DecimalMark {
     }
 }
 
+/// `rooms` with each name and floor finish of the library's room list written in
+/// `language` (permit roadmap WP-1.5); the document keeps them as the designer wrote them.
+pub(super) fn library_rooms(
+    rooms: Vec<Room>,
+    language: SheetLanguage,
+) -> Result<Vec<Room>, ProjectDrawingsError> {
+    let list = RoomNames::standard()
+        .map_err(|error| ProjectDrawingsError::Drawing(ProjectDrawingError::RoomNames(error)))?;
+    let code = language.code();
+    Ok(rooms
+        .into_iter()
+        .map(|room| Room {
+            name: list.name(&room.name, code).to_owned(),
+            floor_finish: list.floor_finish(&room.floor_finish, code).to_owned(),
+            ..room
+        })
+        .collect())
+}
+
 /// Today's date where the user is, as the sheets of `catalog` write it.
 fn today(catalog: &LocaleCatalog) -> String {
     let now = std::time::SystemTime::now()
@@ -2135,13 +2154,15 @@ impl KetchupApp {
         let solids = self.visible_job_solids(&snapshot, &hatches)?;
         let settings = self.sheet_settings();
         let catalog = self.sheet_catalog(settings.language);
-        let language = settings
-            .language
-            .unwrap_or_else(|| self.sheet_language())
-            .code();
+        let language = settings.language.unwrap_or_else(|| self.sheet_language());
         let hatch_labels = hatches
             .hatch_names()
-            .map(|name| (name.to_owned(), hatches.label(name, language).to_owned()))
+            .map(|name| {
+                (
+                    name.to_owned(),
+                    hatches.label(name, language.code()).to_owned(),
+                )
+            })
             .collect();
         let pens = match &request.pens {
             Some(pens) => pens.clone(),
@@ -2150,7 +2171,7 @@ impl KetchupApp {
         };
         let line_labels = PenRole::ALL
             .into_iter()
-            .map(|role| (role, pens.label(role, language).to_owned()))
+            .map(|role| (role, pens.label(role, language.code()).to_owned()))
             .collect();
         let solid_names = Self::drawing_solid_names(&snapshot);
         let openings = Self::drawing_openings(&catalog, evaluated.as_deref(), &solid_names);
@@ -2257,7 +2278,7 @@ impl KetchupApp {
                 // Filled where the set is drawn, decoded for a PDF.
                 images: Vec::new(),
                 openings,
-                rooms: settings.rooms,
+                rooms: library_rooms(settings.rooms, language)?,
                 room_table: crate::app::room_table_file::room_table_captions(&catalog),
                 shop,
                 cutting,
@@ -2377,6 +2398,12 @@ impl KetchupApp {
             ProjectDrawingsError::Drawing(ProjectDrawingError::Hatches(error)) => {
                 self.catalog.format(
                     "drawings-hatches-unreadable",
+                    &BTreeMap::from([("reason", error.to_string())]),
+                )
+            }
+            ProjectDrawingsError::Drawing(ProjectDrawingError::RoomNames(error)) => {
+                self.catalog.format(
+                    "drawings-room-names-unreadable",
                     &BTreeMap::from([("reason", error.to_string())]),
                 )
             }

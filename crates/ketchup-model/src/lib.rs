@@ -28,6 +28,7 @@ mod mesh_topology;
 pub mod persistence;
 pub mod pin_joint;
 pub mod r12_text;
+pub mod room_names;
 pub mod shared_change;
 pub mod sheet_metal;
 pub mod sheet_pdf;
