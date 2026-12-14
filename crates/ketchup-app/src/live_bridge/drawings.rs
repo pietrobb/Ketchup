@@ -160,6 +160,10 @@ pub struct DetailRequest {
     /// Its caption; "Detail n" in the sheet language when absent or blank.
     #[serde(default)]
     pub title: String,
+    /// Drawn on the sheet of the section it crops, at its own scale, rather than on a
+    /// sheet of details.
+    #[serde(default)]
+    pub beside_section: bool,
 }
 
 /// The section a detail crops.
@@ -195,6 +199,7 @@ fn detail_views(requested: Vec<DetailRequest>) -> Result<Vec<DetailView>, Detail
                 corners: detail.corners_mm,
                 scale: detail.scale,
                 title: detail.title,
+                beside_section: detail.beside_section,
             };
             view.check(index).map(|()| view)
         })

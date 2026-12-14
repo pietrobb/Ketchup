@@ -1,6 +1,7 @@
 //! Detail views (permit roadmap WP-1.9): a crop of a section drawn again at a finer
 //! scale of its own, 1:5 to 1:20, on a sheet of details after the elevations, a sheet
-//! per scale so its title block states the scale of every view on it.
+//! per scale so its title block states the scale of every view on it; or beside its
+//! section, on the sheet of the sections, whose title block then states both scales.
 
 use super::{DrawnView, Item, Polyline, ProjectView, clip_to_box, openings};
 use ketchup_model::sheet_pdf::{Mark, Page, Stroke};
@@ -24,6 +25,9 @@ pub struct DetailView {
     pub scale: u32,
     /// The caption under the detail; "Detail n" (n from 1, in the order given) when blank.
     pub title: String,
+    /// Drawn on the sheet of the section it crops, at its own scale, rather than on a
+    /// sheet of details.
+    pub beside_section: bool,
 }
 
 /// Why a detail cannot be drawn; `detail` is its index in the order given.
@@ -321,6 +325,7 @@ mod tests {
             corners: [[0.0, 0.0], [500.0, 400.0]],
             scale: 10,
             title: String::new(),
+            beside_section: false,
         };
         assert_eq!(detail.check(0), Ok(()));
         let elevation = DetailView {

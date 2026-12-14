@@ -308,9 +308,14 @@ coding the conventions in.
     `view_places`): the user places a view of a sheet by the corner of its room, the document
     keeps the places (`SheetSettings::view_places`) so every later export lays the sheet out
     alike, and a place that runs off the drawing area above the title block band or overlaps
-    another view lays that view in its row and says why. Still open: several views at their
-    own scales on one sheet, and placing views by dragging them in the drawings
-    window.
+    another view lays that view in its row and says why. Several views at their own scales
+    on one sheet are done for details (`DetailView::beside_section`, MCP `export_drawings`
+    `details[].beside_section`): such a detail is drawn on the sections sheet in rows below
+    the sections at its own scale, its caption ends with that scale, the sheet's title block
+    and the register state both ("1:50, 1:10"), layout and placing size it at its own scale
+    (`DrawnView::paper_scale`), the answer lists it with `own_scale`, and a CAD drawing keeps
+    it on paper alone while the sections stay in model space. Still open: placing views by
+    dragging them in the drawings window.
 - **WP-1.10 (S). PDF/A.**
   - Write PDF/A-2b with embedded fonts, an output intent and document metadata.
   - Both the set as one file and one file per sheet.

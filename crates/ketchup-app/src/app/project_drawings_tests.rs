@@ -1790,7 +1790,7 @@ fn a_slovak_set_ends_with_its_drawing_register() {
 
 /// Permit WP-1.9: a detail asked for without a caption is numbered in the sheet language,
 /// one with a caption has its number before it, on a sheet of details at its scale after
-/// the elevations.
+/// the elevations, or beside its section at its own scale.
 #[test]
 fn a_slovak_set_draws_a_detail_of_its_section_at_its_own_scale() {
     use ketchup_manufacturing::project_drawings::{DetailView, ProjectView, SheetKind};
@@ -1808,12 +1808,14 @@ fn a_slovak_set_draws_a_detail_of_its_section_at_its_own_scale() {
                     corners: [[-100.0, 2000.0], [400.0, 2600.0]],
                     scale: 10,
                     title: String::new(),
+                    beside_section: false,
                 },
                 DetailView {
                     section: ProjectView::LongitudinalSection,
                     corners: [[-100.0, 0.0], [400.0, 600.0]],
                     scale: 10,
                     title: " Päta steny ".to_owned(),
+                    beside_section: true,
                 },
             ],
             ..Default::default()
@@ -1824,10 +1826,23 @@ fn a_slovak_set_draws_a_detail_of_its_section_at_its_own_scale() {
     let detail = set.sheets.last().unwrap();
     assert_eq!(detail.kind, SheetKind::Details { scale: 10 });
     assert_eq!(detail.title, "Detaily");
+    assert_eq!(detail.views.len(), 1);
     assert_eq!(detail.views[0].title, "Detail 1");
-    // A caption of its own follows the number its crop is marked with on the section.
-    assert_eq!(detail.views[1].title, "2 – Päta steny");
     assert_eq!(detail.views[0].cut_solids, 1);
+    // A caption of its own follows the number its crop is marked with on the section; asked
+    // beside its section, it is drawn on the sections sheet and states its own scale, as
+    // that sheet's title block does after the sheet's (WP-1.9 several scales on a sheet).
+    let sections = set
+        .sheets
+        .iter()
+        .find(|sheet| sheet.kind == SheetKind::Sections)
+        .unwrap();
+    let beside = &sections.views[2];
+    assert_eq!(beside.title, "2 – Päta steny (1:10)");
+    assert_eq!(beside.own_scale, Some(10));
+    let scale = set.scale;
+    let both = format!("1:{scale}, 1:10");
+    assert!(sections.page.texts().any(|text| text == both), "{both}");
     let texts = detail.page.texts().collect::<Vec<_>>();
     assert!(texts.contains(&"1:10"), "{texts:?}");
     assert_eq!(
