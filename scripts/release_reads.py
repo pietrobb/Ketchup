@@ -41,7 +41,8 @@ from happening:
 
 `--tag vX` checks one release instead of all. Needs the tags (`git fetch --no-tags
 --depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2 tag v0.6.3` in a shallow clone). The old crates and their
-build go to `<target>/release-<version>`; `--variants-only` skips the build.
+build go to `<target>/release-<version>`; `--variants-only` skips the build. The releases
+read at once, as many as there are processors, and each reports in the order of `RELEASES`.
 """
 
 from __future__ import annotations
@@ -54,6 +55,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -430,25 +432,36 @@ def write_files(directory: Path) -> int:
     return result.returncode
 
 
-def read_files(tag: str, source: Path, files: Path, resaved: Path) -> int:
+def captured(command: list, **kwargs) -> tuple[int, str]:
+    """`command`'s exit code and what it wrote, stderr included."""
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False, **kwargs)
+    return result.returncode, (getattr(result, "stdout", None) or b"").decode("utf-8", "replace")
+
+
+def read_files(tag: str, target: Path, files: Path, resaved: Path) -> tuple[int, str]:
     """The release opens every file and saves again each it opens to `resaved`; HEAD then
     finds in each the document of the original (review 2026-11-04 REL-143: a struct field
-    the release does not know is dropped by that save, and opening alone passes)."""
+    the release does not know is dropped by that save, and opening alone passes). Returns
+    the exit code and the report, as the releases read at once (idea #214: one after
+    another they took 22 to 34 minutes of the ubuntu job). Each release builds in a target
+    of its own, so no other build replaces its reader before it runs."""
+    source = old_workspace(tag, target)
     env = {key: value for key, value in os.environ.items() if key != "CARGO_TARGET_DIR"}
-    print(f"Kečup {version(tag)} opens the saved files:", flush=True)
+    report = [f"Kečup {version(tag)} opens the saved files:\n"]
     resaved.mkdir()
-    opened = subprocess.run(
+    opened, output = captured(
         ["cargo", "run", "-q", "-p", "release-reader", "--target-dir", str(source / "target"),
          "--", files, *what_it_reads(tag), resaved],
-        cwd=source, env=env, check=False,
+        cwd=source, env=env,
     )
-    print(f"HEAD opens what Kečup {version(tag)} saved again:", flush=True)
-    kept = subprocess.run(
+    report += [output, f"HEAD opens what Kečup {version(tag)} saved again:\n"]
+    kept, output = captured(
         ["cargo", "run", "--locked", "-q", "-p", "ketchup-model", "--example", "resaved",
          "--", files, resaved, f"Kečup {version(tag)}"],
-        cwd=ROOT, check=False,
+        cwd=ROOT,
     )
-    return opened.returncode or kept.returncode
+    report.append(output)
+    return opened or kept, "".join(report)
 
 
 def main(arguments: list[str]) -> int:
@@ -477,10 +490,16 @@ def main(arguments: list[str]) -> int:
             files = Path(written)
             written_by_tests = write_files(files)
         resaved = [Path(written) / f"resaved-{version(tag)}" for tag in tags]
-        results = [
-            read_files(tag, old_workspace(tag, target), files, directory)
-            for tag, directory in zip(tags, resaved)
-        ]
+        results = []
+        with ThreadPoolExecutor(max_workers=min(len(tags), os.cpu_count() or 1)) as pool:
+            reads = [
+                pool.submit(read_files, tag, target, files, directory)
+                for tag, directory in zip(tags, resaved)
+            ]
+            for read in reads:
+                code, report = read.result()
+                print(report, end="", flush=True)
+                results.append(code)
         results.append(written_by_tests)
         # A file Save could not keep leaves a `.lost` mark naming why; the readers open only
         # `.ketchup` files, so without this the file is missing from the reads unseen
