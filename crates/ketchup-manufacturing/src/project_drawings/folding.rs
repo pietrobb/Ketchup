@@ -1,17 +1,18 @@
 //! Folding marks (permit roadmap WP-1.9): short ticks at the sheet's edges where it is
 //! folded down to A4 for filing. The folds leave a 210 mm strip at the left, whose 20 mm
 //! filing margin is punched, on the back, and the 190 mm right of the sheet with its
-//! title block in front; the width between folds zigzag in equal panels no wider than
-//! the front, then the height folds up in 297 mm panels from the bottom.
+//! title block in front; the width between folds zigzag in equal leaves no wider than
+//! the front, then the height folds up in 297 mm leaves from the bottom.
 
 use ketchup_model::sheet_pdf::{Page, Stroke};
 
 /// The folded packet: A4 upright.
 const PACKET_MM: [f64; 2] = [210.0, 297.0];
-/// The part of the packet's width the front panel covers, right of the filing margin.
+/// The part of the packet's width the front leaf covers, right of the filing margin.
 const FRONT_MM: f64 = 190.0;
 /// How far a tick reaches in from the sheet's edge, short of the frame.
 const TICK_MM: f64 = 5.0;
+// not a tolerance: the pen width of a tick.
 const TICK_STROKE_MM: f64 = 0.25;
 
 /// Where a sheet of `size_mm` (width, height) folds: the distances of the vertical
@@ -21,13 +22,13 @@ pub(super) fn fold_lines([width, height]: [f64; 2]) -> (Vec<f64>, Vec<f64>) {
     if width > PACKET_MM[0] {
         let front = width - FRONT_MM;
         let between = front - PACKET_MM[0];
-        // An odd count of panels between strip and front, so the folds come in pairs.
+        // An odd count of leaves between strip and front, so the folds come in pairs.
         let mut count = 1_u32;
         while between / f64::from(count) > FRONT_MM {
             count += 2;
         }
-        let panel = between / f64::from(count);
-        across.extend((0..count).map(|index| PACKET_MM[0] + panel * f64::from(index)));
+        let leaf = between / f64::from(count);
+        across.extend((0..count).map(|index| PACKET_MM[0] + leaf * f64::from(index)));
         across.push(front);
     }
     let mut down = Vec::new();
@@ -62,7 +63,7 @@ mod tests {
     use ketchup_model::sheet_pdf::Mark;
 
     /// The widths between consecutive folds, edge to edge.
-    fn panels(folds: &[f64], length: f64) -> Vec<f64> {
+    fn leaves(folds: &[f64], length: f64) -> Vec<f64> {
         let mut edges = vec![0.0];
         edges.extend_from_slice(folds);
         edges.push(length);
@@ -94,9 +95,9 @@ mod tests {
         ] {
             let size = format.size_mm();
             let (across, down) = fold_lines(size);
-            assert_eq!(panels(&across, size[0]), widths, "{format:?} width");
-            assert_eq!(panels(&down, size[1]), heights, "{format:?} height");
-            // Zigzag: the strip lies the same way up as the front panel only after an
+            assert_eq!(leaves(&across, size[0]), widths, "{format:?} width");
+            assert_eq!(leaves(&down, size[1]), heights, "{format:?} height");
+            // Zigzag: the strip lies the same way up as the front leaf only after an
             // even number of folds between them, so its margin stays on the left.
             assert_eq!(across.len() % 2, 0, "{format:?}");
         }
