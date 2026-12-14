@@ -277,6 +277,16 @@ coding the conventions in.
   - Both the set as one file and one file per sheet.
   - Done when veraPDF validates the output and a qualified electronic signature (made outside
     Ketchup) can be applied without invalidating it.
+  - **Status:** PDF/A-2b done; one file per sheet still to do. Every PDF `sheet_pdf::pages_pdf`
+    writes (the drawing set, the print window) is PDF/A-2b: the catalog carries unfiltered XMP
+    metadata (`pdfaid` part 2, level B, title, author and subject the same as the document
+    information, which leaves out an empty one) and an sRGB output intent whose ICC v2 profile
+    `sheet_pdf/pdfa.rs` builds; the trailer carries a file identifier hashed from the file, so
+    the same sheets give the same bytes. The typeface was embedded whole before. veraPDF 1.30
+    (PDF/A-2b profile) passes a three-sheet set (144 rules, 0 failed; main before failed
+    6.1.3, 6.2.4.3 and 6.6.2.1). A PAdES signature added as an incremental update (pyHanko,
+    a test certificate rather than a qualified one) covers the whole file, validates, and veraPDF
+    still passes the signed file.
 
 ## Phase 2. DXF/DWG that an AutoCAD user can keep working on
 
