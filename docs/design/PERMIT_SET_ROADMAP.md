@@ -299,14 +299,18 @@ coding the conventions in.
     `details`): each crops the longitudinal or cross section to two corners and draws it
     again at 1:5, 1:10 or 1:20 with its cut build-up and the level marks inside the crop, on
     a sheet of details per scale after the elevations whose title block and register state
-    that scale; a CAD drawing keeps it on paper alone. Placing views is done
+    that scale; a CAD drawing keeps it on paper alone. The section a detail is taken from frames
+    its crop with the axis pen's dash-dot line, cut to what the section draws, and marks it
+    with the detail's number boxed at its upper-left corner (from 1 in the order given); the
+    detail's caption on its sheet is "Detail n" in the sheet language, or "n – caption" with a
+    caption of its own (`view_page.rs`, `details::draw_crop`). Placing views is done
     (`project_drawings/placement.rs`, `DrawingSetOptions::view_places`, MCP `export_drawings`
     `view_places`): the user places a view of a sheet by the corner of its room, the document
     keeps the places (`SheetSettings::view_places`) so every later export lays the sheet out
     alike, and a place that runs off the drawing area above the title block band or overlaps
     another view lays that view in its row and says why. Still open: several views at their
-    own scales on one sheet, placing views by dragging them in the drawings window, and a
-    callout of the crop on the section.
+    own scales on one sheet, and placing views by dragging them in the drawings
+    window.
 - **WP-1.10 (S). PDF/A.**
   - Write PDF/A-2b with embedded fonts, an output intent and document metadata.
   - Both the set as one file and one file per sheet.

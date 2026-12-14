@@ -14,9 +14,9 @@ use ketchup_model::underlay::hatch_pattern::{
 
 use super::{
     CUT_STROKE_MM, DIMENSION_GAP_MM, DrawnView, EDGE_COLOR, EDGE_STROKE_MM, Hatch, Item,
-    ProjectView, UNDERLAY_COLOR, VIEW_PAD_MM, VIEW_TITLE_MM, buildups, compass, dimension_chains,
-    floor_level, levels, openings, overall_dimensions, room_dimensions, rooms, scale_bar,
-    section_marks, situation, visible,
+    ProjectView, UNDERLAY_COLOR, VIEW_PAD_MM, VIEW_TITLE_MM, buildups, compass, details,
+    dimension_chains, floor_level, levels, openings, overall_dimensions, room_dimensions, rooms,
+    scale_bar, section_marks, situation, visible,
 };
 
 // Page millimetres: the gap from a view's title to its graphic scale, and how far the
@@ -362,6 +362,16 @@ pub(super) fn draw_view_on_page(
                 at,
                 &pens.stroke(PenRole::Axis),
                 chain_room,
+            );
+        }
+        for crop in &view.detail_crops {
+            details::draw_crop(
+                page,
+                crop,
+                [view.min, view.max],
+                at,
+                &pens.stroke(PenRole::Axis),
+                on_paper,
             );
         }
     });

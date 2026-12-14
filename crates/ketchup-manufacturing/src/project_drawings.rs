@@ -666,6 +666,8 @@ struct DrawnView {
     grid: Vec<situation::GridCross>,
     /// The leaders a section draws across the build-ups it cuts to their tags.
     callouts: Vec<buildups::Callout>,
+    /// The crops a section's details take of it, each framed and marked with its number.
+    detail_crops: Vec<([[f64; 2]; 2], String)>,
     cut_at_mm: Option<f64>,
 }
 
@@ -990,6 +992,7 @@ fn draw_view(
         sections: Vec::new(),
         grid: Vec::new(),
         callouts: Vec::new(),
+        detail_crops: Vec::new(),
         // `cut` is measured along the depth direction, which is ±1 on the
         // world axis the plane is normal to: divide to get that coordinate.
         cut_at_mm: frame.cut.map(|cut| {

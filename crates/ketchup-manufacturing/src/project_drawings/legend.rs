@@ -69,7 +69,7 @@ pub(super) fn legend_entries<'a>(
                 .items
                 .iter()
                 .any(|item| matches!(item, Item::Edge(_) | Item::Thread { .. })),
-            PenRole::Axis => !view.sections.is_empty(),
+            PenRole::Axis => !view.sections.is_empty() || !view.detail_crops.is_empty(),
             PenRole::Underlay => !view.underlay.is_empty(),
             // Dimensions and lettering explain themselves, and hatches have their own
             // swatches; no view draws a hidden edge yet.

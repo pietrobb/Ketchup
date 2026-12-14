@@ -2,7 +2,8 @@
 //! scale of its own, 1:5 to 1:20, on a sheet of details after the elevations, a sheet
 //! per scale so its title block states the scale of every view on it.
 
-use super::{DrawnView, Item, Polyline, ProjectView, clip_to_box};
+use super::{DrawnView, Item, Polyline, ProjectView, clip_to_box, openings};
+use ketchup_model::sheet_pdf::{Mark, Page, Stroke};
 
 /// The scales 1:N a detail may be drawn at.
 pub const DETAIL_SCALES: [u32; 3] = [5, 10, 20];
@@ -171,6 +172,35 @@ fn lines_in_box(points: &[[f64; 2]], min: [f64; 2], max: [f64; 2]) -> Vec<[[f64;
         .windows(2)
         .filter_map(|pair| clip_to_box(pair[0], pair[1], min, max))
         .collect()
+}
+
+/// Frames the crop `[low, high]` of a detail on the section it is taken from, within
+/// what the section draws, `[min, max]`, with `stroke`, and marks it at its upper-left
+/// corner with `number` boxed as a window's mark is (`painted` as there); `at` takes a
+/// view point to the page. A crop reaching past the section is framed where it lies on
+/// it; one beside it is not framed.
+pub(super) fn draw_crop(
+    page: &mut Page,
+    ([low, high], number): &([[f64; 2]; 2], String),
+    [min, max]: [[f64; 2]; 2],
+    at: impl Fn([f64; 2]) -> [f64; 2],
+    stroke: &Stroke,
+    painted: bool,
+) {
+    let low = [low[0].max(min[0]), low[1].max(min[1])];
+    let high = [high[0].min(max[0]), high[1].min(max[1])];
+    if high[0] <= low[0] || high[1] <= low[1] {
+        return;
+    }
+    page.marks.push(Mark::Line {
+        points: [low, [high[0], low[1]], high, [low[0], high[1]]]
+            .into_iter()
+            .map(&at)
+            .collect(),
+        closed: true,
+        stroke: stroke.clone(),
+    });
+    openings::draw_mark(page, at([low[0], high[1]]), number, painted);
 }
 
 /// `view` cut to `corners`: what it draws of the model inside them and its level
