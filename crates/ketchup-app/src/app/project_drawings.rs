@@ -17,8 +17,8 @@ use ketchup_application::threads::{
 use ketchup_manufacturing::project_drawings::{
     CompassSide, CuttingPiece, CuttingSheet, CuttingStock, DrawingOpening, DrawingRegister,
     DrawingSet, DrawingSetOptions, DrawingSolid, DrawingThread, HatchTable, ModelFloors,
-    NamedHatch, OpeningSchedule, PlanSheet, ProjectDrawingError, ProjectView, RoomTableCaptions,
-    SCALES, SITUATION_SCALES, SheetLabel, SheetTitles, ShopDrawings, ShopPosition, ShopSheet,
+    NamedHatch, OpeningSchedule, PlanSheet, ProjectDrawingError, ProjectView, SCALES,
+    SITUATION_SCALES, SheetLabel, SheetTitles, ShopDrawings, ShopPosition, ShopSheet,
     SituationSheet, Storey, UnderlayImage, drawing_set_until, ground_floor, storeys_until,
     table_ground_floor, table_storeys,
 };
