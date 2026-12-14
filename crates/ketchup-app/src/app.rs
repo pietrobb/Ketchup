@@ -209,7 +209,7 @@ mod underlay_hatch_editor_tests;
 #[cfg(test)]
 #[path = "app/underlay_hatch_grips_tests.rs"]
 mod underlay_hatch_grips_tests;
-mod underlay_hatch_tool;
+pub(crate) mod underlay_hatch_tool;
 #[cfg(test)]
 #[path = "app/underlay_hatch_tool_tests.rs"]
 mod underlay_hatch_tool_tests;

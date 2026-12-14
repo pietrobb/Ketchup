@@ -12,6 +12,15 @@ use ketchup_model::tolerance::same_coordinate_mm;
 use ketchup_model::underlay::hatch_pattern::standard_patterns;
 use ketchup_model::underlay::rehatch::{Hatch, plan_underlay_hatch_drawing};
 
+/// A click of the Hatch tool: the point in the plane of the drawing, the model's shape
+/// under the pointer, and the revision of the document it waits on while the closed areas
+/// of the drawing are being found; a click that waits is let go when the document changes.
+pub(crate) struct HatchClick {
+    revision_id: u64,
+    point: Vec3,
+    model_shape: Option<DefinitionId>,
+}
+
 impl KetchupApp {
     /// The Hatch tool taken up: it hatches the drawing being drawn into, or starts drawing
     /// into the selected one, and has its closed areas found off the UI thread meanwhile.
@@ -43,23 +52,74 @@ impl KetchupApp {
         let Some(target) = self.underlay_draw_target() else {
             return;
         };
-        let height = (self.document.current().underlay(target.underlay))
-            .and_then(|underlay| underlay.plan_height());
-        if let Some(point) = height.and_then(|height| self.screen_to_plane(pointer, rect, height)) {
-            let missed = !self.click_underlay_hatch([point.x, point.y])
-                && self.digest == self.catalog.text("digest-underlay-hatch-no-area");
-            // Peťo 2026-12-11, bod 11: an area he drew with the model's tools, flat on the
-            // drawing, is hatched in the drawing with its outline drawn there too.
-            if missed && let Some(pick) = self.pick_result_at_screen(pointer, rect, 4.0) {
-                let definition = pick.primary.reference.definition_id;
-                let hatched = height.is_some_and(|height| {
-                    self.hatch_model_area(target.clone(), definition, point, height)
-                });
-                if !hatched {
-                    self.digest = self.catalog.text("digest-underlay-hatch-model-shape");
-                }
-            }
+        let Some(height) = (self.document.current().underlay(target.underlay))
+            .and_then(|underlay| underlay.plan_height())
+        else {
+            return;
+        };
+        let Some(point) = self.screen_to_plane(pointer, rect, height) else {
+            return;
+        };
+        let click = HatchClick {
+            revision_id: self.document.current().revision_id(),
+            point,
+            model_shape: (self.pick_result_at_screen(pointer, rect, 4.0))
+                .map(|pick| pick.primary.reference.definition_id),
+        };
+        self.hatch_or_await(click);
+    }
+
+    /// Hatches where `click` was made, or, while the closed areas of the drawing are still
+    /// being found, keeps it to hatch on the frame they are (Peťo #16428 k44473, bod 11: a
+    /// click right after a shape was drawn into the drawing was lost).
+    fn hatch_or_await(&mut self, mut click: HatchClick) {
+        if !self.underlay_regions_ready() {
+            self.digest = self.catalog.text("digest-underlay-hatch-searching");
+            click.revision_id = self.document.current().revision_id();
+            self.solid_tools.hatch_clicks_await_regions.push(click);
+            return;
         }
+        let Some(target) = self.underlay_draw_target() else {
+            return;
+        };
+        let point = click.point;
+        let missed = !self.click_underlay_hatch([point.x, point.y])
+            && self.digest == self.catalog.text("digest-underlay-hatch-no-area");
+        // Peťo 2026-12-11, bod 11: an area he drew with the model's tools, flat on the
+        // drawing, is hatched in the drawing with its outline drawn there too.
+        if missed
+            && let Some(definition) = click.model_shape
+            && !self.hatch_model_area(target, definition, point, point.z)
+        {
+            self.digest = self.catalog.text("digest-underlay-hatch-model-shape");
+        }
+    }
+
+    /// Hatches the clicks that waited, on the frame the closed areas are found; whether
+    /// any still waits.
+    pub(crate) fn poll_hatch_clicks(&mut self) -> bool {
+        if self.solid_tools.hatch_clicks_await_regions.is_empty() {
+            return false;
+        }
+        if self.active_tool != ActiveTool::UnderlayHatch {
+            self.solid_tools.hatch_clicks_await_regions.clear();
+            return false;
+        }
+        let revision = self.document.current().revision_id();
+        if (self.solid_tools.hatch_clicks_await_regions.iter())
+            .any(|click| click.revision_id != revision)
+        {
+            self.solid_tools.hatch_clicks_await_regions.clear();
+            self.digest = self.catalog.text("digest-underlay-hatch-click-changed");
+            return false;
+        }
+        if !self.underlay_regions_ready() {
+            return true;
+        }
+        for click in std::mem::take(&mut self.solid_tools.hatch_clicks_await_regions) {
+            self.hatch_or_await(click);
+        }
+        !self.solid_tools.hatch_clicks_await_regions.is_empty()
     }
 
     /// Hatches into the drawing, outline and all, the smallest closed flat shape of the
@@ -107,15 +167,11 @@ impl KetchupApp {
     }
 
     /// Hatches the closed area of the drawing drawn into around the document point
-    /// `point_mm`; says what was drawn or why not.
-    pub(crate) fn click_underlay_hatch(&mut self, point_mm: [f64; 2]) -> bool {
+    /// `point_mm`, its closed areas found; says what was drawn or why not.
+    fn click_underlay_hatch(&mut self, point_mm: [f64; 2]) -> bool {
         let Some(target) = self.underlay_draw_target() else {
             return false;
         };
-        if !self.underlay_regions_ready() {
-            self.digest = self.catalog.text("digest-underlay-hatch-searching");
-            return false;
-        }
         let outline = match underlay_area_outline(self, target.underlay, Some(point_mm), None) {
             Ok(Some((outline, holes, _))) => std::iter::once(outline).chain(holes),
             Ok(None) => {

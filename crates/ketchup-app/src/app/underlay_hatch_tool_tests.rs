@@ -443,3 +443,155 @@ fn a_hatch_follows_its_polyline_when_another_shape_crosses_its_side() {
     settle(&mut harness);
     assert_eq!(hatch_ring_now(&harness), drawn);
 }
+
+/// The hatches drawn into the drawing now.
+fn hatch_count(app: &KetchupApp) -> usize {
+    let snapshot = app.document.current();
+    let Some(underlay) = snapshot.underlays().next() else {
+        return 0;
+    };
+    (underlay.edits.added.iter())
+        .filter(|added| {
+            matches!(
+                added,
+                AddedObject::Drawn {
+                    shape: DrawnShape::Hatch { .. },
+                    ..
+                }
+            )
+        })
+        .count()
+}
+
+/// A DWG file holding `entities` on layer `walls`, read as the only thing of a new document,
+/// as Peťo opens his drawings.
+fn dwg_drawing_alone_with(entities: &str) -> KetchupApp {
+    let dxf = format!(
+        "{}{}{}{}{entities}{}",
+        "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n",
+        "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n1\n",
+        "0\nLAYER\n2\nwalls\n70\n0\n62\n7\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+        // A line from the origin, so the drawing lies where the plan of the other tests does.
+        "0\nLINE\n8\nwalls\n10\n0\n20\n0\n11\n240\n21\n0\n",
+        "0\nENDSEC\n0\nEOF\n",
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("plan.dwg");
+    std::fs::write(&path, ketchup_dwg::dxf_to_dwg(dxf.as_bytes()).unwrap()).unwrap();
+    let dialogs = dialogs::ScriptedFileDialogs::new().queue_import(ImportFormat::Dxf, &path);
+    let mut app = KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false)
+        .with_dialogs(Box::new(dialogs));
+    app.dispatch_file_command(AppCommand::ImportDrawingUnderlay);
+    assert_eq!(
+        app.document.current().underlays().count(),
+        1,
+        "{}",
+        app.action_digest()
+    );
+    app
+}
+
+/// The Hatch tool taken up from its button in the tool rail, as Peťo does, the next click
+/// right after: no waiting for the drawing's closed areas to be found.
+fn take_up_hatch_and_click_at_once(harness: &mut Harness<'_, KetchupApp>, at: Vec3) {
+    harness.state_mut().selection.clear();
+    let label = harness.state().catalog.text("tool-hatch-into-underlay");
+    harness.get_by_role_and_label(Role::Button, &label).click();
+    harness.step();
+    let app = harness.state();
+    assert_eq!(app.active_tool, ActiveTool::UnderlayHatch, "{}", app.digest);
+    click(harness, at);
+}
+
+fn wait_for_a_hatch(harness: &mut Harness<'_, KetchupApp>) {
+    crate::tests::shell::step_until(
+        harness,
+        std::time::Duration::from_secs(60),
+        "the click hatched",
+        |app| hatch_count(app) > 0,
+    );
+}
+
+/// The drawing's closed areas found, as they are a moment after it is opened; the searches
+/// started from now on wait until the returned hold lets them go.
+fn areas_found_then_held(
+    harness: &mut Harness<'_, KetchupApp>,
+) -> (
+    std::sync::Arc<crate::live_bridge::underlay_regions::HoldAhead>,
+    crate::tests::shell::HangGuard,
+) {
+    crate::tests::shell::step_until(
+        harness,
+        std::time::Duration::from_secs(60),
+        "the closed areas found",
+        KetchupApp::underlay_regions_ready,
+    );
+    let hold = crate::live_bridge::underlay_regions::HoldAhead::hold();
+    let held = hold.clone();
+    let guard = crate::tests::shell::hang_guard("the search of the closed areas", move || {
+        held.let_go();
+    });
+    (hold, guard)
+}
+
+/// Peťo #16428 k44473, bod 11: in 0.6.2 he opened his DWG, drew a polygon, took up Šrafa
+/// and clicked inside the polygon or a room of the DWG, and nothing was hatched; in 0.6.1
+/// a room was. The polygon goes into the drawing now, so its closed areas are found again,
+/// and the click came while they were: it is hatched once they are found.
+fn hatch_at_once_after_a_polygon(at: Vec3) {
+    // A drawing of its own: the areas another test found are not these.
+    let mark = "0\nLINE\n8\nwalls\n10\n100\n20\n250\n11\n140\n21\n260\n";
+    let mut harness = shell_of(dwg_drawing_alone_with(&format!("{ROOM}{mark}")));
+    let (hold, guard) = areas_found_then_held(&mut harness);
+    harness.state_mut().selection.clear();
+    harness.state_mut().dispatch_command(AppCommand::Polygon);
+    click(&mut harness, Vec3::new(850.0, 100.0, 0.0));
+    click(&mut harness, Vec3::new(930.0, 100.0, 0.0));
+    settle(&mut harness);
+    harness.key_press(egui::Key::Escape);
+    settle(&mut harness);
+    let undo = harness.state().undo_step_count();
+    take_up_hatch_and_click_at_once(&mut harness, at);
+    hold.let_go();
+    drop(guard);
+    wait_for_a_hatch(&mut harness);
+    settle(&mut harness);
+    let app = harness.state();
+    assert_eq!(hatch_count(app), 1, "{}", app.digest);
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+}
+
+#[test]
+fn hatch_at_once_after_a_polygon_fills_the_dwg_room() {
+    hatch_at_once_after_a_polygon(Vec3::new(550.0, 100.0, 0.0));
+}
+
+#[test]
+fn hatch_at_once_after_a_polygon_fills_the_polygon() {
+    hatch_at_once_after_a_polygon(Vec3::new(850.0, 100.0, 0.0));
+}
+
+/// A click of Šrafa while the closed areas of a drawing just opened are still being found
+/// is not lost: the area is hatched on the frame they are found, as Pull area does.
+#[test]
+fn a_hatch_click_while_the_areas_are_found_hatches_once_they_are() {
+    let hold = crate::live_bridge::underlay_regions::HoldAhead::hold();
+    let held = hold.clone();
+    let guard = crate::tests::shell::hang_guard("the search of the closed areas", move || {
+        held.let_go();
+    });
+    let mark = "0\nLINE\n8\nwalls\n10\n100\n20\n270\n11\n150\n21\n280\n";
+    let mut harness = shell_of(dwg_drawing_alone_with(&format!("{ROOM}{mark}")));
+    let undo = harness.state().undo_step_count();
+    take_up_hatch_and_click_at_once(&mut harness, Vec3::new(550.0, 100.0, 0.0));
+    let app = harness.state();
+    assert!(!app.underlay_regions_ready());
+    assert_eq!(hatch_count(app), 0);
+    hold.let_go();
+    drop(guard);
+    wait_for_a_hatch(&mut harness);
+    settle(&mut harness);
+    let app = harness.state();
+    assert_eq!(hatch_count(app), 1, "{}", app.digest);
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+}
