@@ -5,6 +5,14 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+## 0.6.3 — 2026-12-14
+
+A fix asked for by a user testing 0.6.2 (2026-12-14).
+
+- **Hatch into drawing** hatches an area clicked while the drawing's closed areas are still being found, once they are found. In 0.6.2 such a click, right after taking up Hatch or after drawing a shape into a drawing, only said to click again and hatched nothing.
+
+Files from 0.6.2 open in 0.6.3.
+
 ## 0.6.2 — 2026-12-14
 
 Drafting fixes asked for by a user testing 0.6.1 on real building drawings (2026-12-14), and woodWOP programs for parts JAF Holz mills.

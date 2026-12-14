@@ -17,16 +17,16 @@ Ketchup is a 2D/3D modeler for anyone who designs things to be made: furniture, 
 > [!NOTE]
 > Ketchup is young and changes quickly. It is usable for the jobs described below, but expect rough edges, and keep copies of important work: the file format can still change between versions. What it does not do yet is listed [near the end](#what-ketchup-does-not-do-yet).
 
-## What's new in 0.6.2
+## What's new in 0.6.3
 
-Drafting fixes from the same user trying 0.6.1, and woodWOP programs for parts JAF Holz mills:
+0.6.3 fixes **Hatch into drawing** of 0.6.2: a click inside an area right after taking up Hatch or drawing a shape into a drawing hatches it again. 0.6.2 brought drafting fixes from the same user trying 0.6.1, and woodWOP programs for parts JAF Holz mills:
 
 - **Draw into a drawing by hand.** In a document that is only a drawing, a rectangle, polygon, line or circle goes into the drawing as its own polyline or line, so it has grips, a window picks it and **Hatch into drawing** fills it with one click inside.
 - **The brush works as AutoCAD's MATCHPROP**: layer, color, lineweight and linetype between any two kinds of object, and pattern, scale and angle between hatches, height and font between texts, style between dimensions.
 - **Bold ISO 3098 is solid on screen** as in the PDF, and a picked text stays shaded for as long as it is picked.
 - **woodWOP for shaped parts**: with a router chosen, outlines other than a rectangle, through holes and openings, notches with rounded corners and parts machined on both faces get programs as JAF Holz writes them.
 
-Files from 0.6.1 open in 0.6.2. Everything that changed, with the known issues, is in the [release notes](https://github.com/pietrobb/Ketchup/releases/tag/v0.6.2) and [CHANGELOG.md](CHANGELOG.md).
+Files from 0.6.2 open in 0.6.3. Everything that changed, with the known issues, is in the [release notes](https://github.com/pietrobb/Ketchup/releases/tag/v0.6.3) and [CHANGELOG.md](CHANGELOG.md).
 
 ## What people make with it
 
@@ -126,8 +126,8 @@ See [Connect your AI harness](#connect-your-ai-harness-mcp) below for the one-cl
 
 ## Download and try it
 
-1. Download **`Ketchup-0.6.2-Setup.exe`** from the [latest release](https://github.com/pietrobb/Ketchup/releases/latest) and run it. It installs for the current user only, without administrator rights, into `%LOCALAPPDATA%\Programs\Ketchup` and adds **Ketchup** and **Ketchup Viewer** to the Start menu. If you prefer not to install anything, use `Ketchup-0.6.2-Portable.zip` from the same release.
-2. Download **`Ketchup-0.6.2-Examples.zip`** from the release, unpack it, and double-click any `.ketchup` file to open it in Ketchup. Double-click `kitchen.ketchup-view` to open it in Ketchup Viewer.
+1. Download **`Ketchup-0.6.3-Setup.exe`** from the [latest release](https://github.com/pietrobb/Ketchup/releases/latest) and run it. It installs for the current user only, without administrator rights, into `%LOCALAPPDATA%\Programs\Ketchup` and adds **Ketchup** and **Ketchup Viewer** to the Start menu. If you prefer not to install anything, use `Ketchup-0.6.3-Portable.zip` from the same release.
+2. Download **`Ketchup-0.6.3-Examples.zip`** from the release, unpack it, and double-click any `.ketchup` file to open it in Ketchup. Double-click `kitchen.ketchup-view` to open it in Ketchup Viewer.
 3. Optional: connect your AI harness (below) and ask it to *"model a 120 × 60 cm desk with two drawers"*.
 
 Requires Windows 10 or 11 x64. The Visual C++ runtime comes with the programs (only the older 0.3.1 also needs the [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) for x64, 14.29 or later). The installer and the programs are signed by AEON GROUP spol. s r.o. No account, API key or Python is needed. What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
@@ -138,7 +138,7 @@ Requires Windows 10 or 11 x64. The Visual C++ runtime comes with the programs (o
 
 ## Examples you can open right away
 
-The examples are in `Ketchup-0.6.2-Examples.zip` on the [release page](https://github.com/pietrobb/Ketchup/releases/latest) and in the [`examples`](examples) folder. Double-click a file or use **File → Open**.
+The examples are in `Ketchup-0.6.3-Examples.zip` on the [release page](https://github.com/pietrobb/Ketchup/releases/latest) and in the [`examples`](examples) folder. Double-click a file or use **File → Open**.
 
 | Example | Try it for |
 |---|---|
