@@ -22,6 +22,7 @@ use crate::export_bundle::ExportTransactionError;
 use ketchup_manufacturing::dxf_annotations::MAX_PLAN_SCALE;
 use ketchup_manufacturing::project_drawings::{
     DetailError, DetailView, DrawingSet, ProjectView, Room, SheetLabel, StoreyTableProblem,
+    ViewPlace,
 };
 use ketchup_manufacturing::revision_table::SheetRevision;
 use ketchup_manufacturing::title_block::{
@@ -139,6 +140,10 @@ pub struct ExportDrawingsRequest {
     /// on a sheet per scale after the elevations (permit roadmap WP-1.9).
     #[serde(default)]
     pub details: Vec<DetailRequest>,
+    /// Where the user places views on their sheets (permit roadmap WP-1.9), kept in the
+    /// document in place of its own for every later export; absent keeps the document's.
+    #[serde(default)]
+    pub view_places: Option<Vec<ViewPlace>>,
 }
 
 /// A detail of the set: a crop of a section drawn again at a scale of its own.
@@ -260,6 +265,7 @@ impl LiveBridge {
             drawing_register,
             pdf_per_sheet,
             details,
+            view_places,
         }) = export_of(request)
         else {
             return Err(failure(
@@ -292,10 +298,11 @@ impl LiveBridge {
             || drawing_register
             || pdf_per_sheet
             || !details.is_empty()
+            || view_places.is_some()
         {
             return Err(failure(
                 "invalid_params",
-                "format, title_block, title_free_fields, title_block_template, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table, rooms, room_table_path, drawing_register, pdf_per_sheet, details and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
+                "format, title_block, title_free_fields, title_block_template, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table, rooms, room_table_path, drawing_register, pdf_per_sheet, details, view_places and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
                 json!({"sheet_id": id}),
             ));
         }
@@ -896,6 +903,39 @@ fn sheet_labels(
 /// The most rooms a document names.
 const MOST_ROOMS: usize = 5000;
 
+/// The most view places a document keeps.
+const MOST_VIEW_PLACES: usize = 1000;
+/// The farthest a view's corner is placed from its sheet's, in millimetres: past A0.
+const FARTHEST_PLACE_MM: i32 = 10_000;
+
+/// The index of the first of `places` no sheet can take, and why.
+fn view_place_problem(places: &[ViewPlace]) -> Option<(usize, &'static str)> {
+    if places.len() > MOST_VIEW_PLACES {
+        return Some((
+            MOST_VIEW_PLACES,
+            "a document keeps at most 1000 view places.",
+        ));
+    }
+    places.iter().enumerate().find_map(|(index, place)| {
+        if place.sheet == 0 {
+            Some((index, "sheets are numbered from 1."))
+        } else if place
+            .at_mm
+            .iter()
+            .any(|value| !(0..=FARTHEST_PLACE_MM).contains(value))
+        {
+            Some((index, "at_mm is whole millimetres from 0 to 10000 right of and below the sheet's top left corner."))
+        } else if places[..index]
+            .iter()
+            .any(|earlier| earlier.sheet == place.sheet && earlier.view == place.view)
+        {
+            Some((index, "another place places the same view of the same sheet."))
+        } else {
+            None
+        }
+    })
+}
+
 /// The index of the first of the named `rooms` a plan cannot label, and why.
 fn room_problem(rooms: &[Room]) -> Option<(usize, &'static str)> {
     if rooms.len() > MOST_ROOMS {
@@ -966,6 +1006,7 @@ pub(super) fn start_export(
         drawing_register,
         pdf_per_sheet,
         details,
+        view_places,
     }) = export_of(request)
     else {
         return Err("invalid_request");
@@ -1112,6 +1153,13 @@ pub(super) fn start_export(
             json!({"field": "rooms", "index": index}),
         ));
     }
+    if let Some((index, problem)) = view_places.as_deref().and_then(view_place_problem) {
+        return Err(failure(
+            "invalid_params",
+            format!("view_places[{index}]: {problem}"),
+            json!({"field": "view_places", "index": index}),
+        ));
+    }
     if app.exact.task.is_some() {
         return Err(failure(
             "drawings_unavailable",
@@ -1231,6 +1279,9 @@ pub(super) fn start_export(
     }
     if let Some(rooms) = rooms {
         settings.rooms = rooms;
+    }
+    if let Some(view_places) = view_places {
+        settings.view_places = view_places;
     }
     settings.title_block.extend(title_block);
     let replaces_template = title_template.is_some();
@@ -1425,6 +1476,9 @@ pub(super) fn finish_export(
             // The spreadsheet room_table_path asked for, written with the set.
             "file": started.room_table.as_ref().map(|target| target.path.display().to_string()),
         }),
+        // The places kept in the document, and the indices of those that place no view.
+        "view_places": settings.view_places,
+        "view_places_unused": set.view_places_unused,
         "format_setting": settings.format.map_or("auto", SheetFormat::name),
         "sheet_language": settings.language.map_or("auto", SheetLanguage::code),
         "zero_level_mm": settings.zero_level_mm.map_or(json!("auto"), |height| json!(height)),
@@ -1645,6 +1699,7 @@ mod tests {
                 drawing_register: false,
                 pdf_per_sheet: false,
                 details: Vec::new(),
+                view_places: None,
             })),
             false,
         )
@@ -1757,6 +1812,7 @@ mod tests {
                     drawing_register: false,
                     pdf_per_sheet: false,
                     details: Vec::new(),
+                    view_places: None,
                 })),
                 false,
             );
@@ -1851,6 +1907,7 @@ mod tests {
                     drawing_register: false,
                     pdf_per_sheet: false,
                     details: Vec::new(),
+                    view_places: None,
                 })),
                 false,
             )
@@ -1898,6 +1955,103 @@ mod tests {
         assert_eq!(kept.title_template, None);
         assert!(kept.free_fields.is_empty(), "{:?}", kept.free_fields);
         assert!(!texts(&app).iter().any(|text| text == "OU-123/2026"));
+    }
+
+    /// Permit roadmap WP-1.9: where the user places a view is kept in the document, so a
+    /// later export without it lays the sheet out alike; [] goes back to the rows.
+    #[test]
+    fn a_placed_view_stays_where_it_was_placed_in_every_later_export() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("set.pdf");
+        let mut app = KetchupApp::new();
+        crate::drawn_shape::tests::evaluate_exact(&mut app);
+        let asked = |app: &mut KetchupApp, places: Option<Vec<ViewPlace>>| {
+            LiveBridge::export_drawings(
+                app,
+                Request::ExportDrawings(Box::new(ExportDrawingsRequest {
+                    expected: None,
+                    path: target.display().to_string(),
+                    sheet_id: None,
+                    format: Some("A1".to_owned()),
+                    title_block: BTreeMap::new(),
+                    plan_only: false,
+                    drawing_scale: Some(50.0),
+                    sheet_language: None,
+                    replace: true,
+                    take_over: false,
+                    zero_level_mm: None,
+                    storeys: None,
+                    zero_altitude_mm: None,
+                    north_deg: None,
+                    revisions: None,
+                    sheet_numbers: Vec::new(),
+                    sheet_titles: Vec::new(),
+                    sheet_view_titles: Vec::new(),
+                    pen_table: None,
+                    title_free_fields: BTreeMap::new(),
+                    title_block_template: None,
+                    rooms: None,
+                    drawing_register: false,
+                    details: Vec::new(),
+                    view_places: places,
+                })),
+                false,
+            )
+        };
+        let sections = |answer: &Value| {
+            answer["sheets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|sheet| sheet["shows"]["kind"] == "sections")
+                .cloned()
+                .unwrap_or_else(|| panic!("{answer}"))
+        };
+        let answer = asked(&mut app, None).unwrap();
+        let sheet = sections(&answer);
+        assert_eq!(sheet["views"][1]["place"]["how"], "rows", "{sheet}");
+        let number = usize::try_from(sheet["number"].as_u64().unwrap()).unwrap();
+        let place = ViewPlace {
+            sheet: number,
+            view: 1,
+            at_mm: [30, 300],
+        };
+        let answer = asked(&mut app, Some(vec![place])).unwrap();
+        let placed = &sections(&answer)["views"][1]["place"];
+        assert_eq!(
+            *placed,
+            json!({"at_mm": [30.0, 300.0], "how": "placed"}),
+            "{answer}"
+        );
+        assert_eq!(answer["view_places_unused"], json!([]));
+        // A later export that names no places keeps the document's.
+        let answer = asked(&mut app, None).unwrap();
+        assert_eq!(sections(&answer)["views"][1]["place"], *placed, "{answer}");
+        assert_eq!(app.stored_sheet_settings().unwrap().view_places, [place]);
+        assert_eq!(
+            answer["view_places"],
+            json!([{"sheet": number, "view": 1, "at_mm": [30, 300]}])
+        );
+        // A place the sheets cannot take is refused and nothing is kept.
+        let crooked = ViewPlace { sheet: 0, ..place };
+        assert_eq!(asked(&mut app, Some(vec![crooked])), Err("invalid_params"));
+        let twice = vec![
+            place,
+            ViewPlace {
+                at_mm: [400, 300],
+                ..place
+            },
+        ];
+        assert_eq!(asked(&mut app, Some(twice)), Err("invalid_params"));
+        assert_eq!(app.stored_sheet_settings().unwrap().view_places, [place]);
+        // [] lays the views in their rows again.
+        let answer = asked(&mut app, Some(Vec::new())).unwrap();
+        assert_eq!(
+            sections(&answer)["views"][1]["place"]["how"],
+            "rows",
+            "{answer}"
+        );
+        assert!(app.stored_sheet_settings().unwrap().view_places.is_empty());
     }
 
     #[test]
@@ -1956,6 +2110,7 @@ mod tests {
             drawing_register: false,
             pdf_per_sheet: false,
             details: Vec::new(),
+            view_places: None,
         }));
         // The window asks once the request is answered (VRAT-8b).
         let answered = |app: &mut KetchupApp| {

@@ -28,6 +28,7 @@ use super::openings::{
     OpeningSchedule, draw_schedule, opening_boxes, opening_corners, opening_points,
     schedule_format, size_lines,
 };
+use super::placement::{ViewPlace, ViewPlacing, asked_places, lay_out, origin, unused_places};
 use super::register::{DrawingRegister, draw_register, register_format};
 use super::room_table::{RoomTable, RoomTableCaptions, draw_room_table, room_table_format};
 use super::section_marks::{lettered, section_marks};
@@ -37,8 +38,8 @@ use super::visible::{VisibleLine, visible_lines};
 use super::{Annotation, AnnotationCounts, PlanAnnotations};
 use super::{
     DrawingSolid, DrawnView, HowDrawn, PlacedView, ProjectDrawingError, ProjectView, SheetViews,
-    Storey, VIEW_PAD_MM, ViewFrame, ViewSummary, annotation_bounds, bounds, choose_layout_scale,
-    draw_view, draw_view_on_page, extent, finished_floors, format_at_scale, ground_floor, lerp,
+    Storey, ViewFrame, ViewSummary, annotation_bounds, bounds, choose_layout_scale, draw_view,
+    draw_view_on_page, extent, finished_floors, format_at_scale, ground_floor, lerp,
     marked_floor_levels, paged_rows, solid_edges, table_ground_floor, view_frames,
 };
 use super::{Point, RoomsOfStorey, SolidEdges, StoreyTableError};
@@ -46,7 +47,7 @@ use crate::revision_table::{RevisionCaptions, SheetRevision, draw_revisions};
 use crate::sheet_cad::sheet_cad;
 use crate::title_block::{
     DEFAULT_COARSEST_SCALE, SheetFormat, SheetLanguage, StoreyLevels, TitleBlock,
-    TitleBlockTemplate, TitleBlockText, TitleField, draw_frame_and_title_block, drawing_area,
+    TitleBlockTemplate, TitleBlockText, TitleField, draw_frame_and_title_block,
 };
 
 use ketchup_model::drawing_pens::{PenRole, PenTable};
@@ -186,6 +187,10 @@ pub struct DrawingSetOptions {
     /// The details cropped from the sections, each at its own scale of 1:5 to 1:20,
     /// on a sheet per scale after the elevations (permit roadmap WP-1.9).
     pub details: Vec<DetailView>,
+    /// Where the user places views on their sheets, which the document keeps between
+    /// exports (permit roadmap WP-1.9); a view without a place, or whose place runs off
+    /// its sheet or overlaps another view, lies in its row.
+    pub view_places: Vec<ViewPlace>,
 }
 
 /// A sheet's number and title as the caller names them, each blank to keep its own.
@@ -294,6 +299,8 @@ pub struct DrawingSet {
     pub pens: PenTable,
     /// The rooms each plan measures, with each storey's and the usable floor area.
     pub rooms: RoomTable,
+    /// The indices of the options' view places that place no view ([`unused_places`]).
+    pub view_places_unused: Vec<usize>,
 }
 
 impl DrawingSet {
@@ -490,6 +497,54 @@ fn paged(
     Ok(paged)
 }
 
+/// What each view of `sheet` shows and where it lies, as the answer lists it: `placed`
+/// as it was drawn, `laid` where.
+fn view_summaries(
+    sheet: &Planned,
+    placed: &[PlacedView],
+    laid: &[ViewPlacing],
+) -> Vec<ViewSummary> {
+    sheet
+        .views
+        .views
+        .iter()
+        .zip(&sheet.titles)
+        .zip(placed.iter().zip(laid))
+        .map(|((view, title), (placed, placing))| ViewSummary {
+            place: Some(ViewPlacing {
+                at_mm: placing.at_mm.map(|value| (value * 10.0).round() / 10.0),
+                ..*placing
+            }),
+            view: view.view,
+            title: title.clone(),
+            cut_solids: view.cuts.len(),
+            cut_at_mm: view.cut_at_mm,
+            extent_mm: extent(view).map(|value| (value * 10.0).round() / 10.0),
+            levels: view.levels.iter().map(|(_, text)| text.clone()).collect(),
+            floor_level: placed.floor_level.clone(),
+            scale_bar_m: placed.scale_bar_m,
+            facing: view.facing,
+            north_arrow: view.north.is_some(),
+            section_marks: view
+                .sections
+                .iter()
+                .map(|mark| mark.letter.to_owned())
+                .collect(),
+            dimension_chains: view.chains.clone(),
+            room_dimensions: view.rooms.dimensions.clone(),
+            rooms_not_dimensioned: view
+                .rooms
+                .not_dimensioned
+                .iter()
+                .map(|point| point.map(|value| (value * 10.0).round() / 10.0))
+                .collect(),
+            rooms: view.named_rooms.measured.clone(),
+            rooms_not_measured: view.named_rooms.not_measured.clone(),
+            unnamed_spaces: view.named_rooms.unnamed.clone(),
+        })
+        .collect()
+}
+
 /// The lowest point of `annotation`, along z.
 fn lowest(annotation: &Annotation) -> f64 {
     annotation
@@ -499,51 +554,42 @@ fn lowest(annotation: &Annotation) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
-/// Lays the views of `sheet` out on `page` at 1:`scale`, row under row, each
-/// left to right; with `visible`, as visible lines, `on_paper` as
-/// [`draw_view_on_page`] takes it. Returns where each view lies.
+/// Lays the views of `sheet` out on `page` at 1:`scale` where [`lay_out`] puts them, the
+/// places the user asked for `places` (by view); with `visible`, as visible lines,
+/// `on_paper` as [`draw_view_on_page`] takes it. Returns where each view lies, in the
+/// order the sheet lists them.
 fn draw_views(
     page: &mut Page,
     sheet: &Planned,
-    format: SheetFormat,
-    scale: u32,
+    (format, scale): (SheetFormat, u32),
+    places: &[Option<[f64; 2]>],
     visible: Option<&[Vec<VisibleLine>]>,
     on_paper: bool,
     pens: &PenTable,
-) -> Vec<PlacedView> {
-    let scale = f64::from(scale);
-    let views = &sheet.views.views;
-    let [[area_left, mut top], _] = drawing_area(format);
-    let mut placed = Vec::with_capacity(views.len());
-    for row in &sheet.views.rows {
-        let row_height = row
-            .iter()
-            .map(|index| extent(&views[*index])[1] / scale + 2.0 * views[*index].pad_mm())
-            .fold(0.0, f64::max);
-        let mut left = area_left;
-        for &index in row {
-            let view = &views[index];
-            let [width, height] = extent(view);
-            // Half the pad above a view, its chains' room besides.
-            let pad = view.pad_mm();
-            let origin = [left + pad, top + pad - VIEW_PAD_MM / 2.0 + height / scale];
-            placed.push(draw_view_on_page(
+) -> (Vec<PlacedView>, Vec<ViewPlacing>) {
+    let laid = lay_out(&sheet.views, format, scale, places);
+    let placed = sheet
+        .views
+        .views
+        .iter()
+        .zip(&laid)
+        .enumerate()
+        .map(|(index, (view, placing))| {
+            draw_view_on_page(
                 page,
                 view,
                 &sheet.titles[index],
-                origin,
-                scale,
+                origin(view, placing.at_mm, scale),
+                f64::from(scale),
                 HowDrawn {
                     visible: visible.map(|lines| lines[index].as_slice()),
                     on_paper,
                     pens,
                 },
-            ));
-            left += width / scale + 2.0 * pad;
-        }
-        top += row_height;
-    }
-    placed
+            )
+        })
+        .collect();
+    (placed, laid)
 }
 
 /// Draws the project drawings of `solids` as a set of sheets.
@@ -760,12 +806,13 @@ pub fn drawing_set_until(
         // the DXF: painted far to near in depth slabs, the membrane of a hall
         // was 755 821 shaded pieces of its mesh on one sheet, 49 MB, and its
         // plan and site plan 15 MB more (Vratimov VRAT-10).
+        let places = asked_places(&options.view_places, number, sheet.views.views.len());
         let mut page = blank();
-        let painted = draw_views(
+        let (painted, laid) = draw_views(
             &mut page,
             &sheet,
-            format,
-            scale,
+            (format, scale),
+            &places,
             Some(&visible),
             true,
             &pens,
@@ -775,52 +822,18 @@ pub fn drawing_set_until(
         let caption = &options.legend_caption;
         let legend = draw_legend(&mut page, format, beside_mm, caption, &entries, &pens);
         let mut lines = blank();
-        let placed = draw_views(
+        let (placed, _) = draw_views(
             &mut lines,
             &sheet,
-            format,
-            scale,
+            (format, scale),
+            &places,
             Some(&visible),
             false,
             &pens,
         );
         draw_frame(&mut lines, format, options, &values)?;
         draw_legend(&mut lines, format, beside_mm, caption, &entries, &pens);
-        let views = sheet
-            .views
-            .views
-            .iter()
-            .zip(&sheet.titles)
-            .zip(&placed)
-            .map(|((view, title), placed)| ViewSummary {
-                view: view.view,
-                title: title.clone(),
-                cut_solids: view.cuts.len(),
-                cut_at_mm: view.cut_at_mm,
-                extent_mm: extent(view).map(|value| (value * 10.0).round() / 10.0),
-                levels: view.levels.iter().map(|(_, text)| text.clone()).collect(),
-                floor_level: placed.floor_level.clone(),
-                scale_bar_m: placed.scale_bar_m,
-                facing: view.facing,
-                north_arrow: view.north.is_some(),
-                section_marks: view
-                    .sections
-                    .iter()
-                    .map(|mark| mark.letter.to_owned())
-                    .collect(),
-                dimension_chains: view.chains.clone(),
-                room_dimensions: view.rooms.dimensions.clone(),
-                rooms_not_dimensioned: view
-                    .rooms
-                    .not_dimensioned
-                    .iter()
-                    .map(|point| point.map(|value| (value * 10.0).round() / 10.0))
-                    .collect(),
-                rooms: view.named_rooms.measured.clone(),
-                rooms_not_measured: view.named_rooms.not_measured.clone(),
-                unnamed_spaces: view.named_rooms.unnamed.clone(),
-            })
-            .collect();
+        let views = view_summaries(&sheet, &placed, &laid);
         let mut annotations = AnnotationCounts::default();
         for view in &sheet.views.views {
             if let Some(drawn) = &view.annotations {
@@ -948,6 +961,17 @@ pub fn drawing_set_until(
         })?;
         sheets.push(table_sheet(SheetKind::Register, count, title, format, page));
     }
+    let view_places_unused = unused_places(&options.view_places, |number| {
+        sheets
+            .get(number.wrapping_sub(1))
+            .map_or(0, |sheet: &SetSheet| {
+                sheet
+                    .views
+                    .iter()
+                    .filter(|view| view.place.is_some())
+                    .count()
+            })
+    });
     Ok(DrawingSet {
         sheets,
         scale,
@@ -955,6 +979,7 @@ pub fn drawing_set_until(
         storey_table_issues,
         pens,
         rooms: room_table,
+        view_places_unused,
     })
 }
 
@@ -1647,6 +1672,7 @@ fn shop_sheet(
         levels: Vec::new(),
         floor_level: None,
         scale_bar_m: None,
+        place: None,
         facing: None,
         north_arrow: false,
         section_marks: Vec::new(),

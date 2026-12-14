@@ -60,6 +60,7 @@ fn export(path: &Path) -> Request {
         drawing_register: false,
         pdf_per_sheet: false,
         details: Vec::new(),
+        view_places: None,
     }))
 }
 
