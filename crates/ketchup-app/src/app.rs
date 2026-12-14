@@ -29,6 +29,9 @@ mod dock_fold_tests;
 mod document;
 pub(crate) mod draft;
 mod drawing;
+#[cfg(test)]
+#[path = "app/drawing_document_tests.rs"]
+mod drawing_document_tests;
 pub(crate) mod drawing_export_activity;
 pub(crate) mod drawing_sheet_export;
 #[cfg(test)]

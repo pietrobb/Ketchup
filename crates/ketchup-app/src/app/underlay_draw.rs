@@ -24,9 +24,11 @@ impl KetchupApp {
     /// is on; or turns it off.
     pub(crate) fn toggle_underlay_draw(&mut self) {
         if self.gesture.underlay_draw.take().is_some() {
+            self.gesture.underlay_draw_declined = true;
             self.digest = self.catalog.text("digest-underlay-draw-off");
             return;
         }
+        self.gesture.underlay_draw_declined = false;
         if self.drawing_to_draw_into().is_none() && self.has_drawing_to_draw_into() {
             return;
         }
@@ -51,6 +53,33 @@ impl KetchupApp {
             self.dispatch_command(AppCommand::Line);
         }
         self.start_underlay_draw();
+    }
+
+    /// Peťo #16428 k44459, body 5 a 11: in a document that is a drawing (one lying flat to
+    /// draw into, no body in the model) the Line, Rectangle, Circle, Arc and Polygon tools
+    /// draw into it, so what he draws has grips, is picked by a window and hatched as the
+    /// drawing's own objects are; a model face drawn there had none of that. Draw into
+    /// drawing turned off stays off. Whether drawing into it started.
+    pub(crate) fn draw_into_drawing_document(&mut self, tool: ActiveTool) -> bool {
+        let draws = matches!(
+            tool,
+            ActiveTool::Line
+                | ActiveTool::Rectangle
+                | ActiveTool::Circle
+                | ActiveTool::Arc
+                | ActiveTool::Polygon
+        );
+        if !draws || self.gesture.underlay_draw.is_some() || self.gesture.underlay_draw_declined {
+            return false;
+        }
+        let snapshot = self.document.current();
+        let flat = (self.drawing_to_draw_into())
+            .and_then(|underlay| snapshot.underlay(underlay))
+            .is_some_and(Underlay::lies_flat);
+        let bodies = snapshot
+            .features()
+            .any(|feature| feature.kind().produces_body());
+        flat && !bodies && self.start_underlay_draw()
     }
 
     /// The drawing the drawing tools draw into when started: the selected one, else the
@@ -304,6 +333,7 @@ impl KetchupApp {
             ActiveTool::Line => "status-line-start",
             ActiveTool::Circle => "status-circle-center",
             ActiveTool::Arc => "status-arc-start",
+            ActiveTool::Polygon => "status-polygon-center",
             _ => "status-sketch-first-point",
         };
         self.value_box.input.clear();
@@ -319,6 +349,16 @@ impl KetchupApp {
             Vec3::new(start.x, end.y, start.z),
         ];
         self.draw_underlay_shapes(&corners, |points| {
+            vec![DrawnShape::Polyline {
+                points_mm: points.to_vec(),
+                closed: true,
+            }]
+        })
+    }
+
+    /// The polygon through `corners`, drawn into the drawing as a closed LWPOLYLINE.
+    pub(crate) fn draw_underlay_polygon(&mut self, corners: &[Vec3]) -> bool {
+        self.draw_underlay_shapes(corners, |points| {
             vec![DrawnShape::Polyline {
                 points_mm: points.to_vec(),
                 closed: true,
@@ -408,7 +448,10 @@ impl KetchupApp {
                 // A line goes on from its end; other shapes are done.
                 if matches!(
                     self.active_tool,
-                    ActiveTool::Rectangle | ActiveTool::Circle | ActiveTool::Arc
+                    ActiveTool::Rectangle
+                        | ActiveTool::Circle
+                        | ActiveTool::Arc
+                        | ActiveTool::Polygon
                 ) {
                     self.rearm_sketch();
                 }

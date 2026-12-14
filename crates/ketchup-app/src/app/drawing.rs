@@ -2885,6 +2885,14 @@ impl KetchupApp {
         }
         let sides = self.gesture.sketch.polygon_sides();
         let corners = self.polygon_corners(center, radius_mm, direction);
+        if let Some(drawn) = self.finish_into_underlay(|app| {
+            let corners = (corners.iter())
+                .map(|[x, y]| Vec3::new(center.x + x, center.y + y, center.z))
+                .collect::<Vec<_>>();
+            app.draw_underlay_polygon(&corners)
+        }) {
+            return drawn;
+        }
         let created = self.create_segment_profile_at(
             self.drawing_transform(center),
             polygon_segments(&corners),

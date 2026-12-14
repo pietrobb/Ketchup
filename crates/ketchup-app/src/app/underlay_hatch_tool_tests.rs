@@ -85,6 +85,12 @@ fn an_area_drawn_with_the_line_tool_beside_the_drawing_is_hatched_into_it() {
     let mut harness = shell_of(imported_alone_with(ROOM));
     harness.state_mut().selection.clear();
     harness.state_mut().dispatch_command(AppCommand::Line);
+    // The tools draw into the drawing alone open by default (Peťo k44459, body 5 a 11);
+    // this L is drawn in the model.
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::DrawIntoUnderlay);
+    assert!(harness.state().underlay_draw_target().is_none());
     let l_shape = [
         [1000.0, 0.0],
         [1200.0, 0.0],

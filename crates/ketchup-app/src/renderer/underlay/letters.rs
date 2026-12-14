@@ -20,7 +20,8 @@ pub(super) const INSTANCE_STRIDE: u64 = 44;
 
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Letters {
-    /// The outline of every glyph used, in font units, two points per piece.
+    /// The outline of every glyph used, in font units, two points per piece, and the
+    /// triangles filling a glyph's strokes, three points each.
     pub outlines: Vec<[f32; 2]>,
     /// One glyph's letters of one cell.
     pub runs: Vec<LetterRun>,
@@ -29,10 +30,12 @@ pub(super) struct Letters {
     pub cells: Vec<LetterCell>,
 }
 
-/// The letters of one glyph in a cell: its outline's vertices and their instances.
+/// The letters of one glyph in a cell: its outline's vertices, those of the triangles that
+/// fill its strokes ([`text::glyph_fill`], empty for most) and their instances.
 #[derive(Debug, PartialEq)]
 pub(super) struct LetterRun {
     pub vertices: Range<u32>,
+    pub fill: Range<u32>,
     pub instances: Range<u32>,
 }
 
@@ -93,20 +96,25 @@ impl Letters {
     /// The letters of every layer's texts. The outline vertices each layer's letters draw
     /// are added to its count in `layer_vertices`.
     pub(super) fn new(lines: &UnderlayLines, layer_vertices: &mut [u64]) -> Self {
-        let mut glyphs = BTreeMap::<text::Glyph, (Vec<[f32; 2]>, [[f64; 2]; 2])>::new();
+        type Shape = (Vec<[f32; 2]>, Vec<[f32; 2]>, [[f64; 2]; 2]);
+        let mut glyphs = BTreeMap::<text::Glyph, Shape>::new();
         let mut placed = Vec::new();
         for (index, layer) in lines.layers().iter().enumerate() {
             for text in layer.texts() {
                 text::lay_out(text, &mut |letter| {
-                    let (outline, glyph_bounds) = glyphs.entry(letter.glyph).or_insert_with(|| {
-                        let outline = text::glyph_outline(letter.glyph);
-                        let bounds = bounds_of(outline.iter().map(|point| point.map(f64::from)));
-                        (outline, bounds)
-                    });
+                    let (outline, fill, glyph_bounds) =
+                        glyphs.entry(letter.glyph).or_insert_with(|| {
+                            let outline = text::glyph_outline(letter.glyph);
+                            let fill = text::glyph_fill(letter.glyph);
+                            let bounds = bounds_of(
+                                (outline.iter().chain(&fill)).map(|point| point.map(f64::from)),
+                            );
+                            (outline, fill, bounds)
+                        });
                     if outline.is_empty() {
                         return;
                     }
-                    layer_vertices[index] += u64::from(vertex_index(outline.len()));
+                    layer_vertices[index] += u64::from(vertex_index(outline.len() + fill.len()));
                     let [low, high] = *glyph_bounds;
                     let corners =
                         [low, [high[0], low[1]], high, [low[0], high[1]]].map(|[x, y]| {
@@ -155,20 +163,23 @@ impl Letters {
         }
         placed.sort_unstable_by_key(|letter| (letter.cell, letter.glyph));
         let mut letters = Self::default();
-        let mut outline_vertices = BTreeMap::<text::Glyph, Range<u32>>::new();
+        let mut outline_vertices = BTreeMap::<text::Glyph, [Range<u32>; 2]>::new();
         for cell in placed.chunk_by(|left, right| left.cell == right.cell) {
             let first_instance = vertex_index(letters.instances.len());
             let first_run = letters.runs.len();
             for run in cell.chunk_by(|left, right| left.glyph == right.glyph) {
                 let glyph = run[0].glyph;
-                let vertices = if let Some(vertices) = outline_vertices.get(&glyph) {
-                    vertices.clone()
+                let [vertices, fill] = if let Some(ranges) = outline_vertices.get(&glyph) {
+                    ranges.clone()
                 } else {
-                    let start = vertex_index(letters.outlines.len());
-                    letters.outlines.extend_from_slice(&glyphs[&glyph].0);
-                    let vertices = start..vertex_index(letters.outlines.len());
-                    outline_vertices.insert(glyph, vertices.clone());
-                    vertices
+                    let (outline, fill, _) = &glyphs[&glyph];
+                    let ranges = [outline, fill].map(|points| {
+                        let start = vertex_index(letters.outlines.len());
+                        letters.outlines.extend_from_slice(points);
+                        start..vertex_index(letters.outlines.len())
+                    });
+                    outline_vertices.insert(glyph, ranges.clone());
+                    ranges
                 };
                 let start = vertex_index(letters.instances.len());
                 letters
@@ -176,6 +187,7 @@ impl Letters {
                     .extend(run.iter().map(|letter| letter.instance));
                 letters.runs.push(LetterRun {
                     vertices,
+                    fill,
                     instances: start..vertex_index(letters.instances.len()),
                 });
             }

@@ -13,7 +13,7 @@
 //! italic face is the upright one slanted. A text in the ISO 3098 technical lettering, which
 //! no system has (ISOCP and ISOCT of a drawing too), is drawn in Kečup's own strokes of it
 //! ([`lettering`]), slanted 15° when italic as the standard's sloped type; bold (ISOCT)
-//! draws each stroke twice side by side, as wide as the print's bold stroke.
+//! fills each stroke as wide as the print's bold stroke ([`glyph_fill`]).
 
 use ab_glyph::{Font as _, FontArc, GlyphId, OutlineCurve};
 use eframe::egui::{FontDefinitions, FontFamily};
@@ -32,8 +32,6 @@ const SLANT: f64 = 0.212_556_56;
 /// Face 9 of [`face`]: Kečup's technical lettering, and face 10 the same bold.
 const LETTERING_FACE: u8 = 9;
 const LETTERING_BOLD_FACE: u8 = 10;
-/// The copies beside each stroke of bold lettering, a tenth of a unit apart.
-const BOLD_COPIES: u8 = 6;
 /// How far a [`backdrop`] stands off a text's letter cells, of a cell's height.
 const BACKDROP_PAD: f64 = 0.15;
 
@@ -436,30 +434,43 @@ pub(super) fn glyph_outline(glyph: Glyph) -> Vec<[f32; 2]> {
             }
         }
         Shapes::Lettering(lettering) => {
-            let strokes = &lettering.letter(glyph.id).strokes;
-            points.extend(strokes.iter().flatten());
-            if glyph.face == LETTERING_BOLD_FACE {
-                // The stroke widened by what bold adds to type B's one unit, filled with
-                // copies close enough to read as one solid stroke: one copy at that distance
-                // showed as two thin lines, an outline (Peťo bod 10, príloha 26344).
-                let apart = lettering::BOLD_WEIGHT - 1.0;
-                for &[from, to] in strokes {
-                    let along = [to[0] - from[0], to[1] - from[1]];
-                    let length = along[0].hypot(along[1]);
-                    let across = if length > 0.0 {
-                        [-along[1] / length, along[0] / length]
-                    } else {
-                        [1.0, 0.0]
-                    };
-                    for copy in 1..=BOLD_COPIES {
-                        let by = apart * f32::from(copy) / f32::from(BOLD_COPIES);
-                        points.extend(
-                            [from, to].map(|p| [p[0] + across[0] * by, p[1] + across[1] * by]),
-                        );
-                    }
-                }
-            }
+            points.extend(lettering.letter(glyph.id).strokes.iter().flatten());
         }
+    }
+    points
+}
+
+/// The triangles, three points each in font units, that fill the strokes of a bold
+/// letter of the technical lettering as wide as bold adds to type B's one unit, each
+/// stroke reaching half that past its ends so its joints are filled too; none for any
+/// other glyph. Copies of the stroke side by side parted into a bundle of thin lines
+/// when zoomed in (Peťo #16428 k44459, bod 10, bod10_text_model.png).
+pub(super) fn glyph_fill(glyph: Glyph) -> Vec<[f32; 2]> {
+    let Shapes::Lettering(lettering) = &face(glyph.face).shapes else {
+        return Vec::new();
+    };
+    if glyph.face != LETTERING_BOLD_FACE {
+        return Vec::new();
+    }
+    let half = (lettering::BOLD_WEIGHT - 1.0) / 2.0;
+    let mut points = Vec::new();
+    for &[from, to] in &lettering.letter(glyph.id).strokes {
+        let along = [to[0] - from[0], to[1] - from[1]];
+        let length = along[0].hypot(along[1]);
+        let [dx, dy] = if length > 0.0 {
+            [along[0] / length * half, along[1] / length * half]
+        } else {
+            [half, 0.0]
+        };
+        let [start, end] = [[from[0] - dx, from[1] - dy], [to[0] + dx, to[1] + dy]];
+        let side = |p: [f32; 2], by: f32| [p[0] - dy * by, p[1] + dx * by];
+        let [a, b, c, d] = [
+            side(start, -1.0),
+            side(end, -1.0),
+            side(end, 1.0),
+            side(start, 1.0),
+        ];
+        points.extend([a, b, c, a, c, d]);
     }
     points
 }
@@ -686,17 +697,26 @@ mod tests {
         assert!((slanted_low[0] - 100.0).abs() < 0.01);
         assert!((slanted_high[0] - 106.0 - 10.0 * lettering::SLOPE).abs() < 0.01);
 
-        // Capability review 1486: bold widens every stroke. Peťo bod 10 (príloha 26344): it
-        // is filled, no copy farther than a tenth of a unit from the next, not two lines.
+        // Capability review 1486: bold widens every stroke. Peťo #16428 k44459, bod 10: as
+        // one filled stroke, two triangles a stroke, not a bundle of thin lines.
         text.face.italic = false;
         let regular = outline_of(&text);
+        let mut glyphs = Vec::new();
+        lay_out(&text, &mut |letter| glyphs.push(letter.glyph));
+        assert!(glyph_fill(glyphs[0]).is_empty(), "regular is not filled");
         text.face.bold = true;
-        let bold = outline_of(&text);
-        let copies = usize::from(BOLD_COPIES);
-        assert_eq!(bold.len(), (1 + copies) * regular.len());
-        assert_eq!(bold[..regular.len()], regular[..]);
-        let gap = (lettering::BOLD_WEIGHT - 1.0) / f32::from(BOLD_COPIES);
-        assert!(gap <= 0.1 + f32::EPSILON);
+        assert_eq!(outline_of(&text), regular);
+        let mut glyphs = Vec::new();
+        lay_out(&text, &mut |letter| glyphs.push(letter.glyph));
+        let fill = glyph_fill(glyphs[0]);
+        assert_eq!(fill.len(), 3 * regular.len());
+        // H's left stroke, x = 0 from y = 0 to 10: filled 0.3 to each side and past its ends.
+        let half = (lettering::BOLD_WEIGHT - 1.0) / 2.0;
+        let left = fill.iter().filter(|p| p[0].abs() <= half + 1e-4);
+        let [low, high] = left.fold([f32::MAX, f32::MIN], |[low, high], p| {
+            [low.min(p[1]), high.max(p[1])]
+        });
+        assert!((low + half).abs() < 1e-4 && (high - 10.0 - half).abs() < 1e-4);
 
         // Slovak letters are its own, not the question mark of a missing one.
         let lettering = lettering::lettering();

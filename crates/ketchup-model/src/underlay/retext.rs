@@ -283,7 +283,7 @@ fn first_text(lines: &UnderlayLines, object_id: u32) -> Option<&UnderlayText> {
 /// font Kečup draws, in that font as bold as read. So it is written in Kečup's style of
 /// that font, upright or italic as asked, and opened again as it is drawn, also where its
 /// font file is italic of its own, as `ariali.ttf` (capability review 1489).
-fn in_read_font(lines: &UnderlayLines, object_id: u32, edit: TextEdit) -> TextEdit {
+pub(super) fn in_read_font(lines: &UnderlayLines, object_id: u32, edit: TextEdit) -> TextEdit {
     if edit.font != TextFont::AsRead {
         return edit;
     }

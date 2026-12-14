@@ -301,6 +301,9 @@ impl KetchupApp {
                 if tool == ActiveTool::Polygon {
                     self.value_box.input = self.gesture.sketch.polygon_sides().to_string();
                 }
+                if self.draw_into_drawing_document(tool) {
+                    return;
+                }
             } else if tool == ActiveTool::Mirror {
                 self.gesture.underlay_mirror_from = None;
                 self.status_key = if self.picked_underlay_objects().is_some() {

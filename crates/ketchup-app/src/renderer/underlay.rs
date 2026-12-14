@@ -16,7 +16,7 @@ use eframe::egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
 use ketchup_model::document::Transform;
 use ketchup_model::underlay::UnderlayLines;
 use ketchup_model::underlay::style::LineStyle;
-use letters::{CellView, INSTANCE_STRIDE, LetterInstance, Letters};
+use letters::{CellView, INSTANCE_STRIDE, LetterInstance, LetterRun, Letters};
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -445,6 +445,8 @@ pub struct GpuUnderlayRenderer {
     fills_pipeline: wgpu::RenderPipeline,
     lines_pipeline: wgpu::RenderPipeline,
     letters_pipeline: wgpu::RenderPipeline,
+    /// The triangles filling the strokes of bold technical lettering.
+    letter_fills_pipeline: wgpu::RenderPipeline,
     strokes_pipeline: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
@@ -602,6 +604,12 @@ impl GpuUnderlayRenderer {
             "Ketchup underlay letters pipeline",
             ("vs_letter", "fs_letter"),
             wgpu::PrimitiveTopology::LineList,
+            &[point_buffer.clone(), instance_buffer.clone()],
+        );
+        let letter_fills_pipeline = pipeline(
+            "Ketchup underlay letter fills pipeline",
+            ("vs_letter", "fs_letter"),
+            wgpu::PrimitiveTopology::TriangleList,
             &[point_buffer, instance_buffer.clone()],
         );
         let strokes_pipeline = pipeline(
@@ -615,6 +623,7 @@ impl GpuUnderlayRenderer {
             fills_pipeline,
             lines_pipeline,
             letters_pipeline,
+            letter_fills_pipeline,
             strokes_pipeline,
             uniform,
             bind_group,
@@ -847,22 +856,39 @@ impl GpuUnderlayRenderer {
                 }
             }
         }
-        // The cells of letters drawn whole, glyph by glyph.
-        pass.set_pipeline(&self.letters_pipeline);
-        for (draw, placement, uploaded) in drawn() {
-            let Some(outlines) = &uploaded.outlines else {
-                continue;
-            };
-            pass.set_bind_group(1, &uploaded.group, &[]);
-            pass.set_bind_group(2, placement, &[]);
-            pass.set_vertex_buffer(0, outlines.slice(..));
-            let letters = &draw.geometry.letters;
-            for chunk in &uploaded.instances {
-                pass.set_vertex_buffer(1, chunk.buffer.slice(..));
-                for cell in cells_drawn(uploaded, letters, CellView::Whole) {
-                    for run in &letters.runs[cell.runs.clone()] {
-                        if let Some(local) = local_range(&run.instances, chunk.first, chunk.count) {
-                            pass.draw(run.vertices.clone(), local);
+        // The cells of letters drawn whole, glyph by glyph: outlines, then the strokes of
+        // bold lettering filled.
+        let outlined = |run: &LetterRun| run.vertices.clone();
+        let filled = |run: &LetterRun| run.fill.clone();
+        for (pipeline, vertices) in [
+            (
+                &self.letters_pipeline,
+                &outlined as &dyn Fn(&LetterRun) -> Range<u32>,
+            ),
+            (&self.letter_fills_pipeline, &filled),
+        ] {
+            pass.set_pipeline(pipeline);
+            for (draw, placement, uploaded) in drawn() {
+                let Some(outlines) = &uploaded.outlines else {
+                    continue;
+                };
+                pass.set_bind_group(1, &uploaded.group, &[]);
+                pass.set_bind_group(2, placement, &[]);
+                pass.set_vertex_buffer(0, outlines.slice(..));
+                let letters = &draw.geometry.letters;
+                for chunk in &uploaded.instances {
+                    pass.set_vertex_buffer(1, chunk.buffer.slice(..));
+                    for cell in cells_drawn(uploaded, letters, CellView::Whole) {
+                        for run in &letters.runs[cell.runs.clone()] {
+                            let vertices = vertices(run);
+                            if vertices.is_empty() {
+                                continue;
+                            }
+                            if let Some(local) =
+                                local_range(&run.instances, chunk.first, chunk.count)
+                            {
+                                pass.draw(vertices, local);
+                            }
                         }
                     }
                 }
