@@ -43,10 +43,12 @@ from happening:
 --depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2` in a shallow clone). The old crates and their
 build go to `<target>/release-<version>`; `--variants-only` skips the build. The releases
 read at once, as many as there are processors, and each reports in the order of `RELEASES`.
+`--cache-key` prints the key under which CI keeps those builds.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import re
@@ -67,6 +69,9 @@ RELEASES = ("v0.2.0", "v0.3.0", "v0.3.1", "v0.3.2", "v0.3.3", "v0.4.0", "v0.5.0"
 SAVED_CRATES = ("crates/ketchup-model", "crates/ketchup-geometry", "crates/ketchup-tolerance")
 # `ketchup-test-env` is a dev-dependency of the model: the workspace needs its manifest.
 OLD_CRATES = (*SAVED_CRATES, "crates/ketchup-test-env")
+# A release's reader is built once and kept by CI (idea #214): without incremental data
+# and debug information its build is a fraction of the size and builds faster.
+BUILD_ENV = {"CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "0"}
 
 # Variants added since a release to its enums, each checked to keep a document using it
 # out of the formats that release reads.
@@ -416,6 +421,19 @@ def old_workspace(tag: str, target: Path) -> Path:
     return source
 
 
+def cache_key(tags) -> str:
+    """The key of the releases' builds: each tag with the toolchain and the Cargo.lock it
+    builds with, the reader's source and BUILD_ENV. A tag does not change, so a build kept
+    under the key is the one a fresh build would make (idea #214)."""
+    parts = [
+        f"{tag} {git('rev-parse', f'{tag}:rust-toolchain.toml').strip()} {git('rev-parse', f'{tag}:Cargo.lock').strip()}"
+        for tag in tags
+    ]
+    parts.append(hashlib.sha256((ROOT / "scripts" / "release_reader.rs").read_bytes()).hexdigest())
+    parts.append(repr(sorted(BUILD_ENV.items())))
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
+
+
 def write_files(directory: Path) -> int:
     """Keeps every file the model tests save in `directory`. A failing test does not stop the
     reads: the files the others saved are still read (review 2026-11-01 TST-44)."""
@@ -446,6 +464,7 @@ def read_files(tag: str, target: Path, files: Path, resaved: Path) -> tuple[int,
     of its own, so no other build replaces its reader before it runs."""
     source = old_workspace(tag, target)
     env = {key: value for key, value in os.environ.items() if key != "CARGO_TARGET_DIR"}
+    env.update(BUILD_ENV)
     report = [f"Kečup {version(tag)} opens the saved files:\n"]
     resaved.mkdir()
     opened, output = captured(
@@ -467,6 +486,9 @@ def main(arguments: list[str]) -> int:
     # A Windows console (CI's included) writes cp1252, which has no "č" in "Kečup".
     sys.stdout.reconfigure(encoding="utf-8")
     tags = [arguments[arguments.index("--tag") + 1]] if "--tag" in arguments else list(RELEASES)
+    if "--cache-key" in arguments:
+        print(cache_key(tags))
+        return 0
     failed = False
     for tag in tags:
         problems = variant_problems(
