@@ -206,7 +206,7 @@ fn a_board_laid_underside_up_says_about_which_edge_and_marks_its_back_edge() {
     let dxf = top.dxf();
     let text = String::from_utf8(dxf.clone()).expect("ASCII");
     assert!(
-        text.contains("turned over: lay the part underside up"),
+        text.contains("turned over: lay the part underside (as drawn) up"),
         "{text}"
     );
     assert!(

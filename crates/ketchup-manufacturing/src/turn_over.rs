@@ -9,7 +9,7 @@
 use ketchup_model::tolerance::ROUNDING;
 
 /// What a part laid underside up says first.
-pub const UNDERSIDE_UP_NOTE: &str = "turned over: lay the part underside up";
+pub const UNDERSIDE_UP_NOTE: &str = "turned over: lay the part underside (as drawn) up";
 
 /// The edge a setup lays a part by: one of its long edges, along X.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
