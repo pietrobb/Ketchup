@@ -19,6 +19,13 @@ pub const PYTHON: &str = "KETCHUP_PYTHON";
 pub const UPDATE_GOLDEN: &str = "KETCHUP_UPDATE_GOLDEN";
 /// The directory tests write their measurements and inspectable artifacts to.
 pub const REPORT_DIR: &str = "KETCHUP_TEST_REPORT_DIR";
+/// The launcher of veraPDF, the PDF/A validator (`verapdf` or `verapdf.bat`).
+pub const VERAPDF: &str = "KETCHUP_VERAPDF";
+
+/// The configured veraPDF launcher, for tests that must not run without one.
+pub fn verapdf() -> Option<OsString> {
+    std::env::var_os(VERAPDF)
+}
 
 /// The configured Python interpreter, for tests that must not run without one.
 pub fn configured_python() -> Option<OsString> {

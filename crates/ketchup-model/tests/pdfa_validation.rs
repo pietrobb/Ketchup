@@ -1,8 +1,9 @@
 //! Permit WP-1.10: a sheet with every kind of mark the drawing set draws is a PDF/A-2b
 //! file as veraPDF, the reference validator, reads it. veraPDF is a Java program the
-//! crate does not ship, so the test runs only when asked for (`--ignored`) and then
-//! needs `KETCHUP_VERAPDF`, the path of its command line launcher; without it the test
-//! fails rather than passing unchecked.
+//! crate does not ship, so the test runs only when asked for (`--ignored`), as the
+//! Linux CI step that installs veraPDF does, and then needs `KETCHUP_VERAPDF`
+//! (`ketchup_test_env::VERAPDF`), the path of its command line launcher; without it
+//! the test fails rather than passing unchecked.
 
 use std::process::Command;
 use std::sync::Arc;
@@ -68,7 +69,7 @@ fn every_mark() -> Page {
 #[test]
 #[ignore = "needs veraPDF: set KETCHUP_VERAPDF to its launcher and run with --ignored"]
 fn a_sheet_with_every_kind_of_mark_passes_verapdf_as_pdf_a_2b() {
-    let verapdf = std::env::var("KETCHUP_VERAPDF")
+    let verapdf = ketchup_test_env::verapdf()
         .expect("KETCHUP_VERAPDF names the veraPDF launcher (verapdf or verapdf.bat)");
     let pdf = pages_pdf(
         &[&every_mark(), &every_mark()],
@@ -84,7 +85,7 @@ fn a_sheet_with_every_kind_of_mark_passes_verapdf_as_pdf_a_2b() {
     std::fs::write(&path, &pdf).unwrap();
     let mut command = if cfg!(windows) {
         let mut command = Command::new("cmd");
-        command.args(["/C", &verapdf]);
+        command.arg("/C").arg(&verapdf);
         command
     } else {
         Command::new(&verapdf)
