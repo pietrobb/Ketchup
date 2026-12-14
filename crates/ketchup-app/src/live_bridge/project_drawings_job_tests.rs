@@ -33,7 +33,7 @@ fn screwed_window() -> KetchupApp {
 }
 
 fn export(path: &Path) -> Request {
-    Request::ExportDrawings(ExportDrawingsRequest {
+    Request::ExportDrawings(Box::new(ExportDrawingsRequest {
         expected: None,
         path: path.display().to_string(),
         sheet_id: None,
@@ -59,7 +59,8 @@ fn export(path: &Path) -> Request {
         room_table_path: None,
         drawing_register: false,
         pdf_per_sheet: false,
-    })
+        details: Vec::new(),
+    }))
 }
 
 fn exporting(bridge: &LiveBridge) -> bool {
@@ -347,8 +348,8 @@ fn a_waiting_export_keeps_the_clients_stamp_past_the_evaluation_only() {
         let (_, mut bridge) = setup();
         let mut app = screwed_window();
         let mut request = export(&pdf);
-        if let Request::ExportDrawings(ExportDrawingsRequest { expected, .. }) = &mut request {
-            *expected = Some(app.live_bridge_stamp());
+        if let Request::ExportDrawings(export) = &mut request {
+            export.expected = Some(app.live_bridge_stamp());
         }
         evaluating(&mut app);
         let (reply, answers) = mpsc::sync_channel(1);
@@ -399,14 +400,9 @@ fn a_sheet_exported_during_the_exact_evaluation_waits_for_it() {
     wire.call(Request::Status {});
     evaluating(&mut wire.app);
     let mut request = export(&dxf);
-    if let Request::ExportDrawings(ExportDrawingsRequest {
-        sheet_id,
-        title_block,
-        ..
-    }) = &mut request
-    {
-        *sheet_id = Some(id);
-        title_block.clear();
+    if let Request::ExportDrawings(export) = &mut request {
+        export.sheet_id = Some(id);
+        export.title_block.clear();
     }
     wire.send(request, false);
     let mut reader = wire.stream.try_clone().unwrap();

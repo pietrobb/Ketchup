@@ -294,7 +294,14 @@ coding the conventions in.
     The leaf widths are taken from published DIN 824 form A figures, not yet checked against the
     standard's own text or an STN adoption of it; until they are, the folding marks are
     implemented, not verified.
-    Several views per sheet and detail views are open.
+    Detail views are done
+    (`project_drawings/details.rs`, `DrawingSetOptions::details`, MCP `export_drawings`
+    `details`): each crops the longitudinal or cross section to two corners and draws it
+    again at 1:5, 1:10 or 1:20 with its cut build-up and the level marks inside the crop, on
+    a sheet of details per scale after the elevations whose title block and register state
+    that scale; a CAD drawing keeps it on paper alone. Still open: several views at their own
+    scales on one sheet, placed by the user and kept between exports, and a callout of the
+    crop on the section.
 - **WP-1.10 (S). PDF/A.**
   - Write PDF/A-2b with embedded fonts, an output intent and document metadata.
   - Both the set as one file and one file per sheet.

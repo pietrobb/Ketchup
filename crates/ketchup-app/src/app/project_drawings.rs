@@ -15,12 +15,12 @@ use ketchup_application::threads::{
     CosmeticThreadBodyError, CosmeticThreadGraph, ThreadCylinder, cosmetic_thread_graph,
 };
 use ketchup_manufacturing::project_drawings::{
-    CompassSide, CuttingPiece, CuttingSheet, CuttingStock, DrawingOpening, DrawingRegister,
-    DrawingSet, DrawingSetOptions, DrawingSolid, DrawingThread, HatchTable, ModelFloors,
-    NamedHatch, OpeningSchedule, PlanSheet, ProjectDrawingError, ProjectView, Room, RoomNames,
-    SCALES, SITUATION_SCALES, SheetLabel, SheetTitles, ShopDrawings, ShopPosition, ShopSheet,
-    SituationSheet, Storey, UnderlayImage, drawing_set_until, ground_floor, storeys_until,
-    table_ground_floor, table_storeys,
+    CompassSide, CuttingPiece, CuttingSheet, CuttingStock, DetailView, DrawingOpening,
+    DrawingRegister, DrawingSet, DrawingSetOptions, DrawingSolid, DrawingThread, HatchTable,
+    ModelFloors, NamedHatch, OpeningSchedule, PlanSheet, ProjectDrawingError, ProjectView, Room,
+    RoomNames, SCALES, SITUATION_SCALES, SheetLabel, SheetTitles, ShopDrawings, ShopPosition,
+    ShopSheet, SituationSheet, Storey, UnderlayImage, drawing_set_until, ground_floor,
+    storeys_until, table_ground_floor, table_storeys,
 };
 use ketchup_manufacturing::revision_table::RevisionCaptions;
 use ketchup_manufacturing::title_block::{
@@ -203,7 +203,8 @@ pub(crate) fn keep_free_fields_of(settings: &mut SheetSettings, template: &Title
 
 /// What a client asks of the set beyond the settings the document keeps: the
 /// plans alone, a fixed scale 1:N, the numbers and titles of its sheets and
-/// the pens; the standard pen table when absent; and a drawing register.
+/// the pens; the standard pen table when absent; a drawing register; and the
+/// details cropped from the sections, each at its own scale.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SheetRequest {
     pub(crate) plan_only: bool,
@@ -211,6 +212,7 @@ pub(crate) struct SheetRequest {
     pub(crate) scale: Option<u32>,
     pub(crate) labels: Vec<SheetLabel>,
     pub(crate) pens: Option<PenTable>,
+    pub(crate) details: Vec<DetailView>,
 }
 
 /// What the set is written as: one PDF of all sheets, or a PDF, a DXF or a DWG
@@ -2268,6 +2270,7 @@ impl KetchupApp {
                 sheet_titles: SheetTitles {
                     sections: catalog.text("drawings-sheet-sections"),
                     elevations: catalog.text("drawings-sheet-elevations"),
+                    details: catalog.text("drawings-sheet-details"),
                 },
                 view_titles,
                 format: settings.format,
@@ -2321,6 +2324,19 @@ impl KetchupApp {
                     ],
                 }),
                 buildup_caption: catalog.text("drawings-sheet-buildup"),
+                // A detail without a caption of its own is numbered in the sheet language.
+                details: request
+                    .details
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, detail)| DetailView {
+                        title: detail.caption(catalog.format(
+                            "drawings-sheet-detail",
+                            &BTreeMap::from([("number", (index + 1).to_string())]),
+                        )),
+                        ..detail
+                    })
+                    .collect(),
             },
             images,
             info,
@@ -2401,6 +2417,12 @@ impl KetchupApp {
             ProjectDrawingsError::Drawing(ProjectDrawingError::TitleTemplate(error)) => {
                 self.catalog.format(
                     "drawings-title-template-unreadable",
+                    &BTreeMap::from([("reason", error.to_string())]),
+                )
+            }
+            ProjectDrawingsError::Drawing(ProjectDrawingError::Detail(error)) => {
+                self.catalog.format(
+                    "drawings-detail-invalid",
                     &BTreeMap::from([("reason", error.to_string())]),
                 )
             }

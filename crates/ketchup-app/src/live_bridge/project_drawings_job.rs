@@ -21,7 +21,6 @@ use crate::app::project_drawings::ProjectDrawingsError;
 use crate::app::underlay_export::PublishGate;
 use crate::delivery::Deliver;
 use crate::export_bundle::ExportTransactionError;
-use crate::live_bridge::drawings::ExportDrawingsRequest;
 use ketchup_manufacturing::project_drawings::DrawingSet;
 
 type Made = Result<(DrawingSet, Vec<Vec<u8>>), ProjectDrawingsError>;
@@ -42,12 +41,12 @@ pub(super) struct ProjectDrawingsExportJob {
 enum Stage {
     /// Held until the exact evaluation ends, then started as it was sent.
     AwaitingExact {
-        request: Request,
+        request: Box<Request>,
         ui_busy: bool,
         until: Instant,
     },
     Drawing {
-        started: StartedDrawings,
+        started: Box<StartedDrawings>,
         receiver: mpsc::Receiver<Made>,
     },
     /// One drawing sheet, drawn and written on a thread (review 2026-11-06
@@ -80,10 +79,7 @@ impl ProjectDrawingsExportJob {
 
 /// Whether `request` exports the project set, which runs as a job.
 pub(super) fn exports_project_drawings(request: &Request) -> bool {
-    matches!(
-        request,
-        Request::ExportDrawings(ExportDrawingsRequest { sheet_id: None, .. })
-    )
+    matches!(request, Request::ExportDrawings(export) if export.sheet_id.is_none())
 }
 
 /// Whether `request` exports drawings while the exact evaluation runs, so it
@@ -97,10 +93,8 @@ pub(super) fn waits_for_exact(app: &KetchupApp, request: &Request) -> bool {
 /// change since leaves it stale (review 2026-11-04 P3). Called each frame the
 /// export waits, so a change and a publication in one frame stay stale.
 fn carry_past_publication(app: &KetchupApp, request: &mut Request) {
-    if let Request::ExportDrawings(ExportDrawingsRequest {
-        expected: Some(stamp),
-        ..
-    }) = request
+    if let Request::ExportDrawings(export) = request
+        && let Some(stamp) = &mut export.expected
         && let Some((before, after)) = app.exact.published_epochs
         && stamp.mutation_epoch == before
     {
@@ -139,8 +133,8 @@ impl LiveBridge {
         if waits_for_exact(app, &request) {
             // The stamp is checked again when the export starts, past the
             // publication of the solids (`carry_past_publication`).
-            if let Request::ExportDrawings(ExportDrawingsRequest { expected, .. }) = &request
-                && let Err(code) = Self::guard(app, expected)
+            if let Request::ExportDrawings(export) = &request
+                && let Err(code) = Self::guard(app, &export.expected)
             {
                 Self::reply(app, id, &reply, Err(code));
                 return;
@@ -151,7 +145,7 @@ impl LiveBridge {
                     reply,
                     cancelled,
                     stage: Stage::AwaitingExact {
-                        request,
+                        request: Box::new(request),
                         ui_busy,
                         until: Instant::now() + EXACT_WAIT_MOST,
                     },
@@ -224,7 +218,10 @@ impl LiveBridge {
             id,
             reply,
             cancelled,
-            stage: Stage::Drawing { started, receiver },
+            stage: Stage::Drawing {
+                started: Box::new(started),
+                receiver,
+            },
             epoch: self.document_epoch,
         }));
         context.request_repaint_after(Duration::from_millis(10));
@@ -268,7 +265,7 @@ impl LiveBridge {
                         reply,
                         cancelled,
                     };
-                    self.start_project_drawings_export(app, context, queued, request, ui_busy);
+                    self.start_project_drawings_export(app, context, queued, *request, ui_busy);
                     return;
                 }
                 if Instant::now() >= until {
@@ -368,7 +365,7 @@ impl LiveBridge {
             )),
         };
         take_error_details();
-        let result = finish_export(app, started, made).map_err(export_failed);
+        let result = finish_export(app, *started, made).map_err(export_failed);
         Self::reply(app, id, &reply, result);
         context.request_repaint();
     }
