@@ -2197,6 +2197,7 @@ impl KetchupApp {
                     })
                     .collect(),
                 view_places: settings.view_places,
+                view_scales: settings.view_scales,
             },
             images,
             info,

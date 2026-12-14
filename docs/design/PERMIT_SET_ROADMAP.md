@@ -316,8 +316,13 @@ coding the conventions in.
     the sections at its own scale, its caption ends with that scale, the sheet's title block
     and the register state both ("1:50, 1:10"), layout and placing size it at its own scale
     (`DrawnView::paper_scale`), the answer lists it with `own_scale`, and a CAD drawing keeps
-    it on paper alone while the sections stay in model space. Still open: placing views by
-    dragging them in the drawings window.
+    it on paper alone while the sections stay in model space. Plans, sections and elevations
+    take a scale of their own alike (`ViewScale`, `DrawingSetOptions::view_scales`, MCP
+    `export_drawings` `view_scales`, kept in `SheetSettings::view_scales`): the view, named
+    by its `ViewId`, is drawn at one of the standard scales on its sheet of the set's scale,
+    with the same caption, title block, answer and CAD treatment; a detail keeps its own and
+    the site plan its sheet's. Still open: placing views by dragging them in the drawings
+    window.
 - **WP-1.10 (S). PDF/A.**
   - Write PDF/A-2b with embedded fonts, an output intent and document metadata.
   - Both the set as one file and one file per sheet.
