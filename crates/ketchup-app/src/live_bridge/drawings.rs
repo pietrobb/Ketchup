@@ -21,8 +21,8 @@ use crate::app::underlay_export::PublishGate;
 use crate::export_bundle::ExportTransactionError;
 use ketchup_manufacturing::dxf_annotations::MAX_PLAN_SCALE;
 use ketchup_manufacturing::project_drawings::{
-    DetailError, DetailView, DrawingSet, ProjectView, Room, SheetLabel, StoreyTableProblem,
-    ViewPlace,
+    DetailError, DetailView, DrawingSet, ProjectView, Room, SCALES, SheetLabel, StoreyTableProblem,
+    ViewId, ViewPlace, ViewScale,
 };
 use ketchup_manufacturing::revision_table::SheetRevision;
 use ketchup_manufacturing::title_block::{
@@ -144,6 +144,11 @@ pub struct ExportDrawingsRequest {
     /// document in place of its own for every later export; absent keeps the document's.
     #[serde(default)]
     pub view_places: Option<Vec<ViewPlace>>,
+    /// The scales the user gives plans, sections and elevations of their own (permit
+    /// roadmap WP-1.9), kept in the document in place of its own for every later export;
+    /// absent keeps the document's.
+    #[serde(default)]
+    pub view_scales: Option<Vec<ViewScale>>,
 }
 
 /// A detail of the set: a crop of a section drawn again at a scale of its own.
@@ -271,6 +276,7 @@ impl LiveBridge {
             pdf_per_sheet,
             details,
             view_places,
+            view_scales,
         }) = export_of(request)
         else {
             return Err(failure(
@@ -304,10 +310,11 @@ impl LiveBridge {
             || pdf_per_sheet
             || !details.is_empty()
             || view_places.is_some()
+            || view_scales.is_some()
         {
             return Err(failure(
                 "invalid_params",
-                "format, title_block, title_free_fields, title_block_template, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table, rooms, room_table_path, drawing_register, pdf_per_sheet, details, view_places and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
+                "format, title_block, title_free_fields, title_block_template, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table, rooms, room_table_path, drawing_register, pdf_per_sheet, details, view_places, view_scales and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
                 json!({"sheet_id": id}),
             ));
         }
@@ -939,6 +946,30 @@ fn view_place_problem(places: &[ViewPlace]) -> Option<(usize, &'static str)> {
     })
 }
 
+/// The index of the first of `scales` no view can take, and why.
+fn view_scale_problem(scales: &[ViewScale]) -> Option<(usize, &'static str)> {
+    if scales.len() > MOST_VIEW_PLACES {
+        return Some((
+            MOST_VIEW_PLACES,
+            "a document keeps at most 1000 view scales.",
+        ));
+    }
+    scales.iter().enumerate().find_map(|(index, scale)| {
+        if matches!(scale.view, ViewId::Situation | ViewId::Detail { .. }) {
+            Some((index, "a plan, a section or an elevation takes a scale of its own; a detail keeps its own and the site plan its sheet's."))
+        } else if !SCALES.contains(&scale.scale) {
+            Some((index, "scale is one of 10, 20, 25, 50, 75, 100, 200, 250, 500 or 1000."))
+        } else if scales[..index]
+            .iter()
+            .any(|earlier| earlier.view == scale.view)
+        {
+            Some((index, "another scale is given for the same view."))
+        } else {
+            None
+        }
+    })
+}
+
 /// The index of the first of the named `rooms` a plan cannot label, and why.
 fn room_problem(rooms: &[Room]) -> Option<(usize, &'static str)> {
     if rooms.len() > MOST_ROOMS {
@@ -1010,6 +1041,7 @@ pub(super) fn start_export(
         pdf_per_sheet,
         details,
         view_places,
+        view_scales,
     }) = export_of(request)
     else {
         return Err("invalid_request");
@@ -1163,6 +1195,13 @@ pub(super) fn start_export(
             json!({"field": "view_places", "index": index}),
         ));
     }
+    if let Some((index, problem)) = view_scales.as_deref().and_then(view_scale_problem) {
+        return Err(failure(
+            "invalid_params",
+            format!("view_scales[{index}]: {problem}"),
+            json!({"field": "view_scales", "index": index}),
+        ));
+    }
     if app.exact.task.is_some() {
         return Err(failure(
             "drawings_unavailable",
@@ -1285,6 +1324,9 @@ pub(super) fn start_export(
     }
     if let Some(view_places) = view_places {
         settings.view_places = view_places;
+    }
+    if let Some(view_scales) = view_scales {
+        settings.view_scales = view_scales;
     }
     settings.title_block.extend(title_block);
     let replaces_template = title_template.is_some();
@@ -1482,6 +1524,9 @@ pub(super) fn finish_export(
         // The places kept in the document, and the indices of those that place no view.
         "view_places": settings.view_places,
         "view_places_unused": set.view_places_unused,
+        // The scales kept in the document, and the indices of those that scale no view.
+        "view_scales": settings.view_scales,
+        "view_scales_unused": set.view_scales_unused,
         "format_setting": settings.format.map_or("auto", SheetFormat::name),
         "sheet_language": settings.language.map_or("auto", SheetLanguage::code),
         "zero_level_mm": settings.zero_level_mm.map_or(json!("auto"), |height| json!(height)),
@@ -1704,6 +1749,7 @@ mod tests {
                 pdf_per_sheet: false,
                 details: Vec::new(),
                 view_places: None,
+                view_scales: None,
             })),
             false,
         )
@@ -1817,6 +1863,7 @@ mod tests {
                     pdf_per_sheet: false,
                     details: Vec::new(),
                     view_places: None,
+                    view_scales: None,
                 })),
                 false,
             );
@@ -1912,6 +1959,7 @@ mod tests {
                     pdf_per_sheet: false,
                     details: Vec::new(),
                     view_places: None,
+                    view_scales: None,
                 })),
                 false,
             )
@@ -1961,6 +2009,60 @@ mod tests {
         assert!(!texts(&app).iter().any(|text| text == "OU-123/2026"));
     }
 
+    /// Exports the project set as an A1 PDF at 1:50 to `target` with `places` and `scales`.
+    fn export_placed(
+        app: &mut KetchupApp,
+        target: &std::path::Path,
+        view_places: Option<Vec<ViewPlace>>,
+        view_scales: Option<Vec<ViewScale>>,
+    ) -> Result<Value, &'static str> {
+        LiveBridge::export_drawings(
+            app,
+            Request::ExportDrawings(Box::new(ExportDrawingsRequest {
+                expected: None,
+                path: target.display().to_string(),
+                sheet_id: None,
+                format: Some("A1".to_owned()),
+                title_block: BTreeMap::new(),
+                plan_only: false,
+                drawing_scale: Some(50.0),
+                sheet_language: None,
+                replace: true,
+                take_over: false,
+                zero_level_mm: None,
+                storeys: None,
+                zero_altitude_mm: None,
+                north_deg: None,
+                revisions: None,
+                sheet_numbers: Vec::new(),
+                sheet_titles: Vec::new(),
+                sheet_view_titles: Vec::new(),
+                pen_table: None,
+                title_free_fields: BTreeMap::new(),
+                title_block_template: None,
+                rooms: None,
+                room_table_path: None,
+                drawing_register: false,
+                pdf_per_sheet: false,
+                details: Vec::new(),
+                view_places,
+                view_scales,
+            })),
+            false,
+        )
+    }
+
+    /// The sheet of the sections in `answer`.
+    fn sections_of(answer: &Value) -> Value {
+        answer["sheets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|sheet| sheet["shows"]["kind"] == "sections")
+            .cloned()
+            .unwrap_or_else(|| panic!("{answer}"))
+    }
+
     /// Permit roadmap WP-1.9: where the user places a view is kept in the document, so a
     /// later export without it lays the sheet out alike; [] goes back to the rows.
     #[test]
@@ -1970,49 +2072,9 @@ mod tests {
         let mut app = KetchupApp::new();
         crate::drawn_shape::tests::evaluate_exact(&mut app);
         let asked = |app: &mut KetchupApp, places: Option<Vec<ViewPlace>>| {
-            LiveBridge::export_drawings(
-                app,
-                Request::ExportDrawings(Box::new(ExportDrawingsRequest {
-                    expected: None,
-                    path: target.display().to_string(),
-                    sheet_id: None,
-                    format: Some("A1".to_owned()),
-                    title_block: BTreeMap::new(),
-                    plan_only: false,
-                    drawing_scale: Some(50.0),
-                    sheet_language: None,
-                    replace: true,
-                    take_over: false,
-                    zero_level_mm: None,
-                    storeys: None,
-                    zero_altitude_mm: None,
-                    north_deg: None,
-                    revisions: None,
-                    sheet_numbers: Vec::new(),
-                    sheet_titles: Vec::new(),
-                    sheet_view_titles: Vec::new(),
-                    pen_table: None,
-                    title_free_fields: BTreeMap::new(),
-                    title_block_template: None,
-                    rooms: None,
-                    room_table_path: None,
-                    drawing_register: false,
-                    pdf_per_sheet: false,
-                    details: Vec::new(),
-                    view_places: places,
-                })),
-                false,
-            )
+            export_placed(app, &target, places, None)
         };
-        let sections = |answer: &Value| {
-            answer["sheets"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|sheet| sheet["shows"]["kind"] == "sections")
-                .cloned()
-                .unwrap_or_else(|| panic!("{answer}"))
-        };
+        let sections = sections_of;
         let answer = asked(&mut app, None).unwrap();
         let sheet = sections(&answer);
         assert_eq!(sheet["views"][1]["place"]["how"], "rows", "{sheet}");
@@ -2060,6 +2122,54 @@ mod tests {
             "{answer}"
         );
         assert!(app.stored_sheet_settings().unwrap().view_places.is_empty());
+    }
+
+    /// Permit roadmap WP-1.9: a view given a scale of its own is drawn at it on its sheet of
+    /// the set's scale, kept in the document for every later export; a scale no view can
+    /// take is refused and nothing is kept; [] draws every view at the set's scale again.
+    #[test]
+    fn a_view_given_a_scale_of_its_own_keeps_it_in_every_later_export() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("set.pdf");
+        let mut app = KetchupApp::new();
+        crate::drawn_shape::tests::evaluate_exact(&mut app);
+        let cross = |answer: &Value| sections_of(answer)["views"][1].clone();
+        let scale = ViewScale {
+            view: ViewId::CrossSection,
+            scale: 20,
+        };
+        let answer = export_placed(&mut app, &target, None, Some(vec![scale])).unwrap();
+        assert_eq!(cross(&answer)["own_scale"], 20, "{answer}");
+        assert_eq!(answer["view_scales_unused"], json!([]));
+        assert_eq!(
+            answer["view_scales"],
+            json!([{"view": {"kind": "cross_section"}, "scale": 20}])
+        );
+        // A later export that names no scales keeps the document's.
+        let answer = export_placed(&mut app, &target, None, None).unwrap();
+        assert_eq!(cross(&answer)["own_scale"], 20, "{answer}");
+        assert_eq!(app.stored_sheet_settings().unwrap().view_scales, [scale]);
+        // A scale no view can take is refused and nothing is kept.
+        for refused in [
+            vec![ViewScale { scale: 33, ..scale }],
+            vec![ViewScale {
+                view: ViewId::Detail { detail: 0 },
+                ..scale
+            }],
+            vec![ViewScale {
+                view: ViewId::Situation,
+                ..scale
+            }],
+            vec![scale, ViewScale { scale: 50, ..scale }],
+        ] {
+            let answer = export_placed(&mut app, &target, None, Some(refused.clone()));
+            assert_eq!(answer, Err("invalid_params"), "{refused:?}");
+        }
+        assert_eq!(app.stored_sheet_settings().unwrap().view_scales, [scale]);
+        // [] draws the views at the set's scale again.
+        let answer = export_placed(&mut app, &target, None, Some(Vec::new())).unwrap();
+        assert_eq!(cross(&answer)["own_scale"], Value::Null, "{answer}");
+        assert!(app.stored_sheet_settings().unwrap().view_scales.is_empty());
     }
 
     #[test]
@@ -2119,6 +2229,7 @@ mod tests {
             pdf_per_sheet: false,
             details: Vec::new(),
             view_places: None,
+            view_scales: None,
         }));
         // The window asks once the request is answered (VRAT-8b).
         let answered = |app: &mut KetchupApp| {

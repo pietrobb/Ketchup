@@ -61,6 +61,7 @@ fn export(path: &Path) -> Request {
         pdf_per_sheet: false,
         details: Vec::new(),
         view_places: None,
+        view_scales: None,
     }))
 }
 

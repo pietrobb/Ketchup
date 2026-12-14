@@ -4447,3 +4447,109 @@ fn a_placed_view_keeps_its_place_when_the_set_gains_a_sheet_before_it() {
         under.map(f64::from)
     );
 }
+
+/// Permit roadmap WP-1.9: several views at their own scales on one sheet. A plan, a
+/// section or an elevation the caller gives a scale of its own is drawn at it on its sheet,
+/// its caption and the title block (and so the register) state it after the sheet's, a CAD
+/// drawing keeps it on paper alone, and its place holds as any other; a scale of a view the
+/// set does not draw, of a detail (which has its own), off the standard scales or a second
+/// for one view is listed unused and changes nothing.
+#[test]
+fn a_view_given_a_scale_of_its_own_is_drawn_at_it_on_its_sheet() {
+    let house = layered_house();
+    let scale = |view: ViewId, scale: u32| ViewScale { view, scale };
+    let options = DrawingSetOptions {
+        format: Some(SheetFormat::A1),
+        scale: Some(100),
+        view_scales: vec![
+            scale(ViewId::Plan { storey: 0 }, 50),
+            scale(ViewId::CrossSection, 50),
+            scale(ViewId::Front, 200),
+            scale(ViewId::Plan { storey: 9 }, 50),
+            scale(ViewId::CrossSection, 20),
+            scale(ViewId::LongitudinalSection, 33),
+            scale(ViewId::Detail { detail: 0 }, 50),
+        ],
+        view_places: vec![ViewPlace {
+            view: ViewId::Plan { storey: 0 },
+            at_mm: [40, 40],
+        }],
+        ..options(&house, None)
+    };
+    let set = drawing_set(&house, &options).unwrap();
+    assert_eq!(set.view_scales_unused, [3, 4, 5, 6]);
+    assert_eq!(set.scale, 100, "the set keeps its scale");
+
+    let own = |sheet: &SetSheet| {
+        sheet
+            .views
+            .iter()
+            .map(|view| (view.id, view.own_scale))
+            .collect::<Vec<_>>()
+    };
+    let plan = sheet_of(&set, SheetKind::Plan { storey: 0 });
+    assert_eq!(own(plan), [(Some(ViewId::Plan { storey: 0 }), Some(50))]);
+    assert!(
+        plan.views[0].title.ends_with(" (1:50)"),
+        "{}",
+        plan.views[0].title
+    );
+    assert!(
+        texts(&plan.page).contains(&"1:100, 1:50"),
+        "the title block states both scales: {:?}",
+        texts(&plan.page)
+    );
+    assert!(
+        plan.placed.is_empty(),
+        "a CAD drawing keeps the plan on paper"
+    );
+    let place = plan.views[0].place.unwrap();
+    assert_eq!((place.how, place.at_mm), (Placement::Placed, [40.0, 40.0]));
+
+    let sections = sheet_of(&set, SheetKind::Sections);
+    assert_eq!(
+        own(sections),
+        [
+            (Some(ViewId::LongitudinalSection), None),
+            (Some(ViewId::CrossSection), Some(50)),
+        ]
+    );
+    assert_eq!(sections.placed.len(), 1, "the 1:100 section in model space");
+    let elevations = sheet_of(&set, SheetKind::Elevations);
+    let front = elevations
+        .views
+        .iter()
+        .find(|view| view.id == Some(ViewId::Front))
+        .unwrap();
+    assert_eq!(front.own_scale, Some(200));
+    assert!(texts(&elevations.page).contains(&"1:100, 1:200"));
+
+    // Drawn at its own scale: the front, first in its row, takes half the paper at 1:200
+    // it takes at 1:100, so the back beside it lies that much nearer.
+    let plain = drawing_set(
+        &house,
+        &DrawingSetOptions {
+            view_scales: Vec::new(),
+            ..options.clone()
+        },
+    )
+    .unwrap();
+    assert!(plain.view_scales_unused.is_empty());
+    let gap = |set: &DrawingSet| {
+        let sheet = sheet_of(set, SheetKind::Elevations);
+        let at = |id: ViewId| {
+            let view = sheet.views.iter().find(|view| view.id == Some(id)).unwrap();
+            view.place.unwrap().at_mm
+        };
+        let (front, back) = (at(ViewId::Front), at(ViewId::Back));
+        assert_eq!(front[1], back[1], "in one row");
+        back[0] - front[0]
+    };
+    let saved = front.extent_mm[0] / 100.0 - front.extent_mm[0] / 200.0;
+    assert!(
+        (gap(&plain) - gap(&set) - saved).abs() < 0.01,
+        "{} against {} mm",
+        gap(&set),
+        gap(&plain)
+    );
+}
