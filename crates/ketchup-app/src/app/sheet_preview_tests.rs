@@ -111,7 +111,7 @@ fn a_view_dragged_in_the_sheet_preview_is_placed_where_it_is_dropped_and_kept() 
         grab + egui::vec2(moved_mm[0], moved_mm[1]) * per_mm,
     );
 
-    let wanted = [0, 1].map(|axis| laid.at_mm[axis] + f64::from(moved_mm[axis] as f32));
+    let wanted = [0, 1].map(|axis| laid.at_mm[axis] + f64::from(moved_mm[axis]));
     let kept = harness.state().stored_sheet_settings().unwrap().view_places;
     assert_eq!(kept.len(), 1, "one place kept: {kept:?}");
     let ViewPlace { view, at_mm } = kept[0];
