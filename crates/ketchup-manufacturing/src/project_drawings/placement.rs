@@ -1,18 +1,58 @@
 //! Where the views of a sheet lie: in rows, as the set lays them out, or where the user
 //! placed them, which the document keeps between exports (permit roadmap WP-1.9).
 
-use super::{DrawnView, SheetViews, VIEW_PAD_MM, extent};
+use super::{DrawnView, ProjectView, SheetKind, SheetViews, VIEW_PAD_MM, extent};
 use crate::title_block::{SheetFormat, TITLE_BLOCK_MM, drawing_area};
 use serde::{Deserialize, Serialize};
 
-/// Where the user places a view: view `view` (from 0, in the order the sheet lists its
-/// views) of sheet `sheet` of the set (from 1), the top left corner of its room (the
-/// view with its dimensions and title) `at_mm` whole millimetres right of and below the
-/// sheet's top left corner.
+/// A view of the set by what it shows, not by where the set puts it: a place kept by it
+/// holds while sheets come and go before its sheet between exports.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum ViewId {
+    Situation,
+    /// The plan of storey `storey` (0 the lowest).
+    Plan {
+        storey: usize,
+    },
+    LongitudinalSection,
+    CrossSection,
+    Front,
+    Back,
+    Left,
+    Right,
+    /// Detail `detail` (an index into the details, from 0), on a sheet of details or
+    /// beside its section.
+    Detail {
+        detail: usize,
+    },
+}
+
+/// The id of `view` on a sheet of `kind`; none for a view the set does not lay out, a
+/// shop drawing.
+pub(super) fn view_id(kind: SheetKind, view: &DrawnView) -> Option<ViewId> {
+    if let Some(detail) = view.detail {
+        return Some(ViewId::Detail { detail });
+    }
+    Some(match (kind, view.view) {
+        (SheetKind::Situation, _) | (_, ProjectView::Situation) => ViewId::Situation,
+        (SheetKind::Plan { storey }, _) => ViewId::Plan { storey },
+        (_, ProjectView::LongitudinalSection) => ViewId::LongitudinalSection,
+        (_, ProjectView::CrossSection) => ViewId::CrossSection,
+        (_, ProjectView::Front) => ViewId::Front,
+        (_, ProjectView::Back) => ViewId::Back,
+        (_, ProjectView::Left) => ViewId::Left,
+        (_, ProjectView::Right) => ViewId::Right,
+        (_, ProjectView::Plan | ProjectView::Shop) => return None,
+    })
+}
+
+/// Where the user places view `view`: the top left corner of its room (the view with its
+/// dimensions and title) `at_mm` whole millimetres right of and below its sheet's top
+/// left corner.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ViewPlace {
-    pub sheet: usize,
-    pub view: usize,
+    pub view: ViewId,
     pub at_mm: [i32; 2],
 }
 
@@ -140,38 +180,28 @@ pub(super) fn lay_out(
     laid
 }
 
-/// The places `places` asks for the `views` views of sheet `sheet`, by view, in page
+/// The places `places` asks for the views of a sheet with the ids `ids`, by view, in page
 /// millimetres; the first asked for a view counts.
-pub(super) fn asked_places(
-    places: &[ViewPlace],
-    sheet: usize,
-    views: usize,
-) -> Vec<Option<[f64; 2]>> {
-    let mut asked = vec![None; views];
-    for place in places.iter().filter(|place| place.sheet == sheet) {
-        if let Some(slot @ None) = asked.get_mut(place.view) {
-            *slot = Some(place.at_mm.map(f64::from));
-        }
-    }
-    asked
+pub(super) fn asked_places(places: &[ViewPlace], ids: &[Option<ViewId>]) -> Vec<Option<[f64; 2]>> {
+    ids.iter()
+        .map(|id| {
+            let place = places.iter().find(|place| Some(place.view) == *id)?;
+            Some(place.at_mm.map(f64::from))
+        })
+        .collect()
 }
 
-/// The indices of the places of `places` that place no view: of a sheet or a view the
-/// set does not have, of a sheet whose views keep their own layout, or of a view an
-/// earlier place already places. `placed_views(sheet)` is how many views sheet `sheet`
-/// lays out.
-pub(super) fn unused_places(
-    places: &[ViewPlace],
-    placed_views: impl Fn(usize) -> usize,
-) -> Vec<usize> {
+/// The indices of the places of `places` that place no view: of a view the set does not
+/// lay out (in `laid`), or of a view an earlier place already places.
+pub(super) fn unused_places(places: &[ViewPlace], laid: &[ViewId]) -> Vec<usize> {
     places
         .iter()
         .enumerate()
         .filter(|(index, place)| {
-            place.view >= placed_views(place.sheet)
+            !laid.contains(&place.view)
                 || places[..*index]
                     .iter()
-                    .any(|earlier| earlier.sheet == place.sheet && earlier.view == place.view)
+                    .any(|earlier| earlier.view == place.view)
         })
         .map(|(index, _)| index)
         .collect()

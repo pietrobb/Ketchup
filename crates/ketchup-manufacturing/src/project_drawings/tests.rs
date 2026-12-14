@@ -4262,10 +4262,16 @@ fn a_view_lies_where_the_user_places_it_unless_that_runs_off_or_overlaps() {
     assert_eq!((first.how, second.how), (Placement::Rows, Placement::Rows));
     assert_eq!(first.at_mm, [FRAME_LEFT_MM, FRAME_MM]);
     assert!(set.view_places_unused.is_empty());
-    let number = sections.number;
+    assert_eq!(
+        (sections.views[0].id, sections.views[1].id),
+        (
+            Some(ViewId::LongitudinalSection),
+            Some(ViewId::CrossSection)
+        )
+    );
+    let ids = [ViewId::LongitudinalSection, ViewId::CrossSection];
     let place = |view: usize, at_mm: [i32; 2]| ViewPlace {
-        sheet: number,
-        view,
+        view: ids[view],
         at_mm,
     };
     let placed = |places: Vec<ViewPlace>| {
@@ -4330,18 +4336,114 @@ fn a_view_lies_where_the_user_places_it_unless_that_runs_off_or_overlaps() {
         sheet.views
     );
 
-    // A place of a view the sheet does not have, of a sheet the set does not have, or a
-    // second place of a view places nothing, and is named.
+    // A place of a view the set does not draw (a storey it has not, a detail it has not)
+    // or a second place of a view places nothing, and is named.
     let set = placed(vec![
         place(1, under),
-        place(2, under),
         ViewPlace {
-            sheet: 99,
-            ..place(0, under)
+            view: ViewId::Plan { storey: 9 },
+            at_mm: under,
+        },
+        ViewPlace {
+            view: ViewId::Detail { detail: 0 },
+            at_mm: under,
         },
         place(1, [30, 30]),
     ]);
     assert_eq!(set.view_places_unused, [1, 2, 3]);
     let sheet = sheet_of(&set, SheetKind::Sections);
     assert_eq!(laid(&sheet.views[1]).at_mm, under.map(f64::from));
+}
+
+/// Permit roadmap WP-1.9: a place is kept by what its view shows, not by the number of
+/// its sheet, so a sheet the set gains before it (a storey's plan, here) between two
+/// exports leaves every view where the user placed it; a detail beside its section, at
+/// its own scale, is placed alike.
+#[test]
+fn a_placed_view_keeps_its_place_when_the_set_gains_a_sheet_before_it() {
+    let house = layered_house();
+    let mut options = DrawingSetOptions {
+        format: Some(SheetFormat::A1),
+        scale: Some(100),
+        ..options(&house, None)
+    };
+    let laid = |sheet: &SetSheet, id: ViewId| {
+        let view = sheet.views.iter().find(|view| view.id == Some(id)).unwrap();
+        view.place.unwrap()
+    };
+    let eaves = DetailView {
+        section: ProjectView::LongitudinalSection,
+        corners: [[-300.0, 2400.0], [700.0, 3200.0]],
+        scale: 10,
+        title: String::new(),
+        beside_section: true,
+    };
+    let (under, aside) = ([30, 330], [400, 60]);
+    let new = options.plans.len();
+    options.view_places = vec![
+        ViewPlace {
+            view: ViewId::CrossSection,
+            at_mm: under,
+        },
+        ViewPlace {
+            view: ViewId::Plan { storey: new },
+            at_mm: [40, 40],
+        },
+    ];
+    let before = drawing_set(&house, &options).unwrap();
+    assert_eq!(before.view_places_unused, [1], "no such storey yet");
+    let sections = sheet_of(&before, SheetKind::Sections);
+    assert_eq!(laid(sections, ViewId::CrossSection).how, Placement::Placed);
+    assert_eq!(
+        laid(sections, ViewId::CrossSection).at_mm,
+        under.map(f64::from)
+    );
+
+    // A storey more: its plan comes before the sections, whose number grows by one.
+    let upper = PlanSheet {
+        view_title: "Upper floor".to_owned(),
+        sheet_title: "Upper floor".to_owned(),
+        ..options.plans[0].clone()
+    };
+    options.plans.push(upper);
+    let more = drawing_set(&house, &options).unwrap();
+    let sections = sheet_of(&more, SheetKind::Sections);
+    assert_eq!(
+        sections.number,
+        sheet_of(&before, SheetKind::Sections).number + 1
+    );
+    assert!(more.view_places_unused.is_empty());
+    assert_eq!(
+        laid(sections, ViewId::CrossSection).at_mm,
+        under.map(f64::from)
+    );
+    assert_eq!(laid(sections, ViewId::CrossSection).how, Placement::Placed);
+    let plan = sheet_of(&more, SheetKind::Plan { storey: new });
+    assert_eq!(laid(plan, ViewId::Plan { storey: new }).at_mm, [40.0, 40.0]);
+    let lower = sheet_of(&more, SheetKind::Plan { storey: new - 1 });
+    assert_eq!(
+        laid(lower, ViewId::Plan { storey: new - 1 }).how,
+        Placement::Rows
+    );
+
+    // A detail beside the cross section, at its own scale, placed by its number.
+    options.details = vec![eaves];
+    options.view_places.push(ViewPlace {
+        view: ViewId::Detail { detail: 0 },
+        at_mm: aside,
+    });
+    let with_detail = drawing_set(&house, &options).unwrap();
+    assert!(with_detail.view_places_unused.is_empty());
+    let sections = sheet_of(&with_detail, SheetKind::Sections);
+    let beside = laid(sections, ViewId::Detail { detail: 0 });
+    assert_eq!(
+        (beside.how, beside.at_mm),
+        (Placement::Placed, aside.map(f64::from)),
+        "{:?}",
+        sections.views
+    );
+    assert_eq!(
+        laid(sections, ViewId::CrossSection).at_mm,
+        under.map(f64::from)
+    );
 }

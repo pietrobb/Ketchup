@@ -305,8 +305,10 @@ coding the conventions in.
     detail's caption on its sheet is "Detail n" in the sheet language, or "n – caption" with a
     caption of its own (`view_page.rs`, `details::draw_crop`). Placing views is done
     (`project_drawings/placement.rs`, `DrawingSetOptions::view_places`, MCP `export_drawings`
-    `view_places`): the user places a view of a sheet by the corner of its room, the document
-    keeps the places (`SheetSettings::view_places`) so every later export lays the sheet out
+    `view_places`): the user places a view by the corner of its room, the view named by what
+    it shows (`ViewId`: the site plan, a storey's plan, a section, an elevation, a detail),
+    not by its sheet's number, so a sheet gained or lost before it between exports leaves the
+    place to its view; the document keeps the places (`SheetSettings::view_places`) so every later export lays the sheet out
     alike, and a place that runs off the drawing area above the title block band or overlaps
     another view lays that view in its row and says why. Several views at their own scales
     on one sheet are done for details (`DetailView::beside_section`, MCP `export_drawings`

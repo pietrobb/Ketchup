@@ -28,7 +28,9 @@ use super::openings::{
     OpeningSchedule, draw_schedule, opening_boxes, opening_corners, opening_points,
     schedule_format, size_lines,
 };
-use super::placement::{ViewPlace, ViewPlacing, asked_places, lay_out, origin, unused_places};
+use super::placement::{
+    ViewPlace, ViewPlacing, asked_places, lay_out, origin, unused_places, view_id,
+};
 use super::register::{DrawingRegister, draw_register, register_format};
 use super::room_table::{RoomTable, RoomTableCaptions, draw_room_table, room_table_format};
 use super::section_marks::{lettered, section_marks};
@@ -516,6 +518,7 @@ fn view_summaries(
                 ..*placing
             }),
             view: view.view,
+            id: view_id(sheet.kind, view),
             title: title.clone(),
             cut_solids: view.cuts.len(),
             cut_at_mm: view.cut_at_mm,
@@ -843,7 +846,10 @@ pub fn drawing_set_until(
         // the DXF: painted far to near in depth slabs, the membrane of a hall
         // was 755 821 shaded pieces of its mesh on one sheet, 49 MB, and its
         // plan and site plan 15 MB more (Vratimov VRAT-10).
-        let places = asked_places(&options.view_places, number, sheet.views.views.len());
+        let ids = (sheet.views.views.iter())
+            .map(|view| view_id(sheet.kind, view))
+            .collect::<Vec<_>>();
+        let places = asked_places(&options.view_places, &ids);
         let mut page = blank();
         let (painted, laid) = draw_views(
             &mut page,
@@ -991,17 +997,11 @@ pub fn drawing_set_until(
         })?;
         sheets.push(table_sheet(SheetKind::Register, count, title, format, page));
     }
-    let view_places_unused = unused_places(&options.view_places, |number| {
-        sheets
-            .get(number.wrapping_sub(1))
-            .map_or(0, |sheet: &SetSheet| {
-                sheet
-                    .views
-                    .iter()
-                    .filter(|view| view.place.is_some())
-                    .count()
-            })
-    });
+    let laid = (sheets.iter().flat_map(|sheet| &sheet.views))
+        .filter(|view| view.place.is_some())
+        .filter_map(|view| view.id)
+        .collect::<Vec<_>>();
+    let view_places_unused = unused_places(&options.view_places, &laid);
     Ok(DrawingSet {
         sheets,
         scale,
@@ -1484,6 +1484,7 @@ fn section_and_elevation_sheets(
             .pop()
             .ok_or(DetailError::NothingInCrop { detail: index })?;
         let mut view = cropped(section, detail.corners, index)?;
+        view.detail = Some(index);
         let title = detail.caption(format!("Detail {}", index + 1));
         if detail.beside_section {
             // On a sheet at another scale its caption states its own.
@@ -1733,6 +1734,7 @@ fn shop_sheet(
     draw_frame(&mut lines, shop.format, options, values)?;
     let summary = |title: &str, view: &DrawnView| ViewSummary {
         view: ProjectView::Shop,
+        id: None,
         title: title.to_owned(),
         cut_solids: 0,
         cut_at_mm: None,

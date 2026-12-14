@@ -922,9 +922,7 @@ fn view_place_problem(places: &[ViewPlace]) -> Option<(usize, &'static str)> {
         ));
     }
     places.iter().enumerate().find_map(|(index, place)| {
-        if place.sheet == 0 {
-            Some((index, "sheets are numbered from 1."))
-        } else if place
+        if place
             .at_mm
             .iter()
             .any(|value| !(0..=FARTHEST_PLACE_MM).contains(value))
@@ -932,9 +930,9 @@ fn view_place_problem(places: &[ViewPlace]) -> Option<(usize, &'static str)> {
             Some((index, "at_mm is whole millimetres from 0 to 10000 right of and below the sheet's top left corner."))
         } else if places[..index]
             .iter()
-            .any(|earlier| earlier.sheet == place.sheet && earlier.view == place.view)
+            .any(|earlier| earlier.view == place.view)
         {
-            Some((index, "another place places the same view of the same sheet."))
+            Some((index, "another place places the same view."))
         } else {
             None
         }
@@ -1665,6 +1663,7 @@ pub(super) fn export_failed(error: ProjectDrawingsError) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ketchup_manufacturing::project_drawings::ViewId;
     use std::collections::BTreeMap;
 
     /// The project set to `path`, drawn and written here.
@@ -2017,10 +2016,9 @@ mod tests {
         let answer = asked(&mut app, None).unwrap();
         let sheet = sections(&answer);
         assert_eq!(sheet["views"][1]["place"]["how"], "rows", "{sheet}");
-        let number = usize::try_from(sheet["number"].as_u64().unwrap()).unwrap();
+        assert_eq!(sheet["views"][1]["id"], json!({"kind": "cross_section"}));
         let place = ViewPlace {
-            sheet: number,
-            view: 1,
+            view: ViewId::CrossSection,
             at_mm: [30, 300],
         };
         let answer = asked(&mut app, Some(vec![place])).unwrap();
@@ -2037,10 +2035,13 @@ mod tests {
         assert_eq!(app.stored_sheet_settings().unwrap().view_places, [place]);
         assert_eq!(
             answer["view_places"],
-            json!([{"sheet": number, "view": 1, "at_mm": [30, 300]}])
+            json!([{"view": {"kind": "cross_section"}, "at_mm": [30, 300]}])
         );
         // A place the sheets cannot take is refused and nothing is kept.
-        let crooked = ViewPlace { sheet: 0, ..place };
+        let crooked = ViewPlace {
+            at_mm: [-1, 300],
+            ..place
+        };
         assert_eq!(asked(&mut app, Some(vec![crooked])), Err("invalid_params"));
         let twice = vec![
             place,
