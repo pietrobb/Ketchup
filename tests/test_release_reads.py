@@ -3,6 +3,8 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import types
 from pathlib import Path
 
 import pytest
@@ -341,6 +343,37 @@ def test_a_file_the_tests_saved_but_did_not_keep_fails_the_reads(tmp_path, monke
     monkeypatch.setattr(checker.tempfile, "TemporaryDirectory", lambda **kwargs: _Here(tmp_path))
     assert checker.main(["--tag", "v0.3.1", "--files", str(files)]) == 1
     assert "Access is denied. (os error 5)" in capsys.readouterr().out
+
+
+def test_the_releases_read_at_once_and_report_in_their_order(tmp_path, monkeypatch, capsys):
+    # Idea #214: the ten releases read one after another took 22 to 34 minutes of the ubuntu
+    # job, which PR #418 then ran past its 60. Two readers pass the barrier only together.
+    together = threading.Barrier(2, timeout=20)
+
+    def run(command, **kwargs):
+        if "release-reader" in command:
+            together.wait()
+            resaved = Path(command[-1])
+            (resaved / "history").mkdir(parents=True)
+            (resaved / "history" / "saved-108-a.ketchup").write_bytes(b"x")
+            return types.SimpleNamespace(returncode=0, stdout=f"read by {resaved.name}\n".encode())
+        return types.SimpleNamespace(returncode=0, stdout=b"")
+
+    monkeypatch.setattr(checker.subprocess, "run", run)
+    monkeypatch.setattr(checker.os, "cpu_count", lambda: 2)
+    monkeypatch.setattr(checker, "serde_enums", lambda tag: {})
+    monkeypatch.setattr(checker, "extension_problems", lambda tag: [])
+    monkeypatch.setattr(checker, "what_it_reads", lambda tag: ["108", "1", "0"])
+    monkeypatch.setattr(checker, "old_workspace", lambda tag, target: tmp_path)
+    monkeypatch.setattr(checker.tempfile, "TemporaryDirectory", lambda **kwargs: _Here(tmp_path))
+    assert checker.main(["--files", str(tmp_path / "files")]) == 0
+    out = capsys.readouterr().out
+    reports = [
+        (out.index(f"Kečup {checker.version(tag)} opens the saved files"), out.index(f"read by resaved-{checker.version(tag)}"))
+        for tag in checker.RELEASES
+    ]
+    assert all(opens < read for opens, read in reports), out
+    assert reports == sorted(reports), out
 
 
 class _Here:
