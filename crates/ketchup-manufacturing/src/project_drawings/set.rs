@@ -39,7 +39,7 @@ use super::{
     draw_view, draw_view_on_page, extent, finished_floors, format_at_scale, ground_floor, lerp,
     marked_floor_levels, paged_rows, solid_edges, table_ground_floor, view_frames,
 };
-use super::{Point, SolidEdges, StoreyTableError};
+use super::{Point, RoomsOfStorey, SolidEdges, StoreyTableError};
 use crate::revision_table::{RevisionCaptions, SheetRevision, draw_revisions};
 use crate::sheet_cad::sheet_cad;
 use crate::title_block::{
@@ -1211,8 +1211,11 @@ fn plan_sheets(
             &options.openings.openings,
             &boxes,
             &corners,
-            &rooms,
-            !options.rooms.is_empty(),
+            &RoomsOfStorey {
+                rooms: &rooms,
+                project_names_rooms: !options.rooms.is_empty(),
+                floor_mm: plan.storey.floor_mm,
+            },
         );
         drawn.north = north_arrow(&frame, options);
         drawn.scale_bar = Some(options.decimal_separator);

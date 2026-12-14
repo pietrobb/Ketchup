@@ -7,7 +7,8 @@
 //!
 //! Its area and perimeter are those of that face, to the finished inner face of
 //! whatever the plan cuts round it, across a window's or a door's reveal as along
-//! the wall beside it; a column standing in it is a hole. A room
+//! the wall beside it; a column standing in it is a hole, and so is any part of
+//! it with no floor under it, such as an opening in the slab its walls leave open to it. A room
 //! whose point lies in a wall, in a space open to the outside, or in a space
 //! another room names already is named as not measured, never left out unsaid,
 //! and each space the walls close that no room names is named with its area.
@@ -29,6 +30,10 @@ const INSIDE_MM: f64 = 0.1;
 /// view millimetres: a smaller one is a cavity in a wall (not a tolerance: the
 /// floor of the narrowest room, 300 mm by 300 mm).
 const SMALLEST_SPACE_MM2: f64 = 90_000.0;
+/// How far under a storey's floor level its plan finds the floor a room stands
+/// on, millimetres: a sampling depth just into the slab's top (not a
+/// tolerance: a sampling step).
+pub(super) const FLOOR_PROBE_MM: f64 = 1.0;
 /// The height of a room's number on paper; its other lines are as high as a
 /// dimension's text.
 const NUMBER_TEXT_MM: f64 = 3.5;
@@ -144,9 +149,16 @@ pub(super) struct PlanRooms {
 /// The rooms `rooms` (each with its point in view millimetres) in the spaces
 /// the cut `walls` and the plan outlines of `openings` (closed loops, view mm)
 /// close, in their order. With no room named every space is unnamed.
+///
+/// `floor` holds, solid by solid, the outlines of what the storey's floor is
+/// cut from just under its level (see [`FLOOR_PROBE_MM`]): each space counts
+/// only the part with floor under it, so an opening in the slab that a room's
+/// walls do not close off is no part of its area. With
+/// no `floor` the storey's floor is not modelled and each space counts whole.
 pub(super) fn plan_rooms(
     walls: &[Vec<[f64; 2]>],
     openings: &[Vec<[f64; 2]>],
+    floor: &[Vec<Vec<[f64; 2]>>],
     rooms: &[(&Room, [f64; 2])],
 ) -> PlanRooms {
     let mut plan = PlanRooms::default();
@@ -166,8 +178,16 @@ pub(super) fn plan_rooms(
         })
         .collect::<Vec<_>>();
     // Ends and crossings of the cut outlines as close as an underlay's are one point.
-    let spaces = match find_regions(&segments, DEFAULT_JOIN_MM) {
-        Ok(spaces) => spaces,
+    let searched = find_regions(&segments, DEFAULT_JOIN_MM).and_then(|spaces| {
+        let spaces = spaces
+            .into_iter()
+            .filter(|region| inner_point(region).is_some_and(|point| !in_material(point)))
+            .collect::<Vec<_>>();
+        let floored = floored_areas(&spaces, &segments, &in_material, floor)?;
+        Ok((spaces, floored))
+    });
+    let (spaces, floored) = match searched {
+        Ok(searched) => searched,
         Err(error) => {
             plan.not_measured = rooms
                 .iter()
@@ -179,10 +199,6 @@ pub(super) fn plan_rooms(
             return plan;
         }
     };
-    let spaces = spaces
-        .into_iter()
-        .filter(|region| inner_point(region).is_some_and(|point| !in_material(point)))
-        .collect::<Vec<_>>();
     let mut named_by: Vec<Option<&str>> = vec![None; spaces.len()];
     for (room, at) in rooms {
         let number = room.number.clone();
@@ -202,32 +218,74 @@ pub(super) fn plan_rooms(
             continue;
         }
         named_by[index] = Some(&room.number);
-        let space = &spaces[index];
         plan.measured.push(MeasuredRoom {
             number,
             name: room.name.clone(),
             floor_finish: room.floor_finish.clone(),
             clear_height_mm: room.clear_height_mm,
             fields: room.fields.clone(),
-            area_m2: square_metres(space.area_mm2),
-            area_mm2: space.area_mm2,
-            perimeter_m: metres(perimeter(space)),
+            area_m2: square_metres(floored[index]),
+            area_mm2: floored[index],
+            perimeter_m: metres(perimeter(&spaces[index])),
             at: *at,
         });
     }
     plan.unnamed = spaces
         .iter()
+        .zip(&floored)
         .zip(&named_by)
-        .filter(|(space, named)| named.is_none() && space.area_mm2 >= SMALLEST_SPACE_MM2)
-        .filter_map(|(space, _)| {
+        .filter(|((_, area), named)| named.is_none() && **area >= SMALLEST_SPACE_MM2)
+        .filter_map(|((space, area), _)| {
             inner_point(space).map(|at| UnnamedSpace {
                 at: at.map(|value| (value * 10.0).round() / 10.0),
-                area_m2: square_metres(space.area_mm2),
-                area_mm2: space.area_mm2,
+                area_m2: square_metres(*area),
+                area_mm2: *area,
             })
         })
         .collect();
     plan
+}
+
+/// The area of each of `spaces` (found from the cut outlines `segments`) with
+/// floor under it: the faces of those outlines and the `floor`'s together that
+/// lie in it, out of material and in some solid of the floor. Each space's
+/// whole area when no floor is modelled.
+fn floored_areas(
+    spaces: &[Region],
+    segments: &[[[f64; 2]; 2]],
+    in_material: &dyn Fn([f64; 2]) -> bool,
+    floor: &[Vec<Vec<[f64; 2]>>],
+) -> Result<Vec<f64>, RegionError> {
+    if floor.is_empty() {
+        return Ok(spaces.iter().map(|space| space.area_mm2).collect());
+    }
+    // In a solid's material where an odd number of its loops hold the point:
+    // a hole cut through a slab is a loop inside its outline.
+    let on_floor = |point: [f64; 2]| {
+        floor
+            .iter()
+            .any(|loops| loops.iter().filter(|points| inside(points, point)).count() % 2 == 1)
+    };
+    let mut pieces = segments.to_vec();
+    pieces.extend(floor.iter().flatten().flat_map(|points| {
+        points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .map(|(a, b)| [*a, *b])
+    }));
+    let mut areas = vec![0.0; spaces.len()];
+    for piece in find_regions(&pieces, DEFAULT_JOIN_MM)? {
+        let Some(point) = inner_point(&piece).filter(|point| !in_material(*point)) else {
+            continue;
+        };
+        if !on_floor(point) {
+            continue;
+        }
+        if let Some(index) = spaces.iter().position(|space| space.contains(point)) {
+            areas[index] += piece.area_mm2;
+        }
+    }
+    Ok(areas)
 }
 
 /// What `opening` (a window's or a door's plan outline) closes of the room: the
@@ -433,6 +491,7 @@ mod tests {
         let plan = plan_rooms(
             &walls,
             &openings,
+            &[],
             &[(&living, [1000.0, 1000.0]), (&kitchen, [4500.0, 2000.0])],
         );
         let measured = plan
@@ -463,7 +522,7 @@ mod tests {
         walls.push(rect([2000.0, 0.0], [6000.0, 300.0]));
         openings.push(rect([1000.0, 100.0], [2000.0, 200.0]));
         let living = room("1.01", "Living room");
-        let plan = plan_rooms(&walls, &openings, &[(&living, [1500.0, 1000.0])]);
+        let plan = plan_rooms(&walls, &openings, &[], &[(&living, [1500.0, 1000.0])]);
         assert_eq!(
             (plan.measured[0].area_m2, plan.measured[0].perimeter_m),
             (10.2, 12.8),
@@ -479,6 +538,7 @@ mod tests {
         let plan = plan_rooms(
             &turn(&walls),
             &turn(&openings),
+            &[],
             &[(&living, turned([1500.0, 1000.0], angle))],
         );
         assert_eq!(
@@ -498,9 +558,40 @@ mod tests {
         let (mut walls, openings) = house();
         walls.push(rect([1000.0, 1000.0], [1300.0, 1300.0]));
         let living = room("1.01", "Living room");
-        let plan = plan_rooms(&walls, &openings, &[(&living, [600.0, 600.0])]);
+        let plan = plan_rooms(&walls, &openings, &[], &[(&living, [600.0, 600.0])]);
         assert_eq!(plan.measured[0].area_m2, 10.11, "{plan:?}");
         assert_eq!(plan.measured[0].perimeter_m, 14.0, "{plan:?}");
+    }
+
+    /// The tiny house's loft counted the opening in its floor as floor: the railings
+    /// fence it on three sides and leave the fourth open to the loft, so the
+    /// opening was part of the loft's space (capability review run 1645). A room
+    /// counts only the floor under it.
+    #[test]
+    fn an_opening_in_the_slab_open_to_the_room_is_no_part_of_its_floor() {
+        let (mut walls, openings) = house();
+        // Railings 40 mm thick round a 1000 by 800 opening, its east side open.
+        walls.push(rect([1000.0, 960.0], [2000.0, 1000.0]));
+        walls.push(rect([1000.0, 1800.0], [2000.0, 1840.0]));
+        walls.push(rect([960.0, 960.0], [1000.0, 1840.0]));
+        let slab = vec![
+            rect([0.0, 0.0], [6000.0, 4000.0]),
+            rect([1000.0, 1000.0], [2000.0, 1800.0]),
+        ];
+        let (living, kitchen) = (room("1.01", "Living room"), room("1.02", "Kitchen"));
+        let named = [(&living, [600.0, 600.0]), (&kitchen, [4500.0, 2000.0])];
+        let areas = |floor: &[Loops]| {
+            let plan = plan_rooms(&walls, &openings, floor, &named);
+            assert!(plan.not_measured.is_empty(), "{plan:?}");
+            plan.measured
+                .iter()
+                .map(|room| room.area_m2)
+                .collect::<Vec<_>>()
+        };
+        // 10.20 m² less the railings' 0.12 m² and the opening's 0.80 m².
+        assert_eq!(areas(&[slab]), [9.28, 7.82]);
+        // A storey whose floor is not modelled counts its spaces whole.
+        assert_eq!(areas(&[]), [10.08, 7.82]);
     }
 
     #[test]
@@ -519,7 +610,7 @@ mod tests {
             [2000.0, 3000.0],
         ];
         let named = rooms.iter().zip(at).collect::<Vec<_>>();
-        let plan = plan_rooms(&walls, &openings, &named);
+        let plan = plan_rooms(&walls, &openings, &[], &named);
         assert_eq!(plan.measured.len(), 1);
         assert_eq!(
             plan.not_measured,
@@ -547,11 +638,11 @@ mod tests {
     #[test]
     fn a_plan_with_no_room_named_reads_every_space_unnamed() {
         let (walls, openings) = house();
-        let plan = plan_rooms(&walls, &openings, &[]);
+        let plan = plan_rooms(&walls, &openings, &[], &[]);
         assert!(plan.measured.is_empty() && plan.not_measured.is_empty());
         assert_eq!(plan.unnamed.len(), 2, "{plan:?}");
         let named = room("1.01", "Living room");
-        let living = plan_rooms(&walls, &openings, &[(&named, [1000.0, 1000.0])]);
+        let living = plan_rooms(&walls, &openings, &[], &[(&named, [1000.0, 1000.0])]);
         let enclosed = |plan: &PlanRooms| {
             plan.measured.iter().map(|room| room.area_mm2).sum::<f64>()
                 + plan.unnamed.iter().map(|space| space.area_mm2).sum::<f64>()
@@ -566,7 +657,7 @@ mod tests {
         walls.push(rect([0.0, 300.0], [300.0, 1500.0]));
         walls.push(rect([0.0, 2400.0], [300.0, 3700.0]));
         let living = room("1.01", "Living room");
-        let plan = plan_rooms(&walls, &openings, &[(&living, [1000.0, 1000.0])]);
+        let plan = plan_rooms(&walls, &openings, &[], &[(&living, [1000.0, 1000.0])]);
         assert_eq!(
             plan.not_measured,
             [NotMeasured::NotEnclosed {
@@ -601,7 +692,7 @@ mod tests {
             x * angle.sin() + y * angle.cos(),
         ];
         let kitchen = room("1.02", "Kitchen");
-        let plan = plan_rooms(&turn(&walls), &turn(&openings), &[(&kitchen, at)]);
+        let plan = plan_rooms(&turn(&walls), &turn(&openings), &[], &[(&kitchen, at)]);
         assert_eq!(
             (plan.measured[0].area_m2, plan.measured[0].perimeter_m),
             (7.82, 11.4)

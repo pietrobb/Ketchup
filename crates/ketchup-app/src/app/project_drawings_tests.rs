@@ -3005,6 +3005,18 @@ fn large_house_the_tiny_house_rooms_are_labelled_and_tabled() {
         ground.area_m2 <= 20.88 && ground.area_m2 > 20.0,
         "{ground:?}"
     );
+    // The loft's floor inside the same walls has two openings in it, no part of its floor
+    // (capability review run 1645 found them counted): the stairs', (14 - 1) x 230 by
+    // 800 + 2 x 50 mm, open to the loft past its railings on the east, and the flue's,
+    // 250 + 2 x 50 mm square, less the flue's 250 mm round, which stands in the room. Less
+    // than that, too, what stands on the floor: the railings, the flue.
+    let loft = measured[1];
+    let stairs = 2.99 * 0.90;
+    let flue = 0.35 * 0.35 - std::f64::consts::PI * 0.125 * 0.125;
+    assert!(
+        loft.area_m2 <= 20.88 - stairs - flue && loft.area_m2 > 20.88 - stairs - flue - 0.6,
+        "{loft:?}"
+    );
     let written = texts(&set);
     let area = |area_m2: f64| format!("{area_m2:.2} m²").replace('.', ",");
     for room in &measured {
