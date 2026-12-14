@@ -225,13 +225,18 @@ jobs:
           cargo test --locked $CRATES --features ketchup-model/saved-files --no-fail-fast
       # Sheet PDFs are PDF/A-2b as veraPDF, the reference validator, reads them
       # (permit WP-1.10). veraPDF is a Java program, installed headless from its
-      # pinned release; the test reuses the binaries of the tests step.
-      - name: sheet PDFs pass veraPDF
+      # pinned release; the test reuses the binaries of the tests step. A signed
+      # copy, signed as a KEP is (an incremental update) by pyHanko from its pinned
+      # requirements, must keep its signature whole and still pass.
+      - name: sheet PDFs pass veraPDF, also when signed
         if: ${{ !cancelled() && (runner.os == 'Linux') }}
         env:
           VERAPDF_SHA256: 04415ef3f149526a3048b9889723e81320ddf013bd891bcc7f0f297f3eadcc23
           KETCHUP_VERAPDF: ${{ runner.temp }}/verapdf/verapdf
+          KETCHUP_PYTHON: ${{ runner.temp }}/pdfsign/bin/python
         run: |
+          python3 -m venv "$RUNNER_TEMP/pdfsign"
+          "$KETCHUP_PYTHON" -m pip install --quiet --require-hashes -r tests/requirements-pdf-sign.txt
           curl --fail --silent --show-error --location --output "$RUNNER_TEMP/verapdf.zip" \
             https://software.verapdf.org/releases/1.30/verapdf-greenfield-1.30.4-installer.zip
           echo "$VERAPDF_SHA256  $RUNNER_TEMP/verapdf.zip" | sha256sum --check --strict

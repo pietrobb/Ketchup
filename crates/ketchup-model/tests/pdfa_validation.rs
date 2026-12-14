@@ -3,8 +3,10 @@
 //! crate does not ship, so the test runs only when asked for (`--ignored`), as the
 //! Linux CI step that installs veraPDF does, and then needs `KETCHUP_VERAPDF`
 //! (`ketchup_test_env::VERAPDF`), the path of its command line launcher; without it
-//! the test fails rather than passing unchecked.
+//! the test fails rather than passing unchecked. A second test signs the file the way
+//! a KEP is added and checks that both the signature and the conformance hold.
 
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
@@ -66,11 +68,8 @@ fn every_mark() -> Page {
     page
 }
 
-#[test]
-#[ignore = "needs veraPDF: set KETCHUP_VERAPDF to its launcher and run with --ignored"]
-fn a_sheet_with_every_kind_of_mark_passes_verapdf_as_pdf_a_2b() {
-    let verapdf = ketchup_test_env::verapdf()
-        .expect("KETCHUP_VERAPDF names the veraPDF launcher (verapdf or verapdf.bat)");
+/// Two sheets with every mark, written as one PDF under a directory of this test.
+fn written_set(test: &str) -> PathBuf {
     let pdf = pages_pdf(
         &[&every_mark(), &every_mark()],
         &PdfInfo {
@@ -79,10 +78,17 @@ fn a_sheet_with_every_kind_of_mark_passes_verapdf_as_pdf_a_2b() {
             subject: "Stavebné povolenie".to_owned(),
         },
     );
-    let dir = std::env::temp_dir().join(format!("ketchup-pdfa-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ketchup-pdfa-{}-{test}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("every_mark.pdf");
     std::fs::write(&path, &pdf).unwrap();
+    path
+}
+
+/// Asserts veraPDF reads the file at `path` as PDF/A-2b.
+fn assert_verapdf_passes(path: &Path) {
+    let verapdf = ketchup_test_env::verapdf()
+        .expect("KETCHUP_VERAPDF names the veraPDF launcher (verapdf or verapdf.bat)");
     let mut command = if cfg!(windows) {
         let mut command = Command::new("cmd");
         command.arg("/C").arg(&verapdf);
@@ -92,7 +98,7 @@ fn a_sheet_with_every_kind_of_mark_passes_verapdf_as_pdf_a_2b() {
     };
     let output = command
         .args(["--flavour", "2b", "--format", "text"])
-        .arg(&path)
+        .arg(path)
         .output()
         .expect("veraPDF runs");
     let report = String::from_utf8_lossy(&output.stdout);
@@ -102,4 +108,35 @@ fn a_sheet_with_every_kind_of_mark_passes_verapdf_as_pdf_a_2b() {
         path.display(),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+#[ignore = "needs veraPDF: set KETCHUP_VERAPDF to its launcher and run with --ignored"]
+fn a_sheet_with_every_kind_of_mark_passes_verapdf_as_pdf_a_2b() {
+    assert_verapdf_passes(&written_set("unsigned"));
+}
+
+/// A KEP is added to the set as an incremental update. Signed so by
+/// `scripts/pdf_signature_check.py` (pyHanko, with KETCHUP_PYTHON), the signature
+/// covers the whole file with nothing changed, and the signed file is still PDF/A-2b.
+#[test]
+#[ignore = "needs veraPDF and pyHanko: set KETCHUP_VERAPDF and KETCHUP_PYTHON and run with --ignored"]
+fn a_signed_sheet_keeps_its_signature_whole_and_still_passes_verapdf() {
+    let unsigned = written_set("signed");
+    let signed = unsigned.with_file_name("every_mark_signed.pdf");
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/pdf_signature_check.py");
+    let output = Command::new(ketchup_test_env::python())
+        .arg(&script)
+        .arg(&unsigned)
+        .arg(&signed)
+        .output()
+        .expect("Python runs the signing check");
+    assert!(
+        output.status.success(),
+        "the signature of {} does not hold:\n{}\n{}",
+        signed.display(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_verapdf_passes(&signed);
 }
