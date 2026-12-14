@@ -376,6 +376,62 @@ def test_the_releases_read_at_once_and_report_in_their_order(tmp_path, monkeypat
     assert reports == sorted(reports), out
 
 
+def test_the_release_builds_are_kept_by_their_tag_toolchain_and_lock_file(monkeypatch):
+    # Idea #214: a tag does not change, so CI keeps its reader's build; a key naming
+    # anything less would restore a build of other dependencies or another rustc.
+    blobs = {
+        f"{tag}:{name}": f"{tag} {name}"
+        for tag in checker.RELEASES
+        for name in ("rust-toolchain.toml", "Cargo.lock")
+    }
+    monkeypatch.setattr(checker, "git", lambda *args, binary=False: blobs[args[-1]] + "\n")
+    key = checker.cache_key(checker.RELEASES)
+    assert re.fullmatch(r"[0-9a-f]{64}", key)
+    assert checker.cache_key(checker.RELEASES) == key
+    assert checker.cache_key(checker.RELEASES[:-1]) != key
+    for changed in ("v0.2.0:Cargo.lock", "v0.6.2:rust-toolchain.toml"):
+        kept = blobs[changed]
+        blobs[changed] = "another"
+        assert checker.cache_key(checker.RELEASES) != key, changed
+        blobs[changed] = kept
+    # The settings of the build are part of what is kept.
+    monkeypatch.setitem(checker.BUILD_ENV, "CARGO_INCREMENTAL", "1")
+    assert checker.cache_key(checker.RELEASES) != key
+
+
+def test_a_release_builds_with_the_settings_its_kept_build_has(tmp_path, monkeypatch):
+    seen = {}
+
+    def run(command, **kwargs):
+        if "release-reader" in command:
+            seen.update(kwargs["env"])
+        return types.SimpleNamespace(returncode=0, stdout=b"")
+
+    monkeypatch.setattr(checker.subprocess, "run", run)
+    monkeypatch.setattr(checker, "what_it_reads", lambda tag: ["108", "1", "0"])
+    monkeypatch.setattr(checker, "old_workspace", lambda tag, target: tmp_path)
+    checker.read_files("v0.3.1", tmp_path, tmp_path, tmp_path / "resaved")
+    assert checker.BUILD_ENV and all(seen[name] == value for name, value in checker.BUILD_ENV.items())
+
+
+def test_every_job_reading_the_releases_restores_and_keeps_their_builds():
+    # Idea #214: each job that reads the releases restores their builds before and keeps
+    # them after, even when a read fails, under the key the script names.
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    jobs = [job for job in re.split(r"\n  (?=[\w-]+:\n)", ci) if "scripts/release_reads.py --files" in job]
+    assert len(jobs) == 3
+    pinned = "actions/cache/{}@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+    for job in jobs:
+        order = [job.index("release_reads.py --cache-key")]
+        for step in (pinned.format("restore"), "release_reads.py --files", pinned.format("save")):
+            order.append(job.index(step, order[-1]))
+        assert "path: target/release-*" in job[order[1]:order[2]], job[:80]
+        assert job.count("path: target/release-*") == 2, job[:80]
+        save = job[order[3]:]
+        assert "!cancelled()" in job[job.rindex("- name:", 0, order[3]):order[3]], job[:80]
+        assert "key: ${{ steps.release-builds.outputs.cache-primary-key }}" in save, job[:80]
+
+
 class _Here:
     def __init__(self, path):
         self.path = path
