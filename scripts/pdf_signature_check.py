@@ -1,19 +1,29 @@
 """Sign a PDF the way a qualified electronic signature (KEP) is added, and check it.
 
 Usage: pdf_signature_check.py <unsigned.pdf> <signed.pdf>
+       pdf_signature_check.py --verify <exported.pdf> <signed.pdf> [<trusted root> ...]
 
 A permit set is signed by appending a PAdES signature as an incremental update
-(permit WP-1.10). This signs <unsigned.pdf> that way with pyHanko into <signed.pdf>,
-then validates the signature: it must be intact, trusted, cover the whole file
-and find no change to the signed revision. The key and its certificate are made
-for this run alone, so the check needs no signing card and holds no secret.
-Exits 1 and prints the validation status when the signature does not hold.
+(permit WP-1.10). The first form signs <unsigned.pdf> that way with pyHanko into
+<signed.pdf>, then checks it. The key and its certificate are made for this run
+alone, so the check needs no signing card and holds no secret.
+
+The second form checks a set signed outside Kecup, with a real KEP card in the
+signer's own program: <signed.pdf> must begin with every byte of <exported.pdf>,
+the set as Kecup wrote it, so the signing only appended; it must hold one
+signature, intact, covering the whole file, with nothing changed after it. Trusted
+root certificates (PEM or DER) make the check also require a trusted signer;
+without them trust is reported as not checked. Then run veraPDF on <signed.pdf>
+(`verapdf --flavour 2b <signed.pdf>`) to see it is still PDF/A-2b.
+
+Exits 1 and prints why when the signature does not hold.
 """
 
 import datetime
+import logging
 import sys
 
-from asn1crypto import keys, x509
+from asn1crypto import keys, pem, x509
 from cryptography import x509 as cx509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -68,7 +78,55 @@ def signing_identity():
     return cert, private
 
 
-def main(unsigned, signed):
+def load_certificate(path):
+    with open(path, "rb") as source:
+        data = source.read()
+    if pem.detect(data):
+        _, _, data = pem.unarmor(data)
+    return x509.Certificate.load(data)
+
+
+def verify(exported, signed, trust_roots):
+    """Prints what holds of the signature on <signed>; returns 0 when all of it does."""
+    with open(exported, "rb") as source:
+        export = source.read()
+    with open(signed, "rb") as source:
+        signed_bytes = source.read()
+    if not signed_bytes.startswith(export):
+        print(
+            f"{signed}: does not begin with {exported}; the signing rewrote the export"
+        )
+        return 1
+    print(
+        f"export unchanged: {signed} begins with all {len(export)} bytes of {exported}"
+    )
+    if not trust_roots:
+        # Without roots the signer cannot be trusted; pyHanko logs that at length.
+        logging.getLogger("pyhanko").setLevel(logging.CRITICAL)
+    with open(signed, "rb") as source:
+        signatures = PdfFileReader(source).embedded_signatures
+        if len(signatures) != 1:
+            print(f"{signed}: {len(signatures)} signatures instead of 1")
+            return 1
+        status = validate_pdf_signature(
+            signatures[0], ValidationContext(trust_roots=trust_roots or None)
+        )
+    holds = (
+        status.intact
+        and status.valid
+        and (status.trusted or not trust_roots)
+        and status.coverage == SignatureCoverageLevel.ENTIRE_FILE
+        and status.modification_level == ModificationLevel.NONE
+    )
+    trusted = status.trusted if trust_roots else "not checked"
+    print(
+        f"intact={status.intact} valid={status.valid} trusted={trusted} "
+        f"coverage={status.coverage.name} modifications={status.modification_level.name}"
+    )
+    return 0 if holds else 1
+
+
+def sign(unsigned, signed):
     cert, private = signing_identity()
     signer = signers.SimpleSigner(
         signing_cert=cert,
@@ -82,29 +140,14 @@ def main(unsigned, signed):
         signers.sign_pdf(
             IncrementalPdfFileWriter(source), metadata, signer=signer, output=target
         )
-    with open(signed, "rb") as source:
-        signatures = PdfFileReader(source).embedded_signatures
-        if len(signatures) != 1:
-            print(f"{signed}: {len(signatures)} signatures instead of 1")
-            return 1
-        status = validate_pdf_signature(
-            signatures[0], ValidationContext(trust_roots=[cert])
-        )
-    holds = (
-        status.intact
-        and status.valid
-        and status.trusted
-        and status.coverage == SignatureCoverageLevel.ENTIRE_FILE
-        and status.modification_level == ModificationLevel.NONE
-    )
-    print(
-        f"intact={status.intact} valid={status.valid} trusted={status.trusted} "
-        f"coverage={status.coverage.name} modifications={status.modification_level.name}"
-    )
-    return 0 if holds else 1
+    return verify(unsigned, signed, [cert])
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    arguments = sys.argv[1:]
+    if len(arguments) >= 3 and arguments[0] == "--verify":
+        roots = [load_certificate(path) for path in arguments[3:]]
+        sys.exit(verify(arguments[1], arguments[2], roots))
+    if len(arguments) != 2:
         sys.exit(__doc__)
-    sys.exit(main(sys.argv[1], sys.argv[2]))
+    sys.exit(sign(arguments[0], arguments[1]))
