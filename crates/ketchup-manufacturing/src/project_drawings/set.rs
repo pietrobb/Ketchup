@@ -1517,6 +1517,7 @@ fn draw_frame(
         free_values: &options.title_free_values,
     };
     draw_frame_and_title_block(page, format, template, text)?;
+    super::folding::draw_folding_marks(page);
     let footprint = template.footprint_width_mm();
     let revisions = draw_revisions(
         page,

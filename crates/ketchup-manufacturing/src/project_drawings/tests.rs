@@ -1303,6 +1303,18 @@ fn the_set_has_a_plan_a_sections_and_an_elevations_sheet_each_numbered_and_title
                     sheet.number
                 );
             }
+            // Folding to A4: the filing strip and the front panel ticked at the top.
+            for x in [210.0, 230.0] {
+                assert!(
+                    page.marks.contains(&Mark::Line {
+                        points: vec![[x, 0.0], [x, 5.0]],
+                        closed: false,
+                        stroke: Stroke::solid(0.25),
+                    }),
+                    "fold at {x} on sheet {}",
+                    sheet.number
+                );
+            }
         }
     }
     let pdf = set.pdf(&PdfInfo::default());
@@ -3867,8 +3879,15 @@ fn marks_in_the_title_block_corner(page: &Page) -> Vec<String> {
         (FRAME_LEFT_MM - 1e-6..=right + 1e-6).contains(&x)
             && (FRAME_MM - 1e-6..=bottom + 1e-6).contains(&y)
     };
+    // The folding marks belong on the sheet's edge, outside the frame.
+    let mut folds = Page {
+        size_mm: page.size_mm,
+        marks: Vec::new(),
+    };
+    super::folding::draw_folding_marks(&mut folds);
     page.marks
         .iter()
+        .filter(|mark| !folds.marks.contains(mark))
         .filter_map(|mark| {
             let points = match mark {
                 Mark::Fill { loops, .. } => loops.concat(),
