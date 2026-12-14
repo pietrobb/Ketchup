@@ -1414,7 +1414,13 @@ fn section_and_elevation_sheets(
     for (kind, views, per_row, title) in [
         (
             SheetKind::Sections,
-            drawn(&[ProjectView::LongitudinalSection, ProjectView::CrossSection]),
+            drawn(&[ProjectView::LongitudinalSection, ProjectView::CrossSection])
+                .into_iter()
+                .map(|(mut section, title)| {
+                    section.detail_crops = detail_crops(&options.details, section.view);
+                    (section, title)
+                })
+                .collect(),
             2,
             named(&options.sheet_titles.sections, "Sections"),
         ),
@@ -1469,6 +1475,17 @@ fn section_and_elevation_sheets(
         })
         .collect();
     Ok((sheets, details))
+}
+
+/// The crops the `details` take of `section`, each with its number, from 1 in the order
+/// given: what the section frames and marks so a reader finds each detail.
+fn detail_crops(details: &[DetailView], section: ProjectView) -> Vec<([[f64; 2]; 2], String)> {
+    details
+        .iter()
+        .enumerate()
+        .filter(|(_, detail)| detail.section == section)
+        .map(|(index, detail)| (detail.corners, (index + 1).to_string()))
+        .collect()
 }
 
 /// Adds the sheets at a scale of their own to `planned` with their formats and scales:

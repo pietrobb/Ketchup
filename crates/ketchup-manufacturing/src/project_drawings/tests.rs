@@ -4104,6 +4104,64 @@ fn a_detail_crops_a_section_at_a_scale_of_its_own_on_a_sheet_after_the_elevation
     }
 }
 
+/// Permit roadmap WP-1.9: the section a detail is taken from frames its crop with a
+/// dash-dot line and marks it with the detail's number, so a reader finds the detail;
+/// a crop reaching past the section is framed where it lies on it.
+#[test]
+fn a_section_frames_and_numbers_the_crop_of_each_of_its_details() {
+    let house = layered_house();
+    let detail = |section, corners| DetailView {
+        section,
+        corners,
+        scale: 10,
+        title: String::new(),
+    };
+    let plain = options(&house, None);
+    let options = DrawingSetOptions {
+        details: vec![
+            detail(
+                ProjectView::LongitudinalSection,
+                [[-300.0, 2400.0], [700.0, 3200.0]],
+            ),
+            detail(
+                ProjectView::CrossSection,
+                [[-1000.0, 2400.0], [0.0, 3200.0]],
+            ),
+            detail(
+                ProjectView::LongitudinalSection,
+                [[5600.0, 2600.0], [6300.0, 3100.0]],
+            ),
+        ],
+        ..plain.clone()
+    };
+    use ketchup_model::drawing_pens::PenRole;
+    let page_of = |options: &DrawingSetOptions| {
+        let set = drawing_set(&house, options).unwrap();
+        let axis = set.pens.stroke(PenRole::Axis);
+        (sheet_of(&set, SheetKind::Sections).page.clone(), axis)
+    };
+    let ((with, axis), (without, _)) = (page_of(&options), page_of(&plain));
+    let frames = |page: &Page| {
+        page.marks
+            .iter()
+            .filter(|mark| {
+                matches!(mark, Mark::Line { points, closed: true, stroke }
+                    if points.len() == 4 && *stroke == axis)
+            })
+            .count()
+    };
+    let numbers = |page: &Page| {
+        ["1", "2", "3"].map(|number| texts(page).iter().filter(|text| **text == number).count())
+    };
+    assert_eq!(frames(&with), frames(&without) + 3, "a frame per detail");
+    let [one, two, three] = numbers(&without);
+    assert_eq!(
+        numbers(&with),
+        [one + 1, two + 1, three + 1],
+        "each crop marked with its detail's number"
+    );
+}
+
 /// Permit roadmap WP-1.9: a view goes where the user places it on its sheet, and keeps to
 /// its row where that place runs off the drawing area or overlaps another view.
 #[test]

@@ -2174,17 +2174,26 @@ impl KetchupApp {
                     ],
                 }),
                 buildup_caption: catalog.text("drawings-sheet-buildup"),
-                // A detail without a caption of its own is numbered in the sheet language.
+                // A detail carries the number its crop is marked with on the section: "Detail n"
+                // in the sheet language without a caption of its own, "n – caption" with one.
                 details: request
                     .details
                     .into_iter()
                     .enumerate()
-                    .map(|(index, detail)| DetailView {
-                        title: detail.caption(catalog.format(
-                            "drawings-sheet-detail",
-                            &BTreeMap::from([("number", (index + 1).to_string())]),
-                        )),
-                        ..detail
+                    .map(|(index, detail)| {
+                        let number = (index + 1).to_string();
+                        let own = format!("{number} – {}", detail.title.trim());
+                        DetailView {
+                            title: if detail.title.trim().is_empty() {
+                                catalog.format(
+                                    "drawings-sheet-detail",
+                                    &BTreeMap::from([("number", number)]),
+                                )
+                            } else {
+                                own
+                            },
+                            ..detail
+                        }
                     })
                     .collect(),
                 view_places: settings.view_places,

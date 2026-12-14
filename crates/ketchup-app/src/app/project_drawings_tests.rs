@@ -1789,7 +1789,8 @@ fn a_slovak_set_ends_with_its_drawing_register() {
 }
 
 /// Permit WP-1.9: a detail asked for without a caption is numbered in the sheet language,
-/// on a sheet of details at its scale after the elevations.
+/// one with a caption has its number before it, on a sheet of details at its scale after
+/// the elevations.
 #[test]
 fn a_slovak_set_draws_a_detail_of_its_section_at_its_own_scale() {
     use ketchup_manufacturing::project_drawings::{DetailView, ProjectView, SheetKind};
@@ -1801,12 +1802,20 @@ fn a_slovak_set_draws_a_detail_of_its_section_at_its_own_scale() {
     app.store_sheet_settings(settings);
     let (set, _) = app
         .project_drawings_job_for(crate::app::project_drawings::SheetRequest {
-            details: vec![DetailView {
-                section: ProjectView::LongitudinalSection,
-                corners: [[-100.0, 2000.0], [400.0, 2600.0]],
-                scale: 10,
-                title: String::new(),
-            }],
+            details: vec![
+                DetailView {
+                    section: ProjectView::LongitudinalSection,
+                    corners: [[-100.0, 2000.0], [400.0, 2600.0]],
+                    scale: 10,
+                    title: String::new(),
+                },
+                DetailView {
+                    section: ProjectView::LongitudinalSection,
+                    corners: [[-100.0, 0.0], [400.0, 600.0]],
+                    scale: 10,
+                    title: " Päta steny ".to_owned(),
+                },
+            ],
             ..Default::default()
         })
         .unwrap()
@@ -1816,6 +1825,8 @@ fn a_slovak_set_draws_a_detail_of_its_section_at_its_own_scale() {
     assert_eq!(detail.kind, SheetKind::Details { scale: 10 });
     assert_eq!(detail.title, "Detaily");
     assert_eq!(detail.views[0].title, "Detail 1");
+    // A caption of its own follows the number its crop is marked with on the section.
+    assert_eq!(detail.views[1].title, "2 – Päta steny");
     assert_eq!(detail.views[0].cut_solids, 1);
     let texts = detail.page.texts().collect::<Vec<_>>();
     assert!(texts.contains(&"1:10"), "{texts:?}");
