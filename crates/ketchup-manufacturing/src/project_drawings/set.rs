@@ -297,6 +297,15 @@ impl DrawingSet {
         pages_pdf(&pages, info)
     }
 
+    /// Each sheet as a PDF of its own, in sheet order, the typeface embedded in each.
+    #[must_use]
+    pub fn sheet_pdfs(&self, info: &PdfInfo) -> Vec<Vec<u8>> {
+        self.sheets
+            .iter()
+            .map(|sheet| pages_pdf(&[&sheet.page], info))
+            .collect()
+    }
+
     /// Each sheet as a CAD drawing ([`sheet_cad`]): its views in model space at 1:1, the
     /// sheet a layout named by its number and title.
     #[must_use]

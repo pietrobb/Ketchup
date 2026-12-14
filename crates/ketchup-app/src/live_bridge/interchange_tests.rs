@@ -1133,6 +1133,7 @@ fn a_plan_of_its_own_is_drawn_as_a_pdf_at_the_scale_the_client_names() {
                 rooms: None,
                 room_table_path: None,
                 drawing_register: false,
+                pdf_per_sheet: false,
             })
         };
 
@@ -1262,6 +1263,7 @@ fn a_sheet_names_the_letters_it_prints_as_question_marks() {
                 rooms: None,
                 room_table_path: None,
                 drawing_register: false,
+                pdf_per_sheet: false,
             }),
             false,
         )

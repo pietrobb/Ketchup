@@ -213,37 +213,44 @@ pub(crate) struct SheetRequest {
     pub(crate) pens: Option<PenTable>,
 }
 
-/// What the set is written as: one PDF of all sheets, or a DXF or a DWG
+/// What the set is written as: one PDF of all sheets, or a PDF, a DXF or a DWG
 /// (AutoCAD 2018) of each sheet.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SetFileFormat {
     Pdf,
+    SheetPdfs,
     Dxf,
     Dwg,
 }
 
 impl SetFileFormat {
-    pub(crate) const ALL: [Self; 3] = [Self::Pdf, Self::Dxf, Self::Dwg];
+    pub(crate) const ALL: [Self; 4] = [Self::Pdf, Self::SheetPdfs, Self::Dxf, Self::Dwg];
 
     pub(crate) const fn extension(self) -> &'static str {
         match self {
-            Self::Pdf => "pdf",
+            Self::Pdf | Self::SheetPdfs => "pdf",
             Self::Dxf => "dxf",
             Self::Dwg => "dwg",
         }
     }
 
-    /// The format a path's extension names, in any letter case.
+    /// The format a path's extension names, in any letter case: a `.pdf` path
+    /// is the one PDF of all sheets.
     pub(crate) fn of_path(path: &Path) -> Option<Self> {
         let extension = path.extension()?;
-        Self::ALL
+        [Self::Pdf, Self::Dxf, Self::Dwg]
             .into_iter()
             .find(|format| extension.eq_ignore_ascii_case(format.extension()))
+    }
+
+    /// A PDF, which prints the orthophotos.
+    pub(crate) const fn is_pdf(self) -> bool {
+        matches!(self, Self::Pdf | Self::SheetPdfs)
     }
 }
 
 /// The files a set of `sheets` sheets is written to for `path`: the PDF at
-/// `path` itself; a DXF or DWG per sheet beside it, numbered like the sheets,
+/// `path` itself; a PDF, DXF or DWG per sheet beside it, numbered like the sheets,
 /// `plan.dxf` as `plan-01.dxf`, `plan-02.dxf`, …
 pub(crate) fn set_file_paths(path: &Path, format: SetFileFormat, sheets: usize) -> Vec<PathBuf> {
     if format == SetFileFormat::Pdf {
@@ -522,19 +529,20 @@ impl ProjectDrawingsJob {
         Ok((set, info))
     }
 
-    /// The set and the bytes of its files: one PDF, or a DXF or DWG per sheet;
+    /// The set and the bytes of its files: one PDF, or a PDF, DXF or DWG per sheet;
     /// `cancelled` stops the worker making cosmetic thread bodies.
     pub(crate) fn render(
         self,
         format: SetFileFormat,
         cancelled: &AtomicBool,
     ) -> Result<(DrawingSet, Vec<Vec<u8>>), ProjectDrawingsError> {
-        let (mut set, info) = self.set(format == SetFileFormat::Pdf, cancelled)?;
+        let (mut set, info) = self.set(format.is_pdf(), cancelled)?;
+        if format.is_pdf() {
+            cropped_images::encode_jpegs(&mut set);
+        }
         let files = match format {
-            SetFileFormat::Pdf => {
-                cropped_images::encode_jpegs(&mut set);
-                vec![set.pdf(&info)]
-            }
+            SetFileFormat::Pdf => vec![set.pdf(&info)],
+            SetFileFormat::SheetPdfs => set.sheet_pdfs(&info),
             SetFileFormat::Dxf => set.dxf().map_err(ProjectDrawingsError::Dwg)?,
             SetFileFormat::Dwg => set.dwg().map_err(ProjectDrawingsError::Dwg)?,
         };
@@ -1245,6 +1253,7 @@ fn numbered_sheet_files(path: &Path, format: SetFileFormat) -> Vec<PathBuf> {
 pub(crate) const fn set_export_key(format: SetFileFormat) -> &'static str {
     match format {
         SetFileFormat::Pdf => "drawings-export-pdf",
+        SetFileFormat::SheetPdfs => "drawings-export-set-pdf",
         SetFileFormat::Dxf => "drawings-export-set-dxf",
         SetFileFormat::Dwg => "drawings-export-set-dwg",
     }
@@ -2477,13 +2486,14 @@ impl KetchupApp {
             let cancelled = AtomicBool::new(false);
             self.write_project_drawings(path, format, SheetRequest::default(), &targets, &cancelled)
         });
-        self.report_project_drawings(path, &result);
+        self.report_project_drawings(path, format, &result);
         result.is_ok()
     }
 
     pub(crate) fn report_project_drawings(
         &mut self,
         path: &Path,
+        format: SetFileFormat,
         result: &Result<ExportedSet, ProjectDrawingsError>,
     ) {
         let shown = |paths: &[PathBuf]| match paths {
@@ -2492,15 +2502,11 @@ impl KetchupApp {
             [] => path.display().to_string(),
         };
         self.drawings.another_projects_set = match result {
-            Err(error @ ProjectDrawingsError::SetOfAnotherProject { .. }) => {
-                SetFileFormat::of_path(path).map(|format| {
-                    (
-                        path.to_path_buf(),
-                        format,
-                        self.project_drawings_error_text(error),
-                    )
-                })
-            }
+            Err(error @ ProjectDrawingsError::SetOfAnotherProject { .. }) => Some((
+                path.to_path_buf(),
+                format,
+                self.project_drawings_error_text(error),
+            )),
             _ => None,
         };
         self.digest = match result {

@@ -282,7 +282,7 @@ coding the conventions in.
   - Both the set as one file and one file per sheet.
   - Done when veraPDF validates the output and a qualified electronic signature (made outside
     Ketchup) can be applied without invalidating it.
-  - **Status:** PDF/A-2b done; one file per sheet still to do. Every PDF `sheet_pdf::pages_pdf`
+  - **Status:** PDF/A-2b done. Every PDF `sheet_pdf::pages_pdf`
     writes (the drawing set, the print window) is PDF/A-2b: the catalog carries unfiltered XMP
     metadata (`pdfaid` part 2, level B, title, author and subject the same as the document
     information, which leaves out an empty one) and an sRGB output intent whose ICC v2 profile
@@ -292,6 +292,10 @@ coding the conventions in.
     6.1.3, 6.2.4.3 and 6.6.2.1). A PAdES signature added as an incremental update (pyHanko,
     a test certificate rather than a qualified one) covers the whole file, validates, and veraPDF
     still passes the signed file.
+  - **One file per sheet:** done. The drawings window's "Export PDF (a file per sheet)" and MCP
+    `export_drawings` `pdf_per_sheet: true` write a PDF of each sheet (`DrawingSet::sheet_pdfs`)
+    beside the `.pdf` path, numbered and listed (`plan.pdf.sheets.txt`) as a DXF set's sheets
+    are, so exporting again replaces them and removes sheets beyond the new last.
 
 ## Phase 2. DXF/DWG that an AutoCAD user can keep working on
 
