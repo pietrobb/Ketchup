@@ -6,6 +6,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 ## Unreleased
 
 - woodWOP: the HOMAG package says about which edge to turn a part over. A part laid underside up, and each of the two setups of a part machined from both faces, gets a drawing of its setup, `<code>-setup.svg`, beside its program: the part as the machine holds it (X to the right, Y up), what the program drills and mills into the face up, and the same physical edge and corner marked in both setups, named by the way they face in the model (for example the back edge and the back-left corner). The drawing and the barcode label say that the part turns over about its long edge: X stays and the edge at Y=0 goes to Y=width. JAF Holz had turned a studio table top over about its short edge, so the holes of its top came out at the front.
+- CNC DXF: a part laid underside up (drilled or pocketed from below only) says so in its DXF and about which edge it is turned: its long edge, so X stays and the edge at Y=0 goes to Y=width (layer `SETUP_NOTE`). Layer `SETUP_EDGE`, which nothing machines, marks the edge and the corner the part is laid by, the same physical edge its woodWOP label and setup drawing mark, named by the way it faces in the model (for example the back edge and the back-left corner). JAF Holz got the studio table top as a DXF in the frame of its turned program and turned the board over about its short edge.
 
 ## 0.6.4 — 2026-12-16
 

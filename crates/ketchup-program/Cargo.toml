@@ -14,6 +14,8 @@ ketchup-assistant = { path = "../ketchup-assistant" }
 anyhow = "1"
 ketchup-model = { path = "../ketchup-model" }
 ketchup-geometry = { path = "../ketchup-geometry" }
+# How a part laid underside up is turned, as its woodWOP label says it.
+ketchup-manufacturing = { path = "../ketchup-manufacturing" }
 ketchup-tolerance = { path = "../ketchup-tolerance" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

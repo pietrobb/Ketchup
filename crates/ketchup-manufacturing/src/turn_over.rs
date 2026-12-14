@@ -1,0 +1,117 @@
+//! How the shop lays a part turned over, in words every drawing of it shares
+//! (CENTAURY 8203: JAF Holz turned the studio table top over about its short
+//! edge, while its program and its DXF had turned it about its long edge, and
+//! nothing said which). A part is turned over about its long edge, the
+//! machine X axis: X stays and the edge at Y=0 goes to Y=width. Each setup
+//! marks the same physical edge, named by the way it faces in the model, and
+//! its corner at X=0.
+
+use ketchup_model::tolerance::ROUNDING;
+
+/// What a part laid underside up says first.
+pub const UNDERSIDE_UP_NOTE: &str = "turned over: lay the part underside up";
+
+/// The edge a setup lays a part by: one of its long edges, along X.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReferenceEdge {
+    /// The edge at Y=width, else the one at Y=0.
+    pub at_far_side: bool,
+    /// The way the edge faces in the model, and the end of it at X=0.
+    pub edge: &'static str,
+    pub end: &'static str,
+}
+
+/// The way a direction in the model faces, by its largest component: +Y is
+/// the back, as a named box calls its faces.
+fn facing(direction: [f64; 3]) -> &'static str {
+    let axis = (0..3)
+        .max_by(|left, right| direction[*left].abs().total_cmp(&direction[*right].abs()))
+        .unwrap_or(0);
+    match (axis, direction[axis] > 0.0) {
+        (0, true) => "right",
+        (0, false) => "left",
+        (1, true) => "back",
+        (1, false) => "front",
+        (2, true) => "top",
+        _ => "bottom",
+    }
+}
+
+/// A number of millimetres as the shop reads it: at most one decimal.
+#[must_use]
+pub fn shop_mm(value: f64) -> String {
+    format!("{}", (value * 10.0).round() / 10.0 + 0.0)
+}
+
+impl ReferenceEdge {
+    /// The reference edge of a setup whose +Y runs along `far` in the model
+    /// and whose −X along `start`: the long edge facing back is kept, else the
+    /// one facing up, else right, the same physical edge whichever face is up.
+    #[must_use]
+    pub fn of(far: [f64; 3], start: [f64; 3]) -> Self {
+        let at_far_side = [far[1], far[2], far[0]]
+            .into_iter()
+            .find(|component| component.abs() > ROUNDING)
+            .is_some_and(|component| component > 0.0);
+        let normal = if at_far_side {
+            far
+        } else {
+            far.map(|value| -value)
+        };
+        Self {
+            at_far_side,
+            edge: facing(normal),
+            end: facing(start),
+        }
+    }
+
+    /// Where the edge lies along Y on a part `width` across.
+    #[must_use]
+    pub fn y(&self, width: f64) -> f64 {
+        if self.at_far_side { width } else { 0.0 }
+    }
+
+    /// About which edge a part `width` across is turned over, and where the
+    /// edge and its corner lie: what a setup says after which face is up.
+    #[must_use]
+    pub fn notes(&self, width: f64) -> [String; 2] {
+        let edge_y = shop_mm(self.y(width));
+        [
+            format!(
+                "turn about long edge: X stays, Y=0 goes to Y={}",
+                shop_mm(width)
+            ),
+            format!(
+                "{} edge at Y={edge_y}, {}-{} corner X=0 Y={edge_y}",
+                self.edge, self.edge, self.end
+            ),
+        ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_same_edge_is_named_whichever_face_is_up() {
+        // Laid top up, +Y runs to the back; underside up, to the front.
+        let top_up = ReferenceEdge::of([0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]);
+        let underside_up = ReferenceEdge::of([0.0, -1.0, 0.0], [-1.0, 0.0, 0.0]);
+        assert_eq!(
+            (top_up.edge, top_up.end, top_up.y(400.0)),
+            ("back", "left", 400.0)
+        );
+        assert_eq!(
+            (underside_up.edge, underside_up.end, underside_up.y(400.0)),
+            ("back", "left", 0.0)
+        );
+        assert_eq!(
+            underside_up.notes(400.0),
+            [
+                "turn about long edge: X stays, Y=0 goes to Y=400".to_owned(),
+                "back edge at Y=0, back-left corner X=0 Y=0".to_owned(),
+            ]
+        );
+    }
+}

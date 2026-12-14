@@ -25,7 +25,12 @@
 //!   flat: a reader drops a line's height), its thread on `HTAP_M8X1_25_Z10_H9`;
 //! - `POCKET_Z5` a pocket or a cut 5 deep from the face seen,
 //!   `POCKET_Z5_BOTTOM` from the face below;
-//! - `PART_NAME` the part's name as text, its accents as `\U+XXXX`.
+//! - `PART_NAME` the part's name as text, its accents as `\U+XXXX`;
+//! - `SETUP_NOTE` and `SETUP_EDGE`, nothing machined, for a part laid
+//!   underside up: that it is, that it is turned about its long edge (X
+//!   stays) and the edge and corner it is laid by, named as in the model
+//!   (the long edge facing back, else up, else right) as its woodWOP label
+//!   and setup drawing name them (CENTAURY 8203).
 //!
 //! The file has no blocks, no handles and only ASCII. A part whose shape a
 //! drawing on its face cannot carry (a boolean, a mirror, a slanted hole, a
@@ -36,6 +41,7 @@ use crate::model::{
     profile_bounds,
 };
 use crate::table::{Cell, DecimalSeparator, Table, stored_zip};
+use ketchup_manufacturing::turn_over::{ReferenceEdge, UNDERSIDE_UP_NOTE};
 use ketchup_model::drawing_export::layers::R12Layers;
 use ketchup_model::r12_text;
 use ketchup_tolerance::{APPROXIMATION, CNC_CURVE_CHORD_MM};
@@ -98,6 +104,11 @@ pub struct CncPart {
     /// The extent of the drawing along x and y.
     pub size_mm: [f64; 2],
     pub entities: Vec<Entity>,
+    /// For a part laid underside up: that it is, about which edge it is
+    /// turned and which edge and corner `SETUP_EDGE` marks, as its woodWOP
+    /// label says.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub setup_notes: Vec<String>,
 }
 
 /// Why a part in scope is not drawn.
@@ -205,12 +216,13 @@ pub fn cnc_parts(model: &ProgramModel) -> CncExport {
             }
         }
         match drawing(model, part) {
-            Ok((thickness_mm, size_mm, entities)) => export.parts.push(CncPart {
+            Ok((thickness_mm, size_mm, entities, setup_notes)) => export.parts.push(CncPart {
                 part: part.name.clone(),
                 file: format!("{}.dxf", files.layer(&part.name)),
                 thickness_mm,
                 size_mm,
                 entities,
+                setup_notes,
             }),
             Err(reason) => export.not_drawn.push(NotDrawn {
                 part: part.name.clone(),
@@ -294,6 +306,20 @@ impl View {
             .max(0.0)
     }
 
+    /// The edge `part`, placed in the model, is laid by in this view: the
+    /// drawing's +Y and −X as directions in the model.
+    fn reference_edge(&self, part: &Part) -> ReferenceEdge {
+        let world = |axis: usize, sign: f64| -> [f64; 3] {
+            std::array::from_fn(|row| sign * part.rotation[row][axis])
+        };
+        let y_sign = if self.mirrored == self.turned_over {
+            1.0
+        } else {
+            -1.0
+        };
+        ReferenceEdge::of(world(self.across[1], y_sign), world(self.across[0], -1.0))
+    }
+
     /// Which face a tool going `inward` enters.
     fn entered(&self, inward: [f64; 3]) -> Entered {
         let along = if self.turned_over {
@@ -322,7 +348,7 @@ enum Entered {
     Slanted,
 }
 
-type Drawing = (f64, [f64; 2], Vec<Entity>);
+type Drawing = (f64, [f64; 2], Vec<Entity>, Vec<String>);
 
 fn drawing(model: &ProgramModel, part: &Part) -> Result<Drawing, Undrawable> {
     let ProgramPartBody::Extrusion {
@@ -391,7 +417,35 @@ fn drawing(model: &ProgramModel, part: &Part) -> Result<Drawing, Undrawable> {
             }
         }
     }
-    Ok((view.thickness, size, entities))
+    let notes = if view.turned_over {
+        let edge = view.reference_edge(part);
+        entities.extend(setup_edge(&view, edge));
+        let [turn, at] = edge.notes(size[1]);
+        vec![UNDERSIDE_UP_NOTE.to_owned(), turn, at]
+    } else {
+        Vec::new()
+    };
+    Ok((view.thickness, size, entities, notes))
+}
+
+/// The reference edge of a part laid underside up and its corner at X=0 on
+/// layer `SETUP_EDGE`, which nothing machines: the edge its woodWOP label and
+/// setup drawing mark (CENTAURY 8203).
+fn setup_edge(view: &View, edge: ReferenceEdge) -> [Entity; 2] {
+    let [length, width] = view.size;
+    let y = edge.y(width);
+    [
+        Entity::Line {
+            layer: "SETUP_EDGE".to_owned(),
+            start_mm: [0.0, y],
+            end_mm: [length, y],
+        },
+        Entity::Circle {
+            layer: "SETUP_EDGE".to_owned(),
+            center_mm: [0.0, y],
+            radius_mm: (width.min(length) / 40.0).clamp(1.0, 10.0),
+        },
+    ]
 }
 
 /// Whether the part's holes and pockets enter only the face below the one
@@ -679,6 +733,7 @@ const fn layer_color(layer: &str) -> u8 {
         [b'D', ..] => 1,
         [b'H', ..] => 5,
         [b'P', b'O', ..] => 3,
+        [b'S', ..] => 1,
         _ => 8,
     }
 }
@@ -691,6 +746,7 @@ impl CncPart {
             .iter()
             .map(Entity::layer)
             .chain(["PART_NAME"])
+            .chain((!self.setup_notes.is_empty()).then_some("SETUP_NOTE"))
             .collect()
     }
 
@@ -778,10 +834,8 @@ impl CncPart {
         }
         // The name inside the outline's box, small enough to stay in it.
         let text_height = (width.min(height) / 10.0).clamp(0.5, 20.0);
-        for (line, text) in (0_u32..)
-            .map(f64::from)
-            .zip(r12_text::lines(&self.part, f64::INFINITY).iter())
-        {
+        let name_lines = r12_text::lines(&self.part, f64::INFINITY);
+        for (line, text) in (0_u32..).map(f64::from).zip(name_lines.iter()) {
             let y = height - text_height * (1.5 * line + 2.0);
             write!(
                 out,
@@ -790,6 +844,23 @@ impl CncPart {
                 number(y),
                 number(text_height),
                 r12_text::lossy(text)
+            )
+            .expect("a String takes every write");
+        }
+        // How the part is laid, under its name, small enough that the
+        // longest note fits across the part.
+        let count = |count: usize| f64::from(u32::try_from(count).unwrap_or(u32::MAX));
+        let longest = count(self.setup_notes.iter().map(String::len).max().unwrap_or(1));
+        let note_height = (text_height / 2.0).min(0.9 * width / longest.max(1.0));
+        let notes_top = height - text_height * (1.5 * count(name_lines.len()) + 1.0);
+        for (line, note) in (1_u32..).map(f64::from).zip(&self.setup_notes) {
+            write!(
+                out,
+                "0\nTEXT\n8\nSETUP_NOTE\n10\n{}\n20\n{}\n30\n0\n40\n{}\n1\n{}\n",
+                number(text_height),
+                number(notes_top - note_height * 1.5 * line),
+                number(note_height),
+                r12_text::lossy(note)
             )
             .expect("a String takes every write");
         }
