@@ -2921,3 +2921,131 @@ fn rooms_named_from_the_library_list_are_written_in_the_sheet_language() {
         ]
     );
 }
+
+/// Permit roadmap WP-1.5, done when: the tiny house has its rooms labelled on its plans, named
+/// from the library list in the sheet language, and the room table's sum is the usable floor
+/// area within 0.01 m².
+#[test]
+#[ignore = "large-house: runs in full suite"]
+fn large_house_the_tiny_house_rooms_are_labelled_and_tabled() {
+    use ketchup_manufacturing::project_drawings::Room;
+    let worker = ketchup_application::evaluation::exact_worker_candidates()
+        .into_iter()
+        .find(|path| path.is_file())
+        .expect("build ketchup-exact-worker alongside the app tests");
+    let mut app = KetchupApp::new();
+    app.apply_program_source(
+        ketchup_model::document::RuleProgramSource {
+            variants: Default::default(),
+            file_name: "tiny-house.star".into(),
+            source: HOUSE.into(),
+            overrides: BTreeMap::new(),
+        },
+        true,
+    )
+    .unwrap();
+    app.headless_force_exact_worker_path(&worker);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(Vec2::new(1600.0, 1200.0))
+        .build_state(|context, app: &mut KetchupApp| app.ui(context), app);
+    step_until(
+        &mut harness,
+        Duration::from_secs(300),
+        "exact house never finished",
+        |app| app.exact.task.is_none() && app.exact.source.is_some(),
+    );
+    let app = harness.state_mut();
+    // 6.2 m by 4 m outside, 200 mm walls; the floors at 250 and 250 + 2550 + 235 mm.
+    let room = |number: &str, name: &str, at_mm: [i32; 3]| Room {
+        at_mm,
+        number: number.to_owned(),
+        name: name.to_owned(),
+        floor_finish: "Wooden floor".to_owned(),
+        ..Room::default()
+    };
+    let mut settings = app.sheet_settings();
+    settings.language = Some(SheetLanguage::Slovak);
+    settings.rooms = vec![
+        room("1.01", "Kitchen and living room", [3100, 2000, 350]),
+        room("2.01", "sleeping loft", [3100, 2000, 3135]),
+    ];
+    app.store_sheet_settings(settings);
+    let set = app.project_drawings().unwrap();
+    let plans = views(&set)
+        .filter(|summary| summary.view == ProjectView::Plan)
+        .collect::<Vec<_>>();
+    assert_eq!(plans.len(), 2);
+    let measured = plans
+        .iter()
+        .map(|plan| {
+            assert!(
+                plan.rooms.len() == 1
+                    && plan.rooms_not_measured.is_empty()
+                    && plan.unnamed_spaces.is_empty(),
+                "{plan:?}"
+            );
+            &plan.rooms[0]
+        })
+        .collect::<Vec<_>>();
+    let named = measured
+        .iter()
+        .map(|room| (room.name.as_str(), room.floor_finish.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        named,
+        [
+            ("Kuchyňa s obývacou izbou", "Drevená podlaha"),
+            ("Spacia galéria", "Drevená podlaha")
+        ]
+    );
+    // The ground floor to the inner faces of its 200 mm walls, 5.80 m by 3.60 m, less
+    // what stands in it (the stairs, the stove), never into the reveals of its windows.
+    let ground = measured[0];
+    assert!(
+        ground.area_m2 <= 20.88 && ground.area_m2 > 20.0,
+        "{ground:?}"
+    );
+    // The loft's floor inside the same walls has two openings in it, no part of its floor
+    // (capability review run 1645 found them counted): the stairs', (14 - 1) x 230 by
+    // 800 + 2 x 50 mm, open to the loft past its railings on the east, and the flue's,
+    // 250 + 2 x 50 mm square, less the flue's 250 mm round, which stands in the room. Less
+    // than that, too, what stands on the floor: the railings, the flue.
+    let loft = measured[1];
+    let stairs = 2.99 * 0.90;
+    let flue = 0.35 * 0.35 - std::f64::consts::PI * 0.125 * 0.125;
+    assert!(
+        loft.area_m2 <= 20.88 - stairs - flue && loft.area_m2 > 20.88 - stairs - flue - 0.6,
+        "{loft:?}"
+    );
+    let written = texts(&set);
+    let area = |area_m2: f64| format!("{area_m2:.2} m²").replace('.', ",");
+    for room in &measured {
+        for wanted in [room.number.clone(), room.name.clone(), area(room.area_m2)] {
+            assert!(written.contains(&wanted.as_str()), "{wanted}: {written:?}");
+        }
+    }
+    // The room table sums the storeys to the usable floor area, and the named rooms
+    // alone come within 0.01 m² of the floor the walls close (named or not), and it
+    // writes it.
+    let table = &set.rooms;
+    let storeys = table
+        .storeys
+        .iter()
+        .map(|storey| storey.area_m2)
+        .sum::<f64>();
+    assert!((table.area_m2 - storeys).abs() < 1e-9, "{table:?}");
+    assert!(table.is_complete(), "{table:?}");
+    assert!(
+        (table.rooms_area_m2 - table.usable_area_m2).abs() <= 0.01 + 1e-9,
+        "{table:?}"
+    );
+    let unrounded = measured.iter().map(|room| room.area_mm2).sum::<f64>() / 1e6;
+    assert!(
+        (table.area_m2 - unrounded).abs() <= 0.01 + 1e-9,
+        "{table:?}"
+    );
+    assert!(
+        written.contains(&area(table.area_m2).as_str()),
+        "{written:?}"
+    );
+}

@@ -591,6 +591,14 @@ struct LaidImage {
     corners: [[f64; 2]; 3],
 }
 
+/// What a plan measures its rooms by: the rooms named on its storey, whether
+/// the project names any, and its storey's floor level, world millimetres.
+struct RoomsOfStorey<'a> {
+    rooms: &'a [&'a rooms::Room],
+    project_names_rooms: bool,
+    floor_mm: Option<f64>,
+}
+
 struct DrawnView {
     view: ProjectView,
     /// The frame it was projected in: a plan's right and up give its world axes.
@@ -741,7 +749,7 @@ impl DrawnView {
         openings: &[openings::DrawingOpening],
         opening_boxes: &[(Point, Point)],
         opening_corners: &[&[Point]],
-        rooms: &[&rooms::Room],
+        storey: &RoomsOfStorey,
     ) {
         let walls = self
             .cuts
@@ -785,11 +793,39 @@ impl DrawnView {
             })
             .collect::<Vec<_>>();
         self.rooms = room_dimensions::room_dimensions(&walls, &outlines);
-        let named = rooms
+        let named = storey
+            .rooms
             .iter()
             .map(|room| (*room, self.frame.project(room.at())))
             .collect::<Vec<_>>();
-        self.named_rooms = rooms::plan_rooms(&walls, &outlines, &named);
+        // A project naming no room has no room table; one that names rooms
+        // reads every storey's floor, named or not.
+        self.named_rooms = if storey.project_names_rooms {
+            let floor = self.floor(solids, storey.floor_mm);
+            rooms::plan_rooms(&walls, &outlines, &floor, &named)
+        } else {
+            rooms::PlanRooms::default()
+        };
+    }
+
+    /// The loops, solid by solid, of what this plan's storey floor at `floor_mm`
+    /// is cut from just under its level: the solids the plan does not cut there,
+    /// so a wall standing on the slab is no floor. Empty without a floor level.
+    fn floor(&self, solids: &[DrawingSolid], floor_mm: Option<f64>) -> Vec<Vec<Polyline>> {
+        let Some(floor_mm) = floor_mm else {
+            return Vec::new();
+        };
+        let probe = ViewFrame {
+            cut: Some(-(floor_mm - rooms::FLOOR_PROBE_MM)),
+            ..self.frame
+        };
+        solids
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !self.cut_solids.contains(index))
+            .map(|(_, solid)| cut_loops(&probe, solid))
+            .filter(|loops| !loops.is_empty())
+            .collect()
     }
 
     /// Marks the windows and doors standing at `points` in this view.
