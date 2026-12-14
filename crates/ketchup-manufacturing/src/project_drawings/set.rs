@@ -9,8 +9,9 @@
 //! of parts the caller names, at its own scale (see [`super::shop`]), then the
 //! cutting plans the caller gives (see [`super::cutting`]). When the
 //! model has windows or doors, each plan marks those of its storey and a last
-//! sheet lists them (see [`super::openings`]); a drawing register, when asked
-//! for, comes after it (see [`super::register`]). The sections and elevations mark
+//! sheet lists them (see [`super::openings`]); when the plans measure named
+//! rooms, a sheet tables them (see [`super::room_table`]); a drawing register,
+//! when asked for, comes last (see [`super::register`]). The sections and elevations mark
 //! their levels against ±0,000 (see [`super::levels`]).
 //!
 //! Each sheet is drawn twice: painted far to near for the PDF, and as its
@@ -26,6 +27,7 @@ use super::openings::{
     schedule_format, size_lines,
 };
 use super::register::{DrawingRegister, draw_register, register_format};
+use super::room_table::{RoomTable, RoomTableCaptions, draw_room_table, room_table_format};
 use super::section_marks::{lettered, section_marks};
 use super::shop::{PlannedShop, ShopDrawings, ShopSummary, plan_shop};
 use super::situation::{self, SituationCross, SituationSheet, SituationSummary, UnderlayImage};
@@ -118,6 +120,8 @@ pub struct DrawingSetOptions {
     /// The named rooms: each plan measures and labels those of its storey
     /// (parted like the annotations, by the height of their point).
     pub rooms: Vec<super::Room>,
+    /// How the table of the rooms the plans measure, the last sheet, is captioned.
+    pub room_table: RoomTableCaptions,
     /// A sheet per shop drawing, after the elevations, each at its own scale.
     pub shop: ShopDrawings,
     /// The cutting plans, after the shop drawings: each on as many sheets as
@@ -212,6 +216,8 @@ pub enum SheetKind {
     },
     /// The schedule of windows and doors.
     Openings,
+    /// The table of the rooms.
+    Rooms,
     /// The drawing register, which lists every sheet.
     Register,
 }
@@ -275,6 +281,8 @@ pub struct DrawingSet {
     pub storey_table_issues: Vec<StoreyTableError>,
     /// The pens the sheets were drawn with, which their CAD drawings' layers keep.
     pub pens: PenTable,
+    /// The rooms each plan measures, with each storey's and the usable floor area.
+    pub rooms: RoomTable,
 }
 
 impl DrawingSet {
@@ -632,27 +640,7 @@ pub fn drawing_set_until(
         )
     };
 
-    let shops = if options.plan_only {
-        Vec::new()
-    } else {
-        options
-            .shop
-            .sheets
-            .iter()
-            .enumerate()
-            .filter_map(|(drawing, sheet)| {
-                plan_shop(
-                    sheet,
-                    solids,
-                    &options.shop.columns,
-                    &options.shop.mirror_of,
-                    options.format,
-                )
-                .transpose()
-                .map(|planned| planned.map(|planned| (drawing, planned)))
-            })
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let shops = plan_shops(solids, options)?;
 
     let cuttings = if options.plan_only {
         Vec::new()
@@ -664,10 +652,13 @@ pub fn drawing_set_until(
         cuttings
     };
 
+    let (room_table, room_cells, room_format) = plan_room_table(&planned, options, scale)?;
+
     let count = planned.len()
         + shops.len()
         + cuttings.len()
         + usize::from(schedule_format.is_some())
+        + usize::from(room_format.is_some())
         + usize::from(options.register.is_some());
     let set_title = options
         .title_block
@@ -914,6 +905,16 @@ pub fn drawing_set_until(
             page,
         ));
     }
+    if let Some(format) = room_format {
+        let number = sheets.len() + 1;
+        let title = titled(options.room_table.title(), number);
+        // A table has no scale.
+        let values = title_values(&title, "–".to_owned(), format, number);
+        let page = framed_table(format, options, &values, |page| {
+            draw_room_table(page, format, &room_cells, &options.room_table);
+        })?;
+        sheets.push(table_sheet(SheetKind::Rooms, number, title, format, page));
+    }
     if let Some(register) = &options.register {
         let title = titled(register.title_or_own(), count);
         let format = register_format(register, &register_rows.borrow(), &title, options.format)
@@ -935,6 +936,7 @@ pub fn drawing_set_until(
         zero_level_mm: zero_level(solids, options),
         storey_table_issues,
         pens,
+        rooms: room_table,
     })
 }
 
@@ -1054,6 +1056,72 @@ fn table_sheet(
         legend_left_out: Vec::new(),
         buildups: Vec::new(),
     }
+}
+
+/// The shop drawings of `options` that draw a part of `solids`, each with the
+/// index of its sheet among those asked for: none for the plans alone.
+fn plan_shops(
+    solids: &[DrawingSolid],
+    options: &DrawingSetOptions,
+) -> Result<Vec<(usize, PlannedShop)>, ProjectDrawingError> {
+    if options.plan_only {
+        return Ok(Vec::new());
+    }
+    options
+        .shop
+        .sheets
+        .iter()
+        .enumerate()
+        .filter_map(|(drawing, sheet)| {
+            plan_shop(
+                sheet,
+                solids,
+                &options.shop.columns,
+                &options.shop.mirror_of,
+                options.format,
+            )
+            .transpose()
+            .map(|planned| planned.map(|planned| (drawing, planned)))
+        })
+        .collect()
+}
+
+/// The room table, the rows its sheet writes and that sheet's format.
+type PlannedRoomTable = (RoomTable, Vec<Vec<String>>, Option<SheetFormat>);
+
+/// The table of the rooms the plans of `planned` measure, its rows and the
+/// format of its sheet: none for the plans alone or when no room is measured.
+///
+/// # Errors
+/// [`ProjectDrawingError::DoesNotFit`] when no format, or not the one asked
+/// for, holds the table.
+fn plan_room_table(
+    planned: &[Planned],
+    options: &DrawingSetOptions,
+    scale: u32,
+) -> Result<PlannedRoomTable, ProjectDrawingError> {
+    let table = RoomTable::of(
+        planned
+            .iter()
+            .filter(|sheet| matches!(sheet.kind, SheetKind::Plan { .. }))
+            .flat_map(|sheet| sheet.views.views.iter().zip(&sheet.titles))
+            .map(|(view, title)| (title.clone(), view.named_rooms.measured.clone()))
+            .collect(),
+    );
+    let cells = table.cells(&options.room_table, options.decimal_separator);
+    let format = if options.plan_only || table.is_empty() {
+        None
+    } else {
+        Some(
+            room_table_format(&cells, &options.room_table, options.format).ok_or(
+                ProjectDrawingError::DoesNotFit {
+                    scale,
+                    format: options.format,
+                },
+            )?,
+        )
+    };
+    Ok((table, cells, format))
 }
 
 /// The plan of each storey in `options`, a sheet each, those that draw

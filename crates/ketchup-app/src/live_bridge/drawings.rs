@@ -1181,6 +1181,17 @@ pub(super) fn finish_export(
         "printed_as_question_mark": set.printed_as_question_mark(),
         "underlay_images_left_out": set.underlay_images_left_out(),
         "rooms_not_dimensioned": set.rooms_not_dimensioned(),
+        // Each storey's measured rooms and area, and the usable floor area
+        // the room table states, with the unrounded sum it rounds.
+        "room_table": json!({
+            "storeys": set.rooms.storeys.iter().map(|storey| json!({
+                "storey": storey.storey,
+                "rooms": storey.rooms.len(),
+                "area_m2": storey.area_m2,
+            })).collect::<Vec<_>>(),
+            "area_m2": set.rooms.area_m2,
+            "usable_area_m2": set.rooms.usable_area_m2,
+        }),
         "format_setting": settings.format.map_or("auto", SheetFormat::name),
         "sheet_language": settings.language.map_or("auto", SheetLanguage::code),
         "zero_level_mm": settings.zero_level_mm.map_or(json!("auto"), |height| json!(height)),
