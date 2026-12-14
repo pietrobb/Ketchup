@@ -184,6 +184,7 @@ fn options(solids: &[DrawingSolid], cut_mm: Option<f64>) -> DrawingSetOptions {
         sheet_titles: SheetTitles {
             sections: "Sections".to_owned(),
             elevations: "Elevations".to_owned(),
+            details: "Details".to_owned(),
         },
         title_labels: BTreeMap::from([(TitleField::Project, "Stavba".to_owned())]),
         title_block: TitleBlock::from([(TitleField::Project, "Room <A>".to_owned())]),
@@ -3980,4 +3981,125 @@ fn marks_in_the_title_block_corner(page: &Page) -> Vec<String> {
             astray.then(|| format!("{mark:?}").chars().take(200).collect())
         })
         .collect()
+}
+
+/// Permit roadmap WP-1.9: a detail crops a section to its corners and draws it again at
+/// 1:5 to 1:20, on a sheet per scale after the elevations whose title block states that
+/// scale; it keeps the cut build-up and the level marks inside the crop, no overall
+/// dimensions of the crop, and a CAD drawing keeps it on paper alone.
+#[test]
+fn a_detail_crops_a_section_at_a_scale_of_its_own_on_a_sheet_after_the_elevations() {
+    let house = layered_house();
+    let detail = |corners: [[f64; 2]; 2], scale: u32, title: &str| DetailView {
+        section: ProjectView::LongitudinalSection,
+        corners,
+        scale,
+        title: title.to_owned(),
+    };
+    // The end of the ceiling build-up over the west wall: 1 m along, 0,8 m up.
+    let eaves = [[-300.0, 2400.0], [700.0, 3200.0]];
+    let options = DrawingSetOptions {
+        decimal_separator: ketchup_model::annotation::DecimalMark::Comma,
+        details: vec![
+            detail(eaves, 10, "Ceiling at the west wall"),
+            detail([[-100.0, 0.0], [400.0, 400.0]], 5, ""),
+            detail([[5600.0, 2600.0], [6300.0, 3100.0]], 10, ""),
+        ],
+        ..options(&house, None)
+    };
+    let set = drawing_set(&house, &options).unwrap();
+    let kinds = set
+        .sheets
+        .iter()
+        .map(|sheet| sheet.kind)
+        .collect::<Vec<_>>();
+    let elevations = kinds
+        .iter()
+        .position(|kind| *kind == SheetKind::Elevations)
+        .unwrap();
+    assert_eq!(
+        kinds[elevations + 1..],
+        [
+            SheetKind::Details { scale: 5 },
+            SheetKind::Details { scale: 10 }
+        ],
+        "a sheet per scale, finer first: {kinds:?}"
+    );
+    let at_ten = sheet_of(&set, SheetKind::Details { scale: 10 });
+    assert_eq!(at_ten.title, "Details");
+    assert!(
+        texts(&at_ten.page).contains(&"1:10"),
+        "{:?}",
+        texts(&at_ten.page)
+    );
+    assert!(texts(&sheet_of(&set, SheetKind::Details { scale: 5 }).page).contains(&"1:5"));
+    let captions = at_ten
+        .views
+        .iter()
+        .map(|view| (view.view, view.title.as_str(), view.extent_mm))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        captions,
+        [
+            (
+                ProjectView::LongitudinalSection,
+                "Ceiling at the west wall",
+                [1000.0, 800.0]
+            ),
+            (ProjectView::LongitudinalSection, "Detail 3", [700.0, 500.0]),
+        ]
+    );
+    let ceiling = &at_ten.views[0];
+    // The wall, the lining, the joists, the OSB and the upper wall are cut in the crop;
+    // the floor slab is not.
+    assert_eq!(ceiling.cut_solids, 5, "{ceiling:?}");
+    assert_eq!(ceiling.levels, ["+2,754"]);
+    assert!(texts(&at_ten.page).contains(&"+2,754"));
+    let section = summary(&set, ProjectView::LongitudinalSection);
+    assert_eq!(section.levels, ["-0,200", "±0,000", "+2,754", "+5,254"]);
+    // Drawn at 1:10 the crop is 100 × 80 mm of paper, on the smallest format.
+    assert_eq!(at_ten.format, SheetFormat::A3);
+    assert!(
+        at_ten.placed.is_empty(),
+        "a CAD drawing keeps it on paper alone"
+    );
+    assert!(marks_in_the_title_block_corner(&at_ten.page).is_empty());
+
+    // A detail must crop a section, at 1:5, 1:10 or 1:20, and draw something.
+    for (wrong, error) in [
+        (
+            DetailView {
+                section: ProjectView::Front,
+                ..detail(eaves, 10, "")
+            },
+            DetailError::NotASection {
+                detail: 0,
+                view: ProjectView::Front,
+            },
+        ),
+        (
+            detail(eaves, 50, ""),
+            DetailError::Scale {
+                detail: 0,
+                scale: 50,
+            },
+        ),
+        (
+            detail([[0.0, 0.0], [0.0, 100.0]], 10, ""),
+            DetailError::EmptyCrop { detail: 0 },
+        ),
+        (
+            detail([[20_000.0, 0.0], [21_000.0, 500.0]], 10, ""),
+            DetailError::NothingInCrop { detail: 0 },
+        ),
+    ] {
+        let options = DrawingSetOptions {
+            details: vec![wrong],
+            ..options.clone()
+        };
+        assert_eq!(
+            drawing_set(&house, &options).err(),
+            Some(ProjectDrawingError::Detail(error))
+        );
+    }
 }
