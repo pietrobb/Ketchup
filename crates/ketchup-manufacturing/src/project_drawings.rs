@@ -40,6 +40,7 @@ mod folding;
 mod legend;
 mod levels;
 mod openings;
+mod placement;
 mod plan_overlap;
 mod register;
 mod room_dimensions;
@@ -65,6 +66,7 @@ pub use details::{DETAIL_SCALES, DetailError, DetailView};
 pub use dimension_chains::{PlanChains, Side as PlanSide};
 use ketchup_model::annotation::Annotation;
 pub use openings::{DrawingOpening, OpeningSchedule, ScheduleRow};
+pub use placement::{Placement, ViewPlace, ViewPlacing};
 pub use register::DrawingRegister;
 pub use room_dimensions::RoomDimension;
 pub use room_table::{RoomTable, RoomTableCaptions, StoreyRooms};
@@ -174,6 +176,10 @@ pub struct ViewSummary {
     /// room for one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale_bar_m: Option<f64>,
+    /// Where the view lies on its sheet and why (permit roadmap WP-1.9); none on a sheet
+    /// that keeps its own layout, a shop drawing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub place: Option<ViewPlacing>,
     /// The side of the world an elevation shows, when north is set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub facing: Option<CompassSide>,

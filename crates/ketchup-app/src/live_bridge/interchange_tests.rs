@@ -1136,6 +1136,7 @@ fn a_plan_of_its_own_is_drawn_as_a_pdf_at_the_scale_the_client_names() {
                 drawing_register: false,
                 pdf_per_sheet: false,
                 details: Vec::new(),
+                view_places: None,
             }))
         };
 
@@ -1268,6 +1269,7 @@ fn a_sheet_names_the_letters_it_prints_as_question_marks() {
                 drawing_register: false,
                 pdf_per_sheet: false,
                 details: Vec::new(),
+                view_places: None,
             })),
             false,
         )

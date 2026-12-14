@@ -156,7 +156,7 @@ fn room() -> Vec<DrawingSolid> {
     ]
 }
 
-use crate::title_block::{StoreyLevels, TitleBlock, TitleField};
+use crate::title_block::{FRAME_LEFT_MM, FRAME_MM, StoreyLevels, TitleBlock, TitleField};
 use ketchup_model::sheet_pdf::PdfInfo;
 
 fn plans(storeys: Vec<Storey>) -> Vec<PlanSheet> {
@@ -4102,4 +4102,105 @@ fn a_detail_crops_a_section_at_a_scale_of_its_own_on_a_sheet_after_the_elevation
             Some(ProjectDrawingError::Detail(error))
         );
     }
+}
+
+/// Permit roadmap WP-1.9: a view goes where the user places it on its sheet, and keeps to
+/// its row where that place runs off the drawing area or overlaps another view.
+#[test]
+fn a_view_lies_where_the_user_places_it_unless_that_runs_off_or_overlaps() {
+    let house = layered_house();
+    let options = DrawingSetOptions {
+        format: Some(SheetFormat::A1),
+        scale: Some(100),
+        ..options(&house, None)
+    };
+    let set = drawing_set(&house, &options).unwrap();
+    let sections = sheet_of(&set, SheetKind::Sections);
+    let laid = |view: &ViewSummary| view.place.unwrap();
+    let [first, second] = [laid(&sections.views[0]), laid(&sections.views[1])];
+    assert_eq!((first.how, second.how), (Placement::Rows, Placement::Rows));
+    assert_eq!(first.at_mm, [FRAME_LEFT_MM, FRAME_MM]);
+    assert!(set.view_places_unused.is_empty());
+    let number = sections.number;
+    let place = |view: usize, at_mm: [i32; 2]| ViewPlace {
+        sheet: number,
+        view,
+        at_mm,
+    };
+    let placed = |places: Vec<ViewPlace>| {
+        let options = DrawingSetOptions {
+            view_places: places,
+            ..options.clone()
+        };
+        drawing_set(&house, &options).unwrap()
+    };
+
+    // The cross section under the longitudinal one, at the left: its drawing moves with it.
+    let under = [30, 330];
+    let moved = placed(vec![place(1, under)]);
+    let sheet = sheet_of(&moved, SheetKind::Sections);
+    let now = laid(&sheet.views[1]);
+    assert_eq!(now.how, Placement::Placed, "{:?}", sheet.views);
+    assert_eq!(now.at_mm, under.map(f64::from));
+    assert_eq!(laid(&sheet.views[0]), first, "the other view keeps its row");
+    let shift = [
+        now.at_mm[0] - second.at_mm[0],
+        now.at_mm[1] - second.at_mm[1],
+    ];
+    let [was, is] = [&sections.placed[1], &sheet.placed[1]];
+    for (axis, by) in shift.into_iter().enumerate() {
+        assert!(
+            (is.origin[axis] - was.origin[axis] - by).abs() < 0.06,
+            "{was:?} {is:?}"
+        );
+    }
+    assert_eq!(sheet.format, SheetFormat::A1);
+    assert!(marks_in_the_title_block_corner(&sheet.page).is_empty());
+
+    // Off the sheet, into the frame margin or the title block band, or onto the other
+    // view: in its row again.
+    for (at_mm, how) in [
+        ([5000, 30], Placement::OffDrawingArea),
+        ([10, 30], Placement::OffDrawingArea),
+        ([30, 560], Placement::OffDrawingArea),
+        ([40, 20], Placement::OverlapsView),
+    ] {
+        let set = placed(vec![place(1, at_mm)]);
+        let sheet = sheet_of(&set, SheetKind::Sections);
+        let view = laid(&sheet.views[1]);
+        assert_eq!(view.how, how, "{at_mm:?}");
+        assert_eq!(view.at_mm, second.at_mm, "{at_mm:?}");
+        assert_eq!(sheet.placed[1].origin, sections.placed[1].origin);
+    }
+
+    // The longitudinal section placed where the cross section lies in its row: that row
+    // stays, so the place is not taken; with the cross section placed away, it is.
+    let onto = second.at_mm.map(|value| value.ceil() as i32);
+    let set = placed(vec![place(0, onto)]);
+    let sheet = sheet_of(&set, SheetKind::Sections);
+    assert_eq!(laid(&sheet.views[0]).how, Placement::OverlapsView);
+    let swapped = placed(vec![place(1, under), place(0, onto)]);
+    let sheet = sheet_of(&swapped, SheetKind::Sections);
+    let hows = (laid(&sheet.views[0]).how, laid(&sheet.views[1]).how);
+    assert_eq!(
+        hows,
+        (Placement::Placed, Placement::Placed),
+        "{:?}",
+        sheet.views
+    );
+
+    // A place of a view the sheet does not have, of a sheet the set does not have, or a
+    // second place of a view places nothing, and is named.
+    let set = placed(vec![
+        place(1, under),
+        place(2, under),
+        ViewPlace {
+            sheet: 99,
+            ..place(0, under)
+        },
+        place(1, [30, 30]),
+    ]);
+    assert_eq!(set.view_places_unused, [1, 2, 3]);
+    let sheet = sheet_of(&set, SheetKind::Sections);
+    assert_eq!(laid(&sheet.views[1]).at_mm, under.map(f64::from));
 }
