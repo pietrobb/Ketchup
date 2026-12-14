@@ -968,7 +968,7 @@ pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementati
 pyhanko==0.38.2 \
     --hash=sha256:041051105ddf3ace6571605ddccae0f3e444a6e99f0bd54ec88281684282ad41 \
     --hash=sha256:2c18ab33367ee8df2df81637a2a321951d769ed7194d9c5aa04a5b5041c33d82
-    # via -r C:/Temp7/pdfsign_in.txt
+    # requested directly
 pyhanko-certvalidator==0.33.1 \
     --hash=sha256:25e40350a8a1d00ccc634038f243e894735009d9a8b0ad1d83e48db877799631 \
     --hash=sha256:b393848acd48e4727b4a8cd3fdc168afcea169b5d3b13781947034de0fac848e
