@@ -14,11 +14,11 @@ pub(super) const WOODWOP_UNDERSIDE_UP_NOTE: &str =
 pub(super) fn homag_program_label(
     snapshot: &Snapshot,
     instance_path: &InstancePath,
-    underside_up: bool,
+    notes: &[String],
 ) -> Result<(String, Vec<u8>), GeneralFabricationError> {
     let code = snapshot.production_code(instance_path);
     if let Some(label) =
-        code.and_then(|code| Some((code.to_owned(), homag_code128_svg(code, underside_up)?)))
+        code.and_then(|code| Some((code.to_owned(), homag_code128_svg(code, notes)?)))
     {
         return Ok(label);
     }
@@ -34,9 +34,10 @@ pub(super) fn homag_program_label(
     })
 }
 
-/// The Code 128 label of the program `program_name`; with `underside_up` it
-/// also says to lay the part underside up, which its program does not say.
-pub(super) fn homag_code128_svg(program_name: &str, underside_up: bool) -> Option<Vec<u8>> {
+/// The Code 128 label of the program `program_name`, with a line under its
+/// code for each of `notes`: how to lay the part, which its program does not
+/// say.
+pub(super) fn homag_code128_svg(program_name: &str, notes: &[String]) -> Option<Vec<u8>> {
     if !is_homag_program_code(program_name) {
         return None;
     }
@@ -79,7 +80,7 @@ pub(super) fn homag_code128_svg(program_name: &str, underside_up: bool) -> Optio
                     .sum::<usize>()
             })
             .sum::<usize>();
-    let height = if underside_up { 90 } else { 80 };
+    let height = 80 + 10 * notes.len();
     let mut svg = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" data-schema=\"{HOMAG_CODE128_LABEL_V1}\" viewBox=\"0 0 {module_count} {height}\" role=\"img\" aria-label=\"HOMAG program {program_name}\"><rect width=\"100%\" height=\"100%\" fill=\"white\"/>"
     );
@@ -103,11 +104,21 @@ pub(super) fn homag_code128_svg(program_name: &str, underside_up: bool) -> Optio
         "<text x=\"{}\" y=\"74\" text-anchor=\"middle\" font-family=\"monospace\" font-size=\"9\">{program_name}</text>",
         module_count / 2
     ));
-    if underside_up {
+    for (index, note) in notes.iter().enumerate() {
+        // A monospace character at size 6 is 3.6 wide; a longer note is
+        // squeezed into the width of the bars, a shorter one keeps its size.
+        let squeezed = if note.len() * 36 > (module_count - 20) * 10 {
+            format!(
+                " textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\"",
+                module_count - 20
+            )
+        } else {
+            String::new()
+        };
         svg.push_str(&format!(
-            "<text x=\"{}\" y=\"86\" text-anchor=\"middle\" font-family=\"monospace\" font-size=\"6\" textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\">{WOODWOP_UNDERSIDE_UP_NOTE}</text>",
+            "<text x=\"{}\" y=\"{}\" text-anchor=\"middle\" font-family=\"monospace\" font-size=\"6\"{squeezed}>{note}</text>",
             module_count / 2,
-            module_count - 20
+            86 + 10 * index,
         ));
     }
     svg.push_str("</svg>\n");
