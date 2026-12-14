@@ -7,6 +7,7 @@
 //! named by the way it faces in the model, and its corner at X=0.
 
 use super::*;
+use crate::turn_over::{ReferenceEdge, shop_mm as mm};
 
 /// The schema of the drawing of one setup.
 pub(in crate::fabrication) const HOMAG_SETUP_DRAWING_V1: &str = "ketchup.homag-setup-drawing.v1";
@@ -17,11 +18,7 @@ pub(in crate::fabrication) const HOMAG_SETUP_DRAWING_V1: &str = "ketchup.homag-s
 pub(in crate::fabrication) struct SetupSheet {
     pub(in crate::fabrication) turned_over: bool,
     size_mm: [f64; 2],
-    /// The reference edge is the long edge at Y=width, else the one at Y=0.
-    edge_at_far_side: bool,
-    /// The way the reference edge faces in the model, and the end at X=0.
-    edge: &'static str,
-    end: &'static str,
+    reference: ReferenceEdge,
     features: Vec<Feature>,
 }
 
@@ -31,27 +28,6 @@ enum Feature {
     Drill { at: [f64; 2], diameter: f64 },
     Pocket { at: [f64; 2], size: [f64; 2] },
     EdgeDrill { at: [f64; 2] },
-}
-
-/// The way a direction in the model faces, by its largest component: +Y is
-/// the back, as a named box calls its faces.
-fn facing(direction: [f64; 3]) -> &'static str {
-    let axis = (0..3)
-        .max_by(|left, right| direction[*left].abs().total_cmp(&direction[*right].abs()))
-        .unwrap_or(0);
-    match (axis, direction[axis] > 0.0) {
-        (0, true) => "right",
-        (0, false) => "left",
-        (1, true) => "back",
-        (1, false) => "front",
-        (2, true) => "top",
-        _ => "bottom",
-    }
-}
-
-/// A number of millimetres as the shop reads it: at most one decimal.
-fn mm(value: f64) -> String {
-    format!("{}", (value * 10.0).round() / 10.0 + 0.0)
 }
 
 impl SetupSheet {
@@ -70,38 +46,17 @@ impl SetupSheet {
         };
         let far = world.transform_vector(unit(y_axis, y_sign));
         let start = world.transform_vector(unit(x_axis, -1.0));
-        // The long edge facing back is kept, else the one facing up, else
-        // right: the same physical edge whichever face is up.
-        let edge_at_far_side = [far[1], far[2], far[0]]
-            .into_iter()
-            .find(|component| component.abs() > ROUNDING)
-            .is_some_and(|component| component > 0.0);
-        let edge_normal = if edge_at_far_side {
-            far
-        } else {
-            far.map(|value| -value)
-        };
         let [length, width, _] = frame.dimensions_mm;
         Self {
             turned_over: frame.turned_over,
             size_mm: [length, width],
-            edge_at_far_side,
-            edge: facing(edge_normal),
-            end: facing(start),
+            reference: ReferenceEdge::of(far, start),
             features: program
                 .macros
                 .iter()
                 .map(String::as_str)
                 .filter_map(feature)
                 .collect(),
-        }
-    }
-
-    fn edge_y(&self) -> f64 {
-        if self.edge_at_far_side {
-            self.size_mm[1]
-        } else {
-            0.0
         }
     }
 
@@ -116,18 +71,8 @@ impl SetupSheet {
         } else {
             return Vec::new();
         };
-        let edge_y = mm(self.edge_y());
-        vec![
-            face,
-            format!(
-                "turn about long edge: X stays, Y=0 goes to Y={}",
-                mm(self.size_mm[1])
-            ),
-            format!(
-                "{} edge at Y={edge_y}, {}-{} corner X=0 Y={edge_y}",
-                self.edge, self.edge, self.end
-            ),
-        ]
+        let [turn, edge] = self.reference.notes(self.size_mm[1]);
+        vec![face, turn, edge]
     }
 
     /// The drawing of the setup of `program_name`: the part as the machine
@@ -186,14 +131,14 @@ impl SetupSheet {
             mm(y1 + 10.0),
             mm(width),
         ));
-        let edge_y = self.edge_y();
+        let edge_y = self.reference.y(width);
         let [_, drawn_edge] = point([0.0, edge_y]);
-        let label_y = if self.edge_at_far_side {
+        let label_y = if self.reference.at_far_side {
             drawn_edge - 8.0
         } else {
             drawn_edge + 26.0
         };
-        let (edge, end) = (self.edge, self.end);
+        let (edge, end) = (self.reference.edge, self.reference.end);
         svg.push_str(&format!(
             "<line data-mark=\"reference-edge\" data-edge=\"{edge}\" data-y=\"{}\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"red\" stroke-width=\"5\"/>\
              <text x=\"{}\" y=\"{}\" font-family=\"sans-serif\" font-size=\"12\" fill=\"red\" text-anchor=\"middle\">{edge} edge</text>\
