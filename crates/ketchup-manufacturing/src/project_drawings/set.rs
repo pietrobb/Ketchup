@@ -633,27 +633,7 @@ pub fn drawing_set_until(
         )
     };
 
-    let shops = if options.plan_only {
-        Vec::new()
-    } else {
-        options
-            .shop
-            .sheets
-            .iter()
-            .enumerate()
-            .filter_map(|(drawing, sheet)| {
-                plan_shop(
-                    sheet,
-                    solids,
-                    &options.shop.columns,
-                    &options.shop.mirror_of,
-                    options.format,
-                )
-                .transpose()
-                .map(|planned| planned.map(|planned| (drawing, planned)))
-            })
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    let shops = plan_shops(solids, options)?;
 
     let cuttings = if options.plan_only {
         Vec::new()
@@ -1004,6 +984,34 @@ fn table_sheet(
         legend: Vec::new(),
         legend_left_out: Vec::new(),
     }
+}
+
+/// The shop drawings of `options` that draw a part of `solids`, each with the
+/// index of its sheet among those asked for: none for the plans alone.
+fn plan_shops(
+    solids: &[DrawingSolid],
+    options: &DrawingSetOptions,
+) -> Result<Vec<(usize, PlannedShop)>, ProjectDrawingError> {
+    if options.plan_only {
+        return Ok(Vec::new());
+    }
+    options
+        .shop
+        .sheets
+        .iter()
+        .enumerate()
+        .filter_map(|(drawing, sheet)| {
+            plan_shop(
+                sheet,
+                solids,
+                &options.shop.columns,
+                &options.shop.mirror_of,
+                options.format,
+            )
+            .transpose()
+            .map(|planned| planned.map(|planned| (drawing, planned)))
+        })
+        .collect()
 }
 
 /// The room table, the rows its sheet writes and that sheet's format.
