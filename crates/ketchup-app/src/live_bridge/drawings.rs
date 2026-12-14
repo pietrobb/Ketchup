@@ -129,6 +129,10 @@ pub struct ExportDrawingsRequest {
     /// title, scale and format (permit roadmap WP-1.9).
     #[serde(default)]
     pub drawing_register: bool,
+    /// A `.pdf` path gets a PDF of each sheet beside it, numbered as a DXF
+    /// set's sheets, in place of one PDF of all sheets (permit roadmap WP-1.10).
+    #[serde(default)]
+    pub pdf_per_sheet: bool,
 }
 
 fn sheet_format(name: &str) -> Result<Option<SheetFormat>, &'static str> {
@@ -193,6 +197,7 @@ impl LiveBridge {
             rooms,
             room_table_path,
             drawing_register,
+            pdf_per_sheet,
         }) = request
         else {
             return Err(failure(
@@ -223,10 +228,11 @@ impl LiveBridge {
             || rooms.is_some()
             || room_table_path.is_some()
             || drawing_register
+            || pdf_per_sheet
         {
             return Err(failure(
                 "invalid_params",
-                "format, title_block, title_free_fields, title_block_template, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table, rooms, room_table_path, drawing_register and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
+                "format, title_block, title_free_fields, title_block_template, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table, rooms, room_table_path, drawing_register, pdf_per_sheet and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
                 json!({"sheet_id": id}),
             ));
         }
@@ -895,6 +901,7 @@ pub(super) fn start_export(
         rooms,
         room_table_path,
         drawing_register,
+        pdf_per_sheet,
     }) = request
     else {
         return Err("invalid_request");
@@ -951,9 +958,20 @@ pub(super) fn start_export(
     let Some(file_format) = file_format else {
         return Err(failure(
             "invalid_path",
-            "The drawings are written to a local absolute path ending in .pdf (one file of all sheets), or .dxf or .dwg (a file per sheet beside it, numbered: plan-01.dxf, plan-02.dxf, …); no network share, device or stream.",
+            "The drawings are written to a local absolute path ending in .pdf (one file of all sheets, or with pdf_per_sheet a file per sheet beside it), or .dxf or .dwg (a file per sheet beside it, numbered: plan-01.dxf, plan-02.dxf, …); no network share, device or stream.",
             json!({"path": path}),
         ));
+    };
+    let file_format = match (file_format, pdf_per_sheet) {
+        (SetFileFormat::Pdf, true) => SetFileFormat::SheetPdfs,
+        (format, false) => format,
+        (_, true) => {
+            return Err(failure(
+                "invalid_params",
+                "pdf_per_sheet writes the sheets of a .pdf path each as a PDF; a .dxf or .dwg set is a file per sheet anyway.",
+                json!({"path": path}),
+            ));
+        }
     };
     let format = format.as_deref().map(sheet_format).transpose()?;
     // Unset keeps the stored language; `auto` stores none, the window's language.
@@ -1549,6 +1567,7 @@ mod tests {
                 rooms: None,
                 room_table_path: None,
                 drawing_register: false,
+                pdf_per_sheet: false,
             }),
             false,
         )
@@ -1659,6 +1678,7 @@ mod tests {
                     rooms: None,
                     room_table_path: None,
                     drawing_register: false,
+                    pdf_per_sheet: false,
                 }),
                 false,
             );
@@ -1751,6 +1771,7 @@ mod tests {
                     rooms: None,
                     room_table_path: None,
                     drawing_register: false,
+                    pdf_per_sheet: false,
                 }),
                 false,
             )
@@ -1854,6 +1875,7 @@ mod tests {
             rooms: None,
             room_table_path: None,
             drawing_register: false,
+            pdf_per_sheet: false,
         });
         // The window asks once the request is answered (VRAT-8b).
         let answered = |app: &mut KetchupApp| {

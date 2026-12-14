@@ -322,6 +322,65 @@ fn the_drawings_exported_again_replace_their_files() {
     );
 }
 
+/// Permit roadmap WP-1.10: asked for `pdf_per_sheet`, the set is written as a
+/// PDF of each sheet beside the path, numbered and listed as a DXF set's sheets
+/// are, and exported again replaces them; the one PDF of all sheets at the path
+/// is another file, left as it is. Only a project set to a `.pdf` path takes it.
+#[test]
+fn the_set_is_written_as_a_pdf_per_sheet_when_asked() {
+    let (mut app, mut bridge) = setup();
+    let id = sheet_of_the_block(&mut app, &mut bridge);
+    let directory = tempfile::tempdir().unwrap();
+    let file = |name: &str| directory.path().join(name);
+    let per_sheet = json!({"pdf_per_sheet": true});
+    for extra in [json!({}), per_sheet.clone(), per_sheet.clone()] {
+        let exported = bridge
+            .execute(
+                &mut app,
+                export_drawings(&file("house.pdf"), extra.clone()),
+                false,
+            )
+            .unwrap_or_else(|code| panic!("{code} {extra}: {:?}", take_error_details()));
+        assert_eq!(exported["exported"], true, "{exported}");
+    }
+    assert_eq!(
+        names_in(directory.path()),
+        [
+            "house-01.pdf",
+            "house-02.pdf",
+            "house-03.pdf",
+            "house.pdf",
+            "house.pdf.sheets.txt",
+        ]
+    );
+    let pages = |name: &str| {
+        let pdf = std::fs::read(file(name)).unwrap();
+        assert!(pdf.starts_with(b"%PDF-"), "{name}");
+        (1..=3)
+            .filter(|count| {
+                let count = format!("/Count {count}");
+                pdf.windows(count.len())
+                    .any(|bytes| bytes == count.as_bytes())
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pages("house.pdf"), [3]);
+    for sheet in ["house-01.pdf", "house-02.pdf", "house-03.pdf"] {
+        assert_eq!(pages(sheet), [1], "{sheet}");
+    }
+
+    for (path, extra) in [
+        (file("house.dxf"), per_sheet.clone()),
+        (
+            file("block.pdf"),
+            json!({"pdf_per_sheet": true, "sheet_id": id}),
+        ),
+    ] {
+        let refused = bridge.execute(&mut app, export_drawings(&path, extra.clone()), false);
+        assert_eq!(refused.unwrap_err(), "invalid_params", "{extra}");
+    }
+}
+
 /// Review 2026-11-04 MCP-140: a PDF or a drawing sheet's file at the path was
 /// replaced whatever it was (a PDF the user added pages to, a surveyor's DWG).
 /// Only the file the window last wrote there is replaced, or one the client

@@ -58,6 +58,7 @@ fn export(path: &Path) -> Request {
         rooms: None,
         room_table_path: None,
         drawing_register: false,
+        pdf_per_sheet: false,
     })
 }
 

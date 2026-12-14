@@ -75,7 +75,7 @@ impl KetchupApp {
                     Box::new(move |cancelled| MadeDrawing::Project(job.render(format, cancelled)))
                 }
                 Err(error) => {
-                    self.report_project_drawings(&path, &Err(error));
+                    self.report_project_drawings(&path, format, &Err(error));
                     return;
                 }
             },
@@ -113,7 +113,7 @@ impl KetchupApp {
         let replacing = match export {
             DrawingExport::Project(format) => {
                 project_drawings_targets(&path, format, &owner, take_over)
-                    .map_err(|error| self.report_project_drawings(&path, &Err(error)))
+                    .map_err(|error| self.report_project_drawings(&path, format, &Err(error)))
             }
             DrawingExport::Sheet(_, format) => drawing_sheet_target(&path)
                 .map(|sha256| {
@@ -194,7 +194,7 @@ impl KetchupApp {
                     })
                 });
                 self.wrote_drawings(written);
-                self.report_project_drawings(&task.path, &result);
+                self.report_project_drawings(&task.path, format, &result);
             }
             (DrawingExport::Sheet(_, format), made) => {
                 let result = match made {
