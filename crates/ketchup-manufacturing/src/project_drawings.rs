@@ -66,7 +66,7 @@ pub use details::{DETAIL_SCALES, DetailError, DetailView};
 pub use dimension_chains::{PlanChains, Side as PlanSide};
 use ketchup_model::annotation::Annotation;
 pub use openings::{DrawingOpening, OpeningSchedule, ScheduleRow};
-pub use placement::{Placement, ViewPlace, ViewPlacing};
+pub use placement::{Placement, ViewId, ViewPlace, ViewPlacing};
 pub use register::DrawingRegister;
 pub use room_dimensions::RoomDimension;
 pub use room_table::{RoomTable, RoomTableCaptions, StoreyRooms};
@@ -158,6 +158,10 @@ impl ProjectView {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ViewSummary {
     pub view: ProjectView,
+    /// What the view is to a place asked for it ([`ViewPlace`]); none on a sheet that
+    /// keeps its own layout, a shop drawing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<ViewId>,
     pub title: String,
     /// Solids the cutting plane passes through (zero for elevations).
     pub cut_solids: usize,
@@ -674,6 +678,8 @@ struct DrawnView {
     cut_at_mm: Option<f64>,
     /// The scale 1:N it is drawn at on a sheet of another, a detail beside its section.
     own_scale: Option<u32>,
+    /// The index of the detail it is, among the details given.
+    detail: Option<usize>,
 }
 
 impl DrawnView {
@@ -1004,6 +1010,7 @@ fn draw_view(
         callouts: Vec::new(),
         detail_crops: Vec::new(),
         own_scale: None,
+        detail: None,
         // `cut` is measured along the depth direction, which is ±1 on the
         // world axis the plane is normal to: divide to get that coordinate.
         cut_at_mm: frame.cut.map(|cut| {
