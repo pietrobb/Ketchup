@@ -1378,6 +1378,42 @@ fn a_sheet_label_with_a_line_break_is_refused() {
         .unwrap();
 }
 
+/// Permit WP-1.9: a detail that crops no section, at a scale other than 1:5, 1:10 or
+/// 1:20, or with corners that enclose nothing is refused before anything is written.
+#[test]
+fn a_detail_that_cannot_be_drawn_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let set = directory.path().join("house.pdf");
+    let (mut app, mut bridge) = setup();
+    evaluate_exact(&mut app);
+    let detail = |section: &str, corners: Value, scale: u32| json!({"details": [{"section": section, "corners_mm": corners, "scale": scale}]});
+    for (extra, reason) in [
+        (
+            detail("cross_section", json!([[0, 0], [500, 500]]), 50),
+            "1:5, 1:10 or 1:20",
+        ),
+        (
+            detail("longitudinal_section", json!([[0, 0], [0, 500]]), 10),
+            "enclose no area",
+        ),
+    ] {
+        let code = bridge
+            .execute(&mut app, export_drawings(&set, extra.clone()), false)
+            .unwrap_err();
+        let details = take_error_details().unwrap_or_default().to_string();
+        assert_eq!(code, "invalid_params", "{extra}: {details}");
+        assert!(details.contains(reason), "{details}");
+    }
+    // An elevation is no section: the request does not parse.
+    let request = serde_json::from_value::<Request>(json!({
+        "method": "export_drawings",
+        "path": set,
+        "details": [{"section": "front", "corners_mm": [[0, 0], [1, 1]], "scale": 10}],
+    }));
+    assert!(request.is_err());
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+}
+
 /// Review 2026-11-27 R1127-SH-1: a client that knows only `sheet_titles`, as
 /// before `sheet_view_titles`, retitles the plan's sheet and leaves its view
 /// captioned as the plan cut at a height; only `sheet_view_titles` replaces

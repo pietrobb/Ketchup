@@ -33,6 +33,7 @@ mod annotations;
 mod buildups;
 mod compass;
 mod cutting;
+mod details;
 mod dimension_chains;
 mod floor_level;
 mod folding;
@@ -60,6 +61,7 @@ pub use annotations::{AnnotationCounts, annotation_marks};
 pub use buildups::{BuildUp, BuildUpLayer};
 pub use compass::{CompassSide, facing_side};
 pub use cutting::{CuttingPiece, CuttingSheet, CuttingStock, CuttingSummary};
+pub use details::{DETAIL_SCALES, DetailError, DetailView};
 pub use dimension_chains::{PlanChains, Side as PlanSide};
 use ketchup_model::annotation::Annotation;
 pub use openings::{DrawingOpening, OpeningSchedule, ScheduleRow};
@@ -231,6 +233,8 @@ pub enum ProjectDrawingError {
     RoomNames(RoomNamesError),
     /// The standard title block template of the library is not a whole template.
     TitleTemplate(TitleTemplateError),
+    /// A detail view the caller asks for cannot be drawn (permit roadmap WP-1.9).
+    Detail(DetailError),
     /// The caller stopped the set before it was drawn.
     Cancelled,
 }
@@ -238,6 +242,12 @@ pub enum ProjectDrawingError {
 impl From<TitleValueDoesNotFit> for ProjectDrawingError {
     fn from(error: TitleValueDoesNotFit) -> Self {
         Self::TitleValueDoesNotFit(error)
+    }
+}
+
+impl From<DetailError> for ProjectDrawingError {
+    fn from(error: DetailError) -> Self {
+        Self::Detail(error)
     }
 }
 
@@ -268,6 +278,7 @@ impl std::fmt::Display for ProjectDrawingError {
             Self::Hatches(error) => error.fmt(formatter),
             Self::RoomNames(error) => error.fmt(formatter),
             Self::TitleTemplate(error) => error.fmt(formatter),
+            Self::Detail(error) => error.fmt(formatter),
             Self::Cancelled => formatter.write_str("the drawing was cancelled"),
         }
     }

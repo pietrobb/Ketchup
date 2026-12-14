@@ -12,7 +12,8 @@
 //! sheet lists them (see [`super::openings`]); when the plans measure named
 //! rooms, a sheet tables them (see [`super::room_table`]); a drawing register,
 //! when asked for, comes last (see [`super::register`]). The sections and elevations mark
-//! their levels against ±0,000 (see [`super::levels`]).
+//! their levels against ±0,000 (see [`super::levels`]). The details the caller crops
+//! from the sections follow the elevations, a sheet per scale (see [`super::details`]).
 //!
 //! Each sheet is drawn twice: painted far to near for the PDF, and as its
 //! visible lines alone for a DXF, which cannot paint faces over lines.
@@ -20,6 +21,7 @@
 use super::buildups::{BuildUp, tag_buildups};
 use super::compass::{CompassSide, NorthArrow, elevation_side};
 use super::cutting::{CuttingSheet, CuttingSummary, plan_cutting};
+use super::details::{DetailError, DetailView, cropped};
 use super::legend::{LegendEntry, draw_legend, legend_entries};
 use super::levels::{level_heights, level_text};
 use super::openings::{
@@ -68,6 +70,8 @@ pub struct PlanSheet {
 pub struct SheetTitles {
     pub sections: String,
     pub elevations: String,
+    /// What the sheets of details show; "Details" when blank.
+    pub details: String,
 }
 
 /// What the caller decides: the plans and titles, the format, the scale and
@@ -179,6 +183,9 @@ pub struct DrawingSetOptions {
     /// What the legend writes before the thickness of a build-up the sections call out,
     /// such as "Build-up, outside in".
     pub buildup_caption: String,
+    /// The details cropped from the sections, each at its own scale of 1:5 to 1:20,
+    /// on a sheet per scale after the elevations (permit roadmap WP-1.9).
+    pub details: Vec<DetailView>,
 }
 
 /// A sheet's number and title as the caller names them, each blank to keep its own.
@@ -204,6 +211,10 @@ pub enum SheetKind {
     },
     Sections,
     Elevations,
+    /// The details at 1:`scale` cropped from the sections.
+    Details {
+        scale: u32,
+    },
     /// Shop drawing `drawing` (an index into [`ShopDrawings::sheets`]).
     Shop {
         drawing: usize,
@@ -407,6 +418,9 @@ fn layout_name(sheet: &SetSheet) -> String {
 /// The most characters of a sheet's title its layout's name takes (AutoCAD holds 255).
 const LAYOUT_NAME_CHARS: usize = 200;
 
+/// Sheets each at a scale 1:N of its own.
+type ScaledSheets = Vec<(Planned, u32)>;
+
 /// A sheet before it is laid out: its views with their titles.
 struct Planned {
     kind: SheetKind,
@@ -595,15 +609,12 @@ pub fn drawing_set_until(
         .cut_mm;
     let edges = solids.iter().map(solid_edges).collect::<Vec<_>>();
     let mut planned = plan_sheets(solids, &edges, options, (min, max), first_cut);
+    let mut details = Vec::new();
     if !options.plan_only {
-        planned.extend(section_and_elevation_sheets(
-            solids,
-            &edges,
-            options,
-            (min, max),
-            first_cut,
-            stop,
-        )?);
+        let (sheets, cropped) =
+            section_and_elevation_sheets(solids, &edges, options, (min, max), first_cut, stop)?;
+        planned.extend(sheets);
+        details = cropped;
     }
     if planned.is_empty() {
         return Err(ProjectDrawingError::Empty);
@@ -628,11 +639,9 @@ pub fn drawing_set_until(
         .map(|sheet| format_at_scale(&sheet.views, options.format, scale))
         .collect::<Result<Vec<_>, _>>()?;
     let mut scales = vec![scale; planned.len()];
-    if let Some((site, format, site_scale)) = plan_situation(solids, &edges, options)? {
-        planned.insert(0, site);
-        formats.insert(0, format);
-        scales.insert(0, site_scale);
-    }
+    let site = plan_situation(solids, &edges, options)?;
+    let sheets = (&mut planned, &mut formats, &mut scales);
+    add_own_scale_sheets(sheets, site, details, options.format)?;
 
     // The schedule of windows and doors goes with the whole set, not the plans alone.
     let schedule = options.openings.rows();
@@ -825,10 +834,10 @@ pub fn drawing_set_until(
             .flat_map(|view| view.marks.iter().map(|(_, mark)| mark.clone()))
             .collect();
         let (underlay_images, underlay_images_left_out) = laid_images(&sheet.views);
-        // The site plan has a scale of its own, and a CAD drawing puts every placed view
-        // in model space at the set's: it keeps the site plan on paper alone, as a shop
-        // drawing.
-        let placed = if sheet.kind == SheetKind::Situation {
+        // The site plan and the details have scales of their own, and a CAD drawing puts
+        // every placed view in model space at the set's: it keeps them on paper alone, as
+        // a shop drawing.
+        let placed = if matches!(sheet.kind, SheetKind::Situation | SheetKind::Details { .. }) {
             Vec::new()
         } else {
             placed
@@ -1350,7 +1359,7 @@ fn section_and_elevation_sheets(
     (min, max): (Point, Point),
     first_cut: f64,
     stop: &AtomicBool,
-) -> Result<Vec<Planned>, ProjectDrawingError> {
+) -> Result<(Vec<Planned>, ScaledSheets), ProjectDrawingError> {
     let mut sheets = Vec::new();
     let title_of = |view: ProjectView| view_title(options, view);
     let frames = view_frames(min, max, first_cut, false);
@@ -1406,7 +1415,66 @@ fn section_and_elevation_sheets(
             });
         }
     }
-    Ok(sheets)
+    let mut by_scale = BTreeMap::<u32, Vec<(DrawnView, String)>>::new();
+    for (index, detail) in options.details.iter().enumerate() {
+        detail.check(index)?;
+        let (section, _) = drawn(&[detail.section])
+            .pop()
+            .ok_or(DetailError::NothingInCrop { detail: index })?;
+        let view = cropped(section, detail.corners, index)?;
+        let title = detail.caption(format!("Detail {}", index + 1));
+        by_scale
+            .entry(detail.scale)
+            .or_default()
+            .push((view, title));
+    }
+    let details = by_scale
+        .into_iter()
+        .map(|(scale, views)| {
+            let (views, titles) = sheet_views(views, 2);
+            let title = named(&options.sheet_titles.details, "Details");
+            let kind = SheetKind::Details { scale };
+            let sheet = Planned {
+                kind,
+                title,
+                views,
+                titles,
+            };
+            (sheet, scale)
+        })
+        .collect();
+    Ok((sheets, details))
+}
+
+/// Adds the sheets at a scale of their own to `planned` with their formats and scales:
+/// the site plan `site` first, the `details` last, each paged onto the format the caller
+/// fixes, `requested`, or on the smallest that holds it.
+///
+/// # Errors
+/// [`ProjectDrawingError::DoesNotFit`] when a detail does not fit.
+fn add_own_scale_sheets(
+    (planned, formats, scales): (&mut Vec<Planned>, &mut Vec<SheetFormat>, &mut Vec<u32>),
+    site: Option<(Planned, SheetFormat, u32)>,
+    details: ScaledSheets,
+    requested: Option<SheetFormat>,
+) -> Result<(), ProjectDrawingError> {
+    if let Some((site, format, site_scale)) = site {
+        planned.insert(0, site);
+        formats.insert(0, format);
+        scales.insert(0, site_scale);
+    }
+    for (sheet, scale) in details {
+        let pages = match requested {
+            Some(format) => paged(vec![sheet], format, scale)?,
+            None => vec![sheet],
+        };
+        for page in pages {
+            formats.push(format_at_scale(&page.views, requested, scale)?);
+            scales.push(scale);
+            planned.push(page);
+        }
+    }
+    Ok(())
 }
 
 /// `title`, else `fallback` when it is blank.

@@ -20,7 +20,9 @@ use crate::app::room_table_file::room_table_bytes;
 use crate::app::underlay_export::PublishGate;
 use crate::export_bundle::ExportTransactionError;
 use ketchup_manufacturing::dxf_annotations::MAX_PLAN_SCALE;
-use ketchup_manufacturing::project_drawings::{DrawingSet, Room, SheetLabel, StoreyTableProblem};
+use ketchup_manufacturing::project_drawings::{
+    DetailError, DetailView, DrawingSet, ProjectView, Room, SheetLabel, StoreyTableProblem,
+};
 use ketchup_manufacturing::revision_table::SheetRevision;
 use ketchup_manufacturing::title_block::{
     SheetFormat, SheetLanguage, SheetSettings, StoreyLevels, TitleBlockTemplate, TitleField,
@@ -133,6 +135,65 @@ pub struct ExportDrawingsRequest {
     /// set's sheets, in place of one PDF of all sheets (permit roadmap WP-1.10).
     #[serde(default)]
     pub pdf_per_sheet: bool,
+    /// The details cropped from the sections, each at its own scale of 1:5 to 1:20,
+    /// on a sheet per scale after the elevations (permit roadmap WP-1.9).
+    #[serde(default)]
+    pub details: Vec<DetailRequest>,
+}
+
+/// A detail of the set: a crop of a section drawn again at a scale of its own.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DetailRequest {
+    pub section: DetailSection,
+    /// The lower-left and upper-right corners of the crop in the section's view
+    /// millimetres: up the world's z, along the longitudinal section the world's x and
+    /// along the cross section its -y (y and x when the model is longer in y).
+    pub corners_mm: [[f64; 2]; 2],
+    /// The scale 1:N: 5, 10 or 20.
+    pub scale: u32,
+    /// Its caption; "Detail n" in the sheet language when absent or blank.
+    #[serde(default)]
+    pub title: String,
+}
+
+/// The section a detail crops.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DetailSection {
+    LongitudinalSection,
+    CrossSection,
+}
+
+/// The export `request` asks for, if it is one.
+fn export_of(request: Request) -> Option<ExportDrawingsRequest> {
+    match request {
+        Request::ExportDrawings(export) => Some(*export),
+        _ => None,
+    }
+}
+
+/// The details of `requested`, checked.
+///
+/// # Errors
+/// The [`DetailError`] of the first that cannot be drawn.
+fn detail_views(requested: Vec<DetailRequest>) -> Result<Vec<DetailView>, DetailError> {
+    requested
+        .into_iter()
+        .enumerate()
+        .map(|(index, detail)| {
+            let view = DetailView {
+                section: match detail.section {
+                    DetailSection::LongitudinalSection => ProjectView::LongitudinalSection,
+                    DetailSection::CrossSection => ProjectView::CrossSection,
+                },
+                corners: detail.corners_mm,
+                scale: detail.scale,
+                title: detail.title,
+            };
+            view.check(index).map(|()| view)
+        })
+        .collect()
 }
 
 fn sheet_format(name: &str) -> Result<Option<SheetFormat>, &'static str> {
@@ -172,7 +233,7 @@ impl LiveBridge {
         request: Request,
         ui_busy: bool,
     ) -> Result<SheetExport, &'static str> {
-        let Request::ExportDrawings(ExportDrawingsRequest {
+        let Some(ExportDrawingsRequest {
             expected,
             path,
             sheet_id: Some(id),
@@ -198,7 +259,8 @@ impl LiveBridge {
             room_table_path,
             drawing_register,
             pdf_per_sheet,
-        }) = request
+            details,
+        }) = export_of(request)
         else {
             return Err(failure(
                 "invalid_params",
@@ -229,10 +291,11 @@ impl LiveBridge {
             || room_table_path.is_some()
             || drawing_register
             || pdf_per_sheet
+            || !details.is_empty()
         {
             return Err(failure(
                 "invalid_params",
-                "format, title_block, title_free_fields, title_block_template, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table, rooms, room_table_path, drawing_register, pdf_per_sheet and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
+                "format, title_block, title_free_fields, title_block_template, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table, rooms, room_table_path, drawing_register, pdf_per_sheet, details and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
                 json!({"sheet_id": id}),
             ));
         }
@@ -876,7 +939,7 @@ pub(super) fn start_export(
     request: Request,
     ui_busy: bool,
 ) -> Result<(StartedDrawings, ProjectDrawingsJob), &'static str> {
-    let Request::ExportDrawings(ExportDrawingsRequest {
+    let Some(ExportDrawingsRequest {
         expected,
         path,
         sheet_id: None,
@@ -902,7 +965,8 @@ pub(super) fn start_export(
         room_table_path,
         drawing_register,
         pdf_per_sheet,
-    }) = request
+        details,
+    }) = export_of(request)
     else {
         return Err("invalid_request");
     };
@@ -922,6 +986,13 @@ pub(super) fn start_export(
     let request = SheetRequest {
         plan_only,
         register: drawing_register,
+        details: detail_views(details).map_err(|error| {
+            record_rejection(
+                &rejected("invalid_params").caused_by(error),
+                json!({"field": "details"}),
+            );
+            "invalid_params"
+        })?,
         scale: drawing_scale.map(sheet_scale).transpose()?,
         labels: sheet_labels(sheet_numbers, sheet_titles, sheet_view_titles),
         pens: pen_table
@@ -1547,7 +1618,7 @@ mod tests {
     ) -> Result<Value, &'static str> {
         LiveBridge::export_drawings(
             app,
-            Request::ExportDrawings(ExportDrawingsRequest {
+            Request::ExportDrawings(Box::new(ExportDrawingsRequest {
                 expected: None,
                 path: path.to_owned(),
                 sheet_id: None,
@@ -1573,7 +1644,8 @@ mod tests {
                 room_table_path: None,
                 drawing_register: false,
                 pdf_per_sheet: false,
-            }),
+                details: Vec::new(),
+            })),
             false,
         )
     }
@@ -1655,7 +1727,7 @@ mod tests {
         let mut asked = |free: &[(&str, &str)], template: Option<Value>| {
             let answer = LiveBridge::export_drawings(
                 &mut app,
-                Request::ExportDrawings(ExportDrawingsRequest {
+                Request::ExportDrawings(Box::new(ExportDrawingsRequest {
                     expected: None,
                     path: target.display().to_string(),
                     sheet_id: None,
@@ -1684,7 +1756,8 @@ mod tests {
                     room_table_path: None,
                     drawing_register: false,
                     pdf_per_sheet: false,
-                }),
+                    details: Vec::new(),
+                })),
                 false,
             );
             (answer, crate::live_bridge::take_error_details())
@@ -1748,7 +1821,7 @@ mod tests {
         let asked = |app: &mut KetchupApp, free: &[(&str, &str)], template: Option<Value>| {
             LiveBridge::export_drawings(
                 app,
-                Request::ExportDrawings(ExportDrawingsRequest {
+                Request::ExportDrawings(Box::new(ExportDrawingsRequest {
                     expected: None,
                     path: target.display().to_string(),
                     sheet_id: None,
@@ -1777,7 +1850,8 @@ mod tests {
                     room_table_path: None,
                     drawing_register: false,
                     pdf_per_sheet: false,
-                }),
+                    details: Vec::new(),
+                })),
                 false,
             )
         };
@@ -1855,7 +1929,7 @@ mod tests {
         // replace: true asks the user in the window (review 2026-11-08
         // SEC-182); declined, the file is kept. Agreed, it is still kept: the
         // empty document has no exact solid to draw.
-        let asked = Request::ExportDrawings(ExportDrawingsRequest {
+        let asked = Request::ExportDrawings(Box::new(ExportDrawingsRequest {
             expected: None,
             path: target.display().to_string(),
             sheet_id: None,
@@ -1881,7 +1955,8 @@ mod tests {
             room_table_path: None,
             drawing_register: false,
             pdf_per_sheet: false,
-        });
+            details: Vec::new(),
+        }));
         // The window asks once the request is answered (VRAT-8b).
         let answered = |app: &mut KetchupApp| {
             assert_eq!(

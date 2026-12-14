@@ -85,6 +85,7 @@ fn set_of(solids: &[DrawingSolid]) -> DrawingSet {
         sheet_titles: SheetTitles {
             sections: "Rezy".to_owned(),
             elevations: "Pohľady".to_owned(),
+            details: "Detaily".to_owned(),
         },
         title_labels: BTreeMap::from([(TitleField::Project, "Stavba".to_owned())]),
         title_block: TitleBlock::from([(TitleField::Project, "Rodinný dom".to_owned())]),

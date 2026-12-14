@@ -810,6 +810,7 @@ fn the_sheets_are_titled_in_the_language_the_client_names_and_the_document_keeps
                 scale: Some(250),
                 labels: Vec::new(),
                 pens: None,
+                details: Vec::new(),
             })
             .unwrap()
             .render(
@@ -1108,7 +1109,7 @@ fn a_plan_of_its_own_is_drawn_as_a_pdf_at_the_scale_the_client_names() {
         .unwrap_or_else(|code| panic!("{code}: {}", app.action_digest()));
     let drawings =
         |path: &Path, plan_only: bool, drawing_scale: Option<f64>, format: Option<&str>| {
-            Request::ExportDrawings(ExportDrawingsRequest {
+            Request::ExportDrawings(Box::new(ExportDrawingsRequest {
                 expected: None,
                 path: path.display().to_string(),
                 sheet_id: None,
@@ -1134,7 +1135,8 @@ fn a_plan_of_its_own_is_drawn_as_a_pdf_at_the_scale_the_client_names() {
                 room_table_path: None,
                 drawing_register: false,
                 pdf_per_sheet: false,
-            })
+                details: Vec::new(),
+            }))
         };
 
     let target = directory.path().join("plan.pdf");
@@ -1156,6 +1158,7 @@ fn a_plan_of_its_own_is_drawn_as_a_pdf_at_the_scale_the_client_names() {
             scale: Some(250),
             labels: Vec::new(),
             pens: None,
+            details: Vec::new(),
         })
         .unwrap()
         .render(
@@ -1205,8 +1208,8 @@ fn a_plan_of_its_own_is_drawn_as_a_pdf_at_the_scale_the_client_names() {
         assert!(!target.exists());
     }
     let mut sheet = drawings(&directory.path().join("sheet.dxf"), true, None, None);
-    if let Request::ExportDrawings(ExportDrawingsRequest { sheet_id, .. }) = &mut sheet {
-        *sheet_id = Some(1);
+    if let Request::ExportDrawings(export) = &mut sheet {
+        export.sheet_id = Some(1);
     }
     assert_eq!(
         bridge.execute(&mut app, sheet, false),
@@ -1235,7 +1238,7 @@ fn a_sheet_names_the_letters_it_prints_as_question_marks() {
     let written = bridge
         .execute(
             &mut app,
-            Request::ExportDrawings(ExportDrawingsRequest {
+            Request::ExportDrawings(Box::new(ExportDrawingsRequest {
                 expected: None,
                 path: target.display().to_string(),
                 sheet_id: None,
@@ -1264,7 +1267,8 @@ fn a_sheet_names_the_letters_it_prints_as_question_marks() {
                 room_table_path: None,
                 drawing_register: false,
                 pdf_per_sheet: false,
-            }),
+                details: Vec::new(),
+            })),
             false,
         )
         .unwrap_or_else(|code| panic!("{code}: {}", app.action_digest()));

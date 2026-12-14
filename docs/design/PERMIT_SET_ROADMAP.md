@@ -294,7 +294,14 @@ coding the conventions in.
     The leaf widths are taken from published DIN 824 form A figures, not yet checked against the
     standard's own text or an STN adoption of it; until they are, the folding marks are
     implemented, not verified.
-    Several views per sheet and detail views are open.
+    Detail views are done
+    (`project_drawings/details.rs`, `DrawingSetOptions::details`, MCP `export_drawings`
+    `details`): each crops the longitudinal or cross section to two corners and draws it
+    again at 1:5, 1:10 or 1:20 with its cut build-up and the level marks inside the crop, on
+    a sheet of details per scale after the elevations whose title block and register state
+    that scale; a CAD drawing keeps it on paper alone. Still open: several views at their own
+    scales on one sheet, placed by the user and kept between exports, and a callout of the
+    crop on the section.
 - **WP-1.10 (S). PDF/A.**
   - Write PDF/A-2b with embedded fonts, an output intent and document metadata.
   - Both the set as one file and one file per sheet.
@@ -309,7 +316,12 @@ coding the conventions in.
     (PDF/A-2b profile) passes a three-sheet set (144 rules, 0 failed; main before failed
     6.1.3, 6.2.4.3 and 6.6.2.1). A PAdES signature added as an incremental update (pyHanko,
     a test certificate rather than a qualified one) covers the whole file, validates, and veraPDF
-    still passes the signed file.
+    still passes the signed file. Both are kept by the Linux CI step "sheet PDFs pass veraPDF,
+    also when signed": `tests/pdfa_validation.rs` checks a sheet with every kind of mark, and
+    signs a copy with `scripts/pdf_signature_check.py` (a key made for the run, pyHanko pinned
+    in `tests/requirements-pdf-sign.txt`), which must be intact, trusted, cover the whole file
+    with no change, and still pass veraPDF. A qualified signature from a real card stays a
+    manual check.
   - **One file per sheet:** done. The drawings window's "Export PDF (a file per sheet)" and MCP
     `export_drawings` `pdf_per_sheet: true` write a PDF of each sheet (`DrawingSet::sheet_pdfs`)
     beside the `.pdf` path, numbered and listed (`plan.pdf.sheets.txt`) as a DXF set's sheets

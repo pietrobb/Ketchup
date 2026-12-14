@@ -2531,6 +2531,8 @@ drawings-sheet-decimal-separator = .
 drawings-sheet-zero-altitude = = { $metres } m above sea level
 drawings-sheet-date = { $year }-{ $month2 }-{ $day2 }
 drawings-sheet-elevations = Elevations
+drawings-sheet-details = Details
+drawings-sheet-detail = Detail { $number }
 drawings-sheet-situation = Site plan
 drawings-sheet-openings = Windows and doors
 drawings-openings-mark = Mark
@@ -2604,6 +2606,7 @@ drawings-settings-unreadable = The title block and sheet format stored in the do
 drawings-pens-unreadable = The pen table of the drawings cannot be read ({ $reason }), so no sheet was written. Correct the pen table or leave it out to draw with the library's pens.
 drawings-title-template-unreadable = The title block template cannot be read ({ $reason }), so no sheet was written. Correct the template or leave it out to use the library's title block.
 drawings-materials-unreadable = The materials of the parts cannot be read ({ $reason }), so their cuts cannot be hatched by material and no sheet was written. Set the material of the parts again, then draw again.
+drawings-detail-invalid = A detail cannot be drawn ({ $reason }), so no sheet was written.
 drawings-hatches-unreadable = The hatches of the materials cannot be read ({ $reason }), so no sheet was written. Give each material in material_hatch() one of the hatches the message lists.
 drawings-room-names-unreadable = The library's list of room names cannot be read ({ $reason }), so no sheet was written.
 drawings-set-of-another-project = The drawing set listed in { $list } was exported from { $project }, not from this document, so none of its sheets is replaced. It has { $sheets ->

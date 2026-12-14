@@ -11,6 +11,8 @@ drawings-sheet-decimal-separator = ,
 drawings-sheet-zero-altitude = = { $metres } m n. m. Bpv
 drawings-sheet-date = { $day }. { $month }. { $year }
 drawings-sheet-elevations = Pohledy
+drawings-sheet-details = Detaily
+drawings-sheet-detail = Detail { $number }
 drawings-sheet-situation = Situace
 drawings-sheet-openings = Okna a dveře
 drawings-openings-mark = Značka
