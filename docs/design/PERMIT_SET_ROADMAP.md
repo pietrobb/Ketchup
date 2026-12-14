@@ -335,7 +335,12 @@ coding the conventions in.
     signs a copy with `scripts/pdf_signature_check.py` (a key made for the run, pyHanko pinned
     in `tests/requirements-pdf-sign.txt`), which must be intact, trusted, cover the whole file
     with no change, and still pass veraPDF. A qualified signature from a real card stays a
-    manual check.
+    manual check, made with the same script: sign the exported set in the signer's own
+    program, then `python scripts/pdf_signature_check.py --verify <exported.pdf> <signed.pdf>
+    [<trusted root>...]` checks the signing only appended to the export's bytes, and that the
+    one signature is intact and covers the whole file; `verapdf --flavour 2b <signed.pdf>`
+    checks it is still PDF/A-2b. The same test checks that a file changed or added to after
+    signing, or signed from another export, fails.
   - **One file per sheet:** done. The drawings window's "Export PDF (a file per sheet)" and MCP
     `export_drawings` `pdf_per_sheet: true` write a PDF of each sheet (`DrawingSet::sheet_pdfs`)
     beside the `.pdf` path, numbered and listed (`plan.pdf.sheets.txt`) as a DXF set's sheets

@@ -140,3 +140,73 @@ fn a_signed_sheet_keeps_its_signature_whole_and_still_passes_verapdf() {
     );
     assert_verapdf_passes(&signed);
 }
+
+/// Runs `scripts/pdf_signature_check.py` with `args` and returns whether it accepted
+/// the files, with what it printed.
+fn signature_check(args: &[&Path]) -> (bool, String) {
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/pdf_signature_check.py");
+    let output = Command::new(ketchup_test_env::python())
+        .arg(&script)
+        .args(args)
+        .output()
+        .expect("Python runs the signing check");
+    let printed = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (output.status.success(), printed)
+}
+
+/// A set signed with a real KEP card is signed outside Kečup, by the signer's own
+/// program. `pdf_signature_check.py --verify <exported> <signed>` checks such a file:
+/// the signing appended to the exported set without rewriting a byte of it, and the
+/// signature is whole and covers the file. A file changed after signing, one with
+/// something appended after the signature, or one signed from another export fails.
+#[test]
+#[ignore = "needs pyHanko: set KETCHUP_PYTHON and run with --ignored"]
+fn a_set_signed_outside_kecup_is_checked_against_the_exported_set() {
+    let exported = written_set("verify");
+    let dir = exported.parent().unwrap().to_path_buf();
+    let signed = dir.join("signed.pdf");
+    let (signed_ok, printed) = signature_check(&[&exported, &signed]);
+    assert!(signed_ok, "signing failed:\n{printed}");
+    let verify = Path::new("--verify");
+
+    let (accepted, printed) = signature_check(&[verify, &exported, &signed]);
+    assert!(accepted, "an untouched signed set is rejected:\n{printed}");
+    assert!(printed.contains("export unchanged"), "{printed}");
+
+    let bytes = std::fs::read(&signed).unwrap();
+    let changed = dir.join("changed.pdf");
+    let mut changed_bytes = bytes.clone();
+    let middle = std::fs::metadata(&exported).unwrap().len() as usize / 2;
+    changed_bytes[middle] ^= 0x01;
+    std::fs::write(&changed, &changed_bytes).unwrap();
+    let appended = dir.join("appended.pdf");
+    let mut appended_bytes = bytes;
+    appended_bytes.extend_from_slice(b"\n% added after signing\n");
+    std::fs::write(&appended, &appended_bytes).unwrap();
+    let other_export = dir.join("other.pdf");
+    let mut other_bytes = std::fs::read(&exported).unwrap();
+    other_bytes[middle] ^= 0x01;
+    std::fs::write(&other_export, &other_bytes).unwrap();
+
+    for (case, args) in [
+        (
+            "changed after signing",
+            [verify, exported.as_path(), changed.as_path()],
+        ),
+        (
+            "appended after signing",
+            [verify, exported.as_path(), appended.as_path()],
+        ),
+        (
+            "signed from another export",
+            [verify, other_export.as_path(), signed.as_path()],
+        ),
+    ] {
+        let (accepted, printed) = signature_check(&args);
+        assert!(!accepted, "a set {case} is accepted:\n{printed}");
+    }
+}
