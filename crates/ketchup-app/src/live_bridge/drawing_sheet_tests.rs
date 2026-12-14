@@ -375,6 +375,66 @@ fn a_pdf_or_sheet_the_window_did_not_write_is_replaced_only_when_asked() {
     assert_eq!(probe.high_risk_prompts().len(), 2, "one per replace: true");
 }
 
+/// Permit roadmap WP-1.5: `room_table_path` writes the room table as a CSV or
+/// an XLSX with the set, the document's own replaced on the next export and a
+/// file there it did not write kept; a set that is not written leaves no table.
+#[test]
+fn the_room_table_is_written_with_the_set_as_csv_or_xlsx() {
+    let (mut app, mut bridge) = setup();
+    sheet_of_the_block(&mut app, &mut bridge);
+    let directory = tempfile::tempdir().unwrap();
+    let file = |name: &str| directory.path().join(name);
+    let export = |app: &mut KetchupApp, bridge: &mut LiveBridge, set: &str, table: &Path| {
+        bridge.execute(
+            app,
+            export_drawings(&file(set), json!({"room_table_path": table})),
+            false,
+        )
+    };
+    for name in ["rooms.csv", "rooms.xlsx"] {
+        for _ in 0..2 {
+            let answer = export(&mut app, &mut bridge, "house.pdf", &file(name))
+                .unwrap_or_else(|code| panic!("{code} {name}: {:?}", take_error_details()));
+            assert_eq!(
+                answer["room_table"]["file"],
+                json!(file(name).display().to_string())
+            );
+        }
+    }
+    // The block names no room: the header and the usable floor area of none.
+    let csv = String::from_utf8(std::fs::read(file("rooms.csv")).unwrap()).unwrap();
+    assert!(csv.starts_with('\u{feff}'), "{csv}");
+    assert_eq!(csv.lines().count(), 2, "{csv}");
+    assert!(
+        std::fs::read(file("rooms.xlsx"))
+            .unwrap()
+            .starts_with(b"PK")
+    );
+
+    std::fs::write(file("theirs.csv"), b"the user's own").unwrap();
+    assert_eq!(
+        export(&mut app, &mut bridge, "house.pdf", &file("theirs.csv")),
+        Err("drawings_target_exists")
+    );
+    assert_eq!(
+        std::fs::read(file("theirs.csv")).unwrap(),
+        b"the user's own"
+    );
+    for table in [file("rooms.txt"), PathBuf::from("rooms.csv")] {
+        assert_eq!(
+            export(&mut app, &mut bridge, "house.pdf", &table),
+            Err("invalid_path"),
+            "{table:?}"
+        );
+    }
+
+    // A file named like a sheet of the set it did not write refuses the set
+    // as it is written: its table is taken back with it.
+    std::fs::write(file("stray-09.dxf"), b"0\nEOF\n").unwrap();
+    assert!(export(&mut app, &mut bridge, "stray.dxf", &file("stray.csv")).is_err());
+    assert!(!file("stray.csv").exists());
+}
+
 /// Review 2026-11-04 r19 SEC-161: which file the window wrote lived only in
 /// memory, keyed by the path as typed, so after a restart, or with the path
 /// spelled otherwise (`c:\X` for `C:\x`), the usual export after an edit was

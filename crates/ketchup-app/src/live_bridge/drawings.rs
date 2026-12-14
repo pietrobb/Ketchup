@@ -14,8 +14,9 @@ use crate::app::drawing_sheet_export::{
 use crate::app::project_drawings::{
     ExportedSet, ProjectDrawingsError, ProjectDrawingsJob, SetFileFormat, SetOwner, SetTargets,
     SheetRequest, keep_free_fields_of, project_drawings_targets, publish_project_drawings,
-    removed_sheets, set_list_path, written_files,
+    removed_sheets, set_list_path, sheet_decimal_mark, written_files,
 };
+use crate::app::room_table_file::room_table_bytes;
 use crate::app::underlay_export::PublishGate;
 use crate::export_bundle::ExportTransactionError;
 use ketchup_manufacturing::dxf_annotations::MAX_PLAN_SCALE;
@@ -120,6 +121,10 @@ pub struct ExportDrawingsRequest {
     /// clear height and free fields; absent keeps the document's.
     #[serde(default)]
     pub rooms: Option<Vec<Room>>,
+    /// Where the room table is also written as a spreadsheet: a local
+    /// absolute path ending in .csv or .xlsx, beside the set (WP-1.5).
+    #[serde(default)]
+    pub room_table_path: Option<Box<str>>,
     /// Ends the set with a drawing register listing every sheet: its number,
     /// title, scale and format (permit roadmap WP-1.9).
     #[serde(default)]
@@ -186,6 +191,7 @@ impl LiveBridge {
             title_free_fields,
             title_block_template,
             rooms,
+            room_table_path,
             drawing_register,
         }) = request
         else {
@@ -215,11 +221,12 @@ impl LiveBridge {
             || !title_free_fields.is_empty()
             || title_block_template.is_some()
             || rooms.is_some()
+            || room_table_path.is_some()
             || drawing_register
         {
             return Err(failure(
                 "invalid_params",
-                "format, title_block, title_free_fields, title_block_template, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table, rooms, drawing_register and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
+                "format, title_block, title_free_fields, title_block_template, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table, rooms, room_table_path, drawing_register and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
                 json!({"sheet_id": id}),
             ));
         }
@@ -627,6 +634,73 @@ pub(super) struct StartedDrawings {
     owner: SetOwner,
     /// The settings as the export left them in the document.
     kept: Option<SheetSettings>,
+    /// Where the room table is also written as a spreadsheet.
+    room_table: Option<RoomTableTarget>,
+}
+
+/// Where a set export also writes its room table, and the SHA-256 of the file
+/// there it may replace (none: no file may be there).
+pub(super) struct RoomTableTarget {
+    path: PathBuf,
+    xlsx: bool,
+    replacing: Option<String>,
+}
+
+/// Whether a room table at `path` is an XLSX (else a CSV); none when it is not
+/// a local absolute path ending in .csv or .xlsx.
+fn room_table_xlsx(path: &str) -> Option<bool> {
+    let extension = Path::new(path)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    match extension.as_deref() {
+        Some("csv") if local_absolute_path(path) => Some(false),
+        Some("xlsx") if local_absolute_path(path) => Some(true),
+        _ => None,
+    }
+}
+
+/// Writes the room table `bytes` at `target` through a temporary file, in
+/// place only of the file it may replace; gives what the file there held
+/// (none: it was new).
+fn write_room_table(
+    target: &RoomTableTarget,
+    bytes: &[u8],
+) -> Result<Option<Vec<u8>>, ProjectDrawingsError> {
+    let previous = target
+        .replacing
+        .as_ref()
+        .map(|_| std::fs::read(&target.path))
+        .transpose()
+        .map_err(ProjectDrawingsError::Write)?;
+    crate::export_bundle::write_export_artifact_if_unchanged(
+        &target.path,
+        bytes,
+        target.replacing.as_deref(),
+    )
+    .map_err(|error| ProjectDrawingsError::Write(std::io::Error::other(error)))?;
+    Ok(previous)
+}
+
+/// Puts back what the room table `bytes` written at `target` replaced (none:
+/// removes it), while the file still holds them; a set that was not written
+/// leaves no table of it.
+fn take_back_room_table(target: &RoomTableTarget, bytes: &[u8], previous: Option<Vec<u8>>) {
+    let result = match previous {
+        Some(previous) => crate::export_bundle::write_export_artifact_if_unchanged(
+            &target.path,
+            &previous,
+            Some(&ketchup_model::graph::sha256_hex(bytes)),
+        )
+        .map_err(std::io::Error::other),
+        None => std::fs::remove_file(&target.path),
+    };
+    if let Err(error) = result {
+        ketchup_rejection::log!(
+            "the room table {} of a set that was not written was not taken back: {error}",
+            target.path.display()
+        );
+    }
 }
 
 impl StartedDrawings {
@@ -819,6 +893,7 @@ pub(super) fn start_export(
         title_free_fields,
         title_block_template,
         rooms,
+        room_table_path,
         drawing_register,
     }) = request
     else {
@@ -994,6 +1069,36 @@ pub(super) fn start_export(
             return Err(code);
         }
     }
+    // The room table's file is checked as the PDF is: one there is replaced
+    // only when the document's last export wrote it, or once the user agrees.
+    let room_table = match room_table_path.as_deref() {
+        None => None,
+        Some(room_path) => {
+            let Some(xlsx) = room_table_xlsx(room_path) else {
+                return Err(failure(
+                    "invalid_path",
+                    "room_table_path is a local absolute path ending in .csv or .xlsx; no network share, device or stream.",
+                    json!({"room_table_path": room_path}),
+                ));
+            };
+            let room_target = PathBuf::from(room_path);
+            let replacing =
+                crate::export_bundle::export_target_sha256(&room_target).map_err(write_failed)?;
+            if kept_unless_asked(app, &room_target, replacing.as_deref(), false) {
+                if !replace {
+                    return Err(not_its_own(&room_target));
+                }
+                if let Some(code) = replace_declined(app, &room_target) {
+                    return Err(code);
+                }
+            }
+            Some(RoomTableTarget {
+                path: room_target,
+                xlsx,
+                replacing,
+            })
+        }
+    };
     let previous = app.stored_sheet_settings().map_err(|reason| {
         failure(
             "drawings_unavailable",
@@ -1011,6 +1116,7 @@ pub(super) fn start_export(
         previously_unsaved: app.drawings.unsaved,
         owner,
         kept: None,
+        room_table,
     };
     let mut settings = previous;
     if let Some(format) = format {
@@ -1103,24 +1209,55 @@ pub(super) fn finish_export(
     let path = started.path.clone();
     let file_format = started.file_format;
     let mut written = Vec::new();
+    let language = app.sheet_settings().language;
     let exported = made.and_then(|(set, files)| {
-        publish_project_drawings(
+        // The room table in the sheets' language, written first and taken back
+        // when the set is not: the set and its table are written together or
+        // not at all.
+        let table = started.room_table.as_ref().map(|target| {
+            let catalog = app.sheet_catalog(language);
+            let bytes = room_table_bytes(
+                &set.rooms,
+                &catalog,
+                target.xlsx,
+                sheet_decimal_mark(&catalog),
+            );
+            (target, bytes)
+        });
+        let previous_table = table
+            .as_ref()
+            .map(|(target, bytes)| write_room_table(target, bytes))
+            .transpose()?;
+        let published = publish_project_drawings(
             Path::new(&path),
             file_format,
             &files,
             &started.targets,
             &started.owner,
-        )
-        .map(|paths| {
-            written = written_files(
-                Path::new(&path),
-                file_format,
-                &started.owner,
-                &paths,
-                &files,
-            );
-            ExportedSet { set, paths }
-        })
+        );
+        let paths = match published {
+            Ok(paths) => paths,
+            Err(error) => {
+                if let (Some((target, bytes)), Some(previous)) = (&table, previous_table) {
+                    take_back_room_table(target, bytes, previous);
+                }
+                return Err(error);
+            }
+        };
+        written = written_files(
+            Path::new(&path),
+            file_format,
+            &started.owner,
+            &paths,
+            &files,
+        );
+        written.extend(table.map(|(target, bytes)| {
+            (
+                target.path.clone(),
+                ketchup_model::graph::sha256_hex(&bytes),
+            )
+        }));
+        Ok(ExportedSet { set, paths })
     });
     app.wrote_drawings(written);
     let exported = match exported {
@@ -1191,6 +1328,8 @@ pub(super) fn finish_export(
             })).collect::<Vec<_>>(),
             "area_m2": set.rooms.area_m2,
             "usable_area_m2": set.rooms.usable_area_m2,
+            // The spreadsheet room_table_path asked for, written with the set.
+            "file": started.room_table.as_ref().map(|target| target.path.display().to_string()),
         }),
         "format_setting": settings.format.map_or("auto", SheetFormat::name),
         "sheet_language": settings.language.map_or("auto", SheetLanguage::code),
@@ -1408,6 +1547,7 @@ mod tests {
                 title_free_fields: BTreeMap::new(),
                 title_block_template: None,
                 rooms: None,
+                room_table_path: None,
                 drawing_register: false,
             }),
             false,
@@ -1517,6 +1657,7 @@ mod tests {
                         .collect(),
                     title_block_template: template.map(Box::new),
                     rooms: None,
+                    room_table_path: None,
                     drawing_register: false,
                 }),
                 false,
@@ -1608,6 +1749,7 @@ mod tests {
                         .collect(),
                     title_block_template: template.map(Box::new),
                     rooms: None,
+                    room_table_path: None,
                     drawing_register: false,
                 }),
                 false,
@@ -1710,6 +1852,7 @@ mod tests {
             title_free_fields: BTreeMap::new(),
             title_block_template: None,
             rooms: None,
+            room_table_path: None,
             drawing_register: false,
         });
         // The window asks once the request is answered (VRAT-8b).
