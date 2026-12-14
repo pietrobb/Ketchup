@@ -214,8 +214,7 @@ coding the conventions in.
   - A callout for every build-up a section cuts, such as a wall, floor or roof: a leader to the
     section and a table of its layers outside-in, with material and thickness.
   - The build-ups come from the model, because the program library already describes them.
-  - **Status:** the legend of hatches and line types is done; the build-up callouts are open.
-    Every sheet draws a legend (`project_drawings/legend.rs`) in the band the views keep free
+  - **Status:** done. Every sheet draws a legend (`project_drawings/legend.rs`) in the band the views keep free
     beside the title block. First a piece of each kind of line its views draw (cut outline,
     seen edge, section line, underlay) with that role's pen, when there is more than one kind
     to tell apart, labelled from the `labels` of `drawing-pens.json`; then a swatch of each
@@ -223,6 +222,15 @@ coding the conventions in.
     in the sheet language; a user pen table may relabel a line. The PDF and the DXF/DWG carry
     it. What the band has no room for, beside revisions on a narrow sheet, is named in the
     sheet's `legend_left_out`, not dropped unsaid.
+    The build-ups (`project_drawings/buildups.rs`) are read from the model's solids as the
+    sections cut them: cuts that are long strips lying face to face are the layers of one
+    build-up, so a wall the program builds in two parts (inner layers and facade) reads as one,
+    and studs and the wool between them are one layer. Each distinct build-up of a sheet is
+    tagged S1, S2, …; each section that cuts it draws a leader from a dot on its outer face
+    across all its layers to the boxed tag, and the legend lists under the tag its thickness
+    and its layers from the outside in (a wall from the face away from the building's middle,
+    a floor or roof from its top), each with its material and thickness by its hatch swatch.
+    The export reply lists them per sheet as `buildups`.
 - **WP-1.8 (S). Title block template as data.**
   - The title block layout is a user file: its fields, their sizes and an office logo.
   - It has free fields such as parcel number, cadastral area, client address and design stage.

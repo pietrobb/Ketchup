@@ -8,6 +8,10 @@ use ketchup_model::drawing_pens::{PenRole, PenTable};
 use ketchup_model::sheet_pdf::{Anchor, Mark, Page, SheetFont, Stroke};
 use ketchup_model::underlay::hatch_pattern::{MAX_DRAWN_DASHES, PatternError, band_pieces};
 
+use ketchup_model::annotation::DecimalMark;
+
+use super::buildups::{BuildUp, thickness_text};
+use super::openings::draw_mark;
 use super::view_page::hatch_lines;
 use super::{DrawnView, Hatch, Item};
 use crate::title_block::{SheetFormat, TITLE_BLOCK_MM, drawing_area};
@@ -35,22 +39,28 @@ pub(super) struct LegendEntry<'a> {
     pub sample: Sample<'a>,
 }
 
-/// How a legend entry is drawn: a piece of a kind of line, or a swatch of a hatch.
+/// How a legend entry is drawn: a piece of a kind of line, a swatch of a hatch, the boxed
+/// tag of a build-up the sections call out, or nothing (a layer with no hatch).
 pub(super) enum Sample<'a> {
     Line(Stroke),
     Hatch(&'a Hatch),
+    Tag(&'a str),
+    Blank,
 }
 
 /// The kinds of line the views draw, once each in the order of their roles, labelled as
 /// `line_labels` says or as the pen table does in English, when there is more than one
 /// kind to tell apart; then the hatches their cuts are drawn with, once each by their name
 /// in the hatch table, labelled as `hatch_labels` (hatch name → label) says or by that
-/// name, in the order of their labels.
+/// name, in the order of their labels; last each build-up its sections call out under its
+/// tag, `caption` and thickness, then its layers from the outside in, each its material
+/// and thickness by its hatch.
 pub(super) fn legend_entries<'a>(
     views: &'a [DrawnView],
     line_labels: &BTreeMap<PenRole, String>,
     hatch_labels: &BTreeMap<String, String>,
     pens: &PenTable,
+    (buildups, caption, separator): (&'a [BuildUp], &str, DecimalMark),
 ) -> Vec<LegendEntry<'a>> {
     let drawn = |role: PenRole| {
         views.iter().any(|view| match role {
@@ -100,6 +110,24 @@ pub(super) fn legend_entries<'a>(
         .collect::<Vec<_>>();
     hatches.sort_by(|a, b| a.label.cmp(&b.label));
     lines.extend(hatches);
+    let mm = |value: f64| format!("{} mm", thickness_text(value, separator));
+    for buildup in buildups {
+        lines.push(LegendEntry {
+            label: format!("{caption} {}", mm(buildup.thickness_mm()))
+                .trim()
+                .to_owned(),
+            sample: Sample::Tag(&buildup.tag),
+        });
+        lines.extend(buildup.layers.iter().map(|layer| {
+            LegendEntry {
+                label: format!("{} {}", layer.material, mm(layer.thickness_mm)),
+                sample: layer
+                    .hatch
+                    .as_ref()
+                    .map_or(Sample::Blank, |named| Sample::Hatch(&named.hatch)),
+            }
+        }));
+    }
     lines
 }
 
@@ -155,6 +183,13 @@ pub(super) fn draw_legend(
                     stroke.clone(),
                 );
             }
+            Sample::Tag(tag) => draw_mark(
+                page,
+                [x + SWATCH_MM[0] / 2.0, swatch_top + SWATCH_MM[1] / 2.0],
+                tag,
+                false,
+            ),
+            Sample::Blank => {}
         }
         page.text(
             [

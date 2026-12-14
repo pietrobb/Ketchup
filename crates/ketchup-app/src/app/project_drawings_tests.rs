@@ -760,6 +760,55 @@ const PANEL: &str = "buildup('wall S', (0, 0, 0), (1, 0, 0), (0, 0, 1), 3000, he
               {'name': 'osb', 'thickness': 15, 'material': 'OSB'}],\n\
     openings = [(1000, 800, 900, 1200)])\n";
 
+/// WP-1.7: a wall the program builds in two buildup() calls, plasterboard and a frame
+/// filled with wool, then a facade board outside it, is one build-up where the cross
+/// section cuts it, read from the facade in, each layer by the material of the program's
+/// part; the slab inside it is none.
+#[test]
+fn the_cross_section_calls_out_a_wall_built_in_two_parts_as_one_build_up() {
+    use ketchup_manufacturing::project_drawings::SheetKind;
+    let source = "buildup('wall', (0, 0, 0), (1, 0, 0), (0, 0, 1), 3000, height = 2500,\n\
+        layers = [{'name': 'board', 'thickness': 12.5, 'material': 'plasterboard'},\n\
+                  {'name': 'frame', 'thickness': 140, 'material': 'C24', 'spacing': 625,\n\
+                   'infill': 'mineral wool'}])\n\
+        buildup('facade', (0, -152.5, 0), (1, 0, 0), (0, 0, 1), 3000, height = 2500,\n\
+        layers = [{'name': 'boards', 'thickness': 30, 'material': 'wood fibre board'}])\n\
+        extrude('slab', profile = [[0, 0], [3000, 0], [3000, 3000], [0, 3000]], distance = 200,\n\
+        material = 'concrete')\n";
+    let mut app = KetchupApp::new();
+    let program = ketchup_model::document::RuleProgramSource {
+        variants: Default::default(),
+        file_name: "wall.star".into(),
+        source: source.to_owned(),
+        overrides: BTreeMap::new(),
+    };
+    app.apply_program_source(program, true).unwrap();
+    crate::drawn_shape::tests::evaluate_exact(&mut app);
+    let set = app.project_drawings().unwrap();
+    let sections = set
+        .sheets
+        .iter()
+        .find(|sheet| sheet.kind == SheetKind::Sections)
+        .expect("a sheet of sections");
+    let [buildup] = sections.buildups.as_slice() else {
+        panic!("{:#?}", sections.buildups);
+    };
+    let layers = buildup
+        .layers
+        .iter()
+        .map(|layer| (layer.material.as_str(), layer.thickness_mm))
+        .collect::<Vec<_>>();
+    assert_eq!(layers.len(), 3, "{layers:?}");
+    assert_eq!(layers[0], ("wood fibre board", 30.0));
+    // The cut passes through a stud or the wool between two.
+    assert!(
+        ["mineral wool", "C24"].contains(&layers[1].0) && layers[1].1 == 140.0,
+        "{layers:?}"
+    );
+    assert_eq!(layers[2], ("plasterboard", 12.5));
+    assert_eq!(buildup.tag, "S1");
+}
+
 /// R9-C step 17: with stock for its materials, the set ends (before any
 /// schedule) with the cutting plans: every bar and sheet of the report's plan
 /// captioned, and every piece on it labelled or listed as too small.

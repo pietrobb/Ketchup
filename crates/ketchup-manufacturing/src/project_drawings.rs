@@ -29,6 +29,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 mod annotations;
+mod buildups;
 mod compass;
 mod cutting;
 mod dimension_chains;
@@ -53,6 +54,7 @@ mod visible;
 
 use annotations::PlanAnnotations;
 pub use annotations::{AnnotationCounts, annotation_marks};
+pub use buildups::{BuildUp, BuildUpLayer};
 pub use compass::{CompassSide, facing_side};
 pub use cutting::{CuttingPiece, CuttingSheet, CuttingStock, CuttingSummary};
 pub use dimension_chains::{PlanChains, Side as PlanSide};
@@ -91,6 +93,8 @@ pub struct DrawingSolid {
     pub color: [u8; 3],
     /// How a cut through it is drawn; a darker shade of its colour when none.
     pub hatch: Option<NamedHatch>,
+    /// Its material, which a build-up callout names its layer by; its name when none.
+    pub material: Option<String>,
     pub triangles: Vec<[Point; 3]>,
     /// In step with `triangles`.
     pub faces: Vec<u32>,
@@ -628,6 +632,8 @@ struct DrawnView {
     sections: Vec<section_marks::SectionMark>,
     /// The grid crosses of a site plan.
     grid: Vec<situation::GridCross>,
+    /// The leaders a section draws across the build-ups it cuts to their tags.
+    callouts: Vec<buildups::Callout>,
     cut_at_mm: Option<f64>,
 }
 
@@ -923,6 +929,7 @@ fn draw_view(
         facing: None,
         sections: Vec::new(),
         grid: Vec::new(),
+        callouts: Vec::new(),
         // `cut` is measured along the depth direction, which is ±1 on the
         // world axis the plane is normal to: divide to get that coordinate.
         cut_at_mm: frame.cut.map(|cut| {

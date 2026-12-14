@@ -16,9 +16,10 @@
 //! Each sheet is drawn twice: painted far to near for the PDF, and as its
 //! visible lines alone for a DXF, which cannot paint faces over lines.
 
+use super::buildups::{BuildUp, tag_buildups};
 use super::compass::{CompassSide, NorthArrow, elevation_side};
 use super::cutting::{CuttingSheet, CuttingSummary, plan_cutting};
-use super::legend::{draw_legend, legend_entries};
+use super::legend::{LegendEntry, draw_legend, legend_entries};
 use super::levels::{level_heights, level_text};
 use super::openings::{
     OpeningSchedule, draw_schedule, opening_boxes, opening_corners, opening_points,
@@ -171,6 +172,9 @@ pub struct DrawingSetOptions {
     /// The drawing register, the last sheet, listing every sheet (permit
     /// roadmap WP-1.9); none when absent.
     pub register: Option<DrawingRegister>,
+    /// What the legend writes before the thickness of a build-up the sections call out,
+    /// such as "Build-up, outside in".
+    pub buildup_caption: String,
 }
 
 /// A sheet's number and title as the caller names them, each blank to keep its own.
@@ -252,6 +256,9 @@ pub struct SetSheet {
     pub legend: Vec<String>,
     /// The hatches its legend had no room for beside the title block.
     pub legend_left_out: Vec<String>,
+    /// The build-ups its sections call out, each with its layers from the outside in,
+    /// which its legend lists.
+    pub buildups: Vec<BuildUp>,
 }
 
 /// The sheets, numbered in order, and the scale 1:`scale` of every view.
@@ -720,6 +727,14 @@ pub fn drawing_set_until(
                 named.trim().clone_into(own);
             }
         }
+        let buildups = tag_buildups(&mut sheet.views.views, solids);
+        let (format, entries) = legend_format(
+            &sheet.views.views,
+            &buildups,
+            (format, scale),
+            options,
+            &pens,
+        )?;
         let values = title_values(&title, format!("1:{scale}"), format, number);
         let blank = || Page {
             size_mm: format.size_mm(),
@@ -748,12 +763,6 @@ pub fn drawing_set_until(
         );
         let situation = situation_summary(&sheet, &painted, scale);
         let beside_mm = draw_frame(&mut page, format, options, &values)?;
-        let entries = legend_entries(
-            &sheet.views.views,
-            &options.line_labels,
-            &options.hatch_labels,
-            &pens,
-        );
         let caption = &options.legend_caption;
         let legend = draw_legend(&mut page, format, beside_mm, caption, &entries, &pens);
         let mut lines = blank();
@@ -848,6 +857,7 @@ pub fn drawing_set_until(
             situation,
             legend: legend.shown,
             legend_left_out: legend.left_out,
+            buildups,
         });
     }
     for (drawing, shop) in shops {
@@ -937,6 +947,67 @@ fn schedule_title(openings: &OpeningSchedule) -> String {
     }
 }
 
+/// The legend entries of a sheet: the lines and hatches `views` draw and the build-ups
+/// they call out.
+fn sheet_legend_entries<'a>(
+    views: &'a [DrawnView],
+    buildups: &'a [BuildUp],
+    options: &DrawingSetOptions,
+    pens: &PenTable,
+) -> Vec<LegendEntry<'a>> {
+    legend_entries(
+        views,
+        &options.line_labels,
+        &options.hatch_labels,
+        pens,
+        (
+            buildups,
+            &options.buildup_caption,
+            options.decimal_separator,
+        ),
+    )
+}
+
+/// The format a sheet is drawn on, and its legend entries, so that the legend lists every layer of each build-up
+/// `views` call out: `format` when they fit beside its title block, else, when the caller
+/// chose no format, the next larger one they fit. A build-up's rows come last in the
+/// legend, so it is the first a crowded band would leave out, and a tag with no layers on
+/// paper says nothing (WP-1.7, capability review run 1639).
+///
+/// # Errors
+/// [`ProjectDrawingError::DoesNotFit`] when no format allowed has room for them.
+fn legend_format<'a>(
+    views: &'a [DrawnView],
+    buildups: &'a [BuildUp],
+    (format, scale): (SheetFormat, u32),
+    options: &DrawingSetOptions,
+    pens: &PenTable,
+) -> Result<(SheetFormat, Vec<LegendEntry<'a>>), ProjectDrawingError> {
+    let entries = sheet_legend_entries(views, buildups, options, pens);
+    if buildups.is_empty() {
+        return Ok((format, entries));
+    }
+    let larger = SheetFormat::ALL
+        .into_iter()
+        .filter(|larger| options.format.is_none() && *larger > format);
+    for candidate in std::iter::once(format).chain(larger) {
+        let mut page = Page {
+            size_mm: candidate.size_mm(),
+            marks: Vec::new(),
+        };
+        let beside_mm = draw_frame(&mut page, candidate, options, &TitleBlock::new())?;
+        let caption = &options.legend_caption;
+        let legend = draw_legend(&mut page, candidate, beside_mm, caption, &entries, pens);
+        if legend.left_out.is_empty() {
+            return Ok((candidate, entries));
+        }
+    }
+    Err(ProjectDrawingError::DoesNotFit {
+        scale,
+        format: options.format,
+    })
+}
+
 /// A `format` page with what `draw` puts on it inside the frame, the title block
 /// filled with `values`.
 fn framed_table(
@@ -981,6 +1052,7 @@ fn table_sheet(
         situation: None,
         legend: Vec::new(),
         legend_left_out: Vec::new(),
+        buildups: Vec::new(),
     }
 }
 
@@ -1455,5 +1527,6 @@ fn shop_sheet(
         situation: None,
         legend: Vec::new(),
         legend_left_out: Vec::new(),
+        buildups: Vec::new(),
     })
 }

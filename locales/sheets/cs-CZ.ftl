@@ -52,6 +52,7 @@ drawings-sheet-register-number = Č. výkresu
 drawings-sheet-register-title = Název výkresu
 drawings-sheet-register-scale = Měřítko
 drawings-sheet-register-format = Formát
+drawings-sheet-buildup = Skladba zvenku dovnitř,
 drawings-view-situation = Situace stavby
 drawings-default-sheet = Projektová dokumentace
 title-field-office = Zpracovatel

@@ -145,13 +145,18 @@ fn opening_box(opening: &DrawingOpening, solids: &[DrawingSolid]) -> Option<(Poi
     min[0].is_finite().then_some((min, max))
 }
 
+/// Half the width and height of the box of the mark `text`, page mm.
+pub(super) fn mark_half(text: &str) -> [f64; 2] {
+    [
+        SheetFont::standard().width_mm(text, MARK_TEXT_MM) / 2.0 + MARK_PAD_MM,
+        MARK_TEXT_MM / 2.0 + MARK_PAD_MM,
+    ]
+}
+
 /// The mark `text` boxed and centred at `at` (page mm); `painted` lays a white
 /// ground under it, so it reads over a cut wall.
 pub(super) fn draw_mark(page: &mut Page, at: [f64; 2], text: &str, painted: bool) {
-    let half = [
-        SheetFont::standard().width_mm(text, MARK_TEXT_MM) / 2.0 + MARK_PAD_MM,
-        MARK_TEXT_MM / 2.0 + MARK_PAD_MM,
-    ];
+    let half = mark_half(text);
     let min = [at[0] - half[0], at[1] - half[1]];
     let max = [at[0] + half[0], at[1] + half[1]];
     if painted {
