@@ -2647,6 +2647,7 @@ drawings-language = Language of the drawings
 drawings-language-auto = The window's language
 drawings-coarsest-scale = Scale of the automatic format
 drawings-plan-cut-height = Plan cut above the floor
+drawings-register = Drawing register at the end of the set
 drawings-zero-level = ±0.000 level
 drawings-zero-level-ground = Ground floor ({ $height } mm)
 drawings-storeys = Storeys

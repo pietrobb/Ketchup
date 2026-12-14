@@ -166,6 +166,10 @@ pub struct SheetSettings {
     /// roadmap WP-1.9), kept so that every export draws them alike.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub view_scales: Vec<crate::project_drawings::ViewScale>,
+    /// Whether the set ends with its drawing register (permit roadmap
+    /// WP-1.9), as ticked in the drawings window.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drawing_register: bool,
 }
 
 impl SheetSettings {
@@ -173,7 +177,7 @@ impl SheetSettings {
     /// missing and drop them at its next Save: Kečup 0.2.0 to 0.3.1 know only
     /// the format, the title block, the plan cut and the coarsest scale, 0.3.2
     /// no storeys, altitude, north or revisions either (review 2026-11-10
-    /// REL-404), and none a template's free fields, rooms, view places or view scales. A document keeping them is written so that every release
+    /// REL-404), and none a template's free fields, rooms, view places, view scales or drawing register. A document keeping them is written so that every release
     /// refuses it as newer. A new field must be added here.
     #[must_use]
     pub fn lost_by_released_readers(&self) -> bool {
@@ -193,6 +197,7 @@ impl SheetSettings {
             rooms,
             view_places,
             view_scales,
+            drawing_register,
         } = self;
         language.is_some()
             || zero_level_mm.is_some()
@@ -205,6 +210,7 @@ impl SheetSettings {
             || !rooms.is_empty()
             || !view_places.is_empty()
             || !view_scales.is_empty()
+            || *drawing_register
     }
 
     /// The title block template of the sheets: the kept one, else the

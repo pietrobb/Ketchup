@@ -2565,6 +2565,7 @@ drawings-language = Jazyk výkresov
 drawings-language-auto = Ako jazyk okna
 drawings-coarsest-scale = Mierka automatického formátu
 drawings-plan-cut-height = Rez pôdorysu nad podlahou
+drawings-register = Zoznam výkresov na konci súpravy
 drawings-zero-level = Výška ±0,000
 drawings-zero-level-ground = Podlaha prízemia ({ $height } mm)
 drawings-storeys = Podlažia
