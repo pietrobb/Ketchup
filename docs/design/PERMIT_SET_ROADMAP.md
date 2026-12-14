@@ -92,7 +92,8 @@ review 2026-11-08 and must be fixed before the drawings are promoted for permits
 Target conventions:
 - STN 01 3420 / CSN 01 3420 (drawings of buildings);
 - ISO 128 (lines, cuts, hatching);
-- ISO 5457 (sheets, folding);
+- ISO 5457 (sheet sizes, frame, filing margin; it has no folding scheme);
+- DIN 824 (folding to A4, form A with a filing margin);
 - ISO 7200 (title block).
 
 The national standard governs where it differs. The implementer reads the current edition before
@@ -279,16 +280,20 @@ coding the conventions in.
 - **WP-1.9 (M). Sheet composition.**
   - Several views per sheet, at their own scales, placed by the user and kept between exports.
   - Detail views: a crop of a section at 1:5 to 1:20.
-  - Folding marks for folding to A4 (ISO 5457).
+  - Folding marks for folding to A4 (DIN 824 form A; ISO 5457 gives the filing margin).
   - A drawing register sheet listing every sheet of the set.
   - **Status:** the drawing register is done (`project_drawings/register.rs`): asked for
     (`DrawingSetOptions::register`, MCP `export_drawings` `drawing_register: true`), it is the
     last sheet and lists every sheet, itself too, with its number as the title block writes it,
     its title, scale and format, captioned in the sheet language. The folding marks are done
     (`project_drawings/folding.rs`): every sheet of the set is ticked at its edges, outside
-    the frame, where it folds to an A4 packet, a 210 mm strip with the filing margin at the
-    back and the 190 mm with the title block in front, the width between in an odd count of
-    equal panels no wider than the front, the height in 297 mm panels from the bottom.
+    the frame, where it folds to an A4 packet after DIN 824 form A: the width in that standard's leaves, A3 125/105/190, A2 210/192/192,
+    A1 210/190/125.5/125.5/190, A0 210/109.5/109.5/4 × 190, the filing margin at the back and
+    the title block in front, the height in 297 mm panels from the bottom, and from A2 up the
+    corner fold ticked 105 mm along the top edge.
+    The leaf widths are taken from published DIN 824 form A figures, not yet checked against the
+    standard's own text or an STN adoption of it; until they are, the folding marks are
+    implemented, not verified.
     Several views per sheet and detail views are open.
 - **WP-1.10 (S). PDF/A.**
   - Write PDF/A-2b with embedded fonts, an output intent and document metadata.

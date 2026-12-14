@@ -1303,8 +1303,9 @@ fn the_set_has_a_plan_a_sections_and_an_elevations_sheet_each_numbered_and_title
                     sheet.number
                 );
             }
-            // Folding to A4: the filing strip and the front panel ticked at the top.
-            for x in [210.0, 230.0] {
+            // Folding to A4 after DIN 824 form A: 125 mm, 105 mm and the front 190 mm,
+            // ticked at the top.
+            for x in [125.0, 230.0] {
                 assert!(
                     page.marks.contains(&Mark::Line {
                         points: vec![[x, 0.0], [x, 5.0]],
