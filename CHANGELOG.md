@@ -5,15 +5,20 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+## 0.6.2 — 2026-12-14
+
+Drafting fixes asked for by a user testing 0.6.1 on real building drawings (2026-12-14), and woodWOP programs for parts JAF Holz mills.
+
 - Drafting in a document that is only a drawing: a rectangle, polygon, line or circle drawn by hand goes into the drawing as its own closed polyline or line, not into the model, so it has grips, a window or a click picks it and one click of **Hatch into drawing** inside it hatches it, as a DWG's own objects. **Draw into drawing** turned off keeps drawing into the model.
 - Bold ISO 3098 is drawn as solid strokes on screen too, as in the PDF, not as a bundle of thin lines; a text picked stays shaded behind for as long as it is picked, not only while the pointer is over it.
 - The **Brush** works as AutoCAD's MATCHPROP: between any two kinds of object it gives the layer, color, lineweight and linetype (a line's to a hatch, text or dimension; a hatch keeps the dashes of its pattern), and between objects of one kind their own too: a hatch takes the pattern, scale and angle, a text the height and font, a dimension the style.
-
 - woodWOP: a part whose outline is not a rectangle (a table top with rounded corners, an L-shaped shelf) gets a program when a router (the vertical pocket tool number) is chosen. The program is set up on the rectangle around the outline, which is sawn first, and mills each part of the outline off that rectangle through the part with contour macro 105, as JAF Holz programmed its studio table by hand. Without a router the part is refused by name as before; an outline drawn on the part's edge is refused, as the router mills from the face.
 - woodWOP: with a router chosen, a hole drilled through a part and an opening cut through it, round or a rectangle with or without rounded corners, are milled as pocket macro 112 to the part's thickness less 1 mm, so the vacuum table still holds the part and the last millimetre is finished by hand, as JAF Holz milled the holes of its studio table. An opening at the part's edge runs the pocket 30 mm past it. Other openings, and these without a router, are refused by name as before.
 - A cut whose corners are rounded afterwards by picking their edges (a notch at the edge of a shelf with its inner corners rounded R20, as JAF Holz's monitor shelf) is now described as one cut with rounded corners, so exports no longer refuse the part as having undescribed machining; woodWOP mills such a notch as a pocket run 30 mm past the edge. A blind cut as deep as the part is described as a cut through it.
 - woodWOP: a part drilled or milled into both its faces is no longer refused by the HOMAG production package. It gets two programs, as JAF Holz programs such a table top: setup A, laid underside up, machines what enters the underside; setup B, laid top up, machines the top, the edges, what is cut through the part and its outline. A is named by the part's production code, which must end in A, and B by that code ending in B; a code that does not end in A is refused by name. One program file and the production job's single setup still refuse such a part, naming the package.
 - woodWOP programs no longer carry the free-text lines `\ketchup...\` and `\turned over...\` in their header: none of the programs JAF Holz loaded into woodWOP and machined has such a line, so a program now goes from `_BSZ` straight to its contours or its workpiece macro, as theirs do. A part laid underside up says so on its barcode label in the HOMAG package instead, and in the production job as before.
+
+Files from 0.6.1 open in 0.6.2.
 
 ## 0.6.1 — 2026-12-12
 
