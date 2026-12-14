@@ -462,7 +462,7 @@ fn a_short_name_in_a_0_3_2_list_is_its_own_folder_not_any_of_the_same_letters() 
     for project in [&alpha, &beta] {
         std::fs::write(project.join("House.ketchup"), b"project").unwrap();
     }
-    let short = super::short_path(&alpha).unwrap();
+    let short = super::project_paths::short_path(&alpha).unwrap();
     let short_name = short.file_name().unwrap().to_string_lossy().into_owned();
     if !short_name.contains('~') {
         eprintln!("no 8.3 names on this volume; nothing to test");
