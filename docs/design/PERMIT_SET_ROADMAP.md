@@ -250,6 +250,10 @@ coding the conventions in.
   - Detail views: a crop of a section at 1:5 to 1:20.
   - Folding marks for folding to A4 (ISO 5457).
   - A drawing register sheet listing every sheet of the set.
+  - **Status:** the drawing register is done (`project_drawings/register.rs`): asked for
+    (`DrawingSetOptions::register`, MCP `export_drawings` `drawing_register: true`), it is the
+    last sheet and lists every sheet, itself too, with its number as the title block writes it,
+    its title, scale and format, captioned in the sheet language. The rest of WP-1.9 is open.
 - **WP-1.10 (S). PDF/A.**
   - Write PDF/A-2b with embedded fonts, an output intent and document metadata.
   - Both the set as one file and one file per sheet.

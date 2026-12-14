@@ -2957,6 +2957,77 @@ fn the_plan_marks_windows_and_doors_and_the_last_sheet_lists_them() {
     let plans = drawing_set(&house, &options).unwrap();
     assert_eq!(plans.sheets.len(), 1);
     assert_eq!(plans.sheets[0].openings, ["W1", "D1", "W1"]);
+
+    // With a drawing register the schedule is the last but one.
+    options.plan_only = false;
+    options.register = Some(DrawingRegister::default());
+    let set = drawing_set(&house, &options).unwrap();
+    assert_eq!(sheet_of(&set, SheetKind::Openings).number, 4);
+    assert_eq!(sheet_of(&set, SheetKind::Register).number, 5);
+    let schedule = sheet_of(&set, SheetKind::Openings);
+    assert!(schedule.page.texts().any(|text| text == "4 / 5"));
+}
+
+/// Permit WP-1.9: the drawing register, the last sheet, lists every sheet of
+/// the set, itself too: its number as the title block writes it, its title,
+/// scale and format.
+#[test]
+fn the_drawing_register_lists_every_sheet_of_the_set() {
+    let house = room();
+    let mut options = options(&house, Some(1200.0));
+    options.sheet_labels = vec![SheetLabel {
+        number: "D.1".to_owned(),
+        title: "Ground floor".to_owned(),
+        view_titles: Vec::new(),
+    }];
+    options.register = Some(DrawingRegister {
+        title: "Drawing register".to_owned(),
+        columns: ["No.", "Drawing", "Scale", "Format"].map(str::to_owned),
+    });
+    let set = drawing_set(&house, &options).unwrap();
+    assert_eq!(
+        set.sheets
+            .iter()
+            .map(|sheet| (sheet.kind, sheet.number))
+            .collect::<Vec<_>>(),
+        [
+            (SheetKind::Plan { storey: 0 }, 1),
+            (SheetKind::Sections, 2),
+            (SheetKind::Elevations, 3),
+            (SheetKind::Register, 4),
+        ]
+    );
+    let register = sheet_of(&set, SheetKind::Register);
+    assert_eq!(register.title, "Drawing register");
+    let texts = texts(&register.page);
+    for wanted in [
+        "No.",
+        "Drawing",
+        "D.1",
+        "Ground floor",
+        "1:50",
+        "4 / 4",
+        "Drawing register",
+        "–",
+    ] {
+        assert!(texts.contains(&wanted), "{wanted}: {texts:?}");
+    }
+    for sheet in &set.sheets {
+        assert!(
+            texts.contains(&sheet.title.as_str()),
+            "{}: {texts:?}",
+            sheet.title
+        );
+        assert!(texts.contains(&sheet.format.name()), "{texts:?}");
+    }
+    // Sheets 2 and 3 are not named by the caller: their own numbers.
+    assert!(texts.contains(&"2") && texts.contains(&"3"), "{texts:?}");
+    assert_eq!(register.lines, register.page);
+    assert_eq!(set.dxf().unwrap().len(), 4);
+
+    // Without a register the set ends with the elevations.
+    options.register = None;
+    assert_eq!(drawing_set(&house, &options).unwrap().sheets.len(), 3);
 }
 
 /// R9-C step 15: a wall panel 2000 x 2500 framed in 60 x 140 timber,

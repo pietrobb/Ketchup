@@ -56,6 +56,7 @@ fn export(path: &Path) -> Request {
         title_free_fields: Default::default(),
         title_block_template: None,
         rooms: None,
+        drawing_register: false,
     })
 }
 

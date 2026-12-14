@@ -37,6 +37,7 @@ mod legend;
 mod levels;
 mod openings;
 mod plan_overlap;
+mod register;
 mod room_dimensions;
 mod rooms;
 mod scale_bar;
@@ -57,6 +58,7 @@ pub use cutting::{CuttingPiece, CuttingSheet, CuttingStock, CuttingSummary};
 pub use dimension_chains::{PlanChains, Side as PlanSide};
 use ketchup_model::annotation::Annotation;
 pub use openings::{DrawingOpening, OpeningSchedule, ScheduleRow};
+pub use register::DrawingRegister;
 pub use room_dimensions::RoomDimension;
 pub use rooms::{MeasuredRoom, NotMeasured, Room, UnnamedSpace};
 pub use set::{

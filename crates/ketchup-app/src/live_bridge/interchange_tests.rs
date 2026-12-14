@@ -806,6 +806,7 @@ fn the_sheets_are_titled_in_the_language_the_client_names_and_the_document_keeps
         let set = app
             .project_drawings_job_for(crate::app::project_drawings::SheetRequest {
                 plan_only: true,
+                register: false,
                 scale: Some(250),
                 labels: Vec::new(),
                 pens: None,
@@ -1130,6 +1131,7 @@ fn a_plan_of_its_own_is_drawn_as_a_pdf_at_the_scale_the_client_names() {
                 title_free_fields: Default::default(),
                 title_block_template: None,
                 rooms: None,
+                drawing_register: false,
             })
         };
 
@@ -1148,6 +1150,7 @@ fn a_plan_of_its_own_is_drawn_as_a_pdf_at_the_scale_the_client_names() {
     let set = app
         .project_drawings_job_for(crate::app::project_drawings::SheetRequest {
             plan_only: true,
+            register: false,
             scale: Some(250),
             labels: Vec::new(),
             pens: None,
@@ -1256,6 +1259,7 @@ fn a_sheet_names_the_letters_it_prints_as_question_marks() {
                 title_free_fields: Default::default(),
                 title_block_template: None,
                 rooms: None,
+                drawing_register: false,
             }),
             false,
         )
