@@ -520,6 +520,7 @@ fn view_summaries(
             cut_solids: view.cuts.len(),
             cut_at_mm: view.cut_at_mm,
             extent_mm: extent(view).map(|value| (value * 10.0).round() / 10.0),
+            own_scale: view.own_scale,
             levels: view.levels.iter().map(|(_, text)| text.clone()).collect(),
             floor_level: placed.floor_level.clone(),
             scale_bar_m: placed.scale_bar_m,
@@ -580,7 +581,7 @@ fn draw_views(
                 view,
                 &sheet.titles[index],
                 origin(view, placing.at_mm, scale),
-                f64::from(scale),
+                view.paper_scale(scale),
                 HowDrawn {
                     visible: visible.map(|lines| lines[index].as_slice()),
                     on_paper,
@@ -590,6 +591,37 @@ fn draw_views(
         })
         .collect();
     (placed, laid)
+}
+
+/// The scales of a sheet at 1:`scale` as its title block states them: the sheet's, then
+/// each other one a view of it is drawn at, "1:50, 1:10".
+fn scales_text(views: &[DrawnView], scale: u32) -> String {
+    let mut scales = vec![scale];
+    for own in views.iter().filter_map(|view| view.own_scale) {
+        if !scales.contains(&own) {
+            scales.push(own);
+        }
+    }
+    scales
+        .iter()
+        .map(|scale| format!("1:{scale}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The views of `sheet` a CAD drawing puts in model space, of those `placed`: it puts
+/// every one at the set's scale, so it keeps a view at a scale of its own on paper alone,
+/// as a shop drawing: the site plan, the details and a detail beside its section.
+fn in_model_space(sheet: &Planned, placed: Vec<PlacedView>) -> Vec<PlacedView> {
+    if matches!(sheet.kind, SheetKind::Situation | SheetKind::Details { .. }) {
+        return Vec::new();
+    }
+    placed
+        .into_iter()
+        .zip(&sheet.views.views)
+        .filter(|(_, view)| view.own_scale.is_none())
+        .map(|(placed, _)| placed)
+        .collect()
 }
 
 /// Draws the project drawings of `solids` as a set of sheets.
@@ -790,7 +822,12 @@ pub fn drawing_set_until(
             options,
             &pens,
         )?;
-        let values = title_values(&title, format!("1:{scale}"), format, number);
+        let values = title_values(
+            &title,
+            scales_text(&sheet.views.views, scale),
+            format,
+            number,
+        );
         let blank = || Page {
             size_mm: format.size_mm(),
             marks: Vec::new(),
@@ -847,14 +884,7 @@ pub fn drawing_set_until(
             .flat_map(|view| view.marks.iter().map(|(_, mark)| mark.clone()))
             .collect();
         let (underlay_images, underlay_images_left_out) = laid_images(&sheet.views);
-        // The site plan and the details have scales of their own, and a CAD drawing puts
-        // every placed view in model space at the set's: it keeps them on paper alone, as
-        // a shop drawing.
-        let placed = if matches!(sheet.kind, SheetKind::Situation | SheetKind::Details { .. }) {
-            Vec::new()
-        } else {
-            placed
-        };
+        let placed = in_model_space(&sheet, placed);
         sheets.push(SetSheet {
             kind: sheet.kind,
             number,
@@ -1447,17 +1477,38 @@ fn section_and_elevation_sheets(
         }
     }
     let mut by_scale = BTreeMap::<u32, Vec<(DrawnView, String)>>::new();
+    let mut beside = Vec::new();
     for (index, detail) in options.details.iter().enumerate() {
         detail.check(index)?;
         let (section, _) = drawn(&[detail.section])
             .pop()
             .ok_or(DetailError::NothingInCrop { detail: index })?;
-        let view = cropped(section, detail.corners, index)?;
+        let mut view = cropped(section, detail.corners, index)?;
         let title = detail.caption(format!("Detail {}", index + 1));
-        by_scale
-            .entry(detail.scale)
-            .or_default()
-            .push((view, title));
+        if detail.beside_section {
+            // On a sheet at another scale its caption states its own.
+            view.own_scale = Some(detail.scale);
+            beside.push((view, format!("{title} (1:{})", detail.scale)));
+        } else {
+            by_scale
+                .entry(detail.scale)
+                .or_default()
+                .push((view, title));
+        }
+    }
+    if let Some(sections) = sheets
+        .iter_mut()
+        .find(|sheet| sheet.kind == SheetKind::Sections)
+    {
+        let (views, titles) = sheet_views(beside, 2);
+        let first = sections.views.views.len();
+        sections.views.views.extend(views.views);
+        sections.titles.extend(titles);
+        let rows = views.rows.into_iter();
+        sections
+            .views
+            .rows
+            .extend(rows.map(|row| row.iter().map(|index| first + index).collect()));
     }
     let details = by_scale
         .into_iter()
@@ -1686,6 +1737,7 @@ fn shop_sheet(
         cut_solids: 0,
         cut_at_mm: None,
         extent_mm: extent(view).map(|value| (value * 10.0).round() / 10.0),
+        own_scale: None,
         levels: Vec::new(),
         floor_level: None,
         scale_bar_m: None,

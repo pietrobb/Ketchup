@@ -3995,6 +3995,7 @@ fn a_detail_crops_a_section_at_a_scale_of_its_own_on_a_sheet_after_the_elevation
         corners,
         scale,
         title: title.to_owned(),
+        beside_section: false,
     };
     // The end of the ceiling build-up over the west wall: 1 m along, 0,8 m up.
     let eaves = [[-300.0, 2400.0], [700.0, 3200.0]];
@@ -4104,6 +4105,87 @@ fn a_detail_crops_a_section_at_a_scale_of_its_own_on_a_sheet_after_the_elevation
     }
 }
 
+/// Permit roadmap WP-1.9: several views at their own scales on one sheet. A detail asked
+/// beside its section is drawn on the sections sheet at its own scale, its caption and the
+/// title block (and so the register) state that scale after the sheet's, and a CAD drawing
+/// keeps it on paper alone; a detail not asked beside keeps its sheet of details.
+#[test]
+fn a_detail_beside_its_section_is_drawn_on_the_sections_sheet_at_its_own_scale() {
+    let house = layered_house();
+    let detail = |corners: [[f64; 2]; 2], scale: u32, beside_section: bool| DetailView {
+        section: ProjectView::LongitudinalSection,
+        corners,
+        scale,
+        title: String::new(),
+        beside_section,
+    };
+    let eaves = [[-300.0, 2400.0], [700.0, 3200.0]];
+    let options = DrawingSetOptions {
+        scale: Some(50),
+        details: vec![
+            detail(eaves, 10, true),
+            detail([[-100.0, 0.0], [400.0, 400.0]], 5, false),
+            detail([[5600.0, 2600.0], [6300.0, 3100.0]], 10, true),
+        ],
+        ..options(&house, None)
+    };
+    let set = drawing_set(&house, &options).unwrap();
+    let kinds = set
+        .sheets
+        .iter()
+        .map(|sheet| sheet.kind)
+        .collect::<Vec<_>>();
+    let elevations = kinds
+        .iter()
+        .position(|kind| *kind == SheetKind::Elevations)
+        .unwrap();
+    assert_eq!(
+        kinds[elevations + 1..],
+        [SheetKind::Details { scale: 5 }],
+        "only the detail not beside its section has a sheet of details: {kinds:?}"
+    );
+    let sections = sheet_of(&set, SheetKind::Sections);
+    let views = sections
+        .views
+        .iter()
+        .map(|view| (view.view, view.own_scale))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        views,
+        [
+            (ProjectView::LongitudinalSection, None),
+            (ProjectView::CrossSection, None),
+            (ProjectView::LongitudinalSection, Some(10)),
+            (ProjectView::LongitudinalSection, Some(10)),
+        ]
+    );
+    assert_eq!(sections.views[2].title, "Detail 1 (1:10)");
+    assert_eq!(sections.views[3].title, "Detail 3 (1:10)");
+    assert_eq!(sections.views[2].extent_mm, [1000.0, 800.0]);
+    assert!(
+        texts(&sections.page).contains(&"1:50, 1:10"),
+        "the title block states both scales: {:?}",
+        texts(&sections.page)
+    );
+    assert!(texts(&sections.page).contains(&"Detail 1 (1:10)"));
+    assert_eq!(
+        sections.placed.len(),
+        2,
+        "a CAD drawing puts the sections in model space at 1:50 and keeps the detail on paper"
+    );
+    // In a row of their own under the sections, each detail drawn at 1:10: the 1 m crop
+    // of the first takes 100 mm of paper (20 mm at the sheet's 1:50) and its pad on both
+    // sides before the next.
+    let at = |view: usize| sections.views[view].place.unwrap().at_mm;
+    assert!(at(2)[1] > at(0)[1], "in a row of its own");
+    assert_eq!(at(3)[1], at(2)[1]);
+    let room = at(3)[0] - at(2)[0];
+    assert!(
+        (room - 1000.0 / 10.0 - 2.0 * VIEW_PAD_MM).abs() < 0.01,
+        "{room} mm of paper"
+    );
+}
+
 /// Permit roadmap WP-1.9: the section a detail is taken from frames its crop with a
 /// dash-dot line and marks it with the detail's number, so a reader finds the detail;
 /// a crop reaching past the section is framed where it lies on it.
@@ -4115,6 +4197,7 @@ fn a_section_frames_and_numbers_the_crop_of_each_of_its_details() {
         corners,
         scale: 10,
         title: String::new(),
+        beside_section: false,
     };
     let plain = options(&house, None);
     let options = DrawingSetOptions {

@@ -166,6 +166,9 @@ pub struct ViewSummary {
     pub cut_at_mm: Option<f64>,
     /// Model extent of the view: width and height.
     pub extent_mm: [f64; 2],
+    /// The scale 1:N it is drawn at when it is not the sheet's, a detail beside its section.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own_scale: Option<u32>,
     /// The level marks of a section or an elevation, lowest first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub levels: Vec<String>,
@@ -669,9 +672,16 @@ struct DrawnView {
     /// The crops a section's details take of it, each framed and marked with its number.
     detail_crops: Vec<([[f64; 2]; 2], String)>,
     cut_at_mm: Option<f64>,
+    /// The scale 1:N it is drawn at on a sheet of another, a detail beside its section.
+    own_scale: Option<u32>,
 }
 
 impl DrawnView {
+    /// The scale 1:N it is drawn at on a sheet at 1:`sheet`: its own, else the sheet's.
+    fn paper_scale(&self, sheet: u32) -> f64 {
+        f64::from(self.own_scale.unwrap_or(sheet))
+    }
+
     /// Draws `annotations` in this view and grows it to hold them.
     fn annotate(&mut self, annotations: PlanAnnotations) {
         for point in annotations.points() {
@@ -993,6 +1003,7 @@ fn draw_view(
         grid: Vec::new(),
         callouts: Vec::new(),
         detail_crops: Vec::new(),
+        own_scale: None,
         // `cut` is measured along the depth direction, which is ±1 on the
         // world axis the plane is normal to: divide to get that coordinate.
         cut_at_mm: frame.cut.map(|cut| {
@@ -1163,14 +1174,15 @@ fn fits(SheetViews { views, rows }: &SheetViews, format: SheetFormat, scale: u32
 }
 
 /// Whether `rows` of `views` fit the drawing area of `format` above its title block at
-/// 1:`scale`: each across, each view with its pad on both sides, and all down, each its
+/// 1:`scale` (a view at its own, [`DrawnView::paper_scale`]): each across, each view with
+/// its pad on both sides, and all down, each its
 /// tallest view with its pad above and below, the last only down to what it draws
 /// beneath its views, as all its pad below keeps from is a next row (Vratimov VRAT-9).
 fn rows_fit(views: &[DrawnView], rows: &[Vec<usize>], format: SheetFormat, scale: u32) -> bool {
     let [[left, top], [right, bottom]] = drawing_area(format);
-    let scale = f64::from(scale);
     let size = |index: &usize, axis: usize| {
-        extent(&views[*index])[axis] / scale + 2.0 * views[*index].pad_mm()
+        let view = &views[*index];
+        extent(view)[axis] / view.paper_scale(scale) + 2.0 * view.pad_mm()
     };
     let widths_fit = rows
         .iter()

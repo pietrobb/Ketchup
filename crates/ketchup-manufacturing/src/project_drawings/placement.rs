@@ -38,16 +38,17 @@ pub struct ViewPlacing {
     pub how: Placement,
 }
 
-/// The paper a view takes at 1:`scale` with its dimensions and title: width, height.
-fn room(view: &DrawnView, scale: f64) -> [f64; 2] {
+/// The paper a view takes on a sheet at 1:`scale` (at its own when it has one) with its
+/// dimensions and title: width, height.
+fn room(view: &DrawnView, scale: u32) -> [f64; 2] {
     let [width, height] = extent(view);
-    let pad = 2.0 * view.pad_mm();
+    let (pad, scale) = (2.0 * view.pad_mm(), view.paper_scale(scale));
     [width / scale + pad, height / scale + pad]
 }
 
 /// The corner of each view of `sheet` laid in its rows at 1:`scale` on `format`, each
 /// row under the one before, its views left to right.
-fn in_rows(sheet: &SheetViews, format: SheetFormat, scale: f64) -> Vec<[f64; 2]> {
+fn in_rows(sheet: &SheetViews, format: SheetFormat, scale: u32) -> Vec<[f64; 2]> {
     let [[left, mut top], _] = drawing_area(format);
     let mut corners = vec![[left, top]; sheet.views.len()];
     for row in &sheet.rows {
@@ -66,7 +67,7 @@ fn in_rows(sheet: &SheetViews, format: SheetFormat, scale: f64) -> Vec<[f64; 2]>
 
 /// Whether `view` with its room's corner at `at` keeps to the drawing area of `format`
 /// above the title block: all of its room but the bare paper below what it draws.
-fn inside(view: &DrawnView, at: [f64; 2], format: SheetFormat, scale: f64) -> bool {
+fn inside(view: &DrawnView, at: [f64; 2], format: SheetFormat, scale: u32) -> bool {
     let [[left, top], [right, bottom]] = drawing_area(format);
     let [width, height] = room(view, scale);
     at[0] >= left
@@ -76,7 +77,7 @@ fn inside(view: &DrawnView, at: [f64; 2], format: SheetFormat, scale: f64) -> bo
 }
 
 /// Whether the rooms of `a` at `at_a` and of `b` at `at_b` overlap; touching is not.
-fn overlap(a: &DrawnView, at_a: [f64; 2], b: &DrawnView, at_b: [f64; 2], scale: f64) -> bool {
+fn overlap(a: &DrawnView, at_a: [f64; 2], b: &DrawnView, at_b: [f64; 2], scale: u32) -> bool {
     let (size_a, size_b) = (room(a, scale), room(b, scale));
     (0..2).all(|axis| {
         at_a[axis] < at_b[axis] + size_b[axis] && at_b[axis] < at_a[axis] + size_a[axis]
@@ -94,7 +95,6 @@ pub(super) fn lay_out(
     scale: u32,
     places: &[Option<[f64; 2]>],
 ) -> Vec<ViewPlacing> {
-    let scale = f64::from(scale);
     let views = &sheet.views;
     let mut laid = in_rows(sheet, format, scale)
         .into_iter()
@@ -181,6 +181,6 @@ pub(super) fn unused_places(
 /// it) when its room's corner is `at`: inside its pad, half the usual pad above it.
 pub(super) fn origin(view: &DrawnView, at: [f64; 2], scale: u32) -> [f64; 2] {
     let pad = view.pad_mm();
-    let height = extent(view)[1] / f64::from(scale);
+    let height = extent(view)[1] / view.paper_scale(scale);
     [at[0] + pad, at[1] + pad - VIEW_PAD_MM / 2.0 + height]
 }
