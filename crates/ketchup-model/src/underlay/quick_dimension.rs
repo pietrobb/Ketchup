@@ -6,7 +6,7 @@
 
 use super::dimension::{DimensionStyle, LinearDimension};
 use super::drawn::{AddedObject, DrawnShape};
-use super::edits::{UnderlayEdits, UnderlayObjectError, with_edits};
+use super::edits::{UnderlayEdits, UnderlayObjectError, drawable_layer, with_edits_on};
 use super::object_query::ObjectIndex;
 use super::objects::ObjectDetail;
 use super::{UnderlayId, UnderlayPlanError};
@@ -131,9 +131,7 @@ pub fn plan_underlay_dimensions(
     let underlay = snapshot
         .underlay(id)
         .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
-    if !underlay.layers.iter().any(|known| known.name == layer) {
-        return Err(UnderlayObjectError::UnknownLayer(layer.to_owned()));
-    }
+    drawable_layer(underlay, layer)?;
     if dimensions.is_empty() || !dimensions.iter().all(LinearDimension::is_valid) {
         return Err(UnderlayObjectError::InvalidDimension);
     }
@@ -146,5 +144,5 @@ pub fn plan_underlay_dimensions(
                 dimension,
             }),
     );
-    Ok(with_edits(underlay, edits))
+    with_edits_on(snapshot, underlay, edits, layer)
 }

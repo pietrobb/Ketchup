@@ -5,7 +5,9 @@
 
 use std::collections::BTreeMap;
 
-use super::edits::{IDENTITY, UnderlayEdits, UnderlayObjectError, top_level, with_edits};
+use super::edits::{
+    IDENTITY, UnderlayEdits, UnderlayObjectError, drawable_layer, top_level, with_edits_on,
+};
 use super::objects::UnderlayObject;
 use super::{UnderlayId, UnderlayLayer, UnderlayLines, UnderlayPlanError, index};
 use crate::document::{CommandBatch, Snapshot};
@@ -38,9 +40,7 @@ pub fn plan_underlay_layer(
     if ids.is_empty() {
         return Err(UnderlayObjectError::Empty);
     }
-    if !underlay.layers.iter().any(|known| known.name == layer) {
-        return Err(UnderlayObjectError::UnknownLayer(layer.to_owned()));
-    }
+    drawable_layer(underlay, layer)?;
     let mut edits = underlay.edits.clone();
     let mut moved = false;
     for object_id in ids {
@@ -52,7 +52,7 @@ pub fn plan_underlay_layer(
     if !moved {
         return Err(UnderlayObjectError::NoObjectForLayer);
     }
-    Ok(with_edits(underlay, edits))
+    with_edits_on(snapshot, underlay, edits, layer)
 }
 
 /// Whether every layer an object is moved to is named.
