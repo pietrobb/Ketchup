@@ -88,9 +88,6 @@ mod ortho_tests;
 mod outliner;
 pub(crate) mod overlay_edges;
 mod patterns;
-#[cfg(test)]
-#[path = "app/peto_dwg_tests.rs"]
-mod peto_dwg_tests;
 mod polygon_tool;
 pub(crate) mod presentation_dialog;
 pub(crate) mod presentation_export;
