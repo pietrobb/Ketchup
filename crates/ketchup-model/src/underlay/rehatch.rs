@@ -5,7 +5,9 @@
 //! goes with it.
 
 use super::drawn::{AddedObject, DrawnShape, scale_of};
-use super::edits::{UnderlayEdits, UnderlayObjectError, top_level, with_edits};
+use super::edits::{
+    UnderlayEdits, UnderlayObjectError, drawable_layer, top_level, with_edits, with_edits_on,
+};
 use super::hatch_pattern::{HatchPattern, MAX_DRAWN_DASHES, PatternError, pattern_pieces};
 use super::objects::{Affine, ObjectDetail, UnderlayObject, apply};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError, index};
@@ -227,9 +229,7 @@ pub fn plan_underlay_hatch_drawing(
     let underlay = snapshot
         .underlay(id)
         .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
-    if !underlay.layers.iter().any(|known| known.name == layer) {
-        return Err(UnderlayObjectError::UnknownLayer(layer.to_owned()));
-    }
+    drawable_layer(underlay, layer)?;
     if !hatch.is_valid() {
         return Err(UnderlayObjectError::InvalidHatch);
     }
@@ -258,7 +258,7 @@ pub fn plan_underlay_hatch_drawing(
     if hatch.pattern.is_some() {
         edits.rehatched_objects.insert(added, hatch);
     }
-    Ok(with_edits(underlay, edits))
+    with_edits_on(snapshot, underlay, edits, layer)
 }
 
 /// Keeps in `edits` each hatch of `lines` with a ring through all the corners `before`, in
