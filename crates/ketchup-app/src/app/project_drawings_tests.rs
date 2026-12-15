@@ -3117,3 +3117,93 @@ fn large_house_the_tiny_house_rooms_are_labelled_and_tabled() {
         "{written:?}"
     );
 }
+
+/// Asserts veraPDF (`ketchup_test_env::verapdf`) reads the file at `path` as PDF/A-2b.
+fn assert_verapdf_passes(path: &std::path::Path) {
+    let verapdf = ketchup_test_env::verapdf()
+        .expect("KETCHUP_VERAPDF names the veraPDF launcher (verapdf or verapdf.bat)");
+    let mut command = if cfg!(windows) {
+        let mut command = std::process::Command::new("cmd");
+        command.arg("/C").arg(&verapdf);
+        command
+    } else {
+        std::process::Command::new(&verapdf)
+    };
+    let output = command
+        .args(["--flavour", "2b", "--format", "text"])
+        .arg(path)
+        .output()
+        .expect("veraPDF runs");
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        report.lines().any(|line| line.starts_with("PASS ")),
+        "veraPDF does not pass {}:\n{report}\n{}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Permit WP-1.10 on what the user hands in: the set the export writes, through the
+/// same render as the drawings window, as one PDF and as a PDF per sheet, with the
+/// orthophoto printed as a JPEG, Slovak captions and the drawing register. Every file
+/// is PDF/A-2b as veraPDF reads it, and still is once signed as a KEP is added (an
+/// incremental update, by `scripts/pdf_signature_check.py`), the signature whole.
+#[test]
+#[ignore = "needs veraPDF and pyHanko: set KETCHUP_VERAPDF and KETCHUP_PYTHON and run with --ignored"]
+fn pdfa_validation_the_exported_set_whole_and_per_sheet_passes_verapdf_also_signed() {
+    use crate::app::project_drawings::{SetFileFormat, SheetRequest};
+    let (mut app, directory) = house_on_a_parcel_with_an_orthophoto();
+    let mut settings = app.sheet_settings();
+    settings.language = Some(SheetLanguage::Slovak);
+    app.store_sheet_settings(settings);
+    let cancelled = std::sync::atomic::AtomicBool::new(false);
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/pdf_signature_check.py");
+    for (format, stem) in [
+        (SetFileFormat::Pdf, "set"),
+        (SetFileFormat::SheetPdfs, "sheet"),
+    ] {
+        let (set, files) = app
+            .project_drawings_job_for(SheetRequest {
+                register: true,
+                ..Default::default()
+            })
+            .unwrap()
+            .render(format, &cancelled)
+            .unwrap();
+        assert_eq!(
+            files.len(),
+            if format == SetFileFormat::Pdf {
+                1
+            } else {
+                set.sheets.len()
+            }
+        );
+        assert!(
+            files
+                .iter()
+                .any(|bytes| bytes.windows(10).any(|window| window == b"/DCTDecode")),
+            "{stem}: the orthophoto is printed as a JPEG"
+        );
+        for (index, bytes) in files.iter().enumerate() {
+            let unsigned = directory.path().join(format!("{stem}_{index}.pdf"));
+            let signed = directory.path().join(format!("{stem}_{index}_signed.pdf"));
+            std::fs::write(&unsigned, bytes).unwrap();
+            assert_verapdf_passes(&unsigned);
+            let output = std::process::Command::new(ketchup_test_env::python())
+                .arg(&script)
+                .arg(&unsigned)
+                .arg(&signed)
+                .output()
+                .expect("Python runs the signing check");
+            assert!(
+                output.status.success(),
+                "the signature of {} does not hold:\n{}\n{}",
+                signed.display(),
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_verapdf_passes(&signed);
+        }
+    }
+}
