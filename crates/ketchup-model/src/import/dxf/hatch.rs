@@ -790,7 +790,7 @@ pub(super) fn bspline_points(
 
 /// The pattern the hatch `record` defines with lines of its own, in millimetres, mirrored
 /// as the drawing mirrors the hatch; none for a solid fill or a record that defines no
-/// lines or none it can read (Peťo 2026-12-11, bod 11).
+/// lines, none it can read or more than a pattern holds (Peťo 2026-12-11, bod 11).
 fn defined_pattern(
     record: &[DxfPair<'_>],
     scale: f64,
@@ -822,11 +822,14 @@ fn defined_pattern(
         }
         angle_deg = 180.0 - angle_deg;
     }
-    Ok(Some(ReadPattern {
+    // One the drawing's lines cannot hold back, as a tile pattern of thousands of
+    // families (Peťo's RD A), is not kept: the hatch is drawn as read.
+    let pattern = ReadPattern {
         lines,
         scale: factor,
         angle_deg,
-    }))
+    };
+    Ok(pattern.is_valid().then_some(pattern))
 }
 
 /// The pattern lines of the hatch `record`, in millimetres: those it carries, or of the
