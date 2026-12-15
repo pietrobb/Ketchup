@@ -297,6 +297,12 @@ impl TitleBlockTemplate {
         if height > TITLE_BLOCK_MM[1] + WIDTH_SLACK_MM {
             return Err(TitleTemplateError::TooHigh { height_mm: height });
         }
+        let footprint = self.footprint_width_mm();
+        if footprint > TITLE_BLOCK_MM[0] + WIDTH_SLACK_MM {
+            return Err(TitleTemplateError::TooWide {
+                width_mm: footprint,
+            });
+        }
         if let Some(stamp) = &self.stamp
             && !(stamp.width_mm.is_finite() && stamp.width_mm > 0.0)
         {
@@ -374,6 +380,11 @@ pub enum TitleTemplateError {
     TooHigh {
         height_mm: f64,
     },
+    /// The block with its stamp frame is wider than the front leaf of a sheet
+    /// folded to A4 leaves inside the frame, so folding would hide part of it.
+    TooWide {
+        width_mm: f64,
+    },
     StampWidth {
         width_mm: f64,
     },
@@ -444,6 +455,11 @@ impl std::fmt::Display for TitleTemplateError {
                 "the title block is {height_mm} mm high; it may be at most {} mm, the band the views keep clear of",
                 TITLE_BLOCK_MM[1]
             ),
+            Self::TooWide { width_mm } => write!(
+                formatter,
+                "the title block with its stamp frame is {width_mm} mm wide; it may be at most {} mm, so that it stays on the front leaf when the sheet is folded to A4",
+                TITLE_BLOCK_MM[0]
+            ),
             Self::StampWidth { width_mm } => write!(
                 formatter,
                 "the stamp frame is {width_mm} mm wide; give it a positive width"
@@ -483,9 +499,9 @@ mod tests {
             let template = TitleBlockTemplate::standard(language)
                 .unwrap_or_else(|error| panic!("{language:?}: {error}"));
             assert!(
-                (template.width_mm() - TITLE_BLOCK_MM[0]).abs() < 1e-9,
-                "{language:?}: {} mm wide",
-                template.width_mm()
+                (template.footprint_width_mm() - TITLE_BLOCK_MM[0]).abs() < 1e-9,
+                "{language:?}: {} mm wide with its stamp frame",
+                template.footprint_width_mm()
             );
             assert!((template.height_mm() - TITLE_BLOCK_MM[1]).abs() < 1e-9);
             let free = template
@@ -555,6 +571,10 @@ mod tests {
         assert!(matches!(
             refused(r#"[{"height_mm": 60, "cells": [{"field": "project", "width_mm": 50}]}]"#),
             TitleTemplateError::TooHigh { .. }
+        ));
+        assert!(matches!(
+            refused(r#"[{"height_mm": 9, "cells": [{"field": "project", "width_mm": 190}]}]"#),
+            TitleTemplateError::TooWide { .. }
         ));
         assert!(matches!(
             refused(

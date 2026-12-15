@@ -132,6 +132,25 @@ mod tests {
         }
     }
 
+    /// Folded, a permit sheet shows the title block and the authorised person's
+    /// stamp frame beside it on the front leaf, where the office files and reads it.
+    #[test]
+    fn the_title_block_and_its_stamp_frame_lie_on_the_front_leaf() {
+        use crate::title_block::{FRAME_MM, SheetLanguage, TitleBlockTemplate};
+        for language in SheetLanguage::ALL {
+            let template = TitleBlockTemplate::standard(language).expect("standard");
+            for format in SheetFormat::ALL {
+                let (across, _) = fold_lines(format);
+                let front = across.last().copied().expect("a fold");
+                let left = format.size_mm()[0] - FRAME_MM - template.footprint_width_mm();
+                assert!(
+                    left >= front - 1e-9,
+                    "{language:?} {format:?}: the stamp frame starts at {left} mm, the front leaf at {front} mm"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_folds_are_ticked_on_the_edges_outside_the_frame() {
         let mut page = Page {
