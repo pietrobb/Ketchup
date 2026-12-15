@@ -5,6 +5,16 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+## 0.6.4 — 2026-12-15
+
+Fixes asked for by a user testing 0.6.3 on real building drawings (2026-12-15).
+
+- **Hatch into drawing** fills the area clicked into, as AutoCAD's pick point does, with the areas inside it left out. In 0.6.3 a rectangle drawn on one layer inside a larger area bounded by another layer (a room inside the plot) hatched the larger area instead.
+- **Hatch into drawing** works in a DWG or DXF of more than 200,000 lines: the closed area is looked for only around the click. When even the shown layers around the click have too many lines, it says how many and asks to hide the layers that do not bound the area (views, for example), instead of an English message.
+- Drawing, text, dimensions and hatches on layer 0 of a drawing whose layer 0 has no lines of its own (only blocks) work: the layer is added to the drawing in the same Undo step. A drawing edit that fails now says "The drawing was not changed" with the reason; 0.6.3 said the underlay had not been moved, whatever the edit was.
+
+Files from 0.6.3 open in 0.6.4.
+
 ## 0.6.3 — 2026-12-14
 
 A fix asked for by a user testing 0.6.2 (2026-12-14).
