@@ -1,4 +1,5 @@
 import importlib.util
+import itertools
 import os
 import re
 import subprocess
@@ -347,12 +348,15 @@ def test_a_file_the_tests_saved_but_did_not_keep_fails_the_reads(tmp_path, monke
 
 def test_the_releases_read_at_once_and_report_in_their_order(tmp_path, monkeypatch, capsys):
     # Idea #214: the ten releases read one after another took 22 to 34 minutes of the ubuntu
-    # job, which PR #418 then ran past its 60. Two readers pass the barrier only together.
+    # job, which PR #418 then ran past its 60. The first two readers pass the barrier only
+    # together; the rest do not wait, so any number of releases fits.
     together = threading.Barrier(2, timeout=20)
+    readers = itertools.count()
 
     def run(command, **kwargs):
         if "release-reader" in command:
-            together.wait()
+            if next(readers) < 2:
+                together.wait()
             resaved = Path(command[-1])
             (resaved / "history").mkdir(parents=True)
             (resaved / "history" / "saved-108-a.ketchup").write_bytes(b"x")
