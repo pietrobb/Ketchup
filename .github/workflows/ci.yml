@@ -272,7 +272,7 @@ jobs:
         if: ${{ !cancelled() && (runner.os == 'Linux') }}
         id: releases
         run: |
-          git fetch --no-tags --depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2 tag v0.6.3
+          git fetch --no-tags --depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2 tag v0.6.3 tag v0.6.4
           echo "key=$(python3 scripts/release_reads.py --cache-key)" >> "$GITHUB_OUTPUT"
       - name: release builds from the cache
         if: ${{ !cancelled() && steps.releases.outputs.key != '' }}
@@ -440,7 +440,7 @@ jobs:
         if: ${{ !cancelled() }}
         id: releases
         run: |
-          git fetch --no-tags --depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2 tag v0.6.3
+          git fetch --no-tags --depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2 tag v0.6.3 tag v0.6.4
           "key=$(python scripts/release_reads.py --cache-key)" >> $env:GITHUB_OUTPUT
       - name: release builds from the cache
         if: ${{ !cancelled() && steps.releases.outputs.key != '' }}
@@ -688,7 +688,7 @@ jobs:
         if: ${{ !cancelled() }}
         id: releases
         run: |
-          git fetch --no-tags --depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2 tag v0.6.3
+          git fetch --no-tags --depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2 tag v0.6.3 tag v0.6.4
           echo "key=$(python3 scripts/release_reads.py --cache-key)" >> "$GITHUB_OUTPUT"
       - name: release builds from the cache
         if: ${{ !cancelled() && steps.releases.outputs.key != '' }}
