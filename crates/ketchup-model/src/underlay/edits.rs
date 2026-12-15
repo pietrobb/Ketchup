@@ -892,9 +892,7 @@ pub fn plan_underlay_drawing(
     if shapes.is_empty() {
         return Err(UnderlayObjectError::Empty);
     }
-    if !underlay.layers.iter().any(|known| known.name == layer) {
-        return Err(UnderlayObjectError::UnknownLayer(layer.to_owned()));
-    }
+    drawable_layer(underlay, layer)?;
     if let Some(index) = shapes.iter().position(|shape| !shape.is_valid()) {
         return Err(UnderlayObjectError::InvalidShape(index));
     }
@@ -905,7 +903,7 @@ pub fn plan_underlay_drawing(
             layer: layer.to_owned(),
             shape,
         }));
-    Ok(with_edits(underlay, edits))
+    with_edits_on(snapshot, underlay, edits, layer)
 }
 
 /// One batch, so one Undo step, that moves the top-level objects `ids` of the drawing of
@@ -1091,4 +1089,53 @@ pub(super) fn with_edits(underlay: &Underlay, edits: UnderlayEdits) -> CommandBa
         edits,
         ..underlay.clone()
     })])
+}
+
+/// The layer every DXF and DWG drawing has, whether its layer table lists it or not.
+pub const DEFAULT_LAYER: &str = "0";
+
+/// Whether something may be drawn on the layer `layer` of `underlay`: one of its layers, or
+/// [`DEFAULT_LAYER`], which [`with_edits_on`] adds to a drawing that has nothing on it.
+pub(super) fn drawable_layer(underlay: &Underlay, layer: &str) -> Result<(), UnderlayObjectError> {
+    if layer == DEFAULT_LAYER || underlay.layers.iter().any(|known| known.name == layer) {
+        Ok(())
+    } else {
+        Err(UnderlayObjectError::UnknownLayer(layer.to_owned()))
+    }
+}
+
+/// [`with_edits`], with the layer `layer` added to the drawing's layers, shown, when it has
+/// none of that name: so a drawing of no line on layer 0 is drawn on it (Peťo #16428
+/// k44487: "the drawing has no layer \"0\"").
+pub(super) fn with_edits_on(
+    snapshot: &Snapshot,
+    underlay: &Underlay,
+    edits: UnderlayEdits,
+    layer: &str,
+) -> Result<CommandBatch, UnderlayObjectError> {
+    if underlay.layers.iter().any(|known| known.name == layer) {
+        return Ok(with_edits(underlay, edits));
+    }
+    let exhausted = UnderlayObjectError::Plan(UnderlayPlanError::IdSpaceExhausted);
+    let tag = (snapshot.tags().map(|tag| tag.id().0).max().unwrap_or(0))
+        .checked_add(1)
+        .ok_or(exhausted)?;
+    let tag = crate::document::TagId(tag);
+    let mut layers = underlay.layers.clone();
+    layers.push(UnderlayLayer {
+        name: layer.to_owned(),
+        tag,
+    });
+    Ok(CommandBatch::new(vec![
+        CanonicalCommand::CreateTag {
+            id: tag,
+            name: format!("{} · {layer}", underlay.name),
+            visible: true,
+        },
+        CanonicalCommand::upsert_underlay(Underlay {
+            layers,
+            edits,
+            ..underlay.clone()
+        }),
+    ]))
 }

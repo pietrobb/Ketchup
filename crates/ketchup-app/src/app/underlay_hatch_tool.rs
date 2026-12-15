@@ -6,10 +6,11 @@
 use super::underlay_draw::UnderlayDrawTarget;
 use super::underlay_edit::{FindRegions, UnderlayEditError};
 use super::underlay_hatch_card::HatchStyle;
-use crate::live_bridge::underlay_program::underlay_area_outline;
+use crate::live_bridge::underlay_regions::{NearError, region_near};
 use crate::*;
 use ketchup_model::tolerance::same_coordinate_mm;
 use ketchup_model::underlay::hatch_pattern::standard_patterns;
+use ketchup_model::underlay::regions::MAX_REGION_SEGMENTS;
 use ketchup_model::underlay::rehatch::{Hatch, plan_underlay_hatch_drawing};
 
 /// A click of the Hatch tool: the point in the plane of the drawing, the model's shape
@@ -166,19 +167,36 @@ impl KetchupApp {
         self.draw_underlay_hatch(target, hatch, true)
     }
 
-    /// Hatches the closed area of the drawing drawn into around the document point
-    /// `point_mm`, its closed areas found; says what was drawn or why not.
+    /// Hatches the innermost closed area of the drawing drawn into around the document point
+    /// `point_mm`, the closed figures inside it left as islands, as AutoCAD's pick point
+    /// does (Peťo #16428 k44487: a rectangle drawn inside an area bounded on another layer
+    /// hatched that whole area); its closed areas found. Says what was drawn or why not.
     fn click_underlay_hatch(&mut self, point_mm: [f64; 2]) -> bool {
         let Some(target) = self.underlay_draw_target() else {
             return false;
         };
-        let outline = match underlay_area_outline(self, target.underlay, Some(point_mm), None) {
-            Ok(Some((outline, holes, _))) => std::iter::once(outline).chain(holes),
+        let snapshot = self.document.current();
+        let Some(underlay) = snapshot.underlay(target.underlay) else {
+            return false;
+        };
+        let Some(lines) = self.cached_underlay_lines(underlay) else {
+            return false;
+        };
+        let found = region_near(&snapshot, underlay, &lines, point_mm, MAX_REGION_SEGMENTS);
+        let region = match found {
+            Ok(Some(region)) => region,
             Ok(None) => {
                 self.digest = self.catalog.text("digest-underlay-hatch-no-area");
                 return false;
             }
-            Err(code) => {
+            Err(NearError::TooManyLines { count, limit }) => {
+                self.digest = self.catalog.format(
+                    "digest-underlay-hatch-too-many-lines",
+                    &BTreeMap::from([("count", count.to_string()), ("limit", limit.to_string())]),
+                );
+                return false;
+            }
+            Err(NearError::Refused(code)) => {
                 let refusal = super::underlay_extrude::AreaRefusal::taken(code);
                 self.digest = self.catalog.format(
                     "digest-underlay-edit-failed",
@@ -187,12 +205,8 @@ impl KetchupApp {
                 return false;
             }
         };
-        let snapshot = self.document.current();
-        let Some(underlay) = snapshot.underlay(target.underlay) else {
-            return false;
-        };
-        let rings_mm = outline
-            .map(|ring| ring.into_iter().map(|p| underlay.to_local(p)).collect())
+        let rings_mm = std::iter::once(region.outline)
+            .chain(region.holes)
             .collect();
         let style = self.underlay_hatch_style();
         let hatch = Hatch {

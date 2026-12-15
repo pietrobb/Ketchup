@@ -6,7 +6,7 @@
 
 use super::dimension::{DimensionDrawing, DimensionMark, DimensionStyle, estimated_width};
 use super::drawn::AddedObject;
-use super::edits::{UnderlayObjectError, top_level, with_edits};
+use super::edits::{UnderlayObjectError, drawable_layer, top_level, with_edits, with_edits_on};
 use super::objects::{Affine, ObjectDetail, apply};
 use super::read_dimension::ReadDimension;
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
@@ -252,9 +252,7 @@ pub fn plan_underlay_elevation_mark(
     let underlay = snapshot
         .underlay(id)
         .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
-    if !underlay.layers.iter().any(|known| known.name == layer) {
-        return Err(UnderlayObjectError::UnknownLayer(layer.to_owned()));
-    }
+    drawable_layer(underlay, layer)?;
     if !mark.is_valid() {
         return Err(UnderlayObjectError::InvalidDimension);
     }
@@ -263,7 +261,7 @@ pub fn plan_underlay_elevation_mark(
         layer: layer.to_owned(),
         mark,
     });
-    Ok(with_edits(underlay, edits))
+    with_edits_on(snapshot, underlay, edits, layer)
 }
 
 /// One batch, so one Undo step, that makes the elevation mark `object` of the drawing of

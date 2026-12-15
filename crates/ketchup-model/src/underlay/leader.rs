@@ -6,7 +6,7 @@
 
 use super::dimension::{DimensionDrawing, DimensionStyle};
 use super::drawn::AddedObject;
-use super::edits::{UnderlayObjectError, top_level, with_edits};
+use super::edits::{UnderlayObjectError, drawable_layer, top_level, with_edits, with_edits_on};
 use super::objects::{Affine, ObjectDetail, ObjectKind, apply};
 use super::read_dimension::ReadDimension;
 use super::retext::{TextEdit, TextFace, TextFont};
@@ -333,9 +333,7 @@ pub fn plan_underlay_leader(
     let underlay = snapshot
         .underlay(id)
         .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
-    if !underlay.layers.iter().any(|known| known.name == layer) {
-        return Err(UnderlayObjectError::UnknownLayer(layer.to_owned()));
-    }
+    drawable_layer(underlay, layer)?;
     if !leader.is_valid() {
         return Err(UnderlayObjectError::InvalidLeader);
     }
@@ -344,7 +342,7 @@ pub fn plan_underlay_leader(
         layer: layer.to_owned(),
         leader,
     });
-    Ok(with_edits(underlay, edits))
+    with_edits_on(snapshot, underlay, edits, layer)
 }
 
 /// One batch, so one Undo step, that makes the leader `object` of the drawing of underlay

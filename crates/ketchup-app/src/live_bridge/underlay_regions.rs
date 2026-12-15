@@ -255,6 +255,90 @@ pub(super) fn region_holding(
         .min_by(|a, b| a.area_mm2.total_cmp(&b.area_mm2))
 }
 
+/// Why [`region_near`] found no region.
+#[derive(Debug)]
+pub(crate) enum NearError {
+    /// Even the smallest square around the point that a search takes, or the one a region
+    /// would have to lie in, holds `count` straight pieces, more than the `limit` one search
+    /// takes.
+    TooManyLines { count: usize, limit: usize },
+    /// The search was refused; its cause is left for `take_error_details`.
+    Refused(&'static str),
+}
+
+/// The innermost closed region of the shown layers of `underlay` that holds the document
+/// point `point`, in the underlay's millimetres, every closed figure inside it a hole. A
+/// drawing of more than `limit` straight pieces is searched around the point only, in
+/// squares doubling until the region found lies inside one: every line meeting such a
+/// region meets the square, so it is the region the whole drawing has there (Peťo #16428
+/// k44487: his DWG of 208 363 pieces was refused whole).
+pub(crate) fn region_near(
+    snapshot: &Snapshot,
+    underlay: &Underlay,
+    lines: &UnderlayLines,
+    point: [f64; 2],
+    limit: usize,
+) -> Result<Option<Region>, NearError> {
+    if !point.iter().all(|value| value.is_finite()) {
+        return Err(NearError::Refused("invalid_params"));
+    }
+    let search = |within| {
+        let lookup = Lookup {
+            within,
+            ..Lookup::default()
+        };
+        closed_regions(snapshot, underlay, lines, None, lookup, false).map_err(NearError::Refused)
+    };
+    let chosen = chosen_layers(snapshot, underlay, None).map_err(NearError::Refused)?;
+    let all = pieces(lines, &chosen, None);
+    if all.len() <= limit {
+        return Ok(region_holding(underlay, search(None)?, point));
+    }
+    let local = underlay.to_local(point);
+    let mut bounds = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
+    for end in all.iter().flat_map(|piece| piece.ends) {
+        bounds = [
+            [bounds[0][0].min(end[0]), bounds[0][1].min(end[1])],
+            [bounds[1][0].max(end[0]), bounds[1][1].max(end[1])],
+        ];
+    }
+    let beside = |axis: usize| local[axis] < bounds[0][axis] || local[axis] > bounds[1][axis];
+    if beside(0) || beside(1) {
+        return Ok(None);
+    }
+    let tolerance = DEFAULT_JOIN_MM / underlay.scale();
+    let smallest = tolerance * 4.0;
+    let span = (bounds[1][0] - bounds[0][0]).max(bounds[1][1] - bounds[0][1]);
+    let share = |count: usize| f64::from(u32::try_from(count).unwrap_or(u32::MAX));
+    // Were the lines spread evenly, a square holding a quarter of what one search takes.
+    let mut half = (span * (share(limit) / 4.0 / share(all.len())).sqrt() / 2.0).max(smallest);
+    let mut searched = false;
+    loop {
+        let window = [
+            [local[0] - half, local[1] - half],
+            [local[0] + half, local[1] + half],
+        ];
+        let count = pieces(lines, &chosen, Some(window)).len();
+        if count > limit {
+            if searched || half <= smallest {
+                return Err(NearError::TooManyLines { count, limit });
+            }
+            half = (half / 2.0).max(smallest);
+            continue;
+        }
+        searched = true;
+        if let Some(region) = region_holding(underlay, search(Some(window))?, point)
+            && (0..2).all(|axis| {
+                region.bounds[0][axis] > window[0][axis] + tolerance
+                    && region.bounds[1][axis] < window[1][axis] - tolerance
+            })
+        {
+            return Ok(Some(region));
+        }
+        half *= 2.0;
+    }
+}
+
 /// Review 2026-10-26 UO-41: the room that `found`, a region of [`closed_regions`] of the
 /// shown layers of `underlay`, stands for when no layers are named, and the layers of its
 /// walls (none when no drawn line bounds it). A stamp frame or a fitting drawn

@@ -68,6 +68,9 @@ impl KetchupApp {
         // (review 2026-11-06 P3).
         self.file.activity.underlay.refused_edit = None;
         self.file.activity.underlay.sources.clear();
+        // Nor are the drawing and layer drawn into its drawing and layer (Peťo #16428
+        // k44487: drawn on layer 0 of a drawing that had none).
+        self.gesture.underlay_draw = None;
         // Another document's program is detached with its own warning
         // (review 2026-10-19 WB-7).
         self.program_detach_warned = false;

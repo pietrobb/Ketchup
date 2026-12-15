@@ -461,3 +461,33 @@ fn a_pattern_the_file_defines_takes_another_scale_and_angle_and_is_kept() {
         assert!((direction_deg(*piece) - 120.0).abs() < 1e-6);
     }
 }
+
+/// Peťo's RD A drawing (2026-10) hatches floors in FP1_22, FP2_43 and FP3_61, tile patterns
+/// of 1276 and 2050 families of lines each, more than a pattern Kečup keeps holds: the
+/// drawing was refused whole, "an underlay object has an unknown kind". Such a hatch is
+/// drawn as read, its pattern not kept; the drawing opens.
+#[test]
+fn a_hatch_of_more_line_families_than_a_pattern_holds_is_drawn_and_the_drawing_opens() {
+    use ketchup_model::underlay::hatch_pattern::MAX_PATTERN_LINES;
+    let families = MAX_PATTERN_LINES + 1;
+    let lines = (0..families)
+        .map(|family| format!("53\n0\n43\n0\n44\n{family}.5\n45\n0\n46\n300\n79\n0\n"))
+        .collect::<String>();
+    let drawing = OWN_PATTERN
+        .replace("78\n1\n", &format!("78\n{families}\n"))
+        .replace(
+            "53\n30\n43\n0\n44\n0\n45\n-10\n46\n17.32050807568877\n79\n0\n",
+            &lines,
+        );
+    assert!(drawing.contains(&format!("78\n{families}\n53\n0\n43\n0\n44\n0.5\n")));
+    let read = read_dxf_underlay(drawing.as_bytes(), DxfImportOptions::new(None))
+        .unwrap()
+        .lines;
+    let hatch = id_of(&read, 0x20);
+    let (dashes, _) = drawn_by(&read, hatch);
+    assert!(dashes.len() > families, "{}", dashes.len());
+
+    let blob = read.encode_readable().unwrap();
+    let decoded = UnderlayLines::decode(&blob, read.layers().len()).unwrap();
+    assert_eq!(drawn_by(&decoded, hatch).0.len(), dashes.len());
+}
