@@ -466,16 +466,10 @@ pub fn draw_frame_and_title_block(
         page.rect(corner, [origin[0], bottom], Stroke::solid(0.5));
         // The caption in lines inside the frame, which the stamp may not be.
         let lines = wrap(font, &stamp.label, LABEL_MM, stamp.width_mm - 2.4);
-        for (index, line) in lines.iter().enumerate() {
-            page.text(
-                [
-                    corner[0] + 1.2,
-                    corner[1] + 2.4 + index as f64 * LABEL_MM * 1.4,
-                ],
-                line,
-                LABEL_MM,
-                Anchor::Start,
-            );
+        let mut baseline = corner[1] + 2.4;
+        for line in &lines {
+            page.text([corner[0] + 1.2, baseline], line, LABEL_MM, Anchor::Start);
+            baseline += LABEL_MM * 1.4;
         }
     }
     let mut y = origin[1];
