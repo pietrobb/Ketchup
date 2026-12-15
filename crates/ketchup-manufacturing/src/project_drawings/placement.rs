@@ -56,6 +56,26 @@ pub struct ViewPlace {
     pub at_mm: [i32; 2],
 }
 
+/// The farthest a view's corner is placed from its sheet's, in millimetres: past A0.
+pub const FARTHEST_PLACE_MM: i32 = 10_000;
+
+impl ViewPlace {
+    /// View `view` placed at `at_mm`, rounded to whole millimetres and kept from 0 to
+    /// [`FARTHEST_PLACE_MM`]; none for a coordinate that is not a number.
+    #[must_use]
+    pub fn rounded(view: ViewId, at_mm: [f64; 2]) -> Option<Self> {
+        let whole = |value: f64| {
+            let kept = value.clamp(0.0, f64::from(FARTHEST_PLACE_MM));
+            format!("{kept:.0}").parse::<i32>().ok()
+        };
+        let [x, y] = at_mm.map(whole);
+        Some(Self {
+            view,
+            at_mm: [x?, y?],
+        })
+    }
+}
+
 /// The scale 1:`scale` the user gives view `view` of its own, one of [`SCALES`]: a plan, a
 /// section or an elevation drawn at it on its sheet of the set's scale. A detail keeps its
 /// own ([`super::DetailView::scale`]), the site plan its sheet's.
@@ -106,10 +126,11 @@ pub enum Placement {
 }
 
 /// Where a view lies on its sheet: the top left corner of its room, in page
-/// millimetres, and how it came to lie there.
+/// millimetres, the width and height of the room, and how it came to lie there.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct ViewPlacing {
     pub at_mm: [f64; 2],
+    pub size_mm: [f64; 2],
     pub how: Placement,
 }
 
@@ -173,8 +194,10 @@ pub(super) fn lay_out(
     let views = &sheet.views;
     let mut laid = in_rows(sheet, format, scale)
         .into_iter()
-        .map(|at_mm| ViewPlacing {
+        .zip(views)
+        .map(|(at_mm, view)| ViewPlacing {
             at_mm,
+            size_mm: room(view, scale),
             how: Placement::Rows,
         })
         .collect::<Vec<_>>();

@@ -38,7 +38,7 @@ fn cut_solids(set: &DrawingSet, view: ProjectView) -> usize {
 }
 
 /// Adds a visible 1000 x 200 x 2500 mm box named `name` at `x_mm`.
-fn add_box(app: &mut KetchupApp, id: u64, name: &str, x_mm: f64) {
+pub(super) fn add_box(app: &mut KetchupApp, id: u64, name: &str, x_mm: f64) {
     app.document
         .apply_batch(&crate::app::drawing::create_box_batch(
             DefinitionId(id),

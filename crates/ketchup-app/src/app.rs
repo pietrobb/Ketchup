@@ -130,6 +130,8 @@ mod sheet_annotations;
 mod sheet_annotations_tests;
 mod sheet_annotations_ui;
 pub(crate) mod sheet_preview;
+#[cfg(test)]
+mod sheet_preview_tests;
 mod shell;
 pub(crate) mod skp_import;
 pub(crate) mod spaces_ui;
