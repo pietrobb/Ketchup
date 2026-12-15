@@ -5,7 +5,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
-## 0.6.4 — 2026-12-15
+## 0.6.4 — 2026-12-16
 
 Fixes asked for by a user testing 0.6.3 on real building drawings (2026-12-15).
 
