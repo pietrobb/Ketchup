@@ -231,20 +231,10 @@ jobs:
       - name: sheet PDFs pass veraPDF, also when signed
         if: ${{ !cancelled() && (runner.os == 'Linux') }}
         env:
-          VERAPDF_SHA256: 04415ef3f149526a3048b9889723e81320ddf013bd891bcc7f0f297f3eadcc23
           KETCHUP_VERAPDF: ${{ runner.temp }}/verapdf/verapdf
           KETCHUP_PYTHON: ${{ runner.temp }}/pdfsign/bin/python
         run: |
-          python3 -m venv "$RUNNER_TEMP/pdfsign"
-          "$KETCHUP_PYTHON" -m pip install --quiet --require-hashes -r tests/requirements-pdf-sign.txt
-          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/verapdf.zip" \
-            https://software.verapdf.org/releases/1.30/verapdf-greenfield-1.30.4-installer.zip
-          echo "$VERAPDF_SHA256  $RUNNER_TEMP/verapdf.zip" | sha256sum --check --strict
-          unzip -q "$RUNNER_TEMP/verapdf.zip" -d "$RUNNER_TEMP/verapdf-installer"
-          printf 'INSTALL_PATH=%s\nverapdf_validation=true\npdf_features=false\ndocumentation=false\nsample_plugins=false\n' \
-            "$RUNNER_TEMP/verapdf" > "$RUNNER_TEMP/verapdf.properties"
-          java -jar "$RUNNER_TEMP"/verapdf-installer/verapdf-greenfield-1.30.4/verapdf-izpack-installer-1.30.4.jar \
-            -options "$RUNNER_TEMP/verapdf.properties"
+          scripts/linux/install-pdf-checkers.sh
           cargo test --locked -p ketchup-model --features ketchup-model/saved-files --test integration \
             --no-fail-fast -- --ignored pdfa_validation::
       # The tests of writing the user's files under sudo run only as root (review
@@ -641,6 +631,17 @@ jobs:
           test -n "$test"
           sudo "$test" under_sudo_ | tee "$RUNNER_TEMP/as-root.txt"
           grep -q "test result: ok. 4 passed" "$RUNNER_TEMP/as-root.txt"
+      # The set the export writes, whole and per sheet, with a JPEG orthophoto, is
+      # PDF/A-2b as veraPDF reads it, also signed as a KEP is (permit WP-1.10); the
+      # sheet test of the job without OCCT draws by hand what this exports.
+      - name: the exported set passes veraPDF, also when signed
+        if: ${{ !cancelled() }}
+        env:
+          KETCHUP_VERAPDF: ${{ runner.temp }}/verapdf/verapdf
+          KETCHUP_PYTHON: ${{ runner.temp }}/pdfsign/bin/python
+        run: |
+          scripts/linux/install-pdf-checkers.sh
+          cargo test --locked $CRATES --features ketchup-model/saved-files --no-fail-fast -- --ignored pdfa_validation_
       - name: released versions read the files the tests wrote
         if: ${{ !cancelled() }}
         run: |
