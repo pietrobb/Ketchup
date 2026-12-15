@@ -265,11 +265,32 @@ jobs:
       # Every released Kečup opens each file the tests saved in a format it reads and
       # refuses the others without opening their .recovery; the serde enums it knows
       # gain only reviewed variants (review 2026-10-29 proposal 5.4, MD-60; 2026-10-31 CI-80).
-      - name: released versions read the files written for them
+      # A tag does not change, so the readers' builds are kept under its toolchain and
+      # Cargo.lock (idea #214: their build took a third of the step); kept even when a
+      # read fails.
+      - name: release tags and the key of their builds
         if: ${{ !cancelled() && (runner.os == 'Linux') }}
+        id: releases
         run: |
           git fetch --no-tags --depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2 tag v0.6.3
-          python3 scripts/release_reads.py --files "$RUNNER_TEMP/saved-files"
+          echo "key=$(python3 scripts/release_reads.py --cache-key)" >> "$GITHUB_OUTPUT"
+      - name: release builds from the cache
+        if: ${{ !cancelled() && steps.releases.outputs.key != '' }}
+        id: release-builds
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/release-*
+          key: release-builds-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.releases.outputs.key }}
+          restore-keys: release-builds-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-
+      - name: released versions read the files written for them
+        if: ${{ !cancelled() && (runner.os == 'Linux') }}
+        run: python3 scripts/release_reads.py --files "$RUNNER_TEMP/saved-files"
+      - name: release builds into the cache
+        if: ${{ !cancelled() && steps.releases.outputs.key != '' && steps.release-builds.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/release-*
+          key: ${{ steps.release-builds.outputs.cache-primary-key }}
       # Time budgets live only in ignored perf_* tests, checked in release
       # (review 2026-10-17 TST-3).
       - name: release timing budgets
@@ -414,11 +435,30 @@ jobs:
           cargo test --locked $env:CRATES.Split(' ') --features ketchup-model/saved-files --no-fail-fast -- `
             --skip instanced_rendering::real_ten_thousand_occurrence_product_uses_one_scheduled_mesh_one_bvh_and_one_wgpu_draw `
             --skip instanced_rendering::garden_studio_hardware_gpu_camera_frames
-      - name: released versions read the files the application tests wrote
+      # The readers' builds are kept as in the job without OCCT (idea #214).
+      - name: release tags and the key of their builds
         if: ${{ !cancelled() }}
+        id: releases
         run: |
           git fetch --no-tags --depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2 tag v0.6.3
-          python scripts/release_reads.py --files "$env:RUNNER_TEMP\saved-files"
+          "key=$(python scripts/release_reads.py --cache-key)" >> $env:GITHUB_OUTPUT
+      - name: release builds from the cache
+        if: ${{ !cancelled() && steps.releases.outputs.key != '' }}
+        id: release-builds
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/release-*
+          key: release-builds-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.releases.outputs.key }}
+          restore-keys: release-builds-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-
+      - name: released versions read the files the application tests wrote
+        if: ${{ !cancelled() }}
+        run: python scripts/release_reads.py --files "$env:RUNNER_TEMP\saved-files"
+      - name: release builds into the cache
+        if: ${{ !cancelled() && steps.releases.outputs.key != '' && steps.release-builds.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/release-*
+          key: ${{ steps.release-builds.outputs.cache-primary-key }}
       # The Viewer's comment save has its own Windows code, which the Linux
       # Viewer job never compiles (review 2026-10-19).
       - name: atomic comment save on Windows
@@ -642,11 +682,31 @@ jobs:
         run: |
           scripts/linux/install-pdf-checkers.sh
           cargo test --locked $CRATES --features ketchup-model/saved-files --no-fail-fast -- --ignored pdfa_validation_
-      - name: released versions read the files the tests wrote
+      # The readers' builds are kept as in the job without OCCT (idea #214); a key of
+      # this job's own, as RUSTFLAGS here differ.
+      - name: release tags and the key of their builds
         if: ${{ !cancelled() }}
+        id: releases
         run: |
           git fetch --no-tags --depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2 tag v0.6.3
-          python3 scripts/release_reads.py --files "$RUNNER_TEMP/saved-files"
+          echo "key=$(python3 scripts/release_reads.py --cache-key)" >> "$GITHUB_OUTPUT"
+      - name: release builds from the cache
+        if: ${{ !cancelled() && steps.releases.outputs.key != '' }}
+        id: release-builds
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/release-*
+          key: release-builds-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.releases.outputs.key }}
+          restore-keys: release-builds-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-
+      - name: released versions read the files the tests wrote
+        if: ${{ !cancelled() }}
+        run: python3 scripts/release_reads.py --files "$RUNNER_TEMP/saved-files"
+      - name: release builds into the cache
+        if: ${{ !cancelled() && steps.releases.outputs.key != '' && steps.release-builds.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/release-*
+          key: ${{ steps.release-builds.outputs.cache-primary-key }}
 
   viewer-targets:
     name: clippy of the phone and browser Viewers
