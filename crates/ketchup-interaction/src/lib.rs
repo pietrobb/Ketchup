@@ -893,6 +893,20 @@ impl LocaleCatalog {
         catalog
     }
 
+    /// The complete Hungarian interface texts and their plural rules.
+    #[must_use]
+    pub fn hungarian() -> Self {
+        let catalog = Self {
+            plurals: PluralRules::Hungarian,
+            ..Self::parse(include_str!("../../../locales/hu-HU.ftl"))
+                .expect("the embedded Hungarian locale must be valid")
+        };
+        catalog
+            .validate_complete_against(&Self::english())
+            .expect("the embedded Hungarian locale must match the complete English key set");
+        catalog
+    }
+
     /// The prefixes of the keys a drawing sheet is titled with: a locale of
     /// the sheets alone holds exactly these keys.
     pub const SHEET_KEY_PREFIXES: [&str; 9] = [
