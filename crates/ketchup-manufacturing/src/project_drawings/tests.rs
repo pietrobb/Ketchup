@@ -1290,9 +1290,12 @@ fn the_set_has_a_plan_a_sections_and_an_elevations_sheet_each_numbered_and_title
         // The frame and the title block in its lower right corner on every
         // sheet, in its painted and its line drawing alike.
         for page in [&sheet.page, &sheet.lines] {
+            // The stamp frame left of the block, both on the 190 mm leaf right of the
+            // last fold at 230 mm, which lies in front when the sheet is folded to A4.
             for (min, max, width_mm) in [
                 ([20.0, 10.0], [410.0, 287.0], 0.7),
-                ([230.0, 238.0], [410.0, 287.0], 0.5),
+                ([275.0, 238.0], [410.0, 287.0], 0.5),
+                ([230.0, 238.0], [275.0, 287.0], 0.5),
             ] {
                 assert!(
                     page.marks.contains(&Mark::Line {
@@ -1861,6 +1864,10 @@ fn the_legend_shows_each_hatch_of_the_sheet_once_beside_the_title_block() {
     // left names what it leaves out.
     let crowded = DrawingSetOptions {
         format: Some(SheetFormat::A3),
+        line_labels: PenRole::ALL
+            .into_iter()
+            .map(|role| (role, format!("čiara podľa tabuľky pier: {}", role.name())))
+            .collect(),
         revisions: vec![crate::revision_table::SheetRevision {
             index: "A".to_owned(),
             date: "13. 12. 2026".to_owned(),
@@ -2750,22 +2757,22 @@ fn dimension_lines_and_the_title_block_sit_where_the_scale_puts_them() {
     assert!(text_at(plan, "3000", [41.0, 65.0]));
     assert!(text_at(sections, "3000", [236.0, 82.0]));
     assert!(text_at(sections, "2700", [197.0, 48.0]));
-    // The scale and the sheet number in their cells of the 180 × 49 title
+    // The scale and the sheet number in their cells of the 135 × 49 title
     // block in the lower right corner of the 420 × 297 sheet, its last row 8 mm high.
     assert!(plan.marks.contains(&Mark::Line {
         points: vec![
-            [295.0, 279.0],
-            [325.0, 279.0],
-            [325.0, 287.0],
-            [295.0, 287.0]
+            [322.0, 279.0],
+            [344.0, 279.0],
+            [344.0, 287.0],
+            [322.0, 287.0]
         ],
         closed: true,
         stroke: Stroke::solid(0.25),
     }));
     assert!(plan.marks.iter().any(|mark| matches!(mark,
-        Mark::Text { text, at, .. } if text == "1:50" && (at[0] - 296.5).abs() < 1e-9)));
+        Mark::Text { text, at, .. } if text == "1:50" && (at[0] - 323.5).abs() < 1e-9)));
     assert!(plan.marks.iter().any(|mark| matches!(mark,
-        Mark::Text { text, at, .. } if text == "1 / 3" && (at[0] - 346.5).abs() < 1e-9)));
+        Mark::Text { text, at, .. } if text == "1 / 3" && (at[0] - 359.5).abs() < 1e-9)));
 }
 
 #[test]

@@ -265,8 +265,11 @@ coding the conventions in.
     (`crates/ketchup-manufacturing/library/title-block-{sk,cs,en}.json`, read by
     `title_block/template.rs`): rows of cells, each naming a standard field or a free field of
     the template, with its width, text height and weight; free fields parcel, cadastral area and
-    client address; an empty 45 mm frame for the authorised stamp left of the block. A template is
-    at most 49 mm high, the band the views keep clear of, so a user's layout never moves a view.
+    client address; an empty 45 mm frame for the authorised stamp left of the block, which is
+    135 mm wide, so that both fit the 180 mm inside the front leaf of a sheet folded to A4
+    (WP-1.9). A template is at most 49 mm high, the band the views keep clear of, so a user's
+    layout never moves a view, and at most 180 mm wide with its stamp frame, so folding never
+    hides it.
     The sheets take the office's own template the document keeps (`title_template` in the sheet
     settings, the template's JSON with its logo), else the library template of their language;
     the free fields' values are kept in the document (`free_fields`), only those the template
@@ -289,7 +292,7 @@ coding the conventions in.
     (`project_drawings/folding.rs`): every sheet of the set is ticked at its edges, outside
     the frame, where it folds to an A4 packet after DIN 824 form A: the width in that standard's leaves, A3 125/105/190, A2 210/192/192,
     A1 210/190/125.5/125.5/190, A0 210/109.5/109.5/4 × 190, the filing margin at the back and
-    the title block in front, the height in 297 mm panels from the bottom, and from A2 up the
+    the title block with the stamp frame beside it in front, the height in 297 mm panels from the bottom, and from A2 up the
     corner fold ticked 105 mm along the top edge.
     The leaf widths are taken from published DIN 824 form A figures, not yet checked against the
     standard's own text or an STN adoption of it; until they are, the folding marks are
