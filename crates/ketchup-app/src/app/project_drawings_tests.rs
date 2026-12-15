@@ -1856,6 +1856,35 @@ fn a_slovak_set_draws_a_detail_of_its_section_at_its_own_scale() {
     );
 }
 
+/// Permit WP-1.9: the drawings window ticks the drawing register on; the
+/// document keeps it, so the set the window exports or previews ends with it
+/// until it is ticked off.
+#[test]
+fn the_drawings_window_ticks_the_drawing_register_on_and_off() {
+    use egui_kittest::kittest::Queryable;
+    use ketchup_manufacturing::project_drawings::SheetKind;
+    let mut app = KetchupApp::new();
+    add_box(&mut app, 901, "Wall", 0.0);
+    crate::drawn_shape::tests::evaluate_exact(&mut app);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1600.0, 1200.0))
+        .build_state(|context, app: &mut KetchupApp| app.ui(context), app);
+    harness.state_mut().open_project_drawings_window();
+    harness.run();
+    let label = harness.state().catalog.text("drawings-register");
+    let last_kind =
+        |app: &mut KetchupApp| app.project_drawings().unwrap().sheets.last().unwrap().kind;
+    assert_ne!(last_kind(harness.state_mut()), SheetKind::Register);
+    harness.get_by_label(&label).click_accesskit();
+    harness.run();
+    assert!(harness.state().sheet_settings().drawing_register);
+    assert_eq!(last_kind(harness.state_mut()), SheetKind::Register);
+    harness.get_by_label(&label).click_accesskit();
+    harness.run();
+    assert!(!harness.state().sheet_settings().drawing_register);
+    assert_ne!(last_kind(harness.state_mut()), SheetKind::Register);
+}
+
 /// Review 2026-10-19 P3: the open window read the document's sheet settings
 /// in every frame and wrote its own fields back whenever they differed, so
 /// settings the AI wrote, or those of a document opened meanwhile, were

@@ -288,7 +288,9 @@ coding the conventions in.
   - **Status:** the drawing register is done (`project_drawings/register.rs`): asked for
     (`DrawingSetOptions::register`, MCP `export_drawings` `drawing_register: true`), it is the
     last sheet and lists every sheet, itself too, with its number as the title block writes it,
-    its title, scale and format, captioned in the sheet language. The folding marks are done
+    its title, scale and format, captioned in the sheet language. The drawings window ticks it
+    on and off (`SheetSettings::drawing_register`, kept in the document), so the set the window
+    exports or previews ends with it too. The folding marks are done
     (`project_drawings/folding.rs`): every sheet of the set is ticked at its edges, outside
     the frame, where it folds to an A4 packet after DIN 824 form A: the width in that standard's leaves, A3 125/105/190, A2 210/192/192,
     A1 210/190/125.5/125.5/190, A0 210/109.5/109.5/4 × 190, the filing margin at the back and
