@@ -182,7 +182,7 @@ jobs:
         -p ketchup-analysis -p ketchup-assistant -p ketchup-dwg -p ketchup-geometry -p ketchup-skp
         -p ketchup-interaction -p ketchup-manufacturing -p ketchup-mcp -p ketchup-model -p ketchup-pdm
         -p ketchup-program -p ketchup-rejection -p ketchup-test-env -p ketchup-tolerance
-        -p ketchup-user-files -p ketchup-view-format -p ketchup-viewer-android
+        -p ketchup-user-files -p ketchup-view-format -p ketchup-viewer-android -p ketchup-viewer-ios
       # The MCP discovery directory lives in the per-user runtime directory.
       XDG_RUNTIME_DIR: /tmp/xdg-runtime
     steps:
@@ -710,8 +710,8 @@ jobs:
 
   viewer-targets:
     name: clippy of the phone and browser Viewers
-    # Their code (JNI, file descriptors, fetch) is compiled only for its own
-    # target, so a host build never sees it. Checking needs no NDK.
+    # Their code (JNI, file descriptors, fetch, UIKit) is compiled only for its own
+    # target, so a host build never sees it. Checking needs no NDK and no Xcode.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -719,18 +719,22 @@ jobs:
         with:
           persist-credentials: false
       - name: targets
-        run: rustup target add aarch64-linux-android wasm32-unknown-unknown
+        run: rustup target add aarch64-linux-android wasm32-unknown-unknown aarch64-apple-ios-sim
       - name: clippy for Android
         run: cargo clippy --locked -p ketchup-viewer-android --target aarch64-linux-android --all-targets -- -D warnings
       - name: clippy for the browser
         if: ${{ !cancelled() }}
         run: cargo clippy --locked -p ketchup-viewer-web --target wasm32-unknown-unknown -- -D warnings
+      - name: clippy for the iPhone
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked -p ketchup-viewer-ios --target aarch64-apple-ios-sim -- -D warnings
       # Against the counts of each target (review 2026-11-09 R1109-TST-302).
-      - name: panics and stderr writes on Android and in the browser
+      - name: panics and stderr writes on Android, in the browser and on the iPhone
         if: ${{ !cancelled() }}
         run: |
           python3 scripts/check_clippy_panics.py --target aarch64-linux-android -p ketchup-viewer-android
           python3 scripts/check_clippy_panics.py --target wasm32-unknown-unknown -p ketchup-viewer-web
+          python3 scripts/check_clippy_panics.py --target aarch64-apple-ios-sim -p ketchup-viewer-ios -p ketchup-viewer
       - name: the browser Viewer reads the browser's languages
         if: ${{ !cancelled() }}
         # sys-locale without its js feature returns no language in a browser.

@@ -549,6 +549,8 @@ CASTS_AND_ALLOWS = {
     # unsafe FFI entry points of Android.
     "ketchup-viewer-android allows": 3,
     "ketchup-viewer-android casts": 2,
+    # Reading the safe area of winit's UIView, which egui does not report.
+    "ketchup-viewer-ios allows": 1,
     "ketchup-viewer-web allows": 1,
     "ketchup-viewer-web casts": 1,
     # `unsafe` blocks, fns and impls, counted since review 2026-11-13 P3: system calls of
@@ -561,6 +563,7 @@ CASTS_AND_ALLOWS = {
     "ketchup-mcp unsafe": 9,
     "ketchup-user-files unsafe": 8,
     "ketchup-viewer-android unsafe": 4,
+    "ketchup-viewer-ios unsafe": 1,
     # The vendored crates the workspace patches in build into the release too (review
     # 2026-11-13 r95 P3: the count saw none of them): starlark's value heap and
     # process-wrap's process groups and job objects, and its ProcessMeter (8: the window's

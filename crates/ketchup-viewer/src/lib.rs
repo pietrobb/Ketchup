@@ -14,6 +14,7 @@ pub mod measure;
 pub mod model;
 pub mod preferences;
 pub mod review;
+pub mod safe_area;
 pub mod share;
 pub mod text;
 

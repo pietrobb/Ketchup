@@ -2734,6 +2734,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ketchup-viewer-ios"
+version = "0.6.5-dev"
+dependencies = [
+ "eframe",
+ "ketchup-rejection",
+ "ketchup-user-files",
+ "ketchup-viewer",
+ "num-traits",
+ "objc2-ui-kit",
+ "raw-window-handle",
+ "tempfile",
+]
+
+[[package]]
 name = "ketchup-viewer-macos"
 version = "0.6.5-dev"
 dependencies = [
