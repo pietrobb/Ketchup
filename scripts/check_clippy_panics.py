@@ -54,8 +54,8 @@ def clippy_command(packages: list[str], target: str | None = None) -> list[str]:
 
 # The baseline of a target named by its triple: the phone's and the browser's code is
 # compiled only for them (review 2026-11-09 R1109-TST-302).
-TARGET_SYSTEMS = (("android", "android"), ("wasm32", "browser"), ("apple", "macos"),
-                  ("windows", "windows"), ("linux", "linux"))
+TARGET_SYSTEMS = (("android", "android"), ("wasm32", "browser"), ("apple-ios", "ios"),
+                  ("apple", "macos"), ("windows", "windows"), ("linux", "linux"))
 
 
 def system_of(target: str) -> str:
