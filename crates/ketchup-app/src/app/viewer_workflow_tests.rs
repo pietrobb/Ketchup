@@ -118,12 +118,16 @@ fn a_customer_comment_made_in_the_viewer_shows_the_author_the_customer_s_view_an
     let model = ViewerModel::read(bytes.as_slice()).expect("the Viewer reads the export");
     assert_eq!(model.manifest().scenes.len(), 1);
     {
-        // The scene shows the Viewer exactly what the author saved.
+        // The scene shows the Viewer the author's whole frame: on a screen of
+        // the author's shape, the author's view shrunk around its centre so
+        // the longer side fits along the shorter one.
         let rect = author.camera.viewport_rect.unwrap();
+        let widen = rect.width().max(rect.height()) / rect.width().min(rect.height());
         let scene = ViewerCamera::from_scene(&model, &model.manifest().scenes[0].camera).unwrap();
         for point in [[0.0, 0.0, 0.0], [600.0, 18.0, 400.0], [-150.0, 320.0, 15.0]] {
             let viewer = to_screen(rect, scene.project(point, rect.width() / rect.height()));
-            let desk = author.project(Vec3::from(point.map(f64::from)), rect);
+            let desk = rect.center()
+                + (author.project(Vec3::from(point.map(f64::from)), rect) - rect.center()) / widen;
             assert!(
                 viewer.distance(desk) < 0.5,
                 "{point:?}: {desk:?} vs {viewer:?}"

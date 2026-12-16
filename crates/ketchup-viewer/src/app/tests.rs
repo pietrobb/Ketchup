@@ -2189,3 +2189,39 @@ fn phone_back_closes_what_is_open_then_asks_the_host_to_leave() {
         "one Back, one leave"
     );
 }
+
+/// The sample in the README and the stores opens with the whole kitchen in
+/// the drawing area, on a desktop window and on an iPhone in portrait.
+#[test]
+fn the_kitchen_sample_opens_with_the_whole_model_in_view_on_desktop_and_phone() {
+    let bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../viewer/samples/kitchen.ketchup-view"),
+    )
+    .expect("sample");
+    for size in [egui::vec2(1600.0, 1000.0), egui::vec2(390.0, 844.0)] {
+        let mut app = ViewerApp::new(None).with_language(Language::ENGLISH);
+        app.open(bytes.as_slice()).expect("sample opens");
+        assert_eq!(app.scene, Some(0), "the sample opens on its scene");
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(size)
+            .build_state(|ctx, app: &mut ViewerApp| app.show(ctx), app);
+        harness.run();
+        let rect = harness.get_by_label("Model view").rect();
+        let aspect = rect.width() / rect.height();
+        let state = harness.state();
+        let [min, max] = state.model.as_ref().expect("model").bounds_mm;
+        let camera = state.camera.as_ref().expect("camera");
+        for bits in 0..8 {
+            let corner: [f32; 3] = std::array::from_fn(|i| {
+                let bound = if (bits >> i) & 1 == 0 { min[i] } else { max[i] };
+                bound as f32
+            });
+            let [x, y, _] = camera.project(corner, aspect);
+            assert!(
+                x.abs() <= 1.0 && y.abs() <= 1.0,
+                "{size:?}: corner {corner:?} at ({x}, {y}) is outside the view of aspect {aspect}"
+            );
+        }
+    }
+}
