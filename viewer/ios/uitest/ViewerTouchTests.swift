@@ -175,6 +175,12 @@ final class ViewerTouchTests: XCTestCase {
         }
         for (index, character) in text.enumerated() {
             let name = character == " " ? "space" : String(character)
+            // The Viewer does not capitalise by itself, so a capital letter is
+            // Shift and then the letter.
+            if character.isUppercase, !keyboard.keys[name].exists {
+                let shift = keyboard.buttons["shift"]
+                if shift.exists { shift.tap() } else { print("the keyboard has no Shift; typing \(name) small") }
+            }
             guard let key = [name, name.lowercased(), name.uppercased()]
                 .map({ keyboard.keys[$0] }).first(where: { $0.exists })
             else {
@@ -208,6 +214,10 @@ final class ViewerTouchTests: XCTestCase {
             }
             let shot = settled(named: "\(name)-\(step)", keep: false)
             if let at = locate(texts, in: shot, exact: exact), at.y < above {
+                let found = XCTAttachment(screenshot: shot)
+                found.name = name
+                found.lifetime = .keepAlways
+                add(found)
                 return at
             }
         }

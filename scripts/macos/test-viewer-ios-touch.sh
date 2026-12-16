@@ -5,7 +5,7 @@
 # saves it for the author, sends it with the share sheet, ends and starts the
 # app and opens the saved comments; then taps a component, orbits with one
 # finger, pinches and turns the phone to landscape and back. Afterwards it
-# lists the comments files in Documents and tmp, and hands the saved comments
+# lists the comments files in Documents and tmp/share, and hands the saved comments
 # over through Documents/Inbox, as "Open in" does, once while the Viewer runs
 # and once before it starts.
 #
@@ -76,8 +76,8 @@ else
     echo "xcresulttool cannot export attachments here; open $results/touch.xcresult in Xcode" >&2
 fi
 
-echo "== Comments files: saved to Documents, shared from tmp"
-for file in "$container"/Documents/*.ketchup-comments "$container"/tmp/*.ketchup-comments; do
+echo "== Comments files: saved to Documents, shared from tmp/share"
+for file in "$container"/Documents/*.ketchup-comments "$container"/tmp/share/*.ketchup-comments; do
     [ -e "$file" ] || continue
     python3 -c 'import json, sys; print(sys.argv[1], len(json.load(open(sys.argv[1]))["comments"]), "comments")' \
         "$file"
