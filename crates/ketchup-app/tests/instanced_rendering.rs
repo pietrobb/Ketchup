@@ -447,10 +447,21 @@ fn garden_studio_gpu_camera_frames() -> Duration {
     let setup_started = Instant::now();
     let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/garden-studio.ketchup");
-    let mut session = DocumentSession::open(&fixture, SessionSettings::default()).unwrap();
-    session
+    // This crate's own worker binary: the installed-worker lookup beside the test
+    // executable finds nothing after `cargo test -p ketchup-app`, and evaluation
+    // then reports every body as not evaluated instead of failing.
+    let settings = SessionSettings {
+        exact_worker_path: Some(env!("CARGO_BIN_EXE_ketchup-performance-exact-worker").into()),
+        ..SessionSettings::default()
+    };
+    let mut session = DocumentSession::open(&fixture, settings).unwrap();
+    let report = session
         .evaluate()
         .expect("garden studio needs real exact evaluation");
+    assert_eq!(
+        report.not_evaluated, None,
+        "the exact worker did not evaluate the garden studio"
+    );
     let snapshot = session.snapshot();
     assert_eq!(snapshot.occurrences().count(), BODIES);
     assert_eq!(
