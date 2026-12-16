@@ -5,7 +5,8 @@
 # saves it for the author, sends it with the share sheet, ends and starts the
 # app and opens the saved comments; then taps a component, orbits with one
 # finger, pinches and turns the phone to landscape and back. Afterwards it
-# lists the comments files in Documents and tmp/share, and hands the saved comments
+# checks the comments files in Documents and tmp/share against
+# viewer/ios/uitest/expected-comments.json, and hands the saved comments
 # over through Documents/Inbox, as "Open in" does, once while the Viewer runs
 # and once before it starts.
 #
@@ -82,6 +83,11 @@ for file in "$container"/Documents/*.ketchup-comments "$container"/tmp/share/*.k
     python3 -c 'import json, sys; print(sys.argv[1], len(json.load(open(sys.argv[1]))["comments"]), "comments")' \
         "$file"
 done
+# Before the handovers below add theirs: one saved file as the fixture
+# describes, its shared copy only in tmp/share, and the saved file reopened.
+python3 "$repo/scripts/macos/check_viewer_ios_comments.py" "$container" \
+    "$repo/viewer/samples/kitchen.ketchup-view" "$repo/viewer/ios/uitest/expected-comments.json" ||
+    status=1
 
 # Waits until the Viewer's log has a line matching $1, at most $2 seconds.
 wait_log() {

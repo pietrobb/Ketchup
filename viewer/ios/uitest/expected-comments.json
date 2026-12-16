@@ -1,0 +1,17 @@
+{
+  "format": "ketchup-comments",
+  "version": 1,
+  "comments": [
+    {
+      "author": null,
+      "text": "Shelf higher",
+      "view": {
+        "hidden": [],
+        "style": "shaded_edges",
+        "section": null
+      },
+      "selected": null,
+      "arrows": []
+    }
+  ]
+}
