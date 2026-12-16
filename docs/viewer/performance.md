@@ -161,6 +161,36 @@ drawing its first frame. The house meets the proposed budget on this PC: open
 under 150 ms, first image under 1 s, orbit above 60 fps and its worst frame
 far under 150 ms.
 
+## V9 on macOS, furniture set and house, measured on 2026-12-16
+
+Same build, machine and method as the macOS kitchen above (commit `d1789f25`,
+Mac mini, Apple M4, Metal 4), five runs per package, each in a new process,
+offscreen at 1600×900. The packages are byte for byte the size of the Windows
+ones. The Viewer named its device "Apple M4 (Metal)" on all ten runs.
+
+Median of 5, range in brackets:
+
+| Measure | Furniture set | House |
+|---|---|---|
+| package | 1 043 021 B, 82 components | 5 376 440 B, 1854 components |
+| cold open | 5.2 ms (4.8–6.1) | 19.1 ms (19.0–31.0) |
+| until the first image | 18.8 ms (16.9–19.1) | 82.9 ms (81.2–97.1) |
+| orbit | 491.7 fps (490.1–492.6) | 151.0 fps (149.0–151.9) |
+| orbit frame, worst | 2.49–3.74 ms | 8.22–8.53 ms |
+| pick a part, median | 0.004 ms | 0.009 ms (0.009–0.010) |
+| positions that hit a part | 49 of 81 | 81 of 81 |
+| scene switch, worst | 2.1 ms (2.0–2.1) | 6.7 ms (6.6–6.8) |
+| peak memory | 124.3 MB (124.2–124.4) | 184.0 MB (183.6–184.5) |
+
+The first run of each package opened slower (file cache). The house's GPU
+upload took 42.7–46.4 ms on every run, not only the first, so it is real cost
+and not the shader cache. Peak memory is the physical footprint as on the
+kitchen; peak resident set was 28.5–28.7 MB and 81.4–82.3 MB.
+
+`d1789f25` does not print the orbit and pick p95 or the median scene switch yet;
+they come with the benchmark change of PR #460. The macOS p95 columns will be
+added after #460 is merged.
+
 ## Proposed budget
 
 Limits for the release build on a mid-range PC and on a phone. "House" means
