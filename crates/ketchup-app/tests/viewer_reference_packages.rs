@@ -28,7 +28,7 @@ fn export_viewer_reference_packages() {
 
 /// Regenerates viewer/samples/kitchen.ketchup-view from the HPL kitchen,
 /// which is not in the repository:
-/// set KETCHUP_KITCHEN_SOURCE=C:\path\kuchyna-HPL-12-rozdelene.ketchup
+/// set KETCHUP_TEST_SOURCE_DOCUMENT=C:\path\kuchyna-HPL-12-rozdelene.ketchup
 /// set KETCHUP_TEST_REPORT_DIR=C:\some\dir
 /// cargo test -p ketchup-app --test integration export_kitchen_sample -- --ignored --nocapture
 /// Its scene keeps a pan in points of a window of another size, which moves
@@ -38,8 +38,7 @@ fn export_viewer_reference_packages() {
 #[ignore = "needs the kitchen source document"]
 fn export_kitchen_sample() {
     let _turn = crate::integration_support::file_turn();
-    let source =
-        PathBuf::from(std::env::var_os("KETCHUP_KITCHEN_SOURCE").expect("KETCHUP_KITCHEN_SOURCE"));
+    let source = ketchup_test_env::source_document().expect("KETCHUP_TEST_SOURCE_DOCUMENT");
     let directory = tempfile::tempdir().expect("temp directory");
     let fixture = directory.path().join("kitchen.ketchup");
     std::fs::copy(&source, &fixture).expect("kitchen source");
