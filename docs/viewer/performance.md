@@ -81,6 +81,28 @@ not a phone; numbers from a real arm64 phone are still missing.
 | Furniture set | 10.2 ms | 190.0 ms | 537 fps | 36.3 ms | 0.016 ms | 2.6 ms | 138 MB |
 | House | 70.7 ms | 4782.5 ms | 60 fps | 500.3 ms | 0.043 ms | 21.7 ms | 172 MB |
 
+## V9 on Windows, measured on 2026-12-16
+
+HPL kitchen only. Release build of commit `1b221bdd` (Viewer 0.6.5-dev),
+`scripts\windows\benchmark-viewer.ps1 viewer\samples\kitchen.ketchup-view`,
+five runs, each in a new process, offscreen, without a window. PC: CENTAURY,
+AMD Ryzen 9 5900X, 64 GB RAM, AMD Radeon RX 6800 XT (driver
+32.0.21045.29003), Windows 10 Pro 19045, Direct3D 12. Other Kečup instances
+were running.
+
+| Measure | Median of 5 | Range | What it is |
+|---|---|---|---|
+| package size | 616 784 B (0.6 MB) | | `viewer/samples/kitchen.ketchup-view`, 20 components, 1 scene |
+| cold open | 2.0 ms | 1.7–2.3 ms | reading and checking the package in a new process |
+| until the first image | 40.9 ms | 36.2–75.0 ms | cold open + GPU upload + first frame |
+| peak memory | 213 MB | 213–230 MB | peak working set, the graphics driver's allocations included |
+
+The slowest first image and the highest peak are both from the first run
+after the build. "Cold" means a new process each run; the package file stays
+in the system's file cache, and starting the process and the graphics device
+before the open is not counted. Orbit, pick and scene switch from the same
+runs: 2567–3069 fps, 0.130–0.133 ms, 0.3–0.4 ms.
+
 ## Proposed budget
 
 Limits for the release build on a mid-range PC and on a phone. "House" means
