@@ -1290,46 +1290,71 @@ pub(crate) fn feature_edge_triangles<G: Copy + Ord>(
     face_groups: &[Option<G>],
 ) -> Vec<([u32; 2], Vec<u32>)> {
     assert_eq!(triangles.len(), face_groups.len());
-    let normals = triangles
+    let at = |index: u32| usize::try_from(index).unwrap_or(usize::MAX);
+    let normal = |index: u32| triangle_normal(positions, triangles[at(index)]);
+    let sides = |triangle: &[u32; 3]| {
+        [
+            ordered_edge(triangle[0], triangle[1]),
+            ordered_edge(triangle[1], triangle[2]),
+            ordered_edge(triangle[2], triangle[0]),
+        ]
+    };
+    // The uses of each edge, bucketed by its lower vertex: a map of every
+    // edge took ~40 ms of a 145,200-triangle part's snap build.
+    let vertices = triangles
         .iter()
-        .map(|triangle| triangle_normal(positions, *triangle))
-        .collect::<Vec<_>>();
-    let mut edge_uses = BTreeMap::<[u32; 2], Vec<u32>>::new();
-    for (index, triangle) in triangles.iter().enumerate() {
-        for [first, second] in [
-            [triangle[0], triangle[1]],
-            [triangle[1], triangle[2]],
-            [triangle[2], triangle[0]],
-        ] {
-            edge_uses
-                .entry(ordered_edge(first, second))
-                .or_default()
-                .push(index as u32);
+        .flatten()
+        .max()
+        .map_or(0, |last| at(*last) + 1);
+    let mut starts = vec![0usize; vertices + 1];
+    for triangle in triangles {
+        for [low, _] in sides(triangle) {
+            starts[at(low) + 1] += 1;
         }
     }
-    edge_uses
-        .into_iter()
-        .filter(|(_, uses)| {
-            let first = uses[0] as usize;
-            if uses.len() == 1 {
+    for vertex in 0..vertices {
+        starts[vertex + 1] += starts[vertex];
+    }
+    let mut ends = starts.clone();
+    // (the edge's higher vertex, the triangle), in order of triangles.
+    let mut uses = vec![(0u32, 0u32); triangles.len() * 3];
+    for (index, triangle) in (0u32..).zip(triangles) {
+        for [low, high] in sides(triangle) {
+            uses[ends[at(low)]] = (high, index);
+            ends[at(low)] += 1;
+        }
+    }
+    let mut edges = Vec::new();
+    for (low, bucket) in (0u32..).zip(starts.windows(2)) {
+        let bucket = &mut uses[bucket[0]..bucket[1]];
+        // Stable, so each edge's triangles stay in order.
+        bucket.sort_by_key(|(high, _)| *high);
+        for run in bucket.chunk_by(|a, b| a.0 == b.0) {
+            let first = at(run[0].1);
+            let feature = if run.len() == 1 {
                 true
-            } else if uses
+            } else if run
                 .iter()
-                .all(|index| face_groups[*index as usize].is_some())
+                .all(|(_, index)| face_groups[at(*index)].is_some())
             {
-                uses.iter()
+                run.iter()
                     .skip(1)
-                    .any(|index| face_groups[*index as usize] != face_groups[first])
+                    .any(|(_, index)| face_groups[at(*index)] != face_groups[first])
             } else {
-                uses.iter().skip(1).any(|index| {
-                    linalg::dot(
-                        normals[first].map(f64::from),
-                        normals[*index as usize].map(f64::from),
-                    ) < 0.95
-                })
+                let first = normal(run[0].1).map(f64::from);
+                run.iter()
+                    .skip(1)
+                    .any(|(_, index)| linalg::dot(first, normal(*index).map(f64::from)) < 0.95)
+            };
+            if feature {
+                edges.push((
+                    [low, run[0].0],
+                    run.iter().map(|(_, index)| *index).collect(),
+                ));
             }
-        })
-        .collect()
+        }
+    }
+    edges
 }
 
 fn build_render_geometry<G: Copy + Ord>(

@@ -171,7 +171,7 @@ fn edit_and_click(app: &mut KetchupApp, part: Part, height: u32, delay: Duration
         app.apply_batch_with_work_recovery(&CommandBatch::new(vec![
             CanonicalCommand::SetFeatureDimension {
                 id: part.body,
-                dimension: Dimension::from_decimal(&height.to_string()).unwrap(),
+                dimension: Dimension::from_decimal(height.to_string()).unwrap(),
             },
         ]))
         .is_ok()
