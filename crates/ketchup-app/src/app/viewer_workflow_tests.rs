@@ -200,15 +200,16 @@ fn a_customer_comment_made_in_the_viewer_shows_the_author_the_customer_s_view_an
 /// The Viewers on other platforms whose comments the author gets back, each
 /// file `<platform>.ketchup-comments` in the fixtures. The Windows Viewer is
 /// the one in [`a_customer_comment_made_in_the_viewer_shows_the_author_the_customer_s_view_and_arrow`].
-const RETURNED_FROM: [&str; 3] = ["web", "android", "iphone"];
+const RETURNED_FROM: [&str; 4] = ["web", "android", "macos", "iphone"];
 
 /// The same round trip with the customer's Viewer on another platform. The
 /// fixtures are files those Viewers wrote: the author's project
 /// `author.ketchup`, its export `model.ketchup-view`, and the comments made on
 /// that export in the web Viewer (`viewer/web/tests/customer_round_trip.py`),
 /// in the Android Viewer on an emulator ("Save comments for the author",
-/// then `adb pull`) and in the iPhone Viewer on a simulator (an XCUITest
-/// taps through it, then the saved file is taken from the app's Documents).
+/// then `adb pull`), in the macOS Viewer.app ("Save comments for the author"
+/// into a file) and in the iPhone Viewer on a simulator (an XCUITest taps
+/// through it, then the saved file is taken from the app's Documents).
 /// On each: tap the board, turn the model, add the comment
 /// [`COMMENT`] with the name Jana and one arrow whose tip is on the board.
 /// Comments name the project they were made on, so when the export changes
@@ -229,6 +230,13 @@ fn comments_made_in_the_viewers_on_other_platforms_show_the_author_the_customer_
         })
         .collect();
     returned.sort();
+    for viewer in RETURNED_FROM {
+        assert!(
+            returned.iter().any(|name| name == viewer),
+            "no comments file from the {viewer} Viewer: {}",
+            fixtures.join(format!("{viewer}.ketchup-comments")).display()
+        );
+    }
     let mut expected = RETURNED_FROM.map(str::to_owned).to_vec();
     expected.sort();
     assert_eq!(returned, expected, "every returned file is checked");
