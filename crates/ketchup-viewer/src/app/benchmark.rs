@@ -183,7 +183,10 @@ pub fn run(
         frames: frame_times.len(),
         frame_median: median(&frame_times).expect("at least one frame after the first"),
         frame_p95: p95(&frame_times).expect("at least one frame after the first"),
-        frame_worst: frame_times.last().copied().unwrap_or_default(),
+        frame_worst: frame_times
+            .iter()
+            .copied()
+            .fold(Duration::ZERO, Duration::max),
         picks: pick_times.len(),
         pick_median: median(&pick_times),
         pick_p95: p95(&pick_times),
