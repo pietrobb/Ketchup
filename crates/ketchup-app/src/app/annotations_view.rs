@@ -191,56 +191,63 @@ impl KetchupApp {
         rect: Rect,
     ) -> Vec<DrawnAnnotation> {
         let snapshot = self.document.current();
+        snapshot
+            .annotations()
+            .iter()
+            .filter(|annotation| snapshot.tags_visible(&annotation.tags))
+            .filter_map(|annotation| self.drawn_annotation(context, rect, annotation))
+            .collect()
+    }
+
+    /// `annotation` as the viewport draws it this frame; `None` behind the eye.
+    pub(crate) fn drawn_annotation(
+        &self,
+        context: &egui::Context,
+        rect: Rect,
+        annotation: &Annotation,
+    ) -> Option<DrawnAnnotation> {
         let screen = |[x, y]: [f64; 2]| {
             let [x, y, _] =
                 single_precision([x * POINTS_PER_PAPER_MM, y * POINTS_PER_PAPER_MM, 0.0]);
             Pos2::new(x, y)
         };
-        snapshot
-            .annotations()
-            .iter()
-            .filter(|annotation| snapshot.tags_visible(&annotation.tags))
-            .filter_map(|annotation| {
-                let marks =
-                    annotation_marks(annotation, |point| self.annotation_page_point(point, rect))?;
-                let mut drawn = DrawnAnnotation {
-                    name: annotation.name.clone(),
-                    lines: Vec::new(),
-                    fills: Vec::new(),
-                    texts: Vec::new(),
-                };
-                for mark in marks {
-                    match mark {
-                        Mark::Line { points, closed, .. } => drawn
-                            .lines
-                            .push((points.into_iter().map(screen).collect(), closed)),
-                        Mark::Fill { loops, .. } => drawn.fills.extend(
-                            loops
-                                .into_iter()
-                                .map(|points| points.into_iter().map(screen).collect()),
-                        ),
-                        Mark::Text {
-                            at,
-                            text,
-                            height_mm,
-                            anchor,
-                            angle_deg,
-                            ..
-                        } => drawn.texts.push(drawn_text(
-                            context,
-                            screen(at),
-                            text,
-                            height_mm * POINTS_PER_PAPER_MM,
-                            anchor,
-                            angle_deg,
-                        )),
-                        // An annotation draws no image.
-                        Mark::Image { .. } => {}
-                    }
-                }
-                Some(drawn)
-            })
-            .collect()
+        let marks = annotation_marks(annotation, |point| self.annotation_page_point(point, rect))?;
+        let mut drawn = DrawnAnnotation {
+            name: annotation.name.clone(),
+            lines: Vec::new(),
+            fills: Vec::new(),
+            texts: Vec::new(),
+        };
+        for mark in marks {
+            match mark {
+                Mark::Line { points, closed, .. } => drawn
+                    .lines
+                    .push((points.into_iter().map(screen).collect(), closed)),
+                Mark::Fill { loops, .. } => drawn.fills.extend(
+                    loops
+                        .into_iter()
+                        .map(|points| points.into_iter().map(screen).collect()),
+                ),
+                Mark::Text {
+                    at,
+                    text,
+                    height_mm,
+                    anchor,
+                    angle_deg,
+                    ..
+                } => drawn.texts.push(drawn_text(
+                    context,
+                    screen(at),
+                    text,
+                    height_mm * POINTS_PER_PAPER_MM,
+                    anchor,
+                    angle_deg,
+                )),
+                // An annotation draws no image.
+                Mark::Image { .. } => {}
+            }
+        }
+        Some(drawn)
     }
 
     /// Paints the shown annotations over the model, the picked one in the
@@ -257,24 +264,31 @@ impl KetchupApp {
             } else {
                 palette.text
             };
-            let stroke = Stroke::new(1.0_f32, color);
-            for (points, closed) in drawn.lines {
-                painter.add(if closed {
-                    egui::Shape::closed_line(points, stroke)
-                } else {
-                    egui::Shape::line(points, stroke)
-                });
-            }
-            for points in drawn.fills {
-                painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
-            }
-            for text in drawn.texts {
-                painter.add(
-                    egui::epaint::TextShape::new(text.pos, text.galley, color)
-                        .with_angle(text.angle),
-                );
-            }
+            paint_drawn_annotation(painter, drawn, color);
         }
+    }
+}
+
+/// Paints `drawn` in `color`.
+pub(crate) fn paint_drawn_annotation(
+    painter: &egui::Painter,
+    drawn: DrawnAnnotation,
+    color: Color32,
+) {
+    let stroke = Stroke::new(1.0_f32, color);
+    for (points, closed) in drawn.lines {
+        painter.add(if closed {
+            egui::Shape::closed_line(points, stroke)
+        } else {
+            egui::Shape::line(points, stroke)
+        });
+    }
+    for points in drawn.fills {
+        painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+    }
+    for text in drawn.texts {
+        painter
+            .add(egui::epaint::TextShape::new(text.pos, text.galley, color).with_angle(text.angle));
     }
 }
 

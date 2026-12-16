@@ -79,6 +79,10 @@ pub(crate) mod measure_axis;
 pub(crate) mod mesh_export_activity;
 pub(crate) mod mesh_overlay;
 mod mirror;
+mod model_dimension_tool;
+#[cfg(test)]
+#[path = "app/model_dimension_tool_tests.rs"]
+mod model_dimension_tool_tests;
 pub(crate) mod occurrence_overlay;
 mod opening_view;
 pub(crate) mod ortho;

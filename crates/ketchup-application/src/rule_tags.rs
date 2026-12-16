@@ -4,7 +4,8 @@
 //! The program owns only the tags it names: re-applying removes a tag the previous
 //! source named and the current one no longer does, keeps tags the user added by
 //! hand, creates missing tags visible, and deletes a tag the program stopped naming
-//! once no part uses it.
+//! once no part uses it. Annotations it owns the same way: those it declares are set
+//! anew, those the user added by hand to the model it drives stay.
 use crate::{RuleProgramApplyError, SessionError, diagnostics::assistant_planning_rejection};
 use ketchup_model::annotation::Annotation;
 use ketchup_model::document::{CanonicalCommand, InstancePath, OccurrenceId, Snapshot, TagId};
@@ -26,8 +27,8 @@ fn names(model: &ProgramModel) -> BTreeSet<&str> {
         .collect()
 }
 
-/// Whether the program names tags or declares annotations; the program owns every
-/// annotation, so `snapshot` needs this too while it still holds some.
+/// Whether the program names tags or declares annotations; `snapshot` needs this too
+/// while it still holds some, which may be the program's.
 pub(crate) fn needed(snapshot: &Snapshot, model: &ProgramModel) -> bool {
     model.parts.iter().any(|part| !part.tags.is_empty())
         || !model.annotations.is_empty()
@@ -118,7 +119,7 @@ pub(crate) fn append(
         });
     }
     // Before the deletions: an annotation the program no longer shows by a tag lets it go.
-    let annotations = model
+    let mut annotations = model
         .annotations
         .iter()
         .map(|annotation| Annotation {
@@ -127,8 +128,27 @@ pub(crate) fn append(
             mark: annotation.mark.clone(),
         })
         .collect::<Vec<_>>();
+    // A dimension or text the user added to the program's model by hand stays, as in
+    // SketchUp (CENTAURY 16438); one named like one of the program's gives way to it.
+    if let Some(old) = old {
+        let programs = old
+            .annotations
+            .iter()
+            .chain(&model.annotations)
+            .map(|annotation| annotation.name.as_str())
+            .collect::<BTreeSet<_>>();
+        annotations.extend(
+            snapshot
+                .annotations()
+                .iter()
+                .filter(|annotation| !programs.contains(annotation.name.as_str()))
+                .cloned(),
+        );
+    }
     if annotations != snapshot.annotations() {
-        commands.push(CanonicalCommand::SetAnnotations { annotations });
+        commands.push(CanonicalCommand::SetAnnotations {
+            annotations: annotations.clone(),
+        });
     }
     for name in old_names.difference(&new_names) {
         let Some(Some(id)) = ids.get(name) else {
@@ -141,7 +161,10 @@ pub(crate) fn append(
                 .contains(id)
         }) || snapshot
             .local_occurrences()
-            .any(|occurrence| occurrence.tags().contains(id));
+            .any(|occurrence| occurrence.tags().contains(id))
+            || annotations
+                .iter()
+                .any(|annotation| annotation.tags.contains(id));
         if !in_use {
             commands.push(CanonicalCommand::DeleteTag { id: *id });
         }
