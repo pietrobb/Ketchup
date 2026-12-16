@@ -11,6 +11,8 @@ use std::io::{Read, Write};
 const MAGIC: &[u8; 11] = b"KETCHUPVIEW";
 /// The only package version this build reads and writes.
 const VERSION: u16 = 1;
+/// Where the version after the magic ends.
+const VERSION_END: usize = 11 + 2;
 /// Magic, version, two payload lengths and the SHA-256 of both payloads.
 const HEADER_BYTES: usize = 11 + 2 + 4 + 4 + 32;
 /// Signature of the optional comments section after the payload.
@@ -145,7 +147,7 @@ impl Package {
         let mut header = Vec::with_capacity(HEADER_BYTES);
         reader
             .by_ref()
-            .take(u64::try_from(HEADER_BYTES).expect("53 fits u64"))
+            .take(u64::try_from(HEADER_BYTES).unwrap_or(u64::MAX))
             .read_to_end(&mut header)
             .map_err(|error| {
                 reject("header", "The package header could not be read.").caused_by(error)
@@ -153,8 +155,10 @@ impl Package {
         // A file shorter than the header is a cut package only when it starts
         // like one; any other short file is of another format.
         let signed = header.len().min(MAGIC.len());
-        if header[..signed] != MAGIC[..signed]
-            || (header.len() >= 13 && u16::from_le_bytes([header[11], header[12]]) != VERSION)
+        let version = header
+            .get(MAGIC.len()..VERSION_END)
+            .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]));
+        if header[..signed] != MAGIC[..signed] || version.is_some_and(|version| version != VERSION)
         {
             return Err(reject(
                 "version",
