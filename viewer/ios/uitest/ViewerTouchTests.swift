@@ -101,7 +101,7 @@ final class ViewerTouchTests: XCTestCase {
         tap(addComment, named: "c2-add")
         // The field is under its label, so the label is wanted high enough
         // for the field to show too.
-        let field = try XCTUnwrap(find(commentField, exact: true, above: 0.82, named: "c3-field"),
+        let field = try XCTUnwrap(find(commentField, exact: true, above: 0.95, named: "c3-field"),
                                   "the comment field did not show")
         point(field.x, field.y).withOffset(CGVector(dx: 0, dy: 40)).tap()
         type(written)
