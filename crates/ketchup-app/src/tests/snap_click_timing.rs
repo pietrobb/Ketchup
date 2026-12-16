@@ -181,6 +181,7 @@ fn edit_and_click(app: &mut KetchupApp, part: Part, height: u32, delay: Duration
     publish(app, &snapshot, part);
     app.exact.source = Some(ketchup_application::evaluation::exact_source(&snapshot));
     let published = Instant::now();
+    app.start_scene_part_snaps(); // SI-8: publishing starts the edited part's build
     // The frame after the publishing refreshes the interaction cache.
     app.refresh_interaction_projection_cache(&snapshot);
     std::thread::sleep(delay.saturating_sub(published.elapsed()));

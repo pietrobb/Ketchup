@@ -365,34 +365,51 @@ fn one_search_for_two_tolerances_finds_what_two_searches_find() {
 #[test]
 fn large_scene_builds_its_snaps_off_the_ui_thread() {
     let mut app = KetchupApp::new();
-    app.new_document();
-    let corner = Vec3::new(50.0, 35.0, 0.0);
-    assert!(app.create_profile_at(
-        Vec3::ZERO,
-        vec![[0.0, 0.0], [50.0, 0.0], [50.0, 35.0], [0.0, 35.0]]
-    ));
+    let snapshot = app.document.current();
+    let package = ketchup_model::testing::box_package(
+        &snapshot,
+        INITIAL_BOX_DEFINITION,
+        FeatureId(2),
+        "result",
+        &[
+            ExactFaceRole::Top,
+            ExactFaceRole::Bottom,
+            ExactFaceRole::LinearSide,
+        ],
+    )
+    .expect("the default box compiles to an exact graph");
+    app.exact
+        .results
+        .insert_current(&snapshot, Arc::new(package))
+        .unwrap();
     let rect = viewport();
-    let pointer = app.project(corner, rect) + Vec2::new(2.0, 1.0);
-    let built_here = app.scene_snap_at_screen(pointer, rect, 8.0, None);
-    assert_eq!(built_here.as_ref().map(|s| s.position_mm), Some(corner));
+    let pointers: Vec<_> = (0..60)
+        .flat_map(|x| (0..45).map(move |y| Pos2::new(x as f32 * 20.0, y as f32 * 20.0)))
+        .collect();
+    let snaps = |app: &KetchupApp| -> Vec<_> {
+        pointers
+            .iter()
+            .map(|pointer| app.scene_snap_at_screen(*pointer, rect, 8.0, None))
+            .collect()
+    };
+    let built_here = snaps(&app);
+    assert!(
+        built_here.iter().flatten().count() > 50,
+        "the view must reach many snaps"
+    );
+    assert_eq!(app.hover.snap_parts.started(), (1, 0));
 
-    // Every scene counts as large: the rebuilt cache starts the build on
+    // Every part counts as large: the rebuilt cache starts its build on
     // another thread instead of leaving it to the first hover frame.
     app.hover.background_snap_triangles = 0;
+    app.hover.snap_parts.clear();
     *app.hover.projection_cache.borrow_mut() = None;
     app.refresh_interaction_projection_cache(&app.document.current());
-    assert!(
-        app.hover
-            .projection_cache
-            .borrow()
-            .as_ref()
-            .is_some_and(|cache| cache.snap_geometry.is_building())
-    );
+    assert_eq!(app.hover.snap_parts.started(), (2, 1));
     if let Some(cache) = app.hover.projection_cache.borrow().as_ref() {
         cache.snap_geometry.wait_for_build();
     }
-    let built_there = app.scene_snap_at_screen(pointer, rect, 8.0, None);
-    assert_eq!(built_there, built_here);
+    assert_eq!(snaps(&app), built_here);
 }
 
 #[test]

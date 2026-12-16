@@ -1471,7 +1471,7 @@ impl KetchupApp {
                 if propagated {
                     let snapshot = self.document.current();
                     self.rebuild_render_plan(&snapshot);
-                    self.hover.projection_cache.get_mut().take();
+                    self.start_scene_part_snaps();
                     self.exact.source =
                         Some(ketchup_application::evaluation::exact_source(&snapshot));
                     self.exact.retry_at = None;
