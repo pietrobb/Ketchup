@@ -62,6 +62,13 @@ pub fn newest_comments(documents: &Path) -> Option<Document> {
     crate::documents::newest(documents, "ketchup-comments")
 }
 
+/// The newest comments file in `documents` or its Inbox that is not `seen`:
+/// one brought with "Open in" or put in through Files since the last look.
+/// The Viewer registers for the type, so it opens what iOS hands it.
+pub fn comments_arrival(documents: &Path, seen: Option<&Document>) -> Option<Document> {
+    newest_comments(documents).filter(|newest| Some(newest) != seen)
+}
+
 fn failed(path: &Path, error: std::io::Error) -> Rejection {
     Rejection::new("viewer.ios.write", RejectionPhase::Io)
         .target(path.display().to_string())
@@ -169,6 +176,62 @@ mod tests {
         assert_eq!(
             newest_comments(documents).map(|found| found.path),
             Some(documents.join("Inbox").join("from mail.ketchup-comments"))
+        );
+    }
+
+    #[test]
+    fn a_comments_file_brought_opens_once_and_one_saved_here_does_not() {
+        let folder = tempfile::tempdir().unwrap();
+        let documents = folder.path();
+        assert_eq!(comments_arrival(documents, None), None, "nothing brought");
+
+        // "Open in Kečup Viewer" from Mail copies the file into the Inbox.
+        put(
+            &documents
+                .join("Inbox")
+                .join("od zakaznika.ketchup-comments"),
+            1_000,
+        );
+        let brought = comments_arrival(documents, None).expect("comments from Open in");
+        assert_eq!(
+            brought.path,
+            documents
+                .join("Inbox")
+                .join("od zakaznika.ketchup-comments")
+        );
+        assert_eq!(
+            comments_arrival(documents, Some(&brought)),
+            None,
+            "opened already"
+        );
+
+        // What the customer saves is taken as seen, so it is not reopened.
+        let (saved, ()) = save_into(documents, "kitchen.ketchup-comments", |file| {
+            file.write_all(b"mine").unwrap();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(comments_arrival(documents, Some(&saved)), None);
+
+        // The same comments brought again count as new.
+        put(
+            &documents
+                .join("Inbox")
+                .join("od zakaznika.ketchup-comments"),
+            saved
+                .modified
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+                + 10,
+        );
+        assert_eq!(
+            comments_arrival(documents, Some(&saved)).map(|found| found.path),
+            Some(
+                documents
+                    .join("Inbox")
+                    .join("od zakaznika.ketchup-comments")
+            )
         );
     }
 }
