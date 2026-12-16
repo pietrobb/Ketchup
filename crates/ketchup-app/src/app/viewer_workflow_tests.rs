@@ -197,22 +197,41 @@ fn a_customer_comment_made_in_the_viewer_shows_the_author_the_customer_s_view_an
     the_author_sees_the_customer_s_comment(author, &package, &model, &path, COMMENT);
 }
 
+/// The Viewers on other platforms whose comments the author gets back, each
+/// file `<platform>.ketchup-comments` in the fixtures. The Windows Viewer is
+/// the one in [`a_customer_comment_made_in_the_viewer_shows_the_author_the_customer_s_view_and_arrow`].
+const RETURNED_FROM: [&str; 2] = ["web", "android"];
+
 /// The same round trip with the customer's Viewer on another platform. The
 /// fixtures are files those Viewers wrote: the author's project
 /// `author.ketchup`, its export `model.ketchup-view`, and the comments made on
 /// that export in the web Viewer (`viewer/web/tests/customer_round_trip.py`)
 /// and in the Android Viewer on an emulator ("Save comments for the author",
-/// then `adb pull`). Comments name the project they were made on, so the four
-/// files are refreshed together: save the project of [`author`], export it,
-/// and comment on that export in both Viewers.
+/// then `adb pull`). On each: tap the board, turn the model, add the comment
+/// [`COMMENT`] with the name Jana and one arrow whose tip is on the board.
+/// Comments name the project they were made on, so when the export changes
+/// all files are refreshed together: save the project of [`author`], export
+/// it, and comment on that export in every Viewer.
 #[test]
-fn comments_made_in_the_web_and_android_viewers_show_the_author_the_customer_s_view_and_arrow() {
+fn comments_made_in_the_viewers_on_other_platforms_show_the_author_the_customer_s_view_and_arrow() {
     let fixtures =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/viewer_round_trip");
     let bytes = std::fs::read(fixtures.join("model.ketchup-view")).unwrap();
     let package = view::Package::read(bytes.as_slice()).expect("the export");
     let model = ViewerModel::read(bytes.as_slice()).expect("the Viewer still reads the export");
-    for viewer in ["web", "android"] {
+    let mut returned: Vec<String> = std::fs::read_dir(&fixtures)
+        .unwrap()
+        .filter_map(|entry| {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            name.strip_suffix(".ketchup-comments").map(str::to_owned)
+        })
+        .collect();
+    returned.sort();
+    let mut expected = RETURNED_FROM.map(str::to_owned).to_vec();
+    expected.sort();
+    assert_eq!(returned, expected, "every returned file is checked");
+    for viewer in RETURNED_FROM {
+        eprintln!("comments from the {viewer} Viewer");
         // Opening takes the work-recovery lock beside the file: open a copy.
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("author.ketchup");
