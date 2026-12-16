@@ -1291,7 +1291,16 @@ pub(crate) fn feature_edge_triangles<G: Copy + Ord>(
 ) -> Vec<([u32; 2], Vec<u32>)> {
     assert_eq!(triangles.len(), face_groups.len());
     let at = |index: u32| usize::try_from(index).unwrap_or(usize::MAX);
-    let normal = |index: u32| triangle_normal(positions, triangles[at(index)]);
+    // Each triangle's normal once, not once for each of its sides.
+    let normals: Vec<[f64; 3]> = if face_groups.iter().any(Option::is_none) {
+        triangles
+            .iter()
+            .map(|triangle| triangle_normal(positions, *triangle).map(f64::from))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let normal = |index: u32| normals[at(index)];
     let sides = |triangle: &[u32; 3]| {
         [
             ordered_edge(triangle[0], triangle[1]),
@@ -1341,10 +1350,10 @@ pub(crate) fn feature_edge_triangles<G: Copy + Ord>(
                     .skip(1)
                     .any(|(_, index)| face_groups[at(*index)] != face_groups[first])
             } else {
-                let first = normal(run[0].1).map(f64::from);
+                let first = normal(run[0].1);
                 run.iter()
                     .skip(1)
-                    .any(|(_, index)| linalg::dot(first, normal(*index).map(f64::from)) < 0.95)
+                    .any(|(_, index)| linalg::dot(first, normal(*index)) < 0.95)
             };
             if feature {
                 edges.push((

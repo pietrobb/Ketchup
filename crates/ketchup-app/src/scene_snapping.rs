@@ -481,47 +481,68 @@ fn boundary_paths(
     positions: &[[f64; 3]],
     split_corners: bool,
 ) -> Vec<Vec<u32>> {
-    let mut neighbors = BTreeMap::<u32, Vec<u32>>::new();
-    let mut unused = BTreeSet::new();
-    for &[a, b] in edges {
-        neighbors.entry(a).or_default().push(b);
-        neighbors.entry(b).or_default().push(a);
-        unused.insert([a.min(b), a.max(b)]);
+    // The edges' vertices sorted, and each vertex's (neighbor, edge) pairs in
+    // edge order, all by position in that list: maps keyed by vertex took
+    // ~40 ms of the 66,800 feature edges of a 145,200-triangle part.
+    let mut vertices: Vec<u32> = edges.iter().flatten().copied().collect();
+    vertices.sort_unstable();
+    vertices.dedup();
+    let local = |v: u32| vertices.binary_search(&v).unwrap_or_default();
+    let ends: Vec<[usize; 2]> = edges.iter().map(|&[a, b]| [local(a), local(b)]).collect();
+    let mut starts = vec![0usize; vertices.len() + 1];
+    for &[a, b] in &ends {
+        starts[a + 1] += 1;
+        starts[b + 1] += 1;
     }
-    let corner = |v: u32| {
-        let n = &neighbors[&v];
+    for v in 0..vertices.len() {
+        starts[v + 1] += starts[v];
+    }
+    let mut fill = starts.clone();
+    let mut neighbors = vec![(0usize, 0usize); edges.len() * 2];
+    for (edge, &[a, b]) in ends.iter().enumerate() {
+        neighbors[fill[a]] = (b, edge);
+        fill[a] += 1;
+        neighbors[fill[b]] = (a, edge);
+        fill[b] += 1;
+    }
+    let around = |v: usize| &neighbors[starts[v]..starts[v + 1]];
+    let corner = |v: usize| {
+        let n = around(v);
         if n.len() != 2 {
             return true;
         }
         if !split_corners {
             return false;
         }
-        let p = positions[v as usize];
-        let a = positions[n[0] as usize];
-        let b = positions[n[1] as usize];
+        let p = positions[vertices[v] as usize];
+        let a = positions[vertices[n[0].0] as usize];
+        let b = positions[vertices[n[1].0] as usize];
         let a = Vec3::new(a[0] - p[0], a[1] - p[1], a[2] - p[2]);
         let b = Vec3::new(b[0] - p[0], b[1] - p[1], b[2] - p[2]);
         dot(a, b) > -0.95 * a.length() * b.length()
     };
-    let mut starts: Vec<_> = neighbors.keys().copied().filter(|v| corner(*v)).collect();
-    starts.extend(neighbors.keys().copied());
+    let mut unused = vec![true; edges.len()];
     let mut paths = Vec::new();
-    for start in starts {
-        for &next in &neighbors[&start] {
-            if !unused.remove(&[start.min(next), start.max(next)]) {
+    for start in (0..vertices.len())
+        .filter(|v| corner(*v))
+        .chain(0..vertices.len())
+    {
+        for &(next, edge) in around(start) {
+            if !std::mem::replace(&mut unused[edge], false) {
                 continue;
             }
-            let mut path = vec![start, next];
+            let mut path = vec![vertices[start], vertices[next]];
             let mut previous = start;
             let mut current = next;
             while current != start && !corner(current) {
-                let Some(&next) = neighbors[&current].iter().find(|n| **n != previous) else {
+                let Some(&(next, edge)) = around(current).iter().find(|(n, _)| *n != previous)
+                else {
                     break;
                 };
-                if !unused.remove(&[current.min(next), current.max(next)]) {
+                if !std::mem::replace(&mut unused[edge], false) {
                     break;
                 }
-                path.push(next);
+                path.push(vertices[next]);
                 previous = current;
                 current = next;
             }
@@ -566,12 +587,11 @@ impl SceneSnapGeometry {
         snap_groups(&mut circles, group_size, &mut self.circle_groups);
     }
 
-    fn edge(&mut self, reference: &SelectionId, points: Vec<Vec3>, endpoints: bool) {
+    fn edge(&mut self, mut reference: SelectionId, points: Vec<Vec3>, endpoints: bool) {
         let (first, last) = match points.as_slice() {
             [first, .., last] => (*first, *last),
             _ => return,
         };
-        let mut reference = reference.clone();
         if let ElementId::Snap { index, .. } = &mut reference.element {
             // Out of numbers, an edge is left out rather than take another
             // body's numbers.
@@ -647,6 +667,12 @@ impl SceneSnapGeometry {
             }
         }
         for (edge, uses) in renderer::feature_edge_triangles(&positions_f32, triangles, groups) {
+            // Without B-rep evidence no edge can match,
+            // and a face set per edge cost ~15 ms on a 145,200-triangle part.
+            if evidence.is_empty() {
+                boundaries.entry(None).or_default().push(edge);
+                continue;
+            }
             let faces: BTreeSet<_> = uses.iter().filter_map(|i| groups[*i as usize]).collect();
             let candidates = faces
                 .first()
@@ -700,7 +726,7 @@ impl SceneSnapGeometry {
                 let linear = points
                     .windows(3)
                     .all(|p| cross(p[1] - p[0], p[2] - p[1]).length() <= ACCUMULATED_ROUNDING);
-                self.edge(&edge_ref, points, !closed && linear);
+                self.edge(edge_ref, points, !closed && linear);
             }
         }
         for e in evidence {
@@ -840,7 +866,7 @@ impl SceneSnapGeometry {
                 continue;
             };
             self.edge(
-                reference,
+                reference.clone(),
                 points.into_iter().map(world).collect(),
                 circle.is_none(),
             );
@@ -929,7 +955,7 @@ fn build_scene_snap_geometry(
                 let world_offset = transform_model_point(occurrence.transform, offset)
                     - transform_model_point(occurrence.transform, Vec3::ZERO);
                 for corner in corners {
-                    geometry.edge(&reference, vec![corner, corner + world_offset], true);
+                    geometry.edge(reference.clone(), vec![corner, corner + world_offset], true);
                 }
                 bottom
             }
