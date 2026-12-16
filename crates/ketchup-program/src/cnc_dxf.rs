@@ -854,15 +854,13 @@ impl CncPart {
         let note_height = (text_height / 2.0).min(0.9 * width / longest.max(1.0));
         let notes_top = height - text_height * (1.5 * count(name_lines.len()) + 1.0);
         for (line, note) in (1_u32..).map(f64::from).zip(&self.setup_notes) {
-            write!(
-                out,
+            out.push_str(&format!(
                 "0\nTEXT\n8\nSETUP_NOTE\n10\n{}\n20\n{}\n30\n0\n40\n{}\n1\n{}\n",
                 number(text_height),
                 number(notes_top - note_height * 1.5 * line),
                 number(note_height),
                 r12_text::lossy(note)
-            )
-            .expect("a String takes every write");
+            ));
         }
         out.push_str("0\nENDSEC\n0\nEOF\n");
         out.into_bytes()
