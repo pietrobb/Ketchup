@@ -1,23 +1,40 @@
-//! wgpu rendering of a package: one shared upload per GLB buffer, one draw per
-//! body instance, colors, selection, visibility, display style and section.
+//! wgpu rendering of a package: all positions, all indices and all instance
+//! uniforms in one buffer each, one draw per body instance, colors,
+//! selection, visibility, display style and section.
 
 use crate::{camera::Camera, guides::Guides, model::Model};
 use ketchup_rejection::{Reason, Rejection, RejectionPhase};
 use ketchup_view_format::{DisplayStyle, PrimitiveTopology, Section};
 use num_traits::ToPrimitive;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, btree_map::Entry};
 use wgpu::util::DeviceExt as _;
 
 /// GPU resources of one opened model, created once and drawn every frame.
 pub struct MeshRenderer {
     triangles: wgpu::RenderPipeline,
     lines: wgpu::RenderPipeline,
-    vertices: BTreeMap<usize, wgpu::Buffer>,
-    indices: BTreeMap<usize, wgpu::Buffer>,
+    // One buffer each instead of one per accessor and instance: thousands of
+    // small buffers and bind groups made the first image of a large model
+    // take seconds through GL drivers.
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    instances: wgpu::BindGroup,
     draws: Vec<Draw>,
     guides: Vec<GuideDraw>,
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+}
+
+/// The shader's `Instance`: world matrix, colour and identity.
+const INSTANCE_BYTES: u64 = (16 + 4 + 4) * 4;
+
+/// A size, offset or count as the GPU API takes it. `validate_upload` keeps
+/// them small, so this is refused only on a device with unusual limits.
+fn bounded<T, F>(value: F) -> Result<T, Rejection>
+where
+    T: TryFrom<F, Error = std::num::TryFromIntError>,
+{
+    T::try_from(value).map_err(|error: std::num::TryFromIntError| over_limit().caused_by(error))
 }
 
 /// One colour of the axes and ground grid, drawn as plain line segments.
@@ -27,14 +44,14 @@ struct GuideDraw {
     bind_group: wgpu::BindGroup,
 }
 
-/// One primitive of one body: its shared buffers, owner and placement uniforms.
+/// One primitive of one body: where its positions, indices and placement
+/// uniforms lie in the shared buffers, and its owner.
 struct Draw {
-    positions: usize,
-    indices: usize,
-    count: u32,
+    positions: std::ops::Range<u64>,
+    indices: std::ops::Range<u32>,
+    instance_offset: u32,
     occurrence: usize,
     topology: PrimitiveTopology,
-    bind_group: wgpu::BindGroup,
 }
 
 /// Offscreen color and depth textures the 3D view is drawn into.
@@ -173,27 +190,38 @@ impl MeshRenderer {
         });
         let triangles = pipeline(device, &pipeline_layout, &shader, false);
         let lines = pipeline(device, &pipeline_layout, &shader, true);
-        let mut vertices = BTreeMap::new();
-        let mut indices = BTreeMap::new();
-        // Upload each accessor once, including sharing across material variants.
+        // Each accessor once, also when material variants share it. Positions
+        // and indices stay in separate buffers: WebGL2 binds a buffer as
+        // vertices or as indices, never both.
+        let mut position_bytes = Vec::new();
+        let mut index_bytes = Vec::new();
+        let mut position_at = BTreeMap::new();
+        let mut index_at = BTreeMap::new();
         for primitive in geometry.meshes.iter().flatten() {
-            vertices
-                .entry(primitive.position_accessor)
-                .or_insert_with(|| {
-                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("Viewer shared positions"),
-                        contents: primitive.position_bytes(),
-                        usage: wgpu::BufferUsages::VERTEX,
-                    })
-                });
-            indices.entry(primitive.index_accessor).or_insert_with(|| {
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Viewer shared indices"),
-                    contents: primitive.index_bytes(),
-                    usage: wgpu::BufferUsages::INDEX,
-                })
-            });
+            if let Entry::Vacant(slot) = position_at.entry(primitive.position_accessor) {
+                let start = bounded::<u64, _>(position_bytes.len())?;
+                position_bytes.extend_from_slice(primitive.position_bytes());
+                slot.insert(start..bounded(position_bytes.len())?);
+            }
+            if let Entry::Vacant(slot) = index_at.entry(primitive.index_accessor) {
+                slot.insert(bounded::<u32, _>(index_bytes.len() / 4)?);
+                index_bytes.extend_from_slice(primitive.index_bytes());
+            }
         }
+        let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Viewer shared positions"),
+            contents: &position_bytes,
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Viewer shared indices"),
+            contents: &index_bytes,
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        let stride: usize = bounded(INSTANCE_BYTES.next_multiple_of(u64::from(
+            device.limits().min_uniform_buffer_offset_alignment,
+        )))?;
+        let mut instance_bytes = Vec::new();
         let mut draws = Vec::new();
         let definitions: BTreeMap<_, _> = model
             .manifest()
@@ -216,40 +244,58 @@ impl MeshRenderer {
                         .unwrap_or([0.25, 0.65, 0.85, 1.0])
                         .map(|v| v.to_f32().expect("bounded color"))
                 };
-                let bytes: Vec<_> = body
-                    .world_matrix_mm
-                    .iter()
-                    .copied()
-                    .chain(color)
-                    .chain([
-                        body.occurrence.to_f32().expect("bounded occurrence"),
-                        0.0,
-                        0.0,
-                        0.0,
-                    ])
-                    .flat_map(f32::to_le_bytes)
-                    .collect();
-                let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Viewer instance placement and material"),
-                    contents: &bytes,
-                    usage: wgpu::BufferUsages::UNIFORM,
-                });
+                let start = instance_bytes.len();
+                instance_bytes.extend(
+                    body.world_matrix_mm
+                        .iter()
+                        .copied()
+                        .chain(color)
+                        .chain([
+                            body.occurrence.to_f32().expect("bounded occurrence"),
+                            0.0,
+                            0.0,
+                            0.0,
+                        ])
+                        .flat_map(f32::to_le_bytes),
+                );
+                instance_bytes.resize(start + stride, 0);
+                let first = index_at[&primitive.index_accessor];
+                let count = bounded::<u32, _>(primitive.indices().len())?;
                 draws.push(Draw {
-                    positions: primitive.position_accessor,
-                    indices: primitive.index_accessor,
-                    count: u32::try_from(primitive.indices().len()).expect("bounded indices"),
+                    positions: position_at[&primitive.position_accessor].clone(),
+                    indices: first..first + count,
+                    instance_offset: bounded(start)?,
                     occurrence: body.occurrence,
                     topology: primitive.topology,
-                    bind_group: uniform_group(device, &layout, &buffer),
                 });
             }
         }
+        // One stride at least, so the binding fits even without bodies.
+        instance_bytes.resize(instance_bytes.len().max(stride), 0);
+        let instance_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Viewer instance placements and materials"),
+            contents: &instance_bytes,
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let instances = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Viewer instance uniforms"),
+            layout: &layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &instance_buffer,
+                    offset: 0,
+                    size: std::num::NonZeroU64::new(INSTANCE_BYTES),
+                }),
+            }],
+        });
         let guides = guide_draws(device, &layout, &Guides::new(model.bounds_mm));
         Ok(Self {
             triangles,
             lines,
             vertices,
             indices,
+            instances,
             draws,
             guides,
             uniform,
@@ -331,6 +377,9 @@ impl MeshRenderer {
                 occlusion_query_set: None,
             });
             pass.set_bind_group(0, &self.bind_group, &[0]);
+            if !self.draws.is_empty() {
+                pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+            }
             // Fill depth for every body before drawing any display edges.
             for draw in [PrimitiveTopology::Triangles, PrimitiveTopology::Lines]
                 .into_iter()
@@ -355,13 +404,9 @@ impl MeshRenderer {
                 } else {
                     &self.triangles
                 });
-                pass.set_bind_group(1, &draw.bind_group, &[0]);
-                pass.set_vertex_buffer(0, self.vertices[&draw.positions].slice(..));
-                pass.set_index_buffer(
-                    self.indices[&draw.indices].slice(..),
-                    wgpu::IndexFormat::Uint32,
-                );
-                pass.draw_indexed(0..draw.count, 0, 0..1);
+                pass.set_bind_group(1, &self.instances, &[draw.instance_offset]);
+                pass.set_vertex_buffer(0, self.vertices.slice(draw.positions.clone()));
+                pass.draw_indexed(draw.indices.clone(), 0, 0..1);
             }
             if view.guides {
                 // After the bodies, so the model hides the grid and axes behind it.
@@ -466,16 +511,29 @@ fn validate_upload(
         .iter()
         .map(|body| u64::try_from(geometry.meshes[body.mesh].len()).expect("bounded primitives"))
         .sum();
-    if sizes.values().any(|&size| size > max_buffer)
+    // All positions share one buffer and all indices another.
+    let total = |kind| {
+        sizes
+            .iter()
+            .filter(|((k, _), _)| *k == kind)
+            .map(|(_, size)| size)
+            .sum::<u64>()
+    };
+    if total(0) > max_buffer
+        || total(1) > max_buffer
         || sizes.values().sum::<u64>() > 256 * 1024 * 1024
         || draws > 100_000
     {
-        return Err(Rejection::new("viewer.gpu.limit", RejectionPhase::Request)
-            .target("display geometry")
-            .reason("Display geometry exceeds the device buffer limit, 256 MiB shared upload budget, or 100,000 instance primitives.")
-            .fix_hint("Export a smaller model or fewer display instances for this device."));
+        return Err(over_limit());
     }
     Ok(())
+}
+
+fn over_limit() -> Rejection {
+    Rejection::new("viewer.gpu.limit", RejectionPhase::Request)
+        .target("display geometry")
+        .reason("Display geometry exceeds the device buffer limit, 256 MiB shared upload budget, or 100,000 instance primitives.")
+        .fix_hint("Export a smaller model or fewer display instances for this device.")
 }
 
 fn uniform_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
