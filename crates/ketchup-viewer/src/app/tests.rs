@@ -868,11 +868,18 @@ fn only_a_sharing_host_offers_sending_comments_to_the_author() {
         let button = harness.query_by_label("Send comments to the author");
         assert_eq!(button.is_some(), offered);
         if let Some(button) = button {
+            let rect = button.rect();
             button.click();
             harness.run();
             assert_eq!(
                 harness.state_mut().take_file_requests(),
                 [FileRequest::ShareComments]
+            );
+            // The iPad's share popover points at the button tapped.
+            let anchor = harness.state().share_anchor().expect("anchor");
+            assert!(
+                (anchor.center() - rect.center()).length() < 1.0,
+                "{anchor:?} is the button {rect:?}"
             );
         }
     }
