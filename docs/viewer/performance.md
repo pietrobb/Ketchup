@@ -211,8 +211,45 @@ and not the shader cache. Peak memory is the physical footprint as on the
 kitchen; peak resident set was 28.5–28.7 MB and 81.4–82.3 MB.
 
 `d1789f25` does not print the orbit and pick p95 or the median scene switch yet;
-they come with the benchmark change of PR #460. The macOS p95 columns will be
-added after #460 is merged.
+they come with the benchmark change of PR #460; they are in the run on `main`
+below.
+
+### Furniture set and house on `main` after #460
+
+Release build of commit `1c8bf7c6` (`main` after #460; it also contains the
+batched GPU upload of #463),
+`cargo build --release --locked -p ketchup-viewer`, without local changes. Same Mac and packages as above (same
+SHA-256). One warm-up run per package that is not counted, then five runs of
+each package, alternating, each in a new process, 4 s apart, offscreen at
+1600×900, without `nice`. The Viewer named its device "Apple M4 (Metal)" on
+all runs.
+
+Median of 5, range in brackets:
+
+| Measure | Furniture set | House |
+|---|---|---|
+| cold open | 5.2 ms (5.0–5.4) | 31.7 ms (31.4–32.2) |
+| until the first image | 15.6 ms (14.0–15.9) | 45.8 ms (45.4–46.4) |
+| GPU upload | 2.0 ms | 7.4 ms (7.3–7.5) |
+| orbit | 520.7 fps (520.3–521.5) | 146.0 fps (145.5–147.3) |
+| orbit frame, median | 1.92 ms | 6.85 ms (6.79–6.87) |
+| orbit frame, p95 | 2.00 ms (1.99–2.00) | 8.28 ms (8.22–8.34) |
+| orbit frame, worst | 2.12–3.13 ms | 9.66–9.82 ms |
+| pick a part, median | 0.004 ms | 0.078 ms (0.076–0.082) |
+| pick a part, p95 | 0.007 ms (0.007–0.009) | 0.105 ms (0.102–0.109) |
+| positions that hit a part | 49 of 81 | 81 of 81 |
+| scene switch, median | 1.9 ms (1.9–2.0) | 7.2 ms (6.9–7.6) |
+| peak memory | 124.0 MB (123.9–124.0) | 154.6 MB (154.6–154.7) |
+
+With #463 the house's GPU upload fell from 42.7–46.4 ms to 7.3–7.5 ms, its
+first image from 82.9 ms to 45.8 ms and its peak memory from 184.0 MB to
+154.6 MB. The house's open (19.1 → 31.7 ms) and pick median (0.009 →
+0.078 ms) are slower than in the `d1789f25` run above, but neither comes from
+the code: `d1789f25` measured again on the same Mac opened the house in
+31.35 ms, and with the processor kept busy for 300 ms right before the picks,
+the house's pick median is 0.009 ms both before and after #463. The slower
+picks are the processor waking from idle. Every number of both packages meets
+the proposed budget below.
 
 ## Proposed budget
 
