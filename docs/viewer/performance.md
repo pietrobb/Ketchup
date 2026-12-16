@@ -8,7 +8,7 @@ before that.
 
 | Package | Size | Components | What it stands for |
 |---|---|---|---|
-| HPL kitchen (`viewer/samples/kitchen.ketchup-view`) | 0.6 MB | 20 | a typical single-room order |
+| HPL kitchen (`viewer/samples/kitchen.ketchup-view`) | 0.4 MB | 24 | a typical single-room order |
 | Nested furniture set (`examples/wardrobe-chair-table.ketchup`) | 1.0 MB | 82 | nested assemblies with joinery |
 | Instanced house (`examples/house-project.ketchup`) | 5.4 MB | 1854 | a large instanced model |
 
@@ -160,6 +160,29 @@ one saved scene, so the scene switch is the switch to that scene, including
 drawing its first frame. The house meets the proposed budget on this PC: open
 under 150 ms, first image under 1 s, orbit above 60 fps and its worst frame
 far under 150 ms.
+
+### The kitchen sample after #453
+
+#453 exported the kitchen sample again: 419 121 B, 24 components, 1 scene
+(before 616 784 B, 20 components). Measured again the same way with a
+release build of `cd93175a`, five runs, same PC; median of 5, range in
+brackets:
+
+| Measure | HPL kitchen (419 121 B) |
+|---|---|
+| cold open | 1.8 ms (1.5–10.1) |
+| until the first image | 41.6 ms (39.2–55.8) |
+| orbit | 2571 fps (2536–2611) |
+| orbit frame, p95 | 0.47 ms (0.45–0.52) |
+| orbit frame, worst | 1.17–1.47 ms |
+| pick a part, median | 0.049 ms (0.049–0.058) |
+| pick a part, p95 | 0.125 ms (0.122–0.130) |
+| positions that hit a part | 6 of 81 |
+| scene switch | 0.4 ms (0.4–0.6) |
+| peak memory | 213 MB (212–214) |
+
+The 10.1 ms open and the 55.8 ms first image are the first run after the
+build. The older kitchen numbers above are of the 616 784 B package.
 
 ## V9 on macOS, furniture set and house, measured on 2026-12-16
 
