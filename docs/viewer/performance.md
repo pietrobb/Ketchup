@@ -128,6 +128,39 @@ shader cache. The same run had the fastest orbit and pick; runs 2–5 agree with
 each other within 1 %. Peak resident set was 26.0–26.3 MB; the footprint above
 also counts memory the GPU driver holds for the process.
 
+## V9 on Windows, all three references, measured on 2026-12-16
+
+Release build of commit `4cf010df` (its code is that of `e6228be2`, Viewer
+0.6.5-dev), `scripts\windows\benchmark-viewer.ps1 <package>`, five runs per
+package, each in a new process, offscreen at 1600×900, without a window. Same
+PC as above (CENTAURY, Ryzen 9 5900X, Radeon RX 6800 XT, Direct3D 12); other
+Kečup instances were running. The furniture set and the house were exported
+by the `viewer_reference_packages` test from `examples/wardrobe-chair-table`
+and `examples/house-project`.
+
+Median of 5, range in brackets:
+
+| Measure | HPL kitchen | Furniture set | House |
+|---|---|---|---|
+| package | 616 784 B, 20 components | 1 043 021 B, 82 components | 5 376 440 B, 1854 components |
+| cold open | 2.4 ms (1.6–3.2) | 3.8 ms (3.3–4.6) | 51.5 ms (42.8–58.5) |
+| until the first image | 51.2 ms (42.3–54.7) | 52.7 ms (50.4–60.8) | 554.5 ms (505.4–586.3) |
+| orbit | 2554 fps (2509–3017) | 1912 fps (1782–1952) | 85.5 fps (76.5–97.9) |
+| orbit frame, p95 | 0.48 ms (0.42–0.63) | 0.72 ms (0.67–0.83) | 15.5 ms (13.3–17.1) |
+| orbit frame, worst | 1.22–3.13 ms | 1.24–1.73 ms | 15.4–23.6 ms |
+| pick a part, median | 0.136 ms (0.134–0.138) | 0.002 ms (0.002–0.003) | 0.040 ms (0.030–0.051) |
+| pick a part, p95 | 0.148 ms (0.147–0.154) | 0.003 ms (0.003–0.005) | 0.061 ms (0.043–0.067) |
+| positions that hit a part | 12 of 81 | 49 of 81 | 81 of 81 |
+| scene switch | 0.4 ms | 0.5 ms (0.5–0.6) | 11.3 ms (9.5–11.9) |
+| peak memory | 213 MB | 215 MB | 840 MB |
+
+Orbit is 300 frames after the first while the camera turns; its p95 and worst
+are frame times. A pick is timed only when it hits a part. Every package has
+one saved scene, so the scene switch is the switch to that scene, including
+drawing its first frame. The house meets the proposed budget on this PC: open
+under 150 ms, first image under 1 s, orbit above 60 fps and its worst frame
+far under 150 ms.
+
 ## Proposed budget
 
 Limits for the release build on a mid-range PC and on a phone. "House" means
