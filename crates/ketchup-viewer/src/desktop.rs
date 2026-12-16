@@ -52,13 +52,13 @@ pub fn main(requests: OpenRequests) -> ExitCode {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
     if first.as_deref() == Some(std::ffi::OsStr::new("--verify-open")) {
-        return verify_open(args.next().map(PathBuf::from));
+        return verify_open(args.next().map(command_line_path));
     }
     if first.as_deref() == Some(std::ffi::OsStr::new("--benchmark")) {
-        return benchmark(args.next().map(PathBuf::from));
+        return benchmark(args.next().map(command_line_path));
     }
     if let Some(path) = first {
-        requests.push(PathBuf::from(path));
+        requests.push(command_line_path(path));
     }
     // Started without a console, the window logs to a file (review 2026-11-04 r19 TST-160).
     ketchup_rejection::dropped::log_window_to("Ketchup Viewer", "viewer.log");
@@ -88,6 +88,14 @@ pub fn main(requests: OpenRequests) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// A file named on the command line, made full against the folder the Viewer
+/// was started in: a bare `x.ketchup-comments` has no folder to find its
+/// package in, and the window remembers files by path.
+fn command_line_path(argument: std::ffi::OsString) -> PathBuf {
+    let path = PathBuf::from(argument);
+    std::path::absolute(&path).unwrap_or(path)
 }
 
 fn native_options() -> eframe::NativeOptions {
