@@ -75,8 +75,9 @@ cat > "$app/Info.plist" <<PLIST
         <string>UIInterfaceOrientationLandscapeLeft</string>
         <string>UIInterfaceOrientationLandscapeRight</string>
     </array>
-    <!-- Documents shows in the Files app; "Open in" copies a file into
-         Documents/Inbox, where the Viewer finds it (viewer/ios/src/documents.rs). -->
+    <!-- Documents shows in the Files app; "Open in" copies a file into the
+         app's tmp, which the Viewer moves to Documents/Inbox, where it is
+         found (viewer/ios/src/open_in.rs, documents.rs). -->
     <key>UIFileSharingEnabled</key><true/>
     <key>LSSupportsOpeningDocumentsInPlace</key><false/>
     <key>CFBundleDocumentTypes</key>

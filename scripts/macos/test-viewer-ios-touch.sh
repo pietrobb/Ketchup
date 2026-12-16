@@ -4,10 +4,14 @@
 # --run), then runs viewer/ios/uitest, an XCUITest that writes a comment,
 # saves it for the author, sends it with the share sheet, ends and starts the
 # app and opens the saved comments; then taps a component, orbits with one
-# finger, pinches and turns the phone to landscape and back. Afterwards it
-# lists the comments files in Documents and tmp/share, and hands the saved comments
-# over through Documents/Inbox, as "Open in" does, once while the Viewer runs
-# and once before it starts.
+# finger, pinches and turns the phone to landscape and back. Last it shares the
+# sample from On My iPhone in the Files app to the Viewer ("Open in"); the
+# script puts the sample there and checks that the copy iOS handed over
+# reached the Viewer's Documents/Inbox once, the Viewer opened it, and the
+# customer's file is still in On My iPhone. Afterwards it lists the comments
+# files in Documents and tmp/share, and hands the saved comments over through
+# Documents/Inbox, as "Open in" does, once while the Viewer runs and once
+# before it starts.
 #
 #   scripts/macos/test-viewer-ios-touch.sh DEVICE [--output DIR]
 #
@@ -54,6 +58,28 @@ raise SystemExit("no booted simulator " + wanted)
 container="$(xcrun simctl get_app_container "$udid" "$identifier" data)"
 log="$container/Library/Caches/viewer.log"
 
+# "Open in" as a customer does it: the sample goes to On My iPhone in the
+# Files app, outside the Viewer, and the test shares it from there to the
+# Viewer. The Files app's storage exists once Files has started. simctl
+# rejects a group name as the container type (exit 117), so the path is
+# picked from the list of the app's groups.
+local_storage() {
+    xcrun simctl get_app_container "$udid" com.apple.DocumentsApp groups 2>/dev/null |
+        awk -F'\t' '$1 == "group.com.apple.FileProvider.LocalStorage" { print $2; found = 1 }
+                    END { exit !found }'
+}
+storage="$(local_storage)" || {
+    xcrun simctl launch "$udid" com.apple.DocumentsApp >/dev/null
+    sleep 3
+    xcrun simctl terminate "$udid" com.apple.DocumentsApp 2>/dev/null || true
+    storage="$(local_storage)"
+}
+on_my_iphone="$storage/File Provider Storage"
+mkdir -p "$on_my_iphone"
+rm -f "$on_my_iphone"/kitchen*.ketchup-view
+cp "$repo/viewer/samples/kitchen.ketchup-view" "$on_my_iphone/kitchen.ketchup-view"
+rm -rf "$container/Documents/Inbox"
+
 results="$output/touch"
 rm -rf "$results"
 mkdir -p "$results"
@@ -65,7 +91,7 @@ xcodebuild test \
     -derivedDataPath "$output/touch-build" \
     -resultBundlePath "$results/touch.xcresult" \
     >"$results/xcodebuild.log" 2>&1 || status=$?
-grep -E "Test Case|error:|XCTAssert|screenshot|share sheet|typed text|keyboard|unsaved after|\*\* TEST" \
+grep -E "Test Case|error:|XCTAssert|screenshot|share sheet|Share sheet shows|Files shows|typed text|keyboard|unsaved after|\*\* TEST" \
     "$results/xcodebuild.log" || true
 
 # The screenshots attached to the test, named after its steps.
@@ -74,6 +100,26 @@ if xcrun xcresulttool export attachments --path "$results/touch.xcresult" \
     echo "Screenshots in $results (manifest.json names each step)"
 else
     echo "xcresulttool cannot export attachments here; open $results/touch.xcresult in Xcode" >&2
+fi
+
+# iOS, not this script, put the package in the Viewer's Inbox, and the Viewer
+# remembers it as the one it opened last.
+handed="$container/Documents/Inbox/kitchen.ketchup-view"
+opened="$(tail -n 1 "$container/Library/Application Support/opened-document.txt" 2>/dev/null || true)"
+kept=("$container"/Documents/Inbox/kitchen*.ketchup-view)
+if ! cmp -s "$repo/viewer/samples/kitchen.ketchup-view" "$on_my_iphone/kitchen.ketchup-view"; then
+    # Sharing must leave the customer's file where it was.
+    echo "OPEN_IN_FAIL: original removed from Files: $(ls -la "$on_my_iphone" 2>&1)"
+    status=1
+elif [ "${#kept[@]}" -ne 1 ]; then
+    # One share, one copy: the package handed over twice is kept once.
+    echo "OPEN_IN_FAIL: one share kept ${#kept[@]} copies: ${kept[*]}"
+    status=1
+elif [ -e "$handed" ] && [ "${opened%/Documents/Inbox/kitchen.ketchup-view}" != "$opened" ]; then
+    echo "OPEN_IN_OK: iOS copied the package to $handed, the Viewer opened it, and the original stays in Files"
+else
+    echo "OPEN_IN_FAIL: the Viewer last opened '$opened'; in Inbox: $(ls "$container/Documents/Inbox" 2>&1)"
+    status=1
 fi
 
 echo "== Comments files: saved to Documents, shared from tmp/share"

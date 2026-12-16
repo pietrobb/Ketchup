@@ -150,6 +150,73 @@ final class ViewerTouchTests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
+    /// "Open in" from the Files app, as a customer does with a package the
+    /// manufacturer sent: test-viewer-ios-touch.sh put kitchen.ketchup-view in
+    /// On My iPhone, outside the Viewer. Shared from Files to the Viewer, iOS
+    /// copies it into the Viewer's tmp and starts the Viewer, which moves it to
+    /// Documents/Inbox and opens it; the script then checks the copy and what
+    /// the Viewer opened.
+    /// Named to run after the other tests, which want the fresh install.
+    func testViewerOpensPackageSharedFromFiles() throws {
+        app.terminate()
+        let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
+        // Files, and the share sheet it shows, follow the simulator's
+        // language; English is asked for, Slovak still matched below.
+        files.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        files.launch()
+        XCTAssertTrue(files.wait(for: .runningForeground, timeout: 30), "the Files app did not start")
+        // Files may open in Recents; Browse tapped again goes back to its
+        // list of places.
+        let browse = files.tabBars.buttons.matching(labelIn: ["Browse", "Prechádzať"]).firstMatch
+        if browse.waitForExistence(timeout: 10) {
+            browse.tap()
+            browse.tap()
+        }
+        let onMyIPhone = files.staticTexts.matching(labelIn: ["On My iPhone", "Na mojom iPhone"]).firstMatch
+        if onMyIPhone.waitForExistence(timeout: 10) {
+            onMyIPhone.tap()
+        }
+        // The Viewer's own folder is named Ketchup Viewer, so only the file
+        // put in On My iPhone starts with kitchen.
+        let kitchen = files.cells.matching(NSPredicate(format: "label BEGINSWITH[c] 'kitchen'")).firstMatch
+        let listed = kitchen.waitForExistence(timeout: 15)
+        _ = settled(named: "o1-on-my-iphone")
+        if !listed {
+            print("Files shows: \(files.debugDescription)")
+        }
+        XCTAssertTrue(listed, "kitchen.ketchup-view is not listed in On My iPhone")
+
+        kitchen.press(forDuration: 1.0)
+        let share = files.buttons.matching(labelIn: ["Share", "Zdieľať"]).firstMatch
+        let menu = share.waitForExistence(timeout: 10)
+        _ = settled(named: "o2-menu")
+        if !menu {
+            print("File menu shows: \(files.debugDescription)")
+        }
+        XCTAssertTrue(menu, "the file's menu has no Share")
+        share.tap()
+        // Exactly the app's icon: the sheet's header caption under the file
+        // name reads "Ketchup Viewer Package · 617 kB" and does nothing when tapped.
+        let viewer = files.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Ketchup Viewer' AND NOT (identifier BEGINSWITH 'LP.')"))
+            .firstMatch
+        let offered = viewer.waitForExistence(timeout: 15)
+        _ = settled(named: "o3-share-sheet")
+        if !offered {
+            print("Share sheet shows: \(files.debugDescription)")
+        }
+        XCTAssertTrue(offered, "the share sheet does not offer Ketchup Viewer")
+
+        viewer.tap()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "Open in did not start the Viewer")
+        // The Viewer first shows its kept session, the same kitchen, then
+        // looks for a package just brought every second; the test ending
+        // stops the app, so it is given time to open the brought one.
+        Thread.sleep(forTimeInterval: 5)
+        let opened = settled(named: "o4-opened")
+        XCTAssertNotNil(modelBox(opened), "no model is drawn after Open in")
+    }
+
     private func point(_ x: Double, _ y: Double) -> XCUICoordinate {
         app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
     }
@@ -352,5 +419,13 @@ private struct Bitmap {
         let (r, g, b) = (Int(data[at]), Int(data[at + 1]), Int(data[at + 2]))
         let high = max(r, g, b), low = min(r, g, b)
         return high > 140 && high - low > 40
+    }
+}
+
+private extension XCUIElementQuery {
+    /// Elements whose label is one of the texts, for system apps that speak
+    /// the simulator's language.
+    func matching(labelIn labels: [String]) -> XCUIElementQuery {
+        matching(NSPredicate(format: "label IN %@", labels))
     }
 }
