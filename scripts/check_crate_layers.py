@@ -551,7 +551,8 @@ CASTS_AND_ALLOWS = {
     "ketchup-viewer-android casts": 2,
     # Reading the safe area of winit's UIView, which egui does not report, and
     # showing the share sheet for comments over it (V8g), so 1 -> 2; since V8l one on
-    # the module of both (uikit.rs) and one on the app delegate's.
+    # the module of both (uikit.rs), which also reads where the on-screen keyboard
+    # starts (winit does not report it), and one on the app delegate's.
     "ketchup-viewer-ios allows": 2,
     "ketchup-viewer-web allows": 1,
     "ketchup-viewer-web casts": 1,
@@ -568,8 +569,9 @@ CASTS_AND_ALLOWS = {
     # The UIView of winit, and UIKit's share sheet (V8g), so 1 -> 2. The app delegate
     # taking files brought with "Open in" (V8l: winit sets none, so iOS removed them):
     # the four `unsafe impl` declare_class requires of an Objective-C class, and one
-    # block each for its launch, its install and reading the URL, so 2 -> 9.
-    "ketchup-viewer-ios unsafe": 9,
+    # block each for its launch, its install and reading the URL, so 2 -> 9. The
+    # on-screen keyboard's layout guide, which winit does not report, so 9 -> 10.
+    "ketchup-viewer-ios unsafe": 10,
     # The vendored crates the workspace patches in build into the release too (review
     # 2026-11-13 r95 P3: the count saw none of them): starlark's value heap and
     # process-wrap's process groups and job objects, and its ProcessMeter (8: the window's

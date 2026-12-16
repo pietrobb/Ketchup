@@ -105,8 +105,12 @@ final class ViewerTouchTests: XCTestCase {
                                   "the comment field did not show")
         point(field.x, field.y).withOffset(CGVector(dx: 0, dy: 40)).tap()
         type(written)
+        // The panels rise over the keyboard, so the customer sees the text;
+        // saving and sending are checked even when this fails.
         let typing = settled(named: "c4-keyboard")
-        print("typed text readable while the keyboard is up: \(locate([written], in: typing) != nil)")
+        continueAfterFailure = true
+        XCTAssertNotNil(locate([written], in: typing), "the typed text is hidden under the keyboard")
+        continueAfterFailure = false
         // A tap outside the field ends typing and puts the keyboard away.
         point(0.5, 0.15).tap()
         _ = settled(named: "c5-typed")
