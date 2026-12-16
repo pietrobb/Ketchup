@@ -214,6 +214,48 @@ kitchen; peak resident set was 28.5–28.7 MB and 81.4–82.3 MB.
 they come with the benchmark change of PR #460. The macOS p95 columns will be
 added after #460 is merged.
 
+## V9 on the Android emulator, measured on 2026-12-16
+
+An emulator is not a phone. These numbers show how the Android build behaves
+on the PC's GPU through the emulator's OpenGL ES translator; numbers from a
+real arm64 phone are still missing.
+
+Release benchmark APK (x86_64) of commit `d5155247` (the code of PR #460,
+Viewer 0.6.5-dev), built with `scripts\windows\build-android-viewer.ps1
+-Release -Benchmark -Abi x86_64`, measured with
+`scripts\windows\benchmark-android-viewer.ps1 <packages>`: five runs of the
+same three packages as on Windows and macOS, each package in a new Viewer
+process, offscreen at 1600×900. Emulator `Ketchup_Viewer_Bench`
+(sdk_gphone64_x86_64, Android 16, `-no-window -gpu host`); the Viewer named
+its device "Android Emulator OpenGL ES Translator (AMD Radeon RX 6800 XT)
+(Gl)". Host: CENTAURY, AMD Ryzen 9 5900X, 64 GB RAM, Windows 10 Pro 19045;
+other Kečup instances were running.
+
+Median of 5, range in brackets:
+
+| Measure | HPL kitchen | Furniture set | House |
+|---|---|---|---|
+| package | 616 784 B, 20 components | 1 043 021 B, 82 components | 5 376 440 B, 1854 components |
+| cold open | 10.1 ms (6.7–25.7) | 11.3 ms (11.2–12.8) | 103.9 ms (83.9–236.2) |
+| GPU upload | 136.6 ms (90.9–325.7) | 289.9 ms (280.1–575.5) | 6624.4 ms (4564.9–8163.3) |
+| until the first image | 175.4 ms (124.8–373.2) | 352.1 ms (346.9–649.0) | 7650.1 ms (5254.2–9725.2) |
+| orbit | 424.0 fps (347.6–517.3) | 425.2 fps (272.7–472.3) | 34.4 fps (20.4–44.8) |
+| orbit frame, p95 | 8.85 ms (8.27–12.09) | 5.90 ms (4.10–9.04) | 44.50 ms (28.10–98.92) |
+| orbit frame, worst | 13.62–36.03 ms | 6.85–26.22 ms | 34.15–165.58 ms |
+| pick a part, median | 0.144 ms (0.138–0.156) | 0.012 ms (0.010–0.022) | 0.043 ms (0.040–0.054) |
+| pick a part, p95 | 0.552 ms (0.266–1.127) | 0.049 ms (0.013–0.066) | 0.109 ms (0.088–0.134) |
+| positions that hit a part | 12 of 81 | 49 of 81 | 81 of 81 |
+| scene switch | 2.4 ms (1.2–7.0) | 2.3 ms (2.0–7.3) | 38.8 ms (24.7–47.0) |
+| peak memory | 130 MB (129–155) | 132 MB (132–145) | 161 MB (153–163) |
+
+Peak memory is the Viewer process's peak resident set (`VmHWM`). The GPU
+upload is most of the house's first image, which takes 5.3–9.7 s here against
+83 ms on macOS and 555 ms on Windows (medians above). The house got faster
+from run to run (orbit 20.4, 27.8, 34.4, 39.5, 44.8 fps; GPU upload 7.6, 8.2,
+6.6, 5.4, 4.6 s) while the kitchen
+and the furniture set did not, so the emulator's own warm-up is part of the
+spread. Only the house's first run had a worst frame above 150 ms.
+
 ## Proposed budget
 
 Limits for the release build on a mid-range PC and on a phone. "House" means
@@ -221,14 +263,15 @@ a package of the house's class: up to 6 MB and 2000 components.
 
 | Measure | Kitchen and furniture set | House | Today |
 |---|---|---|---|
-| open | ≤ 50 ms | ≤ 150 ms | met everywhere |
-| open + GPU upload, until the first image | ≤ 500 ms | ≤ 1 s | met on Windows; the house on Android takes 4.9 s |
-| orbit at 1600×900, median | ≥ 60 fps | ≥ 60 fps | met; the house on Android is exactly at the limit |
-| worst orbit frame after the first image | ≤ 100 ms | ≤ 150 ms | the house misses it on Android (500 ms) |
+| open | ≤ 50 ms | ≤ 150 ms | met everywhere by the median; one house run on the Android emulator took 236 ms |
+| open + GPU upload, until the first image | ≤ 500 ms | ≤ 1 s | met on Windows and macOS; on the Android emulator the house takes 7.7 s and one furniture-set run 649 ms |
+| orbit at 1600×900, median | ≥ 60 fps | ≥ 60 fps | met on Windows and macOS; the house on the Android emulator misses it (34 fps) |
+| worst orbit frame after the first image | ≤ 100 ms | ≤ 150 ms | met on Windows and macOS; the house's first run on the Android emulator missed it (166 ms) |
 | pick, median | ≤ 5 ms | ≤ 5 ms | met everywhere |
 | scene switch, worst | ≤ 50 ms | ≤ 100 ms | met everywhere |
 | peak memory, Windows | ≤ 400 MB | ≤ 1 GB | met |
 | peak memory, Android | ≤ 300 MB | ≤ 500 MB | met |
 
 If the owner accepts this budget, the work it implies is the Android GPU
-upload and worst frame of the house. Their cause has not been investigated.
+upload and orbit of the house, measured so far only on the emulator. Their
+cause has not been investigated.
