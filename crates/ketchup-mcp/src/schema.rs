@@ -37,6 +37,30 @@ Report changes and uncertainty briefly; follow report next_offset to retrieve al
 const EXPECTED: &str = "Optional stamp from an earlier result; the call is rejected with \
 stale_document if the document changed since.";
 
+/// The arguments `tool`'s input schema does not declare, which every call
+/// refuses whatever the tool; empty for a tool not listed.
+pub(crate) fn undeclared_arguments<'a>(
+    tool: &str,
+    arguments: &'a serde_json::Map<String, Value>,
+) -> (Vec<&'a str>, Vec<String>) {
+    static TOOLS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(tools);
+    let Some(declared) = TOOLS
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|listed| listed["name"] == tool)
+        .and_then(|listed| listed["inputSchema"]["properties"].as_object())
+    else {
+        return (Vec::new(), Vec::new());
+    };
+    let undeclared = arguments
+        .keys()
+        .map(String::as_str)
+        .filter(|name| !declared.contains_key(*name))
+        .collect();
+    (undeclared, declared.keys().cloned().collect())
+}
+
 pub fn tools() -> Value {
     let face_targets = json!({"type":"array", "minItems":2, "maxItems":2, "items":{"type":"object", "required":["entity_id","instance_path"], "additionalProperties":false, "properties":{"entity_id":{"type":"integer","minimum":1},"instance_path":{"type":"object","required":["root_occurrence_id","steps"],"properties":{"root_occurrence_id":{"type":"integer","minimum":1},"steps":{"type":"array","items":{"type":"object","required":["kind","owner_definition_id","local_id"],"additionalProperties":false,"properties":{"kind":{"type":"string","enum":["group","occurrence"]},"owner_definition_id":{"type":"integer","minimum":1},"local_id":{"type":"integer","minimum":1}}}}}}}}});
     json!([
