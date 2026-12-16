@@ -1208,18 +1208,29 @@ impl DocumentStore {
     /// pieces by production codes (review 2026-11-02 MF-120) or switching the
     /// document's threads between modelled and cosmetic keeps the program
     /// owning the model; any other edit detaches it. A program's own bolts
-    /// following its mode are its own edit, which binds its source anew.
+    /// following its mode are its own edit, which binds its source anew. A new
+    /// tag, or deleting one no part or annotation carries, is a drawing's layer
+    /// coming or going and keeps it too (CENTAURY 16438: the first dimension in a
+    /// program's kitchen made an empty drawing and detached the program).
     fn rule_program_kept_by(&self, batch: &CommandBatch) -> Option<BoundRuleProgram> {
         let switches_mode = batch
             .commands
             .iter()
             .any(|command| matches!(command, CanonicalCommand::SetModeledThreads { .. }));
+        let snapshot = &self.revisions[self.cursor].snapshot;
+        let carried = |id: &TagId| {
+            snapshot.occurrences().any(|o| o.tags().contains(id))
+                || snapshot.local_occurrences().any(|o| o.tags().contains(id))
+                || snapshot.annotations().iter().any(|a| a.tags.contains(id))
+        };
         batch
             .commands
             .iter()
             .all(|command| {
                 command.is_view_only()
                     || matches!(command, CanonicalCommand::SetProductionCode { .. })
+                    || matches!(command, CanonicalCommand::CreateTag { .. })
+                    || matches!(command, CanonicalCommand::DeleteTag { id } if !carried(id))
                     || (switches_mode && command.switches_threads())
             })
             .then(|| self.revisions[self.cursor].rule_program.clone())

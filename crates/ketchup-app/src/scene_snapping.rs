@@ -1002,6 +1002,22 @@ impl KetchupApp {
         snap
     }
 
+    /// Every snap of the model within `tolerance_px` of `pointer` with its distance in
+    /// pixels, for a tool that chooses among them itself.
+    pub(super) fn scene_snaps_near(
+        &self,
+        pointer: Pos2,
+        rect: Rect,
+        tolerance_px: f32,
+    ) -> Vec<(f32, SnapResult)> {
+        self.scene_snap_candidates(pointer, rect, [tolerance_px], None)
+            .into_iter()
+            .flatten()
+            .filter(|candidate| candidate.underlay.is_none() && candidate.distance <= tolerance_px)
+            .map(|candidate| (candidate.distance, candidate.snap))
+            .collect()
+    }
+
     /// [`Self::scene_snap_at_screen`] for each of `tolerances_px`, from one
     /// search of the snap geometry: hover asks for two every frame.
     pub(super) fn scene_snaps_at_screen<const N: usize>(
