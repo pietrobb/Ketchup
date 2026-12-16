@@ -123,10 +123,21 @@ def test_the_mac_apps_take_their_bundle_versions_from_the_helper():
 
 def test_the_android_build_gives_the_apk_the_workspace_version():
     script = (WINDOWS / "build-android-viewer.ps1").read_text(encoding="utf-8")
-    link = next(line for line in script.splitlines() if "aapt2.exe" in line and " link " in line)
+    link = next(line for line in script.splitlines() if line.startswith("& $aapt2 link "))
     assert "--version-name $version" in link
     assert "--version-code $versionCode" in link
     assert "Get-WorkspaceVersion" in script
+
+
+def test_the_android_viewer_has_a_launcher_icon_in_every_density():
+    manifest = (ROOT / "viewer" / "android" / "AndroidManifest.xml").read_text(encoding="utf-8")
+    assert 'android:icon="@mipmap/ic_launcher"' in manifest
+    script = (WINDOWS / "build-android-viewer.ps1").read_text(encoding="utf-8")
+    link = next(line for line in script.splitlines() if line.startswith("& $aapt2 link "))
+    assert link.endswith(" $compiledRes")
+    for density in ("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"):
+        assert f"{density} =" in script, density
+    assert "res/mipmap-$density-v4/ic_launcher.png" in script
 
 
 def test_the_installer_refuses_a_version_other_than_cargo_toml():
