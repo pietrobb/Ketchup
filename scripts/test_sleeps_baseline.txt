@@ -48,6 +48,6 @@ crates/ketchup-scheduler/tests/background_task.rs 3
 crates/ketchup-scheduler/tests/plugin_sandbox.rs 3
 crates/ketchup-scheduler/tests/scheduler_reliability.rs 2
 crates/ketchup-scheduler/tests/validator_sandbox.rs 1
-crates/ketchup-viewer/src/app/tests.rs 21
+crates/ketchup-viewer/src/app/tests.rs 1
 tests/test_headless_acceptance.py 6
 tests/test_mcp_live_measurement.py 9

@@ -192,18 +192,7 @@ impl SessionKeeper {
             return Ok(());
         }
         if let Some(writing) = self.writing.take_if(|writing| writing.handle.is_finished()) {
-            let path = self.dir.join(PACKAGE);
-            let written = writing.handle.join().unwrap_or_else(|_| {
-                Err(session_error(
-                    &path,
-                    std::io::Error::other("the package writer ended"),
-                ))
-            });
-            if let Err(error) = written {
-                self.failed = Some(writing.mark);
-                return Err(error);
-            }
-            self.package = Some(writing.mark.package);
+            self.finish(writing)?;
         }
         let reunited = self.writing.is_none() && self.reunite(app);
         let (Some(mark), Some(model), Some(review)) = (app.session_mark(), &app.model, &app.review)
@@ -220,6 +209,33 @@ impl SessionKeeper {
         }
         kept?;
         self.keep_draft(&mark.package, review)
+    }
+
+    /// Joins the package writer: kept as written, or failed until it changes.
+    fn finish(&mut self, writing: Writing) -> Result<(), Rejection> {
+        let path = self.dir.join(PACKAGE);
+        let written = writing.handle.join().unwrap_or_else(|_| {
+            Err(session_error(
+                &path,
+                std::io::Error::other("the package writer ended"),
+            ))
+        });
+        if let Err(error) = written {
+            self.failed = Some(writing.mark);
+            return Err(error);
+        }
+        self.package = Some(writing.mark.package);
+        Ok(())
+    }
+
+    /// Waits for the package being written, as [`Self::keep`] would find it
+    /// once on disk; tests join it instead of sleeping.
+    #[cfg(test)]
+    pub(crate) fn wait_written(&mut self) -> Result<(), Rejection> {
+        match self.writing.take() {
+            Some(writing) => self.finish(writing),
+            None => Ok(()),
+        }
     }
 
     /// Keeps the comment being written while it has something to lose, after
@@ -434,7 +450,7 @@ impl KeptDraft {
             Err(error) => return Err(draft_error(path).caused_by(error)),
         };
         let mut bytes = Vec::new();
-        file.take(MAX_COMMENTS_BYTES as u64 + 1)
+        file.take(u64::try_from(MAX_COMMENTS_BYTES + 1).unwrap_or(u64::MAX))
             .read_to_end(&mut bytes)
             .map_err(|error| draft_error(path).caused_by(error))?;
         if bytes.len() > MAX_COMMENTS_BYTES {

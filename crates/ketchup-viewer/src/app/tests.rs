@@ -1186,13 +1186,8 @@ fn a_late_shared_download_never_replaces_the_package_opened_since() {
 /// package written on its own thread is on disk and its comments follow it.
 fn keep_all(keeper: &mut SessionKeeper, app: &mut ViewerApp) -> Result<(), Rejection> {
     keeper.keep(app)?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while keeper.writing() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "keeper.writing() still true after 30 s: the package write never finished"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        keeper.wait_written()?;
         keeper.keep(app)?;
     }
     Ok(())
