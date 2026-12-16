@@ -2568,6 +2568,11 @@ fn fs_depth(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> @
     return vec4<f32>(0.0);
 }
 
+// The unlit color of a part: its own, or the neutral default where it names none.
+fn part_color(color: vec4<f32>) -> vec3<f32> {
+    return mix(vec3<f32>(0.36, 0.42, 0.50), color.rgb, color.a);
+}
+
 @fragment
 fn fs_main(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     // The facing of the triangle here, towards the eye: screen x runs right and y down,
@@ -2588,8 +2593,8 @@ fn fs_main(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> @l
     let light_direction = normalize(vec3<f32>(-0.35, -0.45, 0.82));
     let named = dot(input.world_normal, input.world_normal) > 0.0;
     let normal = normalize(select(facing, input.world_normal, named));
-    let diffuse = 0.62 + 0.38 * max(dot(normal, light_direction), 0.0);
-    let own_color = mix(vec3<f32>(0.36, 0.42, 0.50) * diffuse, input.color.rgb, input.color.a);
+    let diffuse = 0.4 + 0.6 * max(dot(normal, light_direction), 0.0);
+    let own_color = part_color(input.color) * diffuse;
     let texel = textureSampleLevel(picture, picture_sampler, input.picture.xy, 0.0).rgb;
     let face_color = mix(own_color, texel * diffuse, input.picture.z);
     return vec4<f32>(face_color, 1.0);
@@ -2603,6 +2608,7 @@ struct EdgeInput {
     @location(5) model_1: vec4<f32>,
     @location(6) model_2: vec4<f32>,
     @location(7) model_3: vec4<f32>,
+    @location(8) color: vec4<f32>,
 };
 
 struct EdgeOutput {
@@ -2612,7 +2618,17 @@ struct EdgeOutput {
     // Pixels along the segment from its start, and across it from its centre line.
     @location(2) @interpolate(linear) line: vec2<f32>,
     @location(3) @interpolate(flat) length: f32,
+    @location(4) @interpolate(flat) color: vec3<f32>,
 };
+
+// A darker tone of the part outlines it; on a part already this dark (linear
+// luminance) the line turns light so it stays visible.
+const DARK_PART_LUMINANCE: f32 = 0.03;
+
+fn edge_color(part: vec3<f32>) -> vec3<f32> {
+    let luminance = dot(part, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return select(part * 0.15, vec3<f32>(0.71, 0.75, 0.81), luminance < DARK_PART_LUMINANCE);
+}
 
 // Half the quad width in pixels: the line core plus its anti-aliased rim.
 const EDGE_REACH: f32 = 1.5;
@@ -2658,6 +2674,7 @@ fn vs_edge(input: EdgeInput) -> EdgeOutput {
     output.view_depth = dot(camera.view_depth, world);
     output.line = vec2<f32>(along * span + outward * EDGE_REACH, across);
     output.length = span;
+    output.color = edge_color(part_color(input.color));
     return output;
 }
 
@@ -2677,7 +2694,7 @@ fn fs_edge(input: EdgeOutput) -> @location(0) vec4<f32> {
     if alpha <= 0.0 {
         discard;
     }
-    return vec4<f32>(0.71, 0.75, 0.81, alpha);
+    return vec4<f32>(input.color, alpha);
 }
 "#;
 

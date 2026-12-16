@@ -182,6 +182,209 @@ fn component_render_instances_preserve_child_colors_and_reset_root_override() {
     ));
 }
 
+/// A coloured cube in the shaded view, as CAD programs show it (#3004): its faces are lit,
+/// so the top and a side differ in brightness, and its edges are darker than its faces.
+#[test]
+fn a_coloured_part_is_lit_face_by_face_and_its_edges_are_darker_than_its_faces() {
+    const SIZE: u32 = 128;
+    let mut store = DocumentStore::new();
+    store
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::CreateDefinition {
+                id: DEFINITION,
+                name: "Cube".to_owned(),
+            },
+            CanonicalCommand::CreateFeature {
+                id: PROFILE,
+                definition_id: DEFINITION,
+                name: "Profile".to_owned(),
+                kind: FeatureKind::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+            },
+            CanonicalCommand::CreateFeature {
+                id: BODY,
+                definition_id: DEFINITION,
+                name: "Extrusion".to_owned(),
+                kind: FeatureKind::extrusion(PROFILE, Dimension::from_decimal("10").unwrap()),
+            },
+            CanonicalCommand::CreateOccurrence {
+                id: OccurrenceId(1),
+                definition_id: DEFINITION,
+                name: "Red cube".to_owned(),
+                transform: Transform::identity(),
+                parent: None,
+                tags: Default::default(),
+                visible: true,
+            },
+            CanonicalCommand::SetOccurrenceColor {
+                id: OccurrenceId(1),
+                color: Some([200, 60, 40]),
+            },
+        ]))
+        .unwrap();
+    let plan = InstancedRenderPlan::from_snapshot(
+        &store.current(),
+        &ExactResultRegistry::default(),
+        &mut DerivedRenderCache::default(),
+    );
+    assert_eq!(plan.instance_count(), 1);
+
+    // Looking down at the cube from the front left, so its top and its front
+    // (−y) side face the eye; the light falls more on the top than on the side.
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let unit = |v: [f32; 3]| v.map(|c| c / dot(v, v).sqrt());
+    let forward = unit([0.6, 1.0, -0.8]);
+    let right = unit([forward[1], -forward[0], 0.0]);
+    let up = [
+        right[1] * forward[2] - right[2] * forward[1],
+        right[2] * forward[0] - right[0] * forward[2],
+        right[0] * forward[1] - right[1] * forward[0],
+    ];
+    let center = [5.0, 5.0, 5.0];
+    let x = right.map(|v| v / 12.0);
+    let y = up.map(|v| v / 12.0);
+    let z = forward.map(|v| v / 40.0);
+    let frame = GpuFrameDescriptor {
+        // Column-major for WGSL.
+        world_to_clip: [
+            x[0],
+            y[0],
+            z[0],
+            0.0,
+            x[1],
+            y[1],
+            z[1],
+            0.0,
+            x[2],
+            y[2],
+            z[2],
+            0.0,
+            -dot(x, center),
+            -dot(y, center),
+            0.5 - dot(z, center),
+            1.0,
+        ],
+        view_depth: [
+            forward[0],
+            forward[1],
+            forward[2],
+            20.0 - dot(forward, center),
+        ],
+        section: [0.0; 4],
+        framebuffer_size: [SIZE, SIZE],
+        viewport: [0, 0, SIZE, SIZE],
+    };
+    let pixel = |point: [f32; 3]| {
+        let ndc = [
+            dot(x, point) - dot(x, center),
+            dot(y, point) - dot(y, center),
+        ];
+        [
+            ((ndc[0] + 1.0) * 0.5 * SIZE as f32) as u32,
+            ((1.0 - ndc[1]) * 0.5 * SIZE as f32) as u32,
+        ]
+    };
+
+    let (device, queue) = ketchup_test_gpu::gpu_device();
+    let format = wgpu::TextureFormat::Bgra8UnormSrgb;
+    let extent = wgpu::Extent3d {
+        width: SIZE,
+        height: SIZE,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Shaded contrast target"),
+        size: extent,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut renderer = GpuInstancedRenderer::new(&device, &queue, format);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    renderer.prepare(&device, &queue, &mut encoder, &plan, frame);
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Shaded contrast pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        renderer.paint(&mut pass);
+    }
+    // 128 * 4 = 512 bytes a row, a multiple of COPY_BYTES_PER_ROW_ALIGNMENT.
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Shaded contrast pixels"),
+        size: u64::from(SIZE * SIZE * 4),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(SIZE * 4),
+                rows_per_image: Some(SIZE),
+            },
+        },
+        extent,
+    );
+    let submission = queue.submit([encoder.finish()]);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    readback
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            sender.send(result).unwrap()
+        });
+    device
+        .poll(wgpu::PollType::WaitForSubmissionIndex(submission))
+        .unwrap();
+    receiver
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap()
+        .unwrap();
+    let pixels = readback.slice(..).get_mapped_range().to_vec();
+    // Bgra8: blue, green, red, alpha.
+    let brightness = |[column, row]: [u32; 2]| {
+        let at = ((row * SIZE + column) * 4) as usize;
+        let [blue, green, red] = [pixels[at], pixels[at + 1], pixels[at + 2]].map(f32::from);
+        0.2126 * red + 0.7152 * green + 0.0722 * blue
+    };
+    let darkest_near = |[column, row]: [u32; 2]| {
+        (row - 1..=row + 1)
+            .flat_map(|r| (column - 1..=column + 1).map(move |c| [c, r]))
+            .map(brightness)
+            .fold(f32::INFINITY, f32::min)
+    };
+    let top = brightness(pixel([5.0, 5.0, 10.0]));
+    let side = brightness(pixel([5.0, 0.0, 5.0]));
+    let edge = darkest_near(pixel([5.0, 0.0, 10.0]));
+    assert!(
+        top > 0.0 && side > 0.0,
+        "the cube's faces are drawn: top {top}, side {side}"
+    );
+    assert!(
+        (top - side).abs() > 0.08 * top.max(side),
+        "the top and the side of a coloured part differ in brightness: top {top}, side {side}"
+    );
+    assert!(
+        edge < 0.6 * top.min(side),
+        "the edge between them is darker than both: edge {edge}, top {top}, side {side}"
+    );
+}
+
 #[test]
 fn real_ten_thousand_occurrence_product_uses_one_scheduled_mesh_one_bvh_and_one_wgpu_draw() {
     ten_thousand_occurrence_product();
