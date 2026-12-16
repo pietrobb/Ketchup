@@ -122,6 +122,9 @@ else
     status=1
 fi
 
+echo "== On-screen keyboard, as the Viewer saw it"
+grep "On-screen keyboard" "$log" || echo "NOT LOGGED: the Viewer never saw the keyboard"
+
 echo "== Comments files: saved to Documents, shared from tmp/share"
 for file in "$container"/Documents/*.ketchup-comments "$container"/tmp/share/*.ketchup-comments; do
     [ -e "$file" ] || continue

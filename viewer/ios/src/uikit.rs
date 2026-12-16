@@ -1,5 +1,5 @@
-//! UIKit seen from egui: winit's view, its safe area, and the share sheet shown
-//! over it.
+//! UIKit seen from egui: winit's view, its safe area and the on-screen keyboard
+//! over it, and the share sheet shown over it.
 // winit's live UIView and UIKit's calls, each block saying why it holds.
 #![allow(unsafe_code)]
 
@@ -21,11 +21,26 @@ pub fn with_view<T>(
 }
 
 /// `safeAreaInsets` of winit's view in points as [top, left, bottom, right]:
-/// the status bar, the notch or Dynamic Island and the home indicator.
-pub fn safe_area_points(frame: &eframe::Frame) -> Result<[f64; 4], raw_window_handle::HandleError> {
+/// the status bar, the notch or Dynamic Island and the home indicator, with
+/// the bottom raised over the on-screen keyboard, which winit does not
+/// report; and how far the keyboard rises above the safe area.
+pub fn safe_area_points(
+    frame: &eframe::Frame,
+) -> Result<([f64; 4], f64), raw_window_handle::HandleError> {
     with_view(frame, |view| {
         let insets = view.safeAreaInsets();
-        [insets.top, insets.left, insets.bottom, insets.right]
+        // SAFETY: on the main thread egui updates on, with winit's live view;
+        // the keyboard layout guide is UIKit's own since iOS 15, the app's
+        // minimum. Laying the view out first moves the guide to the keyboard.
+        let keyboard_top = unsafe {
+            view.layoutIfNeeded();
+            view.keyboardLayoutGuide().layoutFrame().origin.y
+        };
+        crate::insets::over_keyboard(
+            [insets.top, insets.left, insets.bottom, insets.right],
+            view.bounds().size.height,
+            keyboard_top,
+        )
     })
 }
 
