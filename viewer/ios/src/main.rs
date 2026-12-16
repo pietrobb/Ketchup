@@ -1,4 +1,4 @@
-//! iPhone entry point of the KeÄŤup Viewer: opens the package the customer
+//! iPhone entry point of the Kečup Viewer: opens the package the customer
 //! put in the app's Documents folder through the Files app or brought with
 //! "Open in", and keeps the opened package and its comments in the app's
 //! private Library, since iOS may end the app whenever it is in the background.
@@ -24,14 +24,14 @@ fn main() {
     let library = home.join("Library");
     let support = library.join("Application Support");
     let session_dir = support.join("session");
-    if let Err(error) = std::fs::create_dir_all(&session_dir) {
+    if let Err(error) = ketchup_user_files::create_private_folder(&session_dir) {
         dropped::log(format_args!(
             "Creating {} failed: {error}",
             session_dir.display()
         ));
     }
     let caches = library.join("Caches");
-    if let Err(error) = std::fs::create_dir_all(&caches)
+    if let Err(error) = ketchup_user_files::create_private_folder(&caches)
         .and_then(|()| dropped::log_to_file(&caches.join("viewer.log")))
     {
         dropped::log(format_args!(
@@ -58,7 +58,7 @@ fn main() {
             ..defaults
         });
     let result = eframe::run_native(
-        "KeÄŤup Viewer",
+        "Kečup Viewer",
         options,
         Box::new(move |cc| {
             let mut app = ketchup_viewer::app::ViewerApp::new(cc.wgpu_render_state.clone())
@@ -82,7 +82,7 @@ fn main() {
         }),
     );
     if let Err(error) = result {
-        dropped::log(format_args!("KeÄŤup Viewer iOS startup failed: {error}"));
+        dropped::log(format_args!("Kečup Viewer iOS startup failed: {error}"));
     }
 }
 

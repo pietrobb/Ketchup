@@ -14,6 +14,7 @@ ketchup-rejection = { path = "../../crates/ketchup-rejection" }
 [target.'cfg(target_os = "ios")'.dependencies]
 eframe = { version = "0.32.3", default-features = false, features = ["wgpu", "default_fonts"] }
 ketchup-viewer = { path = "../../crates/ketchup-viewer" }
+ketchup-user-files = { path = "../../crates/ketchup-user-files" }
 
 [dev-dependencies]
 tempfile = "3.23.0"
