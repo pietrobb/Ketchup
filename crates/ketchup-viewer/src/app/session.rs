@@ -2,15 +2,20 @@
 //! system ended the process in the background: the opened package, its
 //! comments, and whether they were saved. The package is written once when it
 //! is opened, on a thread of its own so a large one does not hold up the
-//! screen (VW-10); a comment edit writes only the small comments file.
+//! screen (VW-10); a comment edit writes only the small comments file. The
+//! comment being written is kept in a file of its own as it changes.
 
 use super::{Prepared, ViewerApp};
 use crate::model::Model;
-use crate::review::Review;
+use crate::review::{Draft, Review};
 use ketchup_rejection::{Reason, dropped};
 use ketchup_rejection::{Rejection, RejectionPhase};
 use ketchup_view_format::PackageExport as _;
-use std::io::Write as _;
+use ketchup_view_format::{
+    Arrow, Comment, CommentView, Comments, InstancePath, MAX_COMMENTS_BYTES,
+};
+use serde::{Deserialize, Serialize};
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 
@@ -20,6 +25,8 @@ const PACKAGE: &str = "session.ketchup-view";
 const COMMENTS: &str = "session.ketchup-comments";
 /// Present while the comments in the session are not saved to a file.
 const UNSAVED: &str = "session.unsaved";
+/// The comment being written, while closing it would lose something.
+const DRAFT: &str = "session.draft";
 
 /// The opened package and its comments as they are now; another package, any
 /// edit or a save gives another mark.
@@ -69,10 +76,15 @@ impl ViewerApp {
         if let Some(review) = kept.comments {
             self.review = Some(review);
         }
-        if kept.unsaved
-            && let Some(review) = &mut self.review
-        {
-            review.still_unsaved();
+        if let Some(review) = &mut self.review {
+            if kept.unsaved {
+                review.still_unsaved();
+            }
+            match kept.draft {
+                Ok(draft) => review.draft = draft.map(|draft| draft.into_draft(review)),
+                // The model and comments open; the banner says what is missing.
+                Err(error) => self.error = Some(error),
+            }
         }
         Ok(self.session_mark())
     }
@@ -86,6 +98,8 @@ pub(super) struct KeptSession {
     comments: Option<Review>,
     /// They, or the comments in the package, are not saved to a file.
     unsaved: bool,
+    /// The comment that was being written on this package.
+    draft: Result<Option<KeptDraft>, Rejection>,
 }
 
 impl KeptSession {
@@ -104,10 +118,12 @@ impl KeptSession {
         let path = dir.join(COMMENTS);
         let kept = path.exists().then(|| read_kept(&path, &package.model));
         let unsaved = kept.as_ref().is_none_or(Option::is_some) && dir.join(UNSAVED).exists();
+        let draft = KeptDraft::read(&dir.join(DRAFT), &package.model);
         Ok(Some(Self {
             package,
             comments: kept.flatten(),
             unsaved,
+            draft,
         }))
     }
 }
@@ -130,6 +146,9 @@ pub struct SessionKeeper {
     /// What keeping failed for: not tried again every frame, but at the next
     /// change (review 2026-10-15 N-11).
     failed: Option<SessionMark>,
+    /// The comment being written as last kept (`Some(None)`: none kept);
+    /// `None` until known.
+    draft: Option<Option<KeptDraft>>,
 }
 
 impl SessionKeeper {
@@ -141,6 +160,7 @@ impl SessionKeeper {
             comments: restored.map(|mark| (mark.revision, mark.unsaved)),
             writing: None,
             failed: None,
+            draft: None,
         }
     }
 
@@ -198,7 +218,36 @@ impl SessionKeeper {
         if kept.is_err() {
             self.failed = Some(mark);
         }
-        kept
+        kept?;
+        self.keep_draft(&mark.package, review)
+    }
+
+    /// Keeps the comment being written while it has something to lose, after
+    /// the comments, and removes it once saved or closed. A failed write is
+    /// tried again at the next change, not every frame.
+    fn keep_draft(&mut self, package: &[u8; 32], review: &Review) -> Result<(), Rejection> {
+        let draft = review.draft.as_ref().filter(|_| review.draft_changed());
+        let unchanged = match (&self.draft, draft) {
+            (Some(None), None) => true,
+            (Some(Some(kept)), Some(draft)) => kept.is(package, draft),
+            _ => false,
+        };
+        if unchanged {
+            return Ok(());
+        }
+        let path = self.dir.join(DRAFT);
+        let Some(draft) = draft else {
+            self.draft = Some(None);
+            return remove_if_present(&path)
+                .and_then(|()| sync_directory(&self.dir).map_err(|e| session_error(&self.dir, e)));
+        };
+        let kept = KeptDraft::of(package, draft);
+        let written = write_durably(&path, |writer| {
+            serde_json::to_writer(writer, &kept)
+                .map_err(|error| session_error(&path, std::io::Error::from(error)))
+        });
+        self.draft = Some(Some(kept));
+        written
     }
 
     /// Opens the kept comments on `app`'s package when they name it and it
@@ -248,6 +297,7 @@ impl SessionKeeper {
             std::fs::create_dir_all(dir).map_err(|error| session_error(dir, error))?;
             self.package = None;
             self.comments = None;
+            self.draft = None;
             if !reunited {
                 for stale in [&comments_path, &marker] {
                     remove_if_present(stale)?;
@@ -332,6 +382,117 @@ pub(crate) fn sync_directory(dir: &Path) -> std::io::Result<()> {
     #[cfg(not(unix))]
     let _: &Path = dir;
     Ok(())
+}
+
+/// The comment being written, as kept beside its package's checksum.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptDraft {
+    /// `package_sha256` as read once, to compare frame after frame.
+    #[serde(skip)]
+    package: [u8; 32],
+    package_sha256: String,
+    editing: Option<u64>,
+    author: String,
+    text: String,
+    view: CommentView,
+    selected: Option<InstancePath>,
+    arrows: Vec<Arrow>,
+}
+
+impl KeptDraft {
+    fn of(package: &[u8; 32], draft: &Draft) -> Self {
+        Self {
+            package: *package,
+            package_sha256: hex(package),
+            editing: draft.editing,
+            author: draft.author.clone(),
+            text: draft.text.clone(),
+            view: draft.view.clone(),
+            selected: draft.selected.clone(),
+            arrows: draft.arrows.clone(),
+        }
+    }
+
+    fn is(&self, package: &[u8; 32], draft: &Draft) -> bool {
+        self.package == *package
+            && self.editing == draft.editing
+            && self.text == draft.text
+            && self.author == draft.author
+            && self.arrows == draft.arrows
+            && self.selected == draft.selected
+            && self.view == draft.view
+    }
+
+    /// The draft kept at `path` when it was written on `model`'s package; one
+    /// on another package is none. A damaged one, or one that would not make
+    /// a valid comment on the package, is refused.
+    fn read(path: &Path, model: &Model) -> Result<Option<Self>, Rejection> {
+        let file = match std::fs::File::open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(draft_error(path).caused_by(error)),
+        };
+        let mut bytes = Vec::new();
+        file.take(MAX_COMMENTS_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| draft_error(path).caused_by(error))?;
+        if bytes.len() > MAX_COMMENTS_BYTES {
+            return Err(draft_error(path).caused_by(std::io::Error::other("larger than 4 MiB")));
+        }
+        let mut kept: Self =
+            serde_json::from_slice(&bytes).map_err(|error| draft_error(path).caused_by(error))?;
+        let export = model.export();
+        kept.package = export.payload_digest()?;
+        if kept.package_sha256 != hex(&kept.package) {
+            return Ok(None);
+        }
+        // Checked as the comment it would become; it may have no text yet.
+        let mut probe = Comments::new(export)?;
+        probe.comments.push(Comment {
+            id: 1,
+            author: Some(kept.author.clone()).filter(|author| !author.is_empty()),
+            text: if kept.text.trim().is_empty() {
+                "-".to_owned()
+            } else {
+                kept.text.clone()
+            },
+            view: kept.view.clone(),
+            selected: kept.selected.clone(),
+            arrows: kept.arrows.clone(),
+        });
+        probe
+            .write(std::io::sink(), export)
+            .map_err(|error| draft_error(path).caused_by(error))?;
+        Ok(Some(kept))
+    }
+
+    /// Back in `review`; an edit of a comment no longer there is a new one.
+    fn into_draft(self, review: &Review) -> Draft {
+        let editing = self
+            .editing
+            .filter(|id| review.comments.comments.iter().any(|c| c.id == *id));
+        Draft {
+            editing,
+            author: self.author,
+            text: self.text,
+            view: self.view,
+            selected: self.selected,
+            arrows: self.arrows,
+            placing: None,
+        }
+    }
+}
+
+fn draft_error(path: &Path) -> Rejection {
+    Rejection::new("viewer.session.draft", RejectionPhase::Io)
+        .target(path.display().to_string())
+        .reason("The comment being written at the last start could not be restored.")
+        .fix_hint("Write it again; the model and its saved comments are open.")
+}
+
+fn hex(digest: &[u8; 32]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// The comments kept at `path`, if they open on `model`'s package.

@@ -1358,6 +1358,119 @@ fn comments_made_while_the_package_is_written_survive_the_end_of_the_process() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A customer writing a comment on a phone switches to another app, and
+/// Android ends the Viewer in the background: the next start shows the comment
+/// being written again, its text, author, arrows and view, and an edit stays an
+/// edit of its comment. Once saved or closed it does not come back, and a
+/// damaged or foreign one is left out while the model and comments open.
+#[test]
+fn a_comment_being_written_survives_the_end_of_the_process() {
+    use ketchup_view_format::{Anchor, Arrow};
+    let dir = std::env::temp_dir().join(format!("ketchup-viewer-draft-{}", std::process::id()));
+    if let Err(error) = std::fs::remove_dir_all(&dir) {
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+    }
+    let mut bytes = Vec::new();
+    scene_package().write(&mut bytes).expect("fixture");
+    let mut app = customer_with_comment(&bytes, "Darker oak");
+    let mut keeper = SessionKeeper::new(dir.clone(), None);
+    keep_all(&mut keeper, &mut app).unwrap();
+    let review = app.review.as_mut().unwrap();
+    let mut view = review.comments.comments[0].view.clone();
+    view.style = DisplayStyle::Wireframe;
+    review.start(view.clone(), None);
+    let world = |point_mm| Anchor {
+        occurrence: None,
+        point_mm,
+    };
+    let arrow = Arrow {
+        tip: world([1.0, 2.0, 3.0]),
+        tail: world([4.0, 5.0, 6.0]),
+    };
+    let draft = review.draft.as_mut().unwrap();
+    draft.author = "Jana".into();
+    draft.text = "Handles 5 cm lower".into();
+    draft.arrows = vec![arrow.clone()];
+    keep_all(&mut keeper, &mut app).unwrap();
+    drop(keeper);
+
+    let restart = || {
+        let mut restarted = ViewerApp::new(None);
+        let mark = restarted.restore_session(&dir).unwrap();
+        assert!(mark.is_some(), "the model opens");
+        assert_eq!(restarted.opened_counts().map(|[_, _, c]| c), Some(1));
+        (restarted, mark)
+    };
+    let (mut restarted, mark) = restart();
+    let draft = restarted.review.as_ref().unwrap().draft.as_ref();
+    let draft = draft.expect("the comment being written is back");
+    assert_eq!(draft.editing, None);
+    assert_eq!(draft.author, "Jana");
+    assert_eq!(draft.text, "Handles 5 cm lower");
+    assert_eq!(draft.arrows, vec![arrow]);
+    assert_eq!(draft.view, view);
+    assert!(restarted.review.as_ref().unwrap().draft_changed());
+
+    // Editing the comment: it comes back as an edit of that comment.
+    let mut keeper = SessionKeeper::new(dir.clone(), mark);
+    let review = restarted.review.as_mut().unwrap();
+    let id = review.comments.comments[0].id;
+    review.edit(id);
+    review.draft.as_mut().unwrap().text = "Darker oak, matt".into();
+    keep_all(&mut keeper, &mut restarted).unwrap();
+    let (again, _) = restart();
+    let draft = again.review.as_ref().unwrap().draft.as_ref().unwrap();
+    assert_eq!(
+        (draft.editing, draft.text.as_str()),
+        (Some(id), "Darker oak, matt")
+    );
+
+    // Closed, it does not come back.
+    restarted.review.as_mut().unwrap().draft = None;
+    keep_all(&mut keeper, &mut restarted).unwrap();
+    let (again, _) = restart();
+    assert!(again.review.as_ref().unwrap().draft.is_none());
+
+    // Damaged, or kept on another package: left out.
+    restarted.review.as_mut().unwrap().edit(id);
+    restarted
+        .review
+        .as_mut()
+        .unwrap()
+        .draft
+        .as_mut()
+        .unwrap()
+        .text = "Oak".into();
+    keep_all(&mut keeper, &mut restarted).unwrap();
+    let kept = std::fs::read(dir.join("session.draft")).unwrap();
+    std::fs::write(dir.join("session.draft"), &kept[..kept.len() / 2]).unwrap();
+    let (again, _) = restart();
+    assert!(again.review.as_ref().unwrap().draft.is_none());
+    let error = again.error().expect("the banner says the draft is gone");
+    assert_eq!(error.code(), "viewer.session.draft");
+    let foreign = String::from_utf8(kept)
+        .unwrap()
+        .replace(&hex_digest(&restarted), &"0".repeat(64));
+    std::fs::write(dir.join("session.draft"), foreign).unwrap();
+    let (again, _) = restart();
+    assert!(again.review.as_ref().unwrap().draft.is_none());
+    assert!(again.error().is_none(), "another package's draft is none");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The checksum of `app`'s package as hex digits.
+fn hex_digest(app: &ViewerApp) -> String {
+    use ketchup_view_format::PackageExport as _;
+    let digest = app
+        .model
+        .as_ref()
+        .unwrap()
+        .export()
+        .payload_digest()
+        .unwrap();
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// Held by [`a_phone_reads_its_start_model_apart_from_the_frame`] to keep the
 /// startup reader from reading.
 static STARTUP_READER: std::sync::Mutex<()> = std::sync::Mutex::new(());
