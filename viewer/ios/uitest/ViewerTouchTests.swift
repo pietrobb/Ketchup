@@ -1,8 +1,10 @@
 // Touch and rotation on the iPhone simulator, which `simctl` cannot do: the
 // installed Kečup Viewer (scripts/macos/build-viewer-ios.sh) is driven by
 // finger like a customer would. egui draws everything itself, so nothing is
-// found by accessibility; each step is proven by the screen changing where it
-// should, and every screenshot is kept in the result bundle for a person.
+// found by accessibility: buttons are found by reading the screen, each step
+// is proven by the screen changing where it should, and every screenshot is
+// kept in the result bundle for a person.
+import Vision
 import XCTest
 
 final class ViewerTouchTests: XCTestCase {
@@ -76,17 +78,195 @@ final class ViewerTouchTests: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground)
     }
 
+    /// Button texts in the two languages the Viewer speaks.
+    private let addComment = ["Add comment", "Pridať pripomienku"]
+    private let commentField = ["Comment", "Pripomienka"]
+    private let saveComment = ["Save comment", "Uložiť pripomienku"]
+    private let unsaved = ["Comments not saved yet", "Pripomienky ešte nie sú uložené"]
+    private let saveForAuthor = ["Save comments for the author", "Uložiť pripomienky pre autora"]
+    private let sendToAuthor = ["Send comments to the author", "Poslať pripomienky autorovi"]
+    private let openComments = ["Open comments", "Otvoriť pripomienky"]
+    private let written = "Shelf higher"
+
+    /// A comment written by finger is saved for the author to Documents and
+    /// sent with the share sheet, and after the app is ended and started
+    /// again it is still there and opens from Documents. Runs first, on the
+    /// fresh install test-viewer-ios-touch.sh makes; the script then checks
+    /// the files and the Viewer's log.
+    func testSaveShareAndReopenComments() throws {
+        app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
+        _ = settled(named: "c1-opened")
+
+        tap(addComment, named: "c2-add")
+        // The field is under its label, so the label is wanted high enough
+        // for the field to show too.
+        let field = try XCTUnwrap(find(commentField, exact: true, above: 0.82, named: "c3-field"),
+                                  "the comment field did not show")
+        point(field.x, field.y).withOffset(CGVector(dx: 0, dy: 40)).tap()
+        type(written)
+        let typing = settled(named: "c4-keyboard")
+        print("typed text readable while the keyboard is up: \(locate([written], in: typing) != nil)")
+        // A tap outside the field ends typing and puts the keyboard away.
+        point(0.5, 0.15).tap()
+        _ = settled(named: "c5-typed")
+        print("keyboard still up after a tap outside the field: \(app.keyboards.firstMatch.exists)")
+        tap(saveComment, named: "c6-save-comment")
+        XCTAssertNotNil(find([written], named: "c7-comment"), "the written comment is not listed")
+        XCTAssertNotNil(find(unsaved, named: "c7-unsaved"), "a new comment is not marked unsaved")
+
+        tap(saveForAuthor, named: "c8-save")
+        XCTAssertNil(find(unsaved, named: "c9-saved"), "the comments are still unsaved after saving them")
+
+        tap(sendToAuthor, named: "c10-send")
+        let sheet = app.otherElements["ActivityListView"]
+        let close = app.buttons["Close"]
+        XCTAssertTrue(waitUntil(10) { sheet.exists || close.exists }, "the share sheet did not open")
+        _ = settled(named: "c11-share-sheet")
+        print("share sheet texts: \(app.staticTexts.allElementsBoundByIndex.prefix(12).map(\.label))")
+        if close.exists {
+            close.tap()
+        } else {
+            point(0.5, 0.5).press(forDuration: 0.05, thenDragTo: point(0.5, 0.98))
+        }
+        XCTAssertTrue(waitUntil(10) { !sheet.exists && !close.exists }, "the share sheet did not close")
+        XCTAssertEqual(app.state, .runningForeground)
+        _ = settled(named: "c12-shared")
+
+        // Ended and started again: the kept session shows the comment, and
+        // the comments saved for the author open from Documents.
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
+        XCTAssertNotNil(find([written], named: "c13-restarted"), "the comment is gone after a restart")
+        let unsavedAfterRestart = find(unsaved, named: "c14-restarted-state") != nil
+        print("marked unsaved after the restart: \(unsavedAfterRestart)")
+        tap(openComments, named: "c15-open")
+        if unsavedAfterRestart {
+            // The first tap only warns that unsaved comments would be replaced.
+            tap(openComments, named: "c15-open-again")
+        }
+        XCTAssertNotNil(find([written], named: "c16-reopened"), "the comment is gone after opening the saved file")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
     private func point(_ x: Double, _ y: Double) -> XCUICoordinate {
         app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
     }
 
-    /// A screenshot once the Viewer has finished drawing, kept in the result.
-    private func settled(named name: String) -> XCUIScreenshot {
+    /// Taps the button showing one of `texts`, failing the test without one.
+    private func tap(_ texts: [String], named name: String) {
+        guard let at = find(texts, named: name) else {
+            XCTFail("no \(texts[0]) on screen")
+            return
+        }
+        point(at.x, at.y).tap()
+        _ = settled(named: "\(name)-tapped")
+    }
+
+    /// Types with the on-screen keyboard like a customer; with a hardware
+    /// keyboard connected to the simulator there is none, and XCTest types.
+    private func type(_ text: String) {
+        let keyboard = app.keyboards.firstMatch
+        guard keyboard.waitForExistence(timeout: 5) else {
+            print("no on-screen keyboard showed; typing through XCTest")
+            app.typeText(text)
+            return
+        }
+        for (index, character) in text.enumerated() {
+            let name = character == " " ? "space" : String(character)
+            // The Viewer does not capitalise by itself, so a capital letter is
+            // Shift and then the letter.
+            if character.isUppercase, !keyboard.keys[name].exists {
+                let shift = keyboard.buttons["shift"]
+                if shift.exists { shift.tap() } else { print("the keyboard has no Shift; typing \(name) small") }
+            }
+            guard let key = [name, name.lowercased(), name.uppercased()]
+                .map({ keyboard.keys[$0] }).first(where: { $0.exists })
+            else {
+                print("the keyboard has no key \(name); typing the rest through XCTest")
+                app.typeText(String(text.dropFirst(index)))
+                return
+            }
+            key.tap()
+        }
+    }
+
+    private func waitUntil(_ seconds: Double, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if condition() { return true }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        return condition()
+    }
+
+    /// Where one of `texts` is on screen as a fraction of it, scrolling the
+    /// strip under the model down and then up to find it higher than `above`.
+    private func find(_ texts: [String], exact: Bool = false, above: Double = 0.95,
+                      named name: String) -> CGPoint? {
+        let moves = [0] + Array(repeating: 1, count: 5) + Array(repeating: -1, count: 10)
+        for (step, move) in moves.enumerated() {
+            if move != 0 {
+                let (from, to) = move > 0 ? (0.88, 0.7) : (0.7, 0.88)
+                point(0.5, from).press(forDuration: 0.05, thenDragTo: point(0.5, to),
+                                       withVelocity: 300, thenHoldForDuration: 0.3)
+            }
+            let shot = settled(named: "\(name)-\(step)", keep: false)
+            if let at = locate(texts, in: shot, exact: exact), at.y < above {
+                let found = XCTAttachment(screenshot: shot)
+                found.name = name
+                found.lifetime = .keepAlways
+                add(found)
+                return at
+            }
+        }
+        return nil
+    }
+
+    /// Where one of `texts` is read on `shot`, as a fraction of the screen.
+    private func locate(_ texts: [String], in shot: XCUIScreenshot, exact: Bool = false) -> CGPoint? {
+        guard let image = shot.image.cgImage else { return nil }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        do {
+            try VNImageRequestHandler(cgImage: image).perform([request])
+        } catch {
+            XCTFail("reading the screen failed: \(error)")
+            return nil
+        }
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        for observation in request.results ?? [] {
+            guard let read = observation.topCandidates(1).first else { continue }
+            for text in texts {
+                // A row of buttons may be read as one line; the box is then
+                // the part showing `text`. Vision counts from the bottom.
+                let box: CGRect?
+                if exact {
+                    let line = read.string.trimmingCharacters(in: .whitespaces)
+                    box = line.compare(text, options: options) == .orderedSame ? observation.boundingBox : nil
+                } else if let range = read.string.range(of: text, options: options) {
+                    box = (try? read.boundingBox(for: range))?.boundingBox
+                } else {
+                    box = nil
+                }
+                if let box {
+                    return CGPoint(x: box.midX, y: 1 - box.midY)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// A screenshot once the Viewer has finished drawing, kept in the result
+    /// (when `keep` is false, only when the test fails).
+    private func settled(named name: String, keep: Bool = true) -> XCUIScreenshot {
         Thread.sleep(forTimeInterval: 1.5)
         let shot = XCUIScreen.main.screenshot()
         let attachment = XCTAttachment(screenshot: shot)
         attachment.name = name
-        attachment.lifetime = .keepAlways
+        attachment.lifetime = keep ? .keepAlways : .deleteOnSuccess
         add(attachment)
         return shot
     }
