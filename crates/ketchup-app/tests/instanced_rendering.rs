@@ -1,6 +1,7 @@
 use ketchup_app::renderer::{
     DerivedRenderCache, GpuFrameDescriptor, GpuInstancedRenderer, InstancedRenderPlan,
 };
+use ketchup_geometry::linalg::{cross, dot, normalize, scale};
 use ketchup_interaction::projection::CanonicalInteractionProjection;
 use ketchup_interaction::{Ray, Vec3};
 use ketchup_model::document::{
@@ -230,19 +231,13 @@ fn a_coloured_part_is_lit_face_by_face_and_its_edges_are_darker_than_its_faces()
 
     // Looking down at the cube from the front left, so its top and its front
     // (−y) side face the eye; the light falls more on the top than on the side.
-    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let unit = |v: [f32; 3]| v.map(|c| c / dot(v, v).sqrt());
-    let forward = unit([0.6, 1.0, -0.8]);
-    let right = unit([forward[1], -forward[0], 0.0]);
-    let up = [
-        right[1] * forward[2] - right[2] * forward[1],
-        right[2] * forward[0] - right[0] * forward[2],
-        right[0] * forward[1] - right[1] * forward[0],
-    ];
+    let forward = normalize([0.6, 1.0, -0.8]).unwrap();
+    let right = normalize([forward[1], -forward[0], 0.0]).unwrap();
+    let up = cross(right, forward);
     let center = [5.0, 5.0, 5.0];
-    let x = right.map(|v| v / 12.0);
-    let y = up.map(|v| v / 12.0);
-    let z = forward.map(|v| v / 40.0);
+    let x = scale(right, 1.0 / 12.0);
+    let y = scale(up, 1.0 / 12.0);
+    let z = scale(forward, 1.0 / 40.0);
     let frame = GpuFrameDescriptor {
         // Column-major for WGSL.
         world_to_clip: [
@@ -262,25 +257,27 @@ fn a_coloured_part_is_lit_face_by_face_and_its_edges_are_darker_than_its_faces()
             -dot(y, center),
             0.5 - dot(z, center),
             1.0,
-        ],
+        ]
+        .map(|v| v as f32),
         view_depth: [
             forward[0],
             forward[1],
             forward[2],
             20.0 - dot(forward, center),
-        ],
+        ]
+        .map(|v| v as f32),
         section: [0.0; 4],
         framebuffer_size: [SIZE, SIZE],
         viewport: [0, 0, SIZE, SIZE],
     };
-    let pixel = |point: [f32; 3]| {
+    let pixel = |point: [f64; 3]| {
         let ndc = [
             dot(x, point) - dot(x, center),
             dot(y, point) - dot(y, center),
         ];
         [
-            ((ndc[0] + 1.0) * 0.5 * SIZE as f32) as u32,
-            ((1.0 - ndc[1]) * 0.5 * SIZE as f32) as u32,
+            ((ndc[0] + 1.0) * 0.5 * f64::from(SIZE)) as u32,
+            ((1.0 - ndc[1]) * 0.5 * f64::from(SIZE)) as u32,
         ]
     };
 
