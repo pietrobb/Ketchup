@@ -78,7 +78,10 @@ fn main() {
                 ketchup_viewer::app::StartupOpen::start(&mut app, Some(session_dir.clone()), None);
             let opened_file = support.join("opened-document.txt");
             let seen = documents::remembered(&opened_file);
+            let opened_comments_file = support.join("opened-comments.txt");
             Ok(Box::new(IosViewer {
+                seen_comments: documents::remembered(&opened_comments_file),
+                opened_comments_file,
                 app,
                 opening: Some(opening),
                 session_dir: Some(session_dir),
@@ -126,6 +129,10 @@ struct IosViewer {
     model_name: Option<String>,
     /// Where `seen` is remembered for the next start.
     opened_file: std::path::PathBuf,
+    /// The comments file last brought or saved, opened or not.
+    seen_comments: Option<documents::Document>,
+    /// Where `seen_comments` is remembered for the next start.
+    opened_comments_file: std::path::PathBuf,
     /// When Documents was last looked at.
     looked: Option<std::time::Instant>,
     /// The Viewer settings file in private storage.
@@ -170,6 +177,7 @@ impl IosViewer {
         }
         self.looked = Some(std::time::Instant::now());
         let Some(arrived) = documents::arrival(&self.documents, self.seen.as_ref()) else {
+            self.open_comments_arrival();
             return;
         };
         if self.app.may_discard_comments() {
@@ -177,6 +185,58 @@ impl IosViewer {
         } else {
             self.see(arrived);
         }
+    }
+
+    /// Opens a comments file brought since the last look, once the package
+    /// brought with it is open, unless the comments it would replace are
+    /// unsaved: then the Viewer warns, and bringing the file again replaces them.
+    fn open_comments_arrival(&mut self) {
+        let Some(arrived) = saving::comments_arrival(&self.documents, self.seen_comments.as_ref())
+        else {
+            return;
+        };
+        let path = arrived.path.clone();
+        self.see_comments(arrived);
+        if !self.app.may_discard_comments() {
+            return;
+        }
+        if let Err(error) = self.open_comments_file(&path) {
+            Self::log(&error);
+            self.app.report(error);
+        }
+    }
+
+    /// Takes the comments file `document` as seen, for this run and the next start.
+    fn see_comments(&mut self, document: documents::Document) {
+        if let Err(error) = documents::remember(&self.opened_comments_file, &document) {
+            ketchup_rejection::dropped::log(format_args!(
+                "Remembering {} failed: {error}",
+                document.path.display()
+            ));
+        }
+        self.seen_comments = Some(document);
+    }
+
+    fn open_comments_file(
+        &mut self,
+        path: &std::path::Path,
+    ) -> Result<(), ketchup_rejection::Rejection> {
+        let file = std::fs::File::open(path).map_err(|error| {
+            ketchup_rejection::Rejection::new(
+                "viewer.ios.read",
+                ketchup_rejection::RejectionPhase::Io,
+            )
+            .target(path.display().to_string())
+            .caused_by(error)
+        })?;
+        self.app.open_comments(file)?;
+        if let Some([components, scenes, comments]) = self.app.opened_counts() {
+            ketchup_rejection::dropped::log(format_args!(
+                "Opened {}: {components} components, {scenes} scenes, {comments} comments",
+                path.display()
+            ));
+        }
+        Ok(())
     }
 
     /// Takes `document` as seen, for this run and the next start.
@@ -226,12 +286,9 @@ impl IosViewer {
             FileRequest::OpenComments => {
                 let newest = saving::newest_comments(&self.documents)
                     .ok_or_else(|| not_found("viewer.ios.no-comments", ".ketchup-comments file"))?;
-                let file = std::fs::File::open(&newest.path).map_err(|error| {
-                    Rejection::new("viewer.ios.read", RejectionPhase::Io)
-                        .target(newest.path.display().to_string())
-                        .caused_by(error)
-                })?;
-                return self.app.open_comments(file);
+                let path = newest.path.clone();
+                self.see_comments(newest);
+                return self.open_comments_file(&path);
             }
             FileRequest::SaveComments => {
                 let mut bytes = Vec::new();
@@ -275,6 +332,8 @@ impl IosViewer {
         self.app.comments_written(written);
         if saved.path.extension() == Some(std::ffi::OsStr::new("ketchup-view")) {
             self.see(saved);
+        } else {
+            self.see_comments(saved);
         }
         Ok(())
     }
