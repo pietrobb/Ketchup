@@ -74,14 +74,48 @@ $notices = Join-Path $stage "notices"
 & python (Join-Path $root "scripts\third_party_notices.py") --package viewer-android --output $notices
 if ($LASTEXITCODE -ne 0) { throw "The third-party notices of the Android Viewer could not be made." }
 
+# The launcher icon is the bottle from the splash picture, the same square
+# the macOS Viewer's icon is cut from (scripts/macos/build-viewer-app.sh).
+$aapt2 = Join-Path $buildTools.FullName "aapt2.exe"
+$iconSizes = [ordered]@{ mdpi = 48; hdpi = 72; xhdpi = 96; xxhdpi = 144; xxxhdpi = 192 }
+$res = Join-Path $stage "res"
+Add-Type -AssemblyName System.Drawing
+$splash = [System.Drawing.Image]::FromFile((Join-Path $root "pic\splash.png"))
+try {
+    $bottle = New-Object System.Drawing.Rectangle 570, 375, 560, 560
+    foreach ($density in $iconSizes.GetEnumerator()) {
+        $dir = New-Item (Join-Path $res "mipmap-$($density.Key)") -ItemType Directory -Force
+        $icon = New-Object System.Drawing.Bitmap $density.Value, $density.Value
+        try {
+            $graphics = [System.Drawing.Graphics]::FromImage($icon)
+            try {
+                $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                $graphics.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+                $graphics.DrawImage($splash, (New-Object System.Drawing.Rectangle 0, 0, $density.Value, $density.Value), $bottle, [System.Drawing.GraphicsUnit]::Pixel)
+            } finally { $graphics.Dispose() }
+            $icon.Save((Join-Path $dir "ic_launcher.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+        } finally { $icon.Dispose() }
+    }
+} finally { $splash.Dispose() }
+$compiledRes = Join-Path $stage "res.zip"
+& $aapt2 compile --dir $res -o $compiledRes
+if ($LASTEXITCODE -ne 0) { throw "aapt2 compile of the launcher icon failed" }
+
 $unsigned = Join-Path $targetDir "unsigned.apk"
 $aligned = Join-Path $targetDir "aligned.apk"
 # The manifest states no version: the APK gets the one in Cargo.toml.
 . (Join-Path $PSScriptRoot "WorkspaceVersion.ps1")
 $version = Get-WorkspaceVersion $root
 $versionCode = Get-AndroidVersionCode $version
-& (Join-Path $buildTools.FullName "aapt2.exe") link -o $unsigned -I $androidJar --manifest (Join-Path $root "viewer\android\AndroidManifest.xml") --version-name $version --version-code $versionCode
+& $aapt2 link -o $unsigned -I $androidJar --manifest (Join-Path $root "viewer\android\AndroidManifest.xml") --version-name $version --version-code $versionCode $compiledRes
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
+# Without its icon the launcher shows Android's default robot.
+$badging = & $aapt2 dump badging $unsigned
+foreach ($density in $iconSizes.Keys) {
+    if (-not ($badging | Select-String -SimpleMatch "res/mipmap-$density-v4/ic_launcher.png")) {
+        throw "The APK has no $density launcher icon (aapt2 dump badging)."
+    }
+}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::Open($unsigned, "Update")
 try {

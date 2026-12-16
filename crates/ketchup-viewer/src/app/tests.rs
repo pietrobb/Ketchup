@@ -868,11 +868,18 @@ fn only_a_sharing_host_offers_sending_comments_to_the_author() {
         let button = harness.query_by_label("Send comments to the author");
         assert_eq!(button.is_some(), offered);
         if let Some(button) = button {
+            let rect = button.rect();
             button.click();
             harness.run();
             assert_eq!(
                 harness.state_mut().take_file_requests(),
                 [FileRequest::ShareComments]
+            );
+            // The iPad's share popover points at the button tapped.
+            let anchor = harness.state().share_anchor().expect("anchor");
+            assert!(
+                (anchor.center() - rect.center()).length() < 1.0,
+                "{anchor:?} is the button {rect:?}"
             );
         }
     }
@@ -1186,13 +1193,8 @@ fn a_late_shared_download_never_replaces_the_package_opened_since() {
 /// package written on its own thread is on disk and its comments follow it.
 fn keep_all(keeper: &mut SessionKeeper, app: &mut ViewerApp) -> Result<(), Rejection> {
     keeper.keep(app)?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while keeper.writing() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "keeper.writing() still true after 30 s: the package write never finished"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        keeper.wait_written()?;
         keeper.keep(app)?;
     }
     Ok(())
@@ -1358,6 +1360,119 @@ fn comments_made_while_the_package_is_written_survive_the_end_of_the_process() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A customer writing a comment on a phone switches to another app, and
+/// Android ends the Viewer in the background: the next start shows the comment
+/// being written again, its text, author, arrows and view, and an edit stays an
+/// edit of its comment. Once saved or closed it does not come back, and a
+/// damaged or foreign one is left out while the model and comments open.
+#[test]
+fn a_comment_being_written_survives_the_end_of_the_process() {
+    use ketchup_view_format::{Anchor, Arrow};
+    let dir = std::env::temp_dir().join(format!("ketchup-viewer-draft-{}", std::process::id()));
+    if let Err(error) = std::fs::remove_dir_all(&dir) {
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+    }
+    let mut bytes = Vec::new();
+    scene_package().write(&mut bytes).expect("fixture");
+    let mut app = customer_with_comment(&bytes, "Darker oak");
+    let mut keeper = SessionKeeper::new(dir.clone(), None);
+    keep_all(&mut keeper, &mut app).unwrap();
+    let review = app.review.as_mut().unwrap();
+    let mut view = review.comments.comments[0].view.clone();
+    view.style = DisplayStyle::Wireframe;
+    review.start(view.clone(), None);
+    let world = |point_mm| Anchor {
+        occurrence: None,
+        point_mm,
+    };
+    let arrow = Arrow {
+        tip: world([1.0, 2.0, 3.0]),
+        tail: world([4.0, 5.0, 6.0]),
+    };
+    let draft = review.draft.as_mut().unwrap();
+    draft.author = "Jana".into();
+    draft.text = "Handles 5 cm lower".into();
+    draft.arrows = vec![arrow.clone()];
+    keep_all(&mut keeper, &mut app).unwrap();
+    drop(keeper);
+
+    let restart = || {
+        let mut restarted = ViewerApp::new(None);
+        let mark = restarted.restore_session(&dir).unwrap();
+        assert!(mark.is_some(), "the model opens");
+        assert_eq!(restarted.opened_counts().map(|[_, _, c]| c), Some(1));
+        (restarted, mark)
+    };
+    let (mut restarted, mark) = restart();
+    let draft = restarted.review.as_ref().unwrap().draft.as_ref();
+    let draft = draft.expect("the comment being written is back");
+    assert_eq!(draft.editing, None);
+    assert_eq!(draft.author, "Jana");
+    assert_eq!(draft.text, "Handles 5 cm lower");
+    assert_eq!(draft.arrows, vec![arrow]);
+    assert_eq!(draft.view, view);
+    assert!(restarted.review.as_ref().unwrap().draft_changed());
+
+    // Editing the comment: it comes back as an edit of that comment.
+    let mut keeper = SessionKeeper::new(dir.clone(), mark);
+    let review = restarted.review.as_mut().unwrap();
+    let id = review.comments.comments[0].id;
+    review.edit(id);
+    review.draft.as_mut().unwrap().text = "Darker oak, matt".into();
+    keep_all(&mut keeper, &mut restarted).unwrap();
+    let (again, _) = restart();
+    let draft = again.review.as_ref().unwrap().draft.as_ref().unwrap();
+    assert_eq!(
+        (draft.editing, draft.text.as_str()),
+        (Some(id), "Darker oak, matt")
+    );
+
+    // Closed, it does not come back.
+    restarted.review.as_mut().unwrap().draft = None;
+    keep_all(&mut keeper, &mut restarted).unwrap();
+    let (again, _) = restart();
+    assert!(again.review.as_ref().unwrap().draft.is_none());
+
+    // Damaged, or kept on another package: left out.
+    restarted.review.as_mut().unwrap().edit(id);
+    restarted
+        .review
+        .as_mut()
+        .unwrap()
+        .draft
+        .as_mut()
+        .unwrap()
+        .text = "Oak".into();
+    keep_all(&mut keeper, &mut restarted).unwrap();
+    let kept = std::fs::read(dir.join("session.draft")).unwrap();
+    std::fs::write(dir.join("session.draft"), &kept[..kept.len() / 2]).unwrap();
+    let (again, _) = restart();
+    assert!(again.review.as_ref().unwrap().draft.is_none());
+    let error = again.error().expect("the banner says the draft is gone");
+    assert_eq!(error.code(), "viewer.session.draft");
+    let foreign = String::from_utf8(kept)
+        .unwrap()
+        .replace(&hex_digest(&restarted), &"0".repeat(64));
+    std::fs::write(dir.join("session.draft"), foreign).unwrap();
+    let (again, _) = restart();
+    assert!(again.review.as_ref().unwrap().draft.is_none());
+    assert!(again.error().is_none(), "another package's draft is none");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The checksum of `app`'s package as hex digits.
+fn hex_digest(app: &ViewerApp) -> String {
+    use ketchup_view_format::PackageExport as _;
+    let digest = app
+        .model
+        .as_ref()
+        .unwrap()
+        .export()
+        .payload_digest()
+        .unwrap();
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// Held by [`a_phone_reads_its_start_model_apart_from_the_frame`] to keep the
 /// startup reader from reading.
 static STARTUP_READER: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -1457,6 +1572,118 @@ fn a_refused_package_says_once_what_to_do() {
     harness.run();
     assert_eq!(harness.query_all_by_label_contains(&hint).count(), 1);
     harness.get_by_label_contains("viewer.package.invalid");
+}
+
+/// V9 (#2462): a package cut short, one whose manifest is broken, a file of
+/// another format and a package changed after export with its checksum left
+/// as it was never end the Viewer. Each is refused with what is wrong said in
+/// the customer's language; the open model and its comment stay, and a restart
+/// brings the comment back.
+#[test]
+fn damaged_or_foreign_packages_are_refused_in_words_and_the_kept_comment_survives_a_restart() {
+    use sha2::{Digest as _, Sha256};
+    let dir = tempfile::tempdir().unwrap();
+    let mut bytes = Vec::new();
+    scene_package().write(&mut bytes).expect("fixture");
+    let slovak = Language::from_tag("sk").expect("Slovak catalog");
+    let mut app = customer_with_comment(&bytes, "Darker oak").with_language(slovak);
+    let session = dir.path().join("session");
+    let mut keeper = SessionKeeper::new(session.clone(), None);
+    keep_all(&mut keeper, &mut app).unwrap();
+    let opened = (hex_digest(&app), app.opened_counts());
+
+    // The 53-byte header: magic and version, the manifest and GLB lengths, the checksum.
+    let manifest_len =
+        usize::try_from(u32::from_le_bytes(bytes[13..17].try_into().unwrap())).unwrap();
+    let glb = &bytes[53 + manifest_len..];
+    let sealed = |manifest: &[u8]| {
+        let mut package = bytes[..13].to_vec();
+        package.extend_from_slice(&u32::try_from(manifest.len()).unwrap().to_le_bytes());
+        package.extend_from_slice(&bytes[17..21]);
+        package.extend_from_slice(
+            &Sha256::new()
+                .chain_update(manifest)
+                .chain_update(glb)
+                .finalize(),
+        );
+        package.extend_from_slice(manifest);
+        package.extend_from_slice(glb);
+        package
+    };
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&bytes[53..53 + manifest_len]).unwrap();
+    manifest["occurrences"][0]["definition_id"] = 99.into();
+    let mut changed = bytes.clone();
+    let note = changed
+        .windows(15)
+        .position(|window| window == b"Definition note")
+        .expect("the author's note");
+    changed[note] = b'd';
+    let mut commented = Vec::new();
+    app.save_commented_copy(&mut commented).unwrap();
+    let last = commented.len() - 3;
+    commented[last] ^= 0x20;
+    let mut archive = b"PK\x03\x04".to_vec();
+    archive.resize(300, 0);
+    let cases = [
+        (
+            "cut",
+            bytes[..bytes.len() / 2].to_vec(),
+            "viewer-package-truncated",
+        ),
+        ("header", bytes[..20].to_vec(), "viewer-package-truncated"),
+        (
+            "json",
+            sealed(b"{\"format\":\"other\"}"),
+            "viewer-package-invalid",
+        ),
+        (
+            "manifest",
+            sealed(&serde_json::to_vec(&manifest).unwrap()),
+            "viewer-package-invalid",
+        ),
+        ("archive", archive, "viewer-package-foreign"),
+        ("text", b"not a package".to_vec(), "viewer-package-foreign"),
+        ("changed", changed, "viewer-package-changed"),
+        ("commented", commented, "viewer-package-changed"),
+    ];
+
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::Vec2::new(900.0, 700.0))
+        .build_state(|ctx, app: &mut ViewerApp| app.show(ctx), app);
+    harness.run();
+    for (name, content, problem) in cases {
+        let path = dir.path().join(format!("{name}.ketchup-view"));
+        std::fs::write(&path, content).unwrap();
+        let error = harness.state_mut().open_path(&path).expect_err(name);
+        harness.state_mut().report(error);
+        harness.run();
+        harness.get_by_label(slovak.text("viewer-error-file"));
+        assert_eq!(
+            harness.query_all_by_label(slovak.text(problem)).count(),
+            1,
+            "{name}: {:?}",
+            harness.state().error()
+        );
+        harness.get_by_label(slovak.text("viewer-package-ask"));
+        let state = harness.state();
+        assert_eq!((hex_digest(state), state.opened_counts()), opened, "{name}");
+        keep_all(&mut keeper, harness.state_mut()).unwrap();
+    }
+
+    let mut restarted = ViewerApp::new(None);
+    assert!(restarted.restore_session(&session).unwrap().is_some());
+    assert_eq!(hex_digest(&restarted), opened.0);
+    let texts: Vec<_> = restarted
+        .review
+        .as_ref()
+        .unwrap()
+        .comments
+        .comments
+        .iter()
+        .map(|comment| comment.text.as_str())
+        .collect();
+    assert_eq!(texts, ["Darker oak"]);
 }
 
 /// Review 2026-10-31 P3 (VW-40): the author's dimensions wrote a decimal point
@@ -1890,6 +2117,43 @@ mod atomic_save {
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
         std::fs::remove_dir_all(&directory).unwrap();
     }
+
+    /// What the desktop Save button writes after its dialog: the comments
+    /// reopen beside their package in a fresh Viewer, as the author's would.
+    #[test]
+    fn saved_comments_reopen_beside_their_package() {
+        let directory =
+            std::env::temp_dir().join(format!("ketchup-viewer-saved-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let package = super::scene_package();
+        let mut bytes = Vec::new();
+        package.write(&mut bytes).unwrap();
+        std::fs::write(directory.join("kuchyňa.ketchup-view"), &bytes).unwrap();
+        let mut app = super::customer_with_comment(&bytes, "Raise the shelf");
+
+        let saved = directory.join("pripomienky.ketchup-comments");
+        let written = write_atomically(&saved, |file| app.save_comments(file)).unwrap();
+        app.comments_written(written);
+        assert!(
+            !app.has_unsaved_comments(),
+            "a kept file leaves nothing unsaved"
+        );
+        assert!(!directory.join("pripomienky.ketchup-comments.part").exists());
+
+        let mut author = super::ViewerApp::new(None);
+        author
+            .open_path(&saved)
+            .expect("comments beside their package");
+        assert_eq!(
+            author.opened_counts(),
+            Some([
+                package.manifest.occurrences.len(),
+                package.manifest.scenes.len(),
+                1
+            ])
+        );
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
 }
 
 /// Seen on the Android emulator: the phone's information panel was squeezed
@@ -1926,5 +2190,150 @@ fn on_a_phone_the_comment_form_fits_under_the_model() {
             rect.top() >= view.bottom() && rect.bottom() <= screen.y,
             "{label} is in view under the model ({view:?}): {rect:?}"
         );
+    }
+}
+
+/// Seen on the iPhone 17 simulator: the strip under the model kept a fixed
+/// 35 % of the screen, so with nothing selected its last button ended far
+/// above the home indicator and the model gave up that space for nothing.
+#[test]
+fn on_an_iphone_the_strip_under_the_model_ends_with_its_last_button() {
+    let mut bytes = Vec::new();
+    scene_package().write(&mut bytes).expect("fixture");
+    let mut app = ViewerApp::new(None)
+        .with_host_sharing()
+        .with_language(Language::ENGLISH);
+    app.open(bytes.as_slice()).expect("open");
+    // iPhone 17 portrait: 402 × 874 points at 3 pixels per point, 62 points
+    // of status bar and Dynamic Island, 34 of home indicator.
+    let (screen, home_indicator) = (egui::vec2(402.0, 874.0), 34.0);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(screen)
+        .with_pixels_per_point(3.0)
+        .build_state(
+            |ctx, app: &mut ViewerApp| {
+                crate::safe_area::reserve_safe_area(ctx, [0.0, 186.0, 0.0, 102.0]);
+                app.show(ctx);
+            },
+            app,
+        );
+    harness.run();
+    let content_bottom = screen.y - home_indicator;
+    // AccessKit gives physical pixels.
+    let last = harness.get_by_label("Save model copy with comments").rect();
+    let last_bottom = last.bottom() / 3.0;
+    assert!(
+        last_bottom <= content_bottom && content_bottom - last_bottom <= 16.0,
+        "the last button ends {} points above the home indicator: {last:?} px",
+        content_bottom - last_bottom
+    );
+}
+
+#[test]
+fn phone_back_closes_what_is_open_then_asks_the_host_to_leave() {
+    let mut bytes = Vec::new();
+    scene_package().write(&mut bytes).expect("fixture");
+    let mut app = ViewerApp::new(None).with_language(Language::ENGLISH);
+    app.open(bytes.as_slice()).expect("open");
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(390.0, 700.0))
+        .build_state(|ctx, app: &mut ViewerApp| app.show(ctx), app);
+    harness.run();
+    let back = |harness: &mut egui_kittest::Harness<'_, ViewerApp>| {
+        harness.input_mut().events.push(egui::Event::Key {
+            key: egui::Key::BrowserBack,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run();
+        harness.state_mut().take_leave_request()
+    };
+
+    harness.get_by_label("Views").click();
+    harness.run();
+    harness.get_by_label("Iso");
+    assert!(!back(&mut harness), "Back closes the menu");
+    assert!(harness.query_by_label("Iso").is_none());
+
+    harness.get_by_label("Measure").click();
+    harness.run();
+    assert!(harness.state().measure.is_some());
+    assert!(!back(&mut harness), "Back ends measuring");
+    assert!(harness.state().measure.is_none());
+
+    harness.get_by_label("Add comment").click();
+    harness.run();
+    harness.get_by_label("Add arrow").click();
+    harness.run();
+    assert!(!back(&mut harness), "Back stops placing the arrow");
+    let draft = |harness: &egui_kittest::Harness<'_, ViewerApp>| {
+        harness
+            .state()
+            .review
+            .as_ref()
+            .unwrap()
+            .draft
+            .as_ref()
+            .map(|d| d.placing.is_some())
+    };
+    assert_eq!(draft(&harness), Some(false), "the draft stays open");
+    assert!(
+        !back(&mut harness),
+        "Back closes a draft with nothing written"
+    );
+    assert_eq!(draft(&harness), None);
+
+    harness.get_by_label("Add comment").click();
+    harness.run();
+    harness.get_by_label("Comment").focus();
+    harness.run();
+    harness.get_by_label("Comment").type_text("Lower the shelf");
+    harness.run();
+    assert!(
+        back(&mut harness),
+        "a written draft is left open and the app leaves"
+    );
+    assert_eq!(draft(&harness), Some(false), "the written draft is kept");
+    assert!(
+        !harness.state_mut().take_leave_request(),
+        "one Back, one leave"
+    );
+}
+
+/// The sample in the README and the stores opens with the whole kitchen in
+/// the drawing area, on a desktop window and on an iPhone in portrait.
+#[test]
+fn the_kitchen_sample_opens_with_the_whole_model_in_view_on_desktop_and_phone() {
+    let bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../viewer/samples/kitchen.ketchup-view"),
+    )
+    .expect("sample");
+    for size in [egui::vec2(1600.0, 1000.0), egui::vec2(390.0, 844.0)] {
+        let mut app = ViewerApp::new(None).with_language(Language::ENGLISH);
+        app.open(bytes.as_slice()).expect("sample opens");
+        assert_eq!(app.scene, Some(0), "the sample opens on its scene");
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(size)
+            .build_state(|ctx, app: &mut ViewerApp| app.show(ctx), app);
+        harness.run();
+        let rect = harness.get_by_label("Model view").rect();
+        let aspect = rect.width() / rect.height();
+        let state = harness.state();
+        let [min, max] = state.model.as_ref().expect("model").bounds_mm;
+        let camera = state.camera.as_ref().expect("camera");
+        for bits in 0..8 {
+            let corner: [f32; 3] = std::array::from_fn(|i| {
+                let bound = if (bits >> i) & 1 == 0 { min[i] } else { max[i] };
+                bound as f32
+            });
+            let [x, y, _] = camera.project(corner, aspect);
+            assert!(
+                x.abs() <= 1.0 && y.abs() <= 1.0,
+                "{size:?}: corner {corner:?} at ({x}, {y}) is outside the view of aspect {aspect}"
+            );
+        }
     }
 }

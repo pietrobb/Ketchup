@@ -182,7 +182,7 @@ jobs:
         -p ketchup-analysis -p ketchup-assistant -p ketchup-dwg -p ketchup-geometry -p ketchup-skp
         -p ketchup-interaction -p ketchup-manufacturing -p ketchup-mcp -p ketchup-model -p ketchup-pdm
         -p ketchup-program -p ketchup-rejection -p ketchup-test-env -p ketchup-tolerance
-        -p ketchup-user-files -p ketchup-view-format -p ketchup-viewer-android
+        -p ketchup-user-files -p ketchup-view-format -p ketchup-viewer-android -p ketchup-viewer-ios
       # The MCP discovery directory lives in the per-user runtime directory.
       XDG_RUNTIME_DIR: /tmp/xdg-runtime
     steps:
@@ -231,20 +231,10 @@ jobs:
       - name: sheet PDFs pass veraPDF, also when signed
         if: ${{ !cancelled() && (runner.os == 'Linux') }}
         env:
-          VERAPDF_SHA256: 04415ef3f149526a3048b9889723e81320ddf013bd891bcc7f0f297f3eadcc23
           KETCHUP_VERAPDF: ${{ runner.temp }}/verapdf/verapdf
           KETCHUP_PYTHON: ${{ runner.temp }}/pdfsign/bin/python
         run: |
-          python3 -m venv "$RUNNER_TEMP/pdfsign"
-          "$KETCHUP_PYTHON" -m pip install --quiet --require-hashes -r tests/requirements-pdf-sign.txt
-          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/verapdf.zip" \
-            https://software.verapdf.org/releases/1.30/verapdf-greenfield-1.30.4-installer.zip
-          echo "$VERAPDF_SHA256  $RUNNER_TEMP/verapdf.zip" | sha256sum --check --strict
-          unzip -q "$RUNNER_TEMP/verapdf.zip" -d "$RUNNER_TEMP/verapdf-installer"
-          printf 'INSTALL_PATH=%s\nverapdf_validation=true\npdf_features=false\ndocumentation=false\nsample_plugins=false\n' \
-            "$RUNNER_TEMP/verapdf" > "$RUNNER_TEMP/verapdf.properties"
-          java -jar "$RUNNER_TEMP"/verapdf-installer/verapdf-greenfield-1.30.4/verapdf-izpack-installer-1.30.4.jar \
-            -options "$RUNNER_TEMP/verapdf.properties"
+          scripts/linux/install-pdf-checkers.sh
           cargo test --locked -p ketchup-model --features ketchup-model/saved-files --test integration \
             --no-fail-fast -- --ignored pdfa_validation::
       # The tests of writing the user's files under sudo run only as root (review
@@ -275,11 +265,32 @@ jobs:
       # Every released Kečup opens each file the tests saved in a format it reads and
       # refuses the others without opening their .recovery; the serde enums it knows
       # gain only reviewed variants (review 2026-10-29 proposal 5.4, MD-60; 2026-10-31 CI-80).
+      # A tag does not change, so the readers' builds are kept under its toolchain and
+      # Cargo.lock (idea #214: their build took a third of the step); kept even when a
+      # read fails.
+      - name: release tags and the key of their builds
+        if: ${{ !cancelled() && (runner.os == 'Linux') }}
+        id: releases
+        run: |
+          git fetch --no-tags --depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2 tag v0.6.3 tag v0.6.4
+          echo "key=$(python3 scripts/release_reads.py --cache-key)" >> "$GITHUB_OUTPUT"
+      - name: release builds from the cache
+        if: ${{ !cancelled() && steps.releases.outputs.key != '' }}
+        id: release-builds
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/release-*
+          key: release-builds-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.releases.outputs.key }}
+          restore-keys: release-builds-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-
       - name: released versions read the files written for them
         if: ${{ !cancelled() && (runner.os == 'Linux') }}
-        run: |
-          git fetch --no-tags --depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2
-          python3 scripts/release_reads.py --files "$RUNNER_TEMP/saved-files"
+        run: python3 scripts/release_reads.py --files "$RUNNER_TEMP/saved-files"
+      - name: release builds into the cache
+        if: ${{ !cancelled() && steps.releases.outputs.key != '' && steps.release-builds.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/release-*
+          key: ${{ steps.release-builds.outputs.cache-primary-key }}
       # Time budgets live only in ignored perf_* tests, checked in release
       # (review 2026-10-17 TST-3).
       - name: release timing budgets
@@ -424,11 +435,30 @@ jobs:
           cargo test --locked $env:CRATES.Split(' ') --features ketchup-model/saved-files --no-fail-fast -- `
             --skip instanced_rendering::real_ten_thousand_occurrence_product_uses_one_scheduled_mesh_one_bvh_and_one_wgpu_draw `
             --skip instanced_rendering::garden_studio_hardware_gpu_camera_frames
+      # The readers' builds are kept as in the job without OCCT (idea #214).
+      - name: release tags and the key of their builds
+        if: ${{ !cancelled() }}
+        id: releases
+        run: |
+          git fetch --no-tags --depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2 tag v0.6.3 tag v0.6.4
+          "key=$(python scripts/release_reads.py --cache-key)" >> $env:GITHUB_OUTPUT
+      - name: release builds from the cache
+        if: ${{ !cancelled() && steps.releases.outputs.key != '' }}
+        id: release-builds
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/release-*
+          key: release-builds-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.releases.outputs.key }}
+          restore-keys: release-builds-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-
       - name: released versions read the files the application tests wrote
         if: ${{ !cancelled() }}
-        run: |
-          git fetch --no-tags --depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2
-          python scripts/release_reads.py --files "$env:RUNNER_TEMP\saved-files"
+        run: python scripts/release_reads.py --files "$env:RUNNER_TEMP\saved-files"
+      - name: release builds into the cache
+        if: ${{ !cancelled() && steps.releases.outputs.key != '' && steps.release-builds.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/release-*
+          key: ${{ steps.release-builds.outputs.cache-primary-key }}
       # The Viewer's comment save has its own Windows code, which the Linux
       # Viewer job never compiles (review 2026-10-19).
       - name: atomic comment save on Windows
@@ -437,8 +467,9 @@ jobs:
         run: |
           cargo test --locked -p ketchup-viewer --lib -- --exact \
             app::tests::atomic_save::interrupted_save_keeps_the_earlier_file_and_leaves_no_partial_one \
+            app::tests::atomic_save::saved_comments_reopen_beside_their_package \
             | tee "$RUNNER_TEMP/atomic-save.log"
-          grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/atomic-save.log"
+          grep -q "test result: ok. 2 passed" "$RUNNER_TEMP/atomic-save.log"
       # The portable Viewer is built with crt-static, as build-installer.ps1
       # builds it, and needs no Visual C++ Redistributable (review 2026-10-31 VW-81).
       - name: the Viewer carries its C++ runtime
@@ -641,16 +672,47 @@ jobs:
           test -n "$test"
           sudo "$test" under_sudo_ | tee "$RUNNER_TEMP/as-root.txt"
           grep -q "test result: ok. 4 passed" "$RUNNER_TEMP/as-root.txt"
+      # The set the export writes, whole and per sheet, with a JPEG orthophoto, is
+      # PDF/A-2b as veraPDF reads it, also signed as a KEP is (permit WP-1.10); the
+      # sheet test of the job without OCCT draws by hand what this exports.
+      - name: the exported set passes veraPDF, also when signed
+        if: ${{ !cancelled() }}
+        env:
+          KETCHUP_VERAPDF: ${{ runner.temp }}/verapdf/verapdf
+          KETCHUP_PYTHON: ${{ runner.temp }}/pdfsign/bin/python
+        run: |
+          scripts/linux/install-pdf-checkers.sh
+          cargo test --locked $CRATES --features ketchup-model/saved-files --no-fail-fast -- --ignored pdfa_validation_
+      # The readers' builds are kept as in the job without OCCT (idea #214); a key of
+      # this job's own, as RUSTFLAGS here differ.
+      - name: release tags and the key of their builds
+        if: ${{ !cancelled() }}
+        id: releases
+        run: |
+          git fetch --no-tags --depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2 tag v0.6.3 tag v0.6.4
+          echo "key=$(python3 scripts/release_reads.py --cache-key)" >> "$GITHUB_OUTPUT"
+      - name: release builds from the cache
+        if: ${{ !cancelled() && steps.releases.outputs.key != '' }}
+        id: release-builds
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/release-*
+          key: release-builds-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.releases.outputs.key }}
+          restore-keys: release-builds-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-
       - name: released versions read the files the tests wrote
         if: ${{ !cancelled() }}
-        run: |
-          git fetch --no-tags --depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2
-          python3 scripts/release_reads.py --files "$RUNNER_TEMP/saved-files"
+        run: python3 scripts/release_reads.py --files "$RUNNER_TEMP/saved-files"
+      - name: release builds into the cache
+        if: ${{ !cancelled() && steps.releases.outputs.key != '' && steps.release-builds.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/release-*
+          key: ${{ steps.release-builds.outputs.cache-primary-key }}
 
   viewer-targets:
     name: clippy of the phone and browser Viewers
-    # Their code (JNI, file descriptors, fetch) is compiled only for its own
-    # target, so a host build never sees it. Checking needs no NDK.
+    # Their code (JNI, file descriptors, fetch, UIKit) is compiled only for its own
+    # target, so a host build never sees it. Checking needs no NDK and no Xcode.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -658,18 +720,22 @@ jobs:
         with:
           persist-credentials: false
       - name: targets
-        run: rustup target add aarch64-linux-android wasm32-unknown-unknown
+        run: rustup target add aarch64-linux-android wasm32-unknown-unknown aarch64-apple-ios-sim
       - name: clippy for Android
         run: cargo clippy --locked -p ketchup-viewer-android --target aarch64-linux-android --all-targets -- -D warnings
       - name: clippy for the browser
         if: ${{ !cancelled() }}
         run: cargo clippy --locked -p ketchup-viewer-web --target wasm32-unknown-unknown -- -D warnings
+      - name: clippy for the iPhone
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked -p ketchup-viewer-ios --target aarch64-apple-ios-sim -- -D warnings
       # Against the counts of each target (review 2026-11-09 R1109-TST-302).
-      - name: panics and stderr writes on Android and in the browser
+      - name: panics and stderr writes on Android, in the browser and on the iPhone
         if: ${{ !cancelled() }}
         run: |
           python3 scripts/check_clippy_panics.py --target aarch64-linux-android -p ketchup-viewer-android
           python3 scripts/check_clippy_panics.py --target wasm32-unknown-unknown -p ketchup-viewer-web
+          python3 scripts/check_clippy_panics.py --target aarch64-apple-ios-sim -p ketchup-viewer-ios -p ketchup-viewer
       - name: the browser Viewer reads the browser's languages
         if: ${{ !cancelled() }}
         # sys-locale without its js feature returns no language in a browser.
@@ -686,6 +752,14 @@ jobs:
           persist-credentials: false
       - name: clippy
         run: cargo clippy --locked -p ketchup-viewer-macos -p ketchup-macos-open -p ketchup-viewer --all-targets -- -D warnings
+      # Run on a simulator by scripts/macos/test-viewer-ios-touch.sh; here only
+      # compiled, so the project and the Swift stay buildable.
+      - name: the iPhone touch tests compile
+        if: ${{ !cancelled() }}
+        run: >-
+          xcodebuild build-for-testing -project viewer/ios/uitest/ViewerTouchTests.xcodeproj
+          -scheme ViewerTouchTests -destination "generic/platform=iOS Simulator"
+          -derivedDataPath "$RUNNER_TEMP/touch-tests" -quiet
       # Against the macOS counts (review 2026-11-09 R1109-TST-302); ketchup-mcp has macOS
       # code too.
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -706,8 +780,9 @@ jobs:
         run: |
           cargo test --locked -p ketchup-viewer --lib -- --exact \
             app::tests::atomic_save::interrupted_save_keeps_the_earlier_file_and_leaves_no_partial_one \
+            app::tests::atomic_save::saved_comments_reopen_beside_their_package \
             | tee "$RUNNER_TEMP/atomic-save.log"
-          grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/atomic-save.log"
+          grep -q "test result: ok. 2 passed" "$RUNNER_TEMP/atomic-save.log"
 
   macos-app:
     name: the macOS app bundle and the live tests against it

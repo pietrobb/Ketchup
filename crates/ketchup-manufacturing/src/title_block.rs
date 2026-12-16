@@ -166,6 +166,10 @@ pub struct SheetSettings {
     /// roadmap WP-1.9), kept so that every export draws them alike.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub view_scales: Vec<crate::project_drawings::ViewScale>,
+    /// Whether the set ends with its drawing register (permit roadmap
+    /// WP-1.9), as ticked in the drawings window.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drawing_register: bool,
 }
 
 impl SheetSettings {
@@ -173,7 +177,7 @@ impl SheetSettings {
     /// missing and drop them at its next Save: Kečup 0.2.0 to 0.3.1 know only
     /// the format, the title block, the plan cut and the coarsest scale, 0.3.2
     /// no storeys, altitude, north or revisions either (review 2026-11-10
-    /// REL-404), and none a template's free fields, rooms, view places or view scales. A document keeping them is written so that every release
+    /// REL-404), and none a template's free fields, rooms, view places, view scales or drawing register. A document keeping them is written so that every release
     /// refuses it as newer. A new field must be added here.
     #[must_use]
     pub fn lost_by_released_readers(&self) -> bool {
@@ -193,6 +197,7 @@ impl SheetSettings {
             rooms,
             view_places,
             view_scales,
+            drawing_register,
         } = self;
         language.is_some()
             || zero_level_mm.is_some()
@@ -205,6 +210,7 @@ impl SheetSettings {
             || !rooms.is_empty()
             || !view_places.is_empty()
             || !view_scales.is_empty()
+            || *drawing_register
     }
 
     /// The title block template of the sheets: the kept one, else the
@@ -295,6 +301,8 @@ impl SheetFormat {
 /// The frame margins (ISO 5457): a 20 mm filing margin on the left, 10 mm elsewhere.
 pub const FRAME_LEFT_MM: f64 = 20.0;
 pub const FRAME_MM: f64 = 10.0;
+/// The title block with its stamp frame: at most as wide as the 190 mm front leaf of a
+/// sheet folded to A4 leaves inside the frame (DIN 824), and the band views keep clear of.
 pub const TITLE_BLOCK_MM: [f64; 2] = [180.0, 49.0];
 
 /// The drawing area inside the frame: min and max corner.
@@ -462,12 +470,13 @@ pub fn draw_frame_and_title_block(
         // Left empty for the stamp, as high as the block.
         let corner = [origin[0] - stamp.width_mm, origin[1]];
         page.rect(corner, [origin[0], bottom], Stroke::solid(0.5));
-        page.text(
-            [corner[0] + 1.2, corner[1] + 2.4],
-            &stamp.label,
-            LABEL_MM,
-            Anchor::Start,
-        );
+        // The caption in lines inside the frame, which the stamp may not be.
+        let lines = wrap(font, &stamp.label, LABEL_MM, stamp.width_mm - 2.4);
+        let mut baseline = corner[1] + 2.4;
+        for line in &lines {
+            page.text([corner[0] + 1.2, baseline], line, LABEL_MM, Anchor::Start);
+            baseline += LABEL_MM * 1.4;
+        }
     }
     let mut y = origin[1];
     for row in &template.rows {
@@ -593,8 +602,9 @@ mod tests {
         let free = BTreeMap::from([("parcel".to_owned(), "1234/5".to_owned())]);
         draw(&mut page, &TitleBlock::new(), &free).unwrap();
         let [_, [right, bottom]] = drawing_area(SheetFormat::A3);
-        let left = right - TITLE_BLOCK_MM[0];
-        // The parcel cell: the fourth row (under 7 + 7 + 8 mm), 40 mm wide.
+        // The block, right of its 45 mm stamp frame.
+        let left = right - TITLE_BLOCK_MM[0] + 45.0;
+        // The parcel cell: the fourth row (under 7 + 7 + 8 mm), 30 mm wide.
         let top = bottom - TITLE_BLOCK_MM[1] + 22.0;
         let inside =
             |[x, y]: [f64; 2], [x0, y0, x1, y1]: [f64; 4]| x >= x0 && x <= x1 && y >= y0 && y <= y1;
@@ -606,7 +616,7 @@ mod tests {
                 .map(|(_, at, _)| *at)
                 .unwrap_or_else(|| panic!("{wanted:?} is written: {texts:?}"))
         };
-        let cell = [left, top, left + 40.0, top + 7.0];
+        let cell = [left, top, left + 30.0, top + 7.0];
         assert!(inside(at("Parcela č."), cell));
         assert!(inside(at("1234/5"), cell));
         let stamp = [left - 45.0, bottom - TITLE_BLOCK_MM[1], left, bottom];
@@ -616,6 +626,37 @@ mod tests {
             .map(|(text, _, _)| text.as_str())
             .collect::<Vec<_>>();
         assert_eq!(in_stamp, ["Pečiatka a podpis autorizovanej osoby"]);
+    }
+
+    /// A stamp caption longer than its frame is wide goes on in lines inside it,
+    /// not over the title block.
+    #[test]
+    fn a_long_stamp_caption_wraps_inside_its_frame() {
+        let mut page = a3();
+        let template = TitleBlockTemplate::standard(SheetLanguage::English).unwrap();
+        let labels = BTreeMap::new();
+        let text = TitleBlockText {
+            labels: &labels,
+            values: &TitleBlock::new(),
+            free_values: &BTreeMap::new(),
+        };
+        draw_frame_and_title_block(&mut page, SheetFormat::A3, &template, text).unwrap();
+        let font = SheetFont::standard();
+        let [_, [right, bottom]] = drawing_area(SheetFormat::A3);
+        let [frame_left, frame_right] = [right - TITLE_BLOCK_MM[0], right - template.width_mm()];
+        let caption = value_lines(&page)
+            .into_iter()
+            .filter(|(_, at, _)| at[0] < frame_right && at[1] > bottom - TITLE_BLOCK_MM[1])
+            .collect::<Vec<_>>();
+        assert!(caption.len() > 1, "{caption:?}");
+        let joined = caption
+            .iter()
+            .map(|(text, _, _)| text.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(joined.join(" "), template.stamp.unwrap().label);
+        for (line, at, height) in &caption {
+            assert!(at[0] > frame_left && at[0] + font.width_mm(line, *height) < frame_right);
+        }
     }
 
     /// The logo fills its cell inside a margin, in the middle, its proportions
@@ -683,9 +724,9 @@ mod tests {
     /// The Project cell of an A3 sheet: its left, top, right and bottom edge.
     fn project_cell() -> [f64; 4] {
         let [_, [right, bottom]] = drawing_area(SheetFormat::A3);
-        let left = right - TITLE_BLOCK_MM[0];
+        let left = right - TITLE_BLOCK_MM[0] + 45.0;
         let top = bottom - TITLE_BLOCK_MM[1] + 14.0;
-        [left, top, left + 95.0, top + 8.0]
+        [left, top, left + 70.0, top + 8.0]
     }
 
     #[test]

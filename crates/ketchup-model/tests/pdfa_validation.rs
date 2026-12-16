@@ -210,3 +210,51 @@ fn a_set_signed_outside_kecup_is_checked_against_the_exported_set() {
         assert!(!accepted, "a set {case} is accepted:\n{printed}");
     }
 }
+
+/// A KEP signer making the long-term form (PAdES-B-LTA) appends validation data
+/// and a document timestamp after the signature, so the signature no longer covers
+/// the whole file. `--verify` accepts such a set, which is still PDF/A-2b; bytes
+/// appended after the timestamp, or a byte of the set changed, still fail.
+#[test]
+#[ignore = "needs veraPDF and pyHanko: set KETCHUP_VERAPDF and KETCHUP_PYTHON and run with --ignored"]
+fn a_set_signed_in_the_long_term_form_is_accepted_and_still_passes_verapdf() {
+    let exported = written_set("long-term");
+    let dir = exported.parent().unwrap().to_path_buf();
+    let signed = dir.join("long_term.pdf");
+    let (signed_ok, printed) = signature_check(&[Path::new("--long-term"), &exported, &signed]);
+    assert!(signed_ok, "long-term signing failed:\n{printed}");
+    let verify = Path::new("--verify");
+
+    let (accepted, printed) = signature_check(&[verify, &exported, &signed]);
+    assert!(
+        accepted,
+        "an untouched long-term signed set is rejected:\n{printed}"
+    );
+    assert!(printed.contains("modifications=LTA_UPDATES"), "{printed}");
+    assert!(
+        printed.contains("document timestamp: intact=True valid=True"),
+        "{printed}"
+    );
+    assert_verapdf_passes(&signed);
+
+    let bytes = std::fs::read(&signed).unwrap();
+    let appended = dir.join("long_term_appended.pdf");
+    let mut appended_bytes = bytes.clone();
+    appended_bytes.extend_from_slice(b"\n% added after the timestamp\n");
+    std::fs::write(&appended, &appended_bytes).unwrap();
+    let changed = dir.join("long_term_changed.pdf");
+    let mut changed_bytes = bytes;
+    let middle = std::fs::metadata(&exported).unwrap().len() as usize / 2;
+    changed_bytes[middle] ^= 0x01;
+    std::fs::write(&changed, &changed_bytes).unwrap();
+    for (case, path) in [
+        ("with bytes appended after the timestamp", &appended),
+        ("changed after signing", &changed),
+    ] {
+        let (accepted, printed) = signature_check(&[verify, &exported, path]);
+        assert!(
+            !accepted,
+            "a long-term signed set {case} is accepted:\n{printed}"
+        );
+    }
+}

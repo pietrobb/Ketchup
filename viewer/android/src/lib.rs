@@ -289,6 +289,19 @@ impl eframe::App for AndroidViewer {
                 self.app.report(error);
             }
         }
+        // Back with nothing open leaves as other apps do; the activity
+        // stays, so the next start shows the same model at once.
+        if self.app.take_leave_request() {
+            log::info!("Back: leaving to the background");
+            let left = files::with_activity(&self.android_app, |env, activity| {
+                use jni::{jni_sig, jni_str};
+                env.call_method(activity, jni_str!("leave"), jni_sig!("()V"), &[])
+                    .map(drop)
+            });
+            if let Err(error) = left {
+                log::error!("Leaving to the background failed: {error}");
+            }
+        }
         if let (Some(preferences), Some(path)) =
             (self.app.take_changed_preferences(), &self.settings)
             && let Err(error) = preferences.save(path)

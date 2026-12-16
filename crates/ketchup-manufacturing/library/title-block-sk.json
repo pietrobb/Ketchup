@@ -2,7 +2,7 @@
   "schema": "ketchup.title-block.v1",
   "name": "Rohová pečiatka SK (projekt stavby)",
   "sources": [
-    "STN EN ISO 7200: údajové polia popisového poľa, šírka 180 mm",
+    "STN EN ISO 7200: údajové polia popisového poľa, najviac 180 mm široké; popisové pole 135 mm a rámik na pečiatku 45 mm spolu 180 mm, aby po zložení na A4 podľa DIN 824 ležali na prednom liste",
     "Rozloženie a voľné polia (parcela, katastrálne územie, adresa stavebníka, rámik na pečiatku autorizovanej osoby) sú predvolba Kečupu pre dokumentáciu stavby, nie predpis normy"
   ],
   "free_fields": [
@@ -13,34 +13,34 @@
   "stamp": { "width_mm": 45, "label": "Pečiatka a podpis autorizovanej osoby" },
   "rows": [
     { "height_mm": 7, "cells": [
-      { "field": "office", "width_mm": 95 },
-      { "field": "designer", "width_mm": 85 }
+      { "field": "office", "width_mm": 70 },
+      { "field": "designer", "width_mm": 65 }
     ] },
     { "height_mm": 7, "cells": [
-      { "field": "author", "width_mm": 55 },
-      { "field": "checked_by", "width_mm": 40 },
-      { "field": "client", "width_mm": 85 }
+      { "field": "author", "width_mm": 40 },
+      { "field": "checked_by", "width_mm": 30 },
+      { "field": "client", "width_mm": 65 }
     ] },
     { "height_mm": 8, "cells": [
-      { "field": "project", "width_mm": 95, "text_mm": 3.0, "bold": true },
-      { "field": "location", "width_mm": 85 }
+      { "field": "project", "width_mm": 70, "text_mm": 3.0, "bold": true },
+      { "field": "location", "width_mm": 65 }
     ] },
     { "height_mm": 7, "cells": [
-      { "field": "parcel", "width_mm": 40 },
-      { "field": "cadastral_area", "width_mm": 55 },
-      { "field": "client_address", "width_mm": 85 }
+      { "field": "parcel", "width_mm": 30 },
+      { "field": "cadastral_area", "width_mm": 40 },
+      { "field": "client_address", "width_mm": 65 }
     ] },
     { "height_mm": 12, "cells": [
-      { "field": "drawing", "width_mm": 135, "text_mm": 4.5, "bold": true },
-      { "field": "drawing_number", "width_mm": 45, "text_mm": 4.5, "bold": true }
+      { "field": "drawing", "width_mm": 100, "text_mm": 4.5, "bold": true },
+      { "field": "drawing_number", "width_mm": 35, "text_mm": 4.5, "bold": true }
     ] },
     { "height_mm": 8, "cells": [
-      { "field": "stage", "width_mm": 30 },
-      { "field": "date", "width_mm": 35 },
-      { "field": "scale", "width_mm": 30, "text_mm": 3.0, "bold": true },
-      { "field": "format", "width_mm": 20 },
-      { "field": "sheet", "width_mm": 20 },
-      { "field": "job_number", "width_mm": 45 }
+      { "field": "stage", "width_mm": 22 },
+      { "field": "date", "width_mm": 25 },
+      { "field": "scale", "width_mm": 22, "text_mm": 3.0, "bold": true },
+      { "field": "format", "width_mm": 14 },
+      { "field": "sheet", "width_mm": 14 },
+      { "field": "job_number", "width_mm": 38 }
     ] }
   ]
 }

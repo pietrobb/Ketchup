@@ -255,7 +255,7 @@ impl ReadPattern {
             .collect()
     }
 
-    fn is_valid(&self) -> bool {
+    pub(crate) fn is_valid(&self) -> bool {
         let finite = |values: &[f64]| values.iter().all(|value| value.is_finite());
         self.scale.is_finite()
             && self.scale > 0.0

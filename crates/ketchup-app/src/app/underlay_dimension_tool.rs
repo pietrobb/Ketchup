@@ -83,7 +83,10 @@ impl KetchupApp {
             return;
         }
         let plane_z = self.gesture.underlay_dimension.first().map_or(0.0, |p| p.z);
-        if let Some(point) = self.viewport_point_at_screen(pointer, rect, plane_z) {
+        if let Some(point) = self
+            .model_dimension_point_at_screen(pointer, rect)
+            .or_else(|| self.viewport_point_at_screen(pointer, rect, plane_z))
+        {
             self.click_underlay_dimension(point);
         }
     }
@@ -126,6 +129,11 @@ impl KetchupApp {
             self.digest = self
                 .catalog
                 .text("digest-underlay-dimension-none-to-continue");
+            return;
+        }
+        // On the model it draws no drawing, which would cost a program its model.
+        if self.dimensions_the_model() {
+            self.status_key = "status-underlay-dimension-first";
             return;
         }
         if self.underlay_draw_target().is_none() && !self.start_underlay_draw() {
@@ -186,6 +194,9 @@ impl KetchupApp {
                 "status-underlay-dimension-line"
             };
             return false;
+        }
+        if self.dimensions_the_model() {
+            return self.draw_model_dimension(point);
         }
         let Some((target, dimension)) = self.underlay_dimension_through(point) else {
             self.digest = self.catalog.text("digest-underlay-dimension-points-apart");
@@ -328,6 +339,12 @@ impl KetchupApp {
             let Some(cursor) = self.viewport_point_at_screen(pointer, rect, first.z) else {
                 return;
             };
+            if self.dimensions_the_model() {
+                if !self.paint_model_dimension_preview(&painter, rect, cursor) {
+                    painter.line_segment([self.project(*first, rect), pointer], stroke);
+                }
+                return;
+            }
             let next = self.underlay_dimension_through(cursor);
             if next.is_none() {
                 painter.line_segment([self.project(*first, rect), pointer], stroke);

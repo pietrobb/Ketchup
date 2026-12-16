@@ -40,12 +40,15 @@ from happening:
    REL-404). This runs with the variants.
 
 `--tag vX` checks one release instead of all. Needs the tags (`git fetch --no-tags
---depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2` in a shallow clone). The old crates and their
-build go to `<target>/release-<version>`; `--variants-only` skips the build.
+--depth=1 origin tag v0.2.0 tag v0.3.0 tag v0.3.1 tag v0.3.2 tag v0.3.3 tag v0.4.0 tag v0.5.0 tag v0.6.0 tag v0.6.1 tag v0.6.2 tag v0.6.3 tag v0.6.4` in a shallow clone). The old crates and their
+build go to `<target>/release-<version>`; `--variants-only` skips the build. The releases
+read at once, as many as there are processors, and each reports in the order of `RELEASES`.
+`--cache-key` prints the key under which CI keeps those builds.
 """
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import re
@@ -54,6 +57,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,10 +65,13 @@ ROOT = Path(__file__).resolve().parents[1]
 # Not v0.1.0: it takes every newer format and a document with a program for damage,
 # so no file Save writes can be kept safe from it; the README warns against it
 # (review 2026-11-01 DOC-100: 46 of 148 saved files opened its `.recovery`).
-RELEASES = ("v0.2.0", "v0.3.0", "v0.3.1", "v0.3.2", "v0.3.3", "v0.4.0", "v0.5.0", "v0.6.0", "v0.6.1", "v0.6.2")
+RELEASES = ("v0.2.0", "v0.3.0", "v0.3.1", "v0.3.2", "v0.3.3", "v0.4.0", "v0.5.0", "v0.6.0", "v0.6.1", "v0.6.2", "v0.6.3", "v0.6.4")
 SAVED_CRATES = ("crates/ketchup-model", "crates/ketchup-geometry", "crates/ketchup-tolerance")
 # `ketchup-test-env` is a dev-dependency of the model: the workspace needs its manifest.
 OLD_CRATES = (*SAVED_CRATES, "crates/ketchup-test-env")
+# A release's reader is built once and kept by CI (idea #214): without incremental data
+# and debug information its build is a fraction of the size and builds faster.
+BUILD_ENV = {"CARGO_INCREMENTAL": "0", "CARGO_PROFILE_DEV_DEBUG": "0"}
 
 # Variants added since a release to its enums, each checked to keep a document using it
 # out of the formats that release reads.
@@ -169,6 +176,8 @@ REVIEWED = {
     "v0.6.0": {},
     "v0.6.1": {},
     "v0.6.2": {},
+    "v0.6.3": {},
+    "v0.6.4": {},
 }
 
 # Structs kept as JSON in container extensions and read without `deny_unknown_fields`: a
@@ -414,6 +423,19 @@ def old_workspace(tag: str, target: Path) -> Path:
     return source
 
 
+def cache_key(tags) -> str:
+    """The key of the releases' builds: each tag with the toolchain and the Cargo.lock it
+    builds with, the reader's source and BUILD_ENV. A tag does not change, so a build kept
+    under the key is the one a fresh build would make (idea #214)."""
+    parts = [
+        f"{tag} {git('rev-parse', f'{tag}:rust-toolchain.toml').strip()} {git('rev-parse', f'{tag}:Cargo.lock').strip()}"
+        for tag in tags
+    ]
+    parts.append(hashlib.sha256((ROOT / "scripts" / "release_reader.rs").read_bytes()).hexdigest())
+    parts.append(repr(sorted(BUILD_ENV.items())))
+    return hashlib.sha256("\n".join(parts).encode("utf-8")).hexdigest()
+
+
 def write_files(directory: Path) -> int:
     """Keeps every file the model tests save in `directory`. A failing test does not stop the
     reads: the files the others saved are still read (review 2026-11-01 TST-44)."""
@@ -429,31 +451,46 @@ def write_files(directory: Path) -> int:
     return result.returncode
 
 
-def read_files(tag: str, source: Path, files: Path, resaved: Path) -> int:
+def captured(command: list, **kwargs) -> tuple[int, str]:
+    """`command`'s exit code and what it wrote, stderr included."""
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False, **kwargs)
+    return result.returncode, (getattr(result, "stdout", None) or b"").decode("utf-8", "replace")
+
+
+def read_files(tag: str, target: Path, files: Path, resaved: Path) -> tuple[int, str]:
     """The release opens every file and saves again each it opens to `resaved`; HEAD then
     finds in each the document of the original (review 2026-11-04 REL-143: a struct field
-    the release does not know is dropped by that save, and opening alone passes)."""
+    the release does not know is dropped by that save, and opening alone passes). Returns
+    the exit code and the report, as the releases read at once (idea #214: one after
+    another they took 22 to 34 minutes of the ubuntu job). Each release builds in a target
+    of its own, so no other build replaces its reader before it runs."""
+    source = old_workspace(tag, target)
     env = {key: value for key, value in os.environ.items() if key != "CARGO_TARGET_DIR"}
-    print(f"Kečup {version(tag)} opens the saved files:", flush=True)
+    env.update(BUILD_ENV)
+    report = [f"Kečup {version(tag)} opens the saved files:\n"]
     resaved.mkdir()
-    opened = subprocess.run(
+    opened, output = captured(
         ["cargo", "run", "-q", "-p", "release-reader", "--target-dir", str(source / "target"),
          "--", files, *what_it_reads(tag), resaved],
-        cwd=source, env=env, check=False,
+        cwd=source, env=env,
     )
-    print(f"HEAD opens what Kečup {version(tag)} saved again:", flush=True)
-    kept = subprocess.run(
+    report += [output, f"HEAD opens what Kečup {version(tag)} saved again:\n"]
+    kept, output = captured(
         ["cargo", "run", "--locked", "-q", "-p", "ketchup-model", "--example", "resaved",
          "--", files, resaved, f"Kečup {version(tag)}"],
-        cwd=ROOT, check=False,
+        cwd=ROOT,
     )
-    return opened.returncode or kept.returncode
+    report.append(output)
+    return opened or kept, "".join(report)
 
 
 def main(arguments: list[str]) -> int:
     # A Windows console (CI's included) writes cp1252, which has no "č" in "Kečup".
     sys.stdout.reconfigure(encoding="utf-8")
     tags = [arguments[arguments.index("--tag") + 1]] if "--tag" in arguments else list(RELEASES)
+    if "--cache-key" in arguments:
+        print(cache_key(tags))
+        return 0
     failed = False
     for tag in tags:
         problems = variant_problems(
@@ -476,10 +513,16 @@ def main(arguments: list[str]) -> int:
             files = Path(written)
             written_by_tests = write_files(files)
         resaved = [Path(written) / f"resaved-{version(tag)}" for tag in tags]
-        results = [
-            read_files(tag, old_workspace(tag, target), files, directory)
-            for tag, directory in zip(tags, resaved)
-        ]
+        results = []
+        with ThreadPoolExecutor(max_workers=min(len(tags), os.cpu_count() or 1)) as pool:
+            reads = [
+                pool.submit(read_files, tag, target, files, directory)
+                for tag, directory in zip(tags, resaved)
+            ]
+            for read in reads:
+                code, report = read.result()
+                print(report, end="", flush=True)
+                results.append(code)
         results.append(written_by_tests)
         # A file Save could not keep leaves a `.lost` mark naming why; the readers open only
         # `.ketchup` files, so without this the file is missing from the reads unseen

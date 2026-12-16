@@ -47,6 +47,23 @@ public class ViewerActivity extends NativeActivity {
         received(intent);
     }
 
+    /**
+     * Back never finishes the activity: the native loop outlives a finished
+     * NativeActivity, so the next start would hang. Native code takes Back
+     * as a key and calls {@link #leave} when it has nothing to close; this
+     * runs only if the key reached no one.
+     */
+    @Override
+    @SuppressWarnings("deprecation") // OnBackInvokedCallback needs API 33.
+    public void onBackPressed() {
+        moveTaskToBack(true);
+    }
+
+    /** Sends the Viewer to the background, as Back leaves an app. */
+    public void leave() {
+        runOnUiThread(() -> moveTaskToBack(true));
+    }
+
     @SuppressWarnings("deprecation") // getParcelableExtra(String, Class) needs API 33.
     private void received(Intent intent) {
         Uri uri = null;

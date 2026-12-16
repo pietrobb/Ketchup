@@ -38,7 +38,7 @@ fn cut_solids(set: &DrawingSet, view: ProjectView) -> usize {
 }
 
 /// Adds a visible 1000 x 200 x 2500 mm box named `name` at `x_mm`.
-fn add_box(app: &mut KetchupApp, id: u64, name: &str, x_mm: f64) {
+pub(super) fn add_box(app: &mut KetchupApp, id: u64, name: &str, x_mm: f64) {
     app.document
         .apply_batch(&crate::app::drawing::create_box_batch(
             DefinitionId(id),
@@ -1856,6 +1856,35 @@ fn a_slovak_set_draws_a_detail_of_its_section_at_its_own_scale() {
     );
 }
 
+/// Permit WP-1.9: the drawings window ticks the drawing register on; the
+/// document keeps it, so the set the window exports or previews ends with it
+/// until it is ticked off.
+#[test]
+fn the_drawings_window_ticks_the_drawing_register_on_and_off() {
+    use egui_kittest::kittest::Queryable;
+    use ketchup_manufacturing::project_drawings::SheetKind;
+    let mut app = KetchupApp::new();
+    add_box(&mut app, 901, "Wall", 0.0);
+    crate::drawn_shape::tests::evaluate_exact(&mut app);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1600.0, 1200.0))
+        .build_state(|context, app: &mut KetchupApp| app.ui(context), app);
+    harness.state_mut().open_project_drawings_window();
+    harness.run();
+    let label = harness.state().catalog.text("drawings-register");
+    let last_kind =
+        |app: &mut KetchupApp| app.project_drawings().unwrap().sheets.last().unwrap().kind;
+    assert_ne!(last_kind(harness.state_mut()), SheetKind::Register);
+    harness.get_by_label(&label).click_accesskit();
+    harness.run();
+    assert!(harness.state().sheet_settings().drawing_register);
+    assert_eq!(last_kind(harness.state_mut()), SheetKind::Register);
+    harness.get_by_label(&label).click_accesskit();
+    harness.run();
+    assert!(!harness.state().sheet_settings().drawing_register);
+    assert_ne!(last_kind(harness.state_mut()), SheetKind::Register);
+}
+
 /// Review 2026-10-19 P3: the open window read the document's sheet settings
 /// in every frame and wrote its own fields back whenever they differed, so
 /// settings the AI wrote, or those of a document opened meanwhile, were
@@ -3116,4 +3145,94 @@ fn large_house_the_tiny_house_rooms_are_labelled_and_tabled() {
         written.contains(&area(table.area_m2).as_str()),
         "{written:?}"
     );
+}
+
+/// Asserts veraPDF (`ketchup_test_env::verapdf`) reads the file at `path` as PDF/A-2b.
+fn assert_verapdf_passes(path: &std::path::Path) {
+    let verapdf = ketchup_test_env::verapdf()
+        .expect("KETCHUP_VERAPDF names the veraPDF launcher (verapdf or verapdf.bat)");
+    let mut command = if cfg!(windows) {
+        let mut command = std::process::Command::new("cmd");
+        command.arg("/C").arg(&verapdf);
+        command
+    } else {
+        std::process::Command::new(&verapdf)
+    };
+    let output = command
+        .args(["--flavour", "2b", "--format", "text"])
+        .arg(path)
+        .output()
+        .expect("veraPDF runs");
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        report.lines().any(|line| line.starts_with("PASS ")),
+        "veraPDF does not pass {}:\n{report}\n{}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Permit WP-1.10 on what the user hands in: the set the export writes, through the
+/// same render as the drawings window, as one PDF and as a PDF per sheet, with the
+/// orthophoto printed as a JPEG, Slovak captions and the drawing register. Every file
+/// is PDF/A-2b as veraPDF reads it, and still is once signed as a KEP is added (an
+/// incremental update, by `scripts/pdf_signature_check.py`), the signature whole.
+#[test]
+#[ignore = "needs veraPDF and pyHanko: set KETCHUP_VERAPDF and KETCHUP_PYTHON and run with --ignored"]
+fn pdfa_validation_the_exported_set_whole_and_per_sheet_passes_verapdf_also_signed() {
+    use crate::app::project_drawings::{SetFileFormat, SheetRequest};
+    let (mut app, directory) = house_on_a_parcel_with_an_orthophoto();
+    let mut settings = app.sheet_settings();
+    settings.language = Some(SheetLanguage::Slovak);
+    app.store_sheet_settings(settings);
+    let cancelled = std::sync::atomic::AtomicBool::new(false);
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/pdf_signature_check.py");
+    for (format, stem) in [
+        (SetFileFormat::Pdf, "set"),
+        (SetFileFormat::SheetPdfs, "sheet"),
+    ] {
+        let (set, files) = app
+            .project_drawings_job_for(SheetRequest {
+                register: true,
+                ..Default::default()
+            })
+            .unwrap()
+            .render(format, &cancelled)
+            .unwrap();
+        assert_eq!(
+            files.len(),
+            if format == SetFileFormat::Pdf {
+                1
+            } else {
+                set.sheets.len()
+            }
+        );
+        assert!(
+            files
+                .iter()
+                .any(|bytes| bytes.windows(10).any(|window| window == b"/DCTDecode")),
+            "{stem}: the orthophoto is printed as a JPEG"
+        );
+        for (index, bytes) in files.iter().enumerate() {
+            let unsigned = directory.path().join(format!("{stem}_{index}.pdf"));
+            let signed = directory.path().join(format!("{stem}_{index}_signed.pdf"));
+            std::fs::write(&unsigned, bytes).unwrap();
+            assert_verapdf_passes(&unsigned);
+            let output = std::process::Command::new(ketchup_test_env::python())
+                .arg(&script)
+                .arg(&unsigned)
+                .arg(&signed)
+                .output()
+                .expect("Python runs the signing check");
+            assert!(
+                output.status.success(),
+                "the signature of {} does not hold:\n{}\n{}",
+                signed.display(),
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_verapdf_passes(&signed);
+        }
+    }
 }

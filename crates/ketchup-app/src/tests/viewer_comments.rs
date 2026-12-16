@@ -306,6 +306,78 @@ fn a_part_out_of_reach_keeps_an_open_import_review() {
     assert_eq!(open(&app), Some(false), "the review is still current");
 }
 
+/// Every released Viewer and Kečup refuses a field it does not know, so a
+/// package or comments file written now must keep the cameras of 0.6.4: each
+/// `camera` in them reads with the 0.6.4 definition, copied here as released.
+#[test]
+fn exported_scenes_and_comments_keep_the_cameras_of_0_6_4() {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[expect(dead_code, reason = "only whether it reads matters")]
+    struct Camera {
+        eye_mm: [f64; 3],
+        target_mm: [f64; 3],
+        up: [f64; 3],
+        projection: Projection,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+    #[expect(dead_code, reason = "only whether it reads matters")]
+    enum Projection {
+        Orthographic {
+            short_span_mm: f64,
+        },
+        Perspective {
+            short_fov_radians: f64,
+            lens_shift_short: [f64; 2],
+        },
+    }
+    fn cameras(value: &serde_json::Value, found: &mut Vec<serde_json::Value>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, value) in map {
+                    if key == "camera" {
+                        found.push(value.clone());
+                    } else {
+                        cameras(value, found);
+                    }
+                }
+            }
+            serde_json::Value::Array(items) => items.iter().for_each(|v| cameras(v, found)),
+            _ => {}
+        }
+    }
+    let mut app = KetchupApp::new();
+    let rect = Rect::from_min_size(Pos2::ZERO, VIEWPORT);
+    app.camera.viewport_rect = Some(rect);
+    app.camera.projection_mode = ProjectionMode::Parallel;
+    let parallel = app.save_view("Parallel").unwrap();
+    app.camera.projection_mode = ProjectionMode::Perspective;
+    app.camera.pan = Vec2::new(40.0, -20.0);
+    let perspective = app.save_view("Perspective").unwrap();
+    install_initial_graph_result(&mut app);
+    let package = app
+        .current_model_viewer_export(&[parallel, perspective], rect)
+        .unwrap()
+        .package;
+    let mut found = Vec::new();
+    cameras(
+        &serde_json::to_value(&package.manifest).unwrap(),
+        &mut found,
+    );
+    assert_eq!(found.len(), 2, "both scenes");
+    cameras(
+        &serde_json::to_value(comments_on(&package)).unwrap(),
+        &mut found,
+    );
+    assert_eq!(found.len(), 3, "and the comment");
+    for camera in found {
+        if let Err(error) = serde_json::from_value::<Camera>(camera.clone()) {
+            panic!("Kečup and Viewer 0.6.4 refuse {camera}: {error}");
+        }
+    }
+}
+
 #[test]
 fn deleted_commented_part_is_marked_and_never_selected() {
     let directory = tempfile::tempdir().unwrap();

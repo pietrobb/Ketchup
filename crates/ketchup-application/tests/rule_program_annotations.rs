@@ -108,6 +108,59 @@ fn annotations_reach_the_document_follow_their_tag_and_are_no_parts() {
     assert_eq!(session.snapshot().annotations().len(), 11);
 }
 
+/// CENTAURY 16438: a dimension drawn by hand in the model a program drives keeps the
+/// program, and the program applied again, with other sizes, keeps the dimension
+/// while it sets its own annotations anew.
+#[test]
+fn a_dimension_drawn_by_hand_keeps_the_program_and_outlives_its_next_apply() {
+    use ketchup_model::annotation::Annotation;
+    let mut session = DocumentSession::default();
+    apply(&mut session, &format!("{PARTS}{PLAN}"));
+    let mut annotations = session.snapshot().annotations().to_vec();
+    let by_hand = Annotation {
+        name: "Kóta 1".to_owned(),
+        tags: Default::default(),
+        mark: AnnotationMark::Dimension {
+            from_mm: [-150.0, -150.0, 25.0],
+            to_mm: [150.0, -150.0, 25.0],
+            offset_mm: 200.0,
+            height_mm: 2.5,
+        },
+    };
+    annotations.push(by_hand.clone());
+    let proposal = session
+        .plan_commands(CommandBatch::new(vec![CanonicalCommand::SetAnnotations {
+            annotations,
+        }]))
+        .unwrap();
+    session.apply_proposal(&proposal).unwrap();
+    assert!(
+        session.rule_program().is_some(),
+        "a dimension keeps the program"
+    );
+
+    apply(
+        &mut session,
+        &format!(
+            "{}{PLAN}",
+            PARTS.replace("(300, 300, 20)", "(400, 300, 20)")
+        ),
+    );
+    assert!(session.rule_program().is_some());
+    let snapshot = session.snapshot();
+    let annotations = snapshot.annotations();
+    assert_eq!(
+        annotations.len(),
+        12,
+        "the program's 11 and the one by hand"
+    );
+    assert_eq!(annotations.last(), Some(&by_hand));
+
+    // Without its own annotations the program lets them go, not the one by hand.
+    apply(&mut session, PARTS);
+    assert_eq!(session.snapshot().annotations(), [by_hand]);
+}
+
 #[test]
 fn an_annotation_that_cannot_be_drawn_names_its_line() {
     let mut session = DocumentSession::default();

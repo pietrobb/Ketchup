@@ -521,6 +521,7 @@ fn view_summaries(
         .map(|((view, title), (placed, placing))| ViewSummary {
             place: Some(ViewPlacing {
                 at_mm: placing.at_mm.map(|value| (value * 10.0).round() / 10.0),
+                size_mm: placing.size_mm.map(|value| (value * 10.0).round() / 10.0),
                 ..*placing
             }),
             view: view.view,

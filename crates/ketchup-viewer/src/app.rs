@@ -89,6 +89,8 @@ pub struct ViewerApp {
     host_files: Option<Vec<FileRequest>>,
     /// The host can share the comments file with other apps.
     host_sharing: bool,
+    /// Where the share button was last tapped.
+    share_anchor: Option<egui::Rect>,
     /// The host is still downloading the shared model.
     loading: bool,
     /// The host keeps earlier content the customer can save elsewhere.
@@ -99,6 +101,8 @@ pub struct ViewerApp {
     /// are unsaved: kept untouched until the customer, warned (`true`),
     /// opens another package anyway.
     unopened_session: Option<bool>,
+    /// Back found nothing to close; the host sends the app to the background.
+    leave: bool,
 }
 
 /// An open the host started and finishes later, as the download of a shared
@@ -133,10 +137,12 @@ impl ViewerApp {
             target: None,
             host_files: None,
             host_sharing: false,
+            share_anchor: None,
             loading: false,
             kept: false,
             shown: 0,
             unopened_session: None,
+            leave: false,
         }
     }
 
@@ -194,6 +200,12 @@ impl ViewerApp {
     pub fn with_host_sharing(mut self) -> Self {
         self.host_sharing = true;
         self.with_host_files()
+    }
+
+    /// Where the share button last tapped is, in egui points: the iPad's
+    /// share sheet is a popover that must point at it.
+    pub fn share_anchor(&self) -> Option<egui::Rect> {
+        self.share_anchor
     }
 
     /// File actions the customer asked for since the last call.
@@ -420,12 +432,48 @@ impl ViewerApp {
         }
     }
 
+    /// Back found nothing to close: the host sends the app to the background.
+    pub fn take_leave_request(&mut self) -> bool {
+        std::mem::take(&mut self.leave)
+    }
+
+    /// The phone's Back: closes the innermost thing open — a menu, an arrow
+    /// being placed, Measure, a comment draft with nothing written — and
+    /// says whether it closed one. A draft with writing stays open: leaving
+    /// keeps it, the session saves it.
+    fn back(&mut self, ctx: &egui::Context) -> bool {
+        if egui::Popup::is_any_open(ctx) {
+            egui::Popup::close_all(ctx);
+            return true;
+        }
+        let review = self.review.as_mut();
+        if let Some(draft) = review.and_then(|review| review.draft.as_mut())
+            && draft.placing.take().is_some()
+        {
+            return true;
+        }
+        if self.measure.take().is_some() {
+            return true;
+        }
+        if let Some(review) = &mut self.review
+            && review.draft.is_some()
+            && !review.draft_changed()
+        {
+            review.draft = None;
+            return true;
+        }
+        false
+    }
+
     /// Toolbar with scenes on top, part information at the side (bottom on
     /// narrow phone screens) and the 3D view in the middle.
     pub fn show(&mut self, ctx: &egui::Context) {
         let narrow = ctx.screen_rect().width() < NARROW_WIDTH;
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.measure = None;
+        }
+        if ctx.input(|input| input.key_pressed(egui::Key::BrowserBack)) && !self.back(ctx) {
+            self.leave = true;
         }
         egui::TopBottomPanel::top("viewer_toolbar").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -483,6 +531,10 @@ impl ViewerApp {
                     "viewer-error"
                 };
                 ui.colored_label(egui::Color32::LIGHT_RED, self.t(headline));
+                if let Some(problem) = package_problem(error) {
+                    ui.label(self.t(problem));
+                    ui.label(self.t("viewer-package-ask"));
+                }
                 // Display ends with the hint; it gets a line of its own instead.
                 let technical = match error.target_name() {
                     "" => format!("{}: {}", error.code(), error.reason_text()),
@@ -503,19 +555,34 @@ impl ViewerApp {
             }
         });
         if narrow {
-            // A fixed share of the screen: a scroll area left to size itself
-            // shrinks the strip below the model to two lines, too little to
-            // write a comment.
-            let height = (ctx.screen_rect().height() * 0.35).clamp(160.0, 360.0);
-            egui::TopBottomPanel::bottom("viewer_info_mobile")
+            // As tall as its content was last frame, up to a share of the
+            // screen: a scroll area left to size itself shrinks the strip
+            // below the model to two lines, too little to write a comment,
+            // and a fixed share leaves empty space under short content.
+            let most = (ctx.screen_rect().height() * 0.35).clamp(160.0, 360.0);
+            let needed_id = egui::Id::new("viewer_info_mobile_needed");
+            let needed = ctx.data(|data| data.get_temp::<f32>(needed_id));
+            let height = needed.map_or(most, |needed| needed.min(most));
+            let shown = egui::TopBottomPanel::bottom("viewer_info_mobile")
                 .exact_height(height)
                 .show(ctx, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        self.measure_info(ui);
-                        self.information(ui);
-                        self.comments(ui);
-                    })
-                });
+                    // The strip's own margins: what it is tall minus what it gives its content.
+                    let margins = height - ui.available_height();
+                    let content = egui::ScrollArea::vertical()
+                        .show(ui, |ui| {
+                            self.measure_info(ui);
+                            self.information(ui);
+                            self.comments(ui);
+                        })
+                        .content_size
+                        .y;
+                    content + margins
+                })
+                .inner;
+            if needed.is_none_or(|needed| (needed - shown).abs() > 0.5) {
+                ctx.data_mut(|data| data.insert_temp(needed_id, shown));
+                ctx.request_repaint();
+            }
         } else {
             // A fixed minimum width keeps the side from jumping wider when a comment starts.
             egui::SidePanel::right("viewer_info")
@@ -1070,6 +1137,25 @@ fn visibility(model: &Model, scene: Option<usize>) -> Vec<bool> {
         .iter()
         .map(|occurrence| hidden.as_ref().is_none_or(|h| !h.covers(&occurrence.path)))
         .collect()
+}
+
+/// What is wrong with a refused package, in words a customer understands;
+/// the technical line under it names the exact check. Comments that do not
+/// read and files not written are not the package's fault.
+fn package_problem(error: &Rejection) -> Option<&'static str> {
+    let target = error.target_name();
+    if error.code() != "viewer.package.invalid"
+        || target == "output"
+        || target.starts_with("comments")
+    {
+        return None;
+    }
+    Some(match target {
+        "header" | "payload" => "viewer-package-truncated",
+        "version" => "viewer-package-foreign",
+        "checksum" => "viewer-package-changed",
+        _ => "viewer-package-invalid",
+    })
 }
 
 fn file_error(path: &Path, error: std::io::Error) -> Rejection {

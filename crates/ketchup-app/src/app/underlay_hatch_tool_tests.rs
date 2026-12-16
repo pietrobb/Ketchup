@@ -466,11 +466,22 @@ fn hatch_count(app: &KetchupApp) -> usize {
 /// A DWG file holding `entities` on layer `walls`, read as the only thing of a new document,
 /// as Peťo opens his drawings.
 fn dwg_drawing_alone_with(entities: &str) -> KetchupApp {
+    dwg_drawing_alone_with_layers(&["walls"], entities)
+}
+
+/// [`dwg_drawing_alone_with`], its layer table naming `layers`.
+fn dwg_drawing_alone_with_layers(layers: &[&str], entities: &str) -> KetchupApp {
+    let table = (layers.iter())
+        .map(|layer| format!("0\nLAYER\n2\n{layer}\n70\n0\n62\n7\n6\nCONTINUOUS\n"))
+        .collect::<String>();
     let dxf = format!(
-        "{}{}{}{}{entities}{}",
+        "{}{}{table}{}{}{entities}{}",
         "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n",
-        "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n1\n",
-        "0\nLAYER\n2\nwalls\n70\n0\n62\n7\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+        format_args!(
+            "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n{}\n",
+            layers.len()
+        ),
+        "0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
         // A line from the origin, so the drawing lies where the plan of the other tests does.
         "0\nLINE\n8\nwalls\n10\n0\n20\n0\n11\n240\n21\n0\n",
         "0\nENDSEC\n0\nEOF\n",
@@ -594,4 +605,145 @@ fn a_hatch_click_while_the_areas_are_found_hatches_once_they_are() {
     let app = harness.state();
     assert_eq!(hatch_count(app), 1, "{}", app.digest);
     assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+}
+
+/// Whether every corner of `ring` lies within 5 mm of one of `corners` and the other way
+/// round: clicks land on pixels.
+fn ring_is(ring: &[[f64; 2]], corners: &[[f64; 2]]) -> bool {
+    let near = |a: &[f64; 2], b: &[f64; 2]| (a[0] - b[0]).abs() < 5.0 && (a[1] - b[1]).abs() < 5.0;
+    ring.iter().all(|p| corners.iter().any(|c| near(p, c)))
+        && corners.iter().all(|c| ring.iter().any(|p| near(p, c)))
+}
+
+/// Peťo #16428 k44487, bod 11: in his DWG he drew a rectangle with Obdĺžnik in the yard
+/// around the house and clicked inside it with Šrafa: the whole yard, 836 m², was hatched,
+/// not the rectangle. The yard's outline lies on a layer of its own, so the rectangle was
+/// taken for a fitting standing in it. Šrafa hatches the closed area clicked, as AutoCAD's
+/// pick point does: the rectangle.
+#[test]
+fn a_rectangle_drawn_inside_an_area_of_another_layer_is_hatched_itself() {
+    const YARD: &str = concat!(
+        "0\nLWPOLYLINE\n8\nyard\n90\n4\n70\n1\n",
+        "10\n-200\n20\n-300\n10\n1400\n20\n-300\n10\n1400\n20\n600\n10\n-200\n20\n600\n",
+    );
+    let app = dwg_drawing_alone_with_layers(&["walls", "yard"], &format!("{ROOM}{YARD}"));
+    let mut harness = shell_of(app);
+    wait_for_regions(&mut harness);
+    harness.state_mut().selection.clear();
+    harness.state_mut().dispatch_command(AppCommand::Rectangle);
+    click(&mut harness, Vec3::new(850.0, 50.0, 0.0));
+    click(&mut harness, Vec3::new(950.0, 150.0, 0.0));
+    settle(&mut harness);
+    let rectangle = [[850.0, 50.0], [950.0, 50.0], [950.0, 150.0], [850.0, 150.0]];
+    let outlines = drawn_outlines(&harness);
+    assert!(
+        outlines.len() == 1 && ring_is(&outlines[0], &rectangle),
+        "{outlines:?}"
+    );
+    take_up_hatch(&mut harness);
+
+    click(&mut harness, Vec3::new(900.0, 100.0, 0.0));
+    settle(&mut harness);
+    let hatches = drawn_hatches(&harness);
+    assert_eq!(hatches.len(), 1, "{}", harness.state().digest);
+    let rings = &hatches[0].1;
+    assert!(
+        rings.len() == 1 && ring_is(&rings[0], &rectangle),
+        "{rings:?}"
+    );
+}
+
+/// Peťo #16428 k44487: in `Kontrolný model.dwg` and `Srafy vzorkovník projekty.dwg` a
+/// rectangle was not drawn: "the drawing has no layer \"0\"". Every DXF and DWG drawing has
+/// layer 0; drawn on, it is added to the drawing, shown, in the same Undo step.
+#[test]
+fn drawing_on_layer_zero_of_a_drawing_without_it_adds_the_layer() {
+    let mut harness = shell_of(dwg_drawing_alone_with(ROOM));
+    let has_zero = |harness: &Harness<'_, KetchupApp>| {
+        let snapshot = harness.state().document.current();
+        let underlay = snapshot.underlays().next().unwrap();
+        (underlay.layers.iter().find(|layer| layer.name == "0"))
+            .is_some_and(|layer| snapshot.tag(layer.tag).is_some_and(|tag| tag.visible()))
+    };
+    assert!(!has_zero(&harness));
+    harness.state_mut().selection.clear();
+    harness.state_mut().dispatch_command(AppCommand::Rectangle);
+    let underlay = harness.state().underlay_draw_target().unwrap().underlay;
+    harness.state_mut().gesture.underlay_draw = Some(super::underlay_draw::UnderlayDrawTarget {
+        underlay,
+        layer: "0".to_owned(),
+    });
+    let undo = harness.state().undo_step_count();
+    click(&mut harness, Vec3::new(850.0, 50.0, 0.0));
+    click(&mut harness, Vec3::new(950.0, 150.0, 0.0));
+    settle(&mut harness);
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    assert!(has_zero(&harness));
+    let snapshot = harness.state().document.current();
+    let drawn = (snapshot.underlays().next().unwrap().edits.added.iter())
+        .filter(|added| matches!(added, AddedObject::Drawn { layer, .. } if layer == "0"))
+        .count();
+    assert_eq!(drawn, 1);
+    // Drawn where it shows: its lines are on the drawing's layer 0.
+    let app = harness.state();
+    let lines = app
+        .cached_underlay_lines(snapshot.underlays().next().unwrap())
+        .unwrap();
+    let zero = (snapshot.underlays().next().unwrap().layers.iter())
+        .position(|layer| layer.name == "0")
+        .unwrap();
+    assert!(lines.layers()[zero].points_mm().len() >= 4);
+
+    harness.state_mut().undo();
+    settle(&mut harness);
+    assert!(!has_zero(&harness));
+    assert!(drawn_outlines(&harness).is_empty());
+}
+
+/// Peťo #16428 k44487: his DWG has 208 363 straight pieces, more than one search for closed
+/// areas takes, so Šrafa hatched nothing anywhere in it. The areas are looked for around
+/// the click instead, in squares growing until the area found lies inside one: an area
+/// inside the square is the area the whole drawing has there.
+#[test]
+fn the_area_around_a_click_is_found_in_a_drawing_too_large_to_search_whole() {
+    let rooms = (0..6)
+        .flat_map(|i| (0..6).map(move |j| (f64::from(i) * 100.0, f64::from(j) * 100.0)))
+        .map(|(x, y)| {
+            format!(
+                "0\nLWPOLYLINE\n8\nwalls\n90\n4\n70\n1\n10\n{x}\n20\n{y}\n10\n{}\n20\n{y}\n10\n{}\n20\n{}\n10\n{x}\n20\n{}\n",
+                x + 100.0,
+                x + 100.0,
+                y + 100.0,
+                y + 100.0
+            )
+        })
+        .collect::<String>();
+    let app = dwg_drawing_alone_with(&rooms);
+    let snapshot = app.document.current();
+    let underlay = snapshot.underlays().next().unwrap();
+    let lines = app.cached_underlay_lines(underlay).unwrap();
+    let near = |point: [f64; 2], limit: usize| {
+        crate::live_bridge::underlay_regions::region_near(&snapshot, underlay, &lines, point, limit)
+    };
+    // 36 rooms of 4 pieces and the line from the origin, five times what one search takes;
+    // a square around the room clicked also crosses its eight neighbours: 24 pieces.
+    let room = near([250.0, 250.0], 30).unwrap().expect("the room clicked");
+    let local = |point: [f64; 2]| underlay.to_local(point);
+    let [low, high] = [local([200.0, 200.0]), local([300.0, 300.0])];
+    assert!(
+        (room.bounds[0][0] - low[0]).abs() < 1e-6
+            && (room.bounds[0][1] - low[1]).abs() < 1e-6
+            && (room.bounds[1][0] - high[0]).abs() < 1e-6
+            && (room.bounds[1][1] - high[1]).abs() < 1e-6,
+        "{room:?}"
+    );
+    assert!(room.holes.is_empty(), "{room:?}");
+    // Beside the drawing: no area.
+    assert!(near([5_000.0, 5_000.0], 1_000).unwrap().is_none());
+    // Fewer pieces than any room has: refused, and said how many there were.
+    assert!(matches!(
+        near([250.0, 250.0], 3),
+        Err(crate::live_bridge::underlay_regions::NearError::TooManyLines { .. })
+    ));
 }

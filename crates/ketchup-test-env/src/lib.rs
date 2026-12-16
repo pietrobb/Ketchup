@@ -21,6 +21,14 @@ pub const UPDATE_GOLDEN: &str = "KETCHUP_UPDATE_GOLDEN";
 pub const REPORT_DIR: &str = "KETCHUP_TEST_REPORT_DIR";
 /// The launcher of veraPDF, the PDF/A validator (`verapdf` or `verapdf.bat`).
 pub const VERAPDF: &str = "KETCHUP_VERAPDF";
+/// A document outside the repository that an ignored test regenerates a
+/// stored sample from.
+pub const SOURCE_DOCUMENT: &str = "KETCHUP_TEST_SOURCE_DOCUMENT";
+
+/// The configured source document, for tests that must not run without one.
+pub fn source_document() -> Option<PathBuf> {
+    std::env::var_os(SOURCE_DOCUMENT).map(PathBuf::from)
+}
 
 /// The configured veraPDF launcher, for tests that must not run without one.
 pub fn verapdf() -> Option<OsString> {

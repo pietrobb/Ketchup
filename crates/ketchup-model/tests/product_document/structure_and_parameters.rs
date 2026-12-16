@@ -2724,7 +2724,8 @@ fn saved_views_persist_follow_tag_deletion_and_keep_the_program() {
             id: WALLS,
         }]))
         .unwrap();
-    assert!(document.current_rule_program().is_none());
+    // No part carries it: a layer going is no change to what the program makes.
+    assert!(document.current_rule_program().is_some());
     assert!(
         document
             .current()
@@ -2742,6 +2743,68 @@ fn saved_views_persist_follow_tag_deletion_and_keep_the_program() {
     assert_eq!(document.current().saved_views().count(), 0);
     document.undo().unwrap();
     assert!(document.current().saved_view(VIEW).is_some());
+}
+
+/// CENTAURY 16438: the first dimension in a program's kitchen added an empty drawing,
+/// whose own tags detached the program. A drawing coming or going, with its layers'
+/// tags, keeps the program; deleting a tag a part carries still detaches it.
+#[test]
+fn adding_and_removing_a_drawing_keeps_the_program() {
+    use ketchup_model::underlay::{plan_underlay, plan_underlay_removal};
+    const CARRIED: TagId = TagId(80);
+    let mut document = seed_product_document();
+    document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::CreateTag {
+                id: CARRIED,
+                name: "carcass".to_owned(),
+                visible: true,
+            },
+            CanonicalCommand::SetOccurrenceTags {
+                id: FIRST,
+                tags: [CARRIED].into(),
+            },
+        ]))
+        .unwrap();
+    document
+        .bind_rule_program(RuleProgramSource {
+            variants: Default::default(),
+            file_name: "kitchen.star".to_owned(),
+            source: "box('carcass', (1, 1, 1))".to_owned(),
+            overrides: Default::default(),
+        })
+        .unwrap();
+    let program = document.current_rule_program().cloned();
+
+    let (added, drawing) = plan_underlay(
+        &document.current(),
+        "Drawing",
+        &["0".to_owned()],
+        &[],
+        [7; 32],
+        [0.0; 2],
+        None,
+    )
+    .unwrap();
+    document.apply_batch(&added).unwrap();
+    assert!(document.current().underlay(drawing).is_some());
+    assert_eq!(document.current_rule_program().cloned(), program);
+
+    let removed = plan_underlay_removal(&document.current(), drawing).unwrap();
+    document.apply_batch(&removed).unwrap();
+    assert!(document.current().underlay(drawing).is_none());
+    assert_eq!(document.current_rule_program().cloned(), program);
+
+    document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::SetOccurrenceTags {
+                id: FIRST,
+                tags: Default::default(),
+            },
+            CanonicalCommand::DeleteTag { id: CARRIED },
+        ]))
+        .unwrap();
+    assert!(document.current_rule_program().is_none());
 }
 
 #[test]

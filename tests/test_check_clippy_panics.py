@@ -155,6 +155,9 @@ def test_a_target_is_compiled_for_and_compared_with_its_own_baseline():
         "aarch64-linux-android", "android")
     assert checker.target_and_baseline(["--target", "wasm32-unknown-unknown"])[1] == "browser"
     assert checker.target_and_baseline(["--target", "aarch64-apple-darwin"])[1] == "macos"
+    # The iPhone compiles other code than the Mac (UIKit, no file dialogs).
+    assert checker.target_and_baseline(["--target", "aarch64-apple-ios-sim"])[1] == "ios"
+    assert checker.target_and_baseline(["--target", "aarch64-apple-ios"])[1] == "ios"
     assert checker.target_and_baseline(["--baseline", "linux-occt", "-p", "a"]) == (None, "linux-occt")
     assert checker.target_and_baseline(["-p", "a"]) == (None, checker.SYSTEM)
 

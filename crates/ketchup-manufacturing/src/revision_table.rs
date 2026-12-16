@@ -198,8 +198,8 @@ mod tests {
         }
     }
 
-    /// The title block and a 45 mm stamp frame beside it.
-    const BESIDE_MM: f64 = TITLE_BLOCK_MM[0] + 45.0;
+    /// The title block with its 45 mm stamp frame beside it.
+    const BESIDE_MM: f64 = TITLE_BLOCK_MM[0];
 
     #[test]
     fn the_revisions_stand_beside_the_title_block_newest_on_top() {

@@ -167,6 +167,86 @@ fn a_picked_text_stays_shaded_while_it_is_picked() {
     assert_eq!(shaded, 1);
 }
 
+/// Peťo #16428 k44487: "the drawing has no layer \"0\"". Drawing into a drawing on its layer
+/// 0 was kept when he opened another document, whose drawing has no layer 0; the rectangle
+/// he drew there was refused. The document opened draws on a layer of its own drawing.
+#[test]
+fn drawing_into_layer_zero_does_not_outlive_the_document_it_was_on() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("no-layer-zero.ketchup");
+    let mut other = imported_alone_with("");
+    let layer_names = |app: &KetchupApp| {
+        let snapshot = app.document.current();
+        let underlay = snapshot.underlays().next().unwrap();
+        (underlay.layers.iter())
+            .map(|layer| layer.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(!layer_names(&other).contains(&"0".to_owned()));
+    assert!(other.save_document_to(&path));
+
+    let on_zero = "0\nLINE\n8\n0\n10\n0\n20\n300\n11\n240\n21\n300\n";
+    let dialogs = dialogs::ScriptedFileDialogs::new()
+        .queue_open(&path)
+        .always_discard();
+    let mut harness = shell_of(imported_alone_with(on_zero).with_dialogs(Box::new(dialogs)));
+    harness.state_mut().selection.clear();
+    harness.state_mut().dispatch_command(AppCommand::Rectangle);
+    let target = harness.state().underlay_draw_target();
+    assert_eq!(target.map(|target| target.layer).as_deref(), Some("0"));
+
+    // File > Open, Ctrl+O.
+    harness.input_mut().events.push(egui::Event::Key {
+        key: egui::Key::O,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    });
+    crate::tests::shell::step_until(
+        &mut harness,
+        std::time::Duration::from_secs(60),
+        "the other document opened",
+        |app| app.file.path.as_deref() == Some(path.as_path()),
+    );
+    let layers = layer_names(harness.state());
+    // The document opened comes with its own view: out until the rectangle is in it.
+    harness.state_mut().dispatch_command(AppCommand::ViewTop);
+    harness.step();
+    for _ in 0..20 {
+        let app = harness.state();
+        let rect = app.camera.viewport_rect.unwrap().shrink(20.0);
+        let shown = [[800.0, 0.0, 0.0], [950.0, 150.0, 0.0]]
+            .into_iter()
+            .all(|[x, y, z]| {
+                app.viewport_position(Vec3::new(x, y, z))
+                    .is_some_and(|screen| rect.contains(screen))
+            });
+        if shown {
+            break;
+        }
+        harness.state_mut().dispatch_command(AppCommand::ZoomOut);
+        harness.step();
+    }
+    harness.state_mut().selection.clear();
+    harness.state_mut().dispatch_command(AppCommand::Rectangle);
+    click(&mut harness, Vec3::new(800.0, 0.0, 0.0));
+    click(&mut harness, Vec3::new(950.0, 150.0, 0.0));
+    settle(&mut harness);
+    let app = harness.state();
+    let snapshot = app.document.current();
+    let underlay = snapshot.underlays().next().unwrap();
+    let drawn_on = (underlay.edits.added.iter())
+        .filter_map(|added| match added {
+            AddedObject::Drawn { layer, .. } => Some(layer.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(drawn_on.len(), 1, "{}", app.digest);
+    assert!(layers.contains(&drawn_on[0]), "{drawn_on:?} {layers:?}");
+    assert_eq!(layer_names(app), layers);
+}
+
 #[test]
 fn draw_into_drawing_turned_off_draws_into_the_model_again() {
     let mut harness = shell_of(imported_alone_with(""));

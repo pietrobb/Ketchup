@@ -2016,6 +2016,8 @@ impl KetchupApp {
         let hatches = Self::drawing_hatches(evaluated.as_deref())?;
         let solids = self.visible_job_solids(&snapshot, &hatches)?;
         let settings = self.sheet_settings();
+        // Asked for by this export or kept in the document from the window.
+        let register = request.register || settings.drawing_register;
         let catalog = self.sheet_catalog(settings.language);
         let language = settings.language.unwrap_or_else(|| self.sheet_language());
         let hatch_labels = hatches
@@ -2166,7 +2168,7 @@ impl KetchupApp {
                 hatch_labels,
                 line_labels,
                 legend_caption: catalog.text("drawings-sheet-legend"),
-                register: request.register.then(|| DrawingRegister {
+                register: register.then(|| DrawingRegister {
                     title: catalog.text("drawings-sheet-register"),
                     columns: [
                         catalog.text("drawings-sheet-register-number"),
@@ -2637,6 +2639,12 @@ impl KetchupApp {
                         {
                             editing.plan_cut_above_floor_mm = Some(height);
                         }
+                        ui.end_row();
+                        ui.label("");
+                        ui.checkbox(
+                            &mut editing.drawing_register,
+                            self.catalog.text("drawings-register"),
+                        );
                         ui.end_row();
                         // ±0,000: the ground floor found, shown, or a height the
                         // user sets from it, any height (review 2026-11-04 MF-141;

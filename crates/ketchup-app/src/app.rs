@@ -79,6 +79,10 @@ pub(crate) mod measure_axis;
 pub(crate) mod mesh_export_activity;
 pub(crate) mod mesh_overlay;
 mod mirror;
+mod model_dimension_tool;
+#[cfg(test)]
+#[path = "app/model_dimension_tool_tests.rs"]
+mod model_dimension_tool_tests;
 pub(crate) mod occurrence_overlay;
 mod opening_view;
 pub(crate) mod ortho;
@@ -130,6 +134,8 @@ mod sheet_annotations;
 mod sheet_annotations_tests;
 mod sheet_annotations_ui;
 pub(crate) mod sheet_preview;
+#[cfg(test)]
+mod sheet_preview_tests;
 mod shell;
 pub(crate) mod skp_import;
 pub(crate) mod spaces_ui;

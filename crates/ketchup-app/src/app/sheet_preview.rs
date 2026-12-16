@@ -7,7 +7,9 @@
 use super::annotations_view::drawn_text;
 use super::project_drawings::{ProjectDrawingsError, ProjectDrawingsJob};
 use crate::*;
-use ketchup_manufacturing::project_drawings::DrawingSet;
+use ketchup_manufacturing::project_drawings::{
+    DrawingSet, Placement, SetSheet, ViewId, ViewPlace, ViewPlacing,
+};
 use ketchup_model::sheet_pdf::{Mark, Page, SheetImage};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -44,12 +46,62 @@ impl Drop for PreviewTask {
 pub(crate) struct SheetPreviewState {
     open: bool,
     task: Option<PreviewTask>,
-    set: Option<DrawingSet>,
+    pub(crate) set: Option<DrawingSet>,
     /// The sheet shown, by its index in the set.
-    shown: usize,
+    pub(crate) shown: usize,
+    /// Where the shown sheet was last painted, on the screen.
+    pub(crate) page_rect: Option<Rect>,
+    /// The view of the shown sheet being dragged to a place of its own.
+    dragging: Option<ViewDrag>,
     /// A texture per orthophoto of the set, by the image it shows.
     textures: Vec<(Arc<SheetImage>, egui::TextureHandle)>,
     error: Option<String>,
+}
+
+/// A view being dragged in the preview (permit roadmap WP-1.9): which, the corner and
+/// size of its room in page millimetres where it lay, and where the pointer took it.
+struct ViewDrag {
+    view: ViewId,
+    at_mm: [f64; 2],
+    size_mm: [f64; 2],
+    grab: Pos2,
+}
+
+impl ViewDrag {
+    /// The corner of the view's room with the pointer at `pointer`, at `per_mm` screen
+    /// points to the millimetre.
+    fn moved_to(&self, pointer: Pos2, per_mm: f32) -> [f64; 2] {
+        let moved = (pointer - self.grab) / per_mm;
+        [
+            self.at_mm[0] + f64::from(moved.x),
+            self.at_mm[1] + f64::from(moved.y),
+        ]
+    }
+}
+
+/// The view of `sheet` the set lays out whose room holds the page point `point_mm`, with
+/// where it lies; the last drawn first.
+fn view_at(sheet: &SetSheet, point_mm: [f64; 2]) -> Option<(ViewId, ViewPlacing)> {
+    sheet.views.iter().rev().find_map(|view| {
+        let (id, place) = (view.id?, view.place?);
+        (0..2)
+            .all(|axis| {
+                (place.at_mm[axis]..=place.at_mm[axis] + place.size_mm[axis])
+                    .contains(&point_mm[axis])
+            })
+            .then_some((id, place))
+    })
+}
+
+/// The screen rectangle of the page rectangle at `at_mm` of `size_mm` on a sheet painted
+/// in `page` at `per_mm` points to the millimetre.
+fn screen_rect(page: Rect, per_mm: f32, at_mm: [f64; 2], size_mm: [f64; 2]) -> Rect {
+    let [x, y, _] = renderer::single_precision([at_mm[0], at_mm[1], 0.0]);
+    let [width, height, _] = renderer::single_precision([size_mm[0], size_mm[1], 0.0]);
+    Rect::from_min_size(
+        page.min + egui::vec2(x, y) * per_mm,
+        egui::vec2(width, height) * per_mm,
+    )
 }
 
 /// The set of `job` as the PDF prints it, and the preview's pixels of each of its
@@ -373,6 +425,7 @@ impl KetchupApp {
         }
         let mut open = true;
         let mut again = false;
+        let mut dropped = None;
         egui::Window::new(self.catalog.text("window-sheet-preview"))
             .open(&mut open)
             .default_size([720.0, 540.0])
@@ -408,6 +461,7 @@ impl KetchupApp {
                 if let Some(error) = &self.drawings.preview.error {
                     ui.colored_label(ui.visuals().warn_fg_color, error);
                 }
+                self.show_view_places(ui);
                 let Some(size_mm) = self
                     .drawings
                     .preview
@@ -422,17 +476,122 @@ impl KetchupApp {
                 let [width, height, _] = renderer::single_precision([size_mm[0], size_mm[1], 0.0]);
                 let fit = (available.x / width).min(available.y / height).max(0.0);
                 let (response, painter) =
-                    ui.allocate_painter(egui::vec2(width, height) * fit, Sense::hover());
+                    ui.allocate_painter(egui::vec2(width, height) * fit, Sense::click_and_drag());
                 painter.rect_filled(response.rect, 0.0, Color32::WHITE);
                 for (clip, shape) in self.sheet_preview_shapes(context, response.rect) {
                     painter.with_clip_rect(clip).add(shape);
                 }
+                self.drawings.preview.page_rect = Some(response.rect);
+                dropped = self.drag_sheet_view(ui, &response, &painter, fit);
             });
         if !open {
             self.drawings.preview = SheetPreviewState::default();
+        } else if let Some(place) = dropped {
+            match self.place_sheet_view(place) {
+                Ok(()) => self.start_sheet_preview(context),
+                Err(error) => self.drawings.preview.error = Some(error.to_string()),
+            }
         } else if again {
             self.start_sheet_preview(context);
         }
+    }
+
+    /// Says why a view of the shown sheet does not lie where it was placed, under the
+    /// hint that views are placed by dragging them.
+    fn show_view_places(&self, ui: &mut egui::Ui) {
+        let preview = &self.drawings.preview;
+        let Some(sheet) = preview
+            .set
+            .as_ref()
+            .and_then(|set| set.sheets.get(preview.shown))
+        else {
+            return;
+        };
+        if sheet.views.iter().any(|view| view.id.is_some()) {
+            ui.label(self.catalog.text("drawings-preview-drag-hint"));
+        }
+        for view in &sheet.views {
+            let key = match view.place.map(|place| place.how) {
+                Some(Placement::OffDrawingArea) => "drawings-preview-place-off-area",
+                Some(Placement::OverlapsView) => "drawings-preview-place-overlaps",
+                _ => continue,
+            };
+            let text = self
+                .catalog
+                .format(key, &BTreeMap::from([("view", view.title.clone())]));
+            ui.colored_label(ui.visuals().warn_fg_color, text);
+        }
+    }
+
+    /// Follows a view of the shown sheet, painted in `response` at `per_mm` points to the
+    /// millimetre, dragged by the pointer: outlines the view under the pointer and the
+    /// one being dragged where it would go; returns its place, in whole millimetres, when
+    /// it is dropped.
+    fn drag_sheet_view(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        painter: &egui::Painter,
+        per_mm: f32,
+    ) -> Option<ViewPlace> {
+        let SheetPreviewState {
+            set,
+            shown,
+            dragging,
+            ..
+        } = &mut self.drawings.preview;
+        let sheet = set.as_ref()?.sheets.get(*shown)?;
+        let page = response.rect;
+        let page_mm = |pos: Pos2| {
+            let point = (pos - page.min) / per_mm;
+            [f64::from(point.x), f64::from(point.y)]
+        };
+        if response.drag_started_by(egui::PointerButton::Primary)
+            && let Some(grab) = ui.input(|input| input.pointer.press_origin())
+        {
+            *dragging = view_at(sheet, page_mm(grab)).map(|(view, place)| ViewDrag {
+                view,
+                at_mm: place.at_mm,
+                size_mm: place.size_mm,
+                grab,
+            });
+        }
+        let stroke = ui.visuals().selection.stroke;
+        let Some(drag) = dragging.as_ref() else {
+            if let Some((_, place)) = response
+                .hover_pos()
+                .and_then(|pos| view_at(sheet, page_mm(pos)))
+            {
+                let rect = screen_rect(page, per_mm, place.at_mm, place.size_mm);
+                painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            return None;
+        };
+        let pointer = ui
+            .input(|input| input.pointer.latest_pos())
+            .unwrap_or(drag.grab);
+        let at_mm = drag.moved_to(pointer, per_mm);
+        let rect = screen_rect(page, per_mm, at_mm, drag.size_mm);
+        painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        if !response.drag_stopped() {
+            return None;
+        }
+        let view = drag.view;
+        *dragging = None;
+        ViewPlace::rounded(view, at_mm)
+    }
+
+    /// Keeps `place` in the document's sheet settings in place of any kept for its view,
+    /// so that every later export lays the view out there; kept settings that do not read
+    /// are left as they are, and the error answered.
+    pub(crate) fn place_sheet_view(&mut self, place: ViewPlace) -> Result<(), serde_json::Error> {
+        let mut settings = self.stored_sheet_settings()?;
+        settings.view_places.retain(|kept| kept.view != place.view);
+        settings.view_places.push(place);
+        self.store_sheet_settings(settings);
+        Ok(())
     }
 }
 

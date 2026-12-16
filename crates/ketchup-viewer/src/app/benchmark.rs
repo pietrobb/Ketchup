@@ -35,17 +35,21 @@ pub struct Benchmark {
     pub size: [u32; 2],
     /// The first orbit frame, which also warms the pipeline and shaders up.
     pub first_frame: Duration,
-    /// Orbit frames after the first; median and worst are taken over them.
+    /// Orbit frames after the first; median, 95th percentile and worst are
+    /// taken over them.
     pub frames: usize,
     pub frame_median: Duration,
+    pub frame_p95: Duration,
     pub frame_worst: Duration,
     /// Pick positions that hit a component; misses return at once and are
     /// not timed.
     pub picks: usize,
-    /// Median of the picks that hit; `None` when none did.
+    /// Median and 95th percentile of the picks that hit; `None` when none did.
     pub pick_median: Option<Duration>,
-    /// The slowest switch to a saved scene and its first frame; `None`
-    /// without scenes.
+    pub pick_p95: Option<Duration>,
+    /// Median and slowest switch to a saved scene with its first frame;
+    /// `None` without scenes.
+    pub scene_median: Option<Duration>,
     pub scene_worst: Option<Duration>,
 }
 
@@ -71,26 +75,33 @@ impl Benchmark {
         line(format_args!("GPU upload: {:.1} ms", ms(self.upload)));
         line(format_args!("first frame: {:.1} ms", ms(self.first_frame)));
         line(format_args!(
-            "orbit, offscreen: {:.1} fps at {}x{} ({} frames after the first, median {:.2} ms, worst {:.2} ms)",
+            "orbit, offscreen: {:.1} fps at {}x{} ({} frames after the first, median {:.2} ms, p95 {:.2} ms, worst {:.2} ms)",
             self.fps(),
             self.size[0],
             self.size[1],
             self.frames,
             ms(self.frame_median),
+            ms(self.frame_p95),
             ms(self.frame_worst)
         ));
-        match self.pick_median {
-            Some(median) => line(format_args!(
-                "pick: median {:.3} ms ({} of {} positions hit)",
+        match (self.pick_median, self.pick_p95) {
+            (Some(median), Some(p95)) => line(format_args!(
+                "pick: median {:.3} ms, p95 {:.3} ms ({} of {} positions hit)",
                 ms(median),
+                ms(p95),
                 self.picks,
                 PICKS.len() * PICKS.len()
             )),
-            None => line(format_args!("pick: no position hit a component")),
+            _ => line(format_args!("pick: no position hit a component")),
         }
-        match self.scene_worst {
-            Some(worst) => line(format_args!("scene switch: worst {:.1} ms", ms(worst))),
-            None => line(format_args!("scene switch: no scenes")),
+        match (self.scene_median, self.scene_worst) {
+            (Some(median), Some(worst)) => line(format_args!(
+                "scene switch: median {:.1} ms, worst {:.1} ms ({} scenes)",
+                ms(median),
+                ms(worst),
+                self.scenes
+            )),
+            _ => line(format_args!("scene switch: no scenes")),
         }
         text
     }
@@ -150,17 +161,17 @@ pub fn run(
     pick_times.sort_unstable();
     let components = model.manifest().occurrences.len();
     let scenes = model.manifest().scenes.len();
-    let mut scene_worst = None;
+    let mut scene_times = Vec::with_capacity(scenes);
     for index in 0..scenes {
         let started = Instant::now();
         app.activate_scene(index)?;
         let camera = app.camera.clone().expect("a scene shows its camera");
         renderer.render(device, queue, &target, &camera, &view(&app));
         finish(device)?;
-        let took = started.elapsed();
-        scene_worst = Some(scene_worst.map_or(took, |worst: Duration| worst.max(took)));
+        scene_times.push(started.elapsed());
     }
     frame_times.sort_unstable();
+    scene_times.sort_unstable();
     Ok(Benchmark {
         package_bytes,
         components,
@@ -171,12 +182,16 @@ pub fn run(
         first_frame,
         frames: frame_times.len(),
         frame_median: median(&frame_times).expect("at least one frame after the first"),
-        frame_worst: *frame_times
-            .last()
-            .expect("at least one frame after the first"),
+        frame_p95: p95(&frame_times).expect("at least one frame after the first"),
+        frame_worst: frame_times
+            .iter()
+            .copied()
+            .fold(Duration::ZERO, Duration::max),
         picks: pick_times.len(),
         pick_median: median(&pick_times),
-        scene_worst,
+        pick_p95: p95(&pick_times),
+        scene_median: median(&scene_times),
+        scene_worst: scene_times.last().copied(),
     })
 }
 
@@ -209,6 +224,13 @@ fn median(times: &[Duration]) -> Option<Duration> {
     times.get(times.len() / 2).copied()
 }
 
+/// The time 95 % of sorted `times` do not exceed (nearest rank); `None`
+/// when there are none.
+fn p95(times: &[Duration]) -> Option<Duration> {
+    let rank = (times.len() * 95).div_ceil(100);
+    times.get(rank.checked_sub(1)?).copied()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,11 +247,14 @@ mod tests {
         let result = run(&device, &queue, &path, [320, 240], 8).expect("benchmark");
         let bytes = std::fs::metadata(&path).expect("sample").len();
         assert_eq!(result.package_bytes, bytes);
-        assert_eq!((result.components, result.scenes), (20, 1));
+        assert_eq!((result.components, result.scenes), (24, 1));
         assert_eq!((result.size, result.frames), ([320, 240], 8));
         // The first frame warms the pipeline up and is reported on its own;
         // median and worst come from the frames after it.
         assert!(result.first_frame > Duration::ZERO);
+        assert!(result.frame_median <= result.frame_p95 && result.frame_p95 <= result.frame_worst);
+        assert!(result.pick_median <= result.pick_p95);
+        assert!(result.scene_median.is_some() && result.scene_median <= result.scene_worst);
         // Only pick positions that hit a component count: the kitchen fills
         // the middle of the view, so some do, and misses are not timed.
         assert!(result.picks > 0 && result.picks <= PICKS.len() * PICKS.len());
@@ -246,11 +271,20 @@ mod tests {
             "GPU upload",
             "first frame",
             "offscreen",
-            "pick",
-            "scene",
+            "p95",
+            "pick: median",
+            "scene switch: median",
         ] {
             assert!(report.contains(line), "report names {line}:\n{report}");
         }
+    }
+
+    #[test]
+    fn p95_is_the_nearest_rank_of_the_sorted_times() {
+        let times: Vec<_> = (1..=300).map(Duration::from_millis).collect();
+        assert_eq!(p95(&times), Some(Duration::from_millis(285)));
+        assert_eq!(p95(&times[..1]), Some(Duration::from_millis(1)));
+        assert_eq!(p95(&[]), None);
     }
 
     #[test]

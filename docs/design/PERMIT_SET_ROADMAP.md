@@ -265,8 +265,11 @@ coding the conventions in.
     (`crates/ketchup-manufacturing/library/title-block-{sk,cs,en}.json`, read by
     `title_block/template.rs`): rows of cells, each naming a standard field or a free field of
     the template, with its width, text height and weight; free fields parcel, cadastral area and
-    client address; an empty 45 mm frame for the authorised stamp left of the block. A template is
-    at most 49 mm high, the band the views keep clear of, so a user's layout never moves a view.
+    client address; an empty 45 mm frame for the authorised stamp left of the block, which is
+    135 mm wide, so that both fit the 180 mm inside the front leaf of a sheet folded to A4
+    (WP-1.9). A template is at most 49 mm high, the band the views keep clear of, so a user's
+    layout never moves a view, and at most 180 mm wide with its stamp frame, so folding never
+    hides it.
     The sheets take the office's own template the document keeps (`title_template` in the sheet
     settings, the template's JSON with its logo), else the library template of their language;
     the free fields' values are kept in the document (`free_fields`), only those the template
@@ -285,11 +288,13 @@ coding the conventions in.
   - **Status:** the drawing register is done (`project_drawings/register.rs`): asked for
     (`DrawingSetOptions::register`, MCP `export_drawings` `drawing_register: true`), it is the
     last sheet and lists every sheet, itself too, with its number as the title block writes it,
-    its title, scale and format, captioned in the sheet language. The folding marks are done
+    its title, scale and format, captioned in the sheet language. The drawings window ticks it
+    on and off (`SheetSettings::drawing_register`, kept in the document), so the set the window
+    exports or previews ends with it too. The folding marks are done
     (`project_drawings/folding.rs`): every sheet of the set is ticked at its edges, outside
     the frame, where it folds to an A4 packet after DIN 824 form A: the width in that standard's leaves, A3 125/105/190, A2 210/192/192,
     A1 210/190/125.5/125.5/190, A0 210/109.5/109.5/4 × 190, the filing margin at the back and
-    the title block in front, the height in 297 mm panels from the bottom, and from A2 up the
+    the title block with the stamp frame beside it in front, the height in 297 mm panels from the bottom, and from A2 up the
     corner fold ticked 105 mm along the top edge.
     The leaf widths are taken from published DIN 824 form A figures, not yet checked against the
     standard's own text or an STN adoption of it; until they are, the folding marks are
@@ -321,8 +326,12 @@ coding the conventions in.
     `export_drawings` `view_scales`, kept in `SheetSettings::view_scales`): the view, named
     by its `ViewId`, is drawn at one of the standard scales on its sheet of the set's scale,
     with the same caption, title block, answer and CAD treatment; a detail keeps its own and
-    the site plan its sheet's. Still open: placing views by dragging them in the drawings
-    window.
+    the site plan its sheet's. Views are also placed by dragging them in the sheet preview
+    of the drawings window (`app/sheet_preview.rs`): the view under the pointer is
+    outlined, the one dragged is outlined where it would go, and dropped its place in whole
+    millimetres is kept in the document in place of any earlier one and the preview drawn
+    again; a place the sheet does not take is named under the hint with why the view
+    stays in its row.
 - **WP-1.10 (S). PDF/A.**
   - Write PDF/A-2b with embedded fonts, an output intent and document metadata.
   - Both the set as one file and one file per sheet.
@@ -344,10 +353,13 @@ coding the conventions in.
     with no change, and still pass veraPDF. A qualified signature from a real card stays a
     manual check, made with the same script: sign the exported set in the signer's own
     program, then `python scripts/pdf_signature_check.py --verify <exported.pdf> <signed.pdf>
-    [<trusted root>...]` checks the signing only appended to the export's bytes, and that the
-    one signature is intact and covers the whole file; `verapdf --flavour 2b <signed.pdf>`
-    checks it is still PDF/A-2b. The same test checks that a file changed or added to after
-    signing, or signed from another export, fails.
+    [<trusted root>...]` checks the signing only appended to the export's bytes, that the
+    one signature is intact, and that after it come only what a long-term (PAdES-B-LT/B-LTA)
+    signer adds — validation data and intact document timestamps — so a set signed in the
+    long-term form is accepted too; `verapdf --flavour 2b <signed.pdf>` checks it is still
+    PDF/A-2b. The same test checks that a file changed or added to after signing, or signed
+    from another export, fails, and `--long-term` signs a copy with validation data and a
+    document timestamp appended, which `--verify` must accept and veraPDF must still pass.
   - **One file per sheet:** done. The drawings window's "Export PDF (a file per sheet)" and MCP
     `export_drawings` `pdf_per_sheet: true` write a PDF of each sheet (`DrawingSet::sheet_pdfs`)
     beside the `.pdf` path, numbered and listed (`plan.pdf.sheets.txt`) as a DXF set's sheets
