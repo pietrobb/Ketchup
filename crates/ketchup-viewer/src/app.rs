@@ -542,19 +542,34 @@ impl ViewerApp {
             }
         });
         if narrow {
-            // A fixed share of the screen: a scroll area left to size itself
-            // shrinks the strip below the model to two lines, too little to
-            // write a comment.
-            let height = (ctx.screen_rect().height() * 0.35).clamp(160.0, 360.0);
-            egui::TopBottomPanel::bottom("viewer_info_mobile")
+            // As tall as its content was last frame, up to a share of the
+            // screen: a scroll area left to size itself shrinks the strip
+            // below the model to two lines, too little to write a comment,
+            // and a fixed share leaves empty space under short content.
+            let most = (ctx.screen_rect().height() * 0.35).clamp(160.0, 360.0);
+            let needed_id = egui::Id::new("viewer_info_mobile_needed");
+            let needed = ctx.data(|data| data.get_temp::<f32>(needed_id));
+            let height = needed.map_or(most, |needed| needed.min(most));
+            let shown = egui::TopBottomPanel::bottom("viewer_info_mobile")
                 .exact_height(height)
                 .show(ctx, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        self.measure_info(ui);
-                        self.information(ui);
-                        self.comments(ui);
-                    })
-                });
+                    // The strip's own margins: what it is tall minus what it gives its content.
+                    let margins = height - ui.available_height();
+                    let content = egui::ScrollArea::vertical()
+                        .show(ui, |ui| {
+                            self.measure_info(ui);
+                            self.information(ui);
+                            self.comments(ui);
+                        })
+                        .content_size
+                        .y;
+                    content + margins
+                })
+                .inner;
+            if needed.is_none_or(|needed| (needed - shown).abs() > 0.5) {
+                ctx.data_mut(|data| data.insert_temp(needed_id, shown));
+                ctx.request_repaint();
+            }
         } else {
             // A fixed minimum width keeps the side from jumping wider when a comment starts.
             egui::SidePanel::right("viewer_info")

@@ -2037,6 +2037,42 @@ fn on_a_phone_the_comment_form_fits_under_the_model() {
     }
 }
 
+/// Seen on the iPhone 17 simulator: the strip under the model kept a fixed
+/// 35 % of the screen, so with nothing selected its last button ended far
+/// above the home indicator and the model gave up that space for nothing.
+#[test]
+fn on_an_iphone_the_strip_under_the_model_ends_with_its_last_button() {
+    let mut bytes = Vec::new();
+    scene_package().write(&mut bytes).expect("fixture");
+    let mut app = ViewerApp::new(None)
+        .with_host_sharing()
+        .with_language(Language::ENGLISH);
+    app.open(bytes.as_slice()).expect("open");
+    // iPhone 17 portrait: 402 × 874 points at 3 pixels per point, 62 points
+    // of status bar and Dynamic Island, 34 of home indicator.
+    let (screen, home_indicator) = (egui::vec2(402.0, 874.0), 34.0);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(screen)
+        .with_pixels_per_point(3.0)
+        .build_state(
+            |ctx, app: &mut ViewerApp| {
+                crate::safe_area::reserve_safe_area(ctx, [0.0, 186.0, 0.0, 102.0]);
+                app.show(ctx);
+            },
+            app,
+        );
+    harness.run();
+    let content_bottom = screen.y - home_indicator;
+    // AccessKit gives physical pixels.
+    let last = harness.get_by_label("Save model copy with comments").rect();
+    let last_bottom = last.bottom() / 3.0;
+    assert!(
+        last_bottom <= content_bottom && content_bottom - last_bottom <= 16.0,
+        "the last button ends {} points above the home indicator: {last:?} px",
+        content_bottom - last_bottom
+    );
+}
+
 #[test]
 fn phone_back_closes_what_is_open_then_asks_the_host_to_leave() {
     let mut bytes = Vec::new();
