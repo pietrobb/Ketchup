@@ -547,28 +547,27 @@ impl ViewerApp {
             // below the model to two lines, too little to write a comment,
             // and a fixed share leaves empty space under short content.
             let most = (ctx.screen_rect().height() * 0.35).clamp(160.0, 360.0);
-            let content_id = egui::Id::new("viewer_info_mobile_content");
-            let content = ctx.data(|data| data.get_temp::<f32>(content_id));
-            let frame = egui::Frame::side_top_panel(&ctx.style());
-            let height = content.map_or(most, |content| {
-                (content + frame.total_margin().sum().y).min(most)
-            });
+            let needed_id = egui::Id::new("viewer_info_mobile_needed");
+            let needed = ctx.data(|data| data.get_temp::<f32>(needed_id));
+            let height = needed.map_or(most, |needed| needed.min(most));
             let shown = egui::TopBottomPanel::bottom("viewer_info_mobile")
                 .exact_height(height)
-                .frame(frame)
                 .show(ctx, |ui| {
-                    egui::ScrollArea::vertical()
+                    // The strip's own margins: what it is tall minus what it gives its content.
+                    let margins = height - ui.available_height();
+                    let content = egui::ScrollArea::vertical()
                         .show(ui, |ui| {
                             self.measure_info(ui);
                             self.information(ui);
                             self.comments(ui);
                         })
                         .content_size
-                        .y
+                        .y;
+                    content + margins
                 })
                 .inner;
-            if content.is_none_or(|content| (content - shown).abs() > 0.5) {
-                ctx.data_mut(|data| data.insert_temp(content_id, shown));
+            if needed.is_none_or(|needed| (needed - shown).abs() > 0.5) {
+                ctx.data_mut(|data| data.insert_temp(needed_id, shown));
                 ctx.request_repaint();
             }
         } else {
