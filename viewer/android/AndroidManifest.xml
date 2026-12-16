@@ -3,11 +3,15 @@
     package="sk.ketchup.viewer">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36" />
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400003" android:required="false" />
+    <!-- Back reaches the Viewer as a key, which closes its menus first: with
+         Android 16's default the system would finish the NativeActivity
+         instead, and its native loop would hang the next start. -->
     <application
         android:label="Kečup Viewer"
         android:icon="@mipmap/ic_launcher"
         android:hasCode="true"
-        android:extractNativeLibs="true">
+        android:extractNativeLibs="true"
+        android:enableOnBackInvokedCallback="false">
         <activity
             android:name="sk.ketchup.viewer.ViewerActivity"
             android:exported="true"

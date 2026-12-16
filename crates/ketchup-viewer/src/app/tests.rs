@@ -2036,3 +2036,76 @@ fn on_a_phone_the_comment_form_fits_under_the_model() {
         );
     }
 }
+
+#[test]
+fn phone_back_closes_what_is_open_then_asks_the_host_to_leave() {
+    let mut bytes = Vec::new();
+    scene_package().write(&mut bytes).expect("fixture");
+    let mut app = ViewerApp::new(None).with_language(Language::ENGLISH);
+    app.open(bytes.as_slice()).expect("open");
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(390.0, 700.0))
+        .build_state(|ctx, app: &mut ViewerApp| app.show(ctx), app);
+    harness.run();
+    let back = |harness: &mut egui_kittest::Harness<'_, ViewerApp>| {
+        harness.input_mut().events.push(egui::Event::Key {
+            key: egui::Key::BrowserBack,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run();
+        harness.state_mut().take_leave_request()
+    };
+
+    harness.get_by_label("Views").click();
+    harness.run();
+    harness.get_by_label("Iso");
+    assert!(!back(&mut harness), "Back closes the menu");
+    assert!(harness.query_by_label("Iso").is_none());
+
+    harness.get_by_label("Measure").click();
+    harness.run();
+    assert!(harness.state().measure.is_some());
+    assert!(!back(&mut harness), "Back ends measuring");
+    assert!(harness.state().measure.is_none());
+
+    harness.get_by_label("Add comment").click();
+    harness.run();
+    harness.get_by_label("Add arrow").click();
+    harness.run();
+    assert!(!back(&mut harness), "Back stops placing the arrow");
+    let draft = |harness: &egui_kittest::Harness<'_, ViewerApp>| {
+        harness
+            .state()
+            .review
+            .as_ref()
+            .unwrap()
+            .draft
+            .as_ref()
+            .map(|d| d.placing.is_some())
+    };
+    assert_eq!(draft(&harness), Some(false), "the draft stays open");
+    assert!(
+        !back(&mut harness),
+        "Back closes a draft with nothing written"
+    );
+    assert_eq!(draft(&harness), None);
+
+    harness.get_by_label("Add comment").click();
+    harness.run();
+    harness.get_by_label("Comment").focus();
+    harness.run();
+    harness.get_by_label("Comment").type_text("Lower the shelf");
+    harness.run();
+    assert!(
+        back(&mut harness),
+        "a written draft is left open and the app leaves"
+    );
+    assert_eq!(draft(&harness), Some(false), "the written draft is kept");
+    assert!(
+        !harness.state_mut().take_leave_request(),
+        "one Back, one leave"
+    );
+}
