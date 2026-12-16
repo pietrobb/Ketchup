@@ -1,8 +1,13 @@
 #!/bin/bash
 # Drives the iPhone Viewer by finger on a simulator, which `simctl` alone
-# cannot: builds and installs it with the kitchen sample (build-viewer-ios.sh
-# --run), then runs viewer/ios/uitest, an XCUITest that taps a component,
-# orbits with one finger, pinches and turns the phone to landscape and back.
+# cannot: installs it fresh with the kitchen sample (build-viewer-ios.sh
+# --run), then runs viewer/ios/uitest, an XCUITest that writes a comment,
+# saves it for the author, sends it with the share sheet, ends and starts the
+# app and opens the saved comments; then taps a component, orbits with one
+# finger, pinches and turns the phone to landscape and back. Afterwards it
+# lists the comments files in Documents and tmp, and hands the saved comments
+# over through Documents/Inbox, as "Open in" does, once while the Viewer runs
+# and once before it starts.
 #
 #   scripts/macos/test-viewer-ios-touch.sh DEVICE [--output DIR]
 #
@@ -15,6 +20,7 @@ set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' "$repo/Cargo.toml")"
 output="$repo/artifacts/ios-viewer/$version"
+identifier=sk.ketchup.viewer
 device=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -28,6 +34,10 @@ if [ -z "$device" ]; then
     exit 2
 fi
 
+# A fresh install: no kept session, comments or files from an earlier run.
+xcrun simctl boot "$device" 2>/dev/null || true
+xcrun simctl bootstatus "$device" -b >/dev/null
+xcrun simctl uninstall "$device" "$identifier" 2>/dev/null || true
 "$repo/scripts/macos/build-viewer-ios.sh" --output "$output" --run "$device"
 
 # xcodebuild wants the UDID of the simulator build-viewer-ios.sh booted.
@@ -41,6 +51,8 @@ for devices in json.load(sys.stdin)["devices"].values():
             raise SystemExit
 raise SystemExit("no booted simulator " + wanted)
 ')"
+container="$(xcrun simctl get_app_container "$udid" "$identifier" data)"
+log="$container/Library/Caches/viewer.log"
 
 results="$output/touch"
 rm -rf "$results"
@@ -53,7 +65,8 @@ xcodebuild test \
     -derivedDataPath "$output/touch-build" \
     -resultBundlePath "$results/touch.xcresult" \
     >"$results/xcodebuild.log" 2>&1 || status=$?
-grep -E "Test Case|error:|XCTAssert|screenshot|\*\* TEST" "$results/xcodebuild.log" || true
+grep -E "Test Case|error:|XCTAssert|screenshot|share sheet|typed text|keyboard|unsaved after|\*\* TEST" \
+    "$results/xcodebuild.log" || true
 
 # The screenshots attached to the test, named after its steps.
 if xcrun xcresulttool export attachments --path "$results/touch.xcresult" \
@@ -62,7 +75,47 @@ if xcrun xcresulttool export attachments --path "$results/touch.xcresult" \
 else
     echo "xcresulttool cannot export attachments here; open $results/touch.xcresult in Xcode" >&2
 fi
-container="$(xcrun simctl get_app_container "$udid" sk.ketchup.viewer data)"
-cp "$container/Library/Caches/viewer.log" "$results/viewer.log" 2>/dev/null || true
+
+echo "== Comments files: saved to Documents, shared from tmp"
+for file in "$container"/Documents/*.ketchup-comments "$container"/tmp/*.ketchup-comments; do
+    [ -e "$file" ] || continue
+    python3 -c 'import json, sys; print(sys.argv[1], len(json.load(open(sys.argv[1]))["comments"]), "comments")' \
+        "$file"
+done
+
+# Waits until the Viewer's log has a line matching $1, at most $2 seconds.
+wait_log() {
+    for _ in $(seq 1 "$2"); do
+        grep -q "$1" "$log" 2>/dev/null && return 0
+        sleep 1
+    done
+    echo "NOT LOGGED: $1"
+    return 1
+}
+
+saved="$container/Documents/kitchen.ketchup-comments"
+if [ -e "$saved" ]; then
+    echo "== Comments handed over while the Viewer runs"
+    xcrun simctl terminate "$udid" "$identifier" 2>/dev/null || true
+    xcrun simctl launch "$udid" "$identifier" >/dev/null
+    sleep 5
+    mkdir -p "$container/Documents/Inbox"
+    cp "$saved" "$container/Documents/Inbox/od zakaznika.ketchup-comments"
+    wait_log "Opened .*od zakaznika.ketchup-comments" 15 || status=1
+
+    echo "== Comments handed over before the Viewer starts"
+    xcrun simctl terminate "$udid" "$identifier" 2>/dev/null || true
+    cp "$saved" "$container/Documents/Inbox/druha kopia.ketchup-comments"
+    xcrun simctl launch "$udid" "$identifier" >/dev/null
+    wait_log "Opened .*druha kopia.ketchup-comments" 20 || status=1
+    xcrun simctl terminate "$udid" "$identifier" 2>/dev/null || true
+else
+    echo "NOT SAVED: $saved"
+    status=1
+fi
+
+cp "$log" "$results/viewer.log" 2>/dev/null || true
+echo "== What the Viewer opened (viewer.log)"
+grep -E "Opened|failed|rror" "$results/viewer.log" || true
 echo "Test log $results/xcodebuild.log"
 exit "$status"
