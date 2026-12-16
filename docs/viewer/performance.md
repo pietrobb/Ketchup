@@ -292,6 +292,34 @@ The house's GPU upload split with temporary timers that are not in the code:
 Windows, macOS, iPhone and real Android phones were not re-measured after
 this change.
 
+## The house's worst frame on the Android emulator, traced on 2026-12-16
+
+The house's worst frame of 500 ms (31 Oct table) and 166 ms (first of the
+five V9 runs) was investigated with a temporary per-frame timer that is not
+in the code: the benchmark printed the time of every orbit frame. Release
+benchmark APKs (x86_64), same emulator and host as above, offscreen at
+1600×900: `139d01e8` (this benchmark, before #463) and the same commit merged
+with main at `72daf6e1` (#463 merged), six house runs each, two each of the
+furniture set and the kitchen.
+
+| House | before #463 | after #463 |
+|---|---|---|
+| frame 0, right after the GPU upload | 587–1622 ms | 20–45 ms |
+| frames 1–11 | 19–43 ms | 8–70 ms |
+| orbit frame after the first, median | 19.1–32.5 ms | 12.2–18.0 ms |
+| orbit frame after the first, worst | 29–149 ms | 43–80 ms |
+
+The slowest frame is frame 0, the first draw after the upload; before #463
+it used the thousands of separate buffers for the first time. The 31 Oct
+worst frame included frame 0, which alone took 587–1622 ms here, so frame 0
+accounts for the 500 ms. The later frames' worst
+came in short runs of neighbouring frames at random points of the orbit
+(for example frames 55–62 in one run, 237–245 in another), not at the start,
+and in the furniture set too (up to 81 ms at 2 ms median) — the emulator's
+translator and the host, not the Viewer's work, which is the same every frame.
+After #463 every house run's worst frame after the first is within the
+150 ms limit.
+
 ## Proposed budget
 
 Limits for the release build on a mid-range PC and on a phone. "House" means
@@ -302,12 +330,12 @@ a package of the house's class: up to 6 MB and 2000 components.
 | open | ≤ 50 ms | ≤ 150 ms | met everywhere by the median; one house run on the Android emulator took 236 ms |
 | open + GPU upload, until the first image | ≤ 500 ms | ≤ 1 s | met on Windows and macOS; on the Android emulator met since the batched upload (house 138 ms, was 7.7 s) |
 | orbit at 1600×900, median | ≥ 60 fps | ≥ 60 fps | met on Windows and macOS; on the Android emulator met since the batched upload (house 130 fps, was 34 fps) |
-| worst orbit frame after the first image | ≤ 100 ms | ≤ 150 ms | met on Windows and macOS; the house's first run on the Android emulator missed it (166 ms) |
+| worst orbit frame after the first image | ≤ 100 ms | ≤ 150 ms | met on Windows and macOS; on the Android emulator met since the batched upload (house 43–80 ms in six runs, was up to 166 ms) |
 | pick, median | ≤ 5 ms | ≤ 5 ms | met everywhere |
 | scene switch, worst | ≤ 50 ms | ≤ 100 ms | met everywhere |
 | peak memory, Windows | ≤ 400 MB | ≤ 1 GB | met |
 | peak memory, Android | ≤ 300 MB | ≤ 500 MB | met |
 
-The house's Android GPU upload and orbit, the misses this budget showed on the
-emulator, came from creating one GPU object per part; the batched upload above
-brings both within the budget there. A real phone has not been measured.
+The house's Android GPU upload, orbit and worst frame, the misses this budget
+showed on the emulator, came from creating one GPU object per part; the
+batched upload above brings all three within the budget there. A real phone has not been measured.
