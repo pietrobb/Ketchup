@@ -8,7 +8,8 @@
 use crate::app::ViewerApp;
 use crate::preferences::{DESKTOP_FILE, Preferences, desktop_settings_folder};
 use eframe::egui;
-use std::path::PathBuf;
+use ketchup_rejection::Rejection;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -123,9 +124,12 @@ impl eframe::App for DesktopViewer {
         let paths = self.requests.take();
         if !paths.is_empty() && self.app.may_discard_comments() {
             for path in paths {
-                if let Err(error) = self.app.open_path(&path) {
-                    ketchup_rejection::log!("{error}");
-                    self.app.report(error);
+                match open_handed_over(&mut self.app, &path) {
+                    Ok(opened) => ketchup_rejection::log!("{opened}"),
+                    Err(error) => {
+                        ketchup_rejection::log!("{error}");
+                        self.app.report(error);
+                    }
                 }
             }
         }
@@ -138,6 +142,22 @@ impl eframe::App for DesktopViewer {
             self.app.report(error);
         }
     }
+}
+
+/// Open a file the system handed over and say what it held, for the
+/// window's log: a Finder or `open` hand-over has no console to show it on.
+fn open_handed_over(app: &mut ViewerApp, path: &Path) -> Result<String, Rejection> {
+    app.open_path(path)?;
+    let name = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy();
+    Ok(match app.opened_counts() {
+        Some([components, scenes, comments]) => {
+            format!("Opened {name}: {components} components, {scenes} scenes, {comments} comments")
+        }
+        None => format!("Opened {name}"),
+    })
 }
 
 fn verify_open(path: Option<PathBuf>) -> ExitCode {
@@ -206,6 +226,51 @@ fn benchmark(path: Option<PathBuf>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Finder and `open` hand a file to the window, which has no console:
+    /// its log line is the only sign that the hand-over arrived and what it held.
+    #[test]
+    fn a_handed_over_comments_file_is_logged_with_what_it_opened() {
+        let directory =
+            std::env::temp_dir().join(format!("ketchup-viewer-handed-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let package = crate::app::tests::scene_package();
+        package
+            .write(std::fs::File::create(directory.join("kuchyňa.ketchup-view")).unwrap())
+            .unwrap();
+        let mut comments = ketchup_view_format::Comments::new(&package).unwrap();
+        comments.comments.push(ketchup_view_format::Comment {
+            id: 1,
+            author: Some("Jana".into()),
+            text: "Raise the shelf".into(),
+            view: ketchup_view_format::CommentView {
+                camera: package.manifest.scenes[0].camera.clone(),
+                hidden: vec![],
+                style: ketchup_view_format::DisplayStyle::Shaded,
+                section: None,
+                scene: None,
+                shown: None,
+            },
+            selected: None,
+            arrows: vec![],
+        });
+        let returned = directory.join("od zákazníka.ketchup-comments");
+        comments
+            .write(std::fs::File::create(&returned).unwrap(), &package)
+            .unwrap();
+
+        let mut app = ViewerApp::new(None);
+        let line = open_handed_over(&mut app, &returned).expect("comments beside their package");
+        assert_eq!(
+            line,
+            format!(
+                "Opened od zákazníka.ketchup-comments: {} components, {} scenes, 1 comments",
+                package.manifest.occurrences.len(),
+                package.manifest.scenes.len()
+            )
+        );
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
 
     #[test]
     fn the_window_carries_the_viewer_icon() {
