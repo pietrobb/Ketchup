@@ -207,8 +207,8 @@ const RETURNED_FROM: [&str; 4] = ["web", "android", "macos", "iphone"];
 /// `author.ketchup`, its export `model.ketchup-view`, and the comments made on
 /// that export in the web Viewer (`viewer/web/tests/customer_round_trip.py`),
 /// in the Android Viewer on an emulator ("Save comments for the author",
-/// then `adb pull`), in the macOS Viewer.app ("Save comments for the author"
-/// into a file) and in the iPhone Viewer on a simulator (an XCUITest taps
+/// then `adb pull`), in the macOS Viewer.app (`viewer/macos/uitest/ViewerMacComments.swift`
+/// clicks through it and saves the file) and in the iPhone Viewer on a simulator (an XCUITest taps
 /// through it, then the saved file is taken from the app's Documents).
 /// On each: tap the board, turn the model, add the comment
 /// [`COMMENT`] with the name Jana and one arrow whose tip is on the board.
@@ -234,7 +234,9 @@ fn comments_made_in_the_viewers_on_other_platforms_show_the_author_the_customer_
         assert!(
             returned.iter().any(|name| name == viewer),
             "no comments file from the {viewer} Viewer: {}",
-            fixtures.join(format!("{viewer}.ketchup-comments")).display()
+            fixtures
+                .join(format!("{viewer}.ketchup-comments"))
+                .display()
         );
     }
     let mut expected = RETURNED_FROM.map(str::to_owned).to_vec();
