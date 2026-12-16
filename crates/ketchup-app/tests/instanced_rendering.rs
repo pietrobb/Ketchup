@@ -436,20 +436,15 @@ fn perf_garden_studio_hardware_gpu_camera_frames_within_budget() {
     );
 }
 
-fn garden_studio_gpu_camera_frames() -> Duration {
+/// The garden studio opened and evaluated by this crate's own exact worker: the
+/// installed-worker lookup beside the test executable finds nothing after
+/// `cargo test -p ketchup-app`, and evaluation then reports every body as not
+/// evaluated instead of failing.
+fn evaluated_garden_studio() -> ketchup_application::DocumentSession {
     use ketchup_application::{DocumentSession, SessionSettings};
 
-    const BODIES: usize = 93;
-    const FRAMES: usize = 20;
-    const WARMUP: usize = 3;
-    const WIDTH: u32 = 1600;
-    const HEIGHT: u32 = 1000;
-    let setup_started = Instant::now();
     let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/garden-studio.ketchup");
-    // This crate's own worker binary: the installed-worker lookup beside the test
-    // executable finds nothing after `cargo test -p ketchup-app`, and evaluation
-    // then reports every body as not evaluated instead of failing.
     let settings = SessionSettings {
         exact_worker_path: Some(env!("CARGO_BIN_EXE_ketchup-performance-exact-worker").into()),
         ..SessionSettings::default()
@@ -462,6 +457,17 @@ fn garden_studio_gpu_camera_frames() -> Duration {
         report.not_evaluated, None,
         "the exact worker did not evaluate the garden studio"
     );
+    session
+}
+
+fn garden_studio_gpu_camera_frames() -> Duration {
+    const BODIES: usize = 93;
+    const FRAMES: usize = 20;
+    const WARMUP: usize = 3;
+    const WIDTH: u32 = 1600;
+    const HEIGHT: u32 = 1000;
+    let setup_started = Instant::now();
+    let session = evaluated_garden_studio();
     let snapshot = session.snapshot();
     assert_eq!(snapshot.occurrences().count(), BODIES);
     assert_eq!(
