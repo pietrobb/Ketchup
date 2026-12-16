@@ -256,6 +256,42 @@ from run to run (orbit 20.4, 27.8, 34.4, 39.5, 44.8 fps; GPU upload 7.6, 8.2,
 and the furniture set did not, so the emulator's own warm-up is part of the
 spread. Only the house's first run had a worst frame above 150 ms.
 
+## Batched GPU upload on the Android emulator, measured on 2026-12-16
+
+The house's first image went to creating GPU objects: one vertex buffer per
+position set, one index buffer per index set, and one uniform buffer and bind
+group per drawn part, about 13 000 objects for the house, each a round trip
+through the emulator's OpenGL ES translator. PR #463 (`c1ef86b5`) puts all
+positions in one vertex buffer, all indices in one index buffer, and every
+placement and colour in one uniform buffer read through one bind group with a
+dynamic offset.
+
+Release benchmark APKs (x86_64) of main at `4ee5c5d3` (before) and of
+`c1ef86b5` (after), same emulator and host as above, offscreen at 1600×900.
+The two APKs alternated in one emulator session, so its warm-up favours
+neither: six runs each of the house, two each of the furniture set and of the
+kitchen (419 121 B, the sample after #453). Median, range in brackets:
+
+| Measure | House before | House after | Furniture set before → after | Kitchen before → after |
+|---|---|---|---|---|
+| until the first image | 4412 ms (4055–8540) | 138 ms (127–182) | 264 → 40 ms | 104 → 39 ms |
+| GPU upload | 3797 ms (3446–7370) | 53 ms (50–67) | 227 → 28 ms | 89 → 32 ms |
+| first frame | 584 ms | 17 ms | 32 → 6 ms | 13 → 5 ms |
+| orbit | 46 fps (33–50) | 130 fps (127–136) | 584 → 527 fps | 614 → 695 fps |
+| peak memory | 169 MB | 162 MB | 136 → 136 MB | 132 → 132 MB |
+
+The house's GPU upload split with temporary timers that are not in the code:
+
+| Phase | before | after |
+|---|---|---|
+| reading the geometry and checking limits | 27 ms | 16 ms |
+| shader and both pipelines | 17 ms | 14 ms |
+| vertex and index buffers | 2375 ms | 12 ms |
+| placements and colours | 1349 ms | 3 ms |
+
+Windows, macOS, iPhone and real Android phones were not re-measured after
+this change.
+
 ## Proposed budget
 
 Limits for the release build on a mid-range PC and on a phone. "House" means
@@ -264,14 +300,14 @@ a package of the house's class: up to 6 MB and 2000 components.
 | Measure | Kitchen and furniture set | House | Today |
 |---|---|---|---|
 | open | ≤ 50 ms | ≤ 150 ms | met everywhere by the median; one house run on the Android emulator took 236 ms |
-| open + GPU upload, until the first image | ≤ 500 ms | ≤ 1 s | met on Windows and macOS; on the Android emulator the house takes 7.7 s and one furniture-set run 649 ms |
-| orbit at 1600×900, median | ≥ 60 fps | ≥ 60 fps | met on Windows and macOS; the house on the Android emulator misses it (34 fps) |
+| open + GPU upload, until the first image | ≤ 500 ms | ≤ 1 s | met on Windows and macOS; on the Android emulator met since the batched upload (house 138 ms, was 7.7 s) |
+| orbit at 1600×900, median | ≥ 60 fps | ≥ 60 fps | met on Windows and macOS; on the Android emulator met since the batched upload (house 130 fps, was 34 fps) |
 | worst orbit frame after the first image | ≤ 100 ms | ≤ 150 ms | met on Windows and macOS; the house's first run on the Android emulator missed it (166 ms) |
 | pick, median | ≤ 5 ms | ≤ 5 ms | met everywhere |
 | scene switch, worst | ≤ 50 ms | ≤ 100 ms | met everywhere |
 | peak memory, Windows | ≤ 400 MB | ≤ 1 GB | met |
 | peak memory, Android | ≤ 300 MB | ≤ 500 MB | met |
 
-If the owner accepts this budget, the work it implies is the Android GPU
-upload and orbit of the house, measured so far only on the emulator. Their
-cause has not been investigated.
+The house's Android GPU upload and orbit, the misses this budget showed on the
+emulator, came from creating one GPU object per part; the batched upload above
+brings both within the budget there. A real phone has not been measured.
