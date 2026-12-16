@@ -2741,6 +2741,9 @@ dependencies = [
  "ketchup-rejection",
  "ketchup-user-files",
  "ketchup-viewer",
+ "num-traits",
+ "objc2-ui-kit",
+ "raw-window-handle",
  "tempfile",
 ]
 

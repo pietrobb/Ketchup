@@ -7,6 +7,8 @@
 
 #[cfg(any(test, target_os = "ios"))]
 mod documents;
+#[cfg(any(test, target_os = "ios"))]
+mod insets;
 
 #[cfg(not(target_os = "ios"))]
 fn main() {}
@@ -78,6 +80,7 @@ fn main() {
                 opened_file,
                 looked: None,
                 settings,
+                safe_area_failed: false,
             }))
         }),
     );
@@ -109,6 +112,8 @@ struct IosViewer {
     looked: Option<std::time::Instant>,
     /// The Viewer settings file in private storage.
     settings: std::path::PathBuf,
+    /// Reading the safe area failed and was logged once.
+    safe_area_failed: bool,
 }
 
 #[cfg(target_os = "ios")]
@@ -167,6 +172,24 @@ impl IosViewer {
     }
 }
 
+/// `safeAreaInsets` of winit's view in points as [top, left, bottom, right]:
+/// the status bar, the notch or Dynamic Island and the home indicator.
+#[cfg(target_os = "ios")]
+fn safe_area_points(frame: &eframe::Frame) -> Result<[f64; 4], raw_window_handle::HandleError> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let handle = frame.window_handle()?;
+    // winit on iOS always hands over UIKit's view.
+    let RawWindowHandle::UiKit(uikit) = handle.as_raw() else {
+        return Err(raw_window_handle::HandleError::NotSupported);
+    };
+    // SAFETY: the handle borrows winit's live UIView for this call, and egui
+    // updates on the main thread UIKit requires.
+    #[allow(unsafe_code)]
+    let view = unsafe { uikit.ui_view.cast::<objc2_ui_kit::UIView>().as_ref() };
+    let insets = view.safeAreaInsets();
+    Ok([insets.top, insets.left, insets.bottom, insets.right])
+}
+
 #[cfg(target_os = "ios")]
 impl eframe::App for IosViewer {
     fn update(&mut self, ctx: &eframe::egui::Context, frame: &mut eframe::Frame) {
@@ -174,6 +197,24 @@ impl eframe::App for IosViewer {
         if self.session_dir.is_none() {
             self.open_arrival();
         }
+        // Read every frame: rotating moves the Dynamic Island to a side.
+        let native_pixels_per_point = ctx
+            .input(|input| input.viewport().native_pixels_per_point)
+            .unwrap_or(1.0);
+        let points = match safe_area_points(frame) {
+            Ok(points) => points,
+            Err(error) => {
+                if !self.safe_area_failed {
+                    ketchup_rejection::dropped::log(format_args!(
+                        "Reading the safe area failed: {error}"
+                    ));
+                    self.safe_area_failed = true;
+                }
+                [0.0; 4]
+            }
+        };
+        let insets = insets::insets_px(points, native_pixels_per_point);
+        ketchup_viewer::safe_area::reserve_safe_area(ctx, insets);
         self.app.update(ctx, frame);
         if self.opening.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
