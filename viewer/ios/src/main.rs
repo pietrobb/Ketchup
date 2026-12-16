@@ -9,6 +9,8 @@
 mod documents;
 #[cfg(any(test, target_os = "ios"))]
 mod insets;
+#[cfg(any(test, target_os = "ios"))]
+mod saving;
 
 #[cfg(not(target_os = "ios"))]
 fn main() {}
@@ -63,20 +65,24 @@ fn main() {
         "Kečup Viewer",
         options,
         Box::new(move |cc| {
+            // No file dialogs on the iPhone: files come from and go to Documents.
             let mut app = ketchup_viewer::app::ViewerApp::new(cc.wgpu_render_state.clone())
-                .with_preferences(preferences);
+                .with_preferences(preferences)
+                .with_host_files();
             // What the customer had open when iOS ended the app; a package
             // brought since is opened once this is shown.
             let opening =
                 ketchup_viewer::app::StartupOpen::start(&mut app, Some(session_dir.clone()), None);
             let opened_file = support.join("opened-document.txt");
+            let seen = documents::remembered(&opened_file);
             Ok(Box::new(IosViewer {
                 app,
                 opening: Some(opening),
                 session_dir: Some(session_dir),
                 session: None,
                 documents: home.join("Documents"),
-                seen: documents::remembered(&opened_file),
+                model_name: seen.as_ref().and_then(|seen| file_name(&seen.path)),
+                seen,
                 opened_file,
                 looked: None,
                 settings,
@@ -104,8 +110,11 @@ struct IosViewer {
     session: Option<ketchup_viewer::app::SessionKeeper>,
     /// The app's Documents folder, shown in the Files app.
     documents: std::path::PathBuf,
-    /// The package last brought, opened or refused for unsaved comments.
+    /// The package last brought, opened or refused for unsaved comments, or
+    /// the commented copy last saved, which is not brought.
     seen: Option<documents::Document>,
+    /// File name of the package last opened, for the names comments are saved under.
+    model_name: Option<String>,
     /// Where `seen` is remembered for the next start.
     opened_file: std::path::PathBuf,
     /// When Documents was last looked at.
@@ -154,22 +163,104 @@ impl IosViewer {
         let Some(arrived) = documents::arrival(&self.documents, self.seen.as_ref()) else {
             return;
         };
-        if let Err(error) = documents::remember(&self.opened_file, &arrived) {
-            ketchup_rejection::dropped::log(format_args!(
-                "Remembering {} failed: {error}",
-                arrived.path.display()
-            ));
-        }
-        let path = arrived.path.clone();
-        self.seen = Some(arrived);
         if self.app.may_discard_comments() {
-            self.opening = Some(ketchup_viewer::app::StartupOpen::start(
-                &mut self.app,
-                None,
-                Some(path),
-            ));
+            self.open_document(arrived);
+        } else {
+            self.see(arrived);
         }
     }
+
+    /// Takes `document` as seen, for this run and the next start.
+    fn see(&mut self, document: documents::Document) {
+        if let Err(error) = documents::remember(&self.opened_file, &document) {
+            ketchup_rejection::dropped::log(format_args!(
+                "Remembering {} failed: {error}",
+                document.path.display()
+            ));
+        }
+        self.seen = Some(document);
+    }
+
+    fn open_document(&mut self, document: documents::Document) {
+        let path = document.path.clone();
+        self.model_name = file_name(&path);
+        self.see(document);
+        self.opening = Some(ketchup_viewer::app::StartupOpen::start(
+            &mut self.app,
+            None,
+            Some(path),
+        ));
+    }
+
+    /// Does the file action the customer asked for, in Documents.
+    fn file_request(
+        &mut self,
+        request: ketchup_viewer::app::FileRequest,
+    ) -> Result<(), ketchup_rejection::Rejection> {
+        use ketchup_rejection::{Rejection, RejectionPhase};
+        use ketchup_viewer::app::FileRequest;
+        let not_found = |code: &'static str, what: &str| {
+            Rejection::new(code, RejectionPhase::Io)
+                .reason(format!("There is no {what} in the Kečup Viewer folder"))
+                .fix_hint(format!(
+                    "Put the {what} in Files › On My iPhone › Kečup Viewer, or open it \
+                     from Mail with Open in › Kečup Viewer, and tap the button again"
+                ))
+        };
+        let (bytes, written, suffix) = match request {
+            FileRequest::OpenPackage => {
+                let newest = documents::newest(&self.documents, "ketchup-view")
+                    .ok_or_else(|| not_found("viewer.ios.no-package", ".ketchup-view file"))?;
+                self.open_document(newest);
+                return Ok(());
+            }
+            FileRequest::OpenComments => {
+                let newest = saving::newest_comments(&self.documents)
+                    .ok_or_else(|| not_found("viewer.ios.no-comments", ".ketchup-comments file"))?;
+                let file = std::fs::File::open(&newest.path).map_err(|error| {
+                    Rejection::new("viewer.ios.read", RejectionPhase::Io)
+                        .target(newest.path.display().to_string())
+                        .caused_by(error)
+                })?;
+                return self.app.open_comments(file);
+            }
+            FileRequest::SaveComments => {
+                let mut bytes = Vec::new();
+                let written = self.app.save_comments(&mut bytes)?;
+                (bytes, written, ".ketchup-comments")
+            }
+            FileRequest::SaveCommentedCopy => {
+                let mut bytes = Vec::new();
+                let written = self.app.save_commented_copy(&mut bytes)?;
+                (bytes, written, "-comments.ketchup-view")
+            }
+            // Neither is offered here: no share sheet yet, nothing kept elsewhere.
+            FileRequest::ShareComments | FileRequest::SaveKept => return Ok(()),
+        };
+        // Nothing open, nothing to save.
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        let name = ketchup_viewer::share::download_name(self.model_name.as_deref(), suffix);
+        let (saved, ()) = saving::save_into(&self.documents, &name, |file| {
+            std::io::Write::write_all(file, &bytes).map_err(|error| {
+                Rejection::new("viewer.ios.write", RejectionPhase::Io)
+                    .target(name.clone())
+                    .caused_by(error)
+            })
+        })?;
+        self.app.comments_written(written);
+        if saved.path.extension() == Some(std::ffi::OsStr::new("ketchup-view")) {
+            self.see(saved);
+        }
+        Ok(())
+    }
+}
+
+/// The file name of `path`, when it reads as text.
+#[cfg(target_os = "ios")]
+fn file_name(path: &std::path::Path) -> Option<String> {
+    path.file_name()?.to_str().map(str::to_owned)
 }
 
 /// `safeAreaInsets` of winit's view in points as [top, left, bottom, right]:
@@ -216,6 +307,12 @@ impl eframe::App for IosViewer {
         let insets = insets::insets_px(points, native_pixels_per_point);
         ketchup_viewer::safe_area::reserve_safe_area(ctx, insets);
         self.app.update(ctx, frame);
+        for request in self.app.take_file_requests() {
+            if let Err(error) = self.file_request(request) {
+                Self::log(&error);
+                self.app.report(error);
+            }
+        }
         if self.opening.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
             return;

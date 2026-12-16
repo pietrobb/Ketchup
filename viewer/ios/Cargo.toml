@@ -10,12 +10,12 @@ publish.workspace = true
 
 [dependencies]
 ketchup-rejection = { path = "../../crates/ketchup-rejection" }
+ketchup-user-files = { path = "../../crates/ketchup-user-files" }
 num-traits = "0.2.19"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 eframe = { version = "0.32.3", default-features = false, features = ["wgpu", "default_fonts"] }
 ketchup-viewer = { path = "../../crates/ketchup-viewer" }
-ketchup-user-files = { path = "../../crates/ketchup-user-files" }
 # The safe area of winit's view, which egui does not report.
 objc2-ui-kit = { version = "0.2.2", default-features = false, features = ["std", "UIGeometry", "UIResponder", "UIView"] }
 raw-window-handle = "0.6.2"

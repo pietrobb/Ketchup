@@ -23,6 +23,11 @@ pub struct Document {
 /// copied in again counts as new, since its modification time changed.
 /// A folder or file that cannot be read is logged and looked at again later.
 pub fn arrival(documents: &Path, seen: Option<&Document>) -> Option<Document> {
+    newest(documents, PACKAGE_EXTENSION).filter(|newest| Some(newest) != seen)
+}
+
+/// The newest file named `*.extension` in `documents` or its Inbox.
+pub fn newest(documents: &Path, extension: &str) -> Option<Document> {
     let mut newest: Option<Document> = None;
     for folder in [documents.to_path_buf(), documents.join("Inbox")] {
         let entries = match std::fs::read_dir(&folder) {
@@ -34,7 +39,7 @@ pub fn arrival(documents: &Path, seen: Option<&Document>) -> Option<Document> {
                 continue;
             }
         };
-        for found in entries.map(package) {
+        for found in entries.map(|entry| named(entry, extension)) {
             match found {
                 Ok(Some(document)) if newest.as_ref().is_none_or(|n| newer(&document, n)) => {
                     newest = Some(document);
@@ -44,7 +49,7 @@ pub fn arrival(documents: &Path, seen: Option<&Document>) -> Option<Document> {
             }
         }
     }
-    newest.filter(|newest| Some(newest) != seen)
+    newest
 }
 
 /// Later modified, or as late and first by name, so the choice is stable.
@@ -52,12 +57,15 @@ fn newer(a: &Document, b: &Document) -> bool {
     (a.modified, &b.path) > (b.modified, &a.path)
 }
 
-/// `entry` as a package: a file named `*.ketchup-view`, not hidden (a copy
-/// the Files app has not finished is hidden).
-fn package(entry: std::io::Result<std::fs::DirEntry>) -> std::io::Result<Option<Document>> {
+/// `entry` as a file named `*.extension`, not hidden (a copy the Files app
+/// has not finished, or one the Viewer is still writing, is hidden).
+fn named(
+    entry: std::io::Result<std::fs::DirEntry>,
+    extension: &str,
+) -> std::io::Result<Option<Document>> {
     let entry = entry?;
     let path = entry.path();
-    if path.extension() != Some(std::ffi::OsStr::new(PACKAGE_EXTENSION))
+    if path.extension() != Some(std::ffi::OsStr::new(extension))
         || entry.file_name().to_string_lossy().starts_with('.')
     {
         return Ok(None);
