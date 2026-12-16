@@ -86,7 +86,7 @@ impl Package {
         if rest.is_empty() {
             return Ok((package, None));
         }
-        let trailing = || reject("payload", "Trailing data is not part of a Viewer package.");
+        let trailing = || reject("trailing", "Trailing data is not part of a Viewer package.");
         if rest.len() < COMMENTS_HEADER_BYTES || &rest[..11] != COMMENTS_MAGIC {
             return Err(trailing());
         }
@@ -142,15 +142,27 @@ impl Package {
     /// The payload with its identity: the verified checksum when the manifest
     /// is stored as [`Self::write`] encodes it, else hashed again.
     fn read_payload(mut reader: impl Read) -> Result<IdentifiedPackage, Rejection> {
-        let mut header = [0; HEADER_BYTES];
-        reader.read_exact(&mut header).map_err(|error| {
-            reject("header", "The package header is incomplete.").caused_by(error)
-        })?;
-        if &header[..11] != MAGIC || u16::from_le_bytes([header[11], header[12]]) != VERSION {
+        let mut header = Vec::with_capacity(HEADER_BYTES);
+        reader
+            .by_ref()
+            .take(u64::try_from(HEADER_BYTES).expect("53 fits u64"))
+            .read_to_end(&mut header)
+            .map_err(|error| {
+                reject("header", "The package header could not be read.").caused_by(error)
+            })?;
+        // A file shorter than the header is a cut package only when it starts
+        // like one; any other short file is of another format.
+        let signed = header.len().min(MAGIC.len());
+        if header[..signed] != MAGIC[..signed]
+            || (header.len() >= 13 && u16::from_le_bytes([header[11], header[12]]) != VERSION)
+        {
             return Err(reject(
                 "version",
                 "Unknown Viewer package magic or version.",
             ));
+        }
+        if header.len() < HEADER_BYTES {
+            return Err(reject("header", "The package header is incomplete."));
         }
         let manifest_len = length(&header[13..17], MAX_MANIFEST_BYTES, "manifest")?;
         let glb_len = length(&header[17..21], MAX_GLB_BYTES, "glb")?;

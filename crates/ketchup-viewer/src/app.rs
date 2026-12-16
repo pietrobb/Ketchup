@@ -531,6 +531,10 @@ impl ViewerApp {
                     "viewer-error"
                 };
                 ui.colored_label(egui::Color32::LIGHT_RED, self.t(headline));
+                if let Some(problem) = package_problem(error) {
+                    ui.label(self.t(problem));
+                    ui.label(self.t("viewer-package-ask"));
+                }
                 // Display ends with the hint; it gets a line of its own instead.
                 let technical = match error.target_name() {
                     "" => format!("{}: {}", error.code(), error.reason_text()),
@@ -1133,6 +1137,25 @@ fn visibility(model: &Model, scene: Option<usize>) -> Vec<bool> {
         .iter()
         .map(|occurrence| hidden.as_ref().is_none_or(|h| !h.covers(&occurrence.path)))
         .collect()
+}
+
+/// What is wrong with a refused package, in words a customer understands;
+/// the technical line under it names the exact check. Comments that do not
+/// read and files not written are not the package's fault.
+fn package_problem(error: &Rejection) -> Option<&'static str> {
+    let target = error.target_name();
+    if error.code() != "viewer.package.invalid"
+        || target == "output"
+        || target.starts_with("comments")
+    {
+        return None;
+    }
+    Some(match target {
+        "header" | "payload" => "viewer-package-truncated",
+        "version" => "viewer-package-foreign",
+        "checksum" => "viewer-package-changed",
+        _ => "viewer-package-invalid",
+    })
 }
 
 fn file_error(path: &Path, error: std::io::Error) -> Rejection {
