@@ -141,8 +141,12 @@ impl ViewerApp {
         let language = self.language;
         let t = |key| language.text(key);
         ui.horizontal_wrapped(|ui| {
-            if self.host_sharing && ui.button(t("viewer-comments-share")).clicked() {
-                self.request_file(FileRequest::ShareComments);
+            if self.host_sharing {
+                let share = ui.button(t("viewer-comments-share"));
+                if share.clicked() {
+                    self.share_anchor = Some(share.rect);
+                    self.request_file(FileRequest::ShareComments);
+                }
             }
             for (key, request) in [
                 ("viewer-comments-open", FileRequest::OpenComments),

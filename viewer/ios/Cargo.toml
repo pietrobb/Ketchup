@@ -16,15 +16,17 @@ num-traits = "0.2.19"
 [target.'cfg(target_os = "ios")'.dependencies]
 eframe = { version = "0.32.3", default-features = false, features = ["wgpu", "default_fonts"] }
 ketchup-viewer = { path = "../../crates/ketchup-viewer" }
-# The safe area of winit's view, which egui does not report.
-objc2-ui-kit = { version = "0.2.2", default-features = false, features = ["std", "UIGeometry", "UIResponder", "UIView"] }
+objc2 = "0.5.2"
+objc2-foundation = { version = "0.2.2", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSString", "NSThread", "NSURL"] }
+# The safe area of winit's view, which egui does not report, and the share sheet.
+objc2-ui-kit = { version = "0.2.2", default-features = false, features = ["std", "block2", "UIActivity", "UIActivityViewController", "UIGeometry", "UIPopoverPresentationController", "UIPresentationController", "UIResponder", "UIView", "UIViewController", "UIWindow"] }
 raw-window-handle = "0.6.2"
 
 [dev-dependencies]
 tempfile = "3.23.0"
 
 [lints.rust]
-# Allowed only where marked: reading the safe area of winit's UIView.
+# Allowed only where marked: winit's UIView, and the share sheet shown over it.
 unsafe_code = "deny"
 
 [lints.clippy]

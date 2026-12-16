@@ -89,6 +89,8 @@ pub struct ViewerApp {
     host_files: Option<Vec<FileRequest>>,
     /// The host can share the comments file with other apps.
     host_sharing: bool,
+    /// Where the share button was last tapped.
+    share_anchor: Option<egui::Rect>,
     /// The host is still downloading the shared model.
     loading: bool,
     /// The host keeps earlier content the customer can save elsewhere.
@@ -135,6 +137,7 @@ impl ViewerApp {
             target: None,
             host_files: None,
             host_sharing: false,
+            share_anchor: None,
             loading: false,
             kept: false,
             shown: 0,
@@ -197,6 +200,12 @@ impl ViewerApp {
     pub fn with_host_sharing(mut self) -> Self {
         self.host_sharing = true;
         self.with_host_files()
+    }
+
+    /// Where the share button last tapped is, in egui points: the iPad's
+    /// share sheet is a popover that must point at it.
+    pub fn share_anchor(&self) -> Option<egui::Rect> {
+        self.share_anchor
     }
 
     /// File actions the customer asked for since the last call.
