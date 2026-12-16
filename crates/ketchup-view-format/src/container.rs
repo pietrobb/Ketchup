@@ -11,6 +11,8 @@ use std::io::{Read, Write};
 const MAGIC: &[u8; 11] = b"KETCHUPVIEW";
 /// The only package version this build reads and writes.
 const VERSION: u16 = 1;
+/// Where the version after the magic ends.
+const VERSION_END: usize = 11 + 2;
 /// Magic, version, two payload lengths and the SHA-256 of both payloads.
 const HEADER_BYTES: usize = 11 + 2 + 4 + 4 + 32;
 /// Signature of the optional comments section after the payload.
@@ -86,7 +88,7 @@ impl Package {
         if rest.is_empty() {
             return Ok((package, None));
         }
-        let trailing = || reject("payload", "Trailing data is not part of a Viewer package.");
+        let trailing = || reject("trailing", "Trailing data is not part of a Viewer package.");
         if rest.len() < COMMENTS_HEADER_BYTES || &rest[..11] != COMMENTS_MAGIC {
             return Err(trailing());
         }
@@ -142,15 +144,29 @@ impl Package {
     /// The payload with its identity: the verified checksum when the manifest
     /// is stored as [`Self::write`] encodes it, else hashed again.
     fn read_payload(mut reader: impl Read) -> Result<IdentifiedPackage, Rejection> {
-        let mut header = [0; HEADER_BYTES];
-        reader.read_exact(&mut header).map_err(|error| {
-            reject("header", "The package header is incomplete.").caused_by(error)
-        })?;
-        if &header[..11] != MAGIC || u16::from_le_bytes([header[11], header[12]]) != VERSION {
+        let mut header = Vec::with_capacity(HEADER_BYTES);
+        reader
+            .by_ref()
+            .take(u64::try_from(HEADER_BYTES).unwrap_or(u64::MAX))
+            .read_to_end(&mut header)
+            .map_err(|error| {
+                reject("header", "The package header could not be read.").caused_by(error)
+            })?;
+        // A file shorter than the header is a cut package only when it starts
+        // like one; any other short file is of another format.
+        let signed = header.len().min(MAGIC.len());
+        let version = header
+            .get(MAGIC.len()..VERSION_END)
+            .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]));
+        if header[..signed] != MAGIC[..signed] || version.is_some_and(|version| version != VERSION)
+        {
             return Err(reject(
                 "version",
                 "Unknown Viewer package magic or version.",
             ));
+        }
+        if header.len() < HEADER_BYTES {
+            return Err(reject("header", "The package header is incomplete."));
         }
         let manifest_len = length(&header[13..17], MAX_MANIFEST_BYTES, "manifest")?;
         let glb_len = length(&header[17..21], MAX_GLB_BYTES, "glb")?;

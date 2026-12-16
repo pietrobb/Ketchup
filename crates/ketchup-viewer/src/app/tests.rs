@@ -1574,6 +1574,118 @@ fn a_refused_package_says_once_what_to_do() {
     harness.get_by_label_contains("viewer.package.invalid");
 }
 
+/// V9 (#2462): a package cut short, one whose manifest is broken, a file of
+/// another format and a package changed after export with its checksum left
+/// as it was never end the Viewer. Each is refused with what is wrong said in
+/// the customer's language; the open model and its comment stay, and a restart
+/// brings the comment back.
+#[test]
+fn damaged_or_foreign_packages_are_refused_in_words_and_the_kept_comment_survives_a_restart() {
+    use sha2::{Digest as _, Sha256};
+    let dir = tempfile::tempdir().unwrap();
+    let mut bytes = Vec::new();
+    scene_package().write(&mut bytes).expect("fixture");
+    let slovak = Language::from_tag("sk").expect("Slovak catalog");
+    let mut app = customer_with_comment(&bytes, "Darker oak").with_language(slovak);
+    let session = dir.path().join("session");
+    let mut keeper = SessionKeeper::new(session.clone(), None);
+    keep_all(&mut keeper, &mut app).unwrap();
+    let opened = (hex_digest(&app), app.opened_counts());
+
+    // The 53-byte header: magic and version, the manifest and GLB lengths, the checksum.
+    let manifest_len =
+        usize::try_from(u32::from_le_bytes(bytes[13..17].try_into().unwrap())).unwrap();
+    let glb = &bytes[53 + manifest_len..];
+    let sealed = |manifest: &[u8]| {
+        let mut package = bytes[..13].to_vec();
+        package.extend_from_slice(&u32::try_from(manifest.len()).unwrap().to_le_bytes());
+        package.extend_from_slice(&bytes[17..21]);
+        package.extend_from_slice(
+            &Sha256::new()
+                .chain_update(manifest)
+                .chain_update(glb)
+                .finalize(),
+        );
+        package.extend_from_slice(manifest);
+        package.extend_from_slice(glb);
+        package
+    };
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&bytes[53..53 + manifest_len]).unwrap();
+    manifest["occurrences"][0]["definition_id"] = 99.into();
+    let mut changed = bytes.clone();
+    let note = changed
+        .windows(15)
+        .position(|window| window == b"Definition note")
+        .expect("the author's note");
+    changed[note] = b'd';
+    let mut commented = Vec::new();
+    app.save_commented_copy(&mut commented).unwrap();
+    let last = commented.len() - 3;
+    commented[last] ^= 0x20;
+    let mut archive = b"PK\x03\x04".to_vec();
+    archive.resize(300, 0);
+    let cases = [
+        (
+            "cut",
+            bytes[..bytes.len() / 2].to_vec(),
+            "viewer-package-truncated",
+        ),
+        ("header", bytes[..20].to_vec(), "viewer-package-truncated"),
+        (
+            "json",
+            sealed(b"{\"format\":\"other\"}"),
+            "viewer-package-invalid",
+        ),
+        (
+            "manifest",
+            sealed(&serde_json::to_vec(&manifest).unwrap()),
+            "viewer-package-invalid",
+        ),
+        ("archive", archive, "viewer-package-foreign"),
+        ("text", b"not a package".to_vec(), "viewer-package-foreign"),
+        ("changed", changed, "viewer-package-changed"),
+        ("commented", commented, "viewer-package-changed"),
+    ];
+
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::Vec2::new(900.0, 700.0))
+        .build_state(|ctx, app: &mut ViewerApp| app.show(ctx), app);
+    harness.run();
+    for (name, content, problem) in cases {
+        let path = dir.path().join(format!("{name}.ketchup-view"));
+        std::fs::write(&path, content).unwrap();
+        let error = harness.state_mut().open_path(&path).expect_err(name);
+        harness.state_mut().report(error);
+        harness.run();
+        harness.get_by_label(slovak.text("viewer-error-file"));
+        assert_eq!(
+            harness.query_all_by_label(slovak.text(problem)).count(),
+            1,
+            "{name}: {:?}",
+            harness.state().error()
+        );
+        harness.get_by_label(slovak.text("viewer-package-ask"));
+        let state = harness.state();
+        assert_eq!((hex_digest(state), state.opened_counts()), opened, "{name}");
+        keep_all(&mut keeper, harness.state_mut()).unwrap();
+    }
+
+    let mut restarted = ViewerApp::new(None);
+    assert!(restarted.restore_session(&session).unwrap().is_some());
+    assert_eq!(hex_digest(&restarted), opened.0);
+    let texts: Vec<_> = restarted
+        .review
+        .as_ref()
+        .unwrap()
+        .comments
+        .comments
+        .iter()
+        .map(|comment| comment.text.as_str())
+        .collect();
+    assert_eq!(texts, ["Darker oak"]);
+}
+
 /// Review 2026-10-31 P3 (VW-40): the author's dimensions wrote a decimal point
 /// while the measurements beside them wrote the language's decimal comma.
 #[test]
