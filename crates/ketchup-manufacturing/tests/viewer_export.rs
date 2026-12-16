@@ -892,6 +892,45 @@ fn panned_camera_preserves_projection_at_multiple_depths_and_phone_framing() {
     }
 }
 
+/// The kitchen sample opened cropped on a phone: the Viewer keeps a scene's
+/// span along a screen's shorter side, so a wide desktop frame lost its sides
+/// in portrait. A scene spans the longer side of the author's frame instead.
+#[test]
+fn a_scene_shows_the_authors_whole_frame_on_a_desktop_and_a_phone() {
+    let context = camera_context();
+    let [width, height] = context.viewport_points;
+    for parallel in [true, false] {
+        let camera = context.scene_camera(&desktop_camera(parallel)).unwrap();
+        for point in [[57.0, 13.0, 86.0], [-3.0, 120.0, 11.0], [20.0, 30.0, 40.0]] {
+            let depth = 530.0 - point[1];
+            let scale = if parallel {
+                context.points_per_mm
+            } else {
+                context.points_per_mm * 500.0 / depth
+            };
+            // Where the author saw the point, from the middle of the frame.
+            let seen = [
+                (point[0] - 20.0) * scale + 120.0,
+                -(point[2] - 40.0) * scale + 60.0,
+            ];
+            for size in [[1200.0_f64, 600.0], [1600.0, 1000.0], [390.0, 844.0]] {
+                let ratio = size[0].min(size[1]) / width.max(height);
+                assert!(
+                    width * ratio <= size[0] && height * ratio <= size[1],
+                    "{size:?}: the frame fits"
+                );
+                let actual = portable_screen(&camera, point, size);
+                for axis in 0..2 {
+                    assert!(
+                        (actual[axis] - seen[axis] * ratio).abs() < 1e-9,
+                        "{parallel} {point:?} {size:?}: {actual:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn camera_conversion_refuses_missing_or_invalid_viewport_context() {
     let saved = desktop_camera(false);
@@ -1036,7 +1075,9 @@ fn saved_scene_export_maps_root_and_shared_nested_layers_without_mutating_model(
     assert!(scenes[1].section.is_none());
     assert_eq!(
         scenes[1].camera,
-        camera_context().camera(&desktop_camera(false)).unwrap()
+        camera_context()
+            .scene_camera(&desktop_camera(false))
+            .unwrap()
     );
     assert!(export.loss_report.contains("omitted_display_flags=xray"));
     assert!(!document.current().tag(TagId(22)).unwrap().visible());

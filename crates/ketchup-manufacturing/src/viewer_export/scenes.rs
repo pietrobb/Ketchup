@@ -74,6 +74,32 @@ impl DesktopCameraContext {
         camera.validate()?;
         Ok(camera)
     }
+
+    /// The camera a Viewer scene opens with: [`Self::camera`] with its short
+    /// span widened to the longer side of this viewport. The Viewer keeps the
+    /// span along a screen's shorter side, so the author's whole frame then
+    /// shows on a screen of any shape, a phone in portrait included. Baked
+    /// into the existing span so every released Viewer reads it.
+    pub fn scene_camera(&self, saved: &SavedCamera) -> Result<view::Camera, Rejection> {
+        let mut camera = self.camera(saved)?;
+        let [width, height] = self.viewport_points;
+        let widen = width.max(height) / width.min(height);
+        camera.projection = match camera.projection {
+            view::Projection::Orthographic { short_span_mm } => view::Projection::Orthographic {
+                short_span_mm: short_span_mm * widen,
+            },
+            view::Projection::Perspective {
+                short_fov_radians,
+                lens_shift_short,
+            } => view::Projection::Perspective {
+                short_fov_radians: 2.0 * ((short_fov_radians / 2.0).tan() * widen).atan(),
+                // A shift is a share of the span: the same shift on the model.
+                lens_shift_short: lens_shift_short.map(|v| v / widen),
+            },
+        };
+        camera.validate()?;
+        Ok(camera)
+    }
 }
 
 /// How the desktop viewport shows a Viewer camera: its turntable angles, the
@@ -204,7 +230,7 @@ pub(super) fn saved_scene(
     let scene = view::Scene {
         id: saved.id.0,
         name: saved.name.clone(),
-        camera: context.camera(&saved.camera)?,
+        camera: context.scene_camera(&saved.camera)?,
         hidden,
         style,
         section: saved.section.map(|plane| view::Section {

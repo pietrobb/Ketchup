@@ -26,6 +26,67 @@ fn export_viewer_reference_packages() {
     }
 }
 
+/// Regenerates viewer/samples/kitchen.ketchup-view from the HPL kitchen,
+/// which is not in the repository:
+/// set KETCHUP_KITCHEN_SOURCE=C:\path\kuchyna-HPL-12-rozdelene.ketchup
+/// set KETCHUP_TEST_REPORT_DIR=C:\some\dir
+/// cargo test -p ketchup-app --test integration export_kitchen_sample -- --ignored --nocapture
+/// Its scene keeps a pan in points of a window of another size, which moves
+/// the view off the kitchen in this one; it is framed on the whole model
+/// again and saved, as Zoom Fit and Update scene do, before the export.
+#[test]
+#[ignore = "needs the kitchen source document"]
+fn export_kitchen_sample() {
+    let _turn = crate::integration_support::file_turn();
+    let source =
+        PathBuf::from(std::env::var_os("KETCHUP_KITCHEN_SOURCE").expect("KETCHUP_KITCHEN_SOURCE"));
+    let directory = tempfile::tempdir().expect("temp directory");
+    let fixture = directory.path().join("kitchen.ketchup");
+    std::fs::copy(&source, &fixture).expect("kitchen source");
+    let mut app = KetchupApp::new();
+    assert!(app.open_document_path(&fixture), "the kitchen did not open");
+    let mut ui = egui_kittest::Harness::builder()
+        .with_size(Vec2::new(1600.0, 1000.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_state(|ctx, app: &mut KetchupApp| app.ui(ctx), app);
+    ui.state_mut()
+        .connect_exact_worker(Path::new(env!(
+            "CARGO_BIN_EXE_ketchup-performance-exact-worker"
+        )))
+        .expect("exact worker");
+    let scenes = ui.state().saved_views();
+    let (scene, _) = scenes.first().cloned().expect("the kitchen has a scene");
+    let mut last_bodies = usize::MAX;
+    let ready = poll_until(DEADLINE, || {
+        ui.step();
+        let bodies = ui.state().exact_render_body_count();
+        let settled = bodies == last_bodies && bodies > 0;
+        last_bodies = bodies;
+        settled
+    });
+    assert!(ready, "the kitchen never settled: {last_bodies} bodies");
+    let app = ui.state_mut();
+    assert!(app.activate_saved_view(scene));
+    app.zoom_fit();
+    assert!(app.update_saved_view(scene));
+    let viewport = app.viewport_rect().expect("laid-out viewport");
+    let ids = scenes.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+    let export = app
+        .current_model_viewer_export(&ids, viewport)
+        .expect("kitchen export");
+    let mut bytes = Vec::new();
+    export.package.write(&mut bytes).expect("write package");
+    let path =
+        ketchup_test_env::report_path("kitchen.ketchup-view").expect("KETCHUP_TEST_REPORT_DIR");
+    std::fs::write(&path, &bytes).expect("write kitchen sample");
+    eprintln!(
+        "kitchen: {} bytes, {} parts, {} scenes -> {path:?}",
+        bytes.len(),
+        export.package.manifest.occurrences.len(),
+        export.package.manifest.scenes.len()
+    );
+}
+
 fn export_example(example: &str) {
     // A copy: the app writes work recovery next to the open document.
     let directory = tempfile::tempdir().expect("temp directory");

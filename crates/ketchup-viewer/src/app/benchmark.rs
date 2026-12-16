@@ -225,7 +225,7 @@ mod tests {
         let result = run(&device, &queue, &path, [320, 240], 8).expect("benchmark");
         let bytes = std::fs::metadata(&path).expect("sample").len();
         assert_eq!(result.package_bytes, bytes);
-        assert_eq!((result.components, result.scenes), (20, 1));
+        assert_eq!((result.components, result.scenes), (24, 1));
         assert_eq!((result.size, result.frames), ([320, 240], 8));
         // The first frame warms the pipeline up and is reported on its own;
         // median and worst come from the frames after it.
