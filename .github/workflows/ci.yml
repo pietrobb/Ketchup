@@ -467,8 +467,9 @@ jobs:
         run: |
           cargo test --locked -p ketchup-viewer --lib -- --exact \
             app::tests::atomic_save::interrupted_save_keeps_the_earlier_file_and_leaves_no_partial_one \
+            app::tests::atomic_save::saved_comments_reopen_beside_their_package \
             | tee "$RUNNER_TEMP/atomic-save.log"
-          grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/atomic-save.log"
+          grep -q "test result: ok. 2 passed" "$RUNNER_TEMP/atomic-save.log"
       # The portable Viewer is built with crt-static, as build-installer.ps1
       # builds it, and needs no Visual C++ Redistributable (review 2026-10-31 VW-81).
       - name: the Viewer carries its C++ runtime
@@ -771,8 +772,9 @@ jobs:
         run: |
           cargo test --locked -p ketchup-viewer --lib -- --exact \
             app::tests::atomic_save::interrupted_save_keeps_the_earlier_file_and_leaves_no_partial_one \
+            app::tests::atomic_save::saved_comments_reopen_beside_their_package \
             | tee "$RUNNER_TEMP/atomic-save.log"
-          grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/atomic-save.log"
+          grep -q "test result: ok. 2 passed" "$RUNNER_TEMP/atomic-save.log"
 
   macos-app:
     name: the macOS app bundle and the live tests against it

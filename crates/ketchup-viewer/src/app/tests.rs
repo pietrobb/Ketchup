@@ -1998,6 +1998,43 @@ mod atomic_save {
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
         std::fs::remove_dir_all(&directory).unwrap();
     }
+
+    /// What the desktop Save button writes after its dialog: the comments
+    /// reopen beside their package in a fresh Viewer, as the author's would.
+    #[test]
+    fn saved_comments_reopen_beside_their_package() {
+        let directory =
+            std::env::temp_dir().join(format!("ketchup-viewer-saved-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let package = super::scene_package();
+        let mut bytes = Vec::new();
+        package.write(&mut bytes).unwrap();
+        std::fs::write(directory.join("kuchyňa.ketchup-view"), &bytes).unwrap();
+        let mut app = super::customer_with_comment(&bytes, "Raise the shelf");
+
+        let saved = directory.join("pripomienky.ketchup-comments");
+        let written = write_atomically(&saved, |file| app.save_comments(file)).unwrap();
+        app.comments_written(written);
+        assert!(
+            !app.has_unsaved_comments(),
+            "a kept file leaves nothing unsaved"
+        );
+        assert!(!directory.join("pripomienky.ketchup-comments.part").exists());
+
+        let mut author = super::ViewerApp::new(None);
+        author
+            .open_path(&saved)
+            .expect("comments beside their package");
+        assert_eq!(
+            author.opened_counts(),
+            Some([
+                package.manifest.occurrences.len(),
+                package.manifest.scenes.len(),
+                1
+            ])
+        );
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
 }
 
 /// Seen on the Android emulator: the phone's information panel was squeezed
