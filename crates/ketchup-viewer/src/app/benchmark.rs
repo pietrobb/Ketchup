@@ -20,6 +20,10 @@ use std::{
 const ORBIT_PX_PER_FRAME: f32 = 4.0;
 /// Pick positions per axis over the view, in device coordinates.
 const PICKS: [f32; 9] = [-0.8, -0.6, -0.4, -0.2, 0.0, 0.2, 0.4, 0.6, 0.8];
+/// CPU kept busy just before the picks are timed. The orbit before them
+/// mostly waits for the GPU, and a processor that idled meanwhile (macOS
+/// on Apple silicon) picked up to 8× slower until it clocked up again.
+const PICK_WARM_UP: Duration = Duration::from_millis(300);
 
 /// What one run measured; every duration waits until the GPU finished.
 /// Frames are drawn offscreen, without present, vsync, compositor or the
@@ -41,6 +45,9 @@ pub struct Benchmark {
     pub frame_median: Duration,
     pub frame_p95: Duration,
     pub frame_worst: Duration,
+    /// How long the CPU was kept busy right before the picks were timed;
+    /// reports without this line were measured without the warm-up.
+    pub pick_warm_up: Duration,
     /// Pick positions that hit a component; misses return at once and are
     /// not timed.
     pub picks: usize,
@@ -83,6 +90,10 @@ impl Benchmark {
             ms(self.frame_median),
             ms(self.frame_p95),
             ms(self.frame_worst)
+        ));
+        line(format_args!(
+            "pick warm-up: {:.0} ms of busy CPU before the picks",
+            ms(self.pick_warm_up)
         ));
         match (self.pick_median, self.pick_p95) {
             (Some(median), Some(p95)) => line(format_args!(
@@ -147,6 +158,7 @@ pub fn run(
     }
     let first_frame = frame_times.remove(0);
     let aspect = size[0].to_f32().expect("view width") / size[1].max(1).to_f32().expect("height");
+    let pick_warm_up = warm_up(PICK_WARM_UP);
     let mut pick_times = Vec::with_capacity(PICKS.len() * PICKS.len());
     for x in PICKS {
         for y in PICKS {
@@ -187,6 +199,7 @@ pub fn run(
             .iter()
             .copied()
             .fold(Duration::ZERO, Duration::max),
+        pick_warm_up,
         picks: pick_times.len(),
         pick_median: median(&pick_times),
         pick_p95: p95(&pick_times),
@@ -217,6 +230,16 @@ fn finish(device: &wgpu::Device) -> Result<(), Rejection> {
                 .fix_hint("Retry; if it persists, update the graphics driver.")
                 .caused_by(error)
         })
+}
+
+/// Keep this thread's core busy for at least `busy`, so it runs at full
+/// clock when what follows is timed; returns how long it was busy.
+fn warm_up(busy: Duration) -> Duration {
+    let started = Instant::now();
+    while started.elapsed() < busy {
+        std::hint::spin_loop();
+    }
+    started.elapsed()
 }
 
 /// The middle of sorted `times`; `None` when there are none.
@@ -259,6 +282,9 @@ mod tests {
         // the middle of the view, so some do, and misses are not timed.
         assert!(result.picks > 0 && result.picks <= PICKS.len() * PICKS.len());
         assert!(result.pick_median.is_some());
+        // The picks are timed after the CPU was kept busy, and the report
+        // says so, to tell its numbers from reports measured without it.
+        assert!(result.pick_warm_up >= PICK_WARM_UP);
         assert!(result.fps().is_finite() && result.fps() > 0.0);
         assert!(
             result.scene_worst.is_some(),
@@ -272,6 +298,7 @@ mod tests {
             "first frame",
             "offscreen",
             "p95",
+            "pick warm-up: 300 ms",
             "pick: median",
             "scene switch: median",
         ] {

@@ -43,7 +43,11 @@ Viewer adds its peak resident memory (`VmHWM`).
   300 frames after the first; worst is the slowest of them.
 - **pick**: median time to find the component under the pointer, over the
   positions of a 9 × 9 grid that hit a component; a miss returns at once
-  and is not counted.
+  and is not counted. The CPU is kept busy for 300 ms right before the
+  picks, on every platform, because the orbit before them mostly waits for
+  the GPU and an idle core picks slower until it clocks up again (on the
+  Mac Mini M4 up to 8×). Reports with a `pick warm-up` line were measured
+  this way; picks from reports without it are not comparable with them.
 - **scene switch**: slowest switch between saved scenes.
 - **peak memory**: on Windows the peak working set, which includes the
   graphics driver's allocations; on Android the resident memory of the app
