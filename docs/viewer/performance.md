@@ -103,6 +103,31 @@ in the system's file cache, and starting the process and the graphics device
 before the open is not counted. Orbit, pick and scene switch from the same
 runs: 2567–3069 fps, 0.130–0.133 ms, 0.3–0.4 ms.
 
+## V9 on macOS, measured on 2026-12-16
+
+HPL kitchen only. Release build of commit `d1789f25` (Viewer 0.6.5-dev,
+`cargo build --release --locked -p ketchup-viewer`), the same package as on
+Windows, five runs of `ketchup-viewer --benchmark`, each in a new process,
+offscreen at 1600×900, without a window. Mac mini Mac16,10, Apple M4, 24 GB
+RAM, macOS 26.6.2 (25G83), Metal 4. The Viewer named its device "Apple M4
+(Metal)" on every run.
+
+| Measure | Median of 5 | Range | What it is |
+|---|---|---|---|
+| package size | 616 784 B (0.6 MB) | | `viewer/samples/kitchen.ketchup-view`, 20 components, 1 scene |
+| cold open | 2.9 ms | 2.6–3.0 ms | reading and checking the package in a new process |
+| until the first image | 13.9 ms | 12.3–56.9 ms | cold open + GPU upload + first frame |
+| peak memory | 121.3 MB | 121.3–121.7 MB | peak physical footprint, Metal allocations included |
+| orbit | 562.9 fps | 562.3–614.8 fps | 300 frames after the first; median frame 1.63–1.78 ms, worst 1.98–3.20 ms |
+| pick a part | 0.261 ms | 0.152–0.263 ms | median over 81 positions, 12 of them hit a part |
+| scene switch | 1.8 ms | 1.8–3.4 ms | the slowest switch of a run |
+
+The 56.9 ms first image is the first run of the new binary: its GPU upload
+took 49.1 ms against 2.4–2.5 ms afterwards, most likely while Metal filled its
+shader cache. The same run had the fastest orbit and pick; runs 2–5 agree with
+each other within 1 %. Peak resident set was 26.0–26.3 MB; the footprint above
+also counts memory the GPU driver holds for the process.
+
 ## Proposed budget
 
 Limits for the release build on a mid-range PC and on a phone. "House" means
