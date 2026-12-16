@@ -391,6 +391,7 @@ mod scale_feature;
 mod scaled_placement;
 mod shaper_export;
 pub(crate) mod shell;
+mod snap_click_timing;
 mod tool_gesture;
 mod transform;
 mod underlay_layer_rows;
