@@ -99,6 +99,8 @@ pub struct ViewerApp {
     /// are unsaved: kept untouched until the customer, warned (`true`),
     /// opens another package anyway.
     unopened_session: Option<bool>,
+    /// Back found nothing to close; the host sends the app to the background.
+    leave: bool,
 }
 
 /// An open the host started and finishes later, as the download of a shared
@@ -137,6 +139,7 @@ impl ViewerApp {
             kept: false,
             shown: 0,
             unopened_session: None,
+            leave: false,
         }
     }
 
@@ -420,12 +423,48 @@ impl ViewerApp {
         }
     }
 
+    /// Back found nothing to close: the host sends the app to the background.
+    pub fn take_leave_request(&mut self) -> bool {
+        std::mem::take(&mut self.leave)
+    }
+
+    /// The phone's Back: closes the innermost thing open — a menu, an arrow
+    /// being placed, Measure, a comment draft with nothing written — and
+    /// says whether it closed one. A draft with writing stays open: leaving
+    /// keeps it, the session saves it.
+    fn back(&mut self, ctx: &egui::Context) -> bool {
+        if egui::Popup::is_any_open(ctx) {
+            egui::Popup::close_all(ctx);
+            return true;
+        }
+        let review = self.review.as_mut();
+        if let Some(draft) = review.and_then(|review| review.draft.as_mut())
+            && draft.placing.take().is_some()
+        {
+            return true;
+        }
+        if self.measure.take().is_some() {
+            return true;
+        }
+        if let Some(review) = &mut self.review
+            && review.draft.is_some()
+            && !review.draft_changed()
+        {
+            review.draft = None;
+            return true;
+        }
+        false
+    }
+
     /// Toolbar with scenes on top, part information at the side (bottom on
     /// narrow phone screens) and the 3D view in the middle.
     pub fn show(&mut self, ctx: &egui::Context) {
         let narrow = ctx.screen_rect().width() < NARROW_WIDTH;
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.measure = None;
+        }
+        if ctx.input(|input| input.key_pressed(egui::Key::BrowserBack)) && !self.back(ctx) {
+            self.leave = true;
         }
         egui::TopBottomPanel::top("viewer_toolbar").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
