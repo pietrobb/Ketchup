@@ -59,6 +59,7 @@ use ketchup_model::topology::TopologicalElementKind;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod assembly_relations;
 mod cam_kinds;
 mod program_rejections;
 mod surface_body_references;
@@ -1386,6 +1387,7 @@ fn plan_delete_occurrences(
         })
         .map(|joint| joint.id())
         .collect::<Vec<_>>();
+    let incident_springs = assembly_relations::incident_springs(staged, &target_set);
     if policy == AssistantCadDeletePolicy::RejectIfReferenced {
         let holder = referenced_collections
             .first()
@@ -1407,13 +1409,18 @@ fn plan_delete_occurrences(
                 incident_assembly_joints
                     .first()
                     .map(|id| format!("assembly_joint:{}", id.0))
+            })
+            .or_else(|| {
+                incident_springs
+                    .first()
+                    .map(|id| format!("assembly_spring:{}", id.0))
             });
         if let Some(holder) = holder {
             return Err(assistant_planning_rejection(
                 "planning.cad_delete_referenced",
                 operation,
                 &holder,
-                "The occurrence is held by this collection, assembly mate, pin joint or assembly joint.",
+                "The occurrence is held by this collection, assembly mate, pin joint, assembly joint or spring.",
                 "Use remove_references to delete the part with what holds it, in one undo step.",
             ));
         }
@@ -1425,7 +1432,10 @@ fn plan_delete_occurrences(
         for (id, _) in incident_logical_pin_joints {
             staged.push(CanonicalCommand::DeletePinJoint { id });
         }
-        delete_assembly_joints(&incident_assembly_joints, staged, operation)?;
+        assembly_relations::delete_assembly_joints(&incident_assembly_joints, staged, operation)?;
+        for id in incident_springs {
+            staged.push(CanonicalCommand::DeleteAssemblySpring { id });
+        }
         for (collection_id, members) in referenced_collections {
             staged.push(CanonicalCommand::SetCollectionOccurrences {
                 id: collection_id,
@@ -1438,45 +1448,6 @@ fn plan_delete_occurrences(
     }
     for id in targets {
         staged.push(CanonicalCommand::DeleteOccurrence { id });
-    }
-    Ok(())
-}
-
-/// Deletes the assembly joints `ids` of a part being deleted with the motion couplings
-/// that drive one by another; a joint a motion study drives is refused by name, the study
-/// being the user's work to keep or delete.
-fn delete_assembly_joints(
-    ids: &[AssemblyJointId],
-    staged: &mut StagedPlanningContext,
-    operation: &str,
-) -> AssistantPlanningResult<()> {
-    let snapshot = staged.staged_snapshot();
-    if let Some(study) = snapshot.assembly_motion_studies().find(|study| {
-        study
-            .drivers()
-            .iter()
-            .any(|driver| ids.contains(&driver.joint_id()))
-    }) {
-        return Err(assistant_planning_rejection(
-            "planning.cad_delete_joint_in_motion_study",
-            operation,
-            &format!("assembly_motion_study:{}", study.id().0),
-            "A motion study drives an assembly joint that holds the part.",
-            "Delete the motion study or its driver first, then delete the part.",
-        ));
-    }
-    let couplings = snapshot
-        .assembly_motion_couplings()
-        .filter(|coupling| {
-            ids.contains(&coupling.input_joint_id()) || ids.contains(&coupling.output_joint_id())
-        })
-        .map(|coupling| coupling.id())
-        .collect::<Vec<_>>();
-    for id in couplings {
-        staged.push(CanonicalCommand::DeleteAssemblyMotionCoupling { id });
-    }
-    for id in ids {
-        staged.push(CanonicalCommand::DeleteAssemblyJoint { id: *id });
     }
     Ok(())
 }
@@ -2790,26 +2761,17 @@ pub fn plan_assistant_cad_edit_program_with_outputs(
                 child_instance_path,
                 kind,
             } => {
-                let parent_instance_path =
-                    resolve_assistant_instance_path(parent_instance_path, &snapshot).ok_or_else(
-                        || {
-                            assistant_canonical_rejection(
-                                CanonicalError::InvalidInstancePath,
-                                operation_name,
-                                "parent_instance_path",
-                            )
-                        },
-                    )?;
-                let child_instance_path =
-                    resolve_assistant_instance_path(child_instance_path, &snapshot).ok_or_else(
-                        || {
-                            assistant_canonical_rejection(
-                                CanonicalError::InvalidInstancePath,
-                                operation_name,
-                                "child_instance_path",
-                            )
-                        },
-                    )?;
+                let resolve = |path, field| {
+                    resolve_assistant_instance_path(path, &snapshot).ok_or_else(|| {
+                        assistant_canonical_rejection(
+                            CanonicalError::InvalidInstancePath,
+                            operation_name,
+                            field,
+                        )
+                    })
+                };
+                let parent_instance_path = resolve(parent_instance_path, "parent_instance_path")?;
+                let child_instance_path = resolve(child_instance_path, "child_instance_path")?;
                 let id = next_assembly_joint.map(AssemblyJointId).ok_or_else(|| {
                     assistant_canonical_rejection(
                         CanonicalError::IdExhausted,
@@ -3904,7 +3866,8 @@ pub fn plan_assistant_cad_edit_program_with_outputs(
             | AssistantCadEditOperation::UpsertDimension { .. }
             | AssistantCadEditOperation::DeleteDimension { .. }
             | AssistantCadEditOperation::CreateEvaluatorInput { .. }
-            | AssistantCadEditOperation::SetEvaluatorInput { .. } => {
+            | AssistantCadEditOperation::SetEvaluatorInput { .. }
+            | AssistantCadEditOperation::CreateAssemblySpring { .. } => {
                 unreachable!("edge finishes are normalized and spaces planned before this")
             }
         }
@@ -4039,6 +4002,7 @@ const fn operation_selector(
         | AssistantCadEditOperation::MakeOccurrenceUnique { .. }
         | AssistantCadEditOperation::Structure { .. }
         | AssistantCadEditOperation::CreateAssemblyJoint { .. }
+        | AssistantCadEditOperation::CreateAssemblySpring { .. }
         | AssistantCadEditOperation::CreatePinJoint { .. }
         | AssistantCadEditOperation::DeletePhysicalPinJoint { .. }
         | AssistantCadEditOperation::MovePhysicalPinPair { .. }
@@ -4093,6 +4057,7 @@ const fn operation_name(operation: &AssistantCadEditOperation) -> &'static str {
         AssistantCadEditOperation::MakeOccurrenceUnique { .. } => "make_occurrence_unique",
         AssistantCadEditOperation::Structure { .. } => "structure",
         AssistantCadEditOperation::CreateAssemblyJoint { .. } => "create_assembly_joint",
+        AssistantCadEditOperation::CreateAssemblySpring { .. } => "create_assembly_spring",
         AssistantCadEditOperation::CreatePinJoint { .. } => "create_pin_joint",
         AssistantCadEditOperation::DeletePhysicalPinJoint { .. } => "delete_physical_pin_joint",
         AssistantCadEditOperation::MovePhysicalPinPair { .. } => "move_physical_pin_pair",

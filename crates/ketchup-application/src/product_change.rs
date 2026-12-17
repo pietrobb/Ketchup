@@ -1,6 +1,6 @@
 //! Plans the CAD edit operations on product entities that are not geometry:
-//! spaces, clearance volumes, joints of parts, persistent dimensions and
-//! evaluator input values. Spaces refer to each other (mutual
+//! spaces, clearance volumes, joints of parts, springs between parts,
+//! persistent dimensions and evaluator input values. Spaces refer to each other (mutual
 //! adjacency), so they are staged without a preview and the document store
 //! checks them together with what follows; a refused change never reaches
 //! the document.
@@ -12,10 +12,15 @@ use crate::diagnostics::{
 use crate::model_query::canonical_instance_path;
 use crate::planner::StagedPlanningContext;
 use ketchup_assistant::sidecar::{
-    AssistantCadEditOperation, AssistantClearanceOwner, AssistantClearanceSeverity,
-    AssistantDimensionUnit, AssistantInstancePath,
+    AssistantAssemblySpringEnd, AssistantAssemblySpringInstallation, AssistantCadEditOperation,
+    AssistantClearanceOwner, AssistantClearanceSeverity, AssistantDimensionUnit,
+    AssistantInstancePath,
 };
 use ketchup_geometry::prismatic::{Aabb, CanonicalJoint, JointId, PrismaticError};
+use ketchup_model::assembly_spring::{
+    AssemblySpring, AssemblySpringCharacteristic, AssemblySpringEnd, AssemblySpringId,
+    AssemblySpringInstallation,
+};
 use ketchup_model::document::{
     CanonicalCommand, CanonicalError, Dimension, DimensionDisplayUnit, DimensionPresentation,
     FeatureId, FeatureParameterTarget, NodeId, ParameterValueType, PersistentDimension,
@@ -132,6 +137,27 @@ pub(crate) fn plan_product_change(
         AssistantCadEditOperation::SetEvaluatorInput { node_id, value } => {
             plan_evaluator_input(staged, NodeId(*node_id), *value)
         }
+        AssistantCadEditOperation::CreateAssemblySpring {
+            end_a,
+            end_b,
+            stiffness_n_per_mm,
+            free_length_mm,
+            allowed_compression_mm,
+            allowed_extension_mm,
+            installation,
+            catalogue_reference,
+        } => plan_assembly_spring(
+            staged,
+            [end_a, end_b],
+            AssemblySpringCharacteristic {
+                stiffness_n_per_mm: *stiffness_n_per_mm,
+                free_length_mm: *free_length_mm,
+                allowed_compression_mm: *allowed_compression_mm,
+                allowed_extension_mm: *allowed_extension_mm,
+            },
+            *installation,
+            catalogue_reference.as_deref(),
+        ),
         _ => return None,
     };
     Some(command.map(|command| staged.push(command)))
@@ -220,6 +246,65 @@ fn plan_joint(
     CanonicalJoint::new(JointId(id), part_a?.into(), part_b?.into(), volume)
         .map(CanonicalCommand::UpsertJoint)
         .map_err(invalid)
+}
+
+/// A spring between two parts, with the next free spring id; the parts may
+/// come from earlier operations of this program.
+fn plan_assembly_spring(
+    staged: &mut StagedPlanningContext,
+    ends: [&AssistantAssemblySpringEnd; 2],
+    characteristic: AssemblySpringCharacteristic,
+    installation: AssistantAssemblySpringInstallation,
+    catalogue_reference: Option<&str>,
+) -> AssistantPlanningResult<CanonicalCommand> {
+    const OPERATION: &str = "create_assembly_spring";
+    let document = format!("document:{}", staged.base_snapshot().document_id().0);
+    staged.refresh(OPERATION, &document)?;
+    let snapshot = staged.staged_snapshot();
+    let id = snapshot
+        .assembly_springs()
+        .map(|spring| spring.id().0)
+        .max()
+        .map_or(Some(1), |last| last.checked_add(1))
+        .map(AssemblySpringId)
+        .ok_or_else(|| {
+            assistant_canonical_rejection(CanonicalError::IdExhausted, OPERATION, &document)
+        })?;
+    let target = format!("assembly_spring:{}", id.0);
+    let [end_a, end_b] = ends.map(|end| {
+        canonical_instance_path(snapshot, &end.instance_path)
+            .map(|path| AssemblySpringEnd::new(path, end.local_point_mm))
+            .map_err(|error| {
+                assistant_planning_rejection(
+                    "planning.assembly_spring_part_not_found",
+                    OPERATION,
+                    &target,
+                    format!("a spring end's instance path does not resolve ({error:?})"),
+                    "Name two existing occurrence paths, e.g. from inspect query instances.",
+                )
+            })
+    });
+    let installation = match installation {
+        AssistantAssemblySpringInstallation::Preload { force_n } => {
+            AssemblySpringInstallation::PreloadN(force_n)
+        }
+        AssistantAssemblySpringInstallation::InstalledLength { length_mm } => {
+            AssemblySpringInstallation::InstalledLengthMm(length_mm)
+        }
+    };
+    let spring = AssemblySpring::new(id, end_a?, end_b?, characteristic, installation);
+    let spring = match catalogue_reference {
+        Some(reference) => spring.with_catalogue_reference(reference),
+        None => spring,
+    };
+    if !spring.has_valid_shape() {
+        return Err(assistant_canonical_rejection(
+            CanonicalError::InvalidAssemblySpring(id),
+            OPERATION,
+            &target,
+        ));
+    }
+    Ok(CanonicalCommand::CreateAssemblySpring(spring))
 }
 
 fn plan_dimension(

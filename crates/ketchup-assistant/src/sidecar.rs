@@ -17,6 +17,7 @@ use std::fmt;
 
 use crate::request_invalid::{AssistantRequestInvalid, AssistantRequestProblem};
 
+mod assembly_relations;
 mod cam_kinds;
 mod feature_checks;
 mod loft;
@@ -25,6 +26,10 @@ mod program_references;
 mod spatial_path;
 mod structure_change;
 
+pub use assembly_relations::{
+    AssistantAssemblyJointAxis, AssistantAssemblyJointKind, AssistantAssemblyJointLimits,
+    AssistantAssemblySpringEnd, AssistantAssemblySpringInstallation,
+};
 pub use cam_kinds::{AssistantCamToolKind, AssistantCamWorkOffset};
 pub use spatial_path::validated_spatial_path_segments;
 
@@ -94,45 +99,6 @@ pub enum AssistantInstancePathStep {
     Occurrence {
         owner_definition_id: u64,
         local_id: u64,
-    },
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct AssistantAssemblyJointAxis {
-    pub direction_in_parent: [f64; 3],
-    pub pivot_in_parent_mm: [f64; 3],
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct AssistantAssemblyJointLimits {
-    pub min: f64,
-    pub max: f64,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum AssistantAssemblyJointKind {
-    Fixed,
-    Revolute {
-        axis: AssistantAssemblyJointAxis,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        limits: Option<AssistantAssemblyJointLimits>,
-        position_degrees: f64,
-    },
-    Prismatic {
-        axis: AssistantAssemblyJointAxis,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        limits: Option<AssistantAssemblyJointLimits>,
-        position_mm: f64,
-    },
-    Helical {
-        axis: AssistantAssemblyJointAxis,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        limits: Option<AssistantAssemblyJointLimits>,
-        lead_mm_per_revolution: f64,
-        position_degrees: f64,
     },
 }
 
@@ -1700,6 +1666,21 @@ pub enum AssistantCadEditOperation {
         child_instance_path: AssistantInstancePath,
         kind: AssistantAssemblyJointKind,
     },
+    /// A linear spring between two different parts: stiffness in N/mm, free
+    /// length and the compression and extension from it the spring takes, in mm,
+    /// as a catalogue lists them; the installed state must lie within that travel.
+    CreateAssemblySpring {
+        end_a: AssistantAssemblySpringEnd,
+        end_b: AssistantAssemblySpringEnd,
+        stiffness_n_per_mm: f64,
+        free_length_mm: f64,
+        allowed_compression_mm: f64,
+        allowed_extension_mm: f64,
+        installation: AssistantAssemblySpringInstallation,
+        /// The catalogue item the values come from, e.g. a maker's part number.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        catalogue_reference: Option<String>,
+    },
     /// A row of pins between two coincident opposed part faces. `holes` says
     /// whether the parts stay undrilled, already carry paired pockets, or are
     /// drilled by the host; a drill's `first_insertion_mm` is the pin length in
@@ -2057,81 +2038,6 @@ impl AssistantInstancePath {
             return Err(AssistantRequestInvalid::invalid("instance path"));
         }
         Ok(())
-    }
-}
-
-impl AssistantAssemblyJointAxis {
-    fn validate(self) -> Result<(), AssistantRequestInvalid> {
-        if !assistant_cad_vector_is_bounded(self.direction_in_parent)
-            || !assistant_cad_vector_is_nonzero(self.direction_in_parent)
-            || !assistant_cad_vector_is_bounded(self.pivot_in_parent_mm)
-        {
-            return Err(AssistantRequestInvalid::invalid("assembly joint axis"));
-        }
-        Ok(())
-    }
-}
-
-impl AssistantAssemblyJointLimits {
-    fn validate(self, position: f64) -> Result<(), AssistantRequestInvalid> {
-        if !self.min.is_finite()
-            || !self.max.is_finite()
-            || self.min > self.max
-            || self.min.abs() > MAX_COORDINATE_MM
-            || self.max.abs() > MAX_COORDINATE_MM
-            || position < self.min
-            || position > self.max
-        {
-            return Err(AssistantRequestInvalid::invalid(
-                "assembly joint limit range",
-            ));
-        }
-        Ok(())
-    }
-}
-
-impl AssistantAssemblyJointKind {
-    fn validate(self) -> Result<(), AssistantRequestInvalid> {
-        let validate_motion = |axis: AssistantAssemblyJointAxis,
-                               limits: Option<AssistantAssemblyJointLimits>,
-                               position: f64| {
-            axis.validate()?;
-            if !position.is_finite() || position.abs() > MAX_COORDINATE_MM {
-                return Err(AssistantRequestInvalid::invalid("assembly joint position"));
-            }
-            if let Some(limits) = limits {
-                limits.validate(position)?;
-            }
-            Ok(())
-        };
-        match self {
-            Self::Fixed => Ok(()),
-            Self::Revolute {
-                axis,
-                limits,
-                position_degrees,
-            } => validate_motion(axis, limits, position_degrees),
-            Self::Prismatic {
-                axis,
-                limits,
-                position_mm,
-            } => validate_motion(axis, limits, position_mm),
-            Self::Helical {
-                axis,
-                limits,
-                lead_mm_per_revolution,
-                position_degrees,
-            } => {
-                validate_motion(axis, limits, position_degrees)?;
-                if !lead_mm_per_revolution.is_finite()
-                    || lead_mm_per_revolution <= 0.0
-                    || lead_mm_per_revolution > MAX_COORDINATE_MM
-                {
-                    return Err(AssistantRequestInvalid::invalid("assembly helical joint"));
-                }
-                Ok(())
-            }
-        }
     }
 }
 
@@ -2818,6 +2724,7 @@ impl AssistantCadEditProgram {
             | AssistantCadEditOperation::MakeOccurrenceUnique { .. }
             | AssistantCadEditOperation::Structure { .. }
             | AssistantCadEditOperation::CreateAssemblyJoint { .. }
+            | AssistantCadEditOperation::CreateAssemblySpring { .. }
             | AssistantCadEditOperation::CreatePinJoint { .. }
             | AssistantCadEditOperation::DeletePhysicalPinJoint { .. }
             | AssistantCadEditOperation::MovePhysicalPinPair { .. }

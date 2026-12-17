@@ -1928,7 +1928,7 @@ mod tests {
             caps["result"]["cad_program_schema"]["$defs"]["AssistantCadEditOperation"]["oneOf"]
                 .as_array()
                 .unwrap();
-        assert_eq!(variants.len(), 48);
+        assert_eq!(variants.len(), 49);
         for operation in [
             "structure",
             "set_production_code",

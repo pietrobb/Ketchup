@@ -19,6 +19,7 @@ impl AssistantCadEditProgram {
                 + self.validate_construction_operation(operation_index, operation)?
                 + self.validate_feature_operation(operation_index, operation, named_outputs)?
                 + self.validate_joint_operation(operation_index, operation)?
+                + Self::validate_spring_operation(operation)?
                 + Self::validate_cam_operation(operation)?
                 + Self::validate_metadata_operation(operation)?
                 + self.validate_transform_operation(operation_index, operation)?;
