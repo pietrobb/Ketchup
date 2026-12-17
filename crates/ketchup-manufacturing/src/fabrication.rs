@@ -59,7 +59,10 @@ use stock_clip::{
     blind_cut_enters_at_end, box_corners, cuts_stock, extent_along, spans_stock, stock_hull,
     within_stock,
 };
-pub use woodwop_part::{HOMAG_PACKAGE_REPORT, HomagPartialPackage, NotProgrammed};
+pub(crate) use woodwop_part::homag_program_files;
+pub use woodwop_part::{
+    HOMAG_PACKAGE_REPORT, HomagPartialPackage, HomagProductionProgram, NotProgrammed,
+};
 use woodwop_part::{mills_outline, same_pin_holes};
 use woodwop_part::{woodwop_mpr_output, woodwop_program, woodwop_stock_frame, woodwop_takes};
 
@@ -261,15 +264,6 @@ pub const BTLX_2_3_1_SCHEMA_SHA256: &str =
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct WoodwopMprOptions {
     pub vertical_pocket_tool_number: Option<u32>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct HomagProductionProgram {
-    pub schema: &'static str,
-    pub program_name: String,
-    pub instance_path: InstancePath,
-    pub mpr: Vec<u8>,
-    pub barcode_svg: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
