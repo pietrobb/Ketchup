@@ -231,6 +231,203 @@ fn machine_x_runs_along_the_longest_side_of_the_part() {
     assert!(mpr.contains("_BSX=810\n_BSY=731\n_BSZ=29\n"), "{mpr}");
 }
 
+/// CENTAURY 8203 (review 1667): JAF got both the woodWOP package and a DXF of
+/// the table top. A part laid underside up gets the same notes, the same
+/// marked edge and corner and the same hole-to-edge distance from its label,
+/// its setup drawing and its DXF, also when it lies turned in the model so
+/// that its long side runs along Y.
+#[test]
+fn label_setup_drawing_and_dxf_mark_the_same_edge_of_a_part_turned_over() {
+    use ketchup_program::cnc_dxf::{Entity, cnc_parts};
+    let _turn = crate::integration_support::file_turn();
+    let mut worker = worker();
+    let board = "top = board('top', (800, 400, 29))\n\
+         hole(top, 'z-', at = (700, 390), diameter = 8, depth = 20)\n";
+    for source in [
+        board.to_owned(),
+        format!("{board}rotate(top, axis = (0, 0, 1), angle = 90)\n"),
+    ] {
+        let snapshot = apply(&source);
+        let top = snapshot.scene_query()[0].instance_path.clone();
+        let snapshot = snapshot
+            .preview_batch(&CommandBatch::new(vec![
+                CanonicalCommand::SetProductionCode {
+                    instance_path: top,
+                    code: Some("STOL2611P01A".into()),
+                },
+            ]))
+            .unwrap();
+        let projection =
+            fabrication(&mut worker, &snapshot).unwrap_or_else(|error| panic!("{error}"));
+        let programs = projection
+            .woodwop_mpr_4_0_production_package(&snapshot, ROUTER)
+            .unwrap_or_else(|error| panic!("{error}"));
+        let [program] = programs.as_slice() else {
+            panic!("{programs:?}");
+        };
+        let mpr = String::from_utf8(program.mpr.clone())
+            .unwrap()
+            .replace("\r\n", "\n");
+        let label = String::from_utf8(program.barcode_svg.clone()).unwrap();
+        let drawing = String::from_utf8(program.setup_drawing_svg.clone().unwrap()).unwrap();
+
+        let model = ketchup_program::evaluate("turned.star", &source, &Default::default())
+            .unwrap_or_else(|error| panic!("{error}"))
+            .model;
+        let export = cnc_parts(&model);
+        let [part] = export.parts.as_slice() else {
+            panic!("{export:#?}");
+        };
+        let [first, turn, edge_note, origin] = part.setup_notes.as_slice() else {
+            panic!("{source}\n{part:#?}");
+        };
+        assert_eq!(first, "turned over: lay the part underside (as drawn) up");
+        // Every note of the DXF is on the label, word for word.
+        for note in [first, turn, edge_note, origin] {
+            assert!(label.contains(note.as_str()), "{source}\n{note}\n{label}");
+        }
+        // The edge the DXF marks is the edge the setup drawing marks.
+        let dxf_edge_y = part
+            .entities
+            .iter()
+            .find_map(|entity| match entity {
+                Entity::Line {
+                    layer,
+                    start_mm,
+                    end_mm,
+                } if layer == "SETUP_EDGE" => {
+                    assert_eq!(start_mm[1], end_mm[1], "{part:#?}");
+                    Some(start_mm[1])
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no SETUP_EDGE line: {part:#?}"));
+        let drawing_edge_y = macro_value(&drawing, "data-mark=\"reference-edge\"", 0, "data-y");
+        assert_eq!(dxf_edge_y, drawing_edge_y, "{source}\n{drawing}");
+        let name = |key: &str| {
+            drawing
+                .split(&format!("{key}=\""))
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .unwrap_or_else(|| panic!("no {key}\n{drawing}"))
+                .to_owned()
+        };
+        let (edge, corner) = (name("data-edge"), name("data-corner"));
+        assert!(
+            edge_note.starts_with(&format!("{edge} edge at Y=")),
+            "{edge_note} vs {drawing}"
+        );
+        assert!(
+            edge_note.contains(&format!("{corner} corner X=0")),
+            "{edge_note} vs {drawing}"
+        );
+        // The hole lies as far from the marked edge, at the same X, in the
+        // program and in the DXF.
+        let hole = part
+            .entities
+            .iter()
+            .find_map(|entity| match entity {
+                Entity::Circle {
+                    layer, center_mm, ..
+                } if layer.starts_with("DRILL") => Some(*center_mm),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no hole: {part:#?}"));
+        let program_hole = [
+            macro_value(&mpr, "\\BohrVert\\", 0, "XA"),
+            macro_value(&mpr, "\\BohrVert\\", 0, "YA"),
+        ];
+        assert_eq!(hole[0], program_hole[0], "{source}");
+        assert_eq!(
+            (hole[1] - dxf_edge_y).abs(),
+            (program_hole[1] - drawing_edge_y).abs(),
+            "{source}"
+        );
+    }
+}
+
+/// CENTAURY 8203: pins of the table were 185 against 190 mm, and nothing said
+/// whether a coordinate counts the edge banding. The programs of a banded
+/// part take the part as modelled, banding included, and measure from its
+/// finished edges; its labels, the title of each setup drawing and its DXF
+/// say so in the same words.
+#[test]
+fn label_setup_drawing_and_dxf_say_coordinates_are_from_the_finished_banded_edge() {
+    use ketchup_program::cnc_dxf::{Entity, cnc_parts};
+    let _turn = crate::integration_support::file_turn();
+    let mut worker = worker();
+    let source = "top = board('top', (800, 400, 29), edges = 'L1 L2 W1')\n\
+         hole(top, 'z+', at = (190, 100), diameter = 8, depth = 12)\n\
+         hole(top, 'z-', at = (600, 300), diameter = 8, depth = 20)\n";
+    let snapshot = apply(source);
+    let top = snapshot.scene_query()[0].instance_path.clone();
+    let snapshot = snapshot
+        .preview_batch(&CommandBatch::new(vec![
+            CanonicalCommand::SetProductionCode {
+                instance_path: top,
+                code: Some("STOL2611P01A".into()),
+            },
+        ]))
+        .unwrap();
+    let projection = fabrication(&mut worker, &snapshot).unwrap_or_else(|error| panic!("{error}"));
+    let programs = projection
+        .woodwop_mpr_4_0_production_package(&snapshot, ROUTER)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let [_, b] = programs.as_slice() else {
+        panic!("{programs:?}");
+    };
+    let note = "X/Y from finished edge incl. banding: 800 x 400";
+    for program in &programs {
+        let name = &program.program_name;
+        let mpr = String::from_utf8(program.mpr.clone())
+            .unwrap()
+            .replace("\r\n", "\n");
+        // The machine gets the finished size, not one less the banding.
+        assert!(
+            mpr.contains("_BSX=800\n_BSY=400\n_BSZ=29\n"),
+            "{name}\n{mpr}"
+        );
+        let label = String::from_utf8(program.barcode_svg.clone()).unwrap();
+        assert!(
+            label.contains(&format!(">{note}</text>")),
+            "{name}\n{label}"
+        );
+        let drawing = String::from_utf8(program.setup_drawing_svg.clone().unwrap()).unwrap();
+        assert_eq!(drawing.matches(note).count(), 1, "{name}\n{drawing}");
+        assert!(
+            drawing.contains("data-note=\"origin\""),
+            "{name}\n{drawing}"
+        );
+    }
+    // B, top up, drills the top hole 190 from the finished edge at X=0.
+    let b_mpr = String::from_utf8(b.mpr.clone())
+        .unwrap()
+        .replace("\r\n", "\n");
+    assert_eq!(
+        macro_value(&b_mpr, "\\BohrVert\\", 0, "XA"),
+        190.0,
+        "{b_mpr}"
+    );
+
+    let model = ketchup_program::evaluate("banded.star", source, &Default::default())
+        .unwrap_or_else(|error| panic!("{error}"))
+        .model;
+    let export = cnc_parts(&model);
+    let [part] = export.parts.as_slice() else {
+        panic!("{export:#?}");
+    };
+    assert_eq!(part.size_mm, [800.0, 400.0]);
+    assert_eq!(part.setup_notes, [note]);
+    assert!(
+        part.entities.iter().any(|entity| matches!(
+            entity,
+            Entity::Circle { layer, center_mm, .. }
+                if layer.starts_with("DRILL") && !layer.ends_with("BOTTOM") && *center_mm == [190.0, 100.0]
+        )),
+        "{part:#?}"
+    );
+}
+
 /// The second program needs a name: a code that does not end in A has no B.
 #[test]
 fn a_two_sided_part_needs_a_code_ending_in_a() {

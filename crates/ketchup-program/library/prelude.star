@@ -3803,6 +3803,13 @@ def price_list(prices, currency = None, source = None):
 #                          (TAP_..._BOTTOM from below, HTAP_M6X1_Z8_H9 in an edge hole)
 #     POCKET_Z5            a pocket or a blind cut 5 deep (POCKET_Z5_BOTTOM from below)
 #     PART_NAME            the part's name, accents as \U+XXXX
+#     SETUP_NOTE           X/Y from the finished edge, edge banding included, the size not
+#                          reduced by it; a part laid underside up (drilled or pocketed from
+#                          below only): turned about its long edge, X stays, and the edge
+#                          it is laid by
+#     SETUP_EDGE           that edge and its corner at X=0, not machined; the long edge
+#                          facing back in the model, else up, else right, as on its
+#                          woodWOP label and setup drawing
 #   A part with a boolean, mirror, shell, push_pull or fillet/chamfer, a slanted hole, a
 #   pocket in an edge, or a profile longer than it is wide (no flat part) is not drawn;
 #   its reason is listed. A buildup's infill is SITE_BUILT_ITEM: never drawn. Each file is <name>.dxf, the name

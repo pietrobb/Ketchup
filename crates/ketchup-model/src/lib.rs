@@ -41,6 +41,7 @@ pub mod state_view;
 pub mod testing;
 pub use ketchup_tolerance as tolerance;
 pub mod topology;
+pub mod turn_over;
 pub mod underlay;
 pub mod validation;
 

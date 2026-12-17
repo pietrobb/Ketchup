@@ -126,7 +126,8 @@ fn a_part_on_its_side_is_drawn_on_its_face_with_its_holes_and_pockets_on_their_l
     let underlay = read_dxf_underlay(&dxf, DxfImportOptions::new(None))
         .unwrap_or_else(|error| panic!("{error}"));
     assert!(underlay.layers.iter().any(|layer| layer == "PART_NAME"));
-    assert_eq!(underlay.lines.text_count(), 1);
+    // The name and what X and Y are measured from.
+    assert_eq!(underlay.lines.text_count(), 2);
     assert!(text.contains("Bo\\U+010Dnica \\U+013Eav\\U+00E1"), "{text}");
 }
 
@@ -186,6 +187,91 @@ fn a_board_is_drawn_in_the_frame_its_woodwop_program_lays_it_in() {
         })
         .unwrap_or_else(|| panic!("no edge hole: {under:#?}"));
     assert_eq!(edge, ("HDRILL_D8_Z30_H12", [0.0, 100.0], [30.0, 100.0]));
+}
+
+/// CENTAURY 8203: JAF Holz got the studio table top as a DXF "in the frame of
+/// the turned program A" and turned the board over about its short edge,
+/// while the drawing had turned it about its long edge, and nothing said
+/// which. A board laid underside up says about which edge it is turned and
+/// marks the edge and corner its woodWOP label and setup drawing mark: a hole
+/// 10 mm from the back edge in the model is 10 mm from the marked edge.
+#[test]
+fn a_board_laid_underside_up_says_about_which_edge_and_marks_its_back_edge() {
+    let source = "top = board('top', [800, 400, 29], material = 'DTD')\n\
+         hole(top, 'z-', world = (700, 390, 0), diameter = 8, depth = 20, id = 'from below')\n";
+    let model = ketchup_program::evaluate("turned.star", source, &BTreeMap::new())
+        .unwrap_or_else(|error| panic!("{error}"))
+        .model;
+    let export = cnc_parts(&model);
+    let top = part(&export, "top");
+    let dxf = top.dxf();
+    let text = String::from_utf8(dxf.clone()).expect("ASCII");
+    assert!(
+        text.contains("turned over: lay the part underside (as drawn) up"),
+        "{text}"
+    );
+    assert!(
+        text.contains("turn about long edge: X stays, Y=0 goes to Y=400"),
+        "{text}"
+    );
+    assert!(
+        text.contains("back edge at Y=0, back-left corner X=0 Y=0"),
+        "{text}"
+    );
+    // The marked edge, read back: a line along the whole part at Y=0, and
+    // the corner at X=0 on it.
+    let read = profiles(&dxf);
+    let edge = read
+        .get("SETUP_EDGE")
+        .unwrap_or_else(|| panic!("no SETUP_EDGE: {read:#?}"));
+    let line = edge
+        .iter()
+        .flatten()
+        .find_map(|segment| match segment {
+            ProfileSegment::Line { start_mm, end_mm } => Some((*start_mm, *end_mm)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no edge line: {edge:#?}"));
+    assert_eq!(line, ([0.0, 0.0], [800.0, 0.0]));
+    let corner = edge
+        .iter()
+        .flatten()
+        .find_map(|segment| match segment {
+            ProfileSegment::CircularArc { center_mm, .. } => Some(*center_mm),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no corner mark: {edge:#?}"));
+    assert_eq!(corner, [0.0, 0.0]);
+    // Turned about the long edge, X stays; the hole lies 10 mm from the
+    // marked back edge.
+    let hole = top
+        .entities
+        .iter()
+        .find_map(|entity| match entity {
+            Entity::Circle {
+                layer, center_mm, ..
+            } if layer.starts_with("DRILL") => Some(*center_mm),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no hole: {top:#?}"));
+    assert_eq!(hole[0], 700.0);
+    assert_eq!((hole[1] - line.0[1]).abs(), 10.0, "{hole:?} {line:?}");
+    // A board laid top up needs no turn and says none; it says only what X
+    // and Y are measured from.
+    let plain = "top = board('top', [800, 400, 29], material = 'DTD')\n\
+         hole(top, 'z+', world = (700, 390, 29), diameter = 8, depth = 20, id = 'from above')\n";
+    let model = ketchup_program::evaluate("plain.star", plain, &BTreeMap::new())
+        .unwrap_or_else(|error| panic!("{error}"))
+        .model;
+    let plain = String::from_utf8(part(&cnc_parts(&model), "top").dxf()).expect("ASCII");
+    assert!(
+        !plain.contains("SETUP_EDGE") && !plain.contains("turn"),
+        "{plain}"
+    );
+    assert!(
+        plain.contains("1\nX/Y from finished edge incl. banding: 800 x 400\n"),
+        "{plain}"
+    );
 }
 
 /// Review 2026-10-31 MF-83: a hole drilled through a board from its edge was written as

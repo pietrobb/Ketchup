@@ -341,7 +341,7 @@ fn homag_production_program(
             })?;
         }
     }
-    let setup_drawing_svg = (!notes.is_empty()).then(|| sheet.drawing_svg(&program_name, &notes));
+    let setup_drawing_svg = sheet.drawing_svg(&program_name, side);
     Ok(HomagProductionProgram {
         schema: HOMAG_BHX_PRODUCTION_PACKAGE_V1,
         program_name,

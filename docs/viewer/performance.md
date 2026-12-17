@@ -43,7 +43,11 @@ Viewer adds its peak resident memory (`VmHWM`).
   300 frames after the first; worst is the slowest of them.
 - **pick**: median time to find the component under the pointer, over the
   positions of a 9 × 9 grid that hit a component; a miss returns at once
-  and is not counted.
+  and is not counted. The CPU is kept busy for 300 ms right before the
+  picks, on every platform, because the orbit before them mostly waits for
+  the GPU and an idle core picks slower until it clocks up again (on the
+  Mac Mini M4 up to 8×). Reports with a `pick warm-up` line were measured
+  this way; picks from reports without it are not comparable with them.
 - **scene switch**: slowest switch between saved scenes.
 - **peak memory**: on Windows the peak working set, which includes the
   graphics driver's allocations; on Android the resident memory of the app
@@ -245,6 +249,13 @@ upload, the house's GPU upload fell from 42.7–46.4 ms to 7.3–7.7 ms and its
 first image from 82.9 to 45.9 ms, and its peak memory from 184.0 to 154.8 MB; its
 cold open, measured the same way, is 31.6 ms instead of 19.1 ms. Peak memory is
 the physical footprint; peak resident set was 28.5–28.7 MB and 56.4–56.7 MB.
+
+The house's slower open (19.1 → 31.6 ms) and pick median (0.009 → 0.048 ms)
+against the `d1789f25` run do not come from the code: `d1789f25` measured
+again on the same Mac opened the house in 31.35 ms, and with the processor
+kept busy for 300 ms right before the picks, the house's pick median is
+0.009 ms both before and after #463. The slower picks are the processor
+waking from idle.
 
 ## V9 on the Android emulator, measured on 2026-12-16
 

@@ -251,7 +251,8 @@ impl Tools {
     pub fn call(&mut self, name: &str, mut arguments: Map<String, Value>) -> ToolOutput {
         // Clients send absent optional arguments as null; the window expects them omitted.
         arguments.retain(|_, value| !value.is_null());
-        self.dispatch(name, arguments)
+        declared_only(name, &arguments)
+            .and_then(|()| self.dispatch(name, arguments))
             .unwrap_or_else(ToolError::output)
     }
 
@@ -1195,6 +1196,26 @@ fn is_set(value: &Value) -> bool {
         Value::String(text) => !text.is_empty(),
         _ => true,
     }
+}
+
+/// Refuses, for every tool alike, an argument its listed schema does not declare.
+fn declared_only(tool: &str, args: &Map<String, Value>) -> Result<(), ToolError> {
+    let (undeclared, declared) = crate::schema::undeclared_arguments(tool, args);
+    if undeclared.is_empty() {
+        return Ok(());
+    }
+    let takes = if declared.is_empty() {
+        "no arguments".to_owned()
+    } else {
+        declared.join(", ")
+    };
+    Err(ToolError::new(
+        "invalid_arguments",
+        format!(
+            "{tool} does not take {}; it takes {takes}.",
+            undeclared.join(", ")
+        ),
+    ))
 }
 
 fn no_more(args: &Map<String, Value>) -> Result<(), ToolError> {
