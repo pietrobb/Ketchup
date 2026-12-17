@@ -937,6 +937,23 @@ fn add_motion_relation_dependencies(
     }
 }
 
+/// Every motion study and coupling reads the joints, so a joint change reaches them all.
+fn add_joint_motion_dependents(
+    snapshot: &Snapshot,
+    dependencies: &mut BTreeSet<AuthoritativeDependency>,
+) {
+    dependencies.extend(
+        snapshot
+            .assembly_motion_studies()
+            .map(|study| AuthoritativeDependency::AssemblyMotionStudy(study.id())),
+    );
+    dependencies.extend(
+        snapshot
+            .assembly_motion_couplings()
+            .map(|coupling| AuthoritativeDependency::AssemblyMotionCoupling(coupling.id())),
+    );
+}
+
 pub(super) fn authoritative_dependencies(
     snapshot: &Snapshot,
     batch: &CommandBatch,
@@ -1209,25 +1226,11 @@ pub(super) fn authoritative_dependencies(
                         .assembly_joints()
                         .map(|joint| AuthoritativeDependency::AssemblyJoint(joint.id())),
                 );
-                dependencies.extend(
-                    snapshot
-                        .assembly_motion_studies()
-                        .map(|study| AuthoritativeDependency::AssemblyMotionStudy(study.id())),
-                );
-                dependencies.extend(snapshot.assembly_motion_couplings().map(|coupling| {
-                    AuthoritativeDependency::AssemblyMotionCoupling(coupling.id())
-                }));
+                add_joint_motion_dependents(snapshot, &mut dependencies);
             }
             CanonicalCommand::DeleteAssemblyJoint { id } => {
                 dependencies.insert(AuthoritativeDependency::AssemblyJoint(*id));
-                dependencies.extend(
-                    snapshot
-                        .assembly_motion_studies()
-                        .map(|study| AuthoritativeDependency::AssemblyMotionStudy(study.id())),
-                );
-                dependencies.extend(snapshot.assembly_motion_couplings().map(|coupling| {
-                    AuthoritativeDependency::AssemblyMotionCoupling(coupling.id())
-                }));
+                add_joint_motion_dependents(snapshot, &mut dependencies);
             }
             CanonicalCommand::CreateAssemblyMotionCoupling(_)
             | CanonicalCommand::UpdateAssemblyMotionCoupling(_)

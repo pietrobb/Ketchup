@@ -1048,8 +1048,8 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "assembly_spring.rs: catalogue_reference", // Format 134, with the spring.
     "cam.rs: point_angle_deg",                 // Format 120.
     "document.rs: annotations",
-    "document.rs: assembly_springs", // Format 134.
     "document.rs: assembly_ground_contacts", // Format 134.
+    "document.rs: assembly_springs",         // Format 134.
     "document.rs: contact_joints",
     "document.rs: floor_z_mm",
     "document.rs: grounded_instances",

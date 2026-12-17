@@ -238,65 +238,13 @@ pub(super) fn apply(
                 .remove(id)
                 .ok_or(CanonicalError::AssemblyMotionCouplingNotFound(*id))?;
         }
-        CanonicalCommand::CreateAssemblySpring(spring) => {
-            ensure_product_id(spring.id().0)?;
-            if edit.product.assembly_springs.contains_key(&spring.id()) {
-                return Err(CanonicalError::AssemblySpringAlreadyExists(spring.id()));
-            }
-            validate_assembly_spring(&edit.product, spring)?;
-            edit.product
-                .assembly_springs
-                .insert(spring.id(), Arc::new(spring.clone()));
-        }
-        CanonicalCommand::UpdateAssemblySpring(spring) => {
-            if !edit.product.assembly_springs.contains_key(&spring.id()) {
-                return Err(CanonicalError::AssemblySpringNotFound(spring.id()));
-            }
-            validate_assembly_spring(&edit.product, spring)?;
-            edit.product
-                .assembly_springs
-                .insert(spring.id(), Arc::new(spring.clone()));
-        }
-        CanonicalCommand::DeleteAssemblySpring { id } => {
-            edit.product
-                .assembly_springs
-                .remove(id)
-                .ok_or(CanonicalError::AssemblySpringNotFound(*id))?;
-        }
-        CanonicalCommand::CreateAssemblyGroundContact(contact) => {
-            ensure_product_id(contact.id().0)?;
-            if edit
-                .product
-                .assembly_ground_contacts
-                .contains_key(&contact.id())
-            {
-                return Err(CanonicalError::AssemblyGroundContactAlreadyExists(
-                    contact.id(),
-                ));
-            }
-            validate_assembly_ground_contact(&edit.product, contact)?;
-            edit.product
-                .assembly_ground_contacts
-                .insert(contact.id(), Arc::new(contact.clone()));
-        }
-        CanonicalCommand::UpdateAssemblyGroundContact(contact) => {
-            if !edit
-                .product
-                .assembly_ground_contacts
-                .contains_key(&contact.id())
-            {
-                return Err(CanonicalError::AssemblyGroundContactNotFound(contact.id()));
-            }
-            validate_assembly_ground_contact(&edit.product, contact)?;
-            edit.product
-                .assembly_ground_contacts
-                .insert(contact.id(), Arc::new(contact.clone()));
-        }
-        CanonicalCommand::DeleteAssemblyGroundContact { id } => {
-            edit.product
-                .assembly_ground_contacts
-                .remove(id)
-                .ok_or(CanonicalError::AssemblyGroundContactNotFound(*id))?;
+        CanonicalCommand::CreateAssemblySpring(_)
+        | CanonicalCommand::UpdateAssemblySpring(_)
+        | CanonicalCommand::DeleteAssemblySpring { .. }
+        | CanonicalCommand::CreateAssemblyGroundContact(_)
+        | CanonicalCommand::UpdateAssemblyGroundContact(_)
+        | CanonicalCommand::DeleteAssemblyGroundContact { .. } => {
+            apply_mechanism_element(edit, command)?;
         }
         CanonicalCommand::CreateAssemblyMotionStudy(study) => {
             ensure_product_id(study.id().0)?;
@@ -410,6 +358,77 @@ pub(super) fn apply(
                 .ok_or(CanonicalError::MechanicalConditionNotFound(*id))?;
         }
         _ => return Err(CanonicalError::CommandOutsideFamily("assembly relation")),
+    }
+    Ok(())
+}
+
+/// Springs and ground contacts between parts.
+fn apply_mechanism_element(
+    edit: &mut BatchEdit,
+    command: &CanonicalCommand,
+) -> Result<(), CanonicalError> {
+    match command {
+        CanonicalCommand::CreateAssemblySpring(spring) => {
+            ensure_product_id(spring.id().0)?;
+            if edit.product.assembly_springs.contains_key(&spring.id()) {
+                return Err(CanonicalError::AssemblySpringAlreadyExists(spring.id()));
+            }
+            validate_assembly_spring(&edit.product, spring)?;
+            edit.product
+                .assembly_springs
+                .insert(spring.id(), Arc::new(spring.clone()));
+        }
+        CanonicalCommand::UpdateAssemblySpring(spring) => {
+            if !edit.product.assembly_springs.contains_key(&spring.id()) {
+                return Err(CanonicalError::AssemblySpringNotFound(spring.id()));
+            }
+            validate_assembly_spring(&edit.product, spring)?;
+            edit.product
+                .assembly_springs
+                .insert(spring.id(), Arc::new(spring.clone()));
+        }
+        CanonicalCommand::DeleteAssemblySpring { id } => {
+            edit.product
+                .assembly_springs
+                .remove(id)
+                .ok_or(CanonicalError::AssemblySpringNotFound(*id))?;
+        }
+        CanonicalCommand::CreateAssemblyGroundContact(contact) => {
+            ensure_product_id(contact.id().0)?;
+            if edit
+                .product
+                .assembly_ground_contacts
+                .contains_key(&contact.id())
+            {
+                return Err(CanonicalError::AssemblyGroundContactAlreadyExists(
+                    contact.id(),
+                ));
+            }
+            validate_assembly_ground_contact(&edit.product, contact)?;
+            edit.product
+                .assembly_ground_contacts
+                .insert(contact.id(), Arc::new(contact.clone()));
+        }
+        CanonicalCommand::UpdateAssemblyGroundContact(contact) => {
+            if !edit
+                .product
+                .assembly_ground_contacts
+                .contains_key(&contact.id())
+            {
+                return Err(CanonicalError::AssemblyGroundContactNotFound(contact.id()));
+            }
+            validate_assembly_ground_contact(&edit.product, contact)?;
+            edit.product
+                .assembly_ground_contacts
+                .insert(contact.id(), Arc::new(contact.clone()));
+        }
+        CanonicalCommand::DeleteAssemblyGroundContact { id } => {
+            edit.product
+                .assembly_ground_contacts
+                .remove(id)
+                .ok_or(CanonicalError::AssemblyGroundContactNotFound(*id))?;
+        }
+        _ => return Err(CanonicalError::CommandOutsideFamily("mechanism element")),
     }
     Ok(())
 }
