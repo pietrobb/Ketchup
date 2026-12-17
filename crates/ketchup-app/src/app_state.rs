@@ -335,8 +335,12 @@ pub(crate) struct ReviewWorkflows {
     pub(crate) cam_export_dialog: Option<CamExportDialog>,
     pub(crate) fea_review_dialog: Option<FeaReviewDialog>,
     pub(crate) thermal_review_dialog: Option<crate::app::ThermalReviewDialog>,
-    pub(crate) pdm: LocalPdmWorkflow,
     pub(crate) pdm_review_dialog: Option<PdmReviewDialog>,
+    /// The PDM operation running on its thread.
+    pub(crate) pdm_job: Option<crate::app::pdm_activity::PdmJob>,
+    /// The next PDM thread meets a test here before it works.
+    #[cfg(feature = "testing")]
+    pub(crate) pdm_gate: Option<std::sync::Arc<std::sync::Barrier>>,
 }
 
 /// The exact worker, the running evaluation and the exact and topology results

@@ -11,7 +11,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
-use crate::local::LocalPdmError;
+use crate::local::{LocalPdmError, STOP_CHUNK_BYTES, Stop, check};
 
 /// A repository folder held open from the repository down.
 pub(crate) struct RepositoryFolder {
@@ -54,15 +54,53 @@ impl RepositoryFolder {
         Self::open_names(repository, &names, create)
     }
 
-    /// Writes `bytes` under a fresh name in this folder, then gives them
-    /// `name` in `target` unless a file there already has it.
-    pub(crate) fn place_new(
-        &self,
+    /// Writes `bytes` under a fresh name in this folder. They get `name` in
+    /// `target` only through [`Staged::place`]; dropped before that, or
+    /// stopped while writing, the file is removed.
+    pub(crate) fn stage(
+        self,
         bytes: &[u8],
-        target: &RepositoryFolder,
+        target: RepositoryFolder,
         name: &OsStr,
-    ) -> Result<Placed, LocalPdmError> {
-        self.place_new_on_platform(bytes, target, name)
+        stop: Stop<'_>,
+    ) -> Result<Staged, LocalPdmError> {
+        self.stage_on_platform(bytes, target, name, stop)
+    }
+}
+
+fn write_until(file: &mut fs::File, bytes: &[u8], stop: Stop<'_>) -> Result<(), LocalPdmError> {
+    for chunk in bytes.chunks(STOP_CHUNK_BYTES) {
+        check(stop)?;
+        file.write_all(chunk)?;
+    }
+    file.sync_all()?;
+    Ok(())
+}
+
+/// Bytes written under a fresh name, waiting for the name they are for.
+#[cfg(windows)]
+pub(crate) struct Staged {
+    temporary: tempfile::NamedTempFile,
+    target: RepositoryFolder,
+    name: std::ffi::OsString,
+    _staging: RepositoryFolder,
+}
+
+#[cfg(windows)]
+impl Staged {
+    /// Gives the bytes their name unless a file there already has it.
+    pub(crate) fn place(self) -> Result<Placed, LocalPdmError> {
+        before_placing(&self.target.path);
+        match self
+            .temporary
+            .persist_noclobber(self.target.path.join(&self.name))
+        {
+            Ok(_) => Ok(Placed::Written),
+            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                Ok(Placed::AlreadyExists)
+            }
+            Err(error) => Err(LocalPdmError::Io(error.error)),
+        }
     }
 }
 
@@ -89,23 +127,21 @@ impl RepositoryFolder {
         Ok(Self { path, _held: held })
     }
 
-    fn place_new_on_platform(
-        &self,
+    fn stage_on_platform(
+        self,
         bytes: &[u8],
-        target: &RepositoryFolder,
+        target: RepositoryFolder,
         name: &OsStr,
-    ) -> Result<Placed, LocalPdmError> {
+        stop: Stop<'_>,
+    ) -> Result<Staged, LocalPdmError> {
         let mut temporary = tempfile::NamedTempFile::new_in(&self.path)?;
-        temporary.write_all(bytes)?;
-        temporary.as_file_mut().sync_all()?;
-        before_placing(&target.path);
-        match temporary.persist_noclobber(target.path.join(name)) {
-            Ok(_) => Ok(Placed::Written),
-            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
-                Ok(Placed::AlreadyExists)
-            }
-            Err(error) => Err(LocalPdmError::Io(error.error)),
-        }
+        write_until(temporary.as_file_mut(), bytes, stop)?;
+        Ok(Staged {
+            temporary,
+            target,
+            name: name.to_owned(),
+            _staging: self,
+        })
     }
 }
 
@@ -159,33 +195,48 @@ impl RepositoryFolder {
         })
     }
 
-    fn place_new_on_platform(
-        &self,
+    fn stage_on_platform(
+        self,
         bytes: &[u8],
-        target: &RepositoryFolder,
+        target: RepositoryFolder,
         name: &OsStr,
-    ) -> Result<Placed, LocalPdmError> {
-        let temporary = UnixTemporary::create(self)?;
-        let mut file = fs::File::from(temporary.fd.try_clone()?);
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        before_placing(&target.path);
-        let linked = rustix::fs::linkat(
-            &self.fd,
-            &temporary.name,
-            &target.fd,
-            name,
-            rustix::fs::AtFlags::empty(),
-        );
-        temporary.remove()?;
-        match linked {
-            Ok(()) => {
-                target.check_still_in_place()?;
-                Ok(Placed::Written)
+        stop: Stop<'_>,
+    ) -> Result<Staged, LocalPdmError> {
+        let (temporary, fd) = self.create_temporary()?;
+        // From here an error drops `staged`, which removes the file.
+        let staged = Staged {
+            staging: self,
+            target,
+            name: name.to_owned(),
+            temporary,
+            removed: false,
+        };
+        write_until(&mut fs::File::from(fd), bytes, stop)?;
+        Ok(staged)
+    }
+
+    /// A fresh file in this folder: its name and an open handle to write it.
+    fn create_temporary(&self) -> Result<(std::ffi::OsString, rustix::fd::OwnedFd), LocalPdmError> {
+        use rustix::fs::{Mode, OFlags};
+        let flags =
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        for attempt in 0..64_u32 {
+            let name = std::ffi::OsString::from(format!(
+                ".ketchup-{}-{stamp}-{attempt}.tmp",
+                std::process::id()
+            ));
+            match rustix::fs::openat(&self.fd, &name, flags, Mode::RUSR | Mode::WUSR) {
+                Ok(fd) => return Ok((name, fd)),
+                Err(rustix::io::Errno::EXIST) => {}
+                Err(error) => return Err(LocalPdmError::Io(error.into())),
             }
-            Err(rustix::io::Errno::EXIST) => Ok(Placed::AlreadyExists),
-            Err(error) => Err(LocalPdmError::Io(error.into())),
         }
+        Err(LocalPdmError::Io(std::io::Error::from(
+            std::io::ErrorKind::AlreadyExists,
+        )))
     }
 
     /// A folder swapped out while it was held got the file; the repository did
@@ -210,61 +261,59 @@ fn folder_error(error: rustix::io::Errno) -> LocalPdmError {
     }
 }
 
-/// A fresh file in a held folder, removed again if the release stops early.
+/// Bytes written under a fresh name in a held folder, waiting for the name
+/// they are for; removed again if the release stops first.
 #[cfg(unix)]
-struct UnixTemporary<'a> {
-    folder: &'a RepositoryFolder,
+pub(crate) struct Staged {
+    staging: RepositoryFolder,
+    target: RepositoryFolder,
     name: std::ffi::OsString,
-    fd: rustix::fd::OwnedFd,
+    temporary: std::ffi::OsString,
     removed: bool,
 }
 
 #[cfg(unix)]
-impl<'a> UnixTemporary<'a> {
-    fn create(folder: &'a RepositoryFolder) -> Result<Self, LocalPdmError> {
-        use rustix::fs::{Mode, OFlags};
-        let flags =
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_nanos());
-        for attempt in 0..64_u32 {
-            let name = std::ffi::OsString::from(format!(
-                ".ketchup-{}-{stamp}-{attempt}.tmp",
-                std::process::id()
-            ));
-            match rustix::fs::openat(&folder.fd, &name, flags, Mode::RUSR | Mode::WUSR) {
-                Ok(fd) => {
-                    return Ok(Self {
-                        folder,
-                        name,
-                        fd,
-                        removed: false,
-                    });
-                }
-                Err(rustix::io::Errno::EXIST) => {}
-                Err(error) => return Err(LocalPdmError::Io(error.into())),
-            }
-        }
-        Err(LocalPdmError::Io(std::io::Error::from(
-            std::io::ErrorKind::AlreadyExists,
-        )))
-    }
-
-    fn remove(mut self) -> Result<(), LocalPdmError> {
+impl Staged {
+    /// Gives the bytes their name unless a file there already has it.
+    pub(crate) fn place(mut self) -> Result<Placed, LocalPdmError> {
+        before_placing(&self.target.path);
+        let linked = rustix::fs::linkat(
+            &self.staging.fd,
+            &self.temporary,
+            &self.target.fd,
+            &self.name,
+            rustix::fs::AtFlags::empty(),
+        );
         self.removed = true;
-        rustix::fs::unlinkat(&self.folder.fd, &self.name, rustix::fs::AtFlags::empty())
-            .map_err(|error| LocalPdmError::Io(error.into()))
+        rustix::fs::unlinkat(
+            &self.staging.fd,
+            &self.temporary,
+            rustix::fs::AtFlags::empty(),
+        )
+        .map_err(|error| LocalPdmError::Io(error.into()))?;
+        match linked {
+            Ok(()) => {
+                self.target.check_still_in_place()?;
+                Ok(Placed::Written)
+            }
+            Err(rustix::io::Errno::EXIST) => Ok(Placed::AlreadyExists),
+            Err(error) => Err(LocalPdmError::Io(error.into())),
+        }
     }
 }
 
 #[cfg(unix)]
-impl Drop for UnixTemporary<'_> {
+impl Drop for Staged {
     fn drop(&mut self) {
         if !self.removed {
-            // The release has already failed, and that error is the one returned.
+            // The release has already failed or was cancelled, and that is
+            // what is returned.
             ketchup_rejection::dropped(
-                rustix::fs::unlinkat(&self.folder.fd, &self.name, rustix::fs::AtFlags::empty()),
+                rustix::fs::unlinkat(
+                    &self.staging.fd,
+                    &self.temporary,
+                    rustix::fs::AtFlags::empty(),
+                ),
                 ketchup_rejection::Reason::ReportedElsewhere,
             );
         }

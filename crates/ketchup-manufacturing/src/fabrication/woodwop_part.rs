@@ -4,8 +4,10 @@
 use super::*;
 
 mod contour;
+mod setup_sheet;
 mod through;
 pub(super) use contour::shaped_stock_frame;
+use setup_sheet::SetupSheet;
 pub(super) use through::mills_through;
 
 /// Whether a woodWOP program takes an operation of `kind` (with the router
@@ -247,8 +249,22 @@ pub(super) fn same_pin_holes(first: &[&PinHole], other: &[&PinHole]) -> bool {
 pub(super) type PartPrograms = Vec<(String, Result<Vec<PieceProgram>, GeneralFabricationError>)>;
 
 /// The woodWOP program of one piece, or of one setup of a piece machined from
-/// both faces, and whether its part is laid underside up.
-pub(super) type PieceProgram = (InstancePath, Option<WoodwopSide>, bool, Vec<u8>);
+/// both faces, and how it lays its part.
+pub(super) type PieceProgram = (InstancePath, Option<WoodwopSide>, SetupSheet, Vec<u8>);
+
+/// The HOMAG program of a piece, or of one setup of a piece machined from both
+/// faces, with its barcode label and, for a part laid underside up or machined
+/// from both faces, the drawing of its setup: the part as the machine holds it,
+/// its reference edge and corner, and about which edge it is turned over.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HomagProductionProgram {
+    pub schema: &'static str,
+    pub program_name: String,
+    pub instance_path: InstancePath,
+    pub mpr: Vec<u8>,
+    pub barcode_svg: Vec<u8>,
+    pub setup_drawing_svg: Option<Vec<u8>>,
+}
 
 /// What a partial HOMAG package says it does not program, and why.
 pub const HOMAG_PACKAGE_REPORT: &str = "not_programmed.txt";
@@ -303,10 +319,11 @@ impl HomagPartialPackage {
 fn homag_production_program(
     snapshot: &Snapshot,
     part: &str,
-    (instance_path, side, underside_up, mpr): PieceProgram,
+    (instance_path, side, sheet, mpr): PieceProgram,
 ) -> Result<HomagProductionProgram, GeneralFabricationError> {
+    let notes = sheet.label_notes(side);
     let (mut program_name, mut barcode_svg) =
-        homag_program_label(snapshot, &instance_path, underside_up)?;
+        homag_program_label(snapshot, &instance_path, &notes)?;
     if let Some(side) = side {
         let Some(base) = program_name.strip_suffix('A') else {
             return Err(GeneralFabricationError::TwoSidedCodeWithoutSide {
@@ -316,7 +333,7 @@ fn homag_production_program(
         };
         if side == WoodwopSide::B {
             program_name = format!("{base}B");
-            barcode_svg = homag_code128_svg(&program_name, underside_up).ok_or_else(|| {
+            barcode_svg = homag_code128_svg(&program_name, &notes).ok_or_else(|| {
                 GeneralFabricationError::HomagProgramCodeUnusable {
                     part: part.to_owned(),
                     code: Some(program_name.clone()),
@@ -324,37 +341,42 @@ fn homag_production_program(
             })?;
         }
     }
+    let setup_drawing_svg = (!notes.is_empty()).then(|| sheet.drawing_svg(&program_name, &notes));
     Ok(HomagProductionProgram {
         schema: HOMAG_BHX_PRODUCTION_PACKAGE_V1,
         program_name,
         instance_path,
         mpr,
         barcode_svg,
+        setup_drawing_svg,
     })
+}
+
+/// The files of `program` in a package: `<code>.mpr`, its label `<code>.svg`
+/// and the drawing of its setup `<code>-setup.svg`, if it has one.
+pub(crate) fn homag_program_files(program: &HomagProductionProgram) -> Vec<(String, &[u8])> {
+    let name = &program.program_name;
+    let mut files = vec![
+        (format!("{name}.mpr"), program.mpr.as_slice()),
+        (format!("{name}.svg"), program.barcode_svg.as_slice()),
+    ];
+    if let Some(drawing) = &program.setup_drawing_svg {
+        files.push((format!("{name}-setup.svg"), drawing.as_slice()));
+    }
+    files
 }
 
 fn programs_zip(
     programs: &[HomagProductionProgram],
     report: Option<&str>,
 ) -> Result<Vec<u8>, GeneralFabricationError> {
-    let names = programs
+    let files = programs
         .iter()
-        .map(|program| {
-            [
-                format!("{}.mpr", program.program_name),
-                format!("{}.svg", program.program_name),
-            ]
-        })
+        .flat_map(homag_program_files)
         .collect::<Vec<_>>();
-    let mut entries = programs
+    let mut entries = files
         .iter()
-        .zip(&names)
-        .flat_map(|(program, [mpr, svg])| {
-            [
-                (mpr.as_str(), program.mpr.as_slice()),
-                (svg.as_str(), program.barcode_svg.as_slice()),
-            ]
-        })
+        .map(|(name, bytes)| (name.as_str(), *bytes))
         .collect::<Vec<_>>();
     if let Some(report) = report {
         entries.push((HOMAG_PACKAGE_REPORT, report.as_bytes()));
@@ -562,7 +584,7 @@ impl GeneralFabricationProjection {
                         programs.push((
                             instance_path.clone(),
                             side,
-                            program.frame.turned_over,
+                            SetupSheet::of(&program, resolved.world_transform),
                             mpr,
                         ));
                     }
