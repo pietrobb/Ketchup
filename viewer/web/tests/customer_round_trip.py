@@ -5,7 +5,7 @@ scene and its dimension are drawn, selects the board and checks that its notes
 are shown, turns the model, writes a comment with an arrow onto the board and
 saves it for the author. It writes the fixture `web.ketchup-comments` of the
 Rust test
-`comments_made_in_the_web_and_android_viewers_show_the_author_the_customer_s_view_and_arrow`
+`comments_made_in_the_viewers_of_every_platform_show_the_author_the_customer_s_view_and_arrow`
 in crates/ketchup-app, which checks what the author sees; the export is that
 test's `model.ketchup-view`. Then a cut-short comments file, a JSON of another
 kind and the saved comments on a changed export are refused, and the model and
