@@ -78,8 +78,6 @@ const NOT_WAITED_ON: &[(&str, &str, &str)] = &[
     ("app/dwg_import.rs", "drawing_dxf", "held conversion"),
     // Likewise the job or the menu's thread that read a SketchUp file.
     ("app/skp_import.rs", "model_glb", "held conversion"),
-    // Window dialogs the bridge never reaches; they run in the frame of their button.
-    ("app/document.rs", "show_pdm_review_window", "window dialog"),
 ];
 
 /// The function `lines[index]` is in, and whether it is compiled for tests only.

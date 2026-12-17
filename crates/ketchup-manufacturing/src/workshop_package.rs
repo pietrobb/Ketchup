@@ -301,12 +301,12 @@ impl GeneralFabricationProjection {
             });
         match woodwop {
             Ok(partial) => {
-                for program in partial.programs {
-                    let name = &program.program_name;
-                    package.files.extend([
-                        (format!("woodwop/{name}.mpr"), program.mpr),
-                        (format!("woodwop/{name}.svg"), program.barcode_svg),
-                    ]);
+                for program in &partial.programs {
+                    package.files.extend(
+                        crate::fabrication::homag_program_files(program)
+                            .into_iter()
+                            .map(|(name, bytes)| (format!("woodwop/{name}"), bytes.to_vec())),
+                    );
                 }
                 package
                     .not_made

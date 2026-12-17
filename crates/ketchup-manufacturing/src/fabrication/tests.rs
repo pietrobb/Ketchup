@@ -747,8 +747,8 @@ fn homag_pin_macro_and_code128_label_share_the_machine_program_identity() {
     assert!(!mpr.replace("\r\n", "").contains('\n'), "{mpr:?}");
     assert!(mpr.starts_with("[H\r\nVERSION=\"4.0\"\r\n") && mpr.ends_with("\r\n!\r\n"));
 
-    let label = homag_code128_svg("ABCDEF123456", false).unwrap();
-    let label_again = homag_code128_svg("ABCDEF123456", false).unwrap();
+    let label = homag_code128_svg("ABCDEF123456", &[]).unwrap();
+    let label_again = homag_code128_svg("ABCDEF123456", &[]).unwrap();
     assert_eq!(label, label_again);
     let label = String::from_utf8(label).unwrap();
     assert!(label.contains(HOMAG_CODE128_LABEL_V1));
@@ -756,14 +756,23 @@ fn homag_pin_macro_and_code128_label_share_the_machine_program_identity() {
     assert!(label.contains("aria-label=\"HOMAG program ABCDEF123456\""));
     assert!(!label.contains("underside"));
     // A part laid underside up: its label, not its program, says so.
-    let turned = String::from_utf8(homag_code128_svg("ABCDEF123456", true).unwrap()).unwrap();
+    let notes = [
+        WOODWOP_UNDERSIDE_UP_NOTE.to_owned(),
+        "back edge at Y=0".to_owned(),
+    ];
+    let turned = String::from_utf8(homag_code128_svg("ABCDEF123456", &notes).unwrap()).unwrap();
     assert!(
         turned.contains(&format!(">{WOODWOP_UNDERSIDE_UP_NOTE}</text>")),
         "{turned}"
     );
+    // A short note keeps its size; each note has a line of its own.
+    assert!(
+        turned.contains("y=\"96\" text-anchor=\"middle\" font-family=\"monospace\" font-size=\"6\">back edge at Y=0</text>"),
+        "{turned}"
+    );
     assert!(turned.contains(">ABCDEF123456</text>"), "{turned}");
-    assert!(homag_code128_svg("SHORT", false).is_none());
-    assert!(homag_code128_svg("12345678901!", false).is_none());
+    assert!(homag_code128_svg("SHORT", &[]).is_none());
+    assert!(homag_code128_svg("12345678901!", &[]).is_none());
 }
 
 /// Capability review run 1592 (#2706): every program carried a free-text
