@@ -38,7 +38,9 @@ if [ -z "$app" ]; then
     "$repo/scripts/macos/build-viewer-app.sh" --output "$output"
     app="$output/Ketchup Viewer.app"
 fi
-app="$(cd "$app" && pwd)"
+# LaunchServices starts the resolved path (/tmp is /private/tmp), which
+# viewer_pids matches against (Mac message 6602).
+app="$(cd "$app" && pwd -P)"
 executable="$app/Contents/MacOS/ketchup-viewer"
 [ -x "$executable" ] || { echo "no Viewer executable in $app" >&2; exit 2; }
 if pgrep -x ketchup-viewer >/dev/null; then

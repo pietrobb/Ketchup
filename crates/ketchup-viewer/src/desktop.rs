@@ -26,12 +26,13 @@ struct Inbox {
 }
 
 impl OpenRequests {
-    /// Queue `path` and wake the window.
+    /// Queue `path` and wake the window. It is not brought forward: the
+    /// system activates the Viewer for a Finder or `open` hand-over and
+    /// leaves it in the background for `open -g`.
     pub fn push(&self, path: PathBuf) {
         let mut inbox = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         inbox.paths.push(path);
         if let Some(context) = &inbox.context {
-            context.send_viewport_cmd(egui::ViewportCommand::Focus);
             context.request_repaint();
         }
     }
@@ -102,8 +103,25 @@ fn native_options() -> eframe::NativeOptions {
     eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default().with_icon(window_icon()),
+        event_loop_builder: launch_as_the_system_asks(),
         ..Default::default()
     }
+}
+
+/// winit activates a macOS app at launch even when it was started with
+/// `open -g -j`, which showed the window (Mac message 6602); the system
+/// already activates the Viewer when Finder or a plain `open` starts it.
+#[cfg(target_os = "macos")]
+fn launch_as_the_system_asks() -> Option<eframe::EventLoopBuilderHook> {
+    use winit::platform::macos::EventLoopBuilderExtMacOS;
+    Some(Box::new(|builder| {
+        builder.with_activate_ignoring_other_apps(false);
+    }))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn launch_as_the_system_asks() -> Option<eframe::EventLoopBuilderHook> {
+    None
 }
 
 /// The Viewer icon on the title bar and taskbar: the editor's ketchup artwork
@@ -246,6 +264,26 @@ fn benchmark(path: Option<PathBuf>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A hand-over must not bring the window forward itself: Finder and a
+    /// plain `open` activate the Viewer through the system, while `open -g -j`
+    /// (V9p, the Mac check) must leave it hidden. A Focus command activated
+    /// the app and showed its window on the Mac (Mac message 6602).
+    #[test]
+    fn a_hand_over_to_a_running_window_does_not_bring_it_forward() {
+        let context = egui::Context::default();
+        let requests = OpenRequests::default();
+        requests.attach(&context);
+        let output = context.run(egui::RawInput::default(), |_| {
+            requests.push(PathBuf::from("model.ketchup-view"));
+        });
+        let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+        assert!(
+            !commands.contains(&egui::ViewportCommand::Focus),
+            "a hand-over sent {commands:?}"
+        );
+        assert_eq!(requests.take(), [PathBuf::from("model.ketchup-view")]);
+    }
 
     /// Finder and `open` hand a file to the window, which has no console:
     /// its log line is the only sign that the hand-over arrived and what it held.
