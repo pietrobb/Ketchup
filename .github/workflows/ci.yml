@@ -349,6 +349,44 @@ jobs:
           sudo "$test" preferences::tests:: | tee "$RUNNER_TEMP/viewer-as-root.txt"
           grep -q "under_sudo_the_settings_are_the_users_and_a_link_leads_them_nowhere ... ok" "$RUNNER_TEMP/viewer-as-root.txt"
           grep -q "root_follows_a_settings_link_only_where_no_other_user_could_change_the_way ... ok" "$RUNNER_TEMP/viewer-as-root.txt"
+      # The macOS Viewer, on the macOS leg of this job rather than a runner of
+      # its own: the same steps, one macOS runner fewer per pull request (the
+      # account runs 5 macOS jobs at a time). The Apple Event handler compiles
+      # only on macOS.
+      - name: clippy of the macOS Viewer
+        if: ${{ !cancelled() && (runner.os == 'macOS') }}
+        run: cargo clippy --locked -p ketchup-viewer-macos -p ketchup-macos-open -p ketchup-viewer --all-targets -- -D warnings
+      # Run on a simulator by scripts/macos/test-viewer-ios-touch.sh; here only
+      # compiled, so the project and the Swift stay buildable.
+      - name: the iPhone touch tests compile
+        if: ${{ !cancelled() && (runner.os == 'macOS') }}
+        run: >-
+          xcodebuild build-for-testing -project viewer/ios/uitest/ViewerTouchTests.xcodeproj
+          -scheme ViewerTouchTests -destination "generic/platform=iOS Simulator"
+          -derivedDataPath "$RUNNER_TEMP/touch-tests" -quiet
+      # Against the macOS counts (review 2026-11-09 R1109-TST-302); ketchup-mcp has macOS
+      # code too.
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        if: ${{ !cancelled() && (runner.os == 'macOS') }}
+        with:
+          python-version: "3.11"
+      - name: panics and stderr writes of the macOS Viewer
+        if: ${{ !cancelled() && (runner.os == 'macOS') }}
+        run: >-
+          python scripts/check_clippy_panics.py -p ketchup-viewer-macos -p ketchup-macos-open
+          -p ketchup-viewer -p ketchup-mcp
+      # The Viewer's comment save has its own Windows and macOS code, which
+      # the Linux Viewer job never compiles; a renamed test fails here
+      # instead of silently matching nothing (review 2026-10-19).
+      - name: atomic comment save on macOS
+        if: ${{ !cancelled() && (runner.os == 'macOS') }}
+        shell: bash
+        run: |
+          cargo test --locked -p ketchup-viewer --lib -- --exact \
+            app::tests::atomic_save::interrupted_save_keeps_the_earlier_file_and_leaves_no_partial_one \
+            app::tests::atomic_save::saved_comments_reopen_beside_their_package \
+            | tee "$RUNNER_TEMP/atomic-save.log"
+          grep -q "test result: ok. 2 passed" "$RUNNER_TEMP/atomic-save.log"
 
   rust-with-occt:
     name: clippy and tests of the crates with OCCT on Windows
@@ -749,49 +787,6 @@ jobs:
         # sys-locale without its js feature returns no language in a browser.
         run: cargo tree --locked -p ketchup-viewer-web --target wasm32-unknown-unknown -e normal -i js-sys | grep -q "sys-locale v"
 
-  viewer-macos:
-    name: clippy of the macOS Viewer
-    # The Apple Event handler compiles only on macOS.
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - name: clippy
-        run: cargo clippy --locked -p ketchup-viewer-macos -p ketchup-macos-open -p ketchup-viewer --all-targets -- -D warnings
-      # Run on a simulator by scripts/macos/test-viewer-ios-touch.sh; here only
-      # compiled, so the project and the Swift stay buildable.
-      - name: the iPhone touch tests compile
-        if: ${{ !cancelled() }}
-        run: >-
-          xcodebuild build-for-testing -project viewer/ios/uitest/ViewerTouchTests.xcodeproj
-          -scheme ViewerTouchTests -destination "generic/platform=iOS Simulator"
-          -derivedDataPath "$RUNNER_TEMP/touch-tests" -quiet
-      # Against the macOS counts (review 2026-11-09 R1109-TST-302); ketchup-mcp has macOS
-      # code too.
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
-        if: ${{ !cancelled() }}
-        with:
-          python-version: "3.11"
-      - name: panics and stderr writes
-        if: ${{ !cancelled() }}
-        run: >-
-          python scripts/check_clippy_panics.py -p ketchup-viewer-macos -p ketchup-macos-open
-          -p ketchup-viewer -p ketchup-mcp
-      # The Viewer's comment save has its own Windows and macOS code, which
-      # the Linux Viewer job never compiles; a renamed test fails here
-      # instead of silently matching nothing (review 2026-10-19).
-      - name: atomic comment save on macOS
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          cargo test --locked -p ketchup-viewer --lib -- --exact \
-            app::tests::atomic_save::interrupted_save_keeps_the_earlier_file_and_leaves_no_partial_one \
-            app::tests::atomic_save::saved_comments_reopen_beside_their_package \
-            | tee "$RUNNER_TEMP/atomic-save.log"
-          grep -q "test result: ok. 2 passed" "$RUNNER_TEMP/atomic-save.log"
-
   macos-app:
     name: the macOS app bundle and the live tests against it
     # Only a built bundle shows a file the bundle lacks: Kečup.app left out the
@@ -948,7 +943,7 @@ jobs:
     name: CI passed
     # A skipped job counts as passed for a required check; this job fails
     # unless every job it needs ran and passed.
-    needs: [checks, dependencies, rust-without-occt, rust-with-occt, rust-with-occt-linux, viewer-targets, viewer-macos, macos-app, fuzz]
+    needs: [checks, dependencies, rust-without-occt, rust-with-occt, rust-with-occt-linux, viewer-targets, macos-app, fuzz]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
