@@ -1,6 +1,7 @@
 mod capacity;
 mod clearance;
 mod coverage;
+use crate::gravity_loads::STANDARD_GRAVITY_M_S2;
 pub use crate::part_role::{PartRole, RoleFrame, RoleFunction};
 use crate::validation_rules::{ValidationRules, occurrence_materials};
 pub use clearance::assistant_clearance_occupancy_report;
@@ -2814,13 +2815,9 @@ pub fn assistant_passage_clearance_report(
 
 /// Support group used when the roles are read from the document itself.
 const DERIVED_GRAVITY_SUPPORT_GROUP: &str = "document";
-/// Standard gravity, used when the document declares no gravity vector.
-const CANONICAL_GRAVITY_M_S2: [f64; 3] = [0.0, 0.0, -9.81];
 const DERIVED_GRAVITY_ROLE_ASSUMPTION: &str = "gravity roles were read from the document: every visible solid is a body; grounded occurrences and bodies contacting the document floor under -Z gravity seed support";
 /// A body whose lowest point is within this distance of the plane stands on the floor.
 const FLOOR_CONTACT_TOLERANCE_MM: f64 = 0.01;
-const DERIVED_GRAVITY_VECTOR_ASSUMPTION: &str =
-    "no gravity vector is declared, so standard gravity 9.81 m/s² along -Z was assumed";
 
 /// Assembly containers are not solids; their physical leaves are checked separately.
 fn assistant_physical_occurrences(
@@ -3663,10 +3660,16 @@ pub(crate) fn assistant_validation_context_base(
         }
     }
     if declared_gravity.is_none() && !gravity_participants.is_empty() {
-        gravity_derivations.push(DERIVED_GRAVITY_VECTOR_ASSUMPTION.to_owned());
+        gravity_derivations.push(format!(
+            "no gravity vector is declared, so standard gravity {STANDARD_GRAVITY_M_S2} m/s² along -Z was assumed"
+        ));
     }
     let gravity_validator_input = (!gravity_participants.is_empty())
-        .then(|| declared_gravity.map_or(CANONICAL_GRAVITY_M_S2, |gravity| gravity.vector_m_s2))
+        .then(|| {
+            declared_gravity.map_or([0.0, 0.0, -STANDARD_GRAVITY_M_S2], |gravity| {
+                gravity.vector_m_s2
+            })
+        })
         .and_then(|vector_m_s2| {
             GravitySupportInput::new(gravity_participants.clone(), vector_m_s2).ok()
         })
