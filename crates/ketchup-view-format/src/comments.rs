@@ -147,13 +147,16 @@ impl Comments {
             .take(u64::try_from(MAX_COMMENTS_BYTES + 1).expect("bounded size fits u64"))
             .read_to_end(&mut bytes)
             .map_err(|error| {
-                reject("comments", "The comments file could not be read.").caused_by(error)
+                reject_comments("comments", "The comments file could not be read.").caused_by(error)
             })?;
         if bytes.len() > MAX_COMMENTS_BYTES {
-            return Err(reject("comments", "The comments file exceeds 4 MiB."));
+            return Err(reject_comments(
+                "comments",
+                "The comments file exceeds 4 MiB.",
+            ));
         }
         let comments: Self = serde_json::from_slice(&bytes).map_err(|error| {
-            reject("comments", "The comments file is malformed.").caused_by(error)
+            reject_comments("comments", "The comments file is malformed.").caused_by(error)
         })?;
         comments.validate_contents()?;
         Ok(comments)
@@ -193,7 +196,7 @@ impl Comments {
     /// finite cameras, sections and arrow points.
     fn validate_contents(&self) -> Result<(), Rejection> {
         if self.format != FORMAT || self.version != VERSION {
-            return Err(reject(
+            return Err(reject_comments(
                 "comments.version",
                 "Unknown comments format or version.",
             ));
@@ -205,49 +208,63 @@ impl Comments {
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit())
         {
-            return Err(reject(
+            return Err(reject_comments(
                 "comments.export",
                 "The export checksum is malformed.",
             ));
         }
         if self.comments.len() > MAX_COMMENTS {
-            return Err(reject("comments", "Too many comments in one file."));
+            return Err(reject_comments(
+                "comments",
+                "Too many comments in one file.",
+            ));
         }
         let mut ids = BTreeSet::new();
         for comment in &self.comments {
             if comment.id == 0 || !ids.insert(comment.id) {
-                return Err(reject(
+                return Err(reject_comments(
                     "comments.id",
                     "Comment IDs must be unique and nonzero.",
                 ));
             }
             check_text(&comment.text, MAX_COMMENT_TEXT_BYTES, "comments.text")?;
             if comment.text.trim().is_empty() {
-                return Err(reject("comments.text", "A comment has no text."));
+                return Err(reject_comments("comments.text", "A comment has no text."));
             }
             if let Some(author) = &comment.author {
                 check_text(author, MAX_AUTHOR_BYTES, "comments.author")?;
             }
-            comment.view.camera.validate()?;
+            comment
+                .view
+                .camera
+                .validate()
+                .map_err(in_comments("comments.view"))?;
             if let Some(section) = &comment.view.section {
                 let length = section.normal.iter().map(|v| v * v).sum::<f64>().sqrt();
                 if !(length.is_finite() && length > 0.0 && section.offset_mm.is_finite()) {
-                    return Err(reject("comments.view.section", "The section is invalid."));
+                    return Err(reject_comments(
+                        "comments.view.section",
+                        "The section is invalid.",
+                    ));
                 }
             }
             if comment.view.hidden.len() > crate::container::MAX_ENTRIES
                 || comment.view.shown.as_ref().map_or(0, Vec::len) > crate::container::MAX_ENTRIES
             {
-                return Err(reject(
+                return Err(reject_comments(
                     "comments.view.hidden",
                     "Too many hidden components.",
                 ));
             }
             if comment.arrows.len() > MAX_ARROWS {
-                return Err(reject("comments.arrows", "Too many arrows on one comment."));
+                return Err(reject_comments(
+                    "comments.arrows",
+                    "Too many arrows on one comment.",
+                ));
             }
             for anchor in comment.arrows.iter().flat_map(|a| [&a.tip, &a.tail]) {
-                crate::validation::point(&anchor.point_mm)?;
+                crate::validation::point(&anchor.point_mm)
+                    .map_err(in_comments("comments.arrows"))?;
             }
         }
         Ok(())
@@ -289,7 +306,7 @@ impl Comments {
             if let Some(id) = view.scene
                 && !package.manifest.scenes.iter().any(|scene| scene.id == id)
             {
-                return Err(reject(
+                return Err(reject_comments(
                     "comments.view.scene",
                     "A comment refers to a scene that is not in this package.",
                 ));
@@ -310,7 +327,7 @@ impl Comments {
 
 fn check_text(text: &str, limit: usize, target: &str) -> Result<(), Rejection> {
     if text.len() > limit || text.contains('\0') {
-        return Err(reject(
+        return Err(reject_comments(
             target,
             "The text is too long or contains a NUL character.",
         ));
@@ -347,8 +364,26 @@ fn random_id() -> u64 {
     (z ^ (z >> 31)) >> 11
 }
 
+/// What to do with a refused comments file: comments saved for this model,
+/// not a new export of the model.
+const COMMENTS_FIX: &str = "Open a .ketchup-comments file the Kečup Viewer saved for this model, \
+                            or ask whoever sent it to send it again; do not edit it by hand.";
+
+fn reject_comments(target: &str, reason: &str) -> Rejection {
+    reject(target, reason).fix_hint(COMMENTS_FIX)
+}
+
+/// A check the package shares (camera, point) refused inside a comment: it
+/// names the comment's part, so the Viewer explains a comments file.
+fn in_comments(part: &'static str) -> impl Fn(Rejection) -> Rejection {
+    move |refused| {
+        let target = format!("{part}.{}", refused.target_name());
+        refused.target(target).fix_hint(COMMENTS_FIX)
+    }
+}
+
 fn unknown_path(target: &str) -> Rejection {
-    reject(
+    reject_comments(
         target,
         "A comment refers to a component that is not in this package.",
     )

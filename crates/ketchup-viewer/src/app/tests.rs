@@ -1724,6 +1724,72 @@ fn refused_files_are_explained_in_the_customers_language_without_english_lines()
     }
 }
 
+/// V9m (Mac): a damaged or foreign comments file told the customer, on every
+/// Viewer, to re-export the .ketchup-view package, and a comment whose view
+/// lies far outside any model was explained as broken model data with "ask
+/// the author to send the model again". A comments file now asks for valid
+/// comments for this model, in words and under Details.
+#[test]
+fn a_refused_comments_file_asks_for_valid_comments_not_a_new_package() {
+    let package = scene_package();
+    let mut bytes = Vec::new();
+    package.write(&mut bytes).expect("fixture");
+    let slovak = Language::from_tag("sk").expect("Slovak catalog");
+    let mut far = package.manifest.scenes[0].camera.clone();
+    far.eye_mm[0] = 1e10;
+    let mut comments = ketchup_view_format::Comments::new(&package).unwrap();
+    comments.comments.push(ketchup_view_format::Comment {
+        id: 7,
+        author: None,
+        text: "Shorter legs".into(),
+        view: CommentView {
+            camera: far,
+            hidden: vec![],
+            style: DisplayStyle::Shaded,
+            section: None,
+            scene: None,
+            shown: None,
+        },
+        selected: None,
+        arrows: vec![],
+    });
+    let files = [
+        ("foreign JSON", br#"{"name":"another app"}"#.to_vec()),
+        (
+            "a view far outside the model",
+            serde_json::to_vec(&comments).unwrap(),
+        ),
+    ];
+    for (name, file) in files {
+        let mut app = customer_with_comment(&bytes, "Darker oak").with_language(slovak);
+        let error = app.open_comments(file.as_slice()).expect_err(name);
+        let hint = error.fix_hint_text().to_owned();
+        assert!(
+            hint.contains(".ketchup-comments") && !hint.contains("Re-export"),
+            "{name}: {error}"
+        );
+        app.report(error);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::Vec2::new(900.0, 700.0))
+            .build_state(|ctx, app: &mut ViewerApp| app.show(ctx), app);
+        harness.run();
+        for key in ["viewer-comments-foreign", "viewer-comments-ask"] {
+            harness.get_by_label(slovak.text(key));
+        }
+        for key in ["viewer-package-invalid", "viewer-package-ask"] {
+            assert!(
+                harness.query_by_label(slovak.text(key)).is_none(),
+                "{name}: the customer is told {key}"
+            );
+        }
+        harness
+            .get_by_label(slovak.text("viewer-error-details"))
+            .click();
+        harness.run();
+        harness.get_by_label_contains(&hint);
+    }
+}
+
 /// V9 (#2462): a package cut short, one whose manifest is broken, a file of
 /// another format and a package changed after export with its checksum left
 /// as it was never end the Viewer. Each is refused with what is wrong said in
