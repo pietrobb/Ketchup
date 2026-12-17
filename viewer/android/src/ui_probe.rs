@@ -70,7 +70,8 @@ impl UiProbe {
 
 /// `status components=N scenes=N comments=N notes=N dimensions=N unsaved=B error=CODE`.
 fn status(app: &ketchup_viewer::app::ViewerApp) -> String {
-    let [components, scenes, comments] = app.opened_counts().unwrap_or_default();
+    // Nothing opened yet: no components, scenes or comments.
+    let [components, scenes, comments] = app.opened_counts().unwrap_or([0; 3]);
     let drawn = app.drawn();
     format!(
         "status components={components} scenes={scenes} comments={comments} notes={} dimensions={} unsaved={} error={}",
@@ -114,11 +115,7 @@ fn line(
     if !info.enabled {
         flags.push("disabled");
     }
-    let clean = |text: &Option<String>| {
-        text.as_deref()
-            .unwrap_or_default()
-            .replace(['\t', '\n'], " ")
-    };
+    let clean = |text: &Option<String>| text.as_deref().unwrap_or("").replace(['\t', '\n'], " ");
     Some(format!(
         "{:05.0} {:05.0} {:05.0} {:05.0}\t{:?}\t{}\t{}\t{}\t{}",
         rect.min.y,

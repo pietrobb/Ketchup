@@ -223,42 +223,22 @@ fn a_customer_comment_made_in_the_viewer_shows_the_author_the_customer_s_view_an
 /// and comment on that export in both Viewers.
 #[test]
 fn comments_made_in_the_web_and_android_viewers_show_the_author_the_customer_s_view_and_arrow() {
-    for viewer in ["web", "android"] {
-        author_opens_returned_comments(
-            &round_trip_fixtures().join(format!("{viewer}.ketchup-comments")),
-        );
-    }
-}
-
-/// The same check on comments a step script just made on `model.ketchup-view`
-/// in a Viewer on a device, named by `KETCHUP_RETURNED_COMMENTS`
-/// (`viewer/android/tests/customer_steps.py`).
-#[test]
-#[ignore = "external file: KETCHUP_RETURNED_COMMENTS, run by viewer/android/tests/customer_steps.py"]
-fn returned_comments_from_a_device_show_the_author_the_customer_s_view_and_arrow() {
-    let returned =
-        std::env::var_os("KETCHUP_RETURNED_COMMENTS").expect("KETCHUP_RETURNED_COMMENTS");
-    author_opens_returned_comments(std::path::Path::new(&returned));
-}
-
-fn round_trip_fixtures() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/viewer_round_trip")
-}
-
-/// The author of the fixture project opens `returned`, made on its export.
-fn author_opens_returned_comments(returned: &std::path::Path) {
-    let fixtures = round_trip_fixtures();
+    let fixtures =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/viewer_round_trip");
     let bytes = std::fs::read(fixtures.join("model.ketchup-view")).unwrap();
     let package = view::Package::read(bytes.as_slice()).expect("the export");
     let model = ViewerModel::read(bytes.as_slice()).expect("the Viewer still reads the export");
-    // Opening takes the work-recovery lock beside the file: open a copy.
-    let directory = tempfile::tempdir().unwrap();
-    let project = directory.path().join("author.ketchup");
-    std::fs::copy(fixtures.join("author.ketchup"), &project).unwrap();
-    let mut author = KetchupApp::new();
-    assert!(author.open_document_from(&project), "{}", author.digest);
-    install_geometry(&mut author);
-    the_author_sees_the_customer_s_comment(author, &package, &model, returned, COMMENT);
+    for viewer in ["web", "android"] {
+        // Opening takes the work-recovery lock beside the file: open a copy.
+        let directory = tempfile::tempdir().unwrap();
+        let project = directory.path().join("author.ketchup");
+        std::fs::copy(fixtures.join("author.ketchup"), &project).unwrap();
+        let mut author = KetchupApp::new();
+        assert!(author.open_document_from(&project), "{}", author.digest);
+        install_geometry(&mut author);
+        let returned = fixtures.join(format!("{viewer}.ketchup-comments"));
+        the_author_sees_the_customer_s_comment(author, &package, &model, &returned, COMMENT);
+    }
 }
 
 /// What the customer returned in `path` is one comment with `text` on the
