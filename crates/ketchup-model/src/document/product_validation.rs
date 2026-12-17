@@ -398,6 +398,19 @@ fn validate_document_entries(
         }
     }
     if recheck(|before, after| {
+        same_entries(
+            &before.assembly_ground_contacts,
+            &after.assembly_ground_contacts,
+        )
+    }) {
+        for (id, contact) in &product.assembly_ground_contacts {
+            if *id != contact.id() {
+                return Err(CanonicalError::InvalidAssemblyGroundContact(*id));
+            }
+            validate_assembly_ground_contact(product, contact)?;
+        }
+    }
+    if recheck(|before, after| {
         same_entries(&before.mechanical_interfaces, &after.mechanical_interfaces)
     }) {
         for (id, interface) in &product.mechanical_interfaces {

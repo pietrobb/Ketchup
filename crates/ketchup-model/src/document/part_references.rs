@@ -60,6 +60,7 @@ const KEPT: &[&str] = &[
     "assembly_joints",
     "assembly_motion_couplings",
     "assembly_springs",
+    "assembly_ground_contacts",
     "assembly_motion_studies",
     "mechanical_interfaces",
     "mechanical_conditions",

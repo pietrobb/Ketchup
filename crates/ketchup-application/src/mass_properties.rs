@@ -108,21 +108,25 @@ fn mass_json(mass: &Mass) -> Value {
         "principal_kg_mm2": mass.principal_kg_mm2()})
 }
 
-/// Mass properties of the visible parts (or of those under `scope`) and of
-/// them together. Hidden parts are listed as missing, so the sum is then partial. `exact` is the registry bound to `snapshot`, `program` the
-/// evaluated program when one owns the document.
-#[must_use]
-pub fn mass_report(
+/// One part as weighed: its report row and its mass, or the status and reason
+/// it has none (`hidden` for a part that is not shown and not in the rows).
+pub(crate) struct Weighed {
+    pub(crate) path: InstancePath,
+    pub(crate) name: String,
+    row: Value,
+    pub(crate) mass: Result<Mass, (&'static str, String)>,
+}
+
+/// Every visible part (or those under `scope`) weighed alone, in scene order.
+pub(crate) fn weigh_parts(
     snapshot: &Snapshot,
     exact: Option<&ExactResultRegistry>,
     program: Option<&ProgramModel>,
     rules: &ValidationRules,
     scope: Option<&BTreeSet<InstancePath>>,
-) -> Value {
+) -> Vec<Weighed> {
     let materials = occurrence_materials(snapshot).unwrap_or_default();
-    let mut parts = Vec::new();
-    let mut counted = Vec::new();
-    let mut missing = Vec::new();
+    let mut weighed = Vec::new();
     for occurrence in snapshot.scene_query().into_iter().filter(|occurrence| {
         scope.is_none_or(|scope| {
             scope.iter().any(|path| {
@@ -139,10 +143,12 @@ pub fn mass_report(
         // would make the sum of the rest look like the whole.
         if !occurrence.visible {
             let reason = "the part is hidden (itself or its layer): show it to weigh it";
-            missing.push(
-                json!({"occurrence_id": row["occurrence_id"], "name": row["name"],
-                "status": "hidden", "reason": reason}),
-            );
+            weighed.push(Weighed {
+                path: occurrence.instance_path,
+                name: occurrence.occurrence_name,
+                row,
+                mass: Err(("hidden", reason.to_owned())),
+            });
             continue;
         }
         let package = exact.and_then(|exact| exact.get_render(snapshot, occurrence.definition_id));
@@ -192,26 +198,55 @@ pub fn mass_report(
                 "the placement scales or shears the part".to_owned(),
             ))
         });
-        match result {
+        match &result {
             Ok(mass) => {
                 row["status"] = json!("ok");
-                if let Value::Object(fields) = mass_json(&mass) {
+                if let Value::Object(fields) = mass_json(mass) {
                     row.as_object_mut()
                         .expect("a row is an object")
                         .extend(fields);
                 }
-                counted.push(mass);
             }
             Err((status, reason)) => {
                 row["status"] = json!(status);
                 row["reason"] = json!(reason);
-                missing.push(
-                    json!({"occurrence_id": row["occurrence_id"], "name": row["name"],
-                    "status": status, "reason": reason}),
-                );
             }
         }
-        parts.push(row);
+        weighed.push(Weighed {
+            path: occurrence.instance_path,
+            name: occurrence.occurrence_name,
+            row,
+            mass: result,
+        });
+    }
+    weighed
+}
+
+/// Mass properties of the visible parts (or of those under `scope`) and of
+/// them together. Hidden parts are listed as missing, so the sum is then partial. `exact` is the registry bound to `snapshot`, `program` the
+/// evaluated program when one owns the document.
+#[must_use]
+pub fn mass_report(
+    snapshot: &Snapshot,
+    exact: Option<&ExactResultRegistry>,
+    program: Option<&ProgramModel>,
+    rules: &ValidationRules,
+    scope: Option<&BTreeSet<InstancePath>>,
+) -> Value {
+    let mut parts = Vec::new();
+    let mut counted = Vec::new();
+    let mut missing = Vec::new();
+    for Weighed { row, mass, .. } in weigh_parts(snapshot, exact, program, rules, scope) {
+        match mass {
+            Ok(mass) => counted.push(mass),
+            Err((status, reason)) => missing.push(
+                json!({"occurrence_id": row["occurrence_id"], "name": row["name"],
+                "status": status, "reason": reason}),
+            ),
+        }
+        if row.get("status").is_some() {
+            parts.push(row);
+        }
     }
     let status = match (counted.len(), missing.len()) {
         (_, 0) if !counted.is_empty() => "complete",
