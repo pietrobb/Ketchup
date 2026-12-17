@@ -14,7 +14,7 @@ use serde::Serialize;
 /// Immutable snapshots memoize the O(document) hash; clones for new revisions
 /// start with an empty cache.
 #[derive(Default)]
-pub(crate) struct DigestCache(OnceLock<String>);
+pub(crate) struct DigestCache(pub(super) OnceLock<String>);
 
 impl Clone for DigestCache {
     fn clone(&self) -> Self {
