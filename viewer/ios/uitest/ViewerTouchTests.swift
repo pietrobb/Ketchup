@@ -221,6 +221,103 @@ final class ViewerTouchTests: XCTestCase {
         XCTAssertNotNil(modelBox(opened), "no model is drawn after Open in")
     }
 
+    /// What the author's export crates/ketchup-app/tests/fixtures/
+    /// viewer_round_trip/model.ketchup-view holds: one HPL board, its scene,
+    /// its two notes and the scene's dimension.
+    private let scene = ["Desk for Jana"]
+    private let notes = ["HPL 0.8 mm on both faces", "Under the window"]
+    private let dimension = ["600 mm"]
+    private let showDimensions = ["Show dimensions", "Zobraziť kóty"]
+    private let boardComment = "Make the board 20 mm thicker"
+
+    /// The customer's whole round on the author's export: the scene, the
+    /// dimension switched off and on, the board's notes, then a comment by
+    /// Jana with one arrow whose tip is on the board, in a view of her own,
+    /// saved for the author to Documents. test-viewer-ios-touch.sh installs
+    /// the Viewer fresh with only that export in Documents, runs this test
+    /// alone and checks the saved file with check_viewer_ios_arrow.py.
+    func testCommentWithArrowForTheAuthor() throws {
+        app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
+        XCTAssertNotNil(find(scene, named: "r1-desk"), "the Viewer does not show the desk export's scene")
+
+        // The scene's dimension is drawn, and the switch hides and shows it.
+        let opened = settled(named: "r2-opened")
+        let model = try XCTUnwrap(modelBox(opened), "no model is drawn on the screen")
+        let modelArea = CGRect(x: 0, y: viewerArea.minY, width: 1, height: model.maxY - viewerArea.minY)
+        XCTAssertNotNil(locate(dimension, in: opened), "the scene's dimension is not drawn")
+        tap(showDimensions, named: "d1-off")
+        XCTAssertNil(locate(dimension, in: settled(named: "d2-hidden")), "switched off, the dimension is still drawn")
+        tap(showDimensions, named: "d3-on")
+        let shown = settled(named: "d4-shown")
+        XCTAssertNotNil(locate(dimension, in: shown), "switched on again, the dimension is not drawn")
+
+        // Turned away and back: tapping the scene shows the author's view again.
+        point(0.3, model.midY).press(forDuration: 0.05, thenDragTo: point(0.6, model.midY - 0.04))
+        let away = settled(named: "s1-turned")
+        XCTAssertGreaterThan(changedShare(shown, away, in: modelArea), 0.02, "dragging a finger did not turn the model")
+        tap(scene, named: "s2-scene")
+        let back = settled(named: "s3-scene-again")
+        XCTAssertLessThan(changedShare(shown, back, in: modelArea), 0.005,
+                          "tapping the scene did not bring the author's view back")
+
+        // The board is tapped: it is selected and both its notes show.
+        let board = try XCTUnwrap(partPoints(back, in: model).first, "the board is not drawn")
+        point(board.0, board.1).tap()
+        for (index, note) in notes.enumerated() {
+            XCTAssertNotNil(find([note], named: "r3-note-\(index)"), "the board's note \"\(note)\" does not show")
+        }
+
+        // Turned to a view of the customer's own.
+        point(0.3, model.midY).press(forDuration: 0.05, thenDragTo: point(0.6, model.midY - 0.04))
+        let turned = settled(named: "r4-turned")
+        XCTAssertGreaterThan(changedShare(back, turned, in: modelArea), 0.02, "dragging a finger did not turn the model")
+
+        tap(addComment, named: "r5-add")
+        let field = try XCTUnwrap(find(commentField, exact: true, above: 0.95, named: "r6-field"),
+                                  "the comment field did not show")
+        point(field.x, field.y).withOffset(CGVector(dx: 0, dy: 40)).tap()
+        type(boardComment)
+        closeKeyboard(named: "r7-typed")
+        // With the board selected its panel pushes the form down, so the
+        // name field is under its label more tightly than the comment field.
+        let name = try XCTUnwrap(find(["Your name (optional)", "Vaše meno (nepovinné)"], exact: true, above: 0.95,
+                                      named: "r8-name"), "the name field did not show")
+        point(name.x, name.y).withOffset(CGVector(dx: 0, dy: 21)).tap()
+        type("Jana")
+        closeKeyboard(named: "r9-named")
+        XCTAssertNotNil(find([notes[0]], named: "r9-still-selected"), "closing the keyboard deselected the board")
+
+        // The arrow: its tip on the board, then its tail beside the model.
+        tap(["Add arrow", "Pridať šípku"], named: "r10-arrow")
+        let placing = settled(named: "r11-placing")
+        let now = try XCTUnwrap(modelBox(placing), "the turned model is not drawn")
+        let tip = try XCTUnwrap(partPoints(placing, in: now).first, "the turned board is not drawn")
+        point(tip.0, tip.1).tap()
+        _ = settled(named: "r12-tip")
+        point(0.1, viewerArea.minY + 0.03).tap()
+        XCTAssertNotNil(find(["Arrows: 1", "Šípky: 1"], named: "r13-arrows"), "the arrow was not placed")
+
+        tap(saveComment, named: "r14-save-comment")
+        XCTAssertNotNil(find([boardComment], named: "r15-listed"), "the comment is not listed")
+        tap(saveForAuthor, named: "r16-save")
+        XCTAssertNil(find(unsaved, named: "r17-saved"), "the comments are still unsaved after saving them")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    /// Closes the on-screen keyboard like a customer: a tap on the Comments
+    /// heading, off the 3D view, so the selected part stays selected.
+    private func closeKeyboard(named name: String) {
+        let shot = settled(named: name)
+        guard let at = locate(["Comments", "Pripomienky"], in: shot, exact: true) else {
+            XCTFail("the Comments heading is not on screen to close the keyboard")
+            return
+        }
+        point(at.x, at.y).tap()
+        _ = settled(named: "\(name)-closed")
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "tapping the Comments heading did not close the keyboard")
+    }
+
     private func point(_ x: Double, _ y: Double) -> XCUICoordinate {
         app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
     }
@@ -346,6 +443,25 @@ final class ViewerTouchTests: XCTestCase {
     /// fractions; the status bar clock is outside every part compared.
     private func differs(_ first: XCUIScreenshot, _ second: XCUIScreenshot, in area: CGRect) -> Bool {
         pixels(first, area)?.data != pixels(second, area)?.data
+    }
+
+    /// The share of pixels that differ between two screenshots in a part of
+    /// the screen, 1 when either cannot be read.
+    private func changedShare(_ first: XCUIScreenshot, _ second: XCUIScreenshot, in area: CGRect) -> Double {
+        guard let a = pixels(first, area), let b = pixels(second, area), a.data.count == b.data.count,
+              !a.data.isEmpty
+        else { return 1 }
+        var changed = 0
+        a.data.withUnsafeBytes { x in
+            b.data.withUnsafeBytes { y in
+                for at in stride(from: 0, to: x.count, by: 4)
+                where abs(Int(x[at]) - Int(y[at])) + abs(Int(x[at + 1]) - Int(y[at + 1]))
+                    + abs(Int(x[at + 2]) - Int(y[at + 2])) > 24 {
+                    changed += 1
+                }
+            }
+        }
+        return Double(changed) / Double(a.data.count / 4)
     }
 
     /// The box around the model's parts on `shot`, as fractions of the
