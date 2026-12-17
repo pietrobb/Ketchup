@@ -180,7 +180,9 @@ fn run_benchmark(
         dropped::log(format_args!("Writing the benchmark report failed: {error}"));
     }
     if let Err(error) = std::fs::remove_file(request) {
-        dropped::log(format_args!("Removing the benchmark request failed: {error}"));
+        dropped::log(format_args!(
+            "Removing the benchmark request failed: {error}"
+        ));
     }
 }
 
