@@ -861,6 +861,63 @@ fn add_suppression_dependencies(
     }
 }
 
+/// What creating, changing or deleting a motion coupling, a spring or a motion
+/// study reads.
+fn add_motion_relation_dependencies(
+    snapshot: &Snapshot,
+    command: &CanonicalCommand,
+    dependencies: &mut BTreeSet<AuthoritativeDependency>,
+) {
+    match command {
+        CanonicalCommand::CreateAssemblyMotionCoupling(coupling)
+        | CanonicalCommand::UpdateAssemblyMotionCoupling(coupling) => {
+            dependencies.insert(AuthoritativeDependency::AssemblyMotionCoupling(
+                coupling.id(),
+            ));
+            dependencies.insert(AuthoritativeDependency::AssemblyJoint(
+                coupling.input_joint_id(),
+            ));
+            dependencies.insert(AuthoritativeDependency::AssemblyJoint(
+                coupling.output_joint_id(),
+            ));
+            dependencies.extend(
+                snapshot
+                    .assembly_motion_couplings()
+                    .map(|value| AuthoritativeDependency::AssemblyMotionCoupling(value.id())),
+            );
+        }
+        CanonicalCommand::DeleteAssemblyMotionCoupling { id } => {
+            dependencies.insert(AuthoritativeDependency::AssemblyMotionCoupling(*id));
+        }
+        CanonicalCommand::CreateAssemblySpring(spring)
+        | CanonicalCommand::UpdateAssemblySpring(spring) => {
+            dependencies.insert(AuthoritativeDependency::AssemblySpring(spring.id()));
+            for end in [spring.end_a(), spring.end_b()] {
+                dependencies.insert(AuthoritativeDependency::Occurrence(
+                    end.instance_path().root_occurrence(),
+                ));
+            }
+        }
+        CanonicalCommand::DeleteAssemblySpring { id } => {
+            dependencies.insert(AuthoritativeDependency::AssemblySpring(*id));
+        }
+        CanonicalCommand::CreateAssemblyMotionStudy(study)
+        | CanonicalCommand::UpdateAssemblyMotionStudy(study) => {
+            dependencies.insert(AuthoritativeDependency::AssemblyMotionStudy(study.id()));
+            dependencies.extend(
+                study
+                    .drivers()
+                    .iter()
+                    .map(|driver| AuthoritativeDependency::AssemblyJoint(driver.joint_id())),
+            );
+        }
+        CanonicalCommand::DeleteAssemblyMotionStudy { id } => {
+            dependencies.insert(AuthoritativeDependency::AssemblyMotionStudy(*id));
+        }
+        _ => {}
+    }
+}
+
 pub(super) fn authoritative_dependencies(
     snapshot: &Snapshot,
     batch: &CommandBatch,
@@ -1153,50 +1210,16 @@ pub(super) fn authoritative_dependencies(
                     AuthoritativeDependency::AssemblyMotionCoupling(coupling.id())
                 }));
             }
-            CanonicalCommand::CreateAssemblyMotionCoupling(coupling)
-            | CanonicalCommand::UpdateAssemblyMotionCoupling(coupling) => {
-                dependencies.insert(AuthoritativeDependency::AssemblyMotionCoupling(
-                    coupling.id(),
-                ));
-                dependencies.insert(AuthoritativeDependency::AssemblyJoint(
-                    coupling.input_joint_id(),
-                ));
-                dependencies.insert(AuthoritativeDependency::AssemblyJoint(
-                    coupling.output_joint_id(),
-                ));
-                dependencies.extend(
-                    snapshot
-                        .assembly_motion_couplings()
-                        .map(|value| AuthoritativeDependency::AssemblyMotionCoupling(value.id())),
-                );
-            }
-            CanonicalCommand::DeleteAssemblyMotionCoupling { id } => {
-                dependencies.insert(AuthoritativeDependency::AssemblyMotionCoupling(*id));
-            }
-            CanonicalCommand::CreateAssemblySpring(spring)
-            | CanonicalCommand::UpdateAssemblySpring(spring) => {
-                dependencies.insert(AuthoritativeDependency::AssemblySpring(spring.id()));
-                for end in [spring.end_a(), spring.end_b()] {
-                    dependencies.insert(AuthoritativeDependency::Occurrence(
-                        end.instance_path().root_occurrence(),
-                    ));
-                }
-            }
-            CanonicalCommand::DeleteAssemblySpring { id } => {
-                dependencies.insert(AuthoritativeDependency::AssemblySpring(*id));
-            }
-            CanonicalCommand::CreateAssemblyMotionStudy(study)
-            | CanonicalCommand::UpdateAssemblyMotionStudy(study) => {
-                dependencies.insert(AuthoritativeDependency::AssemblyMotionStudy(study.id()));
-                dependencies.extend(
-                    study
-                        .drivers()
-                        .iter()
-                        .map(|driver| AuthoritativeDependency::AssemblyJoint(driver.joint_id())),
-                );
-            }
-            CanonicalCommand::DeleteAssemblyMotionStudy { id } => {
-                dependencies.insert(AuthoritativeDependency::AssemblyMotionStudy(*id));
+            CanonicalCommand::CreateAssemblyMotionCoupling(_)
+            | CanonicalCommand::UpdateAssemblyMotionCoupling(_)
+            | CanonicalCommand::DeleteAssemblyMotionCoupling { .. }
+            | CanonicalCommand::CreateAssemblySpring(_)
+            | CanonicalCommand::UpdateAssemblySpring(_)
+            | CanonicalCommand::DeleteAssemblySpring { .. }
+            | CanonicalCommand::CreateAssemblyMotionStudy(_)
+            | CanonicalCommand::UpdateAssemblyMotionStudy(_)
+            | CanonicalCommand::DeleteAssemblyMotionStudy { .. } => {
+                add_motion_relation_dependencies(snapshot, command, &mut dependencies);
             }
             CanonicalCommand::CreateMechanicalInterface(interface)
             | CanonicalCommand::UpdateMechanicalInterface(interface) => {

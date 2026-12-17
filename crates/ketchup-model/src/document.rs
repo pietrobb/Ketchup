@@ -142,7 +142,7 @@ use saved_view_commands::*;
 pub use scene_query::*;
 pub use snapshot::*;
 use solid_tool::*;
-use stable_digest::{StableDigest, digest_feature, digest_snapshot};
+use stable_digest::{DigestCache, StableDigest, digest_feature, digest_snapshot};
 pub use store::*;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -299,19 +299,6 @@ impl ExactGraphCache {
                 },
             ));
         }
-    }
-}
-
-/// The canonical digest of one immutable product model, computed at most once.
-///
-/// Immutable snapshots memoize the O(document) hash; clones for new revisions
-/// start with an empty cache.
-#[derive(Default)]
-pub(crate) struct DigestCache(OnceLock<String>);
-
-impl Clone for DigestCache {
-    fn clone(&self) -> Self {
-        Self::default()
     }
 }
 

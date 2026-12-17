@@ -713,17 +713,9 @@ impl fmt::Display for CanonicalError {
             Self::InvalidAssemblyMotionCoupling(id) => {
                 write!(formatter, "assembly motion coupling {} is invalid", id.0)
             }
-            Self::AssemblySpringAlreadyExists(id) => {
-                write_already_exists(formatter, "assembly spring", id.0)
-            }
-            Self::AssemblySpringNotFound(id) => write_not_found(formatter, "assembly spring", id.0),
-            Self::InvalidAssemblySpring(id) => write!(
-                formatter,
-                "assembly spring {} is invalid: it needs two different parts, a positive \
-                 stiffness and free length, an allowed compression shorter than the free \
-                 length, and an installed length within the allowed compression and extension",
-                id.0
-            ),
+            Self::AssemblySpringAlreadyExists(id)
+            | Self::AssemblySpringNotFound(id)
+            | Self::InvalidAssemblySpring(id) => write_assembly_spring(formatter, self, *id),
             Self::MechanicalInterfaceAlreadyExists(id) => write_already_exists(formatter, "mechanical interface", id.0),
             Self::MechanicalInterfaceNotFound(id) => write_not_found(formatter, "mechanical interface", id.0),
             Self::MechanicalInterfaceInCondition(id) => write!(
@@ -931,6 +923,29 @@ fn write_thread_mismatch(
         "the hole of feature {} does not take its thread: {mismatch}",
         id.0
     )
+}
+
+/// What is wrong with assembly spring `id`: it exists already, is missing, or is invalid.
+fn write_assembly_spring(
+    formatter: &mut fmt::Formatter<'_>,
+    error: &CanonicalError,
+    id: AssemblySpringId,
+) -> fmt::Result {
+    match error {
+        CanonicalError::AssemblySpringAlreadyExists(_) => {
+            write_already_exists(formatter, "assembly spring", id.0)
+        }
+        CanonicalError::AssemblySpringNotFound(_) => {
+            write_not_found(formatter, "assembly spring", id.0)
+        }
+        _ => write!(
+            formatter,
+            "assembly spring {} is invalid: it needs two different parts, a positive \
+             stiffness and free length, an allowed compression shorter than the free \
+             length, and an installed length within the allowed compression and extension",
+            id.0
+        ),
+    }
 }
 
 /// Why `SetFeatureDimension` has no one distance of feature `id` to set.

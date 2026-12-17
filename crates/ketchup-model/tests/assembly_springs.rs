@@ -1,5 +1,6 @@
 use ketchup_model::assembly_spring::{
-    AssemblySpring, AssemblySpringEnd, AssemblySpringId, AssemblySpringInstallation,
+    AssemblySpring, AssemblySpringCharacteristic, AssemblySpringEnd, AssemblySpringId,
+    AssemblySpringInstallation,
 };
 use ketchup_model::document::{
     CanonicalCommand, CanonicalError, CommandBatch, DefinitionId, DocumentStore, OccurrenceId,
@@ -39,6 +40,20 @@ fn two_parts() -> DocumentStore {
     document
 }
 
+fn characteristic(
+    stiffness_n_per_mm: f64,
+    free_length_mm: f64,
+    allowed_compression_mm: f64,
+    allowed_extension_mm: f64,
+) -> AssemblySpringCharacteristic {
+    AssemblySpringCharacteristic {
+        stiffness_n_per_mm,
+        free_length_mm,
+        allowed_compression_mm,
+        allowed_extension_mm,
+    }
+}
+
 /// 25 N/mm, 120 mm free, pushing with 200 N where it is installed, 40 mm of
 /// compression and no extension allowed: the spring a sand spreader's frame needs.
 fn spreader_spring(installation: AssemblySpringInstallation) -> AssemblySpring {
@@ -46,11 +61,8 @@ fn spreader_spring(installation: AssemblySpringInstallation) -> AssemblySpring {
         SPRING,
         AssemblySpringEnd::on_occurrence(FRAME, [0.0, 0.0, 50.0]),
         AssemblySpringEnd::on_occurrence(ARM, [5.0, 0.0, -20.0]),
-        25.0,
-        120.0,
+        characteristic(25.0, 120.0, 40.0, 0.0),
         installation,
-        40.0,
-        0.0,
     )
 }
 
@@ -135,33 +147,24 @@ fn impossible_springs_are_refused_without_changing_the_document() {
             SPRING,
             AssemblySpringEnd::on_occurrence(FRAME, [0.0; 3]),
             AssemblySpringEnd::on_occurrence(ARM, [0.0; 3]),
-            0.0,
-            120.0,
+            characteristic(0.0, 120.0, 40.0, 0.0),
             installed,
-            40.0,
-            0.0,
         ),
         // Compressed to nothing.
         AssemblySpring::new(
             SPRING,
             AssemblySpringEnd::on_occurrence(FRAME, [0.0; 3]),
             AssemblySpringEnd::on_occurrence(ARM, [0.0; 3]),
-            25.0,
-            120.0,
+            characteristic(25.0, 120.0, 120.0, 0.0),
             installed,
-            120.0,
-            0.0,
         ),
         // Both ends on one part.
         AssemblySpring::new(
             SPRING,
             AssemblySpringEnd::on_occurrence(FRAME, [0.0; 3]),
             AssemblySpringEnd::on_occurrence(FRAME, [0.0, 0.0, 100.0]),
-            25.0,
-            120.0,
+            characteristic(25.0, 120.0, 40.0, 0.0),
             installed,
-            40.0,
-            0.0,
         ),
         // Installed beyond the allowed compression: 2000 N at 25 N/mm is 80 mm.
         spreader_spring(AssemblySpringInstallation::PreloadN(2000.0)),
@@ -174,11 +177,8 @@ fn impossible_springs_are_refused_without_changing_the_document() {
         SPRING,
         AssemblySpringEnd::on_occurrence(FRAME, [f64::INFINITY, 0.0, 0.0]),
         AssemblySpringEnd::on_occurrence(ARM, [0.0; 3]),
-        25.0,
-        120.0,
+        characteristic(25.0, 120.0, 40.0, 0.0),
         installed,
-        40.0,
-        0.0,
     ));
     for spring in cases {
         assert_eq!(
@@ -193,11 +193,8 @@ fn impossible_springs_are_refused_without_changing_the_document() {
         SPRING,
         AssemblySpringEnd::on_occurrence(FRAME, [0.0; 3]),
         AssemblySpringEnd::on_occurrence(OccurrenceId(99), [0.0; 3]),
-        25.0,
-        120.0,
+        characteristic(25.0, 120.0, 40.0, 0.0),
         installed,
-        40.0,
-        0.0,
     );
     assert_eq!(
         create(&mut document, on_missing_part),
@@ -228,11 +225,8 @@ fn a_spring_is_updated_and_deleted_and_keeps_its_part_from_being_deleted() {
         SPRING,
         AssemblySpringEnd::on_occurrence(FRAME, [0.0, 0.0, 50.0]),
         AssemblySpringEnd::on_occurrence(ARM, [5.0, 0.0, -20.0]),
-        40.0,
-        120.0,
+        characteristic(40.0, 120.0, 40.0, 0.0),
         AssemblySpringInstallation::PreloadN(200.0),
-        40.0,
-        0.0,
     );
     document
         .apply_batch(&CommandBatch::new(vec![

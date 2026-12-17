@@ -9,6 +9,19 @@
 use super::*;
 use serde::Serialize;
 
+/// The canonical digest of one immutable product model, computed at most once.
+///
+/// Immutable snapshots memoize the O(document) hash; clones for new revisions
+/// start with an empty cache.
+#[derive(Default)]
+pub(crate) struct DigestCache(OnceLock<String>);
+
+impl Clone for DigestCache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 pub(super) fn digest_snapshot(snapshot: &Snapshot) -> String {
     digest_product(snapshot.product.as_ref())
 }

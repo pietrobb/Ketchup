@@ -80,31 +80,35 @@ pub struct AssemblySpring {
     pub(crate) catalogue_reference: Option<String>,
 }
 
+/// What a linear spring is, as a catalogue lists it: stiffness, free length and
+/// the travel from the free length it may take without damage.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AssemblySpringCharacteristic {
+    pub stiffness_n_per_mm: f64,
+    pub free_length_mm: f64,
+    pub allowed_compression_mm: f64,
+    pub allowed_extension_mm: f64,
+}
+
 impl AssemblySpring {
-    /// A linear spring; `allowed_compression_mm` and `allowed_extension_mm` are
-    /// the travel from the free length it may take without damage.
-    #[allow(clippy::too_many_arguments)]
     #[must_use]
     pub fn new(
         id: AssemblySpringId,
         end_a: AssemblySpringEnd,
         end_b: AssemblySpringEnd,
-        stiffness_n_per_mm: f64,
-        free_length_mm: f64,
+        characteristic: AssemblySpringCharacteristic,
         installation: AssemblySpringInstallation,
-        allowed_compression_mm: f64,
-        allowed_extension_mm: f64,
     ) -> Self {
         Self {
             schema: ASSEMBLY_SPRING_SCHEMA_V1.to_owned(),
             id,
             end_a,
             end_b,
-            stiffness_n_per_mm,
-            free_length_mm,
+            stiffness_n_per_mm: characteristic.stiffness_n_per_mm,
+            free_length_mm: characteristic.free_length_mm,
             installation,
-            allowed_compression_mm,
-            allowed_extension_mm,
+            allowed_compression_mm: characteristic.allowed_compression_mm,
+            allowed_extension_mm: characteristic.allowed_extension_mm,
             catalogue_reference: None,
         }
     }
