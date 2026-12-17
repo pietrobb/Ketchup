@@ -21,6 +21,7 @@ pub mod exact_validation;
 pub mod feature_history;
 pub mod graph;
 pub mod import;
+pub mod joint_bearing;
 pub mod mechanical_contract;
 pub mod mechanical_coupling;
 pub mod mesh_recognition;

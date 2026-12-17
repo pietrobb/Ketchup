@@ -391,6 +391,7 @@ pub(super) fn authoritative_writes(
             CanonicalCommand::SetAssemblyJointKind { id, .. }
             | CanonicalCommand::SetAssemblyJointPosition { id, .. }
             | CanonicalCommand::SetAssemblyJointLimits { id, .. }
+            | CanonicalCommand::SetAssemblyJointBearing { id, .. }
             | CanonicalCommand::DeleteAssemblyJoint { id } => {
                 writes.insert(AuthoritativeDependency::AssemblyJoint(*id));
             }
@@ -1111,15 +1112,14 @@ pub(super) fn authoritative_dependencies(
             }
             CanonicalCommand::SetAssemblyJointKind { id, .. }
             | CanonicalCommand::SetAssemblyJointPosition { id, .. }
-            | CanonicalCommand::SetAssemblyJointLimits { id, .. } => {
+            | CanonicalCommand::SetAssemblyJointLimits { id, .. }
+            | CanonicalCommand::SetAssemblyJointBearing { id, .. } => {
                 dependencies.insert(AuthoritativeDependency::AssemblyJoint(*id));
                 if let Some(joint) = snapshot.assembly_joint(*id) {
-                    dependencies.insert(AuthoritativeDependency::Occurrence(
-                        joint.parent_occurrence_id(),
-                    ));
-                    dependencies.insert(AuthoritativeDependency::Occurrence(
-                        joint.child_occurrence_id(),
-                    ));
+                    dependencies.extend(
+                        [joint.parent_occurrence_id(), joint.child_occurrence_id()]
+                            .map(AuthoritativeDependency::Occurrence),
+                    );
                 }
                 dependencies.extend(
                     snapshot

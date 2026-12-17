@@ -1812,6 +1812,30 @@ impl DigestV3 {
         self.instance_path(joint.parent_instance_path());
         self.instance_path(joint.child_instance_path());
         self.assembly_joint_kind(joint.kind());
+        if let Some(bearing) = joint.bearing() {
+            self.joint_bearing(bearing);
+        }
+    }
+
+    /// Only a joint with a bearing hashes one, so older joints keep their digest.
+    fn joint_bearing(&mut self, bearing: &crate::joint_bearing::JointBearing) {
+        use crate::joint_bearing::BearingKind;
+
+        self.bytes(b"joint-bearing.v1");
+        self.bytes(bearing.designation.as_bytes());
+        self.byte(match bearing.kind {
+            BearingKind::Ball => 1,
+            BearingKind::Roller => 2,
+        });
+        for value in [
+            bearing.dynamic_load_rating_n,
+            bearing.static_load_rating_n,
+            bearing.permissible_tilt_deg,
+            bearing.axial_factor,
+            bearing.static_axial_factor,
+        ] {
+            self.u64(value.to_bits());
+        }
     }
 
     fn assembly_joint_kind(&mut self, kind: AssemblyJointKind) {

@@ -2,6 +2,7 @@ use crate::document::{
     CanonicalCommand, CanonicalError, CommandBatch, DocumentStore, InstancePath, OccurrenceId,
     Proposal, ProposalPrepareError, Snapshot, Transform,
 };
+use crate::joint_bearing::JointBearing;
 use crate::mechanical_coupling::{AssemblyMotionCoupling, AssemblyMotionCouplingId};
 use crate::tolerance::{MAX_COORDINATE_MM, ROUNDING};
 use ketchup_geometry::prismatic::{Aabb, PrismaticError};
@@ -354,6 +355,9 @@ pub struct AssemblyJoint {
     pub(crate) parent_instance_path: InstancePath,
     pub(crate) child_instance_path: InstancePath,
     pub(crate) kind: AssemblyJointKind,
+    /// The rolling bearing a revolute joint turns in (mechanism check A5, format 134).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) bearing: Option<JointBearing>,
 }
 
 impl AssemblyJoint {
@@ -385,7 +389,20 @@ impl AssemblyJoint {
             parent_instance_path,
             child_instance_path,
             kind,
+            bearing: None,
         }
+    }
+
+    /// The same joint turning in `bearing`.
+    #[must_use]
+    pub fn with_bearing(mut self, bearing: JointBearing) -> Self {
+        self.bearing = Some(bearing);
+        self
+    }
+
+    #[must_use]
+    pub const fn bearing(&self) -> Option<&JointBearing> {
+        self.bearing.as_ref()
     }
 
     #[must_use]
@@ -431,6 +448,7 @@ impl AssemblyJoint {
             && self.child_instance_path.root_occurrence().0 != 0
             && self.parent_instance_path != self.child_instance_path
             && self.kind.is_valid()
+            && (self.bearing.as_ref()).is_none_or(|value| value.is_valid_for(self.kind))
     }
 }
 

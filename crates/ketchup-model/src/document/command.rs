@@ -403,6 +403,11 @@ pub enum CanonicalCommand {
         id: AssemblyJointId,
         limits: Option<AssemblyJointLimits>,
     },
+    /// The rolling bearing the joint turns in (mechanism check A5); `None` removes it.
+    SetAssemblyJointBearing {
+        id: AssemblyJointId,
+        bearing: Option<crate::joint_bearing::JointBearing>,
+    },
     DeleteAssemblyJoint {
         id: AssemblyJointId,
     },

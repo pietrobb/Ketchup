@@ -159,6 +159,7 @@ impl BatchEdit {
             | CanonicalCommand::SetAssemblyJointKind { .. }
             | CanonicalCommand::SetAssemblyJointPosition { .. }
             | CanonicalCommand::SetAssemblyJointLimits { .. }
+            | CanonicalCommand::SetAssemblyJointBearing { .. }
             | CanonicalCommand::DeleteAssemblyJoint { .. }
             | CanonicalCommand::CreateAssemblyMotionCoupling(..)
             | CanonicalCommand::UpdateAssemblyMotionCoupling(..)

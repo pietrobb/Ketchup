@@ -177,6 +177,21 @@ pub(super) fn apply(
                 .assembly_joints
                 .insert(*id, Arc::new(replacement));
         }
+        CanonicalCommand::SetAssemblyJointBearing { id, bearing } => {
+            let existing = edit
+                .product
+                .assembly_joints
+                .get(id)
+                .ok_or(CanonicalError::AssemblyJointNotFound(*id))?;
+            let replacement = AssemblyJoint {
+                bearing: bearing.clone(),
+                ..existing.as_ref().clone()
+            };
+            validate_assembly_joint(&edit.product, &replacement)?;
+            edit.product
+                .assembly_joints
+                .insert(*id, Arc::new(replacement));
+        }
         CanonicalCommand::DeleteAssemblyJoint { id } => {
             if edit.product.assembly_motion_studies.values().any(|study| {
                 study
