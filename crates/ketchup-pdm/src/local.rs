@@ -40,6 +40,34 @@ pub(crate) fn check(stop: Stop<'_>) -> Result<(), LocalPdmError> {
     Ok(())
 }
 
+/// How a release being created is cancelled. `stop` is asked between files
+/// and chunks. `write` is asked once, after everything is staged and before
+/// the first file gets its name: `false` stops the release there, `true`
+/// claims it, and a cancel that comes after can no longer stop it. A canceller
+/// that races `write` atomically therefore either leaves no file or knows the
+/// release was written.
+#[derive(Clone, Copy)]
+pub struct ReleaseCancel<'a> {
+    pub stop: Stop<'a>,
+    pub write: Stop<'a>,
+}
+
+impl ReleaseCancel<'static> {
+    /// A release nobody cancels.
+    pub const NEVER: Self = Self {
+        stop: &never,
+        write: &always,
+    };
+}
+
+const fn never() -> bool {
+    false
+}
+
+const fn always() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReleaseDependencyInput {
     pub logical_path: String,
@@ -365,20 +393,19 @@ pub fn create_release(
         (expected_revision, expected_canonical_digest),
         dependencies,
         audit,
-        &|| false,
+        ReleaseCancel::NEVER,
     )
 }
 
-/// A cancel through `stop` before the release is written leaves no file in
-/// the repository; once its files start getting their names, the release is
-/// finished and returned.
+/// A cancel before `cancel.write` claims the release leaves no file in the
+/// repository; once claimed, the release is finished and returned.
 pub fn create_release_with_container(
     repository: impl AsRef<Path>,
     source: ReleaseSource<'_>,
     expected: (u64, &str),
     dependencies: &[ReleaseDependencyInput],
     audit: ReleaseAudit,
-    stop: Stop<'_>,
+    cancel: ReleaseCancel<'_>,
 ) -> Result<ReleaseManifest, LocalPdmError> {
     create_release_internal(
         repository.as_ref(),
@@ -387,7 +414,7 @@ pub fn create_release_with_container(
         expected,
         dependencies,
         audit,
-        stop,
+        cancel,
     )
 }
 
@@ -408,11 +435,11 @@ pub fn create_child_release(
         (expected_revision, expected_canonical_digest),
         dependencies,
         audit,
-        &|| false,
+        ReleaseCancel::NEVER,
     )
 }
 
-/// Stops through `stop` as [`create_release_with_container`] does.
+/// Cancelled as [`create_release_with_container`] is.
 pub fn create_child_release_with_container(
     repository: impl AsRef<Path>,
     parent_release_id: &str,
@@ -420,10 +447,11 @@ pub fn create_child_release_with_container(
     expected: (u64, &str),
     dependencies: &[ReleaseDependencyInput],
     audit: ReleaseAudit,
-    stop: Stop<'_>,
+    cancel: ReleaseCancel<'_>,
 ) -> Result<ReleaseManifest, LocalPdmError> {
     let repository = repository.as_ref();
     let (snapshot, _) = source;
+    let stop = cancel.stop;
     let parent = open_release_until(repository, parent_release_id, stop)?.manifest;
     if parent.document.document_id != snapshot.document_id().0 {
         return Err(LocalPdmError::ParentDocumentMismatch);
@@ -441,7 +469,7 @@ pub fn create_child_release_with_container(
         expected,
         dependencies,
         audit,
-        stop,
+        cancel,
     )
 }
 
@@ -523,8 +551,9 @@ fn create_release_internal(
     (expected_revision, expected_canonical_digest): (u64, &str),
     dependencies: &[ReleaseDependencyInput],
     audit: ReleaseAudit,
-    stop: Stop<'_>,
+    cancel: ReleaseCancel<'_>,
 ) -> Result<ReleaseManifest, LocalPdmError> {
+    let stop = cancel.stop;
     let (snapshot, container_data) = source;
     if snapshot.revision_id() != expected_revision
         || snapshot.canonical_digest() != expected_canonical_digest
@@ -585,8 +614,8 @@ fn create_release_internal(
     }
 
     // Every file is written under a fresh name first and gets its name only
-    // after the last look at `stop`, the manifest last: a cancel before that
-    // leaves no file, and no release that is only partly there.
+    // once `write` claims the release, the manifest last: a cancel before
+    // that leaves no file, and no release that is only partly there.
     let mut objects = Vec::with_capacity(dependency_objects.len() + 1);
     for (object, bytes) in std::iter::once((&document_object, document_bytes.as_slice())).chain(
         dependency_objects
@@ -598,7 +627,9 @@ fn create_release_internal(
         }
     }
     let staged_manifest = stage_manifest(repository, &release_id, &manifest_bytes, stop)?;
-    check(stop)?;
+    if !(cancel.write)() {
+        return Err(LocalPdmError::Cancelled);
+    }
     for (staged, object, bytes) in objects {
         staged.place(repository, object, bytes)?;
     }

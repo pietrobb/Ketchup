@@ -4,13 +4,14 @@
 //! their button, with a cancel flag nobody could set, so a large or slow
 //! repository froze the window (review 2026-11-26 R1126ac §6.4, P3 PDM). They
 //! run on a thread now; the window shows them as file activity, and Cancel
-//! stops them before they write anything.
+//! stops them before they write anything. A cancel and the write of a release
+//! race for one atomic state ([`PdmCancel`]), so a cancelled release never
+//! leaves a file.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use ketchup_application::pdm_workflow::PdmWorkflowError;
+use ketchup_application::pdm_workflow::{PdmCancel, PdmWorkflowError};
 
 use crate::*;
 
@@ -25,14 +26,14 @@ pub(crate) enum PdmOutcome {
 /// A PDM operation running on its thread.
 pub(crate) struct PdmJob {
     receiver: Receiver<PdmOutcome>,
-    cancelled: Arc<AtomicBool>,
+    cancelled: Arc<PdmCancel>,
     document_id: u64,
 }
 
 impl PdmJob {
     /// Cancelled and waiting for its thread to answer; the window is free.
     fn stopping(&self) -> bool {
-        self.cancelled.load(Ordering::Acquire)
+        self.cancelled.is_cancelled()
     }
 }
 
@@ -45,23 +46,40 @@ impl KetchupApp {
             .is_some_and(|job| !job.stopping())
     }
 
-    /// Stops the running PDM operation. Its answer still comes: a release
-    /// written before the cancel reached it is reported, not hidden.
+    /// Stops the running PDM operation. A release that already claimed its
+    /// write is not stopped: it keeps running and is reported as created.
     pub(crate) fn cancel_pdm_job(&mut self) {
         if let Some(job) = &self.reviews.pdm_job {
-            job.cancelled.store(true, Ordering::Release);
+            job.cancelled.cancel();
         }
+    }
+
+    /// The next PDM operation's thread meets the test at the returned barrier
+    /// when it starts and again before it works, so a test can act while it
+    /// surely runs.
+    #[cfg(feature = "testing")]
+    pub fn headless_hold_next_pdm_job(&mut self) -> Arc<std::sync::Barrier> {
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        self.reviews.pdm_gate = Some(Arc::clone(&gate));
+        gate
     }
 
     fn start_pdm_job(
         &mut self,
         context: &egui::Context,
-        work: impl FnOnce(&AtomicBool) -> PdmOutcome + Send + 'static,
+        work: impl FnOnce(&PdmCancel) -> PdmOutcome + Send + 'static,
     ) {
         let (sender, receiver) = channel();
-        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancelled = Arc::new(PdmCancel::default());
         let (repaint, thread_cancelled) = (context.clone(), Arc::clone(&cancelled));
+        #[cfg(feature = "testing")]
+        let gate = self.reviews.pdm_gate.take();
         std::thread::spawn(move || {
+            #[cfg(feature = "testing")]
+            if let Some(gate) = gate {
+                gate.wait();
+                gate.wait();
+            }
             if sender.send(work(&thread_cancelled)).is_ok() {
                 repaint.request_repaint();
             }

@@ -1,12 +1,50 @@
 use ketchup_model::document::Snapshot;
 use ketchup_model::persistence::ContainerData;
 use ketchup_pdm::local::{
-    LocalPdmError, ReleaseAudit, ReleaseCatalogEntry, ReleaseComparison, ReleaseDependencyInput,
-    ReleaseManifest, VerifiedRelease, compare_releases_until, create_child_release_with_container,
-    create_release_with_container, open_release_until, release_catalog_until,
+    LocalPdmError, ReleaseAudit, ReleaseCancel, ReleaseCatalogEntry, ReleaseComparison,
+    ReleaseDependencyInput, ReleaseManifest, VerifiedRelease, compare_releases_until,
+    create_child_release_with_container, create_release_with_container, open_release_until,
+    release_catalog_until,
 };
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
+
+const RUNNING: u8 = 0;
+const CANCELLED: u8 = 1;
+const WRITING: u8 = 2;
+
+/// The cancel of a PDM operation on another thread. A cancel and the release
+/// claiming its write race for one atomic state and exactly one wins: a
+/// cancelled release leaves no file, and a release that is written was not
+/// cancelled (review 2026-11-26 R1126ac §6.4).
+#[derive(Debug, Default)]
+pub struct PdmCancel(AtomicU8);
+
+impl PdmCancel {
+    /// Stops the operation. `false` when its release was already claimed: it
+    /// is then written and returned, and the cancel changed nothing.
+    pub fn cancel(&self) -> bool {
+        match self
+            .0
+            .compare_exchange(RUNNING, CANCELLED, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) => true,
+            Err(state) => state == CANCELLED,
+        }
+    }
+
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire) == CANCELLED
+    }
+
+    /// Claims the release's write; `false` when it was cancelled first.
+    fn claim_write(&self) -> bool {
+        self.0
+            .compare_exchange(RUNNING, WRITING, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PdmSourceIdentity {
@@ -117,17 +155,22 @@ impl LocalPdmWorkflow {
         source: &PdmSourceIdentity,
         request: &PdmCreateReleaseRequest,
         confirmed: bool,
-        cancelled: &AtomicBool,
+        cancelled: &PdmCancel,
     ) -> Result<ReleaseManifest, PdmWorkflowError> {
         if !confirmed {
             return Err(PdmWorkflowError::ConfirmationRequired);
         }
         ensure_current(current, source)?;
-        let stop = || cancelled.load(Ordering::Acquire);
+        let stop = || cancelled.is_cancelled();
+        let write = || cancelled.claim_write();
+        let cancel = ReleaseCancel {
+            stop: &stop,
+            write: &write,
+        };
         let snapshot = &current.snapshot;
         let expected = (source.revision, source.canonical_digest.as_str());
-        // A cancel that comes once the release is being written is too late:
-        // the release exists and is returned, not hidden behind "cancelled".
+        // A cancel that comes once the release is claimed is refused by
+        // `PdmCancel::cancel`: the release is written and returned.
         let manifest = match request.parent_release_id.as_deref() {
             Some(parent_release_id) => create_child_release_with_container(
                 &request.repository,
@@ -136,7 +179,7 @@ impl LocalPdmWorkflow {
                 expected,
                 &request.dependencies,
                 request.audit.clone(),
-                &stop,
+                cancel,
             ),
             None => create_release_with_container(
                 &request.repository,
@@ -144,7 +187,7 @@ impl LocalPdmWorkflow {
                 expected,
                 &request.dependencies,
                 request.audit.clone(),
-                &stop,
+                cancel,
             ),
         }?;
         Ok(manifest)
@@ -156,12 +199,10 @@ impl LocalPdmWorkflow {
         source: &PdmSourceIdentity,
         repository: impl AsRef<Path>,
         release_id: &str,
-        cancelled: &AtomicBool,
+        cancelled: &PdmCancel,
     ) -> Result<VerifiedRelease, PdmWorkflowError> {
         ensure_current(current, source)?;
-        let release = open_release_until(repository, release_id, &|| {
-            cancelled.load(Ordering::Acquire)
-        })?;
+        let release = open_release_until(repository, release_id, &|| cancelled.is_cancelled())?;
         ensure_not_cancelled(cancelled)?;
         Ok(release)
     }
@@ -171,10 +212,10 @@ impl LocalPdmWorkflow {
         current: &PdmDocumentState,
         source: &PdmSourceIdentity,
         repository: impl AsRef<Path>,
-        cancelled: &AtomicBool,
+        cancelled: &PdmCancel,
     ) -> Result<Vec<ReleaseCatalogEntry>, PdmWorkflowError> {
         ensure_current(current, source)?;
-        let catalog = release_catalog_until(repository, &|| cancelled.load(Ordering::Acquire))?;
+        let catalog = release_catalog_until(repository, &|| cancelled.is_cancelled())?;
         ensure_not_cancelled(cancelled)?;
         Ok(catalog)
     }
@@ -186,12 +227,12 @@ impl LocalPdmWorkflow {
         repository: impl AsRef<Path>,
         left_release_id: &str,
         right_release_id: &str,
-        cancelled: &AtomicBool,
+        cancelled: &PdmCancel,
     ) -> Result<ReleaseComparison, PdmWorkflowError> {
         ensure_current(current, source)?;
         let comparison =
             compare_releases_until(repository, left_release_id, right_release_id, &|| {
-                cancelled.load(Ordering::Acquire)
+                cancelled.is_cancelled()
             })?;
         ensure_not_cancelled(cancelled)?;
         Ok(comparison)
@@ -211,8 +252,8 @@ fn ensure_current(
     Ok(())
 }
 
-fn ensure_not_cancelled(cancelled: &AtomicBool) -> Result<(), PdmWorkflowError> {
-    if cancelled.load(Ordering::Acquire) {
+fn ensure_not_cancelled(cancelled: &PdmCancel) -> Result<(), PdmWorkflowError> {
+    if cancelled.is_cancelled() {
         return Err(PdmWorkflowError::Cancelled);
     }
     Ok(())
@@ -268,7 +309,7 @@ mod tests {
                 audit: ReleaseAudit::new("reviewer", 1, "approved before Undo ABA"),
             },
             true,
-            &AtomicBool::new(false),
+            &PdmCancel::default(),
         );
         assert!(matches!(result, Err(PdmWorkflowError::StaleState)));
         assert!(!repository.exists());
@@ -279,7 +320,8 @@ mod tests {
         let document = DocumentStore::new();
         let current = PdmDocumentState::observed(document.current(), document.mutation_epoch());
         let source = current.source_identity();
-        let cancelled = AtomicBool::new(true);
+        let cancelled = PdmCancel::default();
+        assert!(cancelled.cancel());
         let error = LocalPdmWorkflow::new()
             .catalog(&current, &source, ".", &cancelled)
             .unwrap_err();
@@ -291,8 +333,24 @@ mod tests {
             mutation_epoch: source.mutation_epoch,
         };
         let error = LocalPdmWorkflow::new()
-            .catalog(&current, &stale, ".", &AtomicBool::new(false))
+            .catalog(&current, &stale, ".", &PdmCancel::default())
             .unwrap_err();
         assert!(matches!(error, PdmWorkflowError::StaleState));
+    }
+
+    /// A cancel and the release's write race once; whichever comes first
+    /// wins and the other learns it.
+    #[test]
+    fn a_cancel_and_the_write_of_a_release_exclude_each_other() {
+        let cancelled_first = PdmCancel::default();
+        assert!(cancelled_first.cancel());
+        assert!(!cancelled_first.claim_write());
+        assert!(cancelled_first.cancel());
+        assert!(cancelled_first.is_cancelled());
+
+        let written_first = PdmCancel::default();
+        assert!(written_first.claim_write());
+        assert!(!written_first.cancel());
+        assert!(!written_first.is_cancelled());
     }
 }

@@ -467,7 +467,7 @@ fn local_pdm_runs_beside_the_window_and_a_cancelled_release_leaves_no_file() {
     let repository = directory.path().join(".ketchup-pdm");
     let mut shell = open_pdm_source(directory.path());
     let confirm = shell.catalog().text("pdm-confirm-create");
-    let cancel = shell.catalog().text("dialog-cancel");
+    let stop = shell.catalog().text("action-cancel");
 
     shell.click_submenu_command(
         "menu-tools",
@@ -475,9 +475,13 @@ fn local_pdm_runs_beside_the_window_and_a_cancelled_release_leaves_no_file() {
         AppCommand::ReviewLocalPdm,
     );
     wait_for_visible_label(&mut shell, &confirm);
-    // Closing the dialog in the frame that confirmed the release stops it
-    // before it is written.
-    shell.click_button_labels_in_one_frame(&[&confirm, &cancel]);
+    // The release's thread is held until Cancel of the running release is
+    // clicked, so the cancel surely reaches it while it runs, on any machine.
+    let gate = shell.app_mut().headless_hold_next_pdm_job();
+    shell.click_button_label_once(&confirm);
+    gate.wait();
+    shell.click_button_label_once(&stop);
+    gate.wait();
     shell.wait_for_digest("digest-cancelled");
     assert_eq!(files_under(&repository), Vec::<std::path::PathBuf>::new());
 

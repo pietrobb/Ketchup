@@ -266,6 +266,8 @@ impl KetchupApp {
                 thermal_review_dialog: None,
                 pdm_review_dialog: None,
                 pdm_job: None,
+                #[cfg(feature = "testing")]
+                pdm_gate: None,
             },
             exact: app_state::ExactState {
                 worker_path: None,

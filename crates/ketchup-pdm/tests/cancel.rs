@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use ketchup_model::document::{CanonicalCommand, CommandBatch, DefinitionId, DocumentStore};
 use ketchup_model::persistence::ContainerData;
 use ketchup_pdm::local::{
-    LocalPdmError, ReleaseAudit, ReleaseDependencyInput, create_release_with_container,
-    open_release, open_release_until, release_catalog,
+    LocalPdmError, ReleaseAudit, ReleaseCancel, ReleaseDependencyInput,
+    create_release_with_container, open_release, open_release_until, release_catalog,
 };
 
 fn files_under(folder: &Path) -> Vec<PathBuf> {
@@ -62,7 +62,12 @@ fn a_release_cancelled_at_any_point_leaves_no_file_or_is_whole() {
             (snapshot.revision_id(), &digest),
             &dependencies,
             ReleaseAudit::new("local-user", 1_789_321_000_000, "Cancelled release"),
-            &stop,
+            // Claiming the release is the last look: a cancel there too
+            // leaves no file.
+            ReleaseCancel {
+                stop: &stop,
+                write: &|| !stop(),
+            },
         ) {
             Err(LocalPdmError::Cancelled) => {
                 assert_eq!(
@@ -101,7 +106,7 @@ fn opening_a_release_stops_when_cancelled() {
         (snapshot.revision_id(), &snapshot.canonical_digest()),
         &[ReleaseDependencyInput::new("supplier/part.step", &supplier)],
         ReleaseAudit::new("local-user", 1_789_321_000_000, "Opened release"),
-        &|| false,
+        ReleaseCancel::NEVER,
     )
     .unwrap();
 
