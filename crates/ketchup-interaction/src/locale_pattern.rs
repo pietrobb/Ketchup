@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 pub(crate) enum PluralRules {
     English,
     Slovak,
+    Hungarian,
 }
 
 impl PluralRules {
@@ -34,7 +35,7 @@ impl PluralRules {
             .ok()
             .filter(|number| number.is_finite())
             .map(|_| match self {
-                Self::English => "other",
+                Self::English | Self::Hungarian => "other",
                 Self::Slovak => "many",
             })
     }

@@ -2595,7 +2595,6 @@ dependencies = [
  "anyhow",
  "ketchup-assistant",
  "ketchup-geometry",
- "ketchup-manufacturing",
  "ketchup-model",
  "ketchup-test-env",
  "ketchup-tolerance",

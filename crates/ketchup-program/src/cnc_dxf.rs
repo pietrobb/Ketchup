@@ -42,9 +42,9 @@ use crate::model::{
     profile_bounds,
 };
 use crate::table::{Cell, DecimalSeparator, Table, stored_zip};
-use ketchup_manufacturing::turn_over::{ReferenceEdge, UNDERSIDE_UP_NOTE, origin_note};
 use ketchup_model::drawing_export::layers::R12Layers;
 use ketchup_model::r12_text;
+use ketchup_model::turn_over::{ReferenceEdge, UNDERSIDE_UP_NOTE, origin_note};
 use ketchup_tolerance::{APPROXIMATION, CNC_CURVE_CHORD_MM};
 use serde::Serialize;
 use std::collections::BTreeSet;

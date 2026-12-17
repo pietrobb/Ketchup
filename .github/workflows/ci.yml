@@ -91,6 +91,9 @@ jobs:
       - name: Tests of the large house are ignored in every step
         if: ${{ !cancelled() }}
         run: python scripts/check_large_house_tests.py
+      - name: The V9 verification table names only tests that exist
+        if: ${{ !cancelled() }}
+        run: python scripts/check_viewer_verification.py
       - name: BTLx schemas from the cache
         if: ${{ !cancelled() }}
         id: btlx
@@ -723,6 +726,9 @@ jobs:
         run: rustup target add aarch64-linux-android wasm32-unknown-unknown aarch64-apple-ios-sim
       - name: clippy for Android
         run: cargo clippy --locked -p ketchup-viewer-android --target aarch64-linux-android --all-targets -- -D warnings
+      - name: clippy for Android with the UI probe
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked -p ketchup-viewer-android --target aarch64-linux-android --all-targets --features ui-probe -- -D warnings
       - name: clippy for the browser
         if: ${{ !cancelled() }}
         run: cargo clippy --locked -p ketchup-viewer-web --target wasm32-unknown-unknown -- -D warnings

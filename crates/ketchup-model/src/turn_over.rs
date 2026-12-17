@@ -12,7 +12,7 @@
 //! table were 185 against 190 mm and nothing said whether a coordinate
 //! counts the banding).
 
-use ketchup_model::tolerance::ROUNDING;
+use crate::tolerance::ROUNDING;
 
 /// What a part laid underside up says first.
 pub const UNDERSIDE_UP_NOTE: &str = "turned over: lay the part underside (as drawn) up";

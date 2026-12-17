@@ -7,7 +7,7 @@
 //! named by the way it faces in the model, and its corner at X=0.
 
 use super::*;
-use crate::turn_over::{ReferenceEdge, origin_note, shop_mm as mm};
+use ketchup_model::turn_over::{ReferenceEdge, origin_note, shop_mm as mm};
 
 /// The schema of the drawing of one setup.
 pub(in crate::fabrication) const HOMAG_SETUP_DRAWING_V1: &str = "ketchup.homag-setup-drawing.v1";
