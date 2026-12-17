@@ -1,4 +1,4 @@
-"""The customer's steps in the Android Kečup Viewer on an emulator, by touch.
+"""The customer's steps in the Android Kečup Viewer on an emulator or phone, by touch.
 
 Opens the author's export (crates/ketchup-app/tests/fixtures/viewer_round_trip/
 model.ketchup-view), checks its scene, the dimension switch and the board's
@@ -13,7 +13,8 @@ Every step is a tap, swipe or typed text sent through adb into the Viewer's
 window. The Viewer built with `-UiProbe` writes the controls it laid out and
 what it shows to ui-tree.txt; the script finds controls there by their English
 label and checks what came of each step. The Viewer's data on the device are
-cleared first, so run it on a test emulator without a window:
+cleared first, so run it on a test emulator without a window or an unlocked
+phone:
 
     emulator -avd <name> -no-window -gpu host -no-audio -no-boot-anim
     scripts\\windows\\check-android-viewer-workflow.ps1
@@ -53,6 +54,8 @@ NOTES = ["Under the window", "HPL 0.8 mm on both faces"]
 COMMENT = "Make the board 20 mm thicker"
 AUTHOR = "Jana"
 SAVED = "/sdcard/Download/model.ketchup-comments"
+# Android's save dialog follows the phone's language (English emulator, Slovak test phone).
+SAVE_LABELS = {"save", "uložiť"}
 TIMEOUT = 20.0
 
 
@@ -217,10 +220,14 @@ def selection_orange(r, g, b):
 
 def start(viewer):
     adb("install", "-r", str(APK))
-    locale = adb("shell", "getprop", "persist.sys.locale").strip() or adb("shell", "getprop", "ro.product.locale").strip()
-    viewer.require("the emulator speaks English, the labels the script looks for", locale.startswith("en"), locale)
     adb("shell", "am", "force-stop", APP)
     adb("shell", "pm", "clear", APP)
+    locale = adb("shell", "getprop", "persist.sys.locale").strip() or adb("shell", "getprop", "ro.product.locale").strip()
+    if not locale.startswith("en"):
+        # The labels the script looks for are English: on a phone set to another
+        # language the Viewer starts in English as if the customer had chosen it
+        # in its Settings menu. Android's own save dialog stays in the phone's language.
+        adb("shell", "run-as", APP, "sh", "-c", "'mkdir -p files && echo language = en > files/viewer-settings.txt'")
     adb("shell", "mkdir", "-p", FILES)
     adb("shell", "rm", "-f", SAVED)
     adb("push", str(MODEL), f"{FILES}/model.ketchup-view")
@@ -316,7 +323,7 @@ def save(viewer):
     while True:
         nodes = list(save_dialog().iter("node"))
         button = next(
-            (n for n in nodes if n.get("text", "").lower() == "save" and n.get("clickable") == "true"),
+            (n for n in nodes if n.get("text", "").lower() in SAVE_LABELS and n.get("clickable") == "true"),
             None,
         )
         if button is not None:
@@ -333,7 +340,8 @@ def save(viewer):
             raise AssertionError("the Viewer did not come back after the save dialog")
         time.sleep(0.3)
     status, _ = viewer.wait("the saved comments", lambda s, c: s["unsaved"] == "false")
-    viewer.check("comments saved through Android's save dialog", True, " / ".join(filter(None, names)))
+    # Only the dialog's folder title: on a phone the rest are the owner's own files.
+    viewer.check("comments saved through Android's save dialog", True, next(filter(None, names), ""))
     local = viewer.out / "android.ketchup-comments"
     local.write_bytes(adb("exec-out", "cat", SAVED, binary=True))
     viewer.require("the saved file reached the PC", local.stat().st_size > 0, str(local))
