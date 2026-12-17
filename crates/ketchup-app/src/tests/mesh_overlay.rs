@@ -696,7 +696,7 @@ fn an_imported_mesh_is_shaded_by_the_facing_of_its_faces() {
         .collect::<Vec<_>>();
     assert!(seen.len() >= 2, "the eye sees sides of the cube");
     for normal in seen {
-        let diffuse = 0.62 + 0.38 * ketchup_geometry::linalg::dot(normal, light).max(0.0);
+        let diffuse = 0.4 + 0.6 * ketchup_geometry::linalg::dot(normal, light).max(0.0);
         let shade = [0.36, 0.42, 0.50].map(|base| encode(base * diffuse));
         let shown = pixels
             .iter()

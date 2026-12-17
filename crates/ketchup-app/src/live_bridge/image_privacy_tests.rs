@@ -491,11 +491,31 @@ fn image_requested_during_a_pending_zoom_fit_shows_the_framed_camera() {
 fn z6_native_scene_callback_preserves_explicit_srgb_colors() {
     let _gpu = gpu_test_guard();
     let mut h = native_harness(1.0);
-    h.state_mut().apply_program_source(ketchup_model::document::RuleProgramSource { variants: Default::default(),
-        file_name: "colors.star".into(),
-        source: "box('blue',(80,80,20),color=(40,128,220))\nbox('orange',(80,80,20),at=(120,0,0),color=(200,90,50))".into(),
-        overrides: Default::default(),
-    }, true).unwrap();
+    // The shaded view lights a part's faces; one that looks straight at the light
+    // (the scene shader's direction) shows its colour at full strength, exactly.
+    // Each box is tilted about the middle of its top so that face does.
+    let light = ketchup_geometry::linalg::normalize([-0.35, -0.45, 0.82]).unwrap();
+    let tilt = format!(
+        "axis=({}, {}, 0), angle={}",
+        -light[1],
+        light[0],
+        light[2].acos().to_degrees()
+    );
+    let source = format!(
+        "rotate(box('blue',(80,80,20),color=(40,128,220)), {tilt}, pivot=(40,40,20))\n\
+         rotate(box('orange',(80,80,20),at=(120,0,0),color=(200,90,50)), {tilt}, pivot=(160,40,20))"
+    );
+    h.state_mut()
+        .apply_program_source(
+            ketchup_model::document::RuleProgramSource {
+                variants: Default::default(),
+                file_name: "colors.star".into(),
+                source,
+                overrides: Default::default(),
+            },
+            true,
+        )
+        .unwrap();
     h.state_mut().selection.clear();
     h.state_mut().dispatch_command(AppCommand::ViewTop);
     h.state_mut().dispatch_command(AppCommand::ZoomFit);
@@ -528,8 +548,8 @@ fn z6_native_scene_callback_preserves_explicit_srgb_colors() {
     let pixels = readback_pixels(&h, "private color pixels");
     let rect = capture(&h).0.rect;
     for (point, rgb) in [
-        (crate::Vec3::new(30., 40., 20.), [40u8, 128, 220]),
-        (crate::Vec3::new(150., 40., 20.), [200u8, 90, 50]),
+        (crate::Vec3::new(40., 40., 20.), [40u8, 128, 220]),
+        (crate::Vec3::new(160., 40., 20.), [200u8, 90, 50]),
     ] {
         let screen = h.state().project_to_screen(point, rect);
         assert!(rect.shrink(4.).contains(screen));
