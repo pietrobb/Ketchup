@@ -6,12 +6,17 @@
 //! a given pitch length, the centre distance it was installed at, and the sag and tension
 //! its catalogue allows. [`FlexibleDrive::state_at`] then says, for any centre distance of
 //! the two shafts, how much longer the loop is than the wheels need and how far the slack
-//! span sags, and [`flexible_drive_state_in_pose`] measures that distance between the two
-//! shafts where a pose of the assembly puts them.
+//! span sags, [`flexible_drive_state_in_pose`] measures that distance between the two
+//! shafts where a pose of the assembly puts them, and [`flexible_drive_over_motion`] does
+//! so in every sampled pose of a motion study.
+//!
+//! [`FlexibleDriveInput`] builds a drive from what a person or the assistant gave and
+//! names every value that is missing or wrong at once, not the first one.
 
-use crate::assembly_joint::{AssemblyJointId, AssemblyKinematicSolution};
+use crate::assembly_joint::{AssemblyJointId, AssemblyKinematicSolution, AssemblyMotionPath};
 use crate::document::Snapshot;
 use crate::mechanical_coupling::{AssemblyMotionCouplingId, AssemblyTransmissionKind};
+use crate::mechanism_catalogue::RollerChain;
 use crate::tolerance::MAX_COORDINATE_MM;
 use ketchup_geometry::linalg::{cross, length, normalize, sub};
 use std::f64::consts::PI;
@@ -35,6 +40,16 @@ pub enum FlexibleDriveLength {
 }
 
 impl FlexibleDriveLength {
+    /// `links` links of a roller chain from the mechanism catalogue, for example 08B-1
+    /// (ISO 606): its pitch is the catalogue's.
+    #[must_use]
+    pub fn catalogue_chain(chain: &RollerChain, links: u32) -> Self {
+        Self::ChainLinks {
+            pitch_mm: chain.pitch_mm,
+            links,
+        }
+    }
+
     #[must_use]
     pub fn length_mm(self) -> f64 {
         match self {
@@ -110,15 +125,17 @@ impl FlexibleDrive {
     /// the installed centre distance.
     #[must_use]
     pub fn is_valid_for(&self, transmission: AssemblyTransmissionKind) -> bool {
-        self.length.is_valid()
-            && positive_length(self.installed_centre_distance_mm)
-            && positive_length(self.allowed_sag_mm)
-            && self.allowed_tension_n.is_finite()
-            && self.allowed_tension_n > 0.0
-            && self.allowed_tension_n <= MAX_TENSION_N
-            && self.wheels(transmission).is_some_and(|(first, second, _)| {
-                wheels_apart(first, second, self.installed_centre_distance_mm)
-            })
+        self.problems_for(transmission).is_empty()
+    }
+
+    /// Everything that keeps the drive from belonging to this transmission; empty when it
+    /// does.
+    #[must_use]
+    pub fn problems_for(
+        &self,
+        transmission: AssemblyTransmissionKind,
+    ) -> Vec<FlexibleDriveProblem> {
+        FlexibleDriveInput::from(*self).problems_for(transmission)
     }
 
     /// The drive at the installed centre distance.
@@ -228,6 +245,177 @@ impl FlexibleDrive {
     }
 }
 
+/// A value of a [`FlexibleDrive`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FlexibleDriveField {
+    /// The chain's pitch and links, or the belt's pitch length.
+    Length,
+    InstalledCentreDistance,
+    AllowedSag,
+    AllowedTension,
+}
+
+impl FlexibleDriveField {
+    const fn words(self) -> &'static str {
+        match self {
+            Self::Length => "the chain pitch and links or the belt length",
+            Self::InstalledCentreDistance => "the installed centre distance",
+            Self::AllowedSag => "the allowed sag",
+            Self::AllowedTension => "the allowed tension",
+        }
+    }
+}
+
+/// One thing that keeps a drive from being built.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FlexibleDriveProblem {
+    Missing(FlexibleDriveField),
+    /// Not finite, not positive, too large, or a chain of fewer than two links.
+    Invalid(FlexibleDriveField),
+    /// A chain length on a belt coupling, a belt length on a chain, or a coupling of
+    /// another kind.
+    DoesNotMatchTransmission,
+    /// The two wheels overlap at the installed centre distance.
+    WheelsOverlap,
+}
+
+impl fmt::Display for FlexibleDriveProblem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing(field) => write!(formatter, "{} is missing", field.words()),
+            Self::Invalid(field) => write!(
+                formatter,
+                "{} must be a finite positive number",
+                field.words()
+            ),
+            Self::DoesNotMatchTransmission => write!(
+                formatter,
+                "a chain length needs a chain coupling and a belt length a belt coupling"
+            ),
+            Self::WheelsOverlap => write!(
+                formatter,
+                "the wheels overlap at the installed centre distance"
+            ),
+        }
+    }
+}
+
+/// Why a drive could not be built: every problem found, in field order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FlexibleDriveInputError {
+    pub problems: Vec<FlexibleDriveProblem>,
+}
+
+impl fmt::Display for FlexibleDriveInputError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "the belt or chain drive cannot be built: ")?;
+        for (index, problem) in self.problems.iter().enumerate() {
+            if index > 0 {
+                write!(formatter, "; ")?;
+            }
+            write!(formatter, "{problem}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for FlexibleDriveInputError {}
+
+/// The values of a drive as given, any of them possibly not given yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FlexibleDriveInput {
+    pub length: Option<FlexibleDriveLength>,
+    pub installed_centre_distance_mm: Option<f64>,
+    pub allowed_sag_mm: Option<f64>,
+    pub allowed_tension_n: Option<f64>,
+}
+
+impl From<FlexibleDrive> for FlexibleDriveInput {
+    fn from(drive: FlexibleDrive) -> Self {
+        Self {
+            length: Some(drive.length),
+            installed_centre_distance_mm: Some(drive.installed_centre_distance_mm),
+            allowed_sag_mm: Some(drive.allowed_sag_mm),
+            allowed_tension_n: Some(drive.allowed_tension_n),
+        }
+    }
+}
+
+impl FlexibleDriveInput {
+    /// The drive for this transmission, or every value that is missing or wrong.
+    pub fn build(
+        self,
+        transmission: AssemblyTransmissionKind,
+    ) -> Result<FlexibleDrive, FlexibleDriveInputError> {
+        let problems = self.problems_for(transmission);
+        match (
+            self.length,
+            self.installed_centre_distance_mm,
+            self.allowed_sag_mm,
+            self.allowed_tension_n,
+        ) {
+            (
+                Some(length),
+                Some(installed_centre_distance_mm),
+                Some(allowed_sag_mm),
+                Some(allowed_tension_n),
+            ) if problems.is_empty() => Ok(FlexibleDrive {
+                length,
+                installed_centre_distance_mm,
+                allowed_sag_mm,
+                allowed_tension_n,
+            }),
+            _ => Err(FlexibleDriveInputError { problems }),
+        }
+    }
+
+    fn problems_for(self, transmission: AssemblyTransmissionKind) -> Vec<FlexibleDriveProblem> {
+        let mut problems = Vec::new();
+        let mut check = |field, value: Option<bool>| match value {
+            None => problems.push(FlexibleDriveProblem::Missing(field)),
+            Some(false) => problems.push(FlexibleDriveProblem::Invalid(field)),
+            Some(true) => {}
+        };
+        check(
+            FlexibleDriveField::Length,
+            self.length.map(FlexibleDriveLength::is_valid),
+        );
+        check(
+            FlexibleDriveField::InstalledCentreDistance,
+            self.installed_centre_distance_mm.map(positive_length),
+        );
+        check(
+            FlexibleDriveField::AllowedSag,
+            self.allowed_sag_mm.map(positive_length),
+        );
+        check(
+            FlexibleDriveField::AllowedTension,
+            self.allowed_tension_n
+                .map(|tension| tension.is_finite() && tension > 0.0 && tension <= MAX_TENSION_N),
+        );
+        if let Some(length) = self.length.filter(|length| length.is_valid()) {
+            let drive = FlexibleDrive {
+                length,
+                installed_centre_distance_mm: 0.0,
+                allowed_sag_mm: 0.0,
+                allowed_tension_n: 0.0,
+            };
+            match drive.wheels(transmission) {
+                None => problems.push(FlexibleDriveProblem::DoesNotMatchTransmission),
+                Some((first, second, _)) => {
+                    let overlap = self.installed_centre_distance_mm.is_some_and(|centre| {
+                        positive_length(centre) && !wheels_apart(first, second, centre)
+                    });
+                    if overlap {
+                        problems.push(FlexibleDriveProblem::WheelsOverlap);
+                    }
+                }
+            }
+        }
+        problems
+    }
+}
+
 /// Why a belt or chain has no state in a pose of the assembly.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FlexibleDrivePoseError {
@@ -310,6 +498,110 @@ pub fn flexible_drive_state_in_pose(
     drive
         .state_at(coupling.transmission(), centre_distance_mm)
         .ok_or(FlexibleDrivePoseError::WheelsOverlap { centre_distance_mm })
+}
+
+/// The drive in one sampled pose of a motion study.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlexibleDriveMotionSample {
+    /// From 0 at the start of the study to 1 at its end.
+    pub progress: f64,
+    pub state: FlexibleDriveState,
+}
+
+/// The drive through a motion study, one state per sampled pose.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlexibleDriveMotion {
+    samples: Vec<FlexibleDriveMotionSample>,
+}
+
+impl FlexibleDriveMotion {
+    #[must_use]
+    pub fn samples(&self) -> &[FlexibleDriveMotionSample] {
+        &self.samples
+    }
+
+    /// The worst verdict of any pose: too short before too slack before fits.
+    #[must_use]
+    pub fn verdict(&self) -> FlexibleDriveVerdict {
+        let verdicts = || self.samples.iter().map(|sample| sample.state.verdict);
+        if verdicts().any(|verdict| verdict == FlexibleDriveVerdict::TooShort) {
+            FlexibleDriveVerdict::TooShort
+        } else if verdicts().any(|verdict| verdict == FlexibleDriveVerdict::TooSlack) {
+            FlexibleDriveVerdict::TooSlack
+        } else {
+            FlexibleDriveVerdict::Fits
+        }
+    }
+
+    /// The pose with the least spare length.
+    #[must_use]
+    pub fn tightest(&self) -> Option<FlexibleDriveMotionSample> {
+        self.samples.iter().copied().min_by(|left, right| {
+            left.state
+                .excess_length_mm
+                .total_cmp(&right.state.excess_length_mm)
+        })
+    }
+
+    /// The pose where the slack span sags most.
+    #[must_use]
+    pub fn loosest(&self) -> Option<FlexibleDriveMotionSample> {
+        self.samples
+            .iter()
+            .copied()
+            .max_by(|left, right| left.state.sag_mm.total_cmp(&right.state.sag_mm))
+    }
+}
+
+/// Why a belt or chain has no state at some point of a motion study.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlexibleDriveMotionError {
+    /// Where in the study, from 0 to 1.
+    pub progress: f64,
+    pub cause: FlexibleDrivePoseError,
+}
+
+impl fmt::Display for FlexibleDriveMotionError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "at {:.1} % of the motion: {}",
+            self.progress * 100.0,
+            self.cause
+        )
+    }
+}
+
+impl std::error::Error for FlexibleDriveMotionError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.cause)
+    }
+}
+
+/// The belt or chain of a coupling in every sampled pose of a motion study, with the
+/// centre distance measured between the shafts in each pose as
+/// [`flexible_drive_state_in_pose`] does. The first pose without a state stops the sweep.
+pub fn flexible_drive_over_motion(
+    snapshot: &Snapshot,
+    path: &AssemblyMotionPath,
+    coupling_id: AssemblyMotionCouplingId,
+) -> Result<FlexibleDriveMotion, FlexibleDriveMotionError> {
+    let samples = path
+        .samples()
+        .iter()
+        .map(|sample| {
+            flexible_drive_state_in_pose(snapshot, sample.solution(), coupling_id)
+                .map(|state| FlexibleDriveMotionSample {
+                    progress: sample.progress(),
+                    state,
+                })
+                .map_err(|cause| FlexibleDriveMotionError {
+                    progress: sample.progress(),
+                    cause,
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(FlexibleDriveMotion { samples })
 }
 
 /// A joint axis in world coordinates.

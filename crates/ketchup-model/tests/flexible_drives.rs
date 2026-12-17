@@ -1,5 +1,6 @@
 use ketchup_model::assembly_joint::{
     AssemblyJoint, AssemblyJointAxis, AssemblyJointId, AssemblyJointKind, AssemblyMotionDriver,
+    AssemblyMotionStudy, AssemblyMotionStudyId, sample_assembly_motion_study,
     solve_assembly_joint_kinematics, solve_assembly_joint_kinematics_with_drivers,
 };
 use ketchup_model::document::{
@@ -7,12 +8,14 @@ use ketchup_model::document::{
     Transform,
 };
 use ketchup_model::flexible_drive::{
-    FlexibleDrive, FlexibleDriveLength, FlexibleDrivePoseError, FlexibleDriveVerdict,
+    FlexibleDrive, FlexibleDriveField, FlexibleDriveInput, FlexibleDriveLength,
+    FlexibleDrivePoseError, FlexibleDriveProblem, FlexibleDriveVerdict, flexible_drive_over_motion,
     flexible_drive_state_in_pose,
 };
 use ketchup_model::mechanical_coupling::{
     AssemblyMotionCoupling, AssemblyMotionCouplingId, AssemblyTransmissionKind, GearMeshKind,
 };
+use ketchup_model::mechanism_catalogue::MechanismCatalogue;
 use ketchup_model::{persistence, state_view::encode_semantic_state};
 use std::f64::consts::PI;
 
@@ -90,6 +93,110 @@ fn a_chain_needs_the_catalogue_number_of_links_for_its_centre_distance() {
         1.0e-9,
     );
     close(state.span_mm, centre, 1.0e-9);
+}
+
+#[test]
+fn a_catalogue_chain_needs_the_hand_counted_links_between_two_sprockets() {
+    // 08B-1 (ISO 606) from the mechanism catalogue on sprockets of 18 and 36 teeth, 500 mm
+    // apart. By hand: pitch radii 12.7 / (2 sin 10°) = 36.568 mm and 12.7 / (2 sin 5°) =
+    // 72.858 mm, wrap angle offset asin(36.290 / 500) = 0.072644 rad, span
+    // √(500² − 36.290²) = 498.681 mm, so the loop is 2 · 498.681 + 36 · 12.7 · 0.523123 +
+    // 18 · 12.7 · 0.476877 = 1345.549 mm = 105.949 links. 106 links then leave 0.651 mm,
+    // which sags √(3 · 498.681 · 0.651 / 8) = 11.04 mm.
+    let catalogue = MechanismCatalogue::standard().unwrap();
+    let chain_08b = catalogue.roller_chain("08B-1").unwrap();
+    let drive = FlexibleDrive {
+        length: FlexibleDriveLength::catalogue_chain(chain_08b, 106),
+        installed_centre_distance_mm: 500.0,
+        allowed_sag_mm: 10.0,
+        allowed_tension_n: 1_800.0,
+    };
+    assert_eq!(
+        drive.length,
+        FlexibleDriveLength::ChainLinks {
+            pitch_mm: 12.7,
+            links: 106
+        }
+    );
+    let state = drive.installed_state(chain(18, 36)).unwrap();
+    close(state.required_length_mm, 1345.549, 1.0e-3);
+    close(state.required_length_mm / PITCH_MM, 105.949, 1.0e-3);
+    close(state.span_mm, 498.681, 1.0e-3);
+    close(state.excess_length_mm, 0.651, 1.0e-3);
+    close(state.sag_mm, 11.04, 1.0e-2);
+    // 2 % of the span is about 10 mm: one link too many.
+    assert_eq!(state.verdict, FlexibleDriveVerdict::TooSlack);
+    let looser_limit = FlexibleDrive {
+        allowed_sag_mm: 12.0,
+        ..drive
+    };
+    assert_eq!(
+        looser_limit.installed_state(chain(18, 36)).unwrap().verdict,
+        FlexibleDriveVerdict::Fits
+    );
+}
+
+#[test]
+fn a_drive_with_values_missing_names_every_one_of_them() {
+    use FlexibleDriveField::{AllowedSag, AllowedTension, InstalledCentreDistance, Length};
+    use FlexibleDriveProblem::{DoesNotMatchTransmission, Invalid, Missing, WheelsOverlap};
+
+    let error = FlexibleDriveInput::default()
+        .build(chain(18, 18))
+        .unwrap_err();
+    assert_eq!(
+        error.problems,
+        [
+            Missing(Length),
+            Missing(InstalledCentreDistance),
+            Missing(AllowedSag),
+            Missing(AllowedTension)
+        ]
+    );
+    assert_eq!(
+        error.to_string(),
+        "the belt or chain drive cannot be built: the chain pitch and links or the belt \
+         length is missing; the installed centre distance is missing; the allowed sag is \
+         missing; the allowed tension is missing"
+    );
+
+    // A chain on a belt coupling with a zero sag and no centre distance or tension.
+    let error = FlexibleDriveInput {
+        length: Some(FlexibleDriveLength::ChainLinks {
+            pitch_mm: PITCH_MM,
+            links: 81,
+        }),
+        allowed_sag_mm: Some(0.0),
+        ..FlexibleDriveInput::default()
+    }
+    .build(belt(100.0, 50.0, false))
+    .unwrap_err();
+    assert_eq!(
+        error.problems,
+        [
+            Missing(InstalledCentreDistance),
+            Invalid(AllowedSag),
+            Missing(AllowedTension),
+            DoesNotMatchTransmission
+        ]
+    );
+
+    // Sprockets of 73 mm 50 mm apart overlap.
+    let overlapping = FlexibleDriveInput::from(chain_drive(81, 50.0));
+    assert_eq!(
+        overlapping.build(chain(18, 18)).unwrap_err().problems,
+        [WheelsOverlap]
+    );
+    assert_eq!(
+        chain_drive(81, 50.0).problems_for(chain(18, 18)),
+        [WheelsOverlap]
+    );
+
+    // Everything given builds the drive.
+    assert_eq!(
+        FlexibleDriveInput::from(chain_drive(81, 400.0)).build(chain(18, 18)),
+        Ok(chain_drive(81, 400.0))
+    );
 }
 
 #[test]
@@ -416,4 +523,79 @@ fn a_chain_between_shafts_out_of_parallel_has_no_centre_distance() {
         flexible_drive_state_in_pose(&document.current(), &stale, COUPLING),
         Err(FlexibleDrivePoseError::StalePose)
     );
+}
+
+const STUDY: AssemblyMotionStudyId = AssemblyMotionStudyId(301);
+
+/// The slide-mounted chain drive with a motion study that moves the motor plate from 0 to
+/// `slide_end_mm`.
+fn slide_study(slide_end_mm: f64) -> DocumentStore {
+    let mut document = slide_mounted_chain_drive([0.0, 0.0, 1.0]);
+    document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::CreateAssemblyMotionStudy(AssemblyMotionStudy::new(
+                STUDY,
+                "tension the chain",
+                vec![AssemblyMotionDriver::new(SLIDE, slide_end_mm)],
+            )),
+        ]))
+        .unwrap();
+    document
+}
+
+#[test]
+fn the_chain_is_checked_in_every_pose_of_a_motion_study() {
+    // The plate slides 10 mm out in 0.2 mm steps. 82 links on 18/18 sprockets leave
+    // 12.8 − 2x mm at a slide of x mm: up to 6.0 mm the slack span sags more than the 8 mm
+    // allowed (√(3 · 406 · 0.8 / 8) = 11.04 mm at 6.0), at 6.2 mm it sags 7.81 mm, at 6.4 mm
+    // the chain is taut, and beyond it the chain is too short.
+    let snapshot = slide_study(10.0).current();
+    let path = sample_assembly_motion_study(&snapshot, STUDY, 50).unwrap();
+    let motion = flexible_drive_over_motion(&snapshot, &path, COUPLING).unwrap();
+    assert_eq!(motion.samples().len(), 51);
+    for (index, sample) in motion.samples().iter().enumerate() {
+        let slide = 0.2 * index as f64;
+        close(sample.progress, index as f64 / 50.0, 1.0e-12);
+        close(sample.state.centre_distance_mm, 400.0 + slide, 1.0e-9);
+        close(sample.state.excess_length_mm, 12.8 - 2.0 * slide, 1.0e-9);
+        let expected = match index {
+            0..=30 => FlexibleDriveVerdict::TooSlack,
+            31 | 32 => FlexibleDriveVerdict::Fits,
+            _ => FlexibleDriveVerdict::TooShort,
+        };
+        assert_eq!(sample.state.verdict, expected, "at a slide of {slide} mm");
+    }
+    close(motion.samples()[31].state.sag_mm, 7.806, 1.0e-3);
+    assert_eq!(motion.verdict(), FlexibleDriveVerdict::TooShort);
+    let tightest = motion.tightest().unwrap();
+    assert_eq!(tightest.progress, 1.0);
+    close(tightest.state.excess_length_mm, -7.2, 1.0e-9);
+    let loosest = motion.loosest().unwrap();
+    assert_eq!(loosest.progress, 0.0);
+    close(loosest.state.sag_mm, 1920.0_f64.sqrt(), 1.0e-6);
+
+    // Stopping at 6.4 mm never makes the chain too short, but it starts too slack.
+    let snapshot = slide_study(6.4).current();
+    let path = sample_assembly_motion_study(&snapshot, STUDY, 32).unwrap();
+    let motion = flexible_drive_over_motion(&snapshot, &path, COUPLING).unwrap();
+    assert_eq!(motion.verdict(), FlexibleDriveVerdict::TooSlack);
+    assert_eq!(
+        motion.samples().last().unwrap().state.verdict,
+        FlexibleDriveVerdict::Fits
+    );
+}
+
+#[test]
+fn a_motion_that_runs_the_sprockets_into_each_other_says_where() {
+    // Sliding 350 mm in, the sprockets meet at the end of the study, not at its start.
+    let snapshot = slide_study(-350.0).current();
+    let path = sample_assembly_motion_study(&snapshot, STUDY, 4).unwrap();
+    let error = flexible_drive_over_motion(&snapshot, &path, COUPLING).unwrap_err();
+    assert_eq!(error.progress, 1.0);
+    assert!(matches!(
+        error.cause,
+        FlexibleDrivePoseError::WheelsOverlap { centre_distance_mm }
+            if (centre_distance_mm - 50.0).abs() < 1.0e-9
+    ));
+    assert!(error.to_string().starts_with("at 100.0 % of the motion: "));
 }
