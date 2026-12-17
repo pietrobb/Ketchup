@@ -6,16 +6,24 @@
 //! a given pitch length, the centre distance it was installed at, and the sag and tension
 //! its catalogue allows. [`FlexibleDrive::state_at`] then says, for any centre distance of
 //! the two shafts, how much longer the loop is than the wheels need and how far the slack
-//! span sags.
+//! span sags, and [`flexible_drive_state_in_pose`] measures that distance between the two
+//! shafts where a pose of the assembly puts them.
 
-use crate::mechanical_coupling::AssemblyTransmissionKind;
+use crate::assembly_joint::{AssemblyJointId, AssemblyKinematicSolution};
+use crate::document::Snapshot;
+use crate::mechanical_coupling::{AssemblyMotionCouplingId, AssemblyTransmissionKind};
 use crate::tolerance::MAX_COORDINATE_MM;
+use ketchup_geometry::linalg::{cross, length, normalize, sub};
 use std::f64::consts::PI;
+use std::fmt;
 
 const MAX_LINKS: u32 = 1_000_000;
 const MAX_TENSION_N: f64 = 1.0e9;
 /// A loop this much shorter than the wheels need is taut, not too short: rounding.
 const LENGTH_TOLERANCE_MM: f64 = 1.0e-6;
+/// The largest angle between the two shafts a chain or belt catalogue allows, a quarter of
+/// a degree: beyond it the loop runs off the wheels and a centre distance means nothing.
+const MAX_SHAFT_ANGLE_DEGREES: f64 = 0.25;
 
 /// How long the loop is.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -218,6 +226,119 @@ impl FlexibleDrive {
             _ => None,
         }
     }
+}
+
+/// Why a belt or chain has no state in a pose of the assembly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FlexibleDrivePoseError {
+    /// The pose was solved for another revision of the document.
+    StalePose,
+    UnknownCoupling(AssemblyMotionCouplingId),
+    /// The coupling has no belt or chain loop.
+    NoFlexibleDrive(AssemblyMotionCouplingId),
+    /// The joint is gone, has no axis, or its parent part is not in the pose.
+    MissingShaft(AssemblyJointId),
+    /// The two shafts are further from parallel than a belt or chain allows.
+    ShaftsNotParallel {
+        angle_degrees: f64,
+    },
+    /// The two wheels overlap at this centre distance.
+    WheelsOverlap {
+        centre_distance_mm: f64,
+    },
+}
+
+impl fmt::Display for FlexibleDrivePoseError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::StalePose => write!(formatter, "the pose is of another document revision"),
+            Self::UnknownCoupling(id) => write!(formatter, "motion coupling {} not found", id.0),
+            Self::NoFlexibleDrive(id) => {
+                write!(
+                    formatter,
+                    "motion coupling {} has no belt or chain loop",
+                    id.0
+                )
+            }
+            Self::MissingShaft(id) => write!(formatter, "joint {} has no shaft in the pose", id.0),
+            Self::ShaftsNotParallel { angle_degrees } => write!(
+                formatter,
+                "the shafts are {angle_degrees:.3}° apart, more than the \
+                 {MAX_SHAFT_ANGLE_DEGREES}° a belt or chain allows"
+            ),
+            Self::WheelsOverlap { centre_distance_mm } => write!(
+                formatter,
+                "the wheels overlap with their shafts {centre_distance_mm:.3} mm apart"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for FlexibleDrivePoseError {}
+
+/// The belt or chain of a coupling with its shafts where a pose of the assembly puts
+/// them: the centre distance is measured between the two joint axes, not taken from
+/// [`FlexibleDrive::installed_centre_distance_mm`]. Moving a shaft, by a slide joint or by
+/// placing its part elsewhere, changes the result.
+pub fn flexible_drive_state_in_pose(
+    snapshot: &Snapshot,
+    pose: &AssemblyKinematicSolution,
+    coupling_id: AssemblyMotionCouplingId,
+) -> Result<FlexibleDriveState, FlexibleDrivePoseError> {
+    if pose.source_revision() != snapshot.revision_id() {
+        return Err(FlexibleDrivePoseError::StalePose);
+    }
+    let coupling = snapshot
+        .assembly_motion_coupling(coupling_id)
+        .ok_or(FlexibleDrivePoseError::UnknownCoupling(coupling_id))?;
+    let drive = coupling
+        .flexible_drive()
+        .ok_or(FlexibleDrivePoseError::NoFlexibleDrive(coupling_id))?;
+    let input = shaft_in_pose(snapshot, pose, coupling.input_joint_id())?;
+    let output = shaft_in_pose(snapshot, pose, coupling.output_joint_id())?;
+    let angle_degrees = length(cross(input.direction, output.direction))
+        .min(1.0)
+        .asin()
+        .to_degrees();
+    if angle_degrees > MAX_SHAFT_ANGLE_DEGREES {
+        return Err(FlexibleDrivePoseError::ShaftsNotParallel { angle_degrees });
+    }
+    // Nearly parallel shafts are not equally far apart along their length: take the mean
+    // of each pivot's distance from the other shaft.
+    let centre_distance_mm =
+        0.5 * (distance_from_axis(output.pivot, input) + distance_from_axis(input.pivot, output));
+    drive
+        .state_at(coupling.transmission(), centre_distance_mm)
+        .ok_or(FlexibleDrivePoseError::WheelsOverlap { centre_distance_mm })
+}
+
+/// A joint axis in world coordinates.
+#[derive(Clone, Copy)]
+struct Shaft {
+    pivot: [f64; 3],
+    direction: [f64; 3],
+}
+
+fn shaft_in_pose(
+    snapshot: &Snapshot,
+    pose: &AssemblyKinematicSolution,
+    joint_id: AssemblyJointId,
+) -> Result<Shaft, FlexibleDrivePoseError> {
+    let missing = FlexibleDrivePoseError::MissingShaft(joint_id);
+    let joint = snapshot.assembly_joint(joint_id).ok_or(missing)?;
+    let axis = joint.kind().axis().ok_or(missing)?;
+    let parent = pose
+        .pose_at_path(joint.parent_instance_path())
+        .ok_or(missing)?
+        .world_transform();
+    Ok(Shaft {
+        pivot: parent.transform_point(axis.pivot_in_parent_mm()),
+        direction: normalize(parent.transform_vector(axis.direction_in_parent())).ok_or(missing)?,
+    })
+}
+
+fn distance_from_axis(point: [f64; 3], shaft: Shaft) -> f64 {
+    length(cross(sub(point, shaft.pivot), shaft.direction))
 }
 
 fn sprocket(pitch_mm: f64, teeth: u32) -> Option<Wheel> {

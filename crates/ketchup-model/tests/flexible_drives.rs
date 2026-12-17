@@ -1,11 +1,15 @@
 use ketchup_model::assembly_joint::{
-    AssemblyJoint, AssemblyJointAxis, AssemblyJointId, AssemblyJointKind,
+    AssemblyJoint, AssemblyJointAxis, AssemblyJointId, AssemblyJointKind, AssemblyMotionDriver,
+    solve_assembly_joint_kinematics, solve_assembly_joint_kinematics_with_drivers,
 };
 use ketchup_model::document::{
     CanonicalCommand, CanonicalError, CommandBatch, DefinitionId, DocumentStore, OccurrenceId,
     Transform,
 };
-use ketchup_model::flexible_drive::{FlexibleDrive, FlexibleDriveLength, FlexibleDriveVerdict};
+use ketchup_model::flexible_drive::{
+    FlexibleDrive, FlexibleDriveLength, FlexibleDrivePoseError, FlexibleDriveVerdict,
+    flexible_drive_state_in_pose,
+};
 use ketchup_model::mechanical_coupling::{
     AssemblyMotionCoupling, AssemblyMotionCouplingId, AssemblyTransmissionKind, GearMeshKind,
 };
@@ -282,4 +286,134 @@ fn a_drive_that_does_not_fit_its_transmission_is_refused_atomically() {
         ));
         assert_eq!(document.current().canonical_digest(), before);
     }
+}
+
+const SLIDE: AssemblyJointId = AssemblyJointId(103);
+
+/// A frame with the driving sprocket and a motor plate on a slide along x; the driven
+/// sprocket's shaft sits on the plate 400 mm from the driving shaft. The coupling's drive
+/// says nothing about the slide: its installed centre distance stays 400 mm.
+fn slide_mounted_chain_drive(driven_shaft_direction: [f64; 3]) -> DocumentStore {
+    let revolute = |direction, pivot| AssemblyJointKind::Revolute {
+        axis: AssemblyJointAxis::new(direction, pivot),
+        limits: None,
+        position_degrees: 0.0,
+    };
+    let placed = Transform::from_translation(50.0, 20.0, 0.0).unwrap();
+    let occurrence = |id: u64, name: &str| CanonicalCommand::CreateOccurrence {
+        id: OccurrenceId(id),
+        definition_id: DEFINITION,
+        name: name.into(),
+        transform: placed,
+        parent: None,
+        tags: Default::default(),
+        visible: true,
+    };
+    let mut document = DocumentStore::new();
+    document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::CreateDefinition {
+                id: DEFINITION,
+                name: "Chain drive".into(),
+            },
+            occurrence(20, "frame"),
+            occurrence(21, "driving sprocket"),
+            occurrence(22, "motor plate"),
+            occurrence(23, "driven sprocket"),
+            CanonicalCommand::CreateAssemblyJoint(AssemblyJoint::new(
+                DRIVER,
+                OccurrenceId(20),
+                OccurrenceId(21),
+                revolute([0.0, 0.0, 1.0], [0.0, 0.0, 0.0]),
+            )),
+            CanonicalCommand::CreateAssemblyJoint(AssemblyJoint::new(
+                SLIDE,
+                OccurrenceId(20),
+                OccurrenceId(22),
+                AssemblyJointKind::Prismatic {
+                    axis: AssemblyJointAxis::new([1.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+                    limits: None,
+                    position_mm: 0.0,
+                },
+            )),
+            CanonicalCommand::CreateAssemblyJoint(AssemblyJoint::new(
+                DRIVEN,
+                OccurrenceId(22),
+                OccurrenceId(23),
+                revolute(driven_shaft_direction, [400.0, 0.0, 0.0]),
+            )),
+            CanonicalCommand::CreateAssemblyMotionCoupling(
+                AssemblyMotionCoupling::new(COUPLING, DRIVER, DRIVEN, 0.0, 0.0, chain(18, 18))
+                    .with_flexible_drive(chain_drive(82, 400.0)),
+            ),
+        ]))
+        .unwrap();
+    document
+}
+
+#[test]
+fn moving_a_shaft_on_its_slide_changes_how_the_chain_fits() {
+    let snapshot = slide_mounted_chain_drive([0.0, 0.0, 1.0]).current();
+    let at_slide = |position_mm: f64| {
+        let pose = solve_assembly_joint_kinematics_with_drivers(
+            &snapshot,
+            &[AssemblyMotionDriver::new(SLIDE, position_mm)],
+        )
+        .unwrap();
+        flexible_drive_state_in_pose(&snapshot, &pose, COUPLING)
+    };
+
+    // As placed, the shafts are 400 mm apart and 82 links sag √1920 ≈ 43.8 mm.
+    let pose = solve_assembly_joint_kinematics(&snapshot).unwrap();
+    let placed = flexible_drive_state_in_pose(&snapshot, &pose, COUPLING).unwrap();
+    close(placed.centre_distance_mm, 400.0, 1.0e-9);
+    close(placed.sag_mm, 1920.0_f64.sqrt(), 1.0e-6);
+    assert_eq!(placed.verdict, FlexibleDriveVerdict::TooSlack);
+
+    // Sliding the motor plate 6.4 mm out takes up the extra link.
+    let tensioned = at_slide(6.4).unwrap();
+    close(tensioned.centre_distance_mm, 406.4, 1.0e-9);
+    close(tensioned.excess_length_mm, 0.0, 1.0e-9);
+    assert_eq!(tensioned.verdict, FlexibleDriveVerdict::Fits);
+
+    // 10 mm out the chain no longer reaches round the sprockets.
+    let stretched = at_slide(10.0).unwrap();
+    close(stretched.centre_distance_mm, 410.0, 1.0e-9);
+    assert_eq!(stretched.verdict, FlexibleDriveVerdict::TooShort);
+
+    // 350 mm in, the two 73 mm sprockets would overlap.
+    assert!(matches!(
+        at_slide(-350.0),
+        Err(FlexibleDrivePoseError::WheelsOverlap { centre_distance_mm })
+            if (centre_distance_mm - 50.0).abs() < 1.0e-9
+    ));
+}
+
+#[test]
+fn a_chain_between_shafts_out_of_parallel_has_no_centre_distance() {
+    // 0.057° off parallel is within what a chain takes.
+    let snapshot = slide_mounted_chain_drive([0.001, 0.0, 1.0]).current();
+    let pose = solve_assembly_joint_kinematics(&snapshot).unwrap();
+    let state = flexible_drive_state_in_pose(&snapshot, &pose, COUPLING).unwrap();
+    close(state.centre_distance_mm, 400.0, 1.0e-3);
+
+    // 0.57° is not.
+    let snapshot = slide_mounted_chain_drive([0.01, 0.0, 1.0]).current();
+    let pose = solve_assembly_joint_kinematics(&snapshot).unwrap();
+    assert!(matches!(
+        flexible_drive_state_in_pose(&snapshot, &pose, COUPLING),
+        Err(FlexibleDrivePoseError::ShaftsNotParallel { angle_degrees })
+            if (angle_degrees - 0.01_f64.atan().to_degrees()).abs() < 1.0e-6
+    ));
+
+    // A pose of an earlier revision is refused, not measured.
+    let mut document = slide_mounted_chain_drive([0.0, 0.0, 1.0]);
+    let stale = solve_assembly_joint_kinematics(&document.current()).unwrap();
+    document
+        .apply_batch(&update(chain(18, 18), chain_drive(81, 400.0)))
+        .unwrap();
+    assert_eq!(
+        flexible_drive_state_in_pose(&document.current(), &stale, COUPLING),
+        Err(FlexibleDrivePoseError::StalePose)
+    );
 }
