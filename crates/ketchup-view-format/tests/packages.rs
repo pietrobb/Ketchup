@@ -421,11 +421,15 @@ fn corrupt_truncated_oversized_and_unknown_envelopes_are_refused() {
         damaged[index] ^= 0x80;
         assert_refused(Package::read(damaged.as_slice()), target, detail);
     }
+    // Shorter than the header but not the start of a package: another format.
+    for foreign in [&b"not a package"[..], b"PK\x03\x04", b"glTF", b"X"] {
+        assert_refused(Package::read(foreign), "version", "magic or version");
+    }
     let mut trailing = original.clone();
     trailing.push(0);
     assert_refused(
         Package::read(trailing.as_slice()),
-        "payload",
+        "trailing",
         "Trailing data",
     );
     let mut oversized = original[..53].to_vec();

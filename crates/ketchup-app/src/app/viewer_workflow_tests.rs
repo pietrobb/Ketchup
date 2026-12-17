@@ -1,6 +1,7 @@
 //! V9d: the whole round trip with the real Viewer, not hand-written comment
-//! files. The author exports a scene with notes and a dimension; the customer
-//! opens it in the Viewer, sees them, turns the model, comments with an arrow
+//! files. The author exports two scenes with notes and a dimension; the
+//! customer opens it in the Viewer, switches scenes, sees the notes and the
+//! dimension, turns the model, comments with an arrow
 //! and returns the file; the author opens it and sees the model as the
 //! customer did, with the arrow on the same point of the same part.
 
@@ -17,8 +18,12 @@ use ketchup_viewer::text::Language;
 const DEFINITION_NOTE: &str = "HPL 0.8 mm on both faces";
 const OCCURRENCE_NOTE: &str = "Under the window";
 const COMMENT: &str = "Make the board 20 mm thicker";
+const SIDE_SCENE: &str = "From the side";
+/// A point near one corner of the board, which lands elsewhere on the
+/// screen in each scene.
+const BOARD_CORNER: [f32; 3] = [560.0, 9.0, 40.0];
 
-/// One HPL board, one scene, both notes and a measured dimension.
+/// One HPL board, two scenes, both notes and a measured dimension.
 fn author() -> KetchupApp {
     let mut app = KetchupApp::new();
     app.apply_program_source(
@@ -36,6 +41,9 @@ fn author() -> KetchupApp {
     app.camera.viewport_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0)));
     app.zoom_fit();
     app.save_view("Desk for Jana").expect("scene");
+    app.camera.yaw += 1.6;
+    app.zoom_fit();
+    app.save_view(SIDE_SCENE).expect("second scene");
     let board = app
         .document
         .current()
@@ -116,14 +124,14 @@ fn a_customer_comment_made_in_the_viewer_shows_the_author_the_customer_s_view_an
     let mut bytes = Vec::new();
     package.write(&mut bytes).expect("package");
     let model = ViewerModel::read(bytes.as_slice()).expect("the Viewer reads the export");
-    assert_eq!(model.manifest().scenes.len(), 1);
+    assert_eq!(model.manifest().scenes.len(), 2);
     {
-        // The scene shows the Viewer the author's whole frame: on a screen of
-        // the author's shape, the author's view shrunk around its centre so
-        // the longer side fits along the shorter one.
+        // The scene saved last shows the Viewer the author's whole frame: on a
+        // screen of the author's shape, the author's view shrunk around its
+        // centre so the longer side fits along the shorter one.
         let rect = author.camera.viewport_rect.unwrap();
         let widen = rect.width().max(rect.height()) / rect.width().min(rect.height());
-        let scene = ViewerCamera::from_scene(&model, &model.manifest().scenes[0].camera).unwrap();
+        let scene = ViewerCamera::from_scene(&model, &model.manifest().scenes[1].camera).unwrap();
         for point in [[0.0, 0.0, 0.0], [600.0, 18.0, 400.0], [-150.0, 320.0, 15.0]] {
             let viewer = to_screen(rect, scene.project(point, rect.width() / rect.height()));
             let desk = rect.center()
@@ -144,7 +152,8 @@ fn a_customer_comment_made_in_the_viewer_shows_the_author_the_customer_s_view_an
         "the scene shows the author's dimension"
     );
 
-    // The customer opens it in the Viewer: the scene, then the board's notes.
+    // The customer opens it in the Viewer on the first scene, switches to
+    // the other one and picks the board there to read its notes.
     let mut customer = ViewerApp::new(None).with_language(Language::ENGLISH);
     customer.open(bytes.as_slice()).expect("open");
     let mut viewer = Harness::builder()
@@ -155,11 +164,18 @@ fn a_customer_comment_made_in_the_viewer_shows_the_author_the_customer_s_view_an
     viewer.get_by_label("Show dimensions");
     let rect = viewer.get_by_label("Model view").rect();
     let aspect = rect.width() / rect.height();
-    let scene = ViewerCamera::from_scene(&model, &model.manifest().scenes[0].camera).unwrap();
-    click(
-        &mut viewer,
-        to_screen(rect, scene.project([300.0, 9.0, 200.0], aspect)),
+    let scenes = &model.manifest().scenes;
+    let first = ViewerCamera::from_scene(&model, &scenes[0].camera).unwrap();
+    let side = ViewerCamera::from_scene(&model, &scenes[1].camera).unwrap();
+    let corner = side.project(BOARD_CORNER, aspect);
+    assert_eq!(
+        first.pick(&model, [corner[0], corner[1]], aspect, &visible, None),
+        None,
+        "in the first scene the side scene's corner misses the board, so the pick below proves the switch"
     );
+    viewer.get_by_label(SIDE_SCENE).click();
+    viewer.run();
+    click(&mut viewer, to_screen(rect, corner));
     viewer.get_by_label(DEFINITION_NOTE);
     viewer.get_by_label(OCCURRENCE_NOTE);
 
@@ -200,19 +216,20 @@ fn a_customer_comment_made_in_the_viewer_shows_the_author_the_customer_s_view_an
 /// The same round trip with the customer's Viewer on another platform. The
 /// fixtures are files those Viewers wrote: the author's project
 /// `author.ketchup`, its export `model.ketchup-view`, and the comments made on
-/// that export in the web Viewer (`viewer/web/tests/customer_round_trip.py`)
-/// and in the Android Viewer on an emulator ("Save comments for the author",
-/// then `adb pull`). Comments name the project they were made on, so the four
-/// files are refreshed together: save the project of [`author`], export it,
-/// and comment on that export in both Viewers.
+/// that export in the web Viewer (`viewer/web/tests/customer_round_trip.py`),
+/// in the Android Viewer on an emulator ("Save comments for the author",
+/// then `adb pull`), in the iPhone Viewer on the simulator and in the macOS
+/// Viewer. Comments name the project they were made on, so all the files are
+/// refreshed together: save the project of [`author`], export it, and comment
+/// on that export in every Viewer.
 #[test]
-fn comments_made_in_the_web_and_android_viewers_show_the_author_the_customer_s_view_and_arrow() {
+fn comments_made_in_the_viewers_of_every_platform_show_the_author_the_customer_s_view_and_arrow() {
     let fixtures =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/viewer_round_trip");
     let bytes = std::fs::read(fixtures.join("model.ketchup-view")).unwrap();
     let package = view::Package::read(bytes.as_slice()).expect("the export");
     let model = ViewerModel::read(bytes.as_slice()).expect("the Viewer still reads the export");
-    for viewer in ["web", "android"] {
+    for viewer in ["web", "android", "iphone", "macos"] {
         // Opening takes the work-recovery lock beside the file: open a copy.
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("author.ketchup");
