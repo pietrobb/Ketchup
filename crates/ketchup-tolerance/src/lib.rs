@@ -48,6 +48,10 @@ pub const ACCUMULATED_ROUNDING: f64 = 1.0e-8;
 /// Absolute (mm, mm², mm³) for magnitudes up to 1; scale it by larger magnitudes.
 pub const APPROXIMATION: f64 = 1.0e-6;
 
+/// Share by which the volume a part's display mesh encloses may differ from the volume
+/// the exact kernel measures: the facets of a curved wall cut across its chords.
+pub const TESSELLATED_VOLUME_SHARE: f64 = 0.02;
+
 /// Draft analysis calls a face vertical when its draft angle is at most this, in degrees;
 /// the same bound decides that a cylinder or cone axis runs along the pull. Exact face
 /// normals carry rounding near 1e-12 rad, while the smallest modelled draft is 0.1 degree.

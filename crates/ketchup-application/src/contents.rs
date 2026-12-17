@@ -20,15 +20,20 @@ use std::fmt;
 
 mod section;
 
+use ketchup_model::tolerance::{
+    APPROXIMATION, BOUNDARY_PROBE_FRACTION, ROUNDING, TESSELLATED_VOLUME_SHARE,
+};
 use section::{Hollow, Surface};
+pub use section::{SectionError, SectionFault};
 
 /// EN 1991-4 (6.17): the empirical coefficient b of the hopper pressure ratio F_f.
 const HOPPER_COEFFICIENT_B: f64 = 0.2;
 /// Walls flaring by less than this (tan β) count as vertical: a silo.
 const VERTICAL_WALL_TAN: f64 = 0.01;
-/// How far the mesh volume may differ from the measured solid's: a curved wall's
-/// facets cut its chords.
-const MESH_VOLUME_TOLERANCE: f64 = 0.02;
+// not a tolerance: unit conversion, mm³ to m³.
+const M3_PER_MM3: f64 = 1.0e-9;
+// not a tolerance: unit conversion, mm to m.
+const M_PER_MM: f64 = 1.0e-3;
 
 /// How full the container is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -223,6 +228,16 @@ pub enum ContentsReason {
     Container {
         reason: String,
     },
+    /// The container is placed scaled, so its hollow is not the definition's.
+    Placement {
+        container: String,
+        cause: ScaledPlacement,
+    },
+    /// A level section of the container has no closed outlines.
+    Section {
+        container: String,
+        cause: SectionError,
+    },
     NoHollow {
         container: String,
     },
@@ -254,6 +269,8 @@ impl fmt::Display for ContentsReason {
                 known.join(", ")
             ),
             Self::Container { reason } => write!(f, "{reason}"),
+            Self::Placement { container, cause } => write!(f, "{container:?}: {cause}"),
+            Self::Section { container, cause } => write!(f, "{container:?}: {cause}"),
             Self::NoHollow { container } => {
                 write!(f, "{container:?} has no hollow to fill")
             }
@@ -344,8 +361,8 @@ pub fn contents(
     };
     let unit_weight_kn_per_m3 = material.unit_weight_kn_per_m3.upper;
     let density_kg_m3 = unit_weight_kn_per_m3 * 1000.0 / STANDARD_GRAVITY_M_S2;
-    let volume_m3 = hollow.volume_mm3 * 1.0e-9;
-    let source = catalogue.document(&material.source.document).map_or_else(
+    let volume_m3 = hollow.volume_mm3 * M3_PER_MM3;
+    let publication = catalogue.document(&material.source.document).map_or_else(
         || material.source.document.clone(),
         |document| format!("{}, {}", document.publisher, document.title),
     );
@@ -354,7 +371,7 @@ pub fn contents(
         container: name,
         closed: hollow.closed,
         material: material.designation.clone(),
-        source: format!("{source}, page {}", material.source.page),
+        source: format!("{publication}, page {}", material.source.page),
         unit_weight_kn_per_m3,
         density_kg_m3,
         fill_height_mm: hollow.depth_mm,
@@ -416,8 +433,11 @@ fn container_surface(
     if !occurrence.visible {
         return refuse(format!("{name:?} is hidden: show it to fill it"));
     }
-    if let Err(error) = ScaledPlacement::check(occurrence.occurrence_id, occurrence.transform) {
-        return refuse(format!("{name:?}: {error}"));
+    if let Err(cause) = ScaledPlacement::check(occurrence.occurrence_id, occurrence.transform) {
+        return Err(ContentsReason::Placement {
+            container: name,
+            cause,
+        });
     }
     let package = exact.and_then(|exact| exact.get_render(snapshot, occurrence.definition_id));
     let Some(ExactBodyPackage::Graph(graph)) = package.map(AsRef::as_ref) else {
@@ -447,7 +467,8 @@ fn container_surface(
         .collect();
     let surface = Surface::new(points, triangles)
         .filter(|surface| {
-            (surface.volume() - graph.volume_mm3).abs() <= MESH_VOLUME_TOLERANCE * graph.volume_mm3
+            (surface.volume() - graph.volume_mm3).abs()
+                <= TESSELLATED_VOLUME_SHARE * graph.volume_mm3
         })
         .ok_or_else(|| ContentsReason::Container {
             reason: format!("{name:?}: its surface mesh does not enclose its solid's volume"),
@@ -476,19 +497,21 @@ fn fill_hollow(
     let section = |level: f64| {
         surface
             .hollow(level)
-            .map_err(|reason| ContentsReason::Container {
-                reason: format!("{name:?}: {reason}"),
+            .map_err(|cause| ContentsReason::Section {
+                container: name.to_owned(),
+                cause,
             })
     };
-    let levels = surface.levels(1.0e-6);
-    let empty = 1.0e-9 * surface.plan_area();
+    let levels = surface.levels(APPROXIMATION);
+    let empty = ROUNDING * surface.plan_area();
     let mut hollow_in = Vec::with_capacity(levels.len());
     for pair in levels.windows(2) {
         hollow_in.push(section(0.5 * (pair[0] + pair[1]))?.area > empty);
     }
-    let bottom_mm = levels.first().copied().unwrap_or_default();
     // From the top: a lid, then the hollow down to its floor.
-    let Some(top) = hollow_in.iter().rposition(|&hollow| hollow) else {
+    let (Some(&bottom_mm), Some(top)) =
+        (levels.first(), hollow_in.iter().rposition(|&hollow| hollow))
+    else {
         return Err(ContentsReason::NoHollow {
             container: name.to_owned(),
         });
@@ -504,7 +527,7 @@ fn fill_hollow(
     let brim_mm = levels[top + 1];
     let surface_mm = match fill {
         FillLevel::Brim => brim_mm,
-        FillLevel::Height { mm } if floor_mm + mm <= brim_mm + 1.0e-6 => floor_mm + mm,
+        FillLevel::Height { mm } if floor_mm + mm <= brim_mm + APPROXIMATION => floor_mm + mm,
         FillLevel::Height { mm } => {
             return Err(ContentsReason::AboveBrim {
                 container: name.to_owned(),
@@ -547,7 +570,7 @@ fn fill_hollow(
     }
     // The areas are read just inside the fill, so the wall between them is shorter
     // by the inset at both ends; the perimeter varies linearly there.
-    let inset = 1.0e-6 * filled.depth_mm;
+    let inset = BOUNDARY_PROBE_FRACTION * filled.depth_mm;
     let (bottom, top) = (section(floor_mm + inset)?, section(surface_mm - inset)?);
     filled.flare =
         (top.area - bottom.area) / (filled.wall_mm2 - inset * (bottom.perimeter + top.perimeter));
@@ -564,7 +587,7 @@ fn wall_pressure(
     // The lower wall friction and the upper pressure ratio give the largest
     // normal wall pressure (EN 1991-4 Table 3.1).
     let wall_friction = wall.mean_friction(material) / material.wall_friction_factor;
-    let depth_m = hollow.depth_mm * 1.0e-3;
+    let depth_m = hollow.depth_mm * M_PER_MM;
     let flare = hollow.flare;
     if flare > VERTICAL_WALL_TAN {
         let pressure_ratio = 1.0 - HOPPER_COEFFICIENT_B / (1.0 + flare / wall_friction);
@@ -581,7 +604,7 @@ fn wall_pressure(
     let lateral_pressure_ratio = material.lateral_pressure_ratio.upper();
     let hydraulic_radius_mm = hollow.volume_mm3 / hollow.wall_mm2;
     let characteristic_depth_mm = hydraulic_radius_mm / (lateral_pressure_ratio * wall_friction);
-    let z0_m = characteristic_depth_mm * 1.0e-3;
+    let z0_m = characteristic_depth_mm * M_PER_MM;
     WallPressure {
         method: PressureMethod::Janssen {
             lateral_pressure_ratio,
