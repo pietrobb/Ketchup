@@ -163,6 +163,9 @@ impl BatchEdit {
             | CanonicalCommand::CreateAssemblyMotionCoupling(..)
             | CanonicalCommand::UpdateAssemblyMotionCoupling(..)
             | CanonicalCommand::DeleteAssemblyMotionCoupling { .. }
+            | CanonicalCommand::CreateAssemblySpring(..)
+            | CanonicalCommand::UpdateAssemblySpring(..)
+            | CanonicalCommand::DeleteAssemblySpring { .. }
             | CanonicalCommand::CreateAssemblyMotionStudy(..)
             | CanonicalCommand::UpdateAssemblyMotionStudy(..)
             | CanonicalCommand::DeleteAssemblyMotionStudy { .. }

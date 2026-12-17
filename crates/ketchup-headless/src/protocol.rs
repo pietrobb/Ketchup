@@ -6,7 +6,7 @@ use ketchup_application::evaluation::{
     ExactEvaluationTask, ExactSource, ProducerKey, exact_worker_candidates,
 };
 use ketchup_application::fea_workflow::FeaReviewWorkflow;
-use ketchup_application::pdm_workflow::{LocalPdmWorkflow, PdmDocumentState};
+use ketchup_application::pdm_workflow::{LocalPdmWorkflow, PdmCancel, PdmDocumentState};
 use ketchup_application::thermal_workflow::ThermalReviewWorkflow;
 use ketchup_application::validation_rules::ValidationRules;
 use ketchup_model::tolerance::limits;
@@ -891,7 +891,7 @@ impl Server {
                     &source,
                     &request,
                     boolean(p, "confirmed", false)?,
-                    &AtomicBool::new(false),
+                    &PdmCancel::default(),
                 )?;
                 Ok(
                     json!({"created":true,"manifest":pdm_manifest_value(&manifest),"document_mutated":false}),
@@ -908,7 +908,7 @@ impl Server {
                     &source,
                     string(p, "repository")?,
                     string(p, "release_id")?,
-                    &AtomicBool::new(false),
+                    &PdmCancel::default(),
                 )?;
                 Ok(pdm_verified_release_value(&release, current.snapshot()))
             }
@@ -922,7 +922,7 @@ impl Server {
                     &current,
                     &source,
                     string(p, "repository")?,
-                    &AtomicBool::new(false),
+                    &PdmCancel::default(),
                 )?;
                 Ok(
                     json!({"releases":catalog.iter().map(pdm_catalog_entry_value).collect::<Vec<_>>(),"document_mutated":false}),
@@ -940,7 +940,7 @@ impl Server {
                     string(p, "repository")?,
                     string(p, "left_release_id")?,
                     string(p, "right_release_id")?,
-                    &AtomicBool::new(false),
+                    &PdmCancel::default(),
                 )?;
                 Ok(pdm_comparison_value(&comparison))
             }
@@ -1928,7 +1928,7 @@ mod tests {
             caps["result"]["cad_program_schema"]["$defs"]["AssistantCadEditOperation"]["oneOf"]
                 .as_array()
                 .unwrap();
-        assert_eq!(variants.len(), 48);
+        assert_eq!(variants.len(), 49);
         for operation in [
             "structure",
             "set_production_code",
