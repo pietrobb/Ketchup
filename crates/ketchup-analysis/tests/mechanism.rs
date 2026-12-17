@@ -61,6 +61,7 @@ fn empty(bodies: Vec<PlanarBody>) -> PlanarMechanism {
         springs: Vec::new(),
         pins: Vec::new(),
         contacts: Vec::new(),
+        members: Vec::new(),
         permanent_loads: Vec::new(),
         ramped_loads: Vec::new(),
     }

@@ -9,6 +9,7 @@ mod fea_modal;
 mod fea_sparse;
 mod fea_thermal;
 mod mechanism;
+mod mechanism_frames;
 mod signed_validator_packages;
 
 #[path = "../../ketchup-model/tests/support/integration_support.rs"]
