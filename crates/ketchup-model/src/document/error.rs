@@ -98,6 +98,9 @@ pub enum CanonicalError {
     AssemblyMotionCouplingAlreadyExists(AssemblyMotionCouplingId),
     AssemblyMotionCouplingNotFound(AssemblyMotionCouplingId),
     InvalidAssemblyMotionCoupling(AssemblyMotionCouplingId),
+    AssemblySpringAlreadyExists(AssemblySpringId),
+    AssemblySpringNotFound(AssemblySpringId),
+    InvalidAssemblySpring(AssemblySpringId),
     MechanicalInterfaceAlreadyExists(MechanicalInterfaceId),
     MechanicalInterfaceNotFound(MechanicalInterfaceId),
     MechanicalInterfaceInCondition(MechanicalInterfaceId),
@@ -326,6 +329,9 @@ impl CanonicalError {
                 "canonical.assembly_motion_coupling_not_found"
             }
             Self::InvalidAssemblyMotionCoupling(..) => "canonical.invalid_assembly_motion_coupling",
+            Self::AssemblySpringAlreadyExists(..) => "canonical.assembly_spring_already_exists",
+            Self::AssemblySpringNotFound(..) => "canonical.assembly_spring_not_found",
+            Self::InvalidAssemblySpring(..) => "canonical.invalid_assembly_spring",
             Self::MechanicalInterfaceAlreadyExists(..) => {
                 "canonical.mechanical_interface_already_exists"
             }
@@ -707,6 +713,17 @@ impl fmt::Display for CanonicalError {
             Self::InvalidAssemblyMotionCoupling(id) => {
                 write!(formatter, "assembly motion coupling {} is invalid", id.0)
             }
+            Self::AssemblySpringAlreadyExists(id) => {
+                write_already_exists(formatter, "assembly spring", id.0)
+            }
+            Self::AssemblySpringNotFound(id) => write_not_found(formatter, "assembly spring", id.0),
+            Self::InvalidAssemblySpring(id) => write!(
+                formatter,
+                "assembly spring {} is invalid: it needs two different parts, a positive \
+                 stiffness and free length, an allowed compression shorter than the free \
+                 length, and an installed length within the allowed compression and extension",
+                id.0
+            ),
             Self::MechanicalInterfaceAlreadyExists(id) => write_already_exists(formatter, "mechanical interface", id.0),
             Self::MechanicalInterfaceNotFound(id) => write_not_found(formatter, "mechanical interface", id.0),
             Self::MechanicalInterfaceInCondition(id) => write!(

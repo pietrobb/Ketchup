@@ -9,6 +9,7 @@ use crate::assembly_joint::{
     transforms_equivalent,
 };
 use crate::assembly_recipe::{AssemblyRecipe, AssemblyRecipeError};
+use crate::assembly_spring::{AssemblySpring, AssemblySpringId};
 use crate::cam::{CamError, CamPlan, CamPlanId};
 use crate::drawing::{
     DrawingCircularDimensionKind, DrawingDimensionTolerance, DrawingError,
@@ -210,6 +211,10 @@ pub(crate) struct ProductModel {
     pub(crate) assembly_joints: BTreeMap<AssemblyJointId, Arc<AssemblyJoint>>,
     pub(crate) assembly_motion_couplings:
         BTreeMap<AssemblyMotionCouplingId, Arc<AssemblyMotionCoupling>>,
+    /// Springs between parts. A document without any does not encode the field,
+    /// so it saves and digests exactly as before springs.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) assembly_springs: BTreeMap<AssemblySpringId, Arc<AssemblySpring>>,
     pub(crate) assembly_motion_studies: BTreeMap<AssemblyMotionStudyId, Arc<AssemblyMotionStudy>>,
     pub(crate) mechanical_interfaces: BTreeMap<MechanicalInterfaceId, Arc<MechanicalInterface>>,
     pub(crate) mechanical_conditions: BTreeMap<MechanicalConditionId, Arc<MechanicalCondition>>,
@@ -350,6 +355,7 @@ impl Default for ProductModel {
             assembly_mates: BTreeMap::new(),
             assembly_joints: BTreeMap::new(),
             assembly_motion_couplings: BTreeMap::new(),
+            assembly_springs: BTreeMap::new(),
             assembly_motion_studies: BTreeMap::new(),
             mechanical_interfaces: BTreeMap::new(),
             mechanical_conditions: BTreeMap::new(),

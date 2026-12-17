@@ -111,6 +111,7 @@ impl StableDigest {
             D::AssemblyMotionCoupling(id) => {
                 self.value(&product.assembly_motion_couplings.get(id));
             }
+            D::AssemblySpring(id) => self.value(&product.assembly_springs.get(id)),
             D::AssemblyMotionStudy(id) => self.value(&product.assembly_motion_studies.get(id)),
             D::MechanicalInterface(id) => self.value(&product.mechanical_interfaces.get(id)),
             D::MechanicalCondition(id) => self.value(&product.mechanical_conditions.get(id)),

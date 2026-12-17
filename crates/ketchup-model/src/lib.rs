@@ -5,6 +5,7 @@ pub mod annotation;
 pub mod assembly;
 pub mod assembly_joint;
 pub mod assembly_recipe;
+pub mod assembly_spring;
 pub mod cam;
 mod cam_arc_rounding;
 mod cam_gcode;
