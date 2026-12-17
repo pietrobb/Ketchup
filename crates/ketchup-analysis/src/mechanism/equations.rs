@@ -9,6 +9,7 @@ use super::{
     PinForce, PlanarLoad, PlanarMechanism, PlanarPoint, SpringForce,
 };
 use ketchup_geometry::linalg::{cross2, dot2, sub2};
+use ketchup_model::tolerance::{APPROXIMATION, FINITE_DIFFERENCE_STEP, NEGLIGIBLE, ROUNDING};
 
 const DOFS: usize = 3;
 /// Pins and closed contacts are this many times stiffer than the stiffest spring.
@@ -129,16 +130,17 @@ impl<'a> System<'a> {
 
     /// The out-of-balance force below which a body counts as settled.
     pub(super) fn tolerance_n(&self) -> f64 {
-        (1.0e-9 * self.force_scale).max(1.0e-13 * self.stiffness_scale * self.length_scale)
+        (ROUNDING * self.force_scale).max(NEGLIGIBLE * self.stiffness_scale * self.length_scale)
     }
 
-    /// A pivot below this is a motion nothing resists.
+    /// A pivot below this is a motion nothing resists; the Jacobian is approximated by
+    /// finite differences.
     pub(super) fn singular_stiffness(jacobian: &[Vec<f64>]) -> f64 {
         let largest = jacobian
             .iter()
             .flatten()
             .fold(0.0_f64, |most, value| most.max(value.abs()));
-        1.0e-6 * largest
+        APPROXIMATION * largest
     }
 
     /// The largest turn of any body in `moves`, in rad.
@@ -309,7 +311,7 @@ impl<'a> System<'a> {
 
     /// The tangent stiffness `∂residual/∂moves` by central differences.
     pub(super) fn jacobian(&self, moves: &[f64], states: &States, fraction: f64) -> Vec<Vec<f64>> {
-        let step = 1.0e-7 * self.length_scale;
+        let step = FINITE_DIFFERENCE_STEP * self.length_scale;
         let columns: Vec<Vec<f64>> = (0..moves.len())
             .map(|unknown| {
                 let mut ahead = moves.to_vec();
@@ -336,7 +338,7 @@ impl<'a> System<'a> {
         let contacts = (0..self.model.contacts.len())
             .map(|index| {
                 let place = self.contact_place(moves, index);
-                if place.gap_mm > 1.0e-9 * self.length_scale {
+                if place.gap_mm > ROUNDING * self.length_scale {
                     ContactState::Open
                 } else {
                     self.closed(index, place.along_mm)
@@ -376,8 +378,8 @@ impl<'a> System<'a> {
     /// Updates the active set to the settled `moves`; returns the elements that changed,
     /// contacts first, then springs offset by the number of contacts.
     pub(super) fn update(&self, moves: &[f64], states: &mut States) -> Vec<usize> {
-        let force_tolerance = 1.0e-9 * self.force_scale;
-        let length_tolerance = 1.0e-12 * self.length_scale;
+        let force_tolerance = ROUNDING * self.force_scale;
+        let length_tolerance = NEGLIGIBLE * self.length_scale;
         let mut changed = Vec::new();
         for (index, contact) in self.model.contacts.iter().enumerate() {
             let place = self.contact_place(moves, index);
@@ -506,7 +508,7 @@ impl<'a> System<'a> {
             .filter(|(index, _)| {
                 mode[DOFS * index..DOFS * index + DOFS]
                     .iter()
-                    .any(|value| value.abs() > 1.0e-9)
+                    .any(|value| value.abs() > ROUNDING)
             })
             .map(|(index, body)| BodyMotion {
                 body: body.name.clone(),
