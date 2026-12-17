@@ -246,6 +246,13 @@ fn document_digest(product: &ProductModel, old: &OldRecords) -> String {
             digest.assembly_motion_coupling(coupling);
         }
     }
+    if !product.assembly_ground_contacts.is_empty() {
+        digest.bytes(b"canonical-assembly-ground-contacts.v1");
+        digest.length(product.assembly_ground_contacts.len());
+        for contact in product.assembly_ground_contacts.values() {
+            digest.assembly_ground_contact(contact);
+        }
+    }
     if !product.mechanical_interfaces.is_empty() {
         digest.bytes(b"canonical-mechanical-interfaces.v1");
         digest.length(product.mechanical_interfaces.len());
@@ -1952,6 +1959,38 @@ impl DigestV3 {
                 self.u64(minimum.to_bits());
                 self.u64(maximum.to_bits());
             }
+        }
+    }
+
+    fn assembly_ground_contact(&mut self, contact: &AssemblyGroundContact) {
+        use crate::assembly_ground_contact::AssemblyContactSurface;
+
+        self.bytes(contact.schema().as_bytes());
+        self.u64(contact.id().0);
+        self.instance_path(contact.contact().instance_path());
+        for value in contact.contact().local_point_mm() {
+            self.u64(value.to_bits());
+        }
+        self.u64(contact.radius_mm().to_bits());
+        self.u64(contact.radial_stiffness_n_per_mm().to_bits());
+        self.u64(contact.friction_coefficient().to_bits());
+        let (point, normal) = match contact.surface() {
+            AssemblyContactSurface::Ground { point_mm, normal } => {
+                self.byte(1);
+                (point_mm, normal)
+            }
+            AssemblyContactSurface::Part {
+                instance_path,
+                local_point_mm,
+                local_normal,
+            } => {
+                self.byte(2);
+                self.instance_path(instance_path);
+                (local_point_mm, local_normal)
+            }
+        };
+        for value in point.iter().chain(normal) {
+            self.u64(value.to_bits());
         }
     }
 

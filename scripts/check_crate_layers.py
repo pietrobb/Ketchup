@@ -70,7 +70,7 @@ OVERSIZED = {}
 # modules, and an entry is lowered whenever its module shrinks (review UI-7).
 FROZEN_MODULES = {
     "crates/ketchup-app/src/lib.rs": 2194,
-    "crates/ketchup-model/src/document.rs": 380,
+    "crates/ketchup-model/src/document.rs": 374,
     # They kept growing past 3 000 lines (review 2026-11-07 P3).
     "crates/ketchup-manufacturing/src/fabrication.rs": 4154,
     "crates/ketchup-model/src/import/dxf.rs": 4370,
@@ -117,7 +117,7 @@ LONG_FUNCTIONS = {
     "crates/ketchup-application/src/validation.rs::assistant_validation_context_base": 602,
     "crates/ketchup-model/src/document/digest_v3.rs::feature_kind": 601,
     "crates/ketchup-model/src/document/product_validation.rs::validate_features": 606,
-    "crates/ketchup-model/src/document/proposal_analysis.rs::authoritative_dependencies": 755,
+    "crates/ketchup-model/src/document/proposal_analysis.rs::authoritative_dependencies": 733,
     "crates/ketchup-model/src/document/solid_tool.rs::clone_definition_and_repoint": 404,
     "crates/ketchup-model/src/exact_brep_graph/compiler.rs::compile_node": 474,
     "crates/ketchup-model/src/persistence/legacy.rs::read_product": 1333,

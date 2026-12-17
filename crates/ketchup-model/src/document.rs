@@ -2,6 +2,7 @@ use crate::assembly::{
     ASSEMBLY_MATE_SCHEMA_V1, AssemblyDofDiagnostic, AssemblyDofStatus, AssemblyMate,
     AssemblyMateAttachment, AssemblyMateId, AssemblyMateKind, AssemblyReferenceHealth,
 };
+use crate::assembly_ground_contact::{AssemblyGroundContact, AssemblyGroundContactId};
 use crate::assembly_joint::{
     ASSEMBLY_JOINT_SCHEMA_V1, ASSEMBLY_MOTION_STUDY_SCHEMA_V1, AssemblyJoint, AssemblyJointId,
     AssemblyJointKind, AssemblyJointLimits, AssemblyMotionStudy, AssemblyMotionStudyId,
@@ -141,7 +142,7 @@ use saved_view_commands::*;
 pub use scene_query::*;
 pub use snapshot::*;
 use solid_tool::*;
-use stable_digest::{StableDigest, digest_feature, digest_snapshot};
+use stable_digest::{DigestCache, StableDigest, digest_feature, digest_snapshot};
 pub use store::*;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -210,6 +211,11 @@ pub(crate) struct ProductModel {
     pub(crate) assembly_joints: BTreeMap<AssemblyJointId, Arc<AssemblyJoint>>,
     pub(crate) assembly_motion_couplings:
         BTreeMap<AssemblyMotionCouplingId, Arc<AssemblyMotionCoupling>>,
+    /// One-sided contacts with friction. A document without any does not encode the
+    /// field, so it saves and digests exactly as before contacts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) assembly_ground_contacts:
+        BTreeMap<AssemblyGroundContactId, Arc<AssemblyGroundContact>>,
     pub(crate) assembly_motion_studies: BTreeMap<AssemblyMotionStudyId, Arc<AssemblyMotionStudy>>,
     pub(crate) mechanical_interfaces: BTreeMap<MechanicalInterfaceId, Arc<MechanicalInterface>>,
     pub(crate) mechanical_conditions: BTreeMap<MechanicalConditionId, Arc<MechanicalCondition>>,
@@ -297,19 +303,6 @@ impl ExactGraphCache {
     }
 }
 
-/// The canonical digest of one immutable product model, computed at most once.
-///
-/// Immutable snapshots memoize the O(document) hash; clones for new revisions
-/// start with an empty cache.
-#[derive(Default)]
-pub(crate) struct DigestCache(OnceLock<String>);
-
-impl Clone for DigestCache {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
-
 impl Default for ProductModel {
     fn default() -> Self {
         Self {
@@ -350,6 +343,7 @@ impl Default for ProductModel {
             assembly_mates: BTreeMap::new(),
             assembly_joints: BTreeMap::new(),
             assembly_motion_couplings: BTreeMap::new(),
+            assembly_ground_contacts: BTreeMap::new(),
             assembly_motion_studies: BTreeMap::new(),
             mechanical_interfaces: BTreeMap::new(),
             mechanical_conditions: BTreeMap::new(),

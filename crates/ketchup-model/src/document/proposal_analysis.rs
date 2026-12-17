@@ -403,6 +403,13 @@ pub(super) fn authoritative_writes(
             CanonicalCommand::DeleteAssemblyMotionCoupling { id } => {
                 writes.insert(AuthoritativeDependency::AssemblyMotionCoupling(*id));
             }
+            CanonicalCommand::CreateAssemblyGroundContact(contact)
+            | CanonicalCommand::UpdateAssemblyGroundContact(contact) => {
+                writes.insert(AuthoritativeDependency::AssemblyGroundContact(contact.id()));
+            }
+            CanonicalCommand::DeleteAssemblyGroundContact { id } => {
+                writes.insert(AuthoritativeDependency::AssemblyGroundContact(*id));
+            }
             CanonicalCommand::CreateAssemblyMotionStudy(study)
             | CanonicalCommand::UpdateAssemblyMotionStudy(study) => {
                 writes.insert(AuthoritativeDependency::AssemblyMotionStudy(study.id()));
@@ -854,6 +861,61 @@ fn add_suppression_dependencies(
     }
 }
 
+/// What creating, changing or deleting a motion coupling, a ground contact or a
+/// motion study reads.
+fn add_motion_relation_dependencies(
+    snapshot: &Snapshot,
+    command: &CanonicalCommand,
+    dependencies: &mut BTreeSet<AuthoritativeDependency>,
+) {
+    match command {
+        CanonicalCommand::CreateAssemblyMotionCoupling(coupling)
+        | CanonicalCommand::UpdateAssemblyMotionCoupling(coupling) => {
+            dependencies.insert(AuthoritativeDependency::AssemblyMotionCoupling(
+                coupling.id(),
+            ));
+            dependencies.insert(AuthoritativeDependency::AssemblyJoint(
+                coupling.input_joint_id(),
+            ));
+            dependencies.insert(AuthoritativeDependency::AssemblyJoint(
+                coupling.output_joint_id(),
+            ));
+            dependencies.extend(
+                snapshot
+                    .assembly_motion_couplings()
+                    .map(|value| AuthoritativeDependency::AssemblyMotionCoupling(value.id())),
+            );
+        }
+        CanonicalCommand::DeleteAssemblyMotionCoupling { id } => {
+            dependencies.insert(AuthoritativeDependency::AssemblyMotionCoupling(*id));
+        }
+        CanonicalCommand::CreateAssemblyGroundContact(contact)
+        | CanonicalCommand::UpdateAssemblyGroundContact(contact) => {
+            dependencies.insert(AuthoritativeDependency::AssemblyGroundContact(contact.id()));
+            for path in contact.instance_paths() {
+                dependencies.insert(AuthoritativeDependency::Occurrence(path.root_occurrence()));
+            }
+        }
+        CanonicalCommand::DeleteAssemblyGroundContact { id } => {
+            dependencies.insert(AuthoritativeDependency::AssemblyGroundContact(*id));
+        }
+        CanonicalCommand::CreateAssemblyMotionStudy(study)
+        | CanonicalCommand::UpdateAssemblyMotionStudy(study) => {
+            dependencies.insert(AuthoritativeDependency::AssemblyMotionStudy(study.id()));
+            dependencies.extend(
+                study
+                    .drivers()
+                    .iter()
+                    .map(|driver| AuthoritativeDependency::AssemblyJoint(driver.joint_id())),
+            );
+        }
+        CanonicalCommand::DeleteAssemblyMotionStudy { id } => {
+            dependencies.insert(AuthoritativeDependency::AssemblyMotionStudy(*id));
+        }
+        _ => {}
+    }
+}
+
 pub(super) fn authoritative_dependencies(
     snapshot: &Snapshot,
     batch: &CommandBatch,
@@ -1146,38 +1208,16 @@ pub(super) fn authoritative_dependencies(
                     AuthoritativeDependency::AssemblyMotionCoupling(coupling.id())
                 }));
             }
-            CanonicalCommand::CreateAssemblyMotionCoupling(coupling)
-            | CanonicalCommand::UpdateAssemblyMotionCoupling(coupling) => {
-                dependencies.insert(AuthoritativeDependency::AssemblyMotionCoupling(
-                    coupling.id(),
-                ));
-                dependencies.insert(AuthoritativeDependency::AssemblyJoint(
-                    coupling.input_joint_id(),
-                ));
-                dependencies.insert(AuthoritativeDependency::AssemblyJoint(
-                    coupling.output_joint_id(),
-                ));
-                dependencies.extend(
-                    snapshot
-                        .assembly_motion_couplings()
-                        .map(|value| AuthoritativeDependency::AssemblyMotionCoupling(value.id())),
-                );
-            }
-            CanonicalCommand::DeleteAssemblyMotionCoupling { id } => {
-                dependencies.insert(AuthoritativeDependency::AssemblyMotionCoupling(*id));
-            }
-            CanonicalCommand::CreateAssemblyMotionStudy(study)
-            | CanonicalCommand::UpdateAssemblyMotionStudy(study) => {
-                dependencies.insert(AuthoritativeDependency::AssemblyMotionStudy(study.id()));
-                dependencies.extend(
-                    study
-                        .drivers()
-                        .iter()
-                        .map(|driver| AuthoritativeDependency::AssemblyJoint(driver.joint_id())),
-                );
-            }
-            CanonicalCommand::DeleteAssemblyMotionStudy { id } => {
-                dependencies.insert(AuthoritativeDependency::AssemblyMotionStudy(*id));
+            CanonicalCommand::CreateAssemblyMotionCoupling(_)
+            | CanonicalCommand::UpdateAssemblyMotionCoupling(_)
+            | CanonicalCommand::DeleteAssemblyMotionCoupling { .. }
+            | CanonicalCommand::CreateAssemblyGroundContact(_)
+            | CanonicalCommand::UpdateAssemblyGroundContact(_)
+            | CanonicalCommand::DeleteAssemblyGroundContact { .. }
+            | CanonicalCommand::CreateAssemblyMotionStudy(_)
+            | CanonicalCommand::UpdateAssemblyMotionStudy(_)
+            | CanonicalCommand::DeleteAssemblyMotionStudy { .. } => {
+                add_motion_relation_dependencies(snapshot, command, &mut dependencies);
             }
             CanonicalCommand::CreateMechanicalInterface(interface)
             | CanonicalCommand::UpdateMechanicalInterface(interface) => {

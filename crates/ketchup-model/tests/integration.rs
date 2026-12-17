@@ -2,6 +2,7 @@
 //! module here, so the crate links one test executable instead of one per file.
 
 mod assembly_contract;
+mod assembly_ground_contacts;
 mod assembly_joint_types;
 mod assembly_kinematics_contract;
 mod assembly_motion_couplings;

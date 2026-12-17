@@ -411,6 +411,11 @@ pub enum CanonicalCommand {
     DeleteAssemblyMotionCoupling {
         id: AssemblyMotionCouplingId,
     },
+    CreateAssemblyGroundContact(AssemblyGroundContact),
+    UpdateAssemblyGroundContact(AssemblyGroundContact),
+    DeleteAssemblyGroundContact {
+        id: AssemblyGroundContactId,
+    },
     CreateAssemblyMotionStudy(AssemblyMotionStudy),
     UpdateAssemblyMotionStudy(AssemblyMotionStudy),
     DeleteAssemblyMotionStudy {
@@ -659,6 +664,7 @@ pub enum AuthoritativeDependency {
     AssemblyMate(AssemblyMateId),
     AssemblyJoint(AssemblyJointId),
     AssemblyMotionCoupling(AssemblyMotionCouplingId),
+    AssemblyGroundContact(AssemblyGroundContactId),
     AssemblyMotionStudy(AssemblyMotionStudyId),
     MechanicalInterface(MechanicalInterfaceId),
     MechanicalCondition(MechanicalConditionId),

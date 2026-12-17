@@ -1047,6 +1047,7 @@ fn a_drawing_standing_as_a_view_is_saved_as_format_106() {
 const OPTIONAL_FIELDS: &[&str] = &[
     "cam.rs: point_angle_deg", // Format 120.
     "document.rs: annotations",
+    "document.rs: assembly_ground_contacts", // Format 134.
     "document.rs: contact_joints",
     "document.rs: floor_z_mm",
     "document.rs: grounded_instances",
