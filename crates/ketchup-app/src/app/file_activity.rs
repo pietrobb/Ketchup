@@ -311,6 +311,8 @@ impl KetchupApp {
             AppCommand::ExportPresentationImage
         } else if self.file.activity.saving.is_some() {
             AppCommand::Save
+        } else if self.pdm_running() {
+            AppCommand::ReviewLocalPdm
         } else {
             self.file.activity.pending.as_ref()?.command
         };
@@ -370,6 +372,7 @@ impl KetchupApp {
             self.cancel_drawing_export();
             self.cancel_mesh_export();
             self.cancel_presentation_export();
+            self.cancel_pdm_job();
         }
         let Some(label) = self.file_activity_label() else {
             return;
@@ -407,6 +410,7 @@ impl KetchupApp {
             self.cancel_drawing_export();
             self.cancel_mesh_export();
             self.cancel_presentation_export();
+            self.cancel_pdm_job();
             context.request_repaint();
             return;
         }
@@ -460,6 +464,10 @@ impl KetchupApp {
         }
         if self.file.activity.underlay.exporting.is_some() {
             self.poll_underlay_export(context);
+            return;
+        }
+        if self.pdm_running() {
+            self.poll_pdm_job(context);
             return;
         }
         let pending = self
