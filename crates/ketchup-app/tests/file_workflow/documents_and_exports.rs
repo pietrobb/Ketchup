@@ -390,11 +390,10 @@ fn static_fea_review_runs_through_offscreen_accesskit_without_mutation() {
     assert_eq!(canonical_state(&shell), baseline);
 }
 
-#[test]
-fn local_pdm_root_child_and_verified_open_run_through_offscreen_accesskit() {
-    let directory = tempfile::tempdir().unwrap();
-    let source = directory.path().join("pdm-source.ketchup");
-    let repository = directory.path().join(".ketchup-pdm");
+/// A shell with a saved bracket open; its PDM repository is `.ketchup-pdm`
+/// beside it.
+fn open_pdm_source(directory: &std::path::Path) -> Shell {
+    let source = directory.join("pdm-source.ketchup");
     let definition = DefinitionId(301);
     let profile = FeatureId(302);
     let solid = FeatureId(303);
@@ -441,6 +440,87 @@ fn local_pdm_root_child_and_verified_open_run_through_offscreen_accesskit() {
     let dialogs = ScriptedFileDialogs::new().queue_open(&source);
     let mut shell = Shell::with_dialogs(dialogs);
     shell.click_menu_command("menu-file", AppCommand::Open);
+    shell
+}
+
+fn files_under(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(files_under(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
+}
+
+/// Review 2026-11-26 R1126ac §6.4: PDM ran in the frame of its button, so the
+/// window froze until the repository answered, and a cancel could not stop it.
+#[test]
+fn local_pdm_runs_beside_the_window_and_a_cancelled_release_leaves_no_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = directory.path().join(".ketchup-pdm");
+    let mut shell = open_pdm_source(directory.path());
+    let confirm = shell.catalog().text("pdm-confirm-create");
+    let stop = shell.catalog().text("action-cancel");
+
+    shell.click_submenu_command(
+        "menu-tools",
+        "menu-tools-analysis",
+        AppCommand::ReviewLocalPdm,
+    );
+    wait_for_visible_label(&mut shell, &confirm);
+    // The release's thread is held until Cancel of the running release is
+    // clicked, so the cancel surely reaches it while it runs, on any machine.
+    let gate = shell.app_mut().headless_hold_next_pdm_job();
+    shell.click_button_label_once(&confirm);
+    gate.wait();
+    shell.click_button_label_once(&stop);
+    gate.wait();
+    shell.wait_for_digest("digest-cancelled");
+    assert_eq!(files_under(&repository), Vec::<std::path::PathBuf>::new());
+
+    shell.click_submenu_command(
+        "menu-tools",
+        "menu-tools-analysis",
+        AppCommand::ReviewLocalPdm,
+    );
+    wait_for_visible_label(&mut shell, &confirm);
+    shell.click_button_label_once(&confirm);
+    // The frame of the click shows the release being written, with Cancel.
+    let running = format!(
+        "{}…",
+        shell
+            .app()
+            .command_label(AppCommand::ReviewLocalPdm)
+            .trim_end_matches(['.', '…'])
+    );
+    assert!(shell.has_visible_label(&running), "{running}");
+    shell.settle();
+    assert!(
+        digest_starts_like(&shell, "pdm-release-created"),
+        "{}",
+        shell.app().action_digest()
+    );
+    assert_eq!(
+        std::fs::read_dir(repository.join("releases"))
+            .unwrap()
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn local_pdm_root_child_and_verified_open_run_through_offscreen_accesskit() {
+    let directory = tempfile::tempdir().unwrap();
+    let repository = directory.path().join(".ketchup-pdm");
+    let occurrence = OccurrenceId(304);
+    let mut shell = open_pdm_source(directory.path());
     let root_state = canonical_state(&shell);
     let root_history = reachable_history_digests(&mut shell);
 

@@ -10,7 +10,7 @@ use ketchup_model::document::{Snapshot, UnitSystem};
 use ketchup_model::graph::sha256_hex;
 use ketchup_model::persistence::{self, ContainerData, PersistenceError};
 
-use crate::repository::{Placed, RepositoryFolder};
+use crate::repository::{Placed, RepositoryFolder, Staged};
 
 pub const LOCAL_PDM_RELEASE_SCHEMA_V1: &str = "ketchup.local-pdm.release.v1";
 pub const MAX_RELEASE_DEPENDENCIES: usize = 256;
@@ -22,8 +22,51 @@ const MAX_AUDIT_ACTOR_BYTES: usize = 128;
 const MAX_AUDIT_NOTE_BYTES: usize = 2_048;
 const MAX_RELEASE_CATALOG_ENTRIES: usize = 4_096;
 const MAX_RELEASE_LINEAGE_DEPTH: usize = 256;
+/// How much of a file is read or written between two looks at [`Stop`].
+pub(crate) const STOP_CHUNK_BYTES: usize = 1024 * 1024;
 
 pub type ReleaseSource<'a> = (&'a Snapshot, &'a ContainerData);
+
+/// Asked between files and between chunks of one file; `true` stops the
+/// operation. PDM ran on the window's thread with a cancel flag nobody could
+/// set (review 2026-11-26 R1126ac §6.4); the window now runs it on a thread
+/// and stops it through this.
+pub type Stop<'a> = &'a dyn Fn() -> bool;
+
+pub(crate) fn check(stop: Stop<'_>) -> Result<(), LocalPdmError> {
+    if stop() {
+        return Err(LocalPdmError::Cancelled);
+    }
+    Ok(())
+}
+
+/// How a release being created is cancelled. `stop` is asked between files
+/// and chunks. `write` is asked once, after everything is staged and before
+/// the first file gets its name: `false` stops the release there, `true`
+/// claims it, and a cancel that comes after can no longer stop it. A canceller
+/// that races `write` atomically therefore either leaves no file or knows the
+/// release was written.
+#[derive(Clone, Copy)]
+pub struct ReleaseCancel<'a> {
+    pub stop: Stop<'a>,
+    pub write: Stop<'a>,
+}
+
+impl ReleaseCancel<'static> {
+    /// A release nobody cancels.
+    pub const NEVER: Self = Self {
+        stop: &never,
+        write: &always,
+    };
+}
+
+const fn never() -> bool {
+    false
+}
+
+const fn always() -> bool {
+    true
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReleaseDependencyInput {
@@ -221,6 +264,8 @@ pub enum LocalPdmError {
         sha256: String,
     },
     DocumentIdentityMismatch,
+    /// Stopped through [`Stop`] before it changed the repository.
+    Cancelled,
 }
 
 impl fmt::Display for LocalPdmError {
@@ -299,6 +344,7 @@ impl fmt::Display for LocalPdmError {
             Self::DocumentIdentityMismatch => {
                 formatter.write_str("released document identity does not match the manifest")
             }
+            Self::Cancelled => formatter.write_str("local PDM operation was cancelled"),
         }
     }
 }
@@ -344,29 +390,31 @@ pub fn create_release(
     create_release_with_container(
         repository,
         (snapshot, &container_data),
-        expected_revision,
-        expected_canonical_digest,
+        (expected_revision, expected_canonical_digest),
         dependencies,
         audit,
+        ReleaseCancel::NEVER,
     )
 }
 
+/// A cancel before `cancel.write` claims the release leaves no file in the
+/// repository; once claimed, the release is finished and returned.
 pub fn create_release_with_container(
     repository: impl AsRef<Path>,
     source: ReleaseSource<'_>,
-    expected_revision: u64,
-    expected_canonical_digest: &str,
+    expected: (u64, &str),
     dependencies: &[ReleaseDependencyInput],
     audit: ReleaseAudit,
+    cancel: ReleaseCancel<'_>,
 ) -> Result<ReleaseManifest, LocalPdmError> {
     create_release_internal(
         repository.as_ref(),
         None,
         source,
-        expected_revision,
-        expected_canonical_digest,
+        expected,
         dependencies,
         audit,
+        cancel,
     )
 }
 
@@ -384,42 +432,44 @@ pub fn create_child_release(
         repository,
         parent_release_id,
         (snapshot, &container_data),
-        expected_revision,
-        expected_canonical_digest,
+        (expected_revision, expected_canonical_digest),
         dependencies,
         audit,
+        ReleaseCancel::NEVER,
     )
 }
 
+/// Cancelled as [`create_release_with_container`] is.
 pub fn create_child_release_with_container(
     repository: impl AsRef<Path>,
     parent_release_id: &str,
     source: ReleaseSource<'_>,
-    expected_revision: u64,
-    expected_canonical_digest: &str,
+    expected: (u64, &str),
     dependencies: &[ReleaseDependencyInput],
     audit: ReleaseAudit,
+    cancel: ReleaseCancel<'_>,
 ) -> Result<ReleaseManifest, LocalPdmError> {
     let repository = repository.as_ref();
     let (snapshot, _) = source;
-    let parent = open_release(repository, parent_release_id)?.manifest;
+    let stop = cancel.stop;
+    let parent = open_release_until(repository, parent_release_id, stop)?.manifest;
     if parent.document.document_id != snapshot.document_id().0 {
         return Err(LocalPdmError::ParentDocumentMismatch);
     }
     // A child past the deepest lineage the catalog reads would be written and
     // then refuse the catalog of the whole repository for good, as releases
     // are immutable (review 2026-11-26 R1126ac-PDM-1200).
-    if release_ancestry(repository, &parent)?.len() >= MAX_RELEASE_LINEAGE_DEPTH {
+    if release_ancestry(repository, &parent, stop)?.len() >= MAX_RELEASE_LINEAGE_DEPTH {
         return Err(LocalPdmError::LineageTooDeep);
     }
     create_release_internal(
         repository,
         Some(&parent),
         source,
-        expected_revision,
-        expected_canonical_digest,
+        expected,
         dependencies,
         audit,
+        cancel,
     )
 }
 
@@ -463,6 +513,7 @@ fn read_release_dependencies(
     dependencies: &[ReleaseDependencyInput],
     maximum_dependency_bytes: usize,
     maximum_total_bytes: usize,
+    stop: Stop<'_>,
 ) -> Result<Vec<(ReleasedDependency, Vec<u8>)>, LocalPdmError> {
     let mut dependency_objects = Vec::with_capacity(dependencies.len());
     let mut logical_paths = BTreeSet::new();
@@ -479,7 +530,7 @@ fn read_release_dependencies(
         } else {
             LocalPdmError::DependenciesTooLarge
         };
-        let bytes = read_bounded_file(&dependency.source_path, read_limit, limit_error)?;
+        let bytes = read_bounded_file(&dependency.source_path, read_limit, limit_error, stop)?;
         total_bytes += bytes.len();
         dependency_objects.push((
             ReleasedDependency {
@@ -497,11 +548,12 @@ fn create_release_internal(
     repository: &Path,
     parent: Option<&ReleaseManifest>,
     source: ReleaseSource<'_>,
-    expected_revision: u64,
-    expected_canonical_digest: &str,
+    (expected_revision, expected_canonical_digest): (u64, &str),
     dependencies: &[ReleaseDependencyInput],
     audit: ReleaseAudit,
+    cancel: ReleaseCancel<'_>,
 ) -> Result<ReleaseManifest, LocalPdmError> {
+    let stop = cancel.stop;
     let (snapshot, container_data) = source;
     if snapshot.revision_id() != expected_revision
         || snapshot.canonical_digest() != expected_canonical_digest
@@ -513,12 +565,14 @@ fn create_release_internal(
         return Err(LocalPdmError::TooManyDependencies);
     }
 
+    check(stop)?;
     let document_bytes = persistence::save_container(snapshot, container_data)?;
     let document_object = identity(&document_bytes);
     let dependency_objects = read_release_dependencies(
         dependencies,
         MAX_RELEASE_DEPENDENCY_BYTES,
         MAX_RELEASE_TOTAL_DEPENDENCY_BYTES,
+        stop,
     )?;
 
     let payload = ReleasePayload {
@@ -559,22 +613,48 @@ fn create_release_internal(
         return Err(LocalPdmError::ManifestTooLarge);
     }
 
-    write_content_addressed_object(repository, &document_object, &document_bytes)?;
-    for (dependency, bytes) in &dependency_objects {
-        write_content_addressed_object(repository, &dependency.object, bytes)?;
+    // Every file is written under a fresh name first and gets its name only
+    // once `write` claims the release, the manifest last: a cancel before
+    // that leaves no file, and no release that is only partly there.
+    let mut objects = Vec::with_capacity(dependency_objects.len() + 1);
+    for (object, bytes) in std::iter::once((&document_object, document_bytes.as_slice())).chain(
+        dependency_objects
+            .iter()
+            .map(|(dependency, bytes)| (&dependency.object, bytes.as_slice())),
+    ) {
+        if let Some(staged) = stage_content_addressed_object(repository, object, bytes, stop)? {
+            objects.push((staged, object, bytes));
+        }
     }
-    write_manifest(repository, &release_id, &manifest_bytes)?;
-    Ok(manifest)
+    let staged_manifest = stage_manifest(repository, &release_id, &manifest_bytes, stop)?;
+    if !(cancel.write)() {
+        return Err(LocalPdmError::Cancelled);
+    }
+    for (staged, object, bytes) in objects {
+        staged.place(repository, object, bytes)?;
+    }
+    match staged_manifest.place()? {
+        Placed::Written => Ok(manifest),
+        Placed::AlreadyExists => Err(LocalPdmError::ReleaseAlreadyExists),
+    }
 }
 
 pub fn open_release(
     repository: impl AsRef<Path>,
     release_id: &str,
 ) -> Result<VerifiedRelease, LocalPdmError> {
-    let repository = repository.as_ref();
-    let manifest = read_manifest(repository, release_id)?;
+    open_release_until(repository, release_id, &|| false)
+}
 
-    let document_bytes = read_object(repository, &manifest.document.object)?;
+pub fn open_release_until(
+    repository: impl AsRef<Path>,
+    release_id: &str,
+    stop: Stop<'_>,
+) -> Result<VerifiedRelease, LocalPdmError> {
+    let repository = repository.as_ref();
+    let manifest = read_manifest(repository, release_id, stop)?;
+
+    let document_bytes = read_object(repository, &manifest.document.object, stop)?;
     let loaded = persistence::load(&document_bytes)?;
     let snapshot = loaded.snapshot().clone();
     let container_data = loaded.container_data().clone();
@@ -588,7 +668,7 @@ pub fn open_release(
 
     let mut dependency_objects = BTreeMap::new();
     for dependency in &manifest.dependencies {
-        read_object(repository, &dependency.object)?;
+        read_object(repository, &dependency.object, stop)?;
         dependency_objects.insert(dependency.logical_path.clone(), dependency.object.clone());
     }
     Ok(VerifiedRelease {
@@ -601,6 +681,13 @@ pub fn open_release(
 
 pub fn release_catalog(
     repository: impl AsRef<Path>,
+) -> Result<Vec<ReleaseCatalogEntry>, LocalPdmError> {
+    release_catalog_until(repository, &|| false)
+}
+
+pub fn release_catalog_until(
+    repository: impl AsRef<Path>,
+    stop: Stop<'_>,
 ) -> Result<Vec<ReleaseCatalogEntry>, LocalPdmError> {
     let repository = repository.as_ref();
     let releases_path = repository.join("releases");
@@ -646,7 +733,7 @@ pub fn release_catalog(
     release_ids.sort();
     let mut catalog = Vec::with_capacity(release_ids.len());
     for release_id in release_ids {
-        let manifest = read_manifest(repository, &release_id)?;
+        let manifest = read_manifest(repository, &release_id, stop)?;
         catalog.push(ReleaseCatalogEntry {
             release_id: manifest.release_id,
             parent_release_id: manifest.parent_release_id,
@@ -704,18 +791,27 @@ pub fn compare_releases(
     left_release_id: &str,
     right_release_id: &str,
 ) -> Result<ReleaseComparison, LocalPdmError> {
+    compare_releases_until(repository, left_release_id, right_release_id, &|| false)
+}
+
+pub fn compare_releases_until(
+    repository: impl AsRef<Path>,
+    left_release_id: &str,
+    right_release_id: &str,
+    stop: Stop<'_>,
+) -> Result<ReleaseComparison, LocalPdmError> {
     let repository = repository.as_ref();
-    let left = read_manifest(repository, left_release_id)?;
-    let right = read_manifest(repository, right_release_id)?;
+    let left = read_manifest(repository, left_release_id, stop)?;
+    let right = read_manifest(repository, right_release_id, stop)?;
     let relationship = if left.release_id == right.release_id {
-        release_ancestry(repository, &left)?;
+        release_ancestry(repository, &left, stop)?;
         ReleaseRelationship::Same
     } else if left.document.document_id != right.document.document_id {
-        release_ancestry(repository, &left)?;
-        release_ancestry(repository, &right)?;
+        release_ancestry(repository, &left, stop)?;
+        release_ancestry(repository, &right, stop)?;
         ReleaseRelationship::Unrelated
     } else {
-        release_relationship(repository, &left, &right)?
+        release_relationship(repository, &left, &right, stop)?
     };
     let conflict_verdict = match relationship {
         ReleaseRelationship::Same => ReleaseConflictVerdict::AlreadyCurrent,
@@ -771,9 +867,10 @@ fn release_relationship(
     repository: &Path,
     left: &ReleaseManifest,
     right: &ReleaseManifest,
+    stop: Stop<'_>,
 ) -> Result<ReleaseRelationship, LocalPdmError> {
-    let left_ancestry = release_ancestry(repository, left)?;
-    let right_ancestry = release_ancestry(repository, right)?;
+    let left_ancestry = release_ancestry(repository, left, stop)?;
+    let right_ancestry = release_ancestry(repository, right, stop)?;
     if right_ancestry.contains(&left.release_id) {
         return Ok(ReleaseRelationship::LeftAncestor);
     }
@@ -793,6 +890,7 @@ fn release_relationship(
 fn release_ancestry(
     repository: &Path,
     release: &ReleaseManifest,
+    stop: Stop<'_>,
 ) -> Result<Vec<String>, LocalPdmError> {
     let document_id = release.document.document_id;
     let mut ancestry = Vec::new();
@@ -808,12 +906,16 @@ fn release_ancestry(
         let Some(parent_release_id) = current.parent_release_id else {
             break;
         };
-        current = read_manifest(repository, &parent_release_id)?;
+        current = read_manifest(repository, &parent_release_id, stop)?;
     }
     Ok(ancestry)
 }
 
-fn read_manifest(repository: &Path, release_id: &str) -> Result<ReleaseManifest, LocalPdmError> {
+fn read_manifest(
+    repository: &Path,
+    release_id: &str,
+    stop: Stop<'_>,
+) -> Result<ReleaseManifest, LocalPdmError> {
     validate_sha256(release_id)?;
     let manifest_path = release_manifest_path(repository, release_id)?;
     let manifest_bytes = match read_bounded_repository_file(
@@ -821,6 +923,7 @@ fn read_manifest(repository: &Path, release_id: &str) -> Result<ReleaseManifest,
         &manifest_path,
         MAX_RELEASE_MANIFEST_BYTES,
         LocalPdmError::ManifestTooLarge,
+        stop,
     ) {
         Err(LocalPdmError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
             return Err(LocalPdmError::MissingRelease {
@@ -1027,11 +1130,12 @@ fn read_bounded_repository_file(
     path: &Path,
     limit: usize,
     limit_error: LocalPdmError,
+    stop: Stop<'_>,
 ) -> Result<Vec<u8>, LocalPdmError> {
     let parent = path.parent().ok_or(LocalPdmError::InvalidRepositoryPath)?;
     ensure_repository_directory(repository, parent, false)?;
     validate_repository_file(path)?;
-    let bytes = read_bounded_file(path, limit, limit_error)?;
+    let bytes = read_bounded_file(path, limit, limit_error, stop)?;
     ensure_repository_directory(repository, parent, false)?;
     validate_repository_file(path)?;
     Ok(bytes)
@@ -1041,6 +1145,7 @@ fn read_bounded_file(
     path: &Path,
     limit: usize,
     limit_error: LocalPdmError,
+    stop: Stop<'_>,
 ) -> Result<Vec<u8>, LocalPdmError> {
     // A FIFO named as a dependency kept the window waiting for a writer for
     // ever, on opening it and on reading it (review 2026-11-26 R1126ac §3 P3):
@@ -1064,23 +1169,61 @@ fn read_bounded_file(
         return Err(limit_error);
     }
     let mut bytes = Vec::new();
-    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+    let mut file = file.take(limit as u64 + 1);
+    let mut chunk = vec![0; STOP_CHUNK_BYTES];
+    loop {
+        check(stop)?;
+        match file.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => bytes.extend(chunk.iter().take(read)),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(LocalPdmError::Io(error)),
+        }
+    }
     if bytes.len() > limit {
         return Err(limit_error);
     }
     Ok(bytes)
 }
 
-fn write_content_addressed_object(
+/// An object the repository lacked, written under a fresh name in its folder.
+struct StagedObject {
+    staged: Staged,
+    path: PathBuf,
+}
+
+impl StagedObject {
+    /// Gives the object its name; one placed there meanwhile must hold the
+    /// same bytes.
+    fn place(
+        self,
+        repository: &Path,
+        identity: &ReleaseObjectIdentity,
+        bytes: &[u8],
+    ) -> Result<(), LocalPdmError> {
+        match self.staged.place()? {
+            Placed::Written => Ok(()),
+            Placed::AlreadyExists => {
+                validate_repository_file(&self.path)?;
+                verify_existing_object(repository, &self.path, identity, bytes, &|| false)
+            }
+        }
+    }
+}
+
+/// `None` when the repository already holds the object with these bytes.
+fn stage_content_addressed_object(
     repository: &Path,
     identity: &ReleaseObjectIdentity,
     bytes: &[u8],
-) -> Result<(), LocalPdmError> {
+    stop: Stop<'_>,
+) -> Result<Option<StagedObject>, LocalPdmError> {
     let path = release_object_path(repository, &identity.sha256)?;
     match fs::symlink_metadata(&path) {
         Ok(_) => {
             validate_repository_file(&path)?;
-            return verify_existing_object(repository, &path, identity, bytes);
+            verify_existing_object(repository, &path, identity, bytes, stop)?;
+            return Ok(None);
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(LocalPdmError::Io(error)),
@@ -1089,14 +1232,10 @@ fn write_content_addressed_object(
     let name = path
         .file_name()
         .ok_or(LocalPdmError::InvalidRepositoryPath)?;
-    let folder = RepositoryFolder::open(repository, parent, true)?;
-    match folder.place_new(bytes, &folder, name)? {
-        Placed::Written => Ok(()),
-        Placed::AlreadyExists => {
-            validate_repository_file(&path)?;
-            verify_existing_object(repository, &path, identity, bytes)
-        }
-    }
+    let staging = RepositoryFolder::open(repository, parent, true)?;
+    let target = RepositoryFolder::open(repository, parent, false)?;
+    let staged = staging.stage(bytes, target, name, stop)?;
+    Ok(Some(StagedObject { staged, path }))
 }
 
 fn verify_existing_object(
@@ -1104,6 +1243,7 @@ fn verify_existing_object(
     path: &Path,
     identity: &ReleaseObjectIdentity,
     expected_bytes: &[u8],
+    stop: Stop<'_>,
 ) -> Result<(), LocalPdmError> {
     let actual = read_bounded_repository_file(
         repository,
@@ -1112,6 +1252,7 @@ fn verify_existing_object(
         LocalPdmError::ObjectConflict {
             sha256: identity.sha256.clone(),
         },
+        stop,
     )?;
     if actual != expected_bytes || self::identity(&actual) != *identity {
         return Err(LocalPdmError::ObjectConflict {
@@ -1121,7 +1262,12 @@ fn verify_existing_object(
     Ok(())
 }
 
-fn write_manifest(repository: &Path, release_id: &str, bytes: &[u8]) -> Result<(), LocalPdmError> {
+fn stage_manifest(
+    repository: &Path,
+    release_id: &str,
+    bytes: &[u8],
+    stop: Stop<'_>,
+) -> Result<Staged, LocalPdmError> {
     let path = release_manifest_path(repository, release_id)?;
     let parent = path.parent().ok_or(LocalPdmError::InvalidRepositoryPath)?;
     let name = path
@@ -1140,15 +1286,13 @@ fn write_manifest(repository: &Path, release_id: &str, bytes: &[u8]) -> Result<(
     // temporary file where the catalog does not read (review 2026-11-26
     // R1126ac-PDM-1201).
     let staging = RepositoryFolder::open(repository, &repository.join("tmp"), true)?;
-    match staging.place_new(bytes, &releases, name)? {
-        Placed::Written => Ok(()),
-        Placed::AlreadyExists => Err(LocalPdmError::ReleaseAlreadyExists),
-    }
+    staging.stage(bytes, releases, name, stop)
 }
 
 fn read_object(
     repository: &Path,
     expected: &ReleaseObjectIdentity,
+    stop: Stop<'_>,
 ) -> Result<Vec<u8>, LocalPdmError> {
     validate_object_identity(expected)?;
     let path = release_object_path(repository, &expected.sha256)?;
@@ -1159,6 +1303,7 @@ fn read_object(
         LocalPdmError::ObjectTampered {
             sha256: expected.sha256.clone(),
         },
+        stop,
     ) {
         Err(LocalPdmError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
             return Err(LocalPdmError::MissingObject {
@@ -1230,7 +1375,7 @@ mod tests {
         ];
 
         assert!(matches!(
-            read_release_dependencies(&dependencies, 8, 8),
+            read_release_dependencies(&dependencies, 8, 8, &|| false),
             Err(LocalPdmError::DependenciesTooLarge)
         ));
     }
