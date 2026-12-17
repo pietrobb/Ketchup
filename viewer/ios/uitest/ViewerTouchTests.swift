@@ -226,8 +226,11 @@ final class ViewerTouchTests: XCTestCase {
     /// its two notes and the scene's dimension.
     private let scene = ["Desk for Jana"]
     private let notes = ["HPL 0.8 mm on both faces", "Under the window"]
-    private let dimension = ["600 mm"]
+    // Vision without language correction reads the drawn "600 mm" as "600mm".
+    private let dimension = ["600 mm", "600mm"]
     private let showDimensions = ["Show dimensions", "Zobraziť kóty"]
+    // Once its menu has been open, Vision reads the "Pohľady" button as "Pohl'ady".
+    private let views = ["Views", "Pohľady", "Pohl'ady"]
     private let boardComment = "Make the board 20 mm thicker"
 
     /// The customer's whole round on the author's export: the scene, the
@@ -246,9 +249,9 @@ final class ViewerTouchTests: XCTestCase {
         let model = try XCTUnwrap(modelBox(opened), "no model is drawn on the screen")
         let modelArea = CGRect(x: 0, y: viewerArea.minY, width: 1, height: model.maxY - viewerArea.minY)
         XCTAssertNotNil(locate(dimension, in: opened), "the scene's dimension is not drawn")
-        tap(showDimensions, named: "d1-off")
+        switchDimensions(named: "d1-off")
         XCTAssertNil(locate(dimension, in: settled(named: "d2-hidden")), "switched off, the dimension is still drawn")
-        tap(showDimensions, named: "d3-on")
+        switchDimensions(named: "d3-on")
         let shown = settled(named: "d4-shown")
         XCTAssertNotNil(locate(dimension, in: shown), "switched on again, the dimension is not drawn")
 
@@ -330,6 +333,17 @@ final class ViewerTouchTests: XCTestCase {
         }
         point(at.x, at.y).tap()
         _ = settled(named: "\(name)-tapped")
+    }
+
+    /// On a phone the Viewer folds the views and switches into the Views
+    /// menu, so the dimension switch is tapped there; a menu left open is
+    /// closed so it does not cover the model.
+    private func switchDimensions(named name: String) {
+        tap(views, named: "\(name)-views")
+        tap(showDimensions, named: name)
+        if locate(showDimensions, in: settled(named: "\(name)-closed", keep: false)) != nil {
+            tap(views, named: "\(name)-close")
+        }
     }
 
     /// Types with the on-screen keyboard like a customer; with a hardware
