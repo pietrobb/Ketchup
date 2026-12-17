@@ -64,6 +64,8 @@ mod drill_holes;
 mod dwg_import;
 #[path = "exchange_export_tests.rs"]
 mod exchange_export;
+#[path = "gravity_loads_tests.rs"]
+mod self_weight;
 #[path = "presentation_tests.rs"]
 pub(super) mod presentation;
 #[path = "product_integration_tests.rs"]
