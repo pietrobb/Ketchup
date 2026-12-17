@@ -7,16 +7,23 @@
 //!
 //! A step that leaves some motion unresisted ends as a free motion ("it moves here"), and a
 //! step that does not settle within the iteration budget ends as unknown; neither is ever
-//! reported as settled. Pins and closed contacts are very stiff springs, so their forces
-//! come out of the same equations as the springs'. Flexible frames are a later step.
+//! reported as settled. A balance the loads push further away from, such as a cart balanced
+//! on one wheel, is a free motion too; [`slope_limits`] uses this to find the slope at which
+//! a machine tips over or slides. Pins and closed contacts are very stiff springs, so their forces
+//! come out of the same equations as the springs'. A frame bends through its members:
+//! Euler–Bernoulli members built into the bodies at their ends (the in-plane part of the
+//! FEA `Frame2` element), so a frame is a chain of bodies joined by members.
 
 mod dense;
 mod equations;
 mod input;
+mod member;
+mod slope;
 
 use dense::Solved;
 use equations::{States, System};
 pub use input::{InputProblem, MechanismInputError};
+pub use slope::{SlopeCheck, SlopeFailure, SlopeLimit, SlopeSettings, slope_limits};
 
 /// A part that moves in the plane; its points are given where they are drawn.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +86,19 @@ pub struct PlanarContact {
     pub friction_coefficient: f64,
 }
 
+/// A straight flexible member between two points, built into what holds each end: both
+/// ends turn with their body. It stretches by `E·A` and bends about the axis out of the
+/// plane by `E·I`; the bodies' turns may be large, its own bending stays small.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanarMember {
+    pub name: String,
+    pub ends: [PlanarPoint; 2],
+    pub youngs_modulus_n_per_mm2: f64,
+    pub area_mm2: f64,
+    /// About the axis normal to the plane.
+    pub second_moment_mm4: f64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlanarLoad {
     /// A force in N at a point of a body; it keeps its direction as the body moves.
@@ -102,6 +122,7 @@ pub struct PlanarMechanism {
     pub springs: Vec<PlanarSpring>,
     pub pins: Vec<PlanarPin>,
     pub contacts: Vec<PlanarContact>,
+    pub members: Vec<PlanarMember>,
     /// Loads present in every step, such as the machine's own weight.
     pub permanent_loads: Vec<PlanarLoad>,
     /// Loads raised from 0 to 100 % over the load steps, such as the contents.
@@ -190,6 +211,19 @@ pub struct LoadStep {
     pub springs: Vec<SpringForce>,
     pub pins: Vec<PinForce>,
     pub contacts: Vec<ContactForce>,
+    pub members: Vec<MemberForce>,
+}
+
+/// The inner forces of a member, along its present chord.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MemberForce {
+    /// Positive when pulling.
+    pub axial_n: f64,
+    /// The force on the second end across the chord, along the chord turned
+    /// counter-clockwise.
+    pub shear_n: f64,
+    /// The moment the member puts on the body at each end, counter-clockwise positive.
+    pub end_moments_nmm: [f64; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -411,6 +445,16 @@ fn newton(
         let size = largest(&residual);
         let jacobian = system.jacobian(&moves, states, fraction);
         let singular = System::singular_stiffness(&jacobian);
+        // A balance that the loads push further away from as soon as it moves is "it moves
+        // here", like a motion nothing resists: past its tip-over angle a cart balanced on
+        // its lower wheel would otherwise settle there or be pushed back into the ground.
+        // With a contact sliding the stiffness is not symmetric and this test does not apply.
+        if size <= tolerance
+            && !states.any_slipping()
+            && let Some(mode) = dense::unstable_motion(&jacobian, singular)
+        {
+            return Newton::Moves(mode);
+        }
         let rhs = residual.iter().map(|value| -value).collect();
         let step = match dense::solve(jacobian, rhs, singular) {
             Solved::Singular(mode) => return Newton::Moves(mode),

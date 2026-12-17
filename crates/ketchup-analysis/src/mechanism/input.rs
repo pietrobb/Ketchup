@@ -1,6 +1,7 @@
 //! What a planar mechanism must satisfy before it is solved. Every problem is listed at
 //! once, so the caller fixes them in one go.
 
+use super::member::drawn_length;
 use super::{Anchor, PlanarLoad, PlanarMechanism, PlanarPoint, SolveSettings};
 use ketchup_geometry::linalg::dot2;
 
@@ -30,6 +31,14 @@ pub enum InputProblem {
     NegativeFriction {
         element: String,
         value: f64,
+    },
+    /// A member with both ends on one body bends nothing.
+    OneBody {
+        element: String,
+    },
+    /// A slope check must lean the ground by more than 0° and less than 90°.
+    SteepestSlope {
+        value_rad: f64,
     },
 }
 
@@ -80,6 +89,16 @@ impl std::fmt::Display for InputProblem {
             Self::NegativeFriction { element, value } => write!(
                 formatter,
                 "the friction coefficient of \"{element}\" is {value}; it must be 0 or more"
+            ),
+            Self::OneBody { element } => write!(
+                formatter,
+                "both ends of \"{element}\" are on the same part, so it bends nothing; attach \
+                 its ends to two different parts or to a part and the ground"
+            ),
+            Self::SteepestSlope { value_rad } => write!(
+                formatter,
+                "the steepest slope to check is {}°; it must be more than 0° and less than 90°",
+                value_rad.to_degrees()
             ),
         }
     }
@@ -155,6 +174,37 @@ pub(super) fn validate(
             });
         }
     }
+    for member in &model.members {
+        let name = &member.name;
+        ends(&mut problems, name, &member.ends, bodies);
+        if let [Anchor::Body(first), Anchor::Body(second)] = member.ends.map(|end| end.on)
+            && first == second
+        {
+            problems.push(InputProblem::OneBody {
+                element: name.clone(),
+            });
+        }
+        if member
+            .ends
+            .iter()
+            .all(|end| end.at_mm.iter().all(|value| value.is_finite()))
+        {
+            positive(&mut problems, name, "length", drawn_length(member));
+        }
+        positive(
+            &mut problems,
+            name,
+            "Young's modulus",
+            member.youngs_modulus_n_per_mm2,
+        );
+        positive(&mut problems, name, "cross-section area", member.area_mm2);
+        positive(
+            &mut problems,
+            name,
+            "second moment of area",
+            member.second_moment_mm4,
+        );
+    }
     for (kind, loads) in [
         ("permanent", &model.permanent_loads),
         ("ramped", &model.ramped_loads),
@@ -229,7 +279,12 @@ fn finite(problems: &mut Vec<InputProblem>, name: &str, quantity: &'static str, 
     }
 }
 
-fn positive(problems: &mut Vec<InputProblem>, name: &str, quantity: &'static str, value: f64) {
+pub(super) fn positive(
+    problems: &mut Vec<InputProblem>,
+    name: &str,
+    quantity: &'static str,
+    value: f64,
+) {
     if !value.is_finite() {
         problems.push(not_finite(name, quantity));
     } else if value <= 0.0 {

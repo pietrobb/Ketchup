@@ -4,15 +4,17 @@
 //! stored as the arc it sweeps at the body's size (`arm`), so that all three are in mm and
 //! their stiffnesses compare.
 
+use super::member::{MemberLoads, bending_stiffness, drawn_length, member_loads};
 use super::{
     Anchor, BodyMotion, BodyPose, Carries, ContactCondition, ContactForce, FreeMotion, LoadStep,
     PinForce, PlanarLoad, PlanarMechanism, PlanarPoint, SpringForce,
 };
 use ketchup_geometry::linalg::{cross2, dot2, sub2};
-use ketchup_model::tolerance::{APPROXIMATION, FINITE_DIFFERENCE_STEP, NEGLIGIBLE, ROUNDING};
+use ketchup_model::tolerance::{FINITE_DIFFERENCE_STEP, NEGLIGIBLE, ROUNDING};
 
 const DOFS: usize = 3;
-/// Pins and closed contacts are this many times stiffer than the stiffest spring.
+/// Pins and closed contacts are this many times stiffer than the stiffest spring or member
+/// bending (a member's stretch is far stiffer still and is left out).
 const PENALTY_FACTOR: f64 = 1.0e5;
 
 /// What a contact does within one Newton solve.
@@ -48,6 +50,16 @@ pub(super) struct States {
     pub(super) slack: Vec<bool>,
 }
 
+impl States {
+    /// Whether a contact slides: its friction follows its normal force, so the tangent
+    /// stiffness is not symmetric.
+    pub(super) fn any_slipping(&self) -> bool {
+        self.contacts
+            .iter()
+            .any(|state| matches!(state, ContactState::Slip { .. }))
+    }
+}
+
 pub(super) struct System<'a> {
     model: &'a PlanarMechanism,
     arms: Vec<f64>,
@@ -75,15 +87,29 @@ struct Tension {
 impl<'a> System<'a> {
     pub(super) fn new(model: &'a PlanarMechanism) -> Self {
         let points = body_points(model);
+        // A member's end turns its body against the member's bending, so the member's
+        // length is an arm of that body too: a frame's joints are often bare points.
+        let member_ends: Vec<(Anchor, f64)> = model
+            .members
+            .iter()
+            .flat_map(|member| member.ends.map(|end| (end.on, drawn_length(member))))
+            .collect();
         let arms = model
             .bodies
             .iter()
             .enumerate()
             .map(|(index, body)| {
+                let on = Anchor::Body(index);
                 points
                     .iter()
-                    .filter(|(on, _)| *on == Anchor::Body(index))
+                    .filter(|(at, _)| *at == on)
                     .map(|(_, point)| distance(*point, body.centre_mm))
+                    .chain(
+                        member_ends
+                            .iter()
+                            .filter(|(at, _)| *at == on)
+                            .map(|(_, length)| *length),
+                    )
                     .fold(1.0, f64::max)
             })
             .collect();
@@ -97,6 +123,7 @@ impl<'a> System<'a> {
             .springs
             .iter()
             .map(|spring| spring.stiffness_n_per_mm)
+            .chain(model.members.iter().map(bending_stiffness))
             .fold(1.0, f64::max);
         let penalty = PENALTY_FACTOR * stiffest;
         let stiffness_scale = if model.pins.is_empty() && model.contacts.is_empty() {
@@ -133,14 +160,15 @@ impl<'a> System<'a> {
         (ROUNDING * self.force_scale).max(NEGLIGIBLE * self.stiffness_scale * self.length_scale)
     }
 
-    /// A pivot below this is a motion nothing resists; the Jacobian is approximated by
-    /// finite differences.
+    /// A pivot below this is a motion nothing resists. The Jacobian's central differences
+    /// carry about `ε / FINITE_DIFFERENCE_STEP` of its largest entry as noise, a tenth of
+    /// this; anything stiffer is real, such as a soft spring under a stiff frame.
     pub(super) fn singular_stiffness(jacobian: &[Vec<f64>]) -> f64 {
         let largest = jacobian
             .iter()
             .flatten()
             .fold(0.0_f64, |most, value| most.max(value.abs()));
-        APPROXIMATION * largest
+        ROUNDING * largest
     }
 
     /// The largest turn of any body in `moves`, in rad.
@@ -186,6 +214,29 @@ impl<'a> System<'a> {
         }
     }
 
+    /// Adds a moment (N·mm, counter-clockwise) to the body's turning equation.
+    fn push_moment(&self, balance: &mut [f64], on: Anchor, moment_nmm: f64) {
+        if let Anchor::Body(body) = on {
+            balance[DOFS * body + 2] += moment_nmm / self.arms[body];
+        }
+    }
+
+    fn anchor_turn(&self, moves: &[f64], on: Anchor) -> f64 {
+        match on {
+            Anchor::Ground => 0.0,
+            Anchor::Body(body) => self.turn(moves, body),
+        }
+    }
+
+    fn member_loads(&self, moves: &[f64], index: usize) -> MemberLoads {
+        let member = &self.model.members[index];
+        member_loads(
+            member,
+            member.ends.map(|end| self.place(moves, end)),
+            member.ends.map(|end| self.anchor_turn(moves, end.on)),
+        )
+    }
+
     fn tension(&self, moves: &[f64], index: usize, slack: bool) -> Tension {
         let spring = &self.model.springs[index];
         let ends = spring.ends.map(|end| self.place(moves, end));
@@ -223,10 +274,7 @@ impl<'a> System<'a> {
         let contact = &self.model.contacts[index];
         let point = self.place(moves, contact.point);
         let surface = self.place(moves, contact.surface);
-        let turn = match contact.surface.on {
-            Anchor::Ground => 0.0,
-            Anchor::Body(body) => self.turn(moves, body),
-        };
+        let turn = self.anchor_turn(moves, contact.surface.on);
         let size = contact.normal[0].hypot(contact.normal[1]);
         let normal = rotated([contact.normal[0] / size, contact.normal[1] / size], turn);
         let tangent = [normal[1], -normal[0]];
@@ -293,6 +341,19 @@ impl<'a> System<'a> {
                 place.point,
                 [-force[0], -force[1]],
             );
+        }
+        for (index, member) in self.model.members.iter().enumerate() {
+            let loads = self.member_loads(moves, index);
+            for ((end, force), moment) in member
+                .ends
+                .iter()
+                .zip(loads.end_forces_n)
+                .zip(loads.force.end_moments_nmm)
+            {
+                let at = self.place(moves, *end);
+                self.push(&mut balance, moves, end.on, at, force);
+                self.push_moment(&mut balance, end.on, moment);
+            }
         }
         for (loads, factor) in [
             (&self.model.permanent_loads, 1.0),
@@ -488,6 +549,9 @@ impl<'a> System<'a> {
                 }
             })
             .collect();
+        let members = (0..self.model.members.len())
+            .map(|index| self.member_loads(moves, index).force)
+            .collect();
         LoadStep {
             load_fraction: fraction,
             iterations,
@@ -496,6 +560,7 @@ impl<'a> System<'a> {
             springs,
             pins,
             contacts,
+            members,
         }
     }
 
@@ -540,6 +605,7 @@ fn body_points(model: &PlanarMechanism) -> Vec<(Anchor, [f64; 2])> {
         .iter()
         .flat_map(|spring| spring.ends)
         .chain(model.pins.iter().flat_map(|pin| pin.ends))
+        .chain(model.members.iter().flat_map(|member| member.ends))
         .chain(
             model
                 .contacts
