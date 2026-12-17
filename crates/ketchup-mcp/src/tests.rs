@@ -57,6 +57,36 @@ fn list_validators_is_discoverable_read_only_and_routes_to_the_host() {
     );
 }
 
+/// RV-23 §6.1: every listed tool refuses an argument its schema does not
+/// declare, saying which one, before the call reaches the window.
+#[test]
+fn every_tool_refuses_an_argument_its_schema_does_not_declare() {
+    let root = tempfile::tempdir().unwrap();
+    let received = stand_in_window(root.path());
+    let mut tools = Tools::new(None, Some(root.path().to_owned()));
+    let listed = crate::schema::tools();
+    for tool in listed.as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        let mut arguments = json!({"colour_of_the_sky": "blue"});
+        if let Some(action) = tool["inputSchema"]["properties"]["action"]["enum"][0].as_str() {
+            arguments["action"] = action.into();
+        }
+        let answer = call(&mut tools, name, arguments);
+        assert_eq!(answer["isError"], true, "{name}: {answer}");
+        let error = text(&answer);
+        assert_eq!(error["error"], "invalid_arguments", "{name}: {error}");
+        let message = error["message"].as_str().unwrap();
+        assert!(
+            message.contains("colour_of_the_sky") && message.contains(name),
+            "{name}: {message}"
+        );
+        assert!(
+            received.try_recv().is_err(),
+            "{name}: an undeclared argument reached the window"
+        );
+    }
+}
+
 #[test]
 fn a_section_through_the_origin_keeps_its_zero_offset() {
     let root = tempfile::tempdir().unwrap();
