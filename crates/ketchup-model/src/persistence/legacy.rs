@@ -2097,15 +2097,14 @@ fn read_assembly_motion_coupling(
             ));
         }
     };
-    Ok(AssemblyMotionCoupling {
-        schema,
+    Ok(AssemblyMotionCoupling::new(
         id,
         input_joint_id,
         output_joint_id,
         input_reference_position,
         output_reference_position,
         transmission,
-    })
+    ))
 }
 
 fn read_assembly_motion_study(

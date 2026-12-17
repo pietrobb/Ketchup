@@ -2021,6 +2021,30 @@ impl DigestV3 {
                 });
             }
         }
+        if let Some(drive) = coupling.flexible_drive() {
+            self.flexible_drive(drive);
+        }
+    }
+
+    /// Only a coupling with a drive hashes one, so older couplings keep their digest.
+    fn flexible_drive(&mut self, drive: crate::flexible_drive::FlexibleDrive) {
+        use crate::flexible_drive::FlexibleDriveLength;
+
+        self.bytes(b"flexible-drive.v1");
+        match drive.length {
+            FlexibleDriveLength::ChainLinks { pitch_mm, links } => {
+                self.byte(1);
+                self.u64(pitch_mm.to_bits());
+                self.u64(u64::from(links));
+            }
+            FlexibleDriveLength::BeltLength { pitch_length_mm } => {
+                self.byte(2);
+                self.u64(pitch_length_mm.to_bits());
+            }
+        }
+        self.u64(drive.installed_centre_distance_mm.to_bits());
+        self.u64(drive.allowed_sag_mm.to_bits());
+        self.u64(drive.allowed_tension_n.to_bits());
     }
 
     fn assembly_motion_study(&mut self, study: &AssemblyMotionStudy) {

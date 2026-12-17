@@ -1,4 +1,5 @@
 use crate::assembly_joint::AssemblyJointId;
+use crate::flexible_drive::FlexibleDrive;
 use crate::tolerance::MAX_COORDINATE_MM;
 
 pub const ASSEMBLY_MOTION_COUPLING_SCHEMA_V1: &str = "ketchup.assembly-motion-coupling.v1";
@@ -179,6 +180,9 @@ pub struct AssemblyMotionCoupling {
     pub(crate) input_reference_position: f64,
     pub(crate) output_reference_position: f64,
     pub(crate) transmission: AssemblyTransmissionKind,
+    /// The loop and centre distance of a belt or chain (mechanism check A2, format 134).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) flexible_drive: Option<FlexibleDrive>,
 }
 
 impl AssemblyMotionCoupling {
@@ -199,7 +203,20 @@ impl AssemblyMotionCoupling {
             input_reference_position,
             output_reference_position,
             transmission,
+            flexible_drive: None,
         }
+    }
+
+    /// The same belt or chain coupling with its loop and centre distance.
+    #[must_use]
+    pub fn with_flexible_drive(mut self, drive: FlexibleDrive) -> Self {
+        self.flexible_drive = Some(drive);
+        self
+    }
+
+    #[must_use]
+    pub const fn flexible_drive(&self) -> Option<FlexibleDrive> {
+        self.flexible_drive
     }
 
     #[must_use]
@@ -270,6 +287,9 @@ impl AssemblyMotionCoupling {
             && valid_reference(self.output_reference_position)
             && self.transmission.is_valid()
             && self.has_finite_affine_transform()
+            && self
+                .flexible_drive
+                .is_none_or(|drive| drive.is_valid_for(self.transmission))
     }
 }
 

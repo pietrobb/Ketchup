@@ -1097,6 +1097,7 @@ const OPTIONAL_FIELDS: &[&str] = &[
     "import/dxf/rewrite/refusal.rs: written",
     // The comparison of two revisions answers the AI; it is never saved.
     "import/dxf/rewrite/revisions.rs: difference",
+    "mechanical_coupling.rs: flexible_drive", // Format 134.
     "underlay.rs: code_page",
     "underlay.rs: edits",
     "underlay.rs: placement",
