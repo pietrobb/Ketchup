@@ -23,6 +23,7 @@ pub mod graph;
 pub mod import;
 pub mod mechanical_contract;
 pub mod mechanical_coupling;
+pub mod mechanism_catalogue;
 pub mod mesh_recognition;
 mod mesh_topology;
 pub mod persistence;
