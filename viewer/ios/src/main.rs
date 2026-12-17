@@ -96,6 +96,7 @@ fn main() {
                 opened_comments_file,
                 app,
                 opening: Some(opening),
+                opening_document: None,
                 session_dir: Some(session_dir),
                 session: None,
                 documents: home.join("Documents"),
@@ -126,6 +127,8 @@ struct IosViewer {
     app: ketchup_viewer::app::ViewerApp,
     /// The kept session, then each package brought, being read.
     opening: Option<ketchup_viewer::app::StartupOpen>,
+    /// The package `opening` reads, when it is one brought.
+    opening_document: Option<std::path::PathBuf>,
     /// Private storage, until the kept session is read.
     session_dir: Option<std::path::PathBuf>,
     /// Keeps the opened package and its comments for the next start.
@@ -187,12 +190,26 @@ impl IosViewer {
         let Some(opening) = self.opening.take_if(|opening| opening.is_finished()) else {
             return;
         };
+        let document = self.opening_document.take();
         let (session, failures) = opening.finish(&mut self.app);
         failures.iter().for_each(Self::log);
+        // A refused package leaves the model open before, whose counts these
+        // are, so only a package that opened is named.
         if let Some([components, scenes, comments]) = self.app.opened_counts() {
-            ketchup_rejection::dropped::log(format_args!(
-                "Opened {components} components, {scenes} scenes, {comments} comments"
-            ));
+            match (&session, &document) {
+                (Some(_), _) => ketchup_rejection::dropped::log(format_args!(
+                    "Opened the kept session: {components} components, {scenes} scenes, \
+                     {comments} comments, unsaved {}",
+                    self.app.has_unsaved_comments()
+                )),
+                (None, Some(path)) if failures.is_empty() => {
+                    ketchup_rejection::dropped::log(format_args!(
+                        "Opened {}: {components} components, {scenes} scenes, {comments} comments",
+                        path.display()
+                    ));
+                }
+                _ => {}
+            }
         }
         if let Some(dir) = self.session_dir.take() {
             self.session = Some(ketchup_viewer::app::SessionKeeper::new(dir, session));
@@ -289,6 +306,7 @@ impl IosViewer {
         let path = document.path.clone();
         self.model_name = file_name(&path);
         self.see(document);
+        self.opening_document = Some(path.clone());
         self.opening = Some(ketchup_viewer::app::StartupOpen::start(
             &mut self.app,
             None,
