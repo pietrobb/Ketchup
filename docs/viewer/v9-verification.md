@@ -19,7 +19,7 @@ renamed or removed.
 | Platform | Open a package | Scenes | Notes | Dimensions | Comment with an arrow | Back to the author, customer's view | Damaged or foreign package | Damaged or foreign comments | Performance: kitchen, furniture set, house |
 |---|---|---|---|---|---|---|---|---|---|
 | Windows | E1 | E2 | E2 | E3 | E4 | E5 | E6 | E7 | E8 (all three) |
-| Web | E9 | E10 | PR #486 (open) | PR #486 (open) | E10 | E11 | E12; cut-short package PR #482 (open) | PR #486 (open) | CHÝBA |
+| Web | E9 | E10 | PR #486 (open) | PR #486 (open) | E10 | E11 | E12; cut-short package PR #482 (open) | PR #486 (open) | PR #487 (open) |
 | Android emulator | E13 | CHÝBA | CHÝBA | CHÝBA | E14 | E11 | E15 | E15 | E16 (all three) |
 | macOS Viewer.app | E17 | CHÝBA | CHÝBA | CHÝBA | PR #484 (open) | PR #484 (open) | PR #481 (open) | PR #481 (open) | E18 (all three); p95 PR #483 (open) |
 | iPhone simulator | E19 | CHÝBA | CHÝBA | CHÝBA | E20 without an arrow; with an arrow CHÝBA | PR #484 (open) | E21 | E21 | PR #480 (open) |
@@ -98,7 +98,7 @@ Goals under V9 (#2462):
 
 - Web notes, dimensions and refused comments files: `customer_round_trip.py`
   asserts them in PR #486 (V9u).
-- Web performance of the three references in headless Chromium (V9v).
+- Web performance of the three references in headless Chrome: PR #487 (V9v).
 - Android emulator scenes, notes, dimensions and a comment with an arrow made
   by a script, not by hand (V9w).
 - iPhone simulator scenes, notes, dimensions and the comment with an arrow:
