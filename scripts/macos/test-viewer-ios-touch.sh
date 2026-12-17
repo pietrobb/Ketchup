@@ -12,7 +12,12 @@
 # files in Documents and tmp/share against
 # viewer/ios/uitest/expected-comments.json, and hands the saved comments over
 # through Documents/Inbox, as "Open in" does, once while the Viewer runs and
-# once before it starts.
+# once before it starts. Last it installs the Viewer fresh with the author's
+# export crates/ketchup-app/tests/fixtures/viewer_round_trip/model.ketchup-view
+# and runs testCommentWithArrowForTheAuthor alone: the scene, the dimension
+# switch, the board's notes and a comment with an arrow on the board, saved for
+# the author and checked with check_viewer_ios_arrow.py (DIR/arrow keeps the
+# file as iphone.ketchup-comments).
 #
 #   scripts/macos/test-viewer-ios-touch.sh DEVICE [--output DIR]
 #
@@ -91,6 +96,7 @@ xcodebuild test \
     -destination "platform=iOS Simulator,id=$udid" \
     -derivedDataPath "$output/touch-build" \
     -resultBundlePath "$results/touch.xcresult" \
+    -skip-testing:ViewerTouchTests/ViewerTouchTests/testCommentWithArrowForTheAuthor \
     >"$results/xcodebuild.log" 2>&1 || status=$?
 grep -E "Test Case|error:|XCTAssert|screenshot|share sheet|Share sheet shows|Files shows|typed text|keyboard|unsaved after|\*\* TEST" \
     "$results/xcodebuild.log" || true
@@ -173,4 +179,41 @@ cp "$log" "$results/viewer.log" 2>/dev/null || true
 echo "== What the Viewer opened (viewer.log)"
 grep -E "Opened|failed|rror" "$results/viewer.log" || true
 echo "Test log $results/xcodebuild.log"
+
+# The customer's whole round on the author's export: installed fresh with
+# only that export in Documents, testCommentWithArrowForTheAuthor alone, then
+# the comments it saved for the author.
+echo "== The author's export: scene, dimension, notes and a comment with an arrow"
+model="$repo/crates/ketchup-app/tests/fixtures/viewer_round_trip/model.ketchup-view"
+xcrun simctl terminate "$udid" "$identifier" 2>/dev/null || true
+xcrun simctl uninstall "$udid" "$identifier"
+xcrun simctl install "$udid" "$output/Ketchup Viewer.app"
+container="$(xcrun simctl get_app_container "$udid" "$identifier" data)"
+mkdir -p "$container/Documents"
+cp "$model" "$container/Documents/model.ketchup-view"
+arrow="$output/arrow"
+rm -rf "$arrow"
+mkdir -p "$arrow"
+xcodebuild test \
+    -project "$repo/viewer/ios/uitest/ViewerTouchTests.xcodeproj" \
+    -scheme ViewerTouchTests \
+    -destination "platform=iOS Simulator,id=$udid" \
+    -derivedDataPath "$output/touch-build" \
+    -resultBundlePath "$arrow/arrow.xcresult" \
+    -only-testing:ViewerTouchTests/ViewerTouchTests/testCommentWithArrowForTheAuthor \
+    >"$arrow/xcodebuild.log" 2>&1 || status=1
+grep -E "Test Case|error:|XCTAssert|keyboard|\*\* TEST" "$arrow/xcodebuild.log" || true
+xcrun xcresulttool export attachments --path "$arrow/arrow.xcresult" --output-path "$arrow" >/dev/null 2>&1 ||
+    echo "xcresulttool cannot export attachments here; open $arrow/arrow.xcresult in Xcode" >&2
+cp "$container/Library/Caches/viewer.log" "$arrow/viewer.log" 2>/dev/null || true
+saved="$container/Documents/model.ketchup-comments"
+if [ -e "$saved" ]; then
+    cp "$saved" "$arrow/iphone.ketchup-comments"
+    python3 "$repo/scripts/macos/check_viewer_ios_arrow.py" "$saved" "$model" || status=1
+    echo "Comments for the author $arrow/iphone.ketchup-comments"
+else
+    echo "ARROW_FAIL: nothing saved for the author at $saved"
+    status=1
+fi
+xcrun simctl terminate "$udid" "$identifier" 2>/dev/null || true
 exit "$status"
