@@ -7,7 +7,6 @@ pub const ASSEMBLY_SPRING_SCHEMA_V1: &str = "ketchup.assembly-spring.v1";
 
 const MAX_STIFFNESS_N_PER_MM: f64 = 1.0e9;
 const MAX_PRELOAD_N: f64 = 1.0e12;
-const MAX_CATALOGUE_REFERENCE_BYTES: usize = 256;
 
 #[derive(
     Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
@@ -245,6 +244,6 @@ impl AssemblySpring {
 fn valid_catalogue_reference(reference: &str) -> bool {
     !reference.trim().is_empty()
         && reference.trim() == reference
-        && reference.len() <= MAX_CATALOGUE_REFERENCE_BYTES
+        && reference.len() <= crate::tolerance::limits::CATALOGUE_REFERENCE_BYTES
         && !reference.chars().any(char::is_control)
 }

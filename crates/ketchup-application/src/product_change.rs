@@ -9,7 +9,7 @@ use crate::diagnostics::{
     AssistantPlanningResult, AssistantRejection, assistant_canonical_rejection,
     assistant_planning_rejection,
 };
-use crate::model_query::canonical_instance_path;
+use crate::model_query::{QueryError, canonical_instance_path};
 use crate::planner::StagedPlanningContext;
 use ketchup_assistant::sidecar::{
     AssistantAssemblySpringEnd, AssistantAssemblySpringInstallation, AssistantCadEditOperation,
@@ -230,12 +230,12 @@ fn plan_joint(
     staged.refresh(OPERATION, &document)?;
     let [part_a, part_b] = parts.map(|part| {
         canonical_instance_path(staged.staged_snapshot(), part).map_err(|error| {
-            assistant_planning_rejection(
+            part_not_found(
                 "planning.joint_part_not_found",
                 OPERATION,
                 &target,
-                format!("a part instance path does not resolve ({error:?})"),
-                "Name two existing occurrence paths, e.g. from inspect query instances.",
+                "a part",
+                &error,
             )
         })
     });
@@ -246,6 +246,24 @@ fn plan_joint(
     CanonicalJoint::new(JointId(id), part_a?.into(), part_b?.into(), volume)
         .map(CanonicalCommand::UpsertJoint)
         .map_err(invalid)
+}
+
+/// The refusal of a relation whose part, named by `whose` instance path, does
+/// not resolve.
+fn part_not_found(
+    code: &'static str,
+    operation: &str,
+    target: &str,
+    whose: &str,
+    error: &QueryError,
+) -> AssistantRejection {
+    assistant_planning_rejection(
+        code,
+        operation,
+        target,
+        format!("{whose} instance path does not resolve ({error:?})"),
+        "Name two existing occurrence paths, e.g. from inspect query instances.",
+    )
 }
 
 /// A spring between two parts, with the next free spring id; the parts may
@@ -275,12 +293,12 @@ fn plan_assembly_spring(
         canonical_instance_path(snapshot, &end.instance_path)
             .map(|path| AssemblySpringEnd::new(path, end.local_point_mm))
             .map_err(|error| {
-                assistant_planning_rejection(
+                part_not_found(
                     "planning.assembly_spring_part_not_found",
                     OPERATION,
                     &target,
-                    format!("a spring end's instance path does not resolve ({error:?})"),
-                    "Name two existing occurrence paths, e.g. from inspect query instances.",
+                    "a spring end's",
+                    &error,
                 )
             })
     });

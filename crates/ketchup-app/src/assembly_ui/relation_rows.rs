@@ -1,5 +1,5 @@
 //! The motion couplings and springs a document already holds, listed in the
-//! joints panel under the coupling editor.
+//! joints section under the coupling editor.
 use super::{AssemblyUiAction, BTreeMap, KetchupApp, Snapshot, egui};
 use crate::number_text::format_height;
 use ketchup_model::assembly_spring::{AssemblySpring, AssemblySpringEnd};
@@ -52,7 +52,7 @@ impl KetchupApp {
         }
     }
 
-    /// The spring as the panel shows it: which parts it joins, what it is, how
+    /// The spring as the joints section shows it: which parts it joins, what it is, how
     /// it sits in the assembly and, when known, its catalogue item.
     fn assembly_spring_lines(&self, snapshot: &Snapshot, spring: &AssemblySpring) -> Vec<String> {
         let number = |value: f64| self.user_decimal(format_height(value));

@@ -179,10 +179,9 @@ impl AssistantCadEditProgram {
         {
             return Err(AssistantRequestInvalid::invalid("assembly spring values"));
         }
-        if catalogue_reference
-            .as_deref()
-            .is_some_and(|reference| reference.trim().is_empty() || reference.len() > 256)
-        {
+        if catalogue_reference.as_deref().is_some_and(|reference| {
+            reference.trim().is_empty() || reference.len() > limits::CATALOGUE_REFERENCE_BYTES
+        }) {
             return Err(AssistantRequestInvalid::invalid(
                 "assembly spring catalogue reference",
             ));
