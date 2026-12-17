@@ -90,6 +90,113 @@ fn a_part_machined_from_both_faces_gets_programs_a_and_b() {
     );
 }
 
+/// The value of `key="…"` in the `nth` macro `head` of `text` (an MPR or an SVG).
+fn macro_value(text: &str, head: &str, nth: usize, key: &str) -> f64 {
+    let block = text
+        .split(head)
+        .nth(nth + 1)
+        .unwrap_or_else(|| panic!("no {head} #{nth}\n{text}"));
+    let value = block
+        .split(&format!("{key}=\""))
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or_else(|| panic!("no {key} in {head} #{nth}\n{text}"));
+    value.parse().unwrap()
+}
+
+/// CENTAURY 8203: JAF turned the studio table top P01 over about its short
+/// edge, while setup A had been programmed turned over about its long edge,
+/// and nothing said which: the holes of the top came out at the front, those
+/// of the underside at the back. Both labels say about which edge to turn the
+/// part, and both setup drawings mark the same physical edge and corner: a
+/// hole at the back edge in the model is at the marked edge in either setup.
+#[test]
+fn both_setups_mark_the_same_edge_and_say_about_which_edge_to_turn_the_part() {
+    let _turn = crate::integration_support::file_turn();
+    let mut worker = worker();
+    let snapshot = apply(
+        "top = board('top', (800, 400, 29))\n\
+         hole(top, 'z-', at = (700, 390), diameter = 8, depth = 20)\n\
+         hole(top, 'z+', at = (100, 390), diameter = 8, depth = 12)\n",
+    );
+    let top = snapshot.scene_query()[0].instance_path.clone();
+    let snapshot = snapshot
+        .preview_batch(&CommandBatch::new(vec![
+            CanonicalCommand::SetProductionCode {
+                instance_path: top,
+                code: Some("STOL2611P01A".into()),
+            },
+        ]))
+        .unwrap();
+    let projection = fabrication(&mut worker, &snapshot).unwrap_or_else(|error| panic!("{error}"));
+    let programs = projection
+        .woodwop_mpr_4_0_production_package(&snapshot, ROUTER)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let [a, b] = programs.as_slice() else {
+        panic!("{programs:?}");
+    };
+    let mut edges = Vec::new();
+    for (program, hole_x) in [(a, 700.0), (b, 100.0)] {
+        let mpr = String::from_utf8(program.mpr.clone())
+            .unwrap()
+            .replace("\r\n", "\n");
+        let label = String::from_utf8(program.barcode_svg.clone()).unwrap();
+        let drawing = String::from_utf8(
+            program
+                .setup_drawing_svg
+                .clone()
+                .unwrap_or_else(|| panic!("{} has no setup drawing", program.program_name)),
+        )
+        .unwrap();
+        let name = &program.program_name;
+        // Turned about the long edge, X stays: the hole keeps its X.
+        assert_eq!(
+            macro_value(&mpr, "\\BohrVert\\", 0, "XA"),
+            hole_x,
+            "{name}\n{mpr}"
+        );
+        assert!(
+            label.contains("turn about long edge: X stays, Y=0 goes to Y=400"),
+            "{name}\n{label}"
+        );
+        // The marked edge is the back edge in the model, where both holes are.
+        let edge = macro_value(&drawing, "data-mark=\"reference-edge\"", 0, "data-y");
+        let hole_y = macro_value(&mpr, "\\BohrVert\\", 0, "YA");
+        assert_eq!(
+            (hole_y - edge).abs(),
+            10.0,
+            "{name}: hole at Y={hole_y}, edge at Y={edge}"
+        );
+        assert!(drawing.contains("data-edge=\"back\""), "{name}\n{drawing}");
+        assert!(
+            label.contains(&format!("back edge at Y={edge}")),
+            "{name}\n{label}"
+        );
+        // The corner of the back edge and the end at X=0 is marked in both.
+        assert_eq!(
+            macro_value(&drawing, "data-mark=\"reference-corner\"", 0, "data-y"),
+            edge,
+            "{name}\n{drawing}"
+        );
+        assert!(
+            drawing.contains("data-corner=\"back-left\""),
+            "{name}\n{drawing}"
+        );
+        // The drawing shows the program's hole where the program drills it.
+        assert_eq!(
+            macro_value(&drawing, "data-feature=\"drill\"", 0, "data-x"),
+            hole_x
+        );
+        assert_eq!(
+            macro_value(&drawing, "data-feature=\"drill\"", 0, "data-y"),
+            hole_y
+        );
+        edges.push(edge);
+    }
+    // A is laid underside up, so the back edge is at Y=0; B top up, at Y=400.
+    assert_eq!(edges, [0.0, 400.0]);
+}
+
 /// Machine X runs along the part's longest side even when the model draws
 /// that side along Y. JAF laid their 731×810 panels (P02/P03) with X=731; the
 /// operator chose to keep the longest side (#3079), so the program needs no

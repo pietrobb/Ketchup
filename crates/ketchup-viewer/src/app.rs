@@ -103,6 +103,19 @@ pub struct ViewerApp {
     unopened_session: Option<bool>,
     /// Back found nothing to close; the host sends the app to the background.
     leave: bool,
+    /// Notes of the picked component and dimensions on screen in the last
+    /// frame, for the web Viewer's status mark.
+    drawn: Drawn,
+}
+
+/// What the last frame showed of the author's annotations.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Drawn {
+    /// Notes in the information of the picked component.
+    pub notes: usize,
+    /// Dimensions drawn over the 3D image: the scene's and the picked
+    /// component's overall size, without those behind the camera.
+    pub dimensions: usize,
 }
 
 /// An open the host started and finishes later, as the download of a shared
@@ -143,6 +156,7 @@ impl ViewerApp {
             shown: 0,
             unopened_session: None,
             leave: false,
+            drawn: Drawn::default(),
         }
     }
 
@@ -479,6 +493,7 @@ impl ViewerApp {
     /// narrow phone screens) and the 3D view in the middle.
     pub fn show(&mut self, ctx: &egui::Context) {
         let narrow = ctx.screen_rect().width() < NARROW_WIDTH;
+        self.drawn = Drawn::default();
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.measure = None;
         }
@@ -629,6 +644,7 @@ impl ViewerApp {
         ui.label(egui::RichText::new(&occurrence.name).strong().size(18.0));
         for note in [&occurrence.note, &definition.note].into_iter().flatten() {
             ui.label(egui::RichText::new(note).size(16.0));
+            self.drawn.notes += 1;
         }
         if let Some(material) = occurrence
             .material
@@ -839,7 +855,7 @@ impl ViewerApp {
                 self.selected,
                 self.language,
             );
-            paint_dimensions(&ui.painter_at(rect), rect, camera, &placed);
+            self.drawn.dimensions = paint_dimensions(&ui.painter_at(rect), rect, camera, &placed);
         }
         if let Some(review) = &self.review {
             let arrows = review
@@ -961,6 +977,11 @@ impl ViewerApp {
         ])
     }
 
+    /// The notes and dimensions the last frame showed.
+    pub fn drawn(&self) -> Drawn {
+        self.drawn
+    }
+
     /// Unsaved comments, or a changed comment being written, would be lost by
     /// opening another package or comments file, or by closing.
     pub fn has_unsaved_comments(&self) -> bool {
@@ -1037,13 +1058,15 @@ fn paint_arrows(
 }
 
 /// Extension lines, the dimension line with arrows and the value label,
-/// drawn over the 3D image; points behind the camera are left out.
+/// drawn over the 3D image; points behind the camera are left out. Returns
+/// how many were drawn.
 fn paint_dimensions(
     painter: &egui::Painter,
     rect: egui::Rect,
     camera: &Camera,
     placed: &[dimensions::Placed],
-) {
+) -> usize {
+    let mut drawn = 0;
     let aspect = rect.width().max(1.0) / rect.height().max(1.0);
     let line = egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 214, 102));
     let screen = |point: [f64; 3]| {
@@ -1089,7 +1112,9 @@ fn paint_dimensions(
             galley,
             egui::Color32::WHITE,
         );
+        drawn += 1;
     }
+    drawn
 }
 
 /// A screen point as normalized device coordinates of the 3D view `rect`.

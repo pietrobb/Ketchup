@@ -11,6 +11,9 @@ param(
     # Marks the APK debuggable, so `adb shell run-as` can read the kept
     # session (check-android-viewer-robustness.ps1); never for customers.
     [switch]$Debuggable,
+    # Writes the controls the Viewer lays out for the step script
+    # (check-android-viewer-workflow.ps1); debug builds only, never for customers.
+    [switch]$UiProbe,
     # Installs the APK on the single connected device/emulator and starts it,
     # with this .ketchup-view as the opened model.
     [string]$InstallWithModel,
@@ -52,6 +55,7 @@ foreach ($abi in $Abi) {
     $cargoArgs = @("build", "--locked", "-p", "ketchup-viewer-android", "--target", $triple, "--manifest-path", (Join-Path $root "Cargo.toml"))
     if ($Release) { $cargoArgs += "--release" }
     if ($Benchmark) { $cargoArgs += @("--features", "benchmark") }
+    if ($UiProbe) { $cargoArgs += @("--features", "ui-probe") }
     & cargo @cargoArgs
     if ($LASTEXITCODE -ne 0) { throw "Rust build for $abi failed" }
     $libDir = New-Item (Join-Path $stage "lib\$abi") -ItemType Directory -Force

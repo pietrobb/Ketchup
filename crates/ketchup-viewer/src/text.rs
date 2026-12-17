@@ -15,6 +15,7 @@ use std::{collections::BTreeMap, sync::OnceLock};
 const LOCALES: &[(&str, &str)] = &[
     ("en-US", include_str!("../locales/en-US.ftl")),
     ("sk-SK", include_str!("../locales/sk-SK.ftl")),
+    ("hu-HU", include_str!("../locales/hu-HU.ftl")),
 ];
 
 type Catalog = BTreeMap<&'static str, &'static str>;
@@ -144,8 +145,12 @@ mod tests {
     #[test]
     fn tags_name_the_language_whatever_their_region_or_encoding() {
         let slovak = Language::from_tag("sk-SK");
+        let hungarian = Language::from_tag("hu-HU");
         assert_eq!(slovak.map(Language::tag), Some("sk-SK"));
         assert_eq!(Language::from_tag("SK_sk.UTF-8"), slovak);
+        assert_eq!(hungarian.map(Language::tag), Some("hu-HU"));
+        assert_eq!(Language::from_tag("HU_hu.UTF-8"), hungarian);
+        assert_eq!(hungarian.map(Language::name), Some("Magyar"));
         assert_eq!(Language::from_tag("en-GB"), Some(Language::ENGLISH));
         assert_eq!(Language::from_tag("xx-YY"), None);
         assert_eq!(Language::from_tag(""), None);
