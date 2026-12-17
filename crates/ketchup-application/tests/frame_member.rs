@@ -64,6 +64,27 @@ impl Mesh {
         self.hexahedron(std::array::from_fn(corner), inward);
     }
 
+    /// Adds a prism `length` long along x over a polygon in y–z wound counter-clockwise
+    /// seen from +x, its caps split into the given triangles of polygon corners.
+    fn prism(&mut self, polygon: &[[f64; 2]], cap: &[[usize; 3]], length: f64) {
+        let base = self.points.len();
+        let count = polygon.len();
+        for x in [0.0, length] {
+            self.points.extend(polygon.iter().map(|&[y, z]| [x, y, z]));
+        }
+        for &[a, b, c] in cap {
+            self.triangles.push([base + a, base + c, base + b]);
+            self.triangles
+                .push([base + count + a, base + count + b, base + count + c]);
+        }
+        for corner in 0..count {
+            let next = (corner + 1) % count;
+            let [a, b] = [base + corner, base + next];
+            self.triangles.push([a, b, b + count]);
+            self.triangles.push([a, b + count, a + count]);
+        }
+    }
+
     fn section(&self) -> Result<MemberSection, MemberSectionError> {
         member_section(&self.points, &self.triangles, PLANE)
     }
@@ -133,6 +154,45 @@ fn a_flat_bar_is_stiff_upright_and_soft_laid_flat() {
         "{}",
         flat.second_moment_mm4
     );
+}
+
+/// A T of an 80×10 flange on a 8×90 web, 100 high: A = 800 + 720 = 1520 mm², the centroid
+/// at z = (800·95 + 720·45)/1520 = 1355/19 mm, and by the parallel axis theorem
+/// I = 80·10³/12 + 800·(95 − 1355/19)² + 8·90³/12 + 720·(45 − 1355/19)² = 82 082 000/57 mm⁴.
+/// The ends sit on the centroid line, not on the middle of the height.
+#[test]
+fn a_tee_bends_about_its_centroid_and_ends_on_it() {
+    let mut tee = Mesh::new();
+    let polygon = [
+        [-4.0, 0.0],
+        [4.0, 0.0],
+        [4.0, 90.0],
+        [40.0, 90.0],
+        [40.0, 100.0],
+        [-40.0, 100.0],
+        [-40.0, 90.0],
+        [-4.0, 90.0],
+    ];
+    let cap = [
+        [0, 1, 2],
+        [0, 2, 7],
+        [6, 7, 5],
+        [7, 2, 4],
+        [7, 4, 5],
+        [2, 3, 4],
+    ];
+    tee.prism(&polygon, &cap, 1000.0);
+    let tee = section(&tee);
+    assert!(close(tee.area_mm2, 1520.0), "{}", tee.area_mm2);
+    assert!(
+        close(tee.second_moment_mm4, 82_082_000.0 / 57.0),
+        "{}",
+        tee.second_moment_mm4
+    );
+    assert!(close(tee.length_mm, 1000.0), "{}", tee.length_mm);
+    let centroid = 1355.0 / 19.0;
+    assert_point(tee.ends_mm[0], [0.0, 0.0, centroid]);
+    assert_point(tee.ends_mm[1], [1000.0, 0.0, centroid]);
 }
 
 /// The tube turned 30° in the plane and moved to (100, 0, 200): the same section, and its
