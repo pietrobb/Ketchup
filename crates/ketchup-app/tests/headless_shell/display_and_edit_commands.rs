@@ -126,7 +126,7 @@ fn ctrl_k_searches_commands_in_slovak_or_english_and_enter_runs_the_highlighted_
 }
 
 #[test]
-fn window_language_menu_switches_the_interface_to_slovak_and_back() {
+fn window_language_menu_switches_the_interface_to_supported_languages_and_back() {
     let mut shell = Shell::new();
     assert_eq!(
         shell.app().ui_language(),
@@ -136,7 +136,9 @@ fn window_language_menu_switches_the_interface_to_slovak_and_back() {
     let undo_steps = shell.app().undo_step_count();
     let english_file = LocaleCatalog::english().text("menu-file");
     let slovak_file = LocaleCatalog::slovak().text("menu-file");
+    let hungarian_file = LocaleCatalog::hungarian().text("menu-file");
     assert_ne!(english_file, slovak_file);
+    assert_ne!(english_file, hungarian_file);
     assert!(shell.has_visible_label(&english_file));
 
     for (name, language, visible, gone) in [
@@ -147,10 +149,16 @@ fn window_language_menu_switches_the_interface_to_slovak_and_back() {
             &english_file,
         ),
         (
+            "Magyar",
+            ketchup_app::language::UiLanguage::Hungarian,
+            &hungarian_file,
+            &slovak_file,
+        ),
+        (
             "English",
             ketchup_app::language::UiLanguage::English,
             &english_file,
-            &slovak_file,
+            &hungarian_file,
         ),
     ] {
         shell.open_menu("menu-window");

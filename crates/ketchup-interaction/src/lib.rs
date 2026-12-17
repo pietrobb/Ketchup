@@ -880,17 +880,32 @@ impl LocaleCatalog {
             .expect("the embedded English locale must be valid")
     }
 
-    #[must_use]
-    pub fn slovak() -> Self {
+    fn from_embedded(resource: &str, plurals: PluralRules) -> Self {
         let catalog = Self {
-            plurals: PluralRules::Slovak,
-            ..Self::parse(include_str!("../../../locales/sk-SK.ftl"))
-                .expect("the embedded Slovak locale must be valid")
+            plurals,
+            ..Self::parse(resource).expect("an embedded locale must be valid")
         };
         catalog
             .validate_complete_against(&Self::english())
-            .expect("the embedded Slovak locale must match the complete English key set");
+            .expect("an embedded locale must match the complete English key set");
         catalog
+    }
+
+    #[must_use]
+    pub fn slovak() -> Self {
+        Self::from_embedded(
+            include_str!("../../../locales/sk-SK.ftl"),
+            PluralRules::Slovak,
+        )
+    }
+
+    /// The complete Hungarian interface texts and their plural rules.
+    #[must_use]
+    pub fn hungarian() -> Self {
+        Self::from_embedded(
+            include_str!("../../../locales/hu-HU.ftl"),
+            PluralRules::Hungarian,
+        )
     }
 
     /// The prefixes of the keys a drawing sheet is titled with: a locale of
