@@ -24,6 +24,7 @@ viewer-package-foreign = This file is not a Kečup Viewer model, or it comes fro
 viewer-package-changed = The file was changed or damaged after it was exported.
 viewer-package-invalid = The model data in the file are not valid.
 viewer-package-ask = Ask the author to send the model again.
+viewer-comments-other-export = These comments were made on another version of the model; open them with that one.
 viewer-save-kept = Save earlier content as…
 viewer-view-iso = Iso
 viewer-view-front = Front

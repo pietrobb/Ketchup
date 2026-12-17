@@ -23,6 +23,7 @@ viewer-package-foreign = Tento súbor nie je model pre Kečup Viewer, alebo je z
 viewer-package-changed = Súbor bol po exporte zmenený alebo poškodený.
 viewer-package-invalid = Údaje modelu v súbore sú chybné.
 viewer-package-ask = Požiadaj autora, aby ti model poslal znova.
+viewer-comments-other-export = Tieto pripomienky patria k inej verzii modelu; otvor ich s ňou.
 viewer-save-kept = Uložiť skorší obsah ako…
 viewer-view-iso = Izo
 viewer-view-front = Spredu
