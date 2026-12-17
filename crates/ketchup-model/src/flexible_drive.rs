@@ -17,15 +17,13 @@ use crate::assembly_joint::{AssemblyJointId, AssemblyKinematicSolution, Assembly
 use crate::document::Snapshot;
 use crate::mechanical_coupling::{AssemblyMotionCouplingId, AssemblyTransmissionKind};
 use crate::mechanism_catalogue::RollerChain;
-use crate::tolerance::MAX_COORDINATE_MM;
+use crate::tolerance::{MAX_COORDINATE_MM, ROUNDING};
 use ketchup_geometry::linalg::{cross, length, normalize, sub};
 use std::f64::consts::PI;
 use std::fmt;
 
 const MAX_LINKS: u32 = 1_000_000;
 const MAX_TENSION_N: f64 = 1.0e9;
-/// A loop this much shorter than the wheels need is taut, not too short: rounding.
-const LENGTH_TOLERANCE_MM: f64 = 1.0e-6;
 /// The largest angle between the two shafts a chain or belt catalogue allows, a quarter of
 /// a degree: beyond it the loop runs off the wheels and a centre distance means nothing.
 const MAX_SHAFT_ANGLE_DEGREES: f64 = 0.25;
@@ -197,7 +195,9 @@ impl FlexibleDrive {
         } else {
             0.0
         };
-        let verdict = if excess_length_mm < -LENGTH_TOLERANCE_MM {
+        // A loop shorter than the wheels need only by rounding is taut, not too short.
+        let rounding_mm = ROUNDING * available_length_mm.max(required_length_mm).max(1.0);
+        let verdict = if excess_length_mm < -rounding_mm {
             FlexibleDriveVerdict::TooShort
         } else if sag_mm > self.allowed_sag_mm {
             FlexibleDriveVerdict::TooSlack
