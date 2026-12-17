@@ -2528,6 +2528,9 @@ struct VertexOutput {
     @location(2) @interpolate(flat) color: vec4<f32>,
     @location(3) world_position: vec3<f32>,
     @location(4) picture: vec4<f32>,
+    // 1 where a face color (draft analysis) paints the triangle: it shows unlit,
+    // exactly as its legend names it.
+    @location(5) @interpolate(flat) unlit: f32,
 };
 
 @vertex
@@ -2540,6 +2543,7 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     let normal = (model * vec4<f32>(input.normal, 0.0)).xyz;
     output.world_normal = select(vec3<f32>(0.0), normalize(normal), dot(normal, normal) > 0.0);
     output.color = select(input.color, input.face_color, input.face_color.a > 0.0);
+    output.unlit = select(0.0, 1.0, input.face_color.a > 0.0);
     output.view_depth = dot(camera.view_depth, world_position);
     output.world_position = world_position.xyz;
     output.picture = input.picture;
@@ -2628,7 +2632,7 @@ fn fs_main(input: VertexOutput, @builtin(front_facing) front_facing: bool) -> @l
     let named = dot(input.world_normal, input.world_normal) > 0.0;
     let normal = normalize(select(facing, input.world_normal, named));
     let diffuse = 0.4 + 0.6 * max(dot(normal, light_direction), 0.0);
-    let own_color = part_color(input.color) * diffuse;
+    let own_color = part_color(input.color) * mix(diffuse, 1.0, input.unlit);
     let texel = textureSampleLevel(picture, picture_sampler, input.picture.xy, 0.0).rgb;
     let face_color = mix(own_color, texel * diffuse, input.picture.z);
     return vec4<f32>(face_color, 1.0);
