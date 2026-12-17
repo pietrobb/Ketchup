@@ -91,6 +91,9 @@ jobs:
       - name: Tests of the large house are ignored in every step
         if: ${{ !cancelled() }}
         run: python scripts/check_large_house_tests.py
+      - name: The V9 verification table names only tests that exist
+        if: ${{ !cancelled() }}
+        run: python scripts/check_viewer_verification.py
       - name: BTLx schemas from the cache
         if: ${{ !cancelled() }}
         id: btlx
