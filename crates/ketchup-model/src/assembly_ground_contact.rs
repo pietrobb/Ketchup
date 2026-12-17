@@ -141,7 +141,7 @@ pub struct AssemblyGroundContact {
     pub(crate) contact: AssemblyContactPoint,
     /// The wheel's radius; 0 for a foot or a brush touching at its point.
     pub(crate) radius_mm: f64,
-    /// How much force one millimetre of squeeze into the surface takes: a tyre, a
+    /// How much force one millimetre of compression into the surface takes: a tyre, a
     /// rubber foot, a bristle pack.
     pub(crate) radial_stiffness_n_per_mm: f64,
     pub(crate) friction_coefficient: f64,
@@ -215,7 +215,7 @@ impl AssemblyGroundContact {
     }
 
     /// How far the wheel, centred at `centre_mm`, reaches into `plane`, measured square
-    /// to it: positive squeezes the tyre, negative is the air gap. Both in the same
+    /// to it: positive compresses the tyre, negative is the air gap. Both in the same
     /// coordinates; `None` for a non-finite centre.
     #[must_use]
     pub fn penetration_mm(&self, centre_mm: [f64; 3], plane: ContactPlane) -> Option<f64> {
@@ -223,7 +223,7 @@ impl AssemblyGroundContact {
         height.is_finite().then_some(self.radius_mm - height)
     }
 
-    /// The force pressing the contact at a squeeze: the stiffness times the squeeze,
+    /// The force pressing the contact at a compression: the stiffness times the compression,
     /// and nothing in an air gap, since the surface cannot pull.
     #[must_use]
     pub fn normal_force_n(&self, penetration_mm: f64) -> f64 {
