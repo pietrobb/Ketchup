@@ -5,8 +5,7 @@
 use super::*;
 
 /// What the barcode label of a program whose part is laid the other face up says.
-pub(super) const WOODWOP_UNDERSIDE_UP_NOTE: &str =
-    "turned over: lay the part underside (as drawn) up";
+pub(super) use ketchup_model::turn_over::UNDERSIDE_UP_NOTE as WOODWOP_UNDERSIDE_UP_NOTE;
 
 /// The production code naming the HOMAG program of the piece at
 /// `instance_path` with its barcode label, or a refusal naming its part
