@@ -12,9 +12,9 @@ use super::{Anchor, Builder, MechanismRejection, MechanismRequest};
 use crate::frame_member::MemberSection;
 use crate::validation_rules::{ValidationRules, occurrence_materials};
 use ketchup_analysis::mechanism::{PlanarLoad, PlanarMember, PlanarPoint};
-use ketchup_geometry::linalg::Vec3;
+use ketchup_geometry::linalg::{Vec3, dot2, sub2};
 use ketchup_model::assembly_ground_contact::AssemblyContactSurface;
-use ketchup_model::document::{InstancePath, Snapshot};
+use ketchup_model::document::{ClassificationError, InstancePath, Snapshot};
 use std::fmt;
 
 /// A part that bends as a member of a frame instead of moving as a rigid body.
@@ -32,7 +32,7 @@ pub struct FrameMember {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MemberModulusError {
     /// The material classification of the document cannot be read.
-    Classification(String),
+    Classification(ClassificationError),
     /// The part declares no material; a member's stiffness is not assumed.
     NoMaterial,
     /// The rules give no elastic modulus for the part's material.
@@ -55,7 +55,14 @@ impl fmt::Display for MemberModulusError {
     }
 }
 
-impl std::error::Error for MemberModulusError {}
+impl std::error::Error for MemberModulusError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Classification(error) => Some(error),
+            Self::NoMaterial | Self::NoModulus { .. } => None,
+        }
+    }
+}
 
 /// The elastic modulus of the material `part` declares, N/mm². Unlike the self-weight
 /// check, no default material is taken: a member's stiffness decides its bending.
@@ -67,8 +74,7 @@ pub fn member_modulus(
     rules: &ValidationRules,
     part: &InstancePath,
 ) -> Result<f64, MemberModulusError> {
-    let materials = occurrence_materials(snapshot)
-        .map_err(|error| MemberModulusError::Classification(error.to_string()))?;
+    let materials = occurrence_materials(snapshot).map_err(MemberModulusError::Classification)?;
     let material = materials
         .get(&part.root_occurrence())
         .ok_or(MemberModulusError::NoMaterial)?;
@@ -138,11 +144,10 @@ pub(super) fn reject_held_by_members(
 /// The shares of a load at `at_mm` that the member's ends carry: the lever rule along
 /// the member, a load beyond an end carried by that end alone.
 fn end_shares(ends: [[f64; 2]; 2], at_mm: [f64; 2]) -> [f64; 2] {
-    let chord = [ends[1][0] - ends[0][0], ends[1][1] - ends[0][1]];
-    let offset = [at_mm[0] - ends[0][0], at_mm[1] - ends[0][1]];
-    let length_squared = chord[0] * chord[0] + chord[1] * chord[1];
+    let chord = sub2(ends[1], ends[0]);
+    let length_squared = dot2(chord, chord);
     let second = if length_squared > 0.0 {
-        ((offset[0] * chord[0] + offset[1] * chord[1]) / length_squared).clamp(0.0, 1.0)
+        (dot2(sub2(at_mm, ends[0]), chord) / length_squared).clamp(0.0, 1.0)
     } else {
         0.5
     };
