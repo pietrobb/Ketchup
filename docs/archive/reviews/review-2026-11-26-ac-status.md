@@ -51,7 +51,7 @@ riadok prvý), každý s testom, ktorý bez opravy padne:
 
 | Bod | Stav | PR | Čo |
 |---|---|---|---|
-| 1. Argumenty MCP podľa schémy | čiastočne | #301 | `source_folder` od klienta sa odmieta a priečinok prechádza kontrolou lokálnej cesty. Všeobecné odmietanie argumentov mimo schémy každého nástroja ostáva otvorené; oprava P3 riadku 4 (#344) ho neriešila a v 0.5.0 nie je. |
+| 1. Argumenty MCP podľa schémy | čiastočne | #301 | `source_folder` od klienta sa odmieta a priečinok prechádza kontrolou lokálnej cesty. Všeobecné odmietanie argumentov mimo schémy každého nástroja ostáva otvorené; oprava P3 riadku 4 (#344) ho neriešila a v 0.5.0 nie je. Všeobecná oprava je v #468, ktorý čaká na schválenie operátorom. |
 | 2. Práva od začiatku | opravené | #300, #316 | Súbor s obsahom dokumentu vzniká len pre vlastníka a rozširuje sa po zápise. |
 | 3. Neznáma vzdialenosť nie je dôkaz | opravené | #305, #314 | Spoj bez vzdialenosti sa meria medzerou obalov; nedokončená kontrola je `pending`, nie `ok`. |
-| 4. PDM ako služba vo workeri | čiastočne | #305, #318 | Katalóg je tolerantný k cudzím súborom a FIFO okno nezamrazí; presun PDM z vlákna okna do workera ostáva otvorený; oprava P3 riadku 6 (#346) riešila kontroly na pozadí, nie PDM, a v 0.5.0 nie je. |
+| 4. PDM ako služba vo workeri | opravené | #305, #318, #491 | Katalóg je tolerantný k cudzím súborom a FIFO okno nezamrazí. Vytvorenie, otvorenie a porovnanie vydania aj zoznam repozitára bežia vo workeri; okno ostáva použiteľné a ponúka Zrušiť. Zrušenie sa kontroluje medzi súbormi a po 1 MiB; vydanie sa zapíše pod dočasnými menami a premenuje až po poslednej kontrole (index naposledy), takže po zrušení nezostane polovičné vydanie. Testy: headless UI test zrušenia a test, ktorý zruší vydanie pri každej kontrole. |
