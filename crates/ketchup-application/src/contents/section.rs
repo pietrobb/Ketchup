@@ -8,6 +8,37 @@
 
 use ketchup_geometry::linalg::{cross, cross2, dot, dot2, sub, sub2};
 use std::collections::HashMap;
+use std::fmt;
+
+/// Why a section has no closed outlines.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SectionError {
+    pub level_mm: f64,
+    pub fault: SectionFault,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SectionFault {
+    /// More than two walls meet in one point.
+    WallsMeet,
+    /// A wall outline does not close.
+    OutlineOpen,
+    /// Two wall outlines run into each other.
+    OutlinesCross,
+}
+
+impl fmt::Display for SectionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let what = match self.fault {
+            SectionFault::WallsMeet => "more than two walls meet in one point",
+            SectionFault::OutlineOpen => "a wall outline does not close",
+            SectionFault::OutlinesCross => "two wall outlines run into each other",
+        };
+        write!(f, "at height {:.1} mm {what}", self.level_mm)
+    }
+}
+
+impl std::error::Error for SectionError {}
 
 /// A closed triangulated surface in the up frame, wound outward.
 pub(super) struct Surface {
@@ -86,7 +117,7 @@ impl Surface {
     }
 
     /// The hollows at height `level`, or why the section has no closed outlines.
-    pub(super) fn hollow(&self, level: f64) -> Result<Hollow, String> {
+    pub(super) fn hollow(&self, level: f64) -> Result<Hollow, SectionError> {
         let outlines = self.outlines(level)?;
         let mut hollow = Hollow::default();
         for (index, outline) in outlines.iter().enumerate() {
@@ -110,7 +141,11 @@ impl Surface {
     }
 
     /// The closed outlines of the section, material on their left.
-    fn outlines(&self, level: f64) -> Result<Vec<Outline>, String> {
+    fn outlines(&self, level: f64) -> Result<Vec<Outline>, SectionError> {
+        let fault = |fault| SectionError {
+            level_mm: level,
+            fault,
+        };
         let mut segments = Vec::new();
         for &[a, b, c] in &self.triangles {
             let corners = [self.points[a], self.points[b], self.points[c]];
@@ -137,9 +172,7 @@ impl Surface {
         let mut starting: HashMap<(u64, u64), usize> = HashMap::with_capacity(segments.len());
         for (index, segment) in segments.iter().enumerate() {
             if starting.insert(key(segment[0]), index).is_some() {
-                return Err(format!(
-                    "at height {level:.1} mm more than two walls meet in one point"
-                ));
+                return Err(fault(SectionFault::WallsMeet));
             }
         }
         let mut used = vec![false; segments.len()];
@@ -153,14 +186,12 @@ impl Surface {
             while !used[current] {
                 used[current] = true;
                 points.push(segments[current][0]);
-                current = *starting.get(&key(segments[current][1])).ok_or_else(|| {
-                    format!("at height {level:.1} mm a wall outline does not close")
-                })?;
+                current = *starting
+                    .get(&key(segments[current][1]))
+                    .ok_or(fault(SectionFault::OutlineOpen))?;
             }
             if current != first {
-                return Err(format!(
-                    "at height {level:.1} mm two wall outlines run into each other"
-                ));
+                return Err(fault(SectionFault::OutlinesCross));
             }
             outlines.push(outline(points));
         }
