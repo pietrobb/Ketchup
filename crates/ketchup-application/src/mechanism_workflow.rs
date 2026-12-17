@@ -133,11 +133,16 @@ pub enum MechanismRejection {
         item: String,
         member: InstancePath,
     },
-    /// A frame member's end held by another member: members meeting at a node are not
-    /// read yet.
-    MemberEndOnMember {
+    /// A frame member's end said to be held by another member lies away from it.
+    MemberEndOffMember {
         member: InstancePath,
         held_by: InstancePath,
+        distance_mm: f64,
+    },
+    /// Members meet where two different parts hold them, which would join those parts.
+    MembersMeetOnTwoParts {
+        first: InstancePath,
+        second: InstancePath,
     },
     /// The built model is not valid for the solver.
     Solver(MechanismInputError),
@@ -229,12 +234,24 @@ impl fmt::Display for MechanismRejection {
                  attach it to a part that holds one of them",
                 member.root_occurrence().0
             ),
-            Self::MemberEndOnMember { member, held_by } => write!(
+            Self::MemberEndOffMember {
+                member,
+                held_by,
+                distance_mm,
+            } => write!(
                 f,
-                "frame member {} ends on frame member {}: members meeting at a node are \
-                 not read yet",
+                "frame member {} ends {distance_mm:.0} mm away from frame member {}, which \
+                 is said to hold it: a member is held by its ends where they meet; move the \
+                 end onto it or name the part that holds it",
                 member.root_occurrence().0,
                 held_by.root_occurrence().0
+            ),
+            Self::MembersMeetOnTwoParts { first, second } => write!(
+                f,
+                "frame members meet at a point held by both occurrence {} and occurrence {}: \
+                 one part holds a joint of members; name the same part at each end there",
+                first.root_occurrence().0,
+                second.root_occurrence().0
             ),
             Self::Solver(error) => write!(f, "{error}"),
         }
@@ -301,6 +318,7 @@ pub fn planar_mechanism_from_document(
         plane,
         bodies: &bodies,
         rejections,
+        frame: members::FrameLayout::default(),
         model: DocumentMechanism {
             mechanism: PlanarMechanism {
                 bodies: bodies.planar(snapshot, plane, request),
@@ -627,6 +645,7 @@ struct Builder<'a> {
     plane: Plane,
     bodies: &'a Bodies,
     rejections: Vec<MechanismRejection>,
+    frame: members::FrameLayout,
     model: DocumentMechanism,
 }
 
