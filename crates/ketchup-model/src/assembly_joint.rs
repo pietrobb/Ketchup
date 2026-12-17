@@ -2,6 +2,7 @@ use crate::document::{
     CanonicalCommand, CanonicalError, CommandBatch, DocumentStore, InstancePath, OccurrenceId,
     Proposal, ProposalPrepareError, Snapshot, Transform,
 };
+use crate::joint_resistance::JointResistance;
 use crate::mechanical_coupling::{AssemblyMotionCoupling, AssemblyMotionCouplingId};
 use crate::tolerance::{MAX_COORDINATE_MM, ROUNDING};
 use ketchup_geometry::prismatic::{Aabb, PrismaticError};
@@ -354,6 +355,9 @@ pub struct AssemblyJoint {
     pub(crate) parent_instance_path: InstancePath,
     pub(crate) child_instance_path: InstancePath,
     pub(crate) kind: AssemblyJointKind,
+    /// The load it takes to move the joint (mechanism check A4, format 134).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) resistance: Option<JointResistance>,
 }
 
 impl AssemblyJoint {
@@ -385,7 +389,20 @@ impl AssemblyJoint {
             parent_instance_path,
             child_instance_path,
             kind,
+            resistance: None,
         }
+    }
+
+    /// The same joint with the load it takes to move it.
+    #[must_use]
+    pub fn with_resistance(mut self, resistance: JointResistance) -> Self {
+        self.resistance = Some(resistance);
+        self
+    }
+
+    #[must_use]
+    pub const fn resistance(&self) -> Option<&JointResistance> {
+        self.resistance.as_ref()
     }
 
     #[must_use]
@@ -431,6 +448,7 @@ impl AssemblyJoint {
             && self.child_instance_path.root_occurrence().0 != 0
             && self.parent_instance_path != self.child_instance_path
             && self.kind.is_valid()
+            && (self.resistance.as_ref()).is_none_or(|value| value.is_valid_for(self.kind))
     }
 }
 

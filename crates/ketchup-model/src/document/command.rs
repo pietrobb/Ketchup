@@ -403,6 +403,11 @@ pub enum CanonicalCommand {
         id: AssemblyJointId,
         limits: Option<AssemblyJointLimits>,
     },
+    /// The load it takes to move the joint (mechanism check A4); `None` removes it.
+    SetAssemblyJointResistance {
+        id: AssemblyJointId,
+        resistance: Option<crate::joint_resistance::JointResistance>,
+    },
     DeleteAssemblyJoint {
         id: AssemblyJointId,
     },

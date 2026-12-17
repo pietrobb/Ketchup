@@ -1884,13 +1884,12 @@ fn read_assembly_joint(
         },
         _ => return Err(PersistenceError::Legacy(LegacyError::InvalidAssemblyJoint)),
     };
-    Ok(AssemblyJoint {
-        schema,
+    Ok(AssemblyJoint::new_at_paths(
         id,
         parent_instance_path,
         child_instance_path,
         kind,
-    })
+    ))
 }
 
 fn read_assembly_joint_axis(

@@ -1812,6 +1812,40 @@ impl DigestV3 {
         self.instance_path(joint.parent_instance_path());
         self.instance_path(joint.child_instance_path());
         self.assembly_joint_kind(joint.kind());
+        if let Some(resistance) = joint.resistance() {
+            self.joint_resistance(resistance);
+        }
+    }
+
+    /// Only a joint with a resistance hashes one, so older joints keep their digest.
+    fn joint_resistance(&mut self, resistance: &crate::joint_resistance::JointResistance) {
+        use crate::joint_resistance::JointResistance;
+
+        self.bytes(b"joint-resistance.v1");
+        match resistance {
+            JointResistance::Constant { load } => {
+                self.byte(1);
+                self.u64(load.to_bits());
+            }
+            JointResistance::PerUnitSpeed {
+                load_per_unit_speed,
+            } => {
+                self.byte(2);
+                self.u64(load_per_unit_speed.to_bits());
+            }
+            JointResistance::Library {
+                reference,
+                source,
+                load_per_metre,
+                length_mm,
+            } => {
+                self.byte(3);
+                self.bytes(reference.as_bytes());
+                self.bytes(source.as_bytes());
+                self.u64(load_per_metre.to_bits());
+                self.u64(length_mm.to_bits());
+            }
+        }
     }
 
     fn assembly_joint_kind(&mut self, kind: AssemblyJointKind) {

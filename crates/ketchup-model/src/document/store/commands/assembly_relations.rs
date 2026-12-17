@@ -130,6 +130,11 @@ pub(super) fn apply(
                 .assembly_joints
                 .get(id)
                 .ok_or(CanonicalError::AssemblyJointNotFound(*id))?;
+            // A resistance in N·m must not be read as N, or the other way round.
+            let motion = crate::joint_resistance::JointMotion::of;
+            if existing.resistance().is_some() && motion(existing.kind()) != motion(*kind) {
+                return Err(CanonicalError::InvalidAssemblyJoint(*id));
+            }
             let replacement = AssemblyJoint {
                 kind: *kind,
                 ..existing.as_ref().clone()
@@ -170,6 +175,21 @@ pub(super) fn apply(
                 .ok_or(CanonicalError::InvalidAssemblyJoint(*id))?;
             let replacement = AssemblyJoint {
                 kind,
+                ..existing.as_ref().clone()
+            };
+            validate_assembly_joint(&edit.product, &replacement)?;
+            edit.product
+                .assembly_joints
+                .insert(*id, Arc::new(replacement));
+        }
+        CanonicalCommand::SetAssemblyJointResistance { id, resistance } => {
+            let existing = edit
+                .product
+                .assembly_joints
+                .get(id)
+                .ok_or(CanonicalError::AssemblyJointNotFound(*id))?;
+            let replacement = AssemblyJoint {
+                resistance: resistance.clone(),
                 ..existing.as_ref().clone()
             };
             validate_assembly_joint(&edit.product, &replacement)?;

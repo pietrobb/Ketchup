@@ -30,6 +30,7 @@ mod generic_sketch_pocket;
 mod human_confirmation;
 mod import_contract;
 mod joint_format_migration;
+mod joint_resistances;
 mod large_document_history;
 mod legacy_migration;
 mod mechanical_contract;
