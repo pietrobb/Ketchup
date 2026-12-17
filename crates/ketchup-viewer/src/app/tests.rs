@@ -851,6 +851,70 @@ fn system_opened_comments_file_finds_its_own_package_in_the_folder() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
+/// V9p (macOS Viewer.app, `open -a`): comments written on an earlier export,
+/// handed over while the export the author changed since is open and without
+/// their package beside them, are refused as another export's, as the phones
+/// refuse them, not as comments whose package is in another folder.
+#[test]
+fn system_opened_comments_of_an_earlier_export_say_so_on_the_changed_one() {
+    let directory =
+        std::env::temp_dir().join(format!("ketchup-viewer-earlier-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let original = scene_package();
+    let mut changed = scene_package();
+    changed.manifest.definitions[0].note = Some("re-exported".into());
+    changed.manifest.source.revision += 1;
+    let mut comments = ketchup_view_format::Comments::new(&original).unwrap();
+    comments.comments.push(ketchup_view_format::Comment {
+        id: 1,
+        author: None,
+        text: "Raise the shelf".into(),
+        view: CommentView {
+            camera: original.manifest.scenes[0].camera.clone(),
+            hidden: vec![],
+            style: DisplayStyle::Shaded,
+            section: None,
+            scene: None,
+            shown: None,
+        },
+        selected: None,
+        arrows: vec![],
+    });
+    let returned = directory.join("earlier.ketchup-comments");
+    comments
+        .write(std::fs::File::create(&returned).unwrap(), &original)
+        .unwrap();
+    let mut bytes = Vec::new();
+    changed.write(&mut bytes).unwrap();
+    let mut app = ViewerApp::new(None).with_language(Language::ENGLISH);
+    app.open(bytes.as_slice()).unwrap();
+
+    let error = app.open_path(&returned).unwrap_err();
+    assert_eq!(
+        (error.code(), error.target_name()),
+        ("viewer.package.invalid", "comments.export"),
+        "{error}"
+    );
+    assert_eq!(app.model.as_ref().unwrap().package(), &changed);
+    assert!(
+        app.review
+            .as_ref()
+            .is_none_or(|review| review.comments.comments.is_empty())
+    );
+
+    // Comments of another model altogether still ask for their package.
+    let mut stranger = scene_package();
+    stranger.manifest.source.document_id += 1;
+    let mut bytes = Vec::new();
+    stranger.write(&mut bytes).unwrap();
+    app.open(bytes.as_slice()).unwrap();
+    assert_eq!(
+        app.open_path(&returned).unwrap_err().code(),
+        "viewer.comments.package"
+    );
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
 #[test]
 fn only_a_sharing_host_offers_sending_comments_to_the_author() {
     let mut bytes = Vec::new();

@@ -2718,6 +2718,7 @@ dependencies = [
  "sys-locale",
  "tempfile",
  "wgpu",
+ "winit",
 ]
 
 [[package]]
