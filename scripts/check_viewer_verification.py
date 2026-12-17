@@ -8,7 +8,7 @@ the table claiming proof that no longer runs. This check fails on:
 - a quoted `path::name` whose file defines no `fn`, `func` or `def` of that name,
 - an evidence key (E1, E2, …) used in the table but not listed, or listed but unused,
 - a listed key that names no file,
-- a table cell with neither a key, a PR, CHÝBA nor ZABLOKOVANÉ.
+- a table cell with neither a key, a PR, MISSING nor BLOCKED.
 """
 
 import re
@@ -22,7 +22,7 @@ DOC = ROOT / "docs" / "viewer" / "v9-verification.md"
 REFERENCE = re.compile(r"`([\w.\-]+(?:/[\w.\-]+)+\.[\w\-]+)(?:::(\w+))?`")
 KEY = re.compile(r"\bE(\d+)\b")
 LISTED = re.compile(r"^- \*\*E(\d+)\*\* — (.*?)(?=^- \*\*E|^#|\Z)", re.M | re.S)
-CELL_OK = re.compile(r"\bE\d+\b|PR #\d+|CHÝBA|ZABLOKOVANÉ")
+CELL_OK = re.compile(r"\bE\d+\b|PR #\d+|MISSING|BLOCKED")
 
 
 def defines(path, name):
@@ -58,7 +58,7 @@ def problems(text):
             found.append(f"row {platform} has {len(cells)} cells, the header {width}")
         for cell in cells:
             if not CELL_OK.search(cell):
-                found.append(f"row {platform}: cell {cell!r} names no evidence, CHÝBA nor ZABLOKOVANÉ")
+                found.append(f"row {platform}: cell {cell!r} names no evidence, MISSING nor BLOCKED")
             used.update(KEY.findall(cell))
     if not used:
         found.append("the table uses no evidence key")

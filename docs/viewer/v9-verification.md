@@ -7,8 +7,8 @@ author sees the customer's view. State of `main` at `1a3ffad2`
 (2026-12-17).
 
 A cell names the evidence by its key (E1, E2, …), listed below the table.
-**CHÝBA** means nothing in the repository proves the step on that platform
-yet; **ZABLOKOVANÉ** means it waits for the operator (device, account or
+**MISSING** means nothing in the repository proves the step on that platform
+yet; **BLOCKED** means it waits for the operator (device, account or
 signing). "PR #n (open)" is evidence that waits for its CI before it reaches
 `main`; "PR #n (merged abc12345)" is on `main` in that merge commit.
 
@@ -23,8 +23,8 @@ renamed or removed.
 | Android emulator | E13 | PR #488 (open) | PR #488 (open) | PR #488 (open) | E14; by a script PR #488 (open) | E11; from a script's file PR #488 (open) | E15 | E15 | E16 (all three) |
 | macOS Viewer.app | E17 | shared Viewer on Metal, no window PR #490 (open) | shared Viewer on Metal, no window PR #490 (open) | shared Viewer on Metal, no window PR #490 (open) | PR #484 (merged 73647ea2) | PR #484 (merged 73647ea2) | PR #481 (merged 3b8f16b7) | PR #481 (merged 3b8f16b7) | E18 (all three); p95 PR #483 (open) |
 | iPhone simulator | E19 | PR #489 (open) | PR #489 (open) | PR #489 (open) | E20 without an arrow; with an arrow PR #489 (open) | PR #484 (merged 73647ea2) | E21 | E21 | PR #480 (merged 21f97d4d) |
-| Real Android phone | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ |
-| Real iPhone (#3102) | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ |
+| Real Android phone | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED |
+| Real iPhone (#3102) | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED |
 
 ## Evidence
 
