@@ -2,6 +2,7 @@
 //! module here, so the crate links one test executable instead of one per file.
 
 mod application_planner_parity;
+mod assembly_springs_panel;
 mod assembly_ui;
 mod body_ui;
 mod cad_programs;
