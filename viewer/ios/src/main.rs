@@ -173,7 +173,10 @@ fn run_benchmark(
         "Ketchup Viewer {} on {gpu}\n{measured}",
         env!("CARGO_PKG_VERSION")
     );
-    if let Err(error) = std::fs::write(benchmark::report_path(request), &report) {
+    // Through ketchup-user-files like the Viewer's other files: no link is followed.
+    let written = ketchup_user_files::side_file(&benchmark::report_path(request), true)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, report.as_bytes()));
+    if let Err(error) = written {
         dropped::log(format_args!("Writing the benchmark report failed: {error}"));
     }
     if let Err(error) = std::fs::remove_file(request) {
