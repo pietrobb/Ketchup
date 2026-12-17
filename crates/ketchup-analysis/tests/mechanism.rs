@@ -391,6 +391,71 @@ fn a_solve_that_runs_out_of_iterations_is_unknown_never_settled() {
     assert_eq!(solution.steps.len(), 1, "only the unloaded state settles");
 }
 
+/// A contact that touches the plate in its drawn pose, on a ground surface through that point.
+fn touching(name: &str, at_mm: [f64; 2], normal: [f64; 2], friction: f64) -> PlanarContact {
+    PlanarContact {
+        name: name.to_owned(),
+        point: on(0, at_mm),
+        surface: ground(at_mm),
+        normal,
+        friction_coefficient: friction,
+    }
+}
+
+/// A 200 mm plate on three long springs, under a lid at the middle of its top edge and
+/// against a stop at its bottom-left corner, both with friction 1, pushed to the right at
+/// the middle of its right edge. Under the full push the stop's active set keeps flipping
+/// within the step: whatever state it is given, the settled pose asks for another.
+fn plate_under_a_lid() -> PlanarMechanism {
+    let mut model = empty(vec![body("plate", [0.0, 0.0])]);
+    model.springs = vec![
+        spring(
+            "guide",
+            [ground([-1000.0, 0.0]), on(0, [0.0, 0.0])],
+            1000.0,
+            1000.0,
+        ),
+        spring(
+            "left",
+            [ground([-100.0, -1000.0]), on(0, [-100.0, 0.0])],
+            10000.0,
+            1000.0,
+        ),
+        spring(
+            "right",
+            [ground([100.0, -1000.0]), on(0, [100.0, 0.0])],
+            10000.0,
+            1000.0,
+        ),
+    ];
+    model.contacts = vec![
+        touching("lid", [0.0, 100.0], [0.0, -1.0], 1.0),
+        touching("stop", [-100.0, -100.0], [-1.0, 0.0], 1.0),
+    ];
+    model.ramped_loads = vec![force(0, [100.0, 0.0], [100.0, 0.0])];
+    model
+}
+
+#[test]
+fn contacts_that_keep_switching_are_unknown_and_named_never_settled() {
+    let settings = SolveSettings {
+        load_steps: 1,
+        ..SolveSettings::default()
+    };
+    let solution = match solve_planar_mechanism(&plate_under_a_lid(), &settings) {
+        Ok(solution) => solution,
+        Err(error) => panic!("the model is valid: {error}"),
+    };
+    let Outcome::Unknown(unknown) = &solution.outcome else {
+        panic!("the stop keeps switching: {:?}", solution.outcome);
+    };
+    close(unknown.load_fraction, 1.0, 1e-9);
+    assert_eq!(unknown.switching, ["stop"]);
+    assert!(unknown.iterations > 0);
+    assert!(unknown.residual_n.is_finite());
+    assert_eq!(solution.steps.len(), 1, "only the unloaded state settles");
+}
+
 #[test]
 fn every_input_problem_is_listed_at_once() {
     let mut model = empty(vec![body("beam", [0.0, 0.0])]);
