@@ -268,5 +268,17 @@ impl Entry for BulkMaterial {
                 || format!("a wall friction coefficient of {friction:?} is 1.5 or more"),
             )
         })
+        .or_else(|| {
+            let ratio = self.lateral_pressure_ratio;
+            unless(ratio.mean > 0.0 && ratio.upper() < 1.0, || {
+                format!("its lateral pressure ratio {ratio:?} is not between 0 and 1")
+            })
+        })
+        .or_else(|| {
+            unless(
+                self.wall_friction_factor >= 1.0 && self.lateral_pressure_ratio.factor >= 1.0,
+                || "a conversion factor is below 1".to_owned(),
+            )
+        })
     }
 }

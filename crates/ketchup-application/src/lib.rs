@@ -7,6 +7,7 @@ pub mod cam_workflow;
 mod cancel_ratchet_tests;
 mod collision;
 mod contact_joints;
+pub mod contents;
 mod creation;
 pub mod diagnostics;
 pub mod draft_analysis;

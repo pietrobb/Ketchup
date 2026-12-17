@@ -44,6 +44,8 @@ use std::{
 };
 #[path = "cancel_ratchet_tests.rs"]
 mod cancel_ratchet;
+#[path = "contents_tests.rs"]
+mod contents;
 #[path = "draft_analysis_tests.rs"]
 mod draft_analysis;
 #[path = "draft_faces_tests.rs"]
@@ -64,8 +66,6 @@ mod drill_holes;
 mod dwg_import;
 #[path = "exchange_export_tests.rs"]
 mod exchange_export;
-#[path = "gravity_loads_tests.rs"]
-mod self_weight;
 #[path = "presentation_tests.rs"]
 pub(super) mod presentation;
 #[path = "product_integration_tests.rs"]
@@ -82,6 +82,8 @@ mod project_drawings_job;
 mod raster_underlay;
 #[path = "room_areas_tests.rs"]
 mod room_areas;
+#[path = "gravity_loads_tests.rs"]
+mod self_weight;
 #[path = "sheet_annotations_tests.rs"]
 mod sheet_annotations;
 #[path = "skp_import_tests.rs"]

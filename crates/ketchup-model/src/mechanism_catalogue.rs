@@ -159,6 +159,27 @@ pub struct WallFriction {
     pub d3: f64,
 }
 
+/// A mean value and the conversion factor a of EN 1991-4 Table E.1: the upper
+/// characteristic value is mean × a, the lower mean / a.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FactoredValue {
+    pub mean: f64,
+    pub factor: f64,
+}
+
+impl FactoredValue {
+    #[must_use]
+    pub fn upper(self) -> f64 {
+        self.mean * self.factor
+    }
+
+    #[must_use]
+    pub fn lower(self) -> f64 {
+        self.mean / self.factor
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BulkMaterial {
@@ -166,7 +187,12 @@ pub struct BulkMaterial {
     pub source: SourceRef,
     pub unit_weight_kn_per_m3: UnitWeightRange,
     pub angle_of_repose_deg: f64,
+    /// Mean wall friction coefficients.
     pub wall_friction: WallFriction,
+    /// The conversion factor a_μ of the wall friction coefficients.
+    pub wall_friction_factor: f64,
+    /// K, the ratio of horizontal to vertical pressure against a wall.
+    pub lateral_pressure_ratio: FactoredValue,
 }
 
 /// The catalogue the mechanism checks look parts and solids up in.
@@ -275,17 +301,14 @@ impl MechanismCatalogue {
         find(&self.bulk_materials, designation)
     }
 
-    /// The series a unit of this catalogue belongs to; loading refused units of an
-    /// unlisted series.
-    ///
-    /// # Panics
-    /// When `unit` is not from this catalogue and names a series it does not list.
+    /// The series a unit belongs to: always found for a unit of this catalogue, as
+    /// loading refused units of an unlisted series; `None` for a foreign unit whose
+    /// series this catalogue does not list.
     #[must_use]
-    pub fn series_of(&self, unit: &BearingUnit) -> &BearingSeries {
+    pub fn series_of(&self, unit: &BearingUnit) -> Option<&BearingSeries> {
         self.bearing_series
             .iter()
             .find(|series| series.name == unit.series)
-            .expect("a checked catalogue lists the series of each of its units")
     }
 
     fn checked(&self) -> Result<(), CatalogueError> {

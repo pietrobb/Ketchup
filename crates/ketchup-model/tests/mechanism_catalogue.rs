@@ -42,7 +42,7 @@ fn a_designation_is_found_in_any_letter_case_and_spacing() {
     assert_eq!(unit.designation, "UCP 205");
     assert!((unit.dynamic_load_rating_n - 14_000.0).abs() < 1e-9);
     assert!((unit.static_load_rating_n - 7_800.0).abs() < 1e-9);
-    let series = catalogue.series_of(unit);
+    let series = catalogue.series_of(unit).unwrap();
     assert!((series.permissible_tilt_deg - 2.0).abs() < 1e-9);
     assert!((series.static_axial_factor - 0.5).abs() < 1e-9);
 
@@ -55,6 +55,8 @@ fn a_designation_is_found_in_any_letter_case_and_spacing() {
     let sand = catalogue.bulk_material("Sand").unwrap();
     assert!((sand.angle_of_repose_deg - 39.0).abs() < 1e-9);
     assert!((sand.wall_friction.d2 - 0.48).abs() < 1e-9);
+    assert!((sand.wall_friction_factor - 1.16).abs() < 1e-9);
+    assert!((sand.lateral_pressure_ratio.upper() - 0.45 * 1.11).abs() < 1e-9);
 
     assert!(catalogue.roller_chain("16B-1").is_none());
     assert!(catalogue.bearing_unit("").is_none());
