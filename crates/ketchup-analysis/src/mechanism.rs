@@ -7,7 +7,9 @@
 //!
 //! A step that leaves some motion unresisted ends as a free motion ("it moves here"), and a
 //! step that does not settle within the iteration budget ends as unknown; neither is ever
-//! reported as settled. Pins and closed contacts are very stiff springs, so their forces
+//! reported as settled. A balance the loads push further away from, such as a cart balanced
+//! on one wheel, is a free motion too; [`slope_limits`] uses this to find the slope at which
+//! a machine tips over or slides. Pins and closed contacts are very stiff springs, so their forces
 //! come out of the same equations as the springs'. A frame bends through its members:
 //! Euler–Bernoulli members built into the bodies at their ends (the in-plane part of the
 //! FEA `Frame2` element), so a frame is a chain of bodies joined by members.
@@ -16,10 +18,12 @@ mod dense;
 mod equations;
 mod input;
 mod member;
+mod slope;
 
 use dense::Solved;
 use equations::{States, System};
 pub use input::{InputProblem, MechanismInputError};
+pub use slope::{SlopeCheck, SlopeFailure, SlopeLimit, SlopeSettings, slope_limits};
 
 /// A part that moves in the plane; its points are given where they are drawn.
 #[derive(Clone, Debug, PartialEq)]
@@ -441,6 +445,16 @@ fn newton(
         let size = largest(&residual);
         let jacobian = system.jacobian(&moves, states, fraction);
         let singular = System::singular_stiffness(&jacobian);
+        // A balance that the loads push further away from as soon as it moves is "it moves
+        // here", like a motion nothing resists: past its tip-over angle a cart balanced on
+        // its lower wheel would otherwise settle there or be pushed back into the ground.
+        // With a contact sliding the stiffness is not symmetric and this test does not apply.
+        if size <= tolerance
+            && !states.any_slipping()
+            && let Some(mode) = dense::unstable_motion(&jacobian, singular)
+        {
+            return Newton::Moves(mode);
+        }
         let rhs = residual.iter().map(|value| -value).collect();
         let step = match dense::solve(jacobian, rhs, singular) {
             Solved::Singular(mode) => return Newton::Moves(mode),

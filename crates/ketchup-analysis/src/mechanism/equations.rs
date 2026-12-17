@@ -50,6 +50,16 @@ pub(super) struct States {
     pub(super) slack: Vec<bool>,
 }
 
+impl States {
+    /// Whether a contact slides: its friction follows its normal force, so the tangent
+    /// stiffness is not symmetric.
+    pub(super) fn any_slipping(&self) -> bool {
+        self.contacts
+            .iter()
+            .any(|state| matches!(state, ContactState::Slip { .. }))
+    }
+}
+
 pub(super) struct System<'a> {
     model: &'a PlanarMechanism,
     arms: Vec<f64>,

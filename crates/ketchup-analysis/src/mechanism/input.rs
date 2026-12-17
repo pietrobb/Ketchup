@@ -36,6 +36,10 @@ pub enum InputProblem {
     OneBody {
         element: String,
     },
+    /// A slope check must lean the ground by more than 0° and less than 90°.
+    SteepestSlope {
+        value_rad: f64,
+    },
 }
 
 /// Every problem of a mechanism that keeps it from being solved.
@@ -90,6 +94,11 @@ impl std::fmt::Display for InputProblem {
                 formatter,
                 "both ends of \"{element}\" are on the same part, so it bends nothing; attach \
                  its ends to two different parts or to a part and the ground"
+            ),
+            Self::SteepestSlope { value_rad } => write!(
+                formatter,
+                "the steepest slope to check is {}°; it must be more than 0° and less than 90°",
+                value_rad.to_degrees()
             ),
         }
     }
@@ -270,7 +279,12 @@ fn finite(problems: &mut Vec<InputProblem>, name: &str, quantity: &'static str, 
     }
 }
 
-fn positive(problems: &mut Vec<InputProblem>, name: &str, quantity: &'static str, value: f64) {
+pub(super) fn positive(
+    problems: &mut Vec<InputProblem>,
+    name: &str,
+    quantity: &'static str,
+    value: f64,
+) {
     if !value.is_finite() {
         problems.push(not_finite(name, quantity));
     } else if value <= 0.0 {

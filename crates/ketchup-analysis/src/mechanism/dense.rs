@@ -90,6 +90,51 @@ fn null_motion(rows: &[Vec<f64>], columns: &[usize], rank: usize) -> Vec<f64> {
     unpermute(&permuted, columns)
 }
 
+/// A motion along which the tangent matrix `jacobian` (∂force/∂move) pushes the bodies
+/// further on instead of back: the symmetric part of the stiffness `−jacobian` has a
+/// pivot below `−tolerance` in an `L·D·Lᵀ` factorisation. A body balanced over a single
+/// support is like this. `None` when every pivot is above `−tolerance`, or when one is
+/// within `±tolerance` first (that is a singular matrix, which [`solve`] reports).
+/// The motion `x` solves `Lᵀ·x = e_k` for the negative pivot `d_k`, so `xᵀ·K·x = d_k`;
+/// its largest entry is 1.
+pub(super) fn unstable_motion(jacobian: &[Vec<f64>], tolerance: f64) -> Option<Vec<f64>> {
+    let size = jacobian.len();
+    let mut rows: Vec<Vec<f64>> = (0..size)
+        .map(|row| {
+            (0..size)
+                .map(|column| -0.5 * (jacobian[row][column] + jacobian[column][row]))
+                .collect()
+        })
+        .collect();
+    for k in 0..size {
+        let pivot = rows[k][k];
+        if pivot < -tolerance {
+            let mut motion = vec![0.0; size];
+            motion[k] = 1.0;
+            for i in (0..k).rev() {
+                motion[i] = -(i + 1..=k).map(|j| rows[j][i] * motion[j]).sum::<f64>();
+            }
+            let largest = motion
+                .iter()
+                .fold(0.0_f64, |most, value| most.max(value.abs()));
+            return Some(motion.iter().map(|value| value / largest).collect());
+        }
+        if pivot <= tolerance {
+            return None;
+        }
+        let (upper, lower) = rows.split_at_mut(k + 1);
+        let pivot_row = &upper[k];
+        for row in lower {
+            let factor = row[k] / pivot;
+            for (entry, above) in row.iter_mut().zip(pivot_row).skip(k + 1) {
+                *entry -= factor * above;
+            }
+            row[k] = factor;
+        }
+    }
+    None
+}
+
 fn unpermute(permuted: &[f64], columns: &[usize]) -> Vec<f64> {
     let mut values = vec![0.0; columns.len()];
     for (value, &column) in permuted.iter().zip(columns) {
