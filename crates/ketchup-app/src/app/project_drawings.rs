@@ -1526,7 +1526,9 @@ impl KetchupApp {
             .language
             .unwrap_or(match self.ui_language() {
                 Some(crate::language::UiLanguage::Slovak) => SheetLanguage::Slovak,
-                Some(crate::language::UiLanguage::English) | None => SheetLanguage::English,
+                Some(crate::language::UiLanguage::English)
+                | Some(crate::language::UiLanguage::Hungarian)
+                | None => SheetLanguage::English,
             })
     }
 
