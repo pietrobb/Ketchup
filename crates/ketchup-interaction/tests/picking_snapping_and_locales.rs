@@ -340,6 +340,7 @@ fn invalid_snap_hysteresis_policy_fails_closed() {
 fn real_and_pseudo_locales_match_the_complete_english_key_set() {
     let english = LocaleCatalog::english();
     let slovak = LocaleCatalog::slovak();
+    let hungarian = LocaleCatalog::hungarian();
     let pseudo = LocaleCatalog::pseudo();
 
     assert!(
@@ -347,11 +348,14 @@ fn real_and_pseudo_locales_match_the_complete_english_key_set() {
         "the complete shell resource must be covered"
     );
     assert_eq!(slovak.validate_complete_against(&english), Ok(()));
+    assert_eq!(hungarian.validate_complete_against(&english), Ok(()));
     assert_eq!(pseudo.validate_complete_against(&english), Ok(()));
     assert_eq!(slovak.key_count(), english.key_count());
+    assert_eq!(hungarian.key_count(), english.key_count());
     assert_eq!(pseudo.key_count(), english.key_count());
     assert_eq!(slovak.text("menu-file"), "Súbor");
     assert_ne!(slovak.text("menu-file"), english.text("menu-file"));
+    assert_ne!(hungarian.text("menu-file"), english.text("menu-file"));
 }
 
 /// The Czech sheet texts cover every key a sheet is titled with, and no other.

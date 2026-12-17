@@ -79,7 +79,7 @@ FROZEN_MODULES = {
     "crates/ketchup-app/src/app/drawing.rs": 3651,
     "crates/ketchup-app/src/app/structure.rs": 3390,
     "crates/ketchup-app/src/app/transform.rs": 3876,
-    "crates/ketchup-app/src/app/viewport.rs": 4544,
+    "crates/ketchup-app/src/app/viewport.rs": 4543,
     "crates/ketchup-app/src/assembly_ui.rs": 3189,
     "crates/ketchup-app/src/feature_history_ui.rs": 3257,
     "crates/ketchup-app/src/live_bridge.rs": 3385,
@@ -512,7 +512,7 @@ CASTS_AND_ALLOWS = {
     # %APPDATA% names them), so 19 -> 20. `#[cfg_attr(…, allow(…))]` counted too (review
     # 2026-11-21 ac P3): ten on items used on some platforms only, so 20 -> 30.
     "ketchup-app allows": 30,
-    "ketchup-app casts": 197,
+    "ketchup-app casts": 191,
     # One `#[expect(` on the CAM review's export (review 2026-11-20 ac P3), so 9 -> 10.
     "ketchup-application allows": 10,
     "ketchup-application casts": 24,
@@ -550,8 +550,11 @@ CASTS_AND_ALLOWS = {
     "ketchup-viewer-android allows": 3,
     "ketchup-viewer-android casts": 2,
     # Reading the safe area of winit's UIView, which egui does not report, and
-    # showing the share sheet for comments over it (V8g), so 1 -> 2.
-    "ketchup-viewer-ios allows": 2,
+    # showing the share sheet for comments over it (V8g), so 1 -> 2; since V8l one on
+    # the module of both (uikit.rs), which also reads where the on-screen keyboard
+    # starts (winit does not report it), and one on the app delegate's. One on
+    # reading the peak memory of a benchmark run (V9o), so 2 -> 3.
+    "ketchup-viewer-ios allows": 3,
     "ketchup-viewer-web allows": 1,
     "ketchup-viewer-web casts": 1,
     # `unsafe` blocks, fns and impls, counted since review 2026-11-13 P3: system calls of
@@ -564,8 +567,13 @@ CASTS_AND_ALLOWS = {
     "ketchup-mcp unsafe": 9,
     "ketchup-user-files unsafe": 8,
     "ketchup-viewer-android unsafe": 4,
-    # The UIView of winit, and UIKit's share sheet (V8g), so 1 -> 2.
-    "ketchup-viewer-ios unsafe": 2,
+    # The UIView of winit, and UIKit's share sheet (V8g), so 1 -> 2. The app delegate
+    # taking files brought with "Open in" (V8l: winit sets none, so iOS removed them):
+    # the four `unsafe impl` declare_class requires of an Objective-C class, and one
+    # block each for its launch, its install and reading the URL, so 2 -> 9. The
+    # on-screen keyboard's layout guide, which winit does not report, so 9 -> 10.
+    # getrusage for the peak memory of a benchmark run (V9o), so 10 -> 11.
+    "ketchup-viewer-ios unsafe": 11,
     # The vendored crates the workspace patches in build into the release too (review
     # 2026-11-13 r95 P3: the count saw none of them): starlark's value heap and
     # process-wrap's process groups and job objects, and its ProcessMeter (8: the window's
