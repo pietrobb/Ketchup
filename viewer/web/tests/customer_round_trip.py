@@ -4,7 +4,7 @@ Opens the author's export through a shared link in Chrome, checks that the
 scene, its dimension and the board's notes are shown, selects the board, turns
 the model, writes a comment with an arrow onto the board and saves it for the
 author. It writes the fixture `web.ketchup-comments` of the Rust test
-`comments_made_in_the_web_and_android_viewers_show_the_author_the_customer_s_view_and_arrow`
+`comments_made_in_the_viewers_of_every_platform_show_the_author_the_customer_s_view_and_arrow`
 in crates/ketchup-app, which checks what the author sees; the export is that
 test's `model.ketchup-view`. Screenshots of every step are kept beside the
 comments file as web-*.png.
