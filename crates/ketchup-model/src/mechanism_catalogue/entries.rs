@@ -4,10 +4,7 @@ use super::{
     BearingSeries, BearingUnit, BulkMaterial, CompressionSpring, Entry, RollerChain, SourceRef,
     ToothedBelt, VBelt, Wheel, not_positive, unless,
 };
-
-/// How far a spring's maximum force may differ from rate × deflection; the catalogue
-/// rounds each of the three.
-const SPRING_FORCE_TOLERANCE: f64 = 0.01;
+use ketchup_tolerance::CATALOGUE_ROUNDING_SHARE;
 
 /// The highest C0/C a radial ball or roller bearing has.
 const MAX_STATIC_TO_DYNAMIC_RATING: f64 = 1.5;
@@ -213,7 +210,7 @@ impl Entry for CompressionSpring {
         }))
         .or_else(|| {
             unless(
-                (force - self.max_force_n).abs() <= SPRING_FORCE_TOLERANCE * self.max_force_n,
+                (force - self.max_force_n).abs() <= CATALOGUE_ROUNDING_SHARE * self.max_force_n,
                 || {
                     format!(
                         "its maximum force of {} N is not rate {} N/mm × {deflection:.2} mm = {force:.1} N",
