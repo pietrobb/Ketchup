@@ -82,6 +82,10 @@ pub const NAME_BYTES: usize = 128;
 /// or plan name.
 pub const TEXT_BYTES: usize = 1_024;
 
+/// Longest catalogue item reference, in bytes: the item a spring or another
+/// bought part is ordered by.
+pub const CATALOGUE_REFERENCE_BYTES: usize = 256;
+
 /// Most topology references (edges or faces) one feature or analysis case names: a
 /// fillet, chamfer, shell opening or constrained faces.
 pub const FEATURE_REFERENCES: usize = 64;

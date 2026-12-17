@@ -710,6 +710,15 @@ impl Snapshot {
     }
 
     #[must_use]
+    pub fn assembly_spring(&self, id: AssemblySpringId) -> Option<&AssemblySpring> {
+        self.product.assembly_springs.get(&id).map(Arc::as_ref)
+    }
+
+    pub fn assembly_springs(&self) -> impl Iterator<Item = &AssemblySpring> {
+        self.product.assembly_springs.values().map(Arc::as_ref)
+    }
+
+    #[must_use]
     pub fn mechanical_interface(&self, id: MechanicalInterfaceId) -> Option<&MechanicalInterface> {
         self.product.mechanical_interfaces.get(&id).map(Arc::as_ref)
     }
