@@ -47,10 +47,15 @@ pollster = "0.4.0"
 rfd = "0.15.4"
 eframe = { version = "0.32.3", default-features = false, features = ["accesskit"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The version eframe uses (already in the tree): launch activation (desktop.rs).
+winit = { version = "0.30.13", default-features = false }
+
 [dev-dependencies]
 pollster = "0.4.0"
 egui_kittest = { version = "0.32.0", features = ["wgpu"] }
 ketchup-test-gpu = { path = "../ketchup-test-gpu" }
+sha2 = "0.10.9"
 tempfile = "3.23.0"
 
 [lints]
