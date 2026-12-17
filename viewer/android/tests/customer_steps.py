@@ -54,7 +54,10 @@ NOTES = ["Under the window", "HPL 0.8 mm on both faces"]
 COMMENT = "Make the board 20 mm thicker"
 AUTHOR = "Jana"
 SAVED = "/sdcard/Download/model.ketchup-comments"
-# Android's save dialog follows the phone's language (English emulator, Slovak test phone).
+# Android's save dialog (DocumentsUI, AOSP and Google's) names its Save button
+# android:id/button1 in any language; its label follows the phone's language, so the
+# label is only a fallback for a vendor's dialog with another id.
+SAVE_BUTTON_ID = "android:id/button1"
 SAVE_LABELS = {"save", "uložiť"}
 TIMEOUT = 20.0
 
@@ -322,16 +325,17 @@ def save(viewer):
     deadline = time.monotonic() + TIMEOUT
     while True:
         nodes = list(save_dialog().iter("node"))
-        button = next(
-            (n for n in nodes if n.get("text", "").lower() in SAVE_LABELS and n.get("clickable") == "true"),
-            None,
+        clickable = [n for n in nodes if n.get("clickable") == "true"]
+        button = next((n for n in clickable if n.get("resource-id") == SAVE_BUTTON_ID), None) or next(
+            (n for n in clickable if n.get("text", "").lower() in SAVE_LABELS), None
         )
         if button is not None:
             break
         if time.monotonic() > deadline:
             raise AssertionError("Android's save dialog did not offer Save")
         time.sleep(0.5)
-    names = [n.get("text") for n in nodes if n.get("resource-id", "").endswith("title")]
+    # android:id/title is also each file's name in the list; header_title is the folder's.
+    names = [n.get("text") for n in nodes if n.get("resource-id", "").endswith(":id/header_title")]
     x0, y0, x1, y1 = map(int, re.findall(r"\d+", button.get("bounds")))
     tap(((x0 + x1) / 2, (y0 + y1) / 2))
     deadline = time.monotonic() + TIMEOUT
@@ -341,7 +345,8 @@ def save(viewer):
         time.sleep(0.3)
     status, _ = viewer.wait("the saved comments", lambda s, c: s["unsaved"] == "false")
     # Only the dialog's folder title: on a phone the rest are the owner's own files.
-    viewer.check("comments saved through Android's save dialog", True, next(filter(None, names), ""))
+    found_by = button.get("resource-id") if button.get("resource-id") == SAVE_BUTTON_ID else "label"
+    viewer.check("comments saved through Android's save dialog", True, f"{next(filter(None, names), '')}, Save by {found_by}")
     local = viewer.out / "android.ketchup-comments"
     local.write_bytes(adb("exec-out", "cat", SAVED, binary=True))
     viewer.require("the saved file reached the PC", local.stat().st_size > 0, str(local))
