@@ -206,14 +206,23 @@ impl eframe::App for WebViewer {
 }
 
 impl WebViewer {
-    /// `ready components=N scenes=N comments=N backend=B`, `error <code>`
-    /// or `empty backend=B` on the canvas, only when it changes.
+    /// `ready components=N scenes=N comments=N notes=N dimensions=N backend=B`,
+    /// `error <code>`, followed by `components=N scenes=N comments=N` while a
+    /// package stays open, or `empty backend=B` on the canvas, only when it
+    /// changes. Notes are those of the picked component and dimensions those
+    /// drawn, both in the last frame.
     fn publish_status(&mut self) {
         let backend = &self.backend;
+        let drawn = self.app.drawn();
         let status = match (self.app.error(), self.app.opened_counts()) {
-            (Some(error), _) => format!("error {}", error.code()),
+            (Some(error), Some([components, scenes, comments])) => format!(
+                "error {} components={components} scenes={scenes} comments={comments}",
+                error.code()
+            ),
+            (Some(error), None) => format!("error {}", error.code()),
             (None, Some([components, scenes, comments])) => format!(
-                "ready components={components} scenes={scenes} comments={comments} backend={backend}"
+                "ready components={components} scenes={scenes} comments={comments} notes={} dimensions={} backend={backend}",
+                drawn.notes, drawn.dimensions
             ),
             (None, None) => format!("empty backend={backend}"),
         };
