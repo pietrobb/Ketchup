@@ -10,7 +10,7 @@ A cell names the evidence by its key (E1, E2, …), listed below the table.
 **CHÝBA** means nothing in the repository proves the step on that platform
 yet; **ZABLOKOVANÉ** means it waits for the operator (device, account or
 signing). "PR #n (open)" is evidence that waits for its CI before it reaches
-`main`.
+`main`; "PR #n (merged abc12345)" is on `main` in that merge commit.
 
 `python scripts/check_viewer_verification.py` checks that every file and
 test named here exists, so the table cannot keep naming a test that was
@@ -19,10 +19,10 @@ renamed or removed.
 | Platform | Open a package | Scenes | Notes | Dimensions | Comment with an arrow | Back to the author, customer's view | Damaged or foreign package | Damaged or foreign comments | Performance: kitchen, furniture set, house |
 |---|---|---|---|---|---|---|---|---|---|
 | Windows | E1 | E2 | E2 | E3 | E4 | E5 | E6 | E7 | E8 (all three) |
-| Web | E9 | E10 | PR #486 (open) | PR #486 (open) | E10 | E11 | E12; cut-short package PR #482 (open) | PR #486 (open) | PR #487 (open) |
+| Web | E9 | E10 | PR #486 (open) | PR #486 (open) | E10 | E11 | E12; cut-short package PR #482 (merged cbeea3d9) | PR #486 (open) | PR #487 (open) |
 | Android emulator | E13 | PR #488 (open) | PR #488 (open) | PR #488 (open) | E14; by a script PR #488 (open) | E11; from a script's file PR #488 (open) | E15 | E15 | E16 (all three) |
-| macOS Viewer.app | E17 | shared Viewer on Metal, no window PR #490 (open) | shared Viewer on Metal, no window PR #490 (open) | shared Viewer on Metal, no window PR #490 (open) | PR #484 (open) | PR #484 (open) | PR #481 (open) | PR #481 (open) | E18 (all three); p95 PR #483 (open) |
-| iPhone simulator | E19 | PR #489 (open) | PR #489 (open) | PR #489 (open) | E20 without an arrow; with an arrow PR #489 (open) | PR #484 (open) | E21 | E21 | PR #480 (open) |
+| macOS Viewer.app | E17 | shared Viewer on Metal, no window PR #490 (open) | shared Viewer on Metal, no window PR #490 (open) | shared Viewer on Metal, no window PR #490 (open) | PR #484 (merged 73647ea2) | PR #484 (merged 73647ea2) | PR #481 (merged 3b8f16b7) | PR #481 (merged 3b8f16b7) | E18 (all three); p95 PR #483 (open) |
+| iPhone simulator | E19 | PR #489 (open) | PR #489 (open) | PR #489 (open) | E20 without an arrow; with an arrow PR #489 (open) | PR #484 (merged 73647ea2) | E21 | E21 | PR #480 (merged 21f97d4d) |
 | Real Android phone | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ |
 | Real iPhone (#3102) | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ |
 
