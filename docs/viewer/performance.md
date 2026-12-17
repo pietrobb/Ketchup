@@ -246,6 +246,13 @@ first image from 82.9 to 45.9 ms, and its peak memory from 184.0 to 154.8 MB; it
 cold open, measured the same way, is 31.6 ms instead of 19.1 ms. Peak memory is
 the physical footprint; peak resident set was 28.5–28.7 MB and 56.4–56.7 MB.
 
+The house's slower open (19.1 → 31.6 ms) and pick median (0.009 → 0.048 ms)
+against the `d1789f25` run do not come from the code: `d1789f25` measured
+again on the same Mac opened the house in 31.35 ms, and with the processor
+kept busy for 300 ms right before the picks, the house's pick median is
+0.009 ms both before and after #463. The slower picks are the processor
+waking from idle.
+
 ## V9 on the Android emulator, measured on 2026-12-16
 
 An emulator is not a phone. These numbers show how the Android build behaves
