@@ -12,6 +12,8 @@ mod documents;
 #[cfg(any(test, target_os = "ios"))]
 mod insets;
 #[cfg(any(test, target_os = "ios"))]
+mod model_name;
+#[cfg(any(test, target_os = "ios"))]
 mod open_in;
 #[cfg(any(test, target_os = "ios"))]
 mod saving;
@@ -96,12 +98,13 @@ fn main() {
                 opened_comments_file,
                 app,
                 opening: Some(opening),
+                opening_document: None,
                 session_dir: Some(session_dir),
                 session: None,
                 documents: home.join("Documents"),
                 tmp: home.join("tmp"),
                 sharing: None,
-                model_name: seen.as_ref().and_then(|seen| file_name(&seen.path)),
+                model_name: model_name::ModelName::remembered(support.join("model-name.txt")),
                 seen,
                 opened_file,
                 looked: None,
@@ -126,6 +129,8 @@ struct IosViewer {
     app: ketchup_viewer::app::ViewerApp,
     /// The kept session, then each package brought, being read.
     opening: Option<ketchup_viewer::app::StartupOpen>,
+    /// The package `opening` reads, when it is one brought.
+    opening_document: Option<std::path::PathBuf>,
     /// Private storage, until the kept session is read.
     session_dir: Option<std::path::PathBuf>,
     /// Keeps the opened package and its comments for the next start.
@@ -139,8 +144,8 @@ struct IosViewer {
     /// The package last brought, opened or refused for unsaved comments, or
     /// the commented copy last saved, which is not brought.
     seen: Option<documents::Document>,
-    /// File name of the package last opened, for the names comments are saved under.
-    model_name: Option<String>,
+    /// File name of the package open, for the names comments are saved under.
+    model_name: model_name::ModelName,
     /// Where `seen` is remembered for the next start.
     opened_file: std::path::PathBuf,
     /// The comments file last brought or saved, opened or not.
@@ -160,7 +165,8 @@ struct IosViewer {
 #[cfg(target_os = "ios")]
 impl IosViewer {
     fn log(error: &ketchup_rejection::Rejection) {
-        ketchup_rejection::dropped::log(format_args!("{error}; {}", error.fix_hint_text()));
+        // The rejection's text ends with its fix already.
+        ketchup_rejection::dropped::log(format_args!("{error}"));
     }
 
     /// What the Viewer shows keeps above the on-screen keyboard, which slides in after a
@@ -187,12 +193,29 @@ impl IosViewer {
         let Some(opening) = self.opening.take_if(|opening| opening.is_finished()) else {
             return;
         };
+        let document = self.opening_document.take();
         let (session, failures) = opening.finish(&mut self.app);
         failures.iter().for_each(Self::log);
+        if document.is_some() {
+            self.model_name.finished(failures.is_empty());
+        }
+        // A refused package leaves the model open before, whose counts these
+        // are, so only a package that opened is named.
         if let Some([components, scenes, comments]) = self.app.opened_counts() {
-            ketchup_rejection::dropped::log(format_args!(
-                "Opened {components} components, {scenes} scenes, {comments} comments"
-            ));
+            match (&session, &document) {
+                (Some(_), _) => ketchup_rejection::dropped::log(format_args!(
+                    "Opened the kept session: {components} components, {scenes} scenes, \
+                     {comments} comments, unsaved {}",
+                    self.app.has_unsaved_comments()
+                )),
+                (None, Some(path)) if failures.is_empty() => {
+                    ketchup_rejection::dropped::log(format_args!(
+                        "Opened {}: {components} components, {scenes} scenes, {comments} comments",
+                        path.display()
+                    ));
+                }
+                _ => {}
+            }
         }
         if let Some(dir) = self.session_dir.take() {
             self.session = Some(ketchup_viewer::app::SessionKeeper::new(dir, session));
@@ -287,8 +310,9 @@ impl IosViewer {
 
     fn open_document(&mut self, document: documents::Document) {
         let path = document.path.clone();
-        self.model_name = file_name(&path);
+        self.model_name.reading(&path);
         self.see(document);
+        self.opening_document = Some(path.clone());
         self.opening = Some(ketchup_viewer::app::StartupOpen::start(
             &mut self.app,
             None,
@@ -343,7 +367,7 @@ impl IosViewer {
                     return Ok(());
                 }
                 let name = ketchup_viewer::share::download_name(
-                    self.model_name.as_deref(),
+                    self.model_name.get(),
                     ".ketchup-comments",
                 );
                 self.sharing = sharing::shared_file(&self.tmp, &name, &bytes)?;
@@ -356,7 +380,7 @@ impl IosViewer {
         if bytes.is_empty() {
             return Ok(());
         }
-        let name = ketchup_viewer::share::download_name(self.model_name.as_deref(), suffix);
+        let name = ketchup_viewer::share::download_name(self.model_name.get(), suffix);
         let (saved, ()) = saving::save_into(&self.documents, &name, |file| {
             std::io::Write::write_all(file, &bytes).map_err(|error| {
                 Rejection::new("viewer.ios.write", RejectionPhase::Io)
@@ -372,12 +396,6 @@ impl IosViewer {
         }
         Ok(())
     }
-}
-
-/// The file name of `path`, when it reads as text.
-#[cfg(target_os = "ios")]
-fn file_name(path: &std::path::Path) -> Option<String> {
-    path.file_name()?.to_str().map(str::to_owned)
 }
 
 #[cfg(target_os = "ios")]
