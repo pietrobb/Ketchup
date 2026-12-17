@@ -110,9 +110,9 @@ $aligned = Join-Path $targetDir "aligned.apk"
 . (Join-Path $PSScriptRoot "WorkspaceVersion.ps1")
 $version = Get-WorkspaceVersion $root
 $versionCode = Get-AndroidVersionCode $version
-$linkArgs = @("link", "-o", $unsigned, "-I", $androidJar, "--manifest", (Join-Path $root "viewer\android\AndroidManifest.xml"), "--version-name", $version, "--version-code", $versionCode)
-if ($Debuggable) { $linkArgs += "--debug-mode" }
-& $aapt2 @linkArgs $compiledRes
+$debugMode = @()
+if ($Debuggable) { $debugMode = @("--debug-mode") }
+& $aapt2 link -o $unsigned -I $androidJar --manifest (Join-Path $root "viewer\android\AndroidManifest.xml") --version-name $version --version-code $versionCode @debugMode $compiledRes
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 # Without its icon the launcher shows Android's default robot.
 $badging = & $aapt2 dump badging $unsigned
