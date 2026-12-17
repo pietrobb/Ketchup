@@ -238,6 +238,31 @@ pub(super) fn apply(
                 .remove(id)
                 .ok_or(CanonicalError::AssemblyMotionCouplingNotFound(*id))?;
         }
+        CanonicalCommand::CreateAssemblySpring(spring) => {
+            ensure_product_id(spring.id().0)?;
+            if edit.product.assembly_springs.contains_key(&spring.id()) {
+                return Err(CanonicalError::AssemblySpringAlreadyExists(spring.id()));
+            }
+            validate_assembly_spring(&edit.product, spring)?;
+            edit.product
+                .assembly_springs
+                .insert(spring.id(), Arc::new(spring.clone()));
+        }
+        CanonicalCommand::UpdateAssemblySpring(spring) => {
+            if !edit.product.assembly_springs.contains_key(&spring.id()) {
+                return Err(CanonicalError::AssemblySpringNotFound(spring.id()));
+            }
+            validate_assembly_spring(&edit.product, spring)?;
+            edit.product
+                .assembly_springs
+                .insert(spring.id(), Arc::new(spring.clone()));
+        }
+        CanonicalCommand::DeleteAssemblySpring { id } => {
+            edit.product
+                .assembly_springs
+                .remove(id)
+                .ok_or(CanonicalError::AssemblySpringNotFound(*id))?;
+        }
         CanonicalCommand::CreateAssemblyMotionStudy(study) => {
             ensure_product_id(study.id().0)?;
             if edit

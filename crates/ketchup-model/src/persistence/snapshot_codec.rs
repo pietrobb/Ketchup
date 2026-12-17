@@ -50,7 +50,8 @@
 //! (`UnderlayEdits::rehatched_objects`, Peťo 2026-12-08 bod 11) or a leader drawn in one
 //! (`AddedObject::Leader`, K4); 133 every text of an underlay's drawing set in one font
 //! (`UnderlayEdits::text_font`, Peťo k44420) or a dimension's text given a font
-//! (`DimensionStyle::font`, Peťo #16414 bod 9); 134 a belt or chain with its length and
+//! (`DimensionStyle::font`, Peťo #16414 bod 9); 134 a spring between two parts of an assembly
+//! (`ProductModel::assembly_springs`, mechanism check A1) or a belt or chain with its length and
 //! centre distance (`AssemblyMotionCoupling::flexible_drive`, mechanism check A2). Older files have no generated ownership and need no
 //! conversion; they retain their original encoding and canonical digest. An older
 //! file has none, so it reads
@@ -78,8 +79,8 @@ pub(super) const SNAPSHOT_FORMAT: u16 = 134;
 /// 103 document with a `program.json`, for damage (review 2026-11-01 DOC-100).
 pub(super) const OLDEST_WRITTEN_FORMAT: u16 = 103;
 
-/// 134 with a belt or chain that knows its length and centre distance, which a Kečup that
-/// writes 133 would drop, else
+/// 134 with a spring between two parts or a belt or chain that knows its length and centre
+/// distance, which a Kečup that writes 133 would drop, else
 /// 133 with every text of an underlay's drawing set in one font, or a dimension's text given
 /// a font, which a Kečup that writes 132 would drop, else 132 with a hatch of an underlay's drawing changed, which a Kečup that writes 131 would
 /// drop, or a leader drawn in one, which it does not know, else 131 with a text of an underlay's drawing changed, which a Kečup that writes
@@ -193,8 +194,9 @@ fn format_of(product: &ProductModel) -> u16 {
                 _ => false,
             })
     };
-    if (product.assembly_motion_couplings.values())
-        .any(|coupling| coupling.flexible_drive().is_some())
+    if !product.assembly_springs.is_empty()
+        || (product.assembly_motion_couplings.values())
+            .any(|coupling| coupling.flexible_drive().is_some())
     {
         SNAPSHOT_FORMAT
     } else if (product.underlays.values())

@@ -184,6 +184,7 @@ fn cuboid_part(
     }
 }
 
+mod assembly_springs;
 mod joints_patterns_and_targets;
 mod mirrored_drawing;
 mod pin_joint_fabrication;

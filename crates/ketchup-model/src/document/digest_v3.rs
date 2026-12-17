@@ -246,6 +246,13 @@ fn document_digest(product: &ProductModel, old: &OldRecords) -> String {
             digest.assembly_motion_coupling(coupling);
         }
     }
+    if !product.assembly_springs.is_empty() {
+        digest.bytes(b"canonical-assembly-springs.v1");
+        digest.length(product.assembly_springs.len());
+        for spring in product.assembly_springs.values() {
+            digest.assembly_spring(spring);
+        }
+    }
     if !product.mechanical_interfaces.is_empty() {
         digest.bytes(b"canonical-mechanical-interfaces.v1");
         digest.length(product.mechanical_interfaces.len());
@@ -1952,6 +1959,40 @@ impl DigestV3 {
                 self.u64(minimum.to_bits());
                 self.u64(maximum.to_bits());
             }
+        }
+    }
+
+    fn assembly_spring(&mut self, spring: &AssemblySpring) {
+        use crate::assembly_spring::AssemblySpringInstallation;
+
+        self.bytes(spring.schema().as_bytes());
+        self.u64(spring.id().0);
+        for end in [spring.end_a(), spring.end_b()] {
+            self.instance_path(end.instance_path());
+            for value in end.local_point_mm() {
+                self.u64(value.to_bits());
+            }
+        }
+        self.u64(spring.stiffness_n_per_mm().to_bits());
+        self.u64(spring.free_length_mm().to_bits());
+        match spring.installation() {
+            AssemblySpringInstallation::PreloadN(preload) => {
+                self.byte(1);
+                self.u64(preload.to_bits());
+            }
+            AssemblySpringInstallation::InstalledLengthMm(length) => {
+                self.byte(2);
+                self.u64(length.to_bits());
+            }
+        }
+        self.u64(spring.allowed_compression_mm().to_bits());
+        self.u64(spring.allowed_extension_mm().to_bits());
+        match spring.catalogue_reference() {
+            Some(reference) => {
+                self.byte(1);
+                self.bytes(reference.as_bytes());
+            }
+            None => self.byte(0),
         }
     }
 

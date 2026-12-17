@@ -211,6 +211,20 @@ pub(super) fn validate_assembly_motion_coupling(
         .map_err(CanonicalError::InvalidAssemblyMotionCoupling)
 }
 
+pub(super) fn validate_assembly_spring(
+    product: &ProductModel,
+    spring: &AssemblySpring,
+) -> Result<(), CanonicalError> {
+    if !spring.has_valid_shape() {
+        return Err(CanonicalError::InvalidAssemblySpring(spring.id()));
+    }
+    for end in [spring.end_a(), spring.end_b()] {
+        resolve_product_instance_path(product, end.instance_path())
+            .ok_or(CanonicalError::InvalidInstancePath)?;
+    }
+    Ok(())
+}
+
 pub(super) fn validate_mechanical_interface(
     product: &ProductModel,
     interface: &MechanicalInterface,

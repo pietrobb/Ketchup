@@ -70,7 +70,7 @@ OVERSIZED = {}
 # modules, and an entry is lowered whenever its module shrinks (review UI-7).
 FROZEN_MODULES = {
     "crates/ketchup-app/src/lib.rs": 2194,
-    "crates/ketchup-model/src/document.rs": 380,
+    "crates/ketchup-model/src/document.rs": 373,
     # They kept growing past 3 000 lines (review 2026-11-07 P3).
     "crates/ketchup-manufacturing/src/fabrication.rs": 4154,
     "crates/ketchup-model/src/import/dxf.rs": 4370,
@@ -80,12 +80,12 @@ FROZEN_MODULES = {
     "crates/ketchup-app/src/app/structure.rs": 3390,
     "crates/ketchup-app/src/app/transform.rs": 3876,
     "crates/ketchup-app/src/app/viewport.rs": 4543,
-    "crates/ketchup-app/src/assembly_ui.rs": 3189,
+    "crates/ketchup-app/src/assembly_ui.rs": 3174,
     "crates/ketchup-app/src/feature_history_ui.rs": 3257,
-    "crates/ketchup-app/src/live_bridge.rs": 3385,
-    "crates/ketchup-application/src/planner.rs": 4238,
+    "crates/ketchup-app/src/live_bridge.rs": 3325,
+    "crates/ketchup-application/src/planner.rs": 4203,
     "crates/ketchup-application/src/validation.rs": 4049,
-    "crates/ketchup-assistant/src/sidecar.rs": 3972,
+    "crates/ketchup-assistant/src/sidecar.rs": 3879,
     "crates/ketchup-geometry/src/sketch.rs": 3055,
     "crates/ketchup-headless/src/protocol.rs": 2935,
     "crates/ketchup-model/src/drawing.rs": 4442,
@@ -107,17 +107,17 @@ MAX_FUNCTION_LINES = 400
 # Production functions that were already longer, with their length. They may
 # shrink but not grow; an entry is removed once its function fits the limit.
 LONG_FUNCTIONS = {
-    "crates/ketchup-app/src/assembly_ui.rs::show_assembly_editor_content": 746,
+    "crates/ketchup-app/src/assembly_ui.rs::show_assembly_editor_content": 729,
     "crates/ketchup-app/src/feature_history_ui.rs::show_feature_history_content": 628,
     "crates/ketchup-application/src/append_feature.rs::plan_feature_kind": 616,
     "crates/ketchup-application/src/creation.rs::plan_creation": 411,
-    "crates/ketchup-application/src/planner.rs::plan_assistant_cad_edit_program_with_outputs": 1729,
+    "crates/ketchup-application/src/planner.rs::plan_assistant_cad_edit_program_with_outputs": 1721,
     "crates/ketchup-application/src/validation.rs::assistant_assembly_retention_report": 455,
     "crates/ketchup-application/src/validation.rs::assistant_hardware_manufacturing_report": 431,
     "crates/ketchup-application/src/validation.rs::assistant_validation_context_base": 602,
     "crates/ketchup-model/src/document/digest_v3.rs::feature_kind": 601,
     "crates/ketchup-model/src/document/product_validation.rs::validate_features": 606,
-    "crates/ketchup-model/src/document/proposal_analysis.rs::authoritative_dependencies": 755,
+    "crates/ketchup-model/src/document/proposal_analysis.rs::authoritative_dependencies": 733,
     "crates/ketchup-model/src/document/solid_tool.rs::clone_definition_and_repoint": 404,
     "crates/ketchup-model/src/exact_brep_graph/compiler.rs::compile_node": 474,
     "crates/ketchup-model/src/persistence/legacy.rs::read_product": 1333,
