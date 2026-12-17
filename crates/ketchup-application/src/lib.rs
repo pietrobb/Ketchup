@@ -21,6 +21,7 @@ pub mod mass_properties;
 pub mod measurement;
 pub mod mesh_conversion;
 pub mod model_query;
+pub mod operation_loads;
 mod part_role;
 pub mod pdm_workflow;
 mod planner;

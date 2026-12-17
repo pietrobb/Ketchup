@@ -10,12 +10,12 @@ use ketchup_application::validation_rules::ValidationRules;
 
 /// The towed cart of roadmap case 1.3 in steel (7850 kg/m³ from the rules):
 /// a frame reaching 200 mm forward of the axle, the axle and two wheels.
-const CART: &str = "box(\"rám\", (1000, 600, 40), at = (-200, 0, 300), material = \"steel\")\n\
+pub(super) const CART: &str = "box(\"rám\", (1000, 600, 40), at = (-200, 0, 300), material = \"steel\")\n\
     box(\"os\", (40, 800, 40), at = (480, -100, 250), material = \"steel\")\n\
     box(\"koleso ľavé\", (200, 60, 200), at = (400, -160, 170), material = \"steel\")\n\
     box(\"koleso pravé\", (200, 60, 200), at = (400, 640, 170), material = \"steel\")\n";
 
-fn loads(app: &KetchupApp) -> (Result<GravityLoads, GravityLoadsError>, Value) {
+pub(super) fn loads(app: &KetchupApp) -> (Result<GravityLoads, GravityLoadsError>, Value) {
     app.wait_for_program_evaluation();
     let snapshot = app.document.current();
     let evaluation = app.document.current_rule_program().and_then(|program| {
