@@ -6,7 +6,7 @@
 //! marks the same physical edge, named by the way it faces in the model, and
 //! its corner at X=0.
 
-use ketchup_model::tolerance::ROUNDING;
+use crate::tolerance::ROUNDING;
 
 /// What a part laid underside up says first.
 pub const UNDERSIDE_UP_NOTE: &str = "turned over: lay the part underside (as drawn) up";
