@@ -34,6 +34,7 @@ mod joint_format_migration;
 mod large_document_history;
 mod legacy_migration;
 mod mechanical_contract;
+mod mechanism_catalogue;
 mod mesh_recognition;
 mod native_persistence;
 mod occurrence_fork_impact;
