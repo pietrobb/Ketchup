@@ -77,9 +77,8 @@ impl SetupSheet {
     /// What the label of the program of setup `side` says beside its code:
     /// its setup notes, if it has any, and what X and Y are measured from.
     pub(in crate::fabrication) fn label_notes(&self, side: Option<WoodwopSide>) -> Vec<String> {
-        let mut notes = self.setup_notes(side).unwrap_or_default();
-        notes.push(origin_note(self.size_mm));
-        notes
+        let setup = self.setup_notes(side).into_iter().flatten();
+        setup.chain([origin_note(self.size_mm)]).collect()
     }
 
     /// The drawing of the setup `side` of `program_name`, for a part laid
