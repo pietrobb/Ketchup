@@ -145,6 +145,7 @@ fn request<'a>(weights: &'a GravityLoads, case: Option<&'a LoadCaseLoads>) -> Me
         plane: SIDE_VIEW,
         weights,
         case,
+        members: &[],
         settings: SolveSettings::default(),
     }
 }

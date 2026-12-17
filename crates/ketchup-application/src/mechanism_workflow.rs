@@ -10,7 +10,12 @@
 //! joinery, mechanical conditions, contact declarations, and any axis, spring, contact
 //! normal or load that leaves the plane) is rejected with its reason, never dropped, and
 //! no model is returned while anything is rejected. The result carries the digest of its
-//! inputs, as the FEA results do.
+//! inputs, as the FEA results do. A part declared as a frame member bends between the
+//! parts that hold its ends instead of moving as a rigid body (C2, [`FrameMember`]).
+
+mod members;
+
+pub use members::{FrameMember, MemberModulusError, member_modulus};
 
 use crate::gravity_loads::GravityLoads;
 use crate::load_cases::LoadCaseLoads;
@@ -50,6 +55,8 @@ pub struct MechanismRequest<'a> {
     /// The load case (B4) raised from 0 to 100 % on top of the self-weight; none checks
     /// the machine under its own weight only.
     pub case: Option<&'a LoadCaseLoads>,
+    /// The parts that bend as frame members; none keeps every part rigid.
+    pub members: &'a [FrameMember],
     pub settings: SolveSettings,
 }
 
@@ -65,6 +72,8 @@ pub struct DocumentMechanism {
     pub springs: Vec<AssemblySpringId>,
     /// The contact of each planar contact, in contact order.
     pub contacts: Vec<AssemblyGroundContactId>,
+    /// The part of each planar member, in member order.
+    pub frame_members: Vec<InstancePath>,
     /// What the model simplifies, said in words.
     pub assumptions: Vec<String>,
     /// SHA-256 of the document digest, the built model and the solve settings.
@@ -118,6 +127,17 @@ pub enum MechanismRejection {
     /// The pull at the hitch is not tied to a part, so the plane cannot place it.
     HitchNotTied {
         case: String,
+    },
+    /// A joint, spring or contact on a frame member: a member is held by its ends only.
+    OnMember {
+        item: String,
+        member: InstancePath,
+    },
+    /// A frame member's end held by another member: members meeting at a node are not
+    /// read yet.
+    MemberEndOnMember {
+        member: InstancePath,
+        held_by: InstancePath,
     },
     /// The built model is not valid for the solver.
     Solver(MechanismInputError),
@@ -203,6 +223,19 @@ impl fmt::Display for MechanismRejection {
                 f,
                 "load case {case:?} pulls at a hitch point that is not tied to a part"
             ),
+            Self::OnMember { item, member } => write!(
+                f,
+                "{item} is attached to frame member {}: a member is held by its ends; \
+                 attach it to a part that holds one of them",
+                member.root_occurrence().0
+            ),
+            Self::MemberEndOnMember { member, held_by } => write!(
+                f,
+                "frame member {} ends on frame member {}: members meeting at a node are \
+                 not read yet",
+                member.root_occurrence().0,
+                held_by.root_occurrence().0
+            ),
             Self::Solver(error) => write!(f, "{error}"),
         }
     }
@@ -261,6 +294,7 @@ pub fn planar_mechanism_from_document(
         });
     };
     reject_unread_items(snapshot, &mut rejections);
+    members::reject_held_by_members(snapshot, request, &mut rejections);
     let bodies = Bodies::new(snapshot, request);
     let mut builder = Builder {
         snapshot,
@@ -269,7 +303,7 @@ pub fn planar_mechanism_from_document(
         rejections,
         model: DocumentMechanism {
             mechanism: PlanarMechanism {
-                bodies: bodies.planar(snapshot, plane, request.weights),
+                bodies: bodies.planar(snapshot, plane, request),
                 springs: Vec::new(),
                 pins: Vec::new(),
                 contacts: Vec::new(),
@@ -281,6 +315,7 @@ pub fn planar_mechanism_from_document(
             pin_joints: Vec::new(),
             springs: Vec::new(),
             contacts: Vec::new(),
+            frame_members: Vec::new(),
             assumptions: Vec::new(),
             inputs_digest: String::new(),
         },
@@ -288,9 +323,10 @@ pub fn planar_mechanism_from_document(
     builder.joints();
     builder.springs();
     builder.contacts();
-    builder.weights(request.weights);
+    builder.members(request.members);
+    builder.weights(request.weights, request.members);
     if let Some(case) = request.case {
-        builder.case(request.weights, case);
+        builder.case(request.weights, case, request.members);
     }
     let Builder {
         rejections,
@@ -391,19 +427,28 @@ struct Bodies {
 
 impl Bodies {
     fn new(snapshot: &Snapshot, request: &MechanismRequest<'_>) -> Self {
+        // A member is no body, and a joint on it is rejected.
+        let rigid = |path: &InstancePath| members::member_of(request.members, path).is_none();
+        let joints = snapshot
+            .assembly_joints()
+            .filter(|joint| {
+                rigid(joint.parent_instance_path()) && rigid(joint.child_instance_path())
+            })
+            .collect::<Vec<_>>();
         let named = named_instances(snapshot, request);
         let mut roots = named
             .iter()
+            .filter(|path| rigid(path))
             .map(|path| InstancePath::root(path.root_occurrence()))
             .collect::<BTreeSet<_>>();
-        for joint in snapshot.assembly_joints() {
+        for joint in &joints {
             if !matches!(joint.kind(), AssemblyJointKind::Fixed) {
                 roots.insert(joint.child_instance_path().clone());
             }
         }
         let roots = roots.into_iter().collect::<Vec<_>>();
         let mut joined = (0..roots.len()).collect::<Vec<_>>();
-        for joint in snapshot.assembly_joints() {
+        for joint in &joints {
             if matches!(joint.kind(), AssemblyJointKind::Fixed) {
                 let parent = find(
                     &mut joined,
@@ -424,7 +469,11 @@ impl Bodies {
                 grounded.insert(body_of_root[index]);
             }
         }
-        for path in snapshot.grounded_instances() {
+        for path in snapshot
+            .grounded_instances()
+            .iter()
+            .filter(|path| rigid(path))
+        {
             grounded.insert(body_of_root[root_index(&roots, path)]);
         }
         let mut moving = BTreeMap::new();
@@ -458,8 +507,13 @@ impl Bodies {
     }
 
     /// Every moving body, turning about its centre of mass, or about its first member's
-    /// origin when none of its parts is weighed.
-    fn planar(&self, snapshot: &Snapshot, plane: Plane, weights: &GravityLoads) -> Vec<PlanarBody> {
+    /// origin when none of its parts is weighed; frame members are not weighed with it.
+    fn planar(
+        &self,
+        snapshot: &Snapshot,
+        plane: Plane,
+        request: &MechanismRequest<'_>,
+    ) -> Vec<PlanarBody> {
         let names = instance_names(snapshot);
         self.members
             .iter()
@@ -467,8 +521,10 @@ impl Bodies {
             .map(|(index, members)| {
                 let mut mass = 0.0;
                 let mut moment = [0.0, 0.0];
-                for part in &weights.parts {
-                    if self.anchor(&part.instance_path) == Anchor::Body(index) {
+                for part in &request.weights.parts {
+                    if members::member_of(request.members, &part.instance_path).is_none()
+                        && self.anchor(&part.instance_path) == Anchor::Body(index)
+                    {
                         let at = plane.point(Vec3::from(part.point_mm));
                         mass += part.mass_kg;
                         moment[0] += part.mass_kg * at[0];
@@ -533,6 +589,9 @@ fn named_instances(snapshot: &Snapshot, request: &MechanismRequest<'_>) -> Vec<I
         );
     }
     named.extend(snapshot.grounded_instances().iter().cloned());
+    for member in request.members {
+        named.extend(member.held_by.iter().cloned());
+    }
     named
 }
 
@@ -762,7 +821,7 @@ impl Builder<'_> {
 
     /// The self-weight of every part on a moving body, present in every step; the ground
     /// carries its own parts.
-    fn weights(&mut self, weights: &GravityLoads) {
+    fn weights(&mut self, weights: &GravityLoads, members: &[FrameMember]) {
         let gravity = Vec3::from(weights.gravity_m_s2);
         if !self.plane.holds(gravity) {
             self.rejections.push(MechanismRejection::GravityAcrossPlane);
@@ -770,13 +829,23 @@ impl Builder<'_> {
         }
         let gravity_2d = self.plane.vector(gravity);
         for part in &weights.parts {
-            if let Anchor::Body(body) = self.bodies.anchor(&part.instance_path) {
+            let at_mm = self.plane.point(Vec3::from(part.point_mm));
+            if let Some(member) = members::member_of(members, &part.instance_path) {
+                self.load_on_member(members, member, at_mm, false, |body, end_mm, share| {
+                    PlanarLoad::Weight {
+                        body,
+                        centre_of_mass_mm: end_mm,
+                        mass_kg: part.mass_kg * share,
+                        gravity_m_per_s2: gravity_2d,
+                    }
+                });
+            } else if let Anchor::Body(body) = self.bodies.anchor(&part.instance_path) {
                 self.model
                     .mechanism
                     .permanent_loads
                     .push(PlanarLoad::Weight {
                         body,
-                        centre_of_mass_mm: self.plane.point(Vec3::from(part.point_mm)),
+                        centre_of_mass_mm: at_mm,
                         mass_kg: part.mass_kg,
                         gravity_m_per_s2: gravity_2d,
                     });
@@ -785,7 +854,7 @@ impl Builder<'_> {
     }
 
     /// What the load case adds to the self-weight, raised from 0 to 100 %.
-    fn case(&mut self, weights: &GravityLoads, case: &LoadCaseLoads) {
+    fn case(&mut self, weights: &GravityLoads, case: &LoadCaseLoads, members: &[FrameMember]) {
         let parts = &case.loads.parts;
         let same_weights = parts.len() >= weights.parts.len()
             && weights
@@ -815,11 +884,21 @@ impl Builder<'_> {
                 });
                 continue;
             }
-            if let Anchor::Body(body) = self.bodies.anchor(&part.instance_path) {
+            let at_mm = self.plane.point(Vec3::from(part.point_mm));
+            let force_n = self.plane.vector(force);
+            if let Some(member) = members::member_of(members, &part.instance_path) {
+                self.load_on_member(members, member, at_mm, true, |body, end_mm, share| {
+                    PlanarLoad::Force {
+                        body,
+                        at_mm: end_mm,
+                        force_n: force_n.map(|component| component * share),
+                    }
+                });
+            } else if let Anchor::Body(body) = self.bodies.anchor(&part.instance_path) {
                 self.model.mechanism.ramped_loads.push(PlanarLoad::Force {
                     body,
-                    at_mm: self.plane.point(Vec3::from(part.point_mm)),
-                    force_n: self.plane.vector(force),
+                    at_mm,
+                    force_n,
                 });
             }
         }
