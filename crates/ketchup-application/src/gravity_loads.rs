@@ -18,6 +18,15 @@ use std::fmt;
 
 /// Standard gravity (CGPM 1901), m/s².
 pub const STANDARD_GRAVITY_M_S2: f64 = 9.80665;
+/// Standard gravity along −Z, assumed when the document declares no gravity, m/s².
+pub const STANDARD_GRAVITY_DOWN: [f64; 3] = [0.0, 0.0, -STANDARD_GRAVITY_M_S2];
+
+/// What a check says it assumed when the document declares no gravity.
+pub(crate) fn standard_gravity_assumption() -> String {
+    format!(
+        "no gravity vector is declared, so standard gravity {STANDARD_GRAVITY_M_S2} m/s² along -Z was assumed"
+    )
+}
 
 /// The weight of one part, applied at its centre of mass.
 #[derive(Clone, Debug, PartialEq)]
@@ -115,9 +124,7 @@ pub fn gravity_loads(
     scope: Option<&BTreeSet<InstancePath>>,
 ) -> Result<GravityLoads, GravityLoadsError> {
     let gravity_m_s2 = assistant_gravity_input(snapshot)
-        .map_or([0.0, 0.0, -STANDARD_GRAVITY_M_S2], |gravity| {
-            gravity.vector_m_s2
-        });
+        .map_or(STANDARD_GRAVITY_DOWN, |gravity| gravity.vector_m_s2);
     let mut parts = Vec::new();
     let mut unweighed = Vec::new();
     for Weighed {
