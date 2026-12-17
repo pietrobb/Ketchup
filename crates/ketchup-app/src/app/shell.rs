@@ -264,8 +264,8 @@ impl KetchupApp {
                 cam_export_dialog: None,
                 fea_review_dialog: None,
                 thermal_review_dialog: None,
-                pdm: LocalPdmWorkflow::new(),
                 pdm_review_dialog: None,
+                pdm_job: None,
             },
             exact: app_state::ExactState {
                 worker_path: None,

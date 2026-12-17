@@ -38,6 +38,7 @@ impl From<PdmWorkflowError> for Error {
                 | LocalPdmError::ObjectTampered { .. }
                 | LocalPdmError::ObjectConflict { .. }
                 | LocalPdmError::DocumentIdentityMismatch => "pdm_verification_failed",
+                LocalPdmError::Cancelled => "cancelled",
             },
         };
         Self::caused_by(code, &error)

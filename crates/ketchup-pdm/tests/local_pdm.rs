@@ -185,10 +185,10 @@ fn release_with_imported_exact_geometry_reopens_with_its_source_blob() {
     let manifest = create_release_with_container(
         &repository,
         (&snapshot, &container_data),
-        snapshot.revision_id(),
-        &snapshot.canonical_digest(),
+        (snapshot.revision_id(), &snapshot.canonical_digest()),
         &[],
         audit(),
+        &|| false,
     )
     .unwrap();
 
@@ -212,10 +212,13 @@ fn release_with_imported_exact_geometry_reopens_with_its_source_blob() {
         &repository,
         &manifest.release_id,
         (&child_snapshot, &container_data),
-        child_snapshot.revision_id(),
-        &child_snapshot.canonical_digest(),
+        (
+            child_snapshot.revision_id(),
+            &child_snapshot.canonical_digest(),
+        ),
         &[],
         audit(),
+        &|| false,
     )
     .unwrap();
     let reopened_child = open_release(&repository, &child.release_id).unwrap();

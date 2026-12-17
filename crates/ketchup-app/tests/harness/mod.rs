@@ -748,6 +748,18 @@ impl Shell {
         self.harness.step();
     }
 
+    /// Click several buttons and run the one frame that handles them all, as
+    /// two quick clicks of a user land in one frame.
+    pub fn click_button_labels_in_one_frame(&mut self, labels: &[&str]) {
+        self.gap();
+        for label in labels {
+            self.harness
+                .get_by_role_and_label(Role::Button, label)
+                .click_accesskit();
+        }
+        self.harness.step();
+    }
+
     /// Open a menu of the menu bar, identified by its localization key.
     pub fn open_menu(&mut self, key: &str) {
         self.gap();

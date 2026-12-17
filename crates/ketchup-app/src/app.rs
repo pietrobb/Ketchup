@@ -92,6 +92,7 @@ mod ortho_tests;
 mod outliner;
 pub(crate) mod overlay_edges;
 mod patterns;
+pub(crate) mod pdm_activity;
 mod polygon_tool;
 pub(crate) mod presentation_dialog;
 pub(crate) mod presentation_export;

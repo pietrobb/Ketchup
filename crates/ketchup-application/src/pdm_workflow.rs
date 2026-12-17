@@ -2,8 +2,8 @@ use ketchup_model::document::Snapshot;
 use ketchup_model::persistence::ContainerData;
 use ketchup_pdm::local::{
     LocalPdmError, ReleaseAudit, ReleaseCatalogEntry, ReleaseComparison, ReleaseDependencyInput,
-    ReleaseManifest, VerifiedRelease, compare_releases, create_child_release_with_container,
-    create_release_with_container, open_release, release_catalog,
+    ReleaseManifest, VerifiedRelease, compare_releases_until, create_child_release_with_container,
+    create_release_with_container, open_release_until, release_catalog_until,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -95,6 +95,7 @@ impl From<LocalPdmError> for PdmWorkflowError {
     fn from(error: LocalPdmError) -> Self {
         match error {
             LocalPdmError::StaleSnapshot => Self::StaleState,
+            LocalPdmError::Cancelled => Self::Cancelled,
             error => Self::Core(error),
         }
     }
@@ -122,28 +123,30 @@ impl LocalPdmWorkflow {
             return Err(PdmWorkflowError::ConfirmationRequired);
         }
         ensure_current(current, source)?;
-        ensure_not_cancelled(cancelled)?;
+        let stop = || cancelled.load(Ordering::Acquire);
         let snapshot = &current.snapshot;
+        let expected = (source.revision, source.canonical_digest.as_str());
+        // A cancel that comes once the release is being written is too late:
+        // the release exists and is returned, not hidden behind "cancelled".
         let manifest = match request.parent_release_id.as_deref() {
             Some(parent_release_id) => create_child_release_with_container(
                 &request.repository,
                 parent_release_id,
                 (snapshot, container_data),
-                source.revision,
-                &source.canonical_digest,
+                expected,
                 &request.dependencies,
                 request.audit.clone(),
+                &stop,
             ),
             None => create_release_with_container(
                 &request.repository,
                 (snapshot, container_data),
-                source.revision,
-                &source.canonical_digest,
+                expected,
                 &request.dependencies,
                 request.audit.clone(),
+                &stop,
             ),
         }?;
-        ensure_not_cancelled(cancelled)?;
         Ok(manifest)
     }
 
@@ -156,8 +159,9 @@ impl LocalPdmWorkflow {
         cancelled: &AtomicBool,
     ) -> Result<VerifiedRelease, PdmWorkflowError> {
         ensure_current(current, source)?;
-        ensure_not_cancelled(cancelled)?;
-        let release = open_release(repository, release_id)?;
+        let release = open_release_until(repository, release_id, &|| {
+            cancelled.load(Ordering::Acquire)
+        })?;
         ensure_not_cancelled(cancelled)?;
         Ok(release)
     }
@@ -170,8 +174,7 @@ impl LocalPdmWorkflow {
         cancelled: &AtomicBool,
     ) -> Result<Vec<ReleaseCatalogEntry>, PdmWorkflowError> {
         ensure_current(current, source)?;
-        ensure_not_cancelled(cancelled)?;
-        let catalog = release_catalog(repository)?;
+        let catalog = release_catalog_until(repository, &|| cancelled.load(Ordering::Acquire))?;
         ensure_not_cancelled(cancelled)?;
         Ok(catalog)
     }
@@ -186,8 +189,10 @@ impl LocalPdmWorkflow {
         cancelled: &AtomicBool,
     ) -> Result<ReleaseComparison, PdmWorkflowError> {
         ensure_current(current, source)?;
-        ensure_not_cancelled(cancelled)?;
-        let comparison = compare_releases(repository, left_release_id, right_release_id)?;
+        let comparison =
+            compare_releases_until(repository, left_release_id, right_release_id, &|| {
+                cancelled.load(Ordering::Acquire)
+            })?;
         ensure_not_cancelled(cancelled)?;
         Ok(comparison)
     }
