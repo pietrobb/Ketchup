@@ -66,6 +66,8 @@ mod drill_holes;
 mod dwg_import;
 #[path = "exchange_export_tests.rs"]
 mod exchange_export;
+#[path = "load_cases_tests.rs"]
+mod load_cases;
 #[path = "operation_loads_tests.rs"]
 mod operation;
 #[path = "presentation_tests.rs"]

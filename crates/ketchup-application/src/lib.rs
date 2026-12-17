@@ -17,6 +17,7 @@ pub mod fea_workflow;
 pub mod gravity_loads;
 mod gravity_program_joints;
 mod group_connectivity;
+pub mod load_cases;
 pub mod mass_properties;
 pub mod measurement;
 pub mod mesh_conversion;
