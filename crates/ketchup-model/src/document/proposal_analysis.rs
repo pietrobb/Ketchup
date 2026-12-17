@@ -410,6 +410,13 @@ pub(super) fn authoritative_writes(
             CanonicalCommand::DeleteAssemblySpring { id } => {
                 writes.insert(AuthoritativeDependency::AssemblySpring(*id));
             }
+            CanonicalCommand::CreateAssemblyGroundContact(contact)
+            | CanonicalCommand::UpdateAssemblyGroundContact(contact) => {
+                writes.insert(AuthoritativeDependency::AssemblyGroundContact(contact.id()));
+            }
+            CanonicalCommand::DeleteAssemblyGroundContact { id } => {
+                writes.insert(AuthoritativeDependency::AssemblyGroundContact(*id));
+            }
             CanonicalCommand::CreateAssemblyMotionStudy(study)
             | CanonicalCommand::UpdateAssemblyMotionStudy(study) => {
                 writes.insert(AuthoritativeDependency::AssemblyMotionStudy(study.id()));
@@ -863,6 +870,8 @@ fn add_suppression_dependencies(
 
 /// What creating, changing or deleting a motion coupling, a spring or a motion
 /// study reads.
+/// What creating, changing or deleting a motion coupling, a ground contact or a
+/// motion study reads.
 fn add_motion_relation_dependencies(
     snapshot: &Snapshot,
     command: &CanonicalCommand,
@@ -900,6 +909,16 @@ fn add_motion_relation_dependencies(
         }
         CanonicalCommand::DeleteAssemblySpring { id } => {
             dependencies.insert(AuthoritativeDependency::AssemblySpring(*id));
+        }
+        CanonicalCommand::CreateAssemblyGroundContact(contact)
+        | CanonicalCommand::UpdateAssemblyGroundContact(contact) => {
+            dependencies.insert(AuthoritativeDependency::AssemblyGroundContact(contact.id()));
+            for path in contact.instance_paths() {
+                dependencies.insert(AuthoritativeDependency::Occurrence(path.root_occurrence()));
+            }
+        }
+        CanonicalCommand::DeleteAssemblyGroundContact { id } => {
+            dependencies.insert(AuthoritativeDependency::AssemblyGroundContact(*id));
         }
         CanonicalCommand::CreateAssemblyMotionStudy(study)
         | CanonicalCommand::UpdateAssemblyMotionStudy(study) => {
@@ -1216,6 +1235,9 @@ pub(super) fn authoritative_dependencies(
             | CanonicalCommand::CreateAssemblySpring(_)
             | CanonicalCommand::UpdateAssemblySpring(_)
             | CanonicalCommand::DeleteAssemblySpring { .. }
+            | CanonicalCommand::CreateAssemblyGroundContact(_)
+            | CanonicalCommand::UpdateAssemblyGroundContact(_)
+            | CanonicalCommand::DeleteAssemblyGroundContact { .. }
             | CanonicalCommand::CreateAssemblyMotionStudy(_)
             | CanonicalCommand::UpdateAssemblyMotionStudy(_)
             | CanonicalCommand::DeleteAssemblyMotionStudy { .. } => {

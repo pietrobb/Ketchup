@@ -3,6 +3,7 @@
 pub mod adapters;
 pub mod annotation;
 pub mod assembly;
+pub mod assembly_ground_contact;
 pub mod assembly_joint;
 pub mod assembly_recipe;
 pub mod assembly_spring;

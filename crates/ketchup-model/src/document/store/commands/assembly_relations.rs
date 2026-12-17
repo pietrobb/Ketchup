@@ -263,6 +263,41 @@ pub(super) fn apply(
                 .remove(id)
                 .ok_or(CanonicalError::AssemblySpringNotFound(*id))?;
         }
+        CanonicalCommand::CreateAssemblyGroundContact(contact) => {
+            ensure_product_id(contact.id().0)?;
+            if edit
+                .product
+                .assembly_ground_contacts
+                .contains_key(&contact.id())
+            {
+                return Err(CanonicalError::AssemblyGroundContactAlreadyExists(
+                    contact.id(),
+                ));
+            }
+            validate_assembly_ground_contact(&edit.product, contact)?;
+            edit.product
+                .assembly_ground_contacts
+                .insert(contact.id(), Arc::new(contact.clone()));
+        }
+        CanonicalCommand::UpdateAssemblyGroundContact(contact) => {
+            if !edit
+                .product
+                .assembly_ground_contacts
+                .contains_key(&contact.id())
+            {
+                return Err(CanonicalError::AssemblyGroundContactNotFound(contact.id()));
+            }
+            validate_assembly_ground_contact(&edit.product, contact)?;
+            edit.product
+                .assembly_ground_contacts
+                .insert(contact.id(), Arc::new(contact.clone()));
+        }
+        CanonicalCommand::DeleteAssemblyGroundContact { id } => {
+            edit.product
+                .assembly_ground_contacts
+                .remove(id)
+                .ok_or(CanonicalError::AssemblyGroundContactNotFound(*id))?;
+        }
         CanonicalCommand::CreateAssemblyMotionStudy(study) => {
             ensure_product_id(study.id().0)?;
             if edit
