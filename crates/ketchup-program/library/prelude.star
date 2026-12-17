@@ -3803,8 +3803,10 @@ def price_list(prices, currency = None, source = None):
 #                          (TAP_..._BOTTOM from below, HTAP_M6X1_Z8_H9 in an edge hole)
 #     POCKET_Z5            a pocket or a blind cut 5 deep (POCKET_Z5_BOTTOM from below)
 #     PART_NAME            the part's name, accents as \U+XXXX
-#     SETUP_NOTE           a part laid underside up (drilled or pocketed from below only):
-#                          turned about its long edge, X stays, and the edge it is laid by
+#     SETUP_NOTE           X/Y from the finished edge, edge banding included, the size not
+#                          reduced by it; a part laid underside up (drilled or pocketed from
+#                          below only): turned about its long edge, X stays, and the edge
+#                          it is laid by
 #     SETUP_EDGE           that edge and its corner at X=0, not machined; the long edge
 #                          facing back in the model, else up, else right, as on its
 #                          woodWOP label and setup drawing

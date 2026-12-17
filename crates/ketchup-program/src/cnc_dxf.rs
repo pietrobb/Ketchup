@@ -26,11 +26,12 @@
 //! - `POCKET_Z5` a pocket or a cut 5 deep from the face seen,
 //!   `POCKET_Z5_BOTTOM` from the face below;
 //! - `PART_NAME` the part's name as text, its accents as `\U+XXXX`;
-//! - `SETUP_NOTE` and `SETUP_EDGE`, nothing machined, for a part laid
-//!   underside up: that it is, that it is turned about its long edge (X
-//!   stays) and the edge and corner it is laid by, named as in the model
-//!   (the long edge facing back, else up, else right) as its woodWOP label
-//!   and setup drawing name them (CENTAURY 8203).
+//! - `SETUP_NOTE`, nothing machined: what X and Y are measured from, the
+//!   finished edge with any edge banding, as its woodWOP label says; and
+//!   with `SETUP_EDGE` for a part laid underside up: that it is, that it is
+//!   turned about its long edge (X stays) and the edge and corner it is laid
+//!   by, named as in the model (the long edge facing back, else up, else
+//!   right) as its woodWOP label and setup drawing name them (CENTAURY 8203).
 //!
 //! The file has no blocks, no handles and only ASCII. A part whose shape a
 //! drawing on its face cannot carry (a boolean, a mirror, a slanted hole, a
@@ -43,7 +44,7 @@ use crate::model::{
 use crate::table::{Cell, DecimalSeparator, Table, stored_zip};
 use ketchup_model::drawing_export::layers::R12Layers;
 use ketchup_model::r12_text;
-use ketchup_model::turn_over::{ReferenceEdge, UNDERSIDE_UP_NOTE};
+use ketchup_model::turn_over::{ReferenceEdge, UNDERSIDE_UP_NOTE, origin_note};
 use ketchup_tolerance::{APPROXIMATION, CNC_CURVE_CHORD_MM};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -105,8 +106,8 @@ pub struct CncPart {
     pub size_mm: [f64; 2],
     pub entities: Vec<Entity>,
     /// For a part laid underside up: that it is, about which edge it is
-    /// turned and which edge and corner `SETUP_EDGE` marks, as its woodWOP
-    /// label says.
+    /// turned and which edge and corner `SETUP_EDGE` marks; then for every
+    /// part what X and Y are measured from; as its woodWOP label says.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub setup_notes: Vec<String>,
 }
@@ -417,7 +418,7 @@ fn drawing(model: &ProgramModel, part: &Part) -> Result<Drawing, Undrawable> {
             }
         }
     }
-    let notes = if view.turned_over {
+    let mut notes = if view.turned_over {
         let edge = view.reference_edge(part);
         entities.extend(setup_edge(&view, edge));
         let [turn, at] = edge.notes(size[1]);
@@ -425,6 +426,7 @@ fn drawing(model: &ProgramModel, part: &Part) -> Result<Drawing, Undrawable> {
     } else {
         Vec::new()
     };
+    notes.push(origin_note(size));
     Ok((view.thickness, size, entities, notes))
 }
 

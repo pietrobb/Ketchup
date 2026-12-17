@@ -7,7 +7,7 @@
 //! named by the way it faces in the model, and its corner at X=0.
 
 use super::*;
-use ketchup_model::turn_over::{ReferenceEdge, shop_mm as mm};
+use ketchup_model::turn_over::{ReferenceEdge, origin_note, shop_mm as mm};
 
 /// The schema of the drawing of one setup.
 pub(in crate::fabrication) const HOMAG_SETUP_DRAWING_V1: &str = "ketchup.homag-setup-drawing.v1";
@@ -60,29 +60,38 @@ impl SetupSheet {
         }
     }
 
-    /// What the label of the program of setup `side` says beside its code:
-    /// which face is up, about which edge the part is turned over and where
-    /// the reference edge lies.
-    pub(in crate::fabrication) fn label_notes(&self, side: Option<WoodwopSide>) -> Vec<String> {
+    /// For a part laid underside up or setup B: which face is up, about which
+    /// edge the part is turned over and where the reference edge lies.
+    fn setup_notes(&self, side: Option<WoodwopSide>) -> Option<Vec<String>> {
         let face = if self.turned_over {
             super::homag_label::WOODWOP_UNDERSIDE_UP_NOTE.to_owned()
         } else if side == Some(WoodwopSide::B) {
             "B: top up, after A turned over".to_owned()
         } else {
-            return Vec::new();
+            return None;
         };
         let [turn, edge] = self.reference.notes(self.size_mm[1]);
-        vec![face, turn, edge]
+        Some(vec![face, turn, edge])
     }
 
-    /// The drawing of the setup of `program_name`: the part as the machine
-    /// holds it, X to the right and Y up, the reference edge and corner, what
-    /// the program machines into the face up and the notes of its label.
+    /// What the label of the program of setup `side` says beside its code:
+    /// its setup notes, if it has any, and what X and Y are measured from.
+    pub(in crate::fabrication) fn label_notes(&self, side: Option<WoodwopSide>) -> Vec<String> {
+        let setup = self.setup_notes(side).into_iter().flatten();
+        setup.chain([origin_note(self.size_mm)]).collect()
+    }
+
+    /// The drawing of the setup `side` of `program_name`, for a part laid
+    /// underside up or setup B: the part as the machine holds it, X to the
+    /// right and Y up, what X and Y are measured from under its title, the
+    /// reference edge and corner, what the program machines into the face up
+    /// and the setup notes of its label.
     pub(in crate::fabrication) fn drawing_svg(
         &self,
         program_name: &str,
-        notes: &[String],
-    ) -> Vec<u8> {
+        side: Option<WoodwopSide>,
+    ) -> Option<Vec<u8>> {
+        let notes = self.setup_notes(side)?;
         const MARGIN: f64 = 60.0;
         const TOP: f64 = 50.0;
         let [length, width] = self.size_mm;
@@ -109,9 +118,11 @@ impl SetupSheet {
         let mut svg = format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" data-schema=\"{HOMAG_SETUP_DRAWING_V1}\" viewBox=\"0 0 {} {}\" role=\"img\" aria-label=\"setup of HOMAG program {program_name}\"><rect width=\"100%\" height=\"100%\" fill=\"white\"/>\
              <text x=\"{MARGIN}\" y=\"24\" font-family=\"sans-serif\" font-size=\"16\">{program_name}: {title}</text>\
+             <text data-note=\"origin\" x=\"{MARGIN}\" y=\"40\" font-family=\"sans-serif\" font-size=\"12\">{}</text>\
              <rect x=\"{MARGIN}\" y=\"{TOP}\" width=\"{}\" height=\"{}\" fill=\"none\" stroke=\"black\" stroke-width=\"1\"/>",
             mm(view_width),
             mm(view_height),
+            origin_note(self.size_mm),
             mm(drawn_length),
             mm(drawn_width),
         );
@@ -201,7 +212,7 @@ impl SetupSheet {
             ));
         }
         svg.push_str("</svg>\n");
-        svg.into_bytes()
+        Some(svg.into_bytes())
     }
 }
 

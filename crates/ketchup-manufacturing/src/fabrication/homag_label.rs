@@ -1,6 +1,7 @@
-//! The barcode label of a HOMAG program: its production code as Code 128 and,
-//! for a part laid underside up, which face goes up (capability review 1592:
-//! the program itself holds no free text).
+//! The barcode label of a HOMAG program: its production code as Code 128,
+//! for a part laid underside up which face goes up, and what X and Y are
+//! measured from (capability review 1592: the program itself holds no free
+//! text).
 
 use super::*;
 

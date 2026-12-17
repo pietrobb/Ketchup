@@ -126,7 +126,8 @@ fn a_part_on_its_side_is_drawn_on_its_face_with_its_holes_and_pockets_on_their_l
     let underlay = read_dxf_underlay(&dxf, DxfImportOptions::new(None))
         .unwrap_or_else(|error| panic!("{error}"));
     assert!(underlay.layers.iter().any(|layer| layer == "PART_NAME"));
-    assert_eq!(underlay.lines.text_count(), 1);
+    // The name and what X and Y are measured from.
+    assert_eq!(underlay.lines.text_count(), 2);
     assert!(text.contains("Bo\\U+010Dnica \\U+013Eav\\U+00E1"), "{text}");
 }
 
@@ -255,14 +256,22 @@ fn a_board_laid_underside_up_says_about_which_edge_and_marks_its_back_edge() {
         .unwrap_or_else(|| panic!("no hole: {top:#?}"));
     assert_eq!(hole[0], 700.0);
     assert_eq!((hole[1] - line.0[1]).abs(), 10.0, "{hole:?} {line:?}");
-    // A board laid top up needs no turn and says none.
+    // A board laid top up needs no turn and says none; it says only what X
+    // and Y are measured from.
     let plain = "top = board('top', [800, 400, 29], material = 'DTD')\n\
          hole(top, 'z+', world = (700, 390, 29), diameter = 8, depth = 20, id = 'from above')\n";
     let model = ketchup_program::evaluate("plain.star", plain, &BTreeMap::new())
         .unwrap_or_else(|error| panic!("{error}"))
         .model;
     let plain = String::from_utf8(part(&cnc_parts(&model), "top").dxf()).expect("ASCII");
-    assert!(!plain.contains("SETUP_"), "{plain}");
+    assert!(
+        !plain.contains("SETUP_EDGE") && !plain.contains("turn"),
+        "{plain}"
+    );
+    assert!(
+        plain.contains("1\nX/Y from finished edge incl. banding: 800 x 400\n"),
+        "{plain}"
+    );
 }
 
 /// Review 2026-10-31 MF-83: a hole drilled through a board from its edge was written as
