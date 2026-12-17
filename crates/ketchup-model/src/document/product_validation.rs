@@ -389,6 +389,14 @@ fn validate_document_entries(
             validate_assembly_motion_coupling(product, coupling)?;
         }
     }
+    if recheck(|before, after| same_entries(&before.assembly_springs, &after.assembly_springs)) {
+        for (id, spring) in &product.assembly_springs {
+            if *id != spring.id() {
+                return Err(CanonicalError::InvalidAssemblySpring(*id));
+            }
+            validate_assembly_spring(product, spring)?;
+        }
+    }
     if recheck(|before, after| {
         same_entries(&before.mechanical_interfaces, &after.mechanical_interfaces)
     }) {

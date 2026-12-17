@@ -6,6 +6,7 @@ mod assembly_joint_types;
 mod assembly_kinematics_contract;
 mod assembly_motion_couplings;
 mod assembly_recipe;
+mod assembly_springs;
 mod body_contract;
 mod cam_plan;
 mod component_replacement_impact;

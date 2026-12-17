@@ -25,6 +25,8 @@ use ketchup_model::mechanical_coupling::{
 };
 use ketchup_model::tolerance::ROUNDING;
 
+mod relation_rows;
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum MateKindChoice {
     #[default]
@@ -2645,25 +2647,8 @@ impl KetchupApp {
         {
             action = Some(AssemblyUiAction::PreviewCoupling);
         }
-        for coupling in snapshot.assembly_motion_couplings() {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(self.catalog.format(
-                    "assembly-coupling-row",
-                    &BTreeMap::from([
-                        ("id", coupling.id().0.to_string()),
-                        ("kind", coupling.transmission().label().to_owned()),
-                    ]),
-                ));
-                if ui
-                    .button(self.catalog.format(
-                        "assembly-edit-coupling",
-                        &BTreeMap::from([("id", coupling.id().0.to_string())]),
-                    ))
-                    .clicked()
-                {
-                    action = Some(AssemblyUiAction::EditCoupling(coupling.id()));
-                }
-            });
+        if let Some(row_action) = self.show_assembly_relation_rows(ui, &snapshot) {
+            action = Some(row_action);
         }
 
         let motion_name_label = self.catalog.text("assembly-motion-name");

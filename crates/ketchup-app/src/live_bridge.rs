@@ -80,6 +80,7 @@ mod program_access;
 mod program_check;
 mod program_dry_run;
 mod program_navigation;
+mod program_scope;
 pub use program_access::{ReportSection, SourceEdit};
 pub use program_variant_export::CsvDecimal;
 mod mcp_config;
@@ -2059,67 +2060,6 @@ impl LiveBridge {
             .collect();
         if ids.iter().any(|id| !selectable.contains(id)) {
             return Err("unsupported_selection_scope");
-        }
-        Ok(())
-    }
-    fn program_scope(
-        app: &KetchupApp,
-        program: &AssistantCadEditProgram,
-    ) -> Result<(), &'static str> {
-        for operation in &program.operations {
-            let selector = match operation {
-                AssistantCadEditOperation::Delete { selector, .. }
-                | AssistantCadEditOperation::Transform { selector, .. }
-                | AssistantCadEditOperation::SetColor { selector, .. }
-                | AssistantCadEditOperation::SetGrounded { selector, .. }
-                | AssistantCadEditOperation::SetProductionCode { selector, .. }
-                | AssistantCadEditOperation::SetOccurrenceClassification { selector, .. }
-                | AssistantCadEditOperation::Copy { selector, .. }
-                | AssistantCadEditOperation::LinearPattern { selector, .. }
-                | AssistantCadEditOperation::CircularPattern { selector, .. }
-                | AssistantCadEditOperation::Mirror { selector, .. } => Some(selector),
-                AssistantCadEditOperation::CreateSketch { .. }
-                | AssistantCadEditOperation::CreatePart { .. }
-                | AssistantCadEditOperation::CreatePinJoint { .. }
-                | AssistantCadEditOperation::DeletePhysicalPinJoint { .. }
-                | AssistantCadEditOperation::MovePhysicalPinPair { .. }
-                | AssistantCadEditOperation::CreateTag { .. }
-                | AssistantCadEditOperation::SetOccurrenceTag { .. }
-                | AssistantCadEditOperation::SetTagVisibility { .. }
-                | AssistantCadEditOperation::CreateSpatialPath { .. }
-                | AssistantCadEditOperation::CreateConstructionPoint { .. }
-                | AssistantCadEditOperation::CreateConstructionAxis { .. }
-                | AssistantCadEditOperation::CreateConstructionPlane { .. }
-                | AssistantCadEditOperation::CreateHelix { .. }
-                | AssistantCadEditOperation::FilletEdges { .. }
-                | AssistantCadEditOperation::ChamferEdges { .. }
-                | AssistantCadEditOperation::DraftFaces { .. }
-                | AssistantCadEditOperation::DrillHoles { .. }
-                | AssistantCadEditOperation::AppendFeature { .. }
-                | AssistantCadEditOperation::BindProgramOutput { .. }
-                | AssistantCadEditOperation::SetDimension { .. }
-                | AssistantCadEditOperation::SetFeatureParameter { .. }
-                | AssistantCadEditOperation::MakeOccurrenceUnique { .. }
-                | AssistantCadEditOperation::Structure { .. }
-                | AssistantCadEditOperation::CreateAssemblyJoint { .. }
-                | AssistantCadEditOperation::SetAssemblyJointPosition { .. }
-                | AssistantCadEditOperation::CreateDrawing { .. }
-                | AssistantCadEditOperation::UpsertCamPlan { .. }
-                | AssistantCadEditOperation::UpsertClassificationDimension { .. }
-                | AssistantCadEditOperation::CreateEvaluatorInput { .. }
-                | AssistantCadEditOperation::UpsertSpace { .. }
-                | AssistantCadEditOperation::DeleteSpace { .. }
-                | AssistantCadEditOperation::UpsertClearanceVolume { .. }
-                | AssistantCadEditOperation::DeleteClearanceVolume { .. }
-                | AssistantCadEditOperation::UpsertJoint { .. }
-                | AssistantCadEditOperation::DeleteJoint { .. }
-                | AssistantCadEditOperation::UpsertDimension { .. }
-                | AssistantCadEditOperation::DeleteDimension { .. }
-                | AssistantCadEditOperation::SetEvaluatorInput { .. } => None,
-            };
-            if let Some(AssistantCadEntitySelector::Occurrences { occurrence_ids }) = selector {
-                Self::root_ids(app, occurrence_ids)?;
-            }
         }
         Ok(())
     }

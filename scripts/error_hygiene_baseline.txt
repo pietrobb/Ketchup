@@ -73,7 +73,7 @@ crates/ketchup-app/src/live_bridge.rs dropped_error 1
 crates/ketchup-app/src/live_bridge.rs dropped_variant 3
 crates/ketchup-app/src/live_bridge.rs let_else_error 2
 crates/ketchup-app/src/live_bridge.rs or_default 3
-crates/ketchup-app/src/live_bridge.rs str_result 23
+crates/ketchup-app/src/live_bridge.rs str_result 22
 crates/ketchup-app/src/live_bridge/busy.rs str_result 1
 crates/ketchup-app/src/live_bridge/consent.rs dropped_arm 1
 crates/ketchup-app/src/live_bridge/consent.rs let_else_error 2
@@ -105,6 +105,7 @@ crates/ketchup-app/src/live_bridge/program_check.rs str_result 3
 crates/ketchup-app/src/live_bridge/program_dry_run.rs str_result 2
 crates/ketchup-app/src/live_bridge/program_navigation.rs str_result 4
 crates/ketchup-app/src/live_bridge/program_pick.rs dropped_error 2
+crates/ketchup-app/src/live_bridge/program_scope.rs str_result 1
 crates/ketchup-app/src/live_bridge/program_validate.rs str_result 1
 crates/ketchup-app/src/live_bridge/program_variant_export.rs dropped_error 1
 crates/ketchup-app/src/live_bridge/program_variant_export.rs formatted_cause 1
