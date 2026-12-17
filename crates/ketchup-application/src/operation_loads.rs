@@ -11,6 +11,7 @@
 use crate::gravity_loads::{GravityLoads, PartWeight};
 use ketchup_geometry::linalg::{cross, dot, length};
 use ketchup_model::document::InstancePath;
+use ketchup_model::tolerance::ALONG_AXIS_NEGLIGIBLE;
 use std::fmt;
 
 /// Which way the machine turns in a curve.
@@ -308,8 +309,8 @@ fn machine_axes(
     let along_up = dot(forward, up);
     let level: [f64; 3] = std::array::from_fn(|axis| forward[axis] - along_up * up[axis]);
     let level_length = length(level);
-    // Below a thousandth of the given length the direction is numerical noise.
-    if !(level_length.is_finite() && level_length > 1.0e-3 * length(forward)) {
+    // A direction whose level share is negligible points straight up or down.
+    if !(level_length.is_finite() && level_length > ALONG_AXIS_NEGLIGIBLE * length(forward)) {
         problems.push(OperationInputProblem::TravelDirectionNotLevel);
         return None;
     }
