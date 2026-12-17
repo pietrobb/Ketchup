@@ -8,6 +8,8 @@
 #[cfg(target_os = "ios")]
 mod app_delegate;
 #[cfg(any(test, target_os = "ios"))]
+mod benchmark;
+#[cfg(any(test, target_os = "ios"))]
 mod documents;
 #[cfg(any(test, target_os = "ios"))]
 mod insets;
@@ -81,6 +83,13 @@ fn main() {
         "Kečup Viewer",
         options,
         Box::new(move |cc| {
+            if let (Some(request), Some(render)) =
+                (benchmark::request(&caches), &cc.wgpu_render_state)
+            {
+                let info = render.adapter.get_info();
+                let gpu = format!("{} ({:?})", info.name, info.backend);
+                run_benchmark(&request, &gpu, &render.device, &render.queue);
+            }
             // No file dialogs on the iPhone: files come from and go to
             // Documents, and comments are sent with the share sheet.
             let mut app = ketchup_viewer::app::ViewerApp::new(cc.wgpu_render_state.clone())
@@ -118,6 +127,66 @@ fn main() {
         dropped::log(format_args!("Kečup Viewer iOS startup failed: {error}"));
     }
     drop(app_delegate);
+}
+
+/// Frames orbited and their size, as `ketchup-viewer --benchmark` on Windows
+/// and on Android.
+#[cfg(target_os = "ios")]
+const BENCHMARK_FRAMES: usize = 300;
+#[cfg(target_os = "ios")]
+const BENCHMARK_SIZE: [u32; 2] = [1600, 900];
+
+/// Measure the requested package on the window's GPU, write the report
+/// beside it and drop the request; the start then continues as usual.
+#[cfg(target_os = "ios")]
+fn run_benchmark(
+    request: &std::path::Path,
+    gpu: &str,
+    device: &eframe::wgpu::Device,
+    queue: &eframe::wgpu::Queue,
+) {
+    use ketchup_rejection::dropped;
+
+    let measured = match ketchup_viewer::app::benchmark::run(
+        device,
+        queue,
+        request,
+        BENCHMARK_SIZE,
+        BENCHMARK_FRAMES,
+    ) {
+        Ok(result) => {
+            let peak = match benchmark::peak_memory_bytes() {
+                Ok(bytes) => Some(bytes),
+                Err(error) => {
+                    dropped::log(format_args!("Reading the peak memory failed: {error}"));
+                    None
+                }
+            };
+            benchmark::report_with_peak(&result.report(), peak)
+        }
+        Err(error) => format!(
+            "[{}] at {}: {} Fix: {}\n",
+            error.code(),
+            error.target_name(),
+            error.reason_text(),
+            error.fix_hint_text()
+        ),
+    };
+    let report = format!(
+        "Ketchup Viewer {} on {gpu}\n{measured}",
+        env!("CARGO_PKG_VERSION")
+    );
+    // Through ketchup-user-files like the Viewer's other files: no link is followed.
+    let written = ketchup_user_files::side_file(&benchmark::report_path(request), true)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, report.as_bytes()));
+    if let Err(error) = written {
+        dropped::log(format_args!("Writing the benchmark report failed: {error}"));
+    }
+    if let Err(error) = std::fs::remove_file(request) {
+        dropped::log(format_args!(
+            "Removing the benchmark request failed: {error}"
+        ));
+    }
 }
 
 /// How often the Documents folder is looked at for a package just brought.

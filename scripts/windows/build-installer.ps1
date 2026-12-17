@@ -96,6 +96,7 @@ $setupBaseName = "Ketchup-$Version-Setup"
 $setupPath = Join-Path $OutputDir "$setupBaseName.exe"
 $zipPath = Join-Path $OutputDir "Ketchup-$Version-Portable.zip"
 $viewerZipPath = Join-Path $OutputDir "Ketchup-Viewer-$Version-Portable.zip"
+$webZipPath = Join-Path $OutputDir "Ketchup-Viewer-$Version-Web.zip"
 $packageManifestPath = Join-Path $payloadDir "package-manifest.json"
 
 function Assert-Leaf([string]$Path, [string]$Label) {
@@ -552,6 +553,10 @@ Remove-Item $viewerStageDir -Recurse -Force
 Assert-Leaf $viewerZipPath "Viewer portable archive"
 Assert-PackageNotices $viewerZipPath "The Viewer portable archive" "viewer"
 
+# The web Viewer for a manufacturer's site, checked in a headless browser as unzipped.
+& (Join-Path $PSScriptRoot "build-web-viewer-zip.ps1") -OutputDir $OutputDir -Version $Version -Model $ViewerSmokePackage
+Assert-Leaf $webZipPath "web Viewer archive"
+
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ("ketchup-installer-verify-" + [Guid]::NewGuid().ToString("N"))
 $installedDir = Join-Path $tempRoot "installed"
 try {
@@ -657,7 +662,7 @@ try {
     if (Test-Path $tempRoot) { Remove-Item $tempRoot -Recurse -Force }
 }
 
-$releaseAssets = @($setupPath, $zipPath, $viewerZipPath)
+$releaseAssets = @($setupPath, $zipPath, $viewerZipPath, $webZipPath)
 if (-not [string]::IsNullOrWhiteSpace($DownloadedExamples)) {
     $releaseAssets += $examplesPath
 }
@@ -682,4 +687,5 @@ Write-Host "PASS: ${signingResult}portable archive, every DLL import shipped or 
 Write-Host "Installer: $setupPath"
 Write-Host "Portable:  $zipPath"
 Write-Host "Viewer:    $viewerZipPath"
+Write-Host "Web:       $webZipPath"
 if (-not [string]::IsNullOrWhiteSpace($DownloadedExamples)) { Write-Host "Examples:  $examplesPath" }
