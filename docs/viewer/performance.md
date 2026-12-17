@@ -289,8 +289,9 @@ The house's GPU upload split with temporary timers that are not in the code:
 | vertex and index buffers | 2375 ms | 12 ms |
 | placements and colours | 1349 ms | 3 ms |
 
-Windows, macOS, iPhone and real Android phones were not re-measured after
-this change.
+The Windows house was measured again after this change and the iPhone
+simulator for the first time (both below); macOS and real Android phones
+were not.
 
 ## The house's worst frame on the Android emulator, traced on 2026-12-16
 
@@ -320,6 +321,80 @@ translator and the host, not the Viewer's work, which is the same every frame.
 After #463 every house run's worst frame after the first is within the
 150 ms limit.
 
+## The Windows house after the batched upload, measured on 2026-12-17
+
+Release build of commit `4a5c8f37` (main at `62a4fdb1`, #463 merged, plus an
+iPhone-only change; Viewer 0.6.5-dev), `scripts\windows\benchmark-viewer.ps1`
+on the same house package as on 2026-12-16 (5 376 440 B, 1854 components), five
+runs, each in a new process, offscreen at 1600×900. Same PC (CENTAURY, Ryzen 9
+5900X, Radeon RX 6800 XT, Direct3D 12); other Kečup instances were running.
+"Before" is the 2026-12-16 table above (`4cf010df`, before #463), measured the
+same way but in a separate session, not alternated.
+
+Median of 5, range in brackets:
+
+| House | before #463 | after #463 |
+|---|---|---|
+| cold open | 51.5 ms (42.8–58.5) | 39.0 ms (31.9–43.9) |
+| GPU upload | — | 48.0 ms (46.8–57.3) |
+| first frame | — | 4.0 ms (3.8–4.9) |
+| until the first image | 554.5 ms (505.4–586.3) | 92.2 ms (83.7–106.1) |
+| orbit | 85.5 fps (76.5–97.9) | 384.6 fps (382.4–394.3) |
+| orbit frame, median | — | 2.60 ms (2.54–2.62) |
+| orbit frame, p95 | 15.5 ms (13.3–17.1) | 3.18 ms (3.08–3.29) |
+| orbit frame, worst | 15.4–23.6 ms | 3.74–4.87 ms |
+| pick a part, median | 0.040 ms (0.030–0.051) | 0.037 ms (0.029–0.038) |
+| pick a part, p95 | 0.061 ms (0.043–0.067) | 0.046 ms (0.040–0.051) |
+| scene switch | 11.3 ms (9.5–11.9) | 2.5 ms (2.4–2.7) |
+| peak memory | 840 MB | 221 MB (221–223) |
+
+"Until the first image" is open + GPU upload + first frame. The first image
+is six times faster, the orbit four and a half times, and peak memory is a
+quarter: the thousands of separate buffers cost time and memory on Direct3D 12
+too, not only in the emulator's translator. All 81 pick positions hit a part
+on every run.
+
+## V9 on the iPhone simulator, measured on 2026-12-17
+
+A simulator is not a phone. The Viewer draws through Metal on the Mac's
+Apple M4, so these numbers compare packages and commits; numbers from a real
+iPhone are still missing. Peak memory is that of the macOS process the
+simulator runs the Viewer in.
+
+Release build (aarch64-apple-ios-sim) of commit `4a5c8f37` (main at
+`62a4fdb1`, #463 merged), built with `scripts/macos/build-viewer-ios.sh
+--benchmark` and measured with `scripts/macos/benchmark-viewer-ios.sh
+<packages>`: five runs of the three packages, each package in a new Viewer
+process, offscreen at 1600×900, without the Simulator window. Simulator
+iPhone 17, iOS 26.2; the Viewer named its device "Apple iOS simulator GPU
+(Metal)". Host: Mac mini (Mac16,10), Apple M4, 24 GB RAM, macOS 26.6.2,
+Xcode 26.2; nothing else heavy ran during the runs. The kitchen is the
+sample after #453.
+
+Median of 5, range in brackets:
+
+| Measure | HPL kitchen | Furniture set | House |
+|---|---|---|---|
+| package | 419 121 B, 24 components | 1 043 021 B, 82 components | 5 376 440 B, 1854 components |
+| cold open | 2.1 ms (2.1–3.1) | 4.3 ms (4.1–4.5) | 28.1 ms (26.9–28.3) |
+| GPU upload | 3.9 ms (3.2–4.3) | 4.3 ms (4.2–5.0) | 11.0 ms (10.2–11.5) |
+| first frame | 6.7 ms (2.9–8.0) | 4.2 ms (3.0–4.3) | 14.8 ms (12.4–16.3) |
+| until the first image | 12.4 ms (10.2–14.5) | 12.5 ms (11.5–13.1) | 53.3 ms (51.0–55.6) |
+| orbit | 689 fps (688–692) | 663 fps (660–696) | 106.7 fps (104.9–108.1) |
+| orbit frame, median | 1.45 ms | 1.51 ms (1.44–1.52) | 9.37 ms (9.25–9.54) |
+| orbit frame, p95 | 3.94 ms (2.74–3.97) | 4.01 ms (2.75–4.04) | 11.22 ms (11.13–11.51) |
+| orbit frame, worst | 4.10–5.28 ms | 4.12–5.40 ms | 12.53–13.47 ms |
+| pick a part, median | 0.042 ms (0.030–0.048) | 0.002 ms (0.001–0.002) | 0.057 ms (0.055–0.076) |
+| pick a part, p95 | 0.095 ms (0.066–0.106) | 0.002 ms (0.001–0.003) | 0.075 ms (0.074–0.102) |
+| positions that hit a part | 6 of 81 | 49 of 81 | 81 of 81 |
+| scene switch | 1.4 ms (1.4–4.1) | 1.5 ms (1.5–1.6) | 9.4 ms (8.7–10.9) |
+| peak memory | 109 MB (103–110) | 103 MB (103–104) | 117 MB (117–118) |
+
+"Until the first image" is open + GPU upload + first frame. Every package
+meets the proposed budget below on the simulator. The furniture set's pick
+is as quick on Windows and macOS (0.002 and 0.004 ms), so its speed comes
+from the package, not from how the iPhone measures.
+
 ## Proposed budget
 
 Limits for the release build on a mid-range PC and on a phone. "House" means
@@ -328,9 +403,9 @@ a package of the house's class: up to 6 MB and 2000 components.
 | Measure | Kitchen and furniture set | House | Today |
 |---|---|---|---|
 | open | ≤ 50 ms | ≤ 150 ms | met everywhere by the median; one house run on the Android emulator took 236 ms |
-| open + GPU upload, until the first image | ≤ 500 ms | ≤ 1 s | met on Windows and macOS; on the Android emulator met since the batched upload (house 138 ms, was 7.7 s) |
-| orbit at 1600×900, median | ≥ 60 fps | ≥ 60 fps | met on Windows and macOS; on the Android emulator met since the batched upload (house 130 fps, was 34 fps) |
-| worst orbit frame after the first image | ≤ 100 ms | ≤ 150 ms | met on Windows and macOS; on the Android emulator met since the batched upload (house 43–80 ms in six runs, was up to 166 ms) |
+| open + GPU upload, until the first image | ≤ 500 ms | ≤ 1 s | met on Windows, macOS and the iPhone simulator; on the Android emulator met since the batched upload (house 138 ms, was 7.7 s) |
+| orbit at 1600×900, median | ≥ 60 fps | ≥ 60 fps | met on Windows, macOS and the iPhone simulator; on the Android emulator met since the batched upload (house 130 fps, was 34 fps) |
+| worst orbit frame after the first image | ≤ 100 ms | ≤ 150 ms | met on Windows, macOS and the iPhone simulator; on the Android emulator met since the batched upload (house 43–80 ms in six runs, was up to 166 ms) |
 | pick, median | ≤ 5 ms | ≤ 5 ms | met everywhere |
 | scene switch, worst | ≤ 50 ms | ≤ 100 ms | met everywhere |
 | peak memory, Windows | ≤ 400 MB | ≤ 1 GB | met |
@@ -338,4 +413,4 @@ a package of the house's class: up to 6 MB and 2000 components.
 
 The house's Android GPU upload, orbit and worst frame, the misses this budget
 showed on the emulator, came from creating one GPU object per part; the
-batched upload above brings all three within the budget there. A real phone has not been measured.
+batched upload above brings all three within the budget there. No real phone, Android or iPhone, has been measured.

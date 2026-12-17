@@ -23,6 +23,14 @@ objc2-foundation = { version = "0.2.2", default-features = false, features = ["s
 # files brought with "Open in".
 objc2-ui-kit = { version = "0.2.2", default-features = false, features = ["std", "block2", "UIActivity", "UIActivityViewController", "UIApplication", "UIGeometry", "UIKeyboardLayoutGuide", "UILayoutGuide", "UIPopoverPresentationController", "UIPresentationController", "UIResponder", "UITrackingLayoutGuide", "UIView", "UIViewController", "UIWindow"] }
 raw-window-handle = "0.6.2"
+# The peak memory of a benchmark run (getrusage).
+libc = "0.2"
+
+[features]
+# Measures a package a development install puts in Library/Caches as
+# benchmark.ketchup-view (scripts/macos/benchmark-viewer-ios.sh); off in the
+# Viewer customers install.
+benchmark = []
 
 [dev-dependencies]
 tempfile = "3.23.0"

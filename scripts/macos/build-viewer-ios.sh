@@ -3,13 +3,14 @@
 # (ad-hoc signed, as the simulator needs), registered for .ketchup-view and
 # .ketchup-comments and with its Documents folder shown in the Files app.
 #
-#   scripts/macos/build-viewer-ios.sh [--output DIR] [--run DEVICE]
+#   scripts/macos/build-viewer-ios.sh [--output DIR] [--run DEVICE] [--benchmark]
 #
 # --run boots the simulator DEVICE (a name or UDID from `xcrun simctl list
 # devices`) without the Simulator window, installs the app, puts the sample
 # package in its Documents folder, starts it and saves a screenshot beside the
 # app. A real iPhone needs a signing identity and a provisioning profile; this
-# script makes neither.
+# script makes neither. --benchmark builds a Viewer that measures a package put
+# in its Library/Caches (benchmark-viewer-ios.sh); never for customers.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -19,10 +20,12 @@ versions="$(bundle_versions "$version")"
 read -r short_version bundle_version <<<"$versions"
 output="$repo/artifacts/ios-viewer/$version"
 device=""
+features=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --output) output="$2"; shift 2 ;;
         --run) device="$2"; shift 2 ;;
+        --benchmark) features=(--features benchmark); shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -34,7 +37,7 @@ target=aarch64-apple-ios-sim
 
 cd "$repo"
 rustup target add "$target" >/dev/null
-cargo build --locked --release -p ketchup-viewer-ios --target "$target"
+cargo build --locked --release -p ketchup-viewer-ios --target "$target" ${features[@]+"${features[@]}"}
 
 rm -rf "$app"
 mkdir -p "$app"
