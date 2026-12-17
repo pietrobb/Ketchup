@@ -335,7 +335,8 @@ impl ViewerApp {
     /// Open a local `.ketchup-view`, or a `.ketchup-comments` with the
     /// package it was written on: the open one, else the matching package in
     /// the same folder. The current model and comments stay when nothing
-    /// matches or the comments do not fit the package found.
+    /// matches or the comments do not fit the package found; comments of
+    /// another export of the open model are refused as such.
     pub fn open_path(&mut self, path: &Path) -> Result<(), Rejection> {
         let is_comments = path
             .extension()
@@ -348,15 +349,24 @@ impl ViewerApp {
         open_file(path)?
             .read_to_end(&mut bytes)
             .map_err(|error| file_error(path, error))?;
-        let wanted = ketchup_view_format::Comments::read_unbound(bytes.as_slice())?
-            .export
-            .package_sha256;
+        let export = ketchup_view_format::Comments::read_unbound(bytes.as_slice())?.export;
+        let wanted = export.package_sha256;
         let open = self
             .model
             .as_ref()
             .is_some_and(|model| model.export().payload_sha256() == wanted);
         if !open {
-            let prepared = Prepared::new(sibling_package(path, &wanted)?, None)?;
+            let found = sibling_package(path, &wanted);
+            // Written on another export of the open model: say that, as the
+            // phones do, rather than that their package is elsewhere.
+            if found.is_err()
+                && self.model.as_ref().is_some_and(|model| {
+                    model.manifest().source.document_id == export.source.document_id
+                })
+            {
+                return self.open_comments(bytes.as_slice());
+            }
+            let prepared = Prepared::new(found?, None)?;
             let review = Review::open(bytes.as_slice(), &prepared.model)?;
             return self.show_prepared(Prepared { review, ..prepared });
         }

@@ -136,6 +136,9 @@ impl eframe::App for DesktopViewer {
                     Ok(opened) => ketchup_rejection::log!("{opened}"),
                     Err(error) => {
                         ketchup_rejection::log!("{error}");
+                        if let Some(kept) = still_open(&self.app) {
+                            ketchup_rejection::log!("{kept}");
+                        }
                         self.app.report(error);
                     }
                 }
@@ -166,6 +169,15 @@ fn open_handed_over(app: &mut ViewerApp, path: &Path) -> Result<String, Rejectio
         }
         None => format!("Opened {name}"),
     })
+}
+
+/// What stays open after a refused hand-over, for the window's log: the
+/// only sign, without a look at the window, that the model was kept.
+fn still_open(app: &ViewerApp) -> Option<String> {
+    let [components, scenes, comments] = app.opened_counts()?;
+    Some(format!(
+        "Still open: {components} components, {scenes} scenes, {comments} comments"
+    ))
 }
 
 fn verify_open(path: Option<PathBuf>) -> ExitCode {
@@ -278,6 +290,35 @@ mod tests {
             )
         );
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    /// V9p: a cut-short package handed over is refused and the log says the
+    /// model open before is still there, which the macOS check reads.
+    #[test]
+    fn a_refused_hand_over_logs_what_stays_open() {
+        let path = std::env::temp_dir().join(format!("ketchup-viewer-cut-{}", std::process::id()));
+        let package = crate::app::tests::scene_package();
+        let mut bytes = Vec::new();
+        package.write(&mut bytes).unwrap();
+        std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+        let mut app = ViewerApp::new(None);
+        assert_eq!(still_open(&app), None);
+        app.open(bytes.as_slice()).unwrap();
+
+        let error = open_handed_over(&mut app, &path).unwrap_err();
+        assert_eq!(error.code(), "viewer.package.invalid");
+        assert_eq!(
+            still_open(&app).as_deref(),
+            Some(
+                format!(
+                    "Still open: {} components, {} scenes, 0 comments",
+                    package.manifest.occurrences.len(),
+                    package.manifest.scenes.len()
+                )
+                .as_str()
+            )
+        );
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
