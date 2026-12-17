@@ -79,6 +79,7 @@ fn android_main(android_app: android_activity::AndroidApp) {
             // frame: it may be a package of ~268 MB.
             let opening =
                 ketchup_viewer::app::StartupOpen::start(&mut app, session_dir.clone(), path);
+            files::repaint_on_results(android_app.clone(), cc.egui_ctx.clone());
             Ok(Box::new(AndroidViewer {
                 app,
                 files: files::Files::new(android_app.clone()),
@@ -189,7 +190,7 @@ impl AndroidViewer {
         };
         let (session, failures) = opening.finish(&mut self.app);
         for error in failures {
-            log::error!("{error}; {}", error.fix_hint_text());
+            log::error!("{error}");
         }
         if let (Some(_), Some([components, scenes, comments])) = (session, self.app.opened_counts())
         {
@@ -286,6 +287,7 @@ impl eframe::App for AndroidViewer {
         self.app.update(ctx, frame);
         for request in self.app.take_file_requests() {
             if let Err(error) = self.files.request(&mut self.app, request) {
+                log::error!("{error}");
                 self.app.report(error);
             }
         }
@@ -306,7 +308,7 @@ impl eframe::App for AndroidViewer {
             (self.app.take_changed_preferences(), &self.settings)
             && let Err(error) = preferences.save(path)
         {
-            log::error!("{error}; {}", error.fix_hint_text());
+            log::error!("{error}");
             self.app.report(error);
         }
         // Android may end the process whenever the app is in the background:
@@ -315,7 +317,7 @@ impl eframe::App for AndroidViewer {
         // follow on a later frame.
         if let Some(session) = &mut self.session {
             if let Err(error) = session.keep(&mut self.app) {
-                log::error!("{error}; {}", error.fix_hint_text());
+                log::error!("{error}");
             }
             if session.writing() {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));

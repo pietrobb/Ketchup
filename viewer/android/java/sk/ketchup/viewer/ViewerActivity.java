@@ -28,6 +28,8 @@ public class ViewerActivity extends NativeActivity {
     private static final int OPENED_BY_ANOTHER_APP = 0;
 
     private final ArrayDeque<String> results = new ArrayDeque<>();
+    /** Results added to {@link #results} since the start. */
+    private long pushed;
     /** The grants a dialog offered to keep across starts, by uri; taken only while a save needs them. */
     private final HashMap<String, Integer> offered = new HashMap<>();
     private volatile String lastError = "";
@@ -92,6 +94,26 @@ public class ViewerActivity extends NativeActivity {
 
     private synchronized void push(int code, Uri uri) {
         results.add(code + "\n" + (uri == null ? "" : uri.toString()));
+        pushed++;
+        notifyAll();
+    }
+
+    /**
+     * Waits until more than {@code seen} results have arrived and returns how
+     * many have. A native thread calls it to wake the frame loop: a file handed
+     * over while the Viewer is in front reaches {@link #onNewIntent} with no
+     * input or lifecycle event that would draw the next frame.
+     */
+    public synchronized long awaitResults(long seen) {
+        while (pushed <= seen) {
+            try {
+                wait();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return pushed;
     }
 
     /** The next "code\nuri" the native side has not taken yet, or null; an empty uri is a cancelled dialog. */

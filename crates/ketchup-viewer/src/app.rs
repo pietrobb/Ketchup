@@ -534,6 +534,10 @@ impl ViewerApp {
                 if let Some(problem) = package_problem(error) {
                     ui.label(self.t(problem));
                     ui.label(self.t("viewer-package-ask"));
+                } else if error.code() == "viewer.package.invalid"
+                    && error.target_name() == "comments.export"
+                {
+                    ui.label(self.t("viewer-comments-other-export"));
                 }
                 // Display ends with the hint; it gets a line of its own instead.
                 let technical = match error.target_name() {

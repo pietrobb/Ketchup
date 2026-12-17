@@ -1742,6 +1742,42 @@ fn the_error_banner_names_the_cause() {
     harness.get_by_label_contains("access is denied by the owner");
 }
 
+/// V9k (#2462, seen on the Android emulator): comments made on an earlier
+/// export, opened on the one the author changed since, showed only the
+/// English technical line and the hint to re-export without editing the
+/// binary, which the customer never did. The banner now says in the
+/// customer's language that the comments belong to another version of the
+/// model, the hint says to open them with that one, and nothing changes.
+#[test]
+fn comments_of_another_export_are_refused_in_words() {
+    let mut bytes = Vec::new();
+    scene_package().write(&mut bytes).expect("fixture");
+    let mut comments = Vec::new();
+    customer_with_comment(&bytes, "Darker oak")
+        .save_comments(&mut comments)
+        .unwrap();
+    let mut changed = scene_package();
+    changed.manifest.definitions[0].note = Some("Re-exported".into());
+    let mut changed_bytes = Vec::new();
+    changed.write(&mut changed_bytes).expect("changed fixture");
+
+    let slovak = Language::from_tag("sk").expect("Slovak catalog");
+    let mut app = ViewerApp::new(None).with_language(slovak);
+    app.open(changed_bytes.as_slice()).expect("open");
+    let opened = (hex_digest(&app), app.opened_counts());
+    let error = app.open_comments(comments.as_slice()).unwrap_err();
+    assert!(!error.fix_hint_text().contains("binary"), "{error}");
+    app.report(error);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::Vec2::new(900.0, 700.0))
+        .build_state(|ctx, app: &mut ViewerApp| app.show(ctx), app);
+    harness.run();
+    harness.get_by_label(slovak.text("viewer-error-file"));
+    harness.get_by_label(slovak.text("viewer-comments-other-export"));
+    let state = harness.state();
+    assert_eq!((hex_digest(state), state.opened_counts()), opened);
+}
+
 /// Review 2026-10-17 §3 P3: a phone's start reads the kept session, else the
 /// installed package, on a thread of its own, not in the first frame on the
 /// UI thread; meanwhile the Viewer is empty and says the model is loading.

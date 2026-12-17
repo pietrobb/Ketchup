@@ -263,7 +263,8 @@ impl Comments {
             return Err(reject(
                 "comments.export",
                 "These comments belong to a different export of the model.",
-            ));
+            )
+            .fix_hint("Open these comments with the export of the model they were made on."));
         }
         let paths: BTreeSet<_> = package
             .manifest
