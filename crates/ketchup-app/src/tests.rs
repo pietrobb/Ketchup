@@ -392,7 +392,6 @@ mod scaled_placement;
 mod scene_part_snaps;
 mod shaper_export;
 pub(crate) mod shell;
-mod snap_click_timing;
 mod tool_gesture;
 mod transform;
 mod underlay_layer_rows;

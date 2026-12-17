@@ -487,7 +487,9 @@ fn boundary_paths(
     let mut vertices: Vec<u32> = edges.iter().flatten().copied().collect();
     vertices.sort_unstable();
     vertices.dedup();
-    let local = |v: u32| vertices.binary_search(&v).unwrap_or_default();
+    let local = |v: u32| match vertices.binary_search(&v) {
+        Ok(index) | Err(index) => index,
+    };
     let ends: Vec<[usize; 2]> = edges.iter().map(|&[a, b]| [local(a), local(b)]).collect();
     let mut starts = vec![0usize; vertices.len() + 1];
     for &[a, b] in &ends {
