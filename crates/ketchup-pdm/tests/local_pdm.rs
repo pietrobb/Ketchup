@@ -9,10 +9,11 @@ use ketchup_model::document::{
 use ketchup_model::import::{ImportLengthUnit, StepImportEvidence, plan_step_import};
 use ketchup_model::persistence;
 use ketchup_pdm::local::{
-    DependencyChange, DependencyChangeKind, LocalPdmError, ReleaseAudit, ReleaseConflictVerdict,
-    ReleaseDependencyInput, ReleaseRelationship, compare_releases, create_child_release,
-    create_child_release_with_container, create_release, create_release_with_container,
-    open_release, release_catalog, release_manifest_path, release_object_path,
+    DependencyChange, DependencyChangeKind, LocalPdmError, ReleaseAudit, ReleaseCancel,
+    ReleaseConflictVerdict, ReleaseDependencyInput, ReleaseRelationship, compare_releases,
+    create_child_release, create_child_release_with_container, create_release,
+    create_release_with_container, open_release, release_catalog, release_manifest_path,
+    release_object_path,
 };
 
 fn released_document() -> DocumentStore {
@@ -185,10 +186,10 @@ fn release_with_imported_exact_geometry_reopens_with_its_source_blob() {
     let manifest = create_release_with_container(
         &repository,
         (&snapshot, &container_data),
-        snapshot.revision_id(),
-        &snapshot.canonical_digest(),
+        (snapshot.revision_id(), &snapshot.canonical_digest()),
         &[],
         audit(),
+        ReleaseCancel::NEVER,
     )
     .unwrap();
 
@@ -212,10 +213,13 @@ fn release_with_imported_exact_geometry_reopens_with_its_source_blob() {
         &repository,
         &manifest.release_id,
         (&child_snapshot, &container_data),
-        child_snapshot.revision_id(),
-        &child_snapshot.canonical_digest(),
+        (
+            child_snapshot.revision_id(),
+            &child_snapshot.canonical_digest(),
+        ),
         &[],
         audit(),
+        ReleaseCancel::NEVER,
     )
     .unwrap();
     let reopened_child = open_release(&repository, &child.release_id).unwrap();
