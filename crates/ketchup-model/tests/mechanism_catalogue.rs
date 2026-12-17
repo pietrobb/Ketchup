@@ -42,7 +42,7 @@ fn a_designation_is_found_in_any_letter_case_and_spacing() {
     assert_eq!(unit.designation, "UCP 205");
     assert!((unit.dynamic_load_rating_n - 14_000.0).abs() < 1e-9);
     assert!((unit.static_load_rating_n - 7_800.0).abs() < 1e-9);
-    let series = catalogue.series_of(unit);
+    let series = catalogue.series_of(unit).unwrap();
     assert!((series.permissible_tilt_deg - 2.0).abs() < 1e-9);
     assert!((series.static_axial_factor - 0.5).abs() < 1e-9);
 

@@ -275,17 +275,14 @@ impl MechanismCatalogue {
         find(&self.bulk_materials, designation)
     }
 
-    /// The series a unit of this catalogue belongs to; loading refused units of an
-    /// unlisted series.
-    ///
-    /// # Panics
-    /// When `unit` is not from this catalogue and names a series it does not list.
+    /// The series a unit belongs to: always found for a unit of this catalogue, as
+    /// loading refused units of an unlisted series; `None` for a foreign unit whose
+    /// series this catalogue does not list.
     #[must_use]
-    pub fn series_of(&self, unit: &BearingUnit) -> &BearingSeries {
+    pub fn series_of(&self, unit: &BearingUnit) -> Option<&BearingSeries> {
         self.bearing_series
             .iter()
             .find(|series| series.name == unit.series)
-            .expect("a checked catalogue lists the series of each of its units")
     }
 
     fn checked(&self) -> Result<(), CatalogueError> {
