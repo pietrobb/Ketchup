@@ -6,6 +6,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 ## Unreleased
 
 - The web Ketchup Viewer is a release download: `Ketchup-Viewer-<version>-Web.zip` holds the static site, a sample kitchen and a README on hosting it, sharing a link to a model and embedding it in a page with an iframe. Unzip it onto a web site; nothing runs on the server. `SHA256SUMS.txt` names it.
+- Web Viewer: the `data-ketchup-viewer` status on its canvas also counts the notes and dimensions shown (`notes=N dimensions=N`), and after a refused file it keeps the counts of the package that stays open (`error <code> components=N scenes=N comments=N`).
 
 ## 0.6.4 — 2026-12-16
 

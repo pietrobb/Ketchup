@@ -184,10 +184,20 @@ fn scene_dimensions_drawn(perspective: bool) {
         corners.iter().all(|corner| rect.contains(*corner)),
         "the whole dimension is in view (perspective {perspective}): {corners:?} in {rect:?}"
     );
+    assert_eq!(
+        ui.state().drawn().dimensions,
+        1,
+        "the status counts the drawn dimension"
+    );
     let drawn = egui::Rect::from_two_pos(corners[0], corners[1]).expand(30.0);
     ui.get_by_label("Show dimensions").click();
     ui.run();
     assert!(!ui.state().dimensions);
+    assert_eq!(
+        ui.state().drawn().dimensions,
+        0,
+        "switched off, none is drawn"
+    );
     let hidden = ui.render().unwrap();
     let mut changed = 0;
     for (x, y, pixel) in shown.enumerate_pixels() {
@@ -331,6 +341,11 @@ fn package_open_selection_and_scenes_preserve_source_data_and_failed_open_state(
     harness.get_by_label("Source path: occurrence:10");
     harness.get_by_label("Material: Authored material");
     harness.get_by_label("Definition note");
+    assert_eq!(
+        harness.state().drawn().notes,
+        1,
+        "the status counts the shown note"
+    );
     harness.get_by_label("Size: 10 × 10 × 10 mm");
     harness.get_by_label("Second scene").click();
     harness.run();
