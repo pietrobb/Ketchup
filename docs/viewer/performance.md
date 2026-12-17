@@ -395,6 +395,56 @@ meets the proposed budget below on the simulator. The furniture set's pick
 is as quick on Windows and macOS (0.002 and 0.004 ms), so its speed comes
 from the package, not from how the iPhone measures.
 
+## V9 in the web Viewer, measured on 2026-12-17
+
+The site built by `scripts\windows\build-web-viewer.ps1` from commit
+`1a3ffad2` (Viewer 0.6.5-dev), measured by
+[benchmark.py](../../viewer/web/tests/benchmark.py) in headless Chrome
+158.0.8127.108 at 1600×900: five runs per package and GPU path, each in a new
+Chrome. WebGPU ran on "amd rdna-2"; WebGL2, measured as a browser without
+WebGPU, on ANGLE over Direct3D 11 on the same AMD Radeon RX 6800 XT. PC:
+CENTAURY, Ryzen 9 5900X, 64 GB RAM, Windows 10; other Kečup instances were
+running. The packages are the ones of the Windows V9 table above.
+
+The page measures itself, so unlike `--benchmark` it times what a customer
+waits for in a browser:
+
+- **ready**: from the start of the page load to the Viewer's `ready` status:
+  the page, the WebAssembly, downloading the package from the same
+  computer, reading it and the GPU upload.
+- **first image**: to the next animation frame after `ready`, when the frame
+  that drew the model has been handed to the GPU.
+- **orbit**: 300 animation frames while the view is dragged 4 px per frame,
+  Chrome without vsync and frame-rate limit; fps from the median interval,
+  p95 and worst of the intervals. Every drag step was drawn by a frame of the
+  Viewer.
+- **Viewer frame work**: median run time of the Viewer's own frame: its update
+  and the drawing it hands to the GPU, without the GPU's work.
+- **click**: a click on a 3 × 3 grid over the 3D view, hits and misses alike;
+  the browser runs the Viewer's update, picking included, inside the release
+  event.
+
+Median of 5, range in brackets:
+
+| Measure | Kitchen, WebGPU | Kitchen, WebGL2 | Furniture set, WebGPU | Furniture set, WebGL2 | House, WebGPU | House, WebGL2 |
+|---|---|---|---|---|---|---|
+| ready = first image | 482 ms (457–500) | 431 ms (380–449) | 505 ms (486–511) | 482 ms (407–504) | 706 ms (638–726) | 665 ms (624–691) |
+| orbit | 1429 fps (0.70 ms) | 1429 fps (1333–1429) | 1429 fps (0.70 ms) | 1250 fps (0.80 ms) | 435 fps (435–455) | 200 fps (196–204) |
+| orbit frame, p95 | 1.10 ms (0.90–1.30) | 1.00 ms (1.00–1.10) | 1.20 ms (1.00–1.30) | 1.10 ms (1.10–1.30) | 4.70 ms (4.70–4.90) | 7.00 ms (6.50–7.90) |
+| orbit frame, worst | 1.3–1.7 ms | 1.4–1.8 ms | 1.5–2.3 ms | 1.9–2.8 ms | 5.9–9.2 ms | 9.5–12.1 ms |
+| Viewer frame work | 0.40 ms | 0.50 ms | 0.40 ms | 0.60 ms | 1.95 ms (1.90–2.10) | 4.70 ms (4.60–4.80) |
+| click, median | 0.3 ms (0.3–0.4) | 0.4 ms | 0.4 ms (0.3–0.4) | 0.5 ms (0.4–0.5) | 1.8 ms (1.7–1.8) | 2.7 ms (2.6–2.7) |
+| click, slowest | 1.0–1.3 ms | 0.9–1.0 ms | 1.3–1.8 ms | 1.3–1.6 ms | 2.6–2.8 ms | 3.5–4.8 ms |
+
+The first image followed `ready` within 1–7 ms in every run. Chrome reports
+time in steps of 0.1 ms, and its frame loop does not go below about 0.7 ms,
+so the kitchen's and the furniture set's orbit say only that they are far
+above 60 fps. All three packages meet the proposed budget in the browser on
+this PC on both GPU paths: first image under 1 s, orbit above 60 fps, worst
+frame far under 100 ms, a click with its pick under 5 ms. On WebGL2 the
+house's frame costs the Viewer 2.4 times its WebGPU work; it still draws
+200 frames a second. A phone's browser has not been measured.
+
 ## Proposed budget
 
 Limits for the release build on a mid-range PC and on a phone. "House" means
@@ -403,9 +453,9 @@ a package of the house's class: up to 6 MB and 2000 components.
 | Measure | Kitchen and furniture set | House | Today |
 |---|---|---|---|
 | open | ≤ 50 ms | ≤ 150 ms | met everywhere by the median; one house run on the Android emulator took 236 ms |
-| open + GPU upload, until the first image | ≤ 500 ms | ≤ 1 s | met on Windows, macOS and the iPhone simulator; on the Android emulator met since the batched upload (house 138 ms, was 7.7 s) |
-| orbit at 1600×900, median | ≥ 60 fps | ≥ 60 fps | met on Windows, macOS and the iPhone simulator; on the Android emulator met since the batched upload (house 130 fps, was 34 fps) |
-| worst orbit frame after the first image | ≤ 100 ms | ≤ 150 ms | met on Windows, macOS and the iPhone simulator; on the Android emulator met since the batched upload (house 43–80 ms in six runs, was up to 166 ms) |
+| open + GPU upload, until the first image | ≤ 500 ms | ≤ 1 s | met on Windows, macOS, the iPhone simulator and in the web Viewer (Chrome, WebGPU and WebGL2); on the Android emulator met since the batched upload (house 138 ms, was 7.7 s) |
+| orbit at 1600×900, median | ≥ 60 fps | ≥ 60 fps | met on Windows, macOS, the iPhone simulator and in the web Viewer (Chrome, WebGPU and WebGL2); on the Android emulator met since the batched upload (house 130 fps, was 34 fps) |
+| worst orbit frame after the first image | ≤ 100 ms | ≤ 150 ms | met on Windows, macOS, the iPhone simulator and in the web Viewer (Chrome, WebGPU and WebGL2); on the Android emulator met since the batched upload (house 43–80 ms in six runs, was up to 166 ms) |
 | pick, median | ≤ 5 ms | ≤ 5 ms | met everywhere |
 | scene switch, worst | ≤ 50 ms | ≤ 100 ms | met everywhere |
 | peak memory, Windows | ≤ 400 MB | ≤ 1 GB | met |
