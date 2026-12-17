@@ -851,6 +851,70 @@ fn system_opened_comments_file_finds_its_own_package_in_the_folder() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
+/// V9p (macOS Viewer.app, `open -a`): comments written on an earlier export,
+/// handed over while the export the author changed since is open and without
+/// their package beside them, are refused as another export's, as the phones
+/// refuse them, not as comments whose package is in another folder.
+#[test]
+fn system_opened_comments_of_an_earlier_export_say_so_on_the_changed_one() {
+    let directory =
+        std::env::temp_dir().join(format!("ketchup-viewer-earlier-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let original = scene_package();
+    let mut changed = scene_package();
+    changed.manifest.definitions[0].note = Some("re-exported".into());
+    changed.manifest.source.revision += 1;
+    let mut comments = ketchup_view_format::Comments::new(&original).unwrap();
+    comments.comments.push(ketchup_view_format::Comment {
+        id: 1,
+        author: None,
+        text: "Raise the shelf".into(),
+        view: CommentView {
+            camera: original.manifest.scenes[0].camera.clone(),
+            hidden: vec![],
+            style: DisplayStyle::Shaded,
+            section: None,
+            scene: None,
+            shown: None,
+        },
+        selected: None,
+        arrows: vec![],
+    });
+    let returned = directory.join("earlier.ketchup-comments");
+    comments
+        .write(std::fs::File::create(&returned).unwrap(), &original)
+        .unwrap();
+    let mut bytes = Vec::new();
+    changed.write(&mut bytes).unwrap();
+    let mut app = ViewerApp::new(None).with_language(Language::ENGLISH);
+    app.open(bytes.as_slice()).unwrap();
+
+    let error = app.open_path(&returned).unwrap_err();
+    assert_eq!(
+        (error.code(), error.target_name()),
+        ("viewer.package.invalid", "comments.export"),
+        "{error}"
+    );
+    assert_eq!(app.model.as_ref().unwrap().package(), &changed);
+    assert!(
+        app.review
+            .as_ref()
+            .is_none_or(|review| review.comments.comments.is_empty())
+    );
+
+    // Comments of another model altogether still ask for their package.
+    let mut stranger = scene_package();
+    stranger.manifest.source.document_id += 1;
+    let mut bytes = Vec::new();
+    stranger.write(&mut bytes).unwrap();
+    app.open(bytes.as_slice()).unwrap();
+    assert_eq!(
+        app.open_path(&returned).unwrap_err().code(),
+        "viewer.comments.package"
+    );
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
 #[test]
 fn only_a_sharing_host_offers_sending_comments_to_the_author() {
     let mut bytes = Vec::new();
@@ -1559,7 +1623,7 @@ fn a_start_whose_model_does_not_open_says_so_in_the_viewer() {
 /// banner now names the failure, then says once what to do.
 #[test]
 fn a_refused_package_says_once_what_to_do() {
-    let mut app = ViewerApp::new(None);
+    let mut app = ViewerApp::new(None).with_language(Language::ENGLISH);
     let refused = app
         .open(b"not a package".as_slice())
         .expect_err("not a package");
@@ -1570,8 +1634,160 @@ fn a_refused_package_says_once_what_to_do() {
         .with_size(egui::Vec2::new(900.0, 700.0))
         .build_state(|ctx, app: &mut ViewerApp| app.show(ctx), app);
     harness.run();
+    harness.get_by_label("Details").click();
+    harness.run();
     assert_eq!(harness.query_all_by_label_contains(&hint).count(), 1);
     harness.get_by_label_contains("viewer.package.invalid");
+}
+
+/// V9k (#3110) case 1d: JSON of another program handed over to the Viewer
+/// showed only the English check and the parser's answer. Now the banner says
+/// in the customer's language what the file is not and what to do; the
+/// technical lines wait under Details. The same holds for a picture, a cut
+/// package and comments opened with no model.
+#[test]
+fn refused_files_are_explained_in_the_customers_language_without_english_lines() {
+    let mut bytes = Vec::new();
+    scene_package().write(&mut bytes).expect("fixture");
+    let slovak = Language::from_tag("sk").expect("Slovak catalog");
+    let foreign_json = br#"{"name":"another app","items":[1,2,3]}"#.as_slice();
+    let mut picture = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    picture.resize(400, 0);
+    let cut = &bytes[..bytes.len() / 2];
+    type Refuse<'a> = Box<dyn Fn(&mut ViewerApp) -> Rejection + 'a>;
+    let cases: [(&str, bool, Refuse<'_>, [&str; 2]); 4] = [
+        (
+            "foreign JSON as comments",
+            true,
+            Box::new(|app| app.open_comments(foreign_json).expect_err("not comments")),
+            ["viewer-comments-foreign", "viewer-comments-ask"],
+        ),
+        (
+            "comments with no model",
+            false,
+            Box::new(|app| app.open_comments(foreign_json).expect_err("no model")),
+            ["viewer-comments-no-model", "viewer-comments-model-first"],
+        ),
+        (
+            "picture",
+            true,
+            Box::new(|app| app.open(picture.as_slice()).expect_err("a picture")),
+            ["viewer-package-foreign", "viewer-package-ask"],
+        ),
+        (
+            "cut package",
+            true,
+            Box::new(|app| app.open(cut).expect_err("cut short")),
+            ["viewer-package-truncated", "viewer-package-ask"],
+        ),
+    ];
+    for (name, with_model, refuse, words) in cases {
+        let mut app = if with_model {
+            customer_with_comment(&bytes, "Darker oak")
+        } else {
+            ViewerApp::new(None)
+        }
+        .with_language(slovak);
+        let error = refuse(&mut app);
+        let english: Vec<String> = [
+            error.code().to_owned(),
+            error.reason_text().to_owned(),
+            error.fix_hint_text().to_owned(),
+        ]
+        .into_iter()
+        .chain(error.causes())
+        .filter(|line| !line.is_empty())
+        .collect();
+        assert!(english.len() >= 2, "{name}: {error}");
+        app.report(error);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::Vec2::new(900.0, 700.0))
+            .build_state(|ctx, app: &mut ViewerApp| app.show(ctx), app);
+        harness.run();
+        for key in words {
+            harness.get_by_label(slovak.text(key));
+        }
+        for line in &english {
+            assert!(
+                harness.query_by_label_contains(line).is_none(),
+                "{name}: the customer sees {line:?}"
+            );
+        }
+        // Whoever helps the customer finds the exact check under Details.
+        harness
+            .get_by_label(slovak.text("viewer-error-details"))
+            .click();
+        harness.run();
+        for line in &english {
+            harness.get_by_label_contains(line);
+        }
+    }
+}
+
+/// V9m (Mac): a damaged or foreign comments file told the customer, on every
+/// Viewer, to re-export the .ketchup-view package, and a comment whose view
+/// lies far outside any model was explained as broken model data with "ask
+/// the author to send the model again". A comments file now asks for valid
+/// comments for this model, in words and under Details.
+#[test]
+fn a_refused_comments_file_asks_for_valid_comments_not_a_new_package() {
+    let package = scene_package();
+    let mut bytes = Vec::new();
+    package.write(&mut bytes).expect("fixture");
+    let slovak = Language::from_tag("sk").expect("Slovak catalog");
+    let mut far = package.manifest.scenes[0].camera.clone();
+    far.eye_mm[0] = 1e10;
+    let mut comments = ketchup_view_format::Comments::new(&package).unwrap();
+    comments.comments.push(ketchup_view_format::Comment {
+        id: 7,
+        author: None,
+        text: "Shorter legs".into(),
+        view: CommentView {
+            camera: far,
+            hidden: vec![],
+            style: DisplayStyle::Shaded,
+            section: None,
+            scene: None,
+            shown: None,
+        },
+        selected: None,
+        arrows: vec![],
+    });
+    let files = [
+        ("foreign JSON", br#"{"name":"another app"}"#.to_vec()),
+        (
+            "a view far outside the model",
+            serde_json::to_vec(&comments).unwrap(),
+        ),
+    ];
+    for (name, file) in files {
+        let mut app = customer_with_comment(&bytes, "Darker oak").with_language(slovak);
+        let error = app.open_comments(file.as_slice()).expect_err(name);
+        let hint = error.fix_hint_text().to_owned();
+        assert!(
+            hint.contains(".ketchup-comments") && !hint.contains("Re-export"),
+            "{name}: {error}"
+        );
+        app.report(error);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::Vec2::new(900.0, 700.0))
+            .build_state(|ctx, app: &mut ViewerApp| app.show(ctx), app);
+        harness.run();
+        for key in ["viewer-comments-foreign", "viewer-comments-ask"] {
+            harness.get_by_label(slovak.text(key));
+        }
+        for key in ["viewer-package-invalid", "viewer-package-ask"] {
+            assert!(
+                harness.query_by_label(slovak.text(key)).is_none(),
+                "{name}: the customer is told {key}"
+            );
+        }
+        harness
+            .get_by_label(slovak.text("viewer-error-details"))
+            .click();
+        harness.run();
+        harness.get_by_label_contains(&hint);
+    }
 }
 
 /// V9 (#2462): a package cut short, one whose manifest is broken, a file of
@@ -1740,6 +1956,42 @@ fn the_error_banner_names_the_cause() {
         .build_state(|ctx, app: &mut ViewerApp| app.show(ctx), app);
     harness.run();
     harness.get_by_label_contains("access is denied by the owner");
+}
+
+/// V9k (#2462, seen on the Android emulator): comments made on an earlier
+/// export, opened on the one the author changed since, showed only the
+/// English technical line and the hint to re-export without editing the
+/// binary, which the customer never did. The banner now says in the
+/// customer's language that the comments belong to another version of the
+/// model, the hint says to open them with that one, and nothing changes.
+#[test]
+fn comments_of_another_export_are_refused_in_words() {
+    let mut bytes = Vec::new();
+    scene_package().write(&mut bytes).expect("fixture");
+    let mut comments = Vec::new();
+    customer_with_comment(&bytes, "Darker oak")
+        .save_comments(&mut comments)
+        .unwrap();
+    let mut changed = scene_package();
+    changed.manifest.definitions[0].note = Some("Re-exported".into());
+    let mut changed_bytes = Vec::new();
+    changed.write(&mut changed_bytes).expect("changed fixture");
+
+    let slovak = Language::from_tag("sk").expect("Slovak catalog");
+    let mut app = ViewerApp::new(None).with_language(slovak);
+    app.open(changed_bytes.as_slice()).expect("open");
+    let opened = (hex_digest(&app), app.opened_counts());
+    let error = app.open_comments(comments.as_slice()).unwrap_err();
+    assert!(!error.fix_hint_text().contains("binary"), "{error}");
+    app.report(error);
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::Vec2::new(900.0, 700.0))
+        .build_state(|ctx, app: &mut ViewerApp| app.show(ctx), app);
+    harness.run();
+    harness.get_by_label(slovak.text("viewer-error-file"));
+    harness.get_by_label(slovak.text("viewer-comments-other-export"));
+    let state = harness.state();
+    assert_eq!((hex_digest(state), state.opened_counts()), opened);
 }
 
 /// Review 2026-10-17 §3 P3: a phone's start reads the kept session, else the

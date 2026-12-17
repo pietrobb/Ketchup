@@ -55,6 +55,48 @@ pub(crate) fn with_activity<T>(
     })
 }
 
+/// Draws a frame whenever the activity receives a file or a dialog's answer,
+/// so [`Files::receive`] opens it at once: a file handed over while the
+/// Viewer is in front arrives with no input or lifecycle event, and would
+/// otherwise wait for the next touch.
+pub(crate) fn repaint_on_results(
+    android_app: android_activity::AndroidApp,
+    ctx: eframe::egui::Context,
+) {
+    let watcher = move || {
+        let mut seen: i64 = 0;
+        loop {
+            let pushed = with_activity(&android_app, |env, activity| {
+                env.call_method(
+                    activity,
+                    jni_str!("awaitResults"),
+                    jni_sig!("(J)J"),
+                    &[seen.into()],
+                )?
+                .j()
+            });
+            match pushed {
+                Ok(pushed) if pushed > seen => {
+                    seen = pushed;
+                    ctx.request_repaint();
+                }
+                // Interrupted: the activity is going away.
+                Ok(_) => return,
+                Err(error) => {
+                    log::error!("Waiting for files handed over failed: {error}");
+                    return;
+                }
+            }
+        }
+    };
+    if let Err(error) = std::thread::Builder::new()
+        .name("file-results".into())
+        .spawn(watcher)
+    {
+        log::error!("Starting the file results thread failed: {error}");
+    }
+}
+
 pub(crate) struct Files {
     android_app: android_activity::AndroidApp,
     /// Saved bytes waiting for the customer to choose their place, by request
@@ -204,6 +246,7 @@ impl Files {
                 continue;
             }
             if let Err(error) = self.handle(app, code, &uri) {
+                log::error!("{error}");
                 app.report(error);
             }
         }
@@ -250,12 +293,19 @@ impl Files {
         let comments = code == request_code(FileRequest::OpenComments)
             || (code == OPENED_BY_ANOTHER_APP && !Package::has_signature(&start));
         if comments {
-            app.open_comments(reader)
+            app.open_comments(reader)?;
         } else {
             app.open(reader)?;
-            self.model_name = (!name.is_empty()).then_some(name);
-            Ok(())
         }
+        if let Some([components, scenes, notes]) = app.opened_counts() {
+            log::info!(
+                "Opened {target}: {components} components, {scenes} scenes, {notes} comments"
+            );
+        }
+        if !comments {
+            self.model_name = (!name.is_empty()).then_some(name);
+        }
+        Ok(())
     }
 
     fn display_name(&self, uri: &str) -> String {

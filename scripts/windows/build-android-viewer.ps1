@@ -8,6 +8,9 @@ param(
     # Builds a Viewer that measures a pushed benchmark.ketchup-view
     # (benchmark-android-viewer.ps1); never for customers.
     [switch]$Benchmark,
+    # Marks the APK debuggable, so `adb shell run-as` can read the kept
+    # session (check-android-viewer-robustness.ps1); never for customers.
+    [switch]$Debuggable,
     # Installs the APK on the single connected device/emulator and starts it,
     # with this .ketchup-view as the opened model.
     [string]$InstallWithModel,
@@ -107,7 +110,9 @@ $aligned = Join-Path $targetDir "aligned.apk"
 . (Join-Path $PSScriptRoot "WorkspaceVersion.ps1")
 $version = Get-WorkspaceVersion $root
 $versionCode = Get-AndroidVersionCode $version
-& $aapt2 link -o $unsigned -I $androidJar --manifest (Join-Path $root "viewer\android\AndroidManifest.xml") --version-name $version --version-code $versionCode $compiledRes
+$debugMode = @()
+if ($Debuggable) { $debugMode = @("--debug-mode") }
+& $aapt2 link -o $unsigned -I $androidJar --manifest (Join-Path $root "viewer\android\AndroidManifest.xml") --version-name $version --version-code $versionCode @debugMode $compiledRes
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 # Without its icon the launcher shows Android's default robot.
 $badging = & $aapt2 dump badging $unsigned

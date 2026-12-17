@@ -1,8 +1,18 @@
 #!/bin/bash
 # Drives the iPhone Viewer by finger on a simulator, which `simctl` alone
-# cannot: builds and installs it with the kitchen sample (build-viewer-ios.sh
-# --run), then runs viewer/ios/uitest, an XCUITest that taps a component,
-# orbits with one finger, pinches and turns the phone to landscape and back.
+# cannot: installs it fresh with the kitchen sample (build-viewer-ios.sh
+# --run), then runs viewer/ios/uitest, an XCUITest that writes a comment,
+# saves it for the author, sends it with the share sheet, ends and starts the
+# app and opens the saved comments; then taps a component, orbits with one
+# finger, pinches and turns the phone to landscape and back. Last it shares the
+# sample from On My iPhone in the Files app to the Viewer ("Open in"); the
+# script puts the sample there and checks that the copy iOS handed over
+# reached the Viewer's Documents/Inbox once, the Viewer opened it, and the
+# customer's file is still in On My iPhone. Afterwards it checks the comments
+# files in Documents and tmp/share against
+# viewer/ios/uitest/expected-comments.json, and hands the saved comments over
+# through Documents/Inbox, as "Open in" does, once while the Viewer runs and
+# once before it starts.
 #
 #   scripts/macos/test-viewer-ios-touch.sh DEVICE [--output DIR]
 #
@@ -15,6 +25,7 @@ set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' "$repo/Cargo.toml")"
 output="$repo/artifacts/ios-viewer/$version"
+identifier=sk.ketchup.viewer
 device=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -28,6 +39,10 @@ if [ -z "$device" ]; then
     exit 2
 fi
 
+# A fresh install: no kept session, comments or files from an earlier run.
+xcrun simctl boot "$device" 2>/dev/null || true
+xcrun simctl bootstatus "$device" -b >/dev/null
+xcrun simctl uninstall "$device" "$identifier" 2>/dev/null || true
 "$repo/scripts/macos/build-viewer-ios.sh" --output "$output" --run "$device"
 
 # xcodebuild wants the UDID of the simulator build-viewer-ios.sh booted.
@@ -41,6 +56,30 @@ for devices in json.load(sys.stdin)["devices"].values():
             raise SystemExit
 raise SystemExit("no booted simulator " + wanted)
 ')"
+container="$(xcrun simctl get_app_container "$udid" "$identifier" data)"
+log="$container/Library/Caches/viewer.log"
+
+# "Open in" as a customer does it: the sample goes to On My iPhone in the
+# Files app, outside the Viewer, and the test shares it from there to the
+# Viewer. The Files app's storage exists once Files has started. simctl
+# rejects a group name as the container type (exit 117), so the path is
+# picked from the list of the app's groups.
+local_storage() {
+    xcrun simctl get_app_container "$udid" com.apple.DocumentsApp groups 2>/dev/null |
+        awk -F'\t' '$1 == "group.com.apple.FileProvider.LocalStorage" { print $2; found = 1 }
+                    END { exit !found }'
+}
+storage="$(local_storage)" || {
+    xcrun simctl launch "$udid" com.apple.DocumentsApp >/dev/null
+    sleep 3
+    xcrun simctl terminate "$udid" com.apple.DocumentsApp 2>/dev/null || true
+    storage="$(local_storage)"
+}
+on_my_iphone="$storage/File Provider Storage"
+mkdir -p "$on_my_iphone"
+rm -f "$on_my_iphone"/kitchen*.ketchup-view
+cp "$repo/viewer/samples/kitchen.ketchup-view" "$on_my_iphone/kitchen.ketchup-view"
+rm -rf "$container/Documents/Inbox"
 
 results="$output/touch"
 rm -rf "$results"
@@ -53,7 +92,8 @@ xcodebuild test \
     -derivedDataPath "$output/touch-build" \
     -resultBundlePath "$results/touch.xcresult" \
     >"$results/xcodebuild.log" 2>&1 || status=$?
-grep -E "Test Case|error:|XCTAssert|screenshot|\*\* TEST" "$results/xcodebuild.log" || true
+grep -E "Test Case|error:|XCTAssert|screenshot|share sheet|Share sheet shows|Files shows|typed text|keyboard|unsaved after|\*\* TEST" \
+    "$results/xcodebuild.log" || true
 
 # The screenshots attached to the test, named after its steps.
 if xcrun xcresulttool export attachments --path "$results/touch.xcresult" \
@@ -62,7 +102,75 @@ if xcrun xcresulttool export attachments --path "$results/touch.xcresult" \
 else
     echo "xcresulttool cannot export attachments here; open $results/touch.xcresult in Xcode" >&2
 fi
-container="$(xcrun simctl get_app_container "$udid" sk.ketchup.viewer data)"
-cp "$container/Library/Caches/viewer.log" "$results/viewer.log" 2>/dev/null || true
+
+# iOS, not this script, put the package in the Viewer's Inbox, and the Viewer
+# remembers it as the one it opened last.
+handed="$container/Documents/Inbox/kitchen.ketchup-view"
+opened="$(tail -n 1 "$container/Library/Application Support/opened-document.txt" 2>/dev/null || true)"
+kept=("$container"/Documents/Inbox/kitchen*.ketchup-view)
+if ! cmp -s "$repo/viewer/samples/kitchen.ketchup-view" "$on_my_iphone/kitchen.ketchup-view"; then
+    # Sharing must leave the customer's file where it was.
+    echo "OPEN_IN_FAIL: original removed from Files: $(ls -la "$on_my_iphone" 2>&1)"
+    status=1
+elif [ "${#kept[@]}" -ne 1 ]; then
+    # One share, one copy: the package handed over twice is kept once.
+    echo "OPEN_IN_FAIL: one share kept ${#kept[@]} copies: ${kept[*]}"
+    status=1
+elif [ -e "$handed" ] && [ "${opened%/Documents/Inbox/kitchen.ketchup-view}" != "$opened" ]; then
+    echo "OPEN_IN_OK: iOS copied the package to $handed, the Viewer opened it, and the original stays in Files"
+else
+    echo "OPEN_IN_FAIL: the Viewer last opened '$opened'; in Inbox: $(ls "$container/Documents/Inbox" 2>&1)"
+    status=1
+fi
+
+echo "== On-screen keyboard, as the Viewer saw it"
+grep "On-screen keyboard" "$log" || echo "NOT LOGGED: the Viewer never saw the keyboard"
+
+echo "== Comments files: saved to Documents, shared from tmp/share"
+for file in "$container"/Documents/*.ketchup-comments "$container"/tmp/share/*.ketchup-comments; do
+    [ -e "$file" ] || continue
+    python3 -c 'import json, sys; print(sys.argv[1], len(json.load(open(sys.argv[1]))["comments"]), "comments")' \
+        "$file"
+done
+# Before the handovers below add theirs: one saved file as the fixture
+# describes, its shared copy only in tmp/share, and the saved file reopened.
+python3 "$repo/scripts/macos/check_viewer_ios_comments.py" "$container" \
+    "$repo/viewer/samples/kitchen.ketchup-view" "$repo/viewer/ios/uitest/expected-comments.json" ||
+    status=1
+
+# Waits until the Viewer's log has a line matching $1, at most $2 seconds.
+wait_log() {
+    for _ in $(seq 1 "$2"); do
+        grep -q "$1" "$log" 2>/dev/null && return 0
+        sleep 1
+    done
+    echo "NOT LOGGED: $1"
+    return 1
+}
+
+saved="$container/Documents/kitchen.ketchup-comments"
+if [ -e "$saved" ]; then
+    echo "== Comments handed over while the Viewer runs"
+    xcrun simctl terminate "$udid" "$identifier" 2>/dev/null || true
+    xcrun simctl launch "$udid" "$identifier" >/dev/null
+    sleep 5
+    mkdir -p "$container/Documents/Inbox"
+    cp "$saved" "$container/Documents/Inbox/od zakaznika.ketchup-comments"
+    wait_log "Opened .*od zakaznika.ketchup-comments" 15 || status=1
+
+    echo "== Comments handed over before the Viewer starts"
+    xcrun simctl terminate "$udid" "$identifier" 2>/dev/null || true
+    cp "$saved" "$container/Documents/Inbox/druha kopia.ketchup-comments"
+    xcrun simctl launch "$udid" "$identifier" >/dev/null
+    wait_log "Opened .*druha kopia.ketchup-comments" 20 || status=1
+    xcrun simctl terminate "$udid" "$identifier" 2>/dev/null || true
+else
+    echo "NOT SAVED: $saved"
+    status=1
+fi
+
+cp "$log" "$results/viewer.log" 2>/dev/null || true
+echo "== What the Viewer opened (viewer.log)"
+grep -E "Opened|failed|rror" "$results/viewer.log" || true
 echo "Test log $results/xcodebuild.log"
 exit "$status"
