@@ -21,7 +21,7 @@ renamed or removed.
 | Windows | E1 | E2 | E2 | E3 | E4 | E5 | E6 | E7 | E8 (all three) |
 | Web | E9 | E10 | PR #486 (open) | PR #486 (open) | E10 | E11 | E12; cut-short package PR #482 (open) | PR #486 (open) | PR #487 (open) |
 | Android emulator | E13 | PR #488 (open) | PR #488 (open) | PR #488 (open) | E14; by a script PR #488 (open) | E11; from a script's file PR #488 (open) | E15 | E15 | E16 (all three) |
-| macOS Viewer.app | E17 | CHÝBA | CHÝBA | CHÝBA | PR #484 (open) | PR #484 (open) | PR #481 (open) | PR #481 (open) | E18 (all three); p95 PR #483 (open) |
+| macOS Viewer.app | E17 | shared Viewer on Metal, no window PR #490 (open) | shared Viewer on Metal, no window PR #490 (open) | shared Viewer on Metal, no window PR #490 (open) | PR #484 (open) | PR #484 (open) | PR #481 (open) | PR #481 (open) | E18 (all three); p95 PR #483 (open) |
 | iPhone simulator | E19 | PR #489 (open) | PR #489 (open) | PR #489 (open) | E20 without an arrow; with an arrow PR #489 (open) | PR #484 (open) | E21 | E21 | PR #480 (open) |
 | Real Android phone | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ |
 | Real iPhone (#3102) | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ |
@@ -105,5 +105,6 @@ Goals under V9 (#2462):
   `testCommentWithArrowForTheAuthor` in PR #489 (V9x), passed on the Mac's
   iPhone 17 simulator.
 - macOS scenes, notes and dimensions: the shared Viewer tests run on the Mac's
-  Metal without a window (V9y). The same steps in the real Viewer.app window
+  Metal without a window: the script test-viewer-shared.sh in PR #490
+  (V9y), passed on the Mac mini's M4. The same steps in the real Viewer.app window
   need a visible window and wait for the operator.
