@@ -10,6 +10,8 @@ mod benchmark;
 mod files;
 #[cfg(any(test, target_os = "android"))]
 mod replace;
+#[cfg(all(target_os = "android", feature = "ui-probe"))]
+mod ui_probe;
 
 /// Called by android-activity when the app starts.
 #[cfg(target_os = "android")]
@@ -80,6 +82,10 @@ fn android_main(android_app: android_activity::AndroidApp) {
             let opening =
                 ketchup_viewer::app::StartupOpen::start(&mut app, session_dir.clone(), path);
             files::repaint_on_results(android_app.clone(), cc.egui_ctx.clone());
+            #[cfg(feature = "ui-probe")]
+            let probe = android_app
+                .external_data_path()
+                .map(|dir| ui_probe::UiProbe::new(&dir));
             Ok(Box::new(AndroidViewer {
                 app,
                 files: files::Files::new(android_app.clone()),
@@ -92,6 +98,8 @@ fn android_main(android_app: android_activity::AndroidApp) {
                 session_dir,
                 session: None,
                 settings,
+                #[cfg(feature = "ui-probe")]
+                probe,
             }))
         }),
     );
@@ -171,6 +179,8 @@ struct AndroidViewer {
     session: Option<ketchup_viewer::app::SessionKeeper>,
     /// The Viewer settings file in private storage.
     settings: Option<std::path::PathBuf>,
+    #[cfg(feature = "ui-probe")]
+    probe: Option<ui_probe::UiProbe>,
 }
 
 #[cfg(target_os = "android")]
@@ -204,6 +214,18 @@ impl AndroidViewer {
             .session_dir
             .take()
             .map(|dir| ketchup_viewer::app::SessionKeeper::new(dir, session));
+    }
+
+    /// Lays out the Viewer; a `ui-probe` build then writes what it laid out
+    /// for the step script.
+    fn show_app(&mut self, ctx: &eframe::egui::Context, frame: &mut eframe::Frame) {
+        #[cfg(feature = "ui-probe")]
+        ui_probe::UiProbe::begin(ctx);
+        eframe::App::update(&mut self.app, ctx, frame);
+        #[cfg(feature = "ui-probe")]
+        if let Some(probe) = &mut self.probe {
+            probe.write(ctx, &self.app);
+        }
     }
 }
 
@@ -279,12 +301,12 @@ impl eframe::App for AndroidViewer {
         self.finish_opening();
         self.finish_recovery();
         if self.opening.is_some() || self.recovering.is_some() {
-            self.app.update(ctx, frame);
+            self.show_app(ctx, frame);
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
             return;
         }
         self.files.receive(&mut self.app);
-        self.app.update(ctx, frame);
+        self.show_app(ctx, frame);
         for request in self.app.take_file_requests() {
             if let Err(error) = self.files.request(&mut self.app, request) {
                 log::error!("{error}");

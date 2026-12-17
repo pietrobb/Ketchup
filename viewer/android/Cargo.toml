@@ -15,6 +15,9 @@ crate-type = ["cdylib"]
 # (scripts/windows/benchmark-android-viewer.ps1); off in the Viewer customers
 # install.
 benchmark = []
+# Writes the controls the Viewer lays out for viewer/android/tests/customer_steps.py,
+# which taps controls by name through adb; off in the Viewer customers install.
+ui-probe = []
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6.1", features = ["native-activity"] }
