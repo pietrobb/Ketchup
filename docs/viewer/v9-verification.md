@@ -22,7 +22,7 @@ renamed or removed.
 | Web | E9 | E10 | E10 | E10 | E10 | E11 | E12; cut-short package PR #482 (merged cbeea3d9) | E10 | PR #487 (merged bbc379b8) |
 | Android emulator | E13 | E22 | E22 | E22 | E14; E22 | E11; E22 | E15 | E15 | E16 (all three) |
 | macOS Viewer.app | E17 | shared Viewer on Metal, no window: E23 | shared Viewer on Metal, no window: E23 | shared Viewer on Metal, no window: E23 | PR #484 (merged 73647ea2) | PR #484 (merged 73647ea2) | PR #481 (merged 3b8f16b7) | PR #481 (merged 3b8f16b7) | E18 (all three, with p95) |
-| iPhone simulator | E19 | PR #489 (open) | PR #489 (open) | PR #489 (open) | E20 without an arrow; with an arrow PR #489 (open) | PR #484 (merged 73647ea2) | E21 | E21 | PR #480 (merged 21f97d4d) |
+| iPhone simulator | E19 | E24 | E24 | E24 | E20 without an arrow; with an arrow E24 | PR #484 (merged 73647ea2) | E21 | E21 | PR #480 (merged 21f97d4d) |
 | Real Android phone | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED |
 | Real iPhone (#3102) | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED |
 
@@ -106,14 +106,17 @@ platform.
   note, dimension and arrow-comment tests drawn on the Mac's Metal GPU by
   egui_kittest offscreen, without a window; fails when the GPU is not Metal
   (PR #490, merged c9c0be80).
+- **E24** — `viewer/ios/uitest/ViewerTouchTests.swift::testCommentWithArrowForTheAuthor`
+  on the iPhone 17 simulator, run alone by `scripts/macos/test-viewer-ios-touch.sh`
+  on `crates/ketchup-app/tests/fixtures/viewer_round_trip/model.ketchup-view`: the scene, the scene's dimension
+  switched off and on, both notes of the tapped board, then a comment with an
+  arrow onto the board, saved and checked by `scripts/macos/check_viewer_ios_arrow.py`
+  (PR #489, merged 6cd0c7d7).
 
 ## Open cells and their goals
 
 Goals under V9 (#2462):
 
-- iPhone simulator scenes, notes, dimensions and the comment with an arrow:
-  `testCommentWithArrowForTheAuthor` in PR #489 (V9x), passed on the Mac's
-  iPhone 17 simulator.
 - macOS scenes, notes and dimensions in the real Viewer.app window (E23 runs
   the shared Viewer without one) need a visible window and wait for the
   operator.
