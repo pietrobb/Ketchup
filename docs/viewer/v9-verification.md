@@ -22,7 +22,7 @@ renamed or removed.
 | Web | E9 | E10 | PR #486 (open) | PR #486 (open) | E10 | E11 | E12; cut-short package PR #482 (open) | PR #486 (open) | PR #487 (open) |
 | Android emulator | E13 | PR #488 (open) | PR #488 (open) | PR #488 (open) | E14; by a script PR #488 (open) | E11; from a script's file PR #488 (open) | E15 | E15 | E16 (all three) |
 | macOS Viewer.app | E17 | CHÝBA | CHÝBA | CHÝBA | PR #484 (open) | PR #484 (open) | PR #481 (open) | PR #481 (open) | E18 (all three); p95 PR #483 (open) |
-| iPhone simulator | E19 | CHÝBA | CHÝBA | CHÝBA | E20 without an arrow; with an arrow CHÝBA | PR #484 (open) | E21 | E21 | PR #480 (open) |
+| iPhone simulator | E19 | PR #489 (open) | PR #489 (open) | PR #489 (open) | E20 without an arrow; with an arrow PR #489 (open) | PR #484 (open) | E21 | E21 | PR #480 (open) |
 | Real Android phone | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ |
 | Real iPhone (#3102) | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ | ZABLOKOVANÉ |
 
@@ -102,7 +102,8 @@ Goals under V9 (#2462):
 - Android emulator scenes, notes, dimensions and a comment with an arrow made
   by a script, not by hand: PR #488 (V9w).
 - iPhone simulator scenes, notes, dimensions and the comment with an arrow:
-  XCUITest in the repository (V9x).
+  `testCommentWithArrowForTheAuthor` in PR #489 (V9x), passed on the Mac's
+  iPhone 17 simulator.
 - macOS scenes, notes and dimensions: the shared Viewer tests run on the Mac's
   Metal without a window (V9y). The same steps in the real Viewer.app window
   need a visible window and wait for the operator.
