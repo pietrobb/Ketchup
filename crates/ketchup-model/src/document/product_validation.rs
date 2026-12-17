@@ -381,6 +381,7 @@ fn validate_document_entries(
                 &before.assembly_motion_couplings,
                 &after.assembly_motion_couplings,
             )
+            && same_entries(&before.assembly_springs, &after.assembly_springs)
     }) {
         for (id, coupling) in &product.assembly_motion_couplings {
             if *id != coupling.id() {

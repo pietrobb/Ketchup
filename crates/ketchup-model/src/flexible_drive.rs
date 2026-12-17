@@ -15,7 +15,9 @@
 
 use crate::assembly_joint::{AssemblyJointId, AssemblyKinematicSolution, AssemblyMotionPath};
 use crate::document::Snapshot;
-use crate::mechanical_coupling::{AssemblyMotionCouplingId, AssemblyTransmissionKind};
+use crate::mechanical_coupling::{
+    AssemblyMotionCoupling, AssemblyMotionCouplingId, AssemblyTransmissionKind,
+};
 use crate::mechanism_catalogue::RollerChain;
 use crate::tolerance::MAX_COORDINATE_MM;
 use ketchup_geometry::linalg::{cross, length, normalize, sub};
@@ -25,7 +27,7 @@ use std::fmt;
 const MAX_LINKS: u32 = 1_000_000;
 const MAX_TENSION_N: f64 = 1.0e9;
 /// A loop this much shorter than the wheels need is taut, not too short: rounding.
-const LENGTH_TOLERANCE_MM: f64 = 1.0e-6;
+pub(crate) const LENGTH_TOLERANCE_MM: f64 = 1.0e-6;
 /// The largest angle between the two shafts a chain or belt catalogue allows, a quarter of
 /// a degree: beyond it the loop runs off the wheels and a centre distance means nothing.
 const MAX_SHAFT_ANGLE_DEGREES: f64 = 0.25;
@@ -114,9 +116,9 @@ pub struct FlexibleDriveState {
 
 /// One wheel of the drive: its pitch radius and the loop length one full turn wraps.
 #[derive(Clone, Copy)]
-struct Wheel {
-    radius_mm: f64,
-    perimeter_mm: f64,
+pub(crate) struct Wheel {
+    pub(crate) radius_mm: f64,
+    pub(crate) perimeter_mm: f64,
 }
 
 impl FlexibleDrive {
@@ -190,6 +192,17 @@ impl FlexibleDrive {
                     + small.perimeter_mm * (PI - 2.0 * angle) / (2.0 * PI),
             )
         };
+        Some(self.state_of_loop(centre_distance_mm, span_mm, required_length_mm))
+    }
+
+    /// The drive whose wheels need `required_length_mm` of loop, with `span_mm` the slack
+    /// span the excess sags over.
+    pub(crate) fn state_of_loop(
+        &self,
+        centre_distance_mm: f64,
+        span_mm: f64,
+        required_length_mm: f64,
+    ) -> FlexibleDriveState {
         let available_length_mm = self.length.length_mm();
         let excess_length_mm = available_length_mm - required_length_mm;
         let sag_mm = if excess_length_mm > 0.0 {
@@ -204,7 +217,7 @@ impl FlexibleDrive {
         } else {
             FlexibleDriveVerdict::Fits
         };
-        Some(FlexibleDriveState {
+        FlexibleDriveState {
             centre_distance_mm,
             required_length_mm,
             available_length_mm,
@@ -212,10 +225,15 @@ impl FlexibleDrive {
             span_mm,
             sag_mm,
             verdict,
-        })
+        }
     }
 
-    fn wheels(&self, transmission: AssemblyTransmissionKind) -> Option<(Wheel, Wheel, bool)> {
+    /// The input and output wheels and whether a belt runs crossed, or `None` when the
+    /// length does not fit the transmission.
+    pub(crate) fn wheels(
+        &self,
+        transmission: AssemblyTransmissionKind,
+    ) -> Option<(Wheel, Wheel, bool)> {
         match (transmission, self.length) {
             (
                 AssemblyTransmissionKind::Chain {
@@ -473,6 +491,20 @@ pub fn flexible_drive_state_in_pose(
     pose: &AssemblyKinematicSolution,
     coupling_id: AssemblyMotionCouplingId,
 ) -> Result<FlexibleDriveState, FlexibleDrivePoseError> {
+    let (coupling, drive, centre_distance_mm) =
+        centre_distance_in_pose(snapshot, pose, coupling_id)?;
+    drive
+        .state_at(coupling.transmission(), centre_distance_mm)
+        .ok_or(FlexibleDrivePoseError::WheelsOverlap { centre_distance_mm })
+}
+
+/// The coupling, its drive and the distance between its two shafts where the pose puts
+/// them.
+pub(crate) fn centre_distance_in_pose<'a>(
+    snapshot: &'a Snapshot,
+    pose: &AssemblyKinematicSolution,
+    coupling_id: AssemblyMotionCouplingId,
+) -> Result<(&'a AssemblyMotionCoupling, FlexibleDrive, f64), FlexibleDrivePoseError> {
     if pose.source_revision() != snapshot.revision_id() {
         return Err(FlexibleDrivePoseError::StalePose);
     }
@@ -495,9 +527,7 @@ pub fn flexible_drive_state_in_pose(
     // of each pivot's distance from the other shaft.
     let centre_distance_mm =
         0.5 * (distance_from_axis(output.pivot, input) + distance_from_axis(input.pivot, output));
-    drive
-        .state_at(coupling.transmission(), centre_distance_mm)
-        .ok_or(FlexibleDrivePoseError::WheelsOverlap { centre_distance_mm })
+    Ok((coupling, drive, centre_distance_mm))
 }
 
 /// The drive in one sampled pose of a motion study.
@@ -633,7 +663,7 @@ fn distance_from_axis(point: [f64; 3], shaft: Shaft) -> f64 {
     length(cross(sub(point, shaft.pivot), shaft.direction))
 }
 
-fn sprocket(pitch_mm: f64, teeth: u32) -> Option<Wheel> {
+pub(crate) fn sprocket(pitch_mm: f64, teeth: u32) -> Option<Wheel> {
     if teeth < 3 {
         return None;
     }
@@ -644,7 +674,7 @@ fn sprocket(pitch_mm: f64, teeth: u32) -> Option<Wheel> {
     })
 }
 
-fn pulley(pitch_diameter_mm: f64) -> Wheel {
+pub(crate) fn pulley(pitch_diameter_mm: f64) -> Wheel {
     Wheel {
         radius_mm: pitch_diameter_mm / 2.0,
         perimeter_mm: PI * pitch_diameter_mm,
@@ -656,6 +686,6 @@ fn wheels_apart(first: Wheel, second: Wheel, centre_distance_mm: f64) -> bool {
     centre_distance_mm > first.radius_mm + second.radius_mm
 }
 
-fn positive_length(value: f64) -> bool {
+pub(crate) fn positive_length(value: f64) -> bool {
     value.is_finite() && value > 0.0 && value <= MAX_COORDINATE_MM
 }

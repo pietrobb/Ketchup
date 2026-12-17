@@ -1,4 +1,5 @@
 use crate::assembly_joint::AssemblyJointId;
+use crate::drive_tensioner::AssemblyTensioner;
 use crate::flexible_drive::FlexibleDrive;
 use crate::tolerance::MAX_COORDINATE_MM;
 
@@ -183,6 +184,9 @@ pub struct AssemblyMotionCoupling {
     /// The loop and centre distance of a belt or chain (mechanism check A2, format 134).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) flexible_drive: Option<FlexibleDrive>,
+    /// An idler on the slack span of the belt or chain (mechanism check A2, format 134).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) tensioner: Option<AssemblyTensioner>,
 }
 
 impl AssemblyMotionCoupling {
@@ -204,6 +208,7 @@ impl AssemblyMotionCoupling {
             output_reference_position,
             transmission,
             flexible_drive: None,
+            tensioner: None,
         }
     }
 
@@ -217,6 +222,18 @@ impl AssemblyMotionCoupling {
     #[must_use]
     pub const fn flexible_drive(&self) -> Option<FlexibleDrive> {
         self.flexible_drive
+    }
+
+    /// The same coupling with an idler on the slack span of its belt or chain.
+    #[must_use]
+    pub fn with_tensioner(mut self, tensioner: AssemblyTensioner) -> Self {
+        self.tensioner = Some(tensioner);
+        self
+    }
+
+    #[must_use]
+    pub const fn tensioner(&self) -> Option<AssemblyTensioner> {
+        self.tensioner
     }
 
     #[must_use]
@@ -290,6 +307,9 @@ impl AssemblyMotionCoupling {
             && self
                 .flexible_drive
                 .is_none_or(|drive| drive.is_valid_for(self.transmission))
+            && self.tensioner.is_none_or(|tensioner| {
+                self.flexible_drive.is_some() && tensioner.is_valid_for(self.transmission)
+            })
     }
 }
 

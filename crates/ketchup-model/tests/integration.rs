@@ -25,6 +25,7 @@ mod exact_parameter_editing_verifier;
 mod face_ref_migration;
 mod feature_history;
 mod feature_history_verifier;
+mod drive_tensioners;
 mod flexible_drives;
 mod format_golden;
 mod free_workplane;

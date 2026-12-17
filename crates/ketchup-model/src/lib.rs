@@ -20,6 +20,7 @@ pub mod exact_brep_graph;
 pub mod exact_product;
 pub mod exact_validation;
 pub mod feature_history;
+pub mod drive_tensioner;
 pub mod flexible_drive;
 pub mod graph;
 pub mod import;

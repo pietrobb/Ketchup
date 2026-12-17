@@ -2065,6 +2065,62 @@ impl DigestV3 {
         if let Some(drive) = coupling.flexible_drive() {
             self.flexible_drive(drive);
         }
+        if let Some(tensioner) = coupling.tensioner() {
+            self.tensioner(tensioner);
+        }
+    }
+
+    /// Only a coupling with a tensioner hashes one, so older couplings keep their digest.
+    fn tensioner(&mut self, tensioner: crate::drive_tensioner::AssemblyTensioner) {
+        use crate::drive_tensioner::{IdlerSide, TensionerIdler, TensionerMotion};
+
+        self.bytes(b"tensioner.v1");
+        match tensioner.motion {
+            TensionerMotion::Sliding {
+                start_mm,
+                direction,
+            } => {
+                self.byte(1);
+                for value in start_mm.into_iter().chain(direction) {
+                    self.u64(value.to_bits());
+                }
+            }
+            TensionerMotion::Pivoting { pivot_mm, arm_mm } => {
+                self.byte(2);
+                for value in pivot_mm.into_iter().chain([arm_mm]) {
+                    self.u64(value.to_bits());
+                }
+            }
+        }
+        match tensioner.idler {
+            TensionerIdler::Sprocket { teeth } => {
+                self.byte(1);
+                self.u64(u64::from(teeth));
+            }
+            TensionerIdler::Pulley { pitch_diameter_mm } => {
+                self.byte(2);
+                self.u64(pitch_diameter_mm.to_bits());
+            }
+        }
+        self.byte(match tensioner.side {
+            IdlerSide::Outside => 1,
+            IdlerSide::Inside => 2,
+        });
+        for value in [
+            tensioner.min_travel,
+            tensioner.max_travel,
+            tensioner.set_travel,
+        ] {
+            self.u64(value.to_bits());
+        }
+        match tensioner.spring {
+            None => self.byte(0),
+            Some(spring) => {
+                self.byte(1);
+                self.u64(spring.spring_id.0);
+                self.u64(spring.shortening_per_travel_mm.to_bits());
+            }
+        }
     }
 
     /// Only a coupling with a drive hashes one, so older couplings keep their digest.

@@ -173,6 +173,11 @@ pub(super) fn validate_assembly_motion_coupling(
         .ok_or(CanonicalError::AssemblyJointNotFound(
             coupling.output_joint_id(),
         ))?;
+    if let Some(spring) = coupling.tensioner().and_then(|tensioner| tensioner.spring)
+        && !product.assembly_springs.contains_key(&spring.spring_id)
+    {
+        return Err(CanonicalError::AssemblySpringNotFound(spring.spring_id));
+    }
     let (expected_input, expected_output) = coupling.transmission().joint_kinds();
     if joint_kind_class(input.kind()) != Some(expected_input)
         || joint_kind_class(output.kind()) != Some(expected_output)
