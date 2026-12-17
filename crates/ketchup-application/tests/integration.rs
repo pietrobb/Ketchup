@@ -17,6 +17,7 @@ mod house_panel_validation;
 mod house_project_collision;
 mod incremental_exact;
 mod joint_operations;
+mod mechanism_workflow;
 mod mesh_conversion;
 mod model_query;
 mod model_query_catalogs;

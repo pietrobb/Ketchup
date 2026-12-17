@@ -20,6 +20,7 @@ mod group_connectivity;
 pub mod load_cases;
 pub mod mass_properties;
 pub mod measurement;
+pub mod mechanism_workflow;
 pub mod mesh_conversion;
 pub mod model_query;
 pub mod operation_loads;
