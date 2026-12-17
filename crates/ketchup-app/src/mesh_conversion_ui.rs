@@ -198,7 +198,7 @@ impl KetchupApp {
                 self.exact.source = None;
                 self.exact.retry_at = None;
                 self.rebuild_render_plan(&snapshot);
-                self.hover.projection_cache.get_mut().take();
+                self.start_scene_part_snaps();
                 self.digest = self.catalog.text("digest-mesh-conversion-committed");
             }
             Err(error) => self.set_mesh_conversion_error(error.to_string()),

@@ -107,7 +107,7 @@ From the same model you get a numbered drawing set (**File → Drawings (PDF, DX
 
 Export a `.ketchup-view` package and send it. **Ketchup Viewer** opens it read-only: your customer can orbit the model, switch your saved scenes, pick a part to see its name, material, size and notes, show your dimensions, measure between points, and add comments with arrows and the camera position, then save them in a small file to send back to you, all without being able to change the geometry. The package carries geometry, materials and notes, not your design history or programs.
 
-On Windows the Viewer is installed with Ketchup; on a Mac it is its own download, `Ketchup-Viewer-<version>-macOS.dmg`. An Android app and a static web version that runs entirely in the browser ([hosting guide](viewer/web/HOSTING.md)) share its code in `viewer/`.
+On Windows the Viewer is installed with Ketchup; on a Mac it is its own download, `Ketchup-Viewer-<version>-macOS.dmg`. An Android app and a static web version that runs entirely in the browser ([hosting guide](viewer/web/HOSTING.md)) share its code in `viewer/`. The web version is in each release from 0.6.5 as `Ketchup-Viewer-<version>-Web.zip`, to unzip onto a web site.
 
 ### Let your AI assistant model it
 
@@ -286,6 +286,8 @@ scripts/linux/build-package.sh        # Ketchup-<version>-Linux-x86_64.tar.gz in
 gh run download (gh run list --workflow linux-package.yml --branch v<version> --limit 1 --json databaseId -q ".[0].databaseId") --name linux-package --dir artifacts\linux-package\<version>
 scripts\windows\build-installer.ps1 -Sign -MacPackages <app.dmg>,<viewer.dmg> -LinuxPackage artifacts\linux-package\<version>\Ketchup-<version>-Linux-x86_64.tar.gz
 ```
+
+The same script builds `Ketchup-Viewer-<version>-Web.zip`, the web Viewer for a manufacturer's site, with `scripts/windows/build-web-viewer-zip.ps1` (it needs wasm-bindgen-cli 0.2.126 and Python with Playwright and Pillow). Before the zip goes into `SHA256SUMS.txt`, `viewer/web/tests/web_zip_check.py` unzips it, serves it on `127.0.0.1` and checks in headless Chromium that the sample kitchen opens by its shared link and in `embed-test.html`, and that a cut-short package is refused.
 
 On an Apple Silicon Mac, with the Xcode command line tools, CMake and Ninja, `scripts/macos/build-occt.sh` builds the same pinned OCCT 8.0.1 with CORE-MATH linked in (arm64; `KETCHUP_OCCT_ARCHS` for others). The libraries carry their install path, so `cargo build` and `cargo test` find them without an rpath:
 

@@ -103,6 +103,19 @@ pub struct ViewerApp {
     unopened_session: Option<bool>,
     /// Back found nothing to close; the host sends the app to the background.
     leave: bool,
+    /// Notes of the picked component and dimensions on screen in the last
+    /// frame, for the web Viewer's status mark.
+    drawn: Drawn,
+}
+
+/// What the last frame showed of the author's annotations.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Drawn {
+    /// Notes in the information of the picked component.
+    pub notes: usize,
+    /// Dimensions drawn over the 3D image: the scene's and the picked
+    /// component's overall size, without those behind the camera.
+    pub dimensions: usize,
 }
 
 /// An open the host started and finishes later, as the download of a shared
@@ -143,6 +156,7 @@ impl ViewerApp {
             shown: 0,
             unopened_session: None,
             leave: false,
+            drawn: Drawn::default(),
         }
     }
 
@@ -335,7 +349,8 @@ impl ViewerApp {
     /// Open a local `.ketchup-view`, or a `.ketchup-comments` with the
     /// package it was written on: the open one, else the matching package in
     /// the same folder. The current model and comments stay when nothing
-    /// matches or the comments do not fit the package found.
+    /// matches or the comments do not fit the package found; comments of
+    /// another export of the open model are refused as such.
     pub fn open_path(&mut self, path: &Path) -> Result<(), Rejection> {
         let is_comments = path
             .extension()
@@ -348,15 +363,24 @@ impl ViewerApp {
         open_file(path)?
             .read_to_end(&mut bytes)
             .map_err(|error| file_error(path, error))?;
-        let wanted = ketchup_view_format::Comments::read_unbound(bytes.as_slice())?
-            .export
-            .package_sha256;
+        let export = ketchup_view_format::Comments::read_unbound(bytes.as_slice())?.export;
+        let wanted = export.package_sha256;
         let open = self
             .model
             .as_ref()
             .is_some_and(|model| model.export().payload_sha256() == wanted);
         if !open {
-            let prepared = Prepared::new(sibling_package(path, &wanted)?, None)?;
+            let found = sibling_package(path, &wanted);
+            // Written on another export of the open model: say that, as the
+            // phones do, rather than that their package is elsewhere.
+            if found.is_err()
+                && self.model.as_ref().is_some_and(|model| {
+                    model.manifest().source.document_id == export.source.document_id
+                })
+            {
+                return self.open_comments(bytes.as_slice());
+            }
+            let prepared = Prepared::new(found?, None)?;
             let review = Review::open(bytes.as_slice(), &prepared.model)?;
             return self.show_prepared(Prepared { review, ..prepared });
         }
@@ -469,6 +493,7 @@ impl ViewerApp {
     /// narrow phone screens) and the 3D view in the middle.
     pub fn show(&mut self, ctx: &egui::Context) {
         let narrow = ctx.screen_rect().width() < NARROW_WIDTH;
+        self.drawn = Drawn::default();
         if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.measure = None;
         }
@@ -531,21 +556,19 @@ impl ViewerApp {
                     "viewer-error"
                 };
                 ui.colored_label(egui::Color32::LIGHT_RED, self.t(headline));
-                if let Some(problem) = package_problem(error) {
-                    ui.label(self.t(problem));
-                    ui.label(self.t("viewer-package-ask"));
+                let words = refusal_words(error);
+                for key in words {
+                    ui.label(self.t(key));
                 }
-                // Display ends with the hint; it gets a line of its own instead.
-                let technical = match error.target_name() {
-                    "" => format!("{}: {}", error.code(), error.reason_text()),
-                    target => format!("{} at {target}: {}", error.code(), error.reason_text()),
-                };
-                ui.small(technical);
-                // What the system answered, e.g. that the file may not be read.
-                for cause in error.causes() {
-                    ui.small(cause);
+                if words.is_empty() {
+                    technical_lines(ui, error);
+                } else {
+                    // Said in the customer's words; the English check is for
+                    // whoever helps them.
+                    egui::CollapsingHeader::new(self.t("viewer-error-details"))
+                        .id_salt("viewer_error_details")
+                        .show(ui, |ui| technical_lines(ui, error));
                 }
-                ui.small(error.fix_hint_text());
             }
             if self.kept
                 && self.host_files.is_some()
@@ -621,6 +644,7 @@ impl ViewerApp {
         ui.label(egui::RichText::new(&occurrence.name).strong().size(18.0));
         for note in [&occurrence.note, &definition.note].into_iter().flatten() {
             ui.label(egui::RichText::new(note).size(16.0));
+            self.drawn.notes += 1;
         }
         if let Some(material) = occurrence
             .material
@@ -831,7 +855,7 @@ impl ViewerApp {
                 self.selected,
                 self.language,
             );
-            paint_dimensions(&ui.painter_at(rect), rect, camera, &placed);
+            self.drawn.dimensions = paint_dimensions(&ui.painter_at(rect), rect, camera, &placed);
         }
         if let Some(review) = &self.review {
             let arrows = review
@@ -953,6 +977,11 @@ impl ViewerApp {
         ])
     }
 
+    /// The notes and dimensions the last frame showed.
+    pub fn drawn(&self) -> Drawn {
+        self.drawn
+    }
+
     /// Unsaved comments, or a changed comment being written, would be lost by
     /// opening another package or comments file, or by closing.
     pub fn has_unsaved_comments(&self) -> bool {
@@ -1029,13 +1058,15 @@ fn paint_arrows(
 }
 
 /// Extension lines, the dimension line with arrows and the value label,
-/// drawn over the 3D image; points behind the camera are left out.
+/// drawn over the 3D image; points behind the camera are left out. Returns
+/// how many were drawn.
 fn paint_dimensions(
     painter: &egui::Painter,
     rect: egui::Rect,
     camera: &Camera,
     placed: &[dimensions::Placed],
-) {
+) -> usize {
+    let mut drawn = 0;
     let aspect = rect.width().max(1.0) / rect.height().max(1.0);
     let line = egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(255, 214, 102));
     let screen = |point: [f64; 3]| {
@@ -1081,7 +1112,9 @@ fn paint_dimensions(
             galley,
             egui::Color32::WHITE,
         );
+        drawn += 1;
     }
+    drawn
 }
 
 /// A screen point as normalized device coordinates of the 3D view `rect`.
@@ -1139,23 +1172,49 @@ fn visibility(model: &Model, scene: Option<usize>) -> Vec<bool> {
         .collect()
 }
 
-/// What is wrong with a refused package, in words a customer understands;
-/// the technical line under it names the exact check. Comments that do not
-/// read and files not written are not the package's fault.
-fn package_problem(error: &Rejection) -> Option<&'static str> {
-    let target = error.target_name();
-    if error.code() != "viewer.package.invalid"
-        || target == "output"
-        || target.starts_with("comments")
-    {
-        return None;
+/// What is wrong with a refused package or comments file and what to do, as
+/// text keys in the customer's words; the technical lines name the exact
+/// check. Empty where only those lines can tell: a file not written, or one
+/// the system would not give, whose answer says why.
+fn refusal_words(error: &Rejection) -> &'static [&'static str] {
+    match (error.code(), error.target_name()) {
+        ("viewer.package.invalid", "output") => &[],
+        ("viewer.package.invalid", "header" | "payload") => {
+            &["viewer-package-truncated", "viewer-package-ask"]
+        }
+        ("viewer.package.invalid", "version") => &["viewer-package-foreign", "viewer-package-ask"],
+        ("viewer.package.invalid", "checksum") => &["viewer-package-changed", "viewer-package-ask"],
+        ("viewer.package.invalid", "comments.export") => &["viewer-comments-other-export"],
+        ("viewer.package.invalid", target) if target.starts_with("comments") => {
+            &["viewer-comments-foreign", "viewer-comments-ask"]
+        }
+        ("viewer.package.invalid" | "viewer.model.invalid" | "viewer.camera.range", _) => {
+            &["viewer-package-invalid", "viewer-package-ask"]
+        }
+        ("viewer.comments.open", _) if error.phase() == RejectionPhase::Request => {
+            &["viewer-comments-no-model", "viewer-comments-model-first"]
+        }
+        ("viewer.comments.package", _) => &[
+            "viewer-comments-no-package",
+            "viewer-comments-beside-package",
+        ],
+        _ => &[],
     }
-    Some(match target {
-        "header" | "payload" => "viewer-package-truncated",
-        "version" => "viewer-package-foreign",
-        "checksum" => "viewer-package-changed",
-        _ => "viewer-package-invalid",
-    })
+}
+
+/// The check that refused, what the system answered and the fix, in English.
+fn technical_lines(ui: &mut egui::Ui, error: &Rejection) {
+    // Display ends with the hint; it gets a line of its own instead.
+    let technical = match error.target_name() {
+        "" => format!("{}: {}", error.code(), error.reason_text()),
+        target => format!("{} at {target}: {}", error.code(), error.reason_text()),
+    };
+    ui.small(technical);
+    // What the system answered, e.g. that the file may not be read.
+    for cause in error.causes() {
+        ui.small(cause);
+    }
+    ui.small(error.fix_hint_text());
 }
 
 fn file_error(path: &Path, error: std::io::Error) -> Rejection {

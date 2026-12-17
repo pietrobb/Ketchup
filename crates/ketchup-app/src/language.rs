@@ -1,4 +1,4 @@
-//! The language of the user interface: English or Slovak.
+//! The language of the user interface: English, Slovak or Hungarian.
 //!
 //! At start the language comes from `KETCHUP_LANGUAGE`, then from the choice
 //! saved in Window > Language, then from the system display languages, else
@@ -10,10 +10,11 @@ use ketchup_interaction::LocaleCatalog;
 pub enum UiLanguage {
     English,
     Slovak,
+    Hungarian,
 }
 
 impl UiLanguage {
-    pub const ALL: [Self; 2] = [Self::English, Self::Slovak];
+    pub const ALL: [Self; 3] = [Self::English, Self::Slovak, Self::Hungarian];
 
     /// A language tag such as `sk`, `sk-SK` or `en_US.UTF-8`; `None` for any
     /// language Kečup has no translation for.
@@ -27,6 +28,7 @@ impl UiLanguage {
         match primary.as_str() {
             "en" => Some(Self::English),
             "sk" => Some(Self::Slovak),
+            "hu" => Some(Self::Hungarian),
             _ => None,
         }
     }
@@ -36,6 +38,7 @@ impl UiLanguage {
         match self {
             Self::English => "en-US",
             Self::Slovak => "sk-SK",
+            Self::Hungarian => "hu-HU",
         }
     }
 
@@ -45,6 +48,7 @@ impl UiLanguage {
         match self {
             Self::English => "English",
             Self::Slovak => "Slovenčina",
+            Self::Hungarian => "Magyar",
         }
     }
 
@@ -53,6 +57,7 @@ impl UiLanguage {
         match self {
             Self::English => LocaleCatalog::english(),
             Self::Slovak => LocaleCatalog::slovak(),
+            Self::Hungarian => LocaleCatalog::hungarian(),
         }
     }
 
@@ -143,6 +148,9 @@ mod tests {
             ("sk", Some(UiLanguage::Slovak)),
             ("sk-SK", Some(UiLanguage::Slovak)),
             ("SK_sk.UTF-8", Some(UiLanguage::Slovak)),
+            ("hu", Some(UiLanguage::Hungarian)),
+            ("hu-HU", Some(UiLanguage::Hungarian)),
+            ("HU_hu.UTF-8", Some(UiLanguage::Hungarian)),
             ("en-GB", Some(UiLanguage::English)),
             ("cs-CZ", None),
             ("", None),
@@ -156,6 +164,14 @@ mod tests {
         assert_eq!(
             UiLanguage::resolve(None, None, ["sk-SK"]),
             UiLanguage::Slovak
+        );
+        assert_eq!(
+            UiLanguage::resolve(None, None, ["hu-HU"]),
+            UiLanguage::Hungarian
+        );
+        assert_eq!(
+            UiLanguage::resolve(None, Some("hu-HU"), ["sk-SK"]),
+            UiLanguage::Hungarian
         );
         assert_eq!(
             UiLanguage::resolve(None, Some("en-US"), ["sk-SK"]),
@@ -177,6 +193,11 @@ mod tests {
         assert_eq!(
             UiLanguage::resolve(None, None, ["de-DE", "sk-SK", "en-US"]),
             UiLanguage::Slovak
+        );
+        // Hungarian is selected when it is the first translated preference.
+        assert_eq!(
+            UiLanguage::resolve(None, None, ["de-DE", "hu-HU", "sk-SK"]),
+            UiLanguage::Hungarian
         );
         // An English display language: English even for a Slovak user.
         assert_eq!(

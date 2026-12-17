@@ -723,12 +723,17 @@ jobs:
         run: rustup target add aarch64-linux-android wasm32-unknown-unknown aarch64-apple-ios-sim
       - name: clippy for Android
         run: cargo clippy --locked -p ketchup-viewer-android --target aarch64-linux-android --all-targets -- -D warnings
+      - name: clippy for Android with the UI probe
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked -p ketchup-viewer-android --target aarch64-linux-android --all-targets --features ui-probe -- -D warnings
       - name: clippy for the browser
         if: ${{ !cancelled() }}
         run: cargo clippy --locked -p ketchup-viewer-web --target wasm32-unknown-unknown -- -D warnings
       - name: clippy for the iPhone
         if: ${{ !cancelled() }}
-        run: cargo clippy --locked -p ketchup-viewer-ios --target aarch64-apple-ios-sim -- -D warnings
+        run: |
+          cargo clippy --locked -p ketchup-viewer-ios --target aarch64-apple-ios-sim -- -D warnings
+          cargo clippy --locked -p ketchup-viewer-ios --target aarch64-apple-ios-sim --all-targets --features benchmark -- -D warnings
       # Against the counts of each target (review 2026-11-09 R1109-TST-302).
       - name: panics and stderr writes on Android, in the browser and on the iPhone
         if: ${{ !cancelled() }}

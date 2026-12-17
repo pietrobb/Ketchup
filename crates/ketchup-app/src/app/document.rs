@@ -116,6 +116,7 @@ impl KetchupApp {
         self.hover.mesh_share.clear();
         // All are of the parts that go, ~15 MB on a large import.
         self.hover.triangle_indices.clear();
+        self.hover.snap_parts.clear();
         self.render.projected_overlay_edges.get_mut().clear();
         self.render.occurrence_overlays.get_mut().clear();
         self.render.mesh_overlays.get_mut().clear();
