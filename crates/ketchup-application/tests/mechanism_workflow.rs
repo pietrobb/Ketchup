@@ -301,6 +301,7 @@ fn a_spring_a_pin_and_a_contact_from_the_document_are_the_model_the_solver_is_gi
             normal: [0.0, 1.0],
             friction_coefficient: 0.3,
         }],
+        members: Vec::new(),
         permanent_loads: vec![PlanarLoad::Weight {
             body: 0,
             centre_of_mass_mm: [500.0, 0.0],

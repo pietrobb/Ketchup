@@ -11,6 +11,7 @@ mod contact_joints;
 mod dimension_operations;
 mod document_session;
 mod evaluation_deadline;
+mod frame_member;
 mod group_connectivity;
 mod house_collision;
 mod house_panel_validation;

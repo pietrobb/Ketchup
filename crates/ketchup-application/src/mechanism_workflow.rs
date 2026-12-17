@@ -273,6 +273,7 @@ pub fn planar_mechanism_from_document(
                 springs: Vec::new(),
                 pins: Vec::new(),
                 contacts: Vec::new(),
+                members: Vec::new(),
                 permanent_loads: Vec::new(),
                 ramped_loads: Vec::new(),
             },
@@ -340,15 +341,15 @@ fn reject_unread_items(snapshot: &Snapshot, rejections: &mut Vec<MechanismReject
 
 /// The plane with unit axes and its normal.
 #[derive(Clone, Copy, Debug)]
-struct Plane {
-    origin: Vec3,
-    along: Vec3,
-    up: Vec3,
-    normal: Vec3,
+pub(crate) struct Plane {
+    pub(crate) origin: Vec3,
+    pub(crate) along: Vec3,
+    pub(crate) up: Vec3,
+    pub(crate) normal: Vec3,
 }
 
 impl Plane {
-    fn new(plane: MechanismPlane) -> Option<Self> {
+    pub(crate) fn new(plane: MechanismPlane) -> Option<Self> {
         let along = Vec3::from(plane.along).normalized()?;
         let up = Vec3::from(plane.up).normalized()?;
         let origin = Vec3::from(plane.origin_mm);

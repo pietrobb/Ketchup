@@ -14,6 +14,7 @@ pub mod draft_analysis;
 mod drill_holes;
 pub mod evaluation;
 pub mod fea_workflow;
+pub mod frame_member;
 pub mod gravity_loads;
 mod gravity_program_joints;
 mod group_connectivity;

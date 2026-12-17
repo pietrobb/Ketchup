@@ -18,7 +18,7 @@ use ketchup_model::exact_product::{ExactBodyPackage, ExactResultRegistry};
 use ketchup_model::mechanism_catalogue::{BulkMaterial, MechanismCatalogue};
 use std::fmt;
 
-mod section;
+pub(crate) mod section;
 
 use ketchup_model::tolerance::{
     APPROXIMATION, BOUNDARY_PROBE_FRACTION, ROUNDING, TESSELLATED_VOLUME_SHARE,
