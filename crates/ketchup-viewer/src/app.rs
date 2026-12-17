@@ -531,25 +531,19 @@ impl ViewerApp {
                     "viewer-error"
                 };
                 ui.colored_label(egui::Color32::LIGHT_RED, self.t(headline));
-                if let Some(problem) = package_problem(error) {
-                    ui.label(self.t(problem));
-                    ui.label(self.t("viewer-package-ask"));
-                } else if error.code() == "viewer.package.invalid"
-                    && error.target_name() == "comments.export"
-                {
-                    ui.label(self.t("viewer-comments-other-export"));
+                let words = refusal_words(error);
+                for key in words {
+                    ui.label(self.t(key));
                 }
-                // Display ends with the hint; it gets a line of its own instead.
-                let technical = match error.target_name() {
-                    "" => format!("{}: {}", error.code(), error.reason_text()),
-                    target => format!("{} at {target}: {}", error.code(), error.reason_text()),
-                };
-                ui.small(technical);
-                // What the system answered, e.g. that the file may not be read.
-                for cause in error.causes() {
-                    ui.small(cause);
+                if words.is_empty() {
+                    technical_lines(ui, error);
+                } else {
+                    // Said in the customer's words; the English check is for
+                    // whoever helps them.
+                    egui::CollapsingHeader::new(self.t("viewer-error-details"))
+                        .id_salt("viewer_error_details")
+                        .show(ui, |ui| technical_lines(ui, error));
                 }
-                ui.small(error.fix_hint_text());
             }
             if self.kept
                 && self.host_files.is_some()
@@ -1143,23 +1137,49 @@ fn visibility(model: &Model, scene: Option<usize>) -> Vec<bool> {
         .collect()
 }
 
-/// What is wrong with a refused package, in words a customer understands;
-/// the technical line under it names the exact check. Comments that do not
-/// read and files not written are not the package's fault.
-fn package_problem(error: &Rejection) -> Option<&'static str> {
-    let target = error.target_name();
-    if error.code() != "viewer.package.invalid"
-        || target == "output"
-        || target.starts_with("comments")
-    {
-        return None;
+/// What is wrong with a refused package or comments file and what to do, as
+/// text keys in the customer's words; the technical lines name the exact
+/// check. Empty where only those lines can tell: a file not written, or one
+/// the system would not give, whose answer says why.
+fn refusal_words(error: &Rejection) -> &'static [&'static str] {
+    match (error.code(), error.target_name()) {
+        ("viewer.package.invalid", "output") => &[],
+        ("viewer.package.invalid", "header" | "payload") => {
+            &["viewer-package-truncated", "viewer-package-ask"]
+        }
+        ("viewer.package.invalid", "version") => &["viewer-package-foreign", "viewer-package-ask"],
+        ("viewer.package.invalid", "checksum") => &["viewer-package-changed", "viewer-package-ask"],
+        ("viewer.package.invalid", "comments.export") => &["viewer-comments-other-export"],
+        ("viewer.package.invalid", target) if target.starts_with("comments") => {
+            &["viewer-comments-foreign", "viewer-comments-ask"]
+        }
+        ("viewer.package.invalid" | "viewer.model.invalid" | "viewer.camera.range", _) => {
+            &["viewer-package-invalid", "viewer-package-ask"]
+        }
+        ("viewer.comments.open", _) if error.phase() == RejectionPhase::Request => {
+            &["viewer-comments-no-model", "viewer-comments-model-first"]
+        }
+        ("viewer.comments.package", _) => &[
+            "viewer-comments-no-package",
+            "viewer-comments-beside-package",
+        ],
+        _ => &[],
     }
-    Some(match target {
-        "header" | "payload" => "viewer-package-truncated",
-        "version" => "viewer-package-foreign",
-        "checksum" => "viewer-package-changed",
-        _ => "viewer-package-invalid",
-    })
+}
+
+/// The check that refused, what the system answered and the fix, in English.
+fn technical_lines(ui: &mut egui::Ui, error: &Rejection) {
+    // Display ends with the hint; it gets a line of its own instead.
+    let technical = match error.target_name() {
+        "" => format!("{}: {}", error.code(), error.reason_text()),
+        target => format!("{} at {target}: {}", error.code(), error.reason_text()),
+    };
+    ui.small(technical);
+    // What the system answered, e.g. that the file may not be read.
+    for cause in error.causes() {
+        ui.small(cause);
+    }
+    ui.small(error.fix_hint_text());
 }
 
 fn file_error(path: &Path, error: std::io::Error) -> Rejection {

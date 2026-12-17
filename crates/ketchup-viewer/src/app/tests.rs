@@ -1559,7 +1559,7 @@ fn a_start_whose_model_does_not_open_says_so_in_the_viewer() {
 /// banner now names the failure, then says once what to do.
 #[test]
 fn a_refused_package_says_once_what_to_do() {
-    let mut app = ViewerApp::new(None);
+    let mut app = ViewerApp::new(None).with_language(Language::ENGLISH);
     let refused = app
         .open(b"not a package".as_slice())
         .expect_err("not a package");
@@ -1570,8 +1570,94 @@ fn a_refused_package_says_once_what_to_do() {
         .with_size(egui::Vec2::new(900.0, 700.0))
         .build_state(|ctx, app: &mut ViewerApp| app.show(ctx), app);
     harness.run();
+    harness.get_by_label("Details").click();
+    harness.run();
     assert_eq!(harness.query_all_by_label_contains(&hint).count(), 1);
     harness.get_by_label_contains("viewer.package.invalid");
+}
+
+/// V9k (#3110) case 1d: JSON of another program handed over to the Viewer
+/// showed only the English check and the parser's answer. Now the banner says
+/// in the customer's language what the file is not and what to do; the
+/// technical lines wait under Details. The same holds for a picture, a cut
+/// package and comments opened with no model.
+#[test]
+fn refused_files_are_explained_in_the_customers_language_without_english_lines() {
+    let mut bytes = Vec::new();
+    scene_package().write(&mut bytes).expect("fixture");
+    let slovak = Language::from_tag("sk").expect("Slovak catalog");
+    let foreign_json = br#"{"name":"another app","items":[1,2,3]}"#.as_slice();
+    let mut picture = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    picture.resize(400, 0);
+    let cut = &bytes[..bytes.len() / 2];
+    type Refuse<'a> = Box<dyn Fn(&mut ViewerApp) -> Rejection + 'a>;
+    let cases: [(&str, bool, Refuse<'_>, [&str; 2]); 4] = [
+        (
+            "foreign JSON as comments",
+            true,
+            Box::new(|app| app.open_comments(foreign_json).expect_err("not comments")),
+            ["viewer-comments-foreign", "viewer-comments-ask"],
+        ),
+        (
+            "comments with no model",
+            false,
+            Box::new(|app| app.open_comments(foreign_json).expect_err("no model")),
+            ["viewer-comments-no-model", "viewer-comments-model-first"],
+        ),
+        (
+            "picture",
+            true,
+            Box::new(|app| app.open(picture.as_slice()).expect_err("a picture")),
+            ["viewer-package-foreign", "viewer-package-ask"],
+        ),
+        (
+            "cut package",
+            true,
+            Box::new(|app| app.open(cut).expect_err("cut short")),
+            ["viewer-package-truncated", "viewer-package-ask"],
+        ),
+    ];
+    for (name, with_model, refuse, words) in cases {
+        let mut app = if with_model {
+            customer_with_comment(&bytes, "Darker oak")
+        } else {
+            ViewerApp::new(None)
+        }
+        .with_language(slovak);
+        let error = refuse(&mut app);
+        let english: Vec<String> = [
+            error.code().to_owned(),
+            error.reason_text().to_owned(),
+            error.fix_hint_text().to_owned(),
+        ]
+        .into_iter()
+        .chain(error.causes())
+        .filter(|line| !line.is_empty())
+        .collect();
+        assert!(english.len() >= 2, "{name}: {error}");
+        app.report(error);
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::Vec2::new(900.0, 700.0))
+            .build_state(|ctx, app: &mut ViewerApp| app.show(ctx), app);
+        harness.run();
+        for key in words {
+            harness.get_by_label(slovak.text(key));
+        }
+        for line in &english {
+            assert!(
+                harness.query_by_label_contains(line).is_none(),
+                "{name}: the customer sees {line:?}"
+            );
+        }
+        // Whoever helps the customer finds the exact check under Details.
+        harness
+            .get_by_label(slovak.text("viewer-error-details"))
+            .click();
+        harness.run();
+        for line in &english {
+            harness.get_by_label_contains(line);
+        }
+    }
 }
 
 /// V9 (#2462): a package cut short, one whose manifest is broken, a file of
