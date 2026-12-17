@@ -211,8 +211,40 @@ and not the shader cache. Peak memory is the physical footprint as on the
 kitchen; peak resident set was 28.5–28.7 MB and 81.4–82.3 MB.
 
 `d1789f25` does not print the orbit and pick p95 or the median scene switch yet;
-they come with the benchmark change of PR #460. The macOS p95 columns will be
-added after #460 is merged.
+they come with the benchmark change of PR #460. They are measured below.
+
+## V9 on macOS, furniture set and house after #460 and #463, measured on 2026-12-17
+
+Release build of commit `1f219d46` (Viewer 0.6.5-dev), so with the p95 of #460
+and the batched GPU upload of #463. Same Mac mini (Mac16,10, Apple M4 with a
+10-core GPU, 24 GB RAM, macOS 26.6.2 (25G83)) and the same two packages, byte
+for byte. `/usr/bin/time -l target/release/ketchup-viewer --benchmark <package>`,
+five runs per package, each in a new process, offscreen at 1600×900, without a
+window. The Viewer named its device "Apple M4 (Metal)" on all ten runs.
+
+Median of 5, range in brackets:
+
+| Measure | Furniture set | House |
+|---|---|---|
+| package | 1 043 021 B, 82 components | 5 376 440 B, 1854 components |
+| cold open | 5.3 ms (3.0–5.4) | 31.6 ms (31.0–32.5) |
+| GPU upload | 2.1 ms (2.0–48.9) | 7.6 ms (7.3–7.7) |
+| until the first image | 16.0 ms (15.7–57.2) | 45.9 ms (44.9–46.9) |
+| orbit | 534.9 fps (524.1–594.3) | 156.1 fps (151.1–162.8) |
+| orbit frame, p95 | 1.96 ms (1.93–1.96) | 8.15 ms (8.14–8.21) |
+| orbit frame, worst | 2.01–2.19 ms | 9.46–9.66 ms |
+| pick a part, median | 0.004 ms (0.002–0.004) | 0.048 ms (0.045–0.079) |
+| pick a part, p95 | 0.006 ms (0.004–0.008) | 0.063 ms (0.059–0.107) |
+| positions that hit a part | 49 of 81 | 81 of 81 |
+| scene switch | 1.9 ms (1.9–2.0) | 6.0 ms (5.9–7.2) |
+| peak memory | 124.1 MB (124.0–124.3) | 154.8 MB (154.6–154.8) |
+
+Only the first furniture-set run uploaded slowly (48.9 ms, the first start of
+Metal after the build); the other nine uploads took 2.0–7.7 ms. With the batched
+upload, the house's GPU upload fell from 42.7–46.4 ms to 7.3–7.7 ms and its
+first image from 82.9 to 45.9 ms, and its peak memory from 184.0 to 154.8 MB; its
+cold open, measured the same way, is 31.6 ms instead of 19.1 ms. Peak memory is
+the physical footprint; peak resident set was 28.5–28.7 MB and 56.4–56.7 MB.
 
 ## V9 on the Android emulator, measured on 2026-12-16
 
@@ -289,9 +321,9 @@ The house's GPU upload split with temporary timers that are not in the code:
 | vertex and index buffers | 2375 ms | 12 ms |
 | placements and colours | 1349 ms | 3 ms |
 
-The Windows house was measured again after this change and the iPhone
-simulator for the first time (both below); macOS and real Android phones
-were not.
+macOS (furniture set and house, above) and the Windows house were measured
+again after this change, and the iPhone simulator for the first time (below);
+real Android phones were not.
 
 ## The house's worst frame on the Android emulator, traced on 2026-12-16
 
