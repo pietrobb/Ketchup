@@ -144,6 +144,11 @@ pub const CONTROL_POINT_MATCH_SHARE: f64 = 0.25;
 /// it then goes straight into that support instead of loading the span.
 pub const LOAD_AT_SUPPORT_MM: f64 = 0.5;
 
+/// Share by which values a supplier's catalogue prints rounded may disagree with each
+/// other: a spring's maximum force against its rate times its deflection, each of the
+/// three printed to two or three digits.
+pub const CATALOGUE_ROUNDING_SHARE: f64 = 0.01;
+
 /// Share of a sideways force running along a part on a path to the ground (the cosine
 /// between them) at or below which the part carries none of it along its axis and
 /// nothing buckles it (R1113r95-PG-702..704).

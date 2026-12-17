@@ -15,8 +15,7 @@ use crate::assembly_spring::{AssemblySpring, AssemblySpringId};
 use crate::document::Snapshot;
 use crate::flexible_drive::{
     FlexibleDrive, FlexibleDriveLength, FlexibleDrivePoseError, FlexibleDriveState,
-    FlexibleDriveVerdict, LENGTH_TOLERANCE_MM, Wheel, centre_distance_in_pose, positive_length,
-    pulley, sprocket,
+    FlexibleDriveVerdict, Wheel, centre_distance_in_pose, positive_length, pulley, sprocket,
 };
 use crate::mechanical_coupling::{AssemblyMotionCouplingId, AssemblyTransmissionKind};
 use crate::tolerance::MAX_COORDINATE_MM;
@@ -315,11 +314,12 @@ impl AssemblyTensioner {
                     (TravelEnd::Max, self.max_travel, at_max),
                 )
             };
+        let rounding_mm = drive.rounding_mm();
         let travel = if self.spring.is_none() {
             self.set_travel
-        } else if take_excess > LENGTH_TOLERANCE_MM {
+        } else if take_excess > rounding_mm {
             take_travel
-        } else if loose_excess <= LENGTH_TOLERANCE_MM {
+        } else if loose_excess <= rounding_mm {
             loose_travel
         } else {
             bisect(take_travel, loose_travel, |travel| {
@@ -328,9 +328,9 @@ impl AssemblyTensioner {
         };
         let (state, idler_in_contact) = at(travel)?;
         let excess = state.excess_length_mm;
-        let stop = if travel == take_travel && excess > LENGTH_TOLERANCE_MM {
+        let stop = if travel == take_travel && excess > rounding_mm {
             Some((take_end, take_travel - loose_travel))
-        } else if travel == loose_travel && excess < -LENGTH_TOLERANCE_MM {
+        } else if travel == loose_travel && excess < -rounding_mm {
             Some((loose_end, loose_travel - take_travel))
         } else {
             None
@@ -469,7 +469,7 @@ impl DriveFrame<'_> {
             IdlerSide::Outside => idler_radius - height,
             IdlerSide::Inside => height + idler_radius,
         };
-        let contact = along > 0.0 && along < span && deflection > LENGTH_TOLERANCE_MM;
+        let contact = along > 0.0 && along < span && deflection > self.drive.rounding_mm();
         if !contact {
             return Some((
                 self.drive.state_at(self.transmission, centre_distance)?,

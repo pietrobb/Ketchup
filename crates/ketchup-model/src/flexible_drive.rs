@@ -19,15 +19,13 @@ use crate::mechanical_coupling::{
     AssemblyMotionCoupling, AssemblyMotionCouplingId, AssemblyTransmissionKind,
 };
 use crate::mechanism_catalogue::RollerChain;
-use crate::tolerance::MAX_COORDINATE_MM;
+use crate::tolerance::{MAX_COORDINATE_MM, ROUNDING};
 use ketchup_geometry::linalg::{cross, length, normalize, sub};
 use std::f64::consts::PI;
 use std::fmt;
 
 const MAX_LINKS: u32 = 1_000_000;
 const MAX_TENSION_N: f64 = 1.0e9;
-/// A loop this much shorter than the wheels need is taut, not too short: rounding.
-pub(crate) const LENGTH_TOLERANCE_MM: f64 = 1.0e-6;
 /// The largest angle between the two shafts a chain or belt catalogue allows, a quarter of
 /// a degree: beyond it the loop runs off the wheels and a centre distance means nothing.
 const MAX_SHAFT_ANGLE_DEGREES: f64 = 0.25;
@@ -149,6 +147,11 @@ impl FlexibleDrive {
         self.state_at(transmission, self.installed_centre_distance_mm)
     }
 
+    /// The length by which `f64` rounding may miss a length of this loop.
+    pub(crate) fn rounding_mm(&self) -> f64 {
+        ROUNDING * self.length.length_mm().max(1.0)
+    }
+
     /// The drive with its shafts this far apart, or `None` when the length does not fit
     /// the transmission or the wheels would overlap.
     ///
@@ -210,7 +213,9 @@ impl FlexibleDrive {
         } else {
             0.0
         };
-        let verdict = if excess_length_mm < -LENGTH_TOLERANCE_MM {
+        // A loop shorter than the wheels need only by rounding is taut, not too short.
+        let rounding_mm = ROUNDING * available_length_mm.max(required_length_mm).max(1.0);
+        let verdict = if excess_length_mm < -rounding_mm {
             FlexibleDriveVerdict::TooShort
         } else if sag_mm > self.allowed_sag_mm {
             FlexibleDriveVerdict::TooSlack
