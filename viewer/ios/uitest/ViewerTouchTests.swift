@@ -468,10 +468,13 @@ final class ViewerTouchTests: XCTestCase {
         var changed = 0
         a.data.withUnsafeBytes { x in
             b.data.withUnsafeBytes { y in
-                for at in stride(from: 0, to: x.count, by: 4)
-                where abs(Int(x[at]) - Int(y[at])) + abs(Int(x[at + 1]) - Int(y[at + 1]))
-                    + abs(Int(x[at + 2]) - Int(y[at + 2])) > 24 {
-                    changed += 1
+                for at in stride(from: 0, to: x.count, by: 4) {
+                    let red: Int = abs(Int(x[at]) - Int(y[at]))
+                    let green: Int = abs(Int(x[at + 1]) - Int(y[at + 1]))
+                    let blue: Int = abs(Int(x[at + 2]) - Int(y[at + 2]))
+                    if red + green + blue > 24 {
+                        changed += 1
+                    }
                 }
             }
         }
