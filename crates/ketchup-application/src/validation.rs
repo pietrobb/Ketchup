@@ -1,7 +1,7 @@
 mod capacity;
 mod clearance;
 mod coverage;
-use crate::gravity_loads::STANDARD_GRAVITY_M_S2;
+use crate::gravity_loads::{STANDARD_GRAVITY_DOWN, standard_gravity_assumption};
 pub use crate::part_role::{PartRole, RoleFrame, RoleFunction};
 use crate::validation_rules::{ValidationRules, occurrence_materials};
 pub use clearance::assistant_clearance_occupancy_report;
@@ -3660,16 +3660,10 @@ pub(crate) fn assistant_validation_context_base(
         }
     }
     if declared_gravity.is_none() && !gravity_participants.is_empty() {
-        gravity_derivations.push(format!(
-            "no gravity vector is declared, so standard gravity {STANDARD_GRAVITY_M_S2} m/s² along -Z was assumed"
-        ));
+        gravity_derivations.push(standard_gravity_assumption());
     }
     let gravity_validator_input = (!gravity_participants.is_empty())
-        .then(|| {
-            declared_gravity.map_or([0.0, 0.0, -STANDARD_GRAVITY_M_S2], |gravity| {
-                gravity.vector_m_s2
-            })
-        })
+        .then(|| declared_gravity.map_or(STANDARD_GRAVITY_DOWN, |gravity| gravity.vector_m_s2))
         .and_then(|vector_m_s2| {
             GravitySupportInput::new(gravity_participants.clone(), vector_m_s2).ok()
         })
