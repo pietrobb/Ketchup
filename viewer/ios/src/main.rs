@@ -5,14 +5,24 @@
 // An error is carried, never dropped (review 2026-11-02 TST-121).
 #![deny(clippy::let_underscore_must_use, clippy::map_err_ignore)]
 
+#[cfg(target_os = "ios")]
+mod app_delegate;
+#[cfg(any(test, target_os = "ios"))]
+mod benchmark;
 #[cfg(any(test, target_os = "ios"))]
 mod documents;
 #[cfg(any(test, target_os = "ios"))]
 mod insets;
 #[cfg(any(test, target_os = "ios"))]
+mod model_name;
+#[cfg(any(test, target_os = "ios"))]
+mod open_in;
+#[cfg(any(test, target_os = "ios"))]
 mod saving;
 #[cfg(any(test, target_os = "ios"))]
 mod sharing;
+#[cfg(target_os = "ios")]
+mod uikit;
 
 #[cfg(not(target_os = "ios"))]
 fn main() {}
@@ -46,6 +56,12 @@ fn main() {
         ));
     }
     std::panic::set_hook(Box::new(|info| dropped::log(format_args!("{info}"))));
+    let Some(main_thread) = objc2_foundation::MainThreadMarker::new() else {
+        dropped::log(format_args!("The Viewer was started off the main thread"));
+        return;
+    };
+    // Kept to the end of main, which UIKit's run loop never returns to.
+    let app_delegate = app_delegate::AppDelegate::install(home.join("Documents"), main_thread);
     let settings = support.join("viewer-settings.txt");
     let preferences = ketchup_viewer::preferences::Preferences::load(&settings);
     let mut options = eframe::NativeOptions {
@@ -67,6 +83,13 @@ fn main() {
         "Kečup Viewer",
         options,
         Box::new(move |cc| {
+            if let (Some(request), Some(render)) =
+                (benchmark::request(&caches), &cc.wgpu_render_state)
+            {
+                let info = render.adapter.get_info();
+                let gpu = format!("{} ({:?})", info.name, info.backend);
+                run_benchmark(&request, &gpu, &render.device, &render.queue);
+            }
             // No file dialogs on the iPhone: files come from and go to
             // Documents, and comments are sent with the share sheet.
             let mut app = ketchup_viewer::app::ViewerApp::new(cc.wgpu_render_state.clone())
@@ -84,22 +107,85 @@ fn main() {
                 opened_comments_file,
                 app,
                 opening: Some(opening),
+                opening_document: None,
                 session_dir: Some(session_dir),
                 session: None,
                 documents: home.join("Documents"),
                 tmp: home.join("tmp"),
                 sharing: None,
-                model_name: seen.as_ref().and_then(|seen| file_name(&seen.path)),
+                model_name: model_name::ModelName::remembered(support.join("model-name.txt")),
                 seen,
                 opened_file,
                 looked: None,
                 settings,
                 safe_area_failed: false,
+                keyboard: 0.0,
             }))
         }),
     );
     if let Err(error) = result {
         dropped::log(format_args!("Kečup Viewer iOS startup failed: {error}"));
+    }
+    drop(app_delegate);
+}
+
+/// Frames orbited and their size, as `ketchup-viewer --benchmark` on Windows
+/// and on Android.
+#[cfg(target_os = "ios")]
+const BENCHMARK_FRAMES: usize = 300;
+#[cfg(target_os = "ios")]
+const BENCHMARK_SIZE: [u32; 2] = [1600, 900];
+
+/// Measure the requested package on the window's GPU, write the report
+/// beside it and drop the request; the start then continues as usual.
+#[cfg(target_os = "ios")]
+fn run_benchmark(
+    request: &std::path::Path,
+    gpu: &str,
+    device: &eframe::wgpu::Device,
+    queue: &eframe::wgpu::Queue,
+) {
+    use ketchup_rejection::dropped;
+
+    let measured = match ketchup_viewer::app::benchmark::run(
+        device,
+        queue,
+        request,
+        BENCHMARK_SIZE,
+        BENCHMARK_FRAMES,
+    ) {
+        Ok(result) => {
+            let peak = match benchmark::peak_memory_bytes() {
+                Ok(bytes) => Some(bytes),
+                Err(error) => {
+                    dropped::log(format_args!("Reading the peak memory failed: {error}"));
+                    None
+                }
+            };
+            benchmark::report_with_peak(&result.report(), peak)
+        }
+        Err(error) => format!(
+            "[{}] at {}: {} Fix: {}\n",
+            error.code(),
+            error.target_name(),
+            error.reason_text(),
+            error.fix_hint_text()
+        ),
+    };
+    let report = format!(
+        "Ketchup Viewer {} on {gpu}\n{measured}",
+        env!("CARGO_PKG_VERSION")
+    );
+    // Through ketchup-user-files like the Viewer's other files: no link is followed.
+    let written = ketchup_user_files::side_file(&benchmark::report_path(request), true)
+        .and_then(|mut file| std::io::Write::write_all(&mut file, report.as_bytes()));
+    if let Err(error) = written {
+        dropped::log(format_args!("Writing the benchmark report failed: {error}"));
+    }
+    if let Err(error) = std::fs::remove_file(request) {
+        dropped::log(format_args!(
+            "Removing the benchmark request failed: {error}"
+        ));
     }
 }
 
@@ -112,6 +198,8 @@ struct IosViewer {
     app: ketchup_viewer::app::ViewerApp,
     /// The kept session, then each package brought, being read.
     opening: Option<ketchup_viewer::app::StartupOpen>,
+    /// The package `opening` reads, when it is one brought.
+    opening_document: Option<std::path::PathBuf>,
     /// Private storage, until the kept session is read.
     session_dir: Option<std::path::PathBuf>,
     /// Keeps the opened package and its comments for the next start.
@@ -125,8 +213,8 @@ struct IosViewer {
     /// The package last brought, opened or refused for unsaved comments, or
     /// the commented copy last saved, which is not brought.
     seen: Option<documents::Document>,
-    /// File name of the package last opened, for the names comments are saved under.
-    model_name: Option<String>,
+    /// File name of the package open, for the names comments are saved under.
+    model_name: model_name::ModelName,
     /// Where `seen` is remembered for the next start.
     opened_file: std::path::PathBuf,
     /// The comments file last brought or saved, opened or not.
@@ -139,12 +227,34 @@ struct IosViewer {
     settings: std::path::PathBuf,
     /// Reading the safe area failed and was logged once.
     safe_area_failed: bool,
+    /// Points of on-screen keyboard above the safe area's bottom last frame.
+    keyboard: f64,
 }
 
 #[cfg(target_os = "ios")]
 impl IosViewer {
     fn log(error: &ketchup_rejection::Rejection) {
-        ketchup_rejection::dropped::log(format_args!("{error}; {}", error.fix_hint_text()));
+        // The rejection's text ends with its fix already.
+        ketchup_rejection::dropped::log(format_args!("{error}"));
+    }
+
+    /// What the Viewer shows keeps above the on-screen keyboard, which slides in after a
+    /// field takes the focus, so it is looked at often while typing; when it
+    /// goes away by itself, typing ends so the next tap brings it back.
+    fn follow_keyboard(&mut self, ctx: &eframe::egui::Context, keyboard: f64) {
+        let typing = ctx.wants_keyboard_input();
+        if typing || keyboard > 0.0 {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        if (keyboard > 0.0) != (self.keyboard > 0.0) {
+            ketchup_rejection::dropped::log(format_args!(
+                "On-screen keyboard covers {keyboard:.0} points above the safe area"
+            ));
+            if typing && keyboard <= 0.0 {
+                ctx.memory_mut(|memory| memory.stop_text_input());
+            }
+        }
+        self.keyboard = keyboard;
     }
 
     /// Shows what is read once it is; the first opening is the kept session.
@@ -152,12 +262,29 @@ impl IosViewer {
         let Some(opening) = self.opening.take_if(|opening| opening.is_finished()) else {
             return;
         };
+        let document = self.opening_document.take();
         let (session, failures) = opening.finish(&mut self.app);
         failures.iter().for_each(Self::log);
+        if document.is_some() {
+            self.model_name.finished(failures.is_empty());
+        }
+        // A refused package leaves the model open before, whose counts these
+        // are, so only a package that opened is named.
         if let Some([components, scenes, comments]) = self.app.opened_counts() {
-            ketchup_rejection::dropped::log(format_args!(
-                "Opened {components} components, {scenes} scenes, {comments} comments"
-            ));
+            match (&session, &document) {
+                (Some(_), _) => ketchup_rejection::dropped::log(format_args!(
+                    "Opened the kept session: {components} components, {scenes} scenes, \
+                     {comments} comments, unsaved {}",
+                    self.app.has_unsaved_comments()
+                )),
+                (None, Some(path)) if failures.is_empty() => {
+                    ketchup_rejection::dropped::log(format_args!(
+                        "Opened {}: {components} components, {scenes} scenes, {comments} comments",
+                        path.display()
+                    ));
+                }
+                _ => {}
+            }
         }
         if let Some(dir) = self.session_dir.take() {
             self.session = Some(ketchup_viewer::app::SessionKeeper::new(dir, session));
@@ -252,8 +379,9 @@ impl IosViewer {
 
     fn open_document(&mut self, document: documents::Document) {
         let path = document.path.clone();
-        self.model_name = file_name(&path);
+        self.model_name.reading(&path);
         self.see(document);
+        self.opening_document = Some(path.clone());
         self.opening = Some(ketchup_viewer::app::StartupOpen::start(
             &mut self.app,
             None,
@@ -308,7 +436,7 @@ impl IosViewer {
                     return Ok(());
                 }
                 let name = ketchup_viewer::share::download_name(
-                    self.model_name.as_deref(),
+                    self.model_name.get(),
                     ".ketchup-comments",
                 );
                 self.sharing = sharing::shared_file(&self.tmp, &name, &bytes)?;
@@ -321,7 +449,7 @@ impl IosViewer {
         if bytes.is_empty() {
             return Ok(());
         }
-        let name = ketchup_viewer::share::download_name(self.model_name.as_deref(), suffix);
+        let name = ketchup_viewer::share::download_name(self.model_name.get(), suffix);
         let (saved, ()) = saving::save_into(&self.documents, &name, |file| {
             std::io::Write::write_all(file, &bytes).map_err(|error| {
                 Rejection::new("viewer.ios.write", RejectionPhase::Io)
@@ -339,93 +467,6 @@ impl IosViewer {
     }
 }
 
-/// The file name of `path`, when it reads as text.
-#[cfg(target_os = "ios")]
-fn file_name(path: &std::path::Path) -> Option<String> {
-    path.file_name()?.to_str().map(str::to_owned)
-}
-
-/// Answers `use_view` with winit's UIView.
-#[cfg(target_os = "ios")]
-fn with_view<T>(
-    frame: &eframe::Frame,
-    use_view: impl FnOnce(&objc2_ui_kit::UIView) -> T,
-) -> Result<T, raw_window_handle::HandleError> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let handle = frame.window_handle()?;
-    // winit on iOS always hands over UIKit's view.
-    let RawWindowHandle::UiKit(uikit) = handle.as_raw() else {
-        return Err(raw_window_handle::HandleError::NotSupported);
-    };
-    // SAFETY: the handle borrows winit's live UIView for this call, and egui
-    // updates on the main thread UIKit requires.
-    #[allow(unsafe_code)]
-    let view = unsafe { uikit.ui_view.cast::<objc2_ui_kit::UIView>().as_ref() };
-    Ok(use_view(view))
-}
-
-/// `safeAreaInsets` of winit's view in points as [top, left, bottom, right]:
-/// the status bar, the notch or Dynamic Island and the home indicator.
-#[cfg(target_os = "ios")]
-fn safe_area_points(frame: &eframe::Frame) -> Result<[f64; 4], raw_window_handle::HandleError> {
-    with_view(frame, |view| {
-        let insets = view.safeAreaInsets();
-        [insets.top, insets.left, insets.bottom, insets.right]
-    })
-}
-
-/// Opens the share sheet with the file at `path`, over whatever the app's
-/// window shows; on an iPad the sheet is a popover pointing at `source`,
-/// UIKit's [x, y, width, height] in points of `view`, without which it fails.
-#[cfg(target_os = "ios")]
-fn present_share_sheet(
-    view: &objc2_ui_kit::UIView,
-    path: &std::path::Path,
-    source: [f64; 4],
-) -> Result<(), ketchup_rejection::Rejection> {
-    use ketchup_rejection::{Rejection, RejectionPhase};
-    use objc2::rc::Retained;
-    use objc2_foundation::{CGPoint, CGRect, CGSize, MainThreadMarker, NSArray, NSString, NSURL};
-    use objc2_ui_kit::UIActivityViewController;
-    let failed = |reason: &str| {
-        Rejection::new("viewer.ios.share", RejectionPhase::Io)
-            .target(path.display().to_string())
-            .reason(reason.to_owned())
-            .fix_hint("Save the comments for the author and send them on from the Files app")
-    };
-    let main_thread = MainThreadMarker::new()
-        .ok_or_else(|| failed("The share sheet opens only from the main thread"))?;
-    let mut shown = view
-        .window()
-        .and_then(|window| window.rootViewController())
-        .ok_or_else(|| failed("The app's window has no view controller to show the share sheet"))?;
-    let path = path
-        .to_str()
-        .ok_or_else(|| failed("The shared file's path is not text"))?;
-    let [x, y, width, height] = source;
-    // SAFETY: on the main thread, with live objects of the classes each
-    // method is declared on; the URL is a file URL of a file just written.
-    #[allow(unsafe_code)]
-    unsafe {
-        let url = NSURL::fileURLWithPath(&NSString::from_str(path));
-        let items = NSArray::from_vec(vec![Retained::into_super(Retained::into_super(url))]);
-        let sheet = UIActivityViewController::initWithActivityItems_applicationActivities(
-            main_thread.alloc(),
-            &items,
-            None,
-        );
-        if let Some(popover) = sheet.popoverPresentationController() {
-            popover.setSourceView(Some(view));
-            popover.setSourceRect(CGRect::new(CGPoint::new(x, y), CGSize::new(width, height)));
-        }
-        while let Some(presented) = shown.presentedViewController() {
-            shown = presented;
-        }
-        shown.presentViewController_animated_completion(&sheet, true, None);
-    }
-    Ok(())
-}
-
 #[cfg(target_os = "ios")]
 impl eframe::App for IosViewer {
     fn update(&mut self, ctx: &eframe::egui::Context, frame: &mut eframe::Frame) {
@@ -437,8 +478,8 @@ impl eframe::App for IosViewer {
         let native_pixels_per_point = ctx
             .input(|input| input.viewport().native_pixels_per_point)
             .unwrap_or(1.0);
-        let points = match safe_area_points(frame) {
-            Ok(points) => points,
+        let (points, keyboard) = match uikit::safe_area_points(frame) {
+            Ok(read) => read,
             Err(error) => {
                 if !self.safe_area_failed {
                     ketchup_rejection::dropped::log(format_args!(
@@ -446,11 +487,12 @@ impl eframe::App for IosViewer {
                     ));
                     self.safe_area_failed = true;
                 }
-                [0.0; 4]
+                ([0.0; 4], 0.0)
             }
         };
         let insets = insets::insets_px(points, native_pixels_per_point);
         ketchup_viewer::safe_area::reserve_safe_area(ctx, insets);
+        self.follow_keyboard(ctx, keyboard);
         self.app.update(ctx, frame);
         for request in self.app.take_file_requests() {
             if let Err(error) = self.file_request(request) {
@@ -464,7 +506,7 @@ impl eframe::App for IosViewer {
                 .share_anchor()
                 .map(|rect| [rect.min.x, rect.min.y, rect.max.x, rect.max.y]);
             let pixels_per_point = ctx.pixels_per_point();
-            let shown = with_view(frame, |view| {
+            let shown = uikit::with_view(frame, |view| {
                 let size = view.bounds().size;
                 let source = sharing::popover_source(
                     button,
@@ -472,7 +514,7 @@ impl eframe::App for IosViewer {
                     native_pixels_per_point,
                     [size.width, size.height],
                 );
-                present_share_sheet(view, &path, source)
+                uikit::present_share_sheet(view, &path, source)
             });
             let shown = shown.unwrap_or_else(|error| {
                 Err(ketchup_rejection::Rejection::new(

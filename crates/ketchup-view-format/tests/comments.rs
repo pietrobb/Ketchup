@@ -160,6 +160,76 @@ fn malformed_oversized_or_dangling_comments_are_refused() {
     assert!(Comments::read(bytes.as_slice(), &package).is_err());
 }
 
+/// V9m (Mac): a refused comments file advised re-exporting the .ketchup-view
+/// package, on every Viewer and for the author too. Every refusal of a
+/// comments file now names a comments check and asks for a valid comments
+/// file for this model; a refused package keeps its own advice.
+#[test]
+fn a_refused_comments_file_asks_for_comments_not_a_new_package() {
+    let package = package();
+    let file = |change: fn(&mut Comment)| {
+        let mut comments = Comments::new(&package).expect("new");
+        let mut bad = comment(1);
+        change(&mut bad);
+        comments.comments.push(bad);
+        serde_json::to_vec(&comments).unwrap()
+    };
+    let mut future = Comments::new(&package).expect("new");
+    future.version = 2;
+    let unbound: Vec<(&str, Vec<u8>)> = vec![
+        ("foreign JSON", br#"{"name":"another app"}"#.to_vec()),
+        ("too large", vec![b' '; MAX_COMMENTS_BYTES + 1]),
+        ("newer version", serde_json::to_vec(&future).unwrap()),
+        ("no text", file(|c| c.text = " ".into())),
+        (
+            "arrow far away",
+            file(|c| c.arrows[0].tail.point_mm[0] = 1e10),
+        ),
+        ("camera far away", file(|c| c.view.camera.eye_mm[0] = 1e10)),
+        (
+            "eye on target",
+            file(|c| c.view.camera.target_mm = c.view.camera.eye_mm),
+        ),
+        (
+            "flat section",
+            file(|c| c.view.section.as_mut().unwrap().normal = [0.0; 3]),
+        ),
+    ];
+    let bound = [("unknown part", file(|c| c.selected = Some(path(99))))];
+    let refusals = unbound
+        .iter()
+        .map(|(name, bytes)| {
+            (
+                name,
+                Comments::read_unbound(bytes.as_slice()).expect_err(name),
+            )
+        })
+        .chain(unbound.iter().chain(&bound).map(|(name, bytes)| {
+            (
+                name,
+                Comments::read(bytes.as_slice(), &package).expect_err(name),
+            )
+        }));
+    for (name, refused) in refusals {
+        assert!(
+            refused.target_name().starts_with("comments"),
+            "{name}: {refused}"
+        );
+        let hint = refused.fix_hint_text();
+        assert!(
+            hint.contains(".ketchup-comments") && !hint.contains("Re-export"),
+            "{name}: {refused}"
+        );
+    }
+    let refused = Package::read(&b"not a package"[..]).expect_err("not a package");
+    assert!(
+        refused
+            .fix_hint_text()
+            .contains("Re-export a supported .ketchup-view"),
+        "{refused}"
+    );
+}
+
 /// A house: 6000 loose parts, a wall panel assembly of 400 and a roof layer
 /// of every third loose part, hidden by the scene "Without roof".
 fn house() -> Package {
