@@ -17,6 +17,7 @@ use wgpu::util::DeviceExt as _;
 
 pub mod underlay;
 mod vertices;
+use vertices::geometry_fingerprint;
 
 #[cfg(test)]
 mod picture_queue_tests;
@@ -944,6 +945,7 @@ impl InstancedRenderPlan {
         &self,
         transform_overrides: &BTreeMap<InstancePath, Transform>,
         copies: &BTreeMap<InstancePath, Transform>,
+        highlighted: &BTreeSet<InstancePath>,
     ) -> Self {
         let mut plan = self.clone();
         plan.id = next_plan_id();
@@ -951,6 +953,9 @@ impl InstancedRenderPlan {
             for (instance, path) in batch.instances.iter_mut().zip(paths) {
                 if let Some(transform) = transform_overrides.get(path) {
                     instance.transform = transform_f32(*transform);
+                }
+                if highlighted.contains(path) {
+                    instance.color = Some([240, 78, 35]);
                 }
             }
             let copied = batch
@@ -1589,104 +1594,6 @@ pub(crate) fn single_precision(point: [f64; 3]) -> [f32; 3] {
     point.map(|value| value as f32)
 }
 
-/// `kind` and a 128-bit hash of the geometry: short to clone and compare,
-/// where the geometry written out as text took ~100 MB on a 655k-triangle
-/// import and the plan cloned and compared it in every rebuild (~120 ms in
-/// each frame after an edit).
-fn geometry_fingerprint(
-    kind: &str,
-    vertices: &[RenderVertex],
-    indices: &[u32],
-    edge_vertices: &[EdgeVertex],
-) -> String {
-    let mut hash = GeometryHash::new();
-    hash.count(vertices.len());
-    for vertex in vertices {
-        hash.floats(vertex.position.into_iter().chain(vertex.normal));
-    }
-    hash.count(indices.len());
-    for index in indices {
-        hash.word(*index);
-    }
-    let pictures = vertices.iter().any(|vertex| vertex.picture[2] > 0.0);
-    hash.count(usize::from(pictures));
-    if pictures {
-        for vertex in vertices {
-            hash.floats(vertex.picture);
-        }
-    }
-    let colors = vertices.iter().any(|vertex| vertex.color[3] > 0.0);
-    hash.count(usize::from(colors));
-    if colors {
-        for vertex in vertices.iter().step_by(3) {
-            hash.floats(vertex.color);
-        }
-    }
-    hash.count(edge_vertices.len());
-    for edge in edge_vertices.iter().step_by(6) {
-        hash.floats(edge.start.into_iter().chain(edge.end));
-    }
-    hash.finish(kind)
-}
-
-/// Two SipHashes of the same words, apart by their first byte.
-struct GeometryHash {
-    hashers: [std::hash::DefaultHasher; 2],
-    buffer: Vec<u8>,
-}
-
-impl GeometryHash {
-    const BUFFER: usize = 1 << 16;
-
-    fn new() -> Self {
-        use std::hash::Hasher as _;
-        let mut hashers = [
-            std::hash::DefaultHasher::new(),
-            std::hash::DefaultHasher::new(),
-        ];
-        hashers[0].write_u8(0);
-        hashers[1].write_u8(1);
-        Self {
-            hashers,
-            buffer: Vec::with_capacity(Self::BUFFER),
-        }
-    }
-
-    fn word(&mut self, word: u32) {
-        self.buffer.extend_from_slice(&word.to_le_bytes());
-        if self.buffer.len() >= Self::BUFFER {
-            self.flush();
-        }
-    }
-
-    fn floats(&mut self, values: impl IntoIterator<Item = f32>) {
-        for value in values {
-            self.word(value.to_bits());
-        }
-    }
-
-    fn count(&mut self, count: usize) {
-        for word in (count as u64).to_le_bytes().chunks_exact(4) {
-            self.word(u32::from_le_bytes([word[0], word[1], word[2], word[3]]));
-        }
-    }
-
-    fn flush(&mut self) {
-        use std::hash::Hasher as _;
-        for hasher in &mut self.hashers {
-            hasher.write(&self.buffer);
-        }
-        self.buffer.clear();
-    }
-
-    fn finish(mut self, kind: &str) -> String {
-        use std::hash::Hasher as _;
-        self.flush();
-        let [first, second] = self.hashers.map(|hasher| hasher.finish());
-        format!("{kind}:{first:016x}{second:016x}")
-    }
-}
-
 fn transform_f32(transform: Transform) -> [f32; 16] {
     transform.matrix().map(|value| value as f32)
 }
@@ -1733,6 +1640,7 @@ pub struct GpuFrameDescriptor {
     /// Section plane as unit normal and offset; fragments with `normal·p > offset` are
     /// cut away. All zero shows everything.
     pub section: [f32; 4],
+    pub thin_black_edges: bool,
     pub framebuffer_size: [u32; 2],
     pub viewport: [u32; 4],
 }
@@ -1892,7 +1800,7 @@ impl GpuInstancedRenderer {
         });
         let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Ketchup camera uniform"),
-            size: 112,
+            size: 128,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -2122,6 +2030,7 @@ impl GpuInstancedRenderer {
             viewport[2].max(1),
             viewport[3].max(1),
         ]));
+        camera_uniform.extend(u32_bytes(&[u32::from(frame.thin_black_edges)]));
         queue.write_buffer(&self.camera_buffer, 0, &camera_uniform);
         if self.prepared_plan != Some(plan.id) {
             self.upload_plan(device, queue, plan);
@@ -2343,6 +2252,7 @@ pub struct ScenePaintCallback {
     world_to_clip: [f32; 16],
     view_depth: [f32; 4],
     section: [f32; 4],
+    thin_black_edges: bool,
 }
 
 impl ScenePaintCallback {
@@ -2359,7 +2269,14 @@ impl ScenePaintCallback {
             world_to_clip,
             view_depth,
             section: [0.0; 4],
+            thin_black_edges: false,
         }
+    }
+
+    #[must_use]
+    pub(crate) fn with_thin_black_edges(mut self, enabled: bool) -> Self {
+        self.thin_black_edges = enabled;
+        self
     }
 
     /// Cut the scene open along a section plane (see [`GpuFrameDescriptor::section`]).
@@ -2396,6 +2313,7 @@ impl CallbackTrait for ScenePaintCallback {
                     world_to_clip: self.world_to_clip,
                     view_depth: self.view_depth,
                     section: self.section,
+                    thin_black_edges: self.thin_black_edges,
                     framebuffer_size: screen_descriptor.size_in_pixels,
                     viewport: [
                         u32::try_from(viewport.left_px).unwrap_or(0),
@@ -2490,6 +2408,7 @@ struct Camera {
     section: vec4<f32>,
     framebuffer_size: vec2<u32>,
     viewport_size: vec2<u32>,
+    thin_black_edges: u32,
 };
 
 @group(0) @binding(0)
@@ -2728,6 +2647,9 @@ fn fs_edge(input: EdgeOutput) -> @location(0) vec4<f32> {
     }
     let past_end = max(max(-input.line.x, input.line.x - input.length), 0.0);
     let distance = length(vec2<f32>(past_end, input.line.y));
+    if camera.thin_black_edges != 0u {
+        return vec4<f32>(0.0, 0.0, 0.0, max(1.0 - distance, 0.0));
+    }
     let alpha = 1.0 - smoothstep(0.8, EDGE_REACH, distance);
     if alpha <= 0.0 {
         discard;

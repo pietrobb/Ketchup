@@ -88,6 +88,104 @@ fn hovering_and_selecting_a_canonical_mesh_body_paints_its_outline() {
     );
 }
 
+fn distant_part() -> egui_kittest::Harness<'static, KetchupApp> {
+    let mut app = KetchupApp::new();
+    assert!(app.create_box_at(
+        Vec3::new(6200.0, -2500.0, 800.0),
+        Vec3::new(300.0, 200.0, 30.0)
+    ));
+    app.selection.select_occurrence(OccurrenceId(2), false);
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(Vec2::new(1600.0, 1000.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_state(|ctx, app: &mut KetchupApp| app.ui(ctx), app);
+    h.step();
+    let app = h.state_mut();
+    app.dispatch_command(AppCommand::ViewTop);
+    app.camera.projection_mode = ProjectionMode::Perspective;
+    app.refresh_camera_distance();
+    app.zoom_selection();
+    h.step();
+    h
+}
+
+fn middle(pos: Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Middle,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+#[test]
+fn orbit_anchors_each_press_on_the_distant_part() {
+    let mut h = distant_part();
+    let rect = h.state().viewport_rect().unwrap();
+    let digest = h.state().canonical_digest();
+    for dx in [-65.0, 65.0] {
+        let at = rect.center() + Vec2::new(dx, 15.0);
+        let anchor = h.state().surface_point_at_screen(at, rect).unwrap();
+        assert!(anchor.x > 6100.0, "{anchor:?}");
+        let before = h.state().camera_orientation();
+        for event in [egui::Event::PointerMoved(at), middle(at, true)] {
+            h.input_mut().events.push(event);
+            h.step();
+        }
+        let mut to = at;
+        for _ in 0..5 {
+            to += Vec2::new(14.0, -7.0);
+            h.input_mut().events.push(egui::Event::PointerMoved(to));
+            h.step();
+            let drift = h.state().project(anchor, rect).distance(at);
+            assert!(drift < 1.0, "orbit drift {drift} px at {at:?}");
+        }
+        h.input_mut().events.push(middle(to, false));
+        h.step();
+        assert_ne!(h.state().camera_orientation(), before);
+    }
+    assert_eq!(h.state().canonical_digest(), digest);
+    assert_eq!(h.state().selection_count(), 1);
+}
+
+#[test]
+fn distant_part_wheel_and_middle_double_click_keep_a_surface_in_view() {
+    let mut h = distant_part();
+    let rect = h.state().viewport_rect().unwrap();
+    let at = rect.center() + Vec2::new(80.0, 15.0);
+    let anchor = h.state().surface_point_at_screen(at, rect).unwrap();
+    h.input_mut().events.push(egui::Event::PointerMoved(at));
+    h.step();
+    let before = h.state().camera_zoom();
+    h.input_mut().events.push(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: Vec2::new(0.0, 1.0),
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.step();
+    let factor = h.state().camera_zoom() / before;
+    assert!((1.15..=1.2).contains(&factor), "wheel factor {factor}");
+    assert!(h.state().project(anchor, rect).distance(at) < 1.0);
+    for pressed in [true, false, true, false] {
+        h.input_mut().events.push(middle(at, pressed));
+        h.step();
+    }
+    let centered = h.state().project(anchor, rect);
+    assert!(
+        centered.distance(rect.center()) < 1.0,
+        "{centered:?} vs {rect:?}"
+    );
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Z);
+    h.step();
+    for point in [anchor, Vec3::new(50.0, 30.0, 20.0)] {
+        assert!(rect.contains(h.state().project(point, rect)));
+    }
+    h.state_mut().dispatch_command(AppCommand::ZoomSelection);
+    h.step();
+    assert!(rect.contains(h.state().project(anchor, rect)));
+    assert_eq!(h.state().selection_count(), 1);
+}
+
 #[test]
 fn orbit_passes_both_poles_without_a_pitch_limit() {
     let mut app = KetchupApp::new();
@@ -590,6 +688,212 @@ fn viewport_picks_the_geometry_currently_shown_in_preview() {
 }
 
 #[test]
+fn profile_selection_motion() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("grid.ketchup");
+    let mut grid = KetchupApp::new();
+    let group = GroupId(1);
+    let mut commands = vec![
+        CanonicalCommand::CreateGroup {
+            id: group,
+            name: "Grid".into(),
+            parent: None,
+            transform: Transform::from_translation(0., 0., 0.).unwrap(),
+        },
+        CanonicalCommand::SetOccurrenceParent {
+            id: OccurrenceId(1),
+            parent: Some(group),
+        },
+    ];
+    commands.extend((1_u32..121).map(|i| {
+        CanonicalCommand::CreateOccurrence {
+            id: OccurrenceId(u64::from(i + 1)),
+            definition_id: DefinitionId(1),
+            name: format!("Cell {i}"),
+            transform: Transform::from_translation(
+                f64::from(i % 11) * 100.,
+                0.,
+                f64::from(i / 11) * 20.,
+            )
+            .unwrap(),
+            parent: Some(group),
+            tags: Default::default(),
+            visible: true,
+        }
+    }));
+    grid.document
+        .apply_batch(&CommandBatch::new(commands))
+        .unwrap();
+    assert!(grid.save_document_to(&path));
+    drop(grid);
+    selection_motion(&path, [-1., -1., -1., 1101., 61., 221.], Some(121));
+    match ketchup_test_env::selection_profile() {
+        (None, None) => {}
+        (Some(source), Some(bounds)) => {
+            let values: Vec<f64> = bounds
+                .to_str()
+                .expect("profile bounds")
+                .split(',')
+                .map(|s| s.trim().parse().expect("coordinate in mm"))
+                .collect();
+            assert!(values.iter().all(|v| v.is_finite()));
+            let copy = dir.path().join("profile.ketchup");
+            std::fs::copy(source, &copy).unwrap();
+            selection_motion(
+                &copy,
+                values.try_into().expect("six profile coordinates"),
+                None,
+            );
+        }
+        _ => panic!("set KETCHUP_PROFILE_COPY and KETCHUP_PROFILE_BOUNDS together"),
+    }
+}
+
+fn selection_motion(path: &std::path::Path, v: [f64; 6], expected: Option<usize>) {
+    use std::time::Instant;
+    let mut app = KetchupApp::new();
+    assert!(app.open_document_from(path));
+    app.render.wgpu_target_format = Some(wgpu::TextureFormat::Rgba8Unorm);
+    let ctx = egui::Context::default();
+    let frame = |app: &mut KetchupApp| {
+        let t = Instant::now();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1600., 1000.))),
+            ..Default::default()
+        };
+        crate::tests::run_frame(&ctx, input, |c| app.ui(c));
+        t.elapsed()
+    };
+    eprintln!("opened revision {}", app.document_revision());
+    frame(&mut app);
+    while app.exact.task.is_some() {
+        frame(&mut app);
+    }
+    app.camera.projection_mode = ProjectionMode::Perspective;
+    app.camera.pitch = 0.13;
+    app.camera.yaw = std::f32::consts::FRAC_PI_2;
+    app.zoom_fit();
+    app.clear_selection();
+    frame(&mut app);
+    let rect = app.camera.viewport_rect.unwrap();
+    let mut window = Rect::NOTHING;
+    for p in box_corners(v[3] - v[0], v[4] - v[1], v[5] - v[2]) {
+        window.extend_with(app.project(p + Vec3::new(v[0], v[1], v[2]), rect));
+    }
+    let snapshot = app.document.current();
+    let t = Instant::now();
+    let count = app
+        .interaction_exact_registry(&snapshot)
+        .render_values(&snapshot)
+        .count();
+    eprintln!(
+        "revision={} exact={count} registry={:?} window={window:?} rect={rect:?}",
+        app.document_revision(),
+        t.elapsed()
+    );
+    let motion = |app: &mut KetchupApp| {
+        let yaw = app.camera.yaw;
+        let zoom = app.camera.zoom;
+        for i in 0..3 {
+            app.camera.yaw += 0.02;
+            let orbit = frame(app);
+            app.camera.zoom *= 1.02;
+            let zoomed = frame(app);
+            eprintln!(
+                "n={} i={i} orbit={orbit:?} zoom={zoomed:?}",
+                app.selection_count()
+            );
+        }
+        app.camera.yaw = yaw;
+        app.camera.zoom = zoom;
+    };
+    motion(&mut app);
+    let mut groups = BTreeMap::new();
+    for item in app.active_scene_query() {
+        if let Some(id) = item.parent
+            && item.instance_path.is_root()
+            && window.contains(app.project(
+                transform_model_point(item.transform, Vec3::new(0., 0., 0.)),
+                rect,
+            ))
+        {
+            *groups.entry(id).or_insert(0) += 1;
+        }
+    }
+    if let Some((id, _)) = groups.into_iter().max_by_key(|(_, n)| *n) {
+        let t = Instant::now();
+        assert!(app.select_group(id));
+        eprintln!(
+            "group={id:?} n={} selection={:?}",
+            app.selection_count(),
+            t.elapsed()
+        );
+        motion(&mut app);
+        app.clear_selection();
+    }
+    eprintln!("window start");
+    let t = Instant::now();
+    app.complete_selection_window(
+        SelectionWindowDrag {
+            start: window.min,
+            cursor: window.max,
+            additive: false,
+        },
+        rect,
+    );
+    eprintln!(
+        "window n={} selection={:?}",
+        app.selection_count(),
+        t.elapsed()
+    );
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    app.selection.occurrences.hash(&mut hasher);
+    eprintln!("selection fingerprint={:x}", hasher.finish());
+    assert!(app.selection_count() > 100);
+    if let Some(expected) = expected {
+        assert_eq!(app.selection_count(), expected);
+    }
+    let selected = app.selection.occurrences.clone();
+    eprintln!("first frame={:?}", frame(&mut app));
+    motion(&mut app);
+    assert_eq!(app.selection.occurrences, selected);
+    app.clear_selection();
+    motion(&mut app);
+    assert_eq!(app.selection_count(), 0);
+
+    let at = window.intersect(rect).center();
+    let (surface, _) = app
+        .surface_hit_at_screen(at, rect)
+        .expect("surface in the profiled area");
+    let orientation = app.camera_orientation();
+    let end = at + Vec2::new(75.0, -40.0);
+    for event in [
+        egui::Event::PointerMoved(at),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: Vec2::new(0.0, 1.0),
+            modifiers: egui::Modifiers::NONE,
+        },
+        middle(at, true),
+        egui::Event::PointerMoved(at + (end - at) * 0.5),
+        egui::Event::PointerMoved(end),
+        middle(end, false),
+    ] {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1600., 1000.))),
+            events: vec![event],
+            ..Default::default()
+        };
+        crate::tests::run_frame(&ctx, input, |c| app.ui(c));
+        let drift = app.project(surface, rect).distance(at);
+        eprintln!("navigation drift={drift:.4}px");
+        assert!(drift < 1.0);
+    }
+    assert_ne!(app.camera_orientation(), orientation);
+}
+
+#[test]
 fn directional_selection_window_contains_left_to_right_and_crosses_right_to_left() {
     let mut app = KetchupApp::new();
     app.selection.select_exact(
@@ -663,8 +967,8 @@ fn directional_selection_window_contains_left_to_right_and_crosses_right_to_left
     );
     app.complete_selection_window(
         SelectionWindowDrag {
-            start: second.left_top() - Vec2::splat(2.0),
-            cursor: second.right_bottom() + Vec2::splat(2.0),
+            start: first.union(second).left_top() - Vec2::splat(2.0),
+            cursor: first.union(second).right_bottom() + Vec2::splat(2.0),
             additive: true,
         },
         viewport,
@@ -833,7 +1137,7 @@ fn a_resting_move_preview_keeps_the_uploaded_plan() {
             InstancePath::root(part),
             Transform::from_translation(x, 0.0, 0.0).unwrap(),
         )]);
-        (moved, BTreeMap::new())
+        (moved, BTreeMap::new(), BTreeSet::new())
     };
     let first = app.render.moved_plan(&plan, at(100.0));
     let resting = app.render.moved_plan(&plan, at(100.0));

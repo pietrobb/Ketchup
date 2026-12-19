@@ -96,6 +96,10 @@ fn read_underlay(
     let mut builder = UnderlayLinesBuilder::default();
     let mut layers = BTreeSet::new();
     let mut entity = PairBuffer::default();
+    let mut line_types = BTreeMap::new();
+    let mut arcs = BTreeMap::new();
+    let mut circles = BTreeMap::new();
+    let mut bulges = BTreeMap::new();
     let mut read_entity = |entity: &mut PairBuffer, diagnostics: &mut DiagnosticCounts| {
         let mut parsed = ParsedEntities::default();
         parse_entities(
@@ -109,6 +113,35 @@ fn read_underlay(
         parsed.report_xrefs(diagnostics)?;
         // The objects read here are numbered after those of the entities before.
         let first = builder.object_count();
+        if let [o] = parsed.objects.as_slice()
+            && o.kind.name() == "LWPOLYLINE"
+            && let [profile] = parsed.explicit_profiles.as_slice()
+        {
+            if let Some(lt) = profile.style.line_linetype() {
+                line_types.insert(object_index(first, 0), lt);
+            }
+            // Keep the arcs produced by segment_from_bulge before the display tessellation.
+            let mut at = 0;
+            for segment in &profile.segments {
+                if let ProfileSegment::CircularArc { center_mm, .. } = segment
+                    && let Some([radius, _, sweep]) = crate::underlay::arc_turn(segment)
+                {
+                    let last = at + crate::underlay::arc_chords(radius, sweep);
+                    bulges
+                        .entry(object_index(first, 0))
+                        .or_insert_with(Vec::new)
+                        .push(crate::underlay::BulgeArc {
+                            first: at,
+                            last,
+                            center: *center_mm,
+                            sweep,
+                        });
+                    at = last;
+                } else {
+                    at += crate::underlay::straight_points(segment);
+                }
+            }
+        }
         for object in parsed.objects.drain(..) {
             let parent = object.parent.map(|parent| object_index(first, parent));
             builder.add_object(
@@ -127,11 +160,50 @@ fn read_underlay(
                 builder.set_read_by_layer(id, style.by_layer());
             }
         };
+        for (i, arc) in parsed.read_arcs {
+            if let Some(id) = parsed.loose.get(i).and_then(|s| object(&s.style))
+                && arc.is_valid()
+            {
+                let crate::underlay::drawn::DrawnShape::Arc {
+                    center_mm: [x, y],
+                    radius_mm,
+                    start_deg,
+                    end_deg,
+                } = arc
+                else {
+                    return Err(DxfImportError::AmbiguousGeometry);
+                };
+                arcs.insert(id, [x, y, radius_mm, start_deg, end_deg]);
+            }
+        }
         for loose in &parsed.loose {
+            if let Some(id) = object(&loose.style)
+                && let Some(lt) = loose.style.line_linetype()
+            {
+                line_types.insert(id, lt);
+            }
             by_layer(&mut builder, &loose.style);
             builder.set_object(object(&loose.style));
             builder.set_style(&styles.line_style(&loose.style, &loose.layer, diagnostics)?);
             builder.add_loose(&loose.layer, &loose.segment);
+        }
+        for (i, circle) in parsed.read_circles {
+            if let Some(profile) = parsed.explicit_profiles.get(i)
+                && let Some(id) = object(&profile.style)
+                && circle.is_valid()
+            {
+                if let Some(lt) = profile.style.line_linetype() {
+                    line_types.insert(id, lt);
+                }
+                let crate::underlay::drawn::DrawnShape::Circle {
+                    center_mm: [x, y],
+                    radius_mm,
+                } = circle
+                else {
+                    return Err(DxfImportError::AmbiguousGeometry);
+                };
+                circles.insert(id, [x, y, radius_mm]);
+            }
         }
         for profile in &parsed.explicit_profiles {
             by_layer(&mut builder, &profile.style);
@@ -203,10 +275,35 @@ fn read_underlay(
         )?;
     }
     let (layer_names, mut lines) = builder.finish();
+    lines.read_arcs = arcs;
+    circles.retain(|&id, _| {
+        lines
+            .objects()
+            .objects
+            .get(crate::underlay::objects::index(id))
+            .is_some_and(|o| o.kind.name() == "CIRCLE" && o.parent.is_none())
+    });
+    lines.read_circles = circles;
+    lines.read_bulges = bulges;
     let moved = lines.move_near_origin(options.geo_origin_mm());
     lines.set_read_groups(&sections.groups.groups);
     lines.set_pattern_unit_mm(styles.pattern_unit_mm());
     lines.set_layer_styles(|layer| styles.layer_style(layer));
+    lines.keep_unused_layer_styles(styles.paste_layer_styles());
+    line_types.retain(|&id, _| {
+        lines
+            .objects()
+            .objects
+            .get(crate::underlay::objects::index(id))
+            .is_some_and(|o| {
+                o.kind.name() == "LINE"
+                    || lines.read_arc(id).is_some()
+                    || lines.read_circle(id).is_some()
+                    || (o.kind.name() == "LWPOLYLINE" && o.parent.is_none())
+            })
+    });
+    lines.read_linetypes.set_named_lines(line_types);
+    lines.read_linetypes.definitions = styles.simple_linetypes();
     let offset_mm = moved.offset_mm;
     for (code, outside) in [
         ("dxf.lines-outside-envelope", moved.segments_outside),

@@ -211,16 +211,12 @@ impl KetchupApp {
         snapshot: &Snapshot,
         definition_id: DefinitionId,
         transform: Transform,
-        local_box: Option<ProjectedBox>,
+        packages: &[Arc<ExactBodyPackage>],
         viewport: Rect,
     ) -> Option<(Vec<Pos2>, Vec<[usize; 3]>)> {
-        let exact = self.interaction_exact_registry(snapshot);
         let mut exact_vertices = Vec::new();
         let mut exact_triangles = Vec::new();
-        for package in exact
-            .render_values(snapshot)
-            .filter(|package| package.definition_id() == definition_id)
-        {
+        for package in packages {
             let offset = exact_vertices.len();
             exact_vertices.extend(package.vertices().iter().map(|vertex| {
                 transform_model_point(
@@ -302,7 +298,7 @@ impl KetchupApp {
         }
 
         let [minimum, maximum] =
-            self.definition_local_bounds(snapshot, definition_id, local_box, true)?;
+            self.definition_local_bounds(snapshot, definition_id, None, true)?;
         let size = maximum - minimum;
         let vertices = box_corners(size.x, size.y, size.z)
             .into_iter()
@@ -331,14 +327,43 @@ impl KetchupApp {
         let window = Rect::from_two_pos(start, cursor).intersect(viewport);
         let crossing = cursor.x < start.x;
         let snapshot = self.document.current();
+        self.refresh_interaction_projection_cache(&snapshot);
+        let cache = match self.hover.projection_cache.try_borrow() {
+            Ok(cache) => cache,
+            Err(error) => {
+                ketchup_rejection::log!("Selection projection unavailable: {error}");
+                return BTreeSet::new();
+            }
+        };
+        let Some(projection) = cache.as_ref() else {
+            return BTreeSet::new();
+        };
+        let exact = &projection.exact;
+        let projector = self.screen_projector(viewport);
         self.active_scene_query_for_snapshot(&snapshot)
             .into_iter()
             .filter_map(|occurrence| {
+                let packages = exact.render_packages(occurrence.definition_id);
+                // A partial overlap (or a box crossing the eye plane) still needs the mesh.
+                if let [package] = packages {
+                    let [min, max] = package.bounds_mm().map(Vec3::from);
+                    let size = max - min;
+                    let corners = box_corners(size.x, size.y, size.z)
+                        .map(|p| transform_model_point(occurrence.transform, min + p));
+                    if let Some(bounds) = projector.hull_bounds(&corners) {
+                        if !window.intersects(bounds) {
+                            return None;
+                        }
+                        if window.contains_rect(bounds) {
+                            return Some(occurrence.instance_path);
+                        }
+                    }
+                }
                 let (projected, triangles) = self.selection_window_projected_mesh(
                     &snapshot,
                     occurrence.definition_id,
                     occurrence.transform,
-                    None,
+                    packages,
                     viewport,
                 )?;
                 if projected.is_empty()
@@ -1202,6 +1227,11 @@ impl KetchupApp {
     }
 
     pub(crate) fn cancel_or_deselect(&mut self, typing_value: bool) {
+        if self.clipboard.pending.take().is_some() {
+            self.status_key = "status-ready";
+            self.digest.clear();
+            return;
+        }
         // A value being typed or waiting for the evaluation is in progress
         // too: Esc drops it, and with nothing else to cancel keeps the
         // selection it was typed for.

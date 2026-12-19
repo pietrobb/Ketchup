@@ -451,7 +451,7 @@ impl UnderlayObject {
 /// before objects were kept.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UnderlayObjects {
-    /// Every layer an object is on, those that draw nothing of their own too.
+    /// Object layer names, including patterned DXF layers reserved for first use.
     pub layers: Vec<String>,
     pub objects: Vec<UnderlayObject>,
     /// The groups the drawing itself names ([`super::groups::ReadGroup`]); none in a blob
@@ -494,6 +494,17 @@ impl UnderlayObjects {
         let index = match self.layers.iter().position(|layer| layer == name) {
             Some(index) => index,
             None => {
+                // DXF table keys are case-insensitive; preserve the pasted spelling.
+                if let Some((_, Some(style))) = self
+                    .layers
+                    .iter()
+                    .zip(&self.layer_styles)
+                    .find(|(layer, _)| layer.eq_ignore_ascii_case(name))
+                {
+                    let style = style.clone();
+                    self.layer_styles.resize(self.layers.len(), None);
+                    self.layer_styles.push(Some(style));
+                }
                 self.layers.push(name.to_owned());
                 self.layers.len() - 1
             }
@@ -720,11 +731,11 @@ impl UnderlayObjects {
     }
 }
 
-fn index(value: u32) -> usize {
+pub(crate) fn index(value: u32) -> usize {
     usize::try_from(value).unwrap_or(usize::MAX)
 }
 
-fn push_text(bytes: &mut Vec<u8>, text: &str) {
+pub(super) fn push_text(bytes: &mut Vec<u8>, text: &str) {
     push_count(bytes, text.len());
     bytes.extend_from_slice(text.as_bytes());
 }
@@ -734,7 +745,7 @@ fn push_point(bytes: &mut Vec<u8>, point: [f64; 2]) {
     bytes.extend_from_slice(&point[1].to_le_bytes());
 }
 
-fn read_text(reader: &mut Reader<'_>) -> Result<String, UnderlayLinesError> {
+pub(super) fn read_text(reader: &mut Reader<'_>) -> Result<String, UnderlayLinesError> {
     let length = reader.count()?;
     Ok(std::str::from_utf8(reader.take(length, 1)?)
         .map_err(UnderlayLinesError::TextNotUtf8)?

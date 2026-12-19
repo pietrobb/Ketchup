@@ -51,7 +51,8 @@
 //! (`AddedObject::Leader`, K4); 133 every text of an underlay's drawing set in one font
 //! (`UnderlayEdits::text_font`, Peťo k44420) or a dimension's text given a font
 //! (`DimensionStyle::font`, Peťo #16414 bod 9); 134 a spring between two parts of an assembly
-//! (`ProductModel::assembly_springs`, mechanism check A1). Older files have no generated ownership and need no
+//! (`ProductModel::assembly_springs`, mechanism check A1) or a one-sided contact with friction
+//! (`ProductModel::assembly_ground_contacts`, mechanism check A3). Older files have no generated ownership and need no
 //! conversion; they retain their original encoding and canonical digest. An older
 //! file has none, so it reads
 //! without a conversion, and a document without them is still written as 103 when
@@ -78,7 +79,7 @@ pub(super) const SNAPSHOT_FORMAT: u16 = 134;
 /// 103 document with a `program.json`, for damage (review 2026-11-01 DOC-100).
 pub(super) const OLDEST_WRITTEN_FORMAT: u16 = 103;
 
-/// 134 with a spring between two parts, which a Kečup that writes 133 would drop, else
+/// 134 with a spring between two parts or a ground contact, which a Kečup that writes 133 would drop, else
 /// 133 with every text of an underlay's drawing set in one font, or a dimension's text given
 /// a font, which a Kečup that writes 132 would drop, else 132 with a hatch of an underlay's drawing changed, which a Kečup that writes 131 would
 /// drop, or a leader drawn in one, which it does not know, else 131 with a text of an underlay's drawing changed, which a Kečup that writes
@@ -192,7 +193,7 @@ fn format_of(product: &ProductModel) -> u16 {
                 _ => false,
             })
     };
-    if !product.assembly_springs.is_empty() {
+    if !product.assembly_springs.is_empty() || !product.assembly_ground_contacts.is_empty() {
         SNAPSHOT_FORMAT
     } else if (product.underlays.values())
         .any(|underlay| underlay.edits.text_font.is_some() || lettered(&underlay.edits))

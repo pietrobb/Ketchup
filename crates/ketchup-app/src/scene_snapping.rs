@@ -1214,6 +1214,47 @@ impl KetchupApp {
         paths
     }
 
+    // Test the candidate's own line of sight, not the nearby pointer ray. Even
+    // the back edge of the same part can be hidden by its front face.
+    fn snap_visible(
+        &self,
+        cache: &InteractionProjectionCache,
+        pointer_ray: Ray,
+        point: Vec3,
+    ) -> bool {
+        let delta = point - pointer_ray.origin;
+        let ray = match self.camera.projection_mode {
+            ProjectionMode::Perspective => Ray::new(pointer_ray.origin, delta),
+            ProjectionMode::Parallel => {
+                let forward = pointer_ray.direction;
+                Ray::new(point - forward * dot(delta, forward), forward)
+            }
+        };
+        let ray = match ray {
+            Ok(ray) => ray,
+            Err(error) => {
+                ketchup_rejection::log!("Cannot verify snap visibility: {error:?}");
+                return false;
+            }
+        };
+        let depth = point.distance(ray.origin) - DEFAULT_LINEAR_TOLERANCE_MM;
+        !cache
+            .exact
+            .exact_surface_picks(ray)
+            .iter()
+            .any(|hit| hit.ray_distance_mm < depth && self.section_keeps(hit.position_mm))
+            && !cache
+                .mesh
+                .exact_surface_picks(ray)
+                .iter()
+                .any(|hit| hit.ray_distance_mm < depth && self.section_keeps(hit.position_mm))
+            && !cache
+                .boxes
+                .exact_pick(ray, 0.0)
+                .and_then(|pick| self.section_kept_pick(pick))
+                .is_some_and(|pick| pick.primary.ray_distance_mm < depth)
+    }
+
     pub(super) fn select_circle_center_at_screen(
         &self,
         pointer: Pos2,
@@ -1223,7 +1264,9 @@ impl KetchupApp {
         let snapshot = self.document.current();
         self.refresh_interaction_projection_cache(&snapshot);
         let cache = self.hover.projection_cache.borrow();
-        let layers = self.scene_snap_layers(cache.as_ref()?, &snapshot)?;
+        let cache = cache.as_ref()?;
+        let layers = self.scene_snap_layers(cache, &snapshot)?;
+        let ray = self.view_ray(pointer, rect)?;
         // The camera is set up once for the walks, not once per projected corner.
         let projector = self.screen_projector(rect);
         // In scan order, so an exact tie picks the same centre as a full scan.
@@ -1244,28 +1287,46 @@ impl KetchupApp {
             .collect();
         near.sort_unstable();
         near.into_iter()
-            .map(|(layer, index)| {
-                let (reference, kind, point) = &layers[layer].geometry.points[index];
-                (reference, *kind, layers[layer].at(*point))
-            })
-            .filter(|(reference, kind, _)| {
-                *kind == SnapKind::Center
-                    && matches!(reference.element, ElementId::TopologicalEdge { .. })
-                    && reference.instance_path == hovered.instance_path
-            })
-            .filter_map(|(reference, kind, position_mm)| {
-                let distance = self.project(position_mm, rect).distance(pointer);
-                (distance <= 3.0).then(|| {
-                    (
-                        distance,
-                        SnapResult {
-                            kind,
-                            reference: reference.clone(),
-                            position_mm,
-                            distance_mm: distance.into(),
-                        },
-                    )
-                })
+            .filter_map(|(layer, index)| {
+                let layer = &layers[layer];
+                let (reference, kind, point) = &layer.geometry.points[index];
+                let kind = *kind;
+                if kind != SnapKind::Center
+                    || !matches!(reference.element, ElementId::TopologicalEdge { .. })
+                    || reference.instance_path != hovered.instance_path
+                {
+                    return None;
+                }
+                let position_mm = layer.at(*point);
+                let screen = projector.project(position_mm);
+                let distance = screen.distance(pointer);
+                if distance > 3.0 || !self.section_keeps(position_mm) {
+                    return None;
+                }
+                // Edge-on, the centre is virtual: the near lip can project right
+                // onto it. Require a visible point of this very arc there.
+                if !self.snap_visible(cache, ray, position_mm)
+                    && !layer.geometry.edges.iter().any(|(edge, points)| {
+                        edge == reference
+                            && points.iter().any(|&p| {
+                                let rim = layer.at(p);
+                                projector.project(rim) == screen
+                                    && self.section_keeps(rim)
+                                    && self.snap_visible(cache, ray, rim)
+                            })
+                    })
+                {
+                    return None;
+                }
+                Some((
+                    distance,
+                    SnapResult {
+                        kind,
+                        reference: reference.clone(),
+                        position_mm,
+                        distance_mm: distance.into(),
+                    },
+                ))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, snap)| snap)
@@ -1352,7 +1413,8 @@ impl KetchupApp {
         let snapshot = self.document.current();
         self.refresh_interaction_projection_cache(&snapshot);
         let cache = self.hover.projection_cache.borrow();
-        let layers = self.scene_snap_layers(cache.as_ref()?, &snapshot)?;
+        let cache = cache.as_ref()?;
+        let layers = self.scene_snap_layers(cache, &snapshot)?;
         let projector = self.screen_projector(rect);
         let retained = self.hover.snap.as_ref().filter(|s| {
             self.active_tool != ActiveTool::Rectangle
@@ -1398,6 +1460,12 @@ impl KetchupApp {
             let distance = projector.project(point).distance(pointer);
             let locked = retained.is_some_and(|s| s.reference == *reference && s.kind == kind);
             if distance <= tolerance_px * if locked { 1.5 } else { 1.0 } {
+                if underlay.is_none()
+                    && frame.is_none()
+                    && !self.snap_visible(cache, pointer_ray, point)
+                {
+                    return;
+                }
                 candidates.push(SnapCandidate {
                     locked,
                     distance,

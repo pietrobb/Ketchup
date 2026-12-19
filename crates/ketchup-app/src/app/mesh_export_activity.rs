@@ -287,7 +287,7 @@ impl KetchupApp {
         made: &MadeMesh,
     ) -> Result<Written, ExportError> {
         let report_path = path.with_extension(format!("{}.loss.txt", format.key()));
-        let precondition = ExportBundlePrecondition::capture(path, &report_path)?;
+        let precondition = self.export_precondition(path, &report_path)?;
         let report = crate::export_bundle::loss_report_naming(&made.loss_report, &made.bytes);
         let evidence = super::export::export_bundle_evidence(
             format.evidence_domain(),

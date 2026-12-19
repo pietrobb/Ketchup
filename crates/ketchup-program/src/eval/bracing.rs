@@ -95,7 +95,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
     /// source). Returns struct(country, sk, source, altitude); sk is None when
     /// the annex gives no value for the inputs. The design basis names the site.
     fn site<'v>(
-        #[starlark(require = pos)] country: &str,
+        country: &str,
         #[starlark(require = named)] municipality: Option<Value<'v>>,
         #[starlark(require = named)] altitude: Option<Value<'v>>,
         #[starlark(require = named)] snow_zone: Option<Value<'v>>,
@@ -160,6 +160,7 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         #[starlark(require = named)] theta_i: Option<Value<'v>>,
         #[starlark(require = named)] phi_i: Option<Value<'v>>,
         #[starlark(require = named)] phi_e: Option<Value<'v>>,
+        #[starlark(require = named)] monthly_climate: Option<Value<'v>>,
         eval: &mut Evaluator<'v, '_, '_>,
     ) -> anyhow::Result<Value<'v>> {
         let heap = eval.heap();
@@ -171,24 +172,27 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         }
         let within = |value: Option<Value<'v>>,
                       what: &str,
-                      default: f64,
                       range: std::ops::RangeInclusive<f64>| {
-            let value = given(value).map_or(Ok(default), |v| number(v, what))?;
+            let Some(value) = given(value) else {
+                return Ok(None);
+            };
+            let value = number(value, what)?;
             if !range.contains(&value) {
                 anyhow::bail!("thermal_check({name:?}): {what} must lie in {range:?}, got {value}");
             }
-            Ok(value)
+            Ok(Some(value))
         };
         let buildup = crate::thermal::Buildup {
             name: name.to_owned(),
             element: element.to_owned(),
             layers: thermal_layers(name, element, layers, heap)?,
-            theta_e: given(theta_e)
-                .map(|_| within(theta_e, "theta_e", 0.0, -40.0..=10.0))
+            theta_e: within(theta_e, "theta_e", -40.0..=10.0)?,
+            theta_i: within(theta_i, "theta_i", 5.0..=30.0)?,
+            phi_i: within(phi_i, "phi_i", 1.0..=95.0)?,
+            phi_e: within(phi_e, "phi_e", 1.0..=100.0)?,
+            monthly_climate: given(monthly_climate)
+                .map(|rows| climate_months(name, rows, heap))
                 .transpose()?,
-            theta_i: within(theta_i, "theta_i", 20.0, 5.0..=30.0)?,
-            phi_i: within(phi_i, "phi_i", 50.0, 1.0..=95.0)?,
-            phi_e: within(phi_e, "phi_e", 84.0, 1.0..=100.0)?,
         };
         let value = crate::thermal::u_and_r(&buildup);
         let state = state(eval)?;
@@ -202,6 +206,53 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
         });
         Ok(heap.alloc(AllocStruct([("u", u), ("r", r)])))
     }
+}
+
+fn climate_months<'v>(
+    name: &str,
+    rows: Value<'v>,
+    heap: &'v Heap,
+) -> anyhow::Result<[crate::thermal::ClimateMonth; 12]> {
+    let input = format!("thermal_check({name:?}): monthly_climate");
+    let rows = iterate(
+        rows,
+        heap,
+        format_args!("{input} must be a list of 12 months"),
+    )?;
+    let mut months = Vec::with_capacity(12);
+    for (month, row) in (1_u8..).zip(rows) {
+        anyhow::ensure!(month <= 12, "{input} requires exactly 12 months");
+        let at = format!("{input} month {month}");
+        let dict =
+            DictRef::from_value(row).ok_or_else(|| anyhow::anyhow!("{at} must be a dict"))?;
+        anyhow::ensure!(
+            dict.get_str("month").and_then(|v| v.unpack_i32()) == Some(i32::from(month)),
+            "{at} expected in calendar order"
+        );
+        let read = |key: &str| {
+            let value =
+                given(dict.get_str(key)).ok_or_else(|| anyhow::anyhow!("{at} needs {key}"))?;
+            number(value, &format!("{at} {key}"))
+        };
+        let humidity = |key: &str| -> anyhow::Result<f64> {
+            let value = read(key)?;
+            anyhow::ensure!(
+                (0.0..=100.0).contains(&value),
+                "{at} {key} must be 0..100 %, got {value}"
+            );
+            Ok(value)
+        };
+        months.push(crate::thermal::ClimateMonth {
+            month,
+            theta_i: read("theta_i")?,
+            theta_e: read("theta_e")?,
+            phi_i: humidity("phi_i")?,
+            phi_e: humidity("phi_e")?,
+        });
+    }
+    months.try_into().map_err(|months: Vec<_>| {
+        anyhow::anyhow!("{input} requires exactly 12 months, got {}", months.len())
+    })
 }
 
 /// The layers of `thermal_check()` from buildup()'s layer dicts.

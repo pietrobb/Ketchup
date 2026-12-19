@@ -91,6 +91,222 @@ fn a_simply_supported_beam_matches_the_hand_calculation() {
     assert_eq!(beam.status, "pass");
 }
 
+fn replace_deck_load(result: &mut Report, from: f64, to: f64, force: f64) {
+    let load = &mut result.loads.members[0];
+    assert_eq!(load.part, "beam");
+    let [patch] = load.patches.as_mut_slice() else {
+        panic!("expected one patch")
+    };
+    patch.from_mm = 50.0 + from;
+    patch.to_mm = 50.0 + to;
+    patch.loads_n = BTreeMap::from([("imposed".to_owned(), force)]);
+    load.loads_n = patch.loads_n.clone();
+}
+
+#[test]
+fn eccentric_point_load_bending_peaks_under_the_force() {
+    let (model, mut result) =
+        run("design.star", &beam("C24", 100.0, 200.0), &BTreeMap::new()).unwrap();
+    let l = 3900.0_f64;
+    let modulus = 100.0 * 200.0 * 200.0 / 6.0;
+    let fm = 0.8 * 24.0 / 1.3;
+    let mut differences = Vec::new();
+    for (force, status) in [(8050.0, "fail"), (8000.0, "pass")] {
+        for a in [1170.0, 2730.0] {
+            replace_deck_load(&mut result, a, a, force);
+            result.design =
+                ketchup_program::member_check::member_checks(&model.model, &result.loads);
+            let beam = member(&result, "beam");
+            // Only the governing utilization is always retained at full precision.
+            assert_eq!(beam.governing.as_deref(), Some("bending"));
+            let u = beam.unrounded_utilization.unwrap();
+            let expected = 1.5 * force * a * (l - a) / l / modulus / fm;
+            let shear = 1.5 * force * a.max(l - a) / l;
+            let shear_u = 1.5 * shear / (0.67 * 100.0 * 200.0) / (0.8 * 4.0 / 1.3);
+            assert_eq!(
+                utilization(beam, "shear"),
+                (shear_u * 1000.0).round() / 1000.0
+            );
+            if (u - expected).abs() > 1e-12 || beam.status != status {
+                differences.push(format!(
+                    "{force} N at {a} mm: u={u} {}, expected {expected} {status}",
+                    beam.status
+                ));
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn eccentric_patch_bending_peaks_at_zero_shear_inside_the_patch() {
+    let (model, mut result) =
+        run("design.star", &beam("C24", 100.0, 200.0), &BTreeMap::new()).unwrap();
+    let resistance = (100.0 * 200.0 * 200.0 / 6.0) * (0.8 * 24.0 / 1.3);
+    let mut differences = Vec::new();
+    for (force, status) in [(8140.0, "fail"), (8100.0, "pass")] {
+        for (start, x) in [(1120.0, 1190.0), (2680.0, 2710.0)] {
+            replace_deck_load(&mut result, start, start + 100.0, force);
+            result.design =
+                ketchup_program::member_check::member_checks(&model.model, &result.loads);
+            let beam = member(&result, "beam");
+            assert_eq!(beam.governing.as_deref(), Some("bending"));
+            let u = beam.unrounded_utilization.unwrap();
+            // V(x) = R_left - q(x-start) = 0. Take moments about that cut.
+            let left = force * (3900.0 - start - 50.0) / 3900.0;
+            let expected = 1.5 * (left * x - force / 200.0 * (x - start).powi(2)) / resistance;
+            if (u - expected).abs() > 1e-12 || beam.status != status {
+                differences.push(format!(
+                    "{force} N, start={start}, x={x}: u={u} {}, expected {expected} {status}",
+                    beam.status
+                ));
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn eccentric_point_load_deflection_peaks_between_stations() {
+    let (model, mut result) =
+        run("design.star", &beam("C24", 100.0, 200.0), &BTreeMap::new()).unwrap();
+    let (l, a) = (3900.0_f64, 1170.0_f64);
+    let ei = 11000.0 * 100.0 * 200_f64.powi(3) / 12.0;
+    // Distance from the farther support where the slope vanishes.
+    let y = ((l * l - a * a) / 3.0).sqrt();
+    let mut differences = Vec::new();
+    for (force, exceeds) in [(9620.26, true), (9619.75, false)] {
+        let expected = force * a * y * (l * l - a * a - y * y) / (6.0 * l * ei);
+        assert_eq!(expected > l / 300.0, exceeds);
+        for x in [a, l - a] {
+            replace_deck_load(&mut result, x, x, force);
+            result.design =
+                ketchup_program::member_check::member_checks(&model.model, &result.loads);
+            let check = member(&result, "beam")
+                .checks
+                .iter()
+                .find(|c| c.name == "deflection_inst")
+                .unwrap();
+            let u = check.unrounded_utilization.unwrap_or(check.utilization);
+            let actual = u * (l / 300.0);
+            if (actual - expected).abs() > 1e-11 || (u > 1.0) != exceeds {
+                differences.push(format!(
+                    "{force} N at {x} mm: {actual} mm (u={u}), expected {expected} mm"
+                ));
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn a_simply_supported_beam_uses_the_unrounded_patch_force() {
+    let source = beam("C24", 100.0, 200.0);
+    let per_newton = [12664.16, 12664.24].map(|force| {
+        let pressure = force / 2400.0;
+        let result = report(
+            &source.replace("kn_m2 = 2.0", &format!("kn_m2 = {pressure}")),
+            &[],
+        );
+        let load = &result.loads.members[0];
+        assert!((load.patches[0].loads_n["imposed"] - force).abs() < 1e-10);
+        assert_eq!(
+            serde_json::to_value(load).unwrap()["patches"][0]["loads_n"]["imposed"],
+            12664.2
+        );
+        member(&result, "beam").unrounded_utilization.unwrap() / force
+    });
+    // Linearity checks the force reaching the solver irrespective of its quadrature.
+    assert!((per_newton[0] / per_newton[1] - 1.0).abs() < 1e-12);
+}
+
+#[test]
+fn a_simply_supported_beam_is_judged_against_analytical_deflection() {
+    use ketchup_program::Statics::{Failed, Verified};
+    use ketchup_program::calculation::{Language, document};
+
+    // Loaded span only: the variable load on the overhangs relieves sagging.
+    let span = 3900.0_f64;
+    let ei = 11000.0 * 100.0 * 200_f64.powi(3) / 12.0;
+    let source = beam("C24", 100.0, 200.0);
+    let mut differences = Vec::new();
+    for (force, rounded, kn) in [
+        (12659.22, 12659.2, "12,659 kN"),
+        (12659.24, 12659.2, "12,659 kN"),
+        (12664.16, 12664.2, "12,664 kN"),
+        (12664.24, 12664.2, "12,664 kN"),
+    ] {
+        let w = 5.0 * (force / 4000.0) * span.powi(4) / (384.0 * ei);
+        let (status, verdict, code, word, style) = if w > span / 300.0 {
+            ("fail", Failed, 1, "nevyhovuje", "n fail")
+        } else {
+            ("pass", Verified, 0, "vyhovuje", "n")
+        };
+        let pressure = force / (4.0 * 0.6 * 1000.0);
+        let result = report(
+            &source.replace("kn_m2 = 2.0", &format!("kn_m2 = {pressure}")),
+            &[],
+        );
+        let beam = member(&result, "beam");
+        assert_eq!(beam.governing.as_deref(), Some("deflection_inst"));
+        let u = beam.unrounded_utilization.unwrap();
+        let json = serde_json::to_value(&result).unwrap();
+        let load = &json["loads"]["members"][0];
+        assert_eq!(load["part"], "beam");
+        assert_eq!(load["loads_n"], serde_json::json!({"imposed": rounded}));
+        assert_eq!(load["patches"][0]["loads_n"], load["loads_n"]);
+        let actual = u * (span / 300.0);
+        if (actual - w).abs() > 1e-11 || beam.status != status {
+            differences.push(format!(
+                "{force} N: w={actual} mm, u={u}, {} {:?}/{}; expected {w} mm {status}/{code}",
+                beam.status,
+                result.statics(),
+                result.exit_code()
+            ));
+            continue;
+        }
+        assert_eq!(json["design"]["members"][0]["status"], status);
+        assert_eq!(result.statics(), verdict);
+        assert_eq!(result.exit_code(), code);
+        let shown = if (u - 1.0).abs() < 0.00005 {
+            u.to_string()
+        } else {
+            format!("{u:.4}")
+        }
+        .replace('.', ",");
+        for (lang, check) in [
+            (Language::Slovak, "Okamžitý priehyb"),
+            (Language::Czech, "Okamžitý průhyb"),
+        ] {
+            let html = document("design.star", &result, lang);
+            let row = html
+                .lines()
+                .find(|line| line.contains(&format!("{check} (rozhoduje)")))
+                .unwrap();
+            let warning = html.lines().find(|line| line.contains("<td>beam</td>"));
+            assert!(html.contains(&format!(
+                "beam (nosník) — <span class=\"{status}\">{word}</span>"
+            )));
+            assert!(html.contains(&format!(
+                "<b>{}</b> (návratový kód {code})",
+                word.to_uppercase()
+            )));
+            assert!(
+                row.contains(&format!("class=\"{style}\">{shown}</td>")),
+                "{row}"
+            );
+            assert!(html.contains(kn));
+            if code == 1 {
+                let line = warning.unwrap();
+                assert!(line.contains(check) && line.contains(&shown), "{line}");
+            } else {
+                assert!(warning.is_none(), "{warning:?}");
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
 /// PG-20 (review 2026-10-24): a beam resting only on a post at its far end, or
 /// hanging on one hanger, came out `pass` as a cantilever clamped there, while
 /// the load path said it was not carried. Neither support takes a moment.
@@ -1483,11 +1699,82 @@ fn a_slender_post_buckles_with_kc_from_its_relative_slenderness() {
 }
 
 #[test]
-fn a_beam_notched_over_its_bearing_is_checked_in_shear_with_kv() {
-    // The beam of `beam` 100 x 200, its underside notched 40 mm deep over
-    // the first 150 mm; the left post reaches up into the notch.
-    let report = report(
-        "load_path(only = [\"frame\"], carriers = [\"deck\"])
+fn a_c24_post_is_checked_before_rounding_the_imposed_force() {
+    use ketchup_program::Statics::{Failed, Verified};
+    use ketchup_program::calculation::{Language, document};
+
+    for (height, reported) in [(3000, 7851.2_f64), (500, 68981.0)] {
+        // EC5 6.3.2, weak axis of solid 60 x 140 C24. Solve 1.5 Q = A kc fc,0,d.
+        let slenderness = f64::from(height) * 12_f64.sqrt() / 60.0;
+        let lambda = slenderness / std::f64::consts::PI * (21.0_f64 / 7400.0).sqrt();
+        let k = (1.0 + 0.2 * (lambda - 0.3) + lambda * lambda) / 2.0;
+        let kc = 1.0 / (k + (k * k - lambda * lambda).sqrt());
+        let limit = 60.0 * 140.0 * kc * 0.8 * 21.0 / 1.3 / 1.5;
+        assert!((reported - limit).abs() < 0.04);
+        let source = post(false)
+            .replace(
+                "(60, 500), (0, 500)",
+                &format!("(60, {height}), (0, {height})"),
+            )
+            .replace("at = (0, 0, 550)", &format!("at = (0, 0, {})", height + 50));
+        for (force, status, verdict, code, word, style) in [
+            (reported - 0.04, "pass", Verified, 0, "vyhovuje", "n"),
+            (reported + 0.04, "fail", Failed, 1, "nevyhovuje", "n fail"),
+        ] {
+            let pressure = force / (0.06 * 0.14 * 1000.0);
+            let result = report(&source.replace("2000.0", &pressure.to_string()), &[]);
+            let column = member(&result, "post");
+            assert_eq!(column.role, "column");
+            assert_eq!(column.governing.as_deref(), Some("compression"));
+            let json = serde_json::to_value(&result).unwrap();
+            assert_eq!(
+                json["loads"]["members"][0]["loads_n"],
+                serde_json::json!({"imposed": reported})
+            );
+            let u = column.unrounded_utilization.unwrap();
+            assert_eq!(column.status, status, "{force} N, limit {limit}, u={u}");
+            assert_eq!(result.statics(), verdict);
+            assert_eq!(result.exit_code(), code);
+            assert!(
+                (u - force / limit).abs() < 1e-12,
+                "{force} N, limit {limit}, u={u}"
+            );
+            let shown = u.to_string().replace('.', ",");
+            for (lang, role, check) in [
+                (Language::Slovak, "stĺp", "Tlak so vzperom"),
+                (Language::Czech, "sloup", "Tlak se vzpěrem"),
+            ] {
+                let html = document("design.star", &result, lang);
+                let row = html
+                    .lines()
+                    .find(|line| line.contains(&format!("{check} (rozhoduje)")))
+                    .unwrap();
+                let warning = html.lines().find(|line| line.contains("<td>post</td>"));
+                assert!(html.contains(&format!(
+                    "post ({role}) — <span class=\"{status}\">{word}</span>"
+                )));
+                assert!(html.contains(&format!(
+                    "<b>{}</b> (návratový kód {code})",
+                    word.to_uppercase()
+                )));
+                assert!(
+                    row.contains(&format!("class=\"{style}\">{shown}</td>")),
+                    "{row}"
+                );
+                if code == 1 {
+                    let line = warning.unwrap();
+                    assert!(line.contains(check) && line.contains(&shown), "{line}");
+                } else {
+                    assert!(warning.is_none(), "{warning:?}");
+                }
+            }
+        }
+    }
+}
+
+// Beam 100 x 200, underside notched 40 mm deep over the first 150 mm.
+// The left post reaches up into the notch.
+const NOTCHED_BEAM: &str = "load_path(only = [\"frame\"], carriers = [\"deck\"])
 area_load(\"live\", kind = \"imposed\", kn_m2 = 2.0, on = [\"deck\"], source = \"test\")
 timber_design({\"C24\": \"C24\"})
 box(\"post a\", (100, 100, 2040), material = \"C24\", grounded = True)
@@ -1496,9 +1783,191 @@ part = extrude(\"beam\", profile = [(0, 40), (150, 40), (150, 0), (4000, 0), (40
                distance = 100, material = \"C24\", tags = [\"frame\"])
 place(part, origin = (0, 100, 2000), z = (0, -1, 0), x = (1, 0, 0))
 box(\"deck\", (4000, 600, 20), at = (0, -250, 2200), material = \"OSB\", tags = [\"deck\"])
-",
-        &[],
-    );
+";
+
+#[test]
+fn shear_pairs_each_side_of_a_point_load_with_its_own_section_at_a_step() {
+    let source = NOTCHED_BEAM.replace("(150, 40), (150, 0)", "(2731.25, 40), (2731.25, 0)");
+    let reversed = NOTCHED_BEAM
+        .replace("(100, 100, 2040)", "(100, 100, 2000)")
+        .replace("(100, 100, 2000), at", "(100, 100, 2040), at")
+        .replace(
+            "(0, 40), (150, 40), (150, 0), (4000, 0)",
+            "(0, 0), (1268.75, 0), (1268.75, 40), (4000, 40)",
+        );
+    let l = 3900.0;
+    let step = l * 44.0 / 64.0;
+    let force = 20000.0;
+    let shear = |r: f64, h: f64| 1.5 * 1.5 * force * r / (0.67 * 100.0 * h) / (0.8 * 4.0 / 1.3);
+    for (mirror, profile) in [(false, source), (true, reversed)] {
+        let (model, mut result) = run("design.star", &profile, &BTreeMap::new()).unwrap();
+        for offset in [0.0, 1.0] {
+            let a = step - offset;
+            let x = if mirror { l - a } else { a };
+            replace_deck_load(&mut result, x, x, force);
+            result.design =
+                ketchup_program::member_check::member_checks(&model.model, &result.loads);
+            let check = member(&result, "beam")
+                .checks
+                .iter()
+                .find(|c| c.name == "shear")
+                .unwrap();
+            assert_eq!(check.at, "span 50-3950 mm");
+            // Only the shifted force puts the larger reaction on 160 mm for 1 mm.
+            let h = if offset == 0.0 { 200.0 } else { 160.0 };
+            let expected = shear(1.0 - a / l, 160.0).max(shear(a / l, h));
+            assert_eq!(
+                check.utilization,
+                (expected * 1000.0).round() / 1000.0,
+                "x={x}"
+            );
+            assert_eq!(check.utilization > 1.0, offset != 0.0, "x={x}");
+        }
+    }
+}
+
+#[test]
+fn shear_on_a_taper_checks_both_sides_of_point_loads_and_patch_edges() {
+    let source = NOTCHED_BEAM.replace("(150, 40), (150, 0)", "(100, 40), (3900, 0)");
+    let reversed = source
+        .replace("(100, 100, 2040)", "(100, 100, 2000)")
+        .replace("(100, 100, 2000), at", "(100, 100, 2040), at")
+        .replace(
+            "(0, 40), (100, 40), (3900, 0), (4000, 0)",
+            "(0, 0), (100, 0), (3900, 40), (4000, 40)",
+        );
+    let mut differences = Vec::new();
+    for (mirror, profile) in [(false, source), (true, reversed)] {
+        let (model, mut result) = run("design.star", &profile, &BTreeMap::new()).unwrap();
+        // The larger reaction acts on the deeper side. Its smallest section
+        // is immediately outside the load, on the left for the mirror image.
+        for (start, end, force, exceeds) in [
+            (2730.0, 2730.0, 19715.0, true),
+            (2730.0, 2730.0, 19700.0, false),
+            (2630.0, 2730.0, 20076.0, true),
+            (2681.25, 2681.25, 20012.0, true),
+        ] {
+            let (from, to) = if mirror {
+                (3900.0 - end, 3900.0 - start)
+            } else {
+                (start, end)
+            };
+            replace_deck_load(&mut result, from, to, force);
+            result.design =
+                ketchup_program::member_check::member_checks(&model.model, &result.loads);
+            let check = member(&result, "beam")
+                .checks
+                .iter()
+                .find(|c| c.name == "shear")
+                .unwrap();
+            assert_eq!(check.at, "span 50-3950 mm");
+            let u = check.unrounded_utilization.unwrap();
+            let v = 1.5 * force * (start + end) / (2.0 * 3900.0);
+            let h = 160.0 + (end - 50.0) / 95.0;
+            let expected = 1.5 * v / (0.67 * 100.0 * h) / (0.8 * 4.0 / 1.3);
+            if (u - expected).abs() > 1e-12 || (u > 1.0) != exceeds {
+                differences.push(format!(
+                    "{from}-{to} mm, {force} N: u={u}, expected {expected}"
+                ));
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn uniform_load_bending_on_a_taper_peaks_before_midspan() {
+    let source = NOTCHED_BEAM.replace("(150, 40), (150, 0)", "(100, 40), (3900, 0)");
+    let (model, mut result) = run("design.star", &source, &BTreeMap::new()).unwrap();
+    // On the taper h = (d+x)/95. Differentiating x(L-x)/(d+x)^2
+    // gives a stationary point at Ld/(2d+L), not the moment peak at L/2.
+    let l = 3900.0;
+    let d = 160.0 * 95.0 - 50.0;
+    let x = l * d / (2.0 * d + l);
+    let h = (d + x) / 95.0;
+    let resistance = (100.0 * h * h / 6.0) * (0.8 * 24.0 / 1.3);
+    let mut differences = Vec::new();
+    for (force, exceeds) in [(10764.8, true), (10762.8, false)] {
+        replace_deck_load(&mut result, 0.0, l, force);
+        result.design = ketchup_program::member_check::member_checks(&model.model, &result.loads);
+        let check = member(&result, "beam")
+            .checks
+            .iter()
+            .find(|c| c.name == "bending")
+            .unwrap();
+        assert_eq!(check.at, "span 50-3950 mm");
+        let u = check.unrounded_utilization.unwrap();
+        let expected = 1.5 * force * x * (l - x) / (2.0 * l) / resistance;
+        if (u - expected).abs() > 1e-12 || (u > 1.0) != exceeds {
+            differences.push(format!("{force} N: u={u}, expected {expected}"));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn eccentric_point_load_deflection_with_a_taper() {
+    let source = NOTCHED_BEAM.replace("(150, 40), (150, 0)", "(100, 40), (3900, 0)");
+    let (model, mut result) = run("design.star", &source, &BTreeMap::new()).unwrap();
+    // Virtual work: integrate M(t,1170) M(t,x)/(11000 * 100 * h(t)^3/12)
+    // for unit forces, splitting at 50, 1170, x and 3850 mm. For h(t) =
+    // 160 + clamp(t-50, 0, 3800)/95 the slope vanishes at x = 1680.72818242.
+    let mut differences = Vec::new();
+    for (force, exceeds) in [(6659.0, true), (6658.0, false)] {
+        replace_deck_load(&mut result, 1170.0, 1170.0, force);
+        result.design = ketchup_program::member_check::member_checks(&model.model, &result.loads);
+        let check = member(&result, "beam")
+            .checks
+            .iter()
+            .find(|c| c.name == "deflection_inst")
+            .unwrap();
+        assert_eq!(check.at, "span 50-3950 mm");
+        let u = check.unrounded_utilization.unwrap();
+        let actual = u * (3900.0 / 300.0);
+        let expected = force * 0.001952387317043734;
+        if (actual - expected).abs() > 1e-10 || (u > 1.0) != exceeds {
+            differences.push(format!(
+                "{force} N: {actual} mm (u={u}), expected {expected} mm"
+            ));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn eccentric_point_load_deflection_with_a_step_in_stiffness() {
+    let (model, mut result) = run("design.star", NOTCHED_BEAM, &BTreeMap::new()).unwrap();
+    let (l, a) = (3900.0_f64, 1170.0_f64);
+    let ei = 11000.0 * 100.0 * 200_f64.powi(3) / 12.0;
+    // Virtual work for x >= a: on the first 100 mm from the support both
+    // moments grow linearly. Integrate their product times the extra compliance.
+    let k = (1.0 - a / l) * ((200_f64 / 160.0).powi(3) - 1.0) * 100_f64.powi(3) / 3.0;
+    let y = ((l * l - a * a + 6.0 * k / a) / 3.0).sqrt();
+    let mut differences = Vec::new();
+    for (force, exceeds) in [(9619.08, true), (9618.08, false)] {
+        replace_deck_load(&mut result, a, a, force);
+        result.design = ketchup_program::member_check::member_checks(&model.model, &result.loads);
+        let check = member(&result, "beam")
+            .checks
+            .iter()
+            .find(|c| c.name == "deflection_inst")
+            .unwrap();
+        let u = check.unrounded_utilization.unwrap();
+        let actual = u * (l / 300.0);
+        let expected = force * y * (a * (l * l - a * a - y * y) / 6.0 + k) / (l * ei);
+        assert_eq!(expected > l / 300.0, exceeds);
+        if (actual - expected).abs() > 1e-11 || (u > 1.0) != exceeds {
+            differences.push(format!(
+                "{force} N: {actual} mm (u={u}), expected {expected} mm"
+            ));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn a_beam_notched_over_its_bearing_is_checked_in_shear_with_kv() {
+    let report = report(NOTCHED_BEAM, &[]);
     let beam = member(&report, "beam");
     // 6.5.2 (6.62), right-angled (i = 0): h_ef = 160, alpha = 0.8, kn = 5,
     // x = 100 mm from the middle of the post (50 mm) to the corner of the
@@ -1605,34 +2074,105 @@ box(\"deck c\", (1900, 600, 20), at = (2100, -250, 2200), material = \"OSB\", ta
 
 #[test]
 fn a_beam_notched_over_a_bearing_longer_than_400_mm_is_not_verified() {
+    use ketchup_program::calculation::{Language, document};
+
     // Review 2026-10-19 P3: the beam of `beam` 100 x 200 over two spans, its
     // underside notched 40 mm deep over 1700..2300 mm, where a wall 500 mm
     // long reaches up into the notch. A bearing that long supports the beam
     // along it, and 6.5.2 was skipped without a word, so the beam passed with
     // its notch unchecked. A permanent load alone holds the end posts down.
-    let report = report(
-        "load_path(only = [\"frame\"], carriers = [\"deck\"])
+    let source = |length: f64| {
+        format!(
+            "load_path(only = [\"frame\"], carriers = [\"deck\"])
 area_load(\"finish\", kind = \"permanent\", kn_m2 = 2.0, on = [\"deck\"], source = \"test\")
-timber_design({\"C24\": \"C24\"})
+timber_design({{\"C24\": \"C24\"}})
 box(\"post a\", (100, 100, 2000), material = \"C24\", grounded = True)
-box(\"wall b\", (500, 100, 2040), at = (1750, 0, 0), material = \"C24\", grounded = True)
+box(\"wall b\", ({length}, 100, 2040), at = (2000 - {length} / 2, 0, 0), material = \"C24\", grounded = True)
 box(\"post c\", (100, 100, 2000), at = (3900, 0, 0), material = \"C24\", grounded = True)
 part = extrude(\"beam\", profile = [(0, 0), (1700, 0), (1700, 40), (2300, 40), (2300, 0), (4000, 0), (4000, 200), (0, 200)],
                distance = 100, material = \"C24\", tags = [\"frame\"])
 place(part, origin = (0, 100, 2000), z = (0, -1, 0), x = (1, 0, 0))
 box(\"deck\", (4000, 600, 20), at = (0, -250, 2200), material = \"OSB\", tags = [\"deck\"])
-",
-        &[],
-    );
-    let beam = member(&report, "beam");
-    assert!(beam.checks.iter().all(|c| c.name != "shear_notch"));
-    assert_eq!(
-        beam.missing,
-        [
-            "it is notched over wall b, a bearing longer than 400 mm, where the line of its reaction is not known: the notch is not checked (EN 1995-1-1 6.5.2)"
-        ]
-    );
-    assert_eq!(beam.status, "not_verified", "{:?}", beam.checks);
+"
+        )
+    };
+    for (length, printed, long) in [
+        (399.96, 400.0, false),
+        (400.0, 400.0, false),
+        (400.04, 400.0, true),
+        (500.0, 500.0, true),
+    ] {
+        let report = report(&source(length), &[]);
+        let wall = report.loads.members[0]
+            .reactions
+            .iter()
+            .find(|r| r.part == "wall b")
+            .unwrap();
+        let beam = member(&report, "beam");
+        let notch = beam.checks.iter().find(|c| c.name == "shear_notch");
+        let json = serde_json::to_value(wall).unwrap();
+        assert!((wall.length_mm - length).abs() < 1e-9, "{length}: {wall:?}");
+        assert_eq!(json["length_mm"], printed);
+        if long {
+            assert!(notch.is_none(), "{length}: {notch:?}");
+            assert_eq!(
+                beam.missing,
+                [
+                    "it is notched over wall b, a bearing longer than 400 mm, where the line of its reaction is not known: the notch is not checked (EN 1995-1-1 6.5.2)"
+                ]
+            );
+            assert_eq!(beam.status, "not_verified", "{:?}", beam.checks);
+        } else {
+            let notch = notch.unwrap();
+            assert_eq!(notch.at, "wall b");
+            assert!(notch.utilization > 1.0, "{length}: {notch:?}");
+            assert!(beam.missing.is_empty(), "{length}: {:?}", beam.missing);
+        }
+        for (lang, check, status, reason) in [
+            (
+                Language::Slovak,
+                "Šmyk pri záreze",
+                "neoverené",
+                "Zárez nad „wall b“ nie je overený: uloženie je dlhšie ako 400 mm a poloha výslednice reakcie nie je známa",
+            ),
+            (
+                Language::Czech,
+                "Smyk u zářezu",
+                "neověřeno",
+                "Zářez nad „wall b“ není ověřen: uložení je delší než 400 mm a poloha výslednice reakce není známa",
+            ),
+        ] {
+            let html = document("design.star", &report, lang);
+            let summary = html.lines().find(|s| s.contains("<td>beam</td>")).unwrap();
+            let detail = html
+                .split_once("beam (nosník) — ")
+                .unwrap()
+                .1
+                .split_once("</section>")
+                .unwrap()
+                .0;
+            if long {
+                assert!(!html.contains(&beam.missing[0]));
+                for text in [summary, detail] {
+                    assert!(text.contains(status) && text.contains(reason), "{text}");
+                    assert!(!text.contains(check) && !text.contains("(6.60)"), "{text}");
+                }
+            } else {
+                for text in [summary, detail] {
+                    assert!(
+                        text.contains("nevyhovuje") && !text.contains(reason),
+                        "{text}"
+                    );
+                    assert!(text.contains(check) && text.contains("1,131"), "{text}");
+                }
+                let row = detail.lines().find(|s| s.contains(check)).unwrap();
+                assert!(
+                    row.contains("<td>wall b</td><td class=\"n fail\">1,131</td>"),
+                    "{row}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -2601,18 +3141,24 @@ fn large_house_every_member_of_the_house_has_a_utilization_and_passes_once_the_s
     }
 }
 
-/// Every member of `report` passes on every check of its role, run with a
-/// load; the number of members with a span.
+/// All utilizations must pass, but estimated contact reactions remain unverified.
 fn every_member_passes(report: &Report, case: &str) -> usize {
+    super::member_loads::check_house_loads(report);
     let mut spans = 0;
     for member in &report.design.members {
-        assert_eq!(
-            member.missing,
-            Vec::<String>::new(),
-            "{case}: {}",
-            member.part
-        );
-        assert_eq!(member.status, "pass", "{case}: {member:?}");
+        let load = report
+            .loads
+            .members
+            .iter()
+            .find(|m| m.part == member.part)
+            .unwrap();
+        assert_eq!(member.missing, load.missing, "{case}: {}", member.part);
+        let expected = if load.missing.is_empty() {
+            "pass"
+        } else {
+            "not_verified"
+        };
+        assert_eq!(member.status, expected, "{case}: {member:?}");
         // A pass stands on every check of its role having run with a load,
         // not on checks that were skipped.
         // A plate bedded along its whole length has no span to bend; a beam

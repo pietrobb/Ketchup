@@ -2,6 +2,26 @@ use ketchup_model::document::{OccurrenceId, SceneOccurrence};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+pub(super) fn retention_state<'a>(retention: &'a str, constraints: &str) -> &'a str {
+    match (retention, constraints) {
+        ("failed", _) | (_, "failed") => "failed",
+        ("not_evaluated" | "unavailable", _) | (_, "not_evaluated" | "unavailable") => {
+            "not_evaluated"
+        }
+        _ => retention,
+    }
+}
+
+pub(super) fn validation_state(states: &[(&str, &str)], not_evaluated: &[Value]) -> &'static str {
+    if states.iter().any(|(_, state)| *state == "failed") {
+        "failed"
+    } else if not_evaluated.is_empty() {
+        "passed"
+    } else {
+        "not_evaluated"
+    }
+}
+
 pub(super) fn occurrence_names(occurrences: &[SceneOccurrence]) -> BTreeMap<OccurrenceId, String> {
     occurrences
         .iter()

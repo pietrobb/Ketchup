@@ -101,6 +101,9 @@ pub enum CanonicalError {
     AssemblySpringAlreadyExists(AssemblySpringId),
     AssemblySpringNotFound(AssemblySpringId),
     InvalidAssemblySpring(AssemblySpringId),
+    AssemblyGroundContactAlreadyExists(AssemblyGroundContactId),
+    AssemblyGroundContactNotFound(AssemblyGroundContactId),
+    InvalidAssemblyGroundContact(AssemblyGroundContactId),
     MechanicalInterfaceAlreadyExists(MechanicalInterfaceId),
     MechanicalInterfaceNotFound(MechanicalInterfaceId),
     MechanicalInterfaceInCondition(MechanicalInterfaceId),
@@ -332,6 +335,13 @@ impl CanonicalError {
             Self::AssemblySpringAlreadyExists(..) => "canonical.assembly_spring_already_exists",
             Self::AssemblySpringNotFound(..) => "canonical.assembly_spring_not_found",
             Self::InvalidAssemblySpring(..) => "canonical.invalid_assembly_spring",
+            Self::AssemblyGroundContactAlreadyExists(..) => {
+                "canonical.assembly_ground_contact_already_exists"
+            }
+            Self::AssemblyGroundContactNotFound(..) => {
+                "canonical.assembly_ground_contact_not_found"
+            }
+            Self::InvalidAssemblyGroundContact(..) => "canonical.invalid_assembly_ground_contact",
             Self::MechanicalInterfaceAlreadyExists(..) => {
                 "canonical.mechanical_interface_already_exists"
             }
@@ -716,6 +726,9 @@ impl fmt::Display for CanonicalError {
             Self::AssemblySpringAlreadyExists(id)
             | Self::AssemblySpringNotFound(id)
             | Self::InvalidAssemblySpring(id) => write_assembly_spring(formatter, self, *id),
+            Self::AssemblyGroundContactAlreadyExists(id) => write_already_exists(formatter, "assembly ground contact", id.0),
+            Self::AssemblyGroundContactNotFound(id) => write_not_found(formatter, "assembly ground contact", id.0),
+            Self::InvalidAssemblyGroundContact(id) => write_invalid_ground_contact(formatter, id.0),
             Self::MechanicalInterfaceAlreadyExists(id) => write_already_exists(formatter, "mechanical interface", id.0),
             Self::MechanicalInterfaceNotFound(id) => write_not_found(formatter, "mechanical interface", id.0),
             Self::MechanicalInterfaceInCondition(id) => write!(
@@ -911,6 +924,15 @@ fn write_already_exists(formatter: &mut fmt::Formatter<'_>, what: &str, id: u64)
 
 fn write_not_found(formatter: &mut fmt::Formatter<'_>, what: &str, id: u64) -> fmt::Result {
     write!(formatter, "{what} {id} does not exist")
+}
+
+fn write_invalid_ground_contact(formatter: &mut fmt::Formatter<'_>, id: u64) -> fmt::Result {
+    write!(
+        formatter,
+        "assembly ground contact {id} is invalid: it needs a part carrying it, a radius of zero \
+         or more, a positive stiffness, a friction coefficient from 0 to 2, and a surface with \
+         a normal on the ground or on another part"
+    )
 }
 
 fn write_thread_mismatch(

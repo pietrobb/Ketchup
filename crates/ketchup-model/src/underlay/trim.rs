@@ -1,0 +1,552 @@
+//! A trim is the open interval between the two crossings around the pick.
+//! Each piece spans one parameter unit, including a clockwise or counterclockwise arc.
+use super::drawn::{AddedObject, DrawnShape, stretch, then};
+use super::edits::{IDENTITY, UnderlayObjectError as Error, current_read, top_level, with_edits};
+use super::object_query::ObjectIndex;
+use super::{Underlay, UnderlayId, UnderlayLines};
+use crate::document::{CommandBatch, Snapshot};
+use ketchup_geometry::linalg::{cross2 as cross, dot2, sub2 as sub};
+use std::collections::BTreeSet;
+use std::f64::consts::TAU;
+
+type Point = [f64; 2];
+use crate::tolerance::ACCUMULATED_ROUNDING as EPS;
+fn at(p: Point, d: Point, t: f64) -> Point {
+    [p[0] + t * d[0], p[1] + t * d[1]]
+}
+fn norm(p: Point) -> f64 {
+    p[0].hypot(p[1])
+}
+fn angle(p: Point) -> f64 {
+    p[1].atan2(p[0])
+}
+
+#[derive(Clone, Copy)]
+struct Arc {
+    c: Point,
+    r: f64,
+    start: f64,
+    span: f64,
+}
+impl Arc {
+    // Imported circular entities are stored as sampled runs, not as centres.
+    // Reject a non-circular run rather than turning a projected ellipse into a circle.
+    fn fit(points: &[Point], circle: bool) -> Option<Self> {
+        if points.len() < 3 {
+            return None;
+        }
+        let a = points[0];
+        let u = sub(
+            points[if circle {
+                points.len() / 3
+            } else {
+                points.len() / 2
+            }],
+            a,
+        );
+        let v = sub(
+            if circle {
+                points[points.len() * 2 / 3]
+            } else {
+                *points.last()?
+            },
+            a,
+        );
+        let det = 2. * cross(u, v);
+        if det.abs() <= EPS * norm(u) * norm(v) {
+            return None;
+        }
+        let c = at(
+            a,
+            [
+                (dot2(u, u) * v[1] - dot2(v, v) * u[1]) / det,
+                (dot2(v, v) * u[0] - dot2(u, u) * v[0]) / det,
+            ],
+            1.,
+        );
+        let r = norm(sub(a, c));
+        if r <= EPS
+            || points
+                .iter()
+                .any(|&p| (norm(sub(p, c)) - r).abs() > EPS * r.max(1.))
+        {
+            return None;
+        }
+        let (mut start, mut end) = (angle(sub(a, c)), angle(sub(*points.last()?, c)));
+        if cross(u, v) < 0. {
+            std::mem::swap(&mut start, &mut end);
+        }
+        Some(Self {
+            c,
+            r,
+            start,
+            span: if circle {
+                TAU
+            } else {
+                (end - start).rem_euclid(TAU)
+            },
+        })
+    }
+    fn param(self, p: Point) -> f64 {
+        let t = ((angle(sub(p, self.c)) - self.start) * self.span.signum()).rem_euclid(TAU);
+        if t > TAU - EPS {
+            0.
+        } else {
+            t / self.span.abs()
+        }
+    }
+    fn point(self, t: f64) -> Point {
+        let (s, c) = (self.start + t * self.span).sin_cos();
+        at(self.c, [c, s], self.r)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Piece {
+    Line(Point, Point),
+    Round(Arc),
+}
+impl Piece {
+    fn parameter(self, p: Point) -> f64 {
+        match self {
+            Self::Round(arc) => arc.param(p),
+            Self::Line(a, d) => dot2(sub(p, a), d) / dot2(d, d),
+        }
+    }
+    fn point(self, t: f64) -> Point {
+        match self {
+            Self::Round(arc) => arc.point(t),
+            Self::Line(a, d) => at(a, d, t),
+        }
+    }
+    fn intersections(self, other: Self, mut emit: impl FnMut(f64)) {
+        let mut accept = |p| {
+            let (t, v) = (self.parameter(p), other.parameter(p));
+            if (-EPS..=1. + EPS).contains(&t) && (-EPS..=1. + EPS).contains(&v) {
+                emit(t.clamp(0., 1.));
+            }
+        };
+        let (base, dir, half) = match (self, other) {
+            (Self::Line(a, d), Self::Line(b, e)) => {
+                let det = cross(d, e);
+                if det.abs() > EPS * norm(d) * norm(e) {
+                    accept(at(a, d, cross(sub(b, a), e) / det));
+                }
+                return;
+            }
+            (Self::Line(a, d), Self::Round(arc)) | (Self::Round(arc), Self::Line(a, d)) => {
+                let len = norm(d);
+                if len <= EPS {
+                    return;
+                }
+                let unit = [d[0] / len, d[1] / len];
+                let foot = at(a, unit, dot2(sub(arc.c, a), unit));
+                let dist = norm(sub(foot, arc.c));
+                (foot, unit, (arc.r - dist) * (arc.r + dist))
+            }
+            (Self::Round(a), Self::Round(b)) => {
+                let d = sub(b.c, a.c);
+                let len = norm(d);
+                if len <= EPS {
+                    return;
+                }
+                let unit = [d[0] / len, d[1] / len];
+                let x = ((a.r - b.r) * (a.r + b.r) + len * len) / (2. * len);
+                (at(a.c, unit, x), [-unit[1], unit[0]], (a.r - x) * (a.r + x))
+            }
+        };
+        if half > EPS * EPS {
+            for sign in [-1., 1.] {
+                accept(at(base, dir, sign * half.sqrt()));
+            }
+        }
+    }
+}
+
+struct Curve {
+    pieces: Vec<Piece>,
+    closed: bool,
+}
+impl Curve {
+    fn from(index: &ObjectIndex<'_>, lines: &UnderlayLines, u: &Underlay, id: u32) -> Option<Self> {
+        let o = index.object(id)?;
+        if o.parent.is_some() || o.removed {
+            return None;
+        }
+        let runs = index.own_polylines(id);
+        // Dashed LWPOLYLINEs restart the pattern at each vertex. Restore the shared
+        // vertex only once so the source bulge offsets still index the whole path.
+        let mut joined = Vec::new();
+        let points = match runs.as_slice() {
+            [points] => *points,
+            [first, rest @ ..] if o.kind.name() == "LWPOLYLINE" => {
+                joined.extend_from_slice(first);
+                for run in rest {
+                    if joined.last()? != run.first()? {
+                        return None;
+                    }
+                    joined.extend_from_slice(&run[1..]);
+                }
+                joined.as_slice()
+            }
+            _ => return None,
+        };
+        match o.kind.name() {
+            "ARC" | "CIRCLE" => {
+                let closed = o.kind.name() == "CIRCLE";
+                Some(Self {
+                    pieces: vec![Piece::Round(Arc::fit(points, closed)?)],
+                    closed,
+                })
+            }
+            "LINE" | "LWPOLYLINE" | "POLYLINE" => {
+                if points.len() < 2 {
+                    return None;
+                }
+                let (source, map) = match o.added_by {
+                    Some(n) => match u.edits.added.get(super::objects::index(n))? {
+                        AddedObject::Copy { of, map } => (*of, *map),
+                        _ => (id, IDENTITY),
+                    },
+                    None => (id, u.edits.map_of(id).map_or(IDENTITY, |(m, _)| m)),
+                };
+                if runs.len() > 1
+                    && !lines.read_bulges.contains_key(&source)
+                    && !(o.detail == super::ObjectDetail::Corners
+                        && runs.iter().all(|r| r.len() == 2))
+                {
+                    return None;
+                }
+                let mut pieces = Vec::new();
+                let mut at = 0;
+                for arc in lines.read_bulges.get(&source).into_iter().flatten() {
+                    Self::straight(&mut pieces, points.get(at..=arc.first)?);
+                    let c = super::objects::apply(&map, arc.center);
+                    let start = sub(points[arc.first], c);
+                    let mirrored = map[0][0] * map[1][1] < map[0][1] * map[1][0];
+                    let round = Arc {
+                        c,
+                        r: norm(start),
+                        start: angle(start),
+                        span: if mirrored { -arc.sweep } else { arc.sweep },
+                    };
+                    // A clipped or inconsistent run must not be replaced by a different arc.
+                    if round.r <= EPS
+                        || norm(sub(round.point(1.), *points.get(arc.last)?))
+                            > EPS * round.r.max(1.)
+                    {
+                        return None;
+                    }
+                    pieces.push(Piece::Round(round));
+                    at = arc.last;
+                }
+                Self::straight(&mut pieces, &points[at..]);
+                (!pieces.is_empty()).then_some(Self {
+                    pieces,
+                    closed: norm(sub(points[0], *points.last()?)) < EPS,
+                })
+            }
+            _ => None,
+        }
+    }
+    fn straight(pieces: &mut Vec<Piece>, points: &[Point]) {
+        pieces.extend(points.windows(2).filter_map(|pair| {
+            let d = sub(pair[1], pair[0]);
+            (norm(d) > EPS).then_some(Piece::Line(pair[0], d))
+        }));
+    }
+
+    fn section(&self, lo: f64, hi: f64) -> impl Iterator<Item = (Piece, f64, f64)> + '_ {
+        // A circle crossing its seam is still one arc.
+        let single = self.pieces.len() == 1;
+        let end = if single {
+            1
+        } else {
+            crate::whole_count(hi.ceil())
+        };
+        let mut offset = lo.floor();
+        (crate::whole_count(offset)..end).map(move |i| {
+            let start = (lo - offset).max(0.);
+            let stop = if single { hi } else { (hi - offset).min(1.) };
+            offset += 1.;
+            (self.pieces[i % self.pieces.len()], start, stop)
+        })
+    }
+
+    fn keep(&self, lo: f64, hi: f64, kept: &mut Vec<DrawnShape>) {
+        let mut straight = None;
+        for (piece, from, to) in self.section(lo, hi) {
+            match piece {
+                Piece::Round(a) => {
+                    straight = None;
+                    let degrees = |t: f64| (a.start + a.span * t).to_degrees().rem_euclid(360.);
+                    // DXF ARC always travels counterclockwise.
+                    let (start, end) = if a.span < 0. { (to, from) } else { (from, to) };
+                    kept.push(DrawnShape::Arc {
+                        center_mm: a.c,
+                        radius_mm: a.r,
+                        start_deg: degrees(start),
+                        end_deg: degrees(end),
+                    });
+                }
+                Piece::Line(..) => {
+                    let i = *straight.get_or_insert_with(|| {
+                        kept.push(DrawnShape::Polyline {
+                            points_mm: vec![piece.point(from)],
+                            closed: false,
+                        });
+                        kept.len() - 1
+                    });
+                    if let DrawnShape::Polyline { points_mm, .. } = &mut kept[i] {
+                        points_mm.push(piece.point(to));
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub struct Trim {
+    pub removed: Vec<Point>,
+    kept: Vec<DrawnShape>,
+}
+
+pub fn trim_span(
+    snapshot: &Snapshot,
+    u: &Underlay,
+    lines: &UnderlayLines,
+    object: u32,
+    pick: Point,
+    boundaries: &BTreeSet<(UnderlayId, u32)>,
+) -> Result<Trim, Error> {
+    let index = ObjectIndex::new(lines);
+    let curve = Curve::from(&index, lines, u, object).ok_or(Error::NotALine(object))?;
+    let end = f64::from(
+        u32::try_from(curve.pieces.len())
+            .map_err(|_out_of_range: std::num::TryFromIntError| Error::NotALine(object))?,
+    );
+    let (_, picked) = (0_u32..)
+        .zip(&curve.pieces)
+        .map(|(i, p)| {
+            let t = p.parameter(pick).clamp(0., 1.);
+            (norm(sub(p.point(t), pick)), f64::from(i) + t)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .ok_or(Error::NotALine(object))?;
+    let mut hits = Vec::new();
+    for (id, o) in (0_u32..).zip(&lines.objects().objects) {
+        if id == object
+            || (!boundaries.is_empty() && !boundaries.contains(&(u.id, id)))
+            || o.parts.iter().any(|p| {
+                u.layers
+                    .get(super::objects::index(p.layer))
+                    .and_then(|l| snapshot.tag(l.tag))
+                    .is_some_and(|t| !t.visible())
+            })
+        {
+            continue;
+        }
+        let Some(cutter) = Curve::from(&index, lines, u, id) else {
+            continue;
+        };
+        for (j, &p) in (0_u32..).zip(&curve.pieces) {
+            for &q in &cutter.pieces {
+                p.intersections(q, |t| {
+                    let t = t + f64::from(j);
+                    if curve.closed {
+                        hits.push(if end - t < EPS { 0. } else { t });
+                    } else if t > EPS && t < end - EPS {
+                        hits.push(t);
+                    }
+                });
+            }
+        }
+    }
+    hits.sort_by(f64::total_cmp);
+    hits.dedup_by(|a, b| (*a - *b).abs() < EPS);
+    if hits.is_empty()
+        || (curve.closed && hits.len() < 2)
+        || hits.iter().any(|t| (t - picked).abs() < EPS)
+    {
+        return Err(Error::NoCrossing(object));
+    }
+    let n = hits.partition_point(|&t| t < picked);
+    let mut kept = Vec::new();
+    let (lo, hi) = if curve.closed {
+        let lo = if n == 0 {
+            hits[hits.len() - 1]
+        } else {
+            hits[n - 1]
+        };
+        let hi = if n == 0 || n == hits.len() {
+            hits[0] + end
+        } else {
+            hits[n]
+        };
+        curve.keep(
+            hi.rem_euclid(end),
+            if hi >= end { lo } else { lo + end },
+            &mut kept,
+        );
+        (lo, hi)
+    } else {
+        let lo = if n == 0 { 0. } else { hits[n - 1] };
+        let hi = hits.get(n).copied().unwrap_or(end);
+        if lo > 0. {
+            curve.keep(0., lo, &mut kept);
+        }
+        if hi < end {
+            curve.keep(hi, end, &mut kept);
+        }
+        (lo, hi)
+    };
+    if kept.is_empty() || !kept.iter().all(DrawnShape::is_valid) {
+        return Err(Error::NoCrossing(object));
+    }
+    let mut removed = Vec::new();
+    for (piece, from, to) in curve.section(lo, hi) {
+        if removed.is_empty() {
+            removed.push(piece.point(from));
+        }
+        if let Piece::Round(a) = piece {
+            let steps = u32::try_from(super::arc_chords(a.r, a.span * (to - from)))
+                .map_err(|_out_of_range: std::num::TryFromIntError| Error::NotALine(object))?;
+            for i in 1..steps {
+                removed.push(a.point(from + (to - from) * f64::from(i) / f64::from(steps)));
+            }
+        }
+        removed.push(piece.point(to));
+    }
+    Ok(Trim { removed, kept })
+}
+
+pub fn plan_trim(
+    snapshot: &Snapshot,
+    id: UnderlayId,
+    lines: &UnderlayLines,
+    object: u32,
+    pick: Point,
+    boundaries: &BTreeSet<(UnderlayId, u32)>,
+) -> Result<CommandBatch, Error> {
+    let u = snapshot.underlay(id).ok_or(Error::NoObjects)?;
+    let objects = lines.objects();
+    let old = top_level(&objects.objects, object)?;
+    let trim = trim_span(snapshot, u, lines, object, pick, boundaries)?;
+    let mut edits = u.edits.clone();
+    let index = ObjectIndex::new(lines);
+    let runs = index.own_polylines(object);
+    if let [[a, b]] = runs.as_slice() {
+        let current = match old.added_by {
+            Some(n) => edits.added[super::objects::index(n)].clone(),
+            None => current_read(&edits, object),
+        };
+        if let AddedObject::Copy { of, map } | AddedObject::Stretched { of, map } = current {
+            if trim.kept.len() > 1 {
+                super::weights::carry_to_copies(
+                    &mut edits,
+                    lines,
+                    &BTreeSet::from([object]),
+                    &IDENTITY,
+                );
+            }
+            for (i, shape) in trim.kept.into_iter().enumerate() {
+                let DrawnShape::Polyline { points_mm, .. } = shape else {
+                    return Err(Error::NotALine(object));
+                };
+                let shift =
+                    stretch([*a, *b], [points_mm[0], points_mm[1]]).ok_or(Error::InvalidMap)?;
+                let piece = AddedObject::Stretched {
+                    of,
+                    map: then(&map, &shift),
+                };
+                if i > 0 {
+                    edits.added.push(piece);
+                } else if let Some(n) = old.added_by {
+                    edits.added[super::objects::index(n)] = piece;
+                } else {
+                    edits.place_read(object, &piece);
+                }
+            }
+            return Ok(with_edits(u, edits));
+        }
+    }
+    let layer = objects.layer_name(old).to_owned();
+    let standard = super::linetypes::standard_linetypes();
+    let known = u
+        .edits
+        .linetypes
+        .iter()
+        .map(|(k, v)| (k.as_str(), v))
+        .chain(standard.iter().map(|(k, v)| (*k, v)));
+    let style = super::drawn_style::drawn_style(lines, &index, object, known)
+        .ok_or(Error::NotALine(object))?;
+    let color = u
+        .edits
+        .colored_objects
+        .get(&object)
+        .copied()
+        .unwrap_or(style.color);
+    let weight = u
+        .edits
+        .weighted_objects
+        .get(&object)
+        .copied()
+        .unwrap_or(style.weight);
+    let source = old
+        .added_by
+        .and_then(|n| edits.added[super::objects::index(n)].copy_of())
+        .unwrap_or(object);
+    let lt = if let Some(given) = edits.linetyped_objects.get(&object) {
+        given.clone()
+    } else if let Some(read) = lines.read_linetype(source)
+        && read.name.as_deref() == Some(super::linetypes::CONTINUOUS)
+    {
+        read.clone()
+    } else if let Some(read) = lines.read_linetype(source)
+        && let Some(name) = &read.name
+        && let Some(def) = lines.read_linetype_definition(name)
+    {
+        // Group 48 scales the file's LTYPE, not the standard pattern with the same name.
+        let existing = edits
+            .linetypes
+            .entry(name.clone())
+            .or_insert_with(|| def.clone());
+        if existing.pattern != def.pattern {
+            return Err(Error::InvalidLinetype(name.clone()));
+        }
+        read.clone()
+    } else {
+        super::linetypes::ObjectLinetype {
+            name: style.linetype,
+            scale: 1.,
+        }
+    };
+    if let Some(name) = &lt.name
+        && let Some((_, def)) = standard.iter().find(|(k, _)| *k == name)
+    {
+        edits
+            .linetypes
+            .entry(name.clone())
+            .or_insert_with(|| def.clone());
+    }
+    edits.removed_objects.insert(object);
+    for (i, shape) in trim.kept.into_iter().enumerate() {
+        let next = u32::try_from(objects.objects.len() + i)
+            .map_err(|_out_of_range: std::num::TryFromIntError| Error::InvalidShape(i))?;
+        edits.added.push(AddedObject::Drawn {
+            layer: layer.clone(),
+            shape,
+        });
+        edits.colored_objects.insert(next, color);
+        if super::weights::is_lineweight(weight) {
+            edits.weighted_objects.insert(next, weight);
+        }
+        edits.linetyped_objects.insert(next, lt.clone());
+        for group in &mut edits.groups {
+            if group.contains(&object) {
+                group.insert(next);
+            }
+        }
+    }
+    Ok(with_edits(u, edits))
+}

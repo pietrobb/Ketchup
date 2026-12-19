@@ -293,6 +293,13 @@ impl KetchupApp {
         if !self.view.contains(ViewFlag::Edges) {
             return;
         }
+        if self.window.thin_black_edges {
+            let stroke = Stroke::new(1.0 / painter.ctx().pixels_per_point(), Color32::BLACK);
+            for edge in edges {
+                painter.line_segment(edge.points, stroke);
+            }
+            return;
+        }
         let base_width = if self.view.contains(ViewFlag::Profiles) {
             2.75_f32
         } else {
@@ -477,7 +484,8 @@ impl KetchupApp {
                     self.world_to_clip(rect),
                     [forward.x as f32, forward.y as f32, forward.z as f32, 0.0],
                 )
-                .with_section(self.section_clip_plane()),
+                .with_section(self.section_clip_plane())
+                .with_thin_black_edges(self.window.thin_black_edges),
             ));
         }
         self.paint_open_underlay_group(painter, rect);
@@ -660,7 +668,7 @@ const fn command_icon(id: AppCommand) -> Icon {
         AppCommand::Measure => Icon::Tape,
         AppCommand::Orbit => Icon::Orbit,
         AppCommand::Pan => Icon::Pan,
-        AppCommand::Delete => Icon::Eraser,
+        AppCommand::Delete | AppCommand::TrimUnderlayLine => Icon::Eraser,
         AppCommand::ZoomFit => Icon::Zoom,
         AppCommand::Undo => Icon::Undo,
         AppCommand::Redo => Icon::Redo,

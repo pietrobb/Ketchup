@@ -64,7 +64,7 @@ fn window_start_wait(document: Option<&str>) -> Duration {
 }
 
 /// Fields of a model query that the bridge nests under `query`.
-const QUERY_FIELDS: &[&str] = &[
+pub(crate) const QUERY_FIELDS: &[&str] = &[
     "kind",
     "limit",
     "search",
@@ -546,14 +546,7 @@ impl Tools {
                 "close_section",
             ],
         )?;
-        if action == "tag_visibility" {
-            args.retain(|key, value| {
-                (key == "expected" || key == "name" || key == "visible") && is_set(value)
-            });
-            return self.send(&action, args, DEFAULT_WAIT);
-        }
         if matches!(action.as_str(), "section" | "close_section") {
-            // A cut changes only the viewport; closing it ignores any defaulted plane fields.
             // An offset of 0 is a real plane through the origin, so it stays with a normal.
             let has_normal = action == "section" && args.get("normal").is_some_and(is_set);
             args.retain(|key, value| match key.as_str() {
@@ -564,15 +557,11 @@ impl Tools {
             });
             return self.send("section", args, DEFAULT_WAIT);
         }
-        if matches!(action.as_str(), "saved_views" | "save_view" | "show_view") {
-            // Clients often fill every schema field with its default; a saved-view
-            // action reads only the view name and the stamp guard, save_view also viewer.
-            args.retain(|key, value| {
-                (key == "expected"
-                    || (key == "name" && action != "saved_views")
-                    || (key == "viewer" && action == "save_view"))
-                    && is_set(value)
-            });
+        if matches!(
+            action.as_str(),
+            "saved_views" | "save_view" | "show_view" | "tag_visibility"
+        ) {
+            args.retain(|_, value| is_set(value));
             return self.send(&action, args, DEFAULT_WAIT);
         }
         if action != "image" {
@@ -1209,10 +1198,14 @@ fn declared_only(tool: &str, args: &Map<String, Value>) -> Result<(), ToolError>
     } else {
         declared.join(", ")
     };
+    let action = args
+        .get("action")
+        .and_then(Value::as_str)
+        .map_or_else(String::new, |action| format!(" action={action}"));
     Err(ToolError::new(
         "invalid_arguments",
         format!(
-            "{tool} does not take {}; it takes {takes}.",
+            "{tool}{action} does not take {}; it takes {takes}.",
             undeclared.join(", ")
         ),
     ))

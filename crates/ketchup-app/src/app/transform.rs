@@ -948,49 +948,11 @@ impl KetchupApp {
         self.apply_move_copy_array(previous.clone(), previous.array_mode, previous.array_count)
     }
 
-    pub(crate) fn copy_source_plan(&self) -> Option<CopySourcePlan> {
-        if self.selection.selected_group.is_some() {
-            return None;
-        }
-        let occurrence_ids = self.selected_occurrence_ids();
-        let occurrence_count = occurrence_ids.len();
-        let snapshot = self.document.current();
-        (occurrence_count > 0
-            && occurrence_ids.iter().all(|id| {
-                snapshot.occurrence(*id).is_some_and(|occurrence| {
-                    snapshot.definition(occurrence.definition_id()).is_some()
-                        && self.occurrence_in_active_context(&InstancePath::root(*id))
-                })
-            }))
-        .then_some(CopySourcePlan {
-            occurrence_ids,
-            occurrence_count,
-        })
-    }
-
-    pub(crate) fn apply_copy_source_plan(&mut self, plan: CopySourcePlan) -> bool {
-        if plan.occurrence_count != plan.occurrence_ids.len()
-            || self.copy_source_plan().as_ref() != Some(&plan)
-        {
-            return false;
-        }
-        self.clipboard.occurrences = plan.occurrence_ids.into_iter().collect();
-        self.clipboard.cut_occurrences.clear();
-        self.digest = self.catalog.format(
-            "digest-copied-to-clipboard",
-            &BTreeMap::from([("count", plan.occurrence_count.to_string())]),
-        );
-        true
-    }
-
-    pub(crate) fn copy_selection_to_clipboard(&mut self) -> bool {
-        let Some(plan) = self.copy_source_plan() else {
-            return false;
-        };
-        self.apply_copy_source_plan(plan)
-    }
-
     pub(crate) fn paste_source_plan(&self) -> Option<PasteSourcePlan> {
+        self.paste_plan_at(Vec3::new(100.0, 100.0, 0.0))
+    }
+
+    fn paste_plan_at(&self, delta: Vec3) -> Option<PasteSourcePlan> {
         if self.clipboard.occurrences.is_empty() || !self.selection.edit_context.is_empty() {
             return None;
         }
@@ -1064,8 +1026,7 @@ impl KetchupApp {
                     )
                 };
             let definition = snapshot.definition(definition_id)?;
-            let transform =
-                translated_transform(source_transform, Vec3::new(100.0, 100.0, 0.0)).ok()?;
+            let transform = translated_transform(source_transform, delta).ok()?;
             let existing = snapshot
                 .scene_query()
                 .into_iter()
@@ -1114,6 +1075,15 @@ impl KetchupApp {
         {
             return false;
         }
+        self.commit_paste(plan)
+    }
+
+    pub(super) fn paste_local_at(&mut self, delta: Vec3) -> bool {
+        self.paste_plan_at(delta)
+            .is_some_and(|plan| self.commit_paste(plan))
+    }
+
+    fn commit_paste(&mut self, plan: PasteSourcePlan) -> bool {
         let PasteSourcePlan {
             commands, pasted, ..
         } = plan;
@@ -1147,6 +1117,10 @@ impl KetchupApp {
     }
 
     pub(crate) fn paste_clipboard(&mut self) -> bool {
+        if self.clipboard.drawing.is_some() {
+            self.receive_clipboard(&self.clipboard.text.clone());
+            return self.clipboard.pending.is_some();
+        }
         let Some(plan) = self.paste_source_plan() else {
             return false;
         };

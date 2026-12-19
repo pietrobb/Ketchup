@@ -410,6 +410,13 @@ pub(super) fn authoritative_writes(
             CanonicalCommand::DeleteAssemblySpring { id } => {
                 writes.insert(AuthoritativeDependency::AssemblySpring(*id));
             }
+            CanonicalCommand::CreateAssemblyGroundContact(contact)
+            | CanonicalCommand::UpdateAssemblyGroundContact(contact) => {
+                writes.insert(AuthoritativeDependency::AssemblyGroundContact(contact.id()));
+            }
+            CanonicalCommand::DeleteAssemblyGroundContact { id } => {
+                writes.insert(AuthoritativeDependency::AssemblyGroundContact(*id));
+            }
             CanonicalCommand::CreateAssemblyMotionStudy(study)
             | CanonicalCommand::UpdateAssemblyMotionStudy(study) => {
                 writes.insert(AuthoritativeDependency::AssemblyMotionStudy(study.id()));
@@ -863,6 +870,8 @@ fn add_suppression_dependencies(
 
 /// What creating, changing or deleting a motion coupling, a spring or a motion
 /// study reads.
+/// What creating, changing or deleting a motion coupling, a ground contact or a
+/// motion study reads.
 fn add_motion_relation_dependencies(
     snapshot: &Snapshot,
     command: &CanonicalCommand,
@@ -901,6 +910,16 @@ fn add_motion_relation_dependencies(
         CanonicalCommand::DeleteAssemblySpring { id } => {
             dependencies.insert(AuthoritativeDependency::AssemblySpring(*id));
         }
+        CanonicalCommand::CreateAssemblyGroundContact(contact)
+        | CanonicalCommand::UpdateAssemblyGroundContact(contact) => {
+            dependencies.insert(AuthoritativeDependency::AssemblyGroundContact(contact.id()));
+            for path in contact.instance_paths() {
+                dependencies.insert(AuthoritativeDependency::Occurrence(path.root_occurrence()));
+            }
+        }
+        CanonicalCommand::DeleteAssemblyGroundContact { id } => {
+            dependencies.insert(AuthoritativeDependency::AssemblyGroundContact(*id));
+        }
         CanonicalCommand::CreateAssemblyMotionStudy(study)
         | CanonicalCommand::UpdateAssemblyMotionStudy(study) => {
             dependencies.insert(AuthoritativeDependency::AssemblyMotionStudy(study.id()));
@@ -916,6 +935,23 @@ fn add_motion_relation_dependencies(
         }
         _ => {}
     }
+}
+
+/// Every motion study and coupling reads the joints, so a joint change reaches them all.
+fn add_joint_motion_dependents(
+    snapshot: &Snapshot,
+    dependencies: &mut BTreeSet<AuthoritativeDependency>,
+) {
+    dependencies.extend(
+        snapshot
+            .assembly_motion_studies()
+            .map(|study| AuthoritativeDependency::AssemblyMotionStudy(study.id())),
+    );
+    dependencies.extend(
+        snapshot
+            .assembly_motion_couplings()
+            .map(|coupling| AuthoritativeDependency::AssemblyMotionCoupling(coupling.id())),
+    );
 }
 
 pub(super) fn authoritative_dependencies(
@@ -1190,25 +1226,11 @@ pub(super) fn authoritative_dependencies(
                         .assembly_joints()
                         .map(|joint| AuthoritativeDependency::AssemblyJoint(joint.id())),
                 );
-                dependencies.extend(
-                    snapshot
-                        .assembly_motion_studies()
-                        .map(|study| AuthoritativeDependency::AssemblyMotionStudy(study.id())),
-                );
-                dependencies.extend(snapshot.assembly_motion_couplings().map(|coupling| {
-                    AuthoritativeDependency::AssemblyMotionCoupling(coupling.id())
-                }));
+                add_joint_motion_dependents(snapshot, &mut dependencies);
             }
             CanonicalCommand::DeleteAssemblyJoint { id } => {
                 dependencies.insert(AuthoritativeDependency::AssemblyJoint(*id));
-                dependencies.extend(
-                    snapshot
-                        .assembly_motion_studies()
-                        .map(|study| AuthoritativeDependency::AssemblyMotionStudy(study.id())),
-                );
-                dependencies.extend(snapshot.assembly_motion_couplings().map(|coupling| {
-                    AuthoritativeDependency::AssemblyMotionCoupling(coupling.id())
-                }));
+                add_joint_motion_dependents(snapshot, &mut dependencies);
             }
             CanonicalCommand::CreateAssemblyMotionCoupling(_)
             | CanonicalCommand::UpdateAssemblyMotionCoupling(_)
@@ -1216,6 +1238,9 @@ pub(super) fn authoritative_dependencies(
             | CanonicalCommand::CreateAssemblySpring(_)
             | CanonicalCommand::UpdateAssemblySpring(_)
             | CanonicalCommand::DeleteAssemblySpring { .. }
+            | CanonicalCommand::CreateAssemblyGroundContact(_)
+            | CanonicalCommand::UpdateAssemblyGroundContact(_)
+            | CanonicalCommand::DeleteAssemblyGroundContact { .. }
             | CanonicalCommand::CreateAssemblyMotionStudy(_)
             | CanonicalCommand::UpdateAssemblyMotionStudy(_)
             | CanonicalCommand::DeleteAssemblyMotionStudy { .. } => {

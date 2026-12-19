@@ -3,6 +3,44 @@
 
 use super::*;
 
+pub(super) fn woodwop_coordinate(
+    definition_coordinate: [f64; 3],
+    stock_frame: WoodwopStockFrame,
+) -> [f64; 3] {
+    let mut point = woodwop_direction(stock_frame.blank.local(definition_coordinate), stock_frame);
+    if stock_frame.rotate_xy {
+        point[0] += stock_frame.dimensions_mm[0];
+    }
+    if stock_frame.reversed_y ^ stock_frame.turned_over ^ stock_frame.rotate_xy {
+        point[1] += stock_frame.dimensions_mm[1];
+    }
+    if stock_frame.turned_over {
+        point[2] += stock_frame.dimensions_mm[2];
+    }
+    point
+}
+
+pub(super) fn woodwop_direction(
+    definition_vector: [f64; 3],
+    stock_frame: WoodwopStockFrame,
+) -> [f64; 3] {
+    let mut vector = stock_frame
+        .definition_axes
+        .map(|axis| definition_vector[axis]);
+    if stock_frame.reversed_y {
+        vector[1] = -vector[1];
+    }
+    if stock_frame.turned_over {
+        vector[1] = -vector[1];
+        vector[2] = -vector[2];
+    }
+    if stock_frame.rotate_xy {
+        vector[0] = -vector[0];
+        vector[1] = -vector[1];
+    }
+    vector
+}
+
 mod contour;
 mod setup_sheet;
 mod through;
@@ -48,7 +86,7 @@ pub(super) fn woodwop_program(
     holes: &[&PinHole],
     pocket_tool: Option<u32>,
 ) -> Result<WoodwopProgram, GeneralFabricationError> {
-    woodwop_setup_program(stock, machining, holes, pocket_tool, true)
+    woodwop_setup_program(stock, machining, holes, pocket_tool, true, false)
 }
 
 /// The woodWOP programs of one part: one setup, or a part machined from both
@@ -59,6 +97,7 @@ pub(super) fn woodwop_programs(
     machining: &[&GeneralManufacturingOperation],
     holes: &[&PinHole],
     pocket_tool: Option<u32>,
+    jaf_world: Option<Transform>,
 ) -> Result<Vec<(Option<WoodwopSide>, WoodwopProgram)>, GeneralFabricationError> {
     match woodwop_program(stock, machining, holes, pocket_tool) {
         Err(GeneralFabricationError::DrilledFromBothFaces { .. }) => {}
@@ -79,8 +118,25 @@ pub(super) fn woodwop_programs(
         .iter()
         .copied()
         .partition(|hole| from_below(hole.inward_unit_local));
-    let a = woodwop_setup_program(stock, &below, &holes_below, pocket_tool, false)?;
-    let b = woodwop_setup_program(stock, &above, &holes_above, pocket_tool, true)?;
+    // A standard setup has already flipped Y and Z on A. To keep the
+    // front on the supports rotate that setup in-plane, not just its X.
+    let (rotate_a, rotate_b) = if let Some(world) = jaf_world {
+        let unit = |axis| std::array::from_fn(|i| if i == axis { 1.0 } else { 0.0 });
+        let [x, y, z] = frame
+            .definition_axes
+            .map(|axis| world.transform_vector(unit(axis)));
+        if x[0].abs() < 1.0 - ROUNDING || y[1].abs() < 1.0 - ROUNDING || z[2] < 1.0 - ROUNDING {
+            return Err(GeneralFabricationError::ExportBlocked(
+                ExportBlock::UnusablePlacement,
+            ));
+        }
+        let back_at_zero = (y[1] < 0.0) ^ frame.reversed_y;
+        (!back_at_zero, back_at_zero)
+    } else {
+        (false, false)
+    };
+    let a = woodwop_setup_program(stock, &below, &holes_below, pocket_tool, false, rotate_a)?;
+    let b = woodwop_setup_program(stock, &above, &holes_above, pocket_tool, true, rotate_b)?;
     Ok(vec![(Some(WoodwopSide::A), a), (Some(WoodwopSide::B), b)])
 }
 
@@ -100,6 +156,7 @@ fn woodwop_setup_program(
     holes: &[&PinHole],
     pocket_tool: Option<u32>,
     outline: bool,
+    rotate_xy: bool,
 ) -> Result<WoodwopProgram, GeneralFabricationError> {
     let unsupported = || GeneralFabricationError::ExportBlocked(ExportBlock::UnsupportedMachining);
     let shaped = mills_outline(stock, pocket_tool);
@@ -109,6 +166,10 @@ fn woodwop_setup_program(
         woodwop_stock_frame(stock)
     }
     .ok_or_else(unsupported)?;
+    let stock_frame = WoodwopStockFrame {
+        rotate_xy,
+        ..stock_frame
+    };
     let (frame, mut macros) = woodwop_part_macros(stock_frame, machining, holes, pocket_tool)?;
     let mut contours = String::new();
     if let Some(tool) = pocket_tool.filter(|_| shaped && outline) {
@@ -147,6 +208,7 @@ fn woodwop_blank_frame(blank: StockBlank) -> WoodwopStockFrame {
         dimensions_mm: definition_axes.map(|axis| definition_dimensions[axis]),
         reversed_y: inversions % 2 == 1,
         turned_over: false,
+        rotate_xy: false,
     }
 }
 
@@ -264,6 +326,7 @@ pub struct HomagProductionProgram {
     pub mpr: Vec<u8>,
     pub barcode_svg: Vec<u8>,
     pub setup_drawing_svg: Option<Vec<u8>>,
+    pub setup_dxf: Option<Vec<u8>>,
 }
 
 /// What a partial HOMAG package says it does not program, and why.
@@ -344,6 +407,7 @@ fn homag_production_program(
     let setup_drawing_svg = sheet.drawing_svg(&program_name, side);
     Ok(HomagProductionProgram {
         schema: HOMAG_BHX_PRODUCTION_PACKAGE_V1,
+        setup_dxf: sheet.dxf(&program_name, notes),
         program_name,
         instance_path,
         mpr,
@@ -360,6 +424,9 @@ pub(crate) fn homag_program_files(program: &HomagProductionProgram) -> Vec<(Stri
         (format!("{name}.mpr"), program.mpr.as_slice()),
         (format!("{name}.svg"), program.barcode_svg.as_slice()),
     ];
+    if let Some(dxf) = &program.setup_dxf {
+        files.push((format!("{name}.dxf"), dxf.as_slice()));
+    }
     if let Some(drawing) = &program.setup_drawing_svg {
         files.push((format!("{name}-setup.svg"), drawing.as_slice()));
     }
@@ -385,6 +452,13 @@ fn programs_zip(
         .map_err(GeneralFabricationError::Package)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PackageMode {
+    Standard,
+    Partial,
+    Jaf,
+}
+
 impl GeneralFabricationProjection {
     /// The production program of every piece, both setups of a piece
     /// machined from both faces; the first part the machine cannot make
@@ -394,8 +468,27 @@ impl GeneralFabricationProjection {
         snapshot: &Snapshot,
         options: WoodwopMprOptions,
     ) -> Result<Vec<HomagProductionProgram>, GeneralFabricationError> {
+        self.production_programs(snapshot, options, PackageMode::Standard)
+    }
+
+    /// JAF: only A/B pairs use the model front as the common datum.
+    /// A pair without an unambiguous horizontal front refuses the package.
+    pub fn woodwop_mpr_4_0_jaf_package(
+        &self,
+        snapshot: &Snapshot,
+        options: WoodwopMprOptions,
+    ) -> Result<Vec<HomagProductionProgram>, GeneralFabricationError> {
+        self.production_programs(snapshot, options, PackageMode::Jaf)
+    }
+
+    fn production_programs(
+        &self,
+        snapshot: &Snapshot,
+        options: WoodwopMprOptions,
+        mode: PackageMode,
+    ) -> Result<Vec<HomagProductionProgram>, GeneralFabricationError> {
         let mut programs = Vec::new();
-        for (part, written) in self.woodwop_programs_by_part(snapshot, options, true)? {
+        for (part, written) in self.woodwop_programs_by_part(snapshot, options, mode)? {
             for program in written? {
                 programs.push(homag_production_program(snapshot, &part, program)?);
             }
@@ -416,7 +509,9 @@ impl GeneralFabricationProjection {
         options: WoodwopMprOptions,
     ) -> Result<Vec<(InstancePath, Vec<u8>)>, GeneralFabricationError> {
         let mut programs = Vec::new();
-        for (part, written) in self.woodwop_programs_by_part(snapshot, options, true)? {
+        for (part, written) in
+            self.woodwop_programs_by_part(snapshot, options, PackageMode::Standard)?
+        {
             for (path, side, _, mpr) in written? {
                 if side.is_some() {
                     return Err(GeneralFabricationError::DrilledFromBothFaces { part });
@@ -428,6 +523,15 @@ impl GeneralFabricationProjection {
             return Err(GeneralFabricationError::NoPieceToProgram);
         }
         Ok(programs)
+    }
+
+    pub fn woodwop_mpr_4_0_jaf_zip(
+        &self,
+        snapshot: &Snapshot,
+        options: WoodwopMprOptions,
+    ) -> Result<Vec<u8>, GeneralFabricationError> {
+        let programs = self.woodwop_mpr_4_0_jaf_package(snapshot, options)?;
+        programs_zip(&programs, None)
     }
 
     /// The production package as one stored ZIP: `<code>.mpr` and its
@@ -458,7 +562,9 @@ impl GeneralFabricationProjection {
             programs: Vec::new(),
             not_programmed: Vec::new(),
         };
-        for (part, written) in self.woodwop_programs_by_part(snapshot, options, false)? {
+        for (part, written) in
+            self.woodwop_programs_by_part(snapshot, options, PackageMode::Partial)?
+        {
             let programs = written.and_then(|programs| {
                 programs
                     .into_iter()
@@ -474,14 +580,12 @@ impl GeneralFabricationProjection {
     }
 
     /// The woodWOP programs of each made part, by part name, or why the part
-    /// gets none; an error of the whole model refuses them all. With
-    /// `whole_model_gate` the first part the machine cannot make refuses them
-    /// all too, as the strict package does.
-    pub(super) fn woodwop_programs_by_part(
+    /// gets none. Only the partial package can skip an unmachinable part.
+    fn woodwop_programs_by_part(
         &self,
         snapshot: &Snapshot,
         options: WoodwopMprOptions,
-        whole_model_gate: bool,
+        mode: PackageMode,
     ) -> Result<PartPrograms, GeneralFabricationError> {
         self.bom_export(snapshot)?;
         self.manufacturing_export(snapshot)?;
@@ -494,7 +598,7 @@ impl GeneralFabricationProjection {
         let format = ShopFormat::Woodwop {
             vertical_pocket_tool: options.vertical_pocket_tool_number.is_some(),
         };
-        if whole_model_gate {
+        if mode != PackageMode::Partial {
             self.admit(snapshot, format)?;
         }
         let pin_holes = capabilities::undrilled_pin_holes(snapshot)?;
@@ -579,12 +683,18 @@ impl GeneralFabricationProjection {
                         machining,
                         &instance_holes,
                         options.vertical_pocket_tool_number,
+                        (mode == PackageMode::Jaf).then_some(resolved.world_transform),
                     )? {
                         let mpr = woodwop_mpr_output(&program)?;
                         programs.push((
                             instance_path.clone(),
                             side,
-                            SetupSheet::of(&program, resolved.world_transform),
+                            SetupSheet::of(
+                                &program,
+                                resolved.world_transform,
+                                mode == PackageMode::Jaf && side.is_some(),
+                                &stock.machining,
+                            )?,
                             mpr,
                         ));
                     }

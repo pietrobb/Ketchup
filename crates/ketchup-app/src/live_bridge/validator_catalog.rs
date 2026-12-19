@@ -95,6 +95,9 @@ fn document_inputs(id: &str) -> Vec<&'static str> {
             "Required validator role with source-frame axes; span/thickness geometry.",
             "ketchup.material.v1 via material=; absent material uses the explicitly reported library default. Design load and limits come from library rules.",
         ],
+        "lateral_sway" => vec![
+            "Two matching floor-standing side plates and a top fastened to both. Only spanning rails fastened at both ends contribute. World X or Y; estimates only, see assumptions.",
+        ],
         "clearance_occupancy" => vec![
             "Clearance volumes declared with upsert_clearance_volume (world box, owner part or space, tolerance, severity); visible solid bodies.",
         ],

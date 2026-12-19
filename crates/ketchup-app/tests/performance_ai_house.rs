@@ -297,7 +297,7 @@ fn exact_load_idle_and_orbit_performance(example: &str, bodies: usize) -> [Durat
     ui.step();
     ui.input_mut().events.push(Event::PointerButton {
         pos: pointer,
-        button: PointerButton::Secondary,
+        button: PointerButton::Middle,
         pressed: true,
         modifiers: Modifiers::NONE,
     });
@@ -322,7 +322,7 @@ fn exact_load_idle_and_orbit_performance(example: &str, bodies: usize) -> [Durat
     let after = ui.state().viewport_position(probe).unwrap();
     ui.input_mut().events.push(Event::PointerButton {
         pos: pointer,
-        button: PointerButton::Secondary,
+        button: PointerButton::Middle,
         pressed: false,
         modifiers: Modifiers::NONE,
     });

@@ -365,7 +365,7 @@ impl LiveBridge {
             )),
         };
         take_error_details();
-        let result = finish_export(app, *started, made).map_err(export_failed);
+        let result = finish_export(app, *started, made, Some(&cancelled)).map_err(export_failed);
         Self::reply(app, id, &reply, result);
         context.request_repaint();
     }

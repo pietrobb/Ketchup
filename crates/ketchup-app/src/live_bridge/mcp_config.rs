@@ -115,7 +115,7 @@ pub(crate) struct Rewrite<'a> {
     /// The user's own, made when there is none.
     pub user: bool,
     /// Whether a project's own entry, as written, changes.
-    pub project: &'a dyn Fn(&serde_json::Value) -> bool,
+    pub project: &'a dyn Fn(&str, &serde_json::Value) -> bool,
 }
 
 impl Rewrite<'static> {
@@ -124,7 +124,7 @@ impl Rewrite<'static> {
     pub(crate) fn every() -> Self {
         Self {
             user: true,
-            project: &|_| true,
+            project: &|_, _| true,
         }
     }
 }
@@ -166,7 +166,10 @@ pub(crate) fn with_json_server(
             let mut settings = object_at(project, &path[..2])?;
             if let Some(servers) = settings.get("mcpServers")
                 && let Some(server) = object_at(servers, &path)?.get(SERVER)
-                && (rewrite.project)(&serde_json::from_str(server.get()).map_err(invalid_data)?)
+                && (rewrite.project)(
+                    folder,
+                    &serde_json::from_str(server.get()).map_err(invalid_data)?,
+                )
             {
                 let servers = with_server(Some(servers), &path, executable, named_transport)?;
                 settings.insert("mcpServers".to_owned(), servers);

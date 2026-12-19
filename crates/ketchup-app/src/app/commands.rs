@@ -27,9 +27,13 @@ impl KetchupApp {
             && match id {
                 AppCommand::Undo => self.can_undo() || self.ephemeral_edit_active(),
                 AppCommand::Redo => self.can_redo() || self.ephemeral_edit_active(),
-                AppCommand::Copy => self.copy_source_plan().is_some(),
+                AppCommand::Copy => {
+                    self.picked_underlay_objects().is_some() || self.copy_source_plan().is_some()
+                }
                 AppCommand::Cut => self.cut_source_plan().is_some(),
-                AppCommand::Paste => self.paste_source_plan().is_some(),
+                AppCommand::Paste => {
+                    self.clipboard.drawing.is_some() || self.paste_source_plan().is_some()
+                }
                 AppCommand::Duplicate => self.duplicate_source_plan().is_some(),
                 AppCommand::Delete => {
                     self.delete_selection_source_plan().is_some()
@@ -210,6 +214,9 @@ impl KetchupApp {
             return;
         }
         let spec = CommandRegistry::spec(id);
+        if self.handle_pending_paste(id) {
+            return;
+        }
         if let Some(tool) = spec.tool {
             let tool_changed = self.active_tool != tool;
             let retained_move_axis = (tool == ActiveTool::Move && self.active_tool == tool)
@@ -309,7 +316,9 @@ impl KetchupApp {
             } else if tool == ActiveTool::FitUnderlay {
                 self.status_key = "status-fit-underlay-first-line";
             } else if tool == ActiveTool::TrimUnderlayLine {
-                self.status_key = "status-underlay-trim";
+                self.gesture.trim_cutting = false;
+                self.gesture.trim_boundaries.clear();
+                self.status_key = "status-trim-boundaries";
             } else if tool == ActiveTool::ExtendUnderlayLine {
                 self.status_key = "status-underlay-extend";
             } else if tool.works_on_drawings() {
@@ -406,7 +415,11 @@ impl KetchupApp {
                 }
             }
             AppCommand::Copy => {
-                self.clipboard.announce |= self.copy_selection_to_clipboard();
+                self.clipboard = Default::default();
+                if !self.copy_selection_to_clipboard() || self.clipboard.text.is_empty() {
+                    self.digest = self.catalog.text("digest-clipboard-unsupported");
+                }
+                self.clipboard.announce = true;
             }
             AppCommand::Cut => {
                 self.clipboard.announce |= self.cut_selection_to_clipboard();
@@ -1166,7 +1179,14 @@ impl KetchupApp {
                         self.catalog
                             .text(&format!("validator-{}-name", finding.validator)),
                     ),
-                    ("severity", finding.severity.clone()),
+                    (
+                        "severity",
+                        if finding.sway_warning.is_some() && finding.severity == "warning" {
+                            self.catalog.text("validator-lateral_sway-warning")
+                        } else {
+                            finding.severity.clone()
+                        },
+                    ),
                     ("code", finding.code.clone()),
                     ("parts", finding.parts.join(", ")),
                 ]),
@@ -1176,9 +1196,14 @@ impl KetchupApp {
             } else if ui.selectable_label(false, text).clicked() {
                 shown = Some(finding.clone());
             }
-            if !finding.detail.is_empty() {
+            let detail = finding
+                .sway_warning
+                .as_ref()
+                .map(|warning| warning.text(&self.catalog));
+            let detail = detail.as_deref().unwrap_or(&finding.detail);
+            if !detail.is_empty() {
                 ui.label(
-                    egui::RichText::new(&finding.detail)
+                    egui::RichText::new(detail)
                         .small()
                         .color(self.palette().dim),
                 );

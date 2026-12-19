@@ -677,14 +677,50 @@ fn a_program_kecup_cannot_look_at_is_not_gone() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), config);
     assert_eq!(
         environment.registration(Harness::ClaudeCode, &this),
-        Registration::Elsewhere {
-            command: program.display().to_string(),
-            exists: true
+        if readable {
+            Registration::Elsewhere {
+                command: program.display().to_string(),
+                exists: true,
+            }
+        } else {
+            Registration::Unknown {
+                command: program.display().to_string(),
+                project: None,
+            }
         },
         "readable as root: {readable}"
     );
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn a_changed_command_is_not_replaced_by_an_old_choice() {
+    let home = tempfile::tempdir().unwrap();
+    let env = clean_profile(home.path());
+    let this = std::env::current_exe().unwrap();
+    for harness in [Harness::Codex, Harness::ClaudeCode] {
+        let file = env.config_file(harness).unwrap();
+        create_parent(&file);
+        let changed = if harness == Harness::Codex {
+            "[mcp_servers.ketchup]\ncommand = 'other'\n"
+        } else {
+            r#"{"mcpServers":{"ketchup":{"command":"other"}}}"#
+        };
+        std::fs::write(&file, changed).unwrap();
+        let row = HarnessRow {
+            harness,
+            file: Some(file.clone()),
+            registration: Registration::Unknown {
+                command: "previous".into(),
+                project: None,
+            },
+            setup_error: None,
+        };
+        let result = env.set_up_row(row, &this);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), changed);
+        assert!(result.setup_error.is_some());
+    }
 }
 
 /// Review 2026-11-06 r23 SEC-201: a program on a drive or share that is out,
@@ -714,9 +750,9 @@ fn a_program_on_a_drive_that_is_out_is_not_gone() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), config);
     assert_eq!(
         environment.registration(Harness::ClaudeCode, &this),
-        Registration::Elsewhere {
+        Registration::Unknown {
             command: program.display().to_string(),
-            exists: true
+            project: None
         }
     );
     std::fs::remove_dir_all(home).unwrap();

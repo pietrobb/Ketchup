@@ -102,18 +102,54 @@ fn the_drawing_keeps_how_long_a_pattern_unit_draws() {
     // As the drawing draws its own: HIDDEN at $LTSCALE 10.
     let hidden = id_of(&read, 0x11);
     assert_eq!(patterns_of(&read, hidden), vec![vec![50.0, -25.0]]);
-    let blob = read.encode();
-    assert!(blob.starts_with(b"KUNDRLYA"));
-    let decoded = UnderlayLines::decode(&blob, 1).unwrap();
-    assert_eq!(decoded.pattern_unit_mm(), 10.0);
-    assert_eq!(decoded, read);
-    // A drawing at $LTSCALE 1 in millimetres says nothing more: an older blob.
+    // The named HIDDEN definition and the LINE's own type require version 14 at either scale.
     let plain = DRAWING.replace("$LTSCALE\n40\n10\n", "$LTSCALE\n40\n1\n");
     let plain = read_dxf_underlay(plain.as_bytes(), DxfImportOptions::new(None))
         .unwrap()
         .lines;
-    assert_eq!(plain.pattern_unit_mm(), 1.0);
-    assert!(!plain.encode().starts_with(b"KUNDRLYA"));
+    for (lines, unit, pattern) in [(read, 10.0, [50.0, -25.0]), (plain, 1.0, [5.0, -2.5])] {
+        assert_eq!(lines.pattern_unit_mm(), unit);
+        let blob = lines.encode();
+        assert_eq!(&blob[..8], b"KUNDRLYE");
+        let (document, id) = document_of(&lines);
+        let mut container = persistence::ContainerData::default();
+        container.insert_blob(blob).unwrap();
+        let file = persistence::save_container(&document.current(), &container).unwrap();
+        let opened = persistence::load(&file).unwrap();
+        assert!(opened.is_editable());
+        let key = opened.snapshot().underlay(id).unwrap().lines_blob();
+        let saved = &opened.container_data().blobs()[&key];
+        let decoded = UnderlayLines::decode(saved, 1).unwrap();
+        assert_eq!(decoded, lines);
+        assert_eq!(decoded.pattern_unit_mm(), unit);
+        let hidden = id_of(&decoded, 0x11);
+        assert_eq!(patterns_of(&decoded, hidden), vec![pattern.to_vec()]);
+        let style = decoded.read_linetype(hidden).unwrap();
+        assert_eq!(style.name.as_deref(), Some("HIDDEN"));
+        assert_eq!(style.scale, 1.0);
+        let definition = decoded.read_linetype_definition("HIDDEN").unwrap();
+        assert_eq!(definition.pattern, [5.0, -2.5]);
+    }
+}
+
+#[test]
+fn a_pattern_unit_alone_still_uses_the_older_blob_formats() {
+    let mut drawing = DRAWING.replace("6\nHIDDEN\n", "");
+    let table = drawing.find("0\nSECTION\n2\nTABLES\n").unwrap();
+    let entities = drawing.find("0\nSECTION\n2\nENTITIES\n").unwrap();
+    drawing.replace_range(table..entities, "");
+    let mut lines = read_dxf_underlay(drawing.as_bytes(), DxfImportOptions::new(None))
+        .unwrap()
+        .lines;
+    assert_eq!(lines.pattern_unit_mm(), 10.0);
+    for (unit, header) in [(10.0, b"KUNDRLYA"), (1.0, b"KUNDRLY6")] {
+        lines.set_pattern_unit_mm(unit);
+        let blob = lines.encode();
+        assert_eq!(&blob[..8], header);
+        let decoded = UnderlayLines::decode(&blob, 1).unwrap();
+        assert_eq!(decoded.pattern_unit_mm(), unit);
+        assert_eq!(decoded, lines);
+    }
 }
 
 #[test]

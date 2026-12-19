@@ -217,7 +217,7 @@ impl KetchupApp {
     }
 
     /// The layer drawing into `underlay` starts on.
-    fn underlay_draw_layer(&self, underlay: UnderlayId) -> Option<String> {
+    pub(super) fn underlay_draw_layer(&self, underlay: UnderlayId) -> Option<String> {
         let snapshot = self.document.current();
         let found = snapshot.underlay(underlay)?;
         let picked = self.selection.underlay_objects().first().copied();
@@ -426,7 +426,7 @@ impl KetchupApp {
         self.draw_shapes_in_window(target, kind, shapes)
     }
 
-    fn draw_shapes_in_window(
+    pub(super) fn draw_shapes_in_window(
         &mut self,
         target: UnderlayDrawTarget,
         kind: &'static str,

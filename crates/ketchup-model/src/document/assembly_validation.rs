@@ -154,6 +154,19 @@ pub(super) fn validate_assembly_joint(
     Ok(())
 }
 
+pub(super) fn validate_assembly_ground_contact(
+    product: &ProductModel,
+    contact: &AssemblyGroundContact,
+) -> Result<(), CanonicalError> {
+    if !contact.has_valid_shape() {
+        return Err(CanonicalError::InvalidAssemblyGroundContact(contact.id()));
+    }
+    for path in contact.instance_paths() {
+        resolve_product_instance_path(product, path).ok_or(CanonicalError::InvalidInstancePath)?;
+    }
+    Ok(())
+}
+
 pub(super) fn validate_assembly_motion_coupling(
     product: &ProductModel,
     coupling: &AssemblyMotionCoupling,

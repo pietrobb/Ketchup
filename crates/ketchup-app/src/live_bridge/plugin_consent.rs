@@ -6,6 +6,7 @@
 //! (`plugin_files`).
 use super::drawings::local_absolute_path;
 use super::plugin_files::HeldFiles;
+use super::write_log::PluginDecision;
 use super::*;
 use crate::dialogs::HighRiskConfirmationRequest;
 use ketchup_model::graph::sha256_hex;
@@ -180,6 +181,26 @@ impl PluginConsent {
             && wanted.operations.is_subset(&self.operations)
     }
 
+    /// Keep the identity the prompt showed, not input values or raw command arguments.
+    pub(super) fn audit(&self) -> super::write_log::PluginIdentity {
+        let folder = self.folder.iter().map(|folder| {
+            (
+                format!("{} ({})", folder.name, folder.path.display()),
+                folder.sha256.clone(),
+            )
+        });
+        let files = self
+            .files
+            .iter()
+            .map(|(path, hash)| (path.display().to_string(), hash.clone()));
+        super::write_log::PluginIdentity {
+            sources: folder.chain(files).collect(),
+            principal: self.principal_id,
+            capabilities: listed(&self.capabilities),
+            operations: listed(&self.operations),
+        }
+    }
+
     fn evidence(&self) -> Value {
         let mut evidence = json!({
             "files": self.files.iter().map(|(path, sha256)| {
@@ -225,14 +246,17 @@ fn shown_word(word: &str) -> String {
 
 impl KetchupApp {
     /// Asks the user in the window unless an earlier consent covers this run.
-    pub(super) fn consent_to_plugin(&mut self, wanted: PluginConsent) -> Result<(), &'static str> {
+    pub(super) fn consent_to_plugin(
+        &mut self,
+        wanted: PluginConsent,
+    ) -> Result<PluginDecision, &'static str> {
         if self
             .live
             .plugin_consents
             .iter()
             .any(|allowed| allowed.covers(&wanted))
         {
-            return Ok(());
+            return Ok(PluginDecision::Reused);
         }
         let text = |key: &str| self.catalog.text(key);
         let mut lines = vec![text("live-plugin-consent-description")];
@@ -291,6 +315,6 @@ impl KetchupApp {
             ));
         }
         self.live.plugin_consents.push(wanted);
-        Ok(())
+        Ok(PluginDecision::Approved)
     }
 }

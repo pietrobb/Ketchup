@@ -132,7 +132,7 @@ pub(crate) mod style;
 mod text;
 mod underlay;
 
-use arc::{parse_arc, parse_circle, whole_turn_arc};
+use arc::{parse_arc, parse_circle, validate_arc_sweep_envelope, whole_turn_arc};
 use block::{BlockDefinition, parse_blocks};
 use chain::{assemble_loose_segments, point_key, without_duplicate_segments};
 pub use code_page::DxfCodePage;
@@ -701,6 +701,10 @@ impl From<LooseSegment> for OrderedProfile {
 #[derive(Default)]
 struct ParsedEntities {
     loose: Vec<LooseSegment>,
+    /// Original ARC parameters keyed by loose segment, before tessellation.
+    read_arcs: Vec<(usize, crate::underlay::drawn::DrawnShape)>,
+    /// Original CIRCLE parameters keyed by closed profile, before tessellation.
+    read_circles: Vec<(usize, crate::underlay::drawn::DrawnShape)>,
     explicit_profiles: Vec<OrderedProfile>,
     layers: BTreeSet<String>,
     texts: Vec<OrderedText>,
@@ -1343,7 +1347,7 @@ fn parse_entities(
                 // An ARC of a whole turn is how a circle is written by some (Kečup's
                 // underlay writer among them): it reads as one (review 2026-11-08 UL-241).
                 "ARC" if whole_turn_arc(record)? => {
-                    let profile = parse_circle(record, units, ordinal, diagnostics, "ARC")?;
+                    let (profile, _) = parse_circle(record, units, ordinal, diagnostics, "ARC")?;
                     output.layers.insert(profile.layer.clone());
                     output.explicit_profiles.push(profile);
                 }
@@ -1351,13 +1355,23 @@ fn parse_entities(
                     let segment = if kind == "LINE" {
                         parse_line(record, units, diagnostics)?
                     } else {
-                        parse_arc(record, units, diagnostics)?
+                        let (segment, arc) = parse_arc(record, units, diagnostics)?;
+                        if diagnostics.reading.styles {
+                            output.read_arcs.push((output.loose.len(), arc));
+                        }
+                        segment
                     };
                     output.layers.insert(segment.layer.clone());
                     output.loose.push(LooseSegment { ordinal, ..segment });
                 }
                 "CIRCLE" => {
-                    let profile = parse_circle(record, units, ordinal, diagnostics, "CIRCLE")?;
+                    let (profile, circle) =
+                        parse_circle(record, units, ordinal, diagnostics, "CIRCLE")?;
+                    if diagnostics.reading.styles {
+                        output
+                            .read_circles
+                            .push((output.explicit_profiles.len(), circle));
+                    }
                     output.layers.insert(profile.layer.clone());
                     output.explicit_profiles.push(profile);
                 }
@@ -4306,53 +4320,6 @@ fn line_segments_intersect(
     }
     (first_to_second_start.is_sign_positive() != first_to_second_end.is_sign_positive())
         && (second_to_first_start.is_sign_positive() != second_to_first_end.is_sign_positive())
-}
-
-fn validate_arc_sweep_envelope(
-    start: [f64; 2],
-    end: [f64; 2],
-    center: [f64; 2],
-    radius: f64,
-    clockwise: bool,
-    major: bool,
-) -> Result<(), DxfImportError> {
-    let start_vector = [start[0] - center[0], start[1] - center[1]];
-    let end_vector = [end[0] - center[0], end[1] - center[1]];
-    for direction in [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]] {
-        if directed_arc_contains(
-            start_vector,
-            end_vector,
-            direction,
-            clockwise,
-            major,
-            radius,
-        ) {
-            normalize_coordinate(center[0] + radius * direction[0])?;
-            normalize_coordinate(center[1] + radius * direction[1])?;
-        }
-    }
-    Ok(())
-}
-
-fn directed_arc_contains(
-    start: [f64; 2],
-    end: [f64; 2],
-    direction: [f64; 2],
-    clockwise: bool,
-    major: bool,
-    radius: f64,
-) -> bool {
-    let (from, to) = if clockwise {
-        (end, start)
-    } else {
-        (start, end)
-    };
-    let tolerance = DXF_GEOMETRY_EPSILON_MM * radius.max(1.0);
-    if major {
-        !(cross2(to, direction) > tolerance && cross2(direction, from) > tolerance)
-    } else {
-        cross2(from, direction) >= -tolerance && cross2(direction, to) >= -tolerance
-    }
 }
 
 const fn unit_name(unit: ImportLengthUnit) -> &'static str {

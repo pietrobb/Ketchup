@@ -48,6 +48,10 @@ pub const ACCUMULATED_ROUNDING: f64 = 1.0e-8;
 /// Absolute (mm, mm², mm³) for magnitudes up to 1; scale it by larger magnitudes.
 pub const APPROXIMATION: f64 = 1.0e-6;
 
+/// Share by which the volume a part's display mesh encloses may differ from the volume
+/// the exact kernel measures: the facets of a curved wall cut across its chords.
+pub const TESSELLATED_VOLUME_SHARE: f64 = 0.02;
+
 /// Draft analysis calls a face vertical when its draft angle is at most this, in degrees;
 /// the same bound decides that a cylinder or cone axis runs along the pull. Exact face
 /// normals carry rounding near 1e-12 rad, while the smallest modelled draft is 0.1 degree.
@@ -143,6 +147,15 @@ pub const CONTROL_POINT_MATCH_SHARE: f64 = 0.25;
 /// Distance within which a point load stands on a support of a continuous span, in mm:
 /// it then goes straight into that support instead of loading the span.
 pub const LOAD_AT_SUPPORT_MM: f64 = 0.5;
+
+/// Refine a member's deflection interval when the quadratic curvature fit misses a probe
+/// by more than this share of the peak absolute curvature at the Gauss points.
+pub const CURVATURE_FIT_SHARE: f64 = 1.0e-8;
+
+/// Share by which values a supplier's catalogue prints rounded may disagree with each
+/// other: a spring's maximum force against its rate times its deflection, each of the
+/// three printed to two or three digits.
+pub const CATALOGUE_ROUNDING_SHARE: f64 = 0.01;
 
 /// Share of a sideways force running along a part on a path to the ground (the cosine
 /// between them) at or below which the part carries none of it along its axis and

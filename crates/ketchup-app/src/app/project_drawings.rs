@@ -1078,7 +1078,7 @@ pub(crate) fn project_drawings_targets(
 }
 
 /// The files beside `path` named as [`set_file_paths`] names a set's sheets.
-fn numbered_sheet_files(path: &Path, format: SetFileFormat) -> Vec<PathBuf> {
+pub(crate) fn numbered_sheet_files(path: &Path, format: SetFileFormat) -> Vec<PathBuf> {
     let stem = path
         .file_stem()
         .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
@@ -1509,7 +1509,10 @@ impl KetchupApp {
     /// where the user left them empty; unreadable stored settings show as the
     /// defaults (the export refuses them, see `project_drawings`).
     pub(crate) fn sheet_settings(&self) -> SheetSettings {
-        let mut settings = self.stored_sheet_settings().unwrap_or_default();
+        self.with_title_defaults(self.stored_sheet_settings().unwrap_or_default())
+    }
+
+    fn with_title_defaults(&self, mut settings: SheetSettings) -> SheetSettings {
         for (field, value) in self.title_defaults(settings.language) {
             let entry = settings.title_block.entry(field).or_default();
             if entry.trim().is_empty() {
@@ -1522,16 +1525,18 @@ impl KetchupApp {
     /// The language the sheets are written in: the stored one, else the
     /// window's.
     pub(crate) fn sheet_language(&self) -> SheetLanguage {
-        self.sheet_settings()
-            .language
-            .unwrap_or(match self.ui_language() {
-                Some(crate::language::UiLanguage::Slovak) => SheetLanguage::Slovak,
-                Some(crate::language::UiLanguage::English)
-                | Some(crate::language::UiLanguage::Hungarian)
-                | Some(crate::language::UiLanguage::Romanian)
-                | Some(crate::language::UiLanguage::German)
-                | None => SheetLanguage::English,
-            })
+        self.sheet_language_for(&self.sheet_settings())
+    }
+
+    pub(crate) fn sheet_language_for(&self, settings: &SheetSettings) -> SheetLanguage {
+        settings.language.unwrap_or(match self.ui_language() {
+            Some(crate::language::UiLanguage::Slovak) => SheetLanguage::Slovak,
+            Some(crate::language::UiLanguage::English)
+            | Some(crate::language::UiLanguage::Hungarian)
+            | Some(crate::language::UiLanguage::Romanian)
+            | Some(crate::language::UiLanguage::German)
+            | None => SheetLanguage::English,
+        })
     }
 
     /// The title block layout of the sheets: the one the document keeps, else
@@ -1571,7 +1576,7 @@ impl KetchupApp {
     /// only show their default are left out, so the default is filled in
     /// when a sheet is drawn and never frozen in the document (review
     /// 2026-10-18 UI-12).
-    fn without_title_defaults(&self, settings: SheetSettings) -> SheetSettings {
+    pub(crate) fn without_title_defaults(&self, settings: SheetSettings) -> SheetSettings {
         let defaults = self.title_defaults(settings.language);
         Self::without_these_defaults(settings, &defaults)
     }
@@ -2011,17 +2016,26 @@ impl KetchupApp {
         &self,
         request: SheetRequest,
     ) -> Result<ProjectDrawingsJob, ProjectDrawingsError> {
-        self.stored_sheet_settings()
+        let settings = self
+            .stored_sheet_settings()
             .map_err(ProjectDrawingsError::SettingsUnreadable)?;
+        self.project_drawings_job_with_settings(request, settings)
+    }
+
+    pub(crate) fn project_drawings_job_with_settings(
+        &self,
+        request: SheetRequest,
+        settings: SheetSettings,
+    ) -> Result<ProjectDrawingsJob, ProjectDrawingsError> {
         let snapshot = self.document.current();
         let evaluated = self.drawing_program()?;
         let hatches = Self::drawing_hatches(evaluated.as_deref())?;
         let solids = self.visible_job_solids(&snapshot, &hatches)?;
-        let settings = self.sheet_settings();
+        let settings = self.with_title_defaults(settings);
         // Asked for by this export or kept in the document from the window.
         let register = request.register || settings.drawing_register;
         let catalog = self.sheet_catalog(settings.language);
-        let language = settings.language.unwrap_or_else(|| self.sheet_language());
+        let language = self.sheet_language_for(&settings);
         let hatch_labels = hatches
             .hatch_names()
             .map(|name| {
@@ -2132,11 +2146,9 @@ impl KetchupApp {
                 format: settings.format,
                 coarsest_scale: Some(settings.coarsest_scale()),
                 title_labels: Self::title_labels(&catalog),
-                title_template: Some(settings.title_template(self.sheet_language()).map_err(
-                    |error| {
-                        ProjectDrawingsError::Drawing(ProjectDrawingError::TitleTemplate(error))
-                    },
-                )?),
+                title_template: Some(settings.title_template(language).map_err(|error| {
+                    ProjectDrawingsError::Drawing(ProjectDrawingError::TitleTemplate(error))
+                })?),
                 title_free_values: settings.free_fields,
                 title_block: settings.title_block,
                 plan_only: request.plan_only,

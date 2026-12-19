@@ -35,6 +35,9 @@ pub(crate) struct Gesture {
     pub(crate) underlay_draw_declined: bool,
     /// The drawing and its line the Offset line tool picked, until the side is clicked.
     pub(crate) underlay_offset: Option<(ketchup_model::underlay::UnderlayId, u32)>,
+    pub(crate) trim_cutting: bool,
+    pub(crate) trim_boundaries:
+        std::collections::BTreeSet<(ketchup_model::underlay::UnderlayId, u32)>,
     /// The first point, in document XY, of the line Mirror flips objects picked in a
     /// drawing across.
     pub(crate) underlay_mirror_from: Option<[f64; 2]>,

@@ -98,6 +98,85 @@ fn a_dowelled_shelf_hangs_on_its_sides_and_side_contact_alone_carries_nothing() 
     assert_eq!(unsupported(&loose), ["shelf"], "{loose:#}");
 }
 
+// Load path of the original desk, including the upper apron, not a bare pair of legs.
+const PANEL_FRAME: &str = "floor(0)\n\
+    t=board('top',(2200,970,29),at=(0,0,731))\n\
+    l=board('left',(29,810,731),at=(61,80,0))\n\
+    r=board('right',(29,810,731),at=(2110,80,0))\n\
+    a=board('apron',(2020,29,170),at=(90,780,561))\n\
+    joint(l,t,kind='dowel',name='lt')\njoint(r,t,kind='dowel',name='rt')\n\
+    joint(l,a,kind='dowel',name='la')\njoint(r,a,kind='dowel',name='ra')\n\
+    joint(t,a,kind='dowel',name='ta')\n";
+
+#[test]
+fn lateral_sway_under_reversed_edge_load_needs_a_connected_load_path() {
+    let _turn = crate::integration_support::file_turn();
+    let mut session = DocumentSession::default();
+    let mut inspect = |extra: &str| {
+        apply(&mut session, &format!("{PANEL_FRAME}{extra}"));
+        let report = session.validators(&AssistantValidationSelection::only(&["lateral_sway"]));
+        assert_eq!(report["lateral_sway"]["complete"], false, "{report}");
+        report["lateral_sway"].clone()
+    };
+    let original = inspect("");
+    assert_eq!(
+        original["issues"][0]["code"], "physics.lateral_sway_exceeded",
+        "{original}"
+    );
+    let lower = "b=board('rail',(2020,29,170),at=(90,780,100))\n";
+    let left = format!("{lower}joint(l,b,kind='screw',name='lb')\n");
+    let both = format!("{left}joint(r,b,kind='screw',name='rb')\n");
+    for loose in [lower, &left] {
+        assert_eq!(inspect(loose)["evaluations"], original["evaluations"]);
+    }
+    let braced = inspect(&both);
+    assert_ne!(braced["state"], "passed");
+    // Independent integration from the pin at the floor with zero end moment at the top.
+    for (result, reference) in [(&original, 2.8244259871), (&braced, 1.4201673227)] {
+        let d = result["evaluations"][1]["displacement_mm"]
+            .as_f64()
+            .unwrap();
+        assert!((d - reference).abs() < 1e-8, "{result}");
+    }
+    for result in [&original, &braced] {
+        let v = &result["evaluations"];
+        assert_eq!(v[0]["force_n"], -30.0);
+        assert_eq!(v[1]["force_n"], 30.0);
+        let d = v[1]["displacement_mm"].as_f64().unwrap();
+        assert!(d > 0.0 && (d + v[0]["displacement_mm"].as_f64().unwrap()).abs() < 1e-9);
+        assert!((d * v[1]["stiffness_n_per_mm"].as_f64().unwrap() - 30.0).abs() < 1e-9);
+    }
+    assert!(
+        braced["evaluations"][1]["displacement_mm"]
+            .as_f64()
+            .unwrap()
+            < original["evaluations"][1]["displacement_mm"]
+                .as_f64()
+                .unwrap()
+    );
+}
+
+#[test]
+fn lateral_sway_never_infers_a_fastening_from_contact_or_an_absent_floor() {
+    let _turn = crate::integration_support::file_turn();
+    let mut session = DocumentSession::default();
+    let selection = AssistantValidationSelection::only(&["lateral_sway"]);
+    apply(
+        &mut session,
+        &PANEL_FRAME.replace("kind='dowel'", "kind='rests'"),
+    );
+    let report = session.validators(&selection);
+    assert_eq!(
+        report["issues"][0]["code"],
+        "physics.lateral_sway_unverified"
+    );
+    assert_eq!(report["state"], "not_evaluated");
+    apply(&mut session, &PANEL_FRAME.replace("floor(0)", "floor(-50)"));
+    let report = session.validators(&selection);
+    assert_eq!(report["lateral_sway"]["evaluations"], serde_json::json!([]));
+    assert_eq!(report["state"], "not_evaluated");
+}
+
 /// GRAV-1: only a joint of a kind the catalogue knows to fasten carries a part;
 /// a joint that rests, or of a kind it does not know, carries nothing, though
 /// group connectivity still checks that its parts meet. R1202ac §4: a runner

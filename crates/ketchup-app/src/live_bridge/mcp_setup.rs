@@ -91,6 +91,11 @@ pub enum Registration {
     /// It starts another program: another Kečup, a development build, or one
     /// that no longer exists.
     Elsewhere { command: String, exists: bool },
+    /// A drive or folder did not answer. Only the displayed entry may be replaced.
+    Unknown {
+        command: String,
+        project: Option<String>,
+    },
     /// Its `ketchup` entry starts no program: it is turned off or a network
     /// server (`entry` is its command or URL). Connect turns it on (review
     /// 2026-11-04 r19 P3: it showed as set up).
@@ -287,10 +292,7 @@ impl Environment {
     /// which wins over the user's there (review 2026-11-04 SEC-142). A missing
     /// or empty file has none; one that cannot be read or is not its format is
     /// the error that says why (review 2026-11-04 P3: it showed as not set up).
-    fn registered_commands(
-        harness: Harness,
-        file: &Path,
-    ) -> std::io::Result<(Option<Started>, Vec<Started>)> {
+    fn registered_commands(harness: Harness, file: &Path) -> std::io::Result<RegisteredCommands> {
         let text = match std::fs::read_to_string(file) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             read => read?,
@@ -315,8 +317,10 @@ impl Environment {
                     .as_object()
                     .filter(|_| harness == Harness::ClaudeCode)
                     .into_iter()
-                    .flat_map(|projects| projects.values())
-                    .filter_map(|project| command(&project["mcpServers"]))
+                    .flatten()
+                    .filter_map(|(folder, project)| {
+                        Some((folder.clone(), command(&project["mcpServers"])?))
+                    })
                     .collect();
                 Ok((command(&config["mcpServers"]), projects))
             }
@@ -349,13 +353,23 @@ impl Environment {
         // (review 2026-11-06 SEC-180).
         let elsewhere = user
             .iter()
-            .chain(&projects)
-            .filter_map(|started| match started {
+            .map(|entry| (None, entry))
+            .chain(projects.iter().map(|(folder, entry)| (Some(folder), entry)))
+            .filter_map(|(project, started)| match started {
                 Started::Off(entry) => Some(Registration::Off {
                     entry: entry.clone(),
                 }),
                 Started::Program(command) => match self.program_of(command) {
                     Some(Some(program)) if same_program(&program, executable) => None,
+                    None if Path::new(command).is_absolute()
+                        || command.starts_with("~/")
+                        || command.starts_with("~\\") =>
+                    {
+                        Some(Registration::Unknown {
+                            command: command.clone(),
+                            project: project.cloned(),
+                        })
+                    }
                     program => Some(Registration::Elsewhere {
                         // One Kečup cannot find as the client does counts as there.
                         exists: program.is_none_or(|program| program.is_some()),
@@ -363,7 +377,11 @@ impl Environment {
                     }),
                 },
             })
-            .min_by_key(|found| !matches!(found, Registration::Elsewhere { exists: true, .. }));
+            .min_by_key(|found| match found {
+                Registration::Unknown { .. } => 0,
+                Registration::Elsewhere { exists: true, .. } => 1,
+                _ => 2,
+            });
         match (elsewhere, user.is_some()) {
             (Some(registration), _) => registration,
             (None, true) => Registration::ThisKetchup,
@@ -502,6 +520,7 @@ impl Environment {
                     Registration::NotSetUp => true,
                     Registration::ThisKetchup
                     | Registration::Elsewhere { .. }
+                    | Registration::Unknown { .. }
                     | Registration::Off { .. } => false,
                     _ => return found,
                 };
@@ -521,12 +540,27 @@ impl Environment {
         self.written(harness, file, executable, Write::Connect)
     }
 
+    pub(crate) fn set_up_row(&self, row: HarnessRow, executable: &Path) -> HarnessRow {
+        let Registration::Unknown { command, project } = &row.registration else {
+            return self.set_up_in(row.harness, row.file, executable);
+        };
+        self.written(
+            row.harness,
+            row.file,
+            executable,
+            Write::Resolve {
+                command,
+                project: project.as_deref(),
+            },
+        )
+    }
+
     fn written(
         &self,
         harness: Harness,
         file: Option<PathBuf>,
         executable: &Path,
-        how: Write,
+        how: Write<'_>,
     ) -> HarnessRow {
         let setup_error = self
             .write(harness, file.as_deref(), executable, how)
@@ -549,7 +583,7 @@ impl Environment {
         harness: Harness,
         file: Option<&Path>,
         executable: &Path,
-        how: Write,
+        how: Write<'_>,
     ) -> Result<(), WriteError> {
         let file = file.ok_or(WriteError::NoConfigurationFolder)?.to_owned();
         let failed = |error| WriteError::File {
@@ -558,21 +592,32 @@ impl Environment {
         };
         let text = read_or_empty(&file).map_err(failed)?;
         let executable = executable.to_string_lossy();
-        let installer_set_up = match how {
-            Write::Connect => None,
-            Write::Installer { set_up } => Some(set_up),
+        let check_choice = |actual: Option<&str>| {
+            if let Write::Resolve { command, .. } = how
+                && (actual != Some(command) || self.program_of(command).is_some())
+            {
+                return Err(failed(invalid_data(
+                    "the command or its availability changed; check the client again",
+                )));
+            }
+            Ok(())
         };
         let text = match harness {
             Harness::Codex => {
-                if installer_set_up == Some(false) {
+                if matches!(
+                    how,
+                    Write::Installer { set_up: false } | Write::Resolve { .. }
+                ) {
                     let off =
                         codex_server_off(&text).map_err(|error| failed(invalid_data(error)))?;
-                    let command =
-                        codex_command(&text).map_err(|error| failed(invalid_data(error)))?;
-                    let gone = off.is_none()
-                        && command
-                            .is_some_and(|command| matches!(self.program_of(&command), Some(None)));
-                    if !gone {
+                    let command = codex_command(&text)
+                        .map_err(|error| failed(invalid_data(error)))?
+                        .filter(|_| off.is_none());
+                    check_choice(command.as_deref())?;
+                    if matches!(how, Write::Installer { .. })
+                        && !command
+                            .is_some_and(|command| matches!(self.program_of(&command), Some(None)))
+                    {
                         return Ok(());
                     }
                 }
@@ -585,20 +630,39 @@ impl Environment {
                     serde_json::from_str(&text).map_err(|error| failed(invalid_data(error)))?
                 };
                 let gone = |server: &serde_json::Value| self.gone(harness, server);
-                let user = installer_set_up.is_none_or(|set_up| {
-                    set_up || config["mcpServers"].get(SERVER).is_some_and(gone)
-                });
-                let a_project_gone = config["projects"].as_object().is_some_and(|projects| {
-                    projects
-                        .values()
-                        .any(|project| project["mcpServers"].get(SERVER).is_some_and(gone))
-                });
-                if !user && !a_project_gone {
+                let user = match how {
+                    Write::Connect => true,
+                    Write::Installer { set_up } => {
+                        set_up || config["mcpServers"].get(SERVER).is_some_and(gone)
+                    }
+                    Write::Resolve { project, .. } => {
+                        let scope = project.map_or(&config, |folder| &config["projects"][folder]);
+                        let entry = started(harness, &scope["mcpServers"][SERVER]);
+                        check_choice(match &entry {
+                            Some(Started::Program(command)) => Some(command),
+                            _ => None,
+                        })?;
+                        project.is_none()
+                    }
+                };
+                let selected = |folder: &str, server: &serde_json::Value| match how {
+                    Write::Resolve { project, .. } => project == Some(folder),
+                    _ => gone(server),
+                };
+                if !user
+                    && !config["projects"].as_object().is_some_and(|projects| {
+                        projects.iter().any(|(folder, project)| {
+                            project["mcpServers"]
+                                .get(SERVER)
+                                .is_some_and(|server| selected(folder, server))
+                        })
+                    })
+                {
                     return Ok(());
                 }
                 let rewrite = Rewrite {
                     user,
-                    project: &gone,
+                    project: &selected,
                 };
                 with_json_server(&text, &executable, harness == Harness::ClaudeCode, &rewrite)
                     .map_err(failed)?
@@ -612,9 +676,15 @@ impl Environment {
 /// installer, which only sets up a client without one (`set_up`) and
 /// replaces entries that are gone.
 #[derive(Clone, Copy)]
-enum Write {
+enum Write<'a> {
     Connect,
-    Installer { set_up: bool },
+    Resolve {
+        command: &'a str,
+        project: Option<&'a str>,
+    },
+    Installer {
+        set_up: bool,
+    },
 }
 
 /// Why Connect did not write a client's configuration.
@@ -698,6 +768,8 @@ enum Started {
     /// Nothing: turned off or a network server; its command or URL.
     Off(String),
 }
+
+type RegisteredCommands = (Option<Started>, Vec<(String, Started)>);
 
 /// The endings a shell tries after `name`: on Windows those of PATHEXT when
 /// it has none of its own, else only `name` as written.
@@ -838,6 +910,12 @@ fn describe(row: &HarnessRow, executable: &Path) -> String {
             command,
             exists: false,
         } => format!("starts a program that does not exist: {command}"),
+        Registration::Unknown { command, project } => {
+            let scope = project
+                .as_ref()
+                .map_or_else(String::new, |folder| format!(" for project {folder}"));
+            format!("could not verify {command}{scope}; entry kept. Review it in Connect AI.")
+        }
         Registration::Off { entry } => {
             format!("its ketchup entry is turned off or a network server: {entry}")
         }

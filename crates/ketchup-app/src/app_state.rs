@@ -159,6 +159,7 @@ pub(crate) struct CameraState {
     pub(crate) pan: Vec2,
     pub(crate) previous_view: Option<CameraViewState>,
     pub(crate) drag_active: bool,
+    pub(crate) orbit_anchor: Option<(Vec3, Pos2)>,
     pub(crate) wheel_active: bool,
     pub(crate) viewport_rect: Option<Rect>,
     /// Zoom Fit was requested before the viewport was laid out or had anything
@@ -235,6 +236,7 @@ pub(crate) struct WindowSettings {
     pub(crate) ortho: bool,
     /// The lines of drawings are as wide as their real weights (bod 6), else whole pixels.
     pub(crate) lineweights: bool,
+    pub(crate) thin_black_edges: bool,
     /// The style new dimensions are drawn in (bod 9).
     pub(crate) dimension: crate::app::dimension_style::DimensionSettings,
     /// How every field of the window reads a decimal number: the system's
@@ -316,13 +318,21 @@ pub(crate) struct ClassificationInputs {
     pub(crate) selected_dimension: Option<ClassificationDimensionId>,
 }
 
-/// What a copy or cut puts on the system clipboard. Ctrl+V pastes the parts
-/// only while the system clipboard still holds it: text copied elsewhere since
-/// then is not a request to paste old parts.
+#[cfg(test)]
 pub(crate) const SYSTEM_CLIPBOARD_TEXT: &str = "Ketchup object selection";
 
-/// Copied and cut occurrences waiting for Paste.
+pub(crate) struct DrawingClipboard {
+    pub(crate) underlay: ketchup_model::underlay::UnderlayId,
+    pub(crate) objects: Vec<u32>,
+}
+
+/// The platform text is a frozen selection, never an id into another window.
+#[derive(Default)]
 pub(crate) struct Clipboard {
+    pub(crate) text: String,
+    pub(crate) pending: Option<crate::app::clipboard::Placement>,
+    pub(crate) local_revision: Option<u64>,
+    pub(crate) drawing: Option<DrawingClipboard>,
     pub(crate) occurrences: Vec<OccurrenceId>,
     pub(crate) cut_occurrences: Vec<CutClipboardOccurrence>,
     /// A copy or cut not yet written to the system clipboard.
@@ -555,10 +565,11 @@ pub(crate) struct RenderState {
 /// An underlay's blob by its SHA-256 and the layer count it is decoded with.
 pub(crate) type DecodedBlobKey = ([u8; 32], usize);
 
-/// The placements of a preview: the instances moved, and those copied to a place.
+/// Per-instance changes to the viewport only: moved, copied and highlighted.
 pub(crate) type Placements = (
     BTreeMap<InstancePath, Transform>,
     BTreeMap<InstancePath, Transform>,
+    BTreeSet<InstancePath>,
 );
 
 pub(crate) type MovedPlan = (
@@ -577,7 +588,7 @@ impl RenderState {
         plan: &Arc<InstancedRenderPlan>,
         placements: Placements,
     ) -> Arc<InstancedRenderPlan> {
-        if placements.0.is_empty() && placements.1.is_empty() {
+        if placements.0.is_empty() && placements.1.is_empty() && placements.2.is_empty() {
             return Arc::clone(plan);
         }
         if let Some((base, placed, moved)) = &self.moved_plan
@@ -586,7 +597,8 @@ impl RenderState {
         {
             return Arc::clone(moved);
         }
-        let moved = Arc::new(plan.with_transform_overrides(&placements.0, &placements.1));
+        let moved =
+            Arc::new(plan.with_transform_overrides(&placements.0, &placements.1, &placements.2));
         self.moved_plan = Some((Arc::clone(plan), placements, Arc::clone(&moved)));
         moved
     }

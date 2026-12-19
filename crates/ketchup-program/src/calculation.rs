@@ -8,9 +8,9 @@
 //! sideways; then the joints. It prints what the report computed and nothing
 //! more: a member left not verified says so with why, and the page leaves the
 //! lines for the engineer who signs it.
-use crate::loads::{Brace, LOAD_KINDS, Loads, MemberLoad};
+use crate::loads::{Brace, LOAD_KINDS, Loads, MAINTENANCE_LOAD, MemberLoad};
 use crate::member_check::{Check, MemberCheck};
-use crate::site::Site;
+use crate::site::{Site, SnowRule, snow_rule};
 use crate::{Report, Severity, Statics};
 
 /// The language of the calculation.
@@ -45,6 +45,21 @@ impl Language {
         }
     }
 }
+
+const MONTH_NAMES: [(&str, &str); 12] = [
+    ("január", "leden"),
+    ("február", "únor"),
+    ("marec", "březen"),
+    ("apríl", "duben"),
+    ("máj", "květen"),
+    ("jún", "červen"),
+    ("júl", "červenec"),
+    ("august", "srpen"),
+    ("september", "září"),
+    ("október", "říjen"),
+    ("november", "listopad"),
+    ("december", "prosinec"),
+];
 
 /// The name of each load kind of [`LOAD_KINDS`], in its order.
 const KIND_NAMES: [[&str; 2]; 4] = [
@@ -142,6 +157,25 @@ fn place(check: &Check, language: Language) -> String {
 
 /// A combination label ("1.35 permanent + 1.5 snow") with the load kinds named.
 fn combination(label: &str, language: Language) -> String {
+    match label {
+        "characteristic sum" => language.says(
+            "charakteristický súčet zaťažení",
+            "charakteristický součet zatížení",
+        ),
+        "pull, characteristic: permanent + variable where it lifts" => language.says(
+            "charakteristický ťah: celé stále zaťaženie + premenné zaťaženie len tam, kde spôsobuje nadvihnutie",
+            "charakteristický tah: celé stálé zatížení + proměnné zatížení jen tam, kde způsobuje nadzvednutí",
+        ),
+        "pull, EQU: 0.9 permanent holding, 1.1 permanent and 1.5 variable lifting" => language.says(
+            "ťah EQU: 0,9 · stabilizujúce stále zaťaženie, 1,1 · nadvihujúce stále zaťaženie a 1,5 · nadvihujúce premenné zaťaženie",
+            "tah EQU: 0,9 · stabilizující stálé zatížení, 1,1 · nadzvedávající stálé zatížení a 1,5 · nadzvedávající proměnné zatížení",
+        ),
+        _ => return load_terms(label, language),
+    }
+    .to_owned()
+}
+
+fn load_terms(label: &str, language: Language) -> String {
     let terms: Vec<String> = label
         .split(" + ")
         .map(|term| match term.split_once(' ') {
@@ -171,6 +205,19 @@ fn decimal_commas(text: &str) -> String {
 
 fn number(value: f64, decimals: usize) -> String {
     decimal_commas(&format!("{value:.decimals$}"))
+}
+
+// Only an empty stock may read as zero alongside the drying verdict.
+fn moisture_mg_m2(value: f64) -> String {
+    if value == 0.0 {
+        number(0.0, 2)
+    } else if value.abs() < 0.001 {
+        decimal_commas(&format!("{value:.2e}"))
+    } else if value.abs() < 0.005 {
+        number(value, 3)
+    } else {
+        number(value, 2)
+    }
 }
 
 /// To the newton (R1124og-PG-907): at two decimals a brace holding 259 N read
@@ -359,9 +406,553 @@ fn verdict(out: &mut String, report: &Report, l: Language) {
     };
     out.push_str(&format!(
         "<p class=\"verdict\">{}: <b>{word}</b> ({} {code}) — {why}</p>\n",
-        l.says("Celkový výsledok", "Celkový výsledek"),
+        if code == 0 && !report.thermal.is_empty() {
+            "Statika"
+        } else {
+            l.says("Celkový výsledok", "Celkový výsledek")
+        },
         l.says("návratový kód", "návratový kód"),
     ));
+    if report.thermal.is_empty() {
+        return;
+    }
+    for check in &report.thermal.buildups {
+        let needs_winter_gradient = check
+            .missing
+            .iter()
+            .any(|reason| reason == crate::thermal::WINTER_GRADIENT);
+        let winter = if needs_winter_gradient && !check.condenses_in.is_empty() {
+            l.says(
+                "neoverené (θi ≤ θe); pri zadaných podmienkach zistená kondenzácia",
+                "neověřeno (θi ≤ θe); při zadaných podmínkách zjištěna kondenzace",
+            )
+        } else if needs_winter_gradient {
+            l.says("neoverené (θi ≤ θe)", "neověřeno (θi ≤ θe)")
+        } else if !check.condenses_in.is_empty() {
+            l.says("zistená kondenzácia", "zjištěna kondenzace")
+        } else if check.condensation == "pass" {
+            l.says(
+                "bez kondenzácie v návrhovom stave",
+                "bez kondenzace v návrhovém stavu",
+            )
+        } else {
+            status("not_verified", l)
+        };
+        let annual = match &check.annual_balance {
+            crate::thermal::AnnualBalance::Calculated {
+                after_layer,
+                months,
+            } => {
+                let residual = months[11].stored_mg_m2;
+                let state = if residual == 0.0 {
+                    "vyschlo"
+                } else {
+                    "nevyschlo"
+                };
+                format!(
+                    "{} {after_layer} {state} ({} {}–{}, {} {} mg/m²)",
+                    l.says("rozhranie za vrstvou č.", "rozhraní za vrstvou č."),
+                    l.says("mesiace", "měsíce"),
+                    months[0].month,
+                    months[11].month,
+                    l.says("zostatok", "zůstatek"),
+                    moisture_mg_m2(residual),
+                )
+            }
+            crate::thermal::AnnualBalance::NotVerified { reason } => {
+                use crate::thermal::BalanceSkip;
+                let scope = if *reason == BalanceSkip::NoCondensingInterface {
+                    l.says(
+                        ". Mesačný výpočet kontroluje iba rozhrania medzi vrstvami, nie vnútro vrstiev",
+                        ". Měsíční výpočet kontroluje pouze rozhraní mezi vrstvami, nikoli vnitřek vrstev",
+                    )
+                } else {
+                    ""
+                };
+                let reason = match reason {
+                    BalanceSkip::MissingClimate => l.says(
+                        "chýbajú mesačné klimatické údaje",
+                        "chybí měsíční klimatické údaje",
+                    ),
+                    BalanceSkip::NoCondensingInterface => l.says(
+                        "nezistilo sa kondenzačné rozhranie",
+                        "nebylo zjištěno kondenzační rozhraní",
+                    ),
+                    BalanceSkip::MultipleInterfaces => l.says(
+                        "viac možných kondenzačných rozhraní",
+                        "více možných kondenzačních rozhraní",
+                    ),
+                    BalanceSkip::NoDryInterval => {
+                        l.says("chýba mesiac bez kondenzácie", "chybí měsíc bez kondenzace")
+                    }
+                    BalanceSkip::Unsupported => l.says(
+                        "neúplná alebo nepodporovaná skladba",
+                        "neúplná nebo nepodporovaná skladba",
+                    ),
+                };
+                format!("{} ({reason}){scope}", status("not_verified", l))
+            }
+        };
+        let requirement = check.requirement.as_deref();
+        let (symbol, value, unit) = check.heat_transfer_measurement();
+        let mut measured = value.map_or_else(
+            || format!("{symbol}: {}", l.says("nevypočítané", "nevypočteno")),
+            |v| format!("{symbol} = {} {unit}", number(v, 3)),
+        );
+        if check
+            .missing
+            .iter()
+            .any(|reason| reason.starts_with(crate::thermal::U_BOUNDS_EXCEEDED))
+        {
+            measured.push_str(l.says(
+                " (chyba odhadu presahuje 20 % podľa EN ISO 6946 6.7.2.5; potrebný je numerický výpočet (EN ISO 10211))",
+                " (chyba odhadu přesahuje 20 % podle EN ISO 6946 6.7.2.5; je nutný numerický výpočet (EN ISO 10211))",
+            ));
+        }
+        let limit = match requirement {
+            Some(text) => decimal_commas(text)
+                .replace("<=", "≤")
+                .replace(">=", "≥")
+                .replace(" table ", " tab. "),
+            None => check
+                .missing
+                .iter()
+                .find_map(|reason| {
+                    if reason == crate::thermal::CZ_U_MISSING_TEMPERATURE {
+                        Some(l.says(
+                            "ČSN U_N,20 (chýba θi; platí pre 18–22 °C)",
+                            "ČSN U_N,20 (chybí θi; platí pro 18–22 °C)",
+                        ))
+                    } else if reason.starts_with(crate::thermal::CZ_U_OUTSIDE_RANGE) {
+                        Some(l.says(
+                            "ČSN U_N,20 (θi mimo rozsahu 18–22 °C)",
+                            "ČSN U_N,20 (θi mimo rozsah 18–22 °C)",
+                        ))
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(l.says("chýba", "chybí"))
+                .to_owned(),
+        };
+        let (factor, critical) = check.surface_factors();
+        let surface = match (check.theta_si_c, factor) {
+            (Some(theta), Some(f)) => {
+                let comparison = match (check.surface.as_str(), critical) {
+                    (_, None) if needs_winter_gradient => format!(
+                        "; f_Rsi,cr: — ({})",
+                        l.says(
+                            "zimná kontrola vyžaduje θi &gt; θe",
+                            "zimní kontrola vyžaduje θi &gt; θe"
+                        )
+                    ),
+                    ("pass", Some(cr)) => format!(" ≥ f_Rsi,cr = {}", number(cr, 3)),
+                    ("fail", Some(cr)) => format!(" &lt; f_Rsi,cr = {}", number(cr, 3)),
+                    _ => "; f_Rsi,cr: —".to_owned(),
+                };
+                format!(
+                    "θsi = {} °C; f_Rsi = {}{comparison}",
+                    number(theta, 2),
+                    number(f, 3)
+                )
+            }
+            _ => l.says("nevypočítané", "nevypočteno").to_owned(),
+        };
+        let ground_note = if check.element == "floor_on_ground" {
+            l.says(
+                " Program nemodeluje teplotu zeminy potrebnú na overenie povrchu a kondenzácie. Vonkajšia teplota θe ju nenahrádza.",
+                " Program nemodeluje teplotu zeminy potřebnou k ověření povrchu a kondenzace. Venkovní teplota θe ji nenahrazuje.",
+            )
+        } else {
+            ""
+        };
+        out.push_str(&format!(
+            "<p><b>{}</b> — {}: {measured}; {}: {} — {}. {}: {surface} — {}. {}: {winter}.{ground_note} {}: {annual}.</p>\n",
+            escape(&check.name),
+            l.says("Prechod tepla", "Prostup tepla"),
+            l.says("požiadavka", "požadavek"),
+            escape(&limit),
+            status(&check.transmittance, l),
+            l.says("Vnútorný povrch", "Vnitřní povrch"),
+            status(&check.surface, l),
+            l.says("Zimný Glaser", "Zimní Glaser"),
+            l.says("Ročná bilancia vlhkosti", "Roční bilance vlhkosti"),
+        ));
+        if let crate::thermal::AnnualBalance::Calculated { months, .. } = &check.annual_balance {
+            out.push_str(&format!(
+                "<table>\n<thead><tr><th>{}</th><th>{} (mg/m²)</th><th>Zásoba (mg/m²)</th></tr></thead>\n<tbody>\n",
+                l.says("Mesiac", "Měsíc"),
+                l.says("Zmena", "Změna"),
+            ));
+            for row in months.iter() {
+                let (sk, cz) = MONTH_NAMES[usize::from(row.month - 1)];
+                let plus = if row.change_mg_m2 > 0.0 { "+" } else { "" };
+                out.push_str(&format!(
+                    "<tr><td>{}</td><td class=\"n\">{plus}{}</td><td class=\"n\">{}</td></tr>\n",
+                    l.says(sk, cz),
+                    moisture_mg_m2(row.change_mg_m2),
+                    moisture_mg_m2(row.stored_mg_m2),
+                ));
+            }
+            out.push_str("</tbody>\n</table>\n");
+        }
+        if let Some(months) = check.indicative_cycle.as_deref() {
+            indicative_table(out, months, l);
+        }
+    }
+    out.push_str(&format!(
+        "<p>{}</p>\n",
+        l.says(
+            "Úplné splnenie STN/ČSN 73 0540-2: neoverené.",
+            "Úplné splnění STN/ČSN 73 0540-2: neověřeno."
+        )
+    ));
+}
+
+fn indicative_table(out: &mut String, months: &[crate::thermal::MonthFlow; 12], l: Language) {
+    let layers: std::collections::BTreeSet<_> = months
+        .iter()
+        .flat_map(|m| m.deposits.iter().map(|d| d.after_layer))
+        .collect();
+    out.push_str(&format!(
+        "<section>\n<h3>{}</h3>\n<table>\n<thead><tr><th>{}</th>",
+        l.says(
+            "Zásoba kondenzátu na konci mesiaca: orientačný výpočet – nie normové overenie",
+            "Zásoba kondenzátu na konci měsíce: orientační výpočet – nikoli normové ověření",
+        ),
+        l.says("Mesiac", "Měsíc"),
+    ));
+    for layer in &layers {
+        out.push_str(&format!("<th>Za vrstvou č. {layer} (g/m²)</th>"));
+    }
+    out.push_str(&format!(
+        "<th>{} (g/m²)</th></tr></thead>\n<tbody>\n",
+        l.says("Spolu", "Celkem"),
+    ));
+    let stock = |value: f64| {
+        if value > 0.0 && value < 0.00001 {
+            decimal_commas(&format!("{value:.2e}"))
+        } else {
+            number(value, 5)
+        }
+    };
+    for row in months {
+        let (sk, cz) = MONTH_NAMES[usize::from(row.month - 1)];
+        out.push_str(&format!("<tr><td>{}</td>", l.says(sk, cz)));
+        for &layer in &layers {
+            let value = row
+                .deposits
+                .iter()
+                .find(|d| d.after_layer == layer)
+                .map_or(0.0, |d| d.g_m2);
+            out.push_str(&format!("<td class=\"n\">{}</td>", stock(value)));
+        }
+        let total = row.deposits.iter().fold(0.0, |sum, d| sum + d.g_m2);
+        out.push_str(&format!("<td class=\"n\">{}</td></tr>\n", stock(total)));
+    }
+    out.push_str("</tbody>\n</table>\n</section>\n");
+}
+
+// The checks use Rust's debug formatting for materials, but not for part names.
+fn material_name(s: &str) -> String {
+    s.replace("\\\"", "\"").replace("\\\\", "\\")
+}
+
+fn missing_load(reason: &str, l: Language) -> Option<String> {
+    if let Some(material) = reason
+        .strip_prefix("the weight of material \"")
+        .and_then(|s| s.strip_suffix("\" is not known"))
+    {
+        let name = material_name(material);
+        return Some(match l {
+            Language::Slovak => format!("Vlastná tiaž: hmotnosť materiálu „{name}“ nie je známa"),
+            Language::Czech => format!("Vlastní tíha: hmotnost materiálu „{name}“ není známa"),
+        });
+    }
+    if let Some(names) = reason.strip_prefix(
+        "anchor pulls estimated; anchor stiffness not verified; individual contact reactions not verified on ",
+    ) {
+        return Some(match l {
+            Language::Slovak => format!(
+                "Podpery „{names}“: rozdelenie ťahu medzi kotvy je odhad. Tuhosť kotiev nie je overená."
+            ),
+            Language::Czech => format!(
+                "Podpory „{names}“: rozdělení tahu mezi kotvy je odhad. Tuhost kotev není ověřena."
+            ),
+        });
+    }
+    if let Some(names) = reason.strip_prefix(
+        "overlapping projections: estimated 1D reactions, 3D load distribution and torsion not verified; individual contact reactions not verified on ",
+    ) {
+        return Some(match l {
+            Language::Slovak => format!(
+                "Podpery „{names}“: priemety kontaktov sa prekrývajú. Reakcie sú odhadom z 1D modelu. Priestorové rozdelenie síl ani krútenie nie sú overené."
+            ),
+            Language::Czech => format!(
+                "Podpory „{names}“: průměty kontaktů se překrývají. Reakce jsou odhadem z 1D modelu. Prostorové rozdělení sil ani kroucení nejsou ověřeny."
+            ),
+        });
+    }
+    if let Some(names) = reason.strip_prefix(
+        "reactions estimated on separate contacts with gaps; individual contact reactions not verified on ",
+    ) {
+        return Some(match l {
+            Language::Slovak => format!(
+                "Podpery „{names}“: sily sú odhadnuté iba na kontaktoch oddelených medzerami. Rozdelenie síl medzi jednotlivé kontakty nie je overené."
+            ),
+            Language::Czech => format!(
+                "Podpory „{names}“: síly jsou odhadnuty pouze na kontaktech oddělených mezerami. Rozdělení sil mezi jednotlivé kontakty není ověřeno."
+            ),
+        });
+    }
+    if let Some(names) = reason.strip_prefix(
+        "reactions estimated by width at different contact depths; individual contact reactions not verified on ",
+    ) {
+        return Some(match l {
+            Language::Slovak => format!(
+                "Podpery „{names}“: pri rôznych hĺbkach kontaktov sú sily odhadnuté podľa šírky. Rozdelenie síl medzi jednotlivé kontakty nie je overené."
+            ),
+            Language::Czech => format!(
+                "Podpory „{names}“: při různých hloubkách kontaktů jsou síly odhadnuty podle šířky. Rozdělení sil mezi jednotlivé kontakty není ověřeno."
+            ),
+        });
+    }
+    if let Some(names) = reason
+        .strip_prefix("uniform pressure assumed; individual contact reactions not verified on ")
+    {
+        return Some(match l {
+            Language::Slovak => format!(
+                "Podpery „{names}“: predpokladá sa rovnomerný tlak. Rozdelenie síl medzi jednotlivé kontakty nie je overené."
+            ),
+            Language::Czech => format!(
+                "Podpory „{names}“: předpokládá se rovnoměrný tlak. Rozdělení sil mezi jednotlivé kontakty není ověřeno."
+            ),
+        });
+    }
+    if let Some(names) =
+        reason.strip_prefix("EQU: reaction position and contact pressure not verified on ")
+    {
+        return Some(match l {
+            Language::Slovak => format!(
+                "EQU: na podpere „{names}“ nie sú overené poloha výslednice reakcie ani kontaktný tlak. Samotný súčet síl nepotvrdzuje rovnováhu momentov."
+            ),
+            Language::Czech => format!(
+                "EQU: na podpoře „{names}“ nejsou ověřeny poloha výslednice reakce ani kontaktní tlak. Samotný součet sil nepotvrzuje rovnováhu momentů."
+            ),
+        });
+    }
+    if let Some(names) = reason.strip_prefix("it lifts off ").and_then(|s| {
+        s.strip_suffix(
+            " and tips over its last support (EQU 0.9 G + 1.5 Q): no joint holds it down",
+        )
+    }) {
+        return Some(match l {
+            Language::Slovak => format!(
+                "EQU: pri nepriaznivom rozložení zaťaženia sa môže nosník nadvihnúť z podpery „{names}“ a prevrátiť sa cez poslednú podperu. Chýba kotvenie."
+            ),
+            Language::Czech => format!(
+                "EQU: při nepříznivém rozložení zatížení se může nosník nadzvednout z podpory „{names}“ a převrátit se přes poslední podporu. Chybí kotvení."
+            ),
+        });
+    }
+    let (name, kind) = reason.strip_suffix(") has no value")?.rsplit_once(" (")?;
+    let load = match kind {
+        "permanent" => l.says("stáleho zaťaženia", "stálého zatížení"),
+        "imposed" => l.says("úžitkového zaťaženia", "užitného zatížení"),
+        MAINTENANCE_LOAD => l.says(
+            "zaťaženia strechy pri údržbe",
+            "zatížení střechy při údržbě",
+        ),
+        "snow" => l.says("zaťaženia snehom", "zatížení sněhem"),
+        _ => return None,
+    };
+    Some(match l {
+        Language::Slovak => format!("Zaťaženie „{name}“: chýba hodnota {load}"),
+        Language::Czech => format!("Zatížení „{name}“: chybí hodnota {load}"),
+    })
+}
+
+fn member_reason(reason: &str, l: Language) -> String {
+    if let Some(message) = missing_load(reason, l) {
+        return escape(&message);
+    }
+    if let Some((names, limit)) = reason
+        .strip_prefix("it is notched over ")
+        .and_then(|s| s.strip_suffix(" mm, where the line of its reaction is not known: the notch is not checked (EN 1995-1-1 6.5.2)"))
+        .and_then(|s| s.rsplit_once(", a bearing longer than "))
+    {
+        return escape(&match l {
+            Language::Slovak => format!(
+                "Zárez nad „{names}“ nie je overený: uloženie je dlhšie ako {limit} mm a poloha výslednice reakcie nie je známa (EN 1995-1-1 6.5.2)"
+            ),
+            Language::Czech => format!(
+                "Zářez nad „{names}“ není ověřen: uložení je delší než {limit} mm a poloha výslednice reakce není známa (EN 1995-1-1 6.5.2)"
+            ),
+        });
+    }
+    let material_reason = |material: &str, explanation: &str| {
+        let name = material_name(material);
+        escape(&format!("Materiál „{name}“: {explanation}"))
+    };
+    if let Some(material) = reason
+        .strip_prefix("material \"")
+        .and_then(|s| s.strip_suffix("\" has no timber strength class (timber_strength)"))
+    {
+        return material_reason(
+            material,
+            l.says(
+                "chýba pevnostná trieda dreva",
+                "chybí pevnostní třída dřeva",
+            ),
+        );
+    }
+    if let Some(material) = reason
+        .strip_prefix("timber_strength(\"")
+        .and_then(|s| s.strip_suffix("\") names no product (product=\"solid\", \"osb3\", ...), so its kmod, kdef and gamma_M are unknown"))
+    {
+        return material_reason(
+            material,
+            l.says(
+                "chýba druh dreveného výrobku, preto nemožno určiť k_mod, k_def a γ_M",
+                "chybí druh dřevěného výrobku, proto nelze určit k_mod, k_def a γ_M",
+            ),
+        );
+    }
+    let Some((part, material)) = reason
+        .strip_suffix("\") names no product (product=\"solid\", \"osb3\", ...), so the k_mod and gamma_M it buckles at are unknown")
+        .and_then(|s| s.rsplit_once(" braces it, but timber_strength(\""))
+    else {
+        return escape(reason);
+    };
+    let material = material_name(material);
+    escape(&match l {
+        Language::Slovak => format!(
+            "Výstuha {part}: pri materiáli „{material}“ chýba druh dreveného výrobku, preto nemožno určiť k_mod a γ_M"
+        ),
+        Language::Czech => format!(
+            "Výztuha {part}: u materiálu „{material}“ chybí druh dřevěného výrobku, proto nelze určit k_mod a γ_M"
+        ),
+    })
+}
+
+fn joint_reason(reason: &str, l: Language) -> String {
+    use crate::joint_check::{NO_LOAD, NO_RATING, NO_SERVICE_CLASS, NO_TENSION_RATING};
+
+    let message = match reason {
+        NO_RATING => l.says(
+            "Chýba zverejnená únosnosť spoja s uvedením zdroja",
+            "Chybí zveřejněná únosnost spoje s uvedením zdroje",
+        ),
+        NO_LOAD => l.says(
+            "Zaťaženie spoja nebolo vypočítané",
+            "Zatížení spoje nebylo vypočteno",
+        ),
+        NO_SERVICE_CLASS => l.says(
+            "Žiadny zo spájaných dielov nemá pevnostnú triedu dreva, preto nemožno určiť k_mod",
+            "Žádný ze spojovaných dílů nemá pevnostní třídu dřeva, proto nelze určit k_mod",
+        ),
+        NO_TENSION_RATING => l.says(
+            "Chýba ťahová únosnosť spoja (tension_n), únosnosť smerom nadol pre ťah neplatí",
+            "Chybí tahová únosnost spoje (tension_n), únosnost směrem dolů pro tah neplatí",
+        ),
+        _ => return joint_reason_with_values(reason, l),
+    };
+    message.to_owned()
+}
+
+fn joint_reason_with_values(reason: &str, l: Language) -> String {
+    if let Some(message) = reason
+        .strip_prefix("the load is incomplete: ")
+        .and_then(|load| missing_load(load, l))
+    {
+        return message;
+    }
+    if let Some((force, _)) = reason
+        .strip_prefix("it holds a member down against ")
+        .and_then(|s| s.split_once(" N of pull (EQU), but it has no rating with tension_n:"))
+    {
+        let force = decimal_commas(force);
+        return match l {
+            Language::Slovak => format!(
+                "Spoj bráni nadvihnutiu prvku pri ťahovej sile {force} N (EQU), chýba ťahová únosnosť spoja (tension_n)"
+            ),
+            Language::Czech => format!(
+                "Spoj brání nadzvednutí prvku při tahové síle {force} N (EQU), chybí tahová únosnost spoje (tension_n)"
+            ),
+        };
+    }
+    if let Some((classes, detail)) = reason
+        .strip_prefix("the rating holds in service class ")
+        .or_else(|| reason.strip_prefix("the rating holds in service classes "))
+        .and_then(|s| s.split_once("; "))
+        && let Some((part, class)) = detail
+            .strip_suffix(" (timber_design)")
+            .and_then(|s| s.rsplit_once(" is designed in service class "))
+    {
+        let allowed = classes.replace(" and ", " a ");
+        return match l {
+            Language::Slovak => format!(
+                "Diel {part}: trieda použitia {class} je mimo rozsahu platnosti únosnosti (povolené: {allowed})"
+            ),
+            Language::Czech => format!(
+                "Díl {part}: třída použití {class} je mimo rozsah platnosti únosnosti (povoleno: {allowed})"
+            ),
+        };
+    }
+    let Some((minimum, detail)) = reason
+        .strip_prefix("the rating holds for a characteristic density of ")
+        .and_then(|s| s.split_once(" kg/m³ or more; "))
+    else {
+        return reason.to_owned();
+    };
+    let minimum = decimal_commas(minimum);
+    let label = l.says("Diel", "Díl");
+    if let Some(part) = detail.strip_suffix(" has no strength class with rho_k (timber_strength)") {
+        return format!(
+            "{label} {part}: charakteristická hustota ρk {}, požadované minimum je {minimum} kg/m³",
+            l.says("nie je známa", "není známa")
+        );
+    }
+    if let Some((part_class, actual)) = detail
+        .strip_suffix(" kg/m³")
+        .and_then(|s| s.rsplit_once(", rho_k "))
+        && let Some((part, class)) = part_class.rsplit_once(" is ")
+    {
+        return format!(
+            "{label} {part} ({class}): charakteristická hustota ρk = {} kg/m³ je {} požadované minimum {minimum} kg/m³",
+            decimal_commas(actual),
+            l.says("nižšia ako", "nižší než")
+        );
+    }
+    reason.to_owned()
+}
+
+fn utilization(check: &Check) -> f64 {
+    check.unrounded_utilization.unwrap_or(check.utilization)
+}
+
+fn shown_utilization(check: &Check) -> String {
+    let value = utilization(check);
+    if value == check.utilization {
+        number(value, 3)
+    } else if (value - 1.0).abs() < 0.00005 {
+        decimal_commas(&value.to_string())
+    } else {
+        number(value, 4)
+    }
+}
+
+// The governing check's highest row governs, not every row of its
+// name (review 2026-11-10 og PG-403).
+fn governing_row(member: &MemberCheck) -> Option<usize> {
+    member
+        .checks
+        .iter()
+        .enumerate()
+        .filter(|(_, check)| member.governing.as_deref() == Some(check.name))
+        .filter(|(_, check)| !utilization(check).is_nan())
+        .max_by(|(_, a), (_, b)| utilization(a).total_cmp(&utilization(b)))
+        .map(|(row, _)| row)
 }
 
 /// Every error and warning of the report, the members and joints that do not
@@ -395,19 +986,55 @@ fn warnings(out: &mut String, report: &Report, l: Language) {
         ]);
     }
     for member in report.design.members.iter().filter(|m| m.status != "pass") {
+        let mut reasons = Vec::new();
+        if member.status == "fail"
+            && let Some(row) = governing_row(member)
+        {
+            let check = &member.checks[row];
+            let (name, _) = check_name(check.name, member.glulam, l);
+            reasons.push(format!(
+                "{}: {}, {} {}, {}: {}",
+                l.says("Rozhodujúca kontrola", "Rozhodující kontrola"),
+                escape(&name),
+                l.says("využitie", "využití"),
+                shown_utilization(check),
+                l.says("kombinácia", "kombinace"),
+                escape(&combination(&check.combination, l))
+            ));
+        }
+        reasons.extend(member.missing.iter().map(|reason| member_reason(reason, l)));
         rows.push([
             status(member.status, l).to_owned(),
             l.says("prvok", "prvek").to_owned(),
             escape(&member.part),
-            escape(&member.missing.join("; ")),
+            reasons.join("; "),
         ]);
     }
     for joint in report.joints.iter().filter(|j| j.status != "pass") {
+        let mut reasons = Vec::new();
+        if joint.status == "fail"
+            && let Some(u) = joint.utilization
+        {
+            let mut reason = format!(
+                "{} {}",
+                l.says("využitie", "využití"),
+                shown_joint_utilization(u)
+            );
+            if let Some(label) = &joint.combination {
+                reason.push_str(&format!(
+                    ", {}: {}",
+                    l.says("kombinácia", "kombinace"),
+                    combination(label, l)
+                ));
+            }
+            reasons.push(reason);
+        }
+        reasons.extend(joint.missing.iter().map(|reason| joint_reason(reason, l)));
         rows.push([
             status(joint.status, l).to_owned(),
             format!("{} ({})", l.says("spoj", "spoj"), escape(&joint.kind)),
             escape(&joint.parts.join(", ")),
-            escape(&format!("{}: {}", joint.joint, joint.missing.join("; "))),
+            escape(&format!("{}: {}", joint.joint, reasons.join("; "))),
         ]);
     }
     if rows.is_empty() {
@@ -419,10 +1046,7 @@ fn warnings(out: &mut String, report: &Report, l: Language) {
         l.says("Závažnosť", "Závažnost"),
         l.says("Druh", "Druh"),
         l.says("Časti", "Části"),
-        l.says(
-            "Znenie kontroly (v angličtine)",
-            "Znění kontroly (v angličtině)"
-        ),
+        l.says("Znenie kontroly", "Znění kontroly"),
     ));
     for [severity, kind, parts, message] in rows {
         out.push_str(&format!(
@@ -445,8 +1069,8 @@ fn scope(out: &mut String, report: &Report, l: Language) {
             "Mezní stavy únosnosti: EN 1990 6.4.3.2 (6.10), 1,35 G + 1,5 Q1 + 1,5 ψ0 Qi; použitelnost: charakteristická kombinace EN 1990 6.5.3 (6.14b), w_fin s k_def a ψ2."
         ),
         l.says(
-            "Drevené prvky sú posúdené podľa EN 1995-1-1 s k_mod, k_def a γ_M výrobku ich triedy; súčinitele sú odporúčané hodnoty EN, nie hodnoty národnej prílohy.",
-            "Dřevěné prvky jsou posouzeny podle EN 1995-1-1 s k_mod, k_def a γ_M výrobku jejich třídy; součinitele jsou doporučené hodnoty EN, nikoli hodnoty národní přílohy."
+            "Drevené prvky: k_mod podľa EN 1995-1-1 tab. 3.1, k_def podľa tab. 3.2 a γ_M podľa tab. 2.3 pre príslušný výrobok. Výpočet používa odporúčané hodnoty EN, nie hodnoty národnej prílohy.",
+            "Dřevěné prvky: k_mod podle EN 1995-1-1 tab. 3.1, k_def podle tab. 3.2 a γ_M podle tab. 2.3 pro příslušný výrobek. Výpočet používá doporučené hodnoty EN, nikoli hodnoty národní přílohy."
         )
     ));
     if let Some(site) = &report.design.site {
@@ -470,31 +1094,55 @@ fn site_line(site: &Site, l: Language) -> String {
     if let Some(altitude) = site.altitude_m {
         place.push_str(&format!(", {}", above_sea(altitude)));
     }
-    let sk = match (site.sk_kn_m2, site.snow_zone.as_deref()) {
-        // Both s_k and a zone: s_k is the annex's for the zone.
-        (Some(sk), Some(zone)) => format!(
-            "s_k = {} kN/m² ({}, {} {zone})",
-            decimal_commas(&sk.to_string()),
-            if site.country == "SK" {
-                "STN EN 1991-1-3/NA1:2012 NA 2.8 tab. NA.1"
-            } else {
-                "ČSN EN 1991-1-3 NA, Z1:2006"
-            },
-            l.says("snehová oblasť", "sněhová oblast")
-        ),
-        (Some(sk), None) => format!(
-            "s_k = {} kN/m² ({})",
-            decimal_commas(&sk.to_string()),
-            escape(&site.source)
-        ),
-        (None, _) => format!(
-            "{} {})",
-            l.says(
-                "s_k nie je známe (znenie kontroly, v angličtine:",
-                "s_k není známo (znění kontroly, v angličtině:"
-            ),
-            escape(&site.source)
-        ),
+    let zone = site.snow_zone.as_deref();
+    let rule = snow_rule(&site.country, zone, site.altitude_m);
+    let annex = if site.country == "SK" {
+        "STN EN 1991-1-3/NA1:2012 NA 2.8 tab. NA.1"
+    } else {
+        "ČSN EN 1991-1-3 NA, Z1:2006"
+    };
+    let area = zone.map_or_else(String::new, |z| {
+        format!(
+            ", {} {}",
+            l.says("snehová oblasť", "sněhová oblast"),
+            escape(z)
+        )
+    });
+    let sk = if let Some(sk) = site.sk_kn_m2 {
+        let snow_basis = match rule {
+            SnowRule::Czech(_) | SnowRule::Slovak { .. } => annex.to_owned(),
+            _ => escape(&site.source),
+        };
+        format!(
+            "s_k = {} kN/m² ({snow_basis}{area})",
+            decimal_commas(&sk.to_string())
+        )
+    } else {
+        let hint = match rule {
+            SnowRule::MissingZone => {
+                let inputs = if site.country == "SK" && site.altitude_m.is_none() {
+                    "snow_zone=, altitude="
+                } else {
+                    "snow_zone="
+                };
+                let map = if site.country == "SK" {
+                    "STN EN 1991-1-3/NA1:2012"
+                } else {
+                    annex
+                };
+                format!("{} {map}: {inputs}", l.says("podľa mapy", "podle mapy"))
+            }
+            SnowRule::MissingAltitude { .. } => l
+                .says(
+                    "doplňte nadmorskú výšku: altitude=",
+                    "doplňte nadmořskou výšku: altitude=",
+                )
+                .to_owned(),
+            SnowRule::AboveLimit(_) => "SHMÚ: sk=, source=".to_owned(),
+            SnowRule::CzechVIII => "ČHMÚ: sk=, source=".to_owned(),
+            SnowRule::Czech(_) | SnowRule::Slovak { .. } => escape(&site.source),
+        };
+        format!("{}{area} ({hint})", l.says("s_k nezadané", "s_k nezadáno"))
     };
     let (psi0, psi2) = Site::snow_psi(Some(site));
     let high = psi0 > 0.5;
@@ -507,15 +1155,16 @@ fn site_line(site: &Site, l: Language) -> String {
         ),
     };
     format!(
-        "{place}; {sk}; ψ0/ψ2 {} {}/{} (EN 1990 tab. A1.1, {altitude}); {} {}",
+        "{place}; {sk}; ψ0/ψ2 {} {}/{} (EN 1990 tab. A1.1, {altitude}); k_mod, γ_M a ψ {} {}: {}",
         l.says("snehu", "sněhu"),
         decimal_commas(&psi0.to_string()),
         decimal_commas(&psi2.to_string()),
+        l.says("z národných príloh", "z národních příloh"),
+        escape(&site.country),
         l.says(
-            "dielčie súčinitele a ostatné ψ sú odporúčané hodnoty EN, nie hodnoty národných príloh",
-            "dílčí součinitele a ostatní ψ jsou doporučené hodnoty EN, nikoli hodnoty národních příloh"
-        ),
-        escape(&site.country)
+            "nezadané, použité sú odporúčané hodnoty EN",
+            "nezadáno, použity jsou doporučené hodnoty EN"
+        )
     )
 }
 
@@ -550,6 +1199,13 @@ fn member_section(
     );
     row(
         out,
+        l.says("Trieda použitia", "Třída provozu"),
+        &member
+            .service_class
+            .map_or_else(|| "—".to_owned(), |class| class.to_string()),
+    );
+    row(
+        out,
         l.says("Prierez b × h", "Průřez b × h"),
         &member.section_mm.map_or_else(
             || "—".to_owned(),
@@ -570,6 +1226,34 @@ fn member_section(
             ),
             &loads_line(&load.loads_n, l),
         );
+        if !load.patches.is_empty() {
+            let patches: Vec<String> = load
+                .patches
+                .iter()
+                .map(|patch| {
+                    let load_origin = match patch.source.as_str() {
+                        "own weight" => l.says("vlastná tiaž", "vlastní tíha").to_owned(),
+                        source => escape(source),
+                    };
+                    let from = crate::loads::round(patch.from_mm);
+                    let at = if patch.from_mm == patch.to_mm {
+                        from.to_string()
+                    } else {
+                        format!("{from}–{}", crate::loads::round(patch.to_mm))
+                    };
+                    format!(
+                        "{load_origin}: {} mm: {}",
+                        decimal_commas(&at),
+                        loads_line(&patch.loads_n, l)
+                    )
+                })
+                .collect();
+            row(
+                out,
+                l.says("Rozloženie zaťaženia", "Rozložení zatížení"),
+                &patches.join("<br>"),
+            );
+        }
         let supports: Vec<String> = load
             .reactions
             .iter()
@@ -578,10 +1262,15 @@ fn member_section(
                     "{} {} {} mm: {}{}",
                     escape(&reaction.part),
                     l.says("pri", "v"),
-                    number(reaction.at_mm, 0),
+                    decimal_commas(&crate::loads::round(reaction.at_mm).to_string()),
                     loads_line(&reaction.loads_n, l),
                     if reaction.lifted_off {
                         l.says(" (odľahčená)", " (odlehčená)")
+                    } else if reaction.equ_uplift_n.is_some() {
+                        l.says(
+                            " (reakcie pri plnom zaťažení; EQU: možné nadvihnutie)",
+                            " (reakce při plném zatížení; EQU: možné nadzvednutí)",
+                        )
                     } else {
                         ""
                     }
@@ -608,18 +1297,12 @@ fn member_section(
             l.says("Miesto", "Místo"),
             l.says("Využitie", "Využití")
         ));
-        // The governing check's highest row governs, not every row of its
-        // name (review 2026-11-10 og PG-403).
-        let governing_row = member
-            .checks
-            .iter()
-            .enumerate()
-            .filter(|(_, check)| member.governing.as_deref() == Some(check.name))
-            .max_by(|(_, a), (_, b)| a.utilization.total_cmp(&b.utilization))
-            .map(|(row, _)| row);
+        let governing_row = governing_row(member);
         for (row, check) in member.checks.iter().enumerate() {
             let (name, clauses) = check_name(check.name, member.glulam, l);
             let governing = governing_row == Some(row);
+            let value = utilization(check);
+            let shown = shown_utilization(check);
             out.push_str(&format!(
                 "<tr><td>{}{}</td><td>{}</td><td>{}</td><td>{}</td><td class=\"n{}\">{}</td></tr>\n",
                 escape(&name),
@@ -631,8 +1314,8 @@ fn member_section(
                 clauses,
                 escape(&combination(&check.combination, l)),
                 escape(&place(check, l)),
-                if check.utilization > 1.0 { " fail" } else { "" },
-                number(check.utilization, 3)
+                if value > 1.0 { " fail" } else { "" },
+                shown
             ));
         }
         out.push_str("</table>\n");
@@ -641,17 +1324,55 @@ fn member_section(
     if !member.missing.is_empty() {
         out.push_str(&format!(
             "<p><b>{}</b></p>\n<ul class=\"note\">\n",
-            l.says(
-                "Neoverené, chýba (znenie kontroly, v angličtine):",
-                "Neověřeno, chybí (znění kontroly, v angličtině):"
-            )
+            l.says("Neoverené, chýba:", "Neověřeno, chybí:")
         ));
         for reason in &member.missing {
-            out.push_str(&format!("<li>{}</li>\n", escape(reason)));
+            out.push_str(&format!("<li>{}</li>\n", member_reason(reason, l)));
         }
         out.push_str("</ul>\n");
     }
     out.push_str("</section>\n");
+}
+
+fn brace_shortfalls(out: &mut String, member: &MemberCheck, dropped: &[&str], l: Language) {
+    let mut groups = std::collections::BTreeMap::<String, Vec<&str>>::new();
+    for brace in &member.brace_shortfalls {
+        for (shortfall, values, unit) in [
+            (
+                l.says("Nedostatočná tuhosť", "Nedostatečná tuhost"),
+                brace.stiffness_n_mm,
+                "N/mm",
+            ),
+            (l.says("Vzper", "Vzpěr"), brace.buckling_n, "N"),
+        ] {
+            let Some([provided, required]) = values else {
+                continue;
+            };
+            let (a, b) = [3, 6]
+                .into_iter()
+                .map(|digits| (number(provided, digits), number(required, digits)))
+                .find(|(a, b)| a != b)
+                .unwrap_or_else(|| {
+                    (
+                        decimal_commas(&provided.to_string()),
+                        decimal_commas(&required.to_string()),
+                    )
+                });
+            let comparison = format!("{shortfall}: {a} {unit} &lt; {b} {unit}");
+            let parts = groups.entry(comparison).or_default();
+            if !parts.contains(&brace.part.as_str()) {
+                parts.push(&brace.part);
+            }
+        }
+    }
+    for (comparison, parts) in groups {
+        let names = if parts == dropped {
+            String::new()
+        } else {
+            format!("{} – ", escape(&parts.join(", ")))
+        };
+        out.push_str(&format!("<p class=\"note\">{names}{comparison}.</p>\n"));
+    }
 }
 
 /// The stretches of the member's edges that the braces the check counted hold
@@ -726,12 +1447,37 @@ fn held(out: &mut String, load: Option<&MemberLoad>, member: &MemberCheck, l: La
     }
     if !dropped.is_empty() {
         out.push_str(&format!(
-            "<p class=\"note\">{} {}.</p>\n",
+            "<p class=\"note\">{} {}{}.</p>\n",
             escape(&dropped.join(", ")),
             l.says(
-                "sa okraja dotýkajú, ale kontrola ich nezapočítala (dôvod v časti Neoverené)",
-                "se okraje dotýkají, ale kontrola je nezapočítala (důvod v části Neověřeno)"
-            )
+                "sa okraja dotýkajú, ale kontrola ich nezapočítala",
+                "se okraje dotýkají, ale kontrola je nezapočítala"
+            ),
+            if member.unverified_stretch_mm.is_some() {
+                l.says(" (dôvod v časti Neoverené)", " (důvod v části Neověřeno)")
+            } else {
+                ""
+            }
+        ));
+        brace_shortfalls(out, member, &dropped, l);
+    }
+    if let Some([lo, hi]) = member.unverified_stretch_mm {
+        let mm = |value| {
+            let mut digits = number(value, 0);
+            let len = digits.len();
+            for offset in (3..len).step_by(3) {
+                digits.insert(len - offset, ' ');
+            }
+            digits
+        };
+        out.push_str(&format!(
+            "<p class=\"note\">{}: {}–{} mm.</p>\n",
+            l.says(
+                "Klopenie nie je overené. Voľný úsek",
+                "Klopení není ověřeno. Volný úsek"
+            ),
+            mm(lo),
+            mm(hi)
         ));
     }
     if !braces.is_empty() {
@@ -790,6 +1536,15 @@ fn held(out: &mut String, load: Option<&MemberLoad>, member: &MemberCheck, l: La
         out.push_str("</table>\n");
     }
     if !demands.is_empty() {
+        if !dropped.is_empty() && !member.brace_shortfalls.is_empty() && !braces.is_empty() {
+            out.push_str(&format!(
+                "<p class=\"note\">{}</p>\n",
+                l.says(
+                    "Porovnania vyššie platia pre krok, v ktorom bola daná výstuha vyradená. Tabuľka uvádza požiadavky na zostávajúce výstuhy po prepočte.",
+                    "Porovnání výše platí pro krok, ve kterém byla daná výztuha vyřazena. Tabulka uvádí požadavky na zbývající výztuhy po přepočtu."
+                )
+            ));
+        }
         out.push_str(&format!(
             "<table>\n<tr><th>{}</th><th>{}</th><th>N_d (9.2.5.2(4))</th><th>F_d (9.35, 9.36)</th><th>{} C (9.34)</th></tr>\n",
             l.says("Okraj", "Okraj"),
@@ -811,10 +1566,23 @@ fn held(out: &mut String, load: Option<&MemberLoad>, member: &MemberCheck, l: La
         out.push_str(&format!(
             "</table>\n<p class=\"note\">{}</p>\n",
             l.says(
-                "Výstuha sa započíta, len keď jej cesta k zemi drží prvok aspoň s tuhosťou C a v každej kombinácii vybočí až pri sile väčšej ako F_d tej kombinácie, pri jej k_mod (EN 1995-1-1 9.2.5.3). N_d a F_d tu sú najväčšie zo všetkých kombinácií; pri výstuhe je F_d kombinácie najbližšej vzperu. Pevnosť výstuh a ich spojovacích prostriedkov na sily F_d posúdená nie je.",
-                "Výztuha se započítá, jen když její cesta k zemi drží prvek alespoň s tuhostí C a v každé kombinaci vybočí až při síle větší než F_d té kombinace, při jejím k_mod (EN 1995-1-1 9.2.5.3). N_d a F_d zde jsou největší ze všech kombinací; u výztuhy je F_d kombinace nejbližší vzpěru. Pevnost výztuh a jejich spojovacích prostředků na síly F_d posouzena není."
+                "Výstuha sa započíta, len keď jej cesta k zemi drží prvok aspoň s tuhosťou C a v každej kombinácii pri jej k_mod platí pre vzper F_cap ≥ F_d (EN 1995-1-1 9.2.5.3). N_d a F_d tu sú najväčšie zo všetkých kombinácií; pri výstuhe je F_d kombinácie najbližšej vzperu. Pevnosť výstuh a ich spojovacích prostriedkov na sily F_d posúdená nie je.",
+                "Výztuha se započítá, jen když její cesta k zemi drží prvek alespoň s tuhostí C a v každé kombinaci při jejím k_mod platí pro vzpěr F_cap ≥ F_d (EN 1995-1-1 9.2.5.3). N_d a F_d zde jsou největší ze všech kombinací; u výztuhy je F_d kombinace nejbližší vzpěru. Pevnost výztuh a jejich spojovacích prostředků na síly F_d posouzena není."
             )
         ));
+    }
+}
+
+fn shown_joint_utilization(u: f64) -> String {
+    let shown = number(u, 3);
+    if shown != "1,000" || (u <= 1.0 && 1.0 - u <= f64::EPSILON) {
+        return shown;
+    }
+    let precise = number(u, 6);
+    if precise == "1,000000" {
+        decimal_commas(&u.to_string())
+    } else {
+        precise.trim_end_matches('0').to_owned()
     }
 }
 
@@ -847,7 +1615,7 @@ fn joints(out: &mut String, report: &Report, l: Language) {
                 .map_or_else(|| "—".to_owned(), |c| escape(&combination(c, l))),
             joint
                 .utilization
-                .map_or_else(|| "—".to_owned(), |u| number(u, 3)),
+                .map_or_else(|| "—".to_owned(), shown_joint_utilization),
             joint.status,
             status(joint.status, l)
         ));
@@ -874,6 +1642,7 @@ mod tests {
         let check = Check {
             name: "bearing",
             utilization: 0.5,
+            unrounded_utilization: None,
             combination: String::new(),
             at: "span 1.5".to_owned(),
         };

@@ -19,6 +19,8 @@ pub(crate) enum StaleClientCheck {
     Due,
     /// The clients at these rows start a program that no longer exists.
     Offered(Vec<usize>),
+    /// One inaccessible program, never grouped with confirmed deletions.
+    Unverified(usize),
     /// They are being set up to start this Kečup.
     Fixing(Vec<usize>),
     /// Set up; how it went for each.
@@ -50,6 +52,9 @@ impl KetchupApp {
             StaleClientCheck::Off | StaleClientCheck::Done => {}
             StaleClientCheck::Due => self.check_ai_clients(context, &executable),
             StaleClientCheck::Offered(stale) => self.offer_fix(context, stale, &executable),
+            StaleClientCheck::Unverified(index) => {
+                self.offer_unverified(context, index, &executable)
+            }
             StaleClientCheck::Fixing(stale) => {
                 self.live.stale_clients = if self.live.harness_work.is_some() {
                     StaleClientCheck::Fixing(stale)
@@ -83,10 +88,57 @@ impl KetchupApp {
             .filter(|(_, row)| starts_a_deleted_program(row))
             .map(|(index, _)| index)
             .collect();
-        self.live.stale_clients = if stale.is_empty() {
+        self.live.stale_clients = if !stale.is_empty() {
+            StaleClientCheck::Offered(stale)
+        } else if let Some(index) = rows
+            .iter()
+            .position(|row| matches!(row.registration, Registration::Unknown { .. }))
+        {
+            StaleClientCheck::Unverified(index)
+        } else {
+            StaleClientCheck::Done
+        };
+    }
+
+    fn offer_unverified(&mut self, context: &egui::Context, index: usize, executable: &Path) {
+        let Some(row) = self
+            .live
+            .harnesses
+            .as_ref()
+            .and_then(|rows| rows.get(index))
+            .filter(|row| matches!(row.registration, Registration::Unknown { .. }))
+        else {
+            self.live.stale_clients = StaleClientCheck::Done;
+            return;
+        };
+        let state = self.harness_state(row);
+        let name = row.harness.name();
+        let file = row.file.clone();
+        let (mut replace, mut later) = (false, false);
+        self.notice_window(context, "unverified-ai-title", |app, ui| {
+            ui.strong(name);
+            if let Some(file) = file {
+                ui.monospace(file.display().to_string());
+            }
+            ui.label(state);
+            ui.label(app.catalog.text("unverified-ai-description"));
+            ui.horizontal(|ui| {
+                later = ui.button(app.catalog.text("stale-ai-later")).clicked();
+                replace = ui
+                    .add_enabled(
+                        app.live.harness_work.is_none(),
+                        egui::Button::new(app.catalog.text("connect-ai-replace")),
+                    )
+                    .clicked();
+            });
+        });
+        self.live.stale_clients = if replace {
+            self.set_up_harnesses(context, &[index], executable);
+            StaleClientCheck::Fixing(vec![index])
+        } else if later {
             StaleClientCheck::Done
         } else {
-            StaleClientCheck::Offered(stale)
+            StaleClientCheck::Unverified(index)
         };
     }
 
@@ -97,7 +149,7 @@ impl KetchupApp {
             .iter()
             .flatten()
             .enumerate()
-            .filter(|(index, _)| stale.contains(index))
+            .filter(|(index, row)| stale.contains(index) && starts_a_deleted_program(row))
             .filter_map(|(_, row)| match &row.registration {
                 Registration::Elsewhere { command, .. } => {
                     Some(format!("{}: {command}", row.harness.name()))
@@ -105,6 +157,11 @@ impl KetchupApp {
                 _ => None,
             })
             .collect();
+        // Connect can refresh the shared rows while this offer is open.
+        if lines.len() != stale.len() {
+            self.live.stale_clients = StaleClientCheck::Done;
+            return;
+        }
         let (mut fix, mut later) = (false, false);
         self.notice_window(context, "stale-ai-title", |app, ui| {
             ui.label(app.catalog.text("stale-ai-description"));
@@ -149,7 +206,7 @@ impl KetchupApp {
             .map(|row| row.harness.name())
             .collect();
         let mut close = false;
-        self.notice_window(context, "stale-ai-title", |app, ui| {
+        self.notice_window(context, "connect-ai-title", |app, ui| {
             if !fixed.is_empty() {
                 ui.label(app.catalog.format(
                     "stale-ai-fixed",
@@ -262,6 +319,62 @@ mod tests {
         harness.run_steps(FRAMES);
     }
 
+    #[test]
+    fn an_unreachable_program_is_kept_until_the_user_chooses_that_entry() {
+        use crate::live_bridge::mcp_setup::Environment;
+        let home = tempfile::tempdir().unwrap();
+        let env = Environment::in_home(home.path().to_owned());
+        #[cfg(windows)]
+        let volume = crate::recent_files::presence::drive_not_in_use();
+        #[cfg(not(windows))]
+        let volume = std::path::Path::new("/media").join(format!("offline-{}", std::process::id()));
+        let offline = volume.join("tools/ketchup.exe");
+        let this = super::mcp_server_command().unwrap();
+        let file = env.config_file(Harness::ClaudeCode).unwrap();
+        let entry =
+            serde_json::json!({"mcpServers":{"ketchup":{"command":offline,"args":["--mcp"]}}});
+        let original = serde_json::json!({
+            "mcpServers":{"ketchup":{"command":this,"args":["--mcp"]}},
+            "projects":{"alpha":entry,"beta":entry}
+        });
+        let text = original.to_string();
+        std::fs::write(&file, &text).unwrap();
+        let mut app = KetchupApp::new();
+        app.live.harnesses = Some(env.set_up_installed(std::path::Path::new(&this)));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        app.live.stale_clients = StaleClientCheck::Due;
+        let mut harness = window(app);
+        let catalog = harness.state().catalog.clone();
+        let title = catalog.text("unverified-ai-title");
+        assert!(
+            harness.query_by_label(&title).is_some(),
+            "no choice for the unavailable drive"
+        );
+        harness.get_by_label_contains("alpha");
+        harness.get_by_label_contains(offline.to_string_lossy().as_ref());
+        harness
+            .get_by_label(&catalog.text("stale-ai-later"))
+            .click();
+        harness.run_steps(FRAMES);
+        assert!(harness.query_by_label(&title).is_none());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        harness.state_mut().live.stale_clients = StaleClientCheck::Due;
+        harness.run_steps(FRAMES);
+        harness
+            .get_by_label(&catalog.text("connect-ai-replace"))
+            .click();
+        harness.run_steps(FRAMES);
+        settle(&mut harness);
+        let after: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(
+            after["projects"]["alpha"]["mcpServers"]["ketchup"]["command"],
+            this
+        );
+        assert_eq!(after["projects"]["beta"], entry);
+        assert_eq!(after["mcpServers"], original["mcpServers"]);
+    }
+
     fn starting_a_deleted_kecup(_: &std::path::Path) -> Vec<HarnessRow> {
         vec![
             row(Harness::ClaudeCode, None, gone()),
@@ -308,6 +421,24 @@ mod tests {
                 .query_by_label(&catalog.text("stale-ai-title"))
                 .is_none()
         );
+    }
+
+    #[test]
+    fn refreshing_a_deleted_command_to_unknown_withdraws_the_bulk_offer() {
+        let mut app = KetchupApp::new();
+        app.live.harnesses = Some(starting_a_deleted_kecup(std::path::Path::new("")));
+        app.live.stale_clients = StaleClientCheck::Due;
+        let mut harness = window(app);
+        let replace = harness.state().catalog.text("connect-ai-replace");
+        harness.get_by_label(&replace);
+        harness.state_mut().live.harnesses.as_mut().unwrap()[0].registration =
+            Registration::Unknown {
+                command: GONE.to_owned(),
+                project: None,
+            };
+        harness.run_steps(FRAMES);
+        assert!(harness.query_by_label(&replace).is_none());
+        assert!(harness.state().live.harness_work.is_none());
     }
 
     #[test]

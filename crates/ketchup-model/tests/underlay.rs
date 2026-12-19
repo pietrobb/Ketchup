@@ -897,6 +897,98 @@ fn every_entity_kind_in_s_jtsk_metres_reaches_the_move_instead_of_being_refused(
 }
 
 #[test]
+fn exact_circle_uses_dxf_units_ocs_and_offset_before_roundtrip() {
+    use ketchup_model::underlay::drawn::DrawnShape;
+
+    let source = String::from_utf8(dxf(
+        "0\nCIRCLE\n8\nrim\n10\n2000.08\n20\n3000.12\n40\n0.030125\n210\n0\n220\n0\n230\n-1\n",
+    ))
+    .unwrap()
+    .replace("$INSUNITS\n70\n4", "$INSUNITS\n70\n6");
+    let origin = [-2_000_000., 3_000_000.];
+    let options = DxfImportOptions::new(None).with_geo_origin(Some(origin));
+    let drawing = read_dxf_underlay(source.as_bytes(), options).unwrap();
+    assert_eq!(drawing.offset_mm, origin);
+    let blob = drawing.lines.encode_readable().unwrap();
+    assert!(blob.starts_with(b"KUNDRLYG"));
+    let lines = UnderlayLines::decode(&blob, 1).unwrap();
+    assert_eq!(lines.encode(), blob);
+    let circle = &lines.read_circle(0).unwrap();
+    assert_eq!(
+        circle,
+        &DrawnShape::Circle {
+            center_mm: [-80., 120.],
+            radius_mm: 30.125,
+        }
+    );
+    assert_eq!(
+        circle.transformed(&[[0., -2., 300.], [2., 0., 200.]]),
+        DrawnShape::Circle {
+            center_mm: [60., 40.],
+            radius_mm: 60.25,
+        }
+    );
+}
+
+#[test]
+fn exact_circle_extends_v15_only_when_present_and_rejects_bad_records() {
+    let arc = "0\nARC\n8\nrim\n10\n10\n20\n20\n40\n5\n50\n90\n51\n270\n";
+    let old = read(arc).lines;
+    let bytes = old.encode();
+    assert!(bytes.starts_with(b"KUNDRLYF"));
+    let mixed = read(&format!("{arc}0\nCIRCLE\n8\nrim\n10\n80\n20\n80\n40\n30\n")).lines;
+    let blob = mixed.encode();
+    let restored = UnderlayLines::decode(&blob, 1).unwrap();
+    assert_eq!(restored.read_arc(0).unwrap(), old.read_arc(0).unwrap());
+    assert_eq!(
+        restored.read_circle(1).unwrap(),
+        mixed.read_circle(1).unwrap()
+    );
+    let body = miniz_oxide::inflate::decompress_to_vec_zlib(&blob[16..]).unwrap();
+    let pack = |magic: &[u8], data: &[u8]| {
+        let mut bytes = magic.to_vec();
+        bytes.extend_from_slice(&u64::try_from(data.len()).unwrap().to_le_bytes());
+        bytes.extend(miniz_oxide::deflate::compress_to_vec_zlib(data, 6));
+        bytes
+    };
+    // A v15 drawing with both objects ends after its ARC table, no CIRCLE count.
+    let start = body.len() - 32;
+    let legacy = pack(b"KUNDRLYF", &body[..start]);
+    let previous = UnderlayLines::decode(&legacy, 1).unwrap();
+    assert_eq!(previous.read_arc(0), old.read_arc(0));
+    assert!(previous.read_circle(1).is_none());
+    assert_eq!(previous.encode(), legacy);
+    let reject = |data: &[u8]| {
+        assert_eq!(
+            UnderlayLines::decode(&pack(b"KUNDRLYG", data), 1),
+            Err(UnderlayLinesError::InvalidObject)
+        );
+    };
+    for id in [0_u32, 2, u32::MAX] {
+        let mut bad = body.clone();
+        bad[start + 4..start + 8].copy_from_slice(&id.to_le_bytes());
+        reject(&bad);
+    }
+    for (offset, value) in [
+        (8, f64::NAN),
+        (16, f64::INFINITY),
+        (24, 0.),
+        (24, -1.),
+        (24, f64::NAN),
+        (24, f64::INFINITY),
+        (24, f64::MAX),
+    ] {
+        let mut bad = body.clone();
+        bad[start + offset..start + offset + 8].copy_from_slice(&value.to_le_bytes());
+        reject(&bad);
+    }
+    let mut duplicate = body.clone();
+    duplicate[start..start + 4].copy_from_slice(&2_u32.to_le_bytes());
+    duplicate.extend_from_slice(&body[start + 4..]);
+    reject(&duplicate);
+}
+
+#[test]
 fn lines_decode_as_they_were_encoded_and_damaged_bytes_are_refused() {
     let underlay = read(&line("0", [0.0, 0.0], [10.0, 0.0]));
     let bytes = underlay.lines.encode();

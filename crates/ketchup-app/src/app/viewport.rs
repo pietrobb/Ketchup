@@ -166,6 +166,7 @@ impl KetchupApp {
                     proxies,
                     render_boxes: std::cell::OnceCell::new(),
                     frame_bounds: std::cell::OnceCell::new(),
+                    selection_measures: Default::default(),
                     snap_geometry: scene_snapping::SnapGeometrySlot::new(
                         snapshot,
                         exact_results,
@@ -1189,119 +1190,6 @@ impl KetchupApp {
         )))
     }
 
-    /// Camera axes in world space: screen right, screen up, and view direction.
-    pub(crate) fn camera_basis(&self) -> (Vec3, Vec3, Vec3) {
-        let yaw_sin = f64::from(self.camera.yaw.sin());
-        let yaw_cos = f64::from(self.camera.yaw.cos());
-        let pitch_sin = f64::from(self.camera.pitch.sin());
-        let pitch_cos = f64::from(self.camera.pitch.cos());
-        (
-            Vec3::new(yaw_cos, -yaw_sin, 0.0),
-            Vec3::new(yaw_sin * pitch_cos, yaw_cos * pitch_cos, -pitch_sin),
-            Vec3::new(-yaw_sin * pitch_sin, -yaw_cos * pitch_sin, -pitch_cos),
-        )
-    }
-
-    pub(crate) fn camera_target(&self) -> Vec3 {
-        Vec3::new(BOX_WIDTH_MM * 0.5, BOX_DEPTH_MM * 0.5, self.camera.target_z)
-    }
-
-    /// Millimetres between the eye and the orbit target — the readout's `dist`.
-    ///
-    /// The nominal distance follows the zoom, but a converging projection is
-    /// only meaningful while the eye is outside the model, so the cached value
-    /// is pushed back to clear the scene. See [`Self::refresh_camera_distance`].
-    pub(crate) fn camera_distance(&self) -> f64 {
-        self.camera.distance_mm
-    }
-
-    /// Recompute the eye distance for the current scene. Once per frame.
-    pub(crate) fn refresh_camera_distance(&mut self) {
-        let nominal = 420.0 / f64::from(self.camera.zoom);
-        let target = self.camera_target();
-        let radius = self
-            .active_frame_bounds()
-            .into_iter()
-            .flat_map(|(origin, size)| {
-                box_corners(size.x, size.y, size.z).map(|corner| length(origin + corner - target))
-            })
-            .fold(0.0_f64, f64::max);
-        self.camera.distance_mm = nominal
-            .max(radius * CAMERA_CLEARANCE)
-            .max(PERSPECTIVE_NEAR_MM);
-    }
-
-    /// Pixels per millimetre at the orbit target.
-    ///
-    /// Both projections agree here by construction, so switching between them
-    /// keeps the model the same size and only changes how depth is treated.
-    pub(crate) fn view_scale(&self, rect: Rect) -> f64 {
-        f64::from(self.camera.zoom) * f64::from(rect.width().min(rect.height())) / 420.0
-    }
-
-    /// Focal length in pixels, chosen so the target plane matches `view_scale`.
-    pub(crate) fn camera_focal(&self, rect: Rect) -> f64 {
-        self.view_scale(rect) * self.camera_distance()
-    }
-
-    pub fn toggle_projection_mode(&mut self) {
-        self.camera.projection_mode = self.camera.projection_mode.toggled();
-        self.digest = self.catalog.text(self.camera.projection_mode.label_key());
-    }
-
-    /// Current viewport projection.
-    #[must_use]
-    pub const fn projection_mode(&self) -> ProjectionMode {
-        self.camera.projection_mode
-    }
-
-    pub(crate) fn view_ray(&self, pointer: Pos2, rect: Rect) -> Option<Ray> {
-        let (right, up, forward) = self.camera_basis();
-        let target = self.camera_target();
-        let horizontal = f64::from(pointer.x - rect.center().x - self.camera.pan.x);
-        let vertical = f64::from(rect.center().y + self.camera.pan.y - pointer.y);
-        match self.camera.projection_mode {
-            ProjectionMode::Parallel => {
-                let scale = self.view_scale(rect);
-                let view_plane_point =
-                    target + right * (horizontal / scale) + up * (vertical / scale);
-                Ray::new(view_plane_point - forward * self.camera_distance(), forward).ok()
-            }
-            ProjectionMode::Perspective => {
-                let focal = self.camera_focal(rect);
-                let eye = target - forward * self.camera_distance();
-                let direction = right * (horizontal / focal) + up * (vertical / focal) + forward;
-                Ray::new(eye, direction).ok()
-            }
-        }
-    }
-
-    pub(crate) fn screen_to_plane(&self, pointer: Pos2, rect: Rect, plane_z: f64) -> Option<Vec3> {
-        let ray = self.view_ray(pointer, rect)?;
-        if ray.direction.z.abs() <= ROUNDING {
-            return None;
-        }
-        let distance = (plane_z - ray.origin.z) / ray.direction.z;
-        (distance >= 0.0).then(|| ray.origin + ray.direction * distance)
-    }
-
-    pub(crate) fn screen_to_workplane(
-        &self,
-        pointer: Pos2,
-        rect: Rect,
-        frame: WorkplaneFrame,
-    ) -> Option<Vec3> {
-        let ray = self.view_ray(pointer, rect)?;
-        let origin = Vec3::new(frame.origin_mm[0], frame.origin_mm[1], frame.origin_mm[2]);
-        let normal = Vec3::new(frame.normal[0], frame.normal[1], frame.normal[2]);
-        let denominator = dot(ray.direction, normal);
-        if denominator.abs() <= ROUNDING {
-            return None;
-        }
-        let distance = dot(origin - ray.origin, normal) / denominator;
-        (distance >= 0.0).then(|| ray.origin + ray.direction * distance)
-    }
-
     pub(crate) fn sketch_point_at_screen_unsquared(
         &self,
         pointer: Pos2,
@@ -1322,16 +1210,39 @@ impl KetchupApp {
         self.viewport_point_at_screen(pointer, rect, plane_z)
     }
 
+    fn navigation_anchor(&self, pointer: Pos2, rect: Rect) -> Option<Vec3> {
+        // Navigation needs surface depth, not a nearby snap or a wait for its index.
+        if let Some(hit) = self.pick_result_with_scene_snap(pointer, rect, 0.0, || None) {
+            return Some(hit.primary.position_mm);
+        }
+        // On a miss use a plane facing the camera at the nearest part's depth.
+        // Intersecting the ground instead can put the pivot kilometres past a side view.
+        let ray = self.view_ray(pointer, rect)?;
+        let (_, _, forward) = self.camera_basis();
+        let projector = self.screen_projector(rect);
+        let depth_of = self
+            .active_frame_bounds()
+            .into_iter()
+            .map(|(origin, size)| origin + size * 0.5)
+            .min_by(|a, b| {
+                projector
+                    .project(*a)
+                    .distance_sq(pointer)
+                    .total_cmp(&projector.project(*b).distance_sq(pointer))
+            })
+            .unwrap_or_else(|| self.camera_target());
+        let distance = dot(depth_of - ray.origin, forward) / dot(ray.direction, forward);
+        Some(ray.origin + ray.direction * distance)
+    }
+
     pub fn zoom_at_screen(&mut self, pointer: Pos2, rect: Rect, scroll: f32) {
-        let anchor = self
-            .surface_point_at_screen(pointer, rect)
-            .or_else(|| self.screen_to_plane(pointer, rect, self.camera.target_z));
-        let Some(anchor) = anchor else {
+        let Some(anchor) = self.navigation_anchor(pointer, rect) else {
             return;
         };
         let old_position = self.project(anchor, rect);
-        let new_zoom =
-            (self.camera.zoom * (scroll * 0.001).exp()).clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
+        // One desktop wheel line (40 points) gives 1.17x. Bound bursts of queued events.
+        let factor = (scroll * 0.004).clamp(-0.32, 0.32).exp();
+        let new_zoom = (self.camera.zoom * factor).clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
         if new_zoom == self.camera.zoom {
             return;
         }
@@ -1393,6 +1304,11 @@ impl KetchupApp {
         let text = palette.text;
         let dim = palette.dim;
         let mono = egui::FontId::monospace(11.0);
+
+        if let Some((_, at)) = self.camera.orbit_anchor {
+            painter.circle_stroke(at, 5.0, Stroke::new(2.0_f32, palette.accent));
+            painter.circle_filled(at, 1.5, palette.accent);
+        }
 
         // What is under the pointer, or selected, is the one thing the user
         // looks up most often, so it sits top-left where the eye starts.
@@ -1688,15 +1604,23 @@ impl KetchupApp {
             self.update_viewport_inference(response.hover_pos(), response.rect);
         }
 
-        if response.hovered()
+        let placing = self.clipboard.pending.is_some();
+        if !placing
+            && response.hovered()
             && let Some(pointer) = primary_press
         {
             self.viewport_primary_press(ui, &response, pointer);
         }
-        self.viewport_tool_drags(ui, &response);
+        if !placing {
+            self.viewport_tool_drags(ui, &response);
+        }
         let camera_before = self.camera_view_state();
         self.viewport_camera_drag(ui, &response, camera_dragging);
-        self.viewport_release_and_hover(ui, &response, primary_release);
+        if placing && response.clicked() {
+            self.place_clipboard(&response);
+        } else {
+            self.viewport_release_and_hover(ui, &response, primary_release && !placing);
+        }
         if self.camera_view_state() != camera_before {
             // The hover above was picked with the old camera; without another
             // frame a wheel zoom would leave a part highlighted that is no
@@ -1707,6 +1631,7 @@ impl KetchupApp {
         self.repaint_for_pending_overlays(ui.ctx());
         self.repaint_while_mesh_indexing(ui.ctx());
         self.paint_viewport_scene(ui, &response, &painter, scene);
+        self.paint_clipboard(&response, &painter);
         self.end_snap_frame(ui.ctx());
     }
 
@@ -1768,6 +1693,7 @@ impl KetchupApp {
                 .hover
                 .snap
                 .as_ref()
+                .filter(|_| self.hover.overlap_index == 0)
                 .filter(|snap| {
                     matches!(
                         snap.reference.element,
@@ -2158,14 +2084,37 @@ impl KetchupApp {
         let camera_before =
             (camera_dragging && !self.camera.drag_active && pointer_delta != Vec2::ZERO)
                 .then(|| self.camera_view_state());
-        if response.dragged_by(egui::PointerButton::Secondary) {
-            self.right_drag(ui, pointer_delta);
-        } else if response.dragged_by(egui::PointerButton::Middle) {
-            if ui.input(|input| input.modifiers.shift) {
-                self.camera.pan += pointer_delta;
-            } else {
-                self.orbit(pointer_delta);
+        let middle = egui::PointerButton::Middle;
+        let orbiting = (response.dragged_by(middle) && !ui.input(|i| i.modifiers.shift))
+            || (response.dragged_by(egui::PointerButton::Primary)
+                && self.active_tool == ActiveTool::Orbit);
+        if !orbiting {
+            self.camera.orbit_anchor = None;
+        }
+        if response.double_clicked_by(middle) {
+            if let Some(at) = response.interact_pointer_pos()
+                && let Some(hit) = self.pick_result_with_scene_snap(at, response.rect, 0.0, || None)
+            {
+                let before = self.camera_view_state();
+                self.camera.pan +=
+                    response.rect.center() - self.project(hit.primary.position_mm, response.rect);
+                self.remember_camera_change(before);
             }
+        } else if response.dragged_by(egui::PointerButton::Secondary) {
+            self.right_drag(ui, pointer_delta);
+        } else if orbiting {
+            if self.camera.orbit_anchor.is_none()
+                && let Some(at) = ui.input(|i| i.pointer.press_origin())
+                && let Some(anchor) = self.navigation_anchor(at, response.rect)
+            {
+                self.camera.orbit_anchor = Some((anchor, self.project(anchor, response.rect)));
+            }
+            self.orbit(pointer_delta);
+            if let Some((anchor, at)) = self.camera.orbit_anchor {
+                self.camera.pan += at - self.project(anchor, response.rect);
+            }
+        } else if response.dragged_by(middle) {
+            self.camera.pan += pointer_delta;
         } else if response.dragged_by(egui::PointerButton::Primary) {
             if self.active_tool == ActiveTool::Select {
                 if let Some(pointer) = response.interact_pointer_pos() {
@@ -2177,8 +2126,6 @@ impl KetchupApp {
                 {
                     window.cursor = pointer;
                 }
-            } else if self.active_tool == ActiveTool::Orbit {
-                self.orbit(pointer_delta);
             } else if self.active_tool == ActiveTool::Pan {
                 self.camera.pan += pointer_delta;
             } else if self.gesture.sketch.armed {
@@ -2465,7 +2412,15 @@ impl KetchupApp {
             )));
         }
         if response.hovered() {
-            let scroll = ui.input(|input| input.raw_scroll_delta.y);
+            let scroll = ui.input(|input| {
+                // egui routes the wheel to X while Shift is held for additive selection.
+                let delta = input.raw_scroll_delta;
+                if input.modifiers.shift && delta.y == 0.0 {
+                    delta.x
+                } else {
+                    delta.y
+                }
+            });
             if scroll != 0.0
                 && let Some(pointer) = response.hover_pos()
             {
@@ -2518,6 +2473,12 @@ impl KetchupApp {
             && !self.view.contains(ViewFlag::HiddenLine);
         self.refresh_interaction_projection_cache(&snapshot);
         let mesh_copies = self.gpu_mesh_copies(&rotate_copies, use_wgpu_scene);
+        // For a large selection the camera must not reproject every hole's edges.
+        const CPU_SELECTION_LIMIT: usize = 32;
+        let gpu_selection = use_wgpu_scene
+            && self.active_tool == ActiveTool::Select
+            && self.selection.occurrences.len() > CPU_SELECTION_LIMIT
+            && !self.view.contains(ViewFlag::DraftAnalysis);
         let scene_plan = if use_wgpu_scene {
             let plan = match self.render.plan.as_ref() {
                 Some(plan)
@@ -2530,7 +2491,12 @@ impl KetchupApp {
                 }
                 _ => self.rebuild_render_plan(&snapshot),
             };
-            let placements = (move_transform_overrides.clone(), mesh_copies);
+            let highlighted = if gpu_selection {
+                self.selection.occurrences.clone()
+            } else {
+                BTreeSet::new()
+            };
+            let placements = (move_transform_overrides.clone(), mesh_copies, highlighted);
             Some(self.render.moved_plan(&plan, placements))
         } else {
             None
@@ -2584,6 +2550,7 @@ impl KetchupApp {
             move_transform_overrides: &move_transform_overrides,
             rotate_copies: &rotate_copies,
             use_wgpu_scene,
+            gpu_selection,
             active_context_paths: &active_context_paths,
             occurrence_colors: &occurrence_colors,
         };
@@ -2874,7 +2841,6 @@ impl KetchupApp {
             rect,
             camera_dragging,
             forward,
-            snapshot,
             interaction_projection_cache,
             exact_projection,
             move_transform_overrides,
@@ -2916,7 +2882,7 @@ impl KetchupApp {
             let occurrence_color = occurrence_colors.get(&occurrence.instance_path).copied();
             let out_of_context = !active_context_paths.contains(&occurrence.instance_path);
             let needs_cpu_overlay = !camera_dragging
-                && (self.selection.contains(&occurrence.instance_path)
+                && ((!frame.gpu_selection && self.selection.contains(&occurrence.instance_path))
                     || self
                         .painted_hover_target()
                         .is_some_and(|hovered| hovered.instance_path == occurrence.instance_path)
@@ -2929,7 +2895,10 @@ impl KetchupApp {
             let preview_package = self.face_offset_preview_package(occurrence.body.definition_id);
             let previewed = preview_package.is_some();
             let Some(package) = preview_package.or_else(|| {
-                self.interaction_render_package(snapshot, occurrence.body.definition_id)
+                match exact_projection.render_packages(occurrence.body.definition_id) {
+                    [package] => Some(Arc::clone(package)),
+                    _ => None,
+                }
             }) else {
                 continue;
             };
@@ -3507,7 +3476,15 @@ impl KetchupApp {
         {
             self.select_from_viewport(Some(target), false);
         }
-        response.context_menu(|ui| self.show_viewport_context_menu(ui));
+        if self.active_tool == ActiveTool::TrimUnderlayLine {
+            if response.secondary_clicked() {
+                self.confirm_trim();
+            } else {
+                self.paint_trim(response, painter);
+            }
+        } else {
+            response.context_menu(|ui| self.show_viewport_context_menu(ui));
+        }
         self.paint_face_offset_guide(painter, response.rect);
         self.viewport_overlays(ui, response.rect);
     }
@@ -3544,7 +3521,7 @@ impl KetchupApp {
             self.menu_command(ui, AppCommand::Fillet);
             self.menu_command(ui, AppCommand::Chamfer);
             ui.separator();
-            self.menu_command(ui, AppCommand::Group);
+            self.menu_command_as(ui, AppCommand::Group, "context-create-group");
             self.menu_command(ui, AppCommand::Ungroup);
             self.menu_command(ui, AppCommand::MakeComponent);
             self.menu_command(ui, AppCommand::MakeUnique);
@@ -4007,12 +3984,24 @@ impl KetchupApp {
                     .unwrap_or(0)
             };
         } else if previous != current {
-            self.hover.overlap_index = republished_overlap_index(
+            let index = republished_overlap_index(
                 self.hover.target.as_ref(),
                 self.hover.overlap_index,
                 previous.as_deref(),
                 current.as_deref(),
             );
+            // Orbit can reorder the same faces under a stationary pointer. Keep a
+            // coplanar tie, but never turn a front hover into a pick-through.
+            self.hover.overlap_index = if self.hover.overlap_index == 0
+                && index != 0
+                && pick.as_ref().is_some_and(|pick| {
+                    pick.overlapping[index].ray_distance_mm
+                        > pick.primary.ray_distance_mm + DEFAULT_LINEAR_TOLERANCE_MM
+                }) {
+                0
+            } else {
+                index
+            };
             if current.is_none() {
                 self.face_workflow.set_xray_preview(false);
             }
@@ -4528,6 +4517,7 @@ struct ViewportProjectionFrame<'a> {
     move_transform_overrides: &'a BTreeMap<InstancePath, Transform>,
     rotate_copies: &'a BTreeMap<InstancePath, Transform>,
     use_wgpu_scene: bool,
+    gpu_selection: bool,
     active_context_paths: &'a BTreeSet<InstancePath>,
     occurrence_colors: &'a BTreeMap<InstancePath, Color32>,
 }

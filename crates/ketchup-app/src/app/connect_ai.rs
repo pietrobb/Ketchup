@@ -148,9 +148,9 @@ impl KetchupApp {
                     | Registration::Unreadable { .. }
                     | Registration::InstancesUnlisted { .. } => None,
                     Registration::NotSetUp => Some("connect-ai-set-up"),
-                    Registration::Elsewhere { .. } | Registration::Off { .. } => {
-                        Some("connect-ai-replace")
-                    }
+                    Registration::Elsewhere { .. }
+                    | Registration::Unknown { .. }
+                    | Registration::Off { .. } => Some("connect-ai-replace"),
                 };
                 if let Some(action) = action
                     && ui.button(self.catalog.text(action)).clicked()
@@ -212,10 +212,7 @@ impl KetchupApp {
                 chosen
                     .into_iter()
                     .map(|(index, row)| match &environment {
-                        Some(environment) => (
-                            index,
-                            environment.set_up_in(row.harness, row.file, &executable),
-                        ),
+                        Some(environment) => (index, environment.set_up_row(row, &executable)),
                         None => (index, row),
                     })
                     .collect(),
@@ -267,16 +264,35 @@ impl KetchupApp {
     /// folder (owner decision R1: a list instead of a question before each).
     fn show_written_files(&mut self, ui: &mut egui::Ui) {
         let files = self.live.write_log.files();
+        let plugins = self.live.write_log.plugins();
         let mut shown = None;
         egui::CollapsingHeader::new(self.catalog.format(
             "connect-ai-written",
-            &BTreeMap::from([("count", files.len().to_string())]),
+            &BTreeMap::from([("count", (files.len() + plugins.len()).to_string())]),
         ))
         .id_salt("connect-ai-written")
         .default_open(true)
         .show(ui, |ui| {
-            if files.is_empty() {
+            if files.is_empty() && plugins.is_empty() {
                 ui.weak(self.catalog.text("connect-ai-written-none"));
+            }
+            if let Some(pair) = self.live.write_log.previous() {
+                ui.label(pair.primary().display().to_string());
+                ui.label(pair.companion().display().to_string());
+                if ui.button(self.catalog.text("connect-ai-restore")).clicked() {
+                    self.digest = match self.live.write_log.restore(&pair) {
+                        Ok(()) => {
+                            self.forget_restored_approvals([pair.primary(), pair.companion()]);
+                            self.catalog.text("connect-ai-restored")
+                        }
+                        Err(error) => self
+                            .catalog
+                            .text_because("connect-ai-restore-blocked", error),
+                    };
+                }
+            }
+            for entry in &plugins {
+                self.show_plugin_entry(ui, entry);
             }
             for file in &files {
                 ui.horizontal(|ui| {
@@ -288,7 +304,9 @@ impl KetchupApp {
                             crate::live_bridge::write_log::shown_size,
                         )
                     };
-                    ui.label(egui::RichText::new(format!("{}  {size}", file.at)).small());
+                    ui.label(
+                        egui::RichText::new(format!("{}  MCP / Live  {size}", file.at)).small(),
+                    );
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(file.path.display().to_string())
@@ -304,6 +322,30 @@ impl KetchupApp {
                         shown = Some(file.path.clone());
                     }
                 });
+                let show_hash = |ui: &mut egui::Ui, label, hash: &Option<String>| {
+                    let text = format!(
+                        "{}: {}",
+                        self.catalog.text(label),
+                        hash.as_deref().unwrap_or("—")
+                    );
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(text).monospace().small())
+                            .wrap()
+                            .selectable(true),
+                    );
+                };
+                if let Some(overwrite) = &file.overwrite {
+                    use crate::live_bridge::write_log::Decision;
+                    ui.label(self.catalog.text(match overwrite.decision {
+                        Decision::Approved => "connect-ai-approved",
+                        Decision::Declined => "connect-ai-declined",
+                        Decision::Automatic => "connect-ai-automatic",
+                    }));
+                    show_hash(ui, "connect-ai-before", &overwrite.before);
+                }
+                if file.bytes.is_some() || file.overwrite.is_some() {
+                    show_hash(ui, "connect-ai-after", &file.after);
+                }
             }
         });
         if let Some(path) = shown {
@@ -316,6 +358,65 @@ impl KetchupApp {
                 self.digest = self.catalog.text_because("connect-ai-open-folder", error);
             }
         }
+    }
+
+    fn show_plugin_entry(
+        &self,
+        ui: &mut egui::Ui,
+        entry: &crate::live_bridge::write_log::PluginEntry,
+    ) {
+        use crate::dialogs::one_line;
+        use crate::live_bridge::write_log::PluginDecision;
+        let text = |key| self.catalog.text(key);
+        let decision = text(match entry.decision {
+            PluginDecision::Approved => "connect-plugin-approved",
+            PluginDecision::Reused => "connect-plugin-reused",
+            PluginDecision::Declined => "connect-plugin-declined",
+        });
+        ui.separator();
+        ui.strong(format!("{}  {decision}", entry.at));
+        ui.label(self.catalog.format(
+            "connect-plugin-target",
+            &BTreeMap::from([
+                ("id", entry.document_id.to_string()),
+                ("revision", entry.revision.to_string()),
+            ]),
+        ));
+        if !matches!(entry.decision, PluginDecision::Declined) {
+            if let Some(error) = &entry.error {
+                ui.label(format!(
+                    "{}: {}",
+                    text("connect-plugin-failed"),
+                    one_line(error)
+                ));
+            } else if entry.published {
+                ui.label(text("plugins-published"));
+            } else {
+                ui.label(text("plugins-unchanged"));
+            }
+        }
+        let identity = &entry.identity;
+        for (path, hash) in &identity.sources {
+            ui.label(one_line(path));
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(format!("SHA-256 {hash}"))
+                        .monospace()
+                        .small(),
+                )
+                .wrap()
+                .selectable(true),
+            );
+        }
+        ui.small(format!(
+            "{} {}  {} {}  {} {}",
+            text("live-plugin-consent-principal"),
+            identity.principal,
+            text("live-plugin-consent-capabilities"),
+            one_line(&identity.capabilities),
+            text("live-plugin-consent-operations"),
+            one_line(&identity.operations),
+        ));
     }
 
     /// The status line's always visible part of the connection: which AI holds
@@ -346,6 +447,20 @@ impl KetchupApp {
                 };
                 self.catalog
                     .format(key, &BTreeMap::from([("path", command.clone())]))
+            }
+            Registration::Unknown { command, project } => {
+                let mut text = self.catalog.format(
+                    "connect-ai-unverified",
+                    &BTreeMap::from([("path", command.clone())]),
+                );
+                if let Some(folder) = project {
+                    text.push('\n');
+                    text.push_str(&self.catalog.format(
+                        "connect-ai-project",
+                        &BTreeMap::from([("project", folder.clone())]),
+                    ));
+                }
+                text
             }
             Registration::Off { entry } => self.catalog.format(
                 "connect-ai-off",

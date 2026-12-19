@@ -348,6 +348,70 @@ fn the_homag_package_mills_a_through_hole_with_the_router_tool_of_the_menu() {
     assert!(zip.contains("T_=\"101\""), "{zip}");
 }
 
+#[test]
+fn jaf_zip_includes_both_setups_for_one_panel_without_changing_homag() {
+    let directory = tempfile::tempdir().unwrap();
+    let dialogs = crate::dialogs::ScriptedFileDialogs::new().always_confirm_high_risk_as(84);
+    let mut app = KetchupApp::new().with_dialogs(Box::new(dialogs.clone()));
+    app.apply_program_source(
+        ketchup_model::document::RuleProgramSource {
+            variants: Default::default(),
+            file_name: "pair.star".into(),
+            source: "p = board('panel', (800,400,29))\n\
+                 hole(p, 'z-', at = (120,310), diameter = 8, depth = 14)\n\
+                 hole(p, 'z+', at = (250,130), diameter = 8, depth = 10)\n"
+                .into(),
+            overrides: BTreeMap::new(),
+        },
+        true,
+    )
+    .unwrap();
+    crate::drawn_shape::tests::evaluate_exact(&mut app);
+    assert!(app.assign_production_codes(), "{}", app.digest);
+    let single = directory.path().join("TEST0000001A.mpr");
+    assert!(app.export_jaf_to(&single).is_err());
+    assert!(!single.exists());
+    let path = directory.path().join("pair.zip");
+    let refused = app.export_jaf_to(&path).unwrap_err();
+    assert!(
+        refused.to_string().contains("does not end in A"),
+        "{refused}"
+    );
+    assert!(!path.exists());
+    let instance_path = app.document.current().scene_query()[0]
+        .instance_path
+        .clone();
+    app.apply_batch_with_work_recovery(&CommandBatch::new(vec![
+        CanonicalCommand::SetProductionCode {
+            instance_path,
+            code: Some("TEST0000001A".into()),
+        },
+    ]))
+    .unwrap();
+    app.export_jaf_to(&path).unwrap();
+    assert!(app.digest.contains("JAF"), "{}", app.digest);
+    let prompts = dialogs.high_risk_prompts();
+    assert!(
+        prompts.last().unwrap().contains("same right stop"),
+        "{prompts:?}"
+    );
+    let bytes = std::fs::read(path).unwrap();
+    let zip = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
+    for side in ['A', 'B'] {
+        for suffix in [".mpr", ".svg", "-setup.svg", ".dxf"] {
+            assert!(zip.contains(&format!("{side}{suffix}")));
+        }
+    }
+    assert!(zip.contains("XA=\"680\"\nYA=\"310\""));
+    assert!(zip.contains("DRILL_D8_Z14\n10\n680\n20\n310\n"));
+    let standard = directory.path().join("homag.zip");
+    app.export_current_model_homag_mpr_to(&standard).unwrap();
+    let bytes = std::fs::read(standard).unwrap();
+    let zip = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
+    assert!(zip.contains("XA=\"120\"\nYA=\"90\""));
+    assert!(!zip.contains(".dxf"));
+}
+
 /// A machine file names what it leaves unmade as work by hand: a slot cutter
 /// groove in an edge left out of a Shaper package is not a hole to drill into
 /// a bought part (kitchen worktops A, B, C, operator 2026-12-13).

@@ -1455,16 +1455,16 @@ fn the_plan_marks_where_sections_a_and_b_cut_it_and_they_carry_the_letters() {
 #[test]
 fn every_sheet_lists_the_revisions_of_the_set() {
     use crate::revision_table::{RevisionCaptions, SheetRevision};
-    let revision = |index: &str, change: &str| SheetRevision {
+    let revision = |index: &str, date: &str, change: &str| SheetRevision {
         index: index.to_owned(),
-        date: "8. 11. 2026".to_owned(),
+        date: date.to_owned(),
         change: change.to_owned(),
         by: "Ing. Brieda".to_owned(),
     };
     let revised = DrawingSetOptions {
         revisions: vec![
-            revision("A", "Vydanie pre stavebné povolenie"),
-            revision("B", "Zväčšené okno v obývačke"),
+            revision("A", "8. 11. 2026", "Vydanie pre stavebné povolenie"),
+            revision("B", "9. 11. 2026", "Zväčšené okno v obývačke"),
         ],
         revision_captions: RevisionCaptions {
             index: "Index".to_owned(),
@@ -1497,17 +1497,32 @@ fn every_sheet_lists_the_revisions_of_the_set() {
                 sheet.number
             );
         }
-        for text in ["\r\nPopis zmeny\r\n", "\r\nB\r\n", "\r\n8. 11. 2026\r\n"] {
-            assert!(
-                dxf.contains(text),
-                "{text:?} in the DXF of {}",
-                sheet.number
-            );
+        assert!(dxf.contains("\r\nPopis zmeny\r\n"));
+        for revision in &revised.revisions {
+            let row = [
+                revision.index.as_str(),
+                revision.date.as_str(),
+                revision.change.as_str(),
+            ];
+            for page in [&sheet.page, &sheet.lines] {
+                assert!(
+                    texts(page).windows(row.len()).any(|cells| cells == row),
+                    "{row:?} on sheet {}",
+                    sheet.number
+                );
+            }
+            for text in row {
+                assert!(
+                    dxf.lines().any(|line| line == text),
+                    "{text:?} in the DXF of {}",
+                    sheet.number
+                );
+            }
         }
     }
     let crowded = DrawingSetOptions {
         revisions: (1..=12)
-            .map(|index| revision(&index.to_string(), "Zmena"))
+            .map(|index| revision(&index.to_string(), "9. 11. 2026", "Zmena"))
             .collect(),
         ..revised
     };

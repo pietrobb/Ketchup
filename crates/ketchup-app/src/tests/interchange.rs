@@ -42,6 +42,36 @@ fn homag_mpr_program_names_are_exactly_twelve_machine_safe_characters() {
 }
 
 #[test]
+fn choosing_jaf_in_manufacturing_suggests_a_zip_only_for_that_export() {
+    let dialogs = dialogs::ScriptedFileDialogs::new()
+        .queue_cancelled_export()
+        .queue_cancelled_export();
+    let mut app = KetchupApp::new().with_dialogs(Box::new(dialogs.clone()));
+    install_initial_graph_result(&mut app);
+    let choices = [
+        app.catalog.text("file-jaf-zip"),
+        app.command_label(AppCommand::ExportHomagMpr).to_owned(),
+    ];
+    let mut harness = Harness::builder()
+        .with_size(Vec2::new(1600.0, 1000.0))
+        .build_state(|context, app: &mut KetchupApp| app.ui(context), app);
+    harness.run();
+    for label in choices {
+        open_file_submenu(&mut harness, "menu-file-manufacturing");
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Button, &label)
+            .click();
+        harness.run();
+    }
+    let requests = dialogs.export_requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].extension, "zip");
+    assert_eq!(requests[0].suggested_name, "Untitled-JAF.zip");
+    assert_eq!(requests[1].extension, "mpr");
+    assert_eq!(requests[1].suggested_name, "UNTITLED0000.mpr");
+}
+
+#[test]
 fn homag_mpr_file_command_requests_a_twelve_character_mpr_name() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("UNTITLED0000.mpr");

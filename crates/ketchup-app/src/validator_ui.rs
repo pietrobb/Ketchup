@@ -3,6 +3,19 @@
 use super::*;
 use crate::delivery::Deliver;
 
+/// The result of one manual validator run, bound to the revision it was run on.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ValidatorPanelReport {
+    pub revision: u64,
+    pub canonical_digest: String,
+    pub executed: Vec<&'static str>,
+    pub state: String,
+    pub complete: bool,
+    pub issue_count: usize,
+    pub findings: Vec<ValidatorPanelFinding>,
+    pub not_evaluated: Vec<(String, String)>,
+}
+
 #[derive(Clone)]
 pub(super) struct ValidatorSnapshot {
     document_id: DocumentId,
@@ -53,6 +66,50 @@ pub(super) fn validator_finding_parts(issue: &serde_json::Value) -> Vec<(Occurre
         }
     }
     parts
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum SwayWarning {
+    Unverified,
+    Exceeded(BTreeMap<&'static str, String>),
+}
+
+impl SwayWarning {
+    pub(super) fn from_issue(
+        report: &serde_json::Value,
+        issue: &serde_json::Value,
+    ) -> Option<Self> {
+        match issue["code"].as_str()? {
+            "physics.lateral_sway_unverified" => Some(Self::Unverified),
+            "physics.lateral_sway_exceeded" => {
+                let movement = issue["displacement_mm"].as_f64()?;
+                let force = report["assumptions"]["force_n"].as_f64()?;
+                let stiffness = report["evaluations"][0]["stiffness_n_per_mm"].as_f64()?;
+                let limit = issue["limit_mm"].as_f64()?;
+                Some(Self::Exceeded(BTreeMap::from([
+                    ("movement", format!("{movement:.2}")),
+                    ("force", force.to_string()),
+                    ("stiffness", format!("{stiffness:.2}")),
+                    ("limit", limit.to_string()),
+                ])))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn text(&self, catalog: &LocaleCatalog) -> String {
+        match self {
+            Self::Unverified => catalog.text("validator-lateral_sway-unverified"),
+            Self::Exceeded(values) => {
+                let separator = catalog.text("drawings-sheet-decimal-separator");
+                let args = values
+                    .iter()
+                    .map(|(&key, value)| (key, value.replace('.', &separator)))
+                    .collect();
+                catalog.format("validator-lateral_sway-exceeded", &args)
+            }
+        }
+    }
 }
 
 struct ValidatorPanelTask {
@@ -191,6 +248,131 @@ mod tests {
     use super::*;
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT as _, Queryable as _};
+
+    fn check_sway_panel(catalog: LocaleCatalog, kind: &str, code: &str, expected: &[&str]) {
+        let mut app = KetchupApp::with_catalog(catalog);
+        app.apply_program_source(
+            ketchup_model::document::RuleProgramSource {
+                file_name: "frame.star".into(),
+                variants: Default::default(),
+                overrides: BTreeMap::new(),
+                source: format!(
+                    "floor(0)\n\
+                     t=board('top',(2200,970,29),at=(0,0,731))\n\
+                     l=board('left',(29,810,731),at=(61,80,0))\n\
+                     r=board('right',(29,810,731),at=(2110,80,0))\n\
+                     a=board('apron',(2020,29,170),at=(90,780,561))\n\
+                     joint(l,t,kind='{kind}',name='lt')\njoint(r,t,kind='{kind}',name='rt')\n\
+                     joint(l,a,kind='dowel',name='la')\njoint(r,a,kind='dowel',name='ra')\n"
+                ),
+            },
+            true,
+        )
+        .unwrap();
+        app.validator_panel.selection = BTreeSet::from(["lateral_sway"]);
+        let run = app.catalog.text("validators-run");
+        let mut harness = Harness::builder()
+            .with_size(egui::vec2(1600.0, 1400.0))
+            .build_state(
+                |context, app: &mut KetchupApp| {
+                    app.poll_validator_panel(context);
+                    egui::CentralPanel::default()
+                        .show(context, |ui| app.show_validator_content(ui));
+                },
+                app,
+            );
+        harness.get_by_label(&run).click();
+        harness.step();
+        while harness.state().validator_panel_pending() {
+            harness.step();
+        }
+        harness.step();
+        let report = harness.state().validator_report().unwrap();
+        assert_eq!(report.state, "not_evaluated", "{report:?}");
+        assert!(!report.complete);
+        assert_eq!(report.findings.len(), 1, "{report:?}");
+        assert_eq!(report.findings[0].code, code);
+        assert_eq!(report.findings[0].severity, "warning");
+        let catalog = &harness.state().catalog;
+        assert!(
+            harness
+                .query_by_label_contains(&catalog.text("validators-state-passed"))
+                .is_none()
+        );
+        assert!(harness.query_by_label_contains("vyhovuje").is_none());
+        let warning = catalog.text("validator-lateral_sway-warning");
+        assert!(
+            harness
+                .query_by_label_contains(&format!("{warning} {code}"))
+                .is_some()
+        );
+        if warning != "Warning" {
+            assert!(
+                harness
+                    .query_by_label_contains(&report.findings[0].detail)
+                    .is_none()
+            );
+        }
+        for text in expected {
+            assert!(
+                harness.query_by_label_contains(text).is_some(),
+                "missing {text}: {report:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn lateral_sway_panel_warns_about_unconfirmed_fastening() {
+        for (catalog, warning) in [
+            (
+                LocaleCatalog::slovak(),
+                "Upevnenie hornej dosky k obom bočniciam nie je potvrdené",
+            ),
+            (
+                LocaleCatalog::english(),
+                "confirm fastenings between the top and both sides",
+            ),
+            (
+                LocaleCatalog::hungarian(),
+                "A felső lap rögzítése mindkét oldallaphoz nincs igazolva",
+            ),
+        ] {
+            check_sway_panel(
+                catalog,
+                "rests",
+                "physics.lateral_sway_unverified",
+                &[warning],
+            );
+        }
+    }
+
+    #[test]
+    fn lateral_sway_panel_shows_estimate_force_and_assumed_limit() {
+        for (catalog, movement, limit) in [
+            (
+                LocaleCatalog::slovak(),
+                "Odhadovaný bočný posun ±2,82 mm",
+                "predpokladaný limit 1 mm",
+            ),
+            (
+                LocaleCatalog::english(),
+                "Estimated lateral movement ±2.82 mm",
+                "assumed limit of 1 mm",
+            ),
+            (
+                LocaleCatalog::hungarian(),
+                "A becsült oldalirányú elmozdulás ±2,82 mm",
+                "feltételezett 1 mm",
+            ),
+        ] {
+            check_sway_panel(
+                catalog,
+                "dowel",
+                "physics.lateral_sway_exceeded",
+                &[movement, "±30 N", limit],
+            );
+        }
+    }
 
     fn pending(app: &mut KetchupApp) -> (mpsc::Sender<ValidatorPanelReport>, ValidatorPanelReport) {
         let snapshot = app.document.current();

@@ -617,7 +617,11 @@ impl KetchupApp {
                 self.render.underlay_frame.clone(),
                 (self.world_to_clip_f64(rect), self.view_ray_mm(rect)),
                 [pixels.x, pixels.y],
-                ([dim.r(), dim.g(), dim.b()], self.window.lineweights),
+                (
+                    [dim.r(), dim.g(), dim.b()],
+                    self.window.lineweights,
+                    self.window.thin_black_edges,
+                ),
             ),
         ));
     }

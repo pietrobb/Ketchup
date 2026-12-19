@@ -305,6 +305,50 @@ fn take_over(clients: &mut TwoClients) {
 }
 
 #[test]
+fn invalid_undo_leaves_the_document_and_its_undo_step_intact() {
+    let mut clients = two_clients();
+    let shell = &mut clients.shell;
+    let (failed, error) = clients.first.call(
+        shell,
+        "view",
+        json!({"action":"save_view", "name":"Plan", "visible":false}),
+    );
+    assert_eq!(
+        json!(shell.app().live_bridge_stamp()),
+        clients.stamp,
+        "{error}"
+    );
+    assert!(failed, "{error}");
+    assert_eq!(error["error"], "invalid_arguments", "{error}");
+    let (failed, saved) =
+        clients
+            .first
+            .call(shell, "view", json!({"action":"save_view", "name":"Plan"}));
+    assert!(!failed, "{saved}");
+    let before = shell.app().live_bridge_stamp();
+    assert_ne!(json!(before), clients.stamp);
+    let (failed, error) = clients.first.call(
+        shell,
+        "edit",
+        json!({"action":"undo", "proposal_id":1, "expected":before}),
+    );
+    assert_eq!(shell.app().live_bridge_stamp(), before, "{error}");
+    assert!(failed, "{error}");
+    assert_eq!(error["error"], "invalid_arguments", "{error}");
+    let (failed, undone) =
+        clients
+            .first
+            .call(shell, "edit", json!({"action":"undo", "expected":before}));
+    assert!(!failed, "{undone}");
+    assert_ne!(shell.app().live_bridge_stamp(), before);
+    let (failed, views) = clients
+        .first
+        .call(shell, "view", json!({"action":"saved_views"}));
+    assert!(!failed, "{views}");
+    assert_eq!(views["result"]["saved_views"], json!([]), "{views}");
+}
+
+#[test]
 fn connect_writes_the_settings_whose_server_drives_this_window_and_a_new_client_takes_over() {
     let mut clients = two_clients();
     // MECH-1, a request still queued: the window is not run while the first

@@ -74,7 +74,7 @@ pub(crate) fn by_stretch(at: &[f64], pieces: &[Piece]) -> Vec<Vec<Piece>> {
 }
 
 /// Mean of a cubic over [a, b] times f (Simpson's rule is exact for it).
-fn spread(piece: &Piece, cubic: impl Fn(f64) -> f64) -> f64 {
+pub(super) fn spread(piece: &Piece, cubic: impl Fn(f64) -> f64) -> f64 {
     let (a, b, f) = *piece;
     f * (cubic(a) + 4.0 * cubic(f64::midpoint(a, b)) + cubic(b)) / 6.0
 }

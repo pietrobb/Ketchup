@@ -40,9 +40,7 @@ impl UnderlayObjects {
         self.layer_styles.get(index(layer))?.as_ref()
     }
 
-    /// Whether the blob must keep what is ByLayer: some object takes something from a
-    /// layer the drawing defines. Lines alone on layers it does not define stay in an
-    /// older version, which released Kečup read.
+    /// Whether an existing object takes a property from a layer the drawing defines.
     pub(super) fn knows_by_layer(&self) -> bool {
         (0u32..).zip(&self.objects).any(|(id, object)| {
             self.read_by_layer(id) != 0 && self.layer_style(object.layer).is_some()
@@ -76,6 +74,26 @@ impl UnderlayLines {
         } else {
             objects.layer_styles.clear();
             objects.read_by_layer.clear();
+        }
+    }
+
+    /// A paste may be the first use of a styled layer. Keep its style in the object
+    /// dictionary only, without creating a drawing layer, tag or object.
+    pub(crate) fn keep_unused_layer_styles(
+        &mut self,
+        mut styles: std::collections::BTreeMap<String, LineStyle>,
+    ) {
+        let objects = &mut self.objects;
+        for name in &objects.layers {
+            if styles.is_empty() {
+                return;
+            }
+            styles.remove(&name.to_ascii_uppercase());
+        }
+        for (name, style) in styles {
+            objects.layer_styles.resize(objects.layers.len(), None);
+            objects.layers.push(name);
+            objects.layer_styles.push(Some(style));
         }
     }
 

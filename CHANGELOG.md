@@ -5,11 +5,15 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
-- woodWOP: the HOMAG package says about which edge to turn a part over. A part laid underside up, and each of the two setups of a part machined from both faces, gets a drawing of its setup, `<code>-setup.svg`, beside its program: the part as the machine holds it (X to the right, Y up), what the program drills and mills into the face up, and the same physical edge and corner marked in both setups, named by the way they face in the model (for example the back edge and the back-left corner). The drawing and the barcode label say that the part turns over about its long edge: X stays and the edge at Y=0 goes to Y=width. JAF Holz had turned a studio table top over about its short edge, so the holes of its top came out at the front.
-- CNC DXF: a part laid underside up (drilled or pocketed from below only) says so in its DXF and about which edge it is turned: its long edge, so X stays and the edge at Y=0 goes to Y=width (layer `SETUP_NOTE`). Layer `SETUP_EDGE`, which nothing machines, marks the edge and the corner the part is laid by, the same physical edge its woodWOP label and setup drawing mark, named by the way it faces in the model (for example the back edge and the back-left corner). JAF Holz got the studio table top as a DXF in the frame of its turned program and turned the board over about its short edge.
-- The web Ketchup Viewer is a release download: `Ketchup-Viewer-<version>-Web.zip` holds the static site, a sample kitchen and a README on hosting it, sharing a link to a model and embedding it in a page with an iframe. Unzip it onto a web site; nothing runs on the server. `SHA256SUMS.txt` names it.
-- Web Viewer: the `data-ketchup-viewer` status on its canvas also counts the notes and dimensions shown (`notes=N dimensions=N`), and after a refused file it keeps the counts of the package that stays open (`error <code> components=N scenes=N comments=N`).
-- woodWOP and CNC DXF: every barcode label, the title of every setup drawing and every DXF (layer `SETUP_NOTE`) say what X and Y are measured from, for example `X/Y from finished edge incl. banding: 800 x 400`. A program takes the part as modelled, its finished size with any edge banding: the size the machine gets (`_BSX`/`_BSY`) is not made smaller by the banding, and every hole is measured from the finished edge. Nothing had said so, and the pins of a studio table were 185 against 190 mm.
+- The web Ketchup Viewer distribution ZIP contains the static site, a sample kitchen, and instructions for hosting, sharing links, and embedding a model. It is not among the desktop downloads for 0.6.5.
+
+## 0.6.5 — 2026-12-19
+
+- Copy and paste lines and arcs between drawings, keeping their layers and native geometry. The pasted selection is placed with one click and can be undone in one step. Trim, snapping and hatch handling also received fixes.
+- The JAF woodWOP package supplies programs and setup drawings for both faces. Keep the same front edge at the supports and turn the part end-for-end at the right stop. The separate HOMAG package retains its long-edge convention. Shop drawings and CNC DXF identify what X and Y are measured from, including edge banding.
+- The furniture lateral stiffness check reports unconfirmed joints and gives an estimate only when the necessary connections are confirmed. An estimate is not a safety certification.
+- Engineering reports improve load, thermal and connection checks. Missing inputs remain unverified instead of being treated as a pass. Drawing sets can be exported as PDF/A-2b.
+- Connect AI improves permission and recovery handling. The web Viewer's status also reports visible notes and dimensions and retains the current package when another file is refused.
 
 ## 0.6.4 — 2026-12-16
 

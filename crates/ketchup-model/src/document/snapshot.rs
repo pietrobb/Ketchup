@@ -717,6 +717,22 @@ impl Snapshot {
     pub fn assembly_springs(&self) -> impl Iterator<Item = &AssemblySpring> {
         self.product.assembly_springs.values().map(Arc::as_ref)
     }
+    pub fn assembly_ground_contact(
+        &self,
+        id: AssemblyGroundContactId,
+    ) -> Option<&AssemblyGroundContact> {
+        self.product
+            .assembly_ground_contacts
+            .get(&id)
+            .map(Arc::as_ref)
+    }
+
+    pub fn assembly_ground_contacts(&self) -> impl Iterator<Item = &AssemblyGroundContact> {
+        self.product
+            .assembly_ground_contacts
+            .values()
+            .map(Arc::as_ref)
+    }
 
     #[must_use]
     pub fn mechanical_interface(&self, id: MechanicalInterfaceId) -> Option<&MechanicalInterface> {

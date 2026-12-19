@@ -63,7 +63,7 @@ pub(crate) use woodwop_part::homag_program_files;
 pub use woodwop_part::{
     HOMAG_PACKAGE_REPORT, HomagPartialPackage, HomagProductionProgram, NotProgrammed,
 };
-use woodwop_part::{mills_outline, same_pin_holes};
+use woodwop_part::{mills_outline, same_pin_holes, woodwop_coordinate, woodwop_direction};
 use woodwop_part::{woodwop_mpr_output, woodwop_program, woodwop_stock_frame, woodwop_takes};
 
 pub const FABRICATION_PROJECTION_V1: &str = "ketchup.fabrication-projection.v1";
@@ -1424,6 +1424,8 @@ struct WoodwopStockFrame {
     reversed_y: bool,
     /// The part laid the other face up: a half turn about the machine X axis.
     turned_over: bool,
+    /// A further half turn in the machine plane to put the front at Y=0.
+    rotate_xy: bool,
 }
 
 /// The directions, in the part's frame, of its drillings, pockets and pin holes.
@@ -1478,31 +1480,6 @@ fn woodwop_setup<T>(
     } else {
         GeneralFabricationError::ExportBlocked(ExportBlock::UnsupportedMachining)
     })
-}
-
-fn woodwop_coordinate(definition_coordinate: [f64; 3], stock_frame: WoodwopStockFrame) -> [f64; 3] {
-    let mut point = woodwop_direction(stock_frame.blank.local(definition_coordinate), stock_frame);
-    if stock_frame.reversed_y != stock_frame.turned_over {
-        point[1] += stock_frame.dimensions_mm[1];
-    }
-    if stock_frame.turned_over {
-        point[2] += stock_frame.dimensions_mm[2];
-    }
-    point
-}
-
-fn woodwop_direction(definition_vector: [f64; 3], stock_frame: WoodwopStockFrame) -> [f64; 3] {
-    let mut vector = stock_frame
-        .definition_axes
-        .map(|axis| definition_vector[axis]);
-    if stock_frame.reversed_y {
-        vector[1] = -vector[1];
-    }
-    if stock_frame.turned_over {
-        vector[1] = -vector[1];
-        vector[2] = -vector[2];
-    }
-    vector
 }
 
 /// Whether `code` names a HOMAG program and its Code 128 barcode label: exactly
