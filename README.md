@@ -105,7 +105,7 @@ From the same model you get a numbered drawing set (**File → Drawings (PDF, DX
 
 Export a `.ketchup-view` package and send it. **Ketchup Viewer** opens it read-only: your customer can orbit the model, switch your saved scenes, pick a part to see its name, material, size and notes, show your dimensions, measure between points, and add comments with arrows and the camera position, then save them in a small file to send back to you, all without being able to change the geometry. The package carries geometry, materials and notes, not your design history or programs.
 
-On Windows the Viewer is installed with Ketchup; on a Mac it is its own download, `Ketchup-Viewer-<version>-macOS.dmg`. An Android app and a static web version that runs entirely in the browser ([hosting guide](viewer/web/HOSTING.md)) share its code in `viewer/`. The web version is in each release from 0.6.5 as `Ketchup-Viewer-<version>-Web.zip`, to unzip onto a web site.
+On Windows the Viewer is installed with Ketchup and is also available as `Ketchup-Viewer-<version>-Portable.zip`; on a Mac it is a separate `Ketchup-Viewer-<version>-macOS.dmg` download. An Android app and a static web version share its code in `viewer/`. To build and host the web version, follow the [hosting guide](viewer/web/HOSTING.md); it is not included in the 0.6.5 downloads.
 
 ### Let your AI assistant model it
 
