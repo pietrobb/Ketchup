@@ -341,6 +341,8 @@ fn real_and_pseudo_locales_match_the_complete_english_key_set() {
     let english = LocaleCatalog::english();
     let slovak = LocaleCatalog::slovak();
     let hungarian = LocaleCatalog::hungarian();
+    let romanian = LocaleCatalog::romanian();
+    let german = LocaleCatalog::german();
     let pseudo = LocaleCatalog::pseudo();
 
     assert!(
@@ -349,13 +351,19 @@ fn real_and_pseudo_locales_match_the_complete_english_key_set() {
     );
     assert_eq!(slovak.validate_complete_against(&english), Ok(()));
     assert_eq!(hungarian.validate_complete_against(&english), Ok(()));
+    assert_eq!(romanian.validate_complete_against(&english), Ok(()));
+    assert_eq!(german.validate_complete_against(&english), Ok(()));
     assert_eq!(pseudo.validate_complete_against(&english), Ok(()));
     assert_eq!(slovak.key_count(), english.key_count());
     assert_eq!(hungarian.key_count(), english.key_count());
+    assert_eq!(romanian.key_count(), english.key_count());
+    assert_eq!(german.key_count(), english.key_count());
     assert_eq!(pseudo.key_count(), english.key_count());
     assert_eq!(slovak.text("menu-file"), "Súbor");
     assert_ne!(slovak.text("menu-file"), english.text("menu-file"));
     assert_ne!(hungarian.text("menu-file"), english.text("menu-file"));
+    assert_eq!(romanian.text("menu-file"), "Fișier");
+    assert_eq!(german.text("menu-file"), "Datei");
 }
 
 /// The Czech sheet texts cover every key a sheet is titled with, and no other.

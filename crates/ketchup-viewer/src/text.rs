@@ -16,6 +16,8 @@ const LOCALES: &[(&str, &str)] = &[
     ("en-US", include_str!("../locales/en-US.ftl")),
     ("sk-SK", include_str!("../locales/sk-SK.ftl")),
     ("hu-HU", include_str!("../locales/hu-HU.ftl")),
+    ("ro-RO", include_str!("../locales/ro-RO.ftl")),
+    ("de-DE", include_str!("../locales/de-DE.ftl")),
 ];
 
 type Catalog = BTreeMap<&'static str, &'static str>;
@@ -151,6 +153,14 @@ mod tests {
         assert_eq!(hungarian.map(Language::tag), Some("hu-HU"));
         assert_eq!(Language::from_tag("HU_hu.UTF-8"), hungarian);
         assert_eq!(hungarian.map(Language::name), Some("Magyar"));
+        assert_eq!(
+            Language::from_tag("ro-RO").map(Language::name),
+            Some("Română")
+        );
+        assert_eq!(
+            Language::from_tag("de-AT").map(Language::name),
+            Some("Deutsch")
+        );
         assert_eq!(Language::from_tag("en-GB"), Some(Language::ENGLISH));
         assert_eq!(Language::from_tag("xx-YY"), None);
         assert_eq!(Language::from_tag(""), None);

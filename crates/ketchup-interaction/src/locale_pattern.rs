@@ -19,6 +19,8 @@ pub(crate) enum PluralRules {
     English,
     Slovak,
     Hungarian,
+    Romanian,
+    German,
 }
 
 impl PluralRules {
@@ -27,6 +29,9 @@ impl PluralRules {
             return Some(match (self, whole) {
                 (_, 1) => "one",
                 (Self::Slovak, 2..=4) => "few",
+                // CLDR: 0 and 2-19 (also 101-119, ...) are "few" in Romanian.
+                (Self::Romanian, 0) => "few",
+                (Self::Romanian, n) if (1..=19).contains(&(n % 100)) => "few",
                 _ => "other",
             });
         }
@@ -35,7 +40,8 @@ impl PluralRules {
             .ok()
             .filter(|number| number.is_finite())
             .map(|_| match self {
-                Self::English | Self::Hungarian => "other",
+                Self::English | Self::Hungarian | Self::German => "other",
+                Self::Romanian => "few",
                 Self::Slovak => "many",
             })
     }
