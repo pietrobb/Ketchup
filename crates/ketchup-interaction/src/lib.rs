@@ -908,6 +908,24 @@ impl LocaleCatalog {
         )
     }
 
+    /// The complete Romanian interface texts and their plural rules.
+    #[must_use]
+    pub fn romanian() -> Self {
+        Self::from_embedded(
+            include_str!("../../../locales/ro-RO.ftl"),
+            PluralRules::Romanian,
+        )
+    }
+
+    /// The complete German interface texts and their plural rules.
+    #[must_use]
+    pub fn german() -> Self {
+        Self::from_embedded(
+            include_str!("../../../locales/de-DE.ftl"),
+            PluralRules::German,
+        )
+    }
+
     /// The prefixes of the keys a drawing sheet is titled with: a locale of
     /// the sheets alone holds exactly these keys.
     pub const SHEET_KEY_PREFIXES: [&str; 9] = [

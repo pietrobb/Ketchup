@@ -1,4 +1,4 @@
-//! The language of the user interface: English, Slovak or Hungarian.
+//! The language of the user interface: English, Slovak, Hungarian, Romanian or German.
 //!
 //! At start the language comes from `KETCHUP_LANGUAGE`, then from the choice
 //! saved in Window > Language, then from the system display languages, else
@@ -11,10 +11,18 @@ pub enum UiLanguage {
     English,
     Slovak,
     Hungarian,
+    Romanian,
+    German,
 }
 
 impl UiLanguage {
-    pub const ALL: [Self; 3] = [Self::English, Self::Slovak, Self::Hungarian];
+    pub const ALL: [Self; 5] = [
+        Self::English,
+        Self::Slovak,
+        Self::Hungarian,
+        Self::Romanian,
+        Self::German,
+    ];
 
     /// A language tag such as `sk`, `sk-SK` or `en_US.UTF-8`; `None` for any
     /// language Kečup has no translation for.
@@ -29,6 +37,8 @@ impl UiLanguage {
             "en" => Some(Self::English),
             "sk" => Some(Self::Slovak),
             "hu" => Some(Self::Hungarian),
+            "ro" => Some(Self::Romanian),
+            "de" => Some(Self::German),
             _ => None,
         }
     }
@@ -39,6 +49,8 @@ impl UiLanguage {
             Self::English => "en-US",
             Self::Slovak => "sk-SK",
             Self::Hungarian => "hu-HU",
+            Self::Romanian => "ro-RO",
+            Self::German => "de-DE",
         }
     }
 
@@ -49,6 +61,8 @@ impl UiLanguage {
             Self::English => "English",
             Self::Slovak => "Slovenčina",
             Self::Hungarian => "Magyar",
+            Self::Romanian => "Română",
+            Self::German => "Deutsch",
         }
     }
 
@@ -58,6 +72,8 @@ impl UiLanguage {
             Self::English => LocaleCatalog::english(),
             Self::Slovak => LocaleCatalog::slovak(),
             Self::Hungarian => LocaleCatalog::hungarian(),
+            Self::Romanian => LocaleCatalog::romanian(),
+            Self::German => LocaleCatalog::german(),
         }
     }
 
@@ -151,6 +167,12 @@ mod tests {
             ("hu", Some(UiLanguage::Hungarian)),
             ("hu-HU", Some(UiLanguage::Hungarian)),
             ("HU_hu.UTF-8", Some(UiLanguage::Hungarian)),
+            ("ro", Some(UiLanguage::Romanian)),
+            ("ro-RO", Some(UiLanguage::Romanian)),
+            ("RO_ro.UTF-8", Some(UiLanguage::Romanian)),
+            ("de", Some(UiLanguage::German)),
+            ("de-AT", Some(UiLanguage::German)),
+            ("DE_de.UTF-8", Some(UiLanguage::German)),
             ("en-GB", Some(UiLanguage::English)),
             ("cs-CZ", None),
             ("", None),
@@ -182,22 +204,31 @@ mod tests {
             UiLanguage::Slovak
         );
         assert_eq!(
-            UiLanguage::resolve(Some("de"), None, ["cs-CZ"]),
+            UiLanguage::resolve(Some("fr"), None, ["cs-CZ"]),
             UiLanguage::English
         );
     }
 
     #[test]
     fn the_first_translated_display_language_wins() {
-        // A German display language with Slovak as the second preference.
+        // A French display language with Slovak as the second preference.
         assert_eq!(
-            UiLanguage::resolve(None, None, ["de-DE", "sk-SK", "en-US"]),
+            UiLanguage::resolve(None, None, ["fr-FR", "sk-SK", "en-US"]),
             UiLanguage::Slovak
         );
         // Hungarian is selected when it is the first translated preference.
         assert_eq!(
-            UiLanguage::resolve(None, None, ["de-DE", "hu-HU", "sk-SK"]),
+            UiLanguage::resolve(None, None, ["fr-FR", "hu-HU", "sk-SK"]),
             UiLanguage::Hungarian
+        );
+        // Romanian and German are display languages of their own.
+        assert_eq!(
+            UiLanguage::resolve(None, None, ["fr-FR", "ro-RO", "sk-SK"]),
+            UiLanguage::Romanian
+        );
+        assert_eq!(
+            UiLanguage::resolve(None, None, ["de-DE", "sk-SK", "en-US"]),
+            UiLanguage::German
         );
         // An English display language: English even for a Slovak user.
         assert_eq!(

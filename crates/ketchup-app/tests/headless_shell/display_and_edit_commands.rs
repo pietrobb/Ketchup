@@ -137,8 +137,12 @@ fn window_language_menu_switches_the_interface_to_supported_languages_and_back()
     let english_file = LocaleCatalog::english().text("menu-file");
     let slovak_file = LocaleCatalog::slovak().text("menu-file");
     let hungarian_file = LocaleCatalog::hungarian().text("menu-file");
+    let romanian_file = LocaleCatalog::romanian().text("menu-file");
+    let german_file = LocaleCatalog::german().text("menu-file");
     assert_ne!(english_file, slovak_file);
     assert_ne!(english_file, hungarian_file);
+    assert_ne!(english_file, romanian_file);
+    assert_ne!(english_file, german_file);
     assert!(shell.has_visible_label(&english_file));
 
     for (name, language, visible, gone) in [
@@ -155,10 +159,22 @@ fn window_language_menu_switches_the_interface_to_supported_languages_and_back()
             &slovak_file,
         ),
         (
+            "Română",
+            ketchup_app::language::UiLanguage::Romanian,
+            &romanian_file,
+            &hungarian_file,
+        ),
+        (
+            "Deutsch",
+            ketchup_app::language::UiLanguage::German,
+            &german_file,
+            &romanian_file,
+        ),
+        (
             "English",
             ketchup_app::language::UiLanguage::English,
             &english_file,
-            &hungarian_file,
+            &german_file,
         ),
     ] {
         shell.open_menu("menu-window");
