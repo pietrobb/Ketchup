@@ -92,7 +92,7 @@
       "compression perpendicular to the grain with kc90 = 1 on the contact area (6.1.5, without the 30 mm extension); compression with kc (6.3.2) on the full member length about both axes, sheathing not counted, and without kc on the net section at notches in a side (6.1.4) more than twice the member width from its ends; axial force in sloped beams neglected",
       "moments, shear and deflection: bending stress, shear stress and curvature on the section at each place along the member (a notch drawn in its side profile included), taken in the vertical plane across its grain so that a vertical load bends a turned section about both its axes, and its deflection is the resultant of the vertical and the sideways part, each at its own worst load pattern; spans continuous over the supports (three-moment equation, constant section) and cantilevers clamped at their support, as the loads are passed down; variable loads laid span by span and overhang by overhang where they add to the effect (load patterns), permanent load with 1.35 or, where it relieves the effect, 1.0 (EN 1990 table A1.2(B)); w_inst <= l/300 and w_fin <= l/250, cantilevers l/150 and l/125 (EN 1995-1-1 table 7.2, the lenient ends of the ranges)",
       "a computed check, not an authorized structural design",
-      "site: SK, Senec, 150 m above sea level; s_k = 0.609 kN/m² (STN EN 1991-1-3/NA1:2012 NA 2.8 table NA.1, snow zone 1: s_k = 0.454 + 150/970); snow psi0/psi2 0.5/0 (EN 1990 table A1.1, at most 1000 m); the partial factors and the other psi are the EN recommended values above, not read from the SK national annexes"
+      "site: SK, Senec, 150 m above sea level; s_k = 0.609 kN/m² (STN EN 1991-1-3/NA1:2012 NA 2.8 table NA.1, snow zone 1: s_k = 0.454 + 150/970); snow psi0/psi2 0.5/0 (EN 1990 table A1.1, at most 1000 m); kmod, gamma_M and psi from the SK national annexes: not given; the EN recommended values above are used for these and the other partial factors"
     ],
     "members": {
       "count": 230
@@ -156,17 +156,23 @@
       },
       "hanger:konštrukcia/strop/stropnice/header 1+konštrukcia/strop/stropnice/stud 19": {
         "loads_n": {
-          "imposed": 874.6,
-          "permanent": 229.7
+          "imposed": 0.0,
+          "permanent": 0.0
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 9, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 1"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/header 1+konštrukcia/strop/stropnice/stud 3": {
         "loads_n": {
-          "imposed": 898.1,
-          "permanent": 221.7
+          "imposed": 0.0,
+          "permanent": 0.0
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 9, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 1"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/header 2+konštrukcia/strop/stropnice/stud 10": {
         "loads_n": {
@@ -184,58 +190,79 @@
       },
       "hanger:konštrukcia/strop/stropnice/sill 1+konštrukcia/strop/stropnice/stud 19": {
         "loads_n": {
-          "imposed": 1260.6,
-          "permanent": 319.5
+          "imposed": 0.0,
+          "permanent": 0.0
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/sill 1+konštrukcia/strop/stropnice/stud 3": {
         "loads_n": {
-          "imposed": 1323.5,
-          "permanent": 305.5
+          "imposed": 0.0,
+          "permanent": 0.0
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/sill 2+konštrukcia/strop/stropnice/stud 10": {
         "loads_n": {
           "imposed": 258.8,
-          "permanent": 69.8
+          "permanent": 70.6
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/sill 2+konštrukcia/strop/stropnice/stud 15": {
         "loads_n": {
           "imposed": 103.4,
-          "permanent": 30.7
+          "permanent": 30.9
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/stud 10+konštrukcia/strop/stropnice/sill 1": {
         "loads_n": {
           "imposed": 656.9,
-          "permanent": 176.6,
-          "roof": 0.0,
-          "snow": 0.0
+          "permanent": 177.0,
+          "roof": -0.1,
+          "snow": -0.1
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/stud 11+konštrukcia/strop/stropnice/header 1": {
         "loads_n": {
           "imposed": 253.6,
-          "permanent": 70.9,
+          "permanent": 70.7,
           "roof": -0.1,
           "snow": -0.1
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 9, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 1"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/stud 12+konštrukcia/strop/stropnice/sill 2": {
         "loads_n": {
           "imposed": 253.0,
-          "permanent": 63.7,
-          "roof": -0.5,
-          "snow": -0.4
+          "permanent": 64.6,
+          "roof": -0.2,
+          "snow": -0.1
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/stud 13+konštrukcia/strop/stropnice/header 2": {
         "loads_n": {
@@ -254,101 +281,134 @@
       "hanger:konštrukcia/strop/stropnice/stud 14+konštrukcia/strop/stropnice/header 1": {
         "loads_n": {
           "imposed": 305.2,
-          "permanent": 75.0,
-          "roof": -0.4,
-          "snow": -0.3
+          "permanent": 75.8,
+          "roof": -0.1,
+          "snow": -0.1
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 9, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 1"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/stud 15+konštrukcia/strop/stropnice/sill 1": {
         "loads_n": {
           "imposed": 412.9,
-          "permanent": 130.2,
+          "permanent": 130.4,
           "roof": -0.1,
           "snow": -0.1
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/stud 16+konštrukcia/strop/stropnice/header 1": {
         "loads_n": {
           "imposed": 187.9,
-          "permanent": 59.8,
-          "roof": -0.2,
-          "snow": -0.2
+          "permanent": 60.1,
+          "roof": -0.1,
+          "snow": -0.1
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 9, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 1"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/stud 17+konštrukcia/strop/stropnice/sill 1": {
         "loads_n": {
           "imposed": 654.2,
-          "permanent": 134.2,
+          "permanent": 134.3,
           "roof": -0.1,
           "snow": -0.1
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/stud 18+konštrukcia/strop/stropnice/header 1": {
         "loads_n": {
           "imposed": 385.3,
-          "permanent": 82.9,
-          "roof": -0.2,
-          "snow": -0.2
+          "permanent": 83.1,
+          "roof": -0.1,
+          "snow": -0.1
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 9, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 1"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/stud 4+konštrukcia/strop/stropnice/sill 1": {
         "loads_n": {
           "imposed": 712.7,
-          "permanent": 142.9,
-          "roof": 0.0,
-          "snow": 0.0
+          "permanent": 142.8,
+          "roof": -0.1,
+          "snow": -0.1
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/stud 5+konštrukcia/strop/stropnice/header 1": {
         "loads_n": {
           "imposed": 415.6,
-          "permanent": 88.6,
+          "permanent": 88.4,
           "roof": -0.1,
           "snow": -0.1
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 9, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 1"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/stud 6+konštrukcia/strop/stropnice/sill 1": {
         "loads_n": {
           "imposed": 853.6,
-          "permanent": 167.4,
-          "roof": 0.0,
-          "snow": 0.0
+          "permanent": 167.3,
+          "roof": -0.1,
+          "snow": -0.1
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/stud 7+konštrukcia/strop/stropnice/header 1": {
         "loads_n": {
           "imposed": 482.8,
-          "permanent": 102.1,
+          "permanent": 101.9,
           "roof": -0.1,
           "snow": -0.1
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 9, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 1"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/stud 8+konštrukcia/strop/stropnice/sill 1": {
         "loads_n": {
           "imposed": 798.0,
-          "permanent": 159.5,
-          "roof": 0.0,
-          "snow": 0.0
+          "permanent": 159.4,
+          "roof": -0.1,
+          "snow": -0.1
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9"
+        ]
       },
       "hanger:konštrukcia/strop/stropnice/stud 9+konštrukcia/strop/stropnice/header 1": {
         "loads_n": {
           "imposed": 456.6,
-          "permanent": 97.9,
+          "permanent": 97.7,
           "roof": -0.1,
           "snow": -0.1
         },
-        "missing": []
+        "missing": [
+          "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 9",
+          "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 9, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 1"
+        ]
       }
     },
     "members": {

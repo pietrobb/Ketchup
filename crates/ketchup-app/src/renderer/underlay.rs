@@ -647,12 +647,12 @@ impl GpuUnderlayRenderer {
         draws: &[UnderlayDraw],
         (world_to_clip, sight): ([f64; 16], [[f64; 3]; 2]),
         viewport_px: [f32; 2],
-        (color, real_weights): ([f32; 4], bool),
+        (color, real_weights, thin_black_edges): ([f32; 4], bool, bool),
     ) {
         let uniform = color
             .into_iter()
             .chain(viewport_px)
-            .chain([f32::from(u8::from(real_weights)), 0.0])
+            .chain([real_weights, thin_black_edges].map(|flag| f32::from(u8::from(flag))))
             .flat_map(f32::to_ne_bytes)
             .collect::<Vec<_>>();
         queue.write_buffer(&self.uniform, 0, &uniform);
@@ -940,6 +940,7 @@ pub struct UnderlayPaintCallback {
     viewport_px: [f32; 2],
     color: [f32; 4],
     real_weights: bool,
+    thin_black_edges: bool,
 }
 
 impl UnderlayPaintCallback {
@@ -952,7 +953,7 @@ impl UnderlayPaintCallback {
         draws: Vec<UnderlayDraw>,
         (world_to_clip, sight): ([f64; 16], [[f64; 3]; 2]),
         viewport_px: [f32; 2],
-        (color, real_weights): ([u8; 3], bool),
+        (color, real_weights, thin_black_edges): ([u8; 3], bool, bool),
     ) -> Self {
         Self {
             draws,
@@ -961,6 +962,7 @@ impl UnderlayPaintCallback {
             viewport_px,
             color: linear_rgba(color),
             real_weights,
+            thin_black_edges,
         }
     }
 }
@@ -981,7 +983,7 @@ impl CallbackTrait for UnderlayPaintCallback {
                 &self.draws,
                 (self.world_to_clip, self.sight),
                 self.viewport_px,
-                (self.color, self.real_weights),
+                (self.color, self.real_weights, self.thin_black_edges),
             );
         }
         Vec::new()
@@ -1005,6 +1007,7 @@ struct Underlay {
     color: vec4<f32>,
     viewport_px: vec2<f32>,
     real_weights: f32,
+    thin_black_edges: f32,
 };
 
 // Linear RGBA, alpha 0 for the underlay's own color; its width in whole pixels and as its
@@ -1064,6 +1067,9 @@ const REAL_WEIGHTS = 0.5;
 
 // Pixels across a line: its real width and a pixel more each side to smooth, or whole.
 fn quad_width_px(style: Style) -> f32 {
+    if (underlay.thin_black_edges > 0.0) {
+        return 1.0;
+    }
     if (underlay.real_weights > REAL_WEIGHTS) {
         return style.real_width_px + 2.0;
     }
@@ -1163,6 +1169,9 @@ fn fs_line(drawn: Drawn) -> @location(0) vec4<f32> {
             }
             at -= abs(length);
         }
+    }
+    if (underlay.thin_black_edges > 0.0) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
     var color = color_of(style);
     // As much of the pixel as the line covers: whole inside its real width, fading over

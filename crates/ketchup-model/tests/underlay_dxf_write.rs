@@ -1337,6 +1337,119 @@ fn entity(text: &str, handle: &str) -> String {
         .unwrap_or_else(|| panic!("no entity {handle}"))
 }
 
+#[test]
+fn trim_straight_middle_keeps_untouched_semicircle() {
+    use ketchup_model::document::DocumentStore;
+    use ketchup_model::graph::sha256_bytes;
+    use ketchup_model::underlay::{object_query::ObjectIndex, plan_underlay, trim::plan_trim};
+
+    for bulge in [1, -1] {
+        let source = format!(
+            "{HEADER}0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n2\n\
+             0\nLAYER\n5\n21\n2\nrim\n70\n0\n62\n7\n6\nCONTINUOUS\n\
+             0\nLAYER\n5\n22\n2\naxis\n70\n0\n62\n7\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n\
+             0\nSECTION\n2\nENTITIES\n\
+             0\nLWPOLYLINE\n5\nA1\n100\nAcDbEntity\n8\nrim\n100\nAcDbPolyline\n90\n3\n70\n0\n\
+             10\n0\n20\n0\n42\n{bulge}\n10\n100\n20\n0\n10\n250\n20\n0\n\
+             0\nLINE\n5\nA2\n100\nAcDbEntity\n8\naxis\n100\nAcDbLine\n10\n150\n20\n-30\n11\n150\n21\n30\n\
+             0\nLINE\n5\nA3\n100\nAcDbEntity\n8\naxis\n100\nAcDbLine\n10\n200\n20\n-30\n11\n200\n21\n30\n\
+             0\nENDSEC\n0\nEOF\n"
+        );
+        let original = read(source.as_bytes());
+        let blob = original.lines.encode_readable().unwrap();
+        let lines = UnderlayLines::decode(&blob, original.layers.len()).unwrap();
+        let [target, a, b] = [0xA1, 0xA2, 0xA3].map(|h| id_of(&lines, h));
+        let mut doc = DocumentStore::new();
+        let (add, id) = plan_underlay(
+            &doc.current(),
+            "bulge",
+            &original.layers,
+            &original.hidden_layers,
+            sha256_bytes(&blob),
+            original.offset_mm,
+            None,
+        )
+        .unwrap();
+        doc.apply_batch(&add).unwrap();
+        let export = |doc: &DocumentStore| {
+            write_edited_dxf(
+                source.as_bytes(),
+                DxfImportOptions::new(None),
+                &lines,
+                &doc.current().underlay(id).unwrap().edits,
+            )
+            .unwrap()
+        };
+        let before = export(&doc);
+        let uncut = std::str::from_utf8(&before).unwrap();
+        assert_eq!(group(&entity(uncut, "A1"), "42", 0), f64::from(bulge));
+        let steps = doc.visible_undo_steps();
+        let boundaries = [(id, a), (id, b)].into();
+        let cut = plan_trim(&doc.current(), id, &lines, target, [175., 0.], &boundaries).unwrap();
+        doc.apply_batch(&cut).unwrap();
+        assert_eq!(doc.visible_undo_steps(), steps + 1);
+        let after = export(&doc);
+        doc.undo().unwrap();
+        assert_eq!(doc.visible_undo_steps(), steps);
+        assert_eq!(export(&doc), before);
+
+        let text = std::str::from_utf8(&after).unwrap();
+        let re = read(&after);
+        let objects = re.lines.objects();
+        let index = ObjectIndex::new(&re.lines);
+        for (handle, x) in [(0xA2, 150.), (0xA3, 200.)] {
+            let name = format!("{handle:X}");
+            assert_eq!(entity(text, &name), entity(uncut, &name));
+            let i = id_of(&re.lines, handle);
+            assert_eq!(objects.layer_name(&objects.objects[i as usize]), "axis");
+            assert_eq!(index.own_polylines(i)[0], [[x, -30.], [x, 30.]]);
+        }
+        // DXF ARC is counterclockwise: a negative bulge reverses its endpoints.
+        assert_eq!(records_of(text, "ARC").len(), 1, "bulge {bulge}");
+        let mut straight = Vec::new();
+        for (i, o) in objects.objects.iter().enumerate() {
+            if matches!(o.handle, 0xA2 | 0xA3) {
+                continue;
+            }
+            assert_eq!(objects.layer_name(o), "rim");
+            let i = u32::try_from(i).unwrap();
+            let run = index.own_polylines(i)[0];
+            if let Some(DrawnShape::Arc {
+                center_mm,
+                radius_mm,
+                start_deg,
+                end_deg,
+            }) = &re.lines.read_arc(i)
+            {
+                assert!(near(*center_mm, [50., 0.]));
+                assert!((radius_mm - 50.).abs() < 1e-8);
+                let (start, end) = if bulge > 0 { (180., 0.) } else { (0., 180.) };
+                assert!((start_deg.rem_euclid(360.) - start).abs() < 1e-8);
+                assert!((end_deg.rem_euclid(360.) - end).abs() < 1e-8);
+                // join_loose may reverse the display run to connect it to the next LINE.
+                let (a, b) = (run[0], *run.last().unwrap());
+                assert!(
+                    (near(a, [0., 0.]) && near(b, [100., 0.]))
+                        || (near(a, [100., 0.]) && near(b, [0., 0.]))
+                );
+                assert!(run[run.len() / 2][1] * f64::from(bulge) < -49.);
+            } else {
+                assert_eq!(o.kind.name(), "LINE");
+                straight.push(run);
+            }
+        }
+        assert_eq!(objects.objects.len(), 5);
+        assert_eq!(straight.len(), 2);
+        for (start, end) in [(100., 150.), (200., 250.)] {
+            assert!(
+                straight
+                    .iter()
+                    .any(|r| r.len() == 2 && near(r[0], [start, 0.]) && near(r[1], [end, 0.]))
+            );
+        }
+    }
+}
+
 /// Review 2026-10-29 CD-61: a trimmed, extended or offset line was taken out and drawn
 /// again on its layer, so a dashed red LINE of lineweight 50 with extended data came back
 /// as a line by layer with a new handle and no data, a polyline lost its width, and a group

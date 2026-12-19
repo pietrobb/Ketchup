@@ -8,7 +8,7 @@ use eframe::egui;
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, Weak, atomic::AtomicBool, mpsc};
 use std::time::SystemTime;
 
 /// The most writes the list keeps, the newest first. A write is every file one
@@ -30,12 +30,65 @@ pub(crate) struct WrittenFile {
     pub(crate) bytes: Option<u64>,
     /// The write removed it, as an old sheet beyond a set's new last.
     pub(crate) removed: bool,
+    pub(crate) overwrite: Option<Overwrite>,
+    pub(crate) after: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Decision {
+    Approved,
+    Automatic,
+    Declined,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Overwrite {
+    pub(crate) decision: Decision,
+    pub(crate) before: Option<String>,
+}
+
+// The cancellation flag is unique to a request, unlike a path or a client-supplied id.
+#[derive(Default)]
+struct PendingWrite {
+    request: Weak<AtomicBool>,
+    previous: Option<crate::export_bundle::PreviousExport>,
+    overwrites: BTreeMap<PathBuf, Overwrite>,
+    published: BTreeMap<PathBuf, String>,
+}
+
+pub(crate) struct PluginIdentity {
+    pub(crate) sources: Vec<(String, String)>,
+    pub(crate) principal: u64,
+    pub(crate) capabilities: String,
+    pub(crate) operations: String,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum PluginDecision {
+    Approved,
+    Reused,
+    Declined,
+}
+
+pub(crate) struct PluginEntry {
+    pub(crate) at: String,
+    pub(crate) document_id: u64,
+    pub(crate) revision: u64,
+    pub(crate) identity: PluginIdentity,
+    pub(crate) decision: PluginDecision,
+    pub(crate) published: bool,
+    pub(crate) error: Option<String>,
 }
 
 /// The files the window's clients wrote, one list per write, shared with the
 /// threads that see their requests answered.
 #[derive(Clone, Default)]
-pub(crate) struct WriteLog(Arc<Mutex<VecDeque<Vec<WrittenFile>>>>);
+pub(crate) struct WriteLog {
+    entries: Arc<Mutex<VecDeque<Vec<WrittenFile>>>>,
+    plugins: Arc<Mutex<VecDeque<Arc<PluginEntry>>>>,
+    pending: Arc<Mutex<Vec<PendingWrite>>>,
+    previous: Arc<Mutex<Option<Arc<crate::export_bundle::PreviousExport>>>>,
+}
 
 impl WriteLog {
     /// The files written, the newest write first, each write's in the order
@@ -47,9 +100,185 @@ impl WriteLog {
     /// The list; a thread that panicked holding it left it whole, so it is
     /// read on.
     fn files_now(&self) -> std::sync::MutexGuard<'_, VecDeque<Vec<WrittenFile>>> {
-        self.0
+        self.entries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn declined(&self, path: &Path, before: Option<String>) {
+        let path = path.to_path_buf();
+        let mut write = PendingWrite::default();
+        write.overwrites.insert(
+            path.clone(),
+            Overwrite {
+                decision: Decision::Declined,
+                before,
+            },
+        );
+        self.record_write(&[path], &[], write);
+    }
+
+    pub(crate) fn authorized(
+        &self,
+        request: &Arc<AtomicBool>,
+        path: &Path,
+        before: Option<String>,
+        decision: Decision,
+    ) {
+        self.update_pending(request, |write| {
+            write
+                .overwrites
+                .insert(path.to_path_buf(), Overwrite { decision, before });
+        });
+    }
+
+    pub(super) fn published_drawings(
+        &self,
+        request: &Arc<AtomicBool>,
+        written: &[(PathBuf, String)],
+        approved: &BTreeMap<PathBuf, String>,
+    ) {
+        self.update_pending(request, |write| {
+            for (file, hash) in written {
+                write.published.insert(file.clone(), hash.clone());
+                if let Some(before) = approved.get(file) {
+                    write.overwrites.insert(
+                        file.clone(),
+                        Overwrite {
+                            decision: Decision::Approved,
+                            before: Some(before.clone()),
+                        },
+                    );
+                }
+            }
+        });
+    }
+
+    pub(crate) fn remember_pair(
+        &self,
+        request: &Arc<AtomicBool>,
+        pair: crate::export_bundle::PreviousExport,
+    ) {
+        self.update_pending(request, |write| {
+            if !write.overwrites.is_empty() {
+                write.previous = Some(pair);
+            }
+        });
+    }
+
+    fn update_pending(&self, request: &Arc<AtomicBool>, update: impl FnOnce(&mut PendingWrite)) {
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let key = Arc::downgrade(request);
+        pending.retain(|entry| entry.request.strong_count() != 0);
+        if let Some(write) = pending.iter_mut().find(|entry| entry.request.ptr_eq(&key)) {
+            update(write);
+        } else {
+            let mut write = PendingWrite {
+                request: key,
+                ..Default::default()
+            };
+            update(&mut write);
+            pending.push(write);
+        }
+    }
+
+    pub(crate) fn previous(&self) -> Option<Arc<crate::export_bundle::PreviousExport>> {
+        self.previous
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn restore(
+        &self,
+        shown: &Arc<crate::export_bundle::PreviousExport>,
+    ) -> Result<(), crate::export_bundle::ExportTransactionError> {
+        let mut current = self
+            .previous
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !current
+            .as_ref()
+            .is_some_and(|last| Arc::ptr_eq(last, shown))
+        {
+            return Err(crate::export_bundle::ExportTransactionError::changed(
+                shown.primary(),
+            ));
+        }
+        shown.restore()?;
+        *current = None;
+        Ok(())
+    }
+
+    fn take_pending(&self, request: &Arc<AtomicBool>, exported: bool) -> PendingWrite {
+        let key = Arc::downgrade(request);
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extract_if(.., |entry| entry.request.ptr_eq(&key))
+            .next();
+        if exported {
+            // An export without a pending entry must still clear the previous recovery pair.
+            let pair = pending.as_mut().and_then(|write| write.previous.take());
+            *self
+                .previous
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = pair.map(Arc::new);
+        }
+        let Some(write) = pending else {
+            return PendingWrite::default();
+        };
+        write
+    }
+
+    pub(crate) fn plugins(&self) -> Vec<Arc<PluginEntry>> {
+        self.plugins
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    // A plugin that submits a program is not done until apply_and_verify answers.
+    pub(super) fn watch_plugin(
+        &self,
+        reply: &mpsc::SyncSender<Response>,
+        context: egui::Context,
+        document_id: u64,
+        revision: u64,
+        identity: PluginIdentity,
+        decision: PluginDecision,
+    ) -> std::io::Result<mpsc::SyncSender<Response>> {
+        let plugins = Arc::clone(&self.plugins);
+        watch_reply(reply, move |answer| {
+            let entry = PluginEntry {
+                document_id,
+                revision,
+                at: local_clock(
+                    SystemTime::now(),
+                    crate::app::local_time::utc_offset_seconds(),
+                ),
+                identity,
+                decision,
+                published: answer
+                    .result
+                    .as_ref()
+                    .is_some_and(|result| result["published"] == true),
+                error: answer.error.clone(),
+            };
+            let mut list = plugins
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            list.push_front(Arc::new(entry));
+            list.truncate(KEPT);
+            drop(list);
+            context.request_repaint();
+        })
     }
 
     /// The sender a request writing `path` answers on in place of `reply`:
@@ -66,31 +295,29 @@ impl WriteLog {
         path: PathBuf,
         reply: mpsc::SyncSender<Response>,
         context: egui::Context,
+        request: &Arc<AtomicBool>,
     ) -> mpsc::SyncSender<Response> {
-        let (watched, answers) = mpsc::sync_channel::<Response>(1);
+        let request = Arc::clone(request);
         let before = stamps(&path);
         let log = self.clone();
-        let forward = reply.clone();
         let shown = path.display().to_string();
-        let spawned = std::thread::Builder::new()
-            .name("ketchup-write-log".to_owned())
-            .spawn(move || {
-                // No answer: the request was dropped, and so is `forward`.
-                let Some(answer) = answers.iter().next() else {
-                    return;
-                };
-                let (files, removed) = if answer.ok {
-                    succeeded(&path, &before, answer.result.as_ref())
-                } else {
-                    refused(&path, &before, answer.result.as_ref())
-                };
-                if log.record_write(&files, &removed) {
-                    context.request_repaint();
-                }
-                forward.deliver(answer);
-            });
+        let spawned = watch_reply(&reply, move |answer| {
+            let (files, removed) = if answer.ok {
+                succeeded(&path, &before, answer.result.as_ref())
+            } else {
+                refused(&path, &before, answer.result.as_ref())
+            };
+            let exported = answer.ok && answer.result.as_ref().is_some_and(is_export);
+            let mut write = log.take_pending(&request, exported);
+            if !answer.ok {
+                write = PendingWrite::default();
+            }
+            if log.record_write(&files, &removed, write) {
+                context.request_repaint();
+            }
+        });
         match spawned {
-            Ok(_) => watched,
+            Ok(watched) => watched,
             Err(error) => {
                 // The request answers its client unlisted.
                 ketchup_rejection::log!("{shown} is not listed when written: {error}");
@@ -102,12 +329,16 @@ impl WriteLog {
     /// Lists the file or folder at `path` as written now.
     #[cfg(test)]
     pub(crate) fn record(&self, path: &Path) {
-        self.record_write(&[path.to_path_buf()], &[]);
+        self.record_write(&[path.to_path_buf()], &[], PendingWrite::default());
     }
 
-    /// Lists one write: the files and folders it `wrote` and the files it
-    /// `removed`, as now; false when it named none.
-    fn record_write(&self, wrote: &[PathBuf], removed: &[PathBuf]) -> bool {
+    /// Lists the affected paths or a declined overwrite, without holding the log lock during I/O.
+    fn record_write(
+        &self,
+        wrote: &[PathBuf],
+        removed: &[PathBuf],
+        mut pending: PendingWrite,
+    ) -> bool {
         if wrote.is_empty() && removed.is_empty() {
             return false;
         }
@@ -115,25 +346,59 @@ impl WriteLog {
             SystemTime::now(),
             crate::app::local_time::utc_offset_seconds(),
         );
-        let listed = |path: &PathBuf, removed: bool| WrittenFile {
-            path: path.clone(),
-            at: at.clone(),
-            bytes: std::fs::metadata(path)
-                .ok()
-                .and_then(|metadata| metadata.is_file().then_some(metadata.len()))
-                .filter(|_| !removed),
-            removed,
-        };
+        let mut seen = std::collections::BTreeSet::new();
         let write = wrote
             .iter()
-            .map(|path| listed(path, false))
-            .chain(removed.iter().map(|path| listed(path, true)))
+            .map(|path| (path, false))
+            .chain(removed.iter().map(|path| (path, true)))
+            .filter(|(path, _)| seen.insert(*path))
+            .map(|(path, removed)| {
+                let bytes = (!removed)
+                    .then(|| std::fs::metadata(path).ok())
+                    .flatten()
+                    .filter(|metadata| metadata.is_file())
+                    .map(|metadata| metadata.len());
+                let after = bytes.and_then(|_| {
+                    pending.published.remove(path).or_else(|| {
+                        crate::export_bundle::export_target_sha256(path)
+                            .ok()
+                            .flatten()
+                    })
+                });
+                WrittenFile {
+                    path: path.clone(),
+                    at: at.clone(),
+                    bytes,
+                    removed,
+                    overwrite: pending.overwrites.remove(path),
+                    after,
+                }
+            })
             .collect();
         let mut writes = self.files_now();
         writes.push_front(write);
         writes.truncate(KEPT);
         true
     }
+}
+
+/// Record the final answer before forwarding it unchanged, including for asynchronous jobs.
+fn watch_reply(
+    reply: &mpsc::SyncSender<Response>,
+    record: impl FnOnce(&Response) + Send + 'static,
+) -> std::io::Result<mpsc::SyncSender<Response>> {
+    let (watched, answers) = mpsc::sync_channel::<Response>(1);
+    let forward = reply.clone();
+    std::thread::Builder::new()
+        .name("ketchup-write-log".to_owned())
+        .spawn(move || {
+            // No answer: the request was dropped, and so is `forward`.
+            if let Some(answer) = answers.iter().next() {
+                record(&answer);
+                forward.deliver(answer);
+            }
+        })?;
+    Ok(watched)
 }
 
 /// What tells one write of `path` from another: when it was last modified and
@@ -241,13 +506,19 @@ fn refused(
     (files, removed)
 }
 
+fn is_export(result: &Value) -> bool {
+    // `exported` is true, or how many variants were.
+    let exported = &result["exported"];
+    *exported == true || exported.as_u64().is_some_and(|count| count > 0)
+}
+
 /// The files a successful answer says its request wrote, as the exporter
 /// named them (review 2026-11-20 ac P3: the log knew only the path asked for,
 /// so a DXF set, its list, the reports and companions beside an export and a
 /// variant's takeoff went unlisted): a document saved where `save_path` says,
 /// and for an export its `files` (a set's sheets) or else its `path`, with
-/// `set_list`, `loss_report`, `support_report`, `companions`, `cut_list_path`
-/// and `takeoff_path`; then the files it says it removed, a set's
+/// `set_list`, `room_table.file`, `loss_report`, `support_report`, `companions`,
+/// `cut_list_path` and `takeoff_path`; then the files it says it removed, a set's
 /// `removed_files`.
 fn answered_files(result: Option<&Value>) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let Some(result) = result else {
@@ -268,9 +539,7 @@ fn answered_files(result: Option<&Value>) -> (Vec<PathBuf>, Vec<PathBuf>) {
     if result["saved"] == true {
         files.extend(named("save_path"));
     }
-    // `exported` is true, or how many variants were.
-    let exported = &result["exported"];
-    if *exported == true || exported.as_u64().is_some_and(|count| count > 0) {
+    if is_export(result) {
         removed.extend(listed("removed_files"));
         if result.get("files").is_some() {
             files.extend(listed("files"));
@@ -287,6 +556,9 @@ fn answered_files(result: Option<&Value>) -> (Vec<PathBuf>, Vec<PathBuf>) {
             files.extend(named(key));
         }
         files.extend(listed("companions"));
+        if let Some(table) = result["room_table"]["file"].as_str() {
+            files.push(PathBuf::from(table));
+        }
     }
     (files, removed)
 }
@@ -345,7 +617,12 @@ mod tests {
         let log = WriteLog::default();
         let answer = |ok: bool, write: Option<&[u8]>| {
             let (reply, client) = mpsc::sync_channel(1);
-            let watched = log.watch(path.clone(), reply, egui::Context::default());
+            let watched = log.watch(
+                path.clone(),
+                reply,
+                egui::Context::default(),
+                &Arc::default(),
+            );
             if let Some(bytes) = write {
                 std::fs::write(&path, bytes).unwrap();
             }
@@ -383,7 +660,12 @@ mod tests {
         let log = WriteLog::default();
         let answered = |path: &str, result: serde_json::Value| {
             let (reply, client) = mpsc::sync_channel(1);
-            let watched = log.watch(directory.path().join(path), reply, egui::Context::default());
+            let watched = log.watch(
+                directory.path().join(path),
+                reply,
+                egui::Context::default(),
+                &Arc::default(),
+            );
             let mut response = Response::error(1, "unused");
             response.ok = true;
             response.result = Some(result);
@@ -454,6 +736,7 @@ mod tests {
             directory.path().join("plan.dxf"),
             reply,
             egui::Context::default(),
+            &Arc::default(),
         );
         let mut response = Response::error(1, "unused");
         response.ok = true;
@@ -489,7 +772,12 @@ mod tests {
         let answer = |ok: bool, result: Value, write: &dyn Fn()| {
             log.files_now().clear();
             let (reply, client) = mpsc::sync_channel(1);
-            let watched = log.watch(path.clone(), reply, egui::Context::default());
+            let watched = log.watch(
+                path.clone(),
+                reply,
+                egui::Context::default(),
+                &Arc::default(),
+            );
             write();
             let mut response = Response::error(1, "export_failed");
             response.ok = ok;
@@ -542,7 +830,12 @@ mod tests {
         std::fs::write(&path, b"same").unwrap();
         let log = WriteLog::default();
         let (reply, client) = mpsc::sync_channel(1);
-        let watched = log.watch(path.clone(), reply, egui::Context::default());
+        let watched = log.watch(
+            path.clone(),
+            reply,
+            egui::Context::default(),
+            &Arc::default(),
+        );
         let mut response = Response::error(1, "unused");
         response.ok = true;
         response.result = Some(serde_json::json!({"saved": true, "dirty": false}));

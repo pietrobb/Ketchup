@@ -13,6 +13,9 @@ impl KetchupApp {
     /// before the display rows.
     pub(super) fn context_menu_object_rows(&mut self, ui: &mut egui::Ui) {
         if self.picked_underlay_objects().is_some() {
+            if self.selection.underlay_objects().len() >= 2 {
+                self.menu_command_as(ui, AppCommand::Group, "context-create-group");
+            }
             ui.menu_button(self.catalog.text("context-lineweight"), |ui| {
                 for weight in std::iter::once(BY_LAYER).chain(OFFERED_HMM) {
                     if ui.button(self.lineweight_label(weight)).clicked() {

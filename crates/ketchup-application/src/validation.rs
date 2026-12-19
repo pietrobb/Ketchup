@@ -1,6 +1,7 @@
 mod capacity;
 mod clearance;
 mod coverage;
+mod lateral_sway;
 use crate::gravity_loads::{STANDARD_GRAVITY_DOWN, standard_gravity_assumption};
 pub use crate::part_role::{PartRole, RoleFrame, RoleFunction};
 use crate::validation_rules::{ValidationRules, occurrence_materials};
@@ -35,12 +36,13 @@ const MAX_STRUCTURAL_CLASSIFICATION_DIMENSIONS: usize = 100;
 const MAX_STRUCTURAL_ROLE_CATEGORIES: usize = 10_000;
 pub const ASSEMBLY_RETENTION_ROLE_DIMENSION_V1: &str = "ketchup.assembly-retention-role.v1";
 pub const DEFLECTION_CHECK: &str = "beam_deflection";
-pub const ASSISTANT_VALIDATOR_IDS: [&str; 12] = [
+pub const ASSISTANT_VALIDATOR_IDS: [&str; 13] = [
     "group_connectivity",
     "collision",
     "assembly_retention",
     "gravity_support",
     DEFLECTION_CHECK,
+    "lateral_sway",
     "tipping",
     "anchoring",
     "hardware_manufacturing",
@@ -53,7 +55,7 @@ pub const ASSISTANT_VALIDATOR_IDS: [&str; 12] = [
 /// Assistant cannot honestly offer a validator it cannot describe, so this
 /// catalog travels with every validation context and is what the
 /// `list_validators` sidecar tool reads.
-pub const ASSISTANT_VALIDATOR_CATALOG: [(&str, &str); 12] = [
+pub const ASSISTANT_VALIDATOR_CATALOG: [(&str, &str); 13] = [
     (
         "group_connectivity",
         "separated group/component members and physical joints beyond their allowed gap, using solid contact independently of grounding and kinematic constraints",
@@ -73,6 +75,10 @@ pub const ASSISTANT_VALIDATOR_CATALOG: [(&str, &str); 12] = [
     (
         DEFLECTION_CHECK,
         "sag of declared load-bearing plates under the rule set's design load, with stiffness from each part's material, against the span and absolute deflection limits",
+    ),
+    (
+        "lateral_sway",
+        "estimated edge displacement and stiffness under reversed horizontal pushes on a symmetric frame with two upright plates with flexible joints and feet; screening only",
     ),
     (
         "tipping",
@@ -3534,6 +3540,7 @@ pub(crate) fn assistant_validation_context_base(
                 "issues": [],
                 "assumptions": [],
             },
+            "lateral_sway": lateral_sway::report(snapshot, &[], false, false),
             "beam_deflection": {
                 "state": "skipped",
                 "complete": false,
@@ -3710,6 +3717,12 @@ pub(crate) fn assistant_validation_context_base(
     let rules = ValidationRules::library();
     participants.retain(|part| part.instance_path().steps().is_empty());
 
+    let lateral_sway = lateral_sway::report(
+        snapshot,
+        &participants,
+        selection.requested.contains("lateral_sway"),
+        coverage_complete && participants.len() == visible_occurrences.len(),
+    );
     let beam_deflection = assistant_beam_deflection_report(
         &participants,
         &names,
@@ -3864,24 +3877,14 @@ pub(crate) fn assistant_validation_context_base(
     } else {
         ("skipped", 0, 0, 0, Vec::new(), Vec::new())
     };
-    let retention_only_state = assembly_retention["state"]
-        .as_str()
-        .unwrap_or("not_evaluated");
-    let assembly_constraints_state = assembly_constraints["state"]
-        .as_str()
-        .unwrap_or("not_evaluated");
-    let assembly_retention_state =
-        if retention_only_state == "failed" || assembly_constraints_state == "failed" {
-            "failed"
-        } else if matches!(retention_only_state, "not_evaluated" | "unavailable")
-            || matches!(assembly_constraints_state, "not_evaluated" | "unavailable")
-        {
-            "not_evaluated"
-        } else {
-            retention_only_state
-        };
+    let assembly_constraints_state = report_state(&assembly_constraints);
+    let assembly_retention_state = coverage::retention_state(
+        report_state(&assembly_retention),
+        assembly_constraints_state,
+    );
     let simple_reports = [
         ("beam_deflection", &beam_deflection),
+        ("lateral_sway", &lateral_sway),
         ("tipping", &tipping),
         ("anchoring", &anchoring),
         ("hardware_manufacturing", &hardware_manufacturing),
@@ -3926,13 +3929,7 @@ pub(crate) fn assistant_validation_context_base(
             }));
         }
     }
-    let state = if validator_states.iter().any(|(_, state)| *state == "failed") {
-        "failed"
-    } else if not_evaluated.is_empty() {
-        "passed"
-    } else {
-        "not_evaluated"
-    };
+    let state = coverage::validation_state(&validator_states, &not_evaluated);
     let complete = (selection.requested.iter().all(|id| *id == "collision") || coverage_complete)
         && not_evaluated.is_empty()
         && (!selection.requested.contains("collision")
@@ -4029,6 +4026,7 @@ pub(crate) fn assistant_validation_context_base(
                 "assumptions": gravity_assumptions,
             },
             "beam_deflection": beam_deflection,
+            "lateral_sway": lateral_sway,
             "tipping": tipping,
             "anchoring": anchoring,
             "hardware_manufacturing": hardware_manufacturing,

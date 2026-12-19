@@ -47,7 +47,12 @@ impl KetchupApp {
             return None;
         }
         let snaps = self.scene_snaps_near(pointer, rect, SNAP_PIXELS);
-        let rank = snaps.iter().map(|(_, snap)| snap.score().kind_rank).min()?;
+        let Some(rank) = snaps.iter().map(|(_, snap)| snap.score().kind_rank).min() else {
+            // With no visible edge, measure the face under the cursor, not the ground plane.
+            return self
+                .pick_result_at_screen(pointer, rect, 0.0)
+                .map(|pick| pick.primary.position_mm);
+        };
         let snaps = snaps
             .into_iter()
             .filter(|(_, snap)| snap.score().kind_rank == rank)

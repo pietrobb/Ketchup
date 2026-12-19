@@ -72,46 +72,44 @@ fn zone_name(country: &str, zone: &str) -> Option<&'static str> {
     }
 }
 
-/// s_k of a Slovak snow zone at the site's altitude, rounded up to 0.001 kN/m², with its
-/// source; or what is missing for it.
-fn sk_zone_sk(
-    zone: &str,
-    altitude_m: Option<f64>,
-    place: &str,
-) -> (Option<(f64, String)>, Option<String>) {
-    let Some(&(_, a, b)) = SK_SNOW_ZONES.iter().find(|(z, _, _)| *z == zone) else {
-        return (None, None);
+/// The calculation and its printed citation must agree on whether the annex
+/// gives a value. A zone alone need not mean a tabulated load.
+pub(crate) enum SnowRule {
+    Czech(f64),
+    Slovak { a: f64, b: f64, used: f64 },
+    MissingZone,
+    MissingAltitude { a: f64, b: f64 },
+    AboveLimit(f64),
+    CzechVIII,
+}
+
+pub(crate) fn snow_rule(country: &str, zone: Option<&str>, altitude: Option<f64>) -> SnowRule {
+    if let ("SK", Some(m)) = (country, altitude)
+        && m > SK_MAX_ALTITUDE_M
+    {
+        return SnowRule::AboveLimit(m);
+    }
+    let Some(zone) = zone else {
+        return SnowRule::MissingZone;
     };
-    match altitude_m {
-        None => (
-            None,
-            Some(format!(
-                "s_k not given: {SK_ANNEX} snow zone {zone} gives s_k = {a} + A/{b} by the \
-                 altitude A; give altitude= of {place}"
-            )),
-        ),
-        Some(altitude) if altitude > SK_MAX_ALTITUDE_M => (
-            None,
-            Some(format!(
-                "s_k not given: EN 1991-1-3 covers sites up to {SK_MAX_ALTITUDE_M} m; ask SHMÚ \
-                 for {place} at {altitude} m and give sk= and source="
-            )),
-        ),
-        Some(altitude) => {
-            // A site below sea level takes A = 0, and says so (review
-            // 2026-11-10 og PG-410).
-            let used = altitude.max(0.0);
-            let sk = ((a + used / b) * 1000.0).ceil() / 1000.0;
-            (
-                Some((
-                    sk,
-                    format!(
-                        "{SK_ANNEX} NA 2.8 table NA.1, snow zone {zone}: s_k = {a} + {used}/{b}"
-                    ),
-                )),
-                None,
-            )
-        }
+    if country == "CZ" {
+        return match CZ_SNOW_ZONES.iter().find(|(z, _)| *z == zone) {
+            Some(&(_, sk)) => SnowRule::Czech(sk),
+            None if zone == "VIII" => SnowRule::CzechVIII,
+            None => SnowRule::MissingZone,
+        };
+    }
+    let Some(&(_, a, b)) = SK_SNOW_ZONES.iter().find(|(z, _, _)| *z == zone) else {
+        return SnowRule::MissingZone;
+    };
+    match altitude {
+        None => SnowRule::MissingAltitude { a, b },
+        // Below sea level use A = 0 in both the formula and its citation (PG-410).
+        Some(m) => SnowRule::Slovak {
+            a,
+            b,
+            used: m.max(0.0),
+        },
     }
 }
 
@@ -178,42 +176,63 @@ impl Site {
             })?),
         };
         let zone = snow_zone.unwrap_or("none");
-        let (zone_sk, zone_missing) = match (country.as_str(), snow_zone) {
-            (_, None) => (None, None),
-            ("SK", Some(zone)) => sk_zone_sk(zone, input.altitude_m, &place),
-            (_, Some(zone)) => (
-                CZ_SNOW_ZONES
-                    .iter()
-                    .find(|(z, _)| *z == zone)
-                    .map(|(_, sk)| (*sk, format!("{CZ_ANNEX}, snow zone {zone}"))),
-                (zone == "VIII").then(|| {
-                    format!(
-                        "s_k not given: snow zone VIII of the {CZ_ANNEX} map has no value; \
-                         ask ČHMÚ for {place} and give sk= and source="
-                    )
-                }),
-            ),
-        };
-        let (sk_kn_m2, source) = match (zone_sk, input.sk, source) {
-            (Some(_), Some(_), _) => anyhow::bail!(
+        let rule = snow_rule(&country, snow_zone, input.altitude_m);
+        let (sk_kn_m2, source) = match (rule, input.sk, source) {
+            (SnowRule::Czech(_) | SnowRule::Slovak { .. }, Some(_), _) => anyhow::bail!(
                 "site(\"{country}\"): snow zone {zone} gives s_k from the annex; give snow_zone or sk, not both"
             ),
-            (Some((sk, from)), None, _) => (Some(sk), from),
-            (None, Some(sk), Some(source)) => (Some(sk), source),
-            (None, _, _) => (
-                None,
-                zone_missing.unwrap_or_else(|| {
+            (_, Some(sk), Some(source)) => (Some(sk), source),
+            (SnowRule::Czech(sk), _, _) => (Some(sk), format!("{CZ_ANNEX}, snow zone {zone}")),
+            (SnowRule::Slovak { a, b, used }, _, _) => {
+                // Each tabulated a is a whole number of N/m². Compare the altitude with
+                // the nearest step's height so even the next float above it rounds up.
+                let base = (a * 1000.0).round();
+                let step = (used * 1000.0 / b).round();
+                let rise = if used > step * b / 1000.0 {
+                    step + 1.0
+                } else {
+                    step
+                };
+                (
+                    Some((base + rise) / 1000.0),
                     format!(
-                        "s_k not given: read the snow zone of {place} off the {} map and give \
-                         snow_zone={} (or sk= and source=)",
-                        if country == "SK" { SK_ANNEX } else { CZ_ANNEX },
-                        if country == "SK" {
-                            " and altitude="
-                        } else {
-                            ""
-                        }
-                    )
-                }),
+                        "{SK_ANNEX} NA 2.8 table NA.1, snow zone {zone}: s_k = {a} + {used}/{b}"
+                    ),
+                )
+            }
+            (SnowRule::CzechVIII, _, _) => (
+                None,
+                format!(
+                    "s_k not given: snow zone VIII of the {CZ_ANNEX} map has no value; \
+                 ask ČHMÚ for {place} and give sk= and source="
+                ),
+            ),
+            (SnowRule::AboveLimit(altitude), _, _) => (
+                None,
+                format!(
+                    "s_k not given: EN 1991-1-3 covers sites up to {SK_MAX_ALTITUDE_M} m; ask SHMÚ \
+                 for {place} at {altitude} m and give sk= and source="
+                ),
+            ),
+            (SnowRule::MissingAltitude { a, b }, _, _) => (
+                None,
+                format!(
+                    "s_k not given: {SK_ANNEX} snow zone {zone} gives s_k = {a} + A/{b} by the \
+                 altitude A; give altitude= of {place}"
+                ),
+            ),
+            (SnowRule::MissingZone, _, _) => (
+                None,
+                format!(
+                    "s_k not given: read the snow zone of {place} off the {} map and give \
+                 snow_zone={} (or sk= and source=)",
+                    if country == "SK" { SK_ANNEX } else { CZ_ANNEX },
+                    if country == "SK" && input.altitude_m.is_none() {
+                        " and altitude="
+                    } else {
+                        ""
+                    }
+                ),
             ),
         };
         Ok(Self {
@@ -258,8 +277,8 @@ impl Site {
         };
         format!(
             "site: {place}; {sk}; snow psi0/psi2 {psi0}/{psi2} (EN 1990 table A1.1, {altitude}); \
-             the partial factors and the other psi are the EN recommended values above, \
-             not read from the {} national annexes",
+             kmod, gamma_M and psi from the {} national annexes: not given; \
+             the EN recommended values above are used for these and the other partial factors",
             self.country
         )
     }

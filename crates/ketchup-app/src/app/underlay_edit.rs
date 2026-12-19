@@ -283,8 +283,8 @@ impl KetchupApp {
         })
     }
 
-    /// Picks the objects `objects` of `underlay`; `additive` adds those not picked in the
-    /// same underlay yet and takes away those that were.
+    /// A Shift window keeps the previous picks in this drawing. Only a single
+    /// Shift click toggles membership.
     pub(crate) fn pick_underlay_objects(
         &mut self,
         underlay: UnderlayId,
@@ -299,7 +299,7 @@ impl KetchupApp {
             self.select_underlay(underlay);
         }
         let objects = self.with_underlay_groups(underlay, objects);
-        self.selection.pick_underlay_objects(&objects, keep);
+        self.selection.pick_underlay_objects(&objects, false);
         self.digest = self.picked_underlay_objects_readout(underlay);
     }
 
@@ -331,6 +331,24 @@ impl KetchupApp {
         let id = self.selected_underlay()?;
         let picked = self.selection.underlay_objects();
         (!picked.is_empty()).then(|| (id, picked.iter().copied().collect()))
+    }
+
+    pub(crate) fn copy_drawing_objects(&mut self, id: UnderlayId, objects: Vec<u32>) -> bool {
+        let snapshot = self.document.current();
+        let Some(text) = self.drawing_transfer(id, &objects) else {
+            self.digest = self.catalog.text("digest-drawing-copy-failed");
+            return false;
+        };
+        self.clipboard.occurrences.clear();
+        self.clipboard.cut_occurrences.clear();
+        self.clipboard.drawing = Some(crate::app_state::DrawingClipboard {
+            underlay: id,
+            objects,
+        });
+        self.clipboard.local_revision = Some(snapshot.revision_id());
+        self.clipboard.text = text;
+        self.digest = self.catalog.text("digest-drawing-copy");
+        true
     }
 
     /// Takes the objects `ids` out of the drawing of `underlay`, as one Undo step.

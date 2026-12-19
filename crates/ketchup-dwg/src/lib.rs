@@ -253,7 +253,19 @@ pub fn dxf_to_dwg(dxf: &[u8]) -> Result<Vec<u8>, DwgError> {
 fn read_dxf(dxf: &[u8]) -> Result<CadDocument, DwgError> {
     let source = dxf.to_vec();
     let mut document = guarded(Stage::ReadDxf, move || {
-        DxfReader::from_reader(Cursor::new(source))?.read()
+        let mut document = DxfReader::from_reader(Cursor::new(source))?.read()?;
+        // DXF group 8 can name a layer absent from TABLES. DWG needs a handle;
+        // acadrust otherwise writes a reference to layer 0 instead.
+        let missing: BTreeSet<_> = document
+            .entities()
+            .map(|entity| &entity.common().layer)
+            .filter(|name| !name.is_empty() && !document.layers.contains(name))
+            .cloned()
+            .collect();
+        for name in missing {
+            document.layers.add_or_replace(acadrust::Layer::new(name));
+        }
+        Ok(document)
     })?;
     document.version = DxfVersion::AC1032;
     // Metric when its units are and it does not say otherwise, so that line types and

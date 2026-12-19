@@ -169,6 +169,9 @@ fn a_client_writes_the_areas_of_rooms_into_the_drawing_and_exports_them_as_hatch
         )
         .unwrap();
     let written = std::fs::read_to_string(&output).unwrap();
+    let source = std::fs::read_to_string(directory.path().join("plan.dxf")).unwrap();
+    assert_eq!(source, plan(Some("AC1015")));
+    check_room_boundaries(&source, &written);
     for expected in [
         "AcDbHatch",
         "SOLID",
@@ -192,8 +195,20 @@ fn a_client_writes_the_areas_of_rooms_into_the_drawing_and_exports_them_as_hatch
     // Only the two fills: the names and areas keep the colour of the layer of the rooms.
     assert_eq!(written.matches("\n 62\n254\n").count(), 2, "texts not grey");
     assert!(!written.contains("\n440\n"), "no transparency in DXF 2000");
-    bridge.execute(&mut app, import(&output), false).unwrap();
+    let reopened = bridge.execute(&mut app, import(&output), false).unwrap();
     assert_eq!(hatch_areas(&mut bridge, &mut app, 2), [7.5, 11.75]);
+    let shift = &reopened["underlay"]["offset_mm"];
+    let labels = bridge
+        .execute(
+            &mut app,
+            ask(
+                "underlay_objects",
+                json!({"underlay_id": 2, "layer": "areas", "object_kind": "TEXT"}),
+            ),
+            false,
+        )
+        .unwrap();
+    check_room_texts(&labels["objects"], shift);
 
     // Refused, naming the room, and nothing is drawn.
     let undo = app.undo_step_count();
@@ -240,6 +255,95 @@ fn a_client_writes_the_areas_of_rooms_into_the_drawing_and_exports_them_as_hatch
             .unwrap();
     }
     assert_eq!(app.canonical_digest(), digest);
+}
+
+fn check_room_boundaries(source: &str, written: &str) {
+    use ketchup_model::import::{DxfImportOptions, read_dxf_underlay};
+
+    // Both walls, the column and the original label, including their handles.
+    let (_, entities) = source.split_once("2\nENTITIES\n").unwrap();
+    let original = entities.strip_suffix("0\nENDSEC\n0\nEOF\n").unwrap();
+    assert_eq!(written.matches(original).count(), 1);
+    assert_eq!(written.matches("\n8\nwalls\n").count(), 3);
+
+    let drawing = read_dxf_underlay(written.as_bytes(), DxfImportOptions::new(None)).unwrap();
+    let layer = drawing
+        .layers
+        .iter()
+        .position(|name| name == "areas")
+        .unwrap();
+    let fills = drawing.lines.layers()[layer].fills();
+    assert_eq!(fills.len(), 2);
+    let [dx, dy] = drawing.offset_mm;
+    let at = |x: f64, y: f64| [x - dx, y - dy];
+    let check = |ring: &[[f64; 2]], x, y, right, top| {
+        let corners = [at(x, y), at(right, y), at(right, top), at(x, top)];
+        assert_eq!(ring.len(), 4);
+        // Match every edge, regardless of starting corner and winding.
+        for i in 0..4 {
+            let a = corners[i];
+            let b = corners[(i + 1) % 4];
+            assert!(
+                (0..4).any(|j| {
+                    let edge = [ring[j], ring[(j + 1) % 4]];
+                    edge == [a, b] || edge == [b, a]
+                }),
+                "missing {a:?} to {b:?} in {ring:?}"
+            );
+        }
+    };
+    let kitchen = fills.iter().find(|f| f.contains(at(500., 2500.))).unwrap();
+    assert!(!kitchen.contains(at(1250., 1250.)));
+    let mut rings = kitchen.rings();
+    check(rings.next().unwrap(), 0., 0., 4000., 3000.);
+    check(rings.next().unwrap(), 1000., 1000., 1500., 1500.);
+    assert!(rings.next().is_none());
+    let room = fills.iter().find(|f| f.contains(at(6000., 1000.))).unwrap();
+    let mut rings = room.rings();
+    check(rings.next().unwrap(), 5000., 0., 8000., 2500.);
+    assert!(rings.next().is_none());
+}
+
+/// Read the exported table by position, independent of entity order and the new import offset.
+fn check_room_texts(labels: &Value, shift: &Value) {
+    let mut table = BTreeMap::<_, BTreeMap<_, _>>::new();
+    let mut plan = BTreeMap::new();
+    for label in labels.as_array().unwrap() {
+        let point = |i: usize| {
+            (label["text_anchor_mm"][i].as_f64().unwrap() + shift[i].as_f64().unwrap()).round()
+                as i64
+        };
+        let (x, y) = (point(0), point(1));
+        let text = label["text"].as_str().unwrap();
+        if x > 8000 {
+            assert!(table.entry(-y).or_default().insert(x, text).is_none());
+        } else {
+            assert!(plan.insert((x, y), text).is_none());
+        }
+    }
+    assert_eq!(
+        plan,
+        BTreeMap::from([
+            ((300, 2600), "Kitchen"),
+            ((500, 2500), "1.01 Kuchyňa"),
+            ((500, 2350), "11,75 m²"),
+            ((6000, 1000), "1.02 Izba"),
+            ((6000, 850), "7,50 m²"),
+        ])
+    );
+    let rows: Vec<_> = table
+        .into_values()
+        .map(|row| row.into_values().collect::<Vec<_>>())
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            vec!["Č.", "Miestnosť", "Plocha [m²]"],
+            vec!["1", "1.01 Kuchyňa", "11,75"],
+            vec!["2", "1.02 Izba", "7,50"],
+            vec!["Spolu", "19,25"],
+        ]
+    );
 }
 
 /// From DXF 2010 on, the first AutoCAD 2011 reads transparency of, the fills are also 60 %

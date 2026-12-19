@@ -59,6 +59,133 @@ pub struct ObjectLinetype {
     pub scale: f64,
 }
 
+/// Original DXF records, not edits. Keep unused definitions too: a paste may reference one.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ReadLinetypes {
+    pub(crate) definitions: BTreeMap<String, Linetype>,
+    lines: BTreeMap<u32, ObjectLinetype>,
+}
+
+impl ReadLinetypes {
+    pub(crate) fn set_named_lines(&mut self, lines: BTreeMap<u32, (String, f64)>) {
+        self.lines = lines
+            .into_iter()
+            .map(|(id, (name, scale))| {
+                (
+                    id,
+                    ObjectLinetype {
+                        name: Some(name),
+                        scale,
+                    },
+                )
+            })
+            .collect();
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.definitions.is_empty() && self.lines.is_empty()
+    }
+
+    pub(super) fn has_lwpolyline(&self, objects: &super::UnderlayObjects) -> bool {
+        self.lines.keys().any(|&id| {
+            objects
+                .objects
+                .get(super::objects::index(id))
+                .is_some_and(|o| o.kind.name() == "LWPOLYLINE")
+        })
+    }
+
+    pub(super) fn encode(&self, bytes: &mut Vec<u8>) {
+        use super::{objects::push_text, push_count};
+        push_count(bytes, self.definitions.len());
+        for (name, lt) in &self.definitions {
+            push_text(bytes, name);
+            push_text(bytes, &lt.description);
+            push_count(bytes, lt.pattern.len());
+            for length in &lt.pattern {
+                bytes.extend_from_slice(&length.to_le_bytes());
+            }
+        }
+        // Only named records enter this map, through set_named_lines or decode.
+        push_count(bytes, self.lines.len());
+        for (id, lt) in &self.lines {
+            bytes.extend_from_slice(&id.to_le_bytes());
+            push_text(bytes, lt.name.as_deref().unwrap_or(""));
+            bytes.extend_from_slice(&lt.scale.to_le_bytes());
+        }
+    }
+
+    pub(super) fn decode(
+        reader: &mut super::Reader<'_>,
+        objects: &super::UnderlayObjects,
+        version: usize,
+    ) -> Result<Self, super::UnderlayLinesError> {
+        use super::{UnderlayLinesError::InvalidStyle, f64_at, objects::read_text};
+        let mut read = Self::default();
+        for _ in 0..reader.count()? {
+            let name = read_text(reader)?;
+            let description = read_text(reader)?;
+            let count = reader.count()?;
+            if count > MAX_PATTERN
+                || !is_record_name(&name)
+                || matches!(name.as_str(), BY_LAYER | CONTINUOUS)
+            {
+                return Err(InvalidStyle);
+            }
+            let pattern = reader.take(count, 8)?.chunks_exact(8).map(f64_at).collect();
+            let lt = Linetype {
+                description,
+                pattern,
+            };
+            if !lt.is_valid() || read.definitions.insert(name, lt).is_some() {
+                return Err(InvalidStyle);
+            }
+        }
+        let count = reader.count()?;
+        if count > objects.objects.len() {
+            return Err(InvalidStyle);
+        }
+        for _ in 0..count {
+            let at = reader.count()?;
+            let id = u32::try_from(at)
+                .map_err(|_out_of_range: std::num::TryFromIntError| InvalidStyle)?;
+            let name = read_text(reader)?;
+            let scale = f64_at(reader.take(1, 8)?);
+            if objects.objects.get(at).is_none_or(|o| match o.kind.name() {
+                "LINE" | "ARC" => false,
+                "CIRCLE" => version < 16 || o.parent.is_some(),
+                "LWPOLYLINE" => version < 17 || o.parent.is_some(),
+                _ => true,
+            }) || !is_record_name(&name)
+                || !scale.is_finite()
+                || scale <= 0.0
+            {
+                return Err(InvalidStyle);
+            }
+            let lt = ObjectLinetype {
+                name: Some(name),
+                scale,
+            };
+            if read.lines.insert(id, lt).is_some() {
+                return Err(InvalidStyle);
+            }
+        }
+        Ok(read)
+    }
+}
+
+impl UnderlayLines {
+    #[must_use]
+    pub fn read_linetype(&self, id: u32) -> Option<&ObjectLinetype> {
+        self.read_linetypes.lines.get(&id)
+    }
+
+    #[must_use]
+    pub fn read_linetype_definition(&self, name: &str) -> Option<&Linetype> {
+        self.read_linetypes.definitions.get(name)
+    }
+}
+
 /// The linetypes Kečup offers, as `acadiso.lin` defines them, in millimetres.
 #[must_use]
 pub fn standard_linetypes() -> Vec<(&'static str, Linetype)> {

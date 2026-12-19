@@ -178,6 +178,11 @@ fn the_site_is_written_in_the_sheet_language() {
         "{text}"
     );
     assert!(text.contains("snehová oblasť 2"), "{text}");
+    assert!(
+        text.contains("γ_M a ψ z národných príloh SK: nezadané"),
+        "{text}"
+    );
+    assert!(text.contains("EN 1995-1-1 tab. 3.1"), "{text}");
     assert!(text.contains("do 1000 m n. m."), "{text}");
     for english in [
         "above sea level",
@@ -196,7 +201,159 @@ fn the_site_is_written_in_the_sheet_language() {
         "{text}"
     );
     assert!(text.contains("sněhová oblast II"), "{text}");
+    assert!(
+        text.contains("γ_M a ψ z národních příloh CZ: nezadáno"),
+        "{text}"
+    );
+    assert!(text.contains("EN 1995-1-1 tab. 3.1"), "{text}");
     assert!(!text.contains("snow zone"), "{text}");
+}
+
+#[test]
+fn snow_source_is_separate_from_en_factors_in_json_and_both_sheet_languages() {
+    for (country, zoned) in [("SK", SLOVAK_SITE), ("CZ", CZECH_SITE)] {
+        let manual = format!(r#"site("{country}", altitude = 1200, sk = 1, source = "survey A")"#);
+        for (site, psi) in [(manual.as_str(), "0.7/0.2"), (zoned, "0.5/0")] {
+            let report = report(&beam(site, "C24"));
+            let json = serde_json::to_value(&report).unwrap();
+            let design = &json["design"];
+            let basis = design["basis"].as_array().unwrap();
+            let line = basis.last().unwrap().as_str().unwrap();
+            assert_eq!(line, report.design.basis.last().unwrap());
+            assert!(basis.iter().any(|entry| {
+                let text = entry.as_str().unwrap();
+                text.contains("EN 1995-1-1")
+                    && text.contains("kmod table 3.1")
+                    && text.contains("gamma_M table 2.3")
+            }));
+            assert!(
+                line.contains(&format!("snow psi0/psi2 {psi} (EN 1990 table A1.1")),
+                "{line}"
+            );
+            if site == manual {
+                assert_eq!(design["site"]["source"], "survey A");
+                assert!(line.contains("s_k = 1 kN/m² (survey A)"), "{line}");
+                let member = report
+                    .design
+                    .members
+                    .iter()
+                    .find(|m| m.part == "beam")
+                    .unwrap();
+                let bending = member.checks.iter().find(|c| c.name == "bending").unwrap();
+                assert!(
+                    bending.combination.contains("1.5 imposed + 1.05 snow"),
+                    "{bending:?}"
+                );
+            }
+            for (language, annex, used) in [
+                (
+                    Language::Slovak,
+                    "z národných príloh",
+                    "nezadané, použité sú odporúčané hodnoty EN",
+                ),
+                (
+                    Language::Czech,
+                    "z národních příloh",
+                    "nezadáno, použity jsou doporučené hodnoty EN",
+                ),
+            ] {
+                let html = document("calculation.star", &report, language);
+                assert!(html.contains(&format!("<li>{line}</li>")), "{line}");
+                let text = body(&html);
+                assert!(text.contains("EN 1995-1-1 tab. 3.1") && text.contains("tab. 2.3"));
+                let local = text.lines().find(|row| row.contains("stavby:")).unwrap();
+                if site == manual {
+                    assert!(local.contains("s_k = 1 kN/m² (survey A)"), "{local}");
+                }
+                assert!(
+                    local.contains(&format!("{} (EN 1990 tab. A1.1", psi.replace('.', ","))),
+                    "{local}"
+                );
+                assert!(
+                    line.contains(&format!(
+                        "kmod, gamma_M and psi from the {country} national annexes: not given"
+                    )) && line.contains("EN recommended values")
+                        && local.contains(&format!("k_mod, γ_M a ψ {annex} {country}: {used}")),
+                    "{line}\n{local}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn missing_snow_inputs_are_named_in_the_sheet_language() {
+    for (site, hint) in [
+        (
+            r#"site("SK", municipality = "Žilina", altitude = 342)"#,
+            "snow_zone=",
+        ),
+        (r#"site("CZ", municipality = "Brno")"#, "snow_zone="),
+        (r#"site("SK", snow_zone = 2)"#, "altitude="),
+        (r#"site("SK", snow_zone = 5, altitude = 1600)"#, "SHMÚ"),
+        (r#"site("SK", altitude = 1600)"#, "SHMÚ"),
+        (r#"site("CZ", snow_zone = 8)"#, "ČHMÚ"),
+    ] {
+        let report = report(&beam(site, "C24"));
+        assert!(
+            report
+                .design
+                .members
+                .iter()
+                .any(|m| m.part == "beam" && m.status == "not_verified")
+        );
+        for (language, missing) in [
+            (Language::Czech, "s_k nezadáno"),
+            (Language::Slovak, "s_k nezadané"),
+        ] {
+            let html = document("calculation.star", &report, language);
+            let line = body(&html)
+                .lines()
+                .find(|line| line.contains("stavby:"))
+                .unwrap();
+            assert!(line.contains(missing) && line.contains(hint), "{line}");
+            assert!(!line.contains("not given"), "{line}");
+            if site.contains("Žilina") {
+                assert!(!line.contains("altitude="), "{line}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_snow_zone_without_a_table_value_does_not_replace_the_given_source() {
+    for (args, zone) in [
+        (r#""CZ", snow_zone = 8"#, "VIII"),
+        (r#""SK", snow_zone = 5, altitude = 1600"#, "5"),
+        (r#""SK", snow_zone = 2"#, "2"),
+    ] {
+        let site = format!(r#"site({args}, sk = 5.1, source = "survey <A> & B")"#);
+        let report = report(&beam(&site, "C24"));
+        assert!(
+            report
+                .design
+                .basis
+                .last()
+                .unwrap()
+                .contains("survey <A> & B")
+        );
+        for (language, label) in [
+            (Language::Czech, "sněhová oblast"),
+            (Language::Slovak, "snehová oblasť"),
+        ] {
+            let html = document("calculation.star", &report, language);
+            let line = body(&html)
+                .lines()
+                .find(|line| line.contains("s_k ="))
+                .unwrap();
+            assert!(
+                line.contains("s_k = 5,1 kN/m² (survey &lt;A&gt; &amp; B"),
+                "{line}"
+            );
+            assert!(line.contains(&format!("{label} {zone}")), "{line}");
+            assert!(!line.contains("EN 1991-1-3"), "{line}");
+        }
+    }
 }
 
 /// PG-410: a site below sea level takes A = 0 for s_k, and its source said
@@ -217,12 +374,55 @@ fn a_site_below_sea_level_names_the_altitude_s_k_used() {
     assert!(!site.contains("-20/505"), "{site}");
 }
 
+#[test]
+fn a_dry_winter_is_not_an_annual_moisture_verdict() {
+    use super::thermal::{SOLID_WALL, WINTER};
+
+    for (site, language, winter, annual, compliance) in [
+        (
+            SLOVAK_SITE,
+            Language::Slovak,
+            "Zimný Glaser: bez kondenzácie",
+            "Ročná bilancia vlhkosti: neoverené",
+            "Úplné splnenie STN/ČSN 73 0540-2: neoverené",
+        ),
+        (
+            CZECH_SITE,
+            Language::Czech,
+            "Zimní Glaser: bez kondenzace",
+            "Roční bilance vlhkosti: neověřeno",
+            "Úplné splnění STN/ČSN 73 0540-2: neověřeno",
+        ),
+    ] {
+        let source = format!(
+            "{}thermal_check(\"A & B\", element = \"wall\", layers = {SOLID_WALL}{WINTER})\n",
+            beam(site, "C24")
+        );
+        let report = report(&source);
+        let check = &report.thermal.buildups[0];
+        assert_eq!(check.condensation, "pass");
+        assert!(check.condenses_in.is_empty());
+        assert_eq!(report.exit_code(), 0, "{:?}", report.issues);
+        let html = document("calculation.star", &report, language);
+        let text = body(&html);
+        let summary = text.split("<table>").next().unwrap();
+        for line in summary.lines().filter(|line| line.starts_with("<p")) {
+            println!("{line}");
+        }
+        assert!(summary.contains("A &amp; B"), "{summary}");
+        for phrase in [winter, annual, compliance] {
+            assert!(summary.contains(phrase), "{summary}");
+        }
+        assert!(summary.contains("Statika: <b>VYHOVUJE</b>"));
+    }
+}
+
 /// PG-407 and PG-409: a wall failing only U printed "f_Rsi 0.9 < 0.8"; the
 /// Slovak 0.22 is the normalized U_N, not U_r2.
 #[test]
 fn a_thermal_failure_compares_f_rsi_as_it_is_and_names_u_n() {
     let source = r#"site("SK")
-thermal_check("thin", element = "wall", theta_e = -15, layers = [
+thermal_check("thin", element = "wall", theta_i = 20, theta_e = -15, phi_i = 50, phi_e = 84, layers = [
     {"name": "gypsum", "thickness": 12.5, "lambda": 0.25, "mu": 10},
     {"name": "frame", "thickness": 100, "spacing": 625, "lambda": 0.13, "mu": 50,
      "infill_lambda": 0.035, "infill_mu": 1},
@@ -230,6 +430,8 @@ thermal_check("thin", element = "wall", theta_e = -15, layers = [
 ])
 "#;
     let report = report(source);
+    let html = document("calculation.star", &report, Language::Slovak);
+    assert!(body(&html).contains("Zimný Glaser: zistená kondenzácia"));
     let check = &report.thermal.buildups[0];
     let (f, cr) = (check.f_rsi.unwrap(), check.f_rsi_cr.unwrap());
     assert!(f >= cr, "the surface passes: {check:#?}");

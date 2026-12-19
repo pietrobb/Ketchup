@@ -324,6 +324,669 @@ box(\"deck\", (6000, 600, 20), at = (0, -250, 2200), material = \"OSB\", tags = 
 }
 
 #[test]
+fn touching_posts_preserve_the_bearing_force_and_moment() {
+    use ketchup_program::calculation::{Language, document};
+
+    for left in [40, 60, 50] {
+        let right = 100 - left;
+        let result = report(
+            &format!(
+                r#"load_path(only = ["frame"], carriers = ["pad"])
+weight_scope(["heavy"])
+timber_design({{"C24": "C24"}})
+area_load("G", kind = "permanent", kn_m2 = 500, on = ["pad"], source = "test")
+box("left", ({left}, 100, 2000), at = (2900, 0, 0), material = "C24", grounded = True)
+box("right", ({right}, 100, 2000), at = ({}, 0, 0), material = "C24", grounded = True)
+box("beam", (3100, 100, 200), at = (0, 0, 2000), material = "C24", tags = ["frame"])
+box("pad", (20, 100, 10), at = (2940, 0, 2200), material = "OSB", tags = ["pad"])
+"#,
+                2900 + left
+            ),
+            &[],
+        );
+        let beam = member(&result, "beam");
+        let [patch] = beam.patches.as_slice() else {
+            panic!("{beam:?}")
+        };
+        assert_eq!((patch.from_mm, patch.to_mm), (2940.0, 2960.0));
+        assert!((patch.loads_n["permanent"] - 1000.0).abs() < 1e-9);
+        assert_eq!(beam.reactions.len(), 2);
+        let sk = document("loads.star", &result, Language::Slovak);
+        let cz = document("loads.star", &result, Language::Czech);
+        let mut force = 0.0;
+        let mut moment = 0.0;
+        for (name, width, x) in [
+            ("left", left, 2900 + left / 2),
+            ("right", right, 3000 - right / 2),
+        ] {
+            let r = beam.reactions.iter().find(|r| r.part == name).unwrap();
+            assert_eq!(r.at_mm, f64::from(x));
+            assert_eq!(r.contact_mm2, f64::from(width * 100));
+            assert!(!r.lifted_off && r.equ_uplift_n.is_none() && r.joint.is_none());
+            let json = serde_json::to_value(r).unwrap();
+            let f = json["loads_n"]["permanent"].as_f64().unwrap();
+            assert!((r.loads_n["permanent"] - f).abs() < 1e-9);
+            let n = width * 10;
+            assert_eq!(f, f64::from(n));
+            assert!(sk.contains(&format!("{name} pri {x} mm: stále (G) 0,{n} kN")));
+            assert!(cz.contains(&format!("{name} v {x} mm: stálé (G) 0,{n} kN")));
+            force += f;
+            moment += f * (json["at_mm"].as_f64().unwrap() - 2950.0);
+        }
+        let check = result
+            .design
+            .members
+            .iter()
+            .find(|m| m.part == "beam")
+            .unwrap();
+        assert_eq!(force, 1000.0);
+        assert_eq!(moment, 0.0);
+        assert_eq!(check.status, "pass", "{left}/{right}: {:?}", beam.missing);
+    }
+}
+
+#[test]
+fn posts_with_overlapping_projections_preserve_the_longitudinal_moment() {
+    use ketchup_program::calculation::{Language, document};
+
+    let mut differences = Vec::new();
+    // In front/back order. Coincident axes leave the split indeterminate.
+    for (a, b, expected) in [
+        (0, 40, [400.0, 600.0]),
+        (60, 0, [400.0, 600.0]),
+        (30, 20, [500.0, 500.0]),
+    ] {
+        let result = report(
+            &format!(
+                r#"load_path(only = ["frame"], carriers = ["pad"])
+weight_scope(["heavy"])
+timber_design({{"C24": "C24"}})
+area_load("G", kind = "permanent", kn_m2 = 500, on = ["pad"], source = "test")
+box("front", (60, 50, 2000), at = ({a}, 0, 0), material = "C24", grounded = True)
+box("back", (80, 50, 2000), at = ({b}, 50, 0), material = "C24", grounded = True)
+box("far", (100, 100, 2000), at = (2900, 0, 0), material = "C24", grounded = True)
+box("beam", (3000, 100, 200), at = (0, 0, 2000), material = "C24", tags = ["frame"])
+box("pad", (20, 100, 10), at = (50, 0, 2200), material = "OSB", tags = ["pad"])
+"#
+            ),
+            &[],
+        );
+        let beam = member(&result, "beam");
+        assert_eq!(beam.reactions.len(), 3);
+        let mut forces = [0.0; 2];
+        let mut moment = 0.0;
+        for (name, x, area) in [
+            ("front", a + 30, 3000),
+            ("back", b + 40, 4000),
+            ("far", 2950, 10000),
+        ] {
+            let r = beam.reactions.iter().find(|r| r.part == name).unwrap();
+            let json = serde_json::to_value(r).unwrap();
+            assert_eq!(json["at_mm"].as_f64(), Some(f64::from(x)));
+            assert_eq!(r.contact_mm2, f64::from(area));
+            let f = json["loads_n"]["permanent"].as_f64().unwrap_or_default();
+            assert!((r.loads_n.get("permanent").copied().unwrap_or_default() - f).abs() < 1e-9);
+            if name == "far" {
+                assert_eq!(f, 0.0);
+            } else {
+                forces[usize::from(name == "back")] = f;
+            }
+            moment += f * f64::from(x);
+        }
+        let check = result
+            .design
+            .members
+            .iter()
+            .find(|m| m.part == "beam")
+            .unwrap();
+        let json = serde_json::to_value(check).unwrap();
+        let reason = json["missing"].to_string();
+        if json["status"] != "not_verified"
+            || !reason.contains("estimated 1D reactions")
+            || !reason.contains("3D load distribution and torsion not verified")
+            || !reason.contains("individual contact reactions not verified")
+        {
+            differences.push(format!(
+                "front x={a}: {forces:?}, F={}, M={moment}, {} {reason}",
+                forces.iter().sum::<f64>(),
+                json["status"]
+            ));
+        }
+        for (language, limit) in [
+            (
+                Language::Slovak,
+                "Priestorové rozdelenie síl ani krútenie nie sú overené",
+            ),
+            (
+                Language::Czech,
+                "Prostorové rozdělení sil ani kroucení nejsou ověřeny",
+            ),
+        ] {
+            let html = document("loads.star", &result, language);
+            if !html.contains(limit) || !html.contains("odhad") || !html.contains("1D") {
+                differences.push(format!("front x={a}: missing 1D estimate: {limit}"));
+            }
+        }
+        let force = forces.iter().sum::<f64>();
+        if forces != expected || force != 1000.0 || moment != 60000.0 {
+            differences.push(format!("front x={a}: {forces:?}, F={force}, M={moment}"));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn three_posts_with_overlapping_projections_preserve_the_longitudinal_moment() {
+    use ketchup_program::calculation::{Language, document};
+
+    let mut differences = Vec::new();
+    for (a, b) in [(0, 40), (60, 0)] {
+        let result = report(
+            &format!(
+                r#"load_path(only = ["frame"], carriers = ["pad"])
+weight_scope(["heavy"])
+timber_design({{"C24": "C24"}})
+area_load("G", kind = "permanent", kn_m2 = 500, on = ["pad"], source = "test")
+box("front", (60, 30, 2000), at = ({a}, 0, 0), material = "C24", grounded = True)
+box("middle", (40, 40, 2000), at = (40, 30, 0), material = "C24", grounded = True)
+box("back", (80, 30, 2000), at = ({b}, 70, 0), material = "C24", grounded = True)
+box("far", (100, 100, 2000), at = (2900, 0, 0), material = "C24", grounded = True)
+box("beam", (3000, 100, 200), at = (0, 0, 2000), material = "C24", tags = ["frame"])
+box("pad", (20, 100, 10), at = (50, 0, 2200), material = "OSB", tags = ["pad"])
+"#
+            ),
+            &[],
+        );
+        let beam = member(&result, "beam");
+        assert_eq!(beam.reactions.len(), 4);
+        let mut forces = Vec::new();
+        let mut moment = 0.0;
+        let mut printed = Vec::new();
+        for (name, x, area) in [
+            ("front", a + 30, 1800),
+            ("middle", 60, 1600),
+            ("back", b + 40, 2400),
+            ("far", 2950, 10000),
+        ] {
+            let r = beam.reactions.iter().find(|r| r.part == name).unwrap();
+            let json = serde_json::to_value(r).unwrap();
+            assert_eq!(json["at_mm"].as_f64(), Some(f64::from(x)));
+            assert_eq!(r.contact_mm2, f64::from(area));
+            let f = r.loads_n.get("permanent").copied().unwrap_or_default();
+            assert!(f >= 0.0);
+            if name == "far" {
+                assert!(f.abs() < 1e-9);
+            }
+            forces.push(f);
+            printed.push(json["loads_n"]["permanent"].as_f64().unwrap_or_default());
+            moment += f * f64::from(x);
+        }
+        let force = forces.iter().sum::<f64>();
+        let check = result
+            .design
+            .members
+            .iter()
+            .find(|m| m.part == "beam")
+            .unwrap();
+        let json = serde_json::to_value(check).unwrap();
+        let reason = json["missing"].to_string();
+        // In front/middle/back order the same post has the longer arm in both mirrors.
+        if printed != [250.0, 375.0, 375.0, 0.0]
+            || (force - 1000.0).abs() > 1e-9
+            || (moment - 60000.0).abs() > 1e-6
+            || forces
+                .iter()
+                .zip(&printed)
+                .any(|(f, p)| (f - p).abs() > 1e-9)
+            || json["status"] != "not_verified"
+            || !reason.contains("estimated")
+            || !reason.contains("3D load distribution and torsion not verified")
+        {
+            differences.push(format!(
+                "front x={a}: {forces:?}, F={force}, M={moment}, JSON={printed:?}, {} {reason}",
+                json["status"]
+            ));
+        }
+        for (language, limit) in [
+            (
+                Language::Slovak,
+                "Priestorové rozdelenie síl ani krútenie nie sú overené",
+            ),
+            (
+                Language::Czech,
+                "Prostorové rozdělení sil ani kroucení nejsou ověřeny",
+            ),
+        ] {
+            let html = document("loads.star", &result, language);
+            if !html.contains(limit) || !html.contains("odhad") || !html.contains("1D") {
+                differences.push(format!("front x={a}: missing 1D estimate: {limit}"));
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn three_touching_posts_preserve_equilibrium_under_assumed_uniform_pressure() {
+    check_three_posts(100, &[[20, 30, 50], [50, 30, 20], [30, 40, 30]]);
+}
+
+#[test]
+fn three_touching_posts_of_different_depths_preserve_equilibrium_without_uniform_pressure() {
+    check_three_posts(50, &[[20, 30, 50], [50, 30, 20]]);
+}
+
+#[test]
+fn three_posts_with_one_mm_gaps_preserve_equilibrium_on_actual_contacts() {
+    check_three_posts(100, &[[20, 28, 50], [50, 28, 20]]);
+}
+
+fn check_three_posts(depth: i32, cases: &[[i32; 3]]) {
+    use ketchup_program::calculation::{Language, document};
+
+    let mut differences = Vec::new();
+    let y = (100 - depth) / 2;
+    for &widths in cases {
+        let [a, b, c] = widths;
+        let gap = (100 - a - b - c) / 2;
+        let result = report(
+            &format!(
+                r#"load_path(only = ["frame"], carriers = ["pad"])
+weight_scope(["heavy"])
+timber_design({{"C24": "C24"}})
+area_load("G", kind = "permanent", kn_m2 = 600, on = ["pad"], source = "test")
+box("left", ({a}, 100, 2000), at = (2900, 0, 0), material = "C24", grounded = True)
+box("middle", ({b}, {depth}, 2000), at = ({}, {y}, 0), material = "C24", grounded = True)
+box("right", ({c}, 100, 2000), at = ({}, 0, 0), material = "C24", grounded = True)
+box("beam", (3100, 100, 200), at = (0, 0, 2000), material = "C24", tags = ["frame"])
+box("pad", (20, 100, 10), at = (2940, 0, 2200), material = "OSB", tags = ["pad"])
+"#,
+                2900 + a + gap,
+                3000 - c
+            ),
+            &[],
+        );
+        let beam = member(&result, "beam");
+        let [patch] = beam.patches.as_slice() else {
+            panic!("{beam:?}")
+        };
+        assert_eq!((patch.from_mm, patch.to_mm), (2940.0, 2960.0));
+        assert!((patch.loads_n["permanent"] - 1200.0).abs() < 1e-9);
+        assert_eq!(beam.reactions.len(), 3);
+        let sk = document("loads.star", &result, Language::Slovak);
+        let cz = document("loads.star", &result, Language::Czech);
+        let mut start = 2900;
+        let mut force = 0.0;
+        let mut moment = 0.0;
+        let mut forces = Vec::new();
+        for (name, width) in ["left", "middle", "right"].into_iter().zip(widths) {
+            let x = start + width / 2;
+            start += width + gap;
+            let r = beam.reactions.iter().find(|r| r.part == name).unwrap();
+            assert_eq!(r.length_mm, f64::from(width));
+            let json = serde_json::to_value(r).unwrap();
+            assert_eq!(json["at_mm"].as_f64(), Some(f64::from(x)));
+            assert_eq!(r.at_mm, f64::from(x));
+            let contact_depth = if name == "middle" { depth } else { 100 };
+            assert_eq!(r.contact_mm2, f64::from(width * contact_depth));
+            assert!(!r.lifted_off && r.equ_uplift_n.is_none() && r.joint.is_none());
+            let f = r.loads_n["permanent"];
+            assert_eq!(json["loads_n"]["permanent"], (f * 10.0).round() / 10.0);
+            let printed = f.round();
+            assert!(sk.contains(&format!("{name} pri {x} mm: stále (G) 0,{printed} kN")));
+            assert!(cz.contains(&format!("{name} v {x} mm: stálé (G) 0,{printed} kN")));
+            forces.push(f);
+            force += f;
+            moment += f * (r.at_mm - 2950.0);
+        }
+        let check = result
+            .design
+            .members
+            .iter()
+            .find(|m| m.part == "beam")
+            .unwrap();
+        let json = serde_json::to_value(check).unwrap();
+        let missing = json["missing"].to_string();
+        let (basis, sk_basis, cz_basis) = if gap > 0 {
+            assert!(!missing.contains("uniform pressure"));
+            assert!(!sk.contains("rovnomerný tlak") && !cz.contains("rovnoměrný tlak"));
+            (
+                "reactions estimated on separate contacts with gaps",
+                "sily sú odhadnuté iba na kontaktoch oddelených medzerami",
+                "síly jsou odhadnuty pouze na kontaktech oddělených mezerami",
+            )
+        } else if depth == 100 {
+            (
+                "uniform pressure assumed",
+                "predpokladá sa rovnomerný tlak",
+                "předpokládá se rovnoměrný tlak",
+            )
+        } else {
+            assert!(!missing.contains("uniform pressure"));
+            assert!(!sk.contains("rovnomerný tlak") && !cz.contains("rovnoměrný tlak"));
+            (
+                "reactions estimated by width at different contact depths",
+                "pri rôznych hĺbkach kontaktov sú sily odhadnuté podľa šírky",
+                "při různých hloubkách kontaktů jsou síly odhadnuty podle šířky",
+            )
+        };
+        // Each 1 mm gap contributes 12 N split at its midpoint between
+        // adjacent centres (arms 10.5/14.5 and 14.5/25.5 mm, or mirrored).
+        let expected = match widths {
+            [20, 28, 50] => [246.96, 348.69, 604.35],
+            [50, 28, 20] => [604.35, 348.69, 246.96],
+            _ => widths.map(|w| f64::from(w * 12)),
+        };
+        if (force - 1200.0).abs() > 1e-9
+            || moment.abs() > 1e-6
+            || forces.iter().zip(expected).any(|(f, e)| (f - e).abs() > 1e-9)
+            || json["status"] != "not_verified"
+            || !missing.contains(&format!("{basis}; individual contact reactions not verified on left, middle, right"))
+            || !sk.contains(&format!("„left, middle, right“: {sk_basis}. Rozdelenie síl medzi jednotlivé kontakty nie je overené."))
+            || !cz.contains(&format!("„left, middle, right“: {cz_basis}. Rozdělení sil mezi jednotlivé kontakty není ověřeno."))
+        {
+            differences.push(format!(
+                "{widths:?}: {forces:?}, F={force}, M={moment}, {} {:?}",
+                check.status, check.missing
+            ));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn continuous_bearing_cannot_hide_an_untransferred_moment() {
+    use ketchup_program::calculation::{Language, document};
+
+    let mut differences = Vec::new();
+    for count in [1, 2, 3] {
+        let width = 600 / count;
+        for offset in [-60, 0, 60] {
+            let result = report(
+                &format!(
+                    r#"load_path(only = ["frame"], carriers = ["pad"])
+weight_scope(["heavy"])
+timber_design({{"C24": "C24"}})
+area_load("G", kind = "permanent", kn_m2 = 500, on = ["pad"], source = "test")
+box("base", (600, 100, 100), grounded = True)
+for i in range({count}):
+    box("post %d" % i, ({width}, 100, 2000), at = (i * {width}, 0, 100), material = "C24", tags = ["frame"])
+box("beam", (600, 100, 100), at = (0, 0, 2100), material = "C24", tags = ["frame"])
+box("pad", (20, 100, 10), at = ({}, 0, 2200), material = "OSB", tags = ["pad"])
+"#,
+                    290 + offset
+                ),
+                &[],
+            );
+            let beam = member(&result, "beam");
+            let [patch] = beam.patches.as_slice() else {
+                panic!("{beam:?}");
+            };
+            let force = patch.loads_n["permanent"];
+            let input = force * (f64::midpoint(patch.from_mm, patch.to_mm) - 300.0);
+            assert!((force - 1000.0).abs() < 1e-9);
+            assert!((input - 1000.0 * f64::from(offset)).abs() < 1e-8);
+            assert_eq!(beam.reactions.len(), count);
+            let mut output = 0.0;
+            let mut sum = 0.0;
+            for r in &beam.reactions {
+                assert!(r.joint.is_none() && !r.lifted_off && r.equ_uplift_n.is_none());
+                let f = r.loads_n["permanent"];
+                sum += f;
+                output += f * (r.at_mm - 300.0);
+                let post = member(&result, &r.part);
+                assert!((post.loads_n["permanent"] - f).abs() < 1e-9);
+                let [base] = post.reactions.as_slice() else {
+                    panic!("{post:?}");
+                };
+                assert_eq!(base.part, "base");
+                assert!((base.loads_n["permanent"] - f).abs() < 1e-9);
+            }
+            assert!((force - sum).abs() < 1e-9 && output.abs() < 1e-8);
+            // No contact transmits a couple. Three shares remain estimates even at zero offset.
+            let uncertain = offset != 0 || count == 3;
+            let status = if uncertain { "not_verified" } else { "pass" };
+            let code = if uncertain { 3 } else { 0 };
+            let summary = result.design.summary();
+            let mut valid = result.exit_code() == code
+                && summary.members == count + 1
+                && summary.not_verified == if uncertain { count + 1 } else { 0 };
+            for m in &result.design.members {
+                valid &= m.status == status
+                    && m.missing == member(&result, &m.part).missing
+                    && m.missing
+                        .iter()
+                        .any(|s| s.contains("contact pressure not verified"))
+                        == (offset != 0);
+            }
+            for (language, word, pressure, moment) in [
+                (
+                    Language::Slovak,
+                    "NEOVERENÉ",
+                    "kontaktný tlak",
+                    "rovnováhu momentov",
+                ),
+                (
+                    Language::Czech,
+                    "NEOVĚŘENO",
+                    "kontaktní tlak",
+                    "rovnováhu momentů",
+                ),
+            ] {
+                let html = document("loads.star", &result, language);
+                let verdict = if uncertain { word } else { "VYHOVUJE" };
+                valid &= html.contains(&format!("<b>{verdict}</b> (návratový kód {code})"))
+                    && html.contains(pressure) == (offset != 0)
+                    && html.contains(moment) == (offset != 0);
+            }
+            if !valid {
+                let members: Vec<_> = result
+                    .design
+                    .members
+                    .iter()
+                    .map(|m| (&m.part, &m.status, &m.missing))
+                    .collect();
+                differences.push(format!(
+                    "{count} contacts, {offset} mm: F={force}/{sum}, M={input}/{output}, exit={}, {members:?}",
+                    result.exit_code()
+                ));
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
+fn optional_imposed_load_cannot_hide_eccentric_permanent_pressure() {
+    use ketchup_program::calculation::{Language, document};
+
+    for (g, q, expected_moment, eccentric) in [
+        (2925, None, -25000.0, true),
+        (2950, Some(2950), 0.0, false),
+        (2925, Some(2975), 0.0, true),
+    ] {
+        // Coincident strips act on the same pad, not on overlapping solids.
+        let live = match q {
+            None => String::new(),
+            Some(x) if x == g => {
+                r#"area_load("Q", kind = "imposed", kn_m2 = 500, on = ["g"], source = "test")"#
+                    .into()
+            }
+            Some(x) => format!(
+                r#"area_load("Q", kind = "imposed", kn_m2 = 500, on = ["q"], source = "test")
+box("live", (20, 100, 10), at = ({}, 0, 2200), material = "OSB", tags = ["pad", "q"])"#,
+                x - 10
+            ),
+        };
+        let result = report(
+            &format!(
+                r#"load_path(only = ["frame"], carriers = ["pad"])
+weight_scope(["heavy"])
+timber_design({{"C24": "C24"}})
+area_load("G", kind = "permanent", kn_m2 = 500, on = ["g"], source = "test")
+box("post b", (100, 100, 2000), at = (2900, 0, 0), material = "C24", grounded = True)
+box("beam", (3100, 100, 200), at = (0, 0, 2000), material = "C24", tags = ["frame"])
+box("dead", (20, 100, 10), at = ({}, 0, 2200), material = "OSB", tags = ["pad", "g"])
+{live}
+"#,
+                g - 10
+            ),
+            &[],
+        );
+        let beam = member(&result, "beam");
+        let [b] = beam.reactions.as_slice() else {
+            panic!("{beam:?}")
+        };
+        assert_eq!(
+            (b.part.as_str(), b.at_mm, b.length_mm),
+            ("post b", 2950.0, 100.0)
+        );
+        assert!(!b.lifted_off && b.equ_uplift_n.is_none() && b.joint.is_none());
+        assert_eq!(b.loads_n.len(), 1 + usize::from(q.is_some()));
+        let mut moment = 0.0;
+        for (kind, x) in [("permanent", Some(g)), ("imposed", q)] {
+            let Some(x) = x else { continue };
+            let patch = beam
+                .patches
+                .iter()
+                .find(|p| p.loads_n.contains_key(kind))
+                .unwrap();
+            assert_eq!(
+                (patch.from_mm, patch.to_mm),
+                (f64::from(x - 10), f64::from(x + 10))
+            );
+            assert!((patch.loads_n[kind] - 1000.0).abs() < 1e-9);
+            assert!((b.loads_n[kind] - 1000.0).abs() < 1e-9);
+            moment += patch.loads_n[kind] * (f64::from(x) - b.at_mm);
+        }
+        assert!((moment - expected_moment).abs() < 1e-8);
+        let check = result
+            .design
+            .members
+            .iter()
+            .find(|m| m.part == "beam")
+            .unwrap();
+        let why = beam.missing.join("; ");
+        assert!(!why.contains("tips over"), "{why}");
+        assert_eq!(
+            check.status,
+            if eccentric { "not_verified" } else { "pass" },
+            "G={g}, Q={q:?}, M={moment}, B={:?}: {why}",
+            b.loads_n
+        );
+        assert_eq!(
+            why.contains("contact pressure not verified on post b"),
+            eccentric
+        );
+        for (language, text) in [
+            (Language::Slovak, "kontaktný tlak"),
+            (Language::Czech, "kontaktní tlak"),
+        ] {
+            let html = document("loads.star", &result, language);
+            assert_eq!(
+                html.lines()
+                    .any(|line| line.contains("„post b“") && line.contains(text)),
+                eccentric
+            );
+        }
+    }
+}
+
+#[test]
+fn losing_contact_is_not_tipping_over_the_last_bearing() {
+    let mut differences = Vec::new();
+    for (x, equ_moment) in [(2975.0, 22500.0), (3025.0, -27500.0)] {
+        for with_a in [false, true] {
+            let a = if with_a {
+                r#"box("post a", (100, 100, 2000), material = "C24", grounded = True)"#
+            } else {
+                ""
+            };
+            let result = report(
+                &format!(
+                    r#"load_path(only = ["frame"], carriers = ["pad"])
+weight_scope(["heavy"])
+timber_design({{"C24": "C24"}})
+area_load("strip", kind = "permanent", kn_m2 = 500, on = ["pad"], source = "test")
+{a}
+box("post b", (100, 100, 2000), at = (2900, 0, 0), material = "C24", grounded = True)
+box("beam", (3100, 100, 200), at = (0, 0, 2000), material = "C24", tags = ["frame"])
+box("pad", (20, 100, 10), at = ({}, 0, 2200), material = "OSB", tags = ["pad"])
+"#,
+                    x - 10.0
+                ),
+                &[],
+            );
+            let beam = member(&result, "beam");
+            let check = result
+                .design
+                .members
+                .iter()
+                .find(|m| m.part == "beam")
+                .unwrap();
+            assert_eq!(beam.loads_n.len(), 1);
+            let [patch] = beam.patches.as_slice() else {
+                panic!("{beam:?}")
+            };
+            let force = patch.loads_n["permanent"];
+            assert!(
+                (force - 1000.0).abs() < 1e-9 && (beam.loads_n["permanent"] - force).abs() < 1e-9
+            );
+            assert!(
+                (patch.from_mm - (x - 10.0)).abs() < 1e-9
+                    && (patch.to_mm - (x + 10.0)).abs() < 1e-9
+            );
+            assert_eq!(beam.reactions.len(), 1 + usize::from(with_a));
+            let b = beam.reactions.iter().find(|r| r.part == "post b").unwrap();
+            assert_eq!(
+                (b.at_mm, b.length_mm, b.contact_mm2),
+                (2950.0, 100.0, 10000.0)
+            );
+            assert!(b.joint.is_none() && !b.lifted_off && b.equ_uplift_n.is_none());
+            assert!((b.loads_n["permanent"] - force).abs() < 1e-9);
+            if with_a {
+                let a = beam.reactions.iter().find(|r| r.part == "post a").unwrap();
+                assert_eq!(a.at_mm, 50.0);
+                assert!(a.joint.is_none() && a.lifted_off && a.loads_n.is_empty());
+                let pull = force * (x - b.at_mm) / (b.at_mm - a.at_mm);
+                assert!((a.equ_uplift_n.unwrap() - 1.1 * pull).abs() < 1e-9);
+            }
+            // Positive holds about the right edge. The strip is wholly on one side.
+            let moment = force * (b.at_mm + b.length_mm / 2.0 - x);
+            let factor = if moment > 0.0 { 0.9 } else { 1.1 };
+            assert!((factor * moment - equ_moment).abs() < 1e-8);
+            let why = beam.missing.join("; ");
+            if equ_moment > 0.0 {
+                use ketchup_program::calculation::{Language, document};
+                for (language, text) in [
+                    (
+                        Language::Slovak,
+                        "poloha výslednice reakcie ani kontaktný tlak",
+                    ),
+                    (
+                        Language::Czech,
+                        "poloha výslednice reakce ani kontaktní tlak",
+                    ),
+                ] {
+                    let html = document("loads.star", &result, language);
+                    assert!(
+                        html.lines()
+                            .any(|line| line.contains("„post b“") && line.contains(text))
+                    );
+                }
+            }
+            if why.contains("tips over") != (equ_moment < 0.0)
+                || why.contains("contact pressure not verified on post b") != (equ_moment > 0.0)
+                || check.status != "not_verified"
+            {
+                differences.push(format!("x={x} A={with_a}: {} {why}", check.status));
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
+#[test]
 fn a_load_on_an_overhang_lifts_the_far_end_off_its_post_and_says_so() {
     // Posts at 50 and 3000 mm, a steel block centred 4500 mm along the beam.
     let report = report(
@@ -387,17 +1050,23 @@ box(\"block\", (100, 100, 100), at = (4450, 0, 2200), material = \"steel\", tags
 
 /// A balcony beam 4500 mm long on posts centred 50 and 2950 mm along it, a
 /// 1550 mm cantilever beyond, under a 1 m wide deck with `g` and `q` kN/m².
-fn balcony(g: f64, q: f64) -> Report {
+fn balcony(g: f64, q: f64, cantilever_only: bool) -> Report {
+    let deck = if cantilever_only {
+        r#"box("inside", (3000, 1000, 20), at = (0, -450, 2200), material = "OSB", tags = ["deck"])
+box("outside", (1500, 1000, 20), at = (3000, -450, 2200), material = "OSB", tags = ["deck", "live"])"#
+    } else {
+        r#"box("deck", (4500, 1000, 20), at = (0, -450, 2200), material = "OSB", tags = ["deck", "live"])"#
+    };
     report(
         &format!(
             "load_path(only = [\"frame\"], carriers = [\"deck\"])
 weight_scope([\"heavy\"])
 area_load(\"finish\", kind = \"permanent\", kn_m2 = {g}, on = [\"deck\"], source = \"test\")
-area_load(\"live\", kind = \"imposed\", kn_m2 = {q}, on = [\"deck\"], source = \"test\")
+area_load(\"live\", kind = \"imposed\", kn_m2 = {q}, on = [\"live\"], source = \"test\")
 box(\"post a\", (100, 100, 2000), material = \"C24\", grounded = True)
 box(\"post b\", (100, 100, 2000), at = (2900, 0, 0), material = \"C24\", grounded = True)
 box(\"beam\", (4500, 100, 200), at = (0, 0, 2000), material = \"C24\", tags = [\"frame\"])
-box(\"deck\", (4500, 1000, 20), at = (0, -450, 2200), material = \"OSB\", tags = [\"deck\"])\n"
+{deck}\n"
         ),
         &[],
     )
@@ -417,23 +1086,40 @@ fn a_balcony_loaded_only_on_its_cantilever_lifts_off_its_back_post() {
     let holding = 0.9 * g * inside + 1.1 * g * cantilever + 1.5 * q * cantilever;
     assert!(holding < -790.0, "{holding}");
     assert!(0.9 * g * (inside + cantilever) > 0.0);
-    let report = balcony(g, q);
+    let report = balcony(g, q, false);
     let beam = member(&report, "beam");
     let post_a = beam
         .reactions
         .iter()
         .find(|reaction| reaction.part == "post a")
         .unwrap_or_else(|| panic!("{:?}", beam.reactions));
-    assert!(post_a.lifted_off, "{:?}", beam.reactions);
+    // The cantilever-only EQU pattern lifts A; the full deck load presses on it.
+    assert!((post_a.equ_uplift_n.unwrap() + holding).abs() < 1e-9);
+    assert!(!post_a.lifted_off, "{:?}", beam.reactions);
+    close(post_a.loads_n["permanent"], g * (inside + cantilever));
+    close(post_a.loads_n["imposed"], q * (inside + cantilever));
     assert_eq!(
         beam.missing,
         [
             "it lifts off post a and tips over its last support (EQU 0.9 G + 1.5 Q): no joint holds it down"
         ]
     );
+    // With Q physically restricted to the cantilever even the unfactored
+    // reaction is negative: 543 - 828 N. The support really carries nothing.
+    let partial = balcony(g, q, true);
+    let tipped = member(&partial, "beam");
+    let post_a = tipped
+        .reactions
+        .iter()
+        .find(|r| r.part == "post a")
+        .unwrap();
+    assert!(post_a.lifted_off, "{:?}", tipped.reactions);
+    assert!(post_a.loads_n.is_empty());
+    assert!((post_a.equ_uplift_n.unwrap() + holding).abs() < 1e-9);
+    assert_eq!(tipped.missing, beam.missing);
     // Without imposed load the finish holds it down: 0.9 x 750 - 1.1 x 206.9 = +447 N,
     // and post a takes the elastic reaction of the finish, g x 1086.2 = 543 N.
-    let report = balcony(g, 0.0);
+    let report = balcony(g, 0.0, false);
     let beam = member(&report, "beam");
     assert!(
         beam.reactions.iter().all(|reaction| !reaction.lifted_off),
@@ -543,6 +1229,168 @@ fn large_house_every_load_of_the_house_reaches_something_that_carries_it() {
     }
 }
 
+// Five adjacent floor sheets support the north plate. Their projected edges
+// differ only by floating-point roundoff, not by physical gaps.
+const NORTH: [&str; 2] = [
+    "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 9",
+    "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 9, konštrukcia/strop/OSB 8, konštrukcia/strop/OSB 6, konštrukcia/strop/OSB 3, konštrukcia/strop/OSB 1",
+];
+const SOUTH: [&str; 2] = [
+    "EQU: reaction position and contact pressure not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9",
+    "uniform pressure assumed; individual contact reactions not verified on konštrukcia/strop/OSB 1, konštrukcia/strop/OSB 2, konštrukcia/strop/OSB 4, konštrukcia/strop/OSB 7, konštrukcia/strop/OSB 9",
+];
+
+// Only hangers carrying estimated floor reactions inherit that uncertainty.
+pub(super) fn check_house_hangers(report: &Report) {
+    assert_eq!(report.joints.len(), 28);
+    for check in &report.joints {
+        let source = check.parts[0].strip_prefix("konštrukcia/strop/stropnice/");
+        let estimate = match source {
+            Some(
+                "header 1" | "stud 5" | "stud 7" | "stud 9" | "stud 11" | "stud 14" | "stud 16"
+                | "stud 18",
+            ) => Some(NORTH),
+            Some(
+                "sill 1" | "sill 2" | "stud 4" | "stud 6" | "stud 8" | "stud 10" | "stud 12"
+                | "stud 15" | "stud 17",
+            ) => Some(SOUTH),
+            _ => None,
+        };
+        assert_eq!(check.status, "not_verified", "{}", check.joint);
+        assert!(check.load_n.is_some(), "{}", check.joint);
+        assert_eq!(
+            report.loads.joints[&check.joint].missing,
+            estimate.as_slice().as_flattened(),
+            "{}",
+            check.joint
+        );
+        if let Some(reasons) = estimate {
+            let [pressure, split] = reasons.map(|s| format!("the load is incomplete: {s}"));
+            assert_eq!(
+                check.missing,
+                [NO_RATING, &pressure, &split],
+                "{}",
+                check.joint
+            );
+        } else {
+            assert_eq!(check.missing, [NO_RATING], "{}", check.joint);
+        }
+    }
+}
+
+// The house also has triple studs. The site supplies snow, not a pressure distribution.
+pub(super) fn check_house_loads(report: &Report) {
+    let mut groups = std::collections::BTreeSet::new();
+    // The same five widths in opposite directions. A sub-roundoff overlap at
+    // a sheet edge must not silently switch either plate to five equal shares.
+    for (side, estimate) in [("severná", NORTH), ("južná", SOUTH)] {
+        let plate = member(
+            report,
+            &format!("konštrukcia/podkrovie/nadmurovka {side}/stĺpiky/bottom plate"),
+        );
+        assert_eq!(plate.reactions.len(), 5);
+        for (kind, force) in &plate.loads_n {
+            let mut sum = 0.0;
+            let mut moment = 0.0;
+            for r in &plate.reactions {
+                let expected = force * r.length_mm / 5800.0;
+                let actual = r.loads_n[kind];
+                assert!(
+                    (actual - expected).abs() < 1e-8,
+                    "{side} {} {kind}: {actual} != {expected}",
+                    r.part
+                );
+                sum += actual;
+                moment += actual * (r.at_mm - 2900.0);
+            }
+            assert!((sum - force).abs() < 1e-8 && moment.abs() < 1e-6);
+        }
+        let applied: f64 = plate
+            .patches
+            .iter()
+            .map(|p| {
+                p.loads_n.get("permanent").copied().unwrap_or(0.0)
+                    * (f64::midpoint(p.from_mm, p.to_mm) - 2900.0)
+            })
+            .sum();
+        assert!(applied.abs() > 1e-6, "{side}: {applied} N mm");
+        assert_eq!(plate.missing, estimate);
+    }
+    // At these two joists a pair of OSB edges shares one projected interval beside the plate.
+    let overlaps = [(15, "južná", 5, 67.5), (20, "severná", 4, 3707.5)].map(|(stud, side, sheet, x)| {
+        let joist = member(report, &format!("konštrukcia/strop/stropnice/stud {stud}"));
+        let wall = format!("konštrukcia/prízemie/stena {side}");
+        let mut names = vec![format!("{wall}/stĺpiky/top plate")];
+        for number in [3, sheet] {
+            let name = format!("{wall}/OSB {number}");
+            let r = joist.reactions.iter().find(|r| r.part == name).unwrap();
+            assert_eq!((r.at_mm, r.length_mm), (x, 15.0));
+            names.push(name);
+        }
+        if side == "severná" {
+            names.reverse();
+        }
+        let reason = format!("overlapping projections: estimated 1D reactions, 3D load distribution and torsion not verified; individual contact reactions not verified on {}", names.join(", "));
+        assert!(joist.missing.contains(&reason), "{}: {:?}", joist.part, joist.missing);
+        reason
+    });
+    // A single continuous face can also conceal a moment. Require the exact
+    // warning at its source before accepting it further down the load path.
+    let mut eccentric = std::collections::BTreeSet::new();
+    for load in &report.loads.members {
+        let [r] = load.reactions.as_slice() else {
+            continue;
+        };
+        if r.length_mm <= 400.0 || load.axis[2].abs() == 1.0 {
+            continue;
+        }
+        let off_centre = load.loads_n.keys().any(|kind| {
+            let moment: f64 = load
+                .patches
+                .iter()
+                .map(|p| {
+                    p.loads_n.get(kind).copied().unwrap_or(0.0)
+                        * (f64::midpoint(p.from_mm, p.to_mm) - r.at_mm)
+                })
+                .sum();
+            moment.abs() > 1e-6
+        });
+        if off_centre {
+            let reason = format!(
+                "EQU: reaction position and contact pressure not verified on {}",
+                r.part
+            );
+            assert!(load.missing.contains(&reason), "{}: {reason}", load.part);
+            eccentric.insert(reason);
+        }
+    }
+    for load in &report.loads.members {
+        for reason in &load.missing {
+            if NORTH.contains(&reason.as_str())
+                || SOUTH.contains(&reason.as_str())
+                || overlaps.contains(reason)
+                || eccentric.contains(reason)
+            {
+                continue;
+            }
+            let names = reason
+                .strip_prefix(
+                    "uniform pressure assumed; individual contact reactions not verified on ",
+                )
+                .unwrap_or_else(|| panic!("{}: {reason}", load.part));
+            if groups.insert(names) {
+                let posts: Vec<_> = names.split(", ").collect();
+                assert_eq!(posts.len(), 3, "{names}");
+                for post in posts {
+                    assert!(post.contains("/stud "), "{post}");
+                    assert!(member(report, post).missing.contains(reason), "{post}");
+                }
+            }
+        }
+    }
+    assert!(!groups.is_empty());
+}
+
 #[test]
 #[ignore = "large-house: runs in full suite"]
 fn large_house_every_member_of_the_house_carries_its_loads_with_the_site_snow() {
@@ -562,8 +1410,8 @@ fn large_house_every_member_of_the_house_carries_its_loads_with_the_site_snow() 
         "{}",
         with.loads.members.len()
     );
+    check_house_loads(&with);
     for member in &with.loads.members {
-        assert_eq!(member.missing, Vec::<String>::new(), "{}", member.part);
         assert!(
             member
                 .loads_n
@@ -576,31 +1424,59 @@ fn large_house_every_member_of_the_house_carries_its_loads_with_the_site_snow() 
     // Review 2026-11-08 §5.3: by default the house stands in Senec, 150 m, snow zone 1
     // of the STN EN 1991-1-3/NA1 map, so site() gives s_k = 0.454 + 150/970 = 0.609 and
     // no member lacks its snow.
+    use ketchup_program::calculation::{Language, document};
+    let source = &with.design.site.as_ref().unwrap().source;
     assert!(
-        without
-            .design
-            .basis
-            .iter()
-            .any(|line| line.contains("s_k = 0.609 kN/m²")),
-        "{:?}",
-        without.design.basis
+        matches!(
+            source.as_str(),
+            "zadané --set snow_sk = 1 kN/m²" | "zadané --set snow_sk = 1.0 kN/m²"
+        ),
+        "{source}"
     );
-    for member in &without.loads.members {
-        assert_eq!(member.missing, Vec::<String>::new(), "{}", member.part);
+    let manual = format!("s_k = 1 kN/m² ({source})");
+    let mapped = "s_k = 0.609 kN/m² (STN EN 1991-1-3/NA1:2012 NA 2.8 table NA.1, snow zone 1: s_k = 0.454 + 150/970)";
+    for (language, zone) in [
+        (Language::Slovak, "snehová oblasť 1"),
+        (Language::Czech, "sněhová oblast 1"),
+    ] {
+        let local =
+            format!("s_k = 0,609 kN/m² (STN EN 1991-1-3/NA1:2012 NA 2.8 tab. NA.1, {zone})");
+        for (report, expected, printed, excluded) in [
+            (&without, mapped, &local, "--set snow_sk"),
+            (&with, manual.as_str(), &manual, "STN EN 1991-1-3/NA1"),
+        ] {
+            let basis = report
+                .design
+                .basis
+                .iter()
+                .find(|line| line.starts_with("site: "))
+                .unwrap();
+            assert!(
+                basis.contains(expected) && !basis.contains(excluded),
+                "{basis}"
+            );
+            let html = document("tiny-house.star", report, language);
+            let line = html.lines().find(|row| row.contains("stavby:")).unwrap();
+            assert!(line.contains(printed) && !line.contains(excluded), "{line}");
+        }
     }
+    check_house_loads(&without);
     let default_rafter = member(&without, "konštrukcia/strecha južná/krokva 3");
     close(
         default_rafter.loads_n["snow"],
         default_rafter.loads_n["roof"] / 400.0 * 0.8 * 20.0 / 30.0 * 609.0,
     );
-    // The hangers get their loads; only their rating is missing.
-    assert!(with.joints.len() >= 20);
-    for check in &with.joints {
-        assert!(check.load_n.is_some(), "{}", check.joint);
-        assert_eq!(check.missing, [NO_RATING], "{}", check.joint);
-    }
+    check_house_hangers(&with);
     // A rafter carries snow on its plan area: mu1(40°) = 0.8 * 20 / 30.
-    let rafter = member(&with, "konštrukcia/strecha južná/krokva 3");
+    let rafter = member(&with, &default_rafter.part);
+    assert_eq!(rafter.length_mm, default_rafter.length_mm);
+    assert_eq!(rafter.axis, default_rafter.axis);
+    assert_eq!(rafter.loads_n["roof"], default_rafter.loads_n["roof"]);
+    let before = default_rafter.loads_n["snow"];
+    let after = rafter.loads_n["snow"];
+    println!("{}: {before} N -> {after} N", rafter.part);
+    assert!(before > 0.0);
+    close(after, before / 0.609);
     let plan = rafter.loads_n["roof"] / 400.0;
     close(rafter.loads_n["snow"], plan * 0.8 * 20.0 / 30.0 * 1000.0);
 }

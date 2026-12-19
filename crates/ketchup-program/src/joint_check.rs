@@ -203,7 +203,9 @@ pub fn joint_checks(model: &ProgramModel, loads: &LoadReport) -> Vec<JointCheck>
         .iter()
         .filter_map(|joint| {
             let load = loads.joints.get(&joint.name);
-            let tension = load.and_then(|load| load.tension.clone());
+            let tension = load
+                .and_then(|load| load.tension.as_ref())
+                .map(Tension::rounded);
             if !joint.bearing && tension.is_none() {
                 return None;
             }
@@ -236,8 +238,8 @@ pub fn joint_checks(model: &ProgramModel, loads: &LoadReport) -> Vec<JointCheck>
                 }
                 missing.extend(lacking);
             }
-            let utilization = checked.as_ref().map(|(u, _)| (u * 1000.0).round() / 1000.0);
-            let status = match utilization {
+            let actual = checked.as_ref().map(|(u, _)| *u);
+            let status = match actual {
                 Some(u) if u > 1.0 => "fail",
                 Some(_) if missing.is_empty() => "pass",
                 _ => "not_verified",
@@ -250,9 +252,12 @@ pub fn joint_checks(model: &ProgramModel, loads: &LoadReport) -> Vec<JointCheck>
                 rating: joint.rating.clone(),
                 load_n: load
                     .filter(|_| joint.bearing)
-                    .map(|load| load.loads_n.clone()),
+                    .map(|load| crate::loads::rounded(&load.loads_n)),
                 tension,
-                utilization,
+                utilization: actual.map(|u| {
+                    let rounded = (u * 1000.0).round() / 1000.0;
+                    if rounded == 1.0 { u } else { rounded }
+                }),
                 combination: checked.map(|(_, label)| label),
                 status,
                 missing,

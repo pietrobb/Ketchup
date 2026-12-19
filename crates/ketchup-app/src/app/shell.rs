@@ -151,6 +151,7 @@ impl KetchupApp {
                 background_brightness: [0; 4],
                 ortho: false,
                 lineweights: true,
+                thin_black_edges: false,
                 dimension: super::dimension_style::DimensionSettings::default(),
                 decimal: crate::length_input::DecimalSeparator::Point,
                 remember_language: false,
@@ -183,6 +184,7 @@ impl KetchupApp {
                 pan: Vec2::ZERO,
                 previous_view: None,
                 drag_active: false,
+                orbit_anchor: None,
                 wheel_active: false,
                 viewport_rect: None,
                 zoom_fit_pending: false,
@@ -244,11 +246,7 @@ impl KetchupApp {
                 input: String::new(),
                 focus: false,
             },
-            clipboard: app_state::Clipboard {
-                occurrences: Vec::new(),
-                cut_occurrences: Vec::new(),
-                announce: false,
-            },
+            clipboard: app_state::Clipboard::default(),
             modal: None,
             tool_preview: None,
             gesture: Gesture::default(),
@@ -311,10 +309,15 @@ impl KetchupApp {
         }
     }
 
+    pub(super) fn startup_window(catalog: LocaleCatalog) -> Self {
+        let mut app = Self::with_catalog_and_initial_box(catalog, false);
+        app.camera.projection_mode = ProjectionMode::Perspective;
+        app
+    }
+
     #[must_use]
     pub fn from_creation_context(context: &eframe::CreationContext<'_>) -> Self {
-        let mut app =
-            Self::with_catalog_and_initial_box(language::UiLanguage::at_startup().catalog(), false);
+        let mut app = Self::startup_window(language::UiLanguage::at_startup().catalog());
         app.window.remember_language = true;
         #[cfg(windows)]
         {
@@ -633,7 +636,8 @@ impl KetchupApp {
     }
 
     pub(crate) fn ephemeral_edit_active(&self) -> bool {
-        self.has_preview()
+        self.clipboard.pending.is_some()
+            || self.has_preview()
             || self.gesture_holds_undo()
             || self.has_drawn_shape_preview()
             || self.has_occurrence_operation_preview()
@@ -1183,6 +1187,15 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::ZoomOut);
                 ui.separator();
                 self.background_brightness_slider(ui);
+                if ui
+                    .checkbox(
+                        &mut self.window.thin_black_edges,
+                        self.catalog.text("view-thin-black-edges"),
+                    )
+                    .changed()
+                {
+                    self.remember_display_settings();
+                }
                 ui.horizontal(|ui| {
                     self.menu_command(ui, AppCommand::ViewProjection);
                     self.menu_command(ui, AppCommand::View(ViewFlag::Grid));

@@ -6,13 +6,16 @@
 //! whose inputs are incomplete reports its utilization from the known loads
 //! as `not_verified`, never as passing.
 
+mod bearings;
 mod braces;
+mod deflection;
 
 use crate::continuous_span;
 use crate::loads::{Brace, LOAD_KINDS, LoadReport, Loads, MemberLoad, axes, extents};
 use crate::model::{
     Part, ProgramMirror, ProgramModel, ProgramOperation, ProgramPartBody, ProgramProfileSegment,
 };
+use bearings::{Zone, bearing_checks, tension_notch, zones};
 use ketchup_geometry::linalg::{cross, cross2, dot, length, normalize, scale, sub};
 use ketchup_tolerance::ROUNDING;
 use serde::{Deserialize, Serialize};
@@ -166,6 +169,9 @@ pub struct Check {
     #[serde(deserialize_with = "crate::wire_names::name")]
     pub name: crate::wire_names::Name,
     pub utilization: f64,
+    /// Retained when rounding can hide the limit or the governing row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unrounded_utilization: Option<f64>,
     pub combination: String,
     /// The span ("span 70-3068 mm") or the part it bears on / that bears on it.
     pub at: String,
@@ -179,6 +185,8 @@ pub struct MemberCheck {
     pub role: crate::wire_names::Name,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub strength_class: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service_class: Option<u8>,
     /// The class is glulam, whose k_h follows EN 1995-1-1 3.3.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub glulam: bool,
@@ -188,6 +196,9 @@ pub struct MemberCheck {
     /// Largest utilization of the checks, from the known loads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub utilization: Option<f64>,
+    /// Original maximum for ranking members when rounding changed it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unrounded_utilization: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub governing: Option<String>,
     pub checks: Vec<Check>,
@@ -204,6 +215,21 @@ pub struct MemberCheck {
     /// 2026-11-19 og PG-802: the calculation listed braces the check dropped).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held_by: Vec<crate::loads::Brace>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub brace_shortfalls: Vec<BraceShortfall>,
+    /// Free stretch governing the unverified lateral buckling check after exclusions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unverified_stretch_mm: Option<[f64; 2]>,
+}
+
+/// Supplied and required values before the beam is rechecked without the brace.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct BraceShortfall {
+    pub part: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stiffness_n_mm: Option<[f64; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub buckling_n: Option<[f64; 2]>,
 }
 
 /// What each brace of a beam's compressed edge must give (EN 1995-1-1
@@ -272,15 +298,14 @@ impl DesignReport {
         let highest = self
             .members
             .iter()
-            .filter(|m| m.utilization.is_some())
-            .max_by(|a, b| {
-                a.utilization
-                    .unwrap_or(0.0)
-                    .total_cmp(&b.utilization.unwrap_or(0.0))
+            .filter_map(|m| {
+                let rounded = m.utilization?;
+                Some((m, rounded, m.unrounded_utilization.unwrap_or(rounded)))
             })
-            .map(|m| Highest {
+            .max_by(|(_, _, a), (_, _, b)| a.total_cmp(b))
+            .map(|(m, rounded, actual)| Highest {
                 part: m.part.clone(),
-                utilization: m.utilization.unwrap_or(0.0),
+                utilization: if rounded == 1.0 { actual } else { rounded },
                 governing: m.governing.clone().unwrap_or_default(),
                 status: m.status,
             });
@@ -350,7 +375,7 @@ const GAMMA_G: f64 = 1.35;
 const GAMMA_Q: f64 = 1.5;
 const KCR: f64 = 0.67;
 /// A bearing longer than this supports the member along it instead of at a point.
-const BED_MM: f64 = 400.0;
+pub(crate) const BED_MM: f64 = 400.0;
 /// A member closer to vertical than this (cosine of its slope) is a column.
 pub(crate) const COLUMN_COS: f64 = 0.44;
 const STEPS: usize = 64;
@@ -872,7 +897,11 @@ impl Along {
         else {
             return None;
         };
+        // Use one local origin for all stretches: at a thin taper tip, subtracting
+        // the parallel-axis term far from the cut loses the centroidal inertia.
+        let origin = cut.first()?[0];
         let at = |c: f64, e: f64| {
+            let c = c - origin;
             [
                 c * other[0] + e * extrusion[0],
                 c * other[1] + e * extrusion[1],
@@ -889,7 +918,7 @@ impl Along {
                 ])
             })
             .collect();
-        (!outline.is_empty()).then_some(outline)
+        Some(outline)
     }
 
     /// The section's bending properties at load-frame position `x`, computed
@@ -981,6 +1010,12 @@ struct Shape {
     /// and past it when the notch is cut into the top (review 2026-10-24
     /// PG-25). None when the profile has no up.
     underside_at: Option<Box<dyn Fn(f64) -> f64>>,
+}
+
+impl Shape {
+    fn horizontal_fibre_component(&self) -> f64 {
+        horizontal(self.grain)
+    }
 }
 
 /// The mirrors among `operations` (review 2026-10-19 PG-13: they reflect the
@@ -1391,15 +1426,50 @@ struct Segment {
     kind: Kind,
     xs: Vec<f64>,
     moments: Vec<Vec<f64>>,
+    /// Moments at load boundaries and intervening midpoints for bending and deflection.
+    bending_samples: Vec<(f64, Vec<f64>)>,
     shears: Vec<Vec<f64>>,
+    /// Per-component shear immediately to the left and right of a load boundary.
+    shear_limits: Vec<(f64, [Vec<f64>; 2])>,
     deflections: [Vec<Vec<f64>>; 2],
+    curves: Vec<deflection::Interval>,
+}
+
+/// Integrals of M(t) against (1-t) and t, with t running from 0 to 1 between
+/// stations. The chord of the end moments contributes the linear part. A unit
+/// force at t adds a triangle of height (b-a)t(1-t) with centroid (1+t)/3.
+fn moment_integrals(a: f64, b: f64, ends: [f64; 2], pieces: &[Piece], lever: f64) -> [f64; 2] {
+    let length = b - a;
+    let [left, right] = ends;
+    let mut first = (2.0 * left + right) / 6.0;
+    let mut second = (left + 2.0 * right) / 6.0;
+    for &(lo, hi, force) in pieces {
+        if hi <= a || lo >= b {
+            continue;
+        }
+        let local = if hi - lo <= ROUNDING {
+            let t = (lo - a) / length;
+            (t, t, force)
+        } else {
+            let (start, end) = (lo.max(a), hi.min(b));
+            (
+                (start - a) / length,
+                (end - a) / length,
+                force * (end - start) / (hi - lo),
+            )
+        };
+        let scale = lever * length / 6.0;
+        first += scale * continuous_span::spread(&local, |t| t * (1.0 - t) * (2.0 - t));
+        second += scale * continuous_span::spread(&local, |t| t * (1.0 - t) * (1.0 + t));
+    }
+    [first, second]
 }
 
 /// `end_moments`: per load component, the moments over the supports at p and q of
 /// a span continuous over them (hogging negative; along the member, without
 /// `lever`); cantilevers ignore them. `xs` are the stations from p to q and
-/// `flexibility` the curvature per unit moment at each (vertical and
-/// sideways), None where there is no material.
+/// `flexibility(j)` gives the vertical and sideways flexibility at both
+/// ends of interval j, taken from inside it at a step in section.
 fn segment(
     kind: Kind,
     components: &[Vec<Piece>],
@@ -1407,7 +1477,7 @@ fn segment(
     lever: f64,
     arc: f64,
     xs: Vec<f64>,
-    flexibility: &[Option<[f64; 2]>],
+    flexibility: impl Fn(usize) -> [[f64; 2]; 2],
 ) -> Segment {
     let ends = match kind {
         Kind::Span => (false, false),
@@ -1420,13 +1490,66 @@ fn segment(
         .windows(2)
         .map(|pair| (pair[1] - pair[0]) * arc)
         .collect();
+    // A point force changes the slope of M, a patch edge its curvature.
+    // Keep these samples separate from the stations of the other checks.
+    let mut knots = vec![p, q];
+    knots.extend(
+        components
+            .iter()
+            .flatten()
+            .flat_map(|&(a, b, _)| [a, b])
+            .filter(|&x| p < x && x < q),
+    );
+    knots.sort_by(f64::total_cmp);
+    knots.dedup();
+    let mut bending_samples: Vec<_> = knots
+        .windows(2)
+        .flat_map(|pair| [pair[0], pair[0].midpoint(pair[1])])
+        .chain([q])
+        .map(|x| (x, Vec::with_capacity(components.len())))
+        .collect();
+    let mut moments_at = |moment: &dyn Fn(f64) -> f64| {
+        for (x, values) in &mut bending_samples {
+            values.push(moment(*x));
+        }
+        xs.iter().copied().map(moment).collect::<Vec<_>>()
+    };
     let mut moments = Vec::new();
     let mut shears = Vec::new();
+    let mut shear_limits: Vec<_> = knots
+        .into_iter()
+        .filter(|&x| (x > p || ends.0) && (x < q || ends.1))
+        .map(|x| (x, [Vec::new(), Vec::new()]))
+        .collect();
     let mut deflections = [Vec::new(), Vec::new()];
     for (patches, [m_p, m_q]) in components.iter().zip(end_moments) {
         let pieces = clipped(patches, p, q, ends);
         let total: f64 = pieces.iter().map(|piece| piece.2).sum();
-        // The shear at the ends takes a point load on a support into it.
+        // left_of and right_of exclude the point itself. Apply the whole
+        // jump on the opposite side, before combining load components.
+        let mut shears_at = |shear: &dyn Fn(f64) -> f64| {
+            let mut v: Vec<_> = xs.iter().copied().map(shear).collect();
+            for (x, [left, right]) in &mut shear_limits {
+                let jump: f64 = pieces
+                    .iter()
+                    .filter(|&&(a, b, _)| a == *x && b - a <= ROUNDING)
+                    .map(|&(_, _, f)| f)
+                    .sum();
+                let value = shear(*x);
+                let (before, after) = match kind {
+                    Kind::Span => (value, value - jump),
+                    Kind::LeftCantilever => (value, value + jump),
+                    Kind::RightCantilever => (value + jump, value),
+                };
+                left.push(before);
+                right.push(after);
+                // At a coincident profile step, crossings takes the right section.
+                if let Ok(j) = xs.binary_search_by(|s| s.total_cmp(x)) {
+                    v[j] = after;
+                }
+            }
+            v
+        };
         let (m, mut v, end_shears): (Vec<f64>, Vec<f64>, [f64; 2]) = match kind {
             Kind::Span => {
                 let l = q - p;
@@ -1435,61 +1558,58 @@ fn segment(
                     .map(|&(a, b, f)| f * (q - (a + b) / 2.0) / l)
                     .sum::<f64>()
                     + (m_q - m_p) / l;
-                let m = xs
-                    .iter()
-                    .map(|&x| (m_p + r_left * (x - p) - left_of(&pieces, x).1) * lever)
-                    .collect();
-                let v = xs.iter().map(|&x| r_left - left_of(&pieces, x).0).collect();
+                let m = moments_at(&|x| (m_p + r_left * (x - p) - left_of(&pieces, x).1) * lever);
+                let v = shears_at(&|x| r_left - left_of(&pieces, x).0);
                 (m, v, [r_left, total - r_left])
             }
             Kind::LeftCantilever => (
-                xs.iter().map(|&x| -left_of(&pieces, x).1 * lever).collect(),
-                xs.iter().map(|&x| left_of(&pieces, x).0).collect(),
+                moments_at(&|x| -left_of(&pieces, x).1 * lever),
+                shears_at(&|x| left_of(&pieces, x).0),
                 [0.0, total],
             ),
             Kind::RightCantilever => (
-                xs.iter()
-                    .map(|&x| -right_of(&pieces, x).1 * lever)
-                    .collect(),
-                xs.iter().map(|&x| right_of(&pieces, x).0).collect(),
+                moments_at(&|x| -right_of(&pieces, x).1 * lever),
+                shears_at(&|x| right_of(&pieces, x).0),
                 [total, 0.0],
             ),
         };
         (v[0], v[last]) = (end_shears[0], end_shears[1]);
-        let integrate = |values: &[f64], widths: &[f64]| {
-            let mut out = vec![0.0; values.len()];
-            for j in 1..values.len() {
-                out[j] = out[j - 1] + (values[j - 1] + values[j]) / 2.0 * widths[j - 1];
+        // Integrate w'' = -M / EI from the fixed end of a cantilever, or
+        // subtract the chord afterwards to impose zero displacement at both supports.
+        let mut w = [vec![0.0; xs.len()], vec![0.0; xs.len()]];
+        let mut slope = [0.0; 2];
+        for step in 0..last {
+            let backwards = kind == Kind::LeftCantilever;
+            let j = if backwards { last - 1 - step } else { step };
+            let (from, to) = if backwards { (j + 1, j) } else { (j, j + 1) };
+            let h = widths[j];
+            let weights = moment_integrals(xs[j], xs[j + 1], [m[j], m[j + 1]], &pieces, lever);
+            let ends = flexibility(j);
+            for d in 0..2 {
+                let [f0, f1] = ends.map(|f| f[d]);
+                let (turn, rise) = if f0 == f1 {
+                    // Constant flexibility: exact curvature integral and its first moment.
+                    (
+                        -f0 * (weights[0] + weights[1]),
+                        -f0 * weights[usize::from(backwards)],
+                    )
+                } else {
+                    // Retain the trapezoidal approximation across section changes.
+                    let mean = -(m[j] * f0 + m[j + 1] * f1) / 2.0;
+                    (mean, mean / 2.0)
+                };
+                w[d][to] = w[d][from] + h * (slope[d] + h * rise);
+                slope[d] += h * turn;
             }
-            out
-        };
-        for (direction, deflections) in deflections.iter_mut().enumerate() {
-            // w'' = -M / EI along the true length, vertical and sideways; no
-            // material, no curvature (only at a pointed free end, where M is 0).
-            let curvature: Vec<f64> = m
-                .iter()
-                .zip(flexibility)
-                .map(|(value, flexibility)| flexibility.map_or(0.0, |f| -value * f[direction]))
-                .collect();
-            let w = match kind {
-                Kind::Span => {
-                    let raw = integrate(&integrate(&curvature, &widths), &widths);
-                    let end = raw[last];
-                    raw.iter()
-                        .zip(&xs)
-                        .map(|(value, x)| value - end * (x - p) / (q - p))
-                        .collect()
+        }
+        for (direction, mut values) in deflections.iter_mut().zip(w) {
+            if kind == Kind::Span {
+                let end = values[last];
+                for (value, x) in values.iter_mut().zip(&xs) {
+                    *value -= end * (x - p) / (q - p);
                 }
-                Kind::RightCantilever => integrate(&integrate(&curvature, &widths), &widths),
-                Kind::LeftCantilever => {
-                    let reversed: Vec<f64> = curvature.iter().rev().copied().collect();
-                    let back: Vec<f64> = widths.iter().rev().copied().collect();
-                    let mut w = integrate(&integrate(&reversed, &back), &back);
-                    w.reverse();
-                    w
-                }
-            };
-            deflections.push(w);
+            }
+            direction.push(values);
         }
         moments.push(m);
         shears.push(v);
@@ -1500,8 +1620,11 @@ fn segment(
         kind,
         xs,
         moments,
+        bending_samples,
         shears,
+        shear_limits,
         deflections,
+        curves: Vec::new(),
     }
 }
 
@@ -1545,6 +1668,109 @@ fn extremes(
     )
 }
 
+/// Between load boundaries each component moment is quadratic in t = (x-p)/(q-p).
+/// Split at its zeros: only there can the envelope switch load patterns. On each
+/// remaining interval the two signed extremes are quadratics too.
+fn bending_peaks(
+    seg: &Segment,
+    kinds: &[usize],
+    factors: &Loads,
+    along: &Along,
+) -> Vec<(f64, Vec<f64>)> {
+    let mut peaks = Vec::new();
+    for samples in seg.bending_samples.windows(3).step_by(2) {
+        let (p, left) = &samples[0];
+        let (q, right) = &samples[2];
+        let mut cuts = vec![0.0, 1.0];
+        let mut polys = Vec::with_capacity(kinds.len());
+        for ((&c, &mid), &end) in left.iter().zip(&samples[1].1).zip(right) {
+            let a = 4.0 * (c.midpoint(end) - mid);
+            let b = end - c - a;
+            polys.push((a, b, c));
+            // Stable quadratic roots, including the linear case.
+            let disc = b * b - 4.0 * a * c;
+            if disc > 0.0 {
+                let r = -0.5 * (b + disc.sqrt().copysign(b));
+                if a != 0.0 {
+                    cuts.push(r / a);
+                }
+                cuts.push(c / r);
+            }
+        }
+        if matches!(along, Along::Prismatic(_)) && polys.iter().all(|&(a, _, _)| a == 0.0) {
+            continue;
+        }
+        // Even a linear moment can have an interior stress peak on a taper.
+        cuts.extend(along.corners().iter().map(|x| (x - p) / (q - p)));
+        cuts.retain(|t| (0.0..=1.0).contains(t));
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup();
+        let moments =
+            |t: f64| -> Vec<f64> { polys.iter().map(|&(a, b, c)| (a * t + b) * t + c).collect() };
+        let signed = |t| extremes(factors, kinds, &moments(t), Some(GAMMA_G_FAVOURABLE));
+        for pair in cuts.windows(2) {
+            let (lo, hi) = (pair[0], pair[1]);
+            let (l, m, h) = (signed(lo), signed(lo.midpoint(hi)), signed(hi));
+            let t_at = |s: f64| lo + s * (hi - lo);
+            let x_at = |s: f64| p + t_at(s) * (q - p);
+            // Between profile corners the cut edges are linear. Sample inside
+            // so a step at the boundary is not mistaken for a taper.
+            let varies = matches!(along, Along::Profile { .. })
+                && along.cut(x_at(0.25)) != along.cut(x_at(0.75));
+            for (start, mid, end) in [(l.0, m.0, h.0), (-l.1, -m.1, -h.1)] {
+                let curvature = 4.0 * (start.midpoint(end) - mid);
+                let moment = |s: f64| start + s * (end - start + curvature * (s - 1.0));
+                let mut split = 1.0;
+                if curvature != 0.0 {
+                    let vertex = 0.5 + (start - end) / (2.0 * curvature);
+                    if 0.0 < vertex && vertex < 1.0 {
+                        peaks.push((x_at(vertex), moments(t_at(vertex))));
+                        split = vertex;
+                    }
+                }
+                if varies {
+                    for (a, b) in [(0.0, split), (split, 1.0)] {
+                        if a < b && moment(a).max(moment(b)) > 0.0 {
+                            let s = stress_peak(a, b, |s| {
+                                let outline = along.outline(&along.cut(x_at(s)))?;
+                                Some(moment(s) / Section::new(&outline, &[], 1).modulus())
+                            });
+                            if let Some(s) = s {
+                                peaks.push((x_at(s), moments(t_at(s))));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    peaks
+}
+
+/// Refine M/W on one smooth, monotone moment branch. Golden-section search
+/// reuses one section per step; the original stations and moment peaks remain.
+fn stress_peak(mut a: f64, mut b: f64, stress: impl Fn(f64) -> Option<f64>) -> Option<f64> {
+    let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
+    let mut x = b - ratio * (b - a);
+    let mut y = a + ratio * (b - a);
+    let mut left = stress(x)?;
+    let mut right = stress(y)?;
+    for _ in 0..48 {
+        if left < right {
+            a = x;
+            (x, left) = (y, right);
+            y = a + ratio * (b - a);
+            right = stress(y)?;
+        } else {
+            b = y;
+            (y, right) = (x, left);
+            x = b - ratio * (b - a);
+            left = stress(x)?;
+        }
+    }
+    Some(if left < right { y } else { x })
+}
+
 /// gamma_G of a permanent load that relieves an ultimate effect.
 const GAMMA_G_FAVOURABLE: f64 = 1.0;
 
@@ -1560,6 +1786,7 @@ impl Best {
             self.0 = Some(Check {
                 name,
                 utilization,
+                unrounded_utilization: None,
                 combination: combination.to_owned(),
                 at: at.to_owned(),
             });
@@ -1690,16 +1917,25 @@ fn layout(load: &MemberLoad, shape: &Shape) -> Layout {
     }
 }
 
+struct BeamChecks {
+    checks: Vec<Check>,
+    spans_checked: bool,
+    unchecked: Vec<String>,
+    bracing: Vec<BracingDemand>,
+    unverified_lateral: Option<(String, [f64; 2])>,
+}
+
 fn beam_checks(
     load: &MemberLoad,
     shape: &Shape,
     design: &Design,
     uls: &[Combination],
     sls: &[(Combination, Loads)],
-) -> (Vec<Check>, bool, Vec<String>, Vec<BracingDemand>) {
+) -> BeamChecks {
     let class = design.class;
     let lever = horizontal(load.axis);
-    let cos_t = horizontal(shape.grain);
+    let cos_t = shape.horizontal_fibre_component();
+    let end = load.length_mm;
     let Layout {
         zones,
         bearings,
@@ -1731,17 +1967,18 @@ fn beam_checks(
             .iter()
             .map(|x| shape.bending.at(*x, &mut known))
             .collect();
-        let flexibility: Vec<Option<[f64; 2]>> =
-            sections.iter().map(|s| s.map(|s| s.flexibility)).collect();
-        let seg = segment(
-            kind,
-            &components,
-            end_moments,
-            lever,
-            shape.arc,
-            xs,
-            &flexibility,
-        );
+        let mut seg = segment(kind, &components, end_moments, lever, shape.arc, xs, |j| {
+            [j, j + 1].map(|i| sections[i].map_or([0.0; 2], |s| s.flexibility))
+        });
+        seg.curves = deflection::curves(&seg, shape.arc, shape.bending.corners(), |x| {
+            // Quadrature on a taper needs inertia, not a shear check at every cut.
+            let along = &shape.bending;
+            if let Along::Prismatic(section) = along {
+                return Some(section.flexibility);
+            }
+            let outline = along.outline(&along.cut(x))?;
+            Some(Section::new(&outline, &[], 1).flexibility())
+        });
         (seg, sections)
     };
     let mut segments = Vec::new();
@@ -1758,13 +1995,8 @@ fn beam_checks(
                 segments.push(build(pair[0], pair[1], Kind::Span, &ends));
             }
         }
-        if load.length_mm - last > 1.0 {
-            segments.push(build(
-                *last,
-                load.length_mm,
-                Kind::RightCantilever,
-                &no_moments,
-            ));
+        if end - last > 1.0 {
+            segments.push(build(*last, end, Kind::RightCantilever, &no_moments));
         }
     }
     let spans_checked = bearings < 2 || segments.iter().any(|(seg, _)| seg.kind == Kind::Span);
@@ -1774,6 +2006,27 @@ fn beam_checks(
     let mut inst = Best(None);
     let mut fin = Best(None);
     for (seg, sections) in &segments {
+        let boundaries: Vec<_> = seg
+            .bending_samples
+            .iter()
+            .step_by(2)
+            .filter(|(x, _)| seg.xs.binary_search_by(|s| s.total_cmp(x)).is_err())
+            .map(|(x, values)| (values.as_slice(), shape.bending.at(*x, &mut known)))
+            .collect();
+        let mut shear_boundaries = Vec::new();
+        for (x, [left, right]) in &seg.shear_limits {
+            let offset = if shape.bending.corners().contains(x) {
+                ROUNDING
+            } else {
+                0.0
+            };
+            if *x > seg.p {
+                shear_boundaries.push((left.as_slice(), shape.bending.at(x - offset, &mut known)));
+            }
+            if *x < seg.q {
+                shear_boundaries.push((right.as_slice(), shape.bending.at(x + offset, &mut known)));
+            }
+        }
         let at = format!(
             "{} {}-{} mm",
             if seg.kind == Kind::Span {
@@ -1790,22 +2043,32 @@ fn beam_checks(
             // `resistance` there. Rounding left of a zero effect is none (the
             // moment over an end support, at a free end); a station with no
             // material carries nothing, and an effect there is not a number.
-            let largest = |effects: &[Vec<f64>], resistance: &dyn Fn(&Bending) -> f64| {
+            let largest = |effects: &[Vec<f64>],
+                           extra: &[(&[f64], Option<Bending>)],
+                           resistance: &dyn Fn(&Bending) -> f64| {
+                let effect = |values: &[f64]| {
+                    envelope(
+                        &combination.factors,
+                        &kinds,
+                        values,
+                        Some(GAMMA_G_FAVOURABLE),
+                    )
+                };
                 let values: Vec<f64> = (0..seg.xs.len())
                     .map(|j| {
                         let components: Vec<f64> = effects.iter().map(|e| e[j]).collect();
-                        envelope(
-                            &combination.factors,
-                            &kinds,
-                            &components,
-                            Some(GAMMA_G_FAVOURABLE),
-                        )
+                        effect(&components)
                     })
+                    .chain(extra.iter().map(|(values, _)| effect(values)))
                     .collect();
                 let scale = values.iter().fold(1.0, |most: f64, v| most.max(*v));
                 values
                     .iter()
-                    .zip(sections)
+                    .zip(
+                        sections
+                            .iter()
+                            .chain(extra.iter().map(|(_, section)| section)),
+                    )
                     .map(|(value, section)| match section {
                         _ if *value <= ROUNDING * scale => 0.0,
                         Some(section) => value / resistance(section),
@@ -1821,9 +2084,18 @@ fn beam_checks(
             };
             let fm = design.strength(class.fm_k, combination.duration);
             let fv = design.strength(class.fv_k, combination.duration);
-            let in_bending = largest(&seg.moments, &|s| s.modulus * fm * kh);
+            let peaks = bending_peaks(seg, &kinds, &combination.factors, &shape.bending);
+            let mut extra = boundaries.clone();
+            extra.extend(
+                peaks
+                    .iter()
+                    .map(|(x, values)| (values.as_slice(), shape.bending.at(*x, &mut known))),
+            );
+            let in_bending = largest(&seg.moments, &extra, &|s| s.modulus * fm * kh);
             bending.offer("bending", in_bending, &combination.label, &at);
-            let in_shear = largest(&seg.shears, &|s| KCR * s.shear_area * fv / cos_t);
+            let in_shear = largest(&seg.shears, &shear_boundaries, &|s| {
+                KCR * s.shear_area * fv / cos_t
+            });
             shear.offer("shear", in_shear, &combination.label, &at);
         }
         let true_len = (seg.q - seg.p) * shape.arc;
@@ -1839,6 +2111,9 @@ fn beam_checks(
             // The resultant of the vertical and the sideways deflection, each
             // at its own worst load pattern.
             let largest = |factors: &Loads| {
+                if !seg.curves.is_empty() {
+                    return deflection::maximum(&seg.curves, factors, &kinds) / class.e0_mean;
+                }
                 (0..seg.xs.len())
                     .map(|j| {
                         let [vertical, sideways] = seg.deflections.each_ref().map(|direction| {
@@ -1874,9 +2149,13 @@ fn beam_checks(
     let (buckling, not_verified) =
         lateral_buckling(load, shape, design, uls, &zones, &segments, &kinds);
     checks.extend(buckling);
-    unchecked.extend(not_verified);
-    let bracing = braces::demand(load, shape, design, uls, &zones, &segments, &kinds);
-    (checks, spans_checked, unchecked, bracing)
+    BeamChecks {
+        checks,
+        spans_checked,
+        unchecked,
+        bracing: braces::demand(load, shape, design, uls, &zones, &segments, &kinds),
+        unverified_lateral: not_verified,
+    }
 }
 
 /// kh of the member's depth (EC5 3.2(3)), not of a notched section's.
@@ -1960,7 +2239,7 @@ fn lateral_buckling(
     zones: &[Zone],
     segments: &[(Segment, Vec<Option<Bending>>)],
     kinds: &[usize],
-) -> (Option<Check>, Option<String>) {
+) -> (Option<Check>, Option<(String, [f64; 2])>) {
     let class = design.class;
     let h = shape.h;
     // An equivalent width that is the width of a rectangle and less for a
@@ -2039,6 +2318,7 @@ fn lateral_buckling(
         let check = Check {
             name: "lateral_torsional",
             utilization: worst.utilization,
+            unrounded_utilization: None,
             combination: uls[worst.combination].label.clone(),
             at: format!(
                 "{edge} free {}-{} mm, lef {} mm, lambda_rel,m {:.2}, kcrit {:.2}",
@@ -2060,361 +2340,7 @@ fn lateral_buckling(
         kcrit(worst.lambda),
         worst.utilization
     );
-    (None, Some(reason))
-}
-
-/// Shear at notched bearings (6.5.2) and compression perpendicular to the
-/// grain on the faces the member bears on (6.1.5), bearing by bearing; and
-/// why a notch is not checked.
-fn bearing_checks(
-    load: &MemberLoad,
-    shape: &Shape,
-    design: &Design,
-    uls: &[Combination],
-    zones: &[Zone],
-    segments: &[(Segment, Vec<Option<Bending>>)],
-    kinds: &[usize],
-) -> (Vec<Check>, Vec<String>) {
-    let class = design.class;
-    let (b, h) = (shape.b, shape.h);
-    let cos_t = horizontal(shape.grain);
-    let mut notch = Best(None);
-    let mut bearing = Best(None);
-    let mut unchecked = Vec::new();
-    for zone in zones {
-        let names = zone.names(load);
-        let reaction = zone.total(load, false);
-        // Notched bearings (6.5.2).
-        if let Some(depth_at) = &shape.depth_at {
-            let h_ef = (0..=8)
-                .map(|k| depth_at(zone.lo + (zone.hi - zone.lo) * f64::from(k) / 8.0))
-                .filter(|depth| *depth > 1.0)
-                .fold(f64::MAX, f64::min);
-            if h_ef < 0.95 * h && (zone.hi - zone.lo) * shape.arc > BED_MM {
-                // A long bearing supports the member along it: x of fig. 6.11
-                // has no reaction line to start from.
-                unchecked.push(format!(
-                    "it is notched over {names}, a bearing longer than {BED_MM} mm, where the line of its reaction is not known: the notch is not checked (EN 1995-1-1 6.5.2)"
-                ));
-            } else if h_ef < 0.95 * h {
-                let kn = if class.glulam { 6.5 } else { 5.0 };
-                let alpha = h_ef / h;
-                let (x, corner) = notch_corner(depth_at, zone, load.length_mm, 0.95 * h, shape.arc);
-                // A notch in the top, away from the bearing under it, keeps
-                // the underside: kv = 1 (6.5.2(2), fig. 6.11(b)), unless the
-                // moment there pulls the top (PG-44).
-                let middle = (zone.lo + zone.hi) / 2.0;
-                let on_top = shape.underside_at.as_ref().is_some_and(|underside| {
-                    (underside(middle) - underside(corner)).abs() < (h - h_ef) / 2.0
-                }) && !top_pulled_over(zone, segments, uls, kinds);
-                let kv = if on_top {
-                    1.0
-                } else {
-                    (kn / (h.sqrt()
-                        * ((alpha * (1.0 - alpha)).sqrt()
-                            + 0.8 * x / h * (1.0 / alpha - alpha * alpha).sqrt())))
-                    .min(1.0)
-                };
-                for combination in uls {
-                    let force = factor(&combination.factors, &reaction) * cos_t;
-                    let tau = 1.5 * force / (KCR * b * h_ef);
-                    let strength = kv * design.strength(class.fv_k, combination.duration);
-                    notch.offer("shear_notch", tau / strength, &combination.label, &names);
-                }
-            }
-        }
-        // Compression perpendicular to the grain on the faces it bears on.
-        let area = zone.area(load);
-        if area > 0.0 {
-            let pressed = zone.total(load, true);
-            for combination in uls {
-                let sigma = factor(&combination.factors, &pressed) / area;
-                let strength = design.strength(class.fc90_k, combination.duration);
-                bearing.offer("bearing", sigma / strength, &combination.label, &names);
-            }
-        }
-    }
-    (notch.0.into_iter().chain(bearing.0).collect(), unchecked)
-}
-
-/// The bounds (largest, smallest) of the signed moment (sagging positive) at
-/// each station within `near` of `x`, in every ULS combination.
-fn moments_near(
-    segments: &[(Segment, Vec<Option<Bending>>)],
-    uls: &[Combination],
-    kinds: &[usize],
-    x: f64,
-    near: f64,
-) -> Vec<(f64, f64)> {
-    let mut bounds = Vec::new();
-    for (seg, _) in segments {
-        for (j, station) in seg.xs.iter().enumerate() {
-            if (station - x).abs() > near {
-                continue;
-            }
-            let values: Vec<f64> = seg.moments.iter().map(|m| m[j]).collect();
-            for combination in uls {
-                bounds.push(extremes(
-                    &combination.factors,
-                    kinds,
-                    &values,
-                    Some(GAMMA_G_FAVOURABLE),
-                ));
-            }
-        }
-    }
-    bounds
-}
-
-/// Review 2026-10-26 PG-44: whether the moment over `zone` pulls the top of
-/// the member (a continuous beam over an inner support), so that a notch in
-/// its top is on the side in tension, as one in the underside of a simply
-/// supported end is; a moment there of about none pulls neither side.
-fn top_pulled_over(
-    zone: &Zone,
-    segments: &[(Segment, Vec<Option<Bending>>)],
-    uls: &[Combination],
-    kinds: &[usize],
-) -> bool {
-    let scale = moments_near(segments, uls, kinds, 0.0, f64::MAX)
-        .iter()
-        .fold(0.0, |most: f64, (a, b)| most.max(a.abs()).max(b.abs()));
-    let near = (zone.hi - zone.lo) / 2.0 + 2.0 * ROUNDING;
-    let hogging = moments_near(segments, uls, kinds, (zone.lo + zone.hi) / 2.0, near)
-        .iter()
-        .fold(0.0, |most: f64, (_, smallest)| most.max(-smallest));
-    hogging > ROUNDING * scale
-}
-
-/// EN 1995-1-1 6.5.1(2): the stress concentration at a change in depth may be
-/// ignored where the change slopes at 1:10 or flatter, or lies on the side
-/// in compression.
-const NOTCH_SLOPE: f64 = 0.1;
-
-/// Review 2026-10-19 PG-15: where a member's depth changes more steeply than
-/// 1:10 on a side that is in tension, away from its bearings (a notch over a
-/// bearing is checked with kv, 6.5.2), the stress concentration is not
-/// checked; the first such place, as a reason.
-fn tension_notch(
-    shape: &Shape,
-    segments: &[(Segment, Vec<Option<Bending>>)],
-    zones: &[Zone],
-    uls: &[Combination],
-    kinds: &[usize],
-) -> Option<String> {
-    let corners = shape.bending.corners();
-    if corners.len() < 3 {
-        return None;
-    }
-    // The signed moments (sagging positive) at the stations within `near` of x.
-    let moments = |x: f64, near: f64| moments_near(segments, uls, kinds, x, near);
-    let scale = moments(0.0, f64::MAX)
-        .iter()
-        .fold(0.0, |most: f64, (a, b)| most.max(a.abs()).max(b.abs()));
-    let inner = &corners[1..corners.len() - 1];
-    for (i, &c) in inner.iter().enumerate() {
-        let (before, after) = (corners[i], corners[i + 2]);
-        // Underside (0) and top (1); `inward` is the way the edge moves into the member.
-        for (side, inward) in [(0, 1.0), (1, -1.0)] {
-            let level = |x: f64| shape.bending.edges(x).map(|e| e[side]);
-            let stations = [
-                (before + c) / 2.0,
-                c - ROUNDING,
-                c + ROUNDING,
-                (c + after) / 2.0,
-            ];
-            let Some(levels) = stations
-                .iter()
-                .map(|x| level(*x))
-                .collect::<Option<Vec<f64>>>()
-            else {
-                continue;
-            };
-            // How fast the edge moves into the member before c, across it (a
-            // step) and after it. Where that drops by more than 1:10 the edge
-            // has a re-entrant corner: a step, or the floor of a sloped notch;
-            // not where it turns in (a cut end tapering off).
-            let inwards = |a: usize, b: usize| {
-                (levels[b] - levels[a]) * inward / ((stations[b] - stations[a]) * shape.arc)
-            };
-            let (into, across, out) = (inwards(0, 1), inwards(1, 2), inwards(2, 3));
-            if (into - across).max(across - out).max(into - out) <= NOTCH_SLOPE {
-                continue;
-            }
-            // The side the larger moment there pulls; a small reversed moment
-            // (variable load on the overhangs only) does not count.
-            let (sagging, hogging) = moments(c, 2.0 * ROUNDING)
-                .iter()
-                .fold((0.0, 0.0), |(s, h): (f64, f64), (largest, smallest)| {
-                    (s.max(*largest), h.max(-*smallest))
-                });
-            let in_tension = sagging.max(hogging) > ROUNDING * scale
-                && if side == 0 {
-                    sagging >= hogging
-                } else {
-                    hogging >= sagging
-                };
-            if !in_tension {
-                continue;
-            }
-            // A notch over a bearing: the edge stays set back from c to it.
-            let outer = levels
-                .iter()
-                .copied()
-                .fold(f64::MAX, |most, l| most.min(l * inward))
-                * inward;
-            let set_back = |x: f64| level(x).is_none_or(|l| (l - outer) * inward > ROUNDING);
-            let over_bearing = zones.iter().any(|zone| {
-                if zone.lo <= c && c <= zone.hi {
-                    return true;
-                }
-                let (lo, hi) = if zone.hi < c {
-                    (zone.hi, c)
-                } else {
-                    (c, zone.lo)
-                };
-                let mut probes: Vec<f64> = corners
-                    .iter()
-                    .filter(|x| lo < **x && **x < hi)
-                    .flat_map(|x| [x - ROUNDING, x + ROUNDING])
-                    .chain(
-                        corners
-                            .windows(2)
-                            .map(|pair| (pair[0] + pair[1]) / 2.0)
-                            .filter(|x| lo < *x && *x < hi),
-                    )
-                    .collect();
-                probes.push(if zone.hi < c {
-                    c - ROUNDING
-                } else {
-                    c + ROUNDING
-                });
-                probes.into_iter().all(set_back)
-            });
-            if !over_bearing {
-                return Some(format!(
-                    "its depth changes more steeply than 1:10 on its {}, which is in tension, at {} mm, away from its bearings: the stress concentration there is not checked (EN 1995-1-1 6.5.1(2))",
-                    if side == 0 { "underside" } else { "top" },
-                    c.round()
-                ));
-            }
-        }
-    }
-    None
-}
-
-/// EC5 6.5.2, fig. 6.11: `x`, mm, from the middle of the reaction in `zone`
-/// to the corner of the notch, where the member is `full` deep again, and
-/// that place along the load frame. A notch with a corner on each side takes
-/// the farther one. `depth_at` and `length` are along the load frame, `arc`
-/// mm per unit of it (review 2026-10-17 PG-3: the half bearing length was
-/// taken instead).
-fn notch_corner(
-    depth_at: &dyn Fn(f64) -> f64,
-    zone: &Zone,
-    length: f64,
-    full: f64,
-    arc: f64,
-) -> (f64, f64) {
-    let middle = (zone.lo + zone.hi) / 2.0;
-    let step = 1.0 / arc;
-    let corner = |towards: f64| {
-        let mut notched = middle;
-        loop {
-            let next = notched + towards * step;
-            if !(0.0..=length).contains(&next) {
-                return (0.0, middle);
-            }
-            if depth_at(next) >= full {
-                // The corner lies between the last notched step and this one.
-                let (mut a, mut b) = (notched, next);
-                for _ in 0..40 {
-                    let half = (a + b) / 2.0;
-                    if depth_at(half) >= full {
-                        b = half;
-                    } else {
-                        a = half;
-                    }
-                }
-                return ((b - middle).abs() * arc, b);
-            }
-            notched = next;
-        }
-    };
-    let (ahead, behind) = (corner(1.0), corner(-1.0));
-    if ahead.0 >= behind.0 { ahead } else { behind }
-}
-
-/// Reactions of a member whose bearings touch or overlap, along its load frame.
-struct Zone {
-    lo: f64,
-    hi: f64,
-    reactions: Vec<usize>,
-}
-
-impl Zone {
-    fn names(&self, load: &MemberLoad) -> String {
-        self.reactions
-            .iter()
-            .map(|r| load.reactions[*r].part.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
-
-    /// The reactions' loads; only those on faces when `on_faces`.
-    fn total(&self, load: &MemberLoad, on_faces: bool) -> Loads {
-        let mut total = Loads::new();
-        for r in &self.reactions {
-            let reaction = &load.reactions[*r];
-            if on_faces && (reaction.joint.is_some() || reaction.contact_mm2 <= 0.0) {
-                continue;
-            }
-            for (kind, value) in &reaction.loads_n {
-                *total.entry(kind.clone()).or_default() += value;
-            }
-        }
-        total
-    }
-
-    fn area(&self, load: &MemberLoad) -> f64 {
-        self.reactions
-            .iter()
-            .map(|r| &load.reactions[*r])
-            .filter(|r| r.joint.is_none())
-            .map(|r| r.contact_mm2)
-            .sum()
-    }
-}
-
-/// Bearing zones of the supports the member stays on.
-fn zones(load: &MemberLoad) -> Vec<Zone> {
-    let mut order: Vec<usize> = (0..load.reactions.len())
-        .filter(|r| !load.reactions[*r].lifted_off)
-        .collect();
-    let span = |r: usize| {
-        let reaction = &load.reactions[r];
-        (
-            reaction.at_mm - reaction.length_mm / 2.0,
-            reaction.at_mm + reaction.length_mm / 2.0,
-        )
-    };
-    order.sort_by(|a, b| span(*a).0.total_cmp(&span(*b).0));
-    let mut zones: Vec<Zone> = Vec::new();
-    for r in order {
-        let (lo, hi) = span(r);
-        match zones.last_mut() {
-            Some(zone) if lo <= zone.hi + 1.0 => {
-                zone.hi = zone.hi.max(hi);
-                zone.reactions.push(r);
-            }
-            _ => zones.push(Zone {
-                lo,
-                hi,
-                reactions: vec![r],
-            }),
-        }
-    }
-    zones
+    (None, Some((reason, [worst.lo, worst.hi])))
 }
 
 fn column_check(load: &MemberLoad, shape: &Shape, design: &Design, uls: &[Combination]) -> Check {
@@ -2588,15 +2514,19 @@ pub fn member_checks(model: &ProgramModel, loads: &LoadReport) -> DesignReport {
             part: load.part.clone(),
             role,
             strength_class: class.map(|c| c.strength_class.clone()),
+            service_class: class.map(|c| c.service_class),
             glulam: class.is_some_and(|c| c.glulam),
             section_mm: shape.as_ref().ok().map(|s| [round3(s.b), round3(s.h)]),
             utilization: None,
+            unrounded_utilization: None,
             governing: None,
             checks: Vec::new(),
             status: "not_verified",
             missing: Vec::new(),
             bracing: Vec::new(),
             held_by: Vec::new(),
+            brace_shortfalls: Vec::new(),
+            unverified_stretch_mm: None,
         };
         let (Some(class), Ok(shape)) = (class, shape.as_ref()) else {
             if class.is_none() {
@@ -2666,8 +2596,7 @@ pub fn member_checks(model: &ProgramModel, loads: &LoadReport) -> DesignReport {
                     };
                     &held
                 };
-                let (mut checks, mut spans_checked, mut unchecked, mut bracing) =
-                    beam_checks(load, shape, &design, &uls, &sls);
+                let mut beam = beam_checks(load, shape, &design, &uls, &sls);
                 // Review 2026-11-13 r95 structural point 1: a brace whose path
                 // to the ground is less stiff or buckles sooner than EN 1995-1-1
                 // 9.2.5.3 asks of it holds nothing, and the beam is checked
@@ -2684,47 +2613,45 @@ pub fn member_checks(model: &ProgramModel, loads: &LoadReport) -> DesignReport {
                     braces::design_factors(class, design.class.service_class, duration)
                 };
                 missing.extend(braces::unknown_products(&load.braced_by, class_of));
-                let designed = braces::designed(&load.braced_by, &bracing, factors);
-                let weak = braces::weak(&designed, &bracing);
+                let designed = braces::designed(&load.braced_by, &beam.bracing, factors);
+                let weak = braces::weak(&designed, &beam.bracing);
                 check.held_by.clone_from(&designed);
                 if !weak.is_empty() {
                     let firm = MemberLoad {
                         braced_by: designed
                             .iter()
-                            .filter(|brace| !weak.iter().any(|(weak, _)| *weak == *brace))
+                            .filter(|brace| !weak.iter().any(|(weak, ..)| *weak == *brace))
                             .cloned()
                             .collect(),
                         ..load.clone()
                     };
-                    (checks, spans_checked, unchecked, bracing) =
-                        beam_checks(&firm, shape, &design, &uls, &sls);
+                    beam = beam_checks(&firm, shape, &design, &uls, &sls);
                     check.held_by = firm.braced_by;
-                    if let Some(reason) = unchecked
-                        .iter_mut()
-                        .find(|reason| reason.starts_with("lateral torsional buckling"))
-                    {
-                        for why in distinct(weak.into_iter().map(|(_, why)| why).collect()) {
-                            reason.push_str(&format!("; {why}"));
-                        }
+                }
+                check.checks = beam.checks;
+                check.bracing = beam.bracing;
+                missing.extend(beam.unchecked);
+                let (reasons, shortfalls): (Vec<_>, Vec<_>) =
+                    weak.into_iter().map(|(_, why, data)| (why, data)).unzip();
+                check.brace_shortfalls = shortfalls;
+                if let Some((mut reason, stretch)) = beam.unverified_lateral {
+                    check.unverified_stretch_mm = Some(stretch);
+                    for why in distinct(reasons) {
+                        reason.push_str(&format!("; {why}"));
                     }
+                    if !unclassed.is_empty() {
+                        let names =
+                            distinct(unclassed.into_iter().map(|brace| brace.part).collect());
+                        reason.push_str(&format!(
+                            "; {} would brace it, but their material has no timber strength class (timber_strength), so they hold nothing",
+                            names.join(", ")
+                        ));
+                    }
+                    missing.push(reason);
                 }
-                let unclassed = distinct(unclassed.into_iter().map(|brace| brace.part).collect());
-                if !unclassed.is_empty()
-                    && let Some(reason) = unchecked
-                        .iter_mut()
-                        .find(|reason| reason.starts_with("lateral torsional buckling"))
-                {
-                    reason.push_str(&format!(
-                        "; {} would brace it, but their material has no timber strength class (timber_strength), so they hold nothing",
-                        unclassed.join(", ")
-                    ));
-                }
-                check.checks = checks;
-                check.bracing = bracing;
-                missing.extend(unchecked);
                 // Separate bearings always leave a span; without one, bending,
                 // shear and deflection were never checked.
-                if !spans_checked {
+                if !beam.spans_checked {
                     missing.push("no span between its separate bearings was checked".to_owned());
                 }
             }
@@ -2809,67 +2736,24 @@ fn settle(member: &mut MemberCheck) {
         Some(_) if member.missing.is_empty() => "pass",
         _ => "not_verified",
     };
+    let maximum = member.utilization;
+    member.utilization = maximum.map(round3);
+    member.unrounded_utilization = maximum.filter(|&u| Some(u) != member.utilization);
+    let tied = member
+        .checks
+        .iter()
+        .filter(|c| member.governing.as_deref() == Some(c.name))
+        .filter(|c| Some(round3(c.utilization)) == member.utilization)
+        .nth(1)
+        .is_some();
     for check in &mut member.checks {
-        check.utilization = round3(check.utilization);
+        let rounded = round3(check.utilization);
+        if rounded == 1.0 || (tied && Some(rounded) == member.utilization) {
+            check.unrounded_utilization = Some(check.utilization);
+        }
+        check.utilization = rounded;
     }
-    member.utilization = member.utilization.map(round3);
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn settled(utilizations: &[f64]) -> MemberCheck {
-        let mut member = MemberCheck {
-            part: "beam".to_owned(),
-            role: "beam",
-            strength_class: None,
-            glulam: false,
-            section_mm: None,
-            utilization: None,
-            governing: None,
-            checks: ["bending", "shear"]
-                .iter()
-                .zip(utilizations)
-                .map(|(name, utilization)| Check {
-                    name,
-                    utilization: *utilization,
-                    combination: String::new(),
-                    at: String::new(),
-                })
-                .collect(),
-            status: "not_verified",
-            missing: Vec::new(),
-            bracing: Vec::new(),
-            held_by: Vec::new(),
-        };
-        settle(&mut member);
-        member
-    }
-
-    #[test]
-    fn a_utilization_that_is_not_a_number_never_passes_and_never_hides_a_failure() {
-        let unknown = settled(&[f64::NAN, 0.5]);
-        assert_eq!(unknown.status, "not_verified");
-        assert_eq!(unknown.utilization, Some(0.5));
-        assert_eq!(unknown.missing, ["a utilization is not a number"]);
-        assert_eq!(settled(&[f64::NAN, 1.2]).status, "fail");
-        assert_eq!(settled(&[0.4, 0.5]).status, "pass");
-    }
-
-    #[test]
-    fn a_utilization_just_over_one_fails_even_though_it_rounds_to_one() {
-        let over = settled(&[1.0004, 0.5]);
-        assert_eq!(over.status, "fail");
-        assert_eq!(over.governing.as_deref(), Some("bending"));
-        assert_eq!(settled(&[1.0, 0.5]).status, "pass");
-    }
-
-    /// Review 2026-11-09 PG-310.
-    #[test]
-    fn repeats_are_listed_once_in_the_order_they_first_come() {
-        let listed = |items: &[&str]| distinct(items.iter().map(|s| (*s).to_owned()).collect());
-        assert_eq!(listed(&["wool", "foam", "wool"]), ["wool", "foam"]);
-        assert_eq!(listed(&["b", "a", "b", "a", "c"]), ["b", "a", "c"]);
-    }
-}
+mod tests;

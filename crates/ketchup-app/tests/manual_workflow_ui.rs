@@ -427,9 +427,14 @@ fn an_interrupted_operation_leaves_document_selection_and_history_as_they_were()
     let parts = shell.app().occurrence_count();
     let mut history = vec![shell.app().canonical_digest()];
     let before = DocumentState::of(&shell);
-    shell.key(Key::C, ctrl());
+    let text = shell.native_copy();
     assert_unchanged(&shell, &before, "Ctrl+C", "copying");
-    shortcut_applied(&mut shell, Key::V, ctrl(), &mut history);
+    let undo = shell.app().undo_step_count();
+    shell.native_paste_text(&text);
+    assert_eq!(shell.app().undo_step_count(), undo);
+    shell.click_at(shell.top_face_centre(1));
+    assert_eq!(shell.app().undo_step_count(), undo + 1);
+    history.push(shell.app().canonical_digest());
     assert_eq!(shell.app().occurrence_count(), parts + 1);
     shortcut_applied(&mut shell, Key::X, ctrl(), &mut history);
     assert_eq!(shell.app().occurrence_count(), parts);

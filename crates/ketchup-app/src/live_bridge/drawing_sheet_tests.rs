@@ -1283,6 +1283,569 @@ fn a_moved_project_exports_its_set_again_and_another_is_told_whose_it_is() {
     assert_eq!(code, "drawings_set_of_another_project");
 }
 
+#[test]
+fn drawings_dry_run_plans_a_takeover_without_writing_or_asking() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = |name: &str| directory.path().join(name);
+    let path = file("set.dxf");
+    let first = file("set-01.dxf");
+    let second = file("set-02.dxf");
+    let list = file("set.dxf.sheets.txt");
+    let store = file("drawings.txt");
+    let (owner, mut bridge) = setup();
+    let mut owner = owner.with_written_drawings(&store);
+    evaluate_exact(&mut owner);
+    let saved_path = file("original.ketchup");
+    owner.remember_recent_file(&saved_path);
+    let save = serde_json::from_value(json!({"method":"save_as", "path":saved_path})).unwrap();
+    bridge.execute(&mut owner, save, false).unwrap();
+    let original = bridge
+        .execute(
+            &mut owner,
+            export_drawings(&path, json!({"plan_only":true})),
+            false,
+        )
+        .unwrap();
+    assert_eq!(original["files"], json!([first]));
+    let old = std::fs::read(&first).unwrap();
+    let snapshot = || {
+        let mut files = BTreeMap::new();
+        for entry in std::fs::read_dir(directory.path()).unwrap() {
+            let entry = entry.unwrap();
+            files.insert(
+                entry.file_name(),
+                (
+                    std::fs::read(entry.path()).unwrap(),
+                    entry.metadata().unwrap().modified().unwrap(),
+                ),
+            );
+        }
+        (
+            files,
+            directory.path().metadata().unwrap().modified().unwrap(),
+        )
+    };
+    let (app, mut bridge) = setup();
+    let dialogs = crate::dialogs::ScriptedFileDialogs::new().always_confirm_high_risk_as(7);
+    let mut app = app
+        .with_written_drawings(&store)
+        .with_dialogs(Box::new(dialogs.clone()));
+    evaluate_exact(&mut app);
+    let request = |dry_run, take_over| {
+        export_drawings(
+            &path,
+            json!({
+                "plan_only":true, "drawing_register":true, "sheet_titles":["Changed"],
+                "sheet_language":"sk", "dry_run":dry_run, "take_over":take_over
+            }),
+        )
+    };
+    let before = snapshot();
+    let state = |app: &KetchupApp| {
+        (
+            saved(app),
+            app.is_dirty(),
+            app.stored_sheet_settings().unwrap(),
+        )
+    };
+    let document = state(&app);
+    let plan = bridge
+        .execute(&mut app, request(true, true), false)
+        .unwrap();
+    assert_eq!(plan["exported"], false);
+    assert_eq!(plan["create"], json!([second]));
+    assert_eq!(plan["replace"], json!([first, list]));
+    assert_eq!(plan["foreign"], json!([first, list]));
+    assert_eq!(plan["requires_take_over"], true);
+    assert_eq!(plan["blocked"], json!([]));
+    app.ask_client_replace();
+    assert!(dialogs.high_risk_prompts().is_empty());
+    assert_eq!(state(&app), document);
+    assert_eq!(snapshot(), before);
+    assert_eq!(
+        bridge.execute(&mut app, request(false, false), false),
+        Err("drawings_set_of_another_project")
+    );
+    assert_eq!(
+        bridge.execute(&mut app, request(false, true), false),
+        Err("awaiting_user_confirmation")
+    );
+    assert_eq!(snapshot(), before);
+    app.ask_client_replace();
+    assert_eq!(dialogs.high_risk_prompts().len(), 1);
+    let actual = bridge
+        .execute(&mut app, request(false, true), false)
+        .unwrap();
+    assert_eq!(
+        actual["files"],
+        json!([plan["replace"][0], plan["create"][0]])
+    );
+    assert_eq!(actual["set_list"], plan["replace"][1]);
+    for (planned, written) in plan["sheets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(actual["sheets"].as_array().unwrap())
+    {
+        for field in ["number", "title", "path"] {
+            assert_eq!(planned[field], written[field]);
+        }
+    }
+    // Preview a shorter set through the asynchronous bridge. No removal or write-log entry.
+    let mut wire = Wire::connect(app);
+    let published = snapshot();
+    let shorter = wire
+        .call(export_drawings(
+            &path,
+            json!({"dry_run":true, "plan_only":true}),
+        ))
+        .result
+        .unwrap();
+    assert_eq!(shorter["remove"], json!([second]));
+    assert_eq!(shorter["foreign"], json!([]));
+    assert!(wire.app.live.write_log.files().is_empty());
+    assert_eq!(snapshot(), published);
+    assert_ne!(std::fs::read(&first).unwrap(), old);
+    assert!(!std::fs::read(&second).unwrap().is_empty());
+    let index = std::fs::read_to_string(&list).unwrap();
+    for sheet in [&first, &second] {
+        assert!(index.contains(&ketchup_model::graph::sha256_hex(
+            &std::fs::read(sheet).unwrap()
+        )));
+    }
+}
+
+#[test]
+fn connect_audits_each_replaced_sheet_of_one_approved_takeover() {
+    use crate::live_bridge::write_log::{Decision, Overwrite};
+    use ketchup_model::graph::sha256_hex;
+
+    let directory = tempfile::tempdir().unwrap();
+    let file = |name: &str| directory.path().join(name);
+    let path = file("set.dxf");
+    let first = file("set-01.dxf");
+    let second = file("set-02.dxf");
+    let third = file("set-03.dxf");
+    let list = file("set.dxf.sheets.txt");
+    let store = file("drawings.txt");
+    let (owner, mut bridge) = setup();
+    let mut owner = owner.with_written_drawings(&store);
+    evaluate_exact(&mut owner);
+    let saved = file("original.ketchup");
+    owner.remember_recent_file(&saved);
+    let save = serde_json::from_value(json!({"method":"save_as", "path":saved})).unwrap();
+    bridge.execute(&mut owner, save, false).unwrap();
+    let original = export_drawings(&path, json!({"plan_only":true, "drawing_register":true}));
+    let original = bridge.execute(&mut owner, original, false).unwrap();
+    assert_eq!(original["files"], json!([first, second]));
+    let existing = [&first, &second, &list];
+    let snapshot = || {
+        existing.map(|p| {
+            (
+                std::fs::read(p).unwrap(),
+                p.metadata().unwrap().modified().unwrap(),
+            )
+        })
+    };
+    let before = snapshot();
+    let unchanged = || {
+        assert_eq!(snapshot(), before);
+        assert!(!third.exists());
+    };
+    let dialogs = crate::dialogs::ScriptedFileDialogs::new()
+        .queue_refused_high_risk()
+        .queue_high_risk_approval(7);
+    let (app, _) = setup();
+    let mut app = app
+        .with_written_drawings(&store)
+        .with_dialogs(Box::new(dialogs.clone()));
+    evaluate_exact(&mut app);
+    let mut wire = Wire::connect(app);
+    let log = wire.app.live.write_log.clone();
+    let request = |dry_run| export_drawings(&path, json!({"dry_run":dry_run, "take_over":true}));
+    let plan = wire.call(request(true)).result.unwrap();
+    assert_eq!(plan["exported"], false);
+    assert_eq!(plan["requires_take_over"], true);
+    assert_eq!(plan["replace"], json!(existing));
+    assert_eq!(plan["create"], json!([third]));
+    wire.app.ask_client_replace();
+    assert!(dialogs.high_risk_prompts().is_empty());
+    assert!(log.files().is_empty());
+    unchanged();
+
+    let send = |wire: &mut Wire| wire.answer_within(request(false), Duration::from_secs(60));
+    let ask = |wire: &mut Wire, count: usize| {
+        let pending = send(wire);
+        assert_eq!(pending.error.as_deref(), Some("awaiting_user_confirmation"));
+        wire.app.ask_client_replace();
+        let prompts = dialogs.high_risk_prompts();
+        assert_eq!(prompts.len(), count);
+        for p in existing {
+            assert!(prompts[count - 1].contains(p.file_name().unwrap().to_str().unwrap()));
+        }
+        unchanged();
+    };
+    ask(&mut wire, 1);
+    let refusal = send(&mut wire);
+    assert_eq!(refusal.error.as_deref(), Some("drawings_replace_declined"));
+    unchanged();
+    let declined = log.files();
+    assert_eq!(declined.len(), 1);
+    assert_eq!(declined[0].path, list);
+    let refusal = declined[0].overwrite.as_ref().unwrap();
+    assert_eq!(refusal.decision, Decision::Declined);
+    assert_eq!(refusal.before, Some(sha256_hex(&before[2].0)));
+    assert_eq!(declined[0].after, refusal.before);
+    eprintln!("dry_run: no prompt or write; refused: unchanged, {refusal:?}");
+
+    ask(&mut wire, 2);
+    assert_eq!(log.files(), declined);
+    let result = wire.call(request(false)).result.unwrap();
+    assert_eq!(result["files"], json!([first, second, third]));
+    assert_eq!(result["set_list"], json!(list));
+    assert_eq!(dialogs.high_risk_prompts().len(), 2);
+    let files = log.files();
+    eprintln!("one approval: {files:#?}");
+    assert_eq!(files.len(), 5);
+    assert_eq!(files[4..], declined);
+    let written = |p: &Path| files[..4].iter().find(|f| f.path == p).unwrap();
+    assert!(written(&third).overwrite.is_none());
+    assert!(!std::fs::read(&third).unwrap().is_empty());
+    for (p, (old, _)) in existing.into_iter().zip(&before) {
+        let bytes = std::fs::read(p).unwrap();
+        assert_ne!(&bytes, old);
+        let entry = written(p);
+        assert!(!entry.removed);
+        assert_eq!(entry.bytes, Some(bytes.len() as u64));
+        assert_eq!(entry.after, Some(sha256_hex(&bytes)));
+        assert_eq!(
+            entry.overwrite,
+            Some(Overwrite {
+                decision: Decision::Approved,
+                before: Some(sha256_hex(old)),
+            }),
+            "{}",
+            p.display()
+        );
+    }
+}
+
+#[test]
+fn connect_shows_each_new_pdf_and_room_table_hash_without_consent() {
+    use egui_kittest::kittest::{NodeT as _, Queryable as _, by};
+    use ketchup_model::graph::sha256_hex;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = dir.path().join("project.pdf");
+    let csv = dir.path().join("rooms.csv");
+    let dialogs = crate::dialogs::ScriptedFileDialogs::new();
+    let (app, _) = setup();
+    let mut app = app
+        .with_written_drawings(&dir.path().join("drawings.txt"))
+        .with_dialogs(Box::new(dialogs.clone()));
+    evaluate_exact(&mut app);
+    let mut wire = Wire::connect(app);
+    let request = export_drawings(&pdf, json!({"room_table_path":csv}));
+    let answer = wire.answer_within(request, Duration::from_secs(60));
+    assert!(answer.ok, "{answer:?}");
+    assert!(dialogs.high_risk_prompts().is_empty());
+    let files = wire.app.live.write_log.files();
+    assert_eq!(files.len(), 2);
+    let mut expected = Vec::new();
+    for (file, path) in files.iter().zip([pdf, csv]) {
+        let bytes = std::fs::read(&path).unwrap();
+        let hash = sha256_hex(&bytes);
+        assert_eq!(file.path, path);
+        assert_eq!(file.bytes, Some(bytes.len() as u64));
+        assert!(!file.removed && file.overwrite.is_none());
+        assert_eq!(file.after.as_ref(), Some(&hash));
+        eprintln!("{file:?} SHA-256 on disk: {hash}");
+        expected.push(path.display().to_string());
+        expected.push(format!(
+            "{}: {hash}",
+            wire.app.catalog.text("connect-ai-after")
+        ));
+    }
+
+    wire.app.live.harnesses = Some(Vec::new());
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1600.0, 1800.0))
+        .build_state(
+            |ctx, app: &mut KetchupApp| {
+                egui::CentralPanel::default().show(ctx, |ui| app.show_connect_ai(ui));
+            },
+            wire.app,
+        );
+    harness.run();
+    let labels: Vec<_> = harness
+        .query_all(by().role(egui::accesskit::Role::Label))
+        .filter_map(|node| node.accesskit_node().value())
+        .skip_while(|text| !text.contains("MCP / Live"))
+        .filter(|text| !text.contains("MCP / Live"))
+        .collect();
+    assert!(labels.starts_with(&expected), "{labels:?} vs {expected:?}");
+}
+
+#[test]
+fn connect_audits_separate_pdf_and_room_table_approvals_only_when_used() {
+    use crate::live_bridge::write_log::{Decision, Overwrite};
+    use ketchup_model::graph::sha256_hex;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = dir.path().join("project.pdf");
+    let csv = dir.path().join("rooms.csv");
+    std::fs::write(&pdf, b"%PDF-1.4\nold project\n%%EOF").unwrap();
+    std::fs::write(&csv, b"room,area\nA,12\n").unwrap();
+    let paths = [&pdf, &csv];
+    let snapshot = || {
+        paths.map(|p| {
+            (
+                std::fs::read(p).unwrap(),
+                p.metadata().unwrap().modified().unwrap(),
+            )
+        })
+    };
+    let before = snapshot();
+    let dialogs = crate::dialogs::ScriptedFileDialogs::new()
+        .queue_high_risk_approval(7)
+        .queue_refused_high_risk()
+        .queue_high_risk_approval(7);
+    let (app, _) = setup();
+    let mut app = app
+        .with_written_drawings(&dir.path().join("drawings.txt"))
+        .with_dialogs(Box::new(dialogs.clone()));
+    evaluate_exact(&mut app);
+    let mut wire = Wire::connect(app);
+    let log = wire.app.live.write_log.clone();
+    let send = |wire: &mut Wire| {
+        let request = export_drawings(&pdf, json!({"room_table_path":csv, "replace":true}));
+        wire.answer_within(request, Duration::from_secs(60))
+    };
+    let ask = |wire: &mut Wire, count: usize, path: &Path| {
+        let pending = send(wire);
+        assert_eq!(pending.error.as_deref(), Some("awaiting_user_confirmation"));
+        wire.app.ask_client_replace();
+        let prompts = dialogs.high_risk_prompts();
+        assert_eq!(prompts.len(), count);
+        assert!(prompts[count - 1].contains(path.file_name().unwrap().to_str().unwrap()));
+        assert_eq!(snapshot(), before);
+    };
+    ask(&mut wire, 1, &pdf);
+    assert!(log.files().is_empty());
+    ask(&mut wire, 2, &csv);
+    let refused = send(&mut wire);
+    assert_eq!(refused.error.as_deref(), Some("drawings_replace_declined"));
+    assert_eq!(snapshot(), before);
+    let declined = log.files();
+    assert_eq!(declined.len(), 1);
+    assert_eq!(declined[0].path, csv);
+    let refusal = declined[0].overwrite.as_ref().unwrap();
+    assert_eq!(refusal.decision, Decision::Declined);
+    assert_eq!(refusal.before, Some(sha256_hex(&before[1].0)));
+    assert_eq!(declined[0].after, refusal.before);
+    eprintln!("CSV refused, both files unchanged: {refusal:?}");
+
+    ask(&mut wire, 3, &csv);
+    assert_eq!(log.files(), declined);
+    let export = |wire: &mut Wire| {
+        let answer = send(wire);
+        assert!(answer.ok, "{:?}", answer.error);
+        let result = answer.result.unwrap();
+        assert_eq!(result["files"], json!([pdf]));
+        assert_eq!(result["room_table"]["file"], json!(csv));
+        assert_eq!(dialogs.high_risk_prompts().len(), 3);
+    };
+    export(&mut wire);
+    let after = snapshot();
+    assert!(after[0].0.starts_with(b"%PDF-"));
+    assert!(after[1].0.starts_with(b"\xef\xbb\xbf"));
+    let files = log.files();
+    eprintln!("separate approvals: {files:#?}");
+    assert_eq!(files.len(), 3);
+    assert_eq!(files[2..], declined);
+    for (i, path) in paths.into_iter().enumerate() {
+        let entry = files[..2].iter().find(|f| f.path == *path).unwrap();
+        assert_ne!(before[i].0, after[i].0);
+        assert!(!entry.removed);
+        assert_eq!(entry.bytes, Some(after[i].0.len() as u64));
+        assert_eq!(entry.after, Some(sha256_hex(&after[i].0)));
+        assert_eq!(
+            entry.overwrite,
+            Some(Overwrite {
+                decision: Decision::Approved,
+                before: Some(sha256_hex(&before[i].0)),
+            }),
+            "{}",
+            path.display()
+        );
+    }
+
+    // Even with replace still set, writing our own outputs needs no new consent.
+    export(&mut wire);
+    let repeated = log.files();
+    assert_eq!(repeated.len(), 5);
+    assert_eq!(repeated[2..], files);
+    for path in paths {
+        let entry = repeated[..2].iter().find(|f| f.path == *path).unwrap();
+        assert_eq!(entry.after, Some(sha256_hex(&std::fs::read(path).unwrap())));
+        assert!(!entry.removed);
+        assert!(entry.overwrite.is_none());
+    }
+}
+
+#[test]
+fn connect_does_not_log_or_carry_over_cancelled_pdf_and_room_table_approvals() {
+    use crate::live_bridge::program_check::ProgramCheckJob;
+    use crate::live_bridge::program_dry_run::QueuedReply;
+
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = dir.path().join("project.pdf");
+    let csv = dir.path().join("rooms.csv");
+    std::fs::write(&pdf, b"%PDF-1.4\nold project\n%%EOF").unwrap();
+    std::fs::write(&csv, b"room,area\nA,12\n").unwrap();
+    let snapshot = || {
+        [&pdf, &csv].map(|p| {
+            (
+                std::fs::read(p).unwrap(),
+                p.metadata().unwrap().modified().unwrap(),
+            )
+        })
+    };
+    let before = snapshot();
+    let dialogs = ScriptedFileDialogs::new()
+        .queue_high_risk_approval(7)
+        .queue_high_risk_approval(7);
+    let (app, _) = setup();
+    let mut app = app
+        .with_written_drawings(&dir.path().join("drawings.txt"))
+        .with_dialogs(Box::new(dialogs.clone()));
+    evaluate_exact(&mut app);
+    let mut wire = Wire::connect(app);
+    let log = wire.app.live.write_log.clone();
+    let request = || export_drawings(&pdf, json!({"room_table_path":csv, "replace":true}));
+    for (i, name) in ["project.pdf", "rooms.csv"].into_iter().enumerate() {
+        let pending = wire.answer_within(request(), Duration::from_secs(60));
+        assert_eq!(pending.error.as_deref(), Some("awaiting_user_confirmation"));
+        wire.app.ask_client_replace();
+        let prompts = dialogs.high_risk_prompts();
+        assert_eq!(prompts.len(), i + 1);
+        assert!(prompts[i].contains(name));
+    }
+
+    // Only the window can publish the rendered set. Cancel before its first poll,
+    // even if the worker has already finished rendering.
+    wire.send(request(), false);
+    let mut bridge = wire.app.live.bridge.take().unwrap();
+    let queued = bridge.queue.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert_eq!(queued.id, wire.id);
+    let queued =
+        crate::live_bridge::write_policy::admitted(&wire.app, queued, &wire.context).unwrap();
+    let reply = QueuedReply {
+        id: queued.id,
+        reply: queued.reply,
+        cancelled: queued.cancelled,
+    };
+    bridge.start_project_drawings_export(
+        &mut wire.app,
+        &wire.context,
+        reply,
+        queued.request,
+        false,
+    );
+    let Some(ProgramCheckJob::ProjectDrawings(job)) = &bridge.program_check_job else {
+        panic!("both approvals should have started the render");
+    };
+    assert!(!job.awaits_exact());
+    assert_eq!(snapshot(), before);
+    assert!(log.files().is_empty());
+    job.cancelled.store(true, Ordering::Release);
+    wire.app.live.bridge = Some(bridge);
+    wire.app.poll_live_bridge(&wire.context);
+    let mut header = [0; 4];
+    wire.stream.read_exact(&mut header).unwrap();
+    let mut bytes = vec![0; u32::from_be_bytes(header) as usize];
+    wire.stream.read_exact(&mut bytes).unwrap();
+    let answer: Response = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(answer.id, wire.id);
+    assert_eq!(answer.error.as_deref(), Some("request_cancelled"));
+    assert!(!answer.ok);
+    assert_eq!(snapshot(), before);
+    assert!(log.files().is_empty());
+
+    let other = dir.path().join("unrelated.pdf");
+    wire.call(export_drawings(&other, json!({})));
+    assert!(std::fs::read(&other).unwrap().starts_with(b"%PDF-"));
+    assert_eq!(snapshot(), before);
+    assert_eq!(dialogs.high_risk_prompts().len(), 2);
+    let files = log.files();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, other);
+    assert!(!files[0].removed);
+    assert!(files[0].overwrite.is_none());
+    eprintln!("request_cancelled: PDF and CSV bytes and mtimes unchanged; next: {files:?}");
+}
+
+#[test]
+fn drawings_dry_run_distinguishes_blocked_sheets_from_files_requiring_consent() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = |name: &str| directory.path().join(name);
+    let (app, mut bridge) = setup();
+    let mut app = app.with_written_drawings(&file("cache.txt"));
+    evaluate_exact(&mut app);
+    let sheet = file("set-01.dxf");
+    let stray = file("set-09.dxf");
+    let pdf = file("set.pdf");
+    let table = file("rooms.csv");
+    for path in [&sheet, &stray, &pdf, &table] {
+        std::fs::write(path, b"other").unwrap();
+    }
+    let set = file("set.dxf");
+    let plan = bridge
+        .execute(
+            &mut app,
+            export_drawings(&set, json!({"dry_run":true, "plan_only":true})),
+            false,
+        )
+        .unwrap();
+    assert_eq!(plan["blocked"], json!([sheet, stray]));
+    assert_eq!(plan["foreign"], plan["blocked"]);
+    assert_eq!(plan["replace"], json!([]));
+    let plan = bridge
+        .execute(
+            &mut app,
+            export_drawings(
+                &pdf,
+                json!({"dry_run":true, "room_table_path":table, "replace":true}),
+            ),
+            false,
+        )
+        .unwrap();
+    assert_eq!(plan["replace"], json!([pdf, table]));
+    assert_eq!(plan["requires_replace"], true);
+    assert_eq!(plan["foreign"], plan["replace"]);
+    assert_eq!(
+        bridge.execute(
+            &mut app,
+            export_drawings(&pdf, json!({"replace":true})),
+            false
+        ),
+        Err("awaiting_user_confirmation")
+    );
+    let id = sheet_of_the_block(&mut app, &mut bridge);
+    assert_eq!(
+        bridge.execute(
+            &mut app,
+            export_drawings(&pdf, json!({"dry_run":true, "sheet_id":id})),
+            false
+        ),
+        Err("invalid_params")
+    );
+    assert_eq!(names_in(directory.path()).len(), 4);
+    for path in [&sheet, &stray, &pdf, &table] {
+        assert_eq!(std::fs::read(path).unwrap(), b"other");
+    }
+}
+
 /// Review 2026-11-27 R1127-OW-2: the user's yes to take over another
 /// project's set is kept by the list's SHA-256 only. A sheet of that set
 /// changed after the answer is still not overwritten: only sheets whose

@@ -99,9 +99,9 @@ pub(super) fn demand(
         demands.push(BracingDemand {
             edge: edge.to_owned(),
             by,
-            axial_n: round3(largest),
-            force_n: round3(largest / k_f),
-            stiffness_n_mm: (longest > 1.0).then(|| round3(K_S * largest / longest)),
+            axial_n: largest,
+            force_n: largest / k_f,
+            stiffness_n_mm: (longest > 1.0).then(|| K_S * largest / longest),
             by_combination: uls
                 .iter()
                 .zip(&axial)
@@ -109,7 +109,7 @@ pub(super) fn demand(
                 .map(|(combination, n_d)| CombinationForce {
                     label: combination.label.clone(),
                     duration: combination.duration,
-                    force_n: round3(n_d / k_f),
+                    force_n: n_d / k_f,
                 })
                 .collect(),
         });
@@ -170,7 +170,7 @@ pub(super) fn designed(
                 })
                 .min_by(|a, b| (a.2 / a.0.force_n).total_cmp(&(b.2 / b.0.force_n)));
             if let Some((asked, kmod, capacity)) = governing {
-                anchorage.capacity_n = Some(round3(capacity));
+                anchorage.capacity_n = Some(capacity);
                 anchorage.combination = Some(asked.label.clone());
                 anchorage.k_mod = Some(kmod);
                 anchorage.force_n = Some(asked.force_n);
@@ -180,10 +180,23 @@ pub(super) fn designed(
         .collect()
 }
 
+// Keep the short diagnostic unless it would hide a shortfall as equality.
+fn shown(provided: f64, required: f64) -> (f64, f64) {
+    let rounded = (round3(provided), round3(required));
+    if rounded.0 < rounded.1 {
+        rounded
+    } else {
+        (provided, required)
+    }
+}
+
 /// The braces of `braces` whose path to the ground holds less stiffly, or
 /// buckles under less force, than `demands` ask of a brace of their edge
 /// (EN 1995-1-1 9.2.5.3: C = k_s N_d / a, F_d = N_d / k_f), with why.
-pub(super) fn weak<'b>(braces: &'b [Brace], demands: &[BracingDemand]) -> Vec<(&'b Brace, String)> {
+pub(super) fn weak<'b>(
+    braces: &'b [Brace],
+    demands: &[BracingDemand],
+) -> Vec<(&'b Brace, String, super::BraceShortfall)> {
     braces
         .iter()
         .filter_map(|brace| {
@@ -199,12 +212,13 @@ pub(super) fn weak<'b>(braces: &'b [Brace], demands: &[BracingDemand]) -> Vec<(&
             }
             let mut short = Vec::new();
             if let Some(needed) = flexible {
+                let (stiffness, needed) = shown(held.stiffness_n_mm, needed);
                 short.push(format!(
-                    "C = {} N/mm against k_s N_d / a = {needed} N/mm",
-                    held.stiffness_n_mm
+                    "C = {stiffness} N/mm against k_s N_d / a = {needed} N/mm"
                 ));
             }
             if let Some(capacity) = buckles {
+                let (capacity, force) = shown(capacity, force);
                 let of = match (held.k_mod, &held.combination) {
                     (Some(kmod), Some(combination)) => format!(" (k_mod {kmod}, {combination})"),
                     _ => String::new(),
@@ -223,6 +237,11 @@ pub(super) fn weak<'b>(braces: &'b [Brace], demands: &[BracingDemand]) -> Vec<(&
                     held.through,
                     short.join(", ")
                 ),
+                super::BraceShortfall {
+                    part: brace.part.clone(),
+                    stiffness_n_mm: flexible.map(|needed| [held.stiffness_n_mm, needed]),
+                    buckling_n: buckles.map(|capacity| [capacity, force]),
+                },
             ))
         })
         .collect()

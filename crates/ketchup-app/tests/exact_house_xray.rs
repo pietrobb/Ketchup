@@ -194,7 +194,7 @@ fn perf_exact_house_shaded_and_xray_idle_orbit_cpu_regression() {
             step(&mut ui);
             ui.input_mut().events.push(Event::PointerButton {
                 pos: pointer,
-                button: PointerButton::Secondary,
+                button: PointerButton::Middle,
                 pressed: true,
                 modifiers: Modifiers::NONE,
             });
@@ -226,7 +226,7 @@ fn perf_exact_house_shaded_and_xray_idle_orbit_cpu_regression() {
             step(&mut ui);
             ui.input_mut().events.push(Event::PointerButton {
                 pos: pointer,
-                button: PointerButton::Secondary,
+                button: PointerButton::Middle,
                 pressed: false,
                 modifiers: Modifiers::NONE,
             });

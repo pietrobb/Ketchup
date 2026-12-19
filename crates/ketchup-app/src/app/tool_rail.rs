@@ -6,7 +6,7 @@ impl KetchupApp {
     pub(crate) fn show_tool_rail(&mut self, ui: &mut egui::Ui) {
         // Grouped the way the design groups them: pick, draw, modify, measure,
         // navigate. A group boundary draws a hairline.
-        const TOOLS: [(AppCommand, u8); 18] = [
+        const TOOLS: [(AppCommand, u8); 19] = [
             (AppCommand::Select, 0),
             (AppCommand::Line, 1),
             (AppCommand::Rectangle, 1),
@@ -18,6 +18,7 @@ impl KetchupApp {
             (AppCommand::PlanarOffset, 1),
             // Peťo 2026-12-11, bod 11: hatching one click away.
             (AppCommand::HatchIntoUnderlay, 1),
+            (AppCommand::TrimUnderlayLine, 2),
             (AppCommand::PushPull, 2),
             (AppCommand::Move, 2),
             (AppCommand::Rotate, 2),

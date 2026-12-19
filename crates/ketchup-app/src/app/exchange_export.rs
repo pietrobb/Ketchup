@@ -402,7 +402,7 @@ impl KetchupApp {
             &report_path,
             report.as_bytes(),
         );
-        let precondition = ExportBundlePrecondition::capture(path, &report_path)?;
+        let precondition = self.export_precondition(path, &report_path)?;
         self.authorize_export_bundle(consent, path, &report_path, &precondition, &evidence)?;
         write_export_bundle(path, &bytes, &report_path, report.as_bytes(), &precondition)?;
         Ok(Written::with_loss_report(path, &report_path))

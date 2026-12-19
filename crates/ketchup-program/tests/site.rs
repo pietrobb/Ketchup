@@ -56,6 +56,17 @@ fn bending(report: &Report) -> (f64, String) {
 }
 
 #[test]
+fn named_country_uses_the_same_annex_as_positional_country() {
+    for country in ["SK", "CZ"] {
+        let args = format!(r#""{country}", altitude = 342, snow_zone = 2"#);
+        let named = report(&beam(&format!("site(country = {args})")));
+        let positional = report(&beam(&format!("site({args})")));
+        assert_eq!(site_line(&named), site_line(&positional));
+        assert_eq!(bending(&named), bending(&positional));
+    }
+}
+
+#[test]
 fn a_czech_snow_zone_gives_sk_from_the_annex_and_the_basis_names_it() {
     let report = report(&beam(
         "site(\"CZ\", municipality = \"Brno\", altitude = 237, snow_zone = \"II\")",
@@ -107,6 +118,126 @@ fn a_site_above_1000_m_combines_snow_with_psi0_0_7() {
 }
 
 #[test]
+fn snow_psi_at_the_altitude_boundary_matches_the_beam_and_both_sheets() {
+    use ketchup_program::calculation::{Language, document};
+
+    for (altitude, band, psi0, psi2, factor) in [
+        (Some(1000.0), "at most 1000 m", 0.5, 0.0, 0.75),
+        (Some(1000.01), "above 1000 m", 0.7, 0.2, 1.05),
+        (
+            None,
+            "altitude not given, taken as at most 1000 m",
+            0.5,
+            0.0,
+            0.75,
+        ),
+    ] {
+        let input = altitude.map_or(String::new(), |a| format!(", altitude = {a}"));
+        for country in ["SK", "CZ"] {
+            let result = report(&beam(&format!(
+                r#"site("{country}", sk = 1, source = "test only"{input})"#
+            )));
+            assert_eq!(result.design.site.as_ref().unwrap().altitude_m, altitude);
+            let (u, combination) = bending(&result);
+            assert_eq!(
+                combination,
+                format!("1.35 permanent + 1.5 imposed + {factor} snow")
+            );
+            // 600 mm deck, 3900 mm span, C24 in service class 1. Snow accompanies imposed load.
+            let l: f64 = 3900.0;
+            let q = 0.6 * (1.5 * 2.0 + factor * 0.8);
+            let stress = q * l.powi(2) / 8.0 / (100.0 * 200.0 * 200.0 / 6.0);
+            assert!((u - stress / (0.9 * 24.0 / 1.3)).abs() < 0.002, "{u}");
+            let member = result
+                .design
+                .members
+                .iter()
+                .find(|m| m.part == "beam")
+                .unwrap();
+            let fin = member
+                .checks
+                .iter()
+                .find(|c| c.name == "deflection_fin")
+                .unwrap();
+            let q_fin = 0.6 * (2.0 * (1.0 + 0.3 * 0.6) + 0.8 * (psi0 + psi2 * 0.6));
+            let ei = 11000.0 * 100.0 * 200f64.powi(3) / 12.0;
+            let w_fin = 5.0 * q_fin * l.powi(4) / (384.0 * ei);
+            assert!(
+                (fin.utilization - w_fin / (l / 250.0)).abs() < 0.002,
+                "{fin:?}"
+            );
+
+            let line = site_line(&result);
+            let place = altitude.map_or(country.to_owned(), |a| {
+                format!("{country}, {a} m above sea level")
+            });
+            assert!(line.starts_with(&format!("site: {place};")), "{line}");
+            let psi = format!("{psi0}/{psi2}");
+            assert!(
+                line.contains(&format!(
+                    "s_k = 1 kN/m² (test only); snow psi0/psi2 {psi} (EN 1990 table A1.1, {band})"
+                )),
+                "{line}"
+            );
+            assert!(
+                line.contains(&format!(
+                    "psi from the {country} national annexes: not given"
+                )) && line.contains("EN recommended values"),
+                "{line}"
+            );
+            for (language, snow, of_snow, assumed, annex) in [
+                (
+                    Language::Slovak,
+                    "sneh",
+                    "snehu",
+                    "nadmorská výška nezadaná, uvažuje sa do",
+                    format!(
+                        "z národných príloh {country}: nezadané, použité sú odporúčané hodnoty EN"
+                    ),
+                ),
+                (
+                    Language::Czech,
+                    "sníh",
+                    "sněhu",
+                    "nadmořská výška nezadána, uvažuje se do",
+                    format!(
+                        "z národních příloh {country}: nezadáno, použity jsou doporučené hodnoty EN"
+                    ),
+                ),
+            ] {
+                let html = document("site.star", &result, language);
+                assert!(html.contains(&format!("<li>{line}</li>")));
+                let local = html.lines().find(|row| row.contains("stavby:")).unwrap();
+                let location = place.replace('.', ",").replace("above sea level", "n. m.");
+                assert!(
+                    local.contains(&format!("stavby: {location}; s_k = 1 kN/m² (test only)")),
+                    "{local}"
+                );
+                let range = match altitude {
+                    None => assumed,
+                    Some(_) if psi0 == 0.7 => "nad",
+                    Some(_) => "do",
+                };
+                let pair = psi.replace('.', ",");
+                assert!(
+                    local.contains(&format!(
+                        "ψ0/ψ2 {of_snow} {pair} (EN 1990 tab. A1.1, {range} 1000 m n. m.)"
+                    )),
+                    "{local}"
+                );
+                assert!(local.contains(&annex), "{local}");
+                let row = html.lines().find(|row| row.contains("<td>Ohyb")).unwrap();
+                let printed = factor.to_string().replace('.', ",");
+                assert!(
+                    row.contains(&format!(" + {printed} · {snow}</td>")),
+                    "{row}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_slovak_site_takes_sk_read_off_the_map_and_without_it_says_what_to_read() {
     let given = report(&beam(
         "site(\"SK\", municipality = \"Žilina\", altitude = 342, sk = 1.2, source = \"STN EN 1991-1-3/NA1 map, Žilina\")",
@@ -132,6 +263,115 @@ fn a_slovak_site_takes_sk_read_off_the_map_and_without_it_says_what_to_read() {
         .unwrap();
     assert_eq!(beam.status, "not_verified");
     assert_eq!(beam.missing, ["snow (snow) has no value"]);
+}
+
+#[test]
+fn an_ambiguous_municipality_and_altitude_do_not_supply_a_snow_load() {
+    for (country, name) in [("SK", "Lúčka"), ("CZ", "Nová Ves")] {
+        let report = report(&beam(&format!(
+            r#"site(country = "{country}", municipality = "{name}", altitude = 350)"#
+        )));
+        let site = report.design.site.as_ref().unwrap();
+        assert_eq!(site.snow_zone, None);
+        assert_eq!(site.sk_kn_m2, None);
+        let line = site_line(&report);
+        assert!(
+            line.contains(name) && line.contains("s_k not given"),
+            "{line}"
+        );
+        assert!(
+            line.contains("snow_zone=") && line.contains("sk= and source="),
+            "{line}"
+        );
+        let load = report
+            .loads
+            .members
+            .iter()
+            .find(|m| m.part == "beam")
+            .unwrap();
+        assert!(!load.loads_n.contains_key("snow"), "{load:?}");
+        let member = report
+            .design
+            .members
+            .iter()
+            .find(|m| m.part == "beam")
+            .unwrap();
+        assert_eq!(member.status, "not_verified");
+        assert_eq!(member.missing, ["snow (snow) has no value"]);
+        // Checks of the known imposed load are still meaningful.
+        for check in &member.checks {
+            assert!(!check.combination.contains("snow"), "{check:?}");
+        }
+    }
+}
+
+#[test]
+fn slovak_sk_matches_integer_ceiling_at_every_whole_metre() {
+    use ketchup_program::site::{Site, SiteInput};
+
+    let mut differences = Vec::new();
+    for (zone, base, b) in [
+        (1, 454, 970),
+        (2, 425, 505),
+        (3, 454, 970),
+        (4, 716, 430),
+        (5, 934, 315),
+    ] {
+        for m in 0..=1500_u32 {
+            let site = Site::resolve(SiteInput {
+                country: "SK",
+                municipality: None,
+                altitude_m: Some(f64::from(m)),
+                snow_zone: Some(zone.to_string()),
+                sk: None,
+                source: None,
+            })
+            .unwrap();
+            let expected = f64::from(base + (1000 * m).div_ceil(b)) / 1000.0;
+            if site.sk_kn_m2 != Some(expected) {
+                differences.push((zone, m, site.sk_kn_m2, expected));
+            }
+        }
+    }
+    assert_eq!(differences.len(), 0, "{differences:?}");
+}
+
+#[test]
+fn slovak_sk_rounds_up_only_above_the_boundary_in_both_sheets() {
+    use ketchup_program::calculation::{Language, document};
+
+    let mut differences = Vec::new();
+    for (zone, altitude, expected) in [
+        (1, 388.0, 0.854),
+        (3, 388.0, 0.854),
+        (4, 946.0, 2.916),
+        (5, 315.0, 1.934),
+        (1, 388.01, 0.855),
+        (1, 388.0_f64.next_up(), 0.855),
+        (1, 388.97, 0.855),
+        (1, 388.97_f64.next_up(), 0.856),
+    ] {
+        let result = report(&beam(&format!(
+            r#"site("SK", altitude = {altitude}, snow_zone = {zone})"#
+        )));
+        let site = result.design.site.as_ref().unwrap();
+        assert_eq!(site.altitude_m, Some(altitude));
+        let value = format!("s_k = {expected} kN/m²");
+        let basis = site_line(&result);
+        let local = value.replace('.', ",");
+        for (language, area) in [
+            (Language::Slovak, "snehová oblasť"),
+            (Language::Czech, "sněhová oblast"),
+        ] {
+            let html = document("site.star", &result, language);
+            let row = html.lines().find(|row| row.contains("stavby:")).unwrap();
+            assert!(row.contains(&format!("{area} {zone}")), "{row}");
+            if site.sk_kn_m2 != Some(expected) || !basis.contains(&value) || !row.contains(&local) {
+                differences.push(format!("expected {value}: {basis} / {row}"));
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
 #[test]
@@ -166,8 +406,82 @@ fn a_slovak_snow_zone_and_altitude_give_sk_by_table_na_1() {
         "{}",
         site_line(&no_altitude)
     );
-    let too_high = report(&beam("site(\"SK\", altitude = 1600, snow_zone = 5)"));
-    assert!(site_line(&too_high).contains("EN 1991-1-3 covers sites up to 1500 m; ask SHMÚ"));
+    for zone in ["", ", snow_zone = 5"] {
+        let too_high = report(&beam(&format!(r#"site("SK", altitude = 1600{zone})"#)));
+        let line = site_line(&too_high);
+        assert!(
+            line.contains("EN 1991-1-3 covers sites up to 1500 m; ask SHMÚ"),
+            "{line}"
+        );
+        assert!(!line.contains("snow_zone="), "{line}");
+    }
+}
+
+#[test]
+fn slovak_zone_five_stops_at_1500_m_and_manual_snow_restores_the_beam_checks() {
+    use ketchup_program::calculation::{Language, document};
+
+    let at = report(&beam(r#"site("SK", snow_zone = 5, altitude = 1500)"#));
+    let above = report(&beam(r#"site("SK", snow_zone = 5, altitude = 1500.01)"#));
+    let manual = report(&beam(
+        r#"site("SK", snow_zone = 5, altitude = 1500.01, sk = 5.696, source = "manual test")"#,
+    ));
+    assert!(site_line(&at).contains("table NA.1, snow zone 5"));
+    assert!(site_line(&above).contains("ask SHMÚ"));
+    assert!(site_line(&manual).contains("s_k = 5.696 kN/m² (manual test)"));
+    for language in [Language::Slovak, Language::Czech] {
+        let html = document("site.star", &manual, language);
+        let row = html.lines().find(|row| row.contains("stavby:")).unwrap();
+        assert!(row.contains("s_k = 5,696 kN/m² (manual test,"), "{row}");
+        assert!(!row.contains("EN 1991-1-3"), "{row}");
+    }
+
+    let [table, missing, supplied] = [&at, &above, &manual].map(|result| {
+        let sk = result.design.site.as_ref().unwrap().sk_kn_m2;
+        let load = result
+            .loads
+            .members
+            .iter()
+            .find(|m| m.part == "beam")
+            .unwrap();
+        let member = result
+            .design
+            .members
+            .iter()
+            .find(|m| m.part == "beam")
+            .unwrap();
+        (sk, load.loads_n.get("snow").copied(), member)
+    });
+    let (sk, snow, member) = missing;
+    assert_eq!((sk, snow), (None, None));
+    assert_eq!(member.status, "not_verified");
+    assert_eq!(member.missing, ["snow (snow) has no value"]);
+    assert!(
+        member
+            .checks
+            .iter()
+            .any(|c| c.combination.contains("imposed"))
+    );
+    for check in &member.checks {
+        assert!(!check.combination.contains("snow"), "{check:?}");
+    }
+
+    assert_eq!(supplied, table);
+    let (sk, snow, member) = table;
+    assert_eq!(sk, Some(5.696));
+    let expected_n = 4.0 * 0.6 * 0.8 * 5.696 * 1000.0;
+    assert!((snow.unwrap() - expected_n).abs() < 1e-9, "{snow:?}");
+    let beam = at.loads.members.iter().find(|m| m.part == "beam").unwrap();
+    let json = serde_json::to_value(beam).unwrap();
+    assert_eq!(json["loads_n"]["snow"], 10_936.3);
+    let bending = member.checks.iter().find(|c| c.name == "bending").unwrap();
+    assert_eq!(
+        bending.combination,
+        "1.35 permanent + 1.05 imposed + 1.5 snow"
+    );
+    assert_eq!(bending.utilization, 0.920);
+    assert_eq!(member.governing.as_deref(), Some("deflection_inst"));
+    assert_eq!(member.status, "fail");
 }
 
 #[test]

@@ -51,6 +51,12 @@ pub const DRAWING_PROFILES: usize = 50_000;
 /// before it is inflated, and a drawing reading to more is not added.
 pub const UNDERLAY_LINES_BYTES: usize = 256 * 1024 * 1024;
 
+/// Clipboard preview bounds, checked before placing imported geometry.
+pub const CLIPBOARD_EDGES: usize = 250_000;
+pub const CLIPBOARD_PARTS: usize = 4096;
+pub const CLIPBOARD_NAME_BYTES: usize = 1024;
+pub const CLIPBOARD_OUTLINE_POINTS: usize = 4096;
+
 /// Most steps in one instance path (nesting depth of definitions).
 pub const INSTANCE_PATH_STEPS: usize = 256;
 

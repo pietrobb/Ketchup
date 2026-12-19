@@ -164,6 +164,76 @@ fn the_architects_revision_lies_on_the_traced_plan_as_its_changes() {
 }
 
 #[test]
+fn revision_handles_and_overlay_geometry_are_independent_of_entity_order() {
+    let wall = |handle: &str, x| line(handle, [x, 0.0], [x, 4000.0]);
+    let mut a = [wall("A0", 1000.0), wall("A1", 6000.0), wall("A3", 0.0)];
+    let mut b = [wall("A0", 1000.0), wall("A1", 6300.0), wall("B0", 3000.0)];
+    let compare = |a: &[String], b: &[String]| {
+        let (mut app, mut bridge, _) = imported(&drawing(a));
+        let answer = import_revision(
+            &mut app,
+            &mut bridge,
+            &drawing(b),
+            json!({"as_underlay": true, "revision_of": 1}),
+        )
+        .unwrap();
+        let comparison = &answer["comparison"];
+        assert_eq!(
+            comparison["counts"],
+            json!({
+                "unchanged": 1, "changed": 1, "added": 1, "removed": 1,
+                "renumbered": 0, "without_handle": 0,
+            })
+        );
+        let id = answer["overlay_underlay_id"].as_u64().unwrap();
+        let snapshot = app.document.current();
+        let overlay = snapshot
+            .underlay(ketchup_model::underlay::UnderlayId(id))
+            .unwrap();
+        let lines = app.cached_underlay_lines(overlay).unwrap();
+        let objects = lines.objects();
+        assert_eq!(
+            objects.objects.len(),
+            3,
+            "unchanged A0 stays off the overlay"
+        );
+        let [dx, dy] = overlay.offset_mm();
+        for (kind, layer, handle, x) in [
+            ("changed", "Changed", "A1", 6300.0),
+            ("added", "Added", "B0", 3000.0),
+            ("removed", "Removed", "A3", 0.0),
+        ] {
+            assert_eq!(comparison[kind][0]["handle"], handle);
+            let object = objects
+                .objects
+                .iter()
+                .find(|o| objects.layer_name(o) == layer)
+                .unwrap();
+            assert_eq!(format!("{:X}", object.handle), handle);
+            let index = overlay.layers.iter().position(|l| l.name == layer).unwrap();
+            let runs = lines.layers()[index].polylines().collect::<Vec<_>>();
+            assert_eq!(runs.len(), 1);
+            assert_eq!(runs[0].len(), 2);
+            for (point, y) in runs[0].iter().zip([0.0, 4000.0]) {
+                assert!(
+                    (point[0] + dx - EAST_MM - x).abs() < 0.01,
+                    "{handle}: {point:?}"
+                );
+                assert!((point[1] + dy - y).abs() < 0.01, "{handle}: {point:?}");
+            }
+        }
+        comparison.clone()
+    };
+    let expected = compare(&a, &b);
+    a.reverse();
+    assert_eq!(compare(&a, &b), expected);
+    b.rotate_left(1);
+    assert_eq!(compare(&a, &b), expected);
+    a.reverse();
+    assert_eq!(compare(&a, &b), expected);
+}
+
+#[test]
 fn a_revision_without_changes_adds_nothing_and_a_wrong_request_is_refused() {
     let (mut app, mut bridge, _) = imported(&revision_a());
     let steps = app.undo_step_count();

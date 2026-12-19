@@ -52,7 +52,23 @@ impl KetchupApp {
     /// Measures of the selected parts in the painted geometry, or `None`
     /// when nothing measurable is selected.
     pub(crate) fn selection_measures(&self) -> Option<SelectionMeasures> {
-        self.measures_of(&self.selected_instance_paths())
+        let paths = self.selected_instance_paths();
+        if paths.is_empty() {
+            return None;
+        }
+        // Camera motion changes neither the selection nor the geometry. The projection
+        // cache is replaced on a new revision, edit context or exact publication.
+        self.refresh_interaction_projection_cache(&self.document.current());
+        let cache = self.hover.projection_cache.borrow();
+        let last = &cache.as_ref()?.selection_measures;
+        if let Some((previous, measures)) = last.borrow().as_ref()
+            && previous == &paths
+        {
+            return Some(measures.clone());
+        }
+        let measures = self.measures_of(&paths)?;
+        *last.borrow_mut() = Some((paths, measures.clone()));
+        Some(measures)
     }
 
     /// Measures of the parts at `selected` in the painted geometry.

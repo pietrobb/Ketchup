@@ -25,6 +25,7 @@ const BRIGHTNESS: std::ops::RangeInclusive<i8> = -100..=100;
 const ORTHO: &str = "ortho";
 /// Whether the lines of drawings are as wide as their real weights (bod 6).
 const LINEWEIGHTS: &str = "lineweights";
+const THIN_BLACK_EDGES: &str = "thin-black-edges";
 
 /// The user's file of display choices, when the platform names a folder for it.
 pub(crate) fn of_user() -> Option<SettingsFile> {
@@ -57,6 +58,7 @@ impl KetchupApp {
         );
         keyed.push((ORTHO, self.window.ortho.to_string()));
         keyed.push((LINEWEIGHTS, self.window.lineweights.to_string()));
+        keyed.push((THIN_BLACK_EDGES, self.window.thin_black_edges.to_string()));
         keyed.extend(self.window.dimension.keyed());
         keyed
     }
@@ -89,6 +91,7 @@ impl KetchupApp {
         if let Some(lineweights) = kept_flag(&file, LINEWEIGHTS) {
             self.window.lineweights = lineweights;
         }
+        self.window.thin_black_edges = kept_flag(&file, THIN_BLACK_EDGES) == Some(true);
         self.window.dimension.read_from(&file);
         self.window.display_saving.kept = self.display_keyed();
         self.window.display_settings = Some(file);
@@ -314,6 +317,55 @@ mod tests {
         let mut third = KetchupApp::new();
         third.keep_display_settings_in(file);
         assert!(!third.ortho(), "unread is the default");
+    }
+
+    #[test]
+    fn thin_black_edges_are_a_display_choice_not_a_document_edit() {
+        use egui_kittest::kittest::Queryable as _;
+        let folder = tempfile::tempdir().unwrap();
+        let file = SettingsFile::at(folder.path().join(FILE_NAME));
+        let mut app = KetchupApp::new();
+        app.keep_display_settings_in(file.clone());
+        let digest = app.canonical_digest();
+        let mut h = super::super::underlay_transform_tests::shell_of(app);
+        for on in [true, false] {
+            let view = h.state().catalog.text("menu-view");
+            h.get_by_label(&view).click();
+            h.run();
+            h.query_by_label("Thin black edges (1 px)")
+                .expect("View menu switch")
+                .click();
+            h.run();
+            h.state_mut().display_saved();
+            assert_eq!(h.state().canonical_digest(), digest);
+            assert!(h.state().lineweights());
+            let mut reopened = KetchupApp::new();
+            reopened.keep_display_settings_in(file.clone());
+            for mode in [
+                crate::ProjectionMode::Parallel,
+                crate::ProjectionMode::Perspective,
+            ] {
+                reopened.camera.projection_mode = mode;
+                let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+                let (_, edges) = reopened.projected_faces_and_edges(rect);
+                assert!(!edges.is_empty());
+                let ctx = egui::Context::default();
+                ctx.set_pixels_per_point(2.0);
+                let output = ctx.run(Default::default(), |ctx| {
+                    reopened.paint_projected_edges(
+                        &ctx.layer_painter(egui::LayerId::background()),
+                        &edges,
+                    );
+                });
+                let egui::Shape::LineSegment { stroke, .. } = output.shapes[0].shape else {
+                    panic!("expected edge")
+                };
+                assert_eq!(stroke.color == egui::Color32::BLACK, on);
+                assert_eq!(stroke.width, if on { 0.5 } else { 1.25 });
+            }
+            h.key_press(egui::Key::Escape);
+            h.step();
+        }
     }
 
     /// Peťo Brieda 2026-12-08, point 6: lineweights stay shown or not as they were left.

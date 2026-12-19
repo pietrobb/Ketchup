@@ -12,6 +12,7 @@ mod cam_arc_rounding;
 mod cam_gcode;
 mod cam_offset;
 mod cam_region;
+pub mod cnc_dxf;
 pub mod document;
 pub mod drawing;
 pub mod drawing_export;

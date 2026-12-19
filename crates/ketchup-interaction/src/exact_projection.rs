@@ -264,6 +264,7 @@ struct PhysicalTriangleHit<'a> {
 pub struct ExactInteractionProjection {
     binding: SnapshotBinding,
     occurrences: Vec<ExactOccurrence>,
+    render_packages: BTreeMap<DefinitionId, Vec<Arc<ExactBodyPackage>>>,
     occurrence_paths: BTreeSet<InstancePath>,
     spatial_index: SpatialIndex,
 }
@@ -280,12 +281,12 @@ impl ExactInteractionProjection {
         results: &ExactResultRegistry,
         include: impl Fn(&InstancePath) -> bool,
     ) -> Self {
-        let mut render_packages = BTreeMap::<DefinitionId, Vec<&Arc<ExactBodyPackage>>>::new();
+        let mut render_packages = BTreeMap::<DefinitionId, Vec<Arc<ExactBodyPackage>>>::new();
         for package in results.render_values(snapshot) {
             render_packages
                 .entry(package.definition_id())
                 .or_default()
-                .push(package);
+                .push(Arc::clone(package));
         }
         let mut occurrences = Vec::new();
         for occurrence in snapshot
@@ -326,6 +327,7 @@ impl ExactInteractionProjection {
         Self {
             binding: SnapshotBinding::from_snapshot(snapshot),
             occurrences,
+            render_packages,
             occurrence_paths,
             spatial_index,
         }
@@ -381,6 +383,12 @@ impl ExactInteractionProjection {
     #[must_use]
     pub fn contains_occurrence(&self, instance_path: &InstancePath) -> bool {
         self.occurrence_paths.contains(instance_path)
+    }
+
+    /// Visible bodies of the definition at projection time, including multi-body parts.
+    #[must_use]
+    pub fn render_packages(&self, id: DefinitionId) -> &[Arc<ExactBodyPackage>] {
+        self.render_packages.get(&id).map_or(&[], Vec::as_slice)
     }
 
     pub fn topological_pick_current(

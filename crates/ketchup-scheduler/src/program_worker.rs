@@ -993,6 +993,53 @@ mod tests {
         );
     }
 
+    #[test]
+    fn report_loads_keep_precision_in_worker_frames_but_round_in_json() {
+        use ketchup_program::loads::{JointLoad, Tension};
+
+        let source = r#"
+load_path(only = ["frame"])
+self_weight(["frame"])
+box("member", (3000.125, 100, 200), material = "C24", tags = ["frame"])
+"#;
+        let (_, mut report) = ketchup_program::run("test.star", source, &BTreeMap::new()).unwrap();
+        let member = &mut report.loads.members[0];
+        member.loads_n.insert("imposed".into(), 2298.650160964894);
+        report.loads.joints.insert(
+            "hold".into(),
+            JointLoad {
+                loads_n: BTreeMap::new(),
+                missing: Vec::new(),
+                tension: Some(Tension {
+                    design_n: 15.375,
+                    characteristic_n: 10.25,
+                    lifted_by: vec!["wind".into()],
+                }),
+            },
+        );
+        let json = serde_json::to_value(&report).unwrap();
+        let member = &json["loads"]["members"][0];
+        assert_eq!(member["length_mm"], 3000.1);
+        assert_eq!(member["loads_n"]["imposed"], 2298.7);
+        let pull = &json["loads"]["joints"]["hold"]["tension"];
+        assert_eq!(pull["design_n"], 15.4);
+        assert_eq!(pull["characteristic_n"], 10.3);
+
+        let expected = report.loads.clone();
+        let reply = WorkerReply::Report(Box::new(ReportOutcome::Reported(Box::new(report))));
+        let mut out = Vec::new();
+        write_reply(&mut out, &reply, MAX_REPLY_FRAME_BYTES).unwrap();
+        let Frame::Message(WorkerReply::Report(outcome)) =
+            read_frame(&mut out.as_slice(), MAX_REPLY_FRAME_BYTES)
+        else {
+            panic!("expected a report reply");
+        };
+        let ReportOutcome::Reported(received) = *outcome else {
+            panic!("expected a complete report");
+        };
+        assert_eq!(received.loads, expected);
+    }
+
     /// Thirty boxes that all overlap: 435 pairs, the first of them collisions.
     fn overlapping() -> Evaluated {
         let source =

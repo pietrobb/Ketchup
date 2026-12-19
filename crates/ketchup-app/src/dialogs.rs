@@ -92,7 +92,7 @@ impl HighRiskConfirmationRequest {
 
 /// `text` with every control character and every bidirectional or invisible
 /// format character shown as `\u{…}`.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         let format = matches!(

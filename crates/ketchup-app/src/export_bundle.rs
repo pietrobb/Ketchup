@@ -293,9 +293,23 @@ impl KetchupApp {
             // changed since, anything else once the user agrees in the window.
             let exists =
                 precondition.primary_sha256.is_some() || precondition.report_sha256.is_some();
-            if !exists
-                || (self.live.client_overwrite && precondition.written_by_ketchup(report_path))
-            {
+            if !exists {
+                return Ok(());
+            }
+            if self.live.client_overwrite && precondition.written_by_ketchup(report_path) {
+                if let Some(request) = &self.live.client_export {
+                    for (path, hash) in [
+                        (primary_path, &precondition.primary_sha256),
+                        (report_path, &precondition.report_sha256),
+                    ] {
+                        self.live.write_log.authorized(
+                            request,
+                            path,
+                            hash.clone(),
+                            crate::live_bridge::write_log::Decision::Automatic,
+                        );
+                    }
+                }
                 return Ok(());
             }
             if !self.live.client_overwrite {
@@ -455,12 +469,41 @@ pub(crate) struct ExportBundleJournal {
     original_report_sha256: Option<String>,
     published_primary_sha256: String,
     published_report_sha256: String,
+    // Undo of an export which created just one of the files. Older readers
+    // reject this extra field rather than completing a different transaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remove: Option<CreatedFile>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+enum CreatedFile {
+    Primary,
+    Report,
+}
+
 pub(crate) struct ExportBundlePrecondition {
+    client: Option<(
+        live_bridge::write_log::WriteLog,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+    )>,
     pub(crate) primary_sha256: Option<String>,
     pub(crate) report_sha256: Option<String>,
+}
+
+impl KetchupApp {
+    pub(crate) fn export_precondition(
+        &self,
+        primary: &Path,
+        report: &Path,
+    ) -> Result<ExportBundlePrecondition, ExportTransactionError> {
+        let mut before = ExportBundlePrecondition::capture(primary, report)?;
+        if self.live.client_overwrite
+            && let Some(request) = &self.live.client_export
+        {
+            before.client = Some((self.live.write_log.clone(), request.clone()));
+        }
+        Ok(before)
+    }
 }
 
 impl ExportBundlePrecondition {
@@ -470,6 +513,7 @@ impl ExportBundlePrecondition {
     ) -> Result<Self, ExportTransactionError> {
         recover_export_bundle(primary_path, report_path)?;
         Ok(Self {
+            client: None,
             primary_sha256: export_target_sha256(primary_path)?,
             report_sha256: export_target_sha256(report_path)?,
         })
@@ -834,11 +878,11 @@ fn validate_export_target_recovery(
     path: &Path,
     backup_path: Option<&Path>,
     original_sha256: Option<&str>,
-    published_sha256: &str,
+    published_sha256: Option<&str>,
 ) -> Result<(), ExportTransactionError> {
     let current_sha256 = export_target_sha256(path)?;
     if current_sha256.as_deref() == original_sha256
-        || current_sha256.as_deref() == Some(published_sha256)
+        || (published_sha256.is_some() && current_sha256.as_deref() == published_sha256)
     {
         return Ok(());
     }
@@ -857,13 +901,13 @@ fn recover_export_target(
     path: &Path,
     backup_path: Option<&Path>,
     original_sha256: Option<&str>,
-    published_sha256: &str,
+    published_sha256: Option<&str>,
 ) -> Result<(), ExportTransactionError> {
     let current_sha256 = export_target_sha256(path)?;
     match original_sha256 {
         None => match current_sha256.as_deref() {
             None => Ok(()),
-            Some(current) if current == published_sha256 => {
+            Some(current) if Some(current) == published_sha256 => {
                 std::fs::remove_file(path).map_err(ExportTransactionError::io(path))
             }
             Some(_) => Err(ExportTransactionError::changed(path)),
@@ -872,7 +916,7 @@ fn recover_export_target(
             if current_sha256.as_deref() == Some(original_sha256) {
                 return Ok(());
             }
-            if current_sha256.is_some() && current_sha256.as_deref() != Some(published_sha256) {
+            if current_sha256.is_some() && current_sha256.as_deref() != published_sha256 {
                 return Err(ExportTransactionError::changed(path));
             }
             let missing = || ExportTransactionError::BackupMissing {
@@ -972,34 +1016,36 @@ pub(crate) fn recover_export_bundle(
         .map(|name| resolve_export_generated_path(parent, name, ".ketchup-export-backup-"))
         .transpose()?;
 
-    let fully_published = export_target_sha256(primary_path)?.as_deref()
-        == Some(journal.published_primary_sha256.as_str())
-        && export_target_sha256(report_path)?.as_deref()
-            == Some(journal.published_report_sha256.as_str());
+    let published_primary = (journal.remove != Some(CreatedFile::Primary))
+        .then_some(journal.published_primary_sha256.as_str());
+    let published_report = (journal.remove != Some(CreatedFile::Report))
+        .then_some(journal.published_report_sha256.as_str());
+    let fully_published = export_target_sha256(primary_path)?.as_deref() == published_primary
+        && export_target_sha256(report_path)?.as_deref() == published_report;
     if !fully_published {
         validate_export_target_recovery(
             primary_path,
             primary_backup.as_deref(),
             journal.original_primary_sha256.as_deref(),
-            &journal.published_primary_sha256,
+            published_primary,
         )?;
         validate_export_target_recovery(
             report_path,
             report_backup.as_deref(),
             journal.original_report_sha256.as_deref(),
-            &journal.published_report_sha256,
+            published_report,
         )?;
         recover_export_target(
             primary_path,
             primary_backup.as_deref(),
             journal.original_primary_sha256.as_deref(),
-            &journal.published_primary_sha256,
+            published_primary,
         )?;
         recover_export_target(
             report_path,
             report_backup.as_deref(),
             journal.original_report_sha256.as_deref(),
-            &journal.published_report_sha256,
+            published_report,
         )?;
     }
     for (path, expected_sha256) in [
@@ -1084,6 +1130,144 @@ fn sealed_temporary(
     Ok(temporary.into_temp_path())
 }
 
+/// Only the last successful AI overwrite is reversible. Keep private, randomly
+/// named .bak files for the window's lifetime, not user-controlled sibling names.
+pub(crate) struct PreviousExport {
+    folder: PathBuf,
+    files: [PreviousFile; 2],
+}
+
+struct PreviousFile {
+    path: PathBuf,
+    published: String,
+    original: Option<(tempfile::TempPath, String)>,
+}
+
+fn verify_file(path: &Path, hash: &str) -> Result<(), ExportTransactionError> {
+    if !path.symlink_metadata().is_ok_and(|m| m.is_file())
+        || export_target_sha256(path)?.as_deref() != Some(hash)
+    {
+        return Err(ExportTransactionError::changed(path));
+    }
+    Ok(())
+}
+
+fn verified_copy(
+    path: &Path,
+    hash: &str,
+    mut copy: tempfile::NamedTempFile,
+) -> Result<tempfile::TempPath, ExportTransactionError> {
+    let mut source = std::fs::File::open(path).map_err(ExportTransactionError::io(path))?;
+    std::io::copy(&mut source, &mut copy)
+        .and_then(|_| copy.as_file().sync_all())
+        .map_err(ExportTransactionError::io(copy.path()))?;
+    verify_file(copy.path(), hash)?;
+    Ok(copy.into_temp_path())
+}
+
+impl PreviousFile {
+    fn capture(
+        path: &Path,
+        before: Option<&str>,
+        published: &str,
+    ) -> Result<Self, ExportTransactionError> {
+        let original = if let Some(hash) = before {
+            verify_file(path, hash)?;
+            let copy = tempfile::Builder::new()
+                .prefix("ketchup-previous-")
+                .suffix(".bak")
+                .tempfile()
+                .map_err(ExportTransactionError::io(path))?;
+            Some((verified_copy(path, hash, copy)?, hash.to_owned()))
+        } else {
+            None
+        };
+        Ok(Self {
+            path: path.to_owned(),
+            published: published.to_owned(),
+            original,
+        })
+    }
+
+    fn stage(&self, prefix: &str) -> Result<StagedFile, ExportTransactionError> {
+        let parent = export_parent(&self.path);
+        let Some((backup, hash)) = &self.original else {
+            return Ok(StagedFile {
+                temporary: empty_export_temp_path(&self.path, prefix)?,
+                hash: None,
+            });
+        };
+        let copy = tempfile::Builder::new()
+            .prefix(prefix)
+            .tempfile_in(parent)
+            .map_err(ExportTransactionError::io(parent))?;
+        Ok(StagedFile {
+            temporary: verified_copy(backup, hash, copy)?,
+            hash: Some(hash.clone()),
+        })
+    }
+}
+
+impl PreviousExport {
+    pub(crate) fn primary(&self) -> &Path {
+        &self.files[0].path
+    }
+    pub(crate) fn companion(&self) -> &Path {
+        &self.files[1].path
+    }
+
+    #[cfg(test)]
+    pub(crate) fn backups(&self) -> Vec<PathBuf> {
+        self.files
+            .iter()
+            .filter_map(|file| file.original.as_ref().map(|(path, _)| path.to_path_buf()))
+            .collect()
+    }
+
+    pub(crate) fn restore(&self) -> Result<(), ExportTransactionError> {
+        let [primary, report] = &self.files;
+        let folder = export_parent(&primary.path);
+        let journal = export_bundle_journal_path(&primary.path)?;
+        // Preflight is read-only. In particular, do not run crash recovery on a
+        // pending journal or stage either file until all four hashes match.
+        if folder
+            .canonicalize()
+            .map_err(ExportTransactionError::io(folder))?
+            != self.folder
+            || !matches!(journal.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Err(ExportTransactionError::changed(&primary.path));
+        }
+        for file in &self.files {
+            verify_file(&file.path, &file.published)?;
+            if let Some((backup, hash)) = &file.original {
+                verify_file(backup, hash)?;
+            }
+        }
+        let expected = ExportBundlePrecondition {
+            primary_sha256: Some(primary.published.clone()),
+            report_sha256: Some(report.published.clone()),
+            client: None,
+        };
+        let first = primary.stage(".ketchup-export-primary-")?;
+        let second = report.stage(".ketchup-export-report-")?;
+        publish_pair(&primary.path, first, &report.path, second, &expected)?;
+        for file in &self.files {
+            if export_target_sha256(&file.path)?.as_ref()
+                != file.original.as_ref().map(|(_, hash)| hash)
+            {
+                return Err(ExportTransactionError::changed(&file.path));
+            }
+        }
+        Ok(())
+    }
+}
+
+struct StagedFile {
+    temporary: tempfile::TempPath,
+    hash: Option<String>,
+}
+
 pub(crate) fn write_export_bundle(
     primary_path: &Path,
     primary: &[u8],
@@ -1103,8 +1287,38 @@ pub(crate) fn write_export_bundle(
         }
     }
     recover_export_bundle(primary_path, report_path)?;
-    let primary_temporary = sealed_temporary(primary_parent, ".ketchup-export-primary-", primary)?;
-    let report_temporary = sealed_temporary(primary_parent, ".ketchup-export-report-", report)?;
+    let stage = |prefix: &str, bytes: &[u8]| -> Result<StagedFile, ExportTransactionError> {
+        Ok(StagedFile {
+            temporary: sealed_temporary(primary_parent, prefix, bytes)?,
+            hash: Some(ketchup_model::graph::sha256_hex(bytes)),
+        })
+    };
+    publish_pair(
+        primary_path,
+        stage(".ketchup-export-primary-", primary)?,
+        report_path,
+        stage(".ketchup-export-report-", report)?,
+        precondition,
+    )
+}
+
+fn publish_pair(
+    primary_path: &Path,
+    primary: StagedFile,
+    report_path: &Path,
+    report: StagedFile,
+    precondition: &ExportBundlePrecondition,
+) -> Result<(), ExportTransactionError> {
+    let primary_parent = export_parent(primary_path);
+    let remove = if primary.hash.is_none() {
+        Some(CreatedFile::Primary)
+    } else if report.hash.is_none() {
+        Some(CreatedFile::Report)
+    } else {
+        None
+    };
+    let primary_temporary = primary.temporary;
+    let report_temporary = report.temporary;
     let primary_backup = precondition
         .primary_sha256
         .as_ref()
@@ -1131,8 +1345,37 @@ pub(crate) fn write_export_bundle(
             .transpose()?,
         original_primary_sha256: precondition.primary_sha256.clone(),
         original_report_sha256: precondition.report_sha256.clone(),
-        published_primary_sha256: ketchup_model::graph::sha256_hex(primary),
-        published_report_sha256: ketchup_model::graph::sha256_hex(report),
+        published_primary_sha256: primary
+            .hash
+            .unwrap_or_else(|| ketchup_model::graph::sha256_hex(&[])),
+        published_report_sha256: report
+            .hash
+            .unwrap_or_else(|| ketchup_model::graph::sha256_hex(&[])),
+        remove,
+    };
+    let undo = if let Some((log, request)) = &precondition.client
+        && (precondition.primary_sha256.is_some() || precondition.report_sha256.is_some())
+    {
+        let pair = PreviousExport {
+            folder: primary_parent
+                .canonicalize()
+                .map_err(ExportTransactionError::io(primary_parent))?,
+            files: [
+                PreviousFile::capture(
+                    primary_path,
+                    precondition.primary_sha256.as_deref(),
+                    &journal.published_primary_sha256,
+                )?,
+                PreviousFile::capture(
+                    report_path,
+                    precondition.report_sha256.as_deref(),
+                    &journal.published_report_sha256,
+                )?,
+            ],
+        };
+        Some((log, request, pair))
+    } else {
+        None
     };
     persist_export_journal(primary_path, &journal)?;
 
@@ -1147,9 +1390,13 @@ pub(crate) fn write_export_bundle(
             precondition.report_sha256.as_deref(),
             report_backup.as_deref(),
         )?;
-        persist_export_temporary(primary_temporary, primary_path)?;
-        sync_export_parent(primary_parent)?;
-        persist_export_temporary(report_temporary, report_path)?;
+        if remove != Some(CreatedFile::Primary) {
+            persist_export_temporary(primary_temporary, primary_path)?;
+            sync_export_parent(primary_parent)?;
+        }
+        if remove != Some(CreatedFile::Report) {
+            persist_export_temporary(report_temporary, report_path)?;
+        }
         sync_export_parent(primary_parent)
     })();
     if let Err(error) = publish {
@@ -1158,7 +1405,11 @@ pub(crate) fn write_export_bundle(
             Err(recovery) => ExportTransactionError::unrecovered(error, recovery),
         });
     }
-    recover_export_bundle(primary_path, report_path)
+    recover_export_bundle(primary_path, report_path)?;
+    if let Some((log, request, pair)) = undo {
+        log.remember_pair(request, pair);
+    }
+    Ok(())
 }
 
 fn exact_mesh_export_evidence(bundle: &ExactMeshExport) -> Vec<u8> {
@@ -1463,7 +1714,7 @@ mod tests {
             &target,
             Some(&backup_path),
             Some(&original_sha256),
-            &ketchup_model::graph::sha256_hex(b"intended export"),
+            Some(&ketchup_model::graph::sha256_hex(b"intended export")),
         )
         .unwrap_err();
 
@@ -1492,7 +1743,7 @@ mod tests {
             &target,
             Some(&backup_path),
             Some(&original_sha256),
-            &published_sha256,
+            Some(&published_sha256),
         )
         .unwrap();
 
@@ -1547,6 +1798,125 @@ mod tests {
             original_report_sha256: Some(ketchup_model::graph::sha256_hex(original_report)),
             published_primary_sha256: ketchup_model::graph::sha256_hex(published_primary),
             published_report_sha256: ketchup_model::graph::sha256_hex(published_report),
+            remove: None,
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum RestoreStop {
+        Journal,
+        PrimaryBackedUp,
+        BothBackedUp,
+        Published,
+    }
+
+    fn interrupt_ai_restore(dir: &Path, remove: CreatedFile, stop: RestoreStop) -> [PathBuf; 2] {
+        let paths = [dir.join("model.dxf"), dir.join("model.dxf.loss.txt")];
+        let [primary, report] = &paths;
+        let ai = (b"AI drawing", b"AI report");
+        std::fs::write(primary, ai.0).unwrap();
+        std::fs::write(report, ai.1).unwrap();
+        // The missing pre-export file has an empty digest placeholder but no staged file.
+        let (drawing, loss): (&[u8], &[u8]) = match remove {
+            CreatedFile::Primary => (b"", b"old report"),
+            CreatedFile::Report => (b"old drawing", b""),
+        };
+        let mut journal = staged_export_restart_journal(primary, report, ai.0, ai.1, drawing, loss);
+        journal.remove = Some(remove);
+        let (temporary, target, bytes) = match remove {
+            CreatedFile::Primary => (&journal.report_temporary_name, report, loss),
+            CreatedFile::Report => (&journal.primary_temporary_name, primary, drawing),
+        };
+        let staged = dir.join(temporary);
+        std::fs::write(&staged, bytes).unwrap();
+        persist_export_journal(primary, &journal).unwrap();
+        if stop == RestoreStop::Journal {
+            return paths;
+        }
+        std::fs::rename(primary, dir.join(journal.primary_backup_name.unwrap())).unwrap();
+        if stop == RestoreStop::PrimaryBackedUp {
+            return paths;
+        }
+        std::fs::rename(report, dir.join(journal.report_backup_name.unwrap())).unwrap();
+        if stop == RestoreStop::Published {
+            std::fs::rename(staged, target).unwrap();
+        }
+        paths
+    }
+
+    #[test]
+    fn export_bundle_restart_replays_one_file_ai_restore_only_once() {
+        for remove in [CreatedFile::Primary, CreatedFile::Report] {
+            for stop in [
+                RestoreStop::Journal,
+                RestoreStop::PrimaryBackedUp,
+                RestoreStop::BothBackedUp,
+                RestoreStop::Published,
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                let [primary, report] = interrupt_ai_restore(dir.path(), remove, stop);
+                for _ in 0..2 {
+                    recover_export_bundle(&primary, &report).unwrap();
+                    let count = std::fs::read_dir(dir.path()).unwrap().count();
+                    if stop != RestoreStop::Published {
+                        assert_eq!(std::fs::read(&primary).unwrap(), b"AI drawing");
+                        assert_eq!(std::fs::read(&report).unwrap(), b"AI report");
+                        assert_eq!(count, 2);
+                    } else {
+                        match remove {
+                            CreatedFile::Primary => {
+                                assert!(!primary.try_exists().unwrap());
+                                assert_eq!(std::fs::read(&report).unwrap(), b"old report");
+                            }
+                            CreatedFile::Report => {
+                                assert_eq!(std::fs::read(&primary).unwrap(), b"old drawing");
+                                assert!(!report.try_exists().unwrap());
+                            }
+                        }
+                        assert_eq!(count, 1);
+                    }
+                }
+                eprintln!("remove={remove:?} stop={stop:?}: exact contents and names twice");
+            }
+        }
+    }
+
+    #[test]
+    fn export_bundle_restart_refuses_later_edits_to_either_ai_restore_target() {
+        for remove in [CreatedFile::Primary, CreatedFile::Report] {
+            for stop in [RestoreStop::BothBackedUp, RestoreStop::Published] {
+                for edited in [CreatedFile::Primary, CreatedFile::Report] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let [primary, report] = interrupt_ai_restore(dir.path(), remove, stop);
+                    let changed = match edited {
+                        CreatedFile::Primary => &primary,
+                        CreatedFile::Report => &report,
+                    };
+                    std::fs::write(changed, b"later user edit").unwrap();
+                    let snapshot = || {
+                        std::fs::read_dir(dir.path())
+                            .unwrap()
+                            .map(|entry| {
+                                let path = entry.unwrap().path();
+                                let bytes = std::fs::read(&path).unwrap();
+                                (path, bytes)
+                            })
+                            .collect::<std::collections::BTreeMap<_, _>>()
+                    };
+                    let before = snapshot();
+                    for _ in 0..2 {
+                        let error = recover_export_bundle(&primary, &report).unwrap_err();
+                        assert!(matches!(
+                            error,
+                            ExportTransactionError::TargetChanged { path } if &path == changed
+                        ));
+                        assert_eq!(snapshot(), before);
+                    }
+                    eprintln!(
+                        "remove={remove:?} stop={stop:?} edit={edited:?}: refused twice, unchanged"
+                    );
+                }
+            }
         }
     }
 

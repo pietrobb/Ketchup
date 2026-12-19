@@ -57,6 +57,7 @@ fn new_keeps_every_setting_of_the_window() {
     app.window.background_brightness = [10, -20, 30, -40];
     app.window.ortho = true;
     app.window.lineweights = false;
+    app.window.thin_black_edges = true;
     app.window.dimension.scale = 100.0;
     app.window.decimal = DecimalSeparator::Comma;
     app.window.remember_language = true;
@@ -95,6 +96,7 @@ fn new_keeps_every_setting_of_the_window() {
         background_brightness,
         ortho,
         lineweights,
+        thin_black_edges,
         dimension,
         decimal,
         remember_language,
@@ -125,6 +127,7 @@ fn new_keeps_every_setting_of_the_window() {
     assert_eq!(*background_brightness, [10, -20, 30, -40]);
     assert!(*ortho);
     assert!(!*lineweights);
+    assert!(*thin_black_edges);
     assert_eq!(
         dimension.scale, 100.0,
         "File > New keeps the dimension style"

@@ -11,15 +11,16 @@
 //! never guessed.
 
 mod anchorage;
+mod beam;
 mod brace;
 
 use crate::contact::ContactFaces;
-use crate::continuous_span::{self, Piece};
 use crate::load_path::{joint_points, on_floor};
 use crate::model::{Joint, JointFastening, Part, ProgramModel, ProgramPartBody};
 use crate::near_pairs::near_pairs;
 use crate::validate::{Issue, Severity};
 use anchorage::{Anchorage, Footing, across_beyond, beyond_side, reaches_beyond, weaker};
+use beam::{LastBearing, support_shares};
 pub use brace::{Brace, BraceAnchorage};
 use ketchup_geometry::linalg::{self, cross, dot, length, sub};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
@@ -27,7 +28,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 
-pub const LOAD_KINDS: [&str; 4] = ["permanent", "imposed", "roof", "snow"];
+pub(crate) const MAINTENANCE_LOAD: &str = "roof";
+pub const LOAD_KINDS: [&str; 4] = ["permanent", "imposed", MAINTENANCE_LOAD, "snow"];
 const GRAVITY: f64 = 9.81;
 /// not a tolerance: unit conversion, mm³ to m³.
 const M3_PER_MM3: f64 = 1e-9;
@@ -71,8 +73,11 @@ pub struct AreaLoad {
 /// A load spread evenly over `from_mm..to_mm` along a member (equal ends: a point load).
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Patch {
+    #[serde(serialize_with = "serialize_rounded_mm")]
     pub from_mm: f64,
+    #[serde(serialize_with = "serialize_rounded_mm")]
     pub to_mm: f64,
+    #[serde(serialize_with = "serialize_rounded_loads")]
     pub loads_n: Loads,
     /// "own weight", an area load's name, or the part it carries.
     pub source: String,
@@ -85,28 +90,36 @@ pub struct Patch {
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Reaction {
     pub part: String,
+    #[serde(serialize_with = "serialize_rounded_mm")]
     pub at_mm: f64,
     /// Length of the bearing along the member.
+    #[serde(serialize_with = "serialize_rounded_mm")]
     pub length_mm: f64,
     /// Area of the faces it bears on (0 through a joint).
+    #[serde(serialize_with = "serialize_rounded_mm")]
     pub contact_mm2: f64,
+    #[serde(serialize_with = "serialize_rounded_loads")]
     pub loads_n: Loads,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub joint: Option<String>,
-    /// The member only rests here and lifts off under its loads (static
-    /// equilibrium, EN 1990 EQU): this support carries nothing.
+    /// No contact under the full characteristic loads: this support carries nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub lifted_off: bool,
+    /// Downward force lacking at loss of contact in the adverse EQU pattern (N).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equ_uplift_n: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct MemberLoad {
     pub part: String,
+    #[serde(serialize_with = "serialize_rounded_mm")]
     pub length_mm: f64,
     /// Unit direction of the member's load axis ([`Part::load_axis`]: the
     /// one its `length_axis` names, else its longest); positions run along it from one end.
     pub axis: [f64; 3],
-    /// Everything on the member, by kind.
+    /// Full totals for load combinations and column checks; report tenths of a newton.
+    #[serde(serialize_with = "serialize_rounded_loads")]
     pub loads_n: Loads,
     pub patches: Vec<Patch>,
     pub reactions: Vec<Reaction>,
@@ -120,11 +133,27 @@ pub struct MemberLoad {
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct JointLoad {
+    /// Keep full reactions for the capacity check; only report tenths of a newton.
+    #[serde(serialize_with = "serialize_rounded_loads")]
     pub loads_n: Loads,
     pub missing: Vec<String>,
     /// The pull it takes holding a member down, when it does.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_tension"
+    )]
     pub tension: Option<Tension>,
+}
+
+fn serialize_tension<S: serde::Serializer>(
+    pull: &Option<Tension>,
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    if s.is_human_readable() {
+        pull.as_ref().map(Tension::rounded).serialize(s)
+    } else {
+        pull.serialize(s)
+    }
 }
 
 /// The pull a joint takes holding a member down against lifting, in newtons
@@ -142,9 +171,17 @@ pub struct Tension {
 }
 
 impl Tension {
+    pub(crate) fn rounded(&self) -> Self {
+        Self {
+            design_n: round(self.design_n),
+            characteristic_n: round(self.characteristic_n),
+            lifted_by: self.lifted_by.clone(),
+        }
+    }
+
     fn add(&mut self, other: &Tension) {
-        self.design_n = round(self.design_n + other.design_n);
-        self.characteristic_n = round(self.characteristic_n + other.characteristic_n);
+        self.design_n += other.design_n;
+        self.characteristic_n += other.characteristic_n;
         for kind in &other.lifted_by {
             if !self.lifted_by.contains(kind) {
                 self.lifted_by.push(kind.clone());
@@ -730,227 +767,6 @@ fn bearing_runs(support: Support, frame: &Frame) -> Vec<Support> {
         .collect()
 }
 
-/// A beam's loads shared among its supports, which bear on `ranges` along it
-/// (same order), continuous over the inner ones. A support `held` by a joint
-/// may pull the member down (a negative share); any other lets go of it.
-/// `across_gravity`: the horizontal part of the member's unit axis (0 for a
-/// post, which its loads press along rather than turn).
-fn beam_shares(
-    patches: &[Patch],
-    ranges: &[(f64, f64)],
-    held: &[bool],
-    across_gravity: f64,
-) -> Shares {
-    let mut order: Vec<usize> = (0..ranges.len()).collect();
-    order.sort_by(|a, b| ranges[*a].0.total_cmp(&ranges[*b].0));
-    // Bearings that touch (a doubled stud) are one support and share what
-    // reaches it equally.
-    let mut clusters: Vec<((f64, f64), Vec<usize>)> = Vec::new();
-    for index in order {
-        let (lo, hi) = ranges[index];
-        match clusters.last_mut() {
-            Some((range, members)) if lo <= range.1 + 1.0 => {
-                range.1 = range.1.max(hi);
-                members.push(index);
-            }
-            _ => clusters.push(((lo, hi), vec![index])),
-        }
-    }
-    let bearings: Vec<(f64, f64)> = clusters.iter().map(|(range, _)| *range).collect();
-    let clusters: Vec<(f64, Vec<usize>)> = clusters
-        .into_iter()
-        .map(|((lo, hi), members)| (f64::midpoint(lo, hi), members))
-        .collect();
-    let kinds: BTreeSet<&String> = patches
-        .iter()
-        .flat_map(|patch| patch.loads_n.keys())
-        .collect();
-    let pieces: Vec<(&String, Vec<Piece>)> = kinds
-        .into_iter()
-        .map(|kind| {
-            let pieces = patches
-                .iter()
-                .filter_map(|patch| {
-                    let force = patch.loads_n.get(kind).copied().unwrap_or(0.0);
-                    (force != 0.0).then_some((
-                        patch.from_mm.min(patch.to_mm),
-                        patch.from_mm.max(patch.to_mm),
-                        force,
-                    ))
-                })
-                .collect();
-            (kind, pieces)
-        })
-        .collect();
-    // Reactions on the supports still in contact, by cluster.
-    let solve = |active: &[usize]| -> Vec<Loads> {
-        let at: Vec<f64> = active.iter().map(|c| clusters[*c].0).collect();
-        let mut out = vec![Loads::new(); active.len()];
-        for (kind, pieces) in pieces.iter().filter(|(_, pieces)| !pieces.is_empty()) {
-            let solution = continuous_span::solve(&at, &[], pieces);
-            for (k, reaction) in solution.reactions.into_iter().enumerate() {
-                out[k].insert((*kind).clone(), reaction);
-            }
-        }
-        out
-    };
-    // The design value of each reaction for static equilibrium (the member as
-    // a rigid body): every kind apart on the overhang beyond the first bearing
-    // still in contact, between the outer bearings and beyond the last.
-    // Negative: the support has to pull the member down, by `Tension`.
-    let equilibrium = |active: &[usize]| -> Vec<Tension> {
-        let at: Vec<f64> = active.iter().map(|c| clusters[*c].0).collect();
-        let (Some(first), Some(last)) = (active.first(), active.last()) else {
-            return Vec::new();
-        };
-        let outer = [bearings[*first].0, bearings[*last].1];
-        let mut holding = vec![
-            Tension {
-                design_n: 0.0,
-                characteristic_n: 0.0,
-                lifted_by: Vec::new(),
-            };
-            active.len()
-        ];
-        for (kind, pieces) in &pieces {
-            for stretch in continuous_span::by_stretch(&outer, pieces) {
-                if stretch.is_empty() {
-                    continue;
-                }
-                let solution = continuous_span::solve(&at, &[], &stretch);
-                for (k, reaction) in solution.reactions.into_iter().enumerate() {
-                    let held = &mut holding[k];
-                    held.design_n += holding_down(kind, reaction);
-                    if kind.as_str() == "permanent" || reaction < 0.0 {
-                        held.characteristic_n += reaction;
-                    }
-                    if reaction < 0.0 && !held.lifted_by.contains(*kind) {
-                        held.lifted_by.push((*kind).clone());
-                    }
-                }
-            }
-        }
-        holding
-    };
-    // A support that would have to pull the member down and holds it by no
-    // joint lets go; the rest take its share. The worst one first.
-    let held_cluster = |c: usize| clusters[c].1.iter().any(|member| held[*member]);
-    let mut active: Vec<usize> = (0..clusters.len()).collect();
-    while active.len() > 1 {
-        let holding = equilibrium(&active);
-        let worst = (0..active.len())
-            .filter(|k| !held_cluster(active[*k]))
-            .map(|k| (k, holding[k].design_n))
-            .filter(|(_, value)| *value < 0.0)
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        let Some((k, _)) = worst else {
-            break;
-        };
-        active.remove(k);
-    }
-    let reactions = solve(&active);
-    let holding = if active.len() > 1 {
-        equilibrium(&active)
-    } else {
-        Vec::new()
-    };
-    let mut shares = vec![Loads::new(); ranges.len()];
-    let mut lifted = vec![true; ranges.len()];
-    let mut tension = vec![None; ranges.len()];
-    for (k, cluster) in active.iter().enumerate() {
-        let members = &clusters[*cluster].1;
-        let part = 1.0 / members.len() as f64;
-        for member in members {
-            add(&mut shares[*member], &reactions[k], part);
-            lifted[*member] = false;
-            tension[*member] = holding
-                .get(k)
-                .filter(|held| held.design_n < 0.0)
-                .map(|held| Tension {
-                    design_n: round(-held.design_n * part),
-                    characteristic_n: round((-held.characteristic_n * part).max(0.0)),
-                    lifted_by: {
-                        let mut kinds = held.lifted_by.clone();
-                        kinds.sort();
-                        kinds
-                    },
-                });
-        }
-    }
-    // Lifting off down to one support of several, the member tips over it. On
-    // one support only it tips over an edge of the bearing when its loads
-    // beyond that edge outweigh the rest for static equilibrium: every kind
-    // apart on the stretches before, on and after the bearing, as above (PG-41).
-    // No joint takes a moment (a hanger or screws do not clamp it).
-    let tips = match active.as_slice() {
-        [_] if clusters.len() > 1 => true,
-        [only] => {
-            let (lo, hi) = bearings[*only];
-            let force: f64 = pieces
-                .iter()
-                .flat_map(|(_, pieces)| pieces)
-                .map(|(_, _, value)| value.abs())
-                .sum();
-            // The moment holding the member on the bearing about one edge,
-            // `lever` the arm of a load towards the bearing (negative beyond it).
-            let holding = |lever: &dyn Fn(f64) -> f64| -> f64 {
-                pieces
-                    .iter()
-                    .flat_map(|(kind, pieces)| {
-                        continuous_span::by_stretch(&[lo, hi], pieces)
-                            .into_iter()
-                            .map(move |stretch| {
-                                let moment = stretch
-                                    .iter()
-                                    .map(|(from, to, value)| {
-                                        value * lever(f64::midpoint(*from, *to))
-                                    })
-                                    .sum::<f64>();
-                                holding_down(kind, moment)
-                            })
-                    })
-                    .sum()
-            };
-            let over_lo = holding(&|at| at - lo);
-            let over_hi = holding(&|at| hi - at);
-            force > 0.0 && over_lo.min(over_hi) * across_gravity < -force
-        }
-        _ => false,
-    };
-    Shares {
-        loads: shares,
-        lifted,
-        tension,
-        tips,
-    }
-}
-
-/// What a beam passes to each of its supports.
-struct Shares {
-    loads: Vec<Loads>,
-    /// The pull a support held by a joint takes holding the member down.
-    tension: Vec<Option<Tension>>,
-    /// The member lifts off this support (it carries nothing).
-    lifted: Vec<bool>,
-    /// It lifted off all but one of its supports and tips over that one.
-    tips: bool,
-}
-
-/// The design value for static equilibrium (EN 1990 table A1.2(A)) of the
-/// reaction one stretch of one load kind gives: permanent 0.9 holding down and
-/// 1.1 lifting, a variable load only lifting, by 1.5. The favourable and the
-/// unfavourable stretches of an action count apart (6.4.3.1(4)), so a load on
-/// the span does not hide the uplift of the same load on an overhang.
-/// Negative: the member lifts off.
-fn holding_down(kind: &str, reaction: f64) -> f64 {
-    match (kind, reaction >= 0.0) {
-        ("permanent", true) => 0.9 * reaction,
-        ("permanent", false) => 1.1 * reaction,
-        (_, true) => 0.0,
-        (_, false) => 1.5 * reaction,
-    }
-}
-
 /// Where loads land on a supporter: (loads, range along it or None for its whole bearing).
 type Pieces = Vec<(Loads, Option<(f64, f64)>)>;
 
@@ -1070,11 +886,27 @@ fn sheet_shares(part: &Part, patches: &[Patch], list: &[Support], frames: &[Fram
     out
 }
 
-fn round(value: f64) -> f64 {
+pub(crate) fn round(value: f64) -> f64 {
     (value * 10.0).round() / 10.0 + 0.0
 }
 
-fn rounded(loads: &Loads) -> Loads {
+fn serialize_rounded_mm<S: serde::Serializer>(mm: &f64, s: S) -> Result<S::Ok, S::Error> {
+    if s.is_human_readable() {
+        s.serialize_f64(round(*mm))
+    } else {
+        mm.serialize(s)
+    }
+}
+
+fn serialize_rounded_loads<S: serde::Serializer>(loads: &Loads, s: S) -> Result<S::Ok, S::Error> {
+    if s.is_human_readable() {
+        rounded(loads).serialize(s)
+    } else {
+        loads.serialize(s)
+    }
+}
+
+pub(crate) fn rounded(loads: &Loads) -> Loads {
     loads
         .iter()
         .map(|(kind, value)| (kind.clone(), round(*value)))
@@ -1158,13 +990,12 @@ struct OwnLoads {
     unread: BTreeMap<String, String>,
 }
 
-/// Why a member over `list` tips: over the supports it lifts off (`lifted`),
-/// or over its one support when it lifts off none.
-fn tipping(list: &[Support], lifted: &[bool], parts: &[Part]) -> String {
+/// Why the EQU pattern tips a member off its supports or over its one support.
+fn tipping(list: &[Support], uplift: &[Option<f64>], parts: &[Part]) -> String {
     let names: Vec<&str> = list
         .iter()
-        .zip(lifted)
-        .filter(|(_, lifted)| **lifted)
+        .zip(uplift)
+        .filter(|(_, force)| force.is_some())
         .map(|(support, _)| parts[support.supporter].name.as_str())
         .collect();
     if names.is_empty() {
@@ -1227,7 +1058,7 @@ fn nearly_met(item: usize, parts: &[Part], member: &[bool]) -> Vec<(usize, f64)>
         .collect()
 }
 
-/// What a member carries in all, its patches and reactions rounded for the report.
+/// Keep the length and patch limits exact: distinct lever arms can round to the same tenth.
 fn member_load(
     part: &Part,
     frame: &Frame,
@@ -1270,15 +1101,15 @@ fn member_load(
     }
     MemberLoad {
         part: part.name.clone(),
-        length_mm: round(frame.length),
+        length_mm: frame.length,
         axis: frame.axis.map(|v| (v * 1e6).round() / 1e6 + 0.0),
-        loads_n: rounded(&total),
+        loads_n: total,
         patches: patches
             .iter()
             .map(|patch| Patch {
-                from_mm: round(patch.from_mm),
-                to_mm: round(patch.to_mm),
-                loads_n: rounded(&patch.loads_n),
+                from_mm: patch.from_mm,
+                to_mm: patch.to_mm,
+                loads_n: patch.loads_n.clone(),
                 source: patch.source.clone(),
                 footprint: Vec::new(),
             })
@@ -2730,8 +2561,10 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
         }
         // What each support takes, in pieces with where they act on the supporter
         // (None: along the whole bearing).
-        let mut lifted = vec![false; list.len()];
+        let mut lifted = Vec::new();
+        let mut equ_uplift = Vec::new();
         let mut tension = vec![None; list.len()];
+        let mut estimated_groups = Vec::new();
         let pieces: Vec<Pieces> = if member[item] {
             let ranges: Vec<(f64, f64)> = list
                 .iter()
@@ -2745,11 +2578,29 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                 })
                 .collect();
             let axis = frames[item].axis;
-            let shares = beam_shares(&patches[item], &ranges, &held, axis[0].hypot(axis[1]));
-            if shares.tips {
-                missing[item].insert(tipping(list, &shares.lifted, parts));
+            let shares =
+                support_shares(&patches[item], &ranges, list, &held, axis[0].hypot(axis[1]));
+            estimated_groups = shares.estimated_groups;
+            if let Some(issue) = shares.last_bearing {
+                let reason = match issue {
+                    LastBearing::Tips => tipping(list, &shares.equ_uplift, parts),
+                    LastBearing::UnverifiedPressure => {
+                        let on: Vec<_> = list
+                            .iter()
+                            .zip(&shares.equ_uplift)
+                            .filter(|(_, uplift)| uplift.is_none())
+                            .map(|(support, _)| parts[support.supporter].name.as_str())
+                            .collect();
+                        format!(
+                            "EQU: reaction position and contact pressure not verified on {}",
+                            on.join(", ")
+                        )
+                    }
+                };
+                missing[item].insert(reason);
             }
             lifted = shares.lifted;
+            equ_uplift = shares.equ_uplift;
             tension = shares.tension;
             shares
                 .loads
@@ -2760,8 +2611,25 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
             sheet_shares(&parts[item], &patches[item], list, &frames)
         };
         let carried = missing[item].clone();
-        for (((support, pieces), lifted_off), tension) in
-            list.iter().zip(pieces).zip(lifted).zip(tension)
+        // Only this group's shares are estimated, not the other span reactions.
+        let mut joint_estimates = BTreeMap::new();
+        for (group, basis, is_pull) in estimated_groups {
+            let names: Vec<_> = group
+                .iter()
+                .map(|&i| parts[list[i].supporter].name.as_str())
+                .collect();
+            let reason = format!(
+                "{basis}; individual contact reactions not verified on {}",
+                names.join(", ")
+            );
+            for i in group {
+                joint_estimates.insert((i, is_pull), reason.clone());
+                missing[list[i].supporter].insert(reason.clone());
+            }
+            missing[item].insert(reason);
+        }
+        for (index, ((support, pieces), tension)) in
+            list.iter().zip(pieces).zip(tension).enumerate()
         {
             let target = support.supporter;
             let (from_mm, to_mm) = frames[target].range(&support.points);
@@ -2773,24 +2641,30 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                 let (lo, hi) = frames[item].range(&support.points);
                 reactions[item].push(Reaction {
                     part: parts[target].name.clone(),
-                    at_mm: round((lo + hi) / 2.0),
-                    length_mm: round(hi - lo),
-                    contact_mm2: round(support.area),
-                    loads_n: rounded(&share),
+                    at_mm: (lo + hi) / 2.0,
+                    length_mm: hi - lo,
+                    contact_mm2: support.area,
+                    loads_n: share.clone(),
                     joint: support.joint.clone(),
-                    lifted_off,
+                    lifted_off: lifted[index],
+                    equ_uplift_n: equ_uplift[index],
                 });
             }
-            let entry = |joints: &mut BTreeMap<String, JointLoad>, joint: &str| {
-                joints.entry(joint.to_owned()).or_insert_with(|| JointLoad {
+            let entry = |joints: &mut BTreeMap<String, JointLoad>, joint: &str, is_pull: bool| {
+                let load = joints.entry(joint.to_owned()).or_insert_with(|| JointLoad {
                     loads_n: Loads::new(),
                     missing: carried.iter().cloned().collect(),
                     tension: None,
                 });
+                if let Some(reason) = joint_estimates.get(&(index, is_pull))
+                    && !load.missing.contains(reason)
+                {
+                    load.missing.push(reason.clone());
+                }
             };
             if let Some(joint) = &support.joint {
-                entry(&mut report.joints, joint);
-                report.joints.get_mut(joint).expect("just added").loads_n = rounded(&share);
+                entry(&mut report.joints, joint, false);
+                report.joints.get_mut(joint).expect("just added").loads_n = share;
             }
             if let Some(tension) = tension {
                 // The pull goes through the joint at this support, or else
@@ -2808,7 +2682,7 @@ pub(crate) fn loads_with<'a>(model: &'a ProgramModel, faces: &mut ContactFaces<'
                         .collect(),
                 };
                 for joint in holders {
-                    entry(&mut report.joints, joint);
+                    entry(&mut report.joints, joint, true);
                     let load = report.joints.get_mut(joint).expect("just added");
                     match &mut load.tension {
                         Some(sum) => sum.add(&tension),
@@ -2950,6 +2824,24 @@ fn not_verified_on_unknown_kinds(
             load.missing.push(reason);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn balcony_pull_sums_before_rounding() {
+    let part = Tension {
+        design_n: 264.655,
+        characteristic_n: 94.828,
+        lifted_by: vec!["imposed".into()],
+    };
+    let mut total = part.clone();
+    total.add(&part);
+    total.add(&part);
+    assert!((total.design_n - 793.965).abs() < 1e-12, "{total:?}");
+    assert!(
+        (total.characteristic_n - 284.484).abs() < 1e-12,
+        "{total:?}"
+    );
 }
 
 #[cfg(test)]
