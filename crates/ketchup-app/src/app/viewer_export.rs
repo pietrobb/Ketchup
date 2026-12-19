@@ -19,10 +19,8 @@ impl KetchupApp {
         let result = (|| -> Result<Written, ExportError> {
             let input = self.viewer_file_input(path)?;
             let prepared = super::viewer_export_activity::PreparedExport::prepare(path, input)?;
-            let precondition = ExportBundlePrecondition::capture(
-                path,
-                &path.with_extension("ketchup-view.loss.txt"),
-            )?;
+            let precondition =
+                self.export_precondition(path, &path.with_extension("ketchup-view.loss.txt"))?;
             prepared.authorize(self, path, &precondition)?;
             prepared.write(path, &precondition)
         })();

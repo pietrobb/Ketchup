@@ -77,6 +77,17 @@ impl KetchupApp {
             for (command, key) in MANUFACTURING {
                 self.menu_command_as(ui, command, key);
             }
+            let jaf = self.catalog.text("file-jaf-zip");
+            if ui
+                .add_enabled(
+                    self.command_enabled(AppCommand::ExportHomagMpr),
+                    egui::Button::new(jaf),
+                )
+                .clicked()
+            {
+                self.export_from_menu("jaf-zip", Self::export_jaf_to);
+                ui.close();
+            }
             self.homag_router_tool_field(ui);
             ui.separator();
             self.menu_command_as(ui, AppCommand::ExportHundeggerBtlx, "file-short-btlx");

@@ -1,10 +1,6 @@
-//! How the shop lays a part turned over, in words every drawing of it shares
-//! (CENTAURY 8203: JAF Holz turned the studio table top over about its short
-//! edge, while its program and its DXF had turned it about its long edge, and
-//! nothing said which). A part is turned over about its long edge, the
-//! machine X axis: X stays and the edge at Y=0 goes to Y=width. Each setup
-//! marks the same physical edge, named by the way it faces in the model, and
-//! its corner at X=0.
+//! Setup instructions shared by the drawings and labels. The standard
+//! setup turns about X. JAF A/B keeps the physical front at Y=0 instead:
+//! X becomes length minus X, and the opposite end touches the same stop.
 //!
 //! Every program and drawing also says what X and Y are measured from: the
 //! edges of the part as modelled, its finished size with any edge banding,
@@ -61,6 +57,33 @@ pub fn shop_mm(value: f64) -> String {
 }
 
 impl ReferenceEdge {
+    /// For an aligned horizontal workpiece with the model's front along machine X.
+    #[must_use]
+    pub fn jaf(underside_up: bool) -> Self {
+        Self {
+            at_far_side: false,
+            edge: "front",
+            end: if underside_up { "right" } else { "left" },
+        }
+    }
+
+    #[must_use]
+    pub fn jaf_notes(underside_up: bool, width: f64) -> Vec<String> {
+        let end = Self::jaf(underside_up).end;
+        vec![
+            if underside_up {
+                "JAF A: underside up"
+            } else {
+                "JAF B: top up after A"
+            }
+            .to_owned(),
+            format!("front on both supports at Y=0; back Y={}", shop_mm(width)),
+            format!("front-{end} at right stop: X=0 Y=0"),
+            "X left, Y down; flip: X becomes L-X, Y stays".to_owned(),
+            "Check blank size and banding before machining".to_owned(),
+        ]
+    }
+
     /// The reference edge of a setup whose +Y runs along `far` in the model
     /// and whose −X along `start`: the long edge facing back is kept, else the
     /// one facing up, else right, the same physical edge whichever face is up.

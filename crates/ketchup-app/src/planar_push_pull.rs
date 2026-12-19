@@ -368,27 +368,6 @@ impl KetchupApp {
         registry
     }
 
-    /// `interaction_exact_registry(snapshot).get_render(definition_id)`
-    /// without building the registry: called per hovered or selected body
-    /// every frame, where rebuilding it checked every body's freshness.
-    pub(super) fn interaction_render_package(
-        &self,
-        snapshot: &Snapshot,
-        definition_id: DefinitionId,
-    ) -> Option<Arc<ExactBodyPackage>> {
-        if let Some(topology) = self.topology_results_for_snapshot(snapshot) {
-            let mut matches = topology
-                .render_values(snapshot)
-                .filter(|package| package.definition_id() == definition_id);
-            if let Some(package) = matches.next() {
-                return matches.next().is_none().then(|| Arc::clone(package));
-            }
-        }
-        self.exact_results_for_snapshot(snapshot)?
-            .get_render(snapshot, definition_id)
-            .cloned()
-    }
-
     pub(super) fn exact_hit_element(&self, hit: &ExactSurfaceHit) -> Option<ElementId> {
         if let Some(target) = hit.topological_target.as_ref() {
             let snapshot = self.document.current();

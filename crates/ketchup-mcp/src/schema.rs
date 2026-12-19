@@ -1,5 +1,6 @@
 //! What the AI client sees: server instructions and the tool list.
 use serde_json::{Value, json};
+mod action_fields;
 mod sheet_annotations;
 
 pub const INSTRUCTIONS: &str = "\
@@ -44,26 +45,40 @@ pub(crate) fn undeclared_arguments<'a>(
     arguments: &'a serde_json::Map<String, Value>,
 ) -> (Vec<&'a str>, Vec<String>) {
     static TOOLS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(tools);
-    let Some(declared) = TOOLS
+    let Some(listed) = TOOLS
         .as_array()
         .into_iter()
         .flatten()
         .find(|listed| listed["name"] == tool)
-        .and_then(|listed| listed["inputSchema"]["properties"].as_object())
     else {
         return (Vec::new(), Vec::new());
     };
+    let schema = &listed["inputSchema"];
+    let allowed = arguments.get("action").and_then(|action| {
+        let branch = schema["oneOf"]
+            .as_array()?
+            .iter()
+            .find(|branch| branch["properties"]["action"]["const"] == *action)?;
+        branch["propertyNames"]["enum"].as_array()
+    });
+    let declared: Vec<String> = schema["properties"]
+        .as_object()
+        .into_iter()
+        .flat_map(|props| props.keys())
+        .filter(|key| allowed.is_none_or(|names| names.iter().any(|name| name == key.as_str())))
+        .cloned()
+        .collect();
     let undeclared = arguments
         .keys()
+        .filter(|key| !declared.contains(key))
         .map(String::as_str)
-        .filter(|name| !declared.contains_key(*name))
         .collect();
-    (undeclared, declared.keys().cloned().collect())
+    (undeclared, declared)
 }
 
 pub fn tools() -> Value {
     let face_targets = json!({"type":"array", "minItems":2, "maxItems":2, "items":{"type":"object", "required":["entity_id","instance_path"], "additionalProperties":false, "properties":{"entity_id":{"type":"integer","minimum":1},"instance_path":{"type":"object","required":["root_occurrence_id","steps"],"properties":{"root_occurrence_id":{"type":"integer","minimum":1},"steps":{"type":"array","items":{"type":"object","required":["kind","owner_definition_id","local_id"],"additionalProperties":false,"properties":{"kind":{"type":"string","enum":["group","occurrence"]},"owner_definition_id":{"type":"integer","minimum":1},"local_id":{"type":"integer","minimum":1}}}}}}}}});
-    json!([
+    let mut list = json!([
         {
             "name": "windows",
             "description": "List the open Kečup windows (instance_id, short_name the window shows in its AI tab, document), which one this server is connected to, and the one the user clicked Connect in (chosen).",
@@ -260,6 +275,7 @@ pub fn tools() -> Value {
                     "opacity_percent": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 100}, "description": "Material name (as the bill of materials lists it) to percent opaque, e.g. {\"PVC membrane\": 35}; parts of other materials are opaque. A material no visible part is of refuses the export with export_refused."},
                 }},
                 "overwrite": {"type": "boolean", "description": "For export: replace an existing file at path (default false: it is kept and the export fails with export_failed). The file and its .loss.txt that Kečup wrote there (the loss report names the file's SHA-256) and nobody changed since are replaced without a prompt, e.g. to export the model again to the same GLB; any other file, such as the architect's DXF or a STEP the user edited, once the user agrees in the window: the export answers at once with awaiting_user_confirmation while the window asks; send the same export again once they answered (within 10 minutes): it writes if they agreed, and export_declined answers when they did not. A file changed since the user was asked is asked about again."},
+                "dry_run": {"type": "boolean", "description": "For export_drawings of a project set only: preview sheet paths and files to create, replace or remove, including the set list and room table. foreign names files not owned by this project; blocked files must be moved or a different path used. No files, settings or permissions change. For the actual export omit dry_run; requires_take_over or requires_replace means send take_over or replace and obtain user confirmation. Targets are checked again."},
                 "plan_only": {"type": "boolean", "description": "For export_drawings: only the plans with their annotations, x to the right, without the sections and elevations (default false)."},
                 "drawing_register": {"type": "boolean", "description": "For export_drawings of the project set: end the set with a drawing register sheet listing every sheet, itself too, with its number (as sheet_numbers names it, else its own), title, scale and format, captioned in the sheet language (default false; the set also ends with it when the user ticked it on in the drawings window, which the document keeps)."},
                 "pdf_per_sheet": {"type": "boolean", "description": "For export_drawings of the project set to a .pdf path: write a PDF of each sheet beside the path, numbered as a DXF set's sheets (plan-01.pdf, plan-02.pdf, …) and listed in plan.pdf.sheets.txt, in place of one PDF of all sheets (default false)."},
@@ -442,5 +458,14 @@ pub fn tools() -> Value {
                 "expected": {"type": "object", "description": EXPECTED},
             }},
         },
-    ])
+    ]);
+    for tool in list.as_array_mut().into_iter().flatten() {
+        if let Some(actions) = tool["inputSchema"]["properties"]["action"]["enum"].as_array()
+            && let Some(name) = tool["name"].as_str()
+        {
+            let branches = action_fields::branches(name, actions);
+            tool["inputSchema"]["oneOf"] = branches;
+        }
+    }
+    list
 }

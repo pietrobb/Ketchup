@@ -44,6 +44,7 @@ fn export(path: &Path) -> Request {
         sheet_language: None,
         replace: false,
         take_over: false,
+        dry_run: false,
         zero_level_mm: None,
         storeys: None,
         zero_altitude_mm: None,

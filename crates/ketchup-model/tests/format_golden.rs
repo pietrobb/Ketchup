@@ -1047,6 +1047,8 @@ fn a_drawing_standing_as_a_view_is_saved_as_format_106() {
 const OPTIONAL_FIELDS: &[&str] = &[
     "assembly_spring.rs: catalogue_reference", // Format 134, with the spring.
     "cam.rs: point_angle_deg",                 // Format 120.
+    // CncPart is a generated DXF export, not part of the saved ProductModel.
+    "cnc_dxf.rs: setup_notes",
     "document.rs: annotations",
     "document.rs: assembly_ground_contacts", // Format 134.
     "document.rs: assembly_springs",         // Format 134.

@@ -61,6 +61,74 @@ fn worked_out_again(app: &mut KetchupApp, rect: Rect, what: &str) -> Vec<Face> {
 }
 
 #[test]
+fn large_selection_colors_only_selected_instances_and_reuses_the_plan_during_motion() {
+    let mut app = KetchupApp::new();
+    let commands = (2..=41)
+        .map(|i| CanonicalCommand::CreateOccurrence {
+            id: OccurrenceId(i),
+            definition_id: INITIAL_BOX_DEFINITION,
+            name: format!("copy {i}"),
+            transform: Transform::from_translation(i as f64 * 240.0, 0.0, 0.0).unwrap(),
+            parent: None,
+            tags: Default::default(),
+            visible: true,
+        })
+        .collect();
+    app.document
+        .apply_batch(&CommandBatch::new(commands))
+        .unwrap();
+    let snapshot = app.document.current();
+    let package = Arc::new(current_box_package(&app));
+    app.exact.results.clear();
+    app.exact
+        .results
+        .insert_current(&snapshot, package)
+        .unwrap();
+    app.render.wgpu_target_format = Some(wgpu::TextureFormat::Rgba8Unorm);
+    app.rebuild_render_plan(&snapshot);
+    let base = app
+        .project_viewport_scene(VIEWPORT, false)
+        .scene_plan
+        .unwrap();
+    app.selection.occurrences = (2..=41)
+        .map(|id| InstancePath::root(OccurrenceId(id)))
+        .collect();
+    let before = builds(&app);
+    let selected = app
+        .project_viewport_scene(VIEWPORT, false)
+        .scene_plan
+        .unwrap();
+    assert_eq!(builds(&app), before, "no per-instance CPU overlays");
+    let batch = &selected.batches()[0];
+    assert!(Arc::ptr_eq(&batch.geometry, &base.batches()[0].geometry));
+    assert_eq!(batch.instances.len(), 41);
+    for (instance, original) in batch.instances.iter().zip(&base.batches()[0].instances) {
+        assert_eq!(
+            instance.color,
+            if instance.transform[3] == 0.0 {
+                original.color
+            } else {
+                Some([240, 78, 35])
+            }
+        );
+    }
+    app.camera.yaw += 0.1;
+    assert!(Arc::ptr_eq(
+        &selected,
+        &app.project_viewport_scene(VIEWPORT, true)
+            .scene_plan
+            .unwrap()
+    ));
+    app.clear_selection();
+    assert!(Arc::ptr_eq(
+        &base,
+        &app.project_viewport_scene(VIEWPORT, false)
+            .scene_plan
+            .unwrap()
+    ));
+}
+
+#[test]
 fn a_still_frame_paints_the_kept_overlay() {
     let mut app = app_with_exact_box();
     let first = faces(&mut app, VIEWPORT);

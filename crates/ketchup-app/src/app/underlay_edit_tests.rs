@@ -31,6 +31,1192 @@ fn picked(harness: &Harness<'_, KetchupApp>) -> usize {
     harness.state().selection.underlay_objects().len()
 }
 
+fn platform_copy(h: &mut Harness<'_, KetchupApp>) -> String {
+    h.input_mut().events.push(egui::Event::Copy);
+    h.step();
+    h.output()
+        .platform_output
+        .commands
+        .iter()
+        .find_map(|cmd| match cmd {
+            egui::OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        })
+        .expect("system clipboard output")
+}
+
+fn platform_paste(h: &mut Harness<'_, KetchupApp>, text: &str, at: Vec3) {
+    point(h, at);
+    h.input_mut().modifiers = egui::Modifiers::COMMAND;
+    h.input_mut()
+        .events
+        .push(egui::Event::Paste(text.to_owned()));
+    h.step();
+    h.input_mut().modifiers = egui::Modifiers::NONE;
+    point(h, at);
+}
+
+#[test]
+fn clipboard_windows_drawing_snapshot_survives_source_delete_and_repeated_paste() {
+    let mut src = shell_of(imported_alone_with(
+        "0\nLINE\n8\nwalls\n10\n40\n20\n200\n11\n117\n21\n200\n",
+    ));
+    let mut dst = shell();
+    dst.state_mut()
+        .selection
+        .select_occurrence(OccurrenceId(1), false);
+    let old = platform_copy(&mut dst);
+    let a = Vec3::new(60., 150., 0.);
+    platform_paste(&mut dst, &old, a);
+    assert!(dst.state().clipboard.pending.is_some());
+    for bad in [
+        "Ketchup object selection",
+        "Ketchup selection v1 0000000000000001 {",
+        "Ketchup selection v1 0000000000000001 {\"Parts\":[]}",
+    ] {
+        platform_paste(&mut dst, bad, a);
+        assert!(dst.state().clipboard.pending.is_none());
+        assert!(!dst.state().command_enabled(AppCommand::Paste));
+        assert!(!dst.state().digest.is_empty());
+    }
+    let old = platform_copy(&mut dst);
+    click(&mut src, Vec3::new(95., 200., 0.));
+    assert_eq!(picked(&src), 1);
+    let text = platform_copy(&mut src);
+    assert_ne!(text, old);
+    press(&mut src, egui::Key::Delete);
+    assert!(!end_at(&mut src, [117., 200.]));
+    drop(src);
+    let before = dst.state().canonical_digest();
+    let undo = dst.state().undo_step_count();
+    platform_paste(&mut dst, &text, a);
+    press(&mut dst, egui::Key::Escape);
+    assert_eq!(before, dst.state().canonical_digest());
+    assert_eq!(undo, dst.state().undo_step_count());
+    for (i, at) in [a, Vec3::new(60., 0., 0.)].into_iter().enumerate() {
+        platform_paste(&mut dst, &text, at);
+        assert_eq!(undo + i, dst.state().undo_step_count());
+        click(&mut dst, at);
+        assert_eq!(
+            undo + i + 1,
+            dst.state().undo_step_count(),
+            "{}",
+            dst.state().digest
+        );
+        assert!(end_at(&mut dst, [137., at.y]));
+        assert_eq!(dst.state().document.current().occurrences().count(), 1);
+    }
+    dst.state_mut().undo();
+    assert!(!end_at(&mut dst, [137., 0.]));
+    assert!(end_at(&mut dst, [137., 150.]));
+    dst.state_mut().undo();
+    assert_eq!(before, dst.state().canonical_digest());
+}
+
+#[test]
+fn clipboard_dwg_to_dxf_copies_just_the_selected_geometry() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("view.dwg");
+    let plan = super::dwg_import::LAYERED_DRAWING_DXF.replace(
+        "0\nENDSEC\n0\nEOF",
+        "0\nLINE\n8\noutline\n10\n40\n20\n200\n11\n117\n21\n200\n0\nENDSEC\n0\nEOF",
+    );
+    std::fs::write(&path, ketchup_dwg::dxf_to_dwg(plan.as_bytes()).unwrap()).unwrap();
+    let dialogs = dialogs::ScriptedFileDialogs::new().queue_import(ImportFormat::Dxf, &path);
+    let mut app = KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false)
+        .with_dialogs(Box::new(dialogs));
+    app.dispatch_file_command(AppCommand::ImportDrawingUnderlay);
+    let mut src = shell_of(app);
+    click(&mut src, Vec3::new(95., 200., 0.));
+    assert_eq!(picked(&src), 1);
+    let text = platform_copy(&mut src);
+    drop(src);
+    let mut dst = shell();
+    let before = dst.state().canonical_digest();
+    let at = Vec3::new(60., 150., 0.);
+    platform_paste(&mut dst, &text, at);
+    click(&mut dst, at);
+    assert_eq!(drawn_shapes(&dst).len(), 1);
+    assert!(end_at(&mut dst, [137., 150.]));
+    dst.state_mut().undo();
+    assert_eq!(before, dst.state().canonical_digest());
+}
+
+fn clipboard_drawing(entities: &str) -> Harness<'static, KetchupApp> {
+    shell_of(super::underlay_snapping_tests::imported_dxf_into(
+        KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false),
+        &format!(
+            concat!(
+                "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n",
+                "0\nSECTION\n2\nENTITIES\n{}0\nENDSEC\n0\nEOF\n"
+            ),
+            entities
+        ),
+    ))
+}
+
+#[test]
+fn clipboard_imported_circle_in_same_drawing_and_dxf() {
+    check_circle_target(false, CircleStyle::Dashed, false, "CONTINUOUS");
+}
+
+#[test]
+fn clipboard_imported_circle_in_second_window_and_dxf() {
+    check_circle_target(true, CircleStyle::Dashed, false, "CONTINUOUS");
+}
+
+#[test]
+fn clipboard_imported_circle_uses_target_layer_unless_manually_continuous() {
+    check_circle_target(true, CircleStyle::ByLayer, true, "DASHED");
+    check_circle_target(true, CircleStyle::ManualContinuous, true, "DASHED");
+}
+
+#[test]
+fn clipboard_imported_circle_first_use_of_target_layer() {
+    check_circle_target(true, CircleStyle::ManualContinuous, false, "DASHED");
+    check_circle_target(true, CircleStyle::ByLayer, false, "DASHED");
+}
+
+#[test]
+fn clipboard_imported_circle_continuous_layer_color_and_weight() {
+    for used in [true, false] {
+        check_circle_target(true, CircleStyle::ByLayer, used, "CONTINUOUS");
+    }
+}
+
+#[test]
+fn clipboard_imported_circle_continuous_layer_keeps_manual_color_and_weight() {
+    for used in [true, false] {
+        check_circle_target(true, CircleStyle::ManualContinuous, used, "CONTINUOUS");
+    }
+}
+
+#[test]
+fn clipboard_imported_circle_first_use_inherits_color_and_weight_independently() {
+    check_circle_target(true, CircleStyle::YellowOnly, false, "CONTINUOUS");
+    check_circle_target(true, CircleStyle::WeightOnly, false, "CONTINUOUS");
+}
+
+enum CircleStyle {
+    Dashed,
+    ByLayer,
+    ManualContinuous,
+    YellowOnly,
+    WeightOnly,
+}
+
+fn check_circle_target(other: bool, style: CircleStyle, rim_used: bool, target_type: &str) {
+    use super::underlay_grips::UnderlayGrip;
+    use ketchup_model::underlay::colors::ObjectColor;
+
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("pasted.dxf");
+    let open = |path: &std::path::Path| {
+        let dialogs = dialogs::ScriptedFileDialogs::new()
+            .queue_import(ImportFormat::Dxf, path)
+            .queue_export(&output);
+        let mut app = KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false)
+            .with_dialogs(Box::new(dialogs));
+        app.dispatch_file_command(AppCommand::ImportDrawingUnderlay);
+        shell_of(app)
+    };
+    let drawing = |name: &str, extra: &str, target: bool| {
+        let path = dir.path().join(name);
+        let types = if target
+            && target_type == "CONTINUOUS"
+            && !matches!(style, CircleStyle::Dashed)
+        {
+            ""
+        } else {
+            concat!(
+                "0\nTABLE\n2\nLTYPE\n70\n1\n",
+                "0\nLTYPE\n2\nDASHED\n70\n0\n72\n65\n73\n2\n40\n15\n49\n10\n74\n0\n49\n-5\n74\n0\n0\nENDTAB\n"
+            )
+        };
+        let dxf = format!(
+            concat!(
+                "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n",
+                "0\nSECTION\n2\nTABLES\n{}",
+                "0\nTABLE\n2\nLAYER\n70\n2\n0\nLAYER\n2\nrim\n70\n0\n62\n{}\n370\n{}\n6\n{}\n",
+                "0\nLAYER\n2\nunused\n70\n0\n62\n7\n370\n-3\n6\nCONTINUOUS\n",
+                "0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+                "0\nLWPOLYLINE\n5\nB1\n8\n{}\n90\n4\n70\n0\n10\n240\n20\n120\n10\n280\n20\n120\n10\n280\n20\n10\n10\n20\n20\n10\n",
+                "{}0\nENDSEC\n0\nEOF\n"
+            ),
+            types,
+            if target { 3 } else { 1 },
+            if target { 35 } else { 50 },
+            if target { target_type } else { "CONTINUOUS" },
+            if target && rim_used { "rim" } else { "base" },
+            extra
+        );
+        std::fs::write(&path, dxf).unwrap();
+        open(&path)
+    };
+    let inspect = |h: &mut Harness<'_, KetchupApp>, [x, y]: [f64; 2], count| {
+        press(h, egui::Key::Escape);
+        click(h, Vec3::new(x - 30., y, 0.));
+        assert_eq!(picked(h), 1);
+        let (id, object, grips) = h.state().underlay_grips().expect("circle grips");
+        let snapshot = h.state().document.current();
+        let u = snapshot.underlay(id).unwrap();
+        let lines = h.state().cached_underlay_lines(u).unwrap();
+        let objects = lines.objects();
+        assert_eq!(objects.objects.len(), count);
+        let found = &objects.objects[object as usize];
+        assert_eq!(objects.layer_name(found), "rim");
+        let middle = grips
+            .iter()
+            .any(|g| matches!(g, UnderlayGrip::Middle(p) if near(*p, [x, y])));
+        let radii = grips
+            .iter()
+            .filter(|g| {
+                matches!(g, UnderlayGrip::Radius { at, center }
+                    if near(*center, [x, y]) && ((at[0] - x).hypot(at[1] - y) - 30.).abs() < 1e-6)
+            })
+            .count();
+        let index = ketchup_model::underlay::object_query::ObjectIndex::new(&lines);
+        let style = lines.style(index.own_polyline_styles(object)[0]);
+        assert_eq!(found.kind.name(), "CIRCLE");
+        assert!(middle);
+        assert_eq!(radii, 4);
+        let lt = match found.added_by.map(|n| &u.edits.added[n as usize]) {
+            Some(AddedObject::Copy { of, .. }) => lines.read_linetype(*of),
+            Some(_) => u.edits.linetyped_objects.get(&object),
+            None => lines.read_linetype(object),
+        }
+        .expect("circle linetype");
+        (
+            lt.name.clone(),
+            lt.scale,
+            style.pattern_mm.clone(),
+            style.color,
+            style.weight_hmm,
+        )
+    };
+    let dashed = vec![20., -10.];
+    let (imported, original) = match style {
+        CircleStyle::ByLayer | CircleStyle::YellowOnly | CircleStyle::WeightOnly => {
+            ("BYLAYER", vec![])
+        }
+        CircleStyle::Dashed | CircleStyle::ManualContinuous => ("DASHED", dashed.clone()),
+    };
+    let circle =
+        format!("0\nCIRCLE\n5\nA1\n8\nrim\n6\n{imported}\n48\n2\n10\n80\n20\n80\n40\n30\n");
+    let mut src = drawing("source.dxf", &circle, false);
+    assert_eq!(
+        inspect(&mut src, [80., 80.], 2),
+        (
+            Some(imported.to_owned()),
+            2.,
+            original,
+            Some([255, 0, 0]),
+            50
+        )
+    );
+    if matches!(
+        style,
+        CircleStyle::YellowOnly | CircleStyle::ManualContinuous
+    ) {
+        assert!(
+            src.state_mut()
+                .color_picked_underlay_objects(ObjectColor::Index(2))
+        );
+    }
+    if matches!(
+        style,
+        CircleStyle::WeightOnly | CircleStyle::ManualContinuous
+    ) {
+        assert!(src.state_mut().weigh_picked_underlay_objects(70));
+    }
+    let (color, weight) = match style {
+        CircleStyle::YellowOnly => ([255, 255, 0], 35),
+        CircleStyle::WeightOnly => ([0, 255, 0], 70),
+        CircleStyle::ManualContinuous => ([255, 255, 0], 70),
+        _ if other => ([0, 255, 0], 35),
+        _ => ([255, 0, 0], 50),
+    };
+    let expected = if matches!(style, CircleStyle::ManualContinuous) {
+        let continuous = ketchup_model::underlay::linetypes::GivenLinetype {
+            name: Some("CONTINUOUS".to_owned()),
+            definition: None,
+            scale: Some(1.),
+        };
+        assert!(src.state_mut().give_picked_underlay_linetype(&continuous));
+        (continuous.name, 1., vec![], Some(color), weight)
+    } else {
+        let pattern = if imported == "DASHED" || target_type == "DASHED" {
+            dashed
+        } else {
+            vec![]
+        };
+        (Some(imported.to_owned()), 2., pattern, Some(color), weight)
+    };
+    let text = platform_copy(&mut src);
+    let mut h = if other {
+        let dst = drawing("other.dxf", "", true);
+        let snapshot = dst.state().document.current();
+        let u = snapshot.underlays().next().unwrap();
+        assert_eq!(u.layers.len(), 1);
+        assert_eq!(u.layers[0].name, if rim_used { "rim" } else { "base" });
+        let lines = dst.state().cached_underlay_lines(u).unwrap();
+        assert_eq!(lines.objects().objects.len(), 1);
+        assert!(
+            lines
+                .objects()
+                .layers
+                .iter()
+                .all(|name| !name.eq_ignore_ascii_case("unused"))
+        );
+        dst
+    } else {
+        src
+    };
+    let before = h.state().canonical_digest();
+    let undo = h.state().undo_step_count();
+    let at = Vec3::new(240., 120., 0.);
+    platform_paste(&mut h, &text, at);
+    assert!(h.state().clipboard.pending.is_some());
+    assert_eq!(h.state().canonical_digest(), before);
+    assert_eq!(h.state().undo_step_count(), undo);
+    click(&mut h, at);
+    assert!(h.state().clipboard.pending.is_none());
+    assert_eq!(h.state().undo_step_count(), undo + 1);
+    let count = if other { 2 } else { 3 };
+    let pasted = inspect(&mut h, [210., 120.], count);
+    let id = h.state().document.current().underlays().next().unwrap().id;
+    h.state_mut().select_underlay(id);
+    h.state_mut()
+        .dispatch_command(AppCommand::ExportUnderlayDxf);
+    let reopened = inspect(&mut open(&output), [210., 120.], count);
+    h.state_mut().undo();
+    assert_eq!(h.state().undo_step_count(), undo);
+    assert_eq!(h.state().canonical_digest(), before);
+    assert_eq!([pasted, reopened], [expected.clone(), expected]);
+}
+
+#[test]
+fn clipboard_imported_arc_stays_native_in_both_drawings_and_dxf() {
+    use ketchup_model::underlay::object_query::ObjectIndex;
+
+    let dir = tempfile::tempdir().unwrap();
+    let drawing = |name: &str, extra: &str| {
+        let source = dir.path().join(format!("{name}.dxf"));
+        let output = dir.path().join(format!("{name}-pasted.dxf"));
+        let dxf = format!(
+            concat!(
+                "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n",
+                "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLTYPE\n70\n1\n",
+                "0\nLTYPE\n2\nDASHED\n70\n0\n72\n65\n73\n2\n40\n15\n49\n10\n74\n0\n49\n-5\n74\n0\n",
+                "0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n",
+                "0\nLWPOLYLINE\n5\nB1\n8\nbase\n90\n3\n70\n0\n10\n220\n20\n190\n10\n20\n20\n190\n10\n20\n20\n0\n",
+                "{}0\nENDSEC\n0\nEOF\n"
+            ),
+            extra
+        );
+        std::fs::write(&source, dxf).unwrap();
+        let dialogs = dialogs::ScriptedFileDialogs::new()
+            .queue_import(ImportFormat::Dxf, &source)
+            .queue_export(&output);
+        let mut app = KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false)
+            .with_dialogs(Box::new(dialogs));
+        app.dispatch_file_command(AppCommand::ImportDrawingUnderlay);
+        (shell_of(app), output)
+    };
+    let (mut src, same) = drawing(
+        "same",
+        "0\nARC\n5\nA1\n8\nrim\n62\n1\n370\n50\n6\nDASHED\n48\n2\n10\n150\n20\n100\n40\n50\n50\n90\n51\n270\n",
+    );
+    let (mut dst, other) = drawing("other", "");
+    let style_of = |lines: &ketchup_model::underlay::UnderlayLines, id| {
+        let index = ObjectIndex::new(lines);
+        assert_eq!(index.object(id).unwrap().kind.name(), "ARC");
+        let style = lines.style(index.own_polyline_styles(id)[0]);
+        (style.color, style.weight_hmm, style.pattern_mm.clone())
+    };
+    let snapshot = src.state().document.current();
+    let source = src
+        .state()
+        .cached_underlay_lines(snapshot.underlays().next().unwrap())
+        .unwrap();
+    let original = style_of(&source, 1);
+    assert_eq!(original, (Some([255, 0, 0]), 50, vec![20., -10.]), "source");
+    let dashed = source.read_linetype(1).unwrap();
+    assert_eq!(dashed.name.as_deref(), Some("DASHED"));
+    assert_eq!(dashed.scale, 2.);
+    click(&mut src, Vec3::new(100., 100., 0.));
+    assert_eq!(picked(&src), 1);
+    let text = platform_copy(&mut src);
+    click(&mut src, Vec3::new(80., 190., 0.));
+    let at = Vec3::new(220., 190., 0.);
+    let check = |h: &mut Harness<'_, KetchupApp>, output: &std::path::Path, text: &str, count| {
+        let before = h.state().canonical_digest();
+        let undo = h.state().undo_step_count();
+        platform_paste(h, text, at);
+        assert!(h.state().clipboard.pending.is_some());
+        assert_eq!(h.state().canonical_digest(), before);
+        assert_eq!(h.state().undo_step_count(), undo);
+        click(h, at);
+        assert_eq!(
+            h.state().undo_step_count(),
+            undo + 1,
+            "{}",
+            h.state().digest
+        );
+        let snapshot = h.state().document.current();
+        let u = snapshot.underlays().next().unwrap();
+        let pasted = h.state().cached_underlay_lines(u).unwrap();
+        let copied = (count == 3).then(|| {
+            assert!(matches!(
+                u.edits.added.as_slice(),
+                [AddedObject::Copy { of: 1, .. }]
+            ));
+            press(h, egui::Key::Escape);
+            click(h, Vec3::new(170., 140., 0.));
+            assert_eq!(picked(h), 1);
+            assert!(h.state().selection.underlay_objects().contains(&2));
+            platform_copy(h)
+        });
+        h.state_mut().select_underlay(u.id);
+        h.state_mut()
+            .dispatch_command(AppCommand::ExportUnderlayDxf);
+        let bytes = std::fs::read(output).unwrap_or_else(|_| panic!("{}", h.state().digest));
+        let read = ketchup_model::import::read_dxf_underlay(
+            &bytes,
+            ketchup_model::import::DxfImportOptions::new(None),
+        )
+        .unwrap();
+        h.state_mut().undo();
+        assert_eq!(h.state().undo_step_count(), undo);
+        assert_eq!(h.state().canonical_digest(), before);
+        for (stage, lines) in [("pasted", pasted.as_ref()), ("reimported", &read.lines)] {
+            let objects = lines.objects();
+            assert_eq!(objects.objects.len(), count);
+            let index = ObjectIndex::new(lines);
+            let (id, arc) = objects
+                .objects
+                .iter()
+                .enumerate()
+                .find(|(i, o)| {
+                    objects.layer_name(o) == "rim"
+                        && index
+                            .own_polylines(*i as u32)
+                            .iter()
+                            .any(|run| near(run[0], [220., 190.]))
+                })
+                .expect("pasted rim starting at the snapped point");
+            let run = index.own_polylines(id as u32)[0];
+            assert!(near(*run.last().unwrap(), [220., 90.]));
+            assert_eq!(arc.kind.name(), "ARC", "{output:?}: {stage}");
+            let shape = match arc.added_by.map(|n| &u.edits.added[n as usize]) {
+                Some(AddedObject::Copy { of, map }) => {
+                    lines.read_arc(*of).unwrap().transformed(map)
+                }
+                Some(AddedObject::Drawn { shape, .. }) => shape.clone(),
+                None => lines.read_arc(id as u32).unwrap(),
+                _ => panic!("unexpected ARC edit"),
+            };
+            let DrawnShape::Arc {
+                center_mm,
+                radius_mm,
+                start_deg,
+                end_deg,
+            } = shape
+            else {
+                panic!("{output:?}: {stage} is not a native ARC");
+            };
+            assert!(near(center_mm, [220., 140.]));
+            assert!((radius_mm - 50.).abs() < 1e-6);
+            assert!((start_deg.rem_euclid(360.) - 90.).abs() < 1e-6);
+            assert!((end_deg.rem_euclid(360.) - 270.).abs() < 1e-6);
+            let lt = match arc.added_by.map(|n| &u.edits.added[n as usize]) {
+                Some(AddedObject::Copy { of, .. }) => lines.read_linetype(*of),
+                Some(_) => u.edits.linetyped_objects.get(&(id as u32)),
+                None => lines.read_linetype(id as u32),
+            };
+            assert_eq!(lt, Some(dashed), "{output:?}: {stage}");
+            assert_eq!(style_of(lines, id as u32), original, "{output:?}: {stage}");
+        }
+        copied
+    };
+    let copied = check(&mut src, &same, &text, 3usize).unwrap();
+    assert_ne!(copied, text);
+    check(&mut dst, &other, &text, 2);
+    let (mut second, from_copy) = drawing("from-copy", "");
+    check(&mut second, &from_copy, &copied, 2);
+}
+
+#[test]
+fn clipboard_imported_arc_uses_target_layer_unless_manually_styled() {
+    use ketchup_model::underlay::colors::ObjectColor;
+    use ketchup_model::underlay::object_query::ObjectIndex;
+
+    let drawing = |color: u8, weight: i16, layer_type: &str| {
+        let dxf = format!(
+            concat!(
+                "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n",
+                "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLTYPE\n70\n1\n",
+                "0\nLTYPE\n2\nDASHED\n70\n0\n72\n65\n73\n2\n40\n17\n49\n12\n74\n0\n49\n-5\n74\n0\n0\nENDTAB\n",
+                "0\nTABLE\n2\nLAYER\n70\n1\n0\nLAYER\n2\nrim\n70\n0\n62\n{}\n370\n{}\n6\n{}\n0\nENDTAB\n0\nENDSEC\n",
+                "0\nSECTION\n2\nENTITIES\n{}0\nARC\n5\nA1\n8\nrim\n62\n256\n370\n-1\n6\nBYLAYER\n48\n2\n",
+                "10\n150\n20\n100\n40\n50\n50\n90\n51\n270\n0\nENDSEC\n0\nEOF\n"
+            ),
+            color, weight, layer_type, BASE_LINE
+        );
+        shell_of(super::underlay_snapping_tests::imported_dxf_into(
+            KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false),
+            &dxf,
+        ))
+    };
+    let mut src = drawing(1, 50, "CONTINUOUS");
+    let mut dst = drawing(3, 35, "DASHED");
+    click(&mut src, Vec3::new(100., 100., 0.));
+    let by_layer = platform_copy(&mut src);
+    let at = Vec3::new(220., 190., 0.);
+    platform_paste(&mut src, &by_layer, at);
+    click(&mut src, at);
+    press(&mut src, egui::Key::Escape);
+    click(&mut src, Vec3::new(170., 140., 0.));
+    assert_eq!(picked(&src), 1);
+    assert!(src.state().selection.underlay_objects().contains(&2));
+    let by_layer_copy = platform_copy(&mut src);
+    let edit_and_copy = |h: &mut Harness<'_, KetchupApp>| {
+        assert!(
+            h.state_mut()
+                .color_picked_underlay_objects(ObjectColor::Index(2))
+        );
+        assert!(h.state_mut().weigh_picked_underlay_objects(70));
+        let continuous = ketchup_model::underlay::linetypes::GivenLinetype {
+            name: Some("CONTINUOUS".to_owned()),
+            definition: None,
+            scale: Some(1.),
+        };
+        assert!(h.state_mut().give_picked_underlay_linetype(&continuous));
+        platform_copy(h)
+    };
+    let edited_copy = edit_and_copy(&mut src);
+    press(&mut src, egui::Key::Escape);
+    click(&mut src, Vec3::new(100., 100., 0.));
+    let edited = edit_and_copy(&mut src);
+    for (text, expected) in [
+        (by_layer, ([0, 255, 0], 35, vec![24., -10.])),
+        (by_layer_copy, ([0, 255, 0], 35, vec![24., -10.])),
+        (edited, ([255, 255, 0], 70, vec![])),
+        (edited_copy, ([255, 255, 0], 70, vec![])),
+    ] {
+        platform_paste(&mut dst, &text, at);
+        click(&mut dst, at);
+        let snapshot = dst.state().document.current();
+        let lines = dst
+            .state()
+            .cached_underlay_lines(snapshot.underlays().next().unwrap())
+            .unwrap();
+        let index = ObjectIndex::new(&lines);
+        assert_eq!(index.object(2).unwrap().kind.name(), "ARC");
+        let style = lines.style(index.own_polyline_styles(2)[0]);
+        assert_eq!(
+            (
+                style.color.unwrap(),
+                style.weight_hmm,
+                style.pattern_mm.clone()
+            ),
+            expected
+        );
+        dst.state_mut().undo();
+    }
+}
+
+#[test]
+fn clipboard_mixed_trimmed_arc_and_line_keep_layers_in_one_undo() {
+    let mut src = clipboard_drawing(concat!(
+        "0\nCIRCLE\n5\nA1\n8\nrim\n62\n1\n370\n50\n6\nCONTINUOUS\n10\n150\n20\n100\n40\n50\n",
+        "0\nLINE\n5\nA2\n8\naxis\n10\n150\n20\n0\n11\n150\n21\n200\n"
+    ));
+    let axis = Vec3::new(150., 100., 0.);
+    src.state_mut()
+        .dispatch_command(AppCommand::TrimUnderlayLine);
+    click(&mut src, axis);
+    press(&mut src, egui::Key::Enter);
+    click(&mut src, Vec3::new(200., 100., 0.));
+    press(&mut src, egui::Key::Escape);
+    let trimmed = src.state().canonical_digest();
+    click(&mut src, axis);
+    shift_click(&mut src, Vec3::new(100., 100., 0.));
+    assert_eq!(picked(&src), 2);
+    let text = platform_copy(&mut src);
+
+    check_clipboard_on_base(text, &["axis", "rim"], "ARC");
+    assert_eq!(src.state().canonical_digest(), trimmed);
+}
+
+#[test]
+fn clipboard_line_alone_keeps_layer_in_one_undo() {
+    clipboard_lines_on_base(&["axis"]);
+}
+
+#[test]
+fn clipboard_two_lines_keep_layers_in_one_undo() {
+    clipboard_lines_on_base(&["axis", "rim"]);
+}
+
+const STYLED_AXIS: &str =
+    "0\nLINE\n5\nA2\n8\naxis\n62\n2\n370\n70\n10\n150\n20\n0\n11\n150\n21\n200\n";
+const BASE_LINE: &str =
+    "0\nLINE\n5\nB1\n8\nbase\n62\n3\n370\n35\n10\n220\n20\n40\n11\n20\n21\n40\n";
+
+#[test]
+fn clipboard_line_in_same_drawing_keeps_style_and_layer_in_one_undo() {
+    let mut h = clipboard_drawing(&format!("{BASE_LINE}{STYLED_AXIS}"));
+    click(&mut h, Vec3::new(150., 100., 0.));
+    assert_eq!(picked(&h), 1);
+    let text = platform_copy(&mut h);
+    click(&mut h, Vec3::new(80., 40., 0.));
+    check_clipboard_placement(h, text, &["axis"], "LINE");
+}
+
+#[test]
+fn clipboard_imported_dashed_line_matches_same_drawing_in_one_undo() {
+    use ketchup_model::underlay::object_query::ObjectIndex;
+
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("pasted.dxf");
+    let drawing = |file: &str, extra: &str, dash: u32| {
+        let dxf = format!(
+            concat!(
+                "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n",
+                "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLTYPE\n70\n1\n",
+                "0\nLTYPE\n2\nDASHED\n70\n0\n3\n__ __\n72\n65\n73\n2\n40\n{}\n49\n{}\n74\n0\n49\n-5\n74\n0\n",
+                "0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{}{}0\nENDSEC\n0\nEOF\n"
+            ),
+            dash + 5,
+            dash,
+            BASE_LINE,
+            extra
+        );
+        let path = dir.path().join(file);
+        std::fs::write(&path, dxf).unwrap();
+        let dialogs = dialogs::ScriptedFileDialogs::new()
+            .queue_import(ImportFormat::Dxf, &path)
+            .queue_export(&output);
+        let mut app = KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false)
+            .with_dialogs(Box::new(dialogs));
+        app.dispatch_file_command(AppCommand::ImportDrawingUnderlay);
+        shell_of(app)
+    };
+    let mut src = drawing(
+        "source.dxf",
+        "0\nLINE\n5\nA2\n8\naxis\n6\nDASHED\n48\n2\n10\n150\n20\n0\n11\n150\n21\n200\n",
+        10,
+    );
+    let mut dst = drawing("target.dxf", "", 10);
+    let pattern = |app: &KetchupApp| {
+        let snapshot = app.document.current();
+        let u = snapshot.underlays().next().unwrap();
+        let lines = app.cached_underlay_lines(u).unwrap();
+        let index = ObjectIndex::new(&lines);
+        let id = (lines.objects().objects.len() - 1) as u32;
+        let line = index.object(id).unwrap();
+        assert_eq!(line.kind.name(), "LINE");
+        assert_eq!(lines.objects().layer_name(line), "axis");
+        lines
+            .style(index.own_polyline_styles(id)[0])
+            .pattern_mm
+            .clone()
+    };
+    let original = pattern(src.state());
+    assert_eq!(original, [20., -10.], "import");
+    click(&mut src, Vec3::new(150., 100., 0.));
+    let text = platform_copy(&mut src);
+    click(&mut src, Vec3::new(80., 40., 0.));
+    let at = Vec3::new(220., 40., 0.);
+    for (label, h) in [("same", &mut src), ("other", &mut dst)] {
+        let before = h.state().canonical_digest();
+        let undo = h.state().undo_step_count();
+        platform_paste(h, &text, at);
+        assert!(h.state().clipboard.pending.is_some());
+        assert_eq!(h.state().canonical_digest(), before);
+        assert_eq!(h.state().undo_step_count(), undo);
+        click(h, at);
+        assert_eq!(h.state().undo_step_count(), undo + 1, "{label}");
+        let pasted = pattern(h.state());
+        let snapshot = h.state().document.current();
+        let u = snapshot.underlays().next().unwrap();
+        let lines = h.state().cached_underlay_lines(u).unwrap();
+        let read = lines.read_linetype_definition("DASHED").unwrap();
+        assert_eq!(read.pattern, [10., -5.]);
+        let lt = if label == "same" {
+            lines.read_linetype(1).unwrap()
+        } else {
+            assert_eq!(u.edits.linetypes.len(), 1);
+            assert_eq!(u.edits.linetypes.get("DASHED"), Some(read));
+            u.edits.linetyped_objects.get(&1).unwrap()
+        };
+        assert_eq!(lt.name.as_deref(), Some("DASHED"));
+        assert_eq!(lt.scale, 2.);
+        if label == "other" {
+            let app = h.state_mut();
+            app.select_underlay(u.id);
+            app.dispatch_command(AppCommand::ExportUnderlayDxf);
+            assert!(output.is_file(), "{}", app.digest);
+            let dialogs =
+                dialogs::ScriptedFileDialogs::new().queue_import(ImportFormat::Dxf, &output);
+            let mut reopened =
+                KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false)
+                    .with_dialogs(Box::new(dialogs));
+            reopened.dispatch_file_command(AppCommand::ImportDrawingUnderlay);
+            let snapshot = reopened.document.current();
+            let drawing = snapshot.underlays().next().expect("reimport pasted.dxf");
+            let lines = reopened.cached_underlay_lines(drawing).unwrap();
+            let objects = lines.objects();
+            assert_eq!(objects.objects.len(), 2);
+            let id = objects
+                .objects
+                .iter()
+                .position(|o| o.kind.name() == "LINE" && objects.layer_name(o) == "axis")
+                .expect("pasted LINE on axis") as u32;
+            let index = ObjectIndex::new(&lines);
+            assert_eq!(index.own_polylines(id)[0], [[220., 40.], [220., 240.]]);
+            let lt = lines
+                .read_linetype(id)
+                .expect("explicit linetype on pasted LINE");
+            assert_eq!(lt.name.as_deref(), Some("DASHED"));
+            assert_eq!(lt.scale, 2.);
+            assert_eq!(
+                lines.style(index.own_polyline_styles(id)[0]).pattern_mm,
+                original
+            );
+        }
+        h.state_mut().undo();
+        assert_eq!(h.state().undo_step_count(), undo);
+        assert_eq!(h.state().canonical_digest(), before);
+        assert_eq!(pasted, original, "{label}");
+    }
+    for mut h in [
+        clipboard_drawing(BASE_LINE),
+        drawing("different.dxf", "", 12),
+    ] {
+        let before = h.state().canonical_digest();
+        let undo = h.state().undo_step_count();
+        platform_paste(&mut h, &text, at);
+        assert_eq!(h.state().canonical_digest(), before);
+        click(&mut h, at);
+        assert!(h.state().clipboard.pending.is_none());
+        assert_eq!(
+            h.state().digest,
+            h.state().catalog.format(
+                "digest-clipboard-linetype",
+                &BTreeMap::from([("name", "DASHED".to_owned())])
+            )
+        );
+        assert!(h.state().digest.contains("DASHED"));
+        assert_eq!(h.state().canonical_digest(), before);
+        assert_eq!(h.state().undo_step_count(), undo);
+    }
+}
+
+#[test]
+fn clipboard_imported_bylayer_line_uses_target_layer_not_source_pattern() {
+    use ketchup_model::underlay::object_query::ObjectIndex;
+    let drawing = |dash: u32| {
+        let dxf = format!(
+            concat!(
+                "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n",
+                "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLTYPE\n70\n1\n",
+                "0\nLTYPE\n2\nDASHED\n70\n0\n72\n65\n73\n2\n40\n{}\n49\n{}\n74\n0\n49\n-5\n74\n0\n0\nENDTAB\n",
+                "0\nTABLE\n2\nLAYER\n70\n1\n0\nLAYER\n2\naxis\n70\n0\n62\n7\n6\nDASHED\n0\nENDTAB\n0\nENDSEC\n",
+                "0\nSECTION\n2\nENTITIES\n{}0\nLINE\n5\nA2\n8\naxis\n6\nBYLAYER\n48\n2\n10\n150\n20\n0\n11\n150\n21\n200\n0\nENDSEC\n0\nEOF\n"
+            ),
+            dash + 5,
+            dash,
+            BASE_LINE
+        );
+        shell_of(super::underlay_snapping_tests::imported_dxf_into(
+            KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false),
+            &dxf,
+        ))
+    };
+    let mut src = drawing(10);
+    let mut dst = drawing(12);
+    click(&mut src, Vec3::new(150., 100., 0.));
+    let text = platform_copy(&mut src);
+    let at = Vec3::new(220., 40., 0.);
+    let before = dst.state().canonical_digest();
+    platform_paste(&mut dst, &text, at);
+    click(&mut dst, at);
+    let snapshot = dst.state().document.current();
+    let u = snapshot.underlays().next().unwrap();
+    assert!(u.edits.linetypes.is_empty());
+    let lt = u.edits.linetyped_objects.get(&2).unwrap();
+    assert_eq!(lt.name.as_deref(), Some("BYLAYER"));
+    assert_eq!(lt.scale, 2.);
+    let lines = dst.state().cached_underlay_lines(u).unwrap();
+    let index = ObjectIndex::new(&lines);
+    assert_eq!(
+        lines.style(index.own_polyline_styles(2)[0]).pattern_mm,
+        [24., -10.]
+    );
+    dst.state_mut().undo();
+    assert_eq!(dst.state().canonical_digest(), before);
+}
+
+#[test]
+fn clipboard_scaled_dashed_line_matches_same_drawing_in_one_undo() {
+    use ketchup_model::underlay::linetypes::{GivenLinetype, standard_linetypes};
+    use ketchup_model::underlay::object_query::ObjectIndex;
+
+    let (name, definition) = standard_linetypes()
+        .into_iter()
+        .find(|(name, _)| *name == "DASHED")
+        .unwrap();
+    let mut src = clipboard_drawing(&format!("{BASE_LINE}{STYLED_AXIS}"));
+    let mut dst = clipboard_drawing(BASE_LINE);
+    let base = Vec3::new(80., 40., 0.);
+    for (h, at, scale) in [
+        (&mut src, Vec3::new(150., 100., 0.), 2.),
+        (&mut dst, base, 1.),
+    ] {
+        click(h, at);
+        assert!(h.state_mut().give_picked_underlay_linetype(&GivenLinetype {
+            name: Some(name.to_owned()),
+            definition: Some(definition.clone()),
+            scale: Some(scale),
+        }));
+    }
+    let text = platform_copy(&mut src);
+    click(&mut src, base);
+    let at = Vec3::new(220., 40., 0.);
+    for (label, h) in [("same", &mut src), ("other", &mut dst)] {
+        let before = h.state().canonical_digest();
+        let undo = h.state().undo_step_count();
+        platform_paste(h, &text, at);
+        assert!(h.state().clipboard.pending.is_some());
+        assert_eq!(h.state().canonical_digest(), before);
+        assert_eq!(h.state().undo_step_count(), undo);
+        click(h, at);
+        assert_eq!(h.state().undo_step_count(), undo + 1, "{label}");
+        let snapshot = h.state().document.current();
+        let u = snapshot.underlays().next().unwrap();
+        assert_eq!(u.edits.linetypes.len(), 1);
+        assert_eq!(u.edits.linetypes.get(name), Some(&definition));
+        let lines = h.state().cached_underlay_lines(u).unwrap();
+        let index = ObjectIndex::new(&lines);
+        let id = (lines.objects().objects.len() - 1) as u32;
+        let line = index.object(id).unwrap();
+        assert_eq!(line.kind.name(), "LINE");
+        assert_eq!(lines.objects().layer_name(line), "axis");
+        let pattern = &lines.style(index.own_polyline_styles(id)[0]).pattern_mm;
+        let lt = u.edits.linetyped_objects.get(&id);
+        h.state_mut().undo();
+        assert_eq!(h.state().undo_step_count(), undo);
+        assert_eq!(h.state().canonical_digest(), before);
+        assert_eq!(pattern.as_slice(), [25.4, -12.7], "{label}: {lt:?}");
+        assert_eq!(lt.and_then(|lt| lt.name.as_deref()), Some(name));
+        assert_eq!(lt.unwrap().scale, 2.);
+    }
+    let before = dst.state().canonical_digest();
+    let undo = dst.state().undo_step_count();
+    for invalid in [
+        text.replace(name, "bad/name"),
+        text.replace("\"scale\":2.0", "\"scale\":0.0"),
+    ] {
+        assert_ne!(invalid, text);
+        platform_paste(&mut dst, &invalid, at);
+        assert!(dst.state().clipboard.pending.is_none());
+    }
+    platform_paste(&mut dst, &text.replace(name, "UNDEFINED"), at);
+    click(&mut dst, at);
+    assert_eq!(dst.state().canonical_digest(), before);
+    assert_eq!(dst.state().undo_step_count(), undo);
+}
+
+fn clipboard_lines_on_base(layers: &[&str]) {
+    let mut src = clipboard_drawing(&format!(
+        "{STYLED_AXIS}0\nLINE\n5\nA3\n8\nrim\n10\n100\n20\n50\n11\n100\n21\n150\n"
+    ));
+    let before = src.state().canonical_digest();
+    click(&mut src, Vec3::new(150., 100., 0.));
+    if layers.len() == 2 {
+        shift_click(&mut src, Vec3::new(100., 100., 0.));
+    }
+    assert_eq!(picked(&src), layers.len());
+    check_clipboard_on_base(platform_copy(&mut src), layers, "LINE");
+    assert_eq!(src.state().canonical_digest(), before);
+}
+
+fn check_clipboard_on_base(text: String, layers: &[&str], last_kind: &str) {
+    let dst = clipboard_drawing(&format!(
+        "{BASE_LINE}0\nLINE\n5\nB2\n8\nbase\n62\n5\n370\n18\n10\n20\n20\n40\n11\n20\n21\n240\n"
+    ));
+    check_clipboard_placement(dst, text, layers, last_kind);
+}
+
+fn check_clipboard_placement(
+    mut dst: Harness<'_, KetchupApp>,
+    text: String,
+    layers: &[&str],
+    last_kind: &str,
+) {
+    use ketchup_model::underlay::object_query::ObjectIndex;
+    let id = dst
+        .state()
+        .document
+        .current()
+        .underlays()
+        .next()
+        .unwrap()
+        .id;
+    assert_eq!(dst.state().underlay_draw_layer(id).as_deref(), Some("base"));
+    let objects = |app: &KetchupApp| {
+        let snapshot = app.document.current();
+        let lines = app
+            .cached_underlay_lines(snapshot.underlay(id).unwrap())
+            .unwrap();
+        let index = ObjectIndex::new(&lines);
+        lines
+            .objects()
+            .objects
+            .iter()
+            .enumerate()
+            .map(|(i, o)| {
+                let style = lines.style(index.own_polyline_styles(i as u32)[0]);
+                (
+                    o.kind.name(),
+                    lines.objects().layer_name(o).to_owned(),
+                    index.own_polylines(i as u32)[0].to_vec(),
+                    style.clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let original = objects(dst.state());
+    assert_eq!(original.len(), 2);
+    let before = dst.state().canonical_digest();
+    let undo = dst.state().undo_step_count();
+    let at = Vec3::new(220., 40., 0.);
+    platform_paste(&mut dst, &text, at);
+    assert!(dst.state().clipboard.pending.is_some());
+    assert_eq!(dst.state().canonical_digest(), before);
+    assert_eq!(dst.state().undo_step_count(), undo);
+    assert_eq!(objects(dst.state()), original);
+    click(&mut dst, at);
+    assert_eq!(
+        dst.state().undo_step_count(),
+        undo + 1,
+        "{}",
+        dst.state().digest
+    );
+    let pasted = objects(dst.state());
+    let snapshot = dst.state().document.current();
+    let edits = &snapshot.underlay(id).unwrap().edits;
+    assert!(
+        !edits.linetyped_objects.contains_key(&2),
+        "LINE stays ByLayer"
+    );
+    let added = drawn_shapes(&dst);
+    assert_eq!(pasted.len(), original.len() + layers.len());
+    assert_eq!(pasted[..2], original);
+    dst.state_mut().undo();
+    assert_eq!(dst.state().undo_step_count(), undo);
+    assert_eq!(dst.state().canonical_digest(), before);
+    assert_eq!(objects(dst.state()), original);
+
+    assert_eq!(pasted[2].0, "LINE");
+    assert_eq!(pasted[2].2, [[220., 40.], [220., 240.]]);
+    assert_eq!(pasted.last().unwrap().0, last_kind);
+    if last_kind == "ARC" {
+        let style = &pasted[3].3;
+        assert_eq!((style.color, style.weight_hmm), (Some([255, 0, 0]), 50));
+        assert!(
+            matches!(&added[1].1, DrawnShape::Arc { center_mm, radius_mm, start_deg, end_deg }
+            if near(*center_mm, [220., 140.]) && (radius_mm - 50.).abs() < 1e-6
+            && (start_deg - 90.).abs() < 1e-6 && (end_deg.rem_euclid(360.) - 270.).abs() < 1e-6),
+            "{added:?}"
+        );
+    } else if layers.len() == 2 {
+        assert_eq!(pasted[3].2, [[170., 90.], [170., 190.]]);
+    }
+    let actual = pasted[2..].iter().map(|o| o.1.as_str()).collect::<Vec<_>>();
+    assert_eq!(actual, layers);
+    if last_kind == "LINE" {
+        let style = &pasted[2].3;
+        assert_eq!((style.color, style.weight_hmm), (Some([255, 255, 0]), 70));
+    }
+}
+
+#[test]
+fn clipboard_multiple_parts_keep_spacing_in_one_undo() {
+    let mut src = shell();
+    let offset = Vec3::new(136., 24., 16.);
+    assert!(
+        src.state_mut()
+            .create_box_at(offset, Vec3::new(15., 25., 30.))
+    );
+    src.state_mut()
+        .selection
+        .select_occurrence(OccurrenceId(1), false);
+    src.state_mut()
+        .selection
+        .select_occurrence(OccurrenceId(2), true);
+    let text = platform_copy(&mut src);
+    drop(src);
+    let mut dst = shell();
+    let before = dst.state().canonical_digest();
+    let undo = dst.state().undo_step_count();
+    let at = Vec3::new(60., 150., 0.);
+    platform_paste(&mut dst, &text, at);
+    click(&mut dst, at);
+    assert_eq!(dst.state().undo_step_count(), undo + 1);
+    let a = dst.state().occurrence_box_geometry(2).unwrap().0;
+    let b = dst.state().occurrence_box_geometry(3).unwrap().0;
+    assert!((b - a - offset).length() < 1e-6);
+    dst.state_mut().undo();
+    assert_eq!(before, dst.state().canonical_digest());
+}
+
+#[test]
+fn clipboard_windows_parts_are_not_live_ids_and_wait_for_click() {
+    let mut src = shell();
+    assert!(
+        src.state_mut()
+            .create_box_at(Vec3::ZERO, Vec3::new(71., 36., 22.))
+    );
+    src.state_mut()
+        .selection
+        .select_occurrence(OccurrenceId(2), false);
+    let text = platform_copy(&mut src);
+    let original = src.state().canonical_digest();
+    let a = Vec3::new(60., 150., 0.);
+    platform_paste(&mut src, &text, a);
+    assert!(src.state().clipboard.pending.is_some());
+    let preview_strokes = |h: &Harness<'_, KetchupApp>| {
+        h.output()
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::LineSegment { points, stroke }
+                    if stroke.color == h.state().palette().accent && stroke.width == 1.7_f32 =>
+                {
+                    Some(*points)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let preview = preview_strokes(&src);
+    assert!(preview.len() >= 12);
+    point(&mut src, Vec3::new(240., 120., 0.));
+    assert_ne!(preview, preview_strokes(&src));
+    assert_eq!(src.state().canonical_digest(), original, "paste must wait");
+    press(&mut src, egui::Key::Escape);
+    assert_eq!(src.state().canonical_digest(), original);
+    src.state_mut()
+        .selection
+        .select_occurrence(OccurrenceId(2), false);
+    press(&mut src, egui::Key::Delete);
+    assert!(src.state().occurrence_box_geometry(2).is_none());
+    let mut dst = shell();
+    dst.state_mut()
+        .selection
+        .select_occurrence(OccurrenceId(1), false);
+    let _old = platform_copy(&mut dst);
+    for h in [&mut src, &mut dst] {
+        let before = h.state().canonical_digest();
+        let undo = h.state().undo_step_count();
+        for (i, at) in [a, Vec3::new(240., 120., 0.)].into_iter().enumerate() {
+            platform_paste(h, &text, at);
+            assert_eq!(undo + i, h.state().undo_step_count());
+            click(h, at);
+            assert_eq!(
+                undo + i + 1,
+                h.state().undo_step_count(),
+                "{}",
+                h.state().digest
+            );
+            let id = h
+                .state()
+                .document
+                .current()
+                .occurrences()
+                .map(|o| o.id().0)
+                .max()
+                .unwrap();
+            let (origin, size) = h.state().occurrence_box_geometry(id).unwrap();
+            assert_eq!(size, Vec3::new(71., 36., 22.));
+            assert!(
+                (origin.x - at.x).abs() < 0.01 && (origin.y - at.y).abs() < 0.01,
+                "{origin:?}"
+            );
+        }
+        h.state_mut().undo();
+        h.state_mut().undo();
+        assert_eq!(before, h.state().canonical_digest());
+    }
+}
+
+#[test]
+fn clipboard_drawing_paste_previews_the_copied_lines_not_an_older_part() {
+    let mut h = shell();
+    h.state_mut()
+        .selection
+        .select_occurrence(OccurrenceId(1), false);
+    h.input_mut().events.push(egui::Event::Copy);
+    h.step();
+    assert!(h.state().command_enabled(AppCommand::Paste));
+    click(&mut h, Vec3::new(150.0, 20.0, 0.0));
+    for _ in 0..30 {
+        h.step();
+    }
+    shift_click(&mut h, Vec3::new(150.0, 120.0, 0.0));
+    assert_eq!(picked(&h), 2);
+    let digest = h.state().canonical_digest();
+    let undo = h.state().undo_step_count();
+    h.input_mut().events.push(egui::Event::Copy);
+    h.step();
+    let message = h.state().digest.clone();
+    let text = h
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .find_map(|command| {
+            if let egui::OutputCommand::CopyText(text) = command {
+                Some(text.clone())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| crate::app_state::SYSTEM_CLIPBOARD_TEXT.to_owned());
+    h.state_mut().clear_selection();
+    let target = Vec3::new(60.0, 150.0, 0.0);
+    point(&mut h, target);
+    h.input_mut().events.push(egui::Event::Paste(text.clone()));
+    h.step();
+    assert_eq!(
+        h.state().undo_step_count(),
+        undo,
+        "copy: {message}; paste: {}",
+        h.state().digest
+    );
+    assert_ne!(text, crate::app_state::SYSTEM_CLIPBOARD_TEXT);
+    assert!(h.state().clipboard.pending.is_some());
+    assert_eq!(picked(&h), 0);
+    point(&mut h, target);
+    assert_eq!(h.output().shapes.iter().filter(|s| matches!(&s.shape,egui::Shape::LineSegment{stroke,..} if stroke.color==h.state().palette().accent && stroke.width==1.7_f32)).count(), 2);
+    assert_eq!(h.state().canonical_digest(), digest);
+    click(&mut h, target);
+    assert_eq!(
+        h.state().undo_step_count(),
+        undo + 1,
+        "{}",
+        h.state().digest
+    );
+    assert!(end_at(&mut h, [40.0, 20.0]));
+    assert!(end_at(&mut h, [260.0, 150.0]));
+    assert!(end_at(&mut h, [260.0, 250.0]));
+    h.state_mut().undo();
+    assert_eq!(h.state().canonical_digest(), digest);
+}
+
 #[test]
 fn clicked_objects_of_a_drawing_are_picked_and_deleted_in_one_undo_step() {
     let mut harness = shell();
@@ -711,6 +1897,7 @@ fn trim_extend_offset_and_mirror_edit_lines_of_a_drawing() {
     harness
         .state_mut()
         .dispatch_command(AppCommand::TrimUnderlayLine);
+    press(&mut harness, egui::Key::Enter);
     click(&mut harness, Vec3::new(100.0, 20.0, 0.0));
     let app = harness.state();
     assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
@@ -781,9 +1968,977 @@ fn trim_extend_offset_and_mirror_edit_lines_of_a_drawing() {
     assert_eq!(harness.state().canonical_digest(), digest);
 }
 
-/// Tools > Export drawing to DXF, clicked in a headless window: the wall clicked and
-/// deleted is left out of the DXF written, the axes line stays as the file had it, and the
-/// file the drawing was imported from is unchanged.
+#[test]
+fn trim_circle_and_polyline_in_both_roles_save_reopen_and_export() {
+    trim_and_export_with_layers(concat!(
+        "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n2\n",
+        "0\nLAYER\n5\n21\n2\nrim\n70\n0\n62\n7\n6\nCONTINUOUS\n",
+        "0\nLAYER\n5\n22\n2\naxis\n70\n0\n62\n7\n6\nCONTINUOUS\n",
+        "0\nENDTAB\n0\nENDSEC\n",
+    ));
+}
+
+#[test]
+fn trim_circle_and_polyline_without_a_layer_table() {
+    trim_and_export_with_layers("");
+}
+
+fn trim_and_export_with_layers(tables: &str) {
+    let header = "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n";
+    let entities = concat!(
+        "0\nSECTION\n2\nENTITIES\n",
+        "0\nCIRCLE\n5\nA1\n8\nrim\n62\n1\n370\n50\n6\nCONTINUOUS\n10\n150\n20\n100\n40\n50\n",
+        "0\nLWPOLYLINE\n5\nA2\n8\naxis\n90\n3\n70\n0\n10\n150\n20\n0\n10\n150\n20\n200\n10\n250\n20\n200\n0\nENDSEC\n0\nEOF\n"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("rim.dxf");
+    let plan = [header, tables, entities].concat();
+    std::fs::write(&source, &plan).unwrap();
+    let dialogs = dialogs::ScriptedFileDialogs::new().queue_import(ImportFormat::Dxf, &source);
+    let mut app = KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false)
+        .with_dialogs(Box::new(dialogs));
+    app.dispatch_file_command(AppCommand::ImportDrawingUnderlay);
+    let mut h = shell_of(app);
+    let before = h.state().canonical_digest();
+    let undo = h.state().undo_step_count();
+    let snapshot = h.state().document.current();
+    let lines = h
+        .state()
+        .cached_underlay_lines(snapshot.underlays().next().unwrap())
+        .unwrap();
+    let objects = lines.objects();
+    let circle = objects
+        .objects
+        .iter()
+        .find(|o| o.kind.name() == "CIRCLE")
+        .unwrap();
+    assert_eq!(objects.layer_name(circle), "rim", "DXF import");
+    let rim = Vec3::new(200., 100., 0.);
+    let axis = Vec3::new(150., 100., 0.);
+    h.state_mut().dispatch_command(AppCommand::TrimUnderlayLine);
+    click(&mut h, rim);
+    press(&mut h, egui::Key::Enter);
+    click(&mut h, axis);
+    assert_eq!(
+        h.state().undo_step_count(),
+        undo + 1,
+        "{}",
+        h.state().digest
+    );
+    assert!(end_at(&mut h, [150., 50.]));
+    assert!(end_at(&mut h, [150., 150.]));
+    assert!(end_at(&mut h, [250., 200.]));
+    press(&mut h, egui::Key::Escape);
+    h.state_mut().undo();
+    assert_eq!(h.state().canonical_digest(), before);
+    h.state_mut().dispatch_command(AppCommand::TrimUnderlayLine);
+    click(&mut h, axis);
+    press(&mut h, egui::Key::Enter);
+    click(&mut h, rim);
+    assert_eq!(
+        h.state().undo_step_count(),
+        undo + 1,
+        "{}",
+        h.state().digest
+    );
+    assert!(
+        matches!(&drawn_shapes(&h)[..],[(layer,DrawnShape::Arc{radius_mm,start_deg,end_deg,..})] if layer=="rim" && (radius_mm-50.).abs()<1e-6 && (start_deg-90.).abs()<1e-6 && (end_deg-270.).abs()<1e-6)
+    );
+    press(&mut h, egui::Key::Escape);
+    check_arc_exports(&mut h, &source, [150., 100.]);
+    let trimmed = h.state().canonical_digest();
+    click(&mut h, Vec3::new(100., 100., 0.));
+    assert_eq!(picked(&h), 1);
+    let text = platform_copy(&mut h);
+    // Another drawing, initially only the axis. Snap the arc start to its first vertex.
+    let target = dir.path().join("other.dxf");
+    let other = [header, tables, concat!(
+        "0\nSECTION\n2\nENTITIES\n",
+        "0\nLWPOLYLINE\n5\nB1\n8\naxis\n90\n3\n70\n0\n10\n220\n20\n190\n10\n20\n20\n190\n10\n20\n20\n0\n0\nENDSEC\n0\nEOF\n"
+    )].concat();
+    std::fs::write(&target, &other).unwrap();
+    let dialogs = dialogs::ScriptedFileDialogs::new().queue_import(ImportFormat::Dxf, &target);
+    let mut app = KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false)
+        .with_dialogs(Box::new(dialogs));
+    app.dispatch_file_command(AppCommand::ImportDrawingUnderlay);
+    let mut dst = shell_of(app);
+    let undo = dst.state().undo_step_count();
+    let at = Vec3::new(220., 190., 0.);
+    platform_paste(&mut dst, &text, at);
+    assert_eq!(dst.state().undo_step_count(), undo);
+    click(&mut dst, at);
+    assert_eq!(
+        dst.state().undo_step_count(),
+        undo + 1,
+        "{}",
+        dst.state().digest
+    );
+    check_arc_exports(&mut dst, &target, [220., 140.]);
+    assert_eq!(h.state().canonical_digest(), trimmed);
+    assert_eq!(std::fs::read_to_string(target).unwrap(), other);
+    assert_eq!(std::fs::read_to_string(source).unwrap(), plan);
+}
+
+fn check_arc_exports(h: &mut Harness<'_, KetchupApp>, source: &std::path::Path, [x, y]: [f64; 2]) {
+    let dir = tempfile::tempdir().unwrap();
+    let dxf = dir.path().join("trim.dxf");
+    let dwg = dir.path().join("trim.dwg");
+    let saved = dir.path().join("trim.ketchup");
+    assert!(h.state_mut().save_document_to(&saved));
+    let dialogs = dialogs::ScriptedFileDialogs::new()
+        .queue_import(ImportFormat::Dxf, source)
+        .queue_import(ImportFormat::Dxf, source)
+        .queue_export(&dxf)
+        .queue_export(&dwg);
+    let mut reopened = KetchupApp::new().with_dialogs(Box::new(dialogs));
+    assert!(reopened.open_document_from(&saved));
+    assert_eq!(reopened.canonical_digest(), h.state().canonical_digest());
+    let id = reopened.document.current().underlays().next().unwrap().id;
+    reopened.select_underlay(id);
+    reopened.dispatch_command(AppCommand::ExportUnderlayDxf);
+    assert!(dxf.exists(), "{}", reopened.digest);
+    reopened.dispatch_command(AppCommand::ExportUnderlayDwg);
+    assert!(dwg.exists(), "{}", reopened.digest);
+    let converted = ketchup_dwg::dwg_to_dxf(&std::fs::read(dwg).unwrap(), 1 << 22).unwrap();
+    let mut attributes = Vec::new();
+    for (format, bytes) in [("DXF", std::fs::read(dxf).unwrap()), ("DWG", converted.dxf)] {
+        let result = ketchup_model::import::read_dxf_underlay(
+            &bytes,
+            ketchup_model::import::DxfImportOptions::new(None),
+        )
+        .unwrap();
+        let lines = &result.lines;
+        let objects = lines.objects();
+        assert!(
+            !objects.objects.iter().any(|o| o.kind.name() == "CIRCLE"),
+            "{format}"
+        );
+        let index = ketchup_model::underlay::object_query::ObjectIndex::new(lines);
+        assert_eq!(objects.objects.len(), 2, "{format}: only the axis and arc");
+        let axis = objects
+            .objects
+            .iter()
+            .position(|o| o.kind.name() == "LWPOLYLINE" && objects.layer_name(o) == "axis")
+            .unwrap_or_else(|| panic!("{format}: missing axis"));
+        let i = 1 - axis;
+        let arc = &objects.objects[i];
+        let style = lines.style(index.own_polyline_styles(i as u32)[0]);
+        let run = index.own_polylines(i as u32)[0];
+        let layer = objects.layer_name(arc);
+        eprintln!(
+            "{format} center=({x},{y}) {} layer={layer} color={:?} weight={} endpoints={:?}..{:?}",
+            arc.kind.name(),
+            style.color,
+            style.weight_hmm,
+            run[0],
+            run.last().unwrap()
+        );
+        attributes.push((
+            format,
+            arc.kind.name(),
+            layer.to_owned(),
+            style.color,
+            style.weight_hmm,
+        ));
+        assert!(style.pattern_mm.is_empty(), "{format}");
+        assert!(
+            near(run[0], [x, y + 50.]) && near(*run.last().unwrap(), [x, y - 50.]),
+            "{format}"
+        );
+        assert!(
+            run.len() > 2
+                && run
+                    .iter()
+                    .all(|p| p[0] < x + 1e-5 && ((p[0] - x).hypot(p[1] - y) - 50.).abs() < 1e-5),
+            "{format}"
+        );
+    }
+    assert_eq!(
+        attributes,
+        ["DXF", "DWG"].map(|format| (format, "ARC", "rim".to_owned(), Some([255, 0, 0]), 50))
+    );
+}
+
+#[test]
+fn tunnel_trim_uses_selected_arc_repeatedly_and_previews_only_removed_side() {
+    let mut h = shell_of(imported_alone_with(concat!(
+        "0\nARC\n8\nwalls\n10\n150\n20\n160\n40\n50\n50\n0\n51\n180\n",
+        "0\nLINE\n8\naxes\n10\n120\n20\n150\n11\n120\n21\n270\n",
+        "0\nLINE\n8\naxes\n10\n180\n20\n150\n11\n180\n21\n270\n",
+        "0\nLINE\n8\naxes\n10\n80\n20\n240\n11\n230\n21\n240\n"
+    )));
+    let before = h.state().canonical_digest();
+    let undo = h.state().undo_step_count();
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::T);
+    h.step();
+    assert_eq!(h.state().active_tool, ActiveTool::TrimUnderlayLine);
+    click(&mut h, Vec3::new(150., 210., 0.));
+    press(&mut h, egui::Key::Enter);
+    assert_eq!(before, h.state().canonical_digest());
+    for (i, x) in [120., 180.].into_iter().enumerate() {
+        let at = Vec3::new(x, 220., 0.);
+        point(&mut h, at);
+        let start = h.state().viewport_position(Vec3::new(x, 200., 0.)).unwrap();
+        let end = h.state().viewport_position(Vec3::new(x, 270., 0.)).unwrap();
+        assert!(h.output().shapes.iter().any(|s| matches!(&s.shape,egui::Shape::LineSegment{points,stroke} if stroke.color==Color32::RED && points[0].distance(start)<0.1 && points[1].distance(end)<0.1)));
+        assert_eq!(h.state().undo_step_count(), undo + i);
+        click(&mut h, at);
+        assert_eq!(
+            h.state().undo_step_count(),
+            undo + i + 1,
+            "{}",
+            h.state().digest
+        );
+        assert!(end_at(&mut h, [x, 200.]));
+        assert!(!end_at(&mut h, [x, 270.]));
+    }
+    click(&mut h, Vec3::new(155., 240., 0.));
+    assert_eq!(h.state().undo_step_count(), undo + 2);
+    assert_eq!(
+        h.state().digest,
+        h.state().catalog.text("digest-trim-no-crossing")
+    );
+    press(&mut h, egui::Key::Enter);
+    assert_eq!(h.state().active_tool, ActiveTool::Select);
+    h.state_mut().undo();
+    h.state_mut().undo();
+    assert_eq!(h.state().canonical_digest(), before);
+}
+
+#[test]
+fn trim_arc_at_two_selected_lines_keeps_the_two_outer_arcs() {
+    let mut h = shell_of(imported_alone_with(concat!(
+        "0\nARC\n8\nwalls\n10\n150\n20\n160\n40\n50\n50\n0\n51\n180\n",
+        "0\nLINE\n8\naxes\n10\n120\n20\n150\n11\n120\n21\n270\n",
+        "0\nLINE\n8\naxes\n10\n180\n20\n150\n11\n180\n21\n270\n"
+    )));
+    let before = h.state().canonical_digest();
+    h.state_mut().dispatch_command(AppCommand::TrimUnderlayLine);
+    for x in [120., 180.] {
+        click(&mut h, Vec3::new(x, 250., 0.));
+    }
+    super::underlay_weights_tests::right_click(&mut h, Vec3::new(150., 250., 0.));
+    click(&mut h, Vec3::new(150., 210., 0.));
+    assert_eq!(drawn_shapes(&h).len(), 2, "{}", h.state().digest);
+    for (layer, shape) in drawn_shapes(&h) {
+        assert_eq!(layer, "walls");
+        assert!(matches!(shape, DrawnShape::Arc{radius_mm,..} if (radius_mm-50.).abs()<1e-6));
+    }
+    assert!(end_at(&mut h, [120., 200.]));
+    assert!(end_at(&mut h, [180., 200.]));
+    h.state_mut().undo();
+    assert_eq!(h.state().canonical_digest(), before);
+}
+
+#[test]
+fn trim_straight_lwpolyline_keeps_corner_and_scaled_dashes_in_dxf() {
+    use ketchup_model::import::{DxfImportOptions, read_dxf_underlay};
+    use ketchup_model::underlay::{UnderlayLines, edits::UnderlayEdits, object_query::ObjectIndex};
+
+    for name in ["CONTINUOUS", "DASHED"] {
+        let dxf = format!(
+            "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+             0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLTYPE\n70\n1\n\
+             0\nLTYPE\n2\nDASHED\n70\n0\n72\n65\n73\n2\n40\n15\n49\n10\n74\n0\n49\n-5\n74\n0\n0\nENDTAB\n\
+             0\nTABLE\n2\nLAYER\n70\n2\n0\nLAYER\n2\nrim\n70\n0\n62\n3\n6\nCONTINUOUS\n\
+             0\nLAYER\n2\naxis\n70\n0\n62\n7\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n\
+             0\nSECTION\n2\nENTITIES\n\
+             0\nLWPOLYLINE\n5\nA1\n100\nAcDbEntity\n8\nrim\n6\n{name}\n48\n2\n100\nAcDbPolyline\n90\n3\n70\n0\n10\n0\n20\n60\n10\n0\n20\n0\n10\n200\n20\n0\n\
+             0\nLINE\n5\nA2\n8\naxis\n10\n50\n20\n-40\n11\n50\n21\n40\n\
+             0\nLINE\n5\nA3\n8\naxis\n10\n150\n20\n-40\n11\n150\n21\n40\n0\nENDSEC\n0\nEOF\n"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("corner.dxf");
+        let output = dir.path().join("cut.dxf");
+        std::fs::write(&source, &dxf).unwrap();
+        let dialogs = dialogs::ScriptedFileDialogs::new()
+            .queue_import(ImportFormat::Dxf, &source)
+            .queue_export(&output);
+        let mut app = KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false)
+            .with_dialogs(Box::new(dialogs));
+        app.dispatch_file_command(AppCommand::ImportDrawingUnderlay);
+        let mut h = shell_of(app);
+        let before = h.state().canonical_digest();
+        let undo = h.state().undo_step_count();
+        let id = h.state().document.current().underlays().next().unwrap().id;
+        let check = |lines: &UnderlayLines, edits: &UnderlayEdits, stage: &str, cut: bool| {
+            let index = ObjectIndex::new(lines);
+            let objects = lines.objects();
+            let mut rim = 0;
+            let mut axes = Vec::new();
+            for (i, o) in objects
+                .objects
+                .iter()
+                .enumerate()
+                .filter(|(_, o)| !o.removed)
+            {
+                let i = i as u32;
+                let runs = index.own_polylines(i);
+                if objects.layer_name(o) == "axis" {
+                    axes.push((o.handle, runs));
+                    continue;
+                }
+                assert_eq!(objects.layer_name(o), "rim");
+                let lt = edits
+                    .linetyped_objects
+                    .get(&i)
+                    .or_else(|| lines.read_linetype(i));
+                let styles = index.own_polyline_styles(i);
+                eprintln!(
+                    "{name} {stage} {} {:?} {runs:?} {lt:?} mm={:?}",
+                    o.kind.name(),
+                    o.detail,
+                    lines.style(styles[0]).pattern_mm
+                );
+                let expected: &[[[f64; 2]; 2]] = match (cut, o.kind.name()) {
+                    (false, "LWPOLYLINE") => &[[[0., 60.], [0., 0.]], [[0., 0.], [200., 0.]]],
+                    (true, "LWPOLYLINE") => &[[[0., 60.], [0., 0.]], [[0., 0.], [50., 0.]]],
+                    (true, "LINE") => &[[[150., 0.], [200., 0.]]],
+                    other => panic!("{stage}: {other:?}"),
+                };
+                assert!(
+                    runs.iter()
+                        .flat_map(|run| run.windows(2))
+                        .eq(expected.iter().map(|edge| edge.as_slice()))
+                );
+                let lt = lt.unwrap();
+                assert_eq!((lt.name.as_deref(), lt.scale), (Some(name), 2.));
+                for style in styles {
+                    let pattern: &[f64] = if name == "DASHED" { &[20., -10.] } else { &[] };
+                    assert_eq!(lines.style(style).pattern_mm, pattern);
+                }
+                rim += 1;
+            }
+            assert_eq!(rim, if cut { 2 } else { 1 });
+            assert_eq!(axes.len(), 2);
+            for (handle, x) in [(0xA2, 50.), (0xA3, 150.)] {
+                assert!(axes.iter().any(
+                    |(h, runs)| *h == handle && runs.as_slice() == [&[[x, -40.], [x, 40.]][..]]
+                ));
+            }
+        };
+        let current = |app: &KetchupApp, stage, cut| {
+            let snapshot = app.document.current();
+            let u = snapshot.underlay(id).unwrap();
+            check(&app.cached_underlay_lines(u).unwrap(), &u.edits, stage, cut);
+        };
+        current(h.state(), "import", false);
+        h.state_mut().dispatch_command(AppCommand::TrimUnderlayLine);
+        for x in [50., 150.] {
+            click(&mut h, Vec3::new(x, 30., 0.));
+        }
+        assert_eq!(h.state().gesture.trim_boundaries.len(), 2);
+        press(&mut h, egui::Key::Enter);
+        let middle = Vec3::new(100., 0., 0.);
+        point(&mut h, middle);
+        let mut red = h.output().shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::LineSegment { points, stroke } if stroke.color == Color32::RED => {
+                Some(*points)
+            }
+            _ => None,
+        });
+        let preview = red
+            .next()
+            .unwrap_or_else(|| panic!("{name}: missing trim preview"));
+        assert!(red.next().is_none());
+        for (p, x) in preview.into_iter().zip([50., 150.]) {
+            assert!(p.distance(h.state().viewport_position(Vec3::new(x, 0., 0.)).unwrap()) < 0.01);
+        }
+        assert_eq!(h.state().canonical_digest(), before);
+        assert_eq!(h.state().undo_step_count(), undo);
+        click(&mut h, middle);
+        assert_eq!(
+            h.state().undo_step_count(),
+            undo + 1,
+            "{}",
+            h.state().digest
+        );
+        current(h.state(), "trim", true);
+        press(&mut h, egui::Key::Escape);
+        h.state_mut().select_underlay(id);
+        h.state_mut()
+            .dispatch_command(AppCommand::ExportUnderlayDxf);
+        let read = read_dxf_underlay(&std::fs::read(output).unwrap(), DxfImportOptions::new(None))
+            .unwrap();
+        check(&read.lines, &UnderlayEdits::default(), "DXF", true);
+        h.state_mut().undo();
+        assert_eq!(h.state().undo_step_count(), undo);
+        assert_eq!(h.state().canonical_digest(), before);
+        current(h.state(), "undo", false);
+        assert_eq!(std::fs::read_to_string(source).unwrap(), dxf);
+        eprintln!("{name}: preview 50..150, corner, both axes, DXF and one undo OK");
+    }
+}
+
+#[test]
+fn trim_closed_lwpolyline_across_first_vertex_keeps_one_open_path_in_dxf() {
+    trim_rectangle(false);
+}
+
+#[test]
+fn trim_opposite_corners_of_same_lwpolyline_with_one_boundary_selection() {
+    trim_rectangle(true);
+}
+
+fn trim_rectangle(both_corners: bool) {
+    use ketchup_model::import::{DxfImportOptions, read_dxf_underlay};
+    use ketchup_model::underlay::{UnderlayLines, edits::UnderlayEdits, object_query::ObjectIndex};
+
+    let dxf = concat!(
+        "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n",
+        "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLTYPE\n70\n1\n",
+        "0\nLTYPE\n2\nDASHED\n70\n0\n72\n65\n73\n2\n40\n15\n49\n10\n74\n0\n49\n-5\n74\n0\n0\nENDTAB\n",
+        "0\nTABLE\n2\nLAYER\n70\n2\n0\nLAYER\n2\nrim\n70\n0\n62\n3\n6\nCONTINUOUS\n",
+        "0\nLAYER\n2\naxis\n70\n0\n62\n7\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n",
+        "0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n5\nA1\n100\nAcDbEntity\n8\nrim\n6\nDASHED\n48\n2\n",
+        "100\nAcDbPolyline\n90\n4\n70\n1\n10\n0\n20\n0\n10\n200\n20\n0\n10\n200\n20\n100\n10\n0\n20\n100\n",
+    );
+    let (top, right) = if both_corners {
+        (120., 220.)
+    } else {
+        (20., 20.)
+    };
+    let dxf = format!(
+        "{dxf}0\nLINE\n5\nA2\n8\naxis\n10\n50\n20\n-20\n11\n50\n21\n{top}\n\
+         0\nLINE\n5\nA3\n8\naxis\n10\n-20\n20\n30\n11\n{right}\n21\n30\n0\nENDSEC\n0\nEOF\n"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("rectangle.dxf");
+    let output = dir.path().join("cut.dxf");
+    std::fs::write(&source, &dxf).unwrap();
+    let dialogs = dialogs::ScriptedFileDialogs::new()
+        .queue_import(ImportFormat::Dxf, &source)
+        .queue_export(&output);
+    let mut app = KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false)
+        .with_dialogs(Box::new(dialogs));
+    app.dispatch_file_command(AppCommand::ImportDrawingUnderlay);
+    let mut h = shell_of(app);
+    let id = h.state().document.current().underlays().next().unwrap().id;
+    let before = h.state().canonical_digest();
+    let undo = h.state().undo_step_count();
+    let closed = [[0., 0.], [200., 0.], [200., 100.], [0., 100.], [0., 0.]];
+    let open = [[50., 0.], [200., 0.], [200., 100.], [0., 100.], [0., 30.]];
+    let lower = [[50., 0.], [200., 0.], [200., 30.]];
+    let upper = [[50., 100.], [0., 100.], [0., 30.]];
+    let check =
+        |lines: &UnderlayLines, edits: &UnderlayEdits, stage: &str, paths: &[&[[f64; 2]]]| {
+            let index = ObjectIndex::new(lines);
+            let objects = lines.objects();
+            let mut remaining = paths.to_vec();
+            let mut axes = Vec::new();
+            for (i, o) in objects
+                .objects
+                .iter()
+                .enumerate()
+                .filter(|(_, o)| !o.removed)
+            {
+                let i = i as u32;
+                let runs = index.own_polylines(i);
+                let styles = index.own_polyline_styles(i);
+                if objects.layer_name(o) == "axis" {
+                    assert_eq!(o.kind.name(), "LINE");
+                    assert!(styles.iter().all(|&s| lines.style(s).pattern_mm.is_empty()));
+                    axes.push((o.handle, runs));
+                    continue;
+                }
+                assert_eq!(
+                    (objects.layer_name(o), o.kind.name()),
+                    ("rim", "LWPOLYLINE")
+                );
+                let at = remaining
+                    .iter()
+                    .position(|p| near(p[0], runs[0][0]))
+                    .unwrap_or_else(|| panic!("{stage}: unexpected path {runs:?}"));
+                let path = remaining.swap_remove(at);
+                let lt = edits
+                    .linetyped_objects
+                    .get(&i)
+                    .or_else(|| lines.read_linetype(i))
+                    .unwrap();
+                eprintln!(
+                    "{stage}: rim {runs:?}, {lt:?}, mm={:?}",
+                    lines.style(styles[0]).pattern_mm
+                );
+                assert_eq!((lt.name.as_deref(), lt.scale), (Some("DASHED"), 2.));
+                for s in styles {
+                    assert_eq!(lines.style(s).pattern_mm, [20., -10.]);
+                }
+                // DXF can restart the dash pattern at each vertex, but never add a closing edge.
+                let mut edges = runs.iter().flat_map(|run| run.windows(2));
+                for expected in path.windows(2) {
+                    let edge = edges.next().unwrap();
+                    assert!(
+                        near(edge[0], expected[0]) && near(edge[1], expected[1]),
+                        "{stage}: {edge:?}"
+                    );
+                }
+                assert!(edges.next().is_none(), "{stage}: extra edge");
+            }
+            assert!(remaining.is_empty(), "{stage}: missing {remaining:?}");
+            axes.sort_by_key(|a| a.0);
+            assert_eq!(axes.len(), 2);
+            assert_eq!(axes[0], (0xA2, vec![&[[50., -20.], [50., top]][..]]));
+            assert_eq!(axes[1], (0xA3, vec![&[[-20., 30.], [right, 30.]][..]]));
+        };
+    let current = |app: &KetchupApp, stage: &str, paths: &[&[[f64; 2]]]| {
+        let snapshot = app.document.current();
+        let u = snapshot.underlay(id).unwrap();
+        check(
+            &app.cached_underlay_lines(u).unwrap(),
+            &u.edits,
+            stage,
+            paths,
+        );
+    };
+    current(h.state(), "import", &[&closed]);
+    h.state_mut().dispatch_command(AppCommand::TrimUnderlayLine);
+    click(&mut h, Vec3::new(50., 15., 0.));
+    click(&mut h, Vec3::new(15., 30., 0.));
+    assert_eq!(h.state().gesture.trim_boundaries.len(), 2);
+    press(&mut h, egui::Key::Enter);
+    let boundaries = h.state().gesture.trim_boundaries.clone();
+    let cut = |h: &mut Harness<'_, KetchupApp>, pick: Vec3, removed: [[f64; 2]; 3]| {
+        assert!(h.state().gesture.trim_cutting);
+        assert_eq!(h.state().gesture.trim_boundaries, boundaries);
+        let previous = h.state().canonical_digest();
+        let steps = h.state().undo_step_count();
+        point(h, pick);
+        let mut red = h.output().shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::LineSegment { points, stroke } if stroke.color == Color32::RED => {
+                Some(*points)
+            }
+            _ => None,
+        });
+        for edge in removed.windows(2) {
+            for (p, &[x, y]) in red
+                .next()
+                .expect("missing preview edge")
+                .into_iter()
+                .zip(edge)
+            {
+                assert!(
+                    p.distance(h.state().viewport_position(Vec3::new(x, y, 0.)).unwrap()) < 0.01
+                );
+            }
+        }
+        assert!(red.next().is_none());
+        assert_eq!(h.state().canonical_digest(), previous);
+        assert_eq!(h.state().undo_step_count(), steps);
+        click(h, pick);
+        assert_eq!(
+            h.state().undo_step_count(),
+            steps + 1,
+            "{}",
+            h.state().digest
+        );
+        eprintln!("preview {removed:?}, boundaries {boundaries:?}");
+    };
+    cut(
+        &mut h,
+        Vec3::new(10., 0., 0.),
+        [[0., 30.], [0., 0.], [50., 0.]],
+    );
+    assert_eq!(h.state().undo_step_count(), undo + 1);
+    assert!(matches!(
+        drawn_shapes(&h).as_slice(),
+        [(_, DrawnShape::Polyline { closed: false, .. })]
+    ));
+    current(h.state(), "first cut", &[&open]);
+    let first = h.state().canonical_digest();
+    let result: &[&[[f64; 2]]] = if both_corners {
+        cut(
+            &mut h,
+            Vec3::new(190., 100., 0.),
+            [[200., 30.], [200., 100.], [50., 100.]],
+        );
+        current(h.state(), "second cut", &[&lower, &upper]);
+        &[&lower, &upper]
+    } else {
+        &[&open]
+    };
+    press(&mut h, egui::Key::Escape);
+    h.state_mut().select_underlay(id);
+    h.state_mut()
+        .dispatch_command(AppCommand::ExportUnderlayDxf);
+    let read =
+        read_dxf_underlay(&std::fs::read(output).unwrap(), DxfImportOptions::new(None)).unwrap();
+    check(&read.lines, &UnderlayEdits::default(), "DXF", result);
+    if both_corners {
+        h.state_mut().undo();
+        assert_eq!(h.state().undo_step_count(), undo + 1);
+        assert_eq!(h.state().canonical_digest(), first);
+        current(h.state(), "undo second cut", &[&open]);
+    }
+    h.state_mut().undo();
+    assert_eq!(h.state().undo_step_count(), undo);
+    assert_eq!(h.state().canonical_digest(), before);
+    current(h.state(), "undo first cut", &[&closed]);
+    assert_eq!(std::fs::read_to_string(source).unwrap(), dxf);
+    eprintln!("A2/A3 unchanged, stepwise undo OK");
+}
+
+#[test]
+fn trim_lwpolyline_bulge_previews_middle_and_keeps_two_exact_arcs_in_dxf() {
+    use ketchup_model::import::{DxfImportOptions, read_dxf_underlay};
+    use ketchup_model::underlay::UnderlayLines;
+    use ketchup_model::underlay::by_layer::{COLOR, WEIGHT};
+    use ketchup_model::underlay::edits::UnderlayEdits;
+    use ketchup_model::underlay::linetypes::ObjectLinetype;
+    use ketchup_model::underlay::object_query::ObjectIndex;
+
+    let patterns = |lines: &UnderlayLines, edits: &UnderlayEdits, stage: &str| {
+        let objects = lines.objects();
+        let index = ObjectIndex::new(lines);
+        let mut result = Vec::new();
+        for (i, o) in objects.objects.iter().enumerate() {
+            if o.removed || objects.layer_name(o) != "rim" {
+                continue;
+            }
+            let id = i as u32;
+            let lt = edits
+                .linetyped_objects
+                .get(&id)
+                .or_else(|| lines.read_linetype(id));
+            let style = lines.style(index.own_polyline_styles(id)[0]);
+            eprintln!("{stage} {} {lt:?} mm={:?}", o.kind.name(), style.pattern_mm);
+            result.push((lt.cloned(), style.pattern_mm.clone()));
+        }
+        result
+    };
+    let mut mismatches = Vec::new();
+    for bulge in [1, -1] {
+        let side = -f64::from(bulge);
+        let dxf = format!(
+            "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+             0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLTYPE\n70\n1\n\
+             0\nLTYPE\n2\nDASHED\n70\n0\n72\n65\n73\n2\n40\n15\n49\n10\n74\n0\n49\n-5\n74\n0\n0\nENDTAB\n\
+             0\nTABLE\n2\nLAYER\n70\n2\n\
+             0\nLAYER\n5\n21\n2\nrim\n70\n0\n62\n3\n370\n50\n6\nCONTINUOUS\n\
+             0\nLAYER\n5\n22\n2\naxis\n70\n0\n62\n7\n6\nCONTINUOUS\n0\nENDTAB\n0\nENDSEC\n\
+             0\nSECTION\n2\nENTITIES\n\
+             0\nLWPOLYLINE\n5\nA1\n100\nAcDbEntity\n8\nrim\n62\n1\n370\n35\n6\nDASHED\n48\n2\n100\nAcDbPolyline\n90\n3\n70\n0\n\
+             10\n0\n20\n0\n42\n{bulge}\n10\n100\n20\n0\n10\n250\n20\n0\n\
+             0\nLINE\n5\nA2\n100\nAcDbEntity\n8\naxis\n100\nAcDbLine\n10\n20\n20\n-60\n11\n20\n21\n60\n\
+             0\nLINE\n5\nA3\n100\nAcDbEntity\n8\naxis\n100\nAcDbLine\n10\n80\n20\n-60\n11\n80\n21\n60\n\
+             0\nENDSEC\n0\nEOF\n"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("bulge.dxf");
+        let output = dir.path().join("cut.dxf");
+        std::fs::write(&source, &dxf).unwrap();
+        let dialogs = dialogs::ScriptedFileDialogs::new()
+            .queue_import(ImportFormat::Dxf, &source)
+            .queue_export(&output);
+        let mut app = KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false)
+            .with_dialogs(Box::new(dialogs));
+        app.dispatch_file_command(AppCommand::ImportDrawingUnderlay);
+        let mut h = shell_of(app);
+        let before = h.state().canonical_digest();
+        let undo = h.state().undo_step_count();
+        let id = h.state().document.current().underlays().next().unwrap().id;
+        let current_patterns = |app: &KetchupApp, stage: &str| {
+            let snapshot = app.document.current();
+            let u = snapshot.underlay(id).unwrap();
+            patterns(&app.cached_underlay_lines(u).unwrap(), &u.edits, stage)
+        };
+        assert!(
+            h.state()
+                .document
+                .current()
+                .underlay(id)
+                .unwrap()
+                .edits
+                .linetyped_objects
+                .is_empty()
+        );
+        eprintln!("42={bulge}: source DASHED 10/-5, 48=2");
+        let original = current_patterns(h.state(), "import");
+        assert_eq!(original.len(), 1);
+        assert_eq!(original[0].1, [20., -10.]);
+        h.state_mut().dispatch_command(AppCommand::TrimUnderlayLine);
+        for x in [20., 80.] {
+            click(&mut h, Vec3::new(x, 0., 0.));
+        }
+        assert_eq!(h.state().gesture.trim_boundaries.len(), 2);
+        press(&mut h, egui::Key::Enter);
+        let apex = h
+            .state()
+            .viewport_position(Vec3::new(50., side * 50., 0.))
+            .unwrap();
+        h.input_mut().events.push(egui::Event::PointerMoved(apex));
+        h.step();
+        let red: Vec<_> = h
+            .output()
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::LineSegment { points, stroke } if stroke.color == Color32::RED => {
+                    Some(*points)
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(red.len() > 1, "bulge {bulge}: {red:?}");
+        // Only the middle arc, from x=20 to x=80 via the apex, may be red.
+        for (i, segment) in red.iter().enumerate() {
+            for (j, point) in segment.iter().enumerate() {
+                let a = (2. * (i + j) as f64 / red.len() as f64 - 1.) * 0.6_f64.asin();
+                let world = Vec3::new(50. + 50. * a.sin(), side * 50. * a.cos(), 0.);
+                let expected = h.state().viewport_position(world).unwrap();
+                assert!(
+                    point.distance(expected) < 0.1,
+                    "42={bulge} segment {i}/{j}: expected {expected:?} at {world:?}, apex={apex:?}, red={red:?}"
+                );
+            }
+        }
+        assert_eq!(h.state().canonical_digest(), before);
+        assert_eq!(h.state().undo_step_count(), undo);
+        for pressed in [true, false] {
+            h.input_mut().events.push(egui::Event::PointerButton {
+                pos: apex,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            h.step();
+        }
+        assert_eq!(
+            h.state().undo_step_count(),
+            undo + 1,
+            "{}",
+            h.state().digest
+        );
+        let y = side * 40.;
+        let check_arcs = |arcs: &[&DrawnShape]| {
+            assert_eq!(arcs.len(), 2);
+            for (mut a, mut b) in [([0., 0.], [20., y]), ([80., y], [100., 0.])] {
+                if bulge < 0 {
+                    std::mem::swap(&mut a, &mut b);
+                }
+                assert!(
+                    arcs.iter().any(|arc| {
+                        let DrawnShape::Arc {
+                            center_mm,
+                            radius_mm,
+                            start_deg,
+                            end_deg,
+                        } = arc
+                        else {
+                            return false;
+                        };
+                        let at = |deg: f64| {
+                            let (s, c) = deg.to_radians().sin_cos();
+                            [center_mm[0] + radius_mm * c, center_mm[1] + radius_mm * s]
+                        };
+                        near(*center_mm, [50., 0.])
+                            && (radius_mm - 50.).abs() < 1e-8
+                            && near(at(*start_deg), a)
+                            && near(at(*end_deg), b)
+                    }),
+                    "bulge {bulge}: expected CCW {a:?} to {b:?}, got {arcs:?}"
+                );
+            }
+        };
+        let cut = current_patterns(h.state(), "trim");
+        let kept = drawn_shapes(&h);
+        assert_eq!(kept.len(), 3);
+        assert!(kept.iter().all(|(layer, _)| layer == "rim"));
+        check_arcs(
+            &kept
+                .iter()
+                .map(|(_, shape)| shape)
+                .filter(|s| matches!(s, DrawnShape::Arc { .. }))
+                .collect::<Vec<_>>(),
+        );
+        assert!(kept.iter().any(|(_, s)| matches!(s, DrawnShape::Polyline { points_mm, closed: false } if points_mm.as_slice() == [[100., 0.], [250., 0.]])));
+        press(&mut h, egui::Key::Escape);
+        h.state_mut().select_underlay(id);
+        h.state_mut()
+            .dispatch_command(AppCommand::ExportUnderlayDxf);
+        let bytes = std::fs::read(output).unwrap_or_else(|_| panic!("{}", h.state().digest));
+        let read = read_dxf_underlay(&bytes, DxfImportOptions::new(None)).unwrap();
+        let index = ObjectIndex::new(&read.lines);
+        let objects = read.lines.objects();
+        assert_eq!(objects.objects.len(), 5);
+        let mut arcs = Vec::new();
+        let mut axes = Vec::new();
+        let mut straight = Vec::new();
+        for (i, o) in objects.objects.iter().enumerate() {
+            let i = i as u32;
+            let inherited = objects.read_by_layer(i) & (COLOR | WEIGHT);
+            if objects.layer_name(o) == "rim" {
+                let layer = objects.layer_style(o.layer).unwrap();
+                assert_eq!((layer.color, layer.weight_hmm), (Some([0, 255, 0]), 50));
+                let style = read.lines.style(index.own_polyline_styles(i)[0]);
+                eprintln!(
+                    "42={bulge}: DXF rim {} color={:?} weight_hmm={} inherited={inherited}",
+                    o.kind.name(),
+                    style.color,
+                    style.weight_hmm
+                );
+                assert_eq!(inherited, 0);
+                assert_eq!((style.color, style.weight_hmm), (Some([255, 0, 0]), 35));
+            }
+            match (objects.layer_name(o), o.kind.name()) {
+                ("rim", "ARC") => arcs.push(read.lines.read_arc(i).unwrap()),
+                ("rim", "LINE") => straight.push(index.own_polylines(i)[0]),
+                ("axis", "LINE") => {
+                    assert_eq!(inherited, COLOR | WEIGHT);
+                    axes.push((o.handle, index.own_polylines(i)[0]));
+                }
+                other => panic!("unexpected DXF object {other:?}"),
+            }
+        }
+        check_arcs(&arcs.iter().collect::<Vec<_>>());
+        assert_eq!(straight.len(), 1);
+        assert_eq!(straight[0], [[100., 0.], [250., 0.]]);
+        for (handle, x) in [(0xA2, 20.), (0xA3, 80.)] {
+            assert!(
+                axes.iter()
+                    .any(|(h, run)| *h == handle && *run == [[x, -60.], [x, 60.]])
+            );
+        }
+        let reopened = patterns(&read.lines, &UnderlayEdits::default(), "DXF");
+        h.state_mut().undo();
+        assert_eq!(h.state().undo_step_count(), undo);
+        assert_eq!(h.state().canonical_digest(), before);
+        assert_eq!(current_patterns(h.state(), "undo"), original);
+        let expected = (
+            Some(ObjectLinetype {
+                name: Some("DASHED".into()),
+                scale: 2.,
+            }),
+            original[0].1.clone(),
+        );
+        for (stage, actual, count) in [
+            ("import", original, 1),
+            ("trim", cut, 3),
+            ("DXF", reopened, 3),
+        ] {
+            if actual != vec![expected.clone(); count] {
+                mismatches.push((bulge, stage, actual));
+            }
+        }
+        assert_eq!(std::fs::read_to_string(source).unwrap(), dxf);
+        eprintln!(
+            "42={bulge}: red={} segments, cut y={y}, DXF rim {arcs:?} {straight:?}, axis {axes:?}, undo OK",
+            red.len()
+        );
+    }
+    assert!(
+        mismatches.is_empty(),
+        "expected DASHED scale 2, 20/-10 mm: {mismatches:?}"
+    );
+}
+
+#[test]
+fn trim_line_at_selected_lwpolyline_bulge_keeps_exact_crossings_in_dxf() {
+    use ketchup_model::import::{DxfImportOptions, read_dxf_underlay};
+    use ketchup_model::underlay::object_query::ObjectIndex;
+
+    for bulge in [1, -1] {
+        let y = -40. * f64::from(bulge);
+        let rim = format!(
+            "0\nLWPOLYLINE\n5\nA1\n100\nAcDbEntity\n8\nrim\n100\nAcDbPolyline\n90\n3\n70\n0\n\
+             10\n0\n20\n0\n42\n{bulge}\n10\n100\n20\n0\n10\n250\n20\n0\n"
+        );
+        let dxf = format!(
+            "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n\
+             0\nSECTION\n2\nENTITIES\n{rim}\
+             0\nLINE\n5\nA2\n100\nAcDbEntity\n8\naxis\n100\nAcDbLine\n10\n-30\n20\n{y}\n11\n130\n21\n{y}\n\
+             0\nENDSEC\n0\nEOF\n"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("boundary.dxf");
+        let output = dir.path().join("cut.dxf");
+        std::fs::write(&source, &dxf).unwrap();
+        let dialogs = dialogs::ScriptedFileDialogs::new()
+            .queue_import(ImportFormat::Dxf, &source)
+            .queue_export(&output);
+        let mut app = KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false)
+            .with_dialogs(Box::new(dialogs));
+        app.dispatch_file_command(AppCommand::ImportDrawingUnderlay);
+        let mut h = shell_of(app);
+        let before = h.state().canonical_digest();
+        let undo = h.state().undo_step_count();
+        let id = h.state().document.current().underlays().next().unwrap().id;
+        h.state_mut().dispatch_command(AppCommand::TrimUnderlayLine);
+        click(&mut h, Vec3::new(50., -50. * f64::from(bulge), 0.));
+        assert_eq!(h.state().gesture.trim_boundaries.len(), 1);
+        assert!(h.state().gesture.trim_boundaries.contains(&(id, 0)));
+        press(&mut h, egui::Key::Enter);
+
+        let [left, at, right] =
+            [20., 50., 80.].map(|x| h.state().viewport_position(Vec3::new(x, y, 0.)).unwrap());
+        h.input_mut().events.push(egui::Event::PointerMoved(at));
+        h.step();
+        let mut red = h.output().shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::LineSegment { points, stroke } if stroke.color == Color32::RED => {
+                Some(*points)
+            }
+            _ => None,
+        });
+        let [a, b] = red.next().expect("missing trim preview");
+        assert!(red.next().is_none());
+        assert!(
+            a.distance(left) < 0.01 && b.distance(right) < 0.01,
+            "42={bulge}: {a:?}..{b:?}, expected {left:?}..{right:?}"
+        );
+        assert_eq!(h.state().canonical_digest(), before);
+        assert_eq!(h.state().undo_step_count(), undo);
+        for pressed in [true, false] {
+            h.input_mut().events.push(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            h.step();
+        }
+        assert_eq!(
+            h.state().undo_step_count(),
+            undo + 1,
+            "{}",
+            h.state().digest
+        );
+        press(&mut h, egui::Key::Escape);
+        h.state_mut().select_underlay(id);
+        h.state_mut()
+            .dispatch_command(AppCommand::ExportUnderlayDxf);
+        let written =
+            std::fs::read_to_string(output).unwrap_or_else(|_| panic!("{}", h.state().digest));
+        assert!(written.contains(&rim), "boundary changed: {written}");
+        let read = read_dxf_underlay(written.as_bytes(), DxfImportOptions::new(None)).unwrap();
+        let index = ObjectIndex::new(&read.lines);
+        let objects = read.lines.objects();
+        assert_eq!(objects.objects.len(), 3);
+        let mut axes = Vec::new();
+        for (i, o) in objects.objects.iter().enumerate() {
+            match (objects.layer_name(o), o.kind.name()) {
+                ("rim", "LWPOLYLINE") => assert_eq!(o.handle, 0xA1),
+                ("axis", "LINE") => axes.push(index.own_polylines(i as u32)[0]),
+                other => panic!("unexpected DXF object {other:?}"),
+            }
+        }
+        assert_eq!(axes.len(), 2);
+        for (start, end) in [(-30., 20.), (80., 130.)] {
+            assert!(
+                axes.iter()
+                    .any(|r| r.len() == 2 && near(r[0], [start, y]) && near(r[1], [end, y])),
+                "42={bulge}: {axes:?}"
+            );
+        }
+        h.state_mut().undo();
+        assert_eq!(h.state().undo_step_count(), undo);
+        assert_eq!(h.state().canonical_digest(), before);
+        assert_eq!(std::fs::read_to_string(source).unwrap(), dxf);
+        eprintln!(
+            "42={bulge}: preview x=20..80 y={y}, DXF axis {axes:?}, rim A1 unchanged, undo OK"
+        );
+    }
+}
+
+/// The wall clicked and deleted is left out of the DXF; the axes and original file stay intact.
 #[test]
 fn tools_export_drawing_writes_the_edited_drawing_as_dxf() {
     const PLAN: &str = concat!(

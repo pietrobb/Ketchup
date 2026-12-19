@@ -41,6 +41,92 @@ impl KetchupApp {
         Some((underlay, object, local))
     }
 
+    pub(super) fn confirm_trim(&mut self) {
+        if self.gesture.trim_cutting {
+            self.dispatch_command(AppCommand::Select);
+        } else {
+            self.gesture.trim_cutting = true;
+            self.status_key = "status-underlay-trim";
+        }
+    }
+
+    pub(super) fn paint_trim(&self, response: &egui::Response, painter: &egui::Painter) {
+        let snapshot = self.document.current();
+        let draw = |u: &ketchup_model::underlay::Underlay, points: &[[f64; 2]], color| {
+            for run in points.windows(2) {
+                painter.line_segment(
+                    [run[0], run[1]].map(|[x, y]| {
+                        self.project(
+                            transform_model_point(u.world_transform(), Vec3::new(x, y, 0.)),
+                            response.rect,
+                        )
+                    }),
+                    Stroke::new(2.5_f32, color),
+                );
+            }
+        };
+        for &(id, object) in &self.gesture.trim_boundaries {
+            if let Some(u) = snapshot.underlay(id)
+                && let Some(lines) = self.cached_underlay_lines(u)
+            {
+                let index = ketchup_model::underlay::object_query::ObjectIndex::with_tree(
+                    &lines,
+                    self.cached_object_tree(u, &lines),
+                );
+                for run in index.own_polylines(object) {
+                    draw(u, run, self.palette().accent);
+                }
+            }
+        }
+        if self.gesture.trim_cutting
+            && let Some(pointer) = response.hover_pos()
+            && let Some((id, object, pick)) = self.underlay_line_at_screen(pointer, response.rect)
+            && let Some(u) = snapshot.underlay(id)
+            && let Some(lines) = self.cached_underlay_lines(u)
+            && let Ok(span) = ketchup_model::underlay::trim::trim_span(
+                &snapshot,
+                u,
+                &lines,
+                object,
+                pick,
+                &self.gesture.trim_boundaries,
+            )
+        {
+            draw(u, &span.removed, Color32::RED);
+        }
+    }
+
+    fn trim_click(&mut self, id: UnderlayId, object: u32, pick: [f64; 2]) {
+        let boundaries = self.gesture.trim_boundaries.clone();
+        match self.edit_underlay_drawing(id, FindRegions::OffUiThread, |snapshot, lines| {
+            ketchup_model::underlay::trim::plan_trim(snapshot, id, lines, object, pick, &boundaries)
+        }) {
+            Err(UnderlayEditError::FindingRegions(batch)) => {
+                self.await_followed_regions(batch, move |app| {
+                    if app.active_tool == ActiveTool::TrimUnderlayLine
+                        && app.gesture.trim_cutting
+                        && app.gesture.trim_boundaries == boundaries
+                    {
+                        app.trim_click(id, object, pick);
+                    }
+                })
+            }
+            Err(UnderlayEditError::Plan(
+                ketchup_model::underlay::edits::UnderlayObjectError::NoCrossing(_),
+            )) => self.digest = self.catalog.text("digest-trim-no-crossing"),
+            Err(error) => {
+                self.digest = self.catalog.format(
+                    "digest-underlay-edit-failed",
+                    &BTreeMap::from([("reason", error.to_string())]),
+                )
+            }
+            Ok(changes) => {
+                self.digest = self.catalog.text("digest-underlay-line-trimmed")
+                    + &self.followed_note(&changes)
+            }
+        }
+    }
+
     /// One click of the Trim, Extend or Offset line tool.
     pub(crate) fn click_underlay_line_tool(&mut self, pointer: Pos2, rect: Rect) {
         if self.active_tool == ActiveTool::OffsetUnderlayLine
@@ -55,7 +141,12 @@ impl KetchupApp {
         };
         let (edit, done) = match self.active_tool {
             ActiveTool::TrimUnderlayLine => {
-                (LineEdit::Trim { pick_mm }, "digest-underlay-line-trimmed")
+                if self.gesture.trim_cutting {
+                    self.trim_click(underlay, object, pick_mm);
+                } else if !self.gesture.trim_boundaries.insert((underlay, object)) {
+                    self.gesture.trim_boundaries.remove(&(underlay, object));
+                }
+                return;
             }
             ActiveTool::ExtendUnderlayLine => (
                 LineEdit::Extend { pick_mm },

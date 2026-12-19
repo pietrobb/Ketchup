@@ -128,8 +128,7 @@ impl KetchupApp {
         self.push_pull.last = None;
         self.reset_transform_interaction();
         self.end_transform_correction();
-        self.clipboard.occurrences.clear();
-        self.clipboard.cut_occurrences.clear();
+        self.clipboard = Default::default();
         self.gesture.sketch.armed = false;
         self.gesture.sketch.start = None;
         self.gesture.sketch.end = None;
@@ -1310,7 +1309,7 @@ impl KetchupApp {
     /// Runs one export the menu chose a file for. The export has shown its outcome in
     /// the digest; the menu has no caller to pass a refusal on to, so it is logged with
     /// its cause too (review 2026-11-04 TST-140).
-    fn export_from_menu(
+    pub(super) fn export_from_menu(
         &mut self,
         extension: &str,
         export: impl FnOnce(

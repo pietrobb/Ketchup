@@ -218,6 +218,8 @@ fn the_plugins_menu_lists_every_folder_and_runs_one_with_the_mcp_consent() {
     assert_eq!(height(harness.state()), 35.0);
     assert_eq!(harness.state().undo_step_count(), undo + 1);
 
+    assert!(harness.state().live.write_log.plugins().is_empty());
+
     // The consent given in the window is the one MCP needs: no second prompt.
     let response = client.answer(
         &mut harness,
@@ -226,6 +228,7 @@ fn the_plugins_menu_lists_every_folder_and_runs_one_with_the_mcp_consent() {
     assert!(response.ok, "{:?}", response.result);
     assert_eq!(probe.high_risk_prompts().len(), 1);
     assert_eq!(height(harness.state()), 40.0);
+    assert_eq!(harness.state().live.write_log.plugins().len(), 1);
 
     // Undo steps back one plugin run at a time.
     for expected in [35.0, original] {

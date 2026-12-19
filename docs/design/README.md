@@ -69,15 +69,16 @@ Order (tooltip / shortcut); a 24×1px `--line` divider, margin `6px 0`, separate
 8. Spline — S
 9. Offset — F
 10. Hatch — B (click inside a closed area of the drawing)
-11. Push / Pull — P
-12. Move — M (Ctrl = copy)
-13. Rotate — Q
-14. Mirror — I
-15. Measure — T
-16. Orbit — O (or middle-drag)
-17. Pan — H (or Shift+middle-drag)
-18. Match properties (paintbrush, right under the hand) — none (copies the selected object's look onto clicked objects, like right-click > Match properties; with nothing selected it first asks for the source object; Esc or right-click ends)
-19. Spacer, then **Delete selection** (trash icon) pinned to the bottom.
+11. Trim — none (trim a drawing object at cutting edges)
+12. Push / Pull — P
+13. Move — M (Ctrl = copy)
+14. Rotate — Q
+15. Mirror — I
+16. Measure — T
+17. Orbit — O (or middle-drag)
+18. Pan — H (or Shift+middle-drag)
+19. Match properties (paintbrush, right under the hand) — none (copies the selected object's look onto clicked objects, like right-click > Match properties; with nothing selected it first asks for the source object; Esc or right-click ends)
+20. Spacer, then **Delete selection** (trash icon) pinned to the bottom.
 
 Tool matrix for the shapes and edits that the model, the program and the MCP tools already had and the window gained in K9. Every row: a preview that never changes the document, snapping to scene points/edges on the drawing plane, the value box for exact input, Esc leaves without touching the document, and a finished shape or edit is one Undo step. Headless tests: `crates/ketchup-app/tests/drawing_tools_ui.rs`.
 

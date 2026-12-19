@@ -369,6 +369,7 @@ fn validation_context_reports_beam_deflection_tipping_and_anchoring_with_explici
             "collision",
             "assembly_retention",
             "gravity_support",
+            "lateral_sway",
             "hardware_manufacturing",
             "room_placement",
             "passage_clearance",
@@ -441,6 +442,40 @@ fn validation_context_reports_beam_deflection_tipping_and_anchoring_with_explici
     assert_eq!(
         anchoring["issues"][0]["anchor_declaration"],
         "not_available_in_current_document_schema"
+    );
+    assert_eq!(shell.app().document_revision(), revision);
+    assert_eq!(shell.app().canonical_digest(), digest);
+    assert_eq!(shell.app().undo_step_count(), undo_steps);
+    assert_eq!(validation["lateral_sway"]["state"], "skipped");
+
+    let sway = shell
+        .app_mut()
+        .headless_validation_context(&["lateral_sway"]);
+    assert_eq!(sway["requested"], serde_json::json!(["lateral_sway"]));
+    assert_eq!(sway["executed"], sway["requested"]);
+    assert_eq!(
+        sway["skipped"],
+        serde_json::json!([
+            "group_connectivity",
+            "collision",
+            "assembly_retention",
+            "gravity_support",
+            "beam_deflection",
+            "tipping",
+            "anchoring",
+            "hardware_manufacturing",
+            "room_placement",
+            "passage_clearance",
+            "clearance_occupancy",
+            "static_load"
+        ])
+    );
+    assert_eq!(sway["state"], "not_evaluated");
+    assert_eq!(sway["complete"], false);
+    assert_eq!(sway["lateral_sway"]["state"], "not_evaluated");
+    assert_eq!(
+        sway["lateral_sway"]["not_evaluated"][0]["reason"],
+        "need_complete_axis_aligned_root_panels"
     );
     assert_eq!(shell.app().document_revision(), revision);
     assert_eq!(shell.app().canonical_digest(), digest);

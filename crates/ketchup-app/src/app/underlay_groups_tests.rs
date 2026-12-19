@@ -39,6 +39,176 @@ fn shift_click(harness: &mut Harness<'_, KetchupApp>, world: Vec3) {
     harness.input_mut().modifiers = egui::Modifiers::NONE;
 }
 
+fn pair(drawing: bool) -> (Harness<'static, KetchupApp>, Vec3, Vec3) {
+    if drawing {
+        return (
+            shell_of(imported_alone_with("")),
+            Vec3::new(100.0, 20.0, 0.0),
+            Vec3::new(150.0, 120.0, 0.0),
+        );
+    }
+    let mut app = KetchupApp::new();
+    app.selection.select_occurrence(OccurrenceId(1), false);
+    let offset = Vec3::new(240.0, 0.0, 0.0);
+    assert!(app.copy_selected(offset));
+    app.clear_selection();
+    let (origin, size) = app.occurrence_box_geometry(1).unwrap();
+    let center = origin + size * 0.5;
+    let mut harness = shell_of(app);
+    let app = harness.state_mut();
+    app.camera.projection_mode = ProjectionMode::Perspective;
+    app.camera.pitch = 0.4;
+    app.refresh_camera_distance();
+    harness.step();
+    (harness, center, center + offset)
+}
+
+fn shift_zoom(drawing: bool) {
+    let (mut harness, first, second) = pair(drawing);
+    let third = if drawing {
+        Vec3::new(60.0, 60.0, 0.0)
+    } else {
+        let app = harness.state_mut();
+        let offset = Vec3::new(0.0, 150.0, 0.0);
+        app.selection.select_occurrence(OccurrenceId(1), false);
+        assert!(app.copy_selected(offset));
+        app.clear_selection();
+        first + offset
+    };
+    let digest = harness.state().canonical_digest();
+    let selection = |h: &Harness<'_, KetchupApp>| {
+        let app = h.state();
+        (
+            app.selection.underlay(),
+            app.selection.underlay_objects().clone(),
+            app.selected_instance_paths(),
+        )
+    };
+    // Identify the intended addition independently, before moving the camera.
+    click(&mut harness, third);
+    settle(&mut harness);
+    let (layer, added_objects, added_parts) = selection(&harness);
+    assert_eq!(added_objects.len() + added_parts.len(), 1);
+    click(&mut harness, first);
+    settle(&mut harness);
+    shift_click(&mut harness, second);
+    let original = selection(&harness);
+    assert_eq!(original.0, layer);
+    assert_eq!(original.1.len() + original.2.len(), 2);
+    harness.input_mut().modifiers = egui::Modifiers::SHIFT;
+    point(&mut harness, first);
+    for direction in [1.0, -1.0] {
+        let before = harness.state().camera.zoom;
+        harness.input_mut().events.push(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: Vec2::new(0.0, direction),
+            modifiers: egui::Modifiers::SHIFT,
+        });
+        harness.step();
+        let after = harness.state().camera.zoom;
+        assert!(
+            (after - before) * direction > 0.0,
+            "zoom {before} -> {after}"
+        );
+        assert_eq!(selection(&harness), original);
+        eprintln!("Shift+wheel {before} -> {after}, selection {original:?}");
+    }
+    settle(&mut harness);
+    shift_click(&mut harness, Vec3::new(160.0, -120.0, 0.0));
+    assert_eq!(selection(&harness), original);
+    for modifiers in [egui::Modifiers::SHIFT, egui::Modifiers::NONE] {
+        let before = harness.state().camera_orientation();
+        let pan = harness.state().camera.pan;
+        harness.input_mut().modifiers = modifiers;
+        let start = point(&mut harness, first);
+        let end = start + Vec2::new(25.0, 15.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Middle,
+            pressed,
+            modifiers,
+        };
+        for event in [
+            button(start, true),
+            egui::Event::PointerMoved(end),
+            button(end, false),
+        ] {
+            harness.input_mut().events.push(event);
+            harness.step();
+        }
+        if modifiers.shift {
+            assert_ne!(harness.state().camera.pan, pan);
+        } else {
+            assert_ne!(harness.state().camera_orientation(), before);
+        }
+        assert_eq!(selection(&harness), original);
+    }
+    settle(&mut harness);
+    shift_click(&mut harness, third);
+    let mut expected = original;
+    expected.1.extend(added_objects);
+    expected.2.extend(added_parts);
+    assert_eq!(expected.1.len() + expected.2.len(), 3);
+    assert_eq!(selection(&harness), expected);
+    eprintln!("After Shift+click {expected:?}");
+    assert_eq!(harness.state().canonical_digest(), digest);
+}
+
+#[test]
+fn shift_wheel_while_adding_drawing_objects() {
+    shift_zoom(true);
+}
+
+#[test]
+fn shift_wheel_while_adding_model_parts() {
+    shift_zoom(false);
+}
+
+fn group_from_menu(drawing: bool) {
+    use egui_kittest::kittest::Queryable as _;
+    let (mut harness, first, second) = pair(drawing);
+    click(&mut harness, first);
+    settle(&mut harness);
+    shift_click(&mut harness, second);
+    settle(&mut harness);
+    let undo = harness.state().undo_step_count();
+    assert!(harness.state().command_enabled(AppCommand::Group));
+    let pos = point(&mut harness, first);
+    for pressed in [true, false] {
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+    settle(&mut harness);
+    let label = harness.state().catalog.text("model-group");
+    harness.get_by_label(&label).click();
+    settle(&mut harness);
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
+    assert!(app.command_enabled(AppCommand::Ungroup));
+    if drawing {
+        assert_eq!(picked(&harness).len(), 2);
+        assert!(app.picked_underlay_objects_grouped());
+    } else {
+        assert!(app.selected_group_id().is_some());
+        assert_eq!(app.selection_count(), 2);
+    }
+}
+
+#[test]
+fn group_drawing_objects_from_menu() {
+    group_from_menu(true);
+}
+
+#[test]
+fn group_model_parts_from_menu() {
+    group_from_menu(false);
+}
+
 fn keys(harness: &mut Harness<'_, KetchupApp>, modifiers: egui::Modifiers, key: egui::Key) {
     harness.key_press_modifiers(modifiers, key);
     harness.step();

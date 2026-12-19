@@ -101,6 +101,14 @@ impl KetchupApp {
             .position(|answer| answer.asked.replacing == replacing)
         {
             if asks.answers[at].agreed.is_ok() {
+                if let Some(request) = &self.live.client_export {
+                    self.live.write_log.authorized(
+                        request,
+                        replacing.path(),
+                        sha256,
+                        crate::live_bridge::write_log::Decision::Approved,
+                    );
+                }
                 return Consent::Agreed;
             }
             if let Err(declined) = asks.answers.remove(at).agreed {
@@ -151,6 +159,13 @@ impl KetchupApp {
         self.live.replace_asks = ReplaceAsks::default();
     }
 
+    // Undo brings back exactly the bytes an earlier approval was tied to.
+    pub(crate) fn forget_restored_approvals(&mut self, paths: [&Path; 2]) {
+        self.live.replace_asks.answers.retain(|answer| {
+            answer.agreed.is_err() || !paths.contains(&answer.asked.replacing.path())
+        });
+    }
+
     /// How many questions wait for the window, to withdraw those a request
     /// leaves after this with [`Self::withdraw_client_replace_asks`].
     pub(crate) fn client_replace_asks_mark(&self) -> usize {
@@ -177,6 +192,15 @@ impl KetchupApp {
                     self.authorize_set_take_over(list, &files)
                 }
             };
+            // A client need not retry after the user says no.
+            if agreed
+                .as_ref()
+                .is_err_and(|error| error.code() == "side_effect.declined")
+            {
+                self.live
+                    .write_log
+                    .declined(asked.replacing.path(), asked.sha256.clone());
+            }
             // The newest answer to a question is the one that holds.
             let answers = &mut self.live.replace_asks.answers;
             answers.retain(|answer| answer.asked.replacing != asked.replacing);

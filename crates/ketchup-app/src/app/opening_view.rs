@@ -92,7 +92,8 @@ mod tests {
         assert!(app.save_document_to(&path), "{}", app.digest);
         drop(app);
 
-        let mut opened = KetchupApp::new();
+        let mut opened = KetchupApp::startup_window(LocaleCatalog::english());
+        assert_eq!(opened.projection_mode(), ProjectionMode::Perspective);
         assert_ne!(opened.saved_camera(), saved.0);
         assert!(opened.open_document_from(&path), "{}", opened.digest);
         assert_eq!((opened.saved_camera(), opened.view_style()), saved);

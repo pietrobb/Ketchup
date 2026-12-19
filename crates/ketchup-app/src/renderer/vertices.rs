@@ -10,6 +10,104 @@ use super::{EDGE_VERTEX_BYTES, EdgeVertex, RENDER_VERTEX_BYTES, RenderVertex, by
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+/// `kind` and a 128-bit hash of the geometry: short to clone and compare,
+/// where the geometry written out as text took ~100 MB on a 655k-triangle
+/// import and the plan cloned and compared it in every rebuild (~120 ms in
+/// each frame after an edit).
+pub(super) fn geometry_fingerprint(
+    kind: &str,
+    vertices: &[RenderVertex],
+    indices: &[u32],
+    edge_vertices: &[EdgeVertex],
+) -> String {
+    let mut hash = GeometryHash::new();
+    hash.count(vertices.len());
+    for vertex in vertices {
+        hash.floats(vertex.position.into_iter().chain(vertex.normal));
+    }
+    hash.count(indices.len());
+    for index in indices {
+        hash.word(*index);
+    }
+    let pictures = vertices.iter().any(|vertex| vertex.picture[2] > 0.0);
+    hash.count(usize::from(pictures));
+    if pictures {
+        for vertex in vertices {
+            hash.floats(vertex.picture);
+        }
+    }
+    let colors = vertices.iter().any(|vertex| vertex.color[3] > 0.0);
+    hash.count(usize::from(colors));
+    if colors {
+        for vertex in vertices.iter().step_by(3) {
+            hash.floats(vertex.color);
+        }
+    }
+    hash.count(edge_vertices.len());
+    for edge in edge_vertices.iter().step_by(6) {
+        hash.floats(edge.start.into_iter().chain(edge.end));
+    }
+    hash.finish(kind)
+}
+
+/// Two SipHashes of the same words, apart by their first byte.
+struct GeometryHash {
+    hashers: [std::hash::DefaultHasher; 2],
+    buffer: Vec<u8>,
+}
+
+impl GeometryHash {
+    const BUFFER: usize = 1 << 16;
+
+    fn new() -> Self {
+        use std::hash::Hasher as _;
+        let mut hashers = [
+            std::hash::DefaultHasher::new(),
+            std::hash::DefaultHasher::new(),
+        ];
+        hashers[0].write_u8(0);
+        hashers[1].write_u8(1);
+        Self {
+            hashers,
+            buffer: Vec::with_capacity(Self::BUFFER),
+        }
+    }
+
+    fn word(&mut self, word: u32) {
+        self.buffer.extend_from_slice(&word.to_le_bytes());
+        if self.buffer.len() >= Self::BUFFER {
+            self.flush();
+        }
+    }
+
+    fn floats(&mut self, values: impl IntoIterator<Item = f32>) {
+        for value in values {
+            self.word(value.to_bits());
+        }
+    }
+
+    fn count(&mut self, count: usize) {
+        for word in (count as u64).to_le_bytes().chunks_exact(4) {
+            self.word(u32::from_le_bytes([word[0], word[1], word[2], word[3]]));
+        }
+    }
+
+    fn flush(&mut self) {
+        use std::hash::Hasher as _;
+        for hasher in &mut self.hashers {
+            hasher.write(&self.buffer);
+        }
+        self.buffer.clear();
+    }
+
+    fn finish(mut self, kind: &str) -> String {
+        use std::hash::Hasher as _;
+        self.flush();
+        let [first, second] = self.hashers.map(|hasher| hasher.finish());
+        format!("{kind}:{first:016x}{second:016x}")
+    }
+}
+
 /// Vertex buffers of whole triangles, each with its vertex count.
 pub(super) type Buffers = Vec<(wgpu::Buffer, u32)>;
 

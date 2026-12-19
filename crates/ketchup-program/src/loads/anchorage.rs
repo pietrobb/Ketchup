@@ -171,12 +171,12 @@ fn foot(obb: &Obb, from: [f64; 3], floor: f64) -> [f64; 3] {
 impl Anchorage {
     /// This anchorage as a brace reports it, by the names of `parts`.
     pub(super) fn reported(self, parts: &[Part]) -> BraceAnchorage {
-        let thousandths = |value: f64| (value * 1000.0).round() / 1000.0 + 0.0;
+        // These are also inputs to the member check, not just displayed values.
         let buckles = self.capacity_n.is_finite();
         BraceAnchorage {
             through: parts[self.weakest].name.clone(),
-            stiffness_n_mm: thousandths(self.stiffness_n_mm.min(1.0e12)),
-            capacity_n: buckles.then(|| thousandths(self.capacity_n)),
+            stiffness_n_mm: self.stiffness_n_mm.min(1.0e12),
+            capacity_n: buckles.then_some(self.capacity_n),
             buckling_in: buckles.then(|| parts[self.buckling].name.clone()),
             combination: None,
             k_mod: None,

@@ -13,6 +13,7 @@ mod blank_drawing_tests;
 pub(crate) mod btlx_settings;
 mod cad_program;
 mod cam_export;
+pub(crate) mod clipboard;
 mod commands;
 pub(crate) mod connect_ai;
 pub(crate) mod dimension_style;

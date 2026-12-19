@@ -3647,7 +3647,8 @@ def _opening_in(name, o, origin, along, up, out, depth, length, top_v):
 #       SITE = site("CZ", municipality = "Brno", altitude = 237, snow_zone = "II")
 #       area_load("snow", kind = "snow", kn_m2 = snow_load(SITE.sk, 35), on = ["cover"],
 #                 source = SITE.source)
-#   thermal_check(name, layers=, element=, theta_e=None, theta_i=20, phi_i=50, phi_e=84)
+#   thermal_check(name, layers=, element=, theta_e=None, theta_i=None, phi_i=None, phi_e=None,
+#                 monthly_climate=None)
 #     -> struct(u, r): the thermal check of a build-up to the national standard of the
 #     site's country (STN 73 0540-2 or ČSN 73 0540-2). layers are buildup()'s, inside
 #     first, each with "lambda" (W/(m K)) or "r" (m²K/W, an air layer) and "mu" or "sd"
@@ -3656,8 +3657,12 @@ def _opening_in(name, o, origin, along, up, out, depth, length, top_v):
 #     left out. element: "wall", "steep_roof", "roof", "floor_over_exterior",
 #     "ceiling_under_unheated" or "floor_on_ground". theta_e (°C) is the design outdoor
 #     temperature of the place (STN/ČSN 73 0540-3). The report's thermal section gives U
-#     against the requirement, f_Rsi of the inner surface against mould and where vapour
-#     would condense; a value not given leaves its criterion not verified, a warning.
+#     against the requirement, theta_si_c (°C) and f_Rsi against mould. Winter condensation
+#     needs both temperatures (°C) and both relative humidities (%); missing data leave it
+#     not verified. monthly_climate takes 12 dicts in order: month (1..12), theta_i and
+#     theta_e (°C), phi_i and phi_e (0..100 %). Separate from winter: annual_balance
+#     reports signed monthly change and stored condensate (mg/m²) for one condensing
+#     interface, or not_verified with a reason. Not a compliance verdict.
 #   The report's loads.members lists every load_path() member: its length and axis, the
 #   loads on it by kind (newtons, characteristic, unfactored), where they act (patches
 #   along the member: own weight, area loads, parts it carries) and what it passes to

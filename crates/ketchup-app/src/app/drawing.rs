@@ -1816,88 +1816,6 @@ impl KetchupApp {
         )
     }
 
-    pub(crate) fn cut_source_plan(&self) -> Option<CutSourcePlan> {
-        if !self.selection.edit_context.is_empty() {
-            return None;
-        }
-        let CopySourcePlan {
-            occurrence_ids,
-            occurrence_count,
-        } = self.copy_source_plan()?;
-        let DeleteSelectionSourcePlan { commands, .. } = self.delete_selection_source_plan()?;
-        // The clipboard carries parts, not the joints that hold them (MD-62).
-        if self.held_by_joints(&occurrence_ids) {
-            return None;
-        }
-        let deleted_ids = commands
-            .iter()
-            .map(|command| match command {
-                CanonicalCommand::DeleteOccurrence { id } => Some(*id),
-                _ => None,
-            })
-            .collect::<Option<BTreeSet<_>>>()?;
-        if occurrence_count != commands.len() || deleted_ids != occurrence_ids {
-            return None;
-        }
-        let snapshot = self.document.current();
-        let clipboard = occurrence_ids
-            .iter()
-            .copied()
-            .map(|source_occurrence_id| {
-                let occurrence = snapshot.occurrence(source_occurrence_id)?;
-                Some(CutClipboardOccurrence {
-                    color: occurrence.color(),
-                    source_occurrence_id,
-                    definition_id: occurrence.definition_id(),
-                    transform: occurrence.transform(),
-                    parent: occurrence.parent(),
-                    tags: occurrence.tags().clone(),
-                    visible: occurrence.visible(),
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some(CutSourcePlan {
-            source_revision: snapshot.revision_id(),
-            occurrence_ids,
-            occurrence_count,
-            clipboard,
-            commands,
-        })
-    }
-
-    pub(crate) fn apply_cut_source_plan(&mut self, plan: CutSourcePlan) -> bool {
-        if plan.source_revision != self.document.current().revision_id()
-            || plan.occurrence_count != plan.occurrence_ids.len()
-            || plan.clipboard.len() != plan.occurrence_count
-            || self.cut_source_plan().as_ref() != Some(&plan)
-        {
-            return false;
-        }
-        let CutSourcePlan {
-            occurrence_ids,
-            occurrence_count,
-            clipboard,
-            commands,
-            ..
-        } = plan;
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
-            return false;
-        }
-        self.clipboard.occurrences = occurrence_ids.into_iter().collect();
-        self.clipboard.cut_occurrences = clipboard;
-        self.selection.clear();
-        self.tool_preview.close::<EphemeralBoxPreview>();
-        self.status_key = "status-object-deleted";
-        self.digest = self.catalog.format(
-            "digest-cut-to-clipboard",
-            &BTreeMap::from([("count", occurrence_count.to_string())]),
-        );
-        true
-    }
-
     pub fn start_preview(&mut self) -> bool {
         self.start_preview_for(SmartPushPullPlanning::Append)
     }
@@ -3095,10 +3013,14 @@ impl KetchupApp {
         self.face_workflow.set_xray_preview(alt_pick_through);
         let typing = context.wants_keyboard_input();
         // Read before the keymap consumes the paste event.
-        let pasting_other_content = context.input(|input| {
-            input.events.iter().any(|event| {
-                matches!(event, egui::Event::Paste(text)
-                    if text != crate::app_state::SYSTEM_CLIPBOARD_TEXT)
+        let pasted = context.input(|input| {
+            input.events.iter().rev().find_map(|event| match event {
+                egui::Event::Paste(text) => Some(if text.len() <= super::clipboard::MAX_BYTES {
+                    text.clone()
+                } else {
+                    String::new()
+                }),
+                _ => None,
             })
         });
         // A value begun this frame takes every key typed with it: on a slow
@@ -3315,8 +3237,13 @@ impl KetchupApp {
                     }
                     self.cancel_or_deselect(typing_value);
                 }
-                AppCommand::Paste if pasting_other_content => {
-                    self.digest = self.catalog.text("digest-clipboard-holds-other-content");
+                AppCommand::Paste => {
+                    self.receive_clipboard(pasted.as_deref().unwrap_or(""));
+                }
+                AppCommand::Copy if !self.command_enabled(command) => {
+                    self.clipboard = Default::default();
+                    self.clipboard.announce = true;
+                    self.digest = self.command_unavailable_reason(command);
                 }
                 // A disabled button cannot be pressed, but its shortcut can:
                 // say why nothing happened instead of staying silent. Select
@@ -3329,6 +3256,8 @@ impl KetchupApp {
         } else if cycle_overlap {
             self.cycle_hover_overlap();
             self.hover.alt_choice = cycle_with_alt;
+        } else if confirm && self.active_tool == ActiveTool::TrimUnderlayLine {
+            self.confirm_trim();
         } else if confirm && self.active_tool == ActiveTool::Spline {
             self.complete_spline();
         } else if confirm && (self.has_preview() || self.has_drawn_shape_preview()) {
@@ -3342,7 +3271,11 @@ impl KetchupApp {
         }
         // A menu copy of the previous frame is written here as well.
         if std::mem::take(&mut self.clipboard.announce) {
-            context.copy_text(crate::app_state::SYSTEM_CLIPBOARD_TEXT.to_owned());
+            context.copy_text(if self.clipboard.text.is_empty() {
+                self.catalog.text("digest-clipboard-unsupported")
+            } else {
+                self.clipboard.text.clone()
+            });
         }
     }
 

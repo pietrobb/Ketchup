@@ -38,6 +38,35 @@ fn entities(dxf: &[u8]) -> Vec<(&'static str, f64)> {
 }
 
 #[test]
+fn an_arc_on_an_undeclared_dxf_layer_keeps_its_layer_in_dwg() {
+    let dxf = concat!(
+        "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1027\n0\nENDSEC\n",
+        "0\nSECTION\n2\nENTITIES\n0\nARC\n5\nA3\n8\nrim\n62\n1\n370\n50\n6\nCONTINUOUS\n",
+        "10\n150\n20\n100\n40\n50\n50\n90\n51\n270\n0\nENDSEC\n0\nEOF\n",
+    );
+    let input = read_dxf(dxf.as_bytes()).unwrap();
+    let arc = input.entities().next().unwrap();
+    assert_eq!(arc.common().layer, "rim");
+    assert!(input.layers.contains("rim"));
+    let bytes = dxf_to_dwg(dxf.as_bytes()).unwrap();
+    let output =
+        DwgReader::from_stream_with_options(Cursor::new(bytes), DwgReadOptions::failsafe())
+            .read_with_stats()
+            .unwrap()
+            .document;
+    let arc = output.entities().next().unwrap();
+    assert_ne!(
+        arc.common().layer_handle,
+        Some(output.layers.get("0").unwrap().handle)
+    );
+    assert_eq!(arc.common().layer, "rim");
+    assert_eq!(
+        arc.common().layer_handle,
+        Some(output.layers.get("rim").unwrap().handle)
+    );
+}
+
+#[test]
 fn a_dxf_drawing_written_as_dwg_reads_back_with_the_same_lines_circle_and_arc() {
     let dxf = drawing_dxf();
     let dwg = dxf_to_dwg(&dxf).expect("the drawing is written as DWG");

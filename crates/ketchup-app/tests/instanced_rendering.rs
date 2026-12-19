@@ -267,6 +267,7 @@ fn a_coloured_part_is_lit_face_by_face_and_its_edges_are_darker_than_its_faces()
         ]
         .map(|v| v as f32),
         section: [0.0; 4],
+        thin_black_edges: false,
         framebuffer_size: [SIZE, SIZE],
         viewport: [0, 0, SIZE, SIZE],
     };
@@ -543,6 +544,7 @@ fn ten_thousand_occurrence_product() -> Duration {
         world_to_clip,
         view_depth: [0.0, 0.0, 1.0, 0.0],
         section: [0.0; 4],
+        thin_black_edges: false,
         framebuffer_size: [64, 64],
         viewport: [0, 0, 64, 64],
     };
@@ -660,6 +662,16 @@ fn evaluated_garden_studio() -> ketchup_application::DocumentSession {
     session
 }
 
+fn assert_garden_gpu_scopes_clean(device: &wgpu::Device) {
+    for _ in 0..3 {
+        let error = pollster::block_on(device.pop_error_scope());
+        assert!(
+            error.is_none(),
+            "wgpu rejected garden studio work: {error:?}"
+        );
+    }
+}
+
 fn garden_studio_gpu_camera_frames() -> Duration {
     const BODIES: usize = 93;
     const FRAMES: usize = 20;
@@ -768,6 +780,7 @@ fn garden_studio_gpu_camera_frames() -> Duration {
             ],
             view_depth: [forward[0], forward[1], forward[2], depth],
             section: [0.0; 4],
+            thin_black_edges: false,
             framebuffer_size: [WIDTH, HEIGHT],
             viewport: [0, 0, WIDTH, HEIGHT],
         }
@@ -945,13 +958,7 @@ fn garden_studio_gpu_camera_frames() -> Duration {
     );
     drop(pixels);
     readback.unmap();
-    for _ in 0..3 {
-        let error = pollster::block_on(device.pop_error_scope());
-        assert!(
-            error.is_none(),
-            "wgpu rejected garden studio work: {error:?}"
-        );
-    }
+    assert_garden_gpu_scopes_clean(&device);
     eprintln!(
         "GARDEN_GPU adapter={adapter_info:?} debug={} size={WIDTH}x{HEIGHT} bodies={BODIES} triangles={triangles} bounds_mm={min:?}..{max:?} setup_including_warmup_ms={setup_ms:.3}",
         cfg!(debug_assertions)

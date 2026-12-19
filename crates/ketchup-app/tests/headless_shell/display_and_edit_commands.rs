@@ -507,12 +507,10 @@ fn background_brightness_is_per_scheme_and_leaves_the_bars_alone() {
     }
 }
 
-/// Peťo Brieda 2026-12-08, point 12: in a plan, elevation or side view a
-/// right drag moves the drawing with a hand, as in a drafting program; in a
-/// view at an angle it still turns the model, and a right click still opens
-/// the menu.
+/// A right drag pans in every view, the middle button orbits, and a short
+/// right click still opens the menu.
 #[test]
-fn right_drag_pans_a_flat_parallel_view_and_orbits_any_other() {
+fn right_drag_pans_in_parallel_and_perspective() {
     use eframe::egui::CursorIcon;
     use ketchup_app::ProjectionMode;
     let mut shell = Shell::new();
@@ -523,15 +521,21 @@ fn right_drag_pans_a_flat_parallel_view_and_orbits_any_other() {
     let digest = shell.app().canonical_digest();
     let undo_steps = shell.app().undo_step_count();
 
-    // A plan seen converging, as an eye sees it: the right drag turns it.
     assert_eq!(shell.app().projection_mode(), ProjectionMode::Parallel);
     shell.click_menu_command("menu-view", AppCommand::ViewProjection);
     assert_eq!(shell.app().projection_mode(), ProjectionMode::Perspective);
-    shell.click_command(AppCommand::ViewTop);
+    shell.click_command(AppCommand::ViewIso);
     assert!(!shell.app().looks_straight_along_an_axis());
     assert_eq!(shell.app().tool_hint_key(), "hint-select");
     let before = shell.app().camera_orientation();
-    assert_ne!(shell.secondary_drag(from, to), CursorIcon::Grabbing);
+    let probe = Vec3::new(0.0, 0.0, 0.0);
+    let at = shell.app().project_to_screen(probe, rect);
+    let cursor = shell.secondary_drag(from, to);
+    let moved = shell.app().project_to_screen(probe, rect) - at;
+    assert_eq!(shell.app().camera_orientation(), before, "moved {moved:?}");
+    assert_eq!(cursor, CursorIcon::Grabbing);
+    assert!((moved - (to - from)).length() < 1.0, "{moved:?}");
+    shell.orbit_drag(from, Vec2::new(6.0, 4.0), 5);
     assert_ne!(shell.app().camera_orientation(), before);
 
     shell.click_menu_command("menu-view", AppCommand::ViewProjection);
@@ -561,13 +565,17 @@ fn right_drag_pans_a_flat_parallel_view_and_orbits_any_other() {
         assert!((moved - (to - from)).length() < 1.0, "{view:?}: {moved:?}");
     }
 
-    // Parallel, but at an angle: it turns.
+    // The same hand in an oblique parallel view.
     shell.click_command(AppCommand::ViewIso);
     assert!(!shell.app().looks_straight_along_an_axis());
     assert_eq!(shell.app().tool_hint_key(), "hint-select");
     let before = shell.app().camera_orientation();
-    shell.secondary_drag(from, to);
-    assert_ne!(shell.app().camera_orientation(), before);
+    let at = shell.app().project_to_screen(probe, rect);
+    let cursor = shell.secondary_drag(from, to);
+    let moved = shell.app().project_to_screen(probe, rect) - at;
+    assert_eq!(shell.app().camera_orientation(), before, "moved {moved:?}");
+    assert_eq!(cursor, CursorIcon::Grabbing);
+    assert!((moved - (to - from)).length() < 1.0, "{moved:?}");
 
     // A right click on a plan still opens the viewport's menu.
     shell.click_command(AppCommand::ViewTop);
@@ -2100,8 +2108,15 @@ fn status_bar_shows_the_exact_build_version() {
     assert!(shell.has_visible_label(&format!("v{}", KetchupApp::build_version())));
 }
 
+// Enabling the process-wide log adds a row and shifts Close's AccessKit ID
+// between the frame that exposes the button and the one that handles its click.
+static ABOUT_LOG: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn help_about_says_where_the_window_logs() {
+    let _log = ABOUT_LOG
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // Review 2026-11-06 P3: a window logs to a file it never named.
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("ketchup.log");
@@ -2117,6 +2132,9 @@ fn help_about_says_where_the_window_logs() {
 
 #[test]
 fn help_about_is_localized_informative_and_presentation_only() {
+    let _log = ABOUT_LOG
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for catalog in [
         LocaleCatalog::english(),
         LocaleCatalog::slovak(),
@@ -3070,7 +3088,7 @@ fn an_unavailable_tool_says_so_on_hover() {
 fn ctrl_v_does_not_paste_old_parts_over_text_copied_elsewhere() {
     let mut shell = Shell::new();
     shell.click_at(shell.top_face_centre(1));
-    shell.native_copy();
+    let copied = shell.native_copy();
     assert_eq!(shell.app().occurrence_count(), 1);
 
     let revision = shell.app().document_revision();
@@ -3082,6 +3100,8 @@ fn ctrl_v_does_not_paste_old_parts_over_text_copied_elsewhere() {
         shell.catalog().text("digest-clipboard-holds-other-content")
     );
 
-    shell.native_paste();
+    shell.native_paste_text(&copied);
+    assert_eq!(shell.app().occurrence_count(), 1);
+    shell.click_at(shell.top_face_centre(1));
     assert_eq!(shell.app().occurrence_count(), 2);
 }

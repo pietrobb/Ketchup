@@ -10,6 +10,14 @@ use serde::{Deserialize, Serialize};
 
 pub const THERMAL_FAILED: &str = "thermal_requirement_failed";
 pub const THERMAL_NOT_VERIFIED: &str = "thermal_not_verified";
+pub(crate) const U_BOUNDS_EXCEEDED: &str = "the bounds of U differ by ";
+pub(crate) const CZ_U_MISSING_TEMPERATURE: &str =
+    "no theta_i: ČSN 73 0540-2 U_N,20 requires an indoor temperature of 18-22 °C";
+pub(crate) const CZ_U_OUTSIDE_RANGE: &str =
+    "ČSN 73 0540-2 U_N,20 holds for θ_im 18-22 °C, theta_i is ";
+const GROUND_NOT_MODELLED: &str = "the inner surface and condensation of a floor on the ground are not computed (the ground's temperature is not modelled)";
+pub(crate) const WINTER_GRADIENT: &str =
+    "the winter inner surface and condensation checks require theta_i > theta_e";
 
 /// What the build-up separates, which sets its surface resistances and requirement.
 pub const ELEMENTS: [&str; 6] = [
@@ -25,7 +33,8 @@ pub const BASIS: [&str; 5] = [
     "U = 1 / R_T, R_T = (R'_T + R''_T) / 2 (EN ISO 6946 6.7): R'_T over the sections through the framed layers' members and bays, R''_T with each framed layer's area-weighted conductivity; R_si/R_se 0.13/0.04 a wall, 0.10/0.04 a roof, 0.17/0.04 a floor over the outside, 0.10/0.10 a ceiling under an unheated space, 0.17/0 a floor on the ground; a ventilated layer and those outside it are left out, R_se = R_si",
     "requirement: STN 73 0540-2+Z1+Z2:2019 table 1 U_N, the normalized value (a wall and a roof over 45° 0.22, a roof up to 45° and a floor over the outside 0.15, a ceiling under an unheated space 0.20 W/(m²K); a floor on the ground R >= 2.50 m²K/W, table A.1); ČSN 73 0540-2:2011 table 3 U_N,20 for θ_im 18-22 °C (a wall, a roof over 45° and a ceiling under an unheated space 0.30, a roof up to 45° and a floor over the outside 0.24, a floor on the ground 0.45 W/(m²K))",
     "inner surface: f_Rsi = 1 - 0.25 / R_T of the section through the members with R_si 0.25 (EN ISO 13788), at least f_Rsi,cr at which the indoor air reaches 80 % on the surface (mould); the safety margins of the national standards on φ_i or f_Rsi are not added",
-    "condensation: Glaser in the steady design winter state through the bays (θ_e, φ_e outside, θ_i, φ_i inside, s_d = μ d), p_sat of EN ISO 13788; where the vapour pressure would exceed saturation the build-up is not verified, as the annual balance (EN ISO 13788 monthly climate) is not computed",
+    // not a tolerance: the report quotes vapour permeability and equivalent air layer thickness.
+    "winter Glaser through the bays (s_d = μ d), p_sat of EN ISO 13788: condensation refers to the design state, not the whole year. Separate monthly Glaser checks layer interfaces only, not layer interiors. Annual balance requires one condensing interface, homogeneous unventilated layers, initially dry after the longest non-condensing interval, non-leap year, δ_air = 2e-10 kg/(m·s·Pa), surface s_d = 1e-5 m per side (Physibel A10 fig. 3, A11 fig. 4). Signed change and remaining stock in mg/m², not a compliance check",
     "not checked: thermal bridges, the average U of the envelope, the heat need of the building, the summer stability of the room and a floor's touch temperature",
 ];
 
@@ -62,6 +71,16 @@ pub struct Layer {
     pub frame: Option<Frame>,
 }
 
+/// Monthly indoor/outdoor temperatures (°C) and relative humidities (%).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClimateMonth {
+    pub month: u8,
+    pub theta_i: f64,
+    pub theta_e: f64,
+    pub phi_i: f64,
+    pub phi_e: f64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Buildup {
     pub name: String,
@@ -69,9 +88,73 @@ pub struct Buildup {
     pub layers: Vec<Layer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theta_e: Option<f64>,
-    pub theta_i: f64,
-    pub phi_i: f64,
-    pub phi_e: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theta_i: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phi_i: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phi_e: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly_climate: Option<[ClimateMonth; 12]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MoistureMonth {
+    pub month: u8,
+    pub change_mg_m2: f64,
+    pub stored_mg_m2: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BalanceSkip {
+    MissingClimate,
+    NoCondensingInterface,
+    MultipleInterfaces,
+    NoDryInterval,
+    Unsupported,
+}
+
+/// One initially dry cycle, not a national compliance verdict.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum AnnualBalance {
+    NotVerified {
+        reason: BalanceSkip,
+    },
+    Calculated {
+        /// Number of layers between the indoor air and the interface.
+        after_layer: usize,
+        months: Box<[MoistureMonth; 12]>,
+    },
+}
+
+impl Default for AnnualBalance {
+    fn default() -> Self {
+        Self::NotVerified {
+            reason: BalanceSkip::MissingClimate,
+        }
+    }
+}
+
+impl AnnualBalance {
+    fn warning(&self) -> Option<&'static str> {
+        use BalanceSkip::*;
+        match self {
+            Self::NotVerified { reason } => match reason {
+                MissingClimate | NoCondensingInterface => None,
+                MultipleInterfaces => Some("more than one possible condensation interface"),
+                NoDryInterval => Some("no non-condensing month to start the cycle"),
+                Unsupported => Some(
+                    "monthly balance requires a complete homogeneous unventilated build-up above ground",
+                ),
+            },
+            Self::Calculated { months, .. } if months[11].stored_mg_m2 > 0.0 => {
+                Some("condensate remains after the 12-month cycle")
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -89,16 +172,48 @@ pub struct ThermalCheck {
     pub transmittance: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub f_rsi: Option<f64>,
+    /// Inner surface temperature for the mould check (R_si = 0.25 m²K/W).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theta_si_c: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub f_rsi_cr: Option<f64>,
     pub surface: String,
     pub condensation: String,
-    /// The layers where vapour would condense in the design winter state.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub monthly_climate_supplied: bool,
+    #[serde(default)]
+    pub annual_balance: AnnualBalance,
+    /// Coupled flows from a dry start, in cycle order; never a compliance verdict.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indicative_cycle: Option<Box<[MonthFlow; 12]>>,
+    /// Layers with condensation at the supplied temperatures and humidities, even outside winter.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub condenses_in: Vec<String>,
-    /// "pass" when every criterion passes, "fail" when one fails, else "not_verified".
+    /// U/R, surface and winter condensation, subject to annual warnings. A "pass"
+    /// does not imply a verified annual balance; see `annual_balance` separately.
     pub status: String,
     pub missing: Vec<String>,
+}
+
+impl ThermalCheck {
+    pub(crate) fn surface_factors(&self) -> (Option<f64>, Option<f64>) {
+        match (self.f_rsi, self.f_rsi_cr) {
+            (Some(f), Some(cr)) => (Some(thousandths(f)), Some(thousandths(cr))),
+            unverified => unverified,
+        }
+    }
+
+    pub(crate) fn heat_transfer_measurement(&self) -> (&'static str, Option<f64>, &'static str) {
+        if self
+            .requirement
+            .as_deref()
+            .is_some_and(|r| r.starts_with("R "))
+        {
+            ("R", self.r_m2k_w.map(thousandths), "m²K/W")
+        } else {
+            ("U", self.u_w_m2k.map(thousandths), "W/(m²K)")
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -121,14 +236,17 @@ impl ThermalReport {
             .filter(|check| check.status != "pass")
             .map(|check| {
                 let failed = check.status == "fail";
+                let annual_warning = check.annual_balance.warning();
+                let (symbol, value, unit) = check.heat_transfer_measurement();
                 let what = [
-                    ("U", &check.transmittance),
+                    (symbol, &check.transmittance),
                     ("inner surface", &check.surface),
                     ("condensation", &check.condensation),
                 ]
                 .iter()
                 .filter(|(_, status)| status.as_str() == check.status)
                 .map(|(what, _)| *what)
+                .chain(annual_warning.filter(|_| !failed).map(|_| "annual moisture"))
                 .collect::<Vec<_>>()
                 .join(", ");
                 Issue {
@@ -145,19 +263,20 @@ impl ThermalReport {
                     },
                     parts: Vec::new(),
                     message: if failed {
+                        let (factor, critical) = check.surface_factors();
                         format!(
-                            "thermal_check({:?}): {what} fails (U {} W/(m²K), {}; f_Rsi {} {} {}; condenses in {:?})",
+                            "thermal_check({:?}): {what} fails ({symbol} {} {unit}, {}; f_Rsi {} {} {}; condenses in {:?})",
                             check.name,
-                            shown(check.u_w_m2k),
+                            shown(value),
                             check.requirement.as_deref().unwrap_or("no requirement"),
-                            shown(check.f_rsi),
+                            shown(factor),
                             // "<" only where the surface fails (review 2026-11-10 og PG-407).
-                            match (check.f_rsi, check.f_rsi_cr) {
-                                (Some(f), Some(cr)) if f >= cr => ">=",
-                                (Some(_), Some(_)) => "<",
+                            match check.surface.as_str() {
+                                "pass" => ">=",
+                                "fail" => "<",
                                 _ => "vs",
                             },
-                            shown(check.f_rsi_cr),
+                            shown(critical),
                             check.condenses_in
                         )
                     } else {
@@ -172,6 +291,8 @@ impl ThermalReport {
                         "Add insulation, use a material with a lower lambda, or move the vapour \
                          control layer to the warm side."
                             .to_owned()
+                    } else if annual_warning.is_some() {
+                        "Review the moisture balance and vapour control before accepting the build-up.".to_owned()
                     } else if !check.condenses_in.is_empty() {
                         // Review 2026-11-21 ac P3; what is missing besides, a site among
                         // it, is named too (R1122ac, review §4 P3).
@@ -187,9 +308,17 @@ impl ThermalReport {
                             ));
                         }
                         hint
+                    } else if check.element == "floor_on_ground" {
+                        let mut hint = "Assess the inner surface and condensation separately using a model that accounts for ground temperature.".to_owned();
+                        for reason in &check.missing {
+                            if reason != GROUND_NOT_MODELLED {
+                                hint.push_str(&format!(" Also: {reason}."));
+                            }
+                        }
+                        hint
                     } else {
-                        "Give what is missing (lambda and mu of each layer, theta_e of the place, \
-                         site(country))."
+                        "Give what is missing (lambda and mu of each layer, theta_i, theta_e, \
+                         phi_i, phi_e, site(country))."
                             .to_owned()
                     },
                 }
@@ -367,8 +496,8 @@ fn transmittance(
 /// or None when a layer has no mu (or s_d).
 fn condensation(
     path: &[(String, f64, Option<f64>)],
-    buildup: &Buildup,
-    theta_e: f64,
+    (theta_i, theta_e): (f64, f64),
+    (p_i, p_e): (f64, f64),
     (rsi, rse): (f64, f64),
     missing: &mut Vec<String>,
 ) -> Option<Vec<String>> {
@@ -386,23 +515,50 @@ fn condensation(
     };
     let r_total = rsi + path.iter().map(|(_, r, _)| r).sum::<f64>() + rse;
     let sd_total = path.iter().map(|(_, _, sd)| sd).sum::<f64>();
-    let p_i = buildup.phi_i / 100.0 * p_sat(buildup.theta_i);
-    let p_e = buildup.phi_e / 100.0 * p_sat(theta_e);
     let mut r_at = rsi;
     let mut sd_at = 0.0;
     let mut wet = Vec::new();
-    const SLICES: u32 = 20;
     for (name, r, sd) in path {
-        let condenses = (0..=SLICES).any(|k| {
-            let t = f64::from(k) / f64::from(SLICES);
-            let theta = buildup.theta_i - (buildup.theta_i - theta_e) * (r_at + t * r) / r_total;
-            let p = if sd_total > 0.0 {
+        let theta = |t: f64| theta_i - (theta_i - theta_e) * (r_at + t * r) / r_total;
+        let pressure = |t: f64| {
+            if sd_total > 0.0 {
                 p_i - (p_i - p_e) * (sd_at + t * sd) / sd_total
             } else {
                 p_i
-            };
-            p > p_sat(theta)
-        });
+            }
+        };
+        // Pressure is linear and saturation convex on each side of 0 °C.
+        // Search each concave excess for a peak, which a fixed grid can miss.
+        let wet_between = |mut lo: f64, mut hi: f64| {
+            let excess = |t| pressure(t) - p_sat(theta(t));
+            if excess(lo) > 0.0 || excess(hi) > 0.0 {
+                return true;
+            }
+            if pressure(lo).max(pressure(hi)) <= p_sat(theta(lo).min(theta(hi))) {
+                return false;
+            }
+            for _ in 0..48 {
+                let third = (hi - lo) / 3.0;
+                let left = excess(lo + third);
+                let right = excess(hi - third);
+                if left > 0.0 || right > 0.0 {
+                    return true;
+                }
+                if left < right {
+                    lo += third;
+                } else {
+                    hi -= third;
+                }
+            }
+            excess(f64::midpoint(lo, hi)) > 0.0
+        };
+        let (start, end) = (theta(0.0), theta(1.0));
+        let condenses = if start * end < 0.0 {
+            let zero = start / (start - end);
+            wet_between(0.0, zero) || wet_between(zero, 1.0)
+        } else {
+            wet_between(0.0, 1.0)
+        };
         if condenses {
             wet.push(name.clone());
         }
@@ -410,6 +566,307 @@ fn condensation(
         sd_at += sd;
     }
     Some(wet)
+}
+
+const DAYS: [u8; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+// not a tolerance: water vapour permeability of air in kg/(m·s·Pa).
+const DELTA_AIR: f64 = 2e-10;
+
+struct DiffusionPath {
+    sd_total: f64,
+    // Cumulative (s_d, R) from indoor air to each material interface.
+    interfaces: Vec<(f64, f64)>,
+}
+
+fn diffusion_path(buildup: &Buildup) -> Option<DiffusionPath> {
+    if buildup.element == "floor_on_ground" || buildup.layers.len() < 2 {
+        return None;
+    }
+    // not a tolerance: equivalent air layer thickness per film (m), Physibel GLASTA A10 fig. 3.
+    const FILM_SD: f64 = 1e-5;
+    let (mut r, _) = surfaces(&buildup.element);
+    let mut sd = FILM_SD;
+    let mut interfaces = Vec::new();
+    for layer in &buildup.layers {
+        if layer.ventilated || layer.frame.is_some() {
+            return None;
+        }
+        let (layer_r, layer_sd) = members(layer);
+        r += layer_r?;
+        let next = sd + layer_sd?;
+        if !next.is_finite() || next <= sd || !r.is_finite() {
+            return None;
+        }
+        sd = next;
+        interfaces.push((sd, r));
+    }
+    interfaces.pop(); // The exterior surface is not a material interface.
+    Some(DiffusionPath {
+        sd_total: sd + FILM_SD,
+        interfaces,
+    })
+}
+
+fn air_pressures(c: &ClimateMonth) -> (f64, f64) {
+    (
+        p_sat(c.theta_i) * c.phi_i / 100.0,
+        p_sat(c.theta_e) * c.phi_e / 100.0,
+    )
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct InterfaceDeposit {
+    /// Number of layers from indoors to this interface.
+    pub after_layer: usize,
+    pub g_m2: f64,
+}
+
+/// Signed transfers at the indoor and outdoor boundaries, positive outwards.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MonthFlow {
+    pub month: u8,
+    pub inflow_g_m2: f64,
+    pub outflow_g_m2: f64,
+    /// Positive end stocks, passed unchanged to the following month.
+    pub deposits: Vec<InterfaceDeposit>,
+    /// (After layer, elapsed days since the start of this month).
+    pub dried_at_days: Vec<(usize, f64)>,
+}
+
+/// Coupled Glaser flows for one initially dry month.
+#[must_use]
+pub fn dry_month(buildup: &Buildup, climate: &ClimateMonth) -> Option<MonthFlow> {
+    moisture_month(buildup, climate, &[])
+}
+
+/// Advance the interface stocks of the same build-up under constant monthly conditions.
+#[must_use]
+pub fn moisture_month(
+    buildup: &Buildup,
+    climate: &ClimateMonth,
+    initial: &[InterfaceDeposit],
+) -> Option<MonthFlow> {
+    let days = DAYS.get(usize::from(climate.month.checked_sub(1)?))?;
+    let path = diffusion_path(buildup)?;
+    let (u, _) = u_and_r(buildup)?;
+    let (pi, pe) = air_pressures(climate);
+    let limits = path.interfaces.iter().map(|&(sd, r)| {
+        let t = climate.theta_i + (climate.theta_e - climate.theta_i) * r * u;
+        (sd, p_sat(t))
+    });
+    let points: Vec<_> = std::iter::once((0.0, pi))
+        .chain(limits)
+        .chain([(path.sd_total, pe)])
+        .collect();
+    if points.iter().any(|(_, p)| !p.is_finite()) {
+        return None;
+    }
+    let mut stock = vec![0.0; path.interfaces.len()];
+    for d in initial {
+        let slot = stock.get_mut(d.after_layer.checked_sub(1)?)?;
+        if *slot != 0.0 || !d.g_m2.is_finite() || d.g_m2 < 0.0 {
+            return None;
+        }
+        *slot = d.g_m2;
+    }
+    let mut inflow_g_m2 = 0.0;
+    let mut outflow_g_m2 = 0.0;
+    let mut dried_at_days = Vec::new();
+    let mut left = f64::from(*days);
+    let mut rates = vec![0.0; stock.len()];
+    while left > 0.0 {
+        let (input, output) = daily_flows(&points, &stock, &mut rates)?;
+        // Stop at the first depletion, including ties. Rebuild the entire
+        // pressure profile for the remaining time, even if all planes dried.
+        let mut step = left;
+        for (&water, &rate) in stock.iter().zip(&rates) {
+            if rate < 0.0 {
+                step = step.min(water / -rate);
+            }
+        }
+        left -= step;
+        inflow_g_m2 += step * input;
+        outflow_g_m2 += step * output;
+        for (i, (water, &rate)) in stock.iter_mut().zip(&rates).enumerate() {
+            if rate < 0.0 && *water / -rate <= step {
+                *water = 0.0;
+                dried_at_days.push((i + 1, f64::from(*days) - left));
+            } else {
+                *water += step * rate;
+                if !water.is_finite() || *water < 0.0 {
+                    return None;
+                }
+            }
+        }
+    }
+    if !inflow_g_m2.is_finite() || !outflow_g_m2.is_finite() {
+        return None;
+    }
+    let deposits = stock
+        .into_iter()
+        .enumerate()
+        .filter(|&(_, g_m2)| g_m2 > 0.0)
+        .map(|(i, g_m2)| InterfaceDeposit {
+            after_layer: i + 1,
+            g_m2,
+        })
+        .collect();
+    Some(MonthFlow {
+        month: climate.month,
+        inflow_g_m2,
+        outflow_g_m2,
+        deposits,
+        dried_at_days,
+    })
+}
+
+// Lower convex envelope of (s_d, pressure) between saturated wet planes.
+// A dry plane joins the profile only if the outward flow drops there.
+fn daily_flows(points: &[(f64, f64)], stock: &[f64], rates: &mut [f64]) -> Option<(f64, f64)> {
+    let flow = |a: usize, b: usize| {
+        let (s, p) = points[a];
+        let (end, q) = points[b];
+        DELTA_AIR * 86400.0 * 1000.0 * (p - q) / (end - s)
+    };
+    let mut profile = vec![0];
+    for next in 1..points.len() {
+        while let &[.., a, b] = profile.as_slice() {
+            if stock[b - 1] > 0.0 || flow(a, b) > flow(b, next) {
+                break;
+            }
+            profile.pop();
+        }
+        profile.push(next);
+    }
+    rates.fill(0.0);
+    let input = flow(0, profile[1]);
+    let mut incoming = input;
+    for segment in profile[1..].windows(2) {
+        let outgoing = flow(segment[0], segment[1]);
+        let rate = incoming - outgoing;
+        if !rate.is_finite() {
+            return None;
+        }
+        rates[segment[0] - 1] = rate;
+        incoming = outgoing;
+    }
+    Some((input, incoming))
+}
+
+// First condensing month after the longest dry interval, including across December.
+fn cycle_start(wet: [bool; 12]) -> Option<usize> {
+    (0..12)
+        .filter(|&m| wet[m] && !wet[(m + 11) % 12])
+        .max_by_key(|&m| (1..12).take_while(|d| !wet[(m + 12 - d) % 12]).count())
+}
+
+fn indicative_cycle(buildup: &Buildup) -> Option<Box<[MonthFlow; 12]>> {
+    let climate = buildup.monthly_climate.as_ref()?;
+    let mut wet = [false; 12];
+    for (flag, c) in wet.iter_mut().zip(climate) {
+        *flag = !dry_month(buildup, c)?.deposits.is_empty();
+    }
+    let start = cycle_start(wet)?;
+    let mut months: Vec<MonthFlow> = Vec::with_capacity(12);
+    for c in climate.iter().cycle().skip(start).take(12) {
+        let initial = months.last().map_or(&[][..], |m| m.deposits.as_slice());
+        months.push(moisture_month(buildup, c, initial)?);
+    }
+    months.try_into().ok()
+}
+
+/// Keep the single-interface assessment separate from the indicative coupled flows.
+fn annual_balance(buildup: &Buildup, thermal: Option<&Transmittance>) -> AnnualBalance {
+    let Some(climate) = &buildup.monthly_climate else {
+        return AnnualBalance::default();
+    };
+    let unsupported = AnnualBalance::NotVerified {
+        reason: BalanceSkip::Unsupported,
+    };
+    let Some(t) = thermal else { return unsupported };
+    let Some(path) = diffusion_path(buildup) else {
+        return unsupported;
+    };
+    let sd_total = path.sd_total;
+    let air = climate.each_ref().map(air_pressures);
+    let mut planes = Vec::new();
+    let mut candidate = None;
+    for (index, (sd, r)) in path.interfaces.into_iter().enumerate() {
+        let saturation = climate
+            .each_ref()
+            .map(|c| p_sat(c.theta_i + (c.theta_e - c.theta_i) * r * t.u));
+        // Net flow into a saturated plane is positive exactly when the dry
+        // pressure line exceeds saturation. Keep the negative drying potential too.
+        let flux: [f64; 12] = std::array::from_fn(|m| {
+            let (pi, pe) = air[m];
+            let pc = saturation[m];
+            DELTA_AIR * ((pi - pc) / sd - (pc - pe) / (sd_total - sd))
+        });
+        if flux.iter().any(|v| !v.is_finite()) || sd >= sd_total {
+            return unsupported;
+        }
+        if flux.iter().any(|&v| v > 0.0) {
+            if candidate.is_some() {
+                return AnnualBalance::NotVerified {
+                    reason: BalanceSkip::MultipleInterfaces,
+                };
+            }
+            candidate = Some((index, flux));
+        }
+        planes.push((sd, saturation));
+    }
+    let Some((index, flux)) = candidate else {
+        return AnnualBalance::NotVerified {
+            reason: BalanceSkip::NoCondensingInterface,
+        };
+    };
+    let Some(start) = cycle_start(flux.map(|v| v > 0.0)) else {
+        return AnnualBalance::NotVerified {
+            reason: BalanceSkip::NoDryInterval,
+        };
+    };
+    let (at, pc) = planes[index];
+    let mut stored = 0.0_f64;
+    let mut months = Vec::with_capacity(12);
+    for step in 0..12 {
+        let m = (start + step) % 12;
+        if stored > 0.0 && flux[m] < 0.0 {
+            // Evaporation raises pressure above the dry line on both sides.
+            let (pi, pe) = air[m];
+            for (s, limit) in &planes {
+                let p = if *s < at {
+                    pi + (pc[m] - pi) * s / at
+                } else if *s > at {
+                    pe + (pc[m] - pe) * (sd_total - s) / (sd_total - at)
+                } else {
+                    continue;
+                };
+                if p > limit[m] {
+                    return AnnualBalance::NotVerified {
+                        reason: BalanceSkip::MultipleInterfaces,
+                    };
+                }
+            }
+        }
+        let potential = flux[m] * f64::from(DAYS[m]) * 86400.0 * 1e6;
+        if !potential.is_finite() {
+            return unsupported;
+        }
+        let change = potential.max(-stored);
+        stored += change;
+        months.push(MoistureMonth {
+            month: climate[m].month,
+            change_mg_m2: change,
+            stored_mg_m2: stored,
+        });
+    }
+    let Some(months) = months.as_array::<12>().cloned() else {
+        return unsupported;
+    };
+    AnnualBalance::Calculated {
+        after_layer: index + 1,
+        months: Box::new(months),
+    }
 }
 
 fn thousandths(value: f64) -> f64 {
@@ -436,20 +893,25 @@ fn check(buildup: &Buildup, country: Option<&str>) -> ThermalCheck {
     }
     let result = transmittance(layers, rsi, rse, &mut missing);
     if let Some(t) = result.as_ref().filter(|t| t.error > 0.2) {
+        let percent = format!("{:.2}", 100.0 * t.error);
+        let excess = if percent == "20.00" {
+            "over 20 %".to_owned()
+        } else {
+            format!("{percent} %, over 20 %")
+        };
         missing.push(format!(
-            "the bounds of U differ by {:.0} % (over 20 %, EN ISO 6946 6.7.2.5): compute it numerically (EN ISO 10211)",
-            100.0 * t.error
+            "{U_BOUNDS_EXCEEDED}{excess} (EN ISO 6946 6.7.2.5): compute it numerically (EN ISO 10211)"
         ));
     }
     let bounded = result.as_ref().filter(|t| t.error <= 0.2);
     let (mut requirement_text, mut transmittance_status) = (None, "not_verified");
-    match country {
-        None => missing.push("no site(country): the requirement depends on it".to_owned()),
-        Some("CZ") if !(18.0..=22.0).contains(&buildup.theta_i) => missing.push(format!(
-            "ČSN 73 0540-2 U_N,20 holds for θ_im 18-22 °C, theta_i is {}",
-            buildup.theta_i
-        )),
-        Some(country) => {
+    match (country, buildup.theta_i) {
+        (None, _) => missing.push("no site(country): the requirement depends on it".to_owned()),
+        (Some("CZ"), None) => missing.push(CZ_U_MISSING_TEMPERATURE.to_owned()),
+        (Some("CZ"), Some(theta_i)) if !(18.0..=22.0).contains(&theta_i) => {
+            missing.push(format!("{CZ_U_OUTSIDE_RANGE}{theta_i}"));
+        }
+        (Some(country), _) => {
             let (required, standard) = requirement(country, &buildup.element);
             requirement_text = Some(match required {
                 Requirement::U(u) => format!("U <= {u:.2} W/(m²K), {standard}"),
@@ -468,41 +930,75 @@ fn check(buildup: &Buildup, country: Option<&str>) -> ThermalCheck {
     let ground = buildup.element == "floor_on_ground";
     let theta_e = buildup.theta_e.filter(|_| !ground);
     if ground {
-        missing.push(
-            "the inner surface and condensation of a floor on the ground are not computed (the ground's temperature is not modelled)"
-                .to_owned(),
-        );
+        missing.push(GROUND_NOT_MODELLED.to_owned());
     } else if theta_e.is_none() {
         missing.push(
             "no theta_e: the design outdoor temperature of the place (STN 73 0540-3 / ČSN 73 0540-3)"
                 .to_owned(),
         );
     }
-    let (mut f_rsi, mut f_rsi_cr, mut surface) = (None, None, "not_verified");
-    let (mut condensation_status, mut condenses_in) = ("not_verified", Vec::new());
-    if let (Some(t), Some(theta_e)) = (bounded, theta_e) {
-        let f = 1.0 - 0.25 / (0.25 + t.r_members + rse);
-        let p_i = buildup.phi_i / 100.0 * p_sat(buildup.theta_i);
-        let cr = (dew_point(p_i / 0.8) - theta_e) / (buildup.theta_i - theta_e);
-        surface = if thousandths(f) >= thousandths(cr) {
-            "pass"
-        } else {
-            "fail"
-        };
-        f_rsi = Some(f);
-        f_rsi_cr = Some(cr);
-        if let Some(wet) = condensation(&t.bay_path, buildup, theta_e, (rsi, rse), &mut missing) {
-            if !wet.is_empty() {
-                missing.push(format!(
-                    "vapour condenses in {wet:?} in the design winter state; the annual balance is not computed"
-                ));
+    if !ground {
+        if buildup.theta_i.is_none() && country != Some("CZ") {
+            missing.push("no theta_i: indoor temperature (°C)".to_owned());
+        }
+        for (value, input) in [
+            (buildup.phi_i, "phi_i: indoor relative humidity (%)"),
+            (buildup.phi_e, "phi_e: outdoor relative humidity (%)"),
+        ] {
+            if value.is_none() {
+                missing.push(format!("no {input}"));
             }
-            condensation_status = if wet.is_empty() {
+        }
+    }
+    let (mut f_rsi, mut f_rsi_cr, mut surface) = (None, None, "not_verified");
+    let mut theta_si_c = None;
+    let (mut condensation_status, mut condenses_in) = ("not_verified", Vec::new());
+    if let (Some(t), Some(theta_i), Some(theta_e)) = (bounded, buildup.theta_i, theta_e) {
+        let f = 1.0 - 0.25 / (0.25 + t.r_members + rse);
+        f_rsi = Some(f);
+        theta_si_c = Some(theta_e + f * (theta_i - theta_e));
+        let p_i = buildup.phi_i.map(|phi| phi / 100.0 * p_sat(theta_i));
+        if theta_i <= theta_e {
+            missing.push(WINTER_GRADIENT.to_owned());
+        } else if let Some(p_i) = p_i {
+            let cr = (dew_point(p_i / 0.8) - theta_e) / (theta_i - theta_e);
+            surface = if thousandths(f) >= thousandths(cr) {
                 "pass"
             } else {
-                "not_verified"
+                "fail"
             };
+            f_rsi_cr = Some(cr);
+        }
+        if let (Some(p_i), Some(phi_e)) = (p_i, buildup.phi_e)
+            && let Some(wet) = condensation(
+                &t.bay_path,
+                (theta_i, theta_e),
+                (p_i, phi_e / 100.0 * p_sat(theta_e)),
+                (rsi, rse),
+                &mut missing,
+            )
+        {
+            if !wet.is_empty() {
+                let conditions = if theta_i > theta_e {
+                    "in the design winter state"
+                } else {
+                    "under the supplied conditions"
+                };
+                missing.push(format!(
+                    "vapour condenses in {wet:?} {conditions}; compliance is not verified"
+                ));
+            } else if theta_i > theta_e {
+                condensation_status = "pass";
+            }
             condenses_in = wet;
+        }
+    }
+    let annual_balance = annual_balance(buildup, bounded);
+    let mut status = verdict(&[transmittance_status, surface, condensation_status]);
+    if let Some(reason) = annual_balance.warning() {
+        missing.push(reason.to_owned());
+        if status == "pass" {
+            status = "not_verified".to_owned();
         }
     }
     ThermalCheck {
@@ -513,11 +1009,20 @@ fn check(buildup: &Buildup, country: Option<&str>) -> ThermalCheck {
         requirement: requirement_text,
         transmittance: transmittance_status.to_owned(),
         f_rsi,
+        theta_si_c,
         f_rsi_cr,
         surface: surface.to_owned(),
         condensation: condensation_status.to_owned(),
+        monthly_climate_supplied: buildup.monthly_climate.is_some(),
+        indicative_cycle: match annual_balance {
+            AnnualBalance::NotVerified {
+                reason: BalanceSkip::MultipleInterfaces,
+            } => indicative_cycle(buildup),
+            _ => None,
+        },
+        annual_balance,
         condenses_in,
-        status: verdict(&[transmittance_status, surface, condensation_status]),
+        status,
         missing,
     }
 }

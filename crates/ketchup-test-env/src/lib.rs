@@ -30,6 +30,14 @@ pub fn source_document() -> Option<PathBuf> {
     std::env::var_os(SOURCE_DOCUMENT).map(PathBuf::from)
 }
 
+/// Optional selection profile: a private copy and its world-space bounds in mm.
+pub fn selection_profile() -> (Option<PathBuf>, Option<OsString>) {
+    (
+        std::env::var_os("KETCHUP_PROFILE_COPY").map(PathBuf::from),
+        std::env::var_os("KETCHUP_PROFILE_BOUNDS"),
+    )
+}
+
 /// The configured veraPDF launcher, for tests that must not run without one.
 pub fn verapdf() -> Option<OsString> {
     std::env::var_os(VERAPDF)

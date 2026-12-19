@@ -1061,9 +1061,9 @@ fn a_corner_of_a_polyline_of_the_drawing_goes_where_its_grip_is_dragged() {
     let detail = |id: u32| read.objects().objects[id as usize].detail.clone();
     assert_eq!(detail(rectangle), ObjectDetail::Corners);
     assert_eq!(detail(arced), ObjectDetail::None);
-    // Its lines are of the blob's version that knows corners, and read back as they were.
+    // The second polyline needs the blob version that keeps its arc as well as the corners.
     let blob = read.encode();
-    assert!(blob.starts_with(b"KUNDRLY8"));
+    assert!(blob.starts_with(b"KUNDRLYH"));
     assert_eq!(
         UnderlayLines::decode(&blob, read.layers().len()).unwrap(),
         read

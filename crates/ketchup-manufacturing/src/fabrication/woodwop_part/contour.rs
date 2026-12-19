@@ -114,6 +114,11 @@ pub(super) fn outline(
     frame: WoodwopStockFrame,
     tool: u32,
 ) -> Option<Outline> {
+    let edges = machine_edges(stock, frame)?;
+    mill_runs(&edges, frame, tool)
+}
+
+fn machine_edges(stock: &GeneralMachiningGeometry, frame: WoodwopStockFrame) -> Option<Vec<Edge>> {
     let GeneralMachiningGeometry::PrismaticStock {
         frame: profile,
         cross_section,
@@ -162,6 +167,34 @@ pub(super) fn outline(
     if area < 0.0 {
         edges = edges.into_iter().rev().map(Edge::reversed).collect();
     }
+    Some(edges)
+}
+
+/// The same oriented boundary as macro 105, including the sawn segments.
+pub(super) fn drawing_vertices(
+    stock: &GeneralMachiningGeometry,
+    frame: WoodwopStockFrame,
+) -> Option<Vec<([f64; 2], f64)>> {
+    machine_edges(stock, frame)?
+        .into_iter()
+        .map(|edge| {
+            let mut bulge = 0.0;
+            if let Some((center, ccw)) = edge.arc {
+                let angle = |p: [f64; 2]| (p[1] - center[1]).atan2(p[0] - center[0]);
+                let sign = if ccw { 1.0 } else { -1.0 };
+                let sweep = (sign * (angle(edge.end) - angle(edge.start)))
+                    .rem_euclid(std::f64::consts::TAU);
+                if sweep == 0.0 {
+                    return None;
+                }
+                bulge = sign * (sweep / 4.0).tan();
+            }
+            Some((edge.start, bulge))
+        })
+        .collect()
+}
+
+fn mill_runs(edges: &[Edge], frame: WoodwopStockFrame, tool: u32) -> Option<Outline> {
     let [length, width, thickness] = frame.dimensions_mm;
     let on = |value: f64, side: f64| (value - side).abs() <= DEFAULT_LINEAR_TOLERANCE_MM;
     let along = |edge: &Edge, axis: usize, side: f64| {

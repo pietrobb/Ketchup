@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 /// The parameters of `file action=export_drawings`: the project set of the
@@ -71,6 +72,9 @@ pub struct ExportDrawingsRequest {
     /// one's, as the user agreed when asked (review 2026-11-04 r19 MF-162).
     #[serde(default)]
     pub take_over: bool,
+    /// Preview the project set without keeping settings, asking or publishing.
+    #[serde(default)]
+    pub dry_run: bool,
     /// The height of ±0,000 in whole millimetres, kept in the document:
     /// `"auto"` finds it from the model; absent keeps the document's
     /// (review 2026-11-04 r19 P3).
@@ -233,7 +237,7 @@ impl LiveBridge {
             // for it, as a client's export is a job (review 2026-11-01 UI-100).
             let (started, job) = start_export(app, request, ui_busy)?;
             let made = job.render(started.file_format, &AtomicBool::new(false));
-            return finish_export(app, started, made).map_err(export_failed);
+            return finish_export(app, started, made, None).map_err(export_failed);
         }
         let export = Self::sheet_export_of(app, request, ui_busy)?;
         let target = export.target.clone();
@@ -259,6 +263,7 @@ impl LiveBridge {
             sheet_language,
             replace,
             take_over,
+            dry_run,
             zero_level_mm,
             storeys,
             zero_altitude_mm,
@@ -293,6 +298,7 @@ impl LiveBridge {
             || drawing_scale.is_some()
             || sheet_language.is_some()
             || take_over
+            || dry_run
             || zero_level_mm.is_some()
             || storeys.is_some()
             || zero_altitude_mm.is_some()
@@ -314,7 +320,7 @@ impl LiveBridge {
         {
             return Err(failure(
                 "invalid_params",
-                "format, title_block, title_free_fields, title_block_template, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table, rooms, room_table_path, drawing_register, pdf_per_sheet, details, view_places, view_scales and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
+                "format, title_block, title_free_fields, title_block_template, plan_only, drawing_scale, sheet_language, zero_level_mm, storeys, zero_altitude_mm, north_deg, revisions, sheet_numbers, sheet_titles, sheet_view_titles, pen_table, rooms, room_table_path, drawing_register, pdf_per_sheet, details, view_places, view_scales, dry_run and take_over belong to the project sheets; a drawing sheet keeps its own page, views, scale and title block.",
                 json!({"sheet_id": id}),
             ));
         }
@@ -716,6 +722,9 @@ pub(super) struct StartedDrawings {
     pub(super) file_format: SetFileFormat,
     /// The files there the set may replace, taken before it is drawn.
     targets: SetTargets,
+    /// Before hashes for Connect, only where the user agreed to replace a file.
+    approved_replacements: SetTargets,
+    preview: Option<SetPreview>,
     previous: SheetSettings,
     previously_unsaved: bool,
     /// The project the set is drawn from and its file.
@@ -1022,6 +1031,7 @@ pub(super) fn start_export(
         sheet_language,
         replace,
         take_over,
+        dry_run,
         zero_level_mm,
         storeys,
         zero_altitude_mm,
@@ -1225,26 +1235,40 @@ pub(super) fn start_export(
     // this project's earlier set its list names; one saved there while the
     // set is drawn is kept (review 2026-10-18 MCP-3).
     let owner = app.drawing_set_owner();
+    let mut preview = dry_run.then(SetPreview::default);
+    let mut approved_replacements = SetTargets::new();
     let targets = match project_drawings_targets(target, file_format, &owner, false) {
-        Err(ProjectDrawingsError::SetOfAnotherProject { list, .. }) if take_over => {
+        Err(ProjectDrawingsError::SetOfAnotherProject { list, .. }) if take_over || dry_run => {
             let taken = project_drawings_targets(target, file_format, &owner, true)
                 .map_err(export_failed)?;
-            if let Some(code) = take_over_declined(app, &list, &taken) {
+            if let Some(plan) = &mut preview {
+                plan.take_over = true;
+            } else if let Some(code) = take_over_declined(app, &list, &taken) {
                 return Err(code);
+            } else {
+                approved_replacements.clone_from(&taken);
             }
             Ok(taken)
         }
         targets => targets,
     }
     .map_err(export_failed)?;
-    let existing = targets.get(target).map(String::as_str);
-    if file_format == SetFileFormat::Pdf && kept_unless_asked(app, target, existing, false) {
-        if !replace {
-            return Err(not_its_own(target));
+    let mut check_replace = |path: &Path, existing: Option<&str>| {
+        if kept_unless_asked(app, path, existing, false) {
+            if let Some(plan) = &mut preview {
+                plan.replace.push(path.to_path_buf());
+            } else if !replace {
+                return Err(not_its_own(path));
+            } else if let Some(code) = replace_declined(app, path) {
+                return Err(code);
+            } else if let Some(before) = existing {
+                approved_replacements.insert(path.to_path_buf(), before.to_owned());
+            }
         }
-        if let Some(code) = replace_declined(app, target) {
-            return Err(code);
-        }
+        Ok(())
+    };
+    if file_format == SetFileFormat::Pdf {
+        check_replace(target, targets.get(target).map(String::as_str))?;
     }
     // The room table's file is checked as the PDF is: one there is replaced
     // only when the document's last export wrote it, or once the user agrees.
@@ -1261,14 +1285,7 @@ pub(super) fn start_export(
             let room_target = PathBuf::from(room_path);
             let replacing =
                 crate::export_bundle::export_target_sha256(&room_target).map_err(write_failed)?;
-            if kept_unless_asked(app, &room_target, replacing.as_deref(), false) {
-                if !replace {
-                    return Err(not_its_own(&room_target));
-                }
-                if let Some(code) = replace_declined(app, &room_target) {
-                    return Err(code);
-                }
-            }
+            check_replace(&room_target, replacing.as_deref())?;
             Some(RoomTableTarget {
                 path: room_target,
                 xlsx,
@@ -1289,6 +1306,8 @@ pub(super) fn start_export(
         path: path.to_owned(),
         file_format,
         targets,
+        approved_replacements,
+        preview,
         previous: previous.clone(),
         previously_unsaved: app.drawings.unsaved,
         owner,
@@ -1333,17 +1352,13 @@ pub(super) fn start_export(
     }
     let free_keys = title_free_fields.keys().cloned().collect::<Vec<_>>();
     settings.free_fields.extend(title_free_fields);
-    app.store_sheet_settings(settings);
-    started.kept = app.stored_sheet_settings().ok();
-    // Checked against the template just kept, in the language just stored: a
-    // value no cell shows would be kept and never drawn.
-    let template = app.title_template();
+    // Validate the proposed settings without touching the document during a preview.
+    let template = settings.title_template(app.sheet_language_for(&settings));
     if let Ok(template) = &template
         && let Some(key) = free_keys
             .iter()
             .find(|key| !template.free_fields.iter().any(|free| &free.key == *key))
     {
-        started.undo(app);
         let keys = template
             .free_fields
             .iter()
@@ -1363,20 +1378,95 @@ pub(super) fn start_export(
         ));
     }
     // Another template keeps only the free values it shows.
-    if replaces_template
-        && let Ok(template) = &template
-        && let Ok(mut kept) = app.stored_sheet_settings()
-    {
-        keep_free_fields_of(&mut kept, template);
-        app.store_sheet_settings(kept);
-        started.kept = app.stored_sheet_settings().ok();
+    if replaces_template && let Ok(template) = &template {
+        keep_free_fields_of(&mut settings, template);
     }
+    if dry_run {
+        let job = app
+            .project_drawings_job_with_settings(request, app.without_title_defaults(settings))
+            .map_err(export_failed)?;
+        return Ok((started, job));
+    }
+    app.store_sheet_settings(settings);
+    started.kept = app.stored_sheet_settings().ok();
     match app.project_drawings_job_for(request) {
         Ok(job) => Ok((started, job)),
         Err(error) => {
             started.undo(app);
             Err(export_failed(error))
         }
+    }
+}
+
+/// Permissions a real export would still have to obtain. No consent is consumed.
+#[derive(Default)]
+struct SetPreview {
+    take_over: bool,
+    replace: Vec<PathBuf>,
+}
+
+impl SetPreview {
+    fn answer(
+        &self,
+        started: &StartedDrawings,
+        set: &DrawingSet,
+    ) -> Result<Value, ProjectDrawingsError> {
+        use crate::app::project_drawings::{numbered_sheet_files, set_file_paths};
+        let path = Path::new(&started.path);
+        let format = started.file_format;
+        let paths = set_file_paths(path, format, set.sheets.len());
+        let remove = removed_sheets(path, format, &started.targets, &paths);
+        let mut create = Vec::new();
+        let mut replace = Vec::new();
+        let mut blocked = Vec::new();
+        let list = (format != SetFileFormat::Pdf).then(|| set_list_path(path, format));
+        for file in paths.iter().chain(list.iter()) {
+            if started.targets.contains_key(file) {
+                replace.push(file.clone());
+            } else {
+                // An unlisted or edited sheet (or an unrelated list) cannot be taken over.
+                match std::fs::symlink_metadata(file) {
+                    Ok(_) => blocked.push(file.clone()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => create.push(file.clone()),
+                    Err(e) => return Err(ProjectDrawingsError::Write(e)),
+                }
+            }
+        }
+        if list.is_some() {
+            blocked.extend(
+                numbered_sheet_files(path, format)
+                    .into_iter()
+                    .filter(|file| !paths.contains(file) && !started.targets.contains_key(file)),
+            );
+            blocked.sort();
+        }
+        let mut foreign = self.replace.clone();
+        if self.take_over {
+            foreign.extend(started.targets.keys().cloned());
+        }
+        foreign.extend(blocked.iter().cloned());
+        if let Some(table) = &started.room_table {
+            if table.replacing.is_some() {
+                replace.push(table.path.clone());
+            } else {
+                create.push(table.path.clone());
+            }
+        }
+        let sheets = set
+            .sheets
+            .iter()
+            .enumerate()
+            .map(|(index, sheet)| {
+                let file = paths.get(index).unwrap_or(&paths[0]);
+                json!({"number": sheet.number, "title": sheet.title, "path": file})
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "dry_run": true, "exported": false, "sheets": sheets,
+            "create": create, "replace": replace, "remove": remove,
+            "foreign": foreign, "blocked": blocked,
+            "requires_take_over": self.take_over, "requires_replace": !self.replace.is_empty(),
+        }))
     }
 }
 
@@ -1388,7 +1478,12 @@ pub(super) fn finish_export(
     app: &mut KetchupApp,
     started: StartedDrawings,
     made: Result<(DrawingSet, Vec<Vec<u8>>), ProjectDrawingsError>,
+    request: Option<&Arc<AtomicBool>>,
 ) -> Result<Value, ProjectDrawingsError> {
+    if let Some(preview) = &started.preview {
+        let (set, _) = made?;
+        return preview.answer(&started, &set);
+    }
     let path = started.path.clone();
     let file_format = started.file_format;
     let mut written = Vec::new();
@@ -1440,6 +1535,13 @@ pub(super) fn finish_export(
                 ketchup_model::graph::sha256_hex(&bytes),
             )
         }));
+        if let Some(request) = request {
+            app.live.write_log.published_drawings(
+                request,
+                &written,
+                &started.approved_replacements,
+            );
+        }
         Ok(ExportedSet { set, paths })
     });
     app.wrote_drawings(written);
@@ -1730,6 +1832,7 @@ mod tests {
                 sheet_language: None,
                 replace: false,
                 take_over: false,
+                dry_run: false,
                 zero_level_mm: None,
                 storeys: None,
                 zero_altitude_mm: None,
@@ -1841,6 +1944,7 @@ mod tests {
                     sheet_language: Some("sk".to_owned()),
                     replace: false,
                     take_over: false,
+                    dry_run: false,
                     zero_level_mm: None,
                     storeys: None,
                     zero_altitude_mm: None,
@@ -1937,6 +2041,7 @@ mod tests {
                     sheet_language: Some("sk".to_owned()),
                     replace: true,
                     take_over: false,
+                    dry_run: false,
                     zero_level_mm: None,
                     storeys: None,
                     zero_altitude_mm: None,
@@ -2027,6 +2132,7 @@ mod tests {
                 sheet_language: None,
                 replace: true,
                 take_over: false,
+                dry_run: false,
                 zero_level_mm: None,
                 storeys: None,
                 zero_altitude_mm: None,
@@ -2211,6 +2317,7 @@ mod tests {
             sheet_language: None,
             replace: true,
             take_over: false,
+            dry_run: false,
             zero_level_mm: None,
             storeys: None,
             zero_altitude_mm: None,

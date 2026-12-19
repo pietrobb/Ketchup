@@ -92,6 +92,16 @@ impl Default for EntityStyle {
 }
 
 impl EntityStyle {
+    pub(super) fn line_linetype(&self) -> Option<(String, f64)> {
+        use crate::underlay::linetypes::{BY_LAYER, is_record_name};
+        let name = match &self.linetype {
+            Named::Own(name) if is_record_name(name) => name.clone(),
+            Named::ByLayer if self.scale != 1.0 => BY_LAYER.to_owned(),
+            _ => return None,
+        };
+        (self.scale.is_finite() && self.scale > 0.0).then_some((name, self.scale))
+    }
+
     /// The style of a text in `font` before its record's groups are read.
     pub(super) fn of_text(font: TextFont) -> Self {
         Self {
@@ -208,6 +218,7 @@ struct LayerStyle {
 
 /// A linetype's pattern in drawing units, and whether shapes or texts belong to it.
 struct Linetype {
+    description: String,
     pattern: Vec<f64>,
     complex: bool,
 }
@@ -227,6 +238,46 @@ pub(super) struct DrawingStyles {
 }
 
 impl DrawingStyles {
+    pub(super) fn paste_layer_styles(&self) -> BTreeMap<String, LineStyle> {
+        self.layers
+            .iter()
+            .filter_map(|(name, layer)| {
+                if layer.linetype == "CONTINUOUS" {
+                    if layer.color.is_none() && layer.weight < 0 {
+                        return None;
+                    }
+                    return Some((name.clone(), self.layer_style(name)?));
+                }
+                let lt = self.linetypes.get(&layer.linetype)?;
+                if lt.complex || lt.pattern.len() > crate::underlay::linetypes::MAX_PATTERN {
+                    return None;
+                }
+                let style = self.layer_style(name)?;
+                let pattern = &style.pattern_mm;
+                (pattern.iter().all(|n| n.is_finite()) && pattern.iter().any(|n| *n != 0.0))
+                    .then(|| (name.clone(), style))
+            })
+            .collect()
+    }
+
+    pub(super) fn simple_linetypes(self) -> BTreeMap<String, crate::underlay::linetypes::Linetype> {
+        use crate::underlay::linetypes::{BY_LAYER, CONTINUOUS, Linetype, is_record_name};
+        self.linetypes
+            .into_iter()
+            .filter_map(|(name, record)| {
+                let lt = Linetype {
+                    description: record.description,
+                    pattern: record.pattern,
+                };
+                (!record.complex
+                    && !matches!(name.as_str(), BY_LAYER | CONTINUOUS | "BYBLOCK")
+                    && is_record_name(&name)
+                    && lt.is_valid())
+                .then_some((name, lt))
+            })
+            .collect()
+    }
+
     /// The styles of the TABLES section `tables` and the HEADER section `header`; a color or
     /// lineweight that is none is counted in `diagnostics`.
     pub(super) fn read(
@@ -348,7 +399,19 @@ impl DrawingStyles {
                     .iter()
                     .filter(|pair| pair.code == 74)
                     .any(|pair| pair.value.trim() != "0");
-                styles.linetypes.insert(name, Linetype { pattern, complex });
+                let description = record
+                    .iter()
+                    .find(|pair| pair.code == 3)
+                    .map_or("", |pair| pair.value)
+                    .to_owned();
+                styles.linetypes.insert(
+                    name,
+                    Linetype {
+                        description,
+                        pattern,
+                        complex,
+                    },
+                );
             } else if table == "STYLE" && kind.eq_ignore_ascii_case("STYLE") {
                 // A style without a name draws no text a record can name.
                 let Some(name) = name() else {

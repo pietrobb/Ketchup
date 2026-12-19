@@ -43,6 +43,7 @@ pub mod retext;
 pub mod snap;
 pub mod style;
 pub mod text;
+pub mod trim;
 pub mod view;
 pub mod weights;
 
@@ -145,6 +146,20 @@ pub struct UnderlayLines {
     /// `$LTSCALE` times its millimetres per unit; `None` for 1, and in a blob older than
     /// version 10. A linetype given in Kečup is drawn so ([`linetypes`]).
     pattern_unit_mm: Option<f64>,
+    pub(crate) read_linetypes: linetypes::ReadLinetypes,
+    // Native records in wire order: centre, radius, then the two angles for an arc.
+    pub(crate) read_arcs: std::collections::BTreeMap<u32, [f64; 5]>,
+    pub(crate) read_circles: std::collections::BTreeMap<u32, [f64; 3]>,
+    pub(crate) read_bulges: std::collections::BTreeMap<u32, Vec<BulgeArc>>,
+}
+
+/// The exact group-42 arc and the inclusive indices of its vertices in the display run.
+#[derive(Clone, Debug)]
+pub(crate) struct BulgeArc {
+    pub first: usize,
+    pub last: usize,
+    pub center: [f64; 2],
+    pub sweep: f64,
 }
 
 /// Lines are the same when they draw the same: how a linetype given in Kečup would be
@@ -260,8 +275,12 @@ fn point_bounds(mut points: impl Iterator<Item = [f64; 2]>) -> Option<[[f64; 2];
 /// `KUNDRLYB`, written where that is known); and of 11 with leaders' points, arrow, text
 /// height and text ([`ObjectDetail::Leader`], 12 as `KUNDRLYC`, written where one is read);
 /// and of 12 with hatches' patterns as the file defines them after what is ByLayer
-/// ([`objects::ReadPattern`], 13 as `KUNDRLYD`, written where one is read).
-const MAGICS: [&[u8; 8]; 13] = [
+/// ([`objects::ReadPattern`], 13 as `KUNDRLYD`, written where one is read); and of 13
+/// with DXF LTYPE definitions and LINE names and scales (14 as `KUNDRLYE`); and of 14
+/// with original ARC parameters for copying between drawings (15 as `KUNDRLYF`);
+/// of 15 with standalone CIRCLE ids, centers and radii (16 as `KUNDRLYG`);
+/// and of 16 with LWPOLYLINE arc spans or linetype names and scales (17 as `KUNDRLYH`).
+const MAGICS: [&[u8; 8]; 17] = [
     b"KUNDRLY1",
     b"KUNDRLY2",
     b"KUNDRLY3",
@@ -275,6 +294,10 @@ const MAGICS: [&[u8; 8]; 13] = [
     b"KUNDRLYB",
     b"KUNDRLYC",
     b"KUNDRLYD",
+    b"KUNDRLYE",
+    b"KUNDRLYF",
+    b"KUNDRLYG",
+    b"KUNDRLYH",
 ];
 
 /// How many versions of the blob the released Kečup read: 0.3.0 to 0.3.3 know 1 to 6.
@@ -593,6 +616,19 @@ impl UnderlayLines {
             }
             _ => median,
         };
+        // Clipping can change the vertex indices of a bulged run.
+        self.read_bulges.retain(|&id, arcs| {
+            for arc in arcs {
+                arc.center[0] -= offset_mm[0];
+                arc.center[1] -= offset_mm[1];
+            }
+            self.objects.objects[index(id)].parts.iter().all(|part| {
+                let points = &self.layers[index(part.layer)].points_mm;
+                points[index(part.points.start)..index(part.points.end)]
+                    .iter()
+                    .all(|p| inside(&[p[0] - offset_mm[0], p[1] - offset_mm[1]]))
+            })
+        });
         let before = (self.segment_count(), self.text_count(), self.fill_count());
         let mut maps = Vec::with_capacity(self.layers.len());
         for layer in &mut self.layers {
@@ -648,6 +684,16 @@ impl UnderlayLines {
             maps.push(map);
         }
         self.objects.remap(&maps);
+        for [x, y, ..] in self.read_arcs.values_mut() {
+            *x -= offset_mm[0];
+            *y -= offset_mm[1];
+        }
+        // A clipped stroke no longer represents a whole circle.
+        self.read_circles.retain(|_, circle| {
+            circle[0] -= offset_mm[0];
+            circle[1] -= offset_mm[1];
+            valid_read_circle(&circle_shape(*circle))
+        });
         self.objects
             .transform(&[[1.0, 0.0, -offset_mm[0]], [0.0, 1.0, -offset_mm[1]]]);
         MovedNearOrigin {
@@ -679,36 +725,58 @@ impl UnderlayLines {
         Ok(Self::deflate(version, &body))
     }
 
-    /// The oldest version that holds the lines (4 to 12), and its body.
+    /// The original, untessellated ARC, before object edits. Older blobs have only points.
+    #[must_use]
+    pub fn read_arc(&self, id: u32) -> Option<drawn::DrawnShape> {
+        self.read_arcs.get(&id).copied().map(arc_shape)
+    }
+
+    /// The original standalone CIRCLE, before object edits. Absent before version 16.
+    #[must_use]
+    pub fn read_circle(&self, id: u32) -> Option<drawn::DrawnShape> {
+        self.read_circles.get(&id).copied().map(circle_shape)
+    }
+
+    /// The oldest version that holds the lines, and its body.
     fn encode_whole_body(&self) -> (usize, Vec<u8>) {
         let leads =
             |object: &objects::UnderlayObject| matches!(object.detail, ObjectDetail::Leader { .. });
-        let version = if self.objects.has_read_patterns() {
-            13
-        } else if self.objects.objects.iter().any(leads) {
-            12
-        } else if self.objects.knows_by_layer() {
-            11
-        } else if self.pattern_unit_mm.is_some() {
-            10
-        } else if !self.objects.groups.is_empty() {
-            9
-        } else if self
-            .objects
-            .objects
-            .iter()
-            .any(|object| object.detail == ObjectDetail::Corners)
-        {
-            8
-        } else if self.styles.iter().any(LineStyle::needs_width_and_font) {
-            7
-        } else if !self.objects.is_empty() {
-            6
-        } else if self.fill_count() > 0 {
-            5
-        } else {
-            4
-        };
+        let version =
+            if !self.read_bulges.is_empty() || self.read_linetypes.has_lwpolyline(&self.objects) {
+                17
+            } else if !self.read_circles.is_empty() {
+                16
+            } else if !self.read_arcs.is_empty() {
+                15
+            } else if !self.read_linetypes.is_empty() {
+                14
+            } else if self.objects.has_read_patterns() {
+                13
+            } else if self.objects.objects.iter().any(leads) {
+                12
+            } else if self.objects.layer_styles.iter().any(Option::is_some) {
+                // A style retained for the first paste need not have an object yet.
+                11
+            } else if self.pattern_unit_mm.is_some() {
+                10
+            } else if !self.objects.groups.is_empty() {
+                9
+            } else if self
+                .objects
+                .objects
+                .iter()
+                .any(|object| object.detail == ObjectDetail::Corners)
+            {
+                8
+            } else if self.styles.iter().any(LineStyle::needs_width_and_font) {
+                7
+            } else if !self.objects.is_empty() {
+                6
+            } else if self.fill_count() > 0 {
+                5
+            } else {
+                4
+            };
         let mut body = self.encode_body(version >= 5, version >= 7);
         if version >= 6 {
             self.objects.encode(&mut body);
@@ -721,6 +789,41 @@ impl UnderlayLines {
             by_layer::encode(&self.objects, &mut body);
             if version >= 13 {
                 self.objects.encode_read_patterns(&mut body);
+            }
+            if version >= 14 {
+                self.read_linetypes.encode(&mut body);
+            }
+            if version >= 15 {
+                push_count(&mut body, self.read_arcs.len());
+                for (&id, arc) in &self.read_arcs {
+                    body.extend_from_slice(&id.to_le_bytes());
+                    for value in arc {
+                        body.extend_from_slice(&value.to_le_bytes());
+                    }
+                }
+            }
+            if version >= 16 {
+                push_count(&mut body, self.read_circles.len());
+                for (&id, circle) in &self.read_circles {
+                    body.extend_from_slice(&id.to_le_bytes());
+                    for value in circle {
+                        body.extend_from_slice(&value.to_le_bytes());
+                    }
+                }
+            }
+            if version >= 17 {
+                push_count(&mut body, self.read_bulges.len());
+                for (&id, arcs) in &self.read_bulges {
+                    body.extend_from_slice(&id.to_le_bytes());
+                    push_count(&mut body, arcs.len());
+                    for arc in arcs {
+                        push_count(&mut body, arc.first);
+                        push_count(&mut body, arc.last);
+                        for value in [arc.center[0], arc.center[1], arc.sweep] {
+                            body.extend_from_slice(&value.to_le_bytes());
+                        }
+                    }
+                }
             }
         } else if let Some(unit) = self.pattern_unit_mm.filter(|_| version >= 10) {
             body.extend_from_slice(&unit.to_le_bytes());
@@ -950,6 +1053,106 @@ impl UnderlayLines {
         if version >= 13 {
             objects.decode_read_patterns(&mut reader)?;
         }
+        let read_linetypes = if version >= 14 {
+            linetypes::ReadLinetypes::decode(&mut reader, &objects, version)?
+        } else {
+            linetypes::ReadLinetypes::default()
+        };
+        let mut read_arcs = std::collections::BTreeMap::new();
+        if version >= 15 {
+            for _ in 0..reader.count()? {
+                let at = reader.count()?;
+                let id =
+                    u32::try_from(at).map_err(|_out_of_range: std::num::TryFromIntError| {
+                        UnderlayLinesError::InvalidObject
+                    })?;
+                let arc = reader.curve_values::<5>()?;
+                if objects
+                    .objects
+                    .get(at)
+                    .is_none_or(|o| o.kind.name() != "ARC" || o.parent.is_some())
+                    || !arc_shape(arc).is_valid()
+                    || read_arcs.insert(id, arc).is_some()
+                {
+                    return Err(UnderlayLinesError::InvalidObject);
+                }
+            }
+        }
+        let mut read_circles = std::collections::BTreeMap::new();
+        if version >= 16 {
+            let count = reader.count()?;
+            if (version == 16 && count == 0) || count > objects.objects.len() {
+                return Err(UnderlayLinesError::InvalidObject);
+            }
+            for _ in 0..count {
+                let at = reader.count()?;
+                let id =
+                    u32::try_from(at).map_err(|_out_of_range: std::num::TryFromIntError| {
+                        UnderlayLinesError::InvalidObject
+                    })?;
+                let circle = reader.curve_values::<3>()?;
+                if objects
+                    .objects
+                    .get(at)
+                    .is_none_or(|o| o.kind.name() != "CIRCLE" || o.parent.is_some())
+                    || !valid_read_circle(&circle_shape(circle))
+                    || read_circles.insert(id, circle).is_some()
+                {
+                    return Err(UnderlayLinesError::InvalidObject);
+                }
+            }
+        }
+        let mut read_bulges = std::collections::BTreeMap::new();
+        if version >= 17 {
+            let count = reader.count()?;
+            if (count == 0 && !read_linetypes.has_lwpolyline(&objects))
+                || count > objects.objects.len()
+            {
+                return Err(UnderlayLinesError::InvalidObject);
+            }
+            for _ in 0..count {
+                let id = reader.count()?;
+                let o = objects
+                    .objects
+                    .get(id)
+                    .ok_or(UnderlayLinesError::InvalidObject)?;
+                let n = reader.count()?;
+                if o.kind.name() != "LWPOLYLINE" || o.parent.is_some() || n == 0 {
+                    return Err(UnderlayLinesError::InvalidObject);
+                }
+                let points: usize = o.parts.iter().map(|p| p.points.len()).sum();
+                let mut arcs = Vec::new();
+                let mut previous = 0;
+                for _ in 0..n {
+                    let first = reader.count()?;
+                    let last = reader.count()?;
+                    let center = [f64_at(reader.take(1, 8)?), f64_at(reader.take(1, 8)?)];
+                    let sweep = f64_at(reader.take(1, 8)?);
+                    if first < previous
+                        || first >= last
+                        || last >= points
+                        || !center.iter().all(|v| v.is_finite())
+                        || !(0. < sweep.abs() && sweep.abs() <= std::f64::consts::TAU)
+                    {
+                        return Err(UnderlayLinesError::InvalidObject);
+                    }
+                    arcs.push(BulgeArc {
+                        first,
+                        last,
+                        center,
+                        sweep,
+                    });
+                    previous = last;
+                }
+                let id =
+                    u32::try_from(id).map_err(|_out_of_range: std::num::TryFromIntError| {
+                        UnderlayLinesError::InvalidObject
+                    })?;
+                if read_bulges.insert(id, arcs).is_some() {
+                    return Err(UnderlayLinesError::InvalidObject);
+                }
+            }
+        }
         if !reader.0.is_empty() {
             return Err(UnderlayLinesError::TrailingBytes);
         }
@@ -968,9 +1171,35 @@ impl UnderlayLines {
             layers,
             styles,
             objects,
+            read_linetypes,
+            read_arcs,
+            read_circles,
+            read_bulges,
             pattern_unit_mm,
         })
     }
+}
+
+fn arc_shape([x, y, radius_mm, start_deg, end_deg]: [f64; 5]) -> drawn::DrawnShape {
+    drawn::DrawnShape::Arc {
+        center_mm: [x, y],
+        radius_mm,
+        start_deg,
+        end_deg,
+    }
+}
+
+fn circle_shape([x, y, radius_mm]: [f64; 3]) -> drawn::DrawnShape {
+    drawn::DrawnShape::Circle {
+        center_mm: [x, y],
+        radius_mm,
+    }
+}
+
+fn valid_read_circle(circle: &drawn::DrawnShape) -> bool {
+    matches!(circle, drawn::DrawnShape::Circle { center_mm, radius_mm }
+        if circle.is_valid()
+            && center_mm.iter().all(|v| v.abs() + radius_mm <= UNDERLAY_EXTENT_MM))
 }
 
 /// Whether `unit` may be the length of a linetype's pattern unit: finite, above zero and
@@ -1005,6 +1234,14 @@ fn f64_at(bytes: &[u8]) -> f64 {
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
+    fn curve_values<const N: usize>(&mut self) -> Result<[f64; N], UnderlayLinesError> {
+        let mut values = [0.; N];
+        for value in &mut values {
+            *value = f64_at(self.take(1, 8)?);
+        }
+        Ok(values)
+    }
+
     fn count(&mut self) -> Result<usize, UnderlayLinesError> {
         let bytes = self.take(1, 4)?;
         usize::try_from(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
@@ -1083,9 +1320,14 @@ impl UnderlayLinesBuilder {
     /// Adds one connected run of `segments` to `layer` as one polyline; dashed, as one
     /// polyline per segment, since a drawing starts the pattern anew at each.
     pub fn add(&mut self, layer: &str, segments: &[ProfileSegment]) {
+        // A standalone CIRCLE's two half-arcs form one stroke, not two pattern starts.
+        let circle = self
+            .object
+            .and_then(|id| self.objects.objects.get(index(id)))
+            .is_some_and(|o| o.kind.name() == "CIRCLE" && o.parent.is_none());
         let index = self.layer_index(layer);
         let before = self.sizes(index);
-        if self.dashed() {
+        if self.dashed() && !circle {
             for segment in segments {
                 push_polyline(
                     &mut self.layers[index],
@@ -1256,6 +1498,10 @@ impl UnderlayLinesBuilder {
                 layers: self.layers,
                 styles: self.styles,
                 objects: self.objects,
+                read_linetypes: linetypes::ReadLinetypes::default(),
+                read_arcs: Default::default(),
+                read_circles: Default::default(),
+                read_bulges: Default::default(),
                 pattern_unit_mm: None,
             },
         )

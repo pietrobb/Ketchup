@@ -1,7 +1,7 @@
 //! A selection window dragged over a drawing in a headless window picks its objects as a
 //! 2D CAD does (Peťo 2026-12-08, bod 4): drawn left to right it picks those it holds
-//! whole, drawn right to left also those it touches, and with Shift it adds those not
-//! picked yet and takes away those that were.
+//! whole, drawn right to left also those it touches, and with Shift it adds to the
+//! selection without removing objects already picked.
 use super::underlay_snapping_tests::imported_alone_with;
 use super::underlay_transform_tests::{point, shell_of};
 use crate::*;
@@ -98,19 +98,29 @@ fn a_selection_window_picks_objects_of_a_drawing_inside_or_touched() {
     );
     assert_eq!(picked(&harness), 4, "{}", harness.state().digest);
 
-    // Shift takes away what is picked already: the three inside go, the hatch stays; a
-    // second Shift window brings them back.
+    // Repeat a window, then cross both new and already picked objects.
+    let previous = harness.state().selection.underlay_objects().clone();
     drag(&mut harness, low, high, true);
-    assert_eq!(picked(&harness), 1, "{}", harness.state().digest);
-    drag(&mut harness, low, high, true);
-    assert_eq!(picked(&harness), 4, "{}", harness.state().digest);
+    assert_eq!(harness.state().selection.underlay_objects(), &previous);
+    drag(&mut harness, high, low, true);
+    assert_eq!(picked(&harness), 6, "{}", harness.state().digest);
+    drag(&mut harness, high, low, true);
+    assert_eq!(picked(&harness), 6, "{}", harness.state().digest);
     assert_eq!(
         harness.state().canonical_digest(),
         digest,
         "picking changes nothing"
     );
 
-    // Delete takes all four out in one Undo step.
+    // Delete takes the original four out in one Undo step.
+    drag(&mut harness, low, high, false);
+    drag(
+        &mut harness,
+        Vec3::new(90.0, 170.0, 0.0),
+        Vec3::new(190.0, 250.0, 0.0),
+        true,
+    );
+    assert_eq!(harness.state().selection.underlay_objects(), &previous);
     let undo = harness.state().undo_step_count();
     harness.key_press(egui::Key::Delete);
     harness.step();

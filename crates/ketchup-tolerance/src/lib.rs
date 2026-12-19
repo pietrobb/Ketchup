@@ -148,6 +148,10 @@ pub const CONTROL_POINT_MATCH_SHARE: f64 = 0.25;
 /// it then goes straight into that support instead of loading the span.
 pub const LOAD_AT_SUPPORT_MM: f64 = 0.5;
 
+/// Refine a member's deflection interval when the quadratic curvature fit misses a probe
+/// by more than this share of the peak absolute curvature at the Gauss points.
+pub const CURVATURE_FIT_SHARE: f64 = 1.0e-8;
+
 /// Share by which values a supplier's catalogue prints rounded may disagree with each
 /// other: a spring's maximum force against its rate times its deflection, each of the
 /// three printed to two or three digits.

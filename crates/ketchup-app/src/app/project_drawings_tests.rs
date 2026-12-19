@@ -1870,19 +1870,34 @@ fn the_drawings_window_ticks_the_drawing_register_on_and_off() {
         .with_size(egui::vec2(1600.0, 1200.0))
         .build_state(|context, app: &mut KetchupApp| app.ui(context), app);
     harness.state_mut().open_project_drawings_window();
-    harness.run();
+    // Keep the ground-floor lookup pending: its repaints must not block the register.
+    let app = harness.state();
+    let snapshot = app.document.current();
+    let key = (
+        snapshot.document_id(),
+        snapshot.revision_id(),
+        app.exact.results.contents_stamp(),
+    );
+    let (_floor, finding) = std::sync::mpsc::channel();
+    *app.drawings.found_zero.borrow_mut() = Some((
+        key,
+        crate::app::project_drawings::FoundZero::Finding(finding),
+    ));
+    harness.step();
     let label = harness.state().catalog.text("drawings-register");
     let last_kind =
         |app: &mut KetchupApp| app.project_drawings().unwrap().sheets.last().unwrap().kind;
     assert_ne!(last_kind(harness.state_mut()), SheetKind::Register);
     harness.get_by_label(&label).click_accesskit();
-    harness.run();
+    harness.step();
     assert!(harness.state().sheet_settings().drawing_register);
     assert_eq!(last_kind(harness.state_mut()), SheetKind::Register);
     harness.get_by_label(&label).click_accesskit();
-    harness.run();
+    harness.step();
     assert!(!harness.state().sheet_settings().drawing_register);
     assert_ne!(last_kind(harness.state_mut()), SheetKind::Register);
+    let app = harness.state();
+    assert!(app.found_zero(&app.document.current()).is_none());
 }
 
 /// Review 2026-10-19 P3: the open window read the document's sheet settings

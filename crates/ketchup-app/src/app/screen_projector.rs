@@ -135,6 +135,119 @@ impl OverlayVertices {
 }
 
 impl KetchupApp {
+    /// Camera axes in world space: screen right, screen up, and view direction.
+    pub(crate) fn camera_basis(&self) -> (Vec3, Vec3, Vec3) {
+        let yaw_sin = f64::from(self.camera.yaw.sin());
+        let yaw_cos = f64::from(self.camera.yaw.cos());
+        let pitch_sin = f64::from(self.camera.pitch.sin());
+        let pitch_cos = f64::from(self.camera.pitch.cos());
+        (
+            Vec3::new(yaw_cos, -yaw_sin, 0.0),
+            Vec3::new(yaw_sin * pitch_cos, yaw_cos * pitch_cos, -pitch_sin),
+            Vec3::new(-yaw_sin * pitch_sin, -yaw_cos * pitch_sin, -pitch_cos),
+        )
+    }
+
+    pub(crate) fn camera_target(&self) -> Vec3 {
+        Vec3::new(BOX_WIDTH_MM * 0.5, BOX_DEPTH_MM * 0.5, self.camera.target_z)
+    }
+
+    /// Millimetres between the eye and the orbit target — the readout's `dist`.
+    ///
+    /// The nominal distance follows the zoom, but a converging projection is
+    /// only meaningful while the eye is outside the model, so the cached value
+    /// is pushed back to clear the scene. See [`Self::refresh_camera_distance`].
+    pub(crate) fn camera_distance(&self) -> f64 {
+        self.camera.distance_mm
+    }
+
+    /// Recompute the eye distance for the current scene. Once per frame.
+    pub(crate) fn refresh_camera_distance(&mut self) {
+        let nominal = 420.0 / f64::from(self.camera.zoom);
+        let target = self.camera_target();
+        let radius = self
+            .active_frame_bounds()
+            .into_iter()
+            .flat_map(|(origin, size)| {
+                box_corners(size.x, size.y, size.z).map(|corner| length(origin + corner - target))
+            })
+            .fold(0.0_f64, f64::max);
+        self.camera.distance_mm = nominal
+            .max(radius * CAMERA_CLEARANCE)
+            .max(PERSPECTIVE_NEAR_MM);
+    }
+
+    /// Pixels per millimetre at the orbit target.
+    ///
+    /// Both projections agree here by construction, so switching between them
+    /// keeps the model the same size and only changes how depth is treated.
+    pub(crate) fn view_scale(&self, rect: Rect) -> f64 {
+        f64::from(self.camera.zoom) * f64::from(rect.width().min(rect.height())) / 420.0
+    }
+
+    /// Focal length in pixels, chosen so the target plane matches `view_scale`.
+    pub(crate) fn camera_focal(&self, rect: Rect) -> f64 {
+        self.view_scale(rect) * self.camera_distance()
+    }
+
+    pub fn toggle_projection_mode(&mut self) {
+        self.camera.projection_mode = self.camera.projection_mode.toggled();
+        self.digest = self.catalog.text(self.camera.projection_mode.label_key());
+    }
+
+    /// Current viewport projection.
+    #[must_use]
+    pub const fn projection_mode(&self) -> ProjectionMode {
+        self.camera.projection_mode
+    }
+
+    pub(crate) fn view_ray(&self, pointer: Pos2, rect: Rect) -> Option<Ray> {
+        let (right, up, forward) = self.camera_basis();
+        let target = self.camera_target();
+        let horizontal = f64::from(pointer.x - rect.center().x - self.camera.pan.x);
+        let vertical = f64::from(rect.center().y + self.camera.pan.y - pointer.y);
+        match self.camera.projection_mode {
+            ProjectionMode::Parallel => {
+                let scale = self.view_scale(rect);
+                let view_plane_point =
+                    target + right * (horizontal / scale) + up * (vertical / scale);
+                Ray::new(view_plane_point - forward * self.camera_distance(), forward).ok()
+            }
+            ProjectionMode::Perspective => {
+                let focal = self.camera_focal(rect);
+                let eye = target - forward * self.camera_distance();
+                let direction = right * (horizontal / focal) + up * (vertical / focal) + forward;
+                Ray::new(eye, direction).ok()
+            }
+        }
+    }
+
+    pub(crate) fn screen_to_plane(&self, pointer: Pos2, rect: Rect, plane_z: f64) -> Option<Vec3> {
+        let ray = self.view_ray(pointer, rect)?;
+        if ray.direction.z.abs() <= ROUNDING {
+            return None;
+        }
+        let distance = (plane_z - ray.origin.z) / ray.direction.z;
+        (distance >= 0.0).then(|| ray.origin + ray.direction * distance)
+    }
+
+    pub(crate) fn screen_to_workplane(
+        &self,
+        pointer: Pos2,
+        rect: Rect,
+        frame: WorkplaneFrame,
+    ) -> Option<Vec3> {
+        let ray = self.view_ray(pointer, rect)?;
+        let origin = Vec3::new(frame.origin_mm[0], frame.origin_mm[1], frame.origin_mm[2]);
+        let normal = Vec3::new(frame.normal[0], frame.normal[1], frame.normal[2]);
+        let denominator = dot(ray.direction, normal);
+        if denominator.abs() <= ROUNDING {
+            return None;
+        }
+        let distance = dot(origin - ray.origin, normal) / denominator;
+        (distance >= 0.0).then(|| ray.origin + ray.direction * distance)
+    }
+
     pub(crate) fn screen_projector(&self, rect: Rect) -> ScreenProjector {
         let (right, up, forward) = self.camera_basis();
         let perspective = self.camera.projection_mode == ProjectionMode::Perspective;

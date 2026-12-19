@@ -54,6 +54,10 @@ pub(super) fn admitted(
         LiveBridge::reply(app, queued.id, &queued.reply, Err(refused));
         return None;
     }
+    // Check the destination as for publication, but never log a preview as a write.
+    if matches!(&queued.request, Request::ExportDrawings(export) if export.dry_run) {
+        return Some(queued);
+    }
     // A save to the document's own file names no path (review 2026-11-20 ac P3).
     let saved_in_place = || match queued.request {
         Request::Save { .. }
@@ -67,10 +71,10 @@ pub(super) fn admitted(
         .map(PathBuf::from)
         .or_else(saved_in_place)
     {
-        queued.reply = app
-            .live
-            .write_log
-            .watch(path, queued.reply, context.clone());
+        queued.reply =
+            app.live
+                .write_log
+                .watch(path, queued.reply, context.clone(), &queued.cancelled);
     }
     Some(queued)
 }

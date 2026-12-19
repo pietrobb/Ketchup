@@ -61,6 +61,7 @@ fn viewport_pixels(app: &mut KetchupApp, side: [u16; 2]) -> Vec<u8> {
             world_to_clip: app.world_to_clip(rect),
             view_depth: [forward.x as f32, forward.y as f32, forward.z as f32, 0.0],
             section: [0.0; 4],
+            thin_black_edges: app.window.thin_black_edges,
             framebuffer_size: size,
             viewport: [0, 0, size[0], size[1]],
         },

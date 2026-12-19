@@ -363,6 +363,63 @@ pub(super) fn height_folder(root: &Path) -> (PathBuf, String) {
 }
 
 #[test]
+fn connect_lists_plugin_decisions_and_actual_outcomes_without_logging_inputs() {
+    use egui_kittest::kittest::Queryable as _;
+    let _turn = file_turn();
+    let directory = tempfile::tempdir().unwrap();
+    let (folder, _) = height_folder(directory.path());
+    let request = |height| folder_request(&folder, json!({"height_mm": height}));
+    let dialogs = ScriptedFileDialogs::new()
+        .queue_refused_high_risk()
+        .always_confirm_high_risk_as(1);
+    let mut wire = plugin_wire_answering(dialogs.clone());
+    let denied = assert_consent_required(&mut wire, request(35.0));
+    let timeout = Duration::from_secs(120);
+    for value in [35.0, 40.5] {
+        wire.call_within(Request::RunPlugin(request(value)), timeout);
+        assert_eq!(height(&wire.app), value);
+    }
+    assert_eq!(dialogs.high_risk_prompts().len(), 2);
+    let crash = directory.path().join("failure.py");
+    let source = b"import sys\nsys.exit(3)\n";
+    std::fs::write(&crash, source).unwrap();
+    let failed = wire.answer_within(
+        run_plugin(vec![crash.display().to_string(), "private-input".into()]),
+        timeout,
+    );
+    assert_eq!(failed.error.as_deref(), Some("plugin_failed"));
+    assert_eq!(height(&wire.app), 40.5);
+    assert!(wire.app.live.write_log.files().is_empty());
+
+    wire.app.live.harnesses = Some(Vec::new());
+    let catalog = wire.app.catalog.clone();
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1600.0, 2400.0))
+        .build_state(
+            |ctx, app: &mut KetchupApp| {
+                egui::CentralPanel::default().show(ctx, |ui| app.show_connect_ai(ui));
+            },
+            wire.app,
+        );
+    harness.run();
+    let count = |text: &str| harness.get_all_by_label_contains(text).count();
+    assert_eq!(count(&folder.display().to_string()), 3);
+    assert_eq!(count(denied["folder"]["sha256"].as_str().unwrap()), 3);
+    assert_eq!(count(&crash.display().to_string()), 1);
+    assert_eq!(count(&ketchup_model::graph::sha256_hex(source)), 1);
+    for (key, expected) in [
+        ("connect-plugin-declined", 1),
+        ("connect-plugin-approved", 2),
+        ("connect-plugin-reused", 1),
+        ("plugins-published", 2),
+    ] {
+        assert_eq!(count(&catalog.text(key)), expected, "{key}");
+    }
+    assert_eq!(count("plugin_failed"), 1);
+    assert!(harness.query_by_label_contains("private-input").is_none());
+}
+
+#[test]
 fn a_plugin_folder_is_allowed_with_all_its_files_and_takes_inputs_only_by_protocol() {
     let _turn = file_turn();
     let directory = tempfile::tempdir().unwrap();

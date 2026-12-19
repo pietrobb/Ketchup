@@ -1087,7 +1087,7 @@ impl Shell {
         }
     }
 
-    /// Orbit the camera by holding the secondary button and moving the pointer.
+    /// Orbit the camera by holding the middle button and moving the pointer.
     ///
     /// Each step is a real frame, which is what the desktop shell paints while
     /// the user drags, so a test can measure interactive camera cost.
@@ -1096,7 +1096,7 @@ impl Shell {
         self.move_pointer(from);
         self.event(egui::Event::PointerButton {
             pos: from,
-            button: egui::PointerButton::Secondary,
+            button: egui::PointerButton::Middle,
             pressed: true,
             modifiers: Modifiers::NONE,
         });
@@ -1108,7 +1108,7 @@ impl Shell {
         }
         self.event(egui::Event::PointerButton {
             pos: position,
-            button: egui::PointerButton::Secondary,
+            button: egui::PointerButton::Middle,
             pressed: false,
             modifiers: Modifiers::NONE,
         });
@@ -1161,14 +1161,21 @@ impl Shell {
     }
 
     /// Send the native event emitted by egui-winit for Ctrl+C.
-    pub fn native_copy(&mut self) {
+    pub fn native_copy(&mut self) -> String {
         self.event(egui::Event::Copy);
+        let text = self
+            .harness
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .find_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            })
+            .expect("Ctrl+C platform output");
         self.run_idle();
-    }
-
-    /// Send the native event emitted by egui-winit for Ctrl+V.
-    pub fn native_paste(&mut self) {
-        self.native_paste_text("Ketchup object selection");
+        text
     }
 
     /// Ctrl+V while the system clipboard holds `text`.

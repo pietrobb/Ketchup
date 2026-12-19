@@ -1120,4 +1120,44 @@ fn the_image_paints_an_underlay_fill_under_its_line_beside_the_model() {
         rx.try_recv(),
         Err(mpsc::TryRecvError::Disconnected)
     ));
+
+    let digest = h.state().canonical_digest();
+    h.state_mut().window.thin_black_edges = true;
+    for mode in [
+        crate::ProjectionMode::Parallel,
+        crate::ProjectionMode::Perspective,
+    ] {
+        h.state_mut().camera.projection_mode = mode;
+        h.step();
+        let edge = crate::Vec3::new(50., 0., 20.);
+        let y = h.state().project_to_screen(edge, rect).y;
+        h.state_mut().camera.pan.y += 0.5 - y.fract();
+        h.step();
+        let _rx = queue(&mut h, 62);
+        h.step();
+        render_private_capture(&mut h, "thin edges");
+        let image = readback_pixels(&h, "thin edges").image;
+        for p in [crate::Vec3::new(230., 30., 0.), edge] {
+            let pos = h.state().project_to_screen(p, rect);
+            let x = pos.x.floor() as usize;
+            let y = pos.y.floor() as usize;
+            let column: Vec<_> = (y - 2..=y + 2)
+                .map(|row| image.pixels[row * image.size[0] + x])
+                .collect();
+            assert_eq!(
+                column
+                    .iter()
+                    .filter(|c| **c == egui::Color32::BLACK)
+                    .count(),
+                1,
+                "{mode:?} {p:?}: {column:?}"
+            );
+            if p.x > 200.0 {
+                assert_eq!(column[0], egui::Color32::RED);
+                assert_eq!(column[4], egui::Color32::RED);
+            }
+        }
+        h.state_mut().live.bridge.as_mut().unwrap().image.revoke();
+    }
+    assert_eq!(h.state().canonical_digest(), digest);
 }

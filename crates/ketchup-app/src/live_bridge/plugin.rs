@@ -360,10 +360,33 @@ impl LiveBridge {
             consent,
             held,
         } = launch;
-        if let Err(error) = app
-            .consent_to_plugin(consent)
-            .and_then(|()| Self::require_request_authority(&cancelled))
-        {
+        let identity = (!self.serves_window).then(|| consent.audit());
+        let decision = app.consent_to_plugin(consent);
+        let reply = if let Some(identity) = identity {
+            let target = app.document.current();
+            match app.live.write_log.watch_plugin(
+                &reply,
+                context.clone(),
+                target.document_id().0,
+                target.revision_id(),
+                identity,
+                decision.unwrap_or(super::write_log::PluginDecision::Declined),
+            ) {
+                Ok(watched) => watched,
+                Err(error) => {
+                    Self::reply(
+                        app,
+                        id,
+                        &reply,
+                        Err(failed_because("job_worker_unavailable", error)),
+                    );
+                    return;
+                }
+            }
+        } else {
+            reply
+        };
+        if let Err(error) = decision.and_then(|_| Self::require_request_authority(&cancelled)) {
             Self::reply(app, id, &reply, Err(error));
             return;
         }

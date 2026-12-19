@@ -88,6 +88,105 @@ fn every_tool_refuses_an_argument_its_schema_does_not_declare() {
 }
 
 #[test]
+fn drawings_dry_run_reaches_the_window_as_a_preview() {
+    let root = tempfile::tempdir().unwrap();
+    let received = stand_in_window(root.path());
+    let mut tools = Tools::new(None, Some(root.path().to_owned()));
+    let path = root.path().join("set.dxf");
+    let answer = call(
+        &mut tools,
+        "file",
+        json!({"action":"export_drawings", "path":path, "dry_run":true}),
+    );
+    assert_eq!(
+        received.try_recv().unwrap_or_else(|_| panic!("{answer}")),
+        json!({"method":"export_drawings", "path":path, "dry_run":true})
+    );
+}
+
+#[test]
+fn every_action_accepts_only_its_listed_fields_before_dispatch() {
+    let root = tempfile::tempdir().unwrap();
+    let received = stand_in_window(root.path());
+    let mut tools = Tools::new(None, Some(root.path().to_owned()));
+    let listed = crate::schema::tools();
+    for tool in listed.as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        let schema = &tool["inputSchema"];
+        let properties = schema["properties"].as_object().unwrap();
+        let Some(actions) = schema["properties"]["action"]["enum"].as_array() else {
+            continue;
+        };
+        let branches = schema["oneOf"].as_array().unwrap();
+        assert_eq!(branches.len(), actions.len(), "{name}");
+        let mut covered = std::collections::BTreeSet::new();
+        for (action, branch) in actions.iter().zip(branches) {
+            assert_eq!(branch["properties"]["action"]["const"], *action, "{name}");
+            let fields = branch["propertyNames"]["enum"].as_array().unwrap();
+            let mut args = json!({"action":action});
+            for field in fields {
+                let key = field.as_str().unwrap();
+                assert!(properties.contains_key(key), "{name} {action}: {key}");
+                covered.insert(key);
+                if key != "action" {
+                    args[key] = json!(1);
+                }
+            }
+            let (unknown, allowed) =
+                crate::schema::undeclared_arguments(name, args.as_object().unwrap());
+            assert!(unknown.is_empty(), "{name} {action}: {unknown:?}");
+            assert_eq!(allowed.len(), fields.len(), "{name} {action}");
+            let other = properties
+                .keys()
+                .find(|key| !allowed.contains(key))
+                .unwrap();
+            let answer = call(&mut tools, name, json!({"action":action, (other):1}));
+            assert_eq!(answer["isError"], true, "{name} {action}: {answer}");
+            let error = text(&answer);
+            assert_eq!(
+                error["error"], "invalid_arguments",
+                "{name} {action}: {error}"
+            );
+            assert!(
+                error["message"].as_str().unwrap().contains(other),
+                "{error}"
+            );
+            assert!(received.try_recv().is_err(), "{name} {action}");
+        }
+        for field in properties.keys() {
+            assert!(covered.contains(field.as_str()), "{name}: unused {field}");
+        }
+    }
+}
+
+#[test]
+fn undo_rejects_a_commit_argument_before_reaching_the_document() {
+    let root = tempfile::tempdir().unwrap();
+    let received = stand_in_window(root.path());
+    let mut tools = Tools::new(None, Some(root.path().to_owned()));
+    let answer = call(&mut tools, "edit", json!({"action":"undo","proposal_id":1}));
+    assert_eq!(answer["isError"], true, "{answer}");
+    let error = text(&answer);
+    assert_eq!(error["error"], "invalid_arguments");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("edit") && message.contains("undo") && message.contains("proposal_id")
+    );
+    assert!(message.ends_with("it takes action, expected."), "{message}");
+    assert!(received.try_recv().is_err());
+    let result = call(
+        &mut tools,
+        "edit",
+        json!({"action":"commit","proposal_id":1}),
+    );
+    assert_eq!(result["isError"], false, "{result}");
+    assert_eq!(
+        received.recv().unwrap(),
+        json!({"method":"commit","proposal_id":1})
+    );
+}
+
+#[test]
 fn a_section_through_the_origin_keeps_its_zero_offset() {
     let root = tempfile::tempdir().unwrap();
     let received = stand_in_window(root.path());
@@ -101,16 +200,20 @@ fn a_section_through_the_origin_keeps_its_zero_offset() {
         received.recv().unwrap(),
         json!({"method":"section","normal":[0,0,1],"offset_mm":0})
     );
-    call(
+    let invalid = call(
         &mut tools,
         "view",
         json!({"action":"close_section","normal":[0,0,1],"offset_mm":0}),
     );
+    assert_eq!(text(&invalid)["error"], "invalid_arguments");
+    assert!(received.try_recv().is_err());
+    let close = call(&mut tools, "view", json!({"action":"close_section"}));
+    assert_eq!(close["isError"], false, "{close}");
     assert_eq!(received.recv().unwrap(), json!({"method":"section"}));
 }
 
 /// Měchenice MECH-11: save_view reaches the window with viewer, so a client can share
-/// the view as a Viewer scene; the other saved-view actions still drop it.
+/// the view as a Viewer scene; the other saved-view actions refuse it.
 #[test]
 fn save_view_passes_viewer_on_and_the_schema_offers_it() {
     let root = tempfile::tempdir().unwrap();
@@ -144,11 +247,19 @@ fn save_view_passes_viewer_on_and_the_schema_offers_it() {
         received.recv().unwrap(),
         json!({"method":"save_view","name":"Situation"})
     );
-    call(
+    let invalid = call(
         &mut tools,
         "view",
         json!({"action":"show_view","name":"Situation","viewer":false}),
     );
+    assert_eq!(text(&invalid)["error"], "invalid_arguments");
+    assert!(received.try_recv().is_err());
+    let show = call(
+        &mut tools,
+        "view",
+        json!({"action":"show_view","name":"Situation"}),
+    );
+    assert_eq!(show["isError"], false, "{show}");
     assert_eq!(
         received.recv().unwrap(),
         json!({"method":"show_view","name":"Situation"})
@@ -1503,12 +1614,13 @@ fn tool_calls_reach_the_open_window_as_bridge_requests() {
 
     // Schema defaults a client fills in must not turn selection framing
     // into a detail request.
-    call(
+    let image = call(
         &mut tools,
         "view",
         json!({"action": "image", "framing": "selection", "detail_occurrence_id": 0,
-               "detail_kind": "", "detail_entity_id": 0, "view": ""}),
+               "detail_kind": "", "detail_entity_id": 0, "view": null}),
     );
+    assert_eq!(image["isError"], false, "{image}");
     let image_request = received.recv().unwrap();
     assert_eq!(image_request["framing"], "selection");
     assert!(

@@ -101,9 +101,22 @@ fn acute_mesh_corner_keeps_endpoints_and_each_straight_edge_midpoint() {
                 (Vec3::new(30.0, -3.0, 0.0), SnapKind::Edge),
             ] {
                 let world = transform_model_point(transform, local);
+                let yaw = app.camera.yaw;
+                // The near wall hides the far bottom midpoint. Check occlusion
+                // first, then inspect that same edge from the other side.
+                if local == Vec3::new(60.0, 6.0, 0.0) {
+                    let hidden =
+                        app.scene_snap_at_screen(app.project(world, rect), rect, 0.5, None);
+                    assert!(
+                        hidden.is_none(),
+                        "{tool:?} through the wall at {world:?}: {hidden:?}"
+                    );
+                    app.camera.yaw += std::f32::consts::PI;
+                }
                 let snap = app
                     .scene_snap_at_screen(app.project(world, rect), rect, 0.5, None)
-                    .unwrap();
+                    .unwrap_or_else(|| panic!("missing {kind:?} for {tool:?} at {world:?}"));
+                app.camera.yaw = yaw;
                 assert_eq!(snap.kind, kind, "{tool:?} at {world:?}");
                 assert!(
                     snap.position_mm.distance(world) < 1e-4,

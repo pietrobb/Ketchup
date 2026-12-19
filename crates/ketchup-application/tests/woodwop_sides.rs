@@ -104,12 +104,188 @@ fn macro_value(text: &str, head: &str, nth: usize, key: &str) -> f64 {
     value.parse().unwrap()
 }
 
-/// CENTAURY 8203: JAF turned the studio table top P01 over about its short
-/// edge, while setup A had been programmed turned over about its long edge,
-/// and nothing said which: the holes of the top came out at the front, those
-/// of the underside at the back. Both labels say about which edge to turn the
-/// part, and both setup drawings mark the same physical edge and corner: a
-/// hole at the back edge in the model is at the marked edge in either setup.
+// The synthetic panel has one pocket on either side of the underside drill's Y.
+// Both are cut only on B; check their offsets from the A drill after turning.
+#[test]
+fn jaf_pockets_register_with_the_underside_drill_after_turning() {
+    let _turn = crate::integration_support::file_turn();
+    let mut worker = worker();
+    let snapshot = apply(
+        "p = board('panel', (1200, 470, 25))\n\
+         hole(p, 'z-', at = (137, 321.5), diameter = 8, depth = 16)\n\
+         hole(p, 'z+', at = (927, 119), diameter = 8, depth = 11)\n\
+         hole(p, 'z+', at = (383, 213), diameter = 36, depth = 25, through = True)\n\
+         hole(p, 'z+', at = (863, 387), diameter = 48, depth = 25, through = True)\n",
+    );
+    let snapshot = snapshot
+        .preview_batch(&CommandBatch::new(vec![
+            CanonicalCommand::SetProductionCode {
+                instance_path: snapshot.scene_query()[0].instance_path.clone(),
+                code: Some("TEST0000003A".into()),
+            },
+        ]))
+        .unwrap();
+    let projection = fabrication(&mut worker, &snapshot).unwrap();
+    let pair = projection
+        .woodwop_mpr_4_0_jaf_package(&snapshot, ROUTER)
+        .unwrap();
+    let [a, b] = [0, 1].map(|i| std::str::from_utf8(&pair[i].mpr).unwrap());
+    assert!(!a.contains("<112 "));
+    assert_eq!(b.matches("<112 ").count(), 2);
+    let [ax, ay] = ["XA", "YA"].map(|key| macro_value(a, "<102 ", 0, key));
+    assert_eq!([ax, ay], [1063.0, 321.5]);
+    assert_eq!(
+        ["XA", "YA"].map(|key| macro_value(b, "<102 ", 0, key)),
+        [927.0, 119.0]
+    );
+    for (diameter, model, from_a) in [
+        (36.0, [383.0, 213.0], [817.0, 213.0]),
+        (48.0, [863.0, 387.0], [337.0, 387.0]),
+    ] {
+        let i = (0..2)
+            .find(|&n| macro_value(b, "<112 ", n, "LA") == diameter)
+            .unwrap();
+        let [x, y] = ["XA", "YA"].map(|key| macro_value(b, "<112 ", i, key));
+        assert_eq!([x, y], model);
+        assert_eq!(macro_value(b, "<112 ", i, "RD"), diameter / 2.0);
+        assert_eq!([1200.0 - x, y], from_a);
+        assert_eq!(
+            [ax - (model[0] - 137.0), ay + (model[1] - 321.5)],
+            from_a,
+            "D{diameter}"
+        );
+    }
+    assert_eq!(470.0 - ay, 148.5);
+    let [da, db] =
+        [0, 1].map(|i| std::str::from_utf8(pair[i].setup_dxf.as_ref().unwrap()).unwrap());
+    assert!(da.contains("CIRCLE\n8\nDRILL_D8_Z16\n10\n1063\n20\n321.5\n"));
+    assert!(db.contains("CIRCLE\n8\nDRILL_D8_Z11\n10\n927\n20\n119\n"));
+    assert!(!da.contains("POCKET_Z"));
+    let svg_b = std::str::from_utf8(pair[1].setup_drawing_svg.as_ref().unwrap()).unwrap();
+    for (x, y, r) in [(383, 213, 18), (863, 387, 24)] {
+        assert!(db.contains(&format!(
+            "CIRCLE\n8\nPOCKET_Z24\n10\n{x}\n20\n{y}\n30\n0\n40\n{r}\n"
+        )));
+        assert!(svg_b.contains(&format!(
+            "data-feature=\"pocket\" data-x=\"{x}\" data-y=\"{y}\""
+        )));
+    }
+    for (program, dxf, end) in [(&pair[0], da, "right"), (&pair[1], db, "left")] {
+        let svg = std::str::from_utf8(program.setup_drawing_svg.as_ref().unwrap()).unwrap();
+        let label = std::str::from_utf8(&program.barcode_svg).unwrap();
+        for text in [dxf, svg, label] {
+            assert!(text.contains("front on both supports at Y=0; back Y=470"));
+            assert!(text.contains(&format!("front-{end} at right stop: X=0 Y=0")));
+            assert!(text.contains("X left, Y down"));
+        }
+        assert!(dxf.contains("LINE\n8\nSETUP_EDGE_FRONT\n10\n0\n20\n0\n30\n0\n11\n1200\n21\n0\n"));
+    }
+}
+
+#[test]
+fn jaf_keeps_the_front_on_both_supports_and_changes_the_end_at_the_stop() {
+    let _turn = crate::integration_support::file_turn();
+    let mut worker = worker();
+    let snapshot = apply(
+        "top = board('top', (960, 410, 25))\n\
+         hole(top, 'z-', at = (159, 283.5), diameter = 8, depth = 16)\n\
+         hole(top, 'z+', at = (723, 283.5), diameter = 8, depth = 11)\n\
+         hole(top, 'z+', at = (407, 89), diameter = 36, depth = 25, through = True)\n",
+    );
+    let snapshot = snapshot
+        .preview_batch(&CommandBatch::new(vec![
+            CanonicalCommand::SetProductionCode {
+                instance_path: snapshot.scene_query()[0].instance_path.clone(),
+                code: Some("TEST0000001A".into()),
+            },
+        ]))
+        .unwrap();
+    let projection = fabrication(&mut worker, &snapshot).unwrap();
+    let programs = projection
+        .woodwop_mpr_4_0_jaf_package(&snapshot, ROUTER)
+        .unwrap();
+    let [a, b] = programs.as_slice() else {
+        panic!("expected two setups")
+    };
+    for (program, x, end) in [(a, 801.0, "right"), (b, 723.0, "left")] {
+        let mpr = std::str::from_utf8(&program.mpr).unwrap();
+        let xy = ["XA", "YA"].map(|key| macro_value(mpr, "<102 ", 0, key));
+        assert_eq!(xy, [x, 283.5], "{}", program.program_name);
+        let label = std::str::from_utf8(&program.barcode_svg).unwrap();
+        let drawing = std::str::from_utf8(program.setup_drawing_svg.as_ref().unwrap()).unwrap();
+        for text in [label, drawing] {
+            assert!(text.contains("front on both supports at Y=0"));
+            assert!(text.contains(&format!("front-{end} at right stop")));
+        }
+        assert_eq!(
+            macro_value(drawing, "data-mark=\"reference-edge\"", 0, "data-y"),
+            0.0
+        );
+        assert_eq!(
+            ["data-x", "data-y"].map(|key| macro_value(drawing, "data-feature=\"drill\"", 0, key)),
+            [x, 283.5]
+        );
+        assert_eq!(drawing.matches("data-mark=\"support\"").count(), 2);
+        let origin = macro_value(drawing, "data-mark=\"reference-corner\"", 0, "cx");
+        let drill = macro_value(drawing, "data-feature=\"drill\"", 0, "cx");
+        assert!((origin - drill - 600.0 * x / 960.0).abs() < 0.1);
+    }
+    let b = std::str::from_utf8(&b.mpr).unwrap();
+    assert_eq!(
+        ["XA", "YA"].map(|key| macro_value(b, "<112 ", 0, key)),
+        [407.0, 89.0]
+    );
+}
+
+#[test]
+fn jaf_uses_the_world_front_for_milling_and_refuses_an_ambiguous_pair() {
+    let _turn = crate::integration_support::file_turn();
+    let mut worker = worker();
+    for angle in [180, 90] {
+        let snapshot = apply(&format!(
+            "p = board('panel', (800, 400, 29))\n\
+             hole(p, 'z-', at = (120, 310), diameter = 8, depth = 14)\n\
+             hole(p, 'z+', at = (250, 130), diameter = 8, depth = 10)\n\
+             hole(p, 'z+', at = (520, 80), diameter = 30, depth = 29, through = True)\n\
+             rotate(p, axis = (0, 0, 1), angle = {angle})\n",
+        ));
+        let snapshot = snapshot
+            .preview_batch(&CommandBatch::new(vec![
+                CanonicalCommand::SetProductionCode {
+                    instance_path: snapshot.scene_query()[0].instance_path.clone(),
+                    code: Some("TEST0000002A".into()),
+                },
+            ]))
+            .unwrap();
+        let projection = fabrication(&mut worker, &snapshot).unwrap();
+        let result = projection.woodwop_mpr_4_0_jaf_package(&snapshot, ROUTER);
+        if angle == 90 {
+            assert!(matches!(
+                result,
+                Err(GeneralFabricationError::PartExportBlocked { .. })
+            ));
+            assert!(
+                projection
+                    .woodwop_mpr_4_0_production_package(&snapshot, ROUTER)
+                    .is_ok()
+            );
+            continue;
+        }
+        let programs = result.unwrap();
+        let [a, b] = [0, 1].map(|i| std::str::from_utf8(&programs[i].mpr).unwrap());
+        let xy = |mpr: &str, head: &str| ["XA", "YA"].map(|key| macro_value(mpr, head, 0, key));
+        assert_eq!(xy(a, "<102 "), [120.0, 90.0]);
+        assert_eq!(xy(b, "<102 "), [550.0, 270.0]);
+        assert_eq!(xy(b, "<112 "), [280.0, 320.0]);
+        let [da, db] =
+            [0, 1].map(|i| std::str::from_utf8(programs[i].setup_dxf.as_ref().unwrap()).unwrap());
+        assert!(da.contains("DRILL_D8_Z14\n10\n120\n20\n90\n"));
+        assert!(db.contains("DRILL_D8_Z10\n10\n550\n20\n270\n"));
+        assert!(db.contains("POCKET_Z28\n10\n280\n20\n320\n"));
+    }
+}
+
+/// The default HOMAG setup still turns about the long edge and marks the back.
 #[test]
 fn both_setups_mark_the_same_edge_and_say_about_which_edge_to_turn_the_part() {
     let _turn = crate::integration_support::file_turn();
@@ -229,6 +405,12 @@ fn machine_x_runs_along_the_longest_side_of_the_part() {
         .unwrap()
         .replace("\r\n", "\n");
     assert!(mpr.contains("_BSX=810\n_BSY=731\n_BSZ=29\n"), "{mpr}");
+    assert_eq!(
+        projection
+            .woodwop_mpr_4_0_jaf_package(&snapshot, ROUTER)
+            .unwrap(),
+        programs
+    );
 }
 
 /// CENTAURY 8203 (review 1667): JAF got both the woodWOP package and a DXF of

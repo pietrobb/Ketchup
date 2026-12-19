@@ -117,13 +117,17 @@ fn the_manual_capstone_runs_end_to_end_through_the_designed_shell() {
         "click-object/click-destination must move the created solid"
     );
 
-    shell.native_copy();
+    let copied_text = shell.native_copy();
     assert_eq!(
         shell.app().document_revision(),
         start + 4,
         "Copy only captures the selection"
     );
-    shell.native_paste();
+    shell.native_paste_text(&copied_text);
+    assert_eq!(shell.app().document_revision(), start + 4);
+    let destination = shell.viewport_rect().right_top() + Vec2::new(-90., 100.);
+    assert!(shell.viewport_rect().contains(destination));
+    shell.click_at(destination);
     assert_eq!(shell.app().document_revision(), start + 5);
     assert_eq!(
         shell.app().active_box_count(),
@@ -290,6 +294,16 @@ fn the_manual_capstone_runs_end_to_end_through_the_designed_shell() {
         ketchup_interaction::Vec3::new(origin.x + size.x * 0.5, origin.y, origin.z + size.z * 0.5),
         shell.viewport_rect(),
     );
+    shell.move_pointer(side_face);
+    assert!(
+        shell
+            .app()
+            .hovered_selection()
+            .is_some_and(|s| s.instance_path.root_occurrence() == OccurrenceId(2)),
+        "side {side_face:?} hover {:?} source {origin:?} copy {:?}",
+        shell.app().hovered_selection(),
+        shell.app().occurrence_box_geometry(3)
+    );
     shell.click_at(side_face);
     shell.click_command(AppCommand::PushPull);
     shell.type_text("25");
@@ -305,6 +319,15 @@ fn the_manual_capstone_runs_end_to_end_through_the_designed_shell() {
         [1200.0, 800.0, 625.0]
     );
 
+    check_measure_visibility_and_fit(&mut shell, home, solid);
+    save_and_reopen_capstone(&mut shell, &path, definitions);
+}
+
+fn check_measure_visibility_and_fit(
+    shell: &mut Shell,
+    home: eframe::egui::Pos2,
+    solid: eframe::egui::Pos2,
+) {
     // 11. Measure reads the model without creating document history.
     let measured_revision = shell.app().document_revision();
     let measured_digest = shell.app().canonical_digest();
@@ -346,9 +369,10 @@ fn the_manual_capstone_runs_end_to_end_through_the_designed_shell() {
     assert!(shell.app().camera_zoom().is_finite());
     assert_eq!(shell.app().document_revision(), framed_revision);
     assert_eq!(shell.app().canonical_digest(), framed_digest);
+}
 
+fn save_and_reopen_capstone(shell: &mut Shell, path: &std::path::Path, definitions: usize) {
     let composed = shell.app().canonical_digest();
-
     // 14. Save, discard, reopen — identity survives the round trip.
     assert!(shell.app().is_dirty(), "an edited document must be dirty");
     shell.click_menu_command("menu-file", AppCommand::SaveAs);
@@ -482,8 +506,24 @@ fn empty_document_manual_ux_capstone_has_rendered_and_native_exact_evidence() {
 
     // Copy through native UI events and place the copy exactly over the source.
     // The visible overlap target, not an internal selection helper, is cycled by Tab.
-    shell.native_copy();
-    shell.native_paste();
+    let copied_text = shell.native_copy();
+    let base = shell.app().occurrence_box_geometry(1).unwrap().0;
+    let at = base + Vec3::new(100., 100., 0.);
+    for _ in 0..8 {
+        if shell
+            .viewport_rect()
+            .shrink(30.)
+            .contains(shell.app().viewport_position(at).unwrap())
+        {
+            break;
+        }
+        shell.click_menu_command("menu-view", AppCommand::ZoomOut);
+    }
+    let destination = shell.app().viewport_position(at).unwrap();
+    assert!(shell.viewport_rect().contains(destination));
+    shell.native_paste_text(&copied_text);
+    assert_eq!(shell.app().active_box_count(), 2);
+    shell.click_at(destination);
     assert_eq!(shell.app().active_box_count(), 3);
     shell.click_menu_command("menu-view", AppCommand::ZoomFit);
     shell.click_command(AppCommand::Move);
@@ -627,7 +667,14 @@ fn empty_document_manual_ux_capstone_has_rendered_and_native_exact_evidence() {
     let preview_transform = shell
         .app()
         .assembly_preview_world_transform(OccurrenceId(1))
-        .unwrap_or_else(|| panic!("placement preview missing: {}", shell.app().action_digest()));
+        .unwrap_or_else(|| {
+            panic!(
+                "placement preview missing: {}; frames {:?}; copy {:?}",
+                shell.app().action_digest(),
+                shell.app().assembly_planar_placement_frames(),
+                separated
+            )
+        });
     assert_ne!(preview_transform, before_placement_world);
     shell.click_button_label(&shell.catalog().text("assembly-confirm-preview"));
     let placed = shell.app().canonical_digest();
@@ -639,6 +686,10 @@ fn empty_document_manual_ux_capstone_has_rendered_and_native_exact_evidence() {
     shell.click_menu_command("menu-edit", AppCommand::Redo);
     assert_eq!(shell.app().canonical_digest(), placed);
 
+    check_helix_and_reopen(shell, &path);
+}
+
+fn check_helix_and_reopen(mut shell: Shell, path: &std::path::Path) {
     // Select a real model edge and drive both tools through command search and
     // their visible forms. Helix preview is rendered before either commit.
     shell.click_command(AppCommand::Select);
