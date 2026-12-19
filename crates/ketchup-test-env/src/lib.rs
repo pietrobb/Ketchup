@@ -31,27 +31,11 @@ pub fn source_document() -> Option<PathBuf> {
 }
 
 /// Optional selection profile: a private copy and its world-space bounds in mm.
-pub fn selection_profile() -> Option<(PathBuf, [f64; 6])> {
-    match (
-        std::env::var_os("KETCHUP_PROFILE_COPY"),
+pub fn selection_profile() -> (Option<PathBuf>, Option<OsString>) {
+    (
+        std::env::var_os("KETCHUP_PROFILE_COPY").map(PathBuf::from),
         std::env::var_os("KETCHUP_PROFILE_BOUNDS"),
-    ) {
-        (None, None) => None,
-        (Some(path), Some(bounds)) => {
-            let values: Vec<f64> = bounds
-                .to_str()
-                .expect("profile bounds")
-                .split(',')
-                .map(|s| s.trim().parse().expect("coordinate in mm"))
-                .collect();
-            assert!(values.iter().all(|v| v.is_finite()));
-            Some((
-                path.into(),
-                values.try_into().expect("six profile coordinates"),
-            ))
-        }
-        _ => panic!("set KETCHUP_PROFILE_COPY and KETCHUP_PROFILE_BOUNDS together"),
-    }
+    )
 }
 
 /// The configured veraPDF launcher, for tests that must not run without one.

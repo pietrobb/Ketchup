@@ -152,7 +152,13 @@ def test_validator_catalog_discovery_and_execution(mcp):
     assert catalog["catalog_only"] is True
     assert mcp("inspect", action="status") == before
     rows = {row["id"]: row for row in catalog["validators"]}
-    assert len(rows) == len(catalog["validators"]) == 16
+    assert len(rows) == len(catalog["validators"])
+    assert set(rows) == {
+        "anchoring", "assembly_path", "assembly_retention", "beam_deflection",
+        "clearance_occupancy", "collision", "gravity_support", "group_connectivity",
+        "hardware_manufacturing", "lateral_sway", "motion", "passage_clearance",
+        "program_geometry", "room_placement", "static_load", "tipping", "tool_access",
+    }
     assert {row["id"] for row in rows.values() if row["kind"] == "document"} == set(catalog["document_edit_route"]["supported_ids"])
     docs = catalog["documentation"]
     assert mcp(docs["tool"], **docs["arguments"])["text"]

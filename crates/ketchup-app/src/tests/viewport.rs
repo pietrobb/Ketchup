@@ -727,10 +727,25 @@ fn profile_selection_motion() {
     assert!(grid.save_document_to(&path));
     drop(grid);
     selection_motion(&path, [-1., -1., -1., 1101., 61., 221.], Some(121));
-    if let Some((source, bounds)) = ketchup_test_env::selection_profile() {
-        let copy = dir.path().join("profile.ketchup");
-        std::fs::copy(source, &copy).unwrap();
-        selection_motion(&copy, bounds, None);
+    match ketchup_test_env::selection_profile() {
+        (None, None) => {}
+        (Some(source), Some(bounds)) => {
+            let values: Vec<f64> = bounds
+                .to_str()
+                .expect("profile bounds")
+                .split(',')
+                .map(|s| s.trim().parse().expect("coordinate in mm"))
+                .collect();
+            assert!(values.iter().all(|v| v.is_finite()));
+            let copy = dir.path().join("profile.ketchup");
+            std::fs::copy(source, &copy).unwrap();
+            selection_motion(
+                &copy,
+                values.try_into().expect("six profile coordinates"),
+                None,
+            );
+        }
+        _ => panic!("set KETCHUP_PROFILE_COPY and KETCHUP_PROFILE_BOUNDS together"),
     }
 }
 
