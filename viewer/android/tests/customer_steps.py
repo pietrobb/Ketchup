@@ -14,7 +14,7 @@ window. The Viewer built with `-UiProbe` writes the controls it laid out and
 what it shows to ui-tree.txt; the script finds controls there by their English
 label and checks what came of each step. The Viewer's data on the device are
 cleared first, so run it on a test emulator without a window or an unlocked
-phone:
+test phone with no model.ketchup-comments in Downloads:
 
     emulator -avd <name> -no-window -gpu host -no-audio -no-boot-anim
     scripts\\windows\\check-android-viewer-workflow.ps1
@@ -222,6 +222,10 @@ def selection_orange(r, g, b):
 
 
 def start(viewer):
+    emulator = adb("shell", "getprop", "ro.kernel.qemu").strip() == "1"
+    if not emulator:
+        # Never remove a customer's previous download to make room for the test.
+        adb("shell", "test", "!", "-e", SAVED)
     adb("install", "-r", str(APK))
     adb("shell", "am", "force-stop", APP)
     adb("shell", "pm", "clear", APP)
@@ -232,7 +236,8 @@ def start(viewer):
         # in its Settings menu. Android's own save dialog stays in the phone's language.
         adb("shell", "run-as", APP, "sh", "-c", "'mkdir -p files && echo language = en > files/viewer-settings.txt'")
     adb("shell", "mkdir", "-p", FILES)
-    adb("shell", "rm", "-f", SAVED)
+    if emulator:
+        adb("shell", "rm", "-f", SAVED)
     adb("push", str(MODEL), f"{FILES}/model.ketchup-view")
     adb("shell", "am", "start", "-W", "-n", f"{APP}/.ViewerActivity")
     status, _ = viewer.wait("the model", lambda s, c: s.get("components", "0") != "0" and find(c, "Model view"))
@@ -326,9 +331,9 @@ def save(viewer):
     while True:
         nodes = list(save_dialog().iter("node"))
         clickable = [n for n in nodes if n.get("clickable") == "true"]
-        button = next((n for n in clickable if n.get("resource-id") == SAVE_BUTTON_ID), None) or next(
-            (n for n in clickable if n.get("text", "").lower() in SAVE_LABELS), None
-        )
+        button = next((n for n in clickable if n.get("resource-id") == SAVE_BUTTON_ID), None)
+        if button is None:
+            button = next((n for n in clickable if n.get("text", "").lower() in SAVE_LABELS), None)
         if button is not None:
             break
         if time.monotonic() > deadline:
