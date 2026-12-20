@@ -31,9 +31,7 @@ pub use model_input::{
     SkpDefinitionInput, SkpGroupInput, SkpInstanceInput, SkpMaterialInput, SkpMeshInput,
     SkpMeshPartInput, SkpModelError, SkpModelInput, SkpNodeInput, validate_model,
 };
-pub use openskp_export::{
-    OpenSkpExportError, openskp_model_bytes, openskp_model_bytes_2025, write_skp_model_openskp,
-};
+pub use openskp_export::{OpenSkpExportError, openskp_model_bytes};
 
 #[cfg(test)]
 mod tests;

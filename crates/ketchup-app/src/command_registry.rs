@@ -3,7 +3,7 @@
 use crate::*;
 
 impl CommandRegistry {
-    pub(crate) const COMMANDS: [CommandSpec; 168] = [
+    pub(crate) const COMMANDS: [CommandSpec; 167] = [
         CommandSpec {
             id: AppCommand::New,
             label_key: "file-new",
@@ -127,12 +127,6 @@ impl CommandRegistry {
         CommandSpec {
             id: AppCommand::ExportSketchupSkp,
             label_key: "file-export-sketchup-skp",
-            tool: None,
-            implemented: true,
-        },
-        CommandSpec {
-            id: AppCommand::ExportSketchupSkp2025,
-            label_key: "file-export-sketchup-skp-2025",
             tool: None,
             implemented: true,
         },

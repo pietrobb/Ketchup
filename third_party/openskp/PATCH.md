@@ -60,6 +60,19 @@ GPL-3.0 crate also named `openskp` on crates.io.
   fallback colors so unpainted faces are white. Explicit face materials are preserved.
   `"style"` remains the option for using model rendering-style face colors.
 
+- Corners on a straight line: `triangulator::triangulate_with` passes every
+  face's triangles through `repair_t_junctions`. Earcut (identical to upstream
+  1.11) and the quad split leave a triangle of zero area at a loop corner that
+  lies on the straight line between its neighbours, and earcut's point filter
+  drops such a corner altogether when holes lie side by side on one line; a
+  triangle side then runs past a corner the neighbouring face uses. When a
+  loop edge is no triangle side, the repair removes zero-area triangles and
+  splits each triangle whose side passes through a corner, so the face keeps
+  its area and every edge stays shared by two triangles. Without it Ketchup's import refuses such a wall as a piece
+  that closes no solid. Relevant regression tests:
+  `a_face_with_corners_on_one_line_triangulates_to_a_closed_solid` and
+  `a_face_whose_corners_earcut_drops_keeps_them` (ketchup-skp).
+
 ## Update procedure
 
 When updating this vendor, record the upstream tag and commit, review

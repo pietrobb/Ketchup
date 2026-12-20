@@ -1148,9 +1148,6 @@ impl KetchupApp {
             AppCommand::ExportSketchupSkp => {
                 self.export_from_menu("skp", Self::export_current_model_skp_to);
             }
-            AppCommand::ExportSketchupSkp2025 => {
-                self.export_from_menu("skp", Self::export_current_model_skp_2025_to);
-            }
             AppCommand::ExportViewer => {
                 self.export_from_menu("ketchup-view", Self::export_current_model_viewer_to);
             }

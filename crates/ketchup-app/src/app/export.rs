@@ -242,14 +242,6 @@ impl KetchupApp {
         self.export_mesh_to(MeshFormat::Skp, path)
     }
 
-    /// Exports the current visible mesh scene as a native SketchUp 2025 file.
-    pub(crate) fn export_current_model_skp_2025_to(
-        &mut self,
-        path: &Path,
-    ) -> Result<Written, ExportError> {
-        self.export_mesh_to(MeshFormat::Skp2025, path)
-    }
-
     pub(crate) fn btlx_export_options(&self) -> BtlxExportOptions {
         let profile_processing_request = match self.window.btlx.profile_strategy {
             BtlxProfileStrategy::PortableFreeContour => {

@@ -975,7 +975,6 @@ pub enum AppCommand {
     ExportBlenderGlb,
     ExportSketchupDae,
     ExportSketchupSkp,
-    ExportSketchupSkp2025,
     ExportPresentationImage,
     ExportViewer,
     OpenViewerComments,

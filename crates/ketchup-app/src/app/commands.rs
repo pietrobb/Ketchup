@@ -388,7 +388,6 @@ impl KetchupApp {
             | AppCommand::ExportBlenderGlb
             | AppCommand::ExportSketchupDae
             | AppCommand::ExportSketchupSkp
-            | AppCommand::ExportSketchupSkp2025
             | AppCommand::ExportViewer
             | AppCommand::ExportGeneralFabrication
             | AppCommand::ExportWeldmentCutList

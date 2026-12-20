@@ -99,14 +99,6 @@ pub enum SkpModelError {
         vertex: usize,
         vertex_count: usize,
     },
-    RepeatedTriangleVertex {
-        place: String,
-        triangle: usize,
-    },
-    DegenerateTriangle {
-        place: String,
-        triangle: usize,
-    },
     MaterialListLength {
         place: String,
         side: &'static str,
@@ -165,12 +157,6 @@ impl fmt::Display for SkpModelError {
                 "{place}: triangle {triangle} corner {corner} names vertex {vertex} of \
                  {vertex_count}"
             ),
-            Self::RepeatedTriangleVertex { place, triangle } => {
-                write!(formatter, "{place}: triangle {triangle} repeats a vertex")
-            }
-            Self::DegenerateTriangle { place, triangle } => {
-                write!(formatter, "{place}: triangle {triangle} has no area")
-            }
             Self::MaterialListLength {
                 place,
                 side,
@@ -252,23 +238,6 @@ fn check_part(
                     vertex_count: mesh.vertices_mm.len(),
                 });
             }
-        }
-        if corners[0] == corners[1] || corners[1] == corners[2] || corners[0] == corners[2] {
-            return Err(SkpModelError::RepeatedTriangleVertex {
-                place: place.to_owned(),
-                triangle,
-            });
-        }
-        let [a, b, c] = corners.map(|vertex| mesh.vertices_mm[vertex]);
-        let normal = cross(
-            [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
-            [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
-        );
-        if normal.iter().all(|component| *component == 0.0) {
-            return Err(SkpModelError::DegenerateTriangle {
-                place: place.to_owned(),
-                triangle,
-            });
         }
     }
     for (side, assignments) in [
