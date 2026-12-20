@@ -20,16 +20,20 @@ A musician described the desk they wanted, right down to the pull-out piano tray
 
 <table>
   <tr>
-    <th width="50%">The Ketchup model</th>
-    <th width="50%">The finished desk</th>
+    <th width="30%">Ketchup model</th>
+    <th width="30%">Finished desk</th>
+    <th width="40%">Desk in use</th>
   </tr>
   <tr>
-    <td><img src="pic/studio-desk-model.png" alt="Original Ketchup model with a raised speaker shelf and a pull-out piano tray"></td>
-    <td><img src="pic/studio-desk-built.jpg" alt="The assembled desk from the same angle, with the matching shelf recess and cable holes"></td>
+    <td><img src="pic/studio-desk-model.png" alt="Perspective view of the Ketchup model showing the recessed shelf and cable openings"></td>
+    <td><img src="pic/studio-desk-built.jpg" alt="The assembled oak desk before the equipment was installed"></td>
+    <td><img src="pic/studio-desk-in-use.jpg" alt="The desk with the piano keyboard pulled out and a monitor between the speakers"></td>
   </tr>
 </table>
 
-[Explore the 3D model in your browser](https://voicejar.net/studio-desk/) · [See the desk in use and how it went together](#the-desk-in-use)
+The musician designed the desk around their own equipment. After assembly, we added just one part: a low board across the back to stop the desk swaying from side to side.
+
+[Explore the model in your browser](https://voicejar.net/studio-desk/) or [download it for Ketchup Viewer](viewer/samples/studio-desk.ketchup-view). The second scene shows all 14 parts laid out separately.
 
 > [!NOTE]
 > Ketchup is young and changes quickly. It is usable for the jobs described below, but expect rough edges, and keep copies of important work: the file format can still change between versions. What it does not do yet is listed [near the end](#what-ketchup-does-not-do-yet).
@@ -48,25 +52,6 @@ Ketchup and Ketchup Viewer are now available in German and Romanian. Choose **De
 See the [release notes and downloads](https://github.com/pietrobb/Ketchup/releases/latest) and [CHANGELOG.md](CHANGELOG.md).
 
 ## What people make with it
-
-### The desk in use
-
-<img src="pic/studio-desk-in-use.jpg" alt="The desk in use, with the piano keyboard pulled out, speakers on the shelf and a screen between them" width="100%">
-
-The musician designed most of the desk around their own equipment, with help on a few technical details. They could explain where the speakers should sit and how the keyboard should slide under the worktop without learning CAD.
-
-Assembly went smoothly apart from a few minor issues unrelated to the model. We made one change after assembly: the desk swayed a little from side to side, so we added the low board across the back visible in the front view below. Everything else matched the Ketchup design.
-
-<table>
-  <tr>
-    <td width="50%"><img src="pic/studio-desk-angle.jpg" alt="The 2.2 m worktop and shelf seen from the right"></td>
-    <td width="50%"><img src="pic/studio-desk-front.jpg" alt="Front view showing the extra board low across the back between the side panels"></td>
-  </tr>
-</table>
-
-[Open the model online](https://voicejar.net/studio-desk/) or [get the file for Ketchup Viewer](viewer/samples/studio-desk.ketchup-view). Switch to the second scene to see all 14 parts laid out separately.
-
-### More examples
 
 <p align="center">
   <img src="pic/house-project-viewer.png" alt="A timber-frame house of about 1,850 parts on concrete footings, shown in Ketchup Viewer" width="100%">
@@ -145,7 +130,7 @@ From the same model you get a numbered drawing set (**File → Drawings (PDF, DX
 
 Export a `.ketchup-view` package and send it. **Ketchup Viewer** opens it read-only: your customer can orbit the model, switch your saved scenes, pick a part to see its name, material, size and notes, show your dimensions, measure between points, and add comments with arrows and the camera position, then save them in a small file to send back to you, all without being able to change the geometry. The package carries geometry, materials and notes, not your design history or programs.
 
-On Windows the Viewer is installed with Ketchup and is also available as `Ketchup-Viewer-<version>-Portable.zip`; on a Mac it is a separate `Ketchup-Viewer-<version>-macOS.dmg` download. An Android app and a static web version share its code in `viewer/`. To build and host the web version, follow the [hosting guide](viewer/web/HOSTING.md); it is not included in the 0.6.5 downloads.
+On Windows the Viewer is installed with Ketchup and is also available as `Ketchup-Viewer-<version>-Portable.zip`; on a Mac it is a separate `Ketchup-Viewer-<version>-macOS.dmg` download. An Android app and a static web version share its code in `viewer/`. To build and host the web version, follow the [hosting guide](viewer/web/HOSTING.md); it is not included in the 0.6.6 downloads.
 
 ### Let your AI assistant model it
 
