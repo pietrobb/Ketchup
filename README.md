@@ -16,7 +16,7 @@ Ketchup is a 2D/3D modeler for anyone who designs things to be made: furniture, 
 
 ## A studio desk designed by voice
 
-A musician described the desk they wanted, right down to the pull-out piano tray. **An AI assistant built the entire Ketchup model from dictated instructions. Nobody drew or edited it by hand.** JAF Holz CNC-milled and delivered the parts.
+A musician described the desk they wanted, right down to the pull-out piano tray. We used [VoiceJar](https://voicejar.net/) to record and transcribe the spoken instructions. **An AI assistant built the entire Ketchup model from that text. Nobody drew or edited it by hand.** JAF Holz CNC-milled and delivered the parts.
 
 <table>
   <tr>
@@ -29,7 +29,7 @@ A musician described the desk they wanted, right down to the pull-out piano tray
   </tr>
 </table>
 
-[Explore the 3D model in your browser](https://airdomes.sk/kecup-viewer/index.html?model=studiovy_stol_jaf.ketchup-view) · [See the desk in use and how it went together](#the-desk-in-use)
+[Explore the 3D model in your browser](https://voicejar.net/studio-desk/) · [See the desk in use and how it went together](#the-desk-in-use)
 
 > [!NOTE]
 > Ketchup is young and changes quickly. It is usable for the jobs described below, but expect rough edges, and keep copies of important work: the file format can still change between versions. What it does not do yet is listed [near the end](#what-ketchup-does-not-do-yet).
@@ -49,7 +49,7 @@ See the [release notes and downloads](https://github.com/pietrobb/Ketchup/releas
 
 <img src="pic/studio-desk-in-use.jpg" alt="The desk in use, with the piano keyboard pulled out, speakers on the shelf and a screen between them" width="100%">
 
-The musician designed most of the desk around their own equipment, with help on a few technical details. They could explain where the speakers should sit and how the keyboard should slide under the worktop without learning CAD. Speech-to-text passed those instructions to the AI assistant.
+The musician designed most of the desk around their own equipment, with help on a few technical details. They could explain where the speakers should sit and how the keyboard should slide under the worktop without learning CAD.
 
 Assembly went smoothly apart from a few minor issues unrelated to the model. We made one change after assembly: the desk swayed a little from side to side, so we added the low board across the back visible in the front view below. Everything else matched the Ketchup design.
 
@@ -60,7 +60,7 @@ Assembly went smoothly apart from a few minor issues unrelated to the model. We 
   </tr>
 </table>
 
-[Open the model online](https://airdomes.sk/kecup-viewer/index.html?model=studiovy_stol_jaf.ketchup-view) or [get the file for Ketchup Viewer](viewer/samples/studio-desk.ketchup-view). Switch to the second scene to see all 14 parts laid out separately.
+[Open the model online](https://voicejar.net/studio-desk/) or [get the file for Ketchup Viewer](viewer/samples/studio-desk.ketchup-view). Switch to the second scene to see all 14 parts laid out separately.
 
 ### More examples
 
