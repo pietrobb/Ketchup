@@ -1533,6 +1533,8 @@ impl KetchupApp {
             Some(crate::language::UiLanguage::Slovak) => SheetLanguage::Slovak,
             Some(crate::language::UiLanguage::English)
             | Some(crate::language::UiLanguage::Hungarian)
+            | Some(crate::language::UiLanguage::Romanian)
+            | Some(crate::language::UiLanguage::German)
             | None => SheetLanguage::English,
         })
     }
