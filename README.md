@@ -14,6 +14,23 @@
 
 Ketchup is a 2D/3D modeler for anyone who designs things to be made: furniture, cabinets, a garden studio, a timber-frame house, a machine part. You can draw by hand, describe the model in a few lines of a rule program, or let the AI assistant you already use build it for you. Every change, by hand or by AI, goes through the same checks and the same Undo. When the design is ready, Ketchup gives you drawing sets, cut lists, material takeoffs, quotes and files for CNC machines, and a Viewer package you can send to a customer.
 
+## A studio desk designed by voice
+
+A musician described the desk they wanted, right down to the pull-out piano tray. We used [VoiceJar](https://voicejar.net/) to record and transcribe the spoken instructions. **An AI assistant built the entire Ketchup model from that text. Nobody drew or edited it by hand.** JAF Holz CNC-milled and delivered the parts.
+
+<table>
+  <tr>
+    <th width="50%">The Ketchup model</th>
+    <th width="50%">The finished desk</th>
+  </tr>
+  <tr>
+    <td><img src="pic/studio-desk-model.png" alt="Original Ketchup model with a raised speaker shelf and a pull-out piano tray"></td>
+    <td><img src="pic/studio-desk-built.jpg" alt="The assembled desk from the same angle, with the matching shelf recess and cable holes"></td>
+  </tr>
+</table>
+
+[Explore the 3D model in your browser](https://voicejar.net/studio-desk/) · [See the desk in use and how it went together](#the-desk-in-use)
+
 > [!NOTE]
 > Ketchup is young and changes quickly. It is usable for the jobs described below, but expect rough edges, and keep copies of important work: the file format can still change between versions. What it does not do yet is listed [near the end](#what-ketchup-does-not-do-yet).
 
@@ -31,6 +48,25 @@ Ketchup and Ketchup Viewer are now available in German and Romanian. Choose **De
 See the [release notes and downloads](https://github.com/pietrobb/Ketchup/releases/latest) and [CHANGELOG.md](CHANGELOG.md).
 
 ## What people make with it
+
+### The desk in use
+
+<img src="pic/studio-desk-in-use.jpg" alt="The desk in use, with the piano keyboard pulled out, speakers on the shelf and a screen between them" width="100%">
+
+The musician designed most of the desk around their own equipment, with help on a few technical details. They could explain where the speakers should sit and how the keyboard should slide under the worktop without learning CAD.
+
+Assembly went smoothly apart from a few minor issues unrelated to the model. We made one change after assembly: the desk swayed a little from side to side, so we added the low board across the back visible in the front view below. Everything else matched the Ketchup design.
+
+<table>
+  <tr>
+    <td width="50%"><img src="pic/studio-desk-angle.jpg" alt="The 2.2 m worktop and shelf seen from the right"></td>
+    <td width="50%"><img src="pic/studio-desk-front.jpg" alt="Front view showing the extra board low across the back between the side panels"></td>
+  </tr>
+</table>
+
+[Open the model online](https://voicejar.net/studio-desk/) or [get the file for Ketchup Viewer](viewer/samples/studio-desk.ketchup-view). Switch to the second scene to see all 14 parts laid out separately.
+
+### More examples
 
 <p align="center">
   <img src="pic/house-project-viewer.png" alt="A timber-frame house of about 1,850 parts on concrete footings, shown in Ketchup Viewer" width="100%">
