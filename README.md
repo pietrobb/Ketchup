@@ -38,7 +38,11 @@ The musician designed the desk around their own equipment. After assembly, we ad
 > [!NOTE]
 > Ketchup is young and changes quickly. It is usable for the jobs described below, but expect rough edges, and keep copies of important work: the file format can still change between versions. What it does not do yet is listed [near the end](#what-ketchup-does-not-do-yet).
 
-## What's new in 0.6.6
+## What's new in 0.6.7
+
+**File > Export > SKP (SketchUp 2017)** writes a native SketchUp model without SketchUp installed. SketchUp 2017 and newer open it (checked in SketchUp 2018 and 2023) in millimetres, with equal parts as shared components that keep their Ketchup names, positions and colours.
+
+### Highlights from 0.6.6
 
 Ketchup and Ketchup Viewer are now available in German and Romanian. Choose **Deutsch** or **Română** in **Window > Language** in Ketchup or **Settings** in the Viewer.
 
@@ -130,7 +134,7 @@ From the same model you get a numbered drawing set (**File → Drawings (PDF, DX
 
 Export a `.ketchup-view` package and send it. **Ketchup Viewer** opens it read-only: your customer can orbit the model, switch your saved scenes, pick a part to see its name, material, size and notes, show your dimensions, measure between points, and add comments with arrows and the camera position, then save them in a small file to send back to you, all without being able to change the geometry. The package carries geometry, materials and notes, not your design history or programs.
 
-On Windows the Viewer is installed with Ketchup and is also available as `Ketchup-Viewer-<version>-Portable.zip`; on a Mac it is a separate `Ketchup-Viewer-<version>-macOS.dmg` download. An Android app and a static web version share its code in `viewer/`. To build and host the web version, follow the [hosting guide](viewer/web/HOSTING.md); it is not included in the 0.6.6 downloads.
+On Windows the Viewer is installed with Ketchup and is also available as `Ketchup-Viewer-<version>-Portable.zip`; on a Mac it is a separate `Ketchup-Viewer-<version>-macOS.dmg` download. An Android app and a static web version share its code in `viewer/`. To build and host the web version, follow the [hosting guide](viewer/web/HOSTING.md); it is not included in the 0.6.7 downloads.
 
 ### Let your AI assistant model it
 
@@ -145,7 +149,7 @@ See [Connect your AI harness](#connect-your-ai-harness-mcp) below for the one-cl
 - Assemblies with mates, fixed, revolute, prismatic and helical joints, travel limits, gear, belt, chain, rack and lead-screw couplings, swept collision checks and motion studies. The [`hettich-quadro-v6-drawer.ketchup`](examples/hettich-quadro-v6-drawer.ketchup) example is a drawer on real runners you can open and pull.
 - Drawing sheets with front, top, right, isometric, auxiliary, section and detail views. Place angular, radius and diameter dimensions, datums and GD&T frames, or generate grouped hole and cosmetic-thread callouts, from the drawing window, MCP or a rule program. Sheets keep their annotations through Save/Open and edits can be undone; export as SVG, DXF, PDF or DWG.
 - Measurement of distances, volume, mass, centre of mass and moments of inertia, a linear FEA of a part or a joined assembly for its stiffness, stresses and lowest natural frequencies, and steady heat conduction through a part: hold faces at temperatures, heat them or cool them by convection, and read the temperatures and the heat that flows, with the material's conductivity and its source.
-- Exchange: STEP and IGES in and out as exact geometry (STEP keeps assembly structure, names and colours), STL, 3MF, Blender GLB, SketchUp `.skp` files (read, 2013 and newer; written as SketchUp 2017 or 2025 files) without SketchUp installed, COLLADA for SketchUp, and the `.kscene` SketchUp bridge.
+- Exchange: STEP and IGES in and out as exact geometry (STEP keeps assembly structure, names and colours), STL, 3MF, Blender GLB, SketchUp `.skp` files (read, 2013 and newer; written as SketchUp 2017 files, which SketchUp 2017 and newer open) without SketchUp installed, COLLADA for SketchUp, and the `.kscene` SketchUp bridge.
 
 ## Download and try it
 
