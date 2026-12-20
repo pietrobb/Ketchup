@@ -488,6 +488,44 @@ frame far under 100 ms, a click with its pick under 5 ms. On WebGL2 the
 house's frame costs the Viewer 2.4 times its WebGPU work; it still draws
 200 frames a second. A phone's browser has not been measured.
 
+## V9 on a real Android phone, measured on 2026-12-17
+
+Release benchmark APK (arm64-v8a) of commit `03473ec0` (main after #485,
+Viewer 0.6.5-dev), built with `scripts\windows\build-android-viewer.ps1
+-Abi arm64-v8a -Release -Benchmark` and measured with
+`scripts\windows\benchmark-android-viewer.ps1 <packages>`: five runs of the
+three packages, each package in a new Viewer process, offscreen at 1600×900.
+Phone: Sony Xperia 1 V (XQ-DQ54), Snapdragon 8 Gen 2, Android 15, connected
+over USB; the Viewer named its device "Adreno (TM) 740 (Vulkan)". The
+packages are the ones of the iPhone simulator table above.
+
+Median of 5, range in brackets:
+
+| Measure | HPL kitchen | Furniture set | House |
+|---|---|---|---|
+| package | 419 121 B, 24 components | 1 043 021 B, 82 components | 5 376 440 B, 1854 components |
+| cold open | 2.5 ms (2.4–2.5) | 6.1 ms (6.0–6.3) | 54.6 ms (52.9–57.9) |
+| GPU upload | 16.0 ms (15.6–17.8) | 18.1 ms (17.0–18.5) | 25.8 ms (24.8–27.9) |
+| first frame | 3.3 ms (2.4–4.8) | 4.0 ms (3.5–4.9) | 29.9 ms (27.5–39.4) |
+| until the first image | 22.7 ms (21.1–23.3) | 28.6 ms (26.8–29.0) | 113.5 ms (109.0–117.5) |
+| orbit | 429 fps (421–604) | 333 fps (324–503) | 28.7 fps (24.2–31.7) |
+| orbit frame, median | 2.33 ms (1.66–2.38) | 3.00 ms (1.99–3.09) | 34.79 ms (31.52–41.26) |
+| orbit frame, p95 | 5.40 ms (3.22–5.73) | 6.41 ms (3.78–6.50) | 51.24 ms (50.69–51.49) |
+| orbit frame, worst | 4.96–9.48 ms | 5.95–8.93 ms | 54.20–61.70 ms |
+| pick a part, median | 0.091 ms (0.088–0.092) | 0.018 ms (0.004–0.018) | 0.424 ms (0.268–0.445) |
+| pick a part, p95 | 0.217 ms (0.214–0.219) | 0.024 ms (0.006–0.031) | 0.998 ms (0.347–1.087) |
+| positions that hit a part | 6 of 81 | 49 of 81 | 81 of 81 |
+| scene switch | 2.4 ms (1.8–2.5) | 3.9 ms (2.1–5.2) | 30.4 ms (28.6–32.9) |
+| peak memory | 141 MB (139–141) | 145 MB (143–145) | 180 MB (179–180) |
+
+The kitchen and the furniture set meet the proposed budget below on the
+phone. The house misses one limit: it orbits at 28.7 fps against the 60 fps
+the budget asks for, with every frame of the orbit at 31–62 ms; its first
+image (114 ms), worst frame (62 ms), pick, scene switch and memory are within
+the budget. The same house orbits at 130 fps on the emulator and 107 fps on
+the iPhone simulator, so the phone's GPU drawing all 1854 parts each frame is
+what limits it.
+
 ## Proposed budget
 
 Limits for the release build on a mid-range PC and on a phone. "House" means
@@ -497,7 +535,7 @@ a package of the house's class: up to 6 MB and 2000 components.
 |---|---|---|---|
 | open | ≤ 50 ms | ≤ 150 ms | met everywhere by the median; one house run on the Android emulator took 236 ms |
 | open + GPU upload, until the first image | ≤ 500 ms | ≤ 1 s | met on Windows, macOS, the iPhone simulator and in the web Viewer (Chrome, WebGPU and WebGL2); on the Android emulator met since the batched upload (house 138 ms, was 7.7 s) |
-| orbit at 1600×900, median | ≥ 60 fps | ≥ 60 fps | met on Windows, macOS, the iPhone simulator and in the web Viewer (Chrome, WebGPU and WebGL2); on the Android emulator met since the batched upload (house 130 fps, was 34 fps) |
+| orbit at 1600×900, median | ≥ 60 fps | ≥ 60 fps | met on Windows, macOS, the iPhone simulator and in the web Viewer (Chrome, WebGPU and WebGL2); on the Android emulator met since the batched upload (house 130 fps, was 34 fps); on the real Android phone met by the kitchen and the furniture set, **missed by the house (28.7 fps)** |
 | worst orbit frame after the first image | ≤ 100 ms | ≤ 150 ms | met on Windows, macOS, the iPhone simulator and in the web Viewer (Chrome, WebGPU and WebGL2); on the Android emulator met since the batched upload (house 43–80 ms in six runs, was up to 166 ms) |
 | pick, median | ≤ 5 ms | ≤ 5 ms | met everywhere |
 | scene switch, worst | ≤ 50 ms | ≤ 100 ms | met everywhere |
@@ -506,4 +544,6 @@ a package of the house's class: up to 6 MB and 2000 components.
 
 The house's Android GPU upload, orbit and worst frame, the misses this budget
 showed on the emulator, came from creating one GPU object per part; the
-batched upload above brings all three within the budget there. No real phone, Android or iPhone, has been measured.
+batched upload above brings all three within the budget there. On the real
+Android phone (Xperia 1 V) the house's orbit misses the budget at 28.7 fps;
+everything else is met there. No real iPhone has been measured.

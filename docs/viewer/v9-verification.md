@@ -4,7 +4,8 @@ What proves each step of the customer workflow on each platform: the author
 exports a `.ketchup-view`, the customer opens it, looks at its scenes, notes
 and dimensions, writes a comment with an arrow and sends it back, and the
 author sees the customer's view. State of `main` at `c9c0be80`
-(2026-12-17).
+(2026-12-17); the real Android phone row was measured on `03473ec0` the
+same day.
 
 A cell names the evidence by its key (E1, E2, …), listed below the table.
 **MISSING** means nothing in the repository proves the step on that platform
@@ -23,7 +24,7 @@ renamed or removed.
 | Android emulator | E13 | E22 | E22 | E22 | E14; E22 | E11; E22 | E15 | E15 | E16 (all three) |
 | macOS Viewer.app | E17 | shared Viewer on Metal, no window: E23 | shared Viewer on Metal, no window: E23 | shared Viewer on Metal, no window: E23 | PR #484 (merged 73647ea2) | PR #484 (merged 73647ea2) | PR #481 (merged 3b8f16b7) | PR #481 (merged 3b8f16b7) | E18 (all three, with p95) |
 | iPhone simulator | E19 | E24 | E24 | E24 | E20 without an arrow; with an arrow E24 | PR #484 (merged 73647ea2) | E21 | E21 | PR #480 (merged 21f97d4d) |
-| Real Android phone | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED |
+| Real Android phone | E25 | E25 | E25 | E25 | E25 | E25; E11 | E26 | E26 | E27 (all three; the house orbits at 28.7 fps, under the 60 fps budget) |
 | Real iPhone (#3102) | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED | BLOCKED |
 
 ## Evidence
@@ -67,6 +68,8 @@ platform.
   with `crates/ketchup-app/tests/fixtures/viewer_round_trip/web.ketchup-comments`,
   `crates/ketchup-app/tests/fixtures/viewer_round_trip/android.ketchup-comments`,
   `crates/ketchup-app/tests/fixtures/viewer_round_trip/macos.ketchup-comments`
+  `crates/ketchup-app/tests/fixtures/viewer_round_trip/android-phone.ketchup-comments`
+  (saved on the real Android phone by E25)
   and `crates/ketchup-app/tests/fixtures/viewer_round_trip/iphone.ketchup-comments`.
 - **E12** — `viewer/web/tests/browser_smoke.py`: a link to a foreign origin
   and to a missing model are refused with their error codes.
@@ -112,6 +115,18 @@ platform.
   switched off and on, both notes of the tapped board, then a comment with an
   arrow onto the board, saved and checked by `scripts/macos/check_viewer_ios_arrow.py`
   (PR #489, merged 6cd0c7d7).
+- **E25** — `scripts/windows/check-android-viewer-workflow.ps1` with
+  `viewer/android/tests/customer_steps.py` on a real phone, Sony Xperia 1 V
+  (XQ-DQ54, Android 15, arm64, set to Slovak), by touch through adb over USB
+  on 2026-12-17: the same 17 checks as E22 passed, the Viewer set to English
+  in its own settings and the comments saved through Android's Slovak save
+  dialog into Downloads.
+- **E26** — `scripts/windows/check-android-viewer-robustness.ps1` on the same
+  phone: cut-short package, PNG and foreign JSON refused at the start and
+  handed over, comments of another export refused, kept comments survive
+  `am force-stop` with the same bytes.
+- **E27** — `scripts/windows/benchmark-android-viewer.ps1` on the same phone
+  (Adreno 740, Vulkan); numbers in `docs/viewer/performance.md`.
 
 ## Open cells and their goals
 

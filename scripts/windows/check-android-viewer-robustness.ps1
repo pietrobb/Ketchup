@@ -1,4 +1,4 @@
-# V9 robustness of the Android Kečup Viewer on the single connected emulator,
+# V9 robustness of the Android Kečup Viewer on the single connected emulator or phone,
 # checked through adb and logcat only, without taps:
 #   1. a damaged or foreign package, at the start or handed over by another
 #      app, is refused with what is wrong and the Viewer keeps running;
@@ -91,7 +91,9 @@ if (((Adb shell run-as $app id) -join "") -notmatch "uid=") {
 }
 $avd = ((Adb shell getprop ro.boot.qemu.avd_name) -join "").Trim()
 $release = ((Adb shell getprop ro.build.version.release) -join "").Trim()
-Write-Output "Device: emulator $avd, Android $release"
+$model_name = ((Adb shell getprop ro.product.model) -join "").Trim()
+$device = if ($avd) { "emulator $avd" } else { "phone $model_name" }
+Write-Output "Device: $device, Android $release"
 
 # Test files made from the round-trip fixtures.
 $bytes = [System.IO.File]::ReadAllBytes($model)

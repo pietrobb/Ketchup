@@ -218,8 +218,9 @@ fn a_customer_comment_made_in_the_viewer_shows_the_author_the_customer_s_view_an
 /// `author.ketchup`, its export `model.ketchup-view`, and the comments made on
 /// that export in the web Viewer (`viewer/web/tests/customer_round_trip.py`),
 /// in the Android Viewer on an emulator ("Save comments for the author",
-/// then `adb pull`), in the iPhone Viewer on the simulator and in the macOS
-/// Viewer. Comments name the project they were made on, so all the files are
+/// then `adb pull`), on a real Android phone (`android-phone`, saved by
+/// `viewer/android/tests/customer_steps.py`), in the iPhone Viewer on the
+/// simulator and in the macOS Viewer. Comments name the project they were made on, so all the files are
 /// refreshed together: save the project of [`author`], export it, and comment
 /// on that export in every Viewer.
 #[test]
@@ -229,7 +230,7 @@ fn comments_made_in_the_viewers_of_every_platform_show_the_author_the_customer_s
     let bytes = std::fs::read(fixtures.join("model.ketchup-view")).unwrap();
     let package = view::Package::read(bytes.as_slice()).expect("the export");
     let model = ViewerModel::read(bytes.as_slice()).expect("the Viewer still reads the export");
-    for viewer in ["web", "android", "iphone", "macos"] {
+    for viewer in ["web", "android", "android-phone", "iphone", "macos"] {
         // Opening takes the work-recovery lock beside the file: open a copy.
         let directory = tempfile::tempdir().unwrap();
         let project = directory.path().join("author.ketchup");

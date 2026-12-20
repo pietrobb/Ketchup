@@ -1,4 +1,4 @@
-"""The customer's steps in the Android Kečup Viewer on an emulator, by touch.
+"""The customer's steps in the Android Kečup Viewer on an emulator or phone, by touch.
 
 Opens the author's export (crates/ketchup-app/tests/fixtures/viewer_round_trip/
 model.ketchup-view), checks its scene, the dimension switch and the board's
@@ -13,7 +13,8 @@ Every step is a tap, swipe or typed text sent through adb into the Viewer's
 window. The Viewer built with `-UiProbe` writes the controls it laid out and
 what it shows to ui-tree.txt; the script finds controls there by their English
 label and checks what came of each step. The Viewer's data on the device are
-cleared first, so run it on a test emulator without a window:
+cleared first, so run it on a test emulator without a window or an unlocked
+test phone with no model.ketchup-comments in Downloads:
 
     emulator -avd <name> -no-window -gpu host -no-audio -no-boot-anim
     scripts\\windows\\check-android-viewer-workflow.ps1
@@ -53,6 +54,11 @@ NOTES = ["Under the window", "HPL 0.8 mm on both faces"]
 COMMENT = "Make the board 20 mm thicker"
 AUTHOR = "Jana"
 SAVED = "/sdcard/Download/model.ketchup-comments"
+# Android's save dialog (DocumentsUI, AOSP and Google's) names its Save button
+# android:id/button1 in any language; its label follows the phone's language, so the
+# label is only a fallback for a vendor's dialog with another id.
+SAVE_BUTTON_ID = "android:id/button1"
+SAVE_LABELS = {"save", "uložiť"}
 TIMEOUT = 20.0
 
 
@@ -216,13 +222,22 @@ def selection_orange(r, g, b):
 
 
 def start(viewer):
+    emulator = adb("shell", "getprop", "ro.kernel.qemu").strip() == "1"
+    if not emulator:
+        # Never remove a customer's previous download to make room for the test.
+        adb("shell", "test", "!", "-e", SAVED)
     adb("install", "-r", str(APK))
-    locale = adb("shell", "getprop", "persist.sys.locale").strip() or adb("shell", "getprop", "ro.product.locale").strip()
-    viewer.require("the emulator speaks English, the labels the script looks for", locale.startswith("en"), locale)
     adb("shell", "am", "force-stop", APP)
     adb("shell", "pm", "clear", APP)
+    locale = adb("shell", "getprop", "persist.sys.locale").strip() or adb("shell", "getprop", "ro.product.locale").strip()
+    if not locale.startswith("en"):
+        # The labels the script looks for are English: on a phone set to another
+        # language the Viewer starts in English as if the customer had chosen it
+        # in its Settings menu. Android's own save dialog stays in the phone's language.
+        adb("shell", "run-as", APP, "sh", "-c", "'mkdir -p files && echo language = en > files/viewer-settings.txt'")
     adb("shell", "mkdir", "-p", FILES)
-    adb("shell", "rm", "-f", SAVED)
+    if emulator:
+        adb("shell", "rm", "-f", SAVED)
     adb("push", str(MODEL), f"{FILES}/model.ketchup-view")
     adb("shell", "am", "start", "-W", "-n", f"{APP}/.ViewerActivity")
     status, _ = viewer.wait("the model", lambda s, c: s.get("components", "0") != "0" and find(c, "Model view"))
@@ -315,16 +330,17 @@ def save(viewer):
     deadline = time.monotonic() + TIMEOUT
     while True:
         nodes = list(save_dialog().iter("node"))
-        button = next(
-            (n for n in nodes if n.get("text", "").lower() == "save" and n.get("clickable") == "true"),
-            None,
-        )
+        clickable = [n for n in nodes if n.get("clickable") == "true"]
+        button = next((n for n in clickable if n.get("resource-id") == SAVE_BUTTON_ID), None)
+        if button is None:
+            button = next((n for n in clickable if n.get("text", "").lower() in SAVE_LABELS), None)
         if button is not None:
             break
         if time.monotonic() > deadline:
             raise AssertionError("Android's save dialog did not offer Save")
         time.sleep(0.5)
-    names = [n.get("text") for n in nodes if n.get("resource-id", "").endswith("title")]
+    # android:id/title is also each file's name in the list; header_title is the folder's.
+    names = [n.get("text") for n in nodes if n.get("resource-id", "").endswith(":id/header_title")]
     x0, y0, x1, y1 = map(int, re.findall(r"\d+", button.get("bounds")))
     tap(((x0 + x1) / 2, (y0 + y1) / 2))
     deadline = time.monotonic() + TIMEOUT
@@ -333,7 +349,9 @@ def save(viewer):
             raise AssertionError("the Viewer did not come back after the save dialog")
         time.sleep(0.3)
     status, _ = viewer.wait("the saved comments", lambda s, c: s["unsaved"] == "false")
-    viewer.check("comments saved through Android's save dialog", True, " / ".join(filter(None, names)))
+    # Only the dialog's folder title: on a phone the rest are the owner's own files.
+    found_by = button.get("resource-id") if button.get("resource-id") == SAVE_BUTTON_ID else "label"
+    viewer.check("comments saved through Android's save dialog", True, f"{next(filter(None, names), '')}, Save by {found_by}")
     local = viewer.out / "android.ketchup-comments"
     local.write_bytes(adb("exec-out", "cat", SAVED, binary=True))
     viewer.require("the saved file reached the PC", local.stat().st_size > 0, str(local))
