@@ -191,10 +191,16 @@ mod tests {
             UiLanguage::resolve(None, None, ["hu-HU"]),
             UiLanguage::Hungarian
         );
-        assert_eq!(
-            UiLanguage::resolve(None, Some("hu-HU"), ["sk-SK"]),
-            UiLanguage::Hungarian
-        );
+        for language in [
+            UiLanguage::Hungarian,
+            UiLanguage::Romanian,
+            UiLanguage::German,
+        ] {
+            assert_eq!(
+                UiLanguage::resolve(None, Some(language.tag()), ["sk-SK"]),
+                language
+            );
+        }
         assert_eq!(
             UiLanguage::resolve(None, Some("en-US"), ["sk-SK"]),
             UiLanguage::English

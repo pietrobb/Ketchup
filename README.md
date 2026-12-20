@@ -17,7 +17,11 @@ Ketchup is a 2D/3D modeler for anyone who designs things to be made: furniture, 
 > [!NOTE]
 > Ketchup is young and changes quickly. It is usable for the jobs described below, but expect rough edges, and keep copies of important work: the file format can still change between versions. What it does not do yet is listed [near the end](#what-ketchup-does-not-do-yet).
 
-## What's new in 0.6.5
+## What's new in 0.6.6
+
+Ketchup and Ketchup Viewer are now available in German and Romanian. Choose **Deutsch** or **Română** in **Window > Language** in Ketchup or **Settings** in the Viewer.
+
+### Highlights from 0.6.5
 
 - **Drafting:** copy and paste lines and arcs between drawings while keeping their layers and geometry; place them together and undo the placement in one step.
 - **JAF woodWOP:** setup drawings mark the same front edge for machining both faces, with a different turn-over convention from the separate HOMAG package.
