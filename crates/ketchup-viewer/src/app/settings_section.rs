@@ -197,10 +197,15 @@ mod tests {
     #[test]
     fn a_kept_language_wins_over_the_system_language_at_the_next_start() {
         for language in Language::all() {
-            let kept = Preferences {
-                language: Some(language),
-                projection: None,
-            };
+            let mut ui = harness(ViewerApp::new(None).with_language(Language::ENGLISH));
+            ui.get_by_label("Settings").click();
+            ui.run();
+            ui.get_by_label(language.name()).click();
+            ui.run();
+            ui.get_by_label(language.text("viewer-settings"));
+            let changed = ui.state_mut().take_changed_preferences().unwrap();
+            let kept = Preferences::parse(&changed.to_text());
+            assert_eq!(kept.language, Some(language));
             let mut ui = harness(ViewerApp::new(None).with_preferences(kept));
             ui.get_by_label(language.text("viewer-settings"));
             assert_eq!(ui.state_mut().take_changed_preferences(), None);

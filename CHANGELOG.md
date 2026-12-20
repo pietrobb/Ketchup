@@ -7,6 +7,10 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 - The web Ketchup Viewer distribution ZIP contains the static site, a sample kitchen, and instructions for hosting, sharing links, and embedding a model. It is not among the desktop downloads for 0.6.5.
 
+## 0.6.6 — 2026-12-20
+
+- Ketchup and Ketchup Viewer now speak German and Romanian. Choose Deutsch or Română under Window > Language in Ketchup or Settings in the Viewer. Thanks to laci141 for both translations (#498).
+
 ## 0.6.5 — 2026-12-19
 
 - Copy and paste lines and arcs between drawings, keeping their layers and native geometry. The pasted selection is placed with one click and can be undone in one step. Trim, snapping and hatch handling also received fixes.
