@@ -387,6 +387,7 @@ impl KetchupApp {
             | AppCommand::ExportPrintThreeMf
             | AppCommand::ExportBlenderGlb
             | AppCommand::ExportSketchupDae
+            | AppCommand::ExportSketchupSkp
             | AppCommand::ExportViewer
             | AppCommand::ExportGeneralFabrication
             | AppCommand::ExportWeldmentCutList

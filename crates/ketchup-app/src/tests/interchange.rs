@@ -200,6 +200,82 @@ fn sketchup_dae_file_command_exports_current_scene_with_loss_report() {
     );
 }
 
+/// The File menu writes the model as a native SketchUp 2017 file that reads back
+/// with the same parts under the names they have in Ketchup. Before (review of PR #505,
+/// 2026-12-20), no test exported a Ketchup document to `.skp`, and each name came out with
+/// its size and position appended, which went stale once the part was moved in SketchUp.
+#[test]
+fn sketchup_skp_file_commands_export_parts_under_their_own_names() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("current-model.skp");
+    let dialogs = dialogs::ScriptedFileDialogs::new()
+        .queue_export(&path)
+        .always_confirm_high_risk_as(89);
+    let script = dialogs.clone();
+    let mut app = KetchupApp::new().with_dialogs(Box::new(dialogs));
+    install_initial_graph_result(&mut app);
+    let snapshot = app.document.current();
+    let digest = snapshot.canonical_digest();
+    let mut parts: Vec<String> = app
+        .current_visible_mesh_scene(&snapshot)
+        .unwrap()
+        .iter()
+        .map(|body| body.occurrence.occurrence_name.clone())
+        .collect();
+    parts.sort();
+    assert!(!parts.is_empty());
+
+    let mut harness = Harness::builder()
+        .with_size(Vec2::new(1600.0, 1000.0))
+        .build_state(|context, app: &mut KetchupApp| app.ui(context), app);
+    harness.run();
+    open_file_submenu(&mut harness, "menu-file-export");
+    let export = harness.state().command_label(AppCommand::ExportSketchupSkp);
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, &export)
+        .click();
+    step_until(
+        &mut harness,
+        Duration::from_secs(60),
+        "SKP export did not finish",
+        |app| app.file_activity_label().is_none() && path.exists(),
+    );
+
+    assert_eq!(
+        harness.state().document.current().canonical_digest(),
+        digest
+    );
+    assert_eq!(script.export_requests()[0].extension, "skp");
+    let model = ketchup_skp::skp_to_glb(&std::fs::read(&path).unwrap(), 64 << 20).unwrap();
+    assert!(model.version.starts_with("{17."), "{}", model.version);
+    let json_length = u32::from_le_bytes(model.glb[12..16].try_into().unwrap()) as usize;
+    let document: serde_json::Value =
+        serde_json::from_slice(&model.glb[20..20 + json_length]).unwrap();
+    let names: Vec<&str> = document["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|node| node.get("mesh").is_some() || node.get("children").is_some())
+        .filter_map(|node| node["name"].as_str())
+        .collect();
+    for part in &parts {
+        assert!(names.contains(&part.as_str()), "{part} not in {names:?}");
+    }
+    assert!(
+        names
+            .iter()
+            .all(|name| !name.contains(" @ ") && !name.contains('×')),
+        "{names:?}"
+    );
+    let report = std::fs::read_to_string(path.with_extension("skp.loss.txt")).unwrap();
+    assert!(report.contains("format=SketchUp native SKP"), "{report}");
+    let receipt = harness.state().last_side_effect_receipt().unwrap();
+    assert_eq!(
+        receipt.operation(),
+        "export-current-model-skp-with-loss-report"
+    );
+}
+
 /// Review 2026-10-24 UI-28: the GLB and DAE exports were made in the frame that chose
 /// their path, so the window stopped painting on a large model and the indication's Cancel
 /// could not stop them. The file is made on a thread; cancelling (Esc) then writes nothing.

@@ -21,9 +21,17 @@ use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use openskp::{
-    Definition, GlbError, InstancedGlbOptions, InstancedNode, InstancedScene, ParseOptions,
-    SkpModel as ParsedModel, SkpParseError,
+    Definition, FaceSideMode, GlbError, InstancedGlbOptions, InstancedNode, InstancedScene,
+    ParseOptions, SkpModel as ParsedModel, SkpParseError,
 };
+
+pub mod model_input;
+pub mod openskp_export;
+pub use model_input::{
+    SkpDefinitionInput, SkpGroupInput, SkpInstanceInput, SkpMaterialInput, SkpMeshInput,
+    SkpMeshPartInput, SkpModelError, SkpModelInput, SkpNodeInput, validate_model,
+};
+pub use openskp_export::{OpenSkpExportError, openskp_model_bytes};
 
 #[cfg(test)]
 mod tests;
@@ -165,7 +173,9 @@ const DEFAULT_TAG: &str = "Layer0";
 /// # Errors
 /// OpenSKP refused the file or the model, panicked, or the GLB is larger than the limit.
 pub fn skp_to_glb(skp: &[u8], max_glb_bytes: usize) -> Result<SkpModel, SkpError> {
-    let options = ParseOptions::default();
+    let options = ParseOptions::default()
+        .with_unpainted_faces("white")
+        .with_face_side_mode(FaceSideMode::SingleSurface);
     let model = guarded(Stage::ReadSkp, || openskp::parse_skp(skp, &options))?;
     let mut scene = guarded(Stage::BuildScene, || {
         openskp::build_instanced_scene(skp, &options)
@@ -174,7 +184,7 @@ pub fn skp_to_glb(skp: &[u8], max_glb_bytes: usize) -> Result<SkpModel, SkpError
     plain_names(&mut scene);
     check_scene(&scene)?;
     let glb = match catch_unwind(AssertUnwindSafe(|| {
-        openskp::to_instanced_glb(&scene, &InstancedGlbOptions { textures: true })
+        openskp::to_instanced_glb(&scene, &InstancedGlbOptions::new().with_textures(true))
     })) {
         Ok(written) => written.map_err(|cause| SkpError::Write { cause })?,
         Err(payload) => {
@@ -207,7 +217,7 @@ pub fn skp_to_glb(skp: &[u8], max_glb_bytes: usize) -> Result<SkpModel, SkpError
 /// [`node_tags`].
 fn node_hidden(scene: &InstancedScene) -> Vec<bool> {
     fn visit(node: &InstancedNode, hidden: &mut Vec<bool>) {
-        hidden.push(node.hidden);
+        hidden.push(node.hidden.unwrap_or(false));
         for child in &node.children {
             visit(child, hidden);
         }
@@ -346,7 +356,7 @@ fn left_out(model: &ParsedModel) -> Vec<LeftOut> {
                     texture
                         .data
                         .as_deref()
-                        .and_then(openskp::face_groups::sniff_image_mime)
+                        .and_then(openskp::sniff_image_mime)
                         .is_none()
                 })
                 .count(),

@@ -116,6 +116,8 @@ use slot::Slot;
 use tool_preview::ToolPreview;
 pub use view_settings::{ViewFlag, ViewSettings};
 mod active_tool;
+mod axis_frame;
+pub(crate) use axis_frame::{axis_direction, axis_plane_frame};
 mod app;
 use app::*;
 mod app_state;
@@ -972,6 +974,7 @@ pub enum AppCommand {
     ExportPrintThreeMf,
     ExportBlenderGlb,
     ExportSketchupDae,
+    ExportSketchupSkp,
     ExportPresentationImage,
     ExportViewer,
     OpenViewerComments,
@@ -2138,36 +2141,6 @@ impl Default for KetchupApp {
 impl eframe::App for KetchupApp {
     fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
         self.ui(context);
-    }
-}
-
-const fn axis_direction(axis: Axis) -> Vec3 {
-    match axis {
-        Axis::X => Vec3 {
-            x: 1.0,
-            y: 0.0,
-            z: 0.0,
-        },
-        Axis::Y => Vec3 {
-            x: 0.0,
-            y: 1.0,
-            z: 0.0,
-        },
-        Axis::Z => Vec3 {
-            x: 0.0,
-            y: 0.0,
-            z: 1.0,
-        },
-    }
-}
-
-/// The two in-plane unit vectors of the rotation plane, ordered so that turning
-/// from the first towards the second is the positive direction about `axis`.
-const fn axis_plane_frame(axis: Axis) -> (Vec3, Vec3) {
-    match axis {
-        Axis::X => (axis_direction(Axis::Y), axis_direction(Axis::Z)),
-        Axis::Y => (axis_direction(Axis::Z), axis_direction(Axis::X)),
-        Axis::Z => (axis_direction(Axis::X), axis_direction(Axis::Y)),
     }
 }
 

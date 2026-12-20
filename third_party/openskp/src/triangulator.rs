@@ -85,6 +85,119 @@ fn split_quad_along_02(lookup: &impl Fn(EntityId) -> Option<Vec3>, quad: &[Entit
 pub(crate) fn triangulate_with(
     lookup: impl Fn(EntityId) -> Option<Vec3>,
     loops: &[Vec<EntityId>],
+    n: Vec3,
+) -> Vec<[EntityId; 3]> {
+    let triangles = triangulate_unrepaired(&lookup, loops, n);
+    repair_t_junctions(&lookup, loops, triangles)
+}
+
+/// Makes the triangles meet every corner of the face's loops. Earcut and the
+/// quad split leave a triangle of zero area at a corner that lies on the
+/// straight line between its neighbours, and earcut drops such a corner
+/// altogether when holes lie side by side on one line; either way a triangle side then runs past a corner that the
+/// neighbouring face does use, and the shell is no longer closed there. Zero-area
+/// triangles are removed and each triangle whose side passes through a corner is
+/// split at it, so the face covers the same area and meets each of its edges
+/// once. A clean triangulation, where every loop edge is a triangle side, is
+/// returned as it is.
+fn repair_t_junctions(
+    lookup: &impl Fn(EntityId) -> Option<Vec3>,
+    loops: &[Vec<EntityId>],
+    mut triangles: Vec<[EntityId; 3]>,
+) -> Vec<[EntityId; 3]> {
+    let point = |id: EntityId| lookup(id).unwrap_or([f64::NAN; 3]);
+    let sub = |a: Vec3, b: Vec3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: Vec3, b: Vec3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |u: Vec3, v: Vec3| {
+        [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ]
+    };
+    let mut extent = 0.0_f64;
+    for corner in loops.iter().flatten() {
+        for value in point(*corner) {
+            extent = extent.max(value.abs());
+        }
+    }
+    let tolerance = extent.max(1.0) * 1e-9;
+    // Whether `m` lies on the side `a-b`, strictly between its ends.
+    let on_side = |a: EntityId, b: EntityId, m: EntityId| {
+        let (pa, pb, pm) = (point(a), point(b), point(m));
+        let side = sub(pb, pa);
+        let length2 = dot(side, side);
+        let along = dot(sub(pm, pa), side);
+        let twice_area = cross(side, sub(pm, pa));
+        let height = dot(twice_area, twice_area).sqrt();
+        length2 > tolerance * tolerance
+            && along > tolerance * length2.sqrt()
+            && along < length2 - tolerance * length2.sqrt()
+            && height <= tolerance * length2.sqrt()
+    };
+    let zero_area = |t: &[EntityId; 3]| {
+        let [a, b, c] = t.map(point);
+        let doubled = cross(sub(b, a), sub(c, a));
+        let longest = [sub(b, a), sub(c, b), sub(a, c)]
+            .iter()
+            .map(|side| dot(*side, *side).sqrt())
+            .fold(0.0, f64::max);
+        dot(doubled, doubled).sqrt() <= tolerance * longest
+    };
+    let mut known = std::collections::HashSet::new();
+    for t in &triangles {
+        for i in 0..3 {
+            known.insert((t[i], t[(i + 1) % 3]));
+        }
+    }
+    // The corners of zero-area triangles and of loop edges the triangles lack: the only
+    // ones a side can run past.
+    let mut suspects: Vec<EntityId> = triangles
+        .iter()
+        .filter(|t| zero_area(t))
+        .flatten()
+        .copied()
+        .collect();
+    for lp in loops {
+        for (i, &from) in lp.iter().enumerate() {
+            let to = lp[(i + 1) % lp.len()];
+            if !known.contains(&(from, to)) && !known.contains(&(to, from)) {
+                suspects.extend([from, to]);
+            }
+        }
+    }
+    if suspects.is_empty() {
+        return triangles;
+    }
+    suspects.sort_unstable();
+    suspects.dedup();
+    triangles.retain(|t| !zero_area(t));
+    let mut budget = (triangles.len() + suspects.len()) * 4;
+    while budget > 0 {
+        budget -= 1;
+        let split = triangles.iter().enumerate().find_map(|(index, t)| {
+            (0..3).find_map(|i| {
+                let (a, b) = (t[i], t[(i + 1) % 3]);
+                suspects
+                    .iter()
+                    .find(|&&m| m != a && m != b && on_side(a, b, m))
+                    .map(|&m| (index, i, m))
+            })
+        });
+        let Some((index, i, m)) = split else {
+            break;
+        };
+        let t = triangles[index];
+        let (a, b, d) = (t[i], t[(i + 1) % 3], t[(i + 2) % 3]);
+        triangles[index] = [a, m, d];
+        triangles.push([m, b, d]);
+    }
+    triangles
+}
+
+fn triangulate_unrepaired(
+    lookup: &impl Fn(EntityId) -> Option<Vec3>,
+    loops: &[Vec<EntityId>],
     mut n: Vec3,
 ) -> Vec<[EntityId; 3]> {
     if loops.is_empty() {
@@ -146,5 +259,17 @@ pub(crate) fn triangulate_with(
         }
         projected.push(p);
     }
-    earcut_2d(projected)
+    let triangles = earcut_2d(projected);
+    if !triangles.is_empty() {
+        return triangles;
+    }
+    // Fan triangulation fallback for outer loop when earcut yields no triangles
+    // (e.g. degenerate or self-touching polygons), matching Python's _core.py.
+    let outer = &loops[0];
+    if outer.len() < 3 {
+        return Vec::new();
+    }
+    (1..outer.len() - 1)
+        .map(|i| [outer[0], outer[i], outer[i + 1]])
+        .collect()
 }

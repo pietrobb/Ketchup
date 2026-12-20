@@ -63,7 +63,7 @@ pub(super) fn import_failed(path: &str, error: ImportError) -> &'static str {
 }
 
 /// Every export format of the File menu with the file extensions it writes.
-const EXPORT_FORMATS: [(&str, &[&str], Exporter); 18] = [
+const EXPORT_FORMATS: [(&str, &[&str], Exporter); 19] = [
     (
         "step",
         &["step", "stp"],
@@ -82,6 +82,7 @@ const EXPORT_FORMATS: [(&str, &[&str], Exporter); 18] = [
     ),
     ("glb", &["glb"], KetchupApp::export_current_model_glb_to),
     ("dae", &["dae"], KetchupApp::export_current_model_dae_to),
+    ("skp", &["skp"], KetchupApp::export_current_model_skp_to),
     ("dxf", &["dxf"], KetchupApp::export_current_profiles_dxf_to),
     // The same plan as DXF, written as DWG.
     ("dwg", &["dwg"], KetchupApp::export_current_profiles_dxf_to),

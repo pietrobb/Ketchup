@@ -974,7 +974,8 @@ fn named_box(name: &str, translation: [f64; 3]) -> Vec<u8> {
 /// What the GLB import would refuse in GLB terms is refused here in SketchUp's, or made
 /// importable: a model of edges alone, a placement that is no transform, a name with a
 /// control character. Before (review 2026-11-12 P3), the first came as a "malformed GLB
-/// container", the second as malformed GLB JSON and the third as invalid GLB text.
+/// container", the second as malformed GLB JSON and the third as invalid GLB text. OpenSKP
+/// 1.11 writes no such placement, so the file is damaged after writing.
 #[test]
 fn what_the_glb_import_would_refuse_is_told_in_sketchups_terms() {
     let mut builder = create();
@@ -987,7 +988,14 @@ fn what_the_glb_import_would_refuse_is_told_in_sketchups_terms() {
     let edges = skp_to_glb(&builder.to_bytes().unwrap(), LIMIT).unwrap_err();
     assert!(matches!(edges, SkpError::NoFaces), "{edges}");
 
-    let lost = skp_to_glb(&named_box("Lost", [f64::NAN, 0.0, 0.0]), LIMIT).unwrap_err();
+    let marker = 12_345.678_f64.to_le_bytes();
+    let mut lost = named_box("Lost", [12_345.678, 0.0, 0.0]);
+    let at: Vec<usize> = (0..lost.len() - 8)
+        .filter(|&at| lost[at..at + 8] == marker)
+        .collect();
+    assert_eq!(at.len(), 1, "the translation is written once");
+    lost[at[0]..at[0] + 8].copy_from_slice(&f64::NAN.to_le_bytes());
+    let lost = skp_to_glb(&lost, LIMIT).unwrap_err();
     assert!(
         matches!(&lost, SkpError::Placement { name } if name == "Lost"),
         "{lost}"
@@ -1082,4 +1090,196 @@ fn damaged_files_are_answered() {
             }
         }
     }
+}
+
+/// The gable wall of `examples/garden-studio-exact.ketchup` with its window, 180 mm thick,
+/// in inches: three corners on each sloped edge lie on one straight line, as where the roof
+/// meets the wall.
+fn gable_wall() -> Vec<u8> {
+    let inches = |y: f64, z: f64, x: f64| [x / 25.4, y / 25.4, z / 25.4];
+    let outline = [
+        (0.0, 4000.0),
+        (350.0, 3825.0),
+        (1820.0, 3090.0),
+        (2000.0, 3000.0),
+        (2000.0, 300.0),
+        (-2000.0, 300.0),
+        (-2000.0, 3000.0),
+        (-1820.0, 3090.0),
+        (-350.0, 3825.0),
+    ];
+    let window = [
+        (-850.0, 1050.0),
+        (950.0, 1050.0),
+        (950.0, 2300.0),
+        (-850.0, 2300.0),
+    ];
+    let side = |points: &[(f64, f64)], x: f64, reverse: bool| -> Vec<Point3> {
+        let mut side: Vec<Point3> = points.iter().map(|&(y, z)| inches(y, z, x)).collect();
+        if reverse {
+            side.reverse();
+        }
+        side
+    };
+    let mut builder = create();
+    let mut wall = builder
+        .add_component_definition("Wall_West", &DefinitionOptions::default())
+        .unwrap();
+    for (x, reverse) in [(0.0, true), (180.0, false)] {
+        let options = FaceOptions {
+            holes: vec![side(&window, x, reverse)],
+            ..FaceOptions::default()
+        };
+        wall.add_face(&side(&outline, x, reverse), &options)
+            .unwrap();
+    }
+    for ring in [&outline[..], &window[..]] {
+        for (index, &(y, z)) in ring.iter().enumerate() {
+            let (next_y, next_z) = ring[(index + 1) % ring.len()];
+            let quad = [
+                inches(y, z, 0.0),
+                inches(y, z, 180.0),
+                inches(next_y, next_z, 180.0),
+                inches(next_y, next_z, 0.0),
+            ];
+            wall.add_face(&quad, &FaceOptions::default()).unwrap();
+        }
+    }
+    let wall = wall.close().unwrap();
+    builder
+        .add_instance(wall, &InstanceOptions::default())
+        .unwrap();
+    builder.to_bytes().unwrap()
+}
+
+/// The triangles SketchUp's `definition` is read as, and the edges among them that are not
+/// shared by exactly two; panics on a triangle of zero area.
+fn triangles_and_unshared_edges(skp: &[u8], definition: &str) -> (usize, Vec<(usize, usize)>) {
+    let options = ParseOptions::default()
+        .with_unpainted_faces("white")
+        .with_face_side_mode(FaceSideMode::SingleSurface);
+    let scene = openskp::build_instanced_scene(skp, &options).unwrap();
+    let resource = scene
+        .mesh_resources
+        .iter()
+        .find(|resource| resource.definition_name == definition)
+        .unwrap();
+    let mut ids = std::collections::HashMap::new();
+    let mut edges = std::collections::HashMap::<(usize, usize), u32>::new();
+    let mut triangles = 0;
+    for primitive in &resource.primitives {
+        let point = |index: u32| {
+            let at = index as usize * 3;
+            [0, 1, 2].map(|axis| f64::from(primitive.positions[at + axis]))
+        };
+        for triangle in primitive.indices.chunks_exact(3) {
+            triangles += 1;
+            let [a, b, c] = [0, 1, 2].map(|corner| point(triangle[corner]));
+            use ketchup_geometry::linalg::{cross, length, sub};
+            let doubled_area = length(cross(sub(b, a), sub(c, a)));
+            assert!(doubled_area > 1e-6, "zero-area triangle {a:?} {b:?} {c:?}");
+            let corners = [a, b, c].map(|corner| {
+                let next = ids.len();
+                *ids.entry(corner.map(f64::to_bits)).or_insert(next)
+            });
+            for (from, to) in [(0, 1), (1, 2), (2, 0)] {
+                let key = (
+                    corners[from].min(corners[to]),
+                    corners[from].max(corners[to]),
+                );
+                *edges.entry(key).or_default() += 1;
+            }
+        }
+    }
+    let mut unshared: Vec<_> = edges
+        .into_iter()
+        .filter(|(_, uses)| *uses != 2)
+        .map(|(edge, _)| edge)
+        .collect();
+    unshared.sort_unstable();
+    (triangles, unshared)
+}
+
+/// A wall whose face outline has corners on one straight line stays a closed solid: every
+/// edge of its triangles is shared by exactly two of them and none has zero area. Before
+/// (review of PR #505, 2026-12-20), OpenSKP's earcut left a triangle of zero area at such a
+/// corner; the import into Ketchup then refused the walls and roofs of the garden studio
+/// exported as SketchUp 2025 as pieces that close no solid.
+#[test]
+fn a_face_with_corners_on_one_line_triangulates_to_a_closed_solid() {
+    let (triangles, unshared) = triangles_and_unshared_edges(&gable_wall(), "Wall_West");
+    assert_eq!(triangles, 52);
+    assert!(unshared.is_empty(), "{unshared:?}");
+}
+
+/// A balcony floor board of `examples/house-project.ketchup` as Ketchup exports it, in
+/// inches: 45 mm thick, 145 mm wide and 8940 mm long, with two openings side by side whose
+/// long sides lie on two straight lines.
+fn floor_board_with_two_openings() -> Vec<u8> {
+    let outline = [
+        (0.0, 351.96456692913387),
+        (0.0, 0.0),
+        (5.704724409448819, 0.0),
+        (5.704724409448819, 351.96456692913387),
+    ];
+    let opening = |from: f64, to: f64| {
+        [
+            (2.2157480314960605, from),
+            (2.2157480314960605, to),
+            (3.989370078740155, to),
+            (3.989370078740155, from),
+        ]
+    };
+    let openings = [
+        opening(128.7511811023622, 149.4263779527559),
+        opening(202.58149606299213, 223.25669291338582),
+    ];
+    let mut builder = create();
+    let mut board = builder
+        .add_component_definition("Board", &DefinitionOptions::default())
+        .unwrap();
+    for (x, reverse) in [(1.7716535433070868, false), (0.0, true)] {
+        let ring = |points: &[(f64, f64)]| {
+            let mut ring: Vec<Point3> = points.iter().map(|&(y, z)| [x, y, z]).collect();
+            if reverse {
+                ring.reverse();
+            }
+            ring
+        };
+        let options = FaceOptions {
+            holes: openings.iter().map(|opening| ring(opening)).collect(),
+            ..FaceOptions::default()
+        };
+        board.add_face(&ring(&outline), &options).unwrap();
+    }
+    for ring in [&outline[..], &openings[0][..], &openings[1][..]] {
+        for (index, &(y, z)) in ring.iter().enumerate() {
+            let (next_y, next_z) = ring[(index + 1) % ring.len()];
+            let quad = [
+                [0.0, y, z],
+                [1.7716535433070868, y, z],
+                [1.7716535433070868, next_y, next_z],
+                [0.0, next_y, next_z],
+            ];
+            board.add_face(&quad, &FaceOptions::default()).unwrap();
+        }
+    }
+    let board = board.close().unwrap();
+    builder
+        .add_instance(board, &InstanceOptions::default())
+        .unwrap();
+    builder.to_bytes().unwrap()
+}
+
+/// The faces of the board keep every corner of their openings, so the board is a closed
+/// solid. Before (review of PR #505, 2026-12-20), earcut dropped corners of holes
+/// that lie on one straight line: a triangle side ran from one hole past the other's
+/// corner, that hole's side was used once, and the balcony railings and floor of the house
+/// project came back from SketchUp as open surfaces.
+#[test]
+fn a_face_whose_corners_earcut_drops_keeps_them() {
+    let (triangles, unshared) =
+        triangles_and_unshared_edges(&floor_board_with_two_openings(), "Board");
+    assert_eq!(triangles, 2 * 14 + 12 * 2);
+    assert!(unshared.is_empty(), "{unshared:?}");
 }

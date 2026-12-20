@@ -5,6 +5,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+- **File > Export > SKP (SketchUp 2017)** writes, without SketchUp installed, a native SketchUp model that SketchUp 2017 and newer open (checked in SketchUp 2018 and 2023) through the vendored OpenSKP 1.11.0 writer. Equal parts share one component and each placement keeps its own position, rotation (mirrors too), hidden state and colour, with Ketchup's origin at SketchUp's origin. Coplanar triangles become one face without diagonals; a face whose outline has corners on one straight line stays part of a closed solid. Each placement keeps its Ketchup name, so a part moved in SketchUp and imported back carries no stale size or position; desktop SketchUp's Component Attributes lists each component's LenX/LenY/LenZ and Length/Width/Thickness in millimetres. A triangle of zero area is left out instead of refusing the whole export. The file opens in millimetres. The MCP export takes `skp`.
 - The web Ketchup Viewer distribution ZIP contains the static site, a sample kitchen, and instructions for hosting, sharing links, and embedding a model. It is not among the desktop downloads for 0.6.5.
 
 ## 0.6.6 — 2026-12-20

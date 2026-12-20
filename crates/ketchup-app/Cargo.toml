@@ -31,6 +31,7 @@ ketchup-model = { path = "../ketchup-model" }
 ketchup-geometry = { path = "../ketchup-geometry" }
 ketchup-interaction = { path = "../ketchup-interaction" }
 ketchup-manufacturing = { path = "../ketchup-manufacturing" }
+ketchup-skp = { path = "../ketchup-skp" }
 ketchup-mcp = { path = "../ketchup-mcp" }
 ketchup-pdm = { path = "../ketchup-pdm" }
 ketchup-program = { path = "../ketchup-program" }

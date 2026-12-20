@@ -1,5 +1,5 @@
-//! STL, 3MF, GLB and DAE exports of the visible model. From the File menu the file and
-//! its loss report are made on a thread, so the window keeps painting and the file activity
+//! STL, 3MF, GLB, DAE and native SKP exports of the visible model. From the File menu the file
+//! and its loss report are made on a thread, so the window keeps painting and the file activity
 //! indication can cancel; consent is asked and the file written when they come back, so a
 //! cancelled export writes nothing (review 2026-10-24 UI-28).
 
@@ -13,6 +13,7 @@ pub(crate) enum MeshFormat {
     ThreeMf,
     Glb,
     Dae,
+    Skp,
 }
 
 /// A mesh file's bytes and its loss report.
@@ -28,6 +29,7 @@ impl MeshFormat {
             AppCommand::ExportPrintThreeMf => Some(Self::ThreeMf),
             AppCommand::ExportBlenderGlb => Some(Self::Glb),
             AppCommand::ExportSketchupDae => Some(Self::Dae),
+            AppCommand::ExportSketchupSkp => Some(Self::Skp),
             _ => None,
         }
     }
@@ -38,6 +40,7 @@ impl MeshFormat {
             Self::ThreeMf => AppCommand::ExportPrintThreeMf,
             Self::Glb => AppCommand::ExportBlenderGlb,
             Self::Dae => AppCommand::ExportSketchupDae,
+            Self::Skp => AppCommand::ExportSketchupSkp,
         }
     }
 
@@ -47,6 +50,7 @@ impl MeshFormat {
             Self::ThreeMf => "3mf",
             Self::Glb => "glb",
             Self::Dae => "dae",
+            Self::Skp => "skp",
         }
     }
 
@@ -56,6 +60,7 @@ impl MeshFormat {
             Self::ThreeMf => b"ketchup.current-model-3mf-export.v1",
             Self::Glb => b"ketchup.current-model-blender-glb-export.v1",
             Self::Dae => b"ketchup.current-model-dae-export.v1",
+            Self::Skp => b"ketchup.current-model-sketchup-skp-export.v1",
         }
     }
 
@@ -106,6 +111,18 @@ impl MeshFormat {
                     ],
                 )
             },
+            Self::Skp => ExportConsent {
+                title_key: "dialog-export-sketchup-skp-title",
+                risk_key: "dialog-export-sketchup-skp-risk",
+                overwrite_title_key: "dialog-export-sketchup-skp-overwrite-title",
+                ..lossy(
+                    "export-current-model-skp-with-loss-report",
+                    [
+                        "overwrite-current-model-skp-export",
+                        "overwrite-current-model-skp-loss-report",
+                    ],
+                )
+            },
         }
     }
 
@@ -116,6 +133,10 @@ impl MeshFormat {
         scene: &[CurrentVisibleMesh],
     ) -> Result<MadeMesh, ExportError> {
         match self {
+            Self::Skp => {
+                let (bytes, loss_report) = super::skp_export::make_skp_model(snapshot, scene)?;
+                Ok(MadeMesh { bytes, loss_report })
+            }
             Self::Stl => {
                 if scene.iter().any(|body| {
                     matches!(

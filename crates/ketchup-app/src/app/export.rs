@@ -68,6 +68,7 @@ impl KetchupApp {
             "3mf" => ("file-filter-3mf", "3mf"),
             "glb" => ("file-filter-glb", "glb"),
             "dae" => ("file-filter-dae", "dae"),
+            "skp" => ("file-filter-skp", "skp"),
             "ketchup-view" => ("file-filter-viewer", "ketchup-view"),
             "csv" => ("file-filter-general-bom", "csv"),
             "xlsx" => ("file-filter-cut-list-xlsx", "xlsx"),
@@ -231,6 +232,14 @@ impl KetchupApp {
         path: &Path,
     ) -> Result<Written, ExportError> {
         self.export_mesh_to(MeshFormat::Dae, path)
+    }
+
+    /// Exports the current visible mesh scene as a native SketchUp 2017 file.
+    pub(crate) fn export_current_model_skp_to(
+        &mut self,
+        path: &Path,
+    ) -> Result<Written, ExportError> {
+        self.export_mesh_to(MeshFormat::Skp, path)
     }
 
     pub(crate) fn btlx_export_options(&self) -> BtlxExportOptions {

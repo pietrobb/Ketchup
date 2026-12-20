@@ -1145,6 +1145,9 @@ impl KetchupApp {
             AppCommand::ExportSketchupDae => {
                 self.export_from_menu("dae", Self::export_current_model_dae_to);
             }
+            AppCommand::ExportSketchupSkp => {
+                self.export_from_menu("skp", Self::export_current_model_skp_to);
+            }
             AppCommand::ExportViewer => {
                 self.export_from_menu("ketchup-view", Self::export_current_model_viewer_to);
             }

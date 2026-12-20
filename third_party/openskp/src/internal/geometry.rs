@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 
 use super::bytes::{parse_flat, parse_varint, read_f64, read_i32, read_u32, u32_at};
 use super::{
-    hex_upper, text, GeometryBuilder, RawArcFrame, RawDefinition, RawFace, RawInstance, Result,
-    Tag, TlvNode,
+    guid_from_windows_bytes, hex_upper, text, GeometryBuilder, RawArcFrame, RawDefinition, RawFace,
+    RawInstance, Result, Tag, TlvNode,
 };
 use crate::model::{
     stringify_attr_dict, CoEdge, ConstructionLine, ConstructionPoint, EntityId, ParsedAttrDict,
-    ParsedAttrDictionaries, ParsedAttribute,
+    ParsedAttrDictionaries, ParsedAttribute, SectionPlane,
 };
 
 /// Depth-first search for the first node tagged `t`.
@@ -153,8 +153,9 @@ fn is_prop_container_tag(t: &Tag) -> bool {
 // span whose OWN tag says the real type (AD38 string, A938 Float / AF38
 // Length double, A738 int32, B438/B538 a 3xf64 point/vector, AE38 a nested
 // array, AA38 a one-byte boolean - what a SketchUp 2024 file stores for
-// `set_attribute(..., true)`). An A438 with no children or an unrecognized
-// value tag is Null - a real, present key, not a missing key.
+// `set_attribute(..., true)` - and AC38 a time, u32 Unix seconds). An A438
+// with no children or an unrecognized value tag is Null - a real, present
+// key, not a missing key.
 fn decode_a438_value(p: &[u8], a: usize, z: usize, depth: usize) -> ParsedAttribute {
     if depth > super::bytes::MAX_TLV_DEPTH {
         return ParsedAttribute::Null;
@@ -180,6 +181,9 @@ fn decode_a438_value(p: &[u8], a: usize, z: usize, depth: usize) -> ParsedAttrib
     if tag == "A738" && n == 4 {
         return ParsedAttribute::Integer(i64::from(read_i32(p, sa).unwrap_or(0)));
     }
+    if tag == "AC38" && n == 4 {
+        return ParsedAttribute::Time(i64::from(read_u32(p, sa).unwrap_or(0)));
+    }
     if tag == "B438" && n == 24 {
         return ParsedAttribute::Point3d([f(sa), f(sa + 8), f(sa + 16)]);
     }
@@ -201,15 +205,14 @@ fn extract_entries(p: &[u8], a: usize, z: usize, entries: &mut ParsedAttrDict, d
     if depth > super::bytes::MAX_TLV_DEPTH {
         return;
     }
-    let mut key = String::new();
+    let mut key: Option<String> = None;
     for (tag, sa, sz) in parse_flat_spans(p, a, z) {
         if tag == "B636" {
-            key = text(&p[sa..sz]);
-        } else if tag == "A438" && !key.is_empty() {
-            entries.insert(
-                std::mem::take(&mut key),
-                decode_a438_value(p, sa, sz, depth + 1),
-            );
+            key = Some(text(&p[sa..sz]));
+        } else if tag == "A438" {
+            if let Some(k) = key.take() {
+                entries.insert(k, decode_a438_value(p, sa, sz, depth + 1));
+            }
         } else if is_prop_container_tag(&tag) {
             extract_entries(p, sa, sz, entries, depth + 1);
         }
@@ -363,6 +366,7 @@ pub fn collect_geometry(es: &[TlvNode], b: &mut GeometryBuilder) -> Result<()> {
                         f.material_id = Some(varint_all(&x.payload)? as EntityId);
                     } else if x.tag == "DC05" {
                         (f.uv_transform, f.uv_transform_back) = uv(&x.payload);
+                        extract_attribute_dictionaries(&x.payload, &mut f.attribute_dicts);
                     } else if x.tag == "D307" && !x.payload.is_empty() {
                         // D307 = display flags, same record edges read (base
                         // 0x06, +0x01 hidden).
@@ -381,16 +385,30 @@ pub fn collect_geometry(es: &[TlvNode], b: &mut GeometryBuilder) -> Result<()> {
             {
                 f.back_material_id = Some(varint_all(&x.payload)? as EntityId);
             }
-            b.faces.insert(id, f);
+            b.add_face(id, f);
         } else if tag == "6419" {
             let mut i = RawInstance {
                 offset: e.offset,
                 id: entity_id(e)?,
                 ..Default::default()
             };
+            if let Some(dc05) =
+                find_node(&e.children, "D007").and_then(|d| find_node(&d.children, "DC05"))
+            {
+                if !dc05.payload.is_empty() {
+                    let mut idb = dc05.payload.as_slice();
+                    if idb.len() >= 6 && idb[0] == 0xde && idb[1] == 5 {
+                        let z = u32_at(idb, 2) as usize;
+                        if z <= idb.len() - 6 {
+                            idb = &idb[6..6 + z];
+                        }
+                    }
+                    i.persistent_id = hex_upper(idb);
+                }
+            }
             if let Some(g) = find_node(&e.children, "6819") {
                 if g.payload.len() == 16 {
-                    i.ref_guid = hex_upper(&g.payload);
+                    i.ref_guid = guid_from_windows_bytes(&g.payload)?;
                 }
             }
             if let Some(r) = find_node(&e.children, "6719") {
@@ -472,6 +490,35 @@ pub fn collect_geometry(es: &[TlvNode], b: &mut GeometryBuilder) -> Result<()> {
                     });
                 }
             }
+        } else if tag == "5C44" {
+            // VFF CSectionPlane (pool 9313): 5D44 plane (4xf64), 5E44 name and
+            // 5F44 symbol (UTF-8), D007 drawing-element base (D307 hidden
+            // flag, D207 layer id) and its DC05 > DE05 entity id.
+            let mut sp = SectionPlane::default();
+            if let Some(p) = find_node(&e.children, "5D44") {
+                if p.payload.len() == 32 {
+                    for (i, v) in sp.plane.iter_mut().enumerate() {
+                        *v = read_f64(&p.payload, i * 8)?;
+                    }
+                }
+            }
+            if let Some(n) = find_node(&e.children, "5E44") {
+                sp.name = String::from_utf8_lossy(&n.payload).into_owned();
+            }
+            if let Some(n) = find_node(&e.children, "5F44") {
+                sp.label = String::from_utf8_lossy(&n.payload).into_owned();
+            }
+            let (layer, hidden) = guide_drawbase(e)?;
+            sp.layer = layer;
+            sp.hidden = hidden;
+            sp.id = entity_id(e)?;
+            b.section_planes.push(sp);
+        } else if tag == "9413" {
+            // The active section plane of these entities: the var-int entity
+            // id of one 5C44 plane (the VFF writer's T_ACTIVE_SECTION).
+            if !e.payload.is_empty() && e.payload.len() <= 8 {
+                b.active_section_plane_id = Some(varint_all(&e.payload)? as EntityId);
+            }
         } else if !e.children.is_empty() {
             collect_geometry(&e.children, b)?;
         }
@@ -480,10 +527,24 @@ pub fn collect_geometry(es: &[TlvNode], b: &mut GeometryBuilder) -> Result<()> {
 }
 
 /// Layer ids -> names and visibility from every 993A layer-manager list.
+#[cfg(test)]
 pub fn collect_layers(
     ns: &[TlvNode],
     out: &mut BTreeMap<EntityId, String>,
     hidden: &mut BTreeMap<String, bool>,
+) -> Result<()> {
+    let mut unused = BTreeMap::new();
+    collect_layers_with_styles(ns, out, hidden, &mut unused, None)
+}
+
+/// Layer ids -> names, visibility, line-style persistent ids, and the optional
+/// `8F3C > C832 > CC32` folder map from every 993A layer-manager list.
+pub fn collect_layers_with_styles(
+    ns: &[TlvNode],
+    out: &mut BTreeMap<EntityId, String>,
+    hidden: &mut BTreeMap<String, bool>,
+    style_ids: &mut BTreeMap<String, EntityId>,
+    mut folder_to_name: Option<&mut BTreeMap<String, String>>,
 ) -> Result<()> {
     for e in ns {
         if e.tag == "993A" {
@@ -491,8 +552,30 @@ pub fn collect_layers(
                 let d = find_node(&c.children, "DC05");
                 let n = find_node(&c.children, "8D3C");
                 if let (Some(d), Some(n)) = (d, n) {
+                    let name = text(&n.payload);
                     if !d.payload.is_empty() {
-                        out.insert(dc_id(&d.payload)?, text(&n.payload));
+                        out.insert(dc_id(&d.payload)?, name.clone());
+                        if let Some(s) = find_node(&c.children, "913C") {
+                            if !s.payload.is_empty() {
+                                let sid = dc_id(&s.payload)?;
+                                if sid != 0 {
+                                    style_ids.insert(name.clone(), sid);
+                                }
+                            }
+                        }
+                    }
+                    if let Some(folders) = folder_to_name.as_deref_mut() {
+                        if let Some(m) = find_node(&c.children, "8F3C") {
+                            for (t, v) in parse_flat(&m.payload) {
+                                if t == "C832" {
+                                    for (it, iv) in parse_flat(v) {
+                                        if it == "CC32" {
+                                            folders.insert(text(iv), name.clone());
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 // 8E3C: a single byte, 1 = hidden / 0 = visible - the VFF
@@ -507,7 +590,47 @@ pub fn collect_layers(
                 }
             }
         }
-        collect_layers(&e.children, out, hidden)?;
+        collect_layers_with_styles(
+            &e.children,
+            out,
+            hidden,
+            style_ids,
+            folder_to_name.as_deref_mut(),
+        )?;
+    }
+    Ok(())
+}
+
+fn collect_line_styles_buf(p: &[u8], out: &mut BTreeMap<EntityId, String>) -> Result<()> {
+    for (tag, body) in parse_flat(p) {
+        if tag == "7640" {
+            let mut id: EntityId = 0;
+            let mut name = String::new();
+            for (ctag, cbody) in parse_flat(body) {
+                if ctag == "DC05" && !cbody.is_empty() {
+                    id = dc_id(cbody)?;
+                } else if ctag == "7740" {
+                    name = text(cbody);
+                }
+            }
+            if id != 0 && !name.is_empty() {
+                out.insert(id, name);
+            }
+        } else if !body.is_empty() {
+            collect_line_styles_buf(body, out)?;
+        }
+    }
+    Ok(())
+}
+
+/// Line style persistent ids -> names (`0802 -> ... -> 7640 -> DC05 / 7740`).
+pub fn collect_line_styles(ns: &[TlvNode], out: &mut BTreeMap<EntityId, String>) -> Result<()> {
+    for e in ns {
+        if e.tag == "0802" && !e.payload.is_empty() {
+            collect_line_styles_buf(&e.payload, out)?;
+        } else {
+            collect_line_styles(&e.children, out)?;
+        }
     }
     Ok(())
 }
@@ -553,7 +676,7 @@ pub fn collect_definitions(
             let mut d = RawDefinition::default();
             for c in &e.children {
                 if c.tag == "7D15" && c.payload.len() == 16 {
-                    d.guid = hex_upper(&c.payload);
+                    d.guid = guid_from_windows_bytes(&c.payload)?;
                 } else if c.tag == "7E15" {
                     d.name = text(&c.payload);
                 } else if c.tag == "8315" && !c.payload.is_empty() {
@@ -564,7 +687,9 @@ pub fn collect_definitions(
                     d.is_group = kind == 1;
                 } else if c.tag == "581B" {
                     for (t, v) in parse_flat(&c.payload) {
-                        if t == "5D1B" && !v.is_empty() {
+                        if t == "5A1B" && v.len() == 4 {
+                            d.no_scale_mask = u32::from_le_bytes([v[0], v[1], v[2], v[3]]);
+                        } else if t == "5D1B" && !v.is_empty() {
                             d.always_faces_camera = varint_all(v)? == 1;
                         } else if t == "5E1B" && !v.is_empty() {
                             d.shadows_face_sun = varint_all(v)? == 1;
@@ -573,6 +698,8 @@ pub fn collect_definitions(
                 }
             }
             collect_geometry(&e.children, &mut d.builder)?;
+            // Only the definition's own entity base, never dictionaries on child instances/faces.
+            collect_model_attribute_dictionaries(e, &mut d.parsed_dictionaries);
             if let Some(id) = entity_id(e)? {
                 out.insert(id, d);
             }

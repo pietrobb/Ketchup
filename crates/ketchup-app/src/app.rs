@@ -139,6 +139,7 @@ pub(crate) mod sheet_preview;
 #[cfg(test)]
 mod sheet_preview_tests;
 mod shell;
+mod skp_export;
 pub(crate) mod skp_import;
 pub(crate) mod spaces_ui;
 #[cfg(test)]

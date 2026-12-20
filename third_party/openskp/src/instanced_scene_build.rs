@@ -4,75 +4,43 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use crate::curves::{chain_loose_edges, round6, solve_run_arc, INCHES_TO_M};
+use crate::curves::{prepare_def_curves, round6, solve_run_arc_indexed, INCHES_TO_M};
 use crate::errors::SkpParseError;
 use crate::face_groups::{
-    build_local_face_groups, default_color, find_material, material_color, FaceColorKey,
-    FaceGroupContext, GroupKey, TextureRegistry,
+    build_local_face_groups, default_color, find_material, material_color, material_transparency,
+    unpainted_style_colors, FaceColorKey, FaceGroupContext, GroupKey, TextureRegistry,
 };
 use crate::instanced_scene::{
     InstancedCurveResource, InstancedMeshResource, InstancedNode, InstancedScene, LocalCurve,
     LocalPrimitive, SceneBounds, IDENTITY_GLTF,
 };
 use crate::internal::{
-    emit_log, emit_progress, fold_scale, multiply_matrices, GeometryBuilder, RawParsed,
+    build_pages, emit_log, emit_progress, fold_scale, multiply_matrices, GeometryBuilder,
+    RawMaterial, RawParsed,
 };
-use crate::model::{EntityId, Vec3};
+use crate::model::{format_double, EntityId, Vec3};
 use crate::observability::{LogLevel, ParseOptions, ParseStage, PROGRESS_INTERVAL};
-use crate::scene::GltfMaterial;
+use crate::scene::{CurveArc, GltfMaterial};
 use crate::scene_build::{
-    build_error, curve_fallback_layer, definition_name, instance_layer, is_generic_definition_name,
-    max_depth_exceeded, max_instances_exceeded, name_override, recursive_definition, run_layer,
-    scene_dictionaries, IDENTITY, MAX_COMPONENT_DEPTH, MAX_EXPANDED_INSTANCES,
+    build_error, definition_name, instance_layer, is_generic_definition_name, max_depth_exceeded,
+    max_instances_exceeded, name_override, recursive_definition, scene_dictionaries,
+    summarize_face_layers, FaceLayerSummary, IDENTITY, MAX_COMPONENT_DEPTH, MAX_EXPANDED_INSTANCES,
 };
 
 const INCHES_TO_MM: f64 = 25.4;
 
-/// Metres from its origin past which a definition's geometry is written from its own centre.
-const FAR_FROM_ORIGIN_M: f64 = 100.0;
-
-/// A SketchUp point (inches, Z-up) in glTF axes (metres, Y-up).
-fn gltf_point(v: &Vec3) -> [f64; 3] {
-    [v[0] * INCHES_TO_M, v[2] * INCHES_TO_M, -v[1] * INCHES_TO_M]
-}
-
-/// Where a definition's geometry is written from, in its glTF frame (Ketchup change, see
-/// PATCH.md): the centre of its vertices' box in whole metres when that lies farther than
-/// [`FAR_FROM_ORIGIN_M`] from the definition's origin, the origin otherwise. Positions are
-/// `f32`: a box 254 mm wide 3 000 km away came as 250 mm, and at a UTM northing (~5.4e6 m) a
-/// position moves in steps of 0.5 m. Taken off in `f64` before the cast, the offset goes into
-/// the node's matrix and its children's, which stay `f64`.
-fn local_origin(builder: &GeometryBuilder) -> [f64; 3] {
-    let mut lo = [f64::INFINITY; 3];
-    let mut hi = [f64::NEG_INFINITY; 3];
-    for point in builder.vertices.values().map(gltf_point) {
-        if point.iter().all(|c| c.is_finite()) {
-            for k in 0..3 {
-                lo[k] = lo[k].min(point[k]);
-                hi[k] = hi[k].max(point[k]);
-            }
-        }
-    }
-    let centre = [0, 1, 2].map(|k| lo[k] / 2.0 + hi[k] / 2.0);
-    if !centre.iter().all(|c| c.is_finite()) || centre.iter().all(|c| c.abs() <= FAR_FROM_ORIGIN_M)
-    {
-        return [0.0; 3];
-    }
-    centre.map(f64::round)
-}
-
-/// `m * T(offset)`: `m` placing a frame moved by `offset` within it.
-fn place_moved_frame(m: &mut [f64; 16], offset: [f64; 3]) {
-    for row in 0..3 {
-        m[12 + row] += m[row] * offset[0] + m[4 + row] * offset[1] + m[8 + row] * offset[2];
-    }
-}
-
-/// `T(-offset) * m`: `m` relative to its parent's frame moved by `offset`.
-fn from_moved_frame(m: &mut [f64; 16], offset: [f64; 3]) {
-    for axis in 0..3 {
-        m[12 + axis] -= offset[axis];
-    }
+/// `points` relative to `origin`, rounded like all loose-edge points.
+fn relative_to(points: &[Vec3], origin: [f64; 3]) -> Vec<Vec3> {
+    points
+        .iter()
+        .map(|p| {
+            [
+                round6(p[0] - origin[0]),
+                round6(p[1] - origin[1]),
+                round6(p[2] - origin[2]),
+            ]
+        })
+        .collect()
 }
 
 /// One instance's 13-value SketchUp matrix (inches, Z-up) as a 16-value
@@ -131,71 +99,228 @@ fn mul4(a: &[f64; 16], b: &[f64; 16]) -> [f64; 16] {
     out
 }
 
-fn resource_key(defid: Option<EntityId>, color: &FaceColorKey) -> String {
-    format!(
-        "{}|{},{},{},{}",
+#[derive(Default)]
+struct ByteContentKeyer<'a> {
+    by_ptr: HashMap<(usize, usize), usize>,
+    buckets: HashMap<u64, Vec<usize>>,
+    seen: Vec<&'a [u8]>,
+}
+
+impl<'a> ByteContentKeyer<'a> {
+    fn key_for(&mut self, data: &'a [u8]) -> usize {
+        let ptr_key = (data.as_ptr() as usize, data.len());
+        if let Some(&hit) = self.by_ptr.get(&ptr_key) {
+            return hit;
+        }
+        let mut hash = 14_695_981_039_346_656_037u64;
+        for &b in data {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(1_099_511_628_211);
+        }
+        if let Some(bucket) = self.buckets.get(&hash) {
+            for &cand in bucket {
+                if self.seen[cand] == data {
+                    self.by_ptr.insert(ptr_key, cand);
+                    return cand;
+                }
+            }
+        }
+        let id = self.seen.len();
+        self.seen.push(data);
+        self.buckets.entry(hash).or_default().push(id);
+        self.by_ptr.insert(ptr_key, id);
+        id
+    }
+}
+
+fn f64_bits(v: f64) -> u64 {
+    if v == 0.0 {
+        0
+    } else {
+        v.to_bits()
+    }
+}
+
+fn resource_key<'a>(
+    defid: Option<EntityId>,
+    front: &FaceColorKey,
+    back: &FaceColorKey,
+    inherited_material: Option<&'a RawMaterial>,
+    byte_keyer: &mut ByteContentKeyer<'a>,
+) -> String {
+    let mut key = format!(
+        "{}|{},{},{}",
         defid
             .map(|d| d.to_string())
             .unwrap_or_else(|| "ROOT".into()),
-        color[0],
-        color[1],
-        color[2],
-        color[3]
-    )
+        front[0],
+        front[1],
+        front[2]
+    );
+    if back != front {
+        let [r, g, b] = *back;
+        key.push_str(&format!("/{r},{g},{b}"));
+    }
+    if let Some(m) = inherited_material {
+        key.push('|');
+        key.push_str(&m.name);
+        let alpha = material_transparency(Some(m));
+        if alpha != 1.0 {
+            key.push('|');
+            key.push_str(&format_double(alpha));
+        }
+        if m.colorized {
+            key.push_str(&format!(":colorized:{}", m.colorize_type));
+        }
+        if let Some(tex) = m.texture.as_ref() {
+            let data_part = match tex.data.as_deref() {
+                Some(d) if !d.is_empty() => byte_keyer.key_for(d).to_string(),
+                _ => "-".to_owned(),
+            };
+            let tile_w = if tex.x_scale > 1e-9 { tex.x_scale } else { 1.0 };
+            let tile_h = if tex.y_scale > 1e-9 { tex.y_scale } else { 1.0 };
+            key.push_str(&format!(
+                ":tex:{data_part}:{}x{}",
+                f64_bits(tile_w),
+                f64_bits(tile_h)
+            ));
+            if let Some(ac) = tex.avg_color {
+                key.push_str(&format!(":{},{},{}", ac[0], ac[1], ac[2]));
+            } else {
+                key.push_str(":-");
+            }
+        }
+    }
+    key
 }
 
 type LocalBox = Option<([f64; 3], [f64; 3])>;
 
+type LocalCurveTemplate = (Vec<Vec3>, bool, Option<String>, Option<CurveArc>);
+
 struct Instancer<'a> {
     p: &'a RawParsed,
     o: &'a ParseOptions,
+    style_colors: Option<(FaceColorKey, FaceColorKey)>,
     textures: TextureRegistry,
+    byte_keyer: ByteContentKeyer<'a>,
     gltf_materials: Vec<GltfMaterial>,
     /// Materials deduped globally, by the same key that groups faces.
     material_index_by_key: BTreeMap<GroupKey, usize>,
     mesh_resources: Vec<InstancedMeshResource>,
     resource_index_by_key: HashMap<String, usize>,
+    resource_origin_by_id: HashMap<String, [f64; 3]>,
     curve_resources: Vec<InstancedCurveResource>,
-    curve_resource_id_by_key: HashMap<String, String>,
+    curve_resource_id_by_key: HashMap<String, Option<String>>,
+    prepared_local_curves: HashMap<Option<EntityId>, Vec<LocalCurveTemplate>>,
+    face_layers: HashMap<Option<EntityId>, FaceLayerSummary>,
     instance_counter: u64,
     active: BTreeSet<EntityId>,
 }
 
 impl<'a> Instancer<'a> {
+    fn face_layer_summary(
+        &mut self,
+        defid: Option<EntityId>,
+        b: &GeometryBuilder,
+    ) -> &FaceLayerSummary {
+        let p = self.p;
+        self.face_layers
+            .entry(defid)
+            .or_insert_with(|| summarize_face_layers(p, b))
+    }
     fn material_index(&mut self, key: &GroupKey) -> usize {
-        if let Some(&found) = self.material_index_by_key.get(key) {
+        let mut mat_key = key.clone();
+        mat_key.unpainted_back = false;
+        if let Some(&found) = self.material_index_by_key.get(&mat_key) {
             return found;
         }
         let idx = self.gltf_materials.len();
-        let mut gm = GltfMaterial::default();
-        gm.pbr_metallic_roughness.base_color_factor =
-            crate::face_groups::base_color_factor(key.color);
-        gm.pbr_metallic_roughness.base_color_texture = key.texture_index;
-        gm.double_sided = key.double_sided;
+        let mut gm = GltfMaterial {
+            name: mat_key.material_name.clone(),
+            ..GltfMaterial::default()
+        };
+        gm.pbr_metallic_roughness.base_color_factor = [
+            f64::from(mat_key.color[0]) / 255.0,
+            f64::from(mat_key.color[1]) / 255.0,
+            f64::from(mat_key.color[2]) / 255.0,
+            mat_key.transparency(),
+        ];
+        gm.pbr_metallic_roughness.base_color_texture = mat_key.texture_index;
+        gm.double_sided = mat_key.double_sided;
+        gm.colorized = mat_key.colorized && mat_key.texture_index.is_some();
+        gm.colorize_type = if gm.colorized {
+            mat_key.colorize_type
+        } else {
+            0
+        };
+        gm.texture_avg_color = if gm.colorized { mat_key.avg_rgb } else { None };
         self.gltf_materials.push(gm);
-        self.material_index_by_key.insert(*key, idx);
+        self.material_index_by_key.insert(mat_key, idx);
         idx
     }
 
     /// The local-space mesh resource for a definition in one rendering
-    /// context, built once per (definition, effective fallback color): the
-    /// only inputs that change what the face grouping produces. `None` when
-    /// the definition has no faces. Positions are relative to `origin`, the definition's
-    /// [`local_origin`].
+    /// context, built once per (definition, effective fallback color,
+    /// inherited material name): the only inputs that change what the face
+    /// grouping produces. `None` when the definition has no faces.
     fn mesh_resource_for_builder(
         &mut self,
         builder: &GeometryBuilder,
         defname: &str,
         defid: Option<EntityId>,
-        inherited: Option<FaceColorKey>,
-        origin: [f64; 3],
+        inherited_material: Option<&'a RawMaterial>,
+        layer: &str,
     ) -> Result<Option<String>, SkpParseError> {
         if builder.faces.is_empty() {
             return Ok(None);
         }
+        let mut use_face_tag_colors = false;
+        let (fallback, fallback_back, key) = match material_color(inherited_material) {
+            Some(c) => (
+                c,
+                c,
+                resource_key(defid, &c, &c, inherited_material, &mut self.byte_keyer),
+            ),
+            None => match self.style_colors {
+                Some((front, back)) => (
+                    front,
+                    back,
+                    resource_key(
+                        defid,
+                        &front,
+                        &back,
+                        inherited_material,
+                        &mut self.byte_keyer,
+                    ),
+                ),
+                None => {
+                    let summary = self.face_layer_summary(defid, builder).clone();
+                    let color_layer = summary.uniform_layer.as_deref().unwrap_or(layer);
+                    let use_white_fallback = self.o.unpainted_faces == "white";
+                    use_face_tag_colors = inherited_material.is_none() && !use_white_fallback;
+                    let c = if use_white_fallback {
+                        [255, 255, 255]
+                    } else {
+                        default_color(self.p, color_layer)
+                    };
+                    let key = if inherited_material.is_none()
+                        && !use_white_fallback
+                        && !summary.has_untagged_face
+                        && summary.uniform_layer.is_none()
+                    {
+                        match defid {
+                            Some(id) => format!("{id}|tags"),
+                            None => "ROOT|tags".to_owned(),
+                        }
+                    } else {
+                        resource_key(defid, &c, &c, inherited_material, &mut self.byte_keyer)
+                    };
+                    (c, c, key)
+                }
+            },
+        };
         let p = self.p;
-        let fallback = inherited.unwrap_or_else(default_color);
-        let key = resource_key(defid, &fallback);
         if let Some(&hit) = self.resource_index_by_key.get(&key) {
             return Ok(Some(self.mesh_resources[hit].id.clone()));
         }
@@ -206,9 +331,34 @@ impl<'a> Instancer<'a> {
             let mut ctx = FaceGroupContext {
                 texture_index_for: &mut texture_index_for,
                 fallback_color: fallback,
+                fallback_back_color: Some(fallback_back),
+                fallback_material: inherited_material,
+                use_face_tag_colors,
+                include_hidden: self.o.include_hidden,
+                face_side_mode: self.o.face_side_mode,
             };
             build_local_face_groups(p, builder, &mut ctx).map_err(build_error)?
         };
+
+        let mut r_min = [f64::INFINITY; 3];
+        let mut r_max = [f64::NEG_INFINITY; 3];
+        for (_, g) in &groups {
+            if g.tris.is_empty() {
+                continue;
+            }
+            for v in &g.verts {
+                let l = [v[0] * INCHES_TO_M, v[2] * INCHES_TO_M, -v[1] * INCHES_TO_M];
+                for k in 0..3 {
+                    if l[k] < r_min[k] {
+                        r_min[k] = l[k];
+                    }
+                    if l[k] > r_max[k] {
+                        r_max[k] = l[k];
+                    }
+                }
+            }
+        }
+        let resource_origin = crate::scene::compute_mesh_origin_from_bounds(r_min, r_max);
 
         let mut primitives = Vec::new();
         for (group_key, g) in &groups {
@@ -220,15 +370,17 @@ impl<'a> Instancer<'a> {
                 positions: vec![0.0; count * 3],
                 normals: vec![0.0; count * 3],
                 uvs: vec![0.0; count * 2],
+                back_triangles: g.back_triangles.clone(),
+                unpainted_back: group_key.unpainted_back,
                 ..Default::default()
             };
             for i in 0..count {
-                // Local space: only the inches -> metres scale and the Z-up ->
-                // Y-up axis swap; the node carries the placement and `origin`.
-                let v = gltf_point(&g.verts[i]);
-                for k in 0..3 {
-                    prim.positions[i * 3 + k] = (v[k] - origin[k]) as f32;
-                }
+                // Local space: inches -> metres, Z-up -> Y-up, and the
+                // definition's per-mesh origin shift when far from local origin.
+                let v = g.verts[i];
+                prim.positions[i * 3] = (v[0] * INCHES_TO_M - resource_origin[0]) as f32;
+                prim.positions[i * 3 + 1] = (v[2] * INCHES_TO_M - resource_origin[1]) as f32;
+                prim.positions[i * 3 + 2] = (-v[1] * INCHES_TO_M - resource_origin[2]) as f32;
                 prim.uvs[i * 2] = g.uvs[i][0];
                 prim.uvs[i * 2 + 1] = g.uvs[i][1];
 
@@ -264,86 +416,110 @@ impl<'a> Instancer<'a> {
             definition_name: defname.to_owned(),
             variant_key: key.clone(),
             primitives,
+            origin: resource_origin,
         });
         self.resource_index_by_key.insert(key, index);
+        self.resource_origin_by_id
+            .insert(id.clone(), resource_origin);
         Ok(Some(id))
     }
 
     /// The local-space loose-edge resource for a definition in one inherited
     /// layer context (Python port's `curve_resource_for`), built once per
-    /// (definition, layer). `None` when the definition has no loose edges. Points are relative
-    /// to `origin`, as the definition's mesh.
+    /// (definition, layer). `None` when the definition has no loose edges.
+    /// `mesh_origin` is the origin of the definition's mesh resource; it depends
+    /// only on the definition, so it isn't part of the cache key.
     fn curve_resource_for(
         &mut self,
         builder: &GeometryBuilder,
         defname: &str,
         defid: Option<EntityId>,
         layer: &str,
-        origin: [f64; 3],
+        mesh_origin: [f64; 3],
     ) -> Option<String> {
-        let runs = chain_loose_edges(builder);
-        if runs.is_empty() {
+        if !self.o.include_curve_sets {
             return None;
         }
+        let uniform = self
+            .face_layer_summary(defid, builder)
+            .uniform_layer
+            .clone();
+        let effective_layer = if layer == "Layer0" {
+            uniform.as_deref().unwrap_or(layer)
+        } else {
+            layer
+        };
         let key = format!(
-            "{}|{layer}",
+            "{}|{effective_layer}",
             defid
                 .map(|d| d.to_string())
                 .unwrap_or_else(|| "ROOT".into())
         );
         if let Some(hit) = self.curve_resource_id_by_key.get(&key) {
-            return Some(hit.clone());
+            return hit.clone();
         }
         let p = self.p;
-        // The definition's own faces' layer takes priority over the
-        // inherited one, as in the baked path.
-        let effective_layer = curve_fallback_layer(p, builder, layer);
-        let mut curves = Vec::new();
-        for run in runs {
-            let mut pts = Vec::with_capacity(run.vertex_ids.len());
-            for vk in &run.vertex_ids {
-                let Some(&v) = builder.vertices.get(vk) else {
-                    break;
-                };
-                pts.push([
-                    round6(v[0] * INCHES_TO_M),
-                    round6(v[2] * INCHES_TO_M),
-                    round6(-v[1] * INCHES_TO_M),
-                ]);
-            }
-            if pts.len() != run.vertex_ids.len() || pts.len() < 2 {
-                continue;
-            }
-            let layer = run_layer(p, builder, &run.edge_ids, &effective_layer);
-            let mut arc = solve_run_arc(builder, &run.edge_ids, None, &pts, run.closed);
-            if origin != [0.0; 3] {
-                let points = pts
-                    .iter_mut()
-                    .chain(arc.iter_mut().flat_map(|arc| &mut arc.points));
-                for point in points {
-                    for k in 0..3 {
-                        point[k] = round6(point[k] - origin[k]);
+        let include_hidden = self.o.include_hidden;
+        let shifted = crate::scene::is_non_zero_origin(mesh_origin);
+        let templates = self.prepared_local_curves.entry(defid).or_insert_with(|| {
+            let prepared = prepare_def_curves(p, builder, include_hidden);
+            prepared
+                .runs
+                .into_iter()
+                .map(|run| {
+                    let mut pts: Vec<Vec3> = run
+                        .local_verts
+                        .iter()
+                        .map(|&v| {
+                            [
+                                round6(v[0] * INCHES_TO_M),
+                                round6(v[2] * INCHES_TO_M),
+                                round6(-v[1] * INCHES_TO_M),
+                            ]
+                        })
+                        .collect();
+                    let mut arc = solve_run_arc_indexed(
+                        builder,
+                        &run.edge_ids,
+                        None,
+                        &pts,
+                        run.closed,
+                        Some(&prepared.curve_edge_counts),
+                    );
+                    if shifted {
+                        pts = relative_to(&pts, mesh_origin);
+                        if let Some(arc) = &mut arc {
+                            arc.points = relative_to(&arc.points, mesh_origin);
+                        }
                     }
-                }
-            }
-            curves.push(LocalCurve {
-                points_m: pts,
-                closed: run.closed,
-                layer,
-                arc,
-            });
-        }
-        if curves.is_empty() {
+                    (pts, run.closed, run.explicit_layer, arc)
+                })
+                .collect()
+        });
+        if templates.is_empty() {
+            self.curve_resource_id_by_key.insert(key, None);
             return None;
         }
+        let curves: Vec<LocalCurve> = templates
+            .iter()
+            .map(|(pts, closed, explicit_layer, arc)| LocalCurve {
+                points_m: pts.clone(),
+                closed: *closed,
+                layer: explicit_layer
+                    .clone()
+                    .unwrap_or_else(|| effective_layer.to_owned()),
+                arc: arc.clone(),
+            })
+            .collect();
         let id = format!("curve_{}", self.curve_resources.len());
         self.curve_resources.push(InstancedCurveResource {
             id: id.clone(),
             definition_id: defid,
             definition_name: defname.to_owned(),
             curves,
+            origin: mesh_origin,
         });
-        self.curve_resource_id_by_key.insert(key, id.clone());
+        self.curve_resource_id_by_key.insert(key, Some(id.clone()));
         Some(id)
     }
 
@@ -355,14 +531,14 @@ impl<'a> Instancer<'a> {
         builder: &'a GeometryBuilder,
         current_matrix: &[f64],
         parent_layer: &str,
-        inherited: Option<FaceColorKey>,
+        inherited_material: Option<&'a RawMaterial>,
     ) -> Result<Vec<InstancedNode>, SkpParseError> {
         let p = self.p;
         let mut nodes = Vec::new();
         for i in &builder.instances {
             let new_matrix = multiply_matrices(current_matrix, &i.matrix);
             let l_name = instance_layer(p, self.o, i, parent_layer);
-            let inst_color = material_color(find_material(p, i.material_id)).or(inherited);
+            let inst_material = find_material(p, i.material_id).or(inherited_material);
 
             let def_name = definition_name(p, i);
             let def_name_is_real = !def_name.is_empty() && !is_generic_definition_name(&def_name);
@@ -382,7 +558,6 @@ impl<'a> Instancer<'a> {
                 name_is_generated,
                 guid: i.ref_guid.clone(),
                 layer: l_name.clone(),
-                hidden: i.hidden,
                 matrix: to_gltf_matrix(&i.matrix),
                 position_mm: [
                     if new_matrix.len() > 9 {
@@ -403,6 +578,7 @@ impl<'a> Instancer<'a> {
                 ],
                 properties: i.properties.clone(),
                 attribute_dictionaries: scene_dictionaries(i),
+                hidden: Some(i.hidden),
                 ..Default::default()
             };
 
@@ -418,25 +594,56 @@ impl<'a> Instancer<'a> {
                 }
                 if let Some(d) = p.definitions.get(&r) {
                     self.active.insert(r);
-                    let origin = local_origin(&d.builder);
                     node.definition_name = d.name.clone();
+                    node.children = self.walk(&d.builder, &new_matrix, &l_name, inst_material)?;
+                    if l_name == "Layer0" && node.children.is_empty() {
+                        let summary = self.face_layer_summary(Some(r), &d.builder);
+                        if let Some(uniform) = &summary.uniform_layer {
+                            node.layer = uniform.clone();
+                        }
+                    }
+                    // After the children (post-order), as in the Python
+                    // reference, so mesh_resources, gltf_materials and
+                    // curve_resources register in identical order across ports.
                     node.mesh_resource_id = self.mesh_resource_for_builder(
                         &d.builder,
                         &d.name,
                         Some(r),
-                        inst_color,
-                        origin,
+                        inst_material,
+                        &l_name,
                     )?;
-                    node.children = self.walk(&d.builder, &new_matrix, &l_name, inst_color)?;
-                    // After the children, as in the Python reference, so curve
-                    // resource ids number the same there and here.
-                    node.curve_resource_id =
-                        self.curve_resource_for(&d.builder, &d.name, Some(r), &l_name, origin);
-                    place_moved_frame(&mut node.matrix, origin);
-                    for child in &mut node.children {
-                        from_moved_frame(&mut child.matrix, origin);
-                    }
+                    node.mesh_origin = node
+                        .mesh_resource_id
+                        .as_deref()
+                        .and_then(|rid| self.resource_origin_by_id.get(rid).copied())
+                        .unwrap_or([0.0; 3]);
+                    node.curve_resource_id = self.curve_resource_for(
+                        &d.builder,
+                        &d.name,
+                        Some(r),
+                        &l_name,
+                        node.mesh_origin,
+                    );
                     self.active.remove(&r);
+                }
+            }
+
+            if crate::scene::is_non_zero_origin(node.mesh_origin) {
+                // The resource's positions are relative to mesh_origin, so the
+                // node translates by it before its own placement transform.
+                // Children inherit node.matrix, so undo that shift on each
+                // direct child first so nested components stay in place
+                // (openskp#903).
+                node.matrix = mul4(&node.matrix, &translation4(node.mesh_origin));
+                if !node.children.is_empty() {
+                    let undo = translation4([
+                        -node.mesh_origin[0],
+                        -node.mesh_origin[1],
+                        -node.mesh_origin[2],
+                    ]);
+                    for child in &mut node.children {
+                        child.matrix = mul4(&undo, &child.matrix);
+                    }
                 }
             }
 
@@ -460,7 +667,9 @@ pub fn build_instanced_scene_raw(
     mut p: RawParsed,
     o: &ParseOptions,
 ) -> Result<InstancedScene, SkpParseError> {
+    let style_colors = unpainted_style_colors(&p, &o.unpainted_faces)?;
     let layer_hidden = std::mem::take(&mut p.layer_hidden);
+    let pages = build_pages(&p.pages, &p.layer_id_to_name);
     emit_log(
         o,
         LogLevel::Information,
@@ -469,17 +678,22 @@ pub fn build_instanced_scene_raw(
             p.definitions.len()
         ),
     );
-    crate::scene_build::validate_hierarchy(&p)?;
+    crate::scene_build::validate_hierarchy(&p, true)?;
     let mut inst = Instancer {
         p: &p,
         o,
-        textures: TextureRegistry::default(),
+        style_colors,
+        textures: TextureRegistry::from_options(o),
+        byte_keyer: ByteContentKeyer::default(),
         gltf_materials: Vec::new(),
         material_index_by_key: BTreeMap::new(),
         mesh_resources: Vec::new(),
         resource_index_by_key: HashMap::new(),
+        resource_origin_by_id: HashMap::new(),
         curve_resources: Vec::new(),
         curve_resource_id_by_key: HashMap::new(),
+        prepared_local_curves: HashMap::new(),
+        face_layers: HashMap::new(),
         instance_counter: 0,
         active: BTreeSet::new(),
     };
@@ -487,24 +701,44 @@ pub fn build_instanced_scene_raw(
 
     // Loose geometry drawn straight into the model becomes the root node's
     // own mesh (and curve) resource.
-    let root_origin = local_origin(&p.root.builder);
     let root_mesh_resource_id =
-        inst.mesh_resource_for_builder(&p.root.builder, "ROOT_MODEL", None, None, root_origin)?;
-    let root_curve_resource_id =
-        inst.curve_resource_for(&p.root.builder, "ROOT_MODEL", None, "Layer0", root_origin);
-    let mut root_matrix = IDENTITY_GLTF;
-    place_moved_frame(&mut root_matrix, root_origin);
-    for child in &mut root_children {
-        from_moved_frame(&mut child.matrix, root_origin);
-    }
+        inst.mesh_resource_for_builder(&p.root.builder, "ROOT_MODEL", None, None, "Layer0")?;
+    let root_mesh_origin = root_mesh_resource_id
+        .as_deref()
+        .and_then(|rid| inst.resource_origin_by_id.get(rid).copied())
+        .unwrap_or([0.0; 3]);
+    let root_curve_resource_id = inst.curve_resource_for(
+        &p.root.builder,
+        "ROOT_MODEL",
+        None,
+        "Layer0",
+        root_mesh_origin,
+    );
+    let root_matrix = if crate::scene::is_non_zero_origin(root_mesh_origin) {
+        if !root_children.is_empty() {
+            let undo = translation4([
+                -root_mesh_origin[0],
+                -root_mesh_origin[1],
+                -root_mesh_origin[2],
+            ]);
+            for child in &mut root_children {
+                child.matrix = mul4(&undo, &child.matrix);
+            }
+        }
+        translation4(root_mesh_origin)
+    } else {
+        IDENTITY_GLTF
+    };
 
     let scene_hierarchy = InstancedNode {
         name: "ROOT".into(),
         definition_name: "ROOT_MODEL".into(),
         layer: "Layer0".into(),
         matrix: root_matrix,
+        hidden: Some(false),
         mesh_resource_id: root_mesh_resource_id,
         curve_resource_id: root_curve_resource_id,
+        mesh_origin: root_mesh_origin,
         children: root_children,
         ..Default::default()
     };
@@ -517,6 +751,16 @@ pub fn build_instanced_scene_raw(
         instance_counter,
         ..
     } = inst;
+
+    let mut scene_textures = textures.textures;
+    let mut gltf_materials = gltf_materials;
+    crate::glb_textures::bake_scene_textures(
+        &mut scene_textures,
+        &mut gltf_materials,
+        o.log.as_ref(),
+        o.image_codec.as_ref(),
+        None,
+    );
 
     let bounds = scene_bounds(&scene_hierarchy, &mesh_resources);
 
@@ -534,10 +778,22 @@ pub fn build_instanced_scene_raw(
         scene_hierarchy,
         mesh_resources,
         gltf_materials,
-        textures: textures.textures,
+        textures: scene_textures,
         layer_hidden,
         curve_resources,
+        unread_root_entities: p.unread_root_entities,
+        pages,
     })
+}
+
+/// Returns a 16-element column-major translation matrix.
+fn translation4(t: [f64; 3]) -> [f64; 16] {
+    [
+        1.0, 0.0, 0.0, 0.0, //
+        0.0, 1.0, 0.0, 0.0, //
+        0.0, 0.0, 1.0, 0.0, //
+        t[0], t[1], t[2], 1.0,
+    ]
 }
 
 /// Bounds of the scene AS PLACED: each resource's local box corners through
