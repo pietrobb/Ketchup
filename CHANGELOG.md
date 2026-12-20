@@ -5,6 +5,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+- **File > Export > SKP (SketchUp 2017)** and **SKP (SketchUp 2025)** write a native SketchUp model, without SketchUp installed, through the vendored OpenSKP writer (now 1.11.0). Equal parts share one component and each placement keeps its own position, rotation (mirrors too), hidden state and colour, with Ketchup's origin at SketchUp's origin. Coplanar triangles become one face, so no triangulation diagonals show. Each placement is named with its size and position in millimetres (`Komín [13600×400×400] @ 13346.4, 4426.5, -712`), which SketchUp Free shows in Entity Info, and carries them as attributes; desktop SketchUp's Component Attributes lists LenX/LenY/LenZ and Length/Width/Thickness in millimetres. The 2017 file opens in millimetres; the 2025 file opens in inches (OpenSKP's 2021+ writer keeps that setting). The MCP export takes `skp` and `skp_2025`.
 - The web Ketchup Viewer distribution ZIP contains the static site, a sample kitchen, and instructions for hosting, sharing links, and embedding a model. It is not among the desktop downloads for 0.6.5.
 
 ## 0.6.5 — 2026-12-19

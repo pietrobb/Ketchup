@@ -2,27 +2,32 @@
 //! readers and `walk_model`).
 
 use std::collections::hash_map::Entry;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::reader::R;
 use super::{
     anchored_text_connection, find_v20_filler_marker, legacy_connection_paths,
-    legacy_instance_has_guid, LegacyDimension, LegacyKind, LegacyObject, LegacySlotEntry,
-    LegacyValue, FIRST_DIB_OBJECT, FIRST_NAMED_INSTANCE, FIRST_V4, MAX_V20_FILLER_PAD,
+    legacy_instance_has_guid, LegacyDimConnection, LegacyDimension, LegacyFaceAnchor, LegacyKind,
+    LegacyObject, LegacyPathEntry, LegacyPathResult, LegacySlotEntry, LegacyText, LegacyValue,
+    FIRST_DIB_OBJECT, FIRST_NAMED_INSTANCE, FIRST_SINGLE_PREAMBLE_LINE_STYLE, FIRST_V4,
+    MAX_V20_FILLER_PAD,
 };
-use crate::internal::{read_f64, read_u16, read_u32, Error, Result};
-use crate::model::constrained_offset_vector;
+use crate::internal::{guid_from_windows_bytes, read_f64, read_u16, read_u32, Error, Result};
+use crate::model::{constrained_offset_vector, TextEntity};
 
 /// A decoded value (always present for an object read in full).
 pub(crate) type Value = Rc<LegacyValue>;
+
+/// Maximum nesting depth for MFC archive objects and attribute arrays (#557).
+pub(crate) const MAX_LEGACY_DEPTH: usize = 64;
 
 // True when the bytes at p are an MFC class-ref to class `slot`. Mirrors both
 // encodings Archive::object() decodes: the short 16-bit form (0x8000|slot)
 // and, for slots past 0x7fff, the big-tag escape (0x7fff followed by a u32 of
 // 0x80000000|slot).
 pub(crate) fn is_class_ref(d: &[u8], p: usize, slot: u64) -> bool {
-    if slot <= 0x7fff {
+    if slot < 0x7fff {
         return p + 2 <= d.len()
             && u64::from(u16::from_le_bytes([d[p], d[p + 1]])) == (0x8000 | slot);
     }
@@ -32,16 +37,6 @@ pub(crate) fn is_class_ref(d: &[u8], p: usize, slot: u64) -> bool {
             == (0x8000_0000u32 | slot as u32)
 }
 
-fn hex_guid(g: &[u8]) -> String {
-    const H: &[u8; 16] = b"0123456789ABCDEF";
-    let mut s = String::with_capacity(g.len() * 2);
-    for &x in g {
-        s.push(H[(x >> 4) as usize] as char);
-        s.push(H[(x & 15) as usize] as char);
-    }
-    s
-}
-
 pub(crate) struct Archive<'a> {
     pub r: R<'a>,
     pub ver: i32,
@@ -49,8 +44,13 @@ pub(crate) struct Archive<'a> {
     pub next: u64,
     pub base: u64,
     current_loop: u64,
+    current_obj: Option<u64>,
     pub slots: HashMap<u64, LegacySlotEntry>,
+    pub pids: HashMap<u64, u64>,
     pub class_slot: HashMap<String, u64>,
+    first_class_slot: HashMap<String, u64>,
+    seen_line_style: bool,
+    layer_slots: HashSet<u64>,
 
     // Burned store-map indices (see the CEdgeUse branch of read()): the
     // writer maps an annotation's connection points into the store map
@@ -65,11 +65,17 @@ pub(crate) struct Archive<'a> {
     cum_delta: u64,
     annot_watermark: Option<u64>,
     burn_stack: Vec<i32>, // per-entity-list burned-item credits
+    // Set when the root list stopped at a record it couldn't read, and how
+    // many of its declared entities that left out (see
+    // SkpModel::unread_root_entities).
+    root_stopped_early: bool,
+    pub unread_root_entities: usize,
     // per-entity-list instances an annotation's path wrote in full (see
     // connection_paths) that the list has not listed yet, in order
     inline_stack: Vec<Vec<u64>>,
     cline_tail: Option<usize>,
     depth: usize,
+    pub walk_start: usize,
 }
 
 impl<'a> Archive<'a> {
@@ -81,15 +87,23 @@ impl<'a> Archive<'a> {
             next: 0,
             base: 0,
             current_loop: 0,
+            current_obj: None,
             slots: HashMap::new(),
+            pids: HashMap::new(),
             class_slot: HashMap::new(),
+            first_class_slot: HashMap::new(),
+            seen_line_style: false,
+            layer_slots: HashSet::new(),
             burns: Vec::new(),
             cum_delta: 0,
             annot_watermark: None,
             burn_stack: Vec::new(),
+            root_stopped_early: false,
+            unread_root_entities: 0,
             inline_stack: Vec::new(),
             cline_tail: None,
             depth: 0,
+            walk_start: 0,
         }
     }
 
@@ -101,16 +115,6 @@ impl<'a> Archive<'a> {
     }
 
     pub fn object(&mut self, expect: Option<&str>) -> Result<LegacyObject> {
-        // Measured on Windows with a hostile chain of nested class refs: an optimized build
-        // reaches 256 within a 1 MiB stack (the Windows main thread) but not 512. Debug builds
-        // use far bigger frames and overflow even 2 MiB before reaching 256, so the limit only
-        // keeps release builds safe on default stacks.
-        const MAX_OBJECT_DEPTH: usize = 256;
-        if self.depth >= MAX_OBJECT_DEPTH {
-            return Err(Error::runtime(
-                "legacy archive object nesting exceeds maximum depth",
-            ));
-        }
         let tag = self.r.u16()?;
         if tag == 0 {
             return Ok(LegacyObject::null());
@@ -136,7 +140,9 @@ impl<'a> Archive<'a> {
                 schema: i32::from(schema),
                 v: None,
             });
-            self.class_slot.insert(name.to_string(), cs);
+            let key = name.to_string();
+            self.class_slot.insert(key.clone(), cs);
+            self.first_class_slot.entry(key).or_insert(cs);
             return self.new_obj(name);
         }
         if tag & 0x8000 != 0 {
@@ -169,7 +175,7 @@ impl<'a> Archive<'a> {
     // Maps a FILE store-map index to the walker's numbering through the burn
     // bands. Returns the walker slot, or None when the reference points INTO a
     // band (a phantom, never-serialized connection point).
-    fn translate_ref(&self, slot: u64) -> Option<u64> {
+    pub(crate) fn translate_ref(&self, slot: u64) -> Option<u64> {
         let mut offset = 0;
         for &(start, width) in &self.burns {
             if slot < start {
@@ -243,7 +249,7 @@ impl<'a> Archive<'a> {
     // With `allow_inline`, an object MFC wrote in full here (the first
     // reference to it) is read and registered, and its slot returned; without
     // it, that is an error.
-    fn entity_ref(&mut self, allow_inline: bool) -> Result<Option<u64>> {
+    fn entity_ref_full(&mut self, allow_inline: bool) -> Result<Option<LegacyPathEntry>> {
         let start = self.r.p;
         let tag = self.r.u16()?;
         if tag == 0 {
@@ -252,16 +258,29 @@ impl<'a> Archive<'a> {
         if tag == 0x7fff {
             let big = self.r.u32()?;
             if big & 0x8000_0000 == 0 {
-                return Ok(Some(u64::from(big)));
+                return Ok(Some(LegacyPathEntry {
+                    slot: u64::from(big),
+                    walker: false,
+                }));
             }
         } else if tag != 0xffff && tag & 0x8000 == 0 {
-            return Ok(Some(u64::from(tag)));
+            return Ok(Some(LegacyPathEntry {
+                slot: u64::from(tag),
+                walker: false,
+            }));
         }
         if !allow_inline {
             return Err(Error::runtime("entity ref is a new object"));
         }
         self.r.p = start;
-        Ok(Some(self.object(None)?.slot))
+        Ok(Some(LegacyPathEntry {
+            slot: self.object(None)?.slot,
+            walker: true,
+        }))
+    }
+
+    fn entity_ref(&mut self, allow_inline: bool) -> Result<Option<u64>> {
+        Ok(self.entity_ref_full(allow_inline)?.map(|e| e.slot))
     }
 
     // The instance paths that follow each connection ref (see
@@ -270,7 +289,7 @@ impl<'a> Archive<'a> {
     // in, so its first one is an entity of the list the annotation is in; one
     // written here in full is noted for that list (see entity_list). Returns
     // false when the connection carries any instance path.
-    fn connection_paths(&mut self) -> Result<bool> {
+    fn connection_paths_full(&mut self) -> Result<LegacyPathResult> {
         let d = self.r.d;
         let pos = self.r.p;
         let res = legacy_connection_paths(d, pos, |at| {
@@ -286,7 +305,7 @@ impl<'a> Archive<'a> {
                 }
             }
         }
-        Ok(res.extra.is_none() && res.first.is_empty() && res.second.is_empty())
+        Ok(res)
     }
 
     // The walker slot of the back-reference at the cursor, without moving it;
@@ -412,9 +431,15 @@ impl<'a> Archive<'a> {
         let attrs = self.object(Some("CAttributeContainer"))?;
         if self.pid {
             let mask = self.r.u8()?;
+            let mut pid = 0u64;
             for i in 0..8 {
                 if mask & (1 << i) != 0 {
-                    self.r.u8()?;
+                    pid |= u64::from(self.r.u8()?) << (8 * i);
+                }
+            }
+            if pid != 0 {
+                if let Some(cur) = self.current_obj {
+                    self.pids.entry(cur).or_insert(pid);
                 }
             }
         }
@@ -431,13 +456,31 @@ impl<'a> Archive<'a> {
     }
 
     // `preamble` for the entity types that carry NO attribute-container
-    // pointer in a SketchUp 3 file: vertex, loop, edge-use, material, layer.
-    // (Edge, face, definition, instance and thumbnail still open with one.)
+    // pointer in a SketchUp 3 file: vertex, loop, edge-use, curve, arc-curve,
+    // font, material, layer. (Edge, face, definition, instance and thumbnail
+    // still open with one.)
     fn early_preamble(&mut self) -> Result<Option<u64>> {
         if self.ver < FIRST_V4 {
             return Ok(None);
         }
         self.preamble()
+    }
+
+    // SketchUp 3's CCurve and CArcCurve open with two CEdge pointers (first and
+    // last edge of the curve). When the curve is reached from its first edge,
+    // the last edge is serialized inline here before its loop or entity list
+    // back-references it.
+    fn read_curve_v3_edges(&mut self) -> Result<()> {
+        for _ in 0..2 {
+            let q = self.object(Some("CEdge"))?;
+            if !q.name.is_empty() && &*q.name != "CEdge" {
+                return Err(Error::runtime(format!(
+                    "curve edge pointer resolved to {}",
+                    q.name
+                )));
+            }
+        }
+        Ok(())
     }
 
     fn draw(&mut self, v: &mut LegacyValue) -> Result<()> {
@@ -456,6 +499,8 @@ impl<'a> Archive<'a> {
         if !v3 {
             v.mat = i32::from(b[0]) | i32::from(b[1]) << 8;
             v.hidden = i32::from(b[2]);
+            v.casts_shadows = i32::from(b[3]);
+            v.receives_shadows = i32::from(b[4]);
             v.soft = i32::from(b[5]);
             v.smooth = i32::from(b[6]);
         }
@@ -466,7 +511,7 @@ impl<'a> Archive<'a> {
         // 0x7fff, so both object forms are unambiguous.
         let lay_cs = self.class_slot.get("CLayer").copied();
         let tag = read_u16(self.r.d, self.r.p)?;
-        if lay_cs.is_some_and(|cs| u64::from(tag) == (0x8000 | cs)) {
+        if lay_cs.is_some_and(|cs| is_class_ref(self.r.d, self.r.p, cs)) {
             self.object(Some("CLayer"))?;
             v.layer = 0; // by-object layer: keep the default id
         } else if tag == 0x7fff {
@@ -475,7 +520,16 @@ impl<'a> Archive<'a> {
             if big & 0x8000_0000 != 0 {
                 return Err(Error::runtime("drawbase layer: unexpected class"));
             }
-            v.layer = 0; // by-object layer (back-ref)
+            let big64 = u64::from(big);
+            let slot = if !self.burns.is_empty() && big64 >= self.burns[0].0 {
+                self.translate_ref(big64)
+            } else {
+                Some(big64)
+            };
+            v.layer = match slot {
+                Some(s) if self.layer_slots.contains(&s) => s as i32,
+                _ => 0,
+            };
         } else {
             v.layer = i32::from(self.r.u16()?);
         }
@@ -504,7 +558,104 @@ impl<'a> Archive<'a> {
                 return true;
             }
         }
-        unmatched_class_ref && tag & 0x8000 != 0 && tag != 0xffff
+        if unmatched_class_ref {
+            if tag & 0x8000 != 0 && tag != 0xffff {
+                return true;
+            }
+            if tag == 0x7fff && at + 6 <= d.len() {
+                let big = u32::from_le_bytes([d[at + 2], d[at + 3], d[at + 4], d[at + 5]]);
+                return big & 0x8000_0000 != 0;
+            }
+        }
+        false
+    }
+
+    // A tag may point at a line style right after its 21-byte tail: nothing
+    // (u16 0) for a plain tag, the style written in full on first use (a new
+    // CCustomLineStyle class record, or a class-ref once the class is known),
+    // or a back-ref to the style object a previous tag already wrote. Only
+    // these forms are consumed; everything else is left for the callers below.
+    //
+    // The slot-base probe (single- and no-material files) numbers from 1<<20,
+    // so the file's own class-refs and back-refs cannot be looked up there: a
+    // class-ref is matched through its distance from the CLayer class-ref (the
+    // same in both numberings), and once a style has been read, any other
+    // plain object ref at this position is the style's back-ref.
+    fn read_clayer_line_style(&mut self) -> Result<String> {
+        const CLS: &[u8] = b"CCustomLineStyle";
+        let d = self.r.d;
+        if self.r.p + 2 > d.len() {
+            return Ok(String::new());
+        }
+        let tag = u16::from_le_bytes([d[self.r.p], d[self.r.p + 1]]);
+        let probing = self.base >= (1 << 20);
+        let matches_cls_slot = |ar: &Archive, ref_slot: i64| -> bool {
+            let Some(&cs_cur) = ar.class_slot.get("CCustomLineStyle") else {
+                return false;
+            };
+            let mut cs = cs_cur as i64;
+            if probing {
+                if let (Some(&cs0), Some(&lay), Some(&lay0)) = (
+                    ar.first_class_slot.get("CCustomLineStyle"),
+                    ar.class_slot.get("CLayer"),
+                    ar.first_class_slot.get("CLayer"),
+                ) {
+                    if cs_cur == cs0 {
+                        cs += lay as i64 - lay0 as i64;
+                    }
+                }
+            }
+            cs == ref_slot
+        };
+        let matches_obj_slot = |ar: &Archive, obj_slot: u64| -> bool {
+            if probing {
+                return ar.seen_line_style;
+            }
+            let slot = if !ar.burns.is_empty() && obj_slot >= ar.burns[0].0 {
+                ar.translate_ref(obj_slot)
+            } else {
+                Some(obj_slot)
+            };
+            let Some(s) = slot else {
+                return false;
+            };
+            let Some(ent) = ar.slots.get(&s) else {
+                return false;
+            };
+            !ent.cls && &*ent.name == "CCustomLineStyle"
+        };
+        if tag == 0xffff {
+            let at = self.r.p + 4;
+            if at + 2 + CLS.len() > d.len()
+                || usize::from(u16::from_le_bytes([d[at], d[at + 1]])) != CLS.len()
+                || &d[at + 2..at + 2 + CLS.len()] != CLS
+            {
+                return Ok(String::new());
+            }
+        } else if tag == 0 {
+            return Ok(String::new());
+        } else if tag == 0x7fff {
+            if self.r.p + 6 > d.len() {
+                return Ok(String::new());
+            }
+            let p = self.r.p + 2;
+            let big = u32::from_le_bytes([d[p], d[p + 1], d[p + 2], d[p + 3]]);
+            if big & 0x8000_0000 != 0 {
+                if !matches_cls_slot(self, i64::from(big & 0x7fff_ffff)) {
+                    return Ok(String::new());
+                }
+            } else if !matches_obj_slot(self, u64::from(big)) {
+                return Ok(String::new());
+            }
+        } else if tag & 0x8000 != 0 {
+            if !matches_cls_slot(self, i64::from(tag & 0x7fff)) {
+                return Ok(String::new());
+            }
+        } else if !matches_obj_slot(self, u64::from(tag)) {
+            return Ok(String::new());
+        }
+        let q = self.object(Some("CCustomLineStyle"))?;
+        Ok(q.v.map(|v| v.name.clone()).unwrap_or_default())
     }
 
     // Colour CLayer ends in a 21-byte tail. Some v18 zero-material files
@@ -553,6 +704,11 @@ impl<'a> Archive<'a> {
         if &*ea.name != "CLayer" || &*eb.name != "CLayer" {
             return;
         }
+        // <anchor u16><def_count u32><definition> is already the usual layout: a
+        // def_count whose low u16 matches a CLayer slot is not a parent back-ref.
+        if p + 6 < d.len() && definition_starts_at(self, p + 6) {
+            return;
+        }
         self.r.p += 2;
     }
 
@@ -588,16 +744,26 @@ impl<'a> Archive<'a> {
     }
 
     fn new_obj(&mut self, n: Rc<str>) -> Result<LegacyObject> {
+        if self.depth >= MAX_LEGACY_DEPTH {
+            return Err(Error::depth_limit(
+                "legacy archive object nesting exceeds maximum depth (64)",
+            ));
+        }
         let slot = self.alloc(LegacySlotEntry {
             cls: false,
             name: n.clone(),
             schema: 0,
             v: None,
         });
+        let mut boxed = Box::new(LegacyValue::default());
+        let prev_obj = self.current_obj;
+        self.current_obj = Some(slot);
         self.depth += 1;
-        let read_res = self.read(&n, slot);
+        let read_res = self.read(&n, slot, &mut boxed);
         self.depth -= 1;
-        let v = Rc::new(read_res?);
+        self.current_obj = prev_obj;
+        read_res?;
+        let v: Rc<LegacyValue> = Rc::from(boxed);
         self.slots.entry(slot).or_default().v = Some(v.clone());
         if &*n == "CDimensionLinear" || &*n == "CText" {
             self.annot_watermark = Some(self.next);
@@ -609,8 +775,19 @@ impl<'a> Archive<'a> {
         })
     }
 
-    fn read(&mut self, n: &str, this: u64) -> Result<LegacyValue> {
-        let mut v = LegacyValue::default();
+    pub(crate) fn resolve_entity_pid(&self, file_slot: u64) -> Option<u64> {
+        let mut s = file_slot;
+        if !self.burns.is_empty() && s >= self.burns[0].0 {
+            s = self.translate_ref(s)?;
+        }
+        let ent = self.slots.get(&s)?;
+        if ent.cls {
+            return None;
+        }
+        self.pids.get(&s).copied().filter(|&p| p != 0)
+    }
+
+    fn read(&mut self, n: &str, this: u64, v: &mut LegacyValue) -> Result<()> {
         match n {
             "CVertex" => {
                 self.early_preamble()?;
@@ -620,24 +797,50 @@ impl<'a> Archive<'a> {
             "CEdge" => {
                 self.preamble()?;
                 v.k = LegacyKind::Edge;
-                self.draw(&mut v)?;
-                v.v1 = self.object(Some("CVertex"))?.slot;
-                v.v2 = self.object(Some("CVertex"))?.slot;
+                self.draw(v)?;
+                let q1 = self.object(Some("CVertex"))?;
+                if &*q1.name != "CVertex" {
+                    return Err(Error::runtime(format!(
+                        "edge vertex pointer resolved to {}",
+                        q1.name
+                    )));
+                }
+                let q2 = self.object(Some("CVertex"))?;
+                if &*q2.name != "CVertex" {
+                    return Err(Error::runtime(format!(
+                        "edge vertex pointer resolved to {}",
+                        q2.name
+                    )));
+                }
+                v.v1 = q1.slot;
+                v.v2 = q2.slot;
                 let curve = self.object(None)?;
                 if !curve.name.is_empty() {
+                    if &*curve.name != "CCurve" && &*curve.name != "CArcCurve" {
+                        return Err(Error::runtime(format!(
+                            "edge curve pointer resolved to {}",
+                            curve.name
+                        )));
+                    }
                     v.curve = Some(curve.slot);
                     v.curve_value = curve.v;
                 }
             }
             "CCurve" => {
-                self.preamble()?;
+                self.early_preamble()?;
                 v.k = LegacyKind::Curve;
+                if self.ver < FIRST_V4 {
+                    self.read_curve_v3_edges()?;
+                }
                 self.r.u8()?;
                 self.r.u32()?;
             }
             "CArcCurve" => {
-                self.preamble()?;
+                self.early_preamble()?;
                 v.k = LegacyKind::ArcCurve;
+                if self.ver < FIRST_V4 {
+                    self.read_curve_v3_edges()?;
+                }
                 self.r.skip(5)?;
                 // center[3], normal[3], x_axis[3], start_angle, end_angle, y_axis[3]
                 v.arc.center = self.r.vec3()?;
@@ -647,42 +850,7 @@ impl<'a> Archive<'a> {
                 v.arc.end_angle = self.r.f64()?;
                 v.arc.y_axis = self.r.vec3()?;
             }
-            "CEdgeUse" => {
-                self.early_preamble()?;
-                v.k = LegacyKind::EdgeUse;
-                v.edge = self.object(Some("CEdge"))?.slot;
-                v.sense = self.r.u8()? != 0;
-                // parent-loop back-ref: the alignment oracle. Read as a RAW
-                // file index - after annotations the claimed index can sit
-                // AHEAD of the walker's numbering (burned MapObject indices,
-                // see register_burn()), which is a correction signal, not a
-                // mis-parse.
-                let p0 = self.r.p;
-                let tag = self.r.u16()?;
-                let parent = if tag == 0x7fff {
-                    let big = self.r.u32()?;
-                    if big & 0x8000_0000 != 0 {
-                        return Err(Error::runtime("edge-use parent is a new object"));
-                    }
-                    Some(u64::from(big))
-                } else if tag == 0xffff || tag & 0x8000 != 0 {
-                    return Err(Error::runtime("edge-use parent is a new object"));
-                } else if tag != 0 {
-                    Some(u64::from(tag))
-                } else {
-                    None
-                };
-                let expected = self.current_loop + self.cum_delta;
-                if parent != Some(expected) {
-                    let delta = parent.map_or(0, |p| p as i64 - expected as i64);
-                    if delta > 0 && delta <= 4096 && self.annot_watermark.is_some() {
-                        self.register_burn(delta as u64);
-                    } else {
-                        self.r.p = p0;
-                        return Err(Error::runtime("edge-use parent mismatch"));
-                    }
-                }
-            }
+            "CEdgeUse" => self.read_edge_use(v)?,
             "CLoop" => {
                 let old = self.current_loop;
                 self.current_loop = this;
@@ -697,115 +865,11 @@ impl<'a> Archive<'a> {
                 self.r.u16()?;
                 self.current_loop = old;
             }
-            "CFace" => {
-                let (attrs, lead_cls) = self.preamble_cls()?;
-                v.attrs = attrs;
-                v.k = LegacyKind::Face;
-                self.draw(&mut v)?;
-                if self.ver < FIRST_V4 && &*lead_cls == "CMaterial" {
-                    if let Some(a) = v.attrs {
-                        // SketchUp 3: the pointer that opens a face is its
-                        // FRONT MATERIAL (null for an unpainted face), not an
-                        // attribute container.
-                        v.mat = a as i32;
-                        v.attrs = None;
-                    }
-                }
-                v.plane = self.r.f64s(4)?;
-                let count = self.r.u32()?;
-                if count > 10000 {
-                    return Err(Error::runtime("implausible loop count"));
-                }
-                for _ in 0..count {
-                    if let Some(q) = self.object(Some("CLoop"))?.v {
-                        v.loops.push(q);
-                    }
-                }
-                v.back_mat = i32::from(self.r.u16()?);
-            }
-            "CAttributeContainer" => {
-                self.preamble()?;
-                v.k = LegacyKind::Attrs;
-                while self.r.p + 2 <= self.r.d.len() && read_u16(self.r.d, self.r.p)? != 0 {
-                    let q = self.object(Some("CAttributeNamed"))?;
-                    v.ents.push(q);
-                }
-                self.r.u16()?;
-            }
-            "CAttributeNamed" => {
-                self.preamble()?;
-                v.k = LegacyKind::Dict;
-                self.r.skip(4)?;
-                v.name = self.r.utf16()?;
-                loop {
-                    let key = self.r.utf16()?;
-                    if key.is_empty() {
-                        break;
-                    }
-                    let t = self.r.u8()?;
-                    let value = self.r.attr_value(t)?;
-                    v.entries.insert(key, value);
-                }
-                // Trailing u32 is a v7+ addition - a real SketchUp 6 file ends
-                // the record at the empty-key terminator with nothing after
-                // it (openskp#284's V6 signature; openskp#385). The class is
-                // always learned from the unwalked pre-model region, so its
-                // schema can't gate this - the file's version is the only
-                // signal available.
-                if self.ver >= 7 {
-                    self.r.u32()?;
-                }
-            }
-            "CLayer" => {
-                v.attrs = self.early_preamble()?;
-                v.k = LegacyKind::Layer;
-                v.name = self.r.utf16()?;
-                let mut mid = Vec::new();
-                while mid.len() < 8 && !self.r.marker() {
-                    mid.push(self.r.u8()?);
-                }
-                v.hidden = mid.first().map_or(0, |&b| i32::from(b));
-                self.r.utf16()?;
-                let flags = self.r.u16()?;
-                if flags & 0x00ff != 0 {
-                    // Colour-by-layer with a TEXTURED material: the layer
-                    // embeds the same texture block a CMaterial carries. Low
-                    // byte of the flag word set = textured.
-                    self.texture_block(&mut v)?;
-                    self.r.skip(4)?; // trailing u32
-                } else {
-                    let c = self.r.raw(4)?;
-                    v.r = i32::from(c[0]);
-                    v.g = i32::from(c[1]);
-                    v.b = i32::from(c[2]);
-                    self.r.utf16()?;
-                    // SketchUp 3's tail is 4 bytes shorter
-                    self.r.skip(if self.ver < FIRST_V4 { 17 } else { 21 })?;
-                    self.skip_clayer_colour_ext();
-                    self.skip_clayer_parent_ref(this);
-                }
-            }
-            "CMaterial" => {
-                self.early_preamble()?;
-                v.k = LegacyKind::Material;
-                v.name = self.r.utf16()?;
-                let flag = self.r.u16()?;
-                if flag == 0 {
-                    let c = self.r.raw(4)?;
-                    v.r = i32::from(c[0]);
-                    v.g = i32::from(c[1]);
-                    v.b = i32::from(c[2]);
-                    v.a = i32::from(c[3]);
-                    self.r.utf16()?;
-                    self.r.skip(8)?;
-                    v.opacity = self.r.f64()?;
-                    if self.r.u8()? == 0 {
-                        v.opacity = 0.0;
-                    }
-                } else {
-                    self.texture_block(&mut v)?;
-                }
-            }
+            "CFace" => self.read_face(v)?,
+            "CAttributeContainer" => self.read_attribute_container(v)?,
+            "CAttributeNamed" => self.read_attribute_named(v)?,
+            "CLayer" => self.read_layer(this, v)?,
+            "CMaterial" => self.read_material(v)?,
             "CDib" => {
                 v.k = LegacyKind::Dib;
                 self.r.u32()?;
@@ -815,59 +879,43 @@ impl<'a> Archive<'a> {
                 }
                 v.blob = self.r.raw(z as usize)?.to_vec();
             }
-            "CFaceTextureCoords" => {
-                self.preamble()?;
-                v.k = LegacyKind::Ftc;
-                self.r.u32()?;
-                let a = self.r.f64s(24)?;
-                v.uvf = a[0..9].to_vec();
-                v.uvb = a[12..21].to_vec();
-                for _ in 0..2 {
-                    let mut z = self.r.u32()?;
-                    while z > 0 {
-                        z -= 1;
-                        self.r.f64s(4)?;
-                    }
-                }
-                let fflags = self.r.u32()?;
-                let bflags = self.r.u32()?;
-                v.front_projected = fflags & 2 != 0;
-                v.back_projected = bflags & 2 != 0;
-            }
+            "CFaceTextureCoords" => self.read_ftc(v)?,
             "CCamera" => {
                 self.r.skip(137)?;
                 self.r.u16()?;
                 self.r.utf16()?;
-                self.r.skip(if self.ver >= 6 { 33 } else { 10 })?;
+                self.r.skip(if self.ver >= 6 { 33 } else { 8 })?;
             }
             "CThumbnail" => {
-                self.preamble()?;
                 if self.ver < FIRST_V4 {
-                    // SketchUp 3: a fixed 129-byte camera block, no name, no
-                    // image.
+                    // SketchUp 3: no entity preamble; a fixed 129-byte inline
+                    // camera block followed by the CDib thumbnail pointer.
                     self.r.skip(129)?;
                 } else {
+                    self.preamble()?;
                     self.object(Some("CCamera"))?;
-                    // SketchUp 4 and 5 end the thumbnail with its camera: no
-                    // trailing image pointer (not even a null one).
-                    if self.ver >= 6 {
-                        self.object(Some("CDib"))?;
-                    }
                 }
+                self.object(Some("CDib"))?;
             }
             "CImage" => {
                 // An Image entity - instance-shaped: a back-ref to the
                 // (already walked) CComponentDefinition holding the image's
-                // face and texture, a 3x4 placement, a constant 1.0, the
-                // source path string, and a 16-byte GUID.
+                // face and texture, a 3x4 placement, a constant 1.0, an
+                // optional source path string (SketchUp 5+), and a 16-byte
+                // GUID (SketchUp 2014+ / ver >= 14, matching
+                // CComponentInstance and CGroup; #853).
                 self.preamble()?;
                 v.k = LegacyKind::Image;
-                self.draw(&mut v)?;
+                self.draw(v)?;
                 v.def = self.object(None)?.slot;
                 v.xf = self.r.f64s(12)?;
                 self.r.f64()?; // constant 1.0
-                self.r.utf16()?; // source path
-                v.guid = hex_guid(self.r.raw(16)?);
+                if self.ver >= FIRST_NAMED_INSTANCE || self.r.marker() {
+                    self.r.utf16()?; // source path (SketchUp 5+)
+                }
+                if legacy_instance_has_guid(self.ver) {
+                    v.guid = guid_from_windows_bytes(self.r.raw(16)?)?;
+                }
             }
             "CRelationship" => {
                 // two object pointers binding an annotation to the entity it
@@ -878,66 +926,11 @@ impl<'a> Archive<'a> {
                 self.entity_ref(false)?;
                 self.entity_ref(false)?;
             }
-            "CConstructionLine" => {
-                self.preamble()?;
-                v.k = LegacyKind::ConstructionLine;
-                self.draw(&mut v)?;
-                // point(3) + direction(3) + two signed distance params along
-                // direction marking where the visible segment starts/ends. A
-                // parameter magnitude past HUGE_PARAM means unbounded in that
-                // direction (matches the real API returning nil).
-                let lp = self.r.f64s(8)?;
-                v.xyz = [lp[0], lp[1], lp[2]];
-                v.direction = [lp[3], lp[4], lp[5]];
-                const HUGE_PARAM: f64 = 1e20;
-                let (start_param, end_param) = (lp[6], lp[7]);
-                let at = |t: f64| -> [f64; 3] {
-                    [lp[0] + lp[3] * t, lp[1] + lp[4] * t, lp[2] + lp[5] * t]
-                };
-                if start_param.abs() < HUGE_PARAM {
-                    v.start = Some(at(start_param));
-                }
-                if end_param.abs() < HUGE_PARAM {
-                    v.end = Some(at(end_param));
-                }
-                // The trailing block varies by the WRITING BUILD, not cleanly
-                // by version: 7 bytes on the v17 calibration corpus, 4 on v16
-                // and on a real v18, 0 on another real v17. Self-calibrate on
-                // the first guide line of the file - the length that lands on
-                // a legitimate next tag (strict forms only) - and cache it for
-                // the rest of the file.
-                if self.cline_tail.is_none() {
-                    let dflt: usize = if self.ver == 17 { 7 } else { 4 };
-                    let mut order = vec![dflt];
-                    for c in [0usize, 4, 7] {
-                        if c != dflt {
-                            order.push(c);
-                        }
-                    }
-                    // Strong tags first (escape / known class / class
-                    // definition). The weak (null) pass is the last-in-list
-                    // case: a construction line that is the last entity in a
-                    // CComponentDefinition is followed by nrel=0, which looks
-                    // like a null tag at every candidate - prefer 4 there.
-                    let p = self.r.p;
-                    let k = order
-                        .iter()
-                        .copied()
-                        .find(|&c| self.strict_next_tag(p + c, false))
-                        .or_else(|| {
-                            [4usize, 0, 7]
-                                .into_iter()
-                                .find(|&c| self.strict_next_tag(p + c, true))
-                        });
-                    self.cline_tail = Some(k.unwrap_or(4));
-                }
-                let tail = self.cline_tail.unwrap_or(4);
-                self.r.skip(tail)?;
-            }
+            "CConstructionLine" => self.read_construction_line(v)?,
             "CConstructionPoint" => {
                 self.preamble()?;
                 v.k = LegacyKind::ConstructionPoint;
-                self.draw(&mut v)?;
+                self.draw(v)?;
                 v.xyz = self.r.vec3()?;
                 self.r.vec3()?; // reserved/unused (observed all-zero)
                 self.r.u8()?; // reserved/unused (observed 0)
@@ -945,7 +938,7 @@ impl<'a> Archive<'a> {
             "CSectionPlane" => {
                 self.preamble()?;
                 v.k = LegacyKind::SectionPlane;
-                self.draw(&mut v)?;
+                self.draw(v)?;
                 let first = read_f64(self.r.d, self.r.p)?;
                 if first.abs() > 1.0001 {
                     self.object(None)?;
@@ -957,164 +950,581 @@ impl<'a> Archive<'a> {
                 }
             }
             "CSkFont" => {
-                self.object(Some("CAttributeContainer"))?;
-                if self.pid {
-                    // the mask byte says how many pid bytes follow (SketchUp
-                    // 2017+ writes two or more here)
-                    let mask = self.r.u8()?;
-                    self.r.skip(mask.count_ones() as usize)?;
+                if self.ver >= FIRST_V4 {
+                    self.object(Some("CAttributeContainer"))?;
+                    if self.pid {
+                        // the mask byte says how many pid bytes follow (SketchUp
+                        // 2017+ writes two or more here)
+                        let mask = self.r.u8()?;
+                        self.r.skip(mask.count_ones() as usize)?;
+                    }
                 }
                 self.r.utf16()?;
-                self.r.skip(15)?;
+                self.r.skip(if self.ver < FIRST_V4 { 6 } else { 15 })?;
             }
-            "CDimensionLinear" => {
-                self.preamble()?;
-                v.k = LegacyKind::Dimension;
-                self.draw(&mut v)?;
-                v.text = self.r.utf16()?;
-                if self.ver >= 6 {
-                    self.object(Some("CSkFont"))?;
+            "CDimensionLinear" => self.read_dimension_linear(v)?,
+            "CText" => self.read_text(v)?,
+            "CCustomLineStyle" => {
+                // A tag's line style (SketchUp 2019 and 2020, "Dash", "Solid Basic",
+                // ...). Written inline where a tag first uses it, taking a store-map
+                // slot. SketchUp 2020 opens with one entity preamble; SketchUp 2019
+                // writes it twice, followed by name, dash pattern, and 3 doubles.
+                self.early_preamble()?;
+                if self.ver < FIRST_SINGLE_PREAMBLE_LINE_STYLE {
+                    self.early_preamble()?;
                 }
-                // The tail embeds two connection points into the geometry,
-                // each a normal MFC tag (2 bytes, or 6 once the big-tag escape
-                // kicks in) followed by its instance paths, so a fixed-size
-                // skip walks off the rails on large models. SketchUp 4 and 5
-                // write neither the font above nor the 5 bytes in front of the
-                // first connection block, nor the trailing u32 of the last.
-                let mut decoded = LegacyDimension::default();
-                if self.ver >= 6 {
-                    self.r.skip(5)?;
-                }
-                for second in [false, true] {
-                    // [u32 type][u32 4][point3d]: type 1 stores the point
-                    // inline.
-                    let block = self.r.raw(32)?;
-                    let mut point = (read_u32(block, 0)? == 1).then_some([
-                        read_f64(block, 8)?,
-                        read_f64(block, 16)?,
-                        read_f64(block, 24)?,
-                    ]);
-                    // The first reference to an anchored vertex can serialize
-                    // it in full. Keep forward references unresolved until the
-                    // complete archive is read (see fill).
-                    let mut r = self.entity_ref(true)?;
-                    if !self.connection_paths()? {
-                        // Do not expose definition-local vertex coordinates as
-                        // owner/world points until the nested instance path
-                        // can also be resolved.
-                        point = None;
-                        r = None;
-                    }
-                    if second {
-                        decoded.geometry.b = point;
-                        decoded.connect2 = r;
-                    } else {
-                        decoded.geometry.a = point;
-                        decoded.connect1 = r;
-                    }
-                }
-                let placement = self.r.raw(if self.ver >= 6 { 72 } else { 68 })?;
-                let f = |at| read_f64(placement, at);
-                let normal = [f(0)?, f(8)?, f(16)?];
-                let x = [f(24)?, f(32)?, f(40)?];
-                let axis = read_u32(placement, 48)?;
-                let g = &mut decoded.geometry;
-                g.normal = Some(normal);
-                g.plane_x = Some(x);
-                g.offset = f(52)?;
-                // X/Y-constrained dimensions use their plane frame,
-                // independent of the order of the measured endpoints.
-                // Preserve other modes without guessing.
-                g.offset_vector = constrained_offset_vector(axis, normal, x, g.offset);
-                v.dimension = Some(Box::new(decoded));
+                v.name = self.r.utf16()?;
+                v.label = self.r.utf16()?;
+                self.r.f64s(3)?;
+                self.seen_line_style = true;
             }
-            "CText" => {
-                self.preamble()?;
-                v.k = LegacyKind::Text;
-                self.draw(&mut v)?;
-                self.object(Some("CSkFont"))?;
-                if anchored_text_connection(self.r.d, self.r.p) {
-                    // An anchored connection block is followed, as a
-                    // dimension's is, by the anchored entity's ref and its
-                    // instance paths - and MFC writes a path instance IN FULL
-                    // there when nothing has pointed at it before (a label
-                    // anchored to a component instance serialized after it,
-                    // its class declaration included when it is the file's
-                    // first instance). Skipped as bytes, that instance never
-                    // gets its store-map slots and every later reference is
-                    // off by them; read it instead.
-                    self.r.skip(16 + 32)?;
-                    self.entity_ref(false)?;
-                    self.connection_paths()?;
-                }
-                let d = self.r.d;
-                let lim = d.len().min(self.r.p + 512);
-                let mut found = None;
-                let mut q = self.r.p;
-                while q + 14 <= lim {
-                    if d[q] == 1
-                        && d[q + 1] == 0
-                        && d[q + 2] == 0
-                        && d[q + 3] == 0
-                        && d[q + 6] <= 8
-                        && d[q + 7] == 0
-                        && d[q + 8] == 0
-                        && d[q + 9] == 0
-                        && d[q + 10] == 1
-                        && d[q + 11] == 255
-                        && d[q + 12] == 254
-                        && d[q + 13] == 255
-                    {
-                        found = Some(q + 11);
-                        break;
-                    }
-                    q += 1;
-                }
-                let Some(found) = found else {
-                    return Err(Error::runtime("text delimiter not found"));
-                };
-                self.r.skip(found - self.r.p)?;
-                v.text = self.r.utf16()?;
-                self.r.skip(5)?;
-                // Optional leader-attachment refs follow the fixed tail. Only
-                // the escaped 6-byte form is recognisable without risk: a
-                // 2-byte back-ref here would be indistinguishable from the
-                // next list item's tag.
-                while self.r.p + 2 <= d.len() && d[self.r.p] == 255 && d[self.r.p + 1] == 127 {
-                    if self.r.p + 6 > d.len() {
-                        break;
-                    }
-                    let val = read_u32(d, self.r.p + 2)?;
-                    if val & 0x8000_0000 != 0 {
-                        break; // new-object tag - the next entity
-                    }
-                    self.r.skip(6)?;
-                }
-            }
-            "CComponentDefinition" => self.read_definition(&mut v)?,
-            "CComponentInstance" | "CGroup" => {
-                v.attrs = self.preamble()?;
-                v.k = LegacyKind::Instance;
-                self.draw(&mut v)?;
-                v.def = self.object(Some("CComponentDefinition"))?.slot;
-                v.xf = self.r.f64s(13)?;
-                // SketchUp 3 and 4 instances carry no name string (5 is the
-                // first to write one); where it is optional, take it only if a
-                // string is there.
-                if self.ver >= FIRST_NAMED_INSTANCE || self.r.marker() {
-                    v.name = self.r.utf16()?;
-                }
-                if legacy_instance_has_guid(self.ver) {
-                    self.r.skip(16)?;
-                }
-            }
+            "CComponentDefinition" => self.read_definition(v)?,
+            "CComponentInstance" | "CGroup" => self.read_instance(n == "CGroup", v)?,
             _ => return Err(Error::runtime(format!("no legacy reader for {n}"))),
         }
-        Ok(v)
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn read_edge_use(&mut self, v: &mut LegacyValue) -> Result<()> {
+        self.early_preamble()?;
+        v.k = LegacyKind::EdgeUse;
+        v.edge = self.object(Some("CEdge"))?.slot;
+        v.sense = self.r.u8()? != 0;
+        // parent-loop back-ref: the alignment oracle. Read as a RAW
+        // file index - after annotations the claimed index can sit
+        // AHEAD of the walker's numbering (burned MapObject indices,
+        // see register_burn()), which is a correction signal, not a
+        // mis-parse.
+        let p0 = self.r.p;
+        let tag = self.r.u16()?;
+        let parent = if tag == 0x7fff {
+            let big = self.r.u32()?;
+            if big & 0x8000_0000 != 0 {
+                return Err(Error::runtime("edge-use parent is a new object"));
+            }
+            Some(u64::from(big))
+        } else if tag == 0xffff || tag & 0x8000 != 0 {
+            return Err(Error::runtime("edge-use parent is a new object"));
+        } else if tag != 0 {
+            Some(u64::from(tag))
+        } else {
+            None
+        };
+        let expected = self.current_loop + self.cum_delta;
+        if parent != Some(expected) {
+            let delta = parent.map_or(0, |p| p as i64 - expected as i64);
+            if delta > 0 && delta <= 4096 && self.annot_watermark.is_some() {
+                self.register_burn(delta as u64);
+            } else {
+                self.r.p = p0;
+                return Err(Error::runtime("edge-use parent mismatch"));
+            }
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn read_face(&mut self, v: &mut LegacyValue) -> Result<()> {
+        let (attrs, lead_cls) = self.preamble_cls()?;
+        v.attrs = attrs;
+        v.k = LegacyKind::Face;
+        self.draw(v)?;
+        if self.ver < FIRST_V4 && &*lead_cls == "CMaterial" {
+            if let Some(a) = v.attrs {
+                // SketchUp 3: the pointer that opens a face is its
+                // FRONT MATERIAL (null for an unpainted face), not an
+                // attribute container.
+                v.mat = a as i32;
+                v.attrs = None;
+            }
+        }
+        v.plane = self.r.f64s(4)?;
+        let count = self.r.u32()?;
+        if count > 10000 {
+            return Err(Error::runtime("implausible loop count"));
+        }
+        for _ in 0..count {
+            if let Some(q) = self.object(Some("CLoop"))?.v {
+                v.loops.push(q);
+            }
+        }
+        v.back_mat = i32::from(self.r.u16()?);
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn read_attribute_container(&mut self, v: &mut LegacyValue) -> Result<()> {
+        self.preamble()?;
+        v.k = LegacyKind::Attrs;
+        while self.r.p + 2 <= self.r.d.len() && read_u16(self.r.d, self.r.p)? != 0 {
+            let q = self.object(Some("CAttributeNamed"))?;
+            v.ents.push(q);
+        }
+        self.r.u16()?;
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn read_attribute_named(&mut self, v: &mut LegacyValue) -> Result<()> {
+        self.preamble()?;
+        v.k = LegacyKind::Dict;
+        self.r.skip(4)?;
+        v.name = self.r.utf16()?;
+        loop {
+            let key = self.r.utf16()?;
+            if key.is_empty() {
+                break;
+            }
+            let t = self.r.u8()?;
+            let (pval, tval) = self.r.attr_value_pair(t)?;
+            v.entries.insert(key.clone(), pval);
+            v.typed_entries.push((key, tval));
+        }
+        // Trailing u32 is a v7+ addition - a real SketchUp 6 file ends
+        // the record at the empty-key terminator with nothing after
+        // it (openskp#284's V6 signature; openskp#385). The class is
+        // always learned from the unwalked pre-model region, so its
+        // schema can't gate this - the file's version is the only
+        // signal available.
+        if self.ver >= 7 {
+            self.r.u32()?;
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn read_layer(&mut self, this: u64, v: &mut LegacyValue) -> Result<()> {
+        v.attrs = self.early_preamble()?;
+        v.k = LegacyKind::Layer;
+        v.name = self.r.utf16()?;
+        let mut mid = Vec::new();
+        while mid.len() < 8 && !self.r.marker() {
+            mid.push(self.r.u8()?);
+        }
+        v.hidden = mid.first().map_or(0, |&b| i32::from(b));
+        self.r.utf16()?;
+        let flags = self.r.u16()?;
+        if flags & 0x00ff != 0 {
+            // Colour-by-layer with a TEXTURED material: the layer
+            // embeds the same texture block a CMaterial carries. Low
+            // byte of the flag word set = textured.
+            self.texture_block(v)?;
+            self.r.skip(4)?; // trailing u32
+            v.line_style = self.read_clayer_line_style()?;
+            self.skip_clayer_parent_ref(this);
+        } else {
+            let c = self.r.raw(4)?;
+            v.r = i32::from(c[0]);
+            v.g = i32::from(c[1]);
+            v.b = i32::from(c[2]);
+            self.r.utf16()?;
+            // SketchUp 3's tail is 4 bytes shorter
+            self.r.skip(if self.ver < FIRST_V4 { 17 } else { 21 })?;
+            v.line_style = self.read_clayer_line_style()?;
+            self.skip_clayer_colour_ext();
+            self.skip_clayer_parent_ref(this);
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn read_material(&mut self, v: &mut LegacyValue) -> Result<()> {
+        v.attrs = self.early_preamble()?;
+        v.k = LegacyKind::Material;
+        v.name = self.r.utf16()?;
+        let flag = self.r.u16()?;
+        if flag == 0 {
+            let c = self.r.raw(4)?;
+            v.r = i32::from(c[0]);
+            v.g = i32::from(c[1]);
+            v.b = i32::from(c[2]);
+            // c[3] is ignored by SketchUp (#837); opacity comes solely from the
+            // f64 + use_opacity flag below, so v.a stays 255 like texture_block().
+            self.r.utf16()?;
+            self.r.skip(8)?;
+            v.opacity = self.r.f64()?;
+            if self.r.u8()? == 0 {
+                v.opacity = 0.0;
+            }
+        } else {
+            self.texture_block(v)?;
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn read_ftc(&mut self, v: &mut LegacyValue) -> Result<()> {
+        self.preamble()?;
+        v.k = LegacyKind::Ftc;
+        self.r.u32()?;
+        let a = self.r.f64s(24)?;
+        v.uvf = a[0..9].to_vec();
+        v.uvb = a[12..21].to_vec();
+        for _ in 0..2 {
+            let mut z = self.r.u32()?;
+            while z > 0 {
+                z -= 1;
+                self.r.f64s(4)?;
+            }
+        }
+        let fflags = self.r.u32()?;
+        let bflags = self.r.u32()?;
+        v.front_projected = fflags & 2 != 0;
+        v.back_projected = bflags & 2 != 0;
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn read_construction_line(&mut self, v: &mut LegacyValue) -> Result<()> {
+        self.preamble()?;
+        v.k = LegacyKind::ConstructionLine;
+        self.draw(v)?;
+        if self.ver < FIRST_V4 {
+            let lp = self.r.f64s(6)?;
+            v.xyz = [lp[0], lp[1], lp[2]];
+            v.direction = [lp[3], lp[4], lp[5]];
+            return Ok(());
+        }
+        // point(3) + direction(3) + two signed distance params along
+        // direction marking where the visible segment starts/ends. A
+        // parameter magnitude past HUGE_PARAM means unbounded in that
+        // direction (matches the real API returning nil).
+        let lp = self.r.f64s(8)?;
+        v.xyz = [lp[0], lp[1], lp[2]];
+        v.direction = [lp[3], lp[4], lp[5]];
+        const HUGE_PARAM: f64 = 1e20;
+        let (start_param, end_param) = (lp[6], lp[7]);
+        let at = |t: f64| -> [f64; 3] { [lp[0] + lp[3] * t, lp[1] + lp[4] * t, lp[2] + lp[5] * t] };
+        if start_param.abs() < HUGE_PARAM {
+            v.start = Some(at(start_param));
+        }
+        if end_param.abs() < HUGE_PARAM {
+            v.end = Some(at(end_param));
+        }
+        // The trailing block varies by the WRITING BUILD, not cleanly
+        // by version: 7 bytes on the v17 calibration corpus, 4 on v16
+        // and on a real v18, 0 on another real v17. Self-calibrate on
+        // the first guide line of the file - the length that lands on
+        // a legitimate next tag (strict forms only) - and cache it for
+        // the rest of the file.
+        if self.cline_tail.is_none() {
+            let dflt: usize = if self.ver == 17 { 7 } else { 4 };
+            let mut order = vec![dflt];
+            for c in [0usize, 4, 7] {
+                if c != dflt {
+                    order.push(c);
+                }
+            }
+            // Strong tags first (escape / known class / class
+            // definition). The weak (null) pass is the last-in-list
+            // case: a construction line that is the last entity in a
+            // CComponentDefinition is followed by nrel=0, which looks
+            // like a null tag at every candidate - prefer 4 there.
+            let p = self.r.p;
+            let k = order
+                .iter()
+                .copied()
+                .find(|&c| self.strict_next_tag(p + c, false))
+                .or_else(|| {
+                    [4usize, 0, 7]
+                        .into_iter()
+                        .find(|&c| self.strict_next_tag(p + c, true))
+                });
+            self.cline_tail = Some(k.unwrap_or(4));
+        }
+        let tail = self.cline_tail.unwrap_or(4);
+        self.r.skip(tail)?;
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn read_dimension_linear(&mut self, v: &mut LegacyValue) -> Result<()> {
+        self.preamble()?;
+        v.k = LegacyKind::Dimension;
+        self.draw(v)?;
+        v.text = self.r.utf16()?;
+        if self.ver >= 6 {
+            self.object(Some("CSkFont"))?;
+        }
+        // The tail embeds two connection points into the geometry,
+        // each a normal MFC tag (2 bytes, or 6 once the big-tag escape
+        // kicks in) followed by its instance paths, so a fixed-size
+        // skip walks off the rails on large models. SketchUp 4 and 5
+        // write neither the font above nor the 5 bytes in front of the
+        // first connection block, nor the trailing u32 of the last.
+        let mut decoded = LegacyDimension::default();
+        if self.ver >= 6 {
+            self.r.skip(5)?;
+        }
+        for second in [false, true] {
+            // [u32 type][u32 4][point3d]: type 1 stores the point inline.
+            let block = self.r.raw(32)?;
+            let conn_kind = read_u32(block, 0)?;
+            let params = [
+                read_f64(block, 8)?,
+                read_f64(block, 16)?,
+                read_f64(block, 24)?,
+            ];
+            // The first reference to an anchored vertex can serialize it in
+            // full. Keep forward references unresolved until the complete
+            // archive is read (see fill).
+            let target = self.entity_ref_full(true)?;
+            let paths = self.connection_paths_full()?;
+            let mut point = None;
+            let mut flat_ref = None;
+            let mut conn = None;
+            if paths.extra.is_none() && paths.second.is_empty() {
+                if conn_kind == 1 {
+                    if paths.first.is_empty() {
+                        point = Some(params);
+                    }
+                } else if let Some(target_entry) = target {
+                    if let Some(first) = paths.first.into_iter().collect::<Option<Vec<_>>>() {
+                        let path: Vec<LegacyPathEntry> = first
+                            .into_iter()
+                            .zip(paths.first_new)
+                            .map(|(slot, walker)| LegacyPathEntry { slot, walker })
+                            .collect();
+                        if path.is_empty() {
+                            flat_ref = Some(target_entry.slot);
+                        }
+                        conn = Some(LegacyDimConnection {
+                            kind: conn_kind,
+                            target: target_entry,
+                            path,
+                            params,
+                        });
+                    }
+                }
+            }
+            if second {
+                decoded.geometry.b = point;
+                decoded.connect2 = flat_ref;
+                decoded.connection2 = conn;
+            } else {
+                decoded.geometry.a = point;
+                decoded.connect1 = flat_ref;
+                decoded.connection1 = conn;
+            }
+        }
+        let placement = self.r.raw(if self.ver >= 6 { 72 } else { 68 })?;
+        let f = |at| read_f64(placement, at);
+        let normal = [f(0)?, f(8)?, f(16)?];
+        let x = [f(24)?, f(32)?, f(40)?];
+        let axis = read_u32(placement, 48)?;
+        let g = &mut decoded.geometry;
+        g.normal = Some(normal);
+        g.plane_x = Some(x);
+        g.offset = f(52)?;
+        // X/Y-constrained dimensions use their plane frame,
+        // independent of the order of the measured endpoints.
+        // Preserve other modes without guessing.
+        g.offset_vector = constrained_offset_vector(axis, normal, x, g.offset);
+        v.dimension = Some(Box::new(decoded));
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn read_text(&mut self, v: &mut LegacyValue) -> Result<()> {
+        self.preamble()?;
+        v.k = LegacyKind::Text;
+        self.draw(v)?;
+        self.object(Some("CSkFont"))?;
+        let font_end = self.r.p;
+        let anchored = anchored_text_connection(self.r.d, font_end);
+        let mut anchored_screen = None;
+        let mut anchored_vertex = None;
+        let mut anchored_vertex_path = Vec::new();
+        let mut anchored_face = None;
+        if anchored {
+            // An anchored connection block is followed, as a dimension's is, by
+            // the anchored entity's ref and its instance paths - and MFC writes
+            // a path instance IN FULL there when nothing has pointed at it
+            // before (a label anchored to a component instance serialized after
+            // it, its class declaration included when it is the file's first
+            // instance). Skipped as bytes, that instance never gets its
+            // store-map slots and every later reference is off by them; read it
+            // instead.
+            anchored_screen = Some([
+                read_f64(self.r.d, font_end)?,
+                read_f64(self.r.d, font_end + 8)?,
+            ]);
+            let conn_kind = read_u32(self.r.d, font_end + 16)?;
+            let conn_params = [
+                read_f64(self.r.d, font_end + 24)?,
+                read_f64(self.r.d, font_end + 32)?,
+                read_f64(self.r.d, font_end + 40)?,
+            ];
+            self.r.skip(16 + 32)?;
+            let connect = self.entity_ref(false)?;
+            let paths = self.connection_paths_full()?;
+            let empty_paths =
+                paths.extra.is_none() && paths.first.is_empty() && paths.second.is_empty();
+            if conn_kind == 2 && empty_paths {
+                anchored_vertex = connect;
+            } else if conn_kind == 2
+                && connect.is_some()
+                && paths.extra.is_none()
+                && paths.second.is_empty()
+            {
+                // A vertex inside components: it is reached through the
+                // instances of the first path, and a path with a null entry
+                // can't be followed.
+                if let Some(first) = paths.first.into_iter().collect::<Option<Vec<_>>>() {
+                    anchored_vertex = connect;
+                    anchored_vertex_path = first
+                        .into_iter()
+                        .zip(paths.first_new)
+                        .map(|(slot, walker)| LegacyPathEntry { slot, walker })
+                        .collect();
+                }
+            } else if conn_kind == 7 && paths.extra.is_none() && paths.second.is_empty() {
+                if let (Some(face), Some(path)) =
+                    (connect, paths.first.into_iter().collect::<Option<Vec<_>>>())
+                {
+                    anchored_face = Some(LegacyFaceAnchor {
+                        face,
+                        path,
+                        params: conn_params,
+                    });
+                }
+            }
+        }
+        let d = self.r.d;
+        let lim = d.len().min(self.r.p + 512);
+        let mut found = None;
+        let mut q = self.r.p;
+        while q + 14 <= lim {
+            if d[q] == 1
+                && d[q + 1] == 0
+                && d[q + 2] == 0
+                && d[q + 3] == 0
+                && d[q + 6] <= 8
+                && d[q + 7] == 0
+                && d[q + 8] == 0
+                && d[q + 9] == 0
+                && d[q + 10] <= 1
+                && d[q + 11] == 255
+                && d[q + 12] == 254
+                && d[q + 13] == 255
+            {
+                found = Some(q + 11);
+                break;
+            }
+            q += 1;
+        }
+        let Some(found) = found else {
+            return Err(Error::runtime("text delimiter not found"));
+        };
+        let mut annotation = TextEntity {
+            display_leader: d[found - 1] != 0,
+            screen_position: anchored_screen,
+            ..Default::default()
+        };
+        let mut vertex = anchored_vertex;
+        if found >= self.r.p + 63 {
+            annotation.leader_type = read_u32(d, found - 15)? as i32;
+            annotation.arrow_type = read_u32(d, found - 5)? as i32;
+            annotation.label_point = Some([
+                read_f64(d, found - 63)?,
+                read_f64(d, found - 55)?,
+                read_f64(d, found - 47)?,
+            ]);
+            annotation.leader = annotation.label_point;
+            // Same free/vertex connection header used by linear dimensions.
+            // Font schema tails vary, so locate the validated connection before
+            // the label.
+            if !anchored {
+                let mut cq = self.r.p;
+                while cq + 32 <= found - 63 {
+                    let ctype = read_u32(d, cq)?;
+                    if ctype > 2 || read_u32(d, cq + 4)? != 4 {
+                        cq += 1;
+                        continue;
+                    }
+                    if cq >= self.r.p + 16 {
+                        annotation.screen_position =
+                            Some([read_f64(d, cq - 16)?, read_f64(d, cq - 8)?]);
+                    }
+                    if ctype == 0 || ctype == 1 {
+                        annotation.point = Some([
+                            read_f64(d, cq + 8)?,
+                            read_f64(d, cq + 16)?,
+                            read_f64(d, cq + 24)?,
+                        ]);
+                    } else if cq + 34 <= found - 63 {
+                        let uref = read_u16(d, cq + 32)?;
+                        if uref > 0 && uref < 0x7fff {
+                            vertex = Some(u64::from(uref));
+                        } else if uref == 0x7fff && cq + 38 <= found - 63 {
+                            let large = read_u32(d, cq + 34)?;
+                            if large & 0x8000_0000 == 0 {
+                                vertex = Some(u64::from(large));
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        v.annotation_text = Some(Box::new(LegacyText {
+            geometry: annotation,
+            vertex,
+            vertex_path: anchored_vertex_path,
+            face_anchor: anchored_face,
+        }));
+        self.r.skip(found - self.r.p)?;
+        v.text = self.r.utf16()?;
+        self.r.skip(5)?;
+        // Optional leader-attachment refs follow the fixed tail. Only
+        // the escaped 6-byte form is recognisable without risk: a
+        // 2-byte back-ref here would be indistinguishable from the
+        // next list item's tag.
+        while self.r.p + 2 <= d.len() && d[self.r.p] == 255 && d[self.r.p + 1] == 127 {
+            if self.r.p + 6 > d.len() {
+                break;
+            }
+            let val = read_u32(d, self.r.p + 2)?;
+            if val & 0x8000_0000 != 0 {
+                break; // new-object tag - the next entity
+            }
+            self.r.skip(6)?;
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn read_instance(&mut self, is_group: bool, v: &mut LegacyValue) -> Result<()> {
+        let (attrs, lead_cls) = self.preamble_cls()?;
+        v.attrs = attrs;
+        v.k = LegacyKind::Instance;
+        v.is_group = is_group;
+        self.draw(v)?;
+        if self.ver < FIRST_V4 && &*lead_cls == "CMaterial" {
+            if let Some(a) = v.attrs {
+                v.mat = a as i32;
+                v.attrs = None;
+            }
+        }
+        v.def = self.object(Some("CComponentDefinition"))?.slot;
+        v.xf = self.r.f64s(13)?;
+        // SketchUp 3 and 4 instances carry no name string (5 is the
+        // first to write one); where it is optional, take it only if a
+        // string is there.
+        if self.ver >= FIRST_NAMED_INSTANCE || self.r.marker() {
+            v.name = self.r.utf16()?;
+        }
+        if legacy_instance_has_guid(self.ver) {
+            self.r.skip(16)?;
+        }
+        Ok(())
     }
 
     fn read_definition(&mut self, v: &mut LegacyValue) -> Result<()> {
-        self.preamble()?;
+        // The preamble's attribute container is the DEFINITION's own
+        // attribute dictionaries (kept for parse_legacy).
+        v.attrs = self.preamble()?;
         v.k = LegacyKind::Definition;
         // undecoded base block: 13 bytes in SketchUp 3, 19 in 4, 20 from 5,
         // 22 from 2017
@@ -1208,11 +1618,16 @@ impl<'a> Archive<'a> {
             at + 19 <= d.len() && d[at + 16] == 255 && d[at + 17] == 254 && d[at + 18] == 255
         };
         if !marker_after_guid(self.r.p) {
-            if let Some(skip) = (1..=4).find(|&skip| marker_after_guid(self.r.p + skip)) {
-                self.r.p += skip;
+            for skip in [-1_isize, 1, -2, 2, -3, 3, -4, 4] {
+                if let Some(at) = self.r.p.checked_add_signed(skip) {
+                    if marker_after_guid(at) {
+                        self.r.p = at;
+                        break;
+                    }
+                }
             }
         }
-        v.guid = hex_guid(self.r.raw(16)?);
+        v.guid = guid_from_windows_bytes(self.r.raw(16)?)?;
         v.name = self.r.utf16()?;
         self.r.utf16()?;
         self.r.utf16()?;
@@ -1244,6 +1659,14 @@ impl<'a> Archive<'a> {
         let n = gap.len();
         v.faces_camera = n >= 9 && gap[n - 9] & 1 != 0;
         v.shadows_face_sun = n >= 9 && gap[n - 9] & 2 != 0;
+        // the native scale-grip mask: a little-endian u32 right before the
+        // definition-kind u32 (eight bytes before CThumbnail); SketchUp 3 to
+        // 6 files predate it
+        v.no_scale_mask = if self.ver >= 7 && n >= 8 {
+            u32::from_le_bytes([gap[n - 8], gap[n - 7], gap[n - 6], gap[n - 5]])
+        } else {
+            0
+        };
         // the last u32 before the thumbnail is 1 for the definition of a group
         // and 0 for a component's (what SketchUp's
         // SUComponentDefinitionGetType reports)
@@ -1262,6 +1685,10 @@ impl<'a> Archive<'a> {
     }
 
     fn entity_list_inner(&mut self, n: u32, root: bool) -> Result<Vec<LegacyObject>> {
+        if root {
+            self.root_stopped_early = false;
+            self.unread_root_entities = 0;
+        }
         // indexed, not held by reference: nested lists grow the stack
         let depth = self.inline_stack.len() - 1;
         let mut v: Vec<LegacyObject> = Vec::new();
@@ -1297,10 +1724,20 @@ impl<'a> Archive<'a> {
                     v.push(o);
                 }
                 Err(e) => {
+                    if e.kind == crate::internal::ErrorKind::DepthLimit {
+                        return Err(e);
+                    }
                     if root {
+                        if v.is_empty() {
+                            return Err(Error::runtime(format!(
+                                "root entity list unreadable (declared {n}, read 0): {}",
+                                e.message
+                            )));
+                        }
                         // over-declared root counts run into the document
                         // tail - stop
                         self.r.p = save;
+                        self.root_stopped_early = true;
                         break;
                     }
                     if has_burn_credit {
@@ -1335,6 +1772,14 @@ impl<'a> Archive<'a> {
                 name: e.name.clone(),
                 v: e.v.clone(),
             });
+        }
+        if root && self.root_stopped_early {
+            // Burned indices count phantom entries the stream never carries
+            // (see register_burn()); the rest of the shortfall is entities the
+            // reader couldn't read and dropped.
+            let phantoms = self.burn_stack.last().copied().unwrap_or(0).max(0) as usize;
+            let missing = (n as usize).saturating_sub(v.len());
+            self.unread_root_entities = missing.saturating_sub(phantoms);
         }
         Ok(v)
     }
@@ -1405,6 +1850,14 @@ pub(crate) fn bootstrap_two_materials(data: &[u8], ver: i32, mat_hdr: usize) -> 
     boot.r.p = mat_hdr;
     boot.object(Some("CMaterial"))?;
     let tag = read_u16(data, boot.r.p)?;
+    if tag == 0x7fff {
+        boot.r.u16()?;
+        let big = boot.r.u32()?;
+        if big & 0x8000_0000 == 0 {
+            return Err(Error::runtime("cannot bootstrap the slot base"));
+        }
+        return Ok(u64::from(big & 0x7fff_ffff));
+    }
     if tag == 0xffff || tag & 0x8000 == 0 {
         return Err(Error::runtime("cannot bootstrap the slot base"));
     }
@@ -1450,7 +1903,10 @@ pub(crate) fn probe_layer_anchor_bases(
     }
     let mut layer_slots = Vec::new();
     for _ in 0..layer_count {
-        layer_slots.push(boot.object(Some("CLayer"))?.slot);
+        let q = boot.object(Some("CLayer"))?;
+        if !q.name.is_empty() {
+            layer_slots.push(q.slot);
+        }
     }
     boot.collect_trailing_layers(Some(&mut layer_slots), None, true)?;
     let anchor = boot.object(None)?;
@@ -1499,6 +1955,9 @@ pub(crate) fn walk_with_bases<'a>(
                 })
             }
             Err(e) => {
+                if e.kind == crate::internal::ErrorKind::DepthLimit {
+                    return Err(e);
+                }
                 let at = ar.r.p;
                 if best.as_ref().is_none_or(|(_, best_at)| at > *best_at) {
                     best = Some((e, at));
@@ -1512,8 +1971,9 @@ pub(crate) fn walk_with_bases<'a>(
     ))
 }
 
-// True when the bytes at `at` begin a CComponentDefinition record: its
-// first-use class declaration, or a class-ref to its known slot.
+// True when the bytes at `at` begin a CComponentDefinition entry: its
+// first-use class declaration, a class-ref to its known slot, or an object
+// back-reference to a CComponentDefinition already in the store map.
 fn definition_starts_at(ar: &Archive, at: usize) -> bool {
     let d = ar.r.d;
     if at + 26 <= d.len()
@@ -1523,9 +1983,40 @@ fn definition_starts_at(ar: &Archive, at: usize) -> bool {
     {
         return true;
     }
-    ar.class_slot
+    if ar
+        .class_slot
         .get("CComponentDefinition")
         .is_some_and(|&cs| is_class_ref(d, at, cs))
+    {
+        return true;
+    }
+    if at + 2 > d.len() {
+        return false;
+    }
+    let tag = u16::from_le_bytes([d[at], d[at + 1]]);
+    let mut slot: u64 = if tag == 0x7fff {
+        if at + 6 > d.len() {
+            return false;
+        }
+        let big = u32::from_le_bytes([d[at + 2], d[at + 3], d[at + 4], d[at + 5]]);
+        if big & 0x8000_0000 != 0 {
+            return false;
+        }
+        u64::from(big)
+    } else if tag == 0 || tag & 0x8000 != 0 {
+        return false;
+    } else {
+        u64::from(tag)
+    };
+    if !ar.burns.is_empty() && slot >= ar.burns[0].0 {
+        let Some(w) = ar.translate_ref(slot) else {
+            return false;
+        };
+        slot = w;
+    }
+    ar.slots
+        .get(&slot)
+        .is_some_and(|e| !e.cls && &*e.name == "CComponentDefinition")
 }
 
 type Walked = (
@@ -1546,6 +2037,7 @@ fn walk_model_on(
 ) -> Result<Walked> {
     ar.next = base;
     ar.base = base;
+    ar.walk_start = start;
     ar.r.p = start;
     let mut mats = Vec::new();
     let mut layers: Vec<(u64, Value)> = Vec::new();
@@ -1578,7 +2070,12 @@ fn walk_model_on(
             ar.r.p += 2;
             continue;
         }
-        if tag != 0xffff && tag & 0x8000 == 0 {
+        if tag != 0xffff
+            && tag & 0x8000 == 0
+            && !(tag == 0x7fff
+                && ar.r.p + 6 <= data.len()
+                && read_u32(data, ar.r.p + 2)? & 0x8000_0000 != 0)
+        {
             break;
         }
         let q = ar.object(Some("CLayer"))?;
@@ -1587,6 +2084,7 @@ fn walk_model_on(
     }
     // trailing separators (and any layer records past the declared count)
     ar.collect_trailing_layers(None, Some(&mut layers), false)?;
+    ar.layer_slots = layers.iter().map(|(s, _)| *s).collect();
     let anchor = ar.object(None)?;
     if &*anchor.name != "CLayer" {
         return Err(Error::runtime("definition anchor is not a layer"));
@@ -1617,7 +2115,14 @@ fn walk_model_on(
     if dc > 1_000_000 {
         return Err(Error::runtime("invalid definition count"));
     }
+    // Older SketchUp files (e.g. v7) can write a definition count that is
+    // higher than the definitions that actually follow, jumping straight to
+    // the root entity count (#853). Stop once the cursor no longer points at
+    // a CComponentDefinition record so the root count is not misread.
     for _ in 0..dc {
+        if !definition_starts_at(ar, ar.r.p) {
+            break;
+        }
         ar.object(Some("CComponentDefinition"))?;
     }
     let cs = ar.class_slot.get("CComponentDefinition").copied();

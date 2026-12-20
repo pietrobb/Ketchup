@@ -3,11 +3,14 @@
 use std::fmt;
 use std::sync::Arc;
 
+use crate::glb_textures::ImageCodec;
+
 /// Severity of a log message emitted through [`ParseOptions::log`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LogLevel {
     Debug,
     Information,
+    Warning,
 }
 
 /// The stage of the parse pipeline a progress report or error refers to.
@@ -59,12 +62,67 @@ pub type ProgressFn = dyn Fn(&ParseProgress) + Send + Sync;
 /// Log callback type.
 pub type LogFn = dyn Fn(LogLevel, &str) + Send + Sync;
 
-/// Optional progress and logging callbacks. Both are invoked synchronously on
-/// the calling thread.
-#[derive(Clone, Default)]
+/// Controls how a face's front and back materials are represented.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FaceSideMode {
+    /// Keep front and back materials as separate surfaces.
+    #[default]
+    Preserve,
+    /// Emit one front-wound, double-sided surface per face.
+    SingleSurface,
+}
+
+/// Optional progress and logging callbacks, plus scene-building options.
+/// Callbacks are invoked synchronously on the calling thread.
+#[derive(Clone)]
 pub struct ParseOptions {
     pub progress: Option<Arc<ProgressFn>>,
     pub log: Option<Arc<LogFn>>,
+    /// `"style"` (default) uses model face colours when present and otherwise
+    /// the tag colour; `"tag"` always uses the tag colour. `"white"` uses white
+    /// for unpainted faces, independently of model rendering-style colors.
+    /// Explicit face materials remain in effect.
+    pub unpainted_faces: String,
+    /// Keeps a texture that is not PNG or JPEG in `Scene::textures` and
+    /// `InstancedScene::textures` in its own format (`image/tiff`, `image/gif`,
+    /// `image/bmp`, `image/x-tga`, `image/webp`, `image/vnd.adobe.photoshop`,
+    /// `image/vnd.ms-dds`, `image/jp2`) instead of leaving it out with a
+    /// warning. Off by default because glTF carries only PNG and JPEG.
+    pub original_textures: bool,
+    /// Bake loose edges (edges no face uses) into `Scene::curve_sets` and
+    /// `InstancedScene::curve_resources`. Defaults to `true`.
+    pub include_curve_sets: bool,
+    /// Also emit faces, loose edges, and (in `build_scene`) group/component
+    /// placements carrying SketchUp's own "Hide" flag. Off by default:
+    /// SketchUp does not draw them. In `build_instanced_scene`, hidden
+    /// placements always remain in `InstancedScene::scene_hierarchy` with
+    /// `InstancedNode::hidden` set to `Some(true)`, while hidden faces inside
+    /// mesh resources and hidden loose edges inside curve resources are
+    /// omitted unless `include_hidden` is `true`. Tag (layer) visibility is
+    /// separate and unchanged (`Scene::layer_hidden`).
+    pub include_hidden: bool,
+    /// Controls whether front and back face materials are preserved separately.
+    /// Defaults to `FaceSideMode::Preserve`.
+    pub face_side_mode: FaceSideMode,
+    /// Optional synchronous codec used to decode and re-encode colorized JPEG
+    /// textures during scene building (colorized PNG textures are baked
+    /// natively in-tree without external crates).
+    pub image_codec: Option<Arc<dyn ImageCodec>>,
+}
+
+impl Default for ParseOptions {
+    fn default() -> Self {
+        Self {
+            progress: None,
+            log: None,
+            unpainted_faces: "style".to_owned(),
+            original_textures: false,
+            include_curve_sets: true,
+            include_hidden: false,
+            face_side_mode: FaceSideMode::Preserve,
+            image_codec: None,
+        }
+    }
 }
 
 impl ParseOptions {
@@ -84,6 +142,46 @@ impl ParseOptions {
         self.log = Some(Arc::new(f));
         self
     }
+
+    /// Sets how unpainted faces are coloured (`"style"`, `"tag"`, or `"white"`).
+    /// In `"white"` mode, rendering-style fallback colors are ignored.
+    pub fn with_unpainted_faces(mut self, mode: impl Into<String>) -> Self {
+        self.unpainted_faces = mode.into();
+        self
+    }
+
+    /// Sets how front and back face materials are represented.
+    pub fn with_face_side_mode(mut self, mode: FaceSideMode) -> Self {
+        self.face_side_mode = mode;
+        self
+    }
+
+    /// Sets whether non-PNG/JPEG textures are kept in their own format.
+    pub fn with_original_textures(mut self, keep: bool) -> Self {
+        self.original_textures = keep;
+        self
+    }
+
+    /// Sets whether loose edges are baked into `Scene::curve_sets` and
+    /// `InstancedScene::curve_resources`.
+    pub fn with_include_curve_sets(mut self, include: bool) -> Self {
+        self.include_curve_sets = include;
+        self
+    }
+
+    /// Sets whether hidden faces (and hidden placements in `build_scene`) are
+    /// included.
+    pub fn with_include_hidden(mut self, include: bool) -> Self {
+        self.include_hidden = include;
+        self
+    }
+
+    /// Sets the synchronous codec used to decode and re-encode colorized JPEG
+    /// textures during scene building.
+    pub fn with_image_codec<C: ImageCodec + 'static>(mut self, codec: C) -> Self {
+        self.image_codec = Some(Arc::new(codec));
+        self
+    }
 }
 
 impl fmt::Debug for ParseOptions {
@@ -91,6 +189,12 @@ impl fmt::Debug for ParseOptions {
         f.debug_struct("ParseOptions")
             .field("progress", &self.progress.is_some())
             .field("log", &self.log.is_some())
+            .field("unpainted_faces", &self.unpainted_faces)
+            .field("face_side_mode", &self.face_side_mode)
+            .field("original_textures", &self.original_textures)
+            .field("include_curve_sets", &self.include_curve_sets)
+            .field("include_hidden", &self.include_hidden)
+            .field("image_codec", &self.image_codec.is_some())
             .finish()
     }
 }

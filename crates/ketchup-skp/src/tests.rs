@@ -954,27 +954,23 @@ fn an_unpainted_face_comes_in_the_default_white_not_its_tags_colour() {
 }
 
 /// A box component named `name` placed at `translation`.
-fn named_box(name: &str, translation: [f64; 3]) -> Vec<u8> {
+fn named_box(name: &str, translation: [f64; 3]) -> Result<Vec<u8>, openskp::create::SkpWriteError> {
     let mut builder = create();
-    let mut definition = builder
-        .add_component_definition(name, &DefinitionOptions::default())
-        .unwrap();
+    let mut definition = builder.add_component_definition(name, &DefinitionOptions::default())?;
     for face in &BOX_FACES {
-        definition.add_face(face, &FaceOptions::default()).unwrap();
+        definition.add_face(face, &FaceOptions::default())?;
     }
-    let definition = definition.close().unwrap();
+    let definition = definition.close()?;
     let placement = InstanceOptions {
         translation,
         ..InstanceOptions::default()
     };
-    builder.add_instance(definition, &placement).unwrap();
-    builder.to_bytes().unwrap()
+    builder.add_instance(definition, &placement)?;
+    builder.to_bytes()
 }
 
-/// What the GLB import would refuse in GLB terms is refused here in SketchUp's, or made
-/// importable: a model of edges alone, a placement that is no transform, a name with a
-/// control character. Before (review 2026-11-12 P3), the first came as a "malformed GLB
-/// container", the second as malformed GLB JSON and the third as invalid GLB text.
+/// Invalid geometry is rejected during import, non-finite placement is rejected
+/// by the SKP writer, and control characters in names are sanitized before GLB output.
 #[test]
 fn what_the_glb_import_would_refuse_is_told_in_sketchups_terms() {
     let mut builder = create();
@@ -987,13 +983,14 @@ fn what_the_glb_import_would_refuse_is_told_in_sketchups_terms() {
     let edges = skp_to_glb(&builder.to_bytes().unwrap(), LIMIT).unwrap_err();
     assert!(matches!(edges, SkpError::NoFaces), "{edges}");
 
-    let lost = skp_to_glb(&named_box("Lost", [f64::NAN, 0.0, 0.0]), LIMIT).unwrap_err();
+    let lost = named_box("Lost", [f64::NAN, 0.0, 0.0]).unwrap_err();
     assert!(
-        matches!(&lost, SkpError::Placement { name } if name == "Lost"),
+        lost.message()
+            .contains("translation must contain only finite numbers"),
         "{lost}"
     );
 
-    let model = skp_to_glb(&named_box("Kitchen\u{7f}Unit", [0.0; 3]), LIMIT).unwrap();
+    let model = skp_to_glb(&named_box("Kitchen\u{7f}Unit", [0.0; 3]).unwrap(), LIMIT).unwrap();
     let document = gltf(&model.glb);
     let names: Vec<_> = document["nodes"]
         .as_array()

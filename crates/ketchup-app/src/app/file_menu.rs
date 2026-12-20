@@ -19,13 +19,15 @@ const IMPORTS: [(AppCommand, &str); 8] = [
     (AppCommand::ImportBlenderGlb, "file-short-glb"),
 ];
 
-const EXPORTS: [(AppCommand, &str); 8] = [
+const EXPORTS: [(AppCommand, &str); 10] = [
     (AppCommand::ExportExactStep, "file-short-step"),
     (AppCommand::ExportExactIges, "file-short-iges"),
     (AppCommand::ExportMeshStl, "file-short-stl"),
     (AppCommand::ExportPrintThreeMf, "file-short-3mf"),
     (AppCommand::ExportBlenderGlb, "file-short-glb"),
     (AppCommand::ExportSketchupDae, "file-short-dae"),
+    (AppCommand::ExportSketchupSkp, "file-short-skp"),
+    (AppCommand::ExportSketchupSkp2025, "file-short-skp-2025"),
     (AppCommand::ExportDrawingDxf, "file-short-dxf-profiles"),
     (
         AppCommand::ExportPresentationImage,

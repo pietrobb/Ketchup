@@ -1,6 +1,6 @@
 [package]
 name = "ketchup-skp"
-description = "SketchUp .skp files for Ketchup through a GLB bridge: the OpenSKP reader behind a byte-level API"
+description = "SketchUp .skp files for Ketchup: read through a GLB bridge, and written natively (SketchUp 2017 and 2025) by the OpenSKP writer"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,9 +11,10 @@ publish.workspace = true
 [dependencies]
 # MIT, vendored with Ketchup's changes in third_party/openskp (its PATCH.md lists them).
 openskp = { path = "../../third_party/openskp" }
+# The export merges coplanar triangles and checks transforms with its vector algebra.
+ketchup-geometry = { path = "../ketchup-geometry" }
 
 [dev-dependencies]
-ketchup-geometry = { path = "../ketchup-geometry" }
 png = "0.18"
 serde_json = "1.0"
 tempfile = "3.23.0"

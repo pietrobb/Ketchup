@@ -40,7 +40,8 @@ LAYERS = {
     "ketchup-macos-open": 0,
     "ketchup-geometry": 1,
     "ketchup-dwg": 1,
-    "ketchup-skp": 1,
+    # Above ketchup-geometry: the .skp export uses its vector algebra.
+    "ketchup-skp": 2,
     "ketchup-model": 2,
     "ketchup-exact": 2,
     "ketchup-interaction": 3,
@@ -69,7 +70,7 @@ OVERSIZED = {}
 # Modules AGENTS.md §6 forbids to grow, with their size: new code goes into new
 # modules, and an entry is lowered whenever its module shrinks (review UI-7).
 FROZEN_MODULES = {
-    "crates/ketchup-app/src/lib.rs": 2193,
+    "crates/ketchup-app/src/lib.rs": 2167,
     "crates/ketchup-model/src/document.rs": 314,
     # They kept growing past 3 000 lines (review 2026-11-07 P3).
     "crates/ketchup-manufacturing/src/fabrication.rs": 4131,

@@ -5,22 +5,70 @@
 //! accessors, buffer views, materials and key layout) - see
 //! `json_writer::Flavor::Gltf` for the JSON formatting rules it mirrors.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
+use crate::glb_textures::{resolve_gltf_textures, ResolvedGltfImage, ResolvedMaterialTexture};
+pub use crate::glb_textures::{DecodedRgbaImage, ImageCodec};
 use crate::json_export::JsonValue;
 use crate::json_writer::{self, Flavor};
-use crate::scene::{GltfMaterial, Scene, SceneTexture};
+use crate::observability::{LogFn, LogLevel};
+use crate::scene::{GltfMaterial, Scene};
 
 /// Options for [`to_glb`] / [`export_glb`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Clone, Default)]
 pub struct GlbOptions {
     /// Embed the scene's texture images in the GLB and point each textured
     /// material's `baseColorTexture` at them. Off by default: photographic
     /// textures can multiply the file size, and the geometry alone is what
     /// most callers are after.
     pub textures: bool,
+    /// Optional log callback receiving warnings (for example, when a
+    /// non-PNG/JPEG texture kept via [`crate::ParseOptions::original_textures`]
+    /// is omitted from the GLB).
+    pub log: Option<Arc<LogFn>>,
+    /// Optional synchronous codec used to decode and re-encode colorized JPEG
+    /// textures at quality 95 when [`Self::textures`] is `true` (colorized PNG
+    /// textures are baked natively in-tree).
+    pub image_codec: Option<Arc<dyn ImageCodec>>,
+}
+
+impl GlbOptions {
+    /// Default options (`textures: false`, no log callback or image codec).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets whether texture images are embedded in the GLB.
+    pub fn with_textures(mut self, embed: bool) -> Self {
+        self.textures = embed;
+        self
+    }
+
+    /// Sets the log callback.
+    pub fn with_log(mut self, f: impl Fn(LogLevel, &str) + Send + Sync + 'static) -> Self {
+        self.log = Some(Arc::new(f));
+        self
+    }
+
+    /// Sets the synchronous image codec used to bake colorized JPEG textures.
+    pub fn with_image_codec(mut self, codec: impl ImageCodec + 'static) -> Self {
+        self.image_codec = Some(Arc::new(codec));
+        self
+    }
+}
+
+impl fmt::Debug for GlbOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GlbOptions")
+            .field("textures", &self.textures)
+            .field("log", &self.log.is_some())
+            .field("image_codec", &self.image_codec.is_some())
+            .finish()
+    }
 }
 
 /// Why a GLB could not be produced (C++ `std::invalid_argument`,
@@ -193,6 +241,9 @@ fn validate_scene(scene: &Scene) -> GlbResult<()> {
             p.material_index,
             scene.gltf_materials.len(),
         )?;
+        for &v in &p.origin {
+            check_finite(v, &format!("{prefix}origin"))?;
+        }
         for len in [
             p.positions.len(),
             p.normals.len(),
@@ -364,10 +415,10 @@ impl GltfBuilder {
         Ok(prim)
     }
 
-    /// Embeds every texture image and returns `(samplers, images, textures)`.
+    /// Embeds every resolved texture image and returns `(samplers, images, textures)`.
     pub fn add_textures(
         &mut self,
-        textures: &[SceneTexture],
+        textures: &[ResolvedGltfImage<'_>],
     ) -> GlbResult<(JsonValue, JsonValue, JsonValue)> {
         let mut sampler = JsonValue::object();
         sampler.set("wrapS", WRAP_REPEAT);
@@ -376,12 +427,12 @@ impl GltfBuilder {
         let mut images = JsonValue::array();
         let mut gltf_textures = JsonValue::array();
         for (i, tex) in textures.iter().enumerate() {
-            let off = self.append_bytes(&tex.data)?;
+            let off = self.append_bytes(&tex.bytes)?;
             // An image view has no target: glTF's target enum only covers
             // vertex/index buffers.
-            let view = self.add_view(off, tex.data.len(), None);
+            let view = self.add_view(off, tex.bytes.len(), None);
             let mut image = JsonValue::object();
-            image.set("mimeType", &tex.mime_type);
+            image.set("mimeType", tex.mime_type);
             image.set("bufferView", view);
             images.push(image);
             let mut texture = JsonValue::object();
@@ -393,33 +444,82 @@ impl GltfBuilder {
     }
 }
 
+fn srgb_to_linear(c: f64) -> f64 {
+    if c <= 0.0 {
+        return 0.0;
+    }
+    if c >= 1.0 {
+        return 1.0;
+    }
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
 /// TinyGLTF's `SerializeGltfMaterial`, including its default-value
 /// omissions (`OPAQUE` alpha mode, all-ones color, factors of 1).
-pub(crate) fn material_json(source: &GltfMaterial, embed_textures: bool) -> JsonValue {
+pub(crate) fn material_json(
+    source: &GltfMaterial,
+    embed_textures: bool,
+    resolved: Option<ResolvedMaterialTexture>,
+) -> JsonValue {
     let pbr = &source.pbr_metallic_roughness;
+    let mapped_texture = if embed_textures {
+        resolved.map(|r| r.image_index)
+    } else {
+        None
+    };
     let mut material = JsonValue::object();
     // glTF's default alphaMode is OPAQUE, which makes a renderer ignore
     // alpha entirely. Translucent materials need BLEND; textured opaque
     // ones get MASK so an image's own alpha can cut out foliage/fences (a
     // no-op for an image with no real cutout).
+    let wants_mask = if embed_textures {
+        mapped_texture.is_some()
+    } else {
+        pbr.base_color_texture.is_some()
+    };
     if pbr.base_color_factor[3] < 1.0 {
         material.set("alphaMode", "BLEND");
-    } else if pbr.base_color_texture.is_some() {
+    } else if wants_mask {
         material.set("alphaMode", "MASK");
     }
     if source.double_sided {
         material.set("doubleSided", true);
     }
+    if !source.name.is_empty() {
+        material.set("name", &source.name);
+    }
+    let factor = if let Some(res) = resolved.filter(|_| embed_textures) {
+        if source.colorized && !res.baked {
+            pbr.base_color_factor
+        } else {
+            [1.0, 1.0, 1.0, pbr.base_color_factor[3]]
+        }
+    } else {
+        [
+            srgb_to_linear(pbr.base_color_factor[0]),
+            srgb_to_linear(pbr.base_color_factor[1]),
+            srgb_to_linear(pbr.base_color_factor[2]),
+            pbr.base_color_factor[3],
+        ]
+    };
+    if source.colorized {
+        let mut sketchup = JsonValue::object();
+        sketchup.set("colorized", true);
+        sketchup.set("colorize_type", i64::from(source.colorize_type));
+        let mut extras = JsonValue::object();
+        extras.set("sketchup", sketchup);
+        material.set("extras", extras);
+    }
     let mut pbr_json = JsonValue::object();
     let eps = 1e-12;
-    if pbr
-        .base_color_factor
-        .iter()
-        .any(|&c| (c - 1.0).abs() >= eps)
-    {
+    if factor.iter().any(|&c| (c - 1.0).abs() >= eps) {
         pbr_json.set(
             "baseColorFactor",
-            JsonValue::Array(pbr.base_color_factor.iter().map(|&c| c.into()).collect()),
+            JsonValue::Array(factor.iter().map(|&c| c.into()).collect()),
         );
     }
     if pbr.metallic_factor != 1.0 {
@@ -428,7 +528,7 @@ pub(crate) fn material_json(source: &GltfMaterial, embed_textures: bool) -> Json
     if pbr.roughness_factor != 1.0 {
         pbr_json.set("roughnessFactor", pbr.roughness_factor);
     }
-    if let (true, Some(index)) = (embed_textures, pbr.base_color_texture) {
+    if let Some(index) = mapped_texture {
         let mut info = JsonValue::object();
         info.set("index", index);
         pbr_json.set("baseColorTexture", info);
@@ -521,10 +621,19 @@ pub(crate) fn document(
 /// holding one primitive per [`crate::GlbPrimitive`], under a single node.
 pub fn to_glb(scene: &Scene, options: &GlbOptions) -> GlbResult<Vec<u8>> {
     validate_scene(scene)?;
+    let resolved = resolve_gltf_textures(
+        &scene.textures,
+        &scene.gltf_materials,
+        options.textures,
+        options.log.as_ref(),
+        options.image_codec.as_ref(),
+        None,
+    );
     let materials: Vec<JsonValue> = scene
         .gltf_materials
         .iter()
-        .map(|m| material_json(m, options.textures))
+        .enumerate()
+        .map(|(i, m)| material_json(m, options.textures, resolved.by_material[i]))
         .collect();
 
     let mut gltf_scene = JsonValue::object();
@@ -545,29 +654,68 @@ pub fn to_glb(scene: &Scene, options: &GlbOptions) -> GlbResult<Vec<u8>> {
         return write_glb(&doc, &binary);
     }
 
-    let mut primitives = JsonValue::array();
+    let mut group_idx_by_key: HashMap<[u64; 3], usize> = HashMap::new();
+    let mut groups: Vec<([f64; 3], JsonValue)> = Vec::new();
     for p in &scene.glb_primitives {
-        primitives.push(builder.add_primitive(
+        let gltf_prim = builder.add_primitive(
             &p.positions,
             &p.normals,
             &p.uvs,
             &p.indices,
             p.material_index,
-        )?);
+        )?;
+        let key = [
+            (p.origin[0] + 0.0).to_bits(),
+            (p.origin[1] + 0.0).to_bits(),
+            (p.origin[2] + 0.0).to_bits(),
+        ];
+        let g_idx = *group_idx_by_key.entry(key).or_insert_with(|| {
+            let idx = groups.len();
+            groups.push((p.origin, JsonValue::array()));
+            idx
+        });
+        groups[g_idx].1.push(gltf_prim);
     }
-    let textures = if options.textures && !scene.textures.is_empty() {
-        Some(builder.add_textures(&scene.textures)?)
+    let textures = if !resolved.images.is_empty() {
+        Some(builder.add_textures(&resolved.images)?)
     } else {
         None
     };
 
-    let mut mesh = JsonValue::object();
-    mesh.set("name", "OpenSKP Mesh");
-    mesh.set("primitives", primitives);
-    let mut node = JsonValue::object();
-    node.set("name", "OpenSKP Scene");
-    node.set("mesh", 0);
-    gltf_scene.set("nodes", vec![JsonValue::Int(0)]);
+    let mut meshes = Vec::with_capacity(groups.len());
+    let mut nodes = Vec::with_capacity(groups.len());
+    let mut root_nodes = Vec::with_capacity(groups.len());
+    for (g_idx, (origin, primitives)) in groups.into_iter().enumerate() {
+        let mut mesh = JsonValue::object();
+        if g_idx == 0 {
+            mesh.set("name", "OpenSKP Mesh");
+        } else {
+            mesh.set("name", format!("OpenSKP Mesh {g_idx}"));
+        }
+        mesh.set("primitives", primitives);
+        meshes.push(mesh);
+
+        let mut node = JsonValue::object();
+        if g_idx == 0 {
+            node.set("name", "OpenSKP Scene");
+        } else {
+            node.set("name", format!("OpenSKP Scene {g_idx}"));
+        }
+        node.set("mesh", g_idx as i64);
+        if crate::scene::is_non_zero_origin(origin) {
+            node.set(
+                "translation",
+                vec![
+                    JsonValue::Double(origin[0]),
+                    JsonValue::Double(origin[1]),
+                    JsonValue::Double(origin[2]),
+                ],
+            );
+        }
+        nodes.push(node);
+        root_nodes.push(JsonValue::Int(g_idx as i64));
+    }
+    gltf_scene.set("nodes", root_nodes);
 
     let len = builder.binary.len();
     let (doc, binary) = document(
@@ -575,8 +723,8 @@ pub fn to_glb(scene: &Scene, options: &GlbOptions) -> GlbResult<Vec<u8>> {
         builder,
         Some(len),
         materials,
-        vec![mesh],
-        vec![node],
+        meshes,
+        nodes,
         gltf_scene,
         textures,
     );
