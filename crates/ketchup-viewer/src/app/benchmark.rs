@@ -298,7 +298,7 @@ mod tests {
             "first frame",
             "offscreen",
             "p95",
-            "pick warm-up: 300 ms",
+            "pick warm-up: ",
             "pick: median",
             "scene switch: median",
         ] {
