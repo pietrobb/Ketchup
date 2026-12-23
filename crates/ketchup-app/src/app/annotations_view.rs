@@ -75,11 +75,11 @@ fn distance_to_segment(point: Pos2, [start, end]: [Pos2; 2]) -> f32 {
 }
 
 impl KetchupApp {
-    /// The picked annotation's name while the part selection is the one it was
-    /// picked with and the annotation is still shown.
+    /// The picked annotation's name while nothing else is selected and the annotation
+    /// is still shown.
     pub(crate) fn picked_annotation_name(&self) -> Option<&str> {
-        let (name, with) = self.picked_annotation.as_ref()?;
-        if *with != self.selected_instance_paths() || self.selection.selected_group.is_some() {
+        let name = self.picked_annotation.as_ref()?;
+        if !self.selection.is_empty() {
             return None;
         }
         let snapshot = self.document.current();
@@ -88,6 +88,15 @@ impl KetchupApp {
             .iter()
             .any(|annotation| annotation.name == *name && snapshot.tags_visible(&annotation.tags))
             .then_some(name.as_str())
+    }
+
+    /// Lets go of an annotation that something else was selected over, or that is no longer
+    /// shown, so it does not come back once that is deselected or deleted, for the next
+    /// Delete to remove unseen (R1223og-SN-3).
+    pub(crate) fn drop_covered_annotation_pick(&mut self) {
+        if self.picked_annotation_name().is_none() {
+            self.picked_annotation = None;
+        }
     }
 
     /// The picked annotation for a client: its name, kind, the text it writes and
@@ -117,7 +126,7 @@ impl KetchupApp {
         self.picked_space = None;
         self.picked_dimension = None;
         self.picked_joint = None;
-        self.picked_annotation = Some((annotation.name.clone(), BTreeSet::new()));
+        self.picked_annotation = Some(annotation.name.clone());
         self.digest = match annotation.text() {
             Some(text) => self.catalog.format(
                 "digest-annotation-picked",

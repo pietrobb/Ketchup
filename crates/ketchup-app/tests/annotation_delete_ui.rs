@@ -127,6 +127,68 @@ fn a_picked_dimension_is_deleted_by_the_key_the_menu_and_the_right_click_menu() 
     }
 }
 
+/// The pick ends as soon as anything else is selected or Esc lets it go, so a later Delete
+/// takes no dimension the user no longer points at.
+#[test]
+fn a_dimension_picked_before_something_else_is_not_deleted_later() {
+    let mut deleted_after = Vec::new();
+    for way in [
+        "select all and delete",
+        "delete the part right-clicked",
+        "right-click a part and deselect",
+        "cut",
+        "deselect by the key",
+        "deselect by the menu",
+    ] {
+        let mut shell = dimensioned(ScriptedFileDialogs::new());
+        click(&mut shell, 60.0, -60.0, 100.0);
+        assert!(shell.app().command_is_enabled(AppCommand::Delete), "{way}");
+        let part = at(&shell, 150.0, 150.0, 100.0);
+        let mut parts = 1;
+        match way {
+            "select all and delete" => {
+                shell.key(Key::A, ctrl());
+                shell.press_key(Key::Delete);
+                parts = 0;
+            }
+            "delete the part right-clicked" => {
+                let before = delete_rows(&shell);
+                shell.secondary_click_at(part);
+                assert_eq!(shell.app().selected_occurrence_count(), 1);
+                let row = delete_rows(&shell)
+                    .into_iter()
+                    .find(|row| !before.contains(row))
+                    .expect("Delete in the right-click menu");
+                shell.click_at(row);
+                parts = 0;
+            }
+            "right-click a part and deselect" => {
+                shell.secondary_click_at(part);
+                assert_eq!(shell.app().selected_occurrence_count(), 1);
+                assert!(shell.wait_until(|shell| {
+                    shell.press_key(Key::Escape);
+                    shell.app().selected_occurrence_count() == 0
+                }));
+            }
+            "cut" => {
+                shell.key(Key::A, ctrl());
+                shell.native_cut();
+                parts = 0;
+            }
+            "deselect by the key" => shell.press_key(Key::Escape),
+            _ => shell.click_menu_command("menu-edit", AppCommand::Deselect),
+        }
+        assert_eq!(shell.app().occurrence_count(), parts, "{way}");
+        let offered = shell.app().command_is_enabled(AppCommand::Delete);
+        shell.press_key(Key::Delete);
+        assert_eq!(shell.app().occurrence_count(), parts, "{way}");
+        if offered || annotations(&shell).is_empty() {
+            deleted_after.push(way);
+        }
+    }
+    assert!(deleted_after.is_empty(), "{deleted_after:?}");
+}
+
 #[test]
 fn a_dimension_is_deleted_after_save_and_reopen() {
     let directory = tempfile::tempdir().unwrap();

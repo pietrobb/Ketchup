@@ -30,6 +30,14 @@ impl SelectionState {
         self.underlay = None;
     }
 
+    /// Whether no part, group or drawing is selected.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.occurrences.is_empty()
+            && self.primary.is_none()
+            && self.selected_group.is_none()
+            && self.underlay.is_none()
+    }
+
     /// Selects the underlay `id` alone; a group of it open stays open.
     pub(crate) fn select_underlay(&mut self, id: UnderlayId) {
         let open_group = (self.underlay.take())

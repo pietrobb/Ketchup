@@ -1672,6 +1672,7 @@ impl KetchupApp {
         }
         let palette = self.palette();
         apply_shell_style(context, palette);
+        self.drop_covered_annotation_pick();
         self.handle_shortcuts(context);
 
         // Chrome surfaces carry a hairline on the edge they meet the viewport

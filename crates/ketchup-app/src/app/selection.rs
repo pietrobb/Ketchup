@@ -115,17 +115,15 @@ impl KetchupApp {
     }
 
     pub(crate) fn deselect_source_plan(&self) -> Option<DeselectSourcePlan> {
-        (!self.selection.occurrences.is_empty()
-            || self.selection.primary.is_some()
-            || self.selection.selected_group.is_some()
-            || self.selection.underlay.is_some())
-        .then(|| DeselectSourcePlan {
-            source_revision: self.document_revision(),
-            occurrence_paths: self.selection.occurrences.clone(),
-            occurrence_count: self.selection.occurrences.len(),
-            primary: self.selection.primary.clone(),
-            selected_group: self.selection.selected_group,
-            edit_context: self.selection.edit_context.clone(),
+        (!self.selection.is_empty() || self.picked_annotation_name().is_some()).then(|| {
+            DeselectSourcePlan {
+                source_revision: self.document_revision(),
+                occurrence_paths: self.selection.occurrences.clone(),
+                occurrence_count: self.selection.occurrences.len(),
+                primary: self.selection.primary.clone(),
+                selected_group: self.selection.selected_group,
+                edit_context: self.selection.edit_context.clone(),
+            }
         })
     }
 
@@ -137,6 +135,7 @@ impl KetchupApp {
         }
         self.end_transform_correction();
         self.selection.clear();
+        self.picked_annotation = None;
         self.digest = self.catalog.text("digest-selection-cleared");
         true
     }
@@ -1028,6 +1027,7 @@ impl KetchupApp {
         self.picked_space = None;
         self.picked_dimension = None;
         self.picked_joint = None;
+        self.picked_annotation = None;
         self.tool_preview.close::<EphemeralBoxPreview>();
         self.status_key = "status-object-deleted";
         self.digest = self.catalog.format(
@@ -1318,7 +1318,10 @@ impl KetchupApp {
             self.digest = self.catalog.text("digest-cancelled");
         } else if self.end_underlay_brush() {
             // The brush, or its wait for the source, was in progress.
-        } else if self.selection_count() > 0 || self.selection.underlay.is_some() {
+        } else if self.selection_count() > 0
+            || self.selection.underlay.is_some()
+            || self.picked_annotation_name().is_some()
+        {
             self.dispatch_command(AppCommand::Deselect);
         } else {
             self.exit_edit_context();

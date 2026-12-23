@@ -2104,8 +2104,8 @@ pub struct KetchupApp {
     dimension_fields: app::dimensions_ui::DimensionFields,
     /// The declared joint picked in the dock, with the part selection picked with it.
     picked_joint: Option<(ketchup_geometry::prismatic::JointId, BTreeSet<InstancePath>)>,
-    /// The annotation picked in the viewport by name, with the part selection then.
-    picked_annotation: Option<(String, BTreeSet<InstancePath>)>,
+    /// The annotation picked in the viewport, by name, while nothing else is selected.
+    picked_annotation: Option<String>,
     joint_fields: app::joints_ui::JointFields,
     hover: app_state::HoverState,
     active_tool: ActiveTool,
