@@ -777,6 +777,7 @@ command-search-empty = Žiadny zodpovedajúci príkaz
 command-unavailable-nothing-to-undo = Teraz nedostupné: nie je čo vrátiť.
 command-unavailable-nothing-to-redo = Teraz nedostupné: nie je čo zopakovať.
 command-unavailable-nothing-to-paste = Teraz nedostupné: najprv niečo skopíruj.
+command-unavailable-copied-part-gone = Teraz nedostupné: skopírované diely, ich tvary alebo ich skupina už v dokumente nie sú. Vráť ich odstránenie späť alebo skopíruj iný diel.
 command-unavailable-no-previous-view = Teraz nedostupné: pohľad sa ešte nezmenil.
 command-unavailable-zoom-limit = Teraz nedostupné: priblíženie je na hranici.
 command-unavailable-nothing-hidden = Teraz nedostupné: nič nie je skryté.

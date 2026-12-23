@@ -777,6 +777,7 @@ command-search-empty = Kein passender Befehl
 command-unavailable-nothing-to-undo = Jetzt nicht verfügbar: Es gibt nichts rückgängig zu machen.
 command-unavailable-nothing-to-redo = Jetzt nicht verfügbar: Es gibt nichts zu wiederholen.
 command-unavailable-nothing-to-paste = Jetzt nicht verfügbar: Kopieren Sie zuerst etwas.
+command-unavailable-copied-part-gone = Jetzt nicht verfügbar: Die kopierten Teile, ihre Formen oder ihre Gruppe sind nicht mehr im Dokument. Machen Sie das Entfernen rückgängig oder kopieren Sie ein anderes Teil.
 command-unavailable-no-previous-view = Jetzt nicht verfügbar: Die Ansicht hat sich noch nicht geändert.
 command-unavailable-zoom-limit = Jetzt nicht verfügbar: Der Zoom ist an seiner Grenze.
 command-unavailable-nothing-hidden = Jetzt nicht verfügbar: Nichts ist ausgeblendet.

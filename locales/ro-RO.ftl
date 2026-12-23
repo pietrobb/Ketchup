@@ -781,6 +781,7 @@ command-search-empty = Nicio comandă potrivită
 command-unavailable-nothing-to-undo = Indisponibil acum: nu există nimic de anulat.
 command-unavailable-nothing-to-redo = Indisponibil acum: nu există nimic de refăcut.
 command-unavailable-nothing-to-paste = Indisponibil acum: copiați mai întâi ceva.
+command-unavailable-copied-part-gone = Indisponibil acum: piesele copiate, formele sau grupul lor nu mai sunt în document. Anulați eliminarea lor sau copiați altă piesă.
 command-unavailable-no-previous-view = Indisponibil acum: vederea nu s-a schimbat încă.
 command-unavailable-zoom-limit = Indisponibil acum: zoomul este la limită.
 command-unavailable-nothing-hidden = Indisponibil acum: nimic nu este ascuns.

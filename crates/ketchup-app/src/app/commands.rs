@@ -783,6 +783,9 @@ impl KetchupApp {
         let key = match id {
             AppCommand::Undo => "command-unavailable-nothing-to-undo",
             AppCommand::Redo => "command-unavailable-nothing-to-redo",
+            AppCommand::Paste if !self.clipboard.occurrences.is_empty() => {
+                "command-unavailable-copied-part-gone"
+            }
             AppCommand::Paste => "command-unavailable-nothing-to-paste",
             AppCommand::PreviousView => "command-unavailable-no-previous-view",
             AppCommand::ZoomIn | AppCommand::ZoomOut => "command-unavailable-zoom-limit",

@@ -246,3 +246,35 @@ fn ctrl_v_in_an_opened_group_says_to_leave_it() {
         shell.catalog().text("command-unavailable-open-group")
     );
 }
+
+/// A copy names the part, it does not keep it: once the part, or the shape of a cut one, is
+/// gone from the document, pasting says so and not that nothing was copied.
+#[test]
+fn pasting_a_copy_whose_part_is_gone_says_so() {
+    for way in ["deleted", "cut and purged"] {
+        let mut shell = drilled();
+        shell.click_at(at(&shell, 220.0, 150.0, 100.0));
+        let text = if way == "deleted" {
+            let text = shell.native_copy();
+            shell.press_key(Key::Delete);
+            text
+        } else {
+            let text = shell.native_cut();
+            shell.click_menu_command("menu-model", AppCommand::PurgeUnused);
+            text
+        };
+        assert_eq!(shell.app().occurrence_count(), 0, "{way}");
+        shell.native_paste_text(&text);
+        assert_eq!(shell.app().occurrence_count(), 0, "{way}");
+        assert_eq!(
+            shell.app().action_digest(),
+            shell.catalog().text("command-unavailable-copied-part-gone"),
+            "{way}"
+        );
+        // Undo brings it back, as the sentence says.
+        shell.key(Key::Z, ctrl());
+        shell.native_paste_text(&text);
+        let pasted = if way == "deleted" { 2 } else { 1 };
+        assert_eq!(shell.app().occurrence_count(), pasted, "{way}");
+    }
+}

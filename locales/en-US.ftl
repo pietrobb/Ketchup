@@ -777,6 +777,7 @@ command-search-empty = No matching command
 command-unavailable-nothing-to-undo = Not available now: there is nothing to undo.
 command-unavailable-nothing-to-redo = Not available now: there is nothing to redo.
 command-unavailable-nothing-to-paste = Not available now: copy something first.
+command-unavailable-copied-part-gone = Not available now: the copied parts, their shapes or their group are no longer in the document. Undo their removal, or copy another part.
 command-unavailable-no-previous-view = Not available now: the view has not changed yet.
 command-unavailable-zoom-limit = Not available now: the zoom is at its limit.
 command-unavailable-nothing-hidden = Not available now: nothing is hidden.

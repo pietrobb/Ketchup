@@ -777,6 +777,7 @@ command-search-empty = Nincs megfelelő parancs
 command-unavailable-nothing-to-undo = Most nem érhető el: nincs mit visszavonni.
 command-unavailable-nothing-to-redo = Most nem érhető el: nincs mit újra végrehajtani.
 command-unavailable-nothing-to-paste = Most nem érhető el: előbb másolj valamit.
+command-unavailable-copied-part-gone = Most nem érhető el: a másolt alkatrészek, az alakjuk vagy a csoportjuk már nincs a dokumentumban. Vond vissza az eltávolításukat, vagy másolj egy másik alkatrészt.
 command-unavailable-no-previous-view = Most nem érhető el: a nézet még nem változott.
 command-unavailable-zoom-limit = Most nem érhető el: a nagyítás elérte a határát.
 command-unavailable-nothing-hidden = Most nem érhető el: semmi sincs elrejtve.
