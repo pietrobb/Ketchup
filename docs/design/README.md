@@ -137,7 +137,7 @@ Left → right: `Tool: push` (in `--text`), `1 selected`, spacer, `snap on|off` 
 Click a face → select its occurrence; Shift+click adds. Empty click clears. Digest names the definition **and how many occurrences share it** — this shared-definition awareness is the core teaching moment of the UI.
 
 ### Rectangle
-Click corner 1 → live preview with live `W,D` mirrored into the value box → click corner 2 commits. Drawing plane = the hovered top face's plane if the first click is on one, otherwise Z=0. Typing `3000,2000` + Enter at any time creates the exact rectangle from corner 1, keeping the direction signs of the current drag. A rectangle creates a **new definition with h = 0** plus one occurrence positioned at the profile's min corner.
+Click corner 1 → live preview with live `W,D` mirrored into the value box → click corner 2 commits. Drawing plane = the hovered top face's plane if the first click is on one, otherwise Z=0. Typing `3000;2000` + Enter at any time creates the exact rectangle from corner 1, keeping the direction signs of the current drag. A rectangle creates a **new definition with h = 0** plus one occurrence positioned at the profile's min corner.
 
 ### Line
 Click points; clicking within `1.2 × gridStep` of the first point after ≥3 points closes the profile and creates a definition (polygon is normalised to CCW; occurrence position = bbox min). Typing a length + Enter extends along the current cursor direction exactly. Esc cancels.
@@ -202,7 +202,7 @@ All of these are placeholders for localization resource keys (ADR 0001: no hard-
 ### Hint bar (bottom-left, one per active tool)
 - **Select** — "Click a face to select its occurrence. Middle-drag or right-drag to orbit, wheel to zoom."
 - **Line** — "Click points on the ground or on a face. Click the first point to close the profile. Type a length + Enter for exact segments."
-- **Rectangle** — "Click the first corner, then the opposite one. Or type “3000,2000” + Enter for an exact rectangle."
+- **Rectangle** — "Click the first corner, then the opposite one. Or type “3000;2000” + Enter for an exact rectangle."
 - **Push / Pull** — "Hover a face and drag. Top face edits the definition height — every occurrence follows. Side face edits the profile edge. Type an exact distance + Enter."
 - **Move** — "Drag a solid on its base plane. Hold Ctrl to make a copy — copies stay occurrences of the same definition."
 - **Measure** — "Click two points to place a dimension. Snaps to endpoints and midpoints."

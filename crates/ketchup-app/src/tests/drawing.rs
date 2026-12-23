@@ -1029,6 +1029,36 @@ fn a_rectangle_reads_its_sides_with_the_one_rule_of_the_window() {
     assert!(digest.contains("80;60"), "{digest}");
 }
 
+/// R1223og-DR-10: the hint said to type `3000,2000`, which the box refuses or reads as one
+/// number. What it shows draws the rectangle in every language and decimal setting.
+#[test]
+fn the_size_the_rectangle_hint_shows_draws_that_rectangle() {
+    use DecimalSeparator::{Comma, Point};
+    for catalog in [
+        LocaleCatalog::english(),
+        LocaleCatalog::slovak(),
+        LocaleCatalog::german(),
+        LocaleCatalog::hungarian(),
+        LocaleCatalog::romanian(),
+    ] {
+        let hint = catalog.text("hint-rectangle");
+        let shown = hint
+            .split(['“', '”', '„'])
+            .find(|part| part.starts_with(|c: char| c.is_ascii_digit()))
+            .unwrap_or_else(|| panic!("no size in {hint}"));
+        for decimal in [Comma, Point] {
+            let (drawn, digest) = typed_rectangle(decimal, shown);
+            assert_eq!(
+                drawn,
+                Some(Vec3::new(3000.0, 2000.0, 0.0)),
+                "{hint} {decimal:?} {digest}"
+            );
+        }
+        let label = catalog.text("value-label-width-depth");
+        assert!(label.contains(';') && !label.contains(','), "{label}");
+    }
+}
+
 #[test]
 fn exact_rectangle_and_push_pull_are_atomic_undo_steps() {
     let mut app = KetchupApp::new();
