@@ -2071,6 +2071,7 @@ digest-pasted-from-clipboard = { $count ->
        *[other] { $count } megosztott előfordulást
     } illesztettél be · 1 visszavonási lépés
 digest-clipboard-holds-other-content = A vágólapon máshol másolt tartalom van; semmi nem lett beillesztve. Másold újra az alkatrészeket a beillesztéshez.
+digest-clipboard-other-document = Ezek az alkatrészek csak abba a dokumentumba illeszthetők be, amelyből másolták őket; semmi nem lett beillesztve. Ha itt van rájuk szükség, exportáld azt a modellt STEP-be, és importáld a fájlt.
 digest-duplicated-selection = { $count ->
         [one] { $count } megosztott előfordulást
        *[other] { $count } megosztott előfordulást

@@ -18,6 +18,11 @@ const PREFIX: &str = "Ketchup selection v1 ";
 enum Transfer {
     Drawing(Vec<DrawingItem>),
     Parts(Vec<Part>),
+    /// Parts only this document can paste, from its own copy (R1223og-MV-1). It takes
+    /// the place of an older transfer on the platform clipboard.
+    Local,
+    /// A copy that took nothing; in the same way it leaves no older transfer to paste.
+    Nothing,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -98,6 +103,7 @@ impl Transfer {
     fn preview(&self) -> Option<(Vec3, Vec<[Vec3; 2]>)> {
         let mut edges = Vec::new();
         match self {
+            Self::Local | Self::Nothing => return None,
             Self::Drawing(shapes) => {
                 for DrawingItem {
                     shape,
@@ -270,7 +276,10 @@ impl KetchupApp {
         let Some(plan) = self.copy_source_plan() else {
             return false;
         };
-        self.clipboard.text = self.parts_transfer(&plan.occurrence_ids);
+        let Some(text) = self.parts_transfer(&plan.occurrence_ids) else {
+            return false;
+        };
+        self.clipboard.text = text;
         self.clipboard.local_revision = Some(self.document.current().revision_id());
         self.apply_copy_source_plan(plan)
     }
@@ -339,7 +348,11 @@ impl KetchupApp {
             commands,
             ..
         } = plan;
-        let text = self.parts_transfer(&occurrence_ids);
+        let Some(text) = self.parts_transfer(&occurrence_ids) else {
+            // With no transfer to name them, Ctrl+V could not bring the parts back.
+            self.digest = self.catalog.text("digest-clipboard-unsupported");
+            return false;
+        };
         if self
             .apply_batch_with_work_recovery(&CommandBatch::new(commands))
             .is_err()
@@ -542,12 +555,27 @@ impl KetchupApp {
         data.encode()
     }
 
-    pub(super) fn parts_transfer(&self, ids: &BTreeSet<OccurrenceId>) -> String {
-        // A local-only selection must clear the previous platform transfer.
-        let Some(text) = self.portable_parts(ids) else {
-            return String::new();
+    /// What the platform clipboard gets for the parts `ids`: their geometry, or for parts
+    /// it cannot carry (holes, curves, imports, …) the mark that this document has them.
+    fn parts_transfer(&self, ids: &BTreeSet<OccurrenceId>) -> Option<String> {
+        self.portable_parts(ids)
+            .or_else(|| Transfer::Local.encode())
+    }
+
+    /// Writes a copy or cut not yet written to the platform clipboard; one that took
+    /// nothing replaces what was there as well, never by a sentence of the window.
+    pub(super) fn announce_clipboard(&mut self, context: &egui::Context) {
+        if !std::mem::take(&mut self.clipboard.announce) {
+            return;
+        }
+        let text = if self.clipboard.text.is_empty() {
+            Transfer::Nothing.encode()
+        } else {
+            Some(self.clipboard.text.clone())
         };
-        text
+        if let Some(text) = text {
+            context.copy_text(text);
+        }
     }
 
     fn portable_parts(&self, ids: &BTreeSet<OccurrenceId>) -> Option<String> {
@@ -606,7 +634,8 @@ impl KetchupApp {
 
     pub(super) fn receive_clipboard(&mut self, text: &str) {
         self.clipboard.pending = None;
-        if text != self.clipboard.text {
+        let own = text == self.clipboard.text;
+        if !own {
             self.clipboard = Default::default();
         }
         let Some((_, json)) = text
@@ -619,21 +648,17 @@ impl KetchupApp {
             self.digest = self.catalog.text("digest-clipboard-holds-other-content");
             return;
         };
-        let Some(placement) = self.clipboard_placement(json) else {
-            self.digest = self.catalog.text("digest-clipboard-unsupported");
-            return;
-        };
-        self.dispatch_command(AppCommand::Select);
-        self.clipboard.pending = Some(placement);
-        self.digest = self.catalog.text("digest-drawing-paste-place");
-    }
-
-    fn clipboard_placement(&self, json: &str) -> Option<Placement> {
-        if !self.selection.edit_context.is_empty() || self.ephemeral_edit_active() {
-            return None;
-        }
-        let data: Transfer = match serde_json::from_str(json) {
-            Ok(data) => data,
+        let data = match serde_json::from_str(json) {
+            Ok(Transfer::Local) if own => return self.paste_local_copy(),
+            Ok(Transfer::Local) => {
+                self.digest = self.catalog.text("digest-clipboard-other-document");
+                return;
+            }
+            Ok(Transfer::Nothing) => {
+                self.digest = self.command_unavailable_reason(AppCommand::Paste);
+                return;
+            }
+            Ok(data) => Some(data),
             Err(error) => {
                 // The raw error can include private clipboard contents.
                 ketchup_rejection::log!(
@@ -642,9 +667,31 @@ impl KetchupApp {
                     error.line(),
                     error.column()
                 );
-                return None;
+                None
             }
         };
+        let Some(placement) = data.and_then(|data| self.clipboard_placement(data)) else {
+            self.digest = self.catalog.text("digest-clipboard-unsupported");
+            return;
+        };
+        self.dispatch_command(AppCommand::Select);
+        self.clipboard.pending = Some(placement);
+        self.digest = self.catalog.text("digest-drawing-paste-place");
+    }
+
+    /// Pastes this document's own copy as Edit > Paste does.
+    fn paste_local_copy(&mut self) {
+        if self.command_enabled(AppCommand::Paste) {
+            self.dispatch_command(AppCommand::Paste);
+        } else {
+            self.digest = self.command_unavailable_reason(AppCommand::Paste);
+        }
+    }
+
+    fn clipboard_placement(&self, data: Transfer) -> Option<Placement> {
+        if !self.selection.edit_context.is_empty() || self.ephemeral_edit_active() {
+            return None;
+        }
         let (anchor, edges) = data.preview()?;
         let data = match data {
             Transfer::Drawing(items) => {
@@ -654,6 +701,7 @@ impl KetchupApp {
                 Payload::Drawing(items, UnderlayDrawTarget { underlay, layer })
             }
             Transfer::Parts(parts) => Payload::Parts(parts),
+            Transfer::Local | Transfer::Nothing => return None,
         };
         Some(Placement {
             revision: self.document.current().revision_id(),

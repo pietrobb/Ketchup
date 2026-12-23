@@ -2049,6 +2049,7 @@ digest-copied-to-clipboard = Do schránky skopírovaných výskytov: { $count }
 digest-cut-to-clipboard = Do schránky vystrihnutých výskytov: { $count } · 1 krok späť
 digest-pasted-from-clipboard = Prilepených zdieľaných výskytov: { $count } · 1 krok späť
 digest-clipboard-holds-other-content = Schránka obsahuje niečo skopírované inde; nič sa neprilepilo. Na prilepenie dielov ich skopíruj znova.
+digest-clipboard-other-document = Tieto diely sa dajú prilepiť len do dokumentu, z ktorého boli skopírované; nič sa neprilepilo. Ak ich potrebujete tu, exportujte ten model do STEP a súbor importujte.
 digest-duplicated-selection = Duplikovaných zdieľaných výskytov: { $count } · 1 krok späť
 digest-exact-move-applied = Použitý presný posun — { $value }
 digest-nothing-to-apply = Hodnotu nie je na čo použiť

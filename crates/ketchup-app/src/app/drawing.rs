@@ -3270,13 +3270,7 @@ impl KetchupApp {
             self.confirm_loft_preview();
         }
         // A menu copy of the previous frame is written here as well.
-        if std::mem::take(&mut self.clipboard.announce) {
-            context.copy_text(if self.clipboard.text.is_empty() {
-                self.catalog.text("digest-clipboard-unsupported")
-            } else {
-                self.clipboard.text.clone()
-            });
-        }
+        self.announce_clipboard(context);
     }
 
     pub(crate) fn show_pocket_properties(&mut self, ui: &mut egui::Ui) {

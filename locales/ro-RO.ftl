@@ -2102,6 +2102,7 @@ digest-pasted-from-clipboard = { $count ->
        *[other] { $count } de instanțe partajate lipite
     } · 1 pas de anulare
 digest-clipboard-holds-other-content = Clipboardul conține ceva copiat din altă parte; nu s-a lipit nimic. Copiați din nou piesele pentru a le lipi.
+digest-clipboard-other-document = Aceste piese se pot lipi numai în documentul din care au fost copiate; nu s-a lipit nimic. Pentru a le folosi aici, exportați acel model în STEP și importați fișierul.
 digest-duplicated-selection = { $count ->
         [one] { $count } instanță partajată duplicată
         [few] { $count } instanțe partajate duplicate

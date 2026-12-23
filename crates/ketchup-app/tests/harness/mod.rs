@@ -1178,7 +1178,17 @@ impl Shell {
 
     /// Send the native event emitted by egui-winit for Ctrl+C.
     pub fn native_copy(&mut self) -> String {
-        self.event(egui::Event::Copy);
+        self.native_clipboard_text(egui::Event::Copy)
+    }
+
+    /// Send the native event emitted by egui-winit for Ctrl+X.
+    pub fn native_cut(&mut self) -> String {
+        self.native_clipboard_text(egui::Event::Cut)
+    }
+
+    /// What the window writes to the system clipboard for `event`.
+    fn native_clipboard_text(&mut self, event: egui::Event) -> String {
+        self.event(event);
         let text = self
             .harness
             .output()
@@ -1189,7 +1199,7 @@ impl Shell {
                 egui::OutputCommand::CopyText(text) => Some(text.clone()),
                 _ => None,
             })
-            .expect("Ctrl+C platform output");
+            .expect("platform clipboard output");
         self.run_idle();
         text
     }

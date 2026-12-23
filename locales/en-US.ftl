@@ -2071,6 +2071,7 @@ digest-pasted-from-clipboard = Pasted { $count ->
        *[other] { $count } shared occurrences
     } · 1 undo step
 digest-clipboard-holds-other-content = The clipboard holds something copied elsewhere; nothing was pasted. Copy the parts again to paste them.
+digest-clipboard-other-document = These parts can be pasted only into the document they were copied from; nothing was pasted. To use them here, export that model to STEP and import the file.
 digest-duplicated-selection = Duplicated { $count ->
         [one] { $count } shared occurrence
        *[other] { $count } shared occurrences

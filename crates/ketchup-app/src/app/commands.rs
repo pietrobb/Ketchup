@@ -417,7 +417,7 @@ impl KetchupApp {
             }
             AppCommand::Copy => {
                 self.clipboard = Default::default();
-                if !self.copy_selection_to_clipboard() || self.clipboard.text.is_empty() {
+                if !self.copy_selection_to_clipboard() {
                     self.digest = self.catalog.text("digest-clipboard-unsupported");
                 }
                 self.clipboard.announce = true;

@@ -2071,6 +2071,7 @@ digest-pasted-from-clipboard = { $count ->
        *[other] { $count } gemeinsame Vorkommen
     } eingefügt · 1 Rückgängig-Schritt
 digest-clipboard-holds-other-content = Die Zwischenablage enthält etwas anderswo Kopiertes; nichts wurde eingefügt. Kopieren Sie die Teile erneut, um sie einzufügen.
+digest-clipboard-other-document = Diese Teile lassen sich nur in das Dokument einfügen, aus dem sie kopiert wurden; nichts wurde eingefügt. Um sie hier zu verwenden, exportieren Sie jenes Modell nach STEP und importieren Sie die Datei.
 digest-duplicated-selection = { $count ->
         [one] { $count } gemeinsames Vorkommen
        *[other] { $count } gemeinsame Vorkommen
