@@ -3385,6 +3385,5 @@ pub(crate) fn translated_in_parent_space(
     local: Transform,
     delta: Vec3,
 ) -> Option<Transform> {
-    let world_edit = Transform::from_translation(delta.x, delta.y, delta.z).ok()?;
-    world_edit_in_parent_space(snapshot, parent, local, world_edit)
+    moved_in_parent_space(snapshot, parent, local, delta).ok()
 }

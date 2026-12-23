@@ -1,11 +1,13 @@
 //! The parts a CAD edit program names by id must be ones the window lets the
-//! AI select.
+//! AI select. The window's own edit may also name parts of a group, which the
+//! user picked in it (review R1223og-MV-14).
 use super::*;
 
 impl LiveBridge {
     pub(super) fn program_scope(
         app: &KetchupApp,
         program: &AssistantCadEditProgram,
+        requester: busy::Requester,
     ) -> Result<(), &'static str> {
         for operation in &program.operations {
             let selector = match operation {
@@ -60,7 +62,10 @@ impl LiveBridge {
                 | AssistantCadEditOperation::SetEvaluatorInput { .. } => None,
             };
             if let Some(AssistantCadEntitySelector::Occurrences { occurrence_ids }) = selector {
-                Self::root_ids(app, occurrence_ids)?;
+                match requester {
+                    busy::Requester::Client { .. } => Self::root_ids(app, occurrence_ids)?,
+                    busy::Requester::Window => Self::visible_root_ids(app, occurrence_ids)?,
+                }
             }
         }
         Ok(())

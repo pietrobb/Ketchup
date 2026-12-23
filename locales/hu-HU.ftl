@@ -251,6 +251,7 @@ status-solid-tool-preview = Szilárdtest-eszköz előnézete — a rögzítéshe
 status-exact-pending = Pontos eredmény számítása…
 action-smart-push-pull-height = A(z) { $feature } magasságának módosítása { $from } mm-ről { $to } mm-re
 error-push-pull-selection-required = Jelölj ki egy lapot az intelligens Nyomd/húzd használata előtt
+error-push-pull-outside-context = Ez az alakzat a megnyitott csoporton vagy komponensen kívül van. Lépj ki az Esc billentyűvel, majd nyomd vagy húzd az alakzatot
 error-preview-stale = A modell megváltozott; indítsd újra az előnézetet
 error-drawn-shape-spline = Az egyetlen spline-ként tárolt körvonalból, amilyen a régebbi fájlokban van, nem készíthető tömör test; rajzold meg újra a Spline eszközzel
 error-drawn-shape-tool-length = Nem készíthető { $length } hosszú szerszám

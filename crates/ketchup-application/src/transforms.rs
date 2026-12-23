@@ -1,3 +1,4 @@
+use crate::diagnostics::{AssistantRejection, assistant_planning_rejection};
 use ketchup_geometry::linalg::length;
 use ketchup_interaction::Vec3;
 use ketchup_model::document::{
@@ -73,6 +74,44 @@ pub fn world_edit_in_parent_space(
         snapshot.world_transform_for_group(id)
     })?;
     rotation_in_parent_space(world_edit, parent_world, local)
+}
+
+/// `local` in `parent` moved by `delta` along the world axes, however the group is turned.
+pub fn moved_in_parent_space(
+    snapshot: &Snapshot,
+    parent: Option<GroupId>,
+    local: Transform,
+    delta: Vec3,
+) -> Result<Transform, CanonicalError> {
+    if parent.is_none() {
+        return translated_transform(local, delta);
+    }
+    let world_edit = Transform::from_translation(delta.x, delta.y, delta.z)?;
+    world_edit_in_parent_space(snapshot, parent, local, world_edit)
+        .ok_or(CanonicalError::InvalidTransform)
+}
+
+/// The placement of `occurrence` moved by `delta` along the world axes, or the
+/// refusal `code` naming `what` could not be represented.
+pub(crate) fn moved_placement(
+    snapshot: &Snapshot,
+    occurrence: &Occurrence,
+    delta: Vec3,
+    operation_name: &str,
+    code: &'static str,
+    what: &str,
+) -> Result<Transform, AssistantRejection> {
+    let (parent, local) = (occurrence.parent(), occurrence.transform());
+    moved_in_parent_space(snapshot, parent, local, delta).map_err(|error| {
+        assistant_planning_rejection(
+            code,
+            operation_name,
+            &format!("occurrence:{}", occurrence.id().0),
+            format!("The requested {what} could not be represented."),
+            "Use a finite bounded distance.",
+        )
+        .caused_by(&error)
+    })
 }
 
 pub fn world_plane_mirror_transform(

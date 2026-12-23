@@ -251,6 +251,7 @@ status-solid-tool-preview = Previzualizare unealtă solidă — apăsați Enter 
 status-exact-pending = Se calculează rezultatul exact…
 action-smart-push-pull-height = Modifică înălțimea { $feature } de la { $from } mm la { $to } mm
 error-push-pull-selection-required = Selectați o față înainte de a folosi Împinge/Trage inteligent
+error-push-pull-outside-context = Această formă este în afara grupului sau componentei deschise. Ieșiți cu Esc, apoi împingeți sau trageți forma
 error-preview-stale = Modelul s-a modificat; porniți din nou previzualizarea
 error-drawn-shape-spline = Dintr-un contur salvat ca un singur spline, ca în fișierele mai vechi, nu se poate face un solid; desenați-l din nou cu instrumentul Spline
 error-drawn-shape-tool-length = Nu se poate crea o unealtă lungă de { $length }

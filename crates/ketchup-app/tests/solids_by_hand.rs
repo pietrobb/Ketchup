@@ -23,9 +23,9 @@ use ketchup_model::persistence::ContainerData;
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
-type Bounds = [[f64; 3]; 2];
+pub(crate) type Bounds = [[f64; 3]; 2];
 
-fn v(x: f64, y: f64, z: f64) -> Vec3 {
+pub(crate) fn v(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
@@ -34,7 +34,7 @@ fn worker() -> std::path::PathBuf {
 }
 
 /// Lets every exact solid of the window arrive.
-fn idle(shell: &mut Shell) {
+pub(crate) fn idle(shell: &mut Shell) {
     let done = shell.wait_until(|shell| {
         shell.settle();
         !shell.app().exact_evaluation_running()
@@ -43,7 +43,7 @@ fn idle(shell: &mut Shell) {
 }
 
 /// The window as shipped, holding the default 100 x 60 x 20 box.
-fn boxed_with(dialogs: ScriptedFileDialogs) -> Shell {
+pub(crate) fn boxed_with(dialogs: ScriptedFileDialogs) -> Shell {
     let mut shell = Shell::with_dialogs(dialogs.always_discard());
     shell.app_mut().set_manual_cad_tools_visible(false);
     shell.app_mut().connect_exact_worker(worker()).unwrap();
@@ -101,25 +101,25 @@ fn program_owns_the_document(shell: &Shell) -> bool {
     !shell.paints_text(&shell.catalog().text("program-detached-title"))
 }
 
-fn at(shell: &Shell, point: Vec3) -> Pos2 {
+pub(crate) fn at(shell: &Shell, point: Vec3) -> Pos2 {
     let position = shell.app().viewport_position(point).unwrap();
     assert!(shell.viewport_rect().contains(position), "{point:?}");
     position
 }
 
-fn point_at(shell: &mut Shell, point: Vec3) {
+pub(crate) fn point_at(shell: &mut Shell, point: Vec3) {
     let position = at(shell, point);
     shell.move_pointer(position);
     shell.settle();
 }
 
-fn click(shell: &mut Shell, point: Vec3) {
+pub(crate) fn click(shell: &mut Shell, point: Vec3) {
     point_at(shell, point);
     let position = at(shell, point);
     shell.click_at(position);
 }
 
-fn typed(shell: &mut Shell, value: &str) {
+pub(crate) fn typed(shell: &mut Shell, value: &str) {
     for character in value.chars() {
         shell.type_text(&character.to_string());
     }
@@ -129,11 +129,42 @@ fn typed(shell: &mut Shell, value: &str) {
 
 /// Volume and world bounds of every solid of the document, evaluated anew;
 /// the reason when one of them cannot be evaluated.
-fn solids(shell: &Shell) -> Result<Vec<(f64, Bounds)>, String> {
+pub(crate) fn solids(shell: &Shell) -> Result<Vec<(f64, Bounds)>, String> {
     solids_of(&shell.app().document_snapshot())
 }
 
 fn solids_of(snapshot: &Snapshot) -> Result<Vec<(f64, Bounds)>, String> {
+    Ok(placed_solids(snapshot)?
+        .into_iter()
+        .map(|solid| {
+            let bounds = bounds_of(&solid.points).unwrap();
+            (solid.volume_mm3, bounds)
+        })
+        .collect())
+}
+
+/// Bounds of `points`; `None` without any.
+pub(crate) fn bounds_of(points: &[[f64; 3]]) -> Option<Bounds> {
+    points
+        .iter()
+        .map(|point| [*point, *point])
+        .reduce(|[low, high], [point, _]| {
+            [
+                std::array::from_fn(|axis| low[axis].min(point[axis])),
+                std::array::from_fn(|axis| high[axis].max(point[axis])),
+            ]
+        })
+}
+
+/// A solid evaluated anew from the document, where it stands in the model.
+pub(crate) struct PlacedSolid {
+    pub(crate) name: String,
+    pub(crate) volume_mm3: f64,
+    pub(crate) points: Vec<[f64; 3]>,
+}
+
+/// Every solid of the document, parts inside components included.
+pub(crate) fn placed_solids(snapshot: &Snapshot) -> Result<Vec<PlacedSolid>, String> {
     let mut document = DocumentStore::from_snapshot(snapshot).unwrap();
     let (mut render, mut topology) = (
         ExactResultRegistry::default(),
@@ -157,28 +188,28 @@ fn solids_of(snapshot: &Snapshot) -> Result<Vec<(f64, Bounds)>, String> {
     }
     let snapshot = document.current();
     Ok(snapshot
-        .occurrences()
+        .scene_query()
+        .into_iter()
         .filter_map(|occurrence| {
-            let package = render.get_render(&snapshot, occurrence.definition_id())?;
+            let package = render.get_render(&snapshot, occurrence.definition_id)?;
             let ExactBodyPackage::Graph(graph) = package.as_ref() else {
                 return None;
             };
-            let world = snapshot.world_transform_for_occurrence(occurrence.id())?;
-            let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
-            for vertex in package.vertices() {
-                let point = world.transform_point(vertex.position_mm);
-                for axis in 0..3 {
-                    bounds[0][axis] = bounds[0][axis].min(point[axis]);
-                    bounds[1][axis] = bounds[1][axis].max(point[axis]);
-                }
-            }
-            Some((graph.volume_mm3, bounds))
+            Some(PlacedSolid {
+                name: occurrence.occurrence_name,
+                volume_mm3: graph.volume_mm3,
+                points: package
+                    .vertices()
+                    .iter()
+                    .map(|vertex| occurrence.transform.transform_point(vertex.position_mm))
+                    .collect(),
+            })
         })
         .collect())
 }
 
 #[track_caller]
-fn assert_close(actual: f64, expected: f64, relative: f64, what: &str) {
+pub(crate) fn assert_close(actual: f64, expected: f64, relative: f64, what: &str) {
     assert!(
         (actual - expected).abs() <= expected.abs() * relative,
         "{what}: {actual} instead of {expected}"

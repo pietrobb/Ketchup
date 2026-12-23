@@ -251,6 +251,7 @@ status-solid-tool-preview = Solid Tool preview — press Enter to commit or Esc 
 status-exact-pending = Computing exact result…
 action-smart-push-pull-height = Change { $feature } height from { $from } mm to { $to } mm
 error-push-pull-selection-required = Select a face before using Smart Push/Pull
+error-push-pull-outside-context = This shape is outside the opened group or component. Leave it with Esc, then push or pull the shape
 error-preview-stale = The model changed; start the preview again
 error-drawn-shape-spline = An outline stored as one spline, as older files have it, cannot be made solid; draw it again with the Spline tool
 error-drawn-shape-tool-length = Cannot make a tool { $length } long

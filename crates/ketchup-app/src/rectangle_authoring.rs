@@ -50,31 +50,13 @@ impl KetchupApp {
                 }
                 created
             }
-            context => {
-                // An upright rectangle belongs to the opened group.
-                let parent = match context {
-                    Some(EditContext::Group(id)) => Some(id),
-                    _ => None,
-                };
-                let placed = match parent {
-                    Some(id) => self
-                        .document
-                        .current()
-                        .world_transform_for_group(id)
-                        .and_then(Transform::rigid_inverse)
-                        .map(|to_group| to_group.compose(world)),
-                    None => Some(world),
-                };
-                placed.is_some_and(|transform| {
-                    self.create_segment_profile_in(
-                        parent,
-                        transform,
-                        polygon_segments(&[[0.0, 0.0], [width, 0.0], [width, depth], [0.0, depth]]),
-                        true,
-                        ["model-default-box", "model-default-profile"],
-                    )
-                })
-            }
+            _ => self.create_segment_profile_at(
+                world,
+                polygon_segments(&[[0.0, 0.0], [width, 0.0], [width, depth], [0.0, depth]]),
+                true,
+                "model-default-box",
+                "model-default-profile",
+            ),
         };
         if created {
             self.gesture.sketch.armed = self.uses_drawing_plane();

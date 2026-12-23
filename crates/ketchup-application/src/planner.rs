@@ -8,8 +8,8 @@ use crate::drill_holes::{Drill, admit_drill_holes, admit_hole_thread};
 use crate::product_change::plan_product_change;
 use crate::structure_change::plan_structure_change;
 use crate::transforms::{
-    CopyNames, MirrorCopyError, copy_commands, mirrored_copy_commands, rotation_in_parent_space,
-    translated_transform, world_axis_rotation_transform, world_plane_mirror_transform,
+    CopyNames, MirrorCopyError, copy_commands, mirrored_copy_commands, moved_placement,
+    rotation_in_parent_space, world_axis_rotation_transform, world_plane_mirror_transform,
 };
 use ketchup_assistant::sidecar::{
     AssistantAssemblyJointAxis, AssistantAssemblyJointKind, AssistantAssemblyJointLimits,
@@ -3536,17 +3536,14 @@ pub fn plan_assistant_cad_edit_program_with_outputs(
                         .staged_snapshot()
                         .occurrence(id)
                         .expect("resolved CAD selector targets a staged occurrence");
-                    let translated =
-                        translated_transform(occurrence.transform(), delta).map_err(|error| {
-                            assistant_planning_rejection(
-                                "planning.cad_transform_invalid",
-                                operation_name,
-                                &format!("occurrence:{}", id.0),
-                                "The requested translation could not be represented.",
-                                "Use a finite bounded translation.",
-                            )
-                            .caused_by(&error)
-                        })?;
+                    let translated = moved_placement(
+                        staged_planning.staged_snapshot(),
+                        occurrence,
+                        delta,
+                        operation_name,
+                        "planning.cad_transform_invalid",
+                        "translation",
+                    )?;
                     let transform = if let Some(world_rotation) = world_rotation {
                         let parent_transform = occurrence
                             .parent()
@@ -3652,17 +3649,14 @@ pub fn plan_assistant_cad_edit_program_with_outputs(
                         .occurrence(id)
                         .cloned()
                         .expect("resolved CAD selector targets a staged occurrence");
-                    let transform =
-                        translated_transform(source.transform(), delta).map_err(|error| {
-                            assistant_planning_rejection(
-                                "planning.cad_copy_invalid",
-                                operation_name,
-                                &format!("occurrence:{}", id.0),
-                                "The requested copy transform could not be represented.",
-                                "Use a finite bounded translation.",
-                            )
-                            .caused_by(&error)
-                        })?;
+                    let transform = moved_placement(
+                        staged_planning.staged_snapshot(),
+                        &source,
+                        delta,
+                        operation_name,
+                        "planning.cad_copy_invalid",
+                        "copy transform",
+                    )?;
                     let occurrence_id = next_occurrence.map(OccurrenceId).ok_or_else(|| {
                         assistant_canonical_rejection(
                             CanonicalError::IdExhausted,
@@ -3704,17 +3698,14 @@ pub fn plan_assistant_cad_edit_program_with_outputs(
                             .occurrence(*id)
                             .cloned()
                             .expect("resolved CAD selector targets a staged occurrence");
-                        let transform =
-                            translated_transform(source.transform(), delta).map_err(|error| {
-                                assistant_planning_rejection(
-                                    "planning.cad_pattern_invalid",
-                                    operation_name,
-                                    &format!("occurrence:{}", id.0),
-                                    "The requested pattern transform could not be represented.",
-                                    "Use a finite bounded pattern step and instance count.",
-                                )
-                                .caused_by(&error)
-                            })?;
+                        let transform = moved_placement(
+                            staged_planning.staged_snapshot(),
+                            &source,
+                            delta,
+                            operation_name,
+                            "planning.cad_pattern_invalid",
+                            "pattern transform",
+                        )?;
                         let occurrence_id = next_occurrence.map(OccurrenceId).ok_or_else(|| {
                             assistant_canonical_rejection(
                                 CanonicalError::IdExhausted,

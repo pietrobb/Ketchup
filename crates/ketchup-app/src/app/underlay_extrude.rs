@@ -477,12 +477,13 @@ impl KetchupApp {
         let transform = snapshot
             .underlay(area.underlay)
             .map_or_else(Transform::identity, |underlay| underlay.view.transform());
+        let (parent, transform) = self.placed_in_open_group(transform)?;
         commands.push(CanonicalCommand::CreateOccurrence {
             id: occurrence_id,
             definition_id,
             name: name.to_owned(),
             transform,
-            parent: None,
+            parent,
             tags: Default::default(),
             visible: true,
         });

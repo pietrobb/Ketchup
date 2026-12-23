@@ -1,5 +1,6 @@
 //! Commands with a fixed way move a part of a turned or mirrored group along the world
-//! axes, as their preview shows (R1223og-MV-13).
+//! axes, as their preview shows (R1223og-MV-13), and patterns and mirrors of it are made
+//! at all (R1223og-MV-14).
 use crate::harness;
 
 use eframe::egui::{Key, Modifiers, Pos2};
@@ -89,12 +90,12 @@ fn grouped(inner: Transform, outer: Transform) -> (tempfile::TempDir, Shell, [Oc
     (directory, shell, ids)
 }
 
-fn turn(angle: f64) -> Transform {
+pub(crate) fn turn(angle: f64) -> Transform {
     world_axis_rotation_transform(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), angle)
         .unwrap()
 }
 
-fn mirror_x() -> Transform {
+pub(crate) fn mirror_x() -> Transform {
     let mut matrix = *Transform::identity().matrix();
     matrix[0] = -1.0;
     Transform::from_matrix(matrix).unwrap()
@@ -180,5 +181,90 @@ fn duplicate_and_paste_put_the_copy_beside_a_board_of_a_turned_group() {
             shell.key(Key::Z, ctrl());
             shell.press_key(Key::Escape);
         }
+    }
+}
+
+/// Clicks a board of the closed group, or opens the group first and clicks it there.
+fn select_board(shell: &mut Shell, id: OccurrenceId, opened: bool) {
+    if opened {
+        let (origin, size) = shell.app().occurrence_box_geometry(id.0).unwrap();
+        let top = origin + size * 0.5 + Vec3::new(0.0, 0.0, size.z * 0.5);
+        let top = at(shell, top.x, top.y, top.z);
+        shell.double_click_at(top);
+        assert_eq!(shell.app().edit_context_depth(), 1);
+    }
+    select(shell, &[id]);
+}
+
+#[test]
+fn patterns_of_a_board_of_a_group_are_made_where_their_preview_shows() {
+    for (case, inner, outer, _) in placements() {
+        for (command, copies) in [
+            (AppCommand::LinearPattern, 1),
+            (AppCommand::RectangularPattern, 3),
+            (AppCommand::CircularPattern, 3),
+        ] {
+            for opened in [false, true] {
+                let what = format!("{case} {command:?} opened={opened}");
+                let (_directory, mut shell, [p, ..]) = grouped(inner, outer);
+                select_board(&mut shell, p, opened);
+                shell.click_menu_command("menu-model", command);
+                shell.click_button_label("Preview");
+                let new = (4..4 + copies).map(OccurrenceId).collect::<Vec<_>>();
+                let shown = new
+                    .iter()
+                    .map(|id| shell.app().occurrence_operation_preview_geometry(*id))
+                    .collect::<Option<Vec<_>>>()
+                    .unwrap_or_else(|| panic!("{what}: {}", shell.app().action_digest()));
+                let undo_steps = shell.app().undo_step_count();
+                shell.click_button_label("Create pattern");
+                let made = shell.wait_until(|shell| {
+                    shell.settle();
+                    shell.app().occurrence_count() == 3 + new.len()
+                });
+                assert!(made, "{what}: {}", shell.app().action_digest());
+                assert_eq!(shell.app().undo_step_count(), undo_steps + 1, "{what}");
+                let snapshot = shell.app().document_snapshot();
+                for (id, (origin, size)) in new.iter().zip(shown) {
+                    let (made_at, made_size) = shell.app().occurrence_box_geometry(id.0).unwrap();
+                    assert!(
+                        (made_at - origin).length() < 1e-6 && (made_size - size).length() < 1e-6,
+                        "{what}: {id:?} at {made_at:?} instead of {origin:?}"
+                    );
+                    let parent = snapshot.occurrence(*id).unwrap().parent();
+                    assert_eq!(parent, Some(GroupId(2)), "{what}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_board_of_a_group_is_mirrored_across_the_clicked_face() {
+    for (case, inner, outer, _) in placements() {
+        let (_directory, mut shell, [p, ..]) = grouped(inner, outer);
+        let (origin, size) = shell.app().occurrence_box_geometry(p.0).unwrap();
+        select(&mut shell, &[p]);
+        shell.press_key(Key::I);
+        let top = at(
+            &shell,
+            origin.x + size.x / 2.0,
+            origin.y + size.y / 2.0,
+            origin.z + size.z,
+        );
+        shell.move_pointer(top);
+        shell.click_at(top);
+        let made = shell.wait_until(|shell| {
+            shell.settle();
+            shell.app().occurrence_count() == 4
+        });
+        assert!(made, "{case}: {}", shell.app().action_digest());
+        let (copy, copy_size) = shell.app().occurrence_box_geometry(4).unwrap();
+        let above = origin + Vec3::new(0.0, 0.0, size.z);
+        assert!((copy - above).length() < 1e-6, "{case}: {copy:?}");
+        assert!((copy_size - size).length() < 1e-6, "{case}");
+        let snapshot = shell.app().document_snapshot();
+        let parent = snapshot.occurrence(OccurrenceId(4)).unwrap().parent();
+        assert_eq!(parent, Some(GroupId(2)), "{case}");
     }
 }

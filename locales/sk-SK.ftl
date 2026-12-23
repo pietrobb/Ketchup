@@ -251,6 +251,7 @@ status-solid-tool-preview = Náhľad Solid Tool — Enter potvrdí, Esc zruší
 status-exact-pending = Počíta sa presný výsledok…
 action-smart-push-pull-height = Zmeniť výšku { $feature } z { $from } mm na { $to } mm
 error-push-pull-selection-required = Pred použitím Smart Push/Pull vyberte plochu
+error-push-pull-outside-context = Tento tvar je mimo otvorenej skupiny alebo komponentu. Opustite ich klávesom Esc a potom tvar zatlačte alebo vytiahnite
 error-preview-stale = Model sa zmenil; spustite náhľad znova
 error-drawn-shape-spline = Z obrysu uloženého ako jeden spline, ako ho majú staršie súbory, sa nedá urobiť teleso; nakresli ho znova nástrojom Spline
 error-drawn-shape-tool-length = Nástroj s dĺžkou { $length } nemožno vytvoriť

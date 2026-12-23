@@ -1088,7 +1088,11 @@ impl KetchupApp {
                     else {
                         return None;
                     };
-                    Some((occurrence.id(), occurrence.transform(), segments.clone()))
+                    Some((
+                        occurrence.id(),
+                        snapshot.world_transform_for_occurrence(occurrence.id())?,
+                        segments.clone(),
+                    ))
                 })
             })
             .max_by_key(|(id, _, _)| *id)
@@ -1126,7 +1130,7 @@ impl KetchupApp {
                     };
                     exact_circle_geometry(segments, *closed)
                 })?;
-                let transform = occurrence.transform();
+                let transform = snapshot.world_transform_for_occurrence(occurrence.id())?;
                 let [x, y, z] = transform.transform_point([center[0], center[1], 0.0]);
                 Some((occurrence.id(), Vec3::new(x, y, z), radius))
             })
@@ -1186,7 +1190,7 @@ impl KetchupApp {
                         };
                         exact_arc_profile_geometry(segments, *closed)
                     })?;
-                let transform = occurrence.transform();
+                let transform = snapshot.world_transform_for_occurrence(occurrence.id())?;
                 let world = |point: [f64; 2]| {
                     let [x, y, z] = transform.transform_point([point[0], point[1], 0.0]);
                     Vec3::new(x, y, z)
@@ -1524,36 +1528,23 @@ impl KetchupApp {
         true
     }
 
+    /// Adds one drawn profile, standing in the model at `world`, as a part of
+    /// its own in the opened group, and selects it, as one Undo step.
     pub(crate) fn create_segment_profile_at(
         &mut self,
-        transform: Transform,
+        world: Transform,
         segments: Vec<ProfileSegment>,
         closed: bool,
         default_name_key: &str,
         profile_name_key: &str,
     ) -> bool {
-        self.create_segment_profile_in(
-            None,
-            transform,
-            segments,
-            closed,
-            [default_name_key, profile_name_key],
-        )
-    }
-
-    /// Adds one drawn profile as a part of its own, placed by `transform` in
-    /// `parent`, and selects it, as one Undo step.
-    pub(crate) fn create_segment_profile_in(
-        &mut self,
-        parent: Option<GroupId>,
-        transform: Transform,
-        segments: Vec<ProfileSegment>,
-        closed: bool,
-        [default_name_key, profile_name_key]: [&str; 2],
-    ) -> bool {
         if self.sketch_source_is_stale() {
             return false;
         }
+        let Some((parent, transform)) = self.placed_in_open_group(world) else {
+            self.digest = self.catalog.text("error-preview-stale");
+            return false;
+        };
         let snapshot = self.document.current();
         let Some(definition_id) = snapshot
             .definitions()
@@ -1755,6 +1746,8 @@ impl KetchupApp {
             return false;
         };
         if !self.occurrence_in_active_context(&selection.instance_path) {
+            self.status_key = "error-push-pull-outside-context";
+            self.digest = self.catalog.text(self.status_key);
             return false;
         }
         let Some(distance_mm) =
@@ -2252,9 +2245,11 @@ impl KetchupApp {
         if self.sketch_source_is_stale() {
             return false;
         }
-        let Some((transform, points)) =
-            line_geometry::planar_points(&self.gesture.sketch.chain_points)
+        let Some((world, points)) = line_geometry::planar_points(&self.gesture.sketch.chain_points)
         else {
+            return false;
+        };
+        let Some((parent, transform)) = self.placed_in_open_group(world) else {
             return false;
         };
         let mut twice_area = 0.0;
@@ -2369,8 +2364,7 @@ impl KetchupApp {
                 definition_id,
                 name: occurrence_name,
                 transform,
-
-                parent: None,
+                parent,
                 tags: Default::default(),
                 visible: true,
             },

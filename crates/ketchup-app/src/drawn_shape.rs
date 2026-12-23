@@ -379,10 +379,10 @@ fn free_shape_program_edit(
     evaluated: &ketchup_program::Evaluated,
     snapshot: &Snapshot,
     drawn: &Occurrence,
+    transform: Transform,
     segments: &[ProfileSegment],
     distance_mm: f64,
 ) -> Result<DrawnShapeEdit, DrawnShapeRefusal> {
-    let transform = drawn.transform();
     let world = world_segments(transform, segments).ok_or(DrawnShapeRefusal::Spline)?;
     let at = |x, y, z| transform_model_point(transform, Vec3::new(x, y, z));
     let origin = at(0.0, 0.0, 0.0);
@@ -538,11 +538,13 @@ impl KetchupApp {
             return self
                 .definition_shape_edit(&snapshot, occurrence, &segments, distance_mm)
                 .or_else(|| {
+                    let world = snapshot.world_transform_for_occurrence(occurrence.id())?;
                     Some(free_shape_program_edit(
                         program.clone(),
                         &evaluated,
                         &snapshot,
                         occurrence,
+                        world,
                         &segments,
                         distance_mm,
                     ))
@@ -563,7 +565,7 @@ impl KetchupApp {
         distance_mm: f64,
     ) -> Option<Result<DrawnShapeEdit, DrawnShapeRefusal>> {
         let owned = &evaluated.part_sources;
-        let transform = occurrence.transform();
+        let transform = snapshot.world_transform_for_occurrence(occurrence.id())?;
         let Some(world) = world_segments(transform, segments) else {
             return Some(Err(DrawnShapeRefusal::Spline));
         };
@@ -705,11 +707,14 @@ impl KetchupApp {
         // Looked up per host, so indexed once rather than scanned per host.
         let rendered = self.exact.topology_results.render_by_definition(snapshot);
         let rendered_current = self.exact.topology_results.render_by_definition(&current);
-        for host in snapshot.occurrences() {
-            if host.id() == drawn.id() || host.definition_id() == drawn.definition_id() {
+        let drawn_world = snapshot.world_transform_for_occurrence(drawn.id())?;
+        // Parts of groups and components stand where these put them, so the
+        // placements compared are those in the model (review R1223og-PP-3).
+        for host in snapshot.scene_query() {
+            let definition_id = host.definition_id;
+            if definition_id == drawn.definition_id() || !host.visible {
                 continue;
             }
-            let definition_id = host.definition_id();
             // A correction plans against an earlier revision; a host the last
             // step left alone keeps the solid evaluated for the current one.
             let Some(package) = rendered.get(&definition_id).copied().or_else(|| {
@@ -728,9 +733,9 @@ impl KetchupApp {
                 continue;
             };
             let Some(to_host) = host
-                .transform()
+                .transform
                 .rigid_inverse()
-                .map(|inverse| inverse.compose(drawn.transform()))
+                .map(|inverse| inverse.compose(drawn_world))
             else {
                 continue;
             };
@@ -823,8 +828,8 @@ impl KetchupApp {
         // Pushing into a part mills it. Pulled out of a plain part the shape
         // stays a part of its own (the other Push/Pull paths make it), as
         // assembled parts are separate bodies, not bosses on each other.
-        let Some(&(host, to_host, facing, target)) = hosts
-            .iter()
+        let Some((host, to_host, facing, target)) = hosts
+            .into_iter()
             .find(|(_, _, facing, _)| distance_mm * facing < 0.0)
         else {
             return pending.then_some(Err(DrawnShapeRefusal::ExactPending));
@@ -838,7 +843,7 @@ impl KetchupApp {
         } else {
             -(start + length)
         };
-        let definition_id = host.definition_id();
+        let definition_id = host.definition_id;
         let definition = snapshot.definition(definition_id)?;
         let tool_body = BodyId(
             definition
@@ -931,7 +936,7 @@ impl KetchupApp {
             });
         if !buildable {
             return Some(Err(DrawnShapeRefusal::NotBuildable {
-                part: host.name().to_owned(),
+                part: host.occurrence_name.clone(),
             }));
         }
         Some(Ok(DrawnShapeEdit {
@@ -939,7 +944,7 @@ impl KetchupApp {
                 definition_id,
                 batch,
             },
-            part: host.name().to_owned(),
+            part: host.occurrence_name.clone(),
             kind: DrawnShapeKind::Pocket,
             amount_mm,
         }))

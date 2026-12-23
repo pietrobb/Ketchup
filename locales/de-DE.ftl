@@ -251,6 +251,7 @@ status-solid-tool-preview = Vorschau Körperwerkzeug — Enter übernimmt, Esc b
 status-exact-pending = Exaktes Ergebnis wird berechnet…
 action-smart-push-pull-height = Höhe von { $feature } von { $from } mm auf { $to } mm ändern
 error-push-pull-selection-required = Wählen Sie eine Fläche, bevor Sie Intelligentes Drücken/Ziehen verwenden
+error-push-pull-outside-context = Diese Form liegt außerhalb der geöffneten Gruppe oder Komponente. Verlassen Sie sie mit Esc und drücken oder ziehen Sie dann die Form
 error-preview-stale = Das Modell hat sich geändert; starten Sie die Vorschau erneut
 error-drawn-shape-spline = Aus einem Umriss, der wie in älteren Dateien als ein einziger Spline gespeichert ist, lässt sich kein Körper machen; zeichnen Sie ihn mit dem Werkzeug Spline neu
 error-drawn-shape-tool-length = Ein Werkzeug der Länge { $length } kann nicht erstellt werden

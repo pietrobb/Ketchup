@@ -2328,7 +2328,7 @@ impl LiveBridge {
         program
             .validate()
             .map_err(|error| failure("invalid_program", error.to_string(), json!({})))?;
-        Self::program_scope(app, &program)?;
+        Self::program_scope(app, &program, requester)?;
         // A move, turn, delete, colour or mirror of program parts is written into the program instead
         // of detaching it; one the program cannot express is refused.
         let rewritten = app
@@ -3104,7 +3104,7 @@ impl LiveBridge {
                 program
                     .validate()
                     .map_err(|error| failure("invalid_program", error.to_string(), json!({})))?;
-                Self::program_scope(app, &program)?;
+                Self::program_scope(app, &program, self.requester(ui_busy))?;
                 let rewritten = app
                     .program_edit_source(&program)
                     .transpose()

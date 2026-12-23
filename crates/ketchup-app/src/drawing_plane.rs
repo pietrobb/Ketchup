@@ -128,6 +128,19 @@ impl KetchupApp {
         .expect("principal drawing frame is rigid")
     }
 
+    /// Where something drawn at `world` belongs: the opened group, or none, and
+    /// its placement there.
+    pub(crate) fn placed_in_open_group(
+        &self,
+        world: Transform,
+    ) -> Option<(Option<GroupId>, Transform)> {
+        let Some(EditContext::Group(group)) = self.selection.edit_context.last() else {
+            return Some((None, world));
+        };
+        let placed = self.document.current().world_transform_for_group(*group)?;
+        Some((Some(*group), placed.inverse()?.compose(world)))
+    }
+
     pub(super) fn drawing_local_delta(&self, start: Vec3, point: Vec3) -> Vec3 {
         let frame = self.drawing_frame(Some(start));
         local_point(frame, point) - local_point(frame, start)
