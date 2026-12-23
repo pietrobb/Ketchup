@@ -110,9 +110,17 @@ impl KetchupApp {
             ("tool", label.clone()),
             ("shortcut", keymap::shortcut_text(&self.catalog, spec.id)),
         ]);
+        // A selected outline that Offset does not take says why.
+        let unavailable = Some(id)
+            .filter(|id| *id == AppCommand::PlanarOffset)
+            .and_then(|id| self.profile_unavailable_key(id))
+            .map_or_else(
+                || self.catalog.format("tool-tooltip-unavailable", &arguments),
+                |key| self.catalog.text(key),
+            );
         if response
             .on_hover_text(self.catalog.format("tool-tooltip", &arguments))
-            .on_disabled_hover_text(self.catalog.format("tool-tooltip-unavailable", &arguments))
+            .on_disabled_hover_text(unavailable)
             .clicked()
         {
             self.dispatch_command(id);

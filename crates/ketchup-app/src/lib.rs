@@ -667,8 +667,6 @@ struct RevolveSourcePlan {
     profile_feature_id: FeatureId,
     profile_kind: FeatureKind,
     world_transform: Transform,
-    translation_mm: Vec3,
-    plane_z: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]

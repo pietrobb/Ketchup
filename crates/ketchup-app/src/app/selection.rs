@@ -564,29 +564,13 @@ impl KetchupApp {
         }
         let snapshot = self.document.current();
         let profile = snapshot.feature(item.profile_feature_id)?;
-        let is_closed = match profile.kind() {
-            FeatureKind::Profile { closed, .. } => *closed,
-            _ => false,
-        };
-        if !is_closed || profile.definition_id() != selection.definition_id {
+        if self.profile_unavailable_key(AppCommand::Revolve).is_some()
+            || profile.definition_id() != selection.definition_id
+        {
             return None;
         }
         let resolved = snapshot.resolve_instance_path(&item.instance_path).ok()?;
         let world_transform = resolved.world_transform;
-        let matrix = world_transform.matrix();
-        if matrix[0] != 1.0
-            || matrix[1] != 0.0
-            || matrix[2] != 0.0
-            || matrix[4] != 0.0
-            || matrix[5] != 1.0
-            || matrix[6] != 0.0
-            || matrix[8] != 0.0
-            || matrix[9] != 0.0
-            || matrix[10] != 1.0
-        {
-            return None;
-        }
-        let translation_mm = Vec3::new(matrix[3], matrix[7], matrix[11]);
         Some(RevolveToolState {
             source: RevolveSourcePlan {
                 source_document_id: snapshot.document_id(),
@@ -599,8 +583,6 @@ impl KetchupApp {
                 profile_feature_id: item.profile_feature_id,
                 profile_kind: profile.kind().clone(),
                 world_transform,
-                translation_mm,
-                plane_z: translation_mm.z,
             },
             axis_start_mm: None,
             axis_end_mm: None,

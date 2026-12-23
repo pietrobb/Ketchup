@@ -3680,7 +3680,7 @@ pub(crate) fn push_pull_batch(
     Some(CommandBatch::new(commands))
 }
 
-fn inverse_transform_point(transform: Transform, point: Vec3) -> Option<Vec3> {
+pub(crate) fn inverse_transform_point(transform: Transform, point: Vec3) -> Option<Vec3> {
     let inverse = transform.affine().invert().ok()?;
     Some(inverse.transform_point(point))
 }

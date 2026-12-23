@@ -89,10 +89,9 @@ impl KetchupApp {
             self.status_key = "error-preview-stale";
             return false;
         }
-        let local = [
-            point_mm.x - tool.source.translation_mm.x,
-            point_mm.y - tool.source.translation_mm.y,
-        ];
+        let Some(local) = tool.source.local_point(point_mm) else {
+            return false;
+        };
         if let Some(start) = tool.axis_start_mm {
             if (local[0] - start[0]).hypot(local[1] - start[1]) <= 0.01 {
                 return false;
@@ -264,11 +263,10 @@ impl KetchupApp {
             self.status_key = "error-preview-stale";
             return false;
         }
-        let Some(preview) = self.tool_preview.remove::<RevolvePreview>() else {
+        let Some(preview) = self.tool_preview.get::<RevolvePreview>().cloned() else {
             return false;
         };
-        if self.apply_batch_with_work_recovery(&preview.batch).is_err() {
-            self.status_key = "error-preview-stale";
+        if !self.commit_solid_batch(&preview.batch, preview.plan.source.definition_id) {
             return false;
         }
         self.clear_ephemeral_edit_state();
@@ -286,12 +284,11 @@ impl KetchupApp {
 
     pub(crate) fn planar_offset_source_plan(&self) -> Option<PlanarOffsetSourcePlan> {
         let selection = self.selection.primary.as_ref()?;
-        if selection.element
-            != (ElementId::Face {
-                axis: Axis::Z,
-                side: Side::Maximum,
-            })
+        if !self.push_pull_face_selected()
             || !selection.instance_path.is_root()
+            || self
+                .profile_unavailable_key(AppCommand::PlanarOffset)
+                .is_some()
         {
             return None;
         }
@@ -308,14 +305,6 @@ impl KetchupApp {
             return None;
         }
         let profile = snapshot.feature(item.profile_feature_id)?;
-        let FeatureKind::Profile { segments, closed } = profile.kind() else {
-            return None;
-        };
-        ketchup_model::exact_product::exact_planar_offset_profile(
-            segments,
-            *closed,
-            snapshot.tolerance(),
-        )?;
         let world_transform = snapshot
             .resolve_instance_path(&selection.instance_path)
             .ok()?
@@ -508,11 +497,10 @@ impl KetchupApp {
             self.status_key = "error-preview-stale";
             return false;
         }
-        let Some(preview) = self.tool_preview.remove::<PlanarOffsetPreview>() else {
+        let Some(preview) = self.tool_preview.get::<PlanarOffsetPreview>().cloned() else {
             return false;
         };
-        if self.apply_batch_with_work_recovery(&preview.batch).is_err() {
-            self.status_key = "error-preview-stale";
+        if !self.commit_solid_batch(&preview.batch, preview.plan.source.definition_id) {
             return false;
         }
         self.clear_ephemeral_edit_state();

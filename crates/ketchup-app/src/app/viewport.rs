@@ -1657,13 +1657,7 @@ impl KetchupApp {
                 self.place_sketch_point(point);
             }
         } else if self.active_tool == ActiveTool::Revolve {
-            if let Some(plane_z) = self
-                .solid_tools
-                .revolve
-                .as_ref()
-                .map(|tool| tool.source.plane_z)
-                && let Some(point) = self.viewport_point_at_screen(pointer, response.rect, plane_z)
-            {
+            if let Some(point) = self.revolve_axis_point_at_screen(pointer, response.rect) {
                 self.add_revolve_axis_point(point);
             }
         } else if self.active_tool == ActiveTool::Select && self.underlay_grip_taken() {

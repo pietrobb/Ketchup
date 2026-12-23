@@ -758,7 +758,9 @@ impl KetchupApp {
         let enabled = self.command_enabled(id);
         let response = ui.add_enabled(enabled, egui::Button::new(label));
         name_widget(&response, enabled, &self.catalog.text(spec.label_key));
-        if response.clicked() {
+        if !enabled {
+            response.on_disabled_hover_text(self.command_unavailable_reason(id));
+        } else if response.clicked() {
             self.dispatch_command(id);
             ui.close();
         }
@@ -799,6 +801,9 @@ impl KetchupApp {
             | AppCommand::SolidUnion
             | AppCommand::SolidIntersect
             | AppCommand::SolidSplit => "command-unavailable-two-solids",
+            AppCommand::PlanarOffset | AppCommand::Revolve => self
+                .profile_unavailable_key(id)
+                .unwrap_or("command-unavailable-selection"),
             _ => "command-unavailable-selection",
         };
         self.catalog.text(key)
