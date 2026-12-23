@@ -42,5 +42,6 @@ Stavy: **opravené**, **čiastočne** (v riadku je, čo ostáva), **otvorené** 
 | R1223og-MV-15 (P2) | otvorené | Edit > Paste vie vložiť iný diel: skopírovať najnovší kváder, zmazať ho a nakresliť iný, ktorý dostane to isté vnútorné číslo. Paste potom vloží ten nový. Chyba je staršia než tieto opravy. |
 | R1223og-PP-17 (P3) | otvorené | Kým presný výpočet pri potvrdení beží, okno stojí, najviac 60 s. Face Push/Pull to tak mal už predtým, teraz to platí aj pre ostatné nástroje. Na veľkom dome sa to nemeralo. |
 | R1223og-SE-16 (P3) | otvorené | Vlastné slová kernelu v odmietnutí sú po anglicky v každom jazyku; veta, čo zmeniť, je preložená. |
+| R1223og-TST-1 (P3) | otvorené | `exact_assemblies::internal_motion_override_…` a `live_component_exact_reports_…` padajú, keď na štyroch jadrách bežia súbežne s ostatnými: odpoveď príde ako `exact_check_running` a test na výsledok nečaká. Rovnako padajú na `4eb9aaf9` pred opravami; po jednom prejdú. |
 
 Ostatné nálezy z review (kroky 4 až 10) sú **otvorené**.
