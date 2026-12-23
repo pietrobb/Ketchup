@@ -1326,6 +1326,16 @@ impl KetchupApp {
         {
             return None;
         }
+        let planning_snapshot = self.push_pull_planning_snapshot();
+        if let Some(profile) = self.drawn_profile(&planning_snapshot, &source.target) {
+            return self.derive_profile_extrusion(
+                source,
+                &profile,
+                principal,
+                distance_expression,
+                distance_mm,
+            );
+        }
         if source.topological_reference.is_some() {
             return self.derive_planar_preview(source, principal, distance_expression, distance_mm);
         }
@@ -1333,23 +1343,7 @@ impl KetchupApp {
         let new_extent = computed_length(current_extent_mm + distance_mm)?;
         let new_extent_mm = new_extent.millimetres();
         let preview_box =
-            resize_box_from_face(&source.target_box, &source.target.element, new_extent_mm)
-                .or_else(|| {
-                    (source.target_box.extrusion_feature_id.is_none()
-                        && new_extent_mm < 0.0
-                        && source.target.element
-                            == (ElementId::Face {
-                                axis: Axis::Z,
-                                side: Side::Maximum,
-                            }))
-                    .then(|| {
-                        let mut preview_box = source.target_box.clone();
-                        preview_box.origin_mm.z += new_extent_mm;
-                        preview_box.size_mm.z = -new_extent_mm;
-                        preview_box
-                    })
-                })?;
-        let planning_snapshot = self.push_pull_planning_snapshot();
+            resize_box_from_face(&source.target_box, &source.target.element, new_extent_mm)?;
         let batch = push_pull_batch(
             &planning_snapshot,
             &source.target,
@@ -1362,12 +1356,7 @@ impl KetchupApp {
             },
             &self.catalog,
         )?;
-        let proposal = if principal == ProposalPrincipal::ManualClient {
-            self.prepare_manual_push_pull_proposal(batch.clone())
-        } else {
-            self.prepare_smart_push_pull_proposal(batch.clone(), principal)
-                .map(SmartPushPullProposal::Append)
-        }?;
+        let proposal = self.push_pull_proposal(&batch, principal)?;
         if proposal.batch() != &batch {
             return None;
         }
@@ -1427,7 +1416,7 @@ impl KetchupApp {
             return false;
         };
         let new_extent_mm = f64::from_bits(plan.new_extent_mm_bits);
-        let shared_count = plan.shared_count;
+        let (shared_count, changes_height) = (plan.shared_count, plan.changes_height());
         let digest = proposal.command_digest().to_owned();
         self.push_pull.smart_proposal = Some(proposal);
         self.tool_preview.close::<OccurrenceOperationPreview>();
@@ -1447,7 +1436,7 @@ impl KetchupApp {
         self.tool_preview.open(preview);
         self.status_key = "status-preview";
         self.digest = match &selection.element {
-            ElementId::Face { axis: Axis::Z, .. } => self.catalog.format(
+            ElementId::Face { .. } if changes_height => self.catalog.format(
                 "digest-push-pull-live",
                 &BTreeMap::from([
                     ("distance", format_signed_mm(distance_mm)),
@@ -1645,6 +1634,10 @@ impl KetchupApp {
                 && distance.abs() >= 0.01
                 && depth.is_none_or(|depth| distance > -depth + 0.01))
             .then_some(distance);
+        }
+        if let Some(profile) = self.drawn_profile(&self.document.current(), &drag.selection) {
+            let distance = dot(target.position_mm - profile.middle, profile.normal);
+            return (distance.is_finite() && distance.abs() >= 0.01).then_some(distance);
         }
         let ElementId::Face {
             axis: source_axis,
@@ -3622,31 +3615,31 @@ pub(crate) fn push_pull_batch(
             }),
         }]));
     }
+    let extrusion_id = item.extrusion_feature_id?;
+    // The box's sides are named in the model, its features in the part's own axes.
+    let world_axis = axis;
+    let (axis, side) =
+        super::profile_extrusion::local_box_face(resolved.world_transform, axis, side)?;
     let mut commands = Vec::new();
+    // The side that moves when a dimension grows; the other one moves the part.
+    let mut growing = Side::Maximum;
     match axis {
         Axis::Z => {
-            let dimension = Dimension::new(source_token, new_extent_mm).ok()?;
-            if let Some(extrusion_id) = item.extrusion_feature_id {
-                commands.push(CanonicalCommand::SetFeatureDimension {
-                    id: extrusion_id,
-                    dimension,
-                });
+            let extruded_down = matches!(
+                snapshot.feature(extrusion_id)?.kind(),
+                FeatureKind::Pad(PadSpec { extent: FeatureExtent::Blind(height), .. })
+                    if height.millimetres() < 0.0
+            );
+            let dimension = if extruded_down {
+                growing = Side::Minimum;
+                computed_length(-new_extent_mm)?
             } else {
-                let extrusion_id = FeatureId(
-                    snapshot
-                        .features()
-                        .map(|feature| feature.id().0)
-                        .max()
-                        .unwrap_or(0)
-                        .checked_add(1)?,
-                );
-                commands.push(CanonicalCommand::CreateFeature {
-                    id: extrusion_id,
-                    definition_id: selection.definition_id,
-                    name: catalog.text("model-default-extrusion"),
-                    kind: FeatureKind::extrusion(item.profile_feature_id, dimension),
-                });
-            }
+                Dimension::new(source_token, new_extent_mm).ok()?
+            };
+            commands.push(CanonicalCommand::SetFeatureDimension {
+                id: extrusion_id,
+                dimension,
+            });
         }
         Axis::X | Axis::Y => {
             let points_mm = profile.kind().polygon_points()?;
@@ -3667,17 +3660,18 @@ pub(crate) fn push_pull_batch(
             });
         }
     }
-    if side == Side::Minimum {
+    if side != growing {
         if !selection.instance_path.is_root() {
             return None;
         }
         let occurrence_id = selection.instance_path.root_occurrence();
         let occurrence = snapshot.occurrence(occurrence_id)?;
-        let delta = match axis {
-            Axis::X => Vec3::new(item.size_mm.x - new_extent_mm, 0.0, 0.0),
-            Axis::Y => Vec3::new(0.0, item.size_mm.y - new_extent_mm, 0.0),
-            Axis::Z => Vec3::new(0.0, 0.0, item.size_mm.z - new_extent_mm),
+        let ElementId::Face { side, .. } = selection.element else {
+            return None;
         };
+        let outward = if side == Side::Maximum { 1.0 } else { -1.0 };
+        let old_extent = face_extent(item, Some(&selection.element))?;
+        let delta = axis_vector(world_axis, (new_extent_mm - old_extent) * outward);
         commands.push(CanonicalCommand::SetOccurrenceTransform {
             id: occurrence_id,
             transform: translated_transform(occurrence.transform(), delta).ok()?,

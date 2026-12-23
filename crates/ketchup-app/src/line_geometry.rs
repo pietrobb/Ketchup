@@ -39,6 +39,14 @@ pub(super) fn planar_points(points: &[Vec3]) -> Option<(Transform, Vec<Vec3>)> {
                 cross(x, reference)
             });
         let normal = normal * (1.0 / length(normal));
+        // The same side is out whichever way round the lines were drawn, the
+        // one the other shapes have on the drawing planes: up, else -y or +x.
+        let lean = if normal.z.abs() > DEFAULT_LINEAR_TOLERANCE_MM {
+            normal.z
+        } else {
+            normal.x - normal.y
+        };
+        let normal = if lean < 0.0 { normal * -1.0 } else { normal };
         (x, cross(normal, x), normal)
     };
     let transform = Transform::from_matrix([

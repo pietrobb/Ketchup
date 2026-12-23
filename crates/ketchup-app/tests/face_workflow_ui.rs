@@ -9,8 +9,8 @@ use ketchup_app::{
     dialogs::ScriptedFileDialogs,
     renderer::{DerivedRenderCache, InstancedRenderPlan},
 };
+use ketchup_geometry::sketch::PrincipalPlane;
 use ketchup_geometry::sketch::{FeatureExtent, PadOperation, PadProfile, PadSpec};
-use ketchup_geometry::sketch::{PrincipalPlane, WorkplaneSupport};
 use ketchup_interaction::{ElementId, SnapKind, Vec3};
 use ketchup_model::document::{
     DefinitionId, FeatureId, FeatureKind, InstancePath, OccurrenceId, ProfileSegment, Snapshot,
@@ -313,17 +313,13 @@ fn serial_rectangle_push_pull(exact: ExactGeometry) {
     assert_eq!(shell.app().undo_step_count(), initial_undo + 1);
 
     let snapshot = shell.app().document_snapshot();
-    let FeatureKind::Workplane(workplane) = snapshot.feature(FeatureId(3)).unwrap().kind() else {
-        panic!("XZ Rectangle must create an explicit workplane");
-    };
+    // The upright rectangle is a profile of its own whose placement stands it up.
     assert_eq!(
-        workplane.support,
-        WorkplaneSupport::Principal(PrincipalPlane::Xz)
+        snapshot.feature(FeatureId(3)).unwrap().kind(),
+        &FeatureKind::polygon(&[[0.0, 0.0], [30.0, 0.0], [30.0, 20.0], [0.0, 20.0]])
     );
-    assert!(matches!(
-        snapshot.feature(FeatureId(4)).unwrap().kind(),
-        FeatureKind::Sketch(_)
-    ));
+    let drawn = snapshot.occurrence(OccurrenceId(2)).unwrap().transform();
+    assert_eq!(drawn.transform_vector([0.0, 0.0, 1.0]), [0.0, -1.0, 0.0]);
 
     if let ExactGeometry::BeforePick = exact {
         wait_for(&mut shell, "exact body", |shell| {
@@ -1957,8 +1953,10 @@ fn circular_profile_positive_push_pull_creates_exact_extrusion_atomically() {
     assert_eq!(shell.app().canonical_digest(), profile_digest);
     assert_eq!(shell.app().undo_step_count(), before.1);
 
+    // The other side of the drawing plane is as good as this one.
     shell.app_mut().set_push_pull_distance_input("-7");
-    assert!(!shell.app_mut().start_preview());
+    assert!(shell.app_mut().start_preview());
+    shell.app_mut().cancel_preview();
     assert_eq!(shell.app().document_revision(), before.0);
     assert_eq!(shell.app().canonical_digest(), profile_digest);
     assert_eq!(shell.app().undo_step_count(), before.1);
@@ -2060,8 +2058,10 @@ fn semicircular_arc_profile_positive_push_pull_creates_exact_extrusion_atomicall
     assert_eq!(shell.app().canonical_digest(), profile_digest);
     assert_eq!(shell.app().undo_step_count(), before.1);
 
+    // The other side of the drawing plane is as good as this one.
     shell.app_mut().set_push_pull_distance_input("-7");
-    assert!(!shell.app_mut().start_preview());
+    assert!(shell.app_mut().start_preview());
+    shell.app_mut().cancel_preview();
     assert_eq!(shell.app().document_revision(), before.0);
     assert_eq!(shell.app().canonical_digest(), profile_digest);
     assert_eq!(shell.app().undo_step_count(), before.1);

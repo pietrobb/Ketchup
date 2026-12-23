@@ -841,7 +841,7 @@ impl KetchupApp {
         definition_id: DefinitionId,
         occurrence_id: OccurrenceId,
     ) {
-        let selection = SelectionId {
+        let mut selection = SelectionId {
             definition_id,
             instance_path: InstancePath::root(occurrence_id),
             element: ElementId::Face {
@@ -849,6 +849,9 @@ impl KetchupApp {
                 side: Side::Maximum,
             },
         };
+        if let Some(profile) = self.drawn_profile(&self.document.current(), &selection) {
+            selection.element = face_element_from_normal(profile.normal);
+        }
         self.selection.select_exact(selection.clone(), false);
         self.hover.drawn_profile = Some((self.document.current().revision_id(), selection));
     }
@@ -1171,7 +1174,11 @@ impl KetchupApp {
 
     pub(crate) fn selected_face_extent_mm(&self) -> Option<f64> {
         let selection = self.selection.primary.as_ref()?;
-        if matches!(selection.element, ElementId::TopologicalFace(_)) {
+        if matches!(selection.element, ElementId::TopologicalFace(_))
+            || self
+                .drawn_profile(&self.document.current(), selection)
+                .is_some()
+        {
             return Some(0.0);
         }
         self.selected_box()

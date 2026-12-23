@@ -1538,6 +1538,25 @@ impl KetchupApp {
         default_name_key: &str,
         profile_name_key: &str,
     ) -> bool {
+        self.create_segment_profile_in(
+            None,
+            transform,
+            segments,
+            closed,
+            [default_name_key, profile_name_key],
+        )
+    }
+
+    /// Adds one drawn profile as a part of its own, placed by `transform` in
+    /// `parent`, and selects it, as one Undo step.
+    pub(crate) fn create_segment_profile_in(
+        &mut self,
+        parent: Option<GroupId>,
+        transform: Transform,
+        segments: Vec<ProfileSegment>,
+        closed: bool,
+        [default_name_key, profile_name_key]: [&str; 2],
+    ) -> bool {
         if self.sketch_source_is_stale() {
             return false;
         }
@@ -1596,8 +1615,7 @@ impl KetchupApp {
                 definition_id,
                 name: occurrence_name,
                 transform,
-
-                parent: None,
+                parent,
                 tags: Default::default(),
                 visible: true,
             },
@@ -1612,78 +1630,24 @@ impl KetchupApp {
     }
 
     pub(crate) fn create_profile_at(&mut self, origin_mm: Vec3, points_mm: Vec<[f64; 2]>) -> bool {
-        if self.sketch_source_is_stale() {
-            return false;
-        }
-        let snapshot = self.document.current();
-        let Some(definition_id) = snapshot
-            .definitions()
-            .map(|definition| definition.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(DefinitionId)
-        else {
-            return false;
+        let transform = match Transform::from_translation(origin_mm.x, origin_mm.y, origin_mm.z) {
+            Ok(transform) => transform,
+            Err(error) => {
+                self.digest = failed("drawing.origin", error).reason_text().to_owned();
+                return false;
+            }
         };
-        let Some(profile_id) = snapshot
-            .features()
-            .map(|feature| feature.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(FeatureId)
-        else {
-            return false;
-        };
-        let Some(occurrence_id) = snapshot
-            .occurrences()
-            .map(|occurrence| occurrence.id().0)
-            .max()
-            .unwrap_or(0)
-            .checked_add(1)
-            .map(OccurrenceId)
-        else {
-            return false;
-        };
-        let name = self.catalog.format(
+        let created = self.create_segment_profile_at(
+            transform,
+            polygon_segments(&points_mm),
+            true,
             "model-default-box",
-            &BTreeMap::from([("number", definition_id.0.to_string())]),
+            "model-default-profile",
         );
-        let occurrence_name = self.catalog.format(
-            "model-default-occurrence",
-            &BTreeMap::from([("name", name.clone())]),
-        );
-        let batch = CommandBatch::new(vec![
-            CanonicalCommand::CreateDefinition {
-                id: definition_id,
-                name,
-            },
-            CanonicalCommand::CreateFeature {
-                id: profile_id,
-                definition_id,
-                name: self.catalog.text("model-default-profile"),
-                kind: FeatureKind::polygon(&points_mm),
-            },
-            CanonicalCommand::CreateOccurrence {
-                id: occurrence_id,
-                definition_id,
-                name: occurrence_name,
-                transform: Transform::from_translation(origin_mm.x, origin_mm.y, origin_mm.z)
-                    .expect("validated profile origin is canonical"),
-                parent: None,
-                tags: Default::default(),
-                visible: true,
-            },
-        ]);
-        if !self.apply_drawing_batch(&batch) {
-            return false;
+        if created {
+            self.status_key = "status-sketch-created";
         }
-        self.clear_ephemeral_edit_state();
-        self.push_pull.distance_input.clear();
-        self.select_drawn_profile(definition_id, occurrence_id);
-        self.status_key = "status-sketch-created";
-        true
+        created
     }
 
     pub(crate) fn create_box_at(&mut self, origin_mm: Vec3, size_mm: Vec3) -> bool {
@@ -1824,23 +1788,10 @@ impl KetchupApp {
         if let Some(prepared) = self.prepare_drawn_shape_preview(&selection, distance_mm) {
             return prepared;
         }
-        let planning_snapshot = self.push_pull_planning_snapshot();
         let Some(source) = self.push_pull_source_plan(&selection) else {
             return false;
         };
         let item = source.target_box;
-        if distance_mm < -0.01
-            && item.extrusion_feature_id.is_none()
-            && planning_snapshot
-                .feature(item.profile_feature_id)
-                .is_some_and(|feature| {
-                    // Pulling below a profile is planned from its polygon.
-                    matches!(feature.kind(), FeatureKind::Profile { .. })
-                        && feature.kind().polygon_points().is_none()
-                })
-        {
-            return false;
-        }
         self.prepare_box_push_pull_preview(
             selection,
             item,
@@ -2004,10 +1955,27 @@ impl KetchupApp {
                 return false;
             }
         };
+        let Some(candidate_snapshot) = proposal.preview(&self.document) else {
+            return false;
+        };
+        // Resizing a box always gives a solid; a drawn outline may not.
+        let candidate = if plan.extrudes_profile() {
+            match self
+                .evaluate_candidate(candidate_snapshot.clone(), plan.source.target.definition_id)
+            {
+                Ok(candidate) => candidate,
+                Err(refusal) => {
+                    self.report_exact_refusal(&refusal);
+                    return false;
+                }
+            }
+        } else {
+            None
+        };
         if plan != preview.plan
             || batch != preview.batch
             || self
-                .complete_mutation_with_work_recovery(move |document| {
+                .commit_candidate(&candidate_snapshot, candidate.as_ref(), move |document| {
                     proposal
                         .commit(document)
                         .map_err(|error| failed("push_pull.commit", error))?;
@@ -2022,19 +1990,18 @@ impl KetchupApp {
             self.status_key = "error-preview-stale";
             return false;
         }
-        let committed_extent = face_extent(
-            &preview.plan.preview_box,
-            Some(&preview.plan.source.target.element),
-        );
+        let committed_extent = f64::from_bits(preview.plan.new_extent_mm_bits).abs();
+        self.select_pulled_face(&preview.plan);
         self.tool_preview.close::<EphemeralBoxPreview>();
         self.push_pull.smart_proposal = None;
         self.status_key = "status-ready";
         if let Some(selection) = self.selection.primary.clone() {
             self.remember_push_pull(selection.clone(), None);
             self.digest = self.catalog.format(
-                match selection.element {
-                    ElementId::Face { axis: Axis::Z, .. } => "digest-push-pull-committed-height",
-                    _ => "digest-push-pull-committed-profile",
+                if preview.plan.changes_height() {
+                    "digest-push-pull-committed-height"
+                } else {
+                    "digest-push-pull-committed-profile"
                 },
                 &BTreeMap::from([
                     (
@@ -2042,10 +2009,7 @@ impl KetchupApp {
                         parse_distance_mm(&self.push_pull.distance_input, self.window.decimal)
                             .map_or_else(String::new, format_signed_mm),
                     ),
-                    (
-                        "height",
-                        committed_extent.map_or_else(String::new, format_height),
-                    ),
+                    ("height", format_height(committed_extent)),
                 ]),
             );
         }
@@ -2100,15 +2064,9 @@ impl KetchupApp {
                 )?)
             ));
         }
-        let from = self
-            .active_boxes()
-            .into_iter()
-            .find(|item| item.instance_path == selection.instance_path)
-            .and_then(|item| face_extent(&item, Some(&selection.element)))?;
-        let to = self
-            .tool_preview
-            .get::<EphemeralBoxPreview>()
-            .and_then(|item| face_extent(&item.plan.preview_box, Some(&selection.element)))?;
+        let from = self.selected_face_extent_mm()?;
+        let plan = &self.tool_preview.get::<EphemeralBoxPreview>()?.plan;
+        let to = f64::from_bits(plan.new_extent_mm_bits).abs();
         Some(self.catalog.format(
             "action-smart-push-pull-height",
             &BTreeMap::from([
@@ -2226,7 +2184,7 @@ impl KetchupApp {
 
     /// Drops the shape in progress when the document changed since its last
     /// point was placed: its points were picked against geometry that may be gone.
-    fn sketch_source_is_stale(&mut self) -> bool {
+    pub(crate) fn sketch_source_is_stale(&mut self) -> bool {
         let snapshot = self.document.current();
         let current = (snapshot.document_id(), snapshot.revision_id());
         if self.gesture.sketch.start.is_none()
@@ -2424,10 +2382,7 @@ impl KetchupApp {
                 visible: true,
             },
         ]);
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
+        if !self.apply_drawing_batch(&CommandBatch::new(commands)) {
             return false;
         }
         let segment_count = self.gesture.sketch.chain_points.len();
@@ -2792,96 +2747,6 @@ impl KetchupApp {
             self.digest = self.catalog.format(
                 "digest-exact-arc",
                 &BTreeMap::from([("bulge", format_height(bulge_mm))]),
-            );
-        }
-        created
-    }
-
-    pub(crate) fn complete_datum_rectangle(&mut self, start: Vec3, end: Vec3) -> bool {
-        if self.sketch_source_is_stale() {
-            return false;
-        }
-        let Some(batch) = self.datum_rectangle_batch(start, end) else {
-            return false;
-        };
-        let frame = self.drawing_frame(Some(start));
-        let frame_origin = Vec3::new(frame.origin_mm[0], frame.origin_mm[1], frame.origin_mm[2]);
-        let frame_x = Vec3::new(frame.x_axis[0], frame.x_axis[1], frame.x_axis[2]);
-        let frame_y = Vec3::new(frame.y_axis[0], frame.y_axis[1], frame.y_axis[2]);
-        let start_uv = [
-            dot(start - frame_origin, frame_x),
-            dot(start - frame_origin, frame_y),
-        ];
-        let end_uv = [
-            dot(end - frame_origin, frame_x),
-            dot(end - frame_origin, frame_y),
-        ];
-        let width_mm = (end_uv[0] - start_uv[0]).abs();
-        let depth_mm = (end_uv[1] - start_uv[1]).abs();
-        if self.apply_batch_with_work_recovery(&batch).is_err() {
-            self.digest = self.catalog.text("error-preview-stale");
-            return false;
-        }
-        self.clear_ephemeral_edit_state();
-        self.gesture.sketch.armed = self.uses_drawing_plane();
-        self.gesture.sketch.start = None;
-        self.gesture.sketch.cursor = None;
-        self.value_box.input.clear();
-        self.status_key = "status-sketch-first-point";
-        self.digest = self.catalog.format(
-            "digest-exact-rectangle",
-            &BTreeMap::from([
-                ("width", format_height(width_mm)),
-                ("depth", format_height(depth_mm)),
-            ]),
-        );
-        true
-    }
-
-    pub(crate) fn complete_rectangle_sketch(&mut self, start: Vec3, end: Vec3) -> bool {
-        if let Some(drawn) =
-            self.finish_into_underlay(|app| app.draw_underlay_rectangle(start, end))
-        {
-            return drawn;
-        }
-        if self.face_workflow_datum() != PrincipalPlane::Xy {
-            return self.complete_datum_rectangle(start, end);
-        }
-        let frame = self.drawing_frame(Some(start));
-        let frame_origin = Vec3::new(frame.origin_mm[0], frame.origin_mm[1], frame.origin_mm[2]);
-        let frame_x = Vec3::new(frame.x_axis[0], frame.x_axis[1], frame.x_axis[2]);
-        let frame_y = Vec3::new(frame.y_axis[0], frame.y_axis[1], frame.y_axis[2]);
-        let start_uv = [
-            dot(start - frame_origin, frame_x),
-            dot(start - frame_origin, frame_y),
-        ];
-        let end_uv = [
-            dot(end - frame_origin, frame_x),
-            dot(end - frame_origin, frame_y),
-        ];
-        let origin_uv = [start_uv[0].min(end_uv[0]), start_uv[1].min(end_uv[1])];
-        let origin = frame_origin + frame_x * origin_uv[0] + frame_y * origin_uv[1];
-        let size = Vec3::new(
-            (end_uv[0] - start_uv[0]).abs(),
-            (end_uv[1] - start_uv[1]).abs(),
-            0.0,
-        );
-        let created = self.create_profile_at(
-            origin,
-            vec![[0.0, 0.0], [size.x, 0.0], [size.x, size.y], [0.0, size.y]],
-        );
-        if created {
-            self.gesture.sketch.armed = self.uses_drawing_plane();
-            self.gesture.sketch.start = None;
-            self.gesture.sketch.cursor = None;
-            self.value_box.input.clear();
-            self.status_key = "status-sketch-first-point";
-            self.digest = self.catalog.format(
-                "digest-exact-rectangle",
-                &BTreeMap::from([
-                    ("width", format_height(size.x)),
-                    ("depth", format_height(size.y)),
-                ]),
             );
         }
         created

@@ -720,6 +720,9 @@ impl KetchupApp {
         if matches!(selection.element, ElementId::TopologicalFace(_)) {
             return self.planar_screen_projection(selection, pointer, rect);
         }
+        if let Some(profile) = self.drawn_profile(&self.document.current(), selection) {
+            return Some(self.direction_on_screen(profile.middle, profile.normal, rect));
+        }
         let item = self
             .active_boxes()
             .into_iter()
@@ -755,14 +758,7 @@ impl KetchupApp {
                 Vec3::new(0.0, 0.0, sign)
             }
         };
-        let projected = self.project(center + normal, rect) - self.project(center, rect);
-        let pixels_per_mm = projected.length();
-        if pixels_per_mm > SCREEN_ROUNDING_PX {
-            Some((projected / pixels_per_mm, pixels_per_mm))
-        } else {
-            let fallback_scale = self.camera.zoom * rect.width().min(rect.height()) / 420.0;
-            Some((Vec2::new(0.0, -1.0), fallback_scale.max(SCREEN_ROUNDING_PX)))
-        }
+        Some(self.direction_on_screen(center, normal, rect))
     }
 
     pub(crate) fn render_box(&self, item: RenderBox) -> RenderBox {

@@ -112,6 +112,7 @@ mod program_isolation_tests;
 #[cfg(test)]
 #[path = "program_outliner_tests.rs"]
 mod program_outliner_tests;
+pub(crate) mod profile_extrusion;
 pub(crate) mod project_drawings;
 #[cfg(test)]
 #[path = "app/project_drawings_tests.rs"]

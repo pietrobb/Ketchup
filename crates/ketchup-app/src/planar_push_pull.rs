@@ -1,7 +1,7 @@
 use super::*;
 use ketchup_geometry::linalg::normalize_within;
 use ketchup_interaction::exact_projection::ExactSurfaceHit;
-use ketchup_model::tolerance::{ACCUMULATED_ROUNDING, ROUNDING, SCREEN_ROUNDING_PX};
+use ketchup_model::tolerance::{ACCUMULATED_ROUNDING, ROUNDING};
 use ketchup_rejection::{Reason, dropped};
 #[cfg(test)]
 #[path = "planar_push_pull_tests.rs"]
@@ -264,12 +264,7 @@ impl KetchupApp {
             },
             &self.catalog,
         )?;
-        let proposal = if principal == ProposalPrincipal::ManualClient {
-            self.prepare_manual_push_pull_proposal(batch.clone())
-        } else {
-            self.prepare_smart_push_pull_proposal(batch.clone(), principal)
-                .map(SmartPushPullProposal::Append)
-        }?;
+        let proposal = self.push_pull_proposal(&batch, principal)?;
         let shared_count = snapshot
             .scene_query()
             .into_iter()
@@ -317,17 +312,7 @@ impl KetchupApp {
                 self.selected_planar_face(target)
                     .map(|face| (face.origin, face.normal))
             })?;
-        let projected = self.project(position + normal, rect) - self.project(position, rect);
-        let scale = projected.length();
-        if scale > SCREEN_ROUNDING_PX {
-            Some((projected / scale, scale))
-        } else {
-            Some((
-                Vec2::new(0.0, -1.0),
-                (self.camera.zoom * rect.width().min(rect.height()) / 420.0)
-                    .max(SCREEN_ROUNDING_PX),
-            ))
-        }
+        Some(self.direction_on_screen(position, normal, rect))
     }
 
     pub(super) fn interaction_exact_registry(&self, snapshot: &Snapshot) -> ExactResultRegistry {
