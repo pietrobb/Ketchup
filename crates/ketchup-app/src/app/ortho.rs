@@ -4,6 +4,7 @@
 //! ORTHO button in the status bar turns it on and off; the choice is kept for the next
 //! start beside the color scheme. An axis pinned with an arrow key still wins.
 
+use super::underlay_snapping::underlay_of;
 use crate::*;
 
 /// `delta` kept only along the axis it goes furthest, the others dropped.
@@ -66,12 +67,24 @@ impl KetchupApp {
         })
     }
 
-    /// Re-reads a move from the pointer: with Ortho on and no axis pinned, straight
-    /// along an axis, as Shift held takes it, and so a snap taken off the axis too.
-    pub(crate) fn advance_move(&self, drag: &mut MoveDrag, pointer: Pos2, rect: Rect, free: bool) {
-        self.track_move(drag, pointer, rect, free || self.window.ortho);
-        if self.window.ortho && drag.axis.is_none() {
-            drag.delta_mm = square(drag.delta_mm);
+    /// Re-reads a move from the pointer: with Shift held (`shift`) or Ortho on and no axis
+    /// pinned, straight along an axis, and so a snap taken off the axis too
+    /// (R1223og-MV-5). A drawing goes along an axis of its own plane.
+    pub(crate) fn advance_move(&self, drag: &mut MoveDrag, pointer: Pos2, rect: Rect, shift: bool) {
+        let axial = shift || self.window.ortho;
+        self.track_move(drag, pointer, rect, axial);
+        if axial && drag.axis.is_none() {
+            let mut way = drag.delta_mm;
+            if let Some(underlay) = underlay_of(&drag.selection)
+                && let Some(underlay) = self.document.current().underlay(underlay)
+            {
+                match underlay.view.plane.axes().2 {
+                    0 => way.x = 0.0,
+                    1 => way.y = 0.0,
+                    _ => way.z = 0.0,
+                }
+            }
+            drag.delta_mm = square(way);
         }
     }
 

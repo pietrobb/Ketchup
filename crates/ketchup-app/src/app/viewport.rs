@@ -1823,12 +1823,8 @@ impl KetchupApp {
                         anchor.copy = anchor.group_id.is_none();
                         self.gesture.transform.move_copy = anchor.copy;
                     }
-                    self.advance_move(
-                        &mut anchor,
-                        pointer,
-                        response.rect,
-                        ui.input(|input| input.modifiers.shift),
-                    );
+                    let shift = ui.input(|input| input.modifiers.shift);
+                    self.advance_move(&mut anchor, pointer, response.rect, shift);
                     if length(anchor.delta_mm) >= 0.01 {
                         self.commit_move_drag(&anchor);
                     } else {
@@ -1964,12 +1960,8 @@ impl KetchupApp {
             && let Some(pointer) = response.hover_pos()
         {
             let shown = (anchor.delta_mm, anchor.copy);
-            self.advance_move(
-                &mut anchor,
-                pointer,
-                response.rect,
-                ui.input(|input| input.modifiers.shift),
-            );
+            let shift = ui.input(|input| input.modifiers.shift);
+            self.advance_move(&mut anchor, pointer, response.rect, shift);
             let distance = length(anchor.delta_mm);
             let delta_mm = anchor.delta_mm;
             let copy = anchor.copy;
@@ -2144,12 +2136,8 @@ impl KetchupApp {
                 }),
                 response.interact_pointer_pos(),
             ) {
-                self.advance_move(
-                    &mut drag,
-                    pointer,
-                    response.rect,
-                    ui.input(|input| input.modifiers.shift),
-                );
+                let shift = ui.input(|input| input.modifiers.shift);
+                self.advance_move(&mut drag, pointer, response.rect, shift);
                 let distance = length(drag.delta_mm);
                 let delta_mm = drag.delta_mm;
                 let copy = drag.copy;

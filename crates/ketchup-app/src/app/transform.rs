@@ -2334,12 +2334,12 @@ impl KetchupApp {
         true
     }
 
-    /// Re-read the live translation from the pointer, either along the pinned
-    /// axis or across the horizontal plane the gesture started on.
+    /// Re-read the live translation from the pointer, either along the pinned axis or across
+    /// the plane the gesture started on, there along one of its axes when `axial`.
     ///
     /// The first sample after a pin only establishes where the gesture sits on
     /// that axis, so pinning mid-drag never makes the body jump.
-    pub(crate) fn track_move(&self, drag: &mut MoveDrag, pointer: Pos2, rect: Rect, free: bool) {
+    pub(crate) fn track_move(&self, drag: &mut MoveDrag, pointer: Pos2, rect: Rect, axial: bool) {
         let Some(axis) = drag.axis else {
             if let Some(snap) = self.hover.snap.as_ref().filter(|snap| {
                 // An underlay's lines share one path; those of what moves are not
@@ -2371,9 +2371,9 @@ impl KetchupApp {
                     Some((world, axes, None))
                 })
             {
-                let delta = continuous_move_delta(drag.pointer_start_world, world, free, axes);
+                let delta = continuous_move_delta(drag.pointer_start_world, world, axial, axes);
                 let destination = drag.pointer_start_world + delta;
-                drag.delta_mm = if free {
+                drag.delta_mm = if axial {
                     delta
                 } else {
                     self.move_inference_target_at_screen(pointer, rect, frame, destination)

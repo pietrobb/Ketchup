@@ -150,3 +150,50 @@ fn with_ortho_a_move_goes_along_an_axis() {
     app.advance_move(&mut drag, end_screen, rect, false);
     assert!(drag.delta_mm.y > 20.0, "{:?}", drag.delta_mm);
 }
+
+/// R1223og-MV-5: Shift keeps the drawing on one axis of its own plane also when the pointer
+/// snaps to a corner high above it, as Ortho does; the way up would be refused.
+#[test]
+fn a_drawing_moved_with_shift_toward_a_high_corner_stays_in_its_plane() {
+    for (ortho, shift) in [(false, true), (true, false)] {
+        let mut harness = shell();
+        let app = harness.state_mut();
+        app.set_ortho(ortho);
+        let id = app.document.current().underlays().next().unwrap().id;
+        let height = |app: &KetchupApp| {
+            let snapshot = app.document.current();
+            snapshot.underlay(id).unwrap().plan_height()
+        };
+        let before = height(app);
+        let rect = app.camera.viewport_rect.unwrap();
+        let start = Vec3::new(100.0, 60.0, 0.0);
+        let start_screen = app.viewport_position(start).unwrap();
+        app.select_whole_underlay(id);
+        app.dispatch_command(AppCommand::Move);
+        app.hover.snap = None;
+        assert!(
+            app.begin_move_drag_at(start_screen, rect, false),
+            "{}",
+            app.digest
+        );
+        let mut drag = app.move_session().unwrap().0.clone();
+        app.hover.snap = Some(SnapResult {
+            kind: SnapKind::Endpoint,
+            reference: SelectionId {
+                definition_id: DefinitionId(1),
+                instance_path: InstancePath::root(OccurrenceId(1)),
+                element: ElementId::Endpoint(0),
+            },
+            position_mm: Vec3::new(150.0, 70.0, 500.0),
+            distance_mm: 0.0,
+        });
+        app.advance_move(&mut drag, start_screen, rect, shift);
+        assert!(
+            length(drag.delta_mm - Vec3::new(50.0, 0.0, 0.0)) < 1e-3,
+            "ortho {ortho}: {:?}",
+            drag.delta_mm
+        );
+        assert!(app.commit_move_drag(&drag), "ortho {ortho}: {}", app.digest);
+        assert_eq!(height(app), before, "ortho {ortho}");
+    }
+}
