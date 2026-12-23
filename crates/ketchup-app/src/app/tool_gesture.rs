@@ -585,8 +585,13 @@ impl KetchupApp {
                 .as_ref()
                 .is_none_or(|primary| *primary == last.selection)
         });
+        // A pocket used its outline up, so no face is there to return to.
+        let returns_face = corrects_last
+            && self.current_last_push_pull().is_some_and(|last| {
+                self.occurrence_in_active_context(&last.selection.instance_path)
+            });
         if parse_distance_mm(&self.value_box.input, self.window.decimal)
-            .is_none_or(|distance| !corrects_last && distance.abs() <= limits::MIN_LENGTH_MM)
+            .is_none_or(|distance| !returns_face && distance.abs() <= limits::MIN_LENGTH_MM)
         {
             self.digest = self.catalog.text("digest-push-pull-invalid-distance");
             return false;

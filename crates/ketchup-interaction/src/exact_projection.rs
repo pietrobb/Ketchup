@@ -487,11 +487,11 @@ impl ExactInteractionProjection {
         if normal_length <= RAY_EPSILON {
             return None;
         }
-        let outward_normal = Vec3::new(
-            normal.x / normal_length,
-            normal.y / normal_length,
-            normal.z / normal_length,
-        );
+        // A mirrored placement turns the winding inside out, so the normal is
+        // turned back to point out of the part.
+        let mirrored = hit.occurrence.transform.affine().determinant() < 0.0;
+        let outward = if mirrored { -1.0 } else { 1.0 };
+        let outward_normal = normal * (outward / normal_length);
         let durable_target =
             triangle.face_role.and_then(|role| {
                 hit.occurrence.package.reference(role).cloned().map(|body| {
@@ -932,6 +932,36 @@ mod tests {
         assert!(side.position_mm.x.abs() <= 1.0e-9);
         assert!((side.position_mm.y - 5.0).abs() <= 1.0e-9);
         assert!(side.outward_normal.x > 0.999);
+    }
+
+    /// Mirrored, the faces' normals pointed into the part, so the Line tool drew on the
+    /// ground instead of the face and Mirror put its copy on the source.
+    #[test]
+    fn a_mirrored_part_picks_normals_pointing_out() {
+        let mut store = through_cut_document();
+        let mut mirror = *Transform::identity().matrix();
+        mirror[0] = -1.0;
+        store
+            .apply_batch(&CommandBatch::new(vec![
+                CanonicalCommand::SetOccurrenceTransform {
+                    id: OCCURRENCE,
+                    transform: Transform::from_matrix(mirror).unwrap(),
+                },
+            ]))
+            .unwrap();
+        let snapshot = store.current();
+        let projection = projection(&snapshot, render_package(&snapshot));
+        for (origin, direction) in [
+            (Vec3::new(-5.0, 2.0, 50.0), Vec3::new(0.0, 0.0, -1.0)),
+            (Vec3::new(-5.0, 2.0, -50.0), Vec3::new(0.0, 0.0, 1.0)),
+            (Vec3::new(5.0, 2.0, 5.0), Vec3::new(-1.0, 0.0, 0.0)),
+            (Vec3::new(-5.0, -20.0, 5.0), Vec3::new(0.0, 1.0, 0.0)),
+        ] {
+            let ray = Ray::new(origin, direction).unwrap();
+            let hit = projection.exact_surface_pick(ray).expect("the part is hit");
+            let back = hit.outward_normal + direction;
+            assert!(back.length() < 1.0e-9, "{ray:?}: {:?}", hit.outward_normal);
+        }
     }
 
     #[test]

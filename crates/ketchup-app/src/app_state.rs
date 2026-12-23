@@ -182,6 +182,9 @@ pub(crate) struct HoverState {
     /// The non-front choice was made with Alt: it lasts while Alt is held or
     /// the pointer stays put, so a stray Alt never leaves a hidden part chosen.
     pub(crate) alt_choice: bool,
+    /// The non-front face is hovered because the faces came in another order under a
+    /// resting pointer; nobody chose it, so moving the pointer drops it.
+    pub(crate) kept_tie: bool,
     pub(crate) pointer: Option<Pos2>,
     pub(crate) projection_cache: RefCell<Option<InteractionProjectionCache>>,
     /// Set while the viewport's frame searches snaps: the searches take the

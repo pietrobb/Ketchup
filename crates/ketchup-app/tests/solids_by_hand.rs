@@ -20,7 +20,6 @@ use ketchup_model::document::{
 };
 use ketchup_model::exact_product::{ExactBodyPackage, ExactResultRegistry};
 use ketchup_model::persistence::ContainerData;
-use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 pub(crate) type Bounds = [[f64; 3]; 2];
@@ -68,6 +67,11 @@ fn empty() -> Shell {
 
 /// The default box, made by a program that owns the document.
 fn program_box() -> Shell {
+    program_document("box(\"part\", (100, 60, 20))\n", 1)
+}
+
+/// The document of the program `source`, which makes `parts` parts of different sizes.
+pub(crate) fn program_document(source: &str, parts: usize) -> Shell {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("program.ketchup");
     let mut session = ketchup_application::DocumentSession::new(Default::default());
@@ -76,7 +80,7 @@ fn program_box() -> Shell {
             RuleProgramSource {
                 variants: Default::default(),
                 file_name: "part.star".into(),
-                source: "box(\"part\", (100, 60, 20))\n".into(),
+                source: source.into(),
                 overrides: Default::default(),
             },
             false,
@@ -89,15 +93,15 @@ fn program_box() -> Shell {
     shell.click_menu_command("menu-file", AppCommand::Open);
     let ready = shell.wait_until(|shell| {
         shell.settle();
-        shell.app().document_snapshot().occurrences().count() == 1
+        shell.app().document_snapshot().occurrences().count() == parts
             && !shell.app().exact_evaluation_running()
-            && shell.app().exact_render_body_count() == 1
+            && shell.app().exact_render_body_count() == parts
     });
-    assert!(ready, "the program's part has an exact solid");
+    assert!(ready, "the program's parts have exact solids");
     shell
 }
 
-fn program_owns_the_document(shell: &Shell) -> bool {
+pub(crate) fn program_owns_the_document(shell: &Shell) -> bool {
     !shell.paints_text(&shell.catalog().text("program-detached-title"))
 }
 
@@ -687,7 +691,10 @@ fn a_solid_the_exact_worker_does_not_finish_commits_nothing_and_says_so() {
             status,
             shell.catalog().format(
                 "digest-exact-refused",
-                &BTreeMap::from([("reason", shell.catalog().text("error-exact-out-of-time"))]),
+                &std::collections::BTreeMap::from([(
+                    "reason",
+                    shell.catalog().text("error-exact-out-of-time")
+                )]),
             )
         );
         assert!(hint_card_shows(&shell, &status), "{what}: shown");

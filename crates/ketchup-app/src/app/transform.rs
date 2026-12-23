@@ -3056,40 +3056,6 @@ impl KetchupApp {
             angle_degrees: 0.0,
         })
     }
-
-    pub(crate) fn prioritize_push_pull_profile_pick(&self, pick: &mut PickResult) {
-        if self.active_tool != ActiveTool::PushPull {
-            return;
-        }
-        let snapshot = self.document.current();
-        let profiles = self
-            .active_boxes()
-            .into_iter()
-            .filter(|item| {
-                item.extrusion_feature_id.is_none()
-                    && snapshot.feature(item.profile_feature_id).is_some_and(
-                        |feature| match feature.kind() {
-                            FeatureKind::Profile { closed, .. } => *closed,
-                            FeatureKind::Sketch(_) => true,
-                            _ => false,
-                        },
-                    )
-            })
-            .map(|item| item.instance_path)
-            .collect::<BTreeSet<_>>();
-        let Some(index) = pick.overlapping.iter().position(|hit| {
-            matches!(hit.reference.element, ElementId::Face { .. })
-                && profiles.contains(&hit.reference.instance_path)
-        }) else {
-            return;
-        };
-        pick.overlapping.rotate_left(index);
-        pick.primary = pick.overlapping[0].clone();
-        if pick.snap.kind == SnapKind::Face {
-            pick.snap.reference = pick.primary.reference.clone();
-            pick.snap.position_mm = pick.primary.position_mm;
-        }
-    }
 }
 
 impl KetchupApp {

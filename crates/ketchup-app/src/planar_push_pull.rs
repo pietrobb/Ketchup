@@ -437,8 +437,12 @@ impl KetchupApp {
         if let Some(topological) = self.topological_selection_at_screen(pointer, rect, &target) {
             self.selection
                 .select_topological(target, topological, false);
-        } else {
+        } else if matches!(target.element, ElementId::Underlay { .. }) {
             self.select_from_viewport(Some(target), false);
+        } else {
+            // An outline has no exact face; in a closed group it is still the
+            // outline that is pushed, as a part's face is, not the group.
+            self.select_part_from_viewport(target, false);
         }
     }
 

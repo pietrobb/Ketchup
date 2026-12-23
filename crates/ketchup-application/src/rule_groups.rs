@@ -1,10 +1,10 @@
 //! Reconcile program group membership without replacing part or group identities.
 use crate::{RuleProgramApplyError, SessionError};
 use ketchup_model::document::{
-    CanonicalCommand, CommandBatch, DocumentStore, GroupId, Snapshot, Transform,
+    CanonicalCommand, CommandBatch, DocumentStore, GroupId, OccurrenceId, Snapshot, Transform,
 };
 use ketchup_program::{ProgramModel, model::ProgramGroup};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The commands that build `model` into `document`. `stop` is asked before
 /// each step of the plan and before each part; once it answers yes the plan
@@ -127,11 +127,13 @@ pub(crate) fn reconcile_members<'a>(
                 .map(|member| (member.as_str(), groups[&group.name]))
         })
         .collect::<BTreeMap<_, _>>();
+    let mut placed = BTreeSet::new();
     for member in members {
         let (id, (_, current_parent)) = occurrences
             .iter()
             .find(|(_, (name, _))| name == member)
             .ok_or(RuleProgramApplyError::IncrementalUnsupported)?;
+        placed.insert(*id);
         let parent = parents.get(member).copied();
         if *current_parent != parent {
             commands.push(CanonicalCommand::SetOccurrenceParent { id: *id, parent });
@@ -155,12 +157,64 @@ pub(crate) fn reconcile_members<'a>(
             });
         }
     }
-    for group in old {
-        if !new.iter().any(|item| item.name == group.name) {
-            commands.push(CanonicalCommand::DeleteGroup {
-                id: groups[&group.name],
-            });
-        }
-    }
+    let removed = old
+        .iter()
+        .filter(|group| !new.iter().any(|item| item.name == group.name))
+        .map(|group| groups[&group.name])
+        .collect::<BTreeSet<_>>();
+    occurrences.retain(|id, _| !placed.contains(id));
+    let own_groups = groups.values().copied().collect();
+    release_children(snapshot, &removed, &occurrences, &own_groups, &mut commands)?;
+    commands.extend(
+        removed
+            .into_iter()
+            .map(|id| CanonicalCommand::DeleteGroup { id }),
+    );
     Ok(CommandBatch::new(commands))
+}
+
+/// Takes out of the `removed` groups what the user put there, such as a shape drawn in an
+/// opened group: it stays in the model where it stands.
+fn release_children(
+    snapshot: &Snapshot,
+    removed: &BTreeSet<GroupId>,
+    others: &BTreeMap<OccurrenceId, (String, Option<GroupId>)>,
+    own_groups: &BTreeSet<GroupId>,
+    commands: &mut Vec<CanonicalCommand>,
+) -> Result<(), RuleProgramApplyError> {
+    let in_removed = |parent: Option<GroupId>| parent.is_some_and(|id| removed.contains(&id));
+    for (id, _) in others.iter().filter(|(_, (_, parent))| in_removed(*parent)) {
+        let world = snapshot
+            .world_transform_for_occurrence(*id)
+            .ok_or(RuleProgramApplyError::IncrementalUnsupported)?;
+        commands.extend([
+            CanonicalCommand::SetOccurrenceTransform {
+                id: *id,
+                transform: world,
+            },
+            CanonicalCommand::SetOccurrenceParent {
+                id: *id,
+                parent: None,
+            },
+        ]);
+    }
+    for group in snapshot
+        .groups()
+        .filter(|group| in_removed(group.parent()) && !own_groups.contains(&group.id()))
+    {
+        let world = snapshot
+            .world_transform_for_group(group.id())
+            .ok_or(RuleProgramApplyError::IncrementalUnsupported)?;
+        commands.extend([
+            CanonicalCommand::SetGroupTransform {
+                id: group.id(),
+                transform: world,
+            },
+            CanonicalCommand::SetGroupParent {
+                id: group.id(),
+                parent: None,
+            },
+        ]);
+    }
+    Ok(())
 }

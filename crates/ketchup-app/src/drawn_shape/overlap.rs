@@ -1,0 +1,185 @@
+//! How much of a face a drawn shape covers. The rectangles around the two are no answer:
+//! those of parts turned against the drawing reach over their neighbours, which were then
+//! cut instead of the part the shape lies on.
+
+use super::{covers, loop_bounds, loop_polygon};
+use ketchup_geometry::linalg::{cross, dot, sub};
+use ketchup_model::document::{ProfileSegment, Transform};
+use ketchup_model::exact_product::ExactBodyPackage;
+use ketchup_model::tolerance::{APPROXIMATION, ROUNDING};
+
+/// A drawn loop in its own plane, ready to be laid on the faces of parts.
+pub(super) struct FlatShape {
+    pub(super) polygon: Vec<[f64; 2]>,
+    low: [f64; 2],
+    high: [f64; 2],
+    /// A tessellated face lies in the drawing's plane within this distance.
+    plane_mm: f64,
+}
+
+impl FlatShape {
+    /// `None` when the loop is no outline that can be cut.
+    pub(super) fn new(segments: &[ProfileSegment], plane_mm: f64) -> Option<Self> {
+        let (low, high) = loop_bounds(segments);
+        Some(Self {
+            polygon: loop_polygon(segments)?,
+            low,
+            high,
+            plane_mm,
+        })
+    }
+
+    /// The area this shape, placed by `to_part`, shares with the faces of the part `package`
+    /// lying in its plane: those looking along the shape's normal and those looking
+    /// against it. Faces it only touches count as nothing.
+    pub(super) fn shared_with(&self, package: &ExactBodyPackage, to_part: Transform) -> [f64; 2] {
+        let m = *to_part.matrix();
+        let origin = [m[3], m[7], m[11]];
+        let axes = [[m[0], m[4], m[8]], [m[1], m[5], m[9]], [m[2], m[6], m[10]]];
+        let local = |p: [f64; 3]| axes.map(|axis| dot(sub(p, origin), axis));
+        // Every face the triangles below give lies in the part's bounds, so a part whose
+        // bounds miss the shape is done without walking its triangles.
+        let [min, max] = package.bounds_mm();
+        let corners = (0..8).map(|index| {
+            let pick = |axis: usize| [min, max][index >> axis & 1][axis];
+            local([pick(0), pick(1), pick(2)])
+        });
+        let mut shared = [0.0; 2];
+        if self.misses(corners) {
+            return shared;
+        }
+        let vertices = package.vertices();
+        for triangle in package.triangles() {
+            let [Some(a), Some(b), Some(c)] = triangle.vertex_indices.map(|index| {
+                vertices
+                    .get(index as usize)
+                    .map(|vertex| vertex.position_mm)
+            }) else {
+                continue;
+            };
+            let corners = [a, b, c].map(local);
+            if corners.iter().any(|p| p[2].abs() > self.plane_mm) || self.misses(corners) {
+                continue;
+            }
+            let normal = cross(sub(b, a), sub(c, a));
+            let length = dot(normal, normal).sqrt();
+            if length < ROUNDING {
+                continue;
+            }
+            let cosine = dot(normal, axes[2]) / length;
+            if cosine.abs() >= 1.0 - APPROXIMATION {
+                shared[usize::from(cosine < 0.0)] +=
+                    shared_area(&self.polygon, &corners.map(|p| [p[0], p[1]]));
+            }
+        }
+        shared.map(|area| {
+            if covers(&self.polygon, area, self.plane_mm) {
+                area
+            } else {
+                0.0
+            }
+        })
+    }
+
+    /// Whether the box around `corners`, given in the shape's own axes, stays clear of it.
+    fn misses(&self, corners: impl IntoIterator<Item = [f64; 3]>) -> bool {
+        let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for corner in corners {
+            for axis in 0..3 {
+                low[axis] = low[axis].min(corner[axis]);
+                high[axis] = high[axis].max(corner[axis]);
+            }
+        }
+        low[2] > self.plane_mm
+            || high[2] < -self.plane_mm
+            || (0..2).any(|axis| low[axis] >= self.high[axis] || high[axis] <= self.low[axis])
+    }
+}
+
+/// The area of `shape` inside the convex `face`, both given by their corners in the same
+/// plane and turning either way. The shape may be concave.
+pub(super) fn shared_area(shape: &[[f64; 2]], face: &[[f64; 2]]) -> f64 {
+    let turn = signed_area(face).signum();
+    let mut kept = shape.to_vec();
+    for (index, &from) in face.iter().enumerate() {
+        let to = face[(index + 1) % face.len()];
+        let edge = [to[0] - from[0], to[1] - from[1]];
+        let inside = |p: [f64; 2]| turn * (edge[0] * (p[1] - from[1]) - edge[1] * (p[0] - from[0]));
+        let mut clipped = Vec::with_capacity(kept.len() + 4);
+        for (index, &here) in kept.iter().enumerate() {
+            let next = kept[(index + 1) % kept.len()];
+            let (at_here, at_next) = (inside(here), inside(next));
+            if at_here >= 0.0 {
+                clipped.push(here);
+            }
+            if (at_here > 0.0 && at_next < 0.0) || (at_here < 0.0 && at_next > 0.0) {
+                let t = at_here / (at_here - at_next);
+                clipped.push([
+                    here[0] + t * (next[0] - here[0]),
+                    here[1] + t * (next[1] - here[1]),
+                ]);
+            }
+        }
+        kept = clipped;
+    }
+    signed_area(&kept).abs()
+}
+
+fn signed_area(polygon: &[[f64; 2]]) -> f64 {
+    let Some(&[x, y]) = polygon.first() else {
+        return 0.0;
+    };
+    // Measured from a corner, so a shape far from the origin loses no digits.
+    let from_first = |p: [f64; 2]| [p[0] - x, p[1] - y];
+    polygon
+        .windows(2)
+        .map(|pair| {
+            let ([ax, ay], [bx, by]) = (from_first(pair[0]), from_first(pair[1]));
+            (ax * by - bx * ay) / 2.0
+        })
+        .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SQUARE: [[f64; 2]; 4] = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+
+    #[test]
+    fn only_the_shared_part_counts_whichever_way_the_outlines_turn() {
+        let triangle = [[5.0, 5.0], [25.0, 5.0], [5.0, 25.0]];
+        let reversed = [triangle[2], triangle[1], triangle[0]];
+        for face in [triangle, reversed] {
+            assert!((shared_area(&SQUARE, &face) - 25.0).abs() < 1e-9);
+        }
+        assert!((shared_area(&triangle, &SQUARE) - 25.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_turned_face_whose_rectangle_covers_the_shape_shares_nothing_with_it() {
+        let turned = [[0.0, 21.0], [21.0, 0.0], [40.0, 40.0]];
+        assert_eq!(shared_area(&SQUARE, &turned), 0.0);
+        let beside = [[10.0, 0.0], [20.0, 0.0], [10.0, 10.0]];
+        assert_eq!(shared_area(&SQUARE, &beside), 0.0);
+    }
+
+    #[test]
+    fn a_concave_shape_does_not_cover_its_notch() {
+        // A U open at the top; the face stands in its opening.
+        let u = [
+            [0.0, 0.0],
+            [30.0, 0.0],
+            [30.0, 30.0],
+            [20.0, 30.0],
+            [20.0, 10.0],
+            [10.0, 10.0],
+            [10.0, 30.0],
+            [0.0, 30.0],
+        ];
+        let notch = [[12.0, 12.0], [18.0, 12.0], [15.0, 28.0]];
+        assert!(shared_area(&u, &notch) < 1e-9);
+        let across = [[-10.0, 20.0], [40.0, 20.0], [40.0, 25.0], [-10.0, 25.0]];
+        assert!((shared_area(&u, &across) - 100.0).abs() < 1e-9);
+    }
+}

@@ -240,31 +240,36 @@ fn patterns_of_a_board_of_a_group_are_made_where_their_preview_shows() {
 }
 
 #[test]
-fn a_board_of_a_group_is_mirrored_across_the_clicked_face() {
+fn a_board_of_a_group_is_mirrored_across_the_clicked_face_or_away_from_it() {
     for (case, inner, outer, _) in placements() {
-        let (_directory, mut shell, [p, ..]) = grouped(inner, outer);
-        let (origin, size) = shell.app().occurrence_box_geometry(p.0).unwrap();
-        select(&mut shell, &[p]);
-        shell.press_key(Key::I);
-        let top = at(
-            &shell,
-            origin.x + size.x / 2.0,
-            origin.y + size.y / 2.0,
-            origin.z + size.z,
-        );
-        shell.move_pointer(top);
-        shell.click_at(top);
-        let made = shell.wait_until(|shell| {
-            shell.settle();
-            shell.app().occurrence_count() == 4
-        });
-        assert!(made, "{case}: {}", shell.app().action_digest());
-        let (copy, copy_size) = shell.app().occurrence_box_geometry(4).unwrap();
-        let above = origin + Vec3::new(0.0, 0.0, size.z);
-        assert!((copy - above).length() < 1e-6, "{case}: {copy:?}");
-        assert!((copy_size - size).length() < 1e-6, "{case}");
-        let snapshot = shell.app().document_snapshot();
-        let parent = snapshot.occurrence(OccurrenceId(4)).unwrap().parent();
-        assert_eq!(parent, Some(GroupId(2)), "{case}");
+        for away_mm in [0.0, 10.0] {
+            let what = format!("{case} away={away_mm}");
+            let (_directory, mut shell, [p, ..]) = grouped(inner, outer);
+            let (origin, size) = shell.app().occurrence_box_geometry(p.0).unwrap();
+            select(&mut shell, &[p]);
+            shell.press_key(Key::I);
+            let middle = origin + size * 0.5;
+            let top = at(&shell, middle.x, middle.y, origin.z + size.z);
+            shell.move_pointer(top);
+            if away_mm > 0.0 {
+                shell.type_text("10");
+                shell.press_key(Key::Enter);
+            } else {
+                shell.click_at(top);
+            }
+            let made = shell.wait_until(|shell| {
+                shell.settle();
+                shell.app().occurrence_count() == 4
+            });
+            assert!(made, "{what}: {}", shell.app().action_digest());
+            let (copy, copy_size) = shell.app().occurrence_box_geometry(4).unwrap();
+            // The mirror stands `away_mm` over the face, so the copy twice as far.
+            let above = origin + Vec3::new(0.0, 0.0, size.z + 2.0 * away_mm);
+            assert!((copy - above).length() < 1e-6, "{what}: {copy:?}");
+            assert!((copy_size - size).length() < 1e-6, "{what}");
+            let snapshot = shell.app().document_snapshot();
+            let parent = snapshot.occurrence(OccurrenceId(4)).unwrap().parent();
+            assert_eq!(parent, Some(GroupId(2)), "{what}");
+        }
     }
 }

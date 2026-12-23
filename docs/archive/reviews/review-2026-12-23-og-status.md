@@ -1,7 +1,7 @@
 # Review 2026-12-23 (og): stav opráv
 
 Review (`docs/archive/reviews/review-2026-12-23-og.md`) bol robený na `7cdbf6d6` (0.6.7).
-Opravené sú kroky 1 až 3 z jeho §8. Opravy sú na vetve spolu s review a na `main` ešte nie sú.
+Opravené sú kroky 1 až 4 z jeho §8. Opravy sú na vetve spolu s review a na `main` ešte nie sú.
 Každá má test; čo sa bez opravy pred ňou nevidelo zlyhať, je v riadku napísané.
 
 Stavy: **opravené**, **čiastočne** (v riadku je, čo ostáva), **otvorené** (nezačaté).
@@ -35,6 +35,20 @@ Stavy: **opravené**, **čiastočne** (v riadku je, čo ostáva), **otvorené** 
 | R1223og-DR-8 (krok 9) | opravené | Zvislý obdĺžnik ani uzavretá slučka čiar neodpoja program. Pri slučke sa zlyhanie bez opravy nevidelo. |
 | R1223og-PP-12 (P3) | čiastočne | Plochý kruh sa dá zatlačiť aj nadol. Nepravdivé dôvody Push/Pull ostávajú. |
 
+## Krok 4
+
+| ID | Stav | Oprava |
+|---|---|---|
+| R1223og-PP-3 | opravené | Vrecko sa vyreže tam, kde je tvar nakreslený, v posunutej, otočenej, zrkadlenej aj vnorenej skupine a v diele vnútri komponentu. Diel sa hľadá podľa skutočného prekrytia tvaru so stenou, nie podľa obdĺžnika okolo nej; ten pri otočených dieloch a pri diele vo výreze iného trafil suseda, vrecko nevzniklo a okno hlásilo úspech. Z viacerých dielov sa reže ten, na ktorom leží väčšina tvaru. Skrytý diel sa nereže. |
+| R1223og-DR-3 | opravené | Tvar nakreslený v otvorenej skupine do nej patrí a dá sa zatlačiť aj vytiahnuť, aj po jej opustení. Klik nástrojom Push/Pull naň už nevezme dosku pod ním. S otvorenou skupinou sa reže len diel v nej alebo v jej podskupine; ak tvar leží na inom, okno ho menuje. Diel, tvar mimo otvorenej skupiny a skrytý diel majú každý svoj dôvod namiesto „model sa zmenil“. V otvorenom komponente ostáva tvar mimo neho (DR-2). |
+| R1223og-MV-14 | opravené | Linear, Rectangular a Circular pattern aj Mirror fungujú na diele zo skupiny a výsledok je tam, kde ho ukázal náhľad. Posun a kópia cez MCP idú v otočenej skupine po osiach modelu. Klientovi MCP sa diely zo skupín odmietajú ako predtým. |
+
+Pri tom sa opravilo aj toto:
+
+- Záporná hodnota napísaná hneď po vrecku zmení jeho hĺbku, ako pri iných Push/Pull. Predtým bola odmietnutá. V dokumente s programom sa hĺbka mení v programe.
+- Na zrkadlenom diele nástroj Čiara kreslil na zem namiesto steny a Mirror s odstupom položil kópiu do originálu.
+- Program, ktorý zruší alebo premenuje skupinu, sa dá použiť, aj keď v nej používateľ niečo nakreslil; nakreslené ostane na mieste.
+
 ## Nové, nájdené pri opravách
 
 | ID | Stav | Nález |
@@ -44,4 +58,8 @@ Stavy: **opravené**, **čiastočne** (v riadku je, čo ostáva), **otvorené** 
 | R1223og-SE-16 (P3) | otvorené | Vlastné slová kernelu v odmietnutí sú po anglicky v každom jazyku; veta, čo zmeniť, je preložená. |
 | R1223og-TST-1 (P3) | otvorené | `exact_assemblies::internal_motion_override_…` a `live_component_exact_reports_…` padajú, keď na štyroch jadrách bežia súbežne s ostatnými: odpoveď príde ako `exact_check_running` a test na výsledok nečaká. Rovnako padajú na `4eb9aaf9` pred opravami; po jednom prejdú. |
 
-Ostatné nálezy z review (kroky 4 až 10) sú **otvorené**.
+| R1223og-PP-18 (P3) | otvorené | V zväčšenej alebo zmenšenej skupine sa tvar do dielu nezareže: vznikne v ňom samostatný diel a okno hlási úspech. Bolo to tak aj predtým. |
+| R1223og-MV-16 (P3) | otvorené | V dokumente s programom ostane zrkadlená kópia dielu zo skupiny a diel vytiahnutý z tvaru v otvorenej skupine mimo tej skupiny. Stoja na správnom mieste. |
+| R1223og-PP-19 (P3) | otvorené | Tvar nakreslený cez dva diely sa zareže len do jedného z nich, do toho, na ktorom ho leží viac. |
+
+Ostatné nálezy z review (kroky 5 až 10) sú **otvorené**.

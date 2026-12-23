@@ -6,6 +6,7 @@
 //! transform or push/pull leaves open to a typed value.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use super::{
     Axis, BodyId, DefinitionId, DocumentId, ElementId, FeatureId, GroupId, InstancePath,
@@ -196,6 +197,9 @@ pub(crate) struct LastPushPull {
     /// a correction of this operation only while the document still sits on it.
     pub(crate) revision: u64,
     pub(crate) canonical_digest: String,
+    /// The solid of the part a drawn outline was cut into, as it was before the cut: a
+    /// typed depth cuts it again, and the current exact results hold only the cut one.
+    pub(crate) uncut: Option<Arc<ketchup_model::exact_product::ExactBodyPackage>>,
 }
 
 #[derive(Clone)]

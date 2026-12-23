@@ -3639,6 +3639,55 @@ fn a_plan_raised_off_the_ground_snaps_and_is_pulled_up_where_it_lies() {
     assert_eq!(harness.state().underlay_draw_target(), None);
 }
 
+/// A part pulled up by hand goes into the opened group, as what is drawn by hand does; one
+/// an MCP client pulls stays beside the groups, where the client can change it.
+#[test]
+fn an_area_pulled_by_hand_goes_into_the_opened_group_and_a_clients_does_not() {
+    let mut harness = shell_of(imported_with(ROOM_AND_FLOOR));
+    let group = GroupId(700);
+    let app = harness.state_mut();
+    let part = app.document.current().occurrences().next().unwrap().id();
+    app.document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::CreateGroup {
+                id: group,
+                name: "Raised".to_owned(),
+                transform: Transform::from_translation(0.0, 0.0, 40.0).unwrap(),
+                parent: None,
+            },
+            CanonicalCommand::SetOccurrenceParent {
+                id: part,
+                parent: Some(group),
+            },
+        ]))
+        .unwrap();
+    app.selection.edit_context = vec![EditContext::Group(group)];
+    app.dispatch_command(AppCommand::ExtrudeUnderlayArea);
+    pull_up(&mut harness, "300", IN_ROOM);
+    let app = harness.state_mut();
+    assert_eq!(app.selection.edit_context.len(), 1, "{}", app.digest);
+    let underlay = app.document.current().underlays().next().unwrap().id;
+    let area = app
+        .underlay_area(underlay, Some([IN_ROOM.x, IN_ROOM.y]), None)
+        .unwrap()
+        .unwrap();
+    app.pull_underlay_area(&area, 50.0, super::underlay_extrude::AreaPlace::Model)
+        .unwrap();
+    let snapshot = app.document.current();
+    for (name, parent) in [("AREA_1", Some(group)), ("AREA_2", None)] {
+        let pulled = snapshot
+            .occurrences()
+            .find(|occurrence| occurrence.name() == name)
+            .unwrap_or_else(|| panic!("no part {name}: {}", app.digest));
+        assert_eq!(pulled.parent(), parent, "{name}");
+        assert_eq!(
+            snapshot.world_transform_for_occurrence(pulled.id()),
+            Some(Transform::identity()),
+            "{name} stands on the drawing"
+        );
+    }
+}
+
 /// 2D-4 in a document with only the drawing: the pulled areas are written into the program
 /// as `program action=from_underlay` writes them, bound to the drawing.
 #[test]

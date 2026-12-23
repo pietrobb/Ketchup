@@ -455,7 +455,7 @@ impl KetchupApp {
 
     /// Selects the clicked part itself even inside a group: a click on an exact
     /// face picks that part, so Shift on another face adds or removes that part.
-    fn select_part_from_viewport(&mut self, target: SelectionId, additive: bool) {
+    pub(crate) fn select_part_from_viewport(&mut self, target: SelectionId, additive: bool) {
         if !self.occurrence_in_active_context(&target.instance_path) {
             return;
         }
@@ -3936,59 +3936,12 @@ impl KetchupApp {
             }
             None => self.pick_result_at_screen(pointer, rect, 12.0),
         });
-        if let Some(pick) = pick.as_mut() {
-            self.prioritize_push_pull_profile_pick(pick);
-        }
-        let previous = self.hover.pick.as_ref().map(overlap_signature);
-        let current = pick.as_ref().map(overlap_signature);
+        let profile_in_front = pick
+            .as_mut()
+            .is_some_and(|pick| self.prioritize_push_pull_profile_pick(pick));
         let pointer_moved = self.hover.pointer != pointer;
         self.hover.pointer = pointer;
-        if pointer_moved {
-            // A deliberate non-front choice stays attached to that face while
-            // the moving pointer still intersects it; leaving it resets to front.
-            // A choice made with Alt lasts only while Alt is held.
-            self.hover.overlap_index = if self.hover.overlap_index == 0
-                || (self.hover.alt_choice && !self.face_workflow.alt_pick_through_held())
-            {
-                0
-            } else {
-                self.hover
-                    .target
-                    .as_ref()
-                    .and_then(|chosen| {
-                        current
-                            .as_ref()?
-                            .iter()
-                            .position(|candidate| candidate == chosen)
-                    })
-                    .unwrap_or(0)
-            };
-        } else if previous != current {
-            let index = republished_overlap_index(
-                self.hover.target.as_ref(),
-                self.hover.overlap_index,
-                previous.as_deref(),
-                current.as_deref(),
-            );
-            // Orbit can reorder the same faces under a stationary pointer. Keep a
-            // coplanar tie, but never turn a front hover into a pick-through.
-            self.hover.overlap_index = if self.hover.overlap_index == 0
-                && index != 0
-                && pick.as_ref().is_some_and(|pick| {
-                    pick.overlapping[index].ray_distance_mm
-                        > pick.primary.ray_distance_mm + DEFAULT_LINEAR_TOLERANCE_MM
-                }) {
-                0
-            } else {
-                index
-            };
-            if current.is_none() {
-                self.face_workflow.set_xray_preview(false);
-            }
-        }
-        if self.hover.overlap_index == 0 {
-            self.hover.alt_choice = false;
-        }
+        self.follow_overlap_choice(pick.as_ref(), profile_in_front, pointer_moved);
         let on_before = self.hovered_references();
         self.hover.snap = pointer.and_then(|pointer| {
             if self.uses_drawing_plane() {
@@ -4055,6 +4008,7 @@ impl KetchupApp {
             return false;
         };
         self.hover.overlap_index = (self.hover.overlap_index + 1) % count;
+        self.hover.kept_tie = false;
         self.refresh_hover_choice();
         self.digest = self.catalog.format(
             "digest-overlap-choice",
@@ -4331,63 +4285,6 @@ pub(crate) fn exact_face_element(role: ExactFaceRole) -> Option<ElementId> {
         }),
         ExactFaceRole::LinearSide | ExactFaceRole::ArcSide | ExactFaceRole::CircleSide => None,
     }
-}
-
-/// The overlap choice after a background recompute republished the stack under an
-/// unmoved pointer. An exact result replacing a box or mesh stand-in gives a body new
-/// face references and can reorder coplanar faces, so the hovered body is kept by its
-/// instance path while it is still under the pointer: the next click must act on the
-/// highlighted solid. Only a body new to the stack in front of it (a profile just
-/// drawn on a face) takes the front when nothing was cycled to.
-fn republished_overlap_index(
-    chosen: Option<&SelectionId>,
-    overlap_index: usize,
-    previous: Option<&[SelectionId]>,
-    current: Option<&[SelectionId]>,
-) -> usize {
-    let (Some(chosen), Some(current)) = (chosen, current) else {
-        return 0;
-    };
-    let front_is_new = current.first().is_some_and(|front| {
-        previous.is_none_or(|previous| {
-            !previous
-                .iter()
-                .any(|old| old.instance_path == front.instance_path)
-        })
-    });
-    if overlap_index == 0 && front_is_new {
-        return 0;
-    }
-    // Renamed faces (box faces replaced by exact ones) keep their place among
-    // the faces of their part: the line through the model enters and leaves
-    // each part, and a choice of the face it leaves stays on that face.
-    let same_part = |candidate: &&SelectionId| candidate.instance_path == chosen.instance_path;
-    let rank = previous
-        .and_then(|previous| {
-            let index = previous.iter().position(|candidate| candidate == chosen)?;
-            Some(previous[..index].iter().filter(same_part).count())
-        })
-        .unwrap_or(0);
-    current
-        .iter()
-        .position(|candidate| candidate == chosen)
-        .or_else(|| {
-            let faces = current
-                .iter()
-                .enumerate()
-                .filter(|(_, candidate)| same_part(candidate))
-                .map(|(index, _)| index)
-                .collect::<Vec<_>>();
-            faces.get(rank).or(faces.first()).copied()
-        })
-        .unwrap_or(0)
-}
-
-fn overlap_signature(pick: &PickResult) -> Vec<SelectionId> {
-    pick.overlapping
-        .iter()
-        .map(|hit| hit.reference.clone())
-        .collect()
 }
 
 pub(crate) fn point_depth(point: Vec3, forward: Vec3) -> f64 {

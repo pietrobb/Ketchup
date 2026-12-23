@@ -11,7 +11,7 @@ pub(super) mod sheet_annotations;
 use super::*;
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::app::underlay_export::{ClientUnderlayExport, UnderlayExportError};
-use crate::app::underlay_extrude::{AreaPullError, AreaRefusal};
+use crate::app::underlay_extrude::{AreaPlace, AreaPullError, AreaRefusal};
 use ketchup_model::underlay::drawn::{in_lines, inverse, similarity};
 use ketchup_model::underlay::edits::UnderlayObjectError;
 use ketchup_model::underlay::line_edit::LineEdit;
@@ -721,7 +721,7 @@ impl LiveBridge {
             })?;
         Self::require_request_authority(cancelled)?;
         let pulled = app
-            .pull_underlay_area(&area, *height_mm)
+            .pull_underlay_area(&area, *height_mm, AreaPlace::Model)
             .map_err(|error| match error {
                 AreaPullError::Height => super::program_access::invalid(
                     "height_mm",

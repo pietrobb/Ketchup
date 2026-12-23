@@ -3,7 +3,8 @@
 //! R1223og-DR-3). Results are evaluated again from the document by the exact worker.
 use crate::harness;
 use crate::solids_by_hand::{
-    Bounds, assert_close, bounds_of, boxed_with, click, idle, placed_solids, point_at, typed, v,
+    Bounds, assert_close, bounds_of, boxed_with, click, idle, placed_solids, point_at,
+    program_document, program_owns_the_document, typed, v,
 };
 use crate::turned_group_ui::{mirror_x, turn};
 
@@ -17,6 +18,7 @@ use ketchup_model::document::{
 };
 use ketchup_model::persistence;
 
+const INNER: Option<GroupId> = Some(GroupId(2));
 const BOX: [f64; 3] = [100.0, 60.0, 20.0];
 const BOX_MM3: f64 = 100.0 * 60.0 * 20.0;
 
@@ -44,6 +46,17 @@ fn placements() -> [(&'static str, Transform, Transform); 7] {
 /// Two boxes sharing a definition, at x = 0 and 150 in a group placed by `inner` in one
 /// placed by `outer`; and where the group puts a point.
 fn grouped(inner: Transform, outer: Transform) -> (tempfile::TempDir, Shell, Transform) {
+    let inside = [([0.0, 0.0], INNER), ([150.0, 0.0], INNER)];
+    boards(inner, outer, &inside)
+}
+
+/// Boxes sharing a definition, each at its (x, y) in a group (the inner one is 2, the outer
+/// one 1), or in the model.
+fn boards(
+    inner: Transform,
+    outer: Transform,
+    boards: &[([f64; 2], Option<GroupId>)],
+) -> (tempfile::TempDir, Shell, Transform) {
     let [width, depth, height] = BOX;
     let outline = [[0.0, 0.0], [width, 0.0], [width, depth], [0.0, depth]];
     let mut commands = vec![
@@ -76,13 +89,13 @@ fn grouped(inner: Transform, outer: Transform) -> (tempfile::TempDir, Shell, Tra
             parent: Some(GroupId(1)),
         },
     ];
-    for (id, x) in [(1, 0.0), (2, 150.0)] {
+    for (id, ([x, y], parent)) in (1..).zip(boards) {
         commands.push(CanonicalCommand::CreateOccurrence {
             id: OccurrenceId(id),
             definition_id: DefinitionId(1),
             name: format!("Board {id}"),
-            transform: moved(x, 0.0, 0.0),
-            parent: Some(GroupId(2)),
+            transform: moved(*x, *y, 0.0),
+            parent: *parent,
             tags: Default::default(),
             visible: true,
         });
@@ -352,4 +365,297 @@ fn a_shape_outside_the_opened_component_is_named_as_the_reason() {
         shell.app().action_digest(),
         shell.catalog().text("error-push-pull-outside-context")
     );
+}
+
+fn open_group(shell: &mut Shell, at: Vec3) {
+    let position = shell.app().viewport_position(at).unwrap();
+    shell.double_click_at(position);
+    assert_eq!(shell.app().edit_context_depth(), 1);
+}
+
+/// Esc ends the tool and drops the selection before it leaves the group.
+fn leave_group(shell: &mut Shell) {
+    for _ in 0..3 {
+        if shell.app().edit_context_depth() > 0 {
+            shell.press_key(Key::Escape);
+        }
+    }
+    assert_eq!(shell.app().edit_context_depth(), 0);
+}
+
+/// The outline of a closed group is clicked itself, not its group, as a face of a part is.
+#[test]
+fn a_shape_drawn_in_a_group_is_pushed_after_the_group_is_left() {
+    for (case, inner, outer) in placements() {
+        let (_directory, mut shell, world) = grouped(inner, outer);
+        open_group(&mut shell, placed(world, 70.0, 45.0, 20.0));
+        let middle = placed(world, 40.0, 25.0, 20.0);
+        draw(&mut shell, Key::C, middle);
+        let (area, outline, _) = drawn_outline(&shell);
+        leave_group(&mut shell);
+        shell.press_key(Key::P);
+        click(&mut shell, middle);
+        typed(&mut shell, "-5");
+        assert_pocket(&shell, area, outline, case);
+    }
+}
+
+/// The rectangles around the triangles of a turned board reach over its neighbour; the
+/// shape was then cut out of the first board, which it does not touch.
+#[test]
+fn a_shape_beside_a_part_of_a_turned_group_is_cut_into_the_part_it_lies_on() {
+    let turned = [
+        ("turned", turn(30.0)),
+        ("mirrored", turn(30.0).compose(mirror_x())),
+    ];
+    for (case, inner) in turned {
+        let inside = [([0.0, 0.0], INNER), ([0.0, 70.0], INNER)];
+        let (_directory, mut shell, world) = boards(inner, Transform::identity(), &inside);
+        draw(&mut shell, Key::R, placed(world, 20.0, 100.0, 20.0));
+        let (area, outline, _) = drawn_outline(&shell);
+        shell.press_key(Key::P);
+        typed(&mut shell, "-5");
+        assert_pocket(&shell, area, outline, case);
+    }
+}
+
+/// A part outside the opened group is left alone and named, also when it comes first.
+#[test]
+fn a_shape_drawn_in_an_opened_group_does_not_cut_a_part_outside_it() {
+    let far = [([0.0, 0.0], None), ([150.0, 0.0], INNER)];
+    let (_directory, mut shell, world) = boards(Transform::identity(), Transform::identity(), &far);
+    open_group(&mut shell, placed(world, 220.0, 45.0, 20.0));
+    draw(&mut shell, Key::R, v(40.0, 25.0, 20.0));
+    let revision = shell.app().document_snapshot().revision_id();
+    shell.press_key(Key::P);
+    typed(&mut shell, "-5");
+    assert_eq!(shell.app().document_snapshot().revision_id(), revision);
+    assert_eq!(
+        shell.app().action_digest(),
+        shell.catalog().format(
+            "error-drawn-shape-part-outside-context",
+            &std::collections::BTreeMap::from([("part", "Board 1".to_owned())]),
+        )
+    );
+    // Left with Esc, as the message says, the shape is pushed into that part.
+    let (area, outline, _) = drawn_outline(&shell);
+    leave_group(&mut shell);
+    shell.press_key(Key::P);
+    click(&mut shell, v(40.0, 25.0, 20.0));
+    typed(&mut shell, "-5");
+    assert_pocket(&shell, area, outline, "after leaving the group");
+}
+
+/// What a subgroup of the opened group holds is in the opened group too.
+#[test]
+fn a_shape_on_a_part_of_a_subgroup_of_the_opened_group_is_cut_into_it() {
+    let nested = [([0.0, 0.0], Some(GroupId(1))), ([0.0, 0.0], INNER)];
+    let (_directory, mut shell, world) =
+        boards(moved(150.0, 0.0, 0.0), Transform::identity(), &nested);
+    open_group(&mut shell, v(70.0, 45.0, 20.0));
+    draw(&mut shell, Key::R, placed(world, 40.0, 25.0, 20.0));
+    let (area, outline, id) = drawn_outline(&shell);
+    let parent = shell.app().document_snapshot();
+    let parent = parent.occurrence(id).unwrap().parent();
+    assert_eq!(parent, Some(GroupId(1)), "the outer group is open");
+    shell.press_key(Key::P);
+    typed(&mut shell, "-5");
+    assert_pocket(&shell, area, outline, "subgroup");
+}
+
+/// A shape that reaches a little over a part beside the one it lies on is cut into the one
+/// it lies on, not into the one that comes first.
+#[test]
+fn of_two_flush_parts_the_one_with_most_of_the_shape_is_cut() {
+    const PARTS: &str = "box(\"a\", (100, 60, 20))\nbox(\"b\", (90, 60, 20), at=(100, 0, 0))\n";
+    let mut shell = program_document(PARTS, 2);
+    draw(&mut shell, Key::R, v(105.0, 25.0, 20.0));
+    let (_, outline, _) = drawn_outline(&shell);
+    assert!(outline[0][0] < 98.0 && outline[1][0] > 112.0, "{outline:?}");
+    shell.press_key(Key::P);
+    typed(&mut shell, "-5");
+    let solids = placed_solids(&shell.app().document_snapshot()).unwrap();
+    let volume = |name: &str| {
+        let solid = solids.iter().find(|solid| solid.name == name);
+        solid.unwrap().volume_mm3
+    };
+    assert_close(volume("a"), BOX_MM3, 1e-9, "a");
+    assert_close(
+        volume("b"),
+        90.0 * 60.0 * 20.0 - (outline[1][0] - 100.0) * 20.0 * 5.0,
+        1e-6,
+        "b",
+    );
+}
+
+/// An L whose box covers the part in its notch is not cut for a shape on that part.
+#[test]
+fn a_shape_on_a_part_in_the_notch_of_a_program_part_is_cut_into_that_part() {
+    const PARTS: &str = "extrude(\"l\", profile=[(0, 0), (100, 0), (100, 20), (20, 20), \
+        (20, 90), (0, 90)], distance=20)\nbox(\"in\", (70, 60, 20), at=(25, 25, 0))\n";
+    const L_MM3: f64 = (100.0 * 20.0 + 20.0 * 70.0) * 20.0;
+    let mut shell = program_document(PARTS, 2);
+    draw(&mut shell, Key::R, v(60.0, 55.0, 20.0));
+    shell.press_key(Key::P);
+    typed(&mut shell, "-5");
+    let solids = placed_solids(&shell.app().document_snapshot()).unwrap();
+    assert_eq!(solids.len(), 2, "{}", shell.app().action_digest());
+    for solid in &solids {
+        let expected = if solid.name == "l" {
+            L_MM3
+        } else {
+            70.0 * 60.0 * 20.0 - 2000.0
+        };
+        assert_close(solid.volume_mm3, expected, 1e-6, &solid.name);
+    }
+    assert!(program_owns_the_document(&shell));
+}
+
+/// A component's part and its copy in an instance share a name in the document. Hiding the
+/// copy must not make the visible part count as hidden: the pocket then went into the
+/// document behind the program's back, which stopped owning it.
+#[test]
+fn a_hidden_copy_of_a_component_does_not_hide_the_part_it_copies() {
+    const PARTS: &str = "a = box(\"a\", (100, 60, 20))\n\
+        b = box(\"b\", (90, 60, 20), at=(0, 100, 0))\n\
+        c = component(\"c\", [a, b])\ninstance(\"second\", c, at=(200, 0, 0))\n";
+    let mut shell = program_document(PARTS, 2);
+    draw(&mut shell, Key::R, v(40.0, 25.0, 20.0));
+    shell.press_key(Key::Space);
+    let snapshot = shell.app().document_snapshot();
+    let mut copies = snapshot.occurrences();
+    let copy = copies.find(|item| item.name() == "second").unwrap().id();
+    assert!(shell.app_mut().headless_select_occurrence(copy));
+    hide(&mut shell);
+    assert!(shell.app().hidden_occurrence_count() > 0);
+    let before = placed_solids(&shell.app().document_snapshot()).unwrap();
+    shell.press_key(Key::P);
+    click(&mut shell, v(40.0, 25.0, 20.0));
+    typed(&mut shell, "-5");
+    let after = placed_solids(&shell.app().document_snapshot()).unwrap();
+    assert!(
+        program_owns_the_document(&shell),
+        "{}",
+        shell.app().action_digest()
+    );
+    // The program refuses machining a part after component(); nothing is cut.
+    assert_eq!(after.len(), before.len(), "{}", shell.app().action_digest());
+    for (before, after) in before.iter().zip(&after) {
+        assert_close(after.volume_mm3, before.volume_mm3, 1e-9, &after.name);
+    }
+}
+
+/// A value typed after a pocket sets its depth again. It was refused, lately with the
+/// message about a group nobody had opened.
+#[test]
+fn a_value_typed_after_a_pocket_sets_its_depth_again() {
+    for opened in [false, true] {
+        let (_directory, mut shell, world) = grouped(turn(30.0), Transform::identity());
+        if opened {
+            open_group(&mut shell, placed(world, 70.0, 45.0, 20.0));
+        }
+        draw(&mut shell, Key::C, placed(world, 40.0, 25.0, 20.0));
+        let (area, _, _) = drawn_outline(&shell);
+        let undo_steps = shell.app().undo_step_count();
+        shell.press_key(Key::P);
+        for depth in [5.0, 8.0, 3.0] {
+            let what = format!("opened={opened} {depth}");
+            typed(&mut shell, &format!("-{depth}"));
+            let solids = placed_solids(&shell.app().document_snapshot()).unwrap();
+            assert_eq!(solids.len(), 2, "{what}: {}", shell.app().action_digest());
+            for solid in &solids {
+                assert_close(solid.volume_mm3, BOX_MM3 - area * depth, 1e-6, &what);
+            }
+            assert_eq!(shell.app().undo_step_count(), undo_steps + 1, "{what}");
+        }
+        let revision = shell.app().document_snapshot().revision_id();
+        typed(&mut shell, "0");
+        assert_eq!(shell.app().document_snapshot().revision_id(), revision);
+        assert_eq!(
+            shell.app().action_digest(),
+            shell.catalog().text("digest-push-pull-invalid-distance")
+        );
+    }
+}
+
+/// Hides the selected part and closes the menu, which else takes the next click.
+fn hide(shell: &mut Shell) {
+    shell.click_menu_command("menu-view", AppCommand::Hide);
+    shell.close_menu("menu-view");
+}
+
+/// A hidden part is neither cut nor pushed, and the message says that it is hidden.
+#[test]
+fn a_hidden_part_is_not_cut_and_not_pushed() {
+    let (_directory, mut shell, world) = grouped(turn(30.0), Transform::identity());
+    open_group(&mut shell, placed(world, 70.0, 45.0, 20.0));
+    let middle = placed(world, 40.0, 25.0, 20.0);
+    draw(&mut shell, Key::C, middle);
+    let (area, _, _) = drawn_outline(&shell);
+    shell.press_key(Key::Space);
+    click(&mut shell, placed(world, 70.0, 45.0, 20.0));
+    hide(&mut shell);
+    shell.press_key(Key::P);
+    typed(&mut shell, "5");
+    assert_eq!(
+        shell.app().action_digest(),
+        shell.catalog().text("error-push-pull-hidden")
+    );
+    click(&mut shell, middle);
+    typed(&mut shell, "-5");
+    let solids = placed_solids(&shell.app().document_snapshot()).unwrap();
+    assert_eq!(solids.len(), 3, "{}", shell.app().action_digest());
+    for solid in &solids {
+        let board = solid.name.starts_with("Board");
+        let expected = if board { BOX_MM3 } else { area * 5.0 };
+        assert_close(solid.volume_mm3, expected, 1e-4, &solid.name);
+    }
+}
+
+/// The same in a document a program owns: a part outside the opened group is named and left
+/// alone, a hidden one is not written a pocket.
+#[test]
+fn a_program_part_outside_the_opened_group_or_hidden_is_not_cut() {
+    const PROGRAM: &str = "a = box(\"a\", (100, 60, 20))\n\
+        b = box(\"b\", (90, 60, 20), at=(150, 0, 0))\ngroup(\"G\", [b])\n";
+    let sizes = [("a", BOX_MM3), ("b", 90.0 * 60.0 * 20.0)];
+    let assert_solids = |shell: &Shell, cut: &[(&str, f64)], what: &str| {
+        let solids = placed_solids(&shell.app().document_snapshot()).unwrap();
+        for (name, full) in sizes {
+            let solid = solids.iter().find(|solid| solid.name == name).unwrap();
+            let less = cut.iter().filter(|(part, _)| *part == name);
+            let less = less.map(|(_, volume)| volume).sum::<f64>();
+            assert_close(solid.volume_mm3, full - less, 1e-6, what);
+        }
+        solids.len()
+    };
+    let on_a = v(40.0, 25.0, 20.0);
+
+    let mut shell = program_document(PROGRAM, 2);
+    open_group(&mut shell, v(200.0, 45.0, 20.0));
+    draw(&mut shell, Key::R, on_a);
+    shell.press_key(Key::P);
+    typed(&mut shell, "-5");
+    let refused = shell.catalog().format(
+        "error-drawn-shape-part-outside-context",
+        &std::collections::BTreeMap::from([("part", "a".to_owned())]),
+    );
+    assert_eq!(shell.app().action_digest(), refused);
+    assert_eq!(assert_solids(&shell, &[], "refused"), 2);
+    leave_group(&mut shell);
+    shell.press_key(Key::P);
+    click(&mut shell, on_a);
+    typed(&mut shell, "-5");
+    assert_eq!(assert_solids(&shell, &[("a", 2000.0)], "left"), 2);
+
+    let mut shell = program_document(PROGRAM, 2);
+    draw(&mut shell, Key::R, on_a);
+    shell.press_key(Key::Space);
+    click(&mut shell, v(90.0, 50.0, 20.0));
+    hide(&mut shell);
+    shell.press_key(Key::P);
+    click(&mut shell, on_a);
+    typed(&mut shell, "-5");
+    let made = assert_solids(&shell, &[], "hidden");
+    assert_eq!(made, 3, "{}", shell.app().action_digest());
 }

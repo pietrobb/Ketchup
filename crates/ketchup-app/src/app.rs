@@ -59,6 +59,7 @@ mod finish_commit;
 #[path = "app/hidden_selection_tests.rs"]
 mod hidden_selection_tests;
 pub(crate) mod hole;
+mod hover_choice;
 mod hover_readout;
 #[cfg(test)]
 #[path = "app/icon_button_tests.rs"]

@@ -207,6 +207,7 @@ impl KetchupApp {
                 snap: None,
                 overlap_index: 0,
                 alt_choice: false,
+                kept_tie: false,
                 pointer: None,
                 projection_cache: RefCell::new(None),
                 answered_parts_only: std::cell::Cell::new(false),

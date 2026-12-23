@@ -17,6 +17,15 @@ fn bare_sketch(snapshot: &Snapshot, definition_id: DefinitionId) -> bool {
         && matches!(kind(*sketch), Some(FeatureKind::Sketch(_)))
 }
 
+/// The parts Push/Pull works on; `None` is every part.
+pub(crate) struct PushPullReach(Option<BTreeSet<InstancePath>>);
+
+impl PushPullReach {
+    pub(crate) fn holds(&self, path: &InstancePath) -> bool {
+        self.0.as_ref().is_none_or(|paths| paths.contains(path))
+    }
+}
+
 /// The segments of a definition that is one drawn outline, and whether it is closed.
 fn drawn_outline(
     snapshot: &Snapshot,
@@ -101,6 +110,51 @@ impl KetchupApp {
         } else {
             self.status_key
         });
+    }
+
+    /// The parts a drawn outline is pushed into: all of them, those anywhere in the opened
+    /// group, its subgroups and components included, or those of the opened component.
+    pub(crate) fn push_pull_reach(&self, snapshot: &Snapshot) -> PushPullReach {
+        let items = match self.selection.edit_context.last() {
+            None => return PushPullReach(None),
+            Some(EditContext::Group(group)) => {
+                let mut items = snapshot.scene_query();
+                items.retain(|item| {
+                    let root = item.instance_path.root_occurrence();
+                    Self::group_contains_occurrence(snapshot, *group, root)
+                });
+                items
+            }
+            Some(EditContext::Definition { .. }) => self.active_scene_query_for_snapshot(snapshot),
+        };
+        PushPullReach(Some(
+            items.into_iter().map(|item| item.instance_path).collect(),
+        ))
+    }
+
+    /// Refuses a selected part or outline Push/Pull cannot work on and says why: it is
+    /// used up, hidden, or outside the opened group or component.
+    pub(crate) fn refuse_push_pull_out_of_reach(&mut self, path: &InstancePath) -> bool {
+        // A typed correction plans from the document before the step it corrects, which
+        // may have used the outline up.
+        let snapshot = self.push_pull_planning_snapshot();
+        let named = |item: &SceneOccurrence| item.instance_path == *path;
+        if self
+            .active_scene_query_for_snapshot(&snapshot)
+            .iter()
+            .any(named)
+        {
+            return false;
+        }
+        self.status_key = match snapshot.scene_query().into_iter().find(named) {
+            Some(item) if !item.visible => "error-push-pull-hidden",
+            Some(_) if !self.selection.edit_context.is_empty() => "error-push-pull-outside-context",
+            Some(_) => "error-push-pull-inside-component",
+            // Used up.
+            None => "error-push-pull-selection-required",
+        };
+        self.digest = self.catalog.text(self.status_key);
+        true
     }
 
     /// Why Offset or Revolve does not take the selection, which is not one

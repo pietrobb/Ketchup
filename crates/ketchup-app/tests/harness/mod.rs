@@ -762,6 +762,16 @@ impl Shell {
         self.harness.step();
     }
 
+    /// Close the menu `key` if the item activated in it left it open, by its own button:
+    /// Escape would reach the active tool too, and a click elsewhere only closes the menu.
+    pub fn close_menu(&mut self, key: &str) {
+        if egui::Popup::is_any_open(&self.harness.ctx) {
+            self.open_menu(key);
+            self.open_menu = None;
+        }
+        assert!(!egui::Popup::is_any_open(&self.harness.ctx));
+    }
+
     /// Open the menu of one row of the Layers list, by the tag's full name,
     /// unless it is already open. Another open menu is closed first by its own
     /// button: it may cover the row, and a click there would hit its items.

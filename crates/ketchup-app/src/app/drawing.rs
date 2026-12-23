@@ -1745,9 +1745,7 @@ impl KetchupApp {
             self.refuse_push_pull_without_face();
             return false;
         };
-        if !self.occurrence_in_active_context(&selection.instance_path) {
-            self.status_key = "error-push-pull-outside-context";
-            self.digest = self.catalog.text(self.status_key);
+        if self.refuse_push_pull_out_of_reach(&selection.instance_path) {
             return false;
         }
         let Some(distance_mm) =
@@ -2014,6 +2012,7 @@ impl KetchupApp {
             face,
             revision: self.document_revision(),
             canonical_digest: self.canonical_digest(),
+            uncut: None,
         });
     }
 
@@ -2250,6 +2249,7 @@ impl KetchupApp {
             return false;
         };
         let Some((parent, transform)) = self.placed_in_open_group(world) else {
+            self.digest = self.catalog.text("error-preview-stale");
             return false;
         };
         let mut twice_area = 0.0;
