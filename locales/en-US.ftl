@@ -1891,6 +1891,8 @@ digest-undo = Undo — one command batch reverted
 digest-redo = Redo
 digest-annotation-picked = Annotation { $name }: { $text }
 digest-annotation-line-picked = Drawn line { $name }
+digest-annotation-deleted = Deleted annotation { $name } · 1 undo step
+digest-annotation-of-program = The program makes annotation { $name }, so it was not deleted. Remove it in the program.
 digest-deleted = Deleted { $count ->
         [one] { $count } occurrence
        *[other] { $count } occurrences

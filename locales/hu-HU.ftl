@@ -1891,6 +1891,8 @@ digest-undo = Visszavonás — egy parancsköteg visszavonva
 digest-redo = Újra
 digest-annotation-picked = Megjegyzés: { $name }: { $text }
 digest-annotation-line-picked = Rajzolt vonal: { $name }
+digest-annotation-deleted = A(z) { $name } megjegyzés törölve · 1 visszavonási lépés
+digest-annotation-of-program = A(z) { $name } megjegyzést a program hozza létre, ezért nem lett törölve. Távolítsd el a programban.
 digest-deleted = Töröltél { $count ->
         [one] { $count } előfordulást
        *[other] { $count } előfordulást

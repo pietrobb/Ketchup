@@ -3459,6 +3459,7 @@ impl KetchupApp {
             );
         }
         if self.right_click_picks(response)
+            && !self.right_click_annotation(response)
             && let Some(target) = self.hover.target.clone()
             && !self.selection.contains(&target.instance_path)
         {
@@ -3528,6 +3529,7 @@ impl KetchupApp {
             self.menu_command(ui, AppCommand::Cut);
             self.menu_command(ui, AppCommand::Duplicate);
         }
+        self.annotation_menu_rows(ui);
         self.menu_command(ui, AppCommand::Paste);
         self.menu_command(ui, AppCommand::SelectAll);
         self.menu_command(ui, AppCommand::InvertSelection);

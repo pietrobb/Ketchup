@@ -1051,6 +1051,9 @@ impl KetchupApp {
             if self.picked_underlay_objects().is_some() {
                 return self.delete_picked_underlay_objects();
             }
+            if let Some(name) = self.picked_annotation_name().map(str::to_owned) {
+                return self.delete_picked_annotation(&name);
+            }
             let hidden = self.hidden_selected_count();
             if hidden > 0 {
                 self.digest = self.catalog.format(

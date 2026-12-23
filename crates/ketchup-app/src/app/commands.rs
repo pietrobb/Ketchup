@@ -41,6 +41,7 @@ impl KetchupApp {
                         || self.picked_dimension_id().is_some()
                         || self.picked_joint_id().is_some()
                         || self.picked_underlay_objects().is_some()
+                        || self.picked_annotation_name().is_some()
                 }
                 // With no drawing to draw into, drawing into one makes one.
                 AppCommand::DrawIntoUnderlay

@@ -5,6 +5,7 @@
 //! it; it stays no part, so the part selection is empty while it is picked. A click on
 //! the picked one picks what lies under it.
 
+use crate::program_evaluation::Lookup;
 use crate::renderer::single_precision;
 use crate::*;
 use ketchup_manufacturing::project_drawings::annotation_marks;
@@ -129,6 +130,16 @@ impl KetchupApp {
         };
     }
 
+    /// The names of the shown annotations under `pointer`, the last drawn first.
+    fn annotations_under(&self, context: &egui::Context, pointer: Pos2, rect: Rect) -> Vec<String> {
+        self.drawn_annotations(context, rect)
+            .into_iter()
+            .rev()
+            .filter(|drawn| drawn.reaches(pointer))
+            .map(|drawn| drawn.name)
+            .collect()
+    }
+
     /// Picks the shown annotation under `pointer`, the last drawn first, as it is
     /// drawn on top; a click beside every annotation lets go of the picked one.
     /// A click on the picked one goes through to what lies under it: the next annotation
@@ -140,13 +151,7 @@ impl KetchupApp {
         pointer: Pos2,
         rect: Rect,
     ) -> bool {
-        let under: Vec<String> = self
-            .drawn_annotations(context, rect)
-            .into_iter()
-            .rev()
-            .filter(|drawn| drawn.reaches(pointer))
-            .map(|drawn| drawn.name)
-            .collect();
+        let under = self.annotations_under(context, pointer, rect);
         let picked = self
             .picked_annotation_name()
             .and_then(|picked| under.iter().position(|name| name == picked));
@@ -163,6 +168,92 @@ impl KetchupApp {
             return false;
         };
         self.pick_annotation(annotation);
+        true
+    }
+
+    /// A right-click with Select picks the shown annotation on top there, or keeps the
+    /// picked one when it is under it too, so the menu acts on what was pointed at; one on
+    /// a selected part keeps the selection. Whether an annotation is picked by it.
+    pub(crate) fn right_click_annotation(&mut self, response: &egui::Response) -> bool {
+        let on_selected = self
+            .hover
+            .target
+            .as_ref()
+            .is_some_and(|target| self.selection.contains(&target.instance_path));
+        let Some(pointer) = response.interact_pointer_pos() else {
+            return false;
+        };
+        if on_selected || self.active_tool != ActiveTool::Select {
+            return false;
+        }
+        let under = self.annotations_under(&response.ctx, pointer, response.rect);
+        if let Some(picked) = self.picked_annotation_name()
+            && under.iter().any(|name| name == picked)
+        {
+            return true;
+        }
+        let snapshot = self.document.current();
+        let Some(annotation) = under.first().and_then(|name| {
+            snapshot
+                .annotations()
+                .iter()
+                .find(|annotation| annotation.name == *name)
+        }) else {
+            return false;
+        };
+        self.pick_annotation(annotation);
+        true
+    }
+
+    /// The rows the viewport's right-click menu shows for the picked annotation.
+    pub(crate) fn annotation_menu_rows(&mut self, ui: &mut egui::Ui) {
+        if let Some(name) = self.picked_annotation_name() {
+            ui.label(
+                egui::RichText::new(name)
+                    .color(self.palette().faint)
+                    .size(SHELL_SMALL_SIZE),
+            );
+            ui.separator();
+            self.menu_command(ui, AppCommand::Delete);
+        }
+    }
+
+    /// Deletes the annotation `name` as one Undo step. One the current program makes would
+    /// come back when the program is applied again, so it is refused with where to remove
+    /// it (R1223og-SN-3).
+    pub(crate) fn delete_picked_annotation(&mut self, name: &str) -> bool {
+        if let Some(program) = self.document.current_rule_program() {
+            match self.program_evaluations.try_get(program) {
+                Lookup::Pending => {
+                    self.digest = self.catalog.text("status-program-planning");
+                    return false;
+                }
+                Lookup::Ready(Ok(evaluated))
+                    if evaluated.model.annotations.iter().any(|a| a.name == name) =>
+                {
+                    self.digest = self.catalog.format(
+                        "digest-annotation-of-program",
+                        &BTreeMap::from([("name", name.to_owned())]),
+                    );
+                    return false;
+                }
+                // What a program that does not evaluate would make is unknown; it makes
+                // nothing until it is corrected.
+                Lookup::Ready(_) => {}
+            }
+        }
+        let mut annotations = self.document.current().annotations().to_vec();
+        annotations.retain(|annotation| annotation.name != name);
+        let batch = CommandBatch::new(vec![CanonicalCommand::SetAnnotations { annotations }]);
+        if let Err(error) = self.apply_batch_with_work_recovery(&batch) {
+            self.digest = error.to_string();
+            return false;
+        }
+        self.picked_annotation = None;
+        self.digest = self.catalog.format(
+            "digest-annotation-deleted",
+            &BTreeMap::from([("name", name.to_owned())]),
+        );
         true
     }
 

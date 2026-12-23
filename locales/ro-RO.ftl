@@ -1910,6 +1910,8 @@ digest-undo = Anulare — un lot de comenzi a fost revocat
 digest-redo = Refacere
 digest-annotation-picked = Adnotarea { $name }: { $text }
 digest-annotation-line-picked = Linia desenată { $name }
+digest-annotation-deleted = Adnotarea { $name } a fost ștearsă · 1 pas de anulare
+digest-annotation-of-program = Adnotarea { $name } este creată de program, de aceea nu a fost ștearsă. Eliminați-o din program.
 digest-deleted = { $count ->
         [one] { $count } instanță ștearsă
         [few] { $count } instanțe șterse

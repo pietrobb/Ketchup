@@ -1891,6 +1891,8 @@ digest-undo = Rückgängig — ein Befehlsstapel zurückgenommen
 digest-redo = Wiederholen
 digest-annotation-picked = Beschriftung { $name }: { $text }
 digest-annotation-line-picked = Gezeichnete Linie { $name }
+digest-annotation-deleted = Beschriftung { $name } gelöscht · 1 Rückgängig-Schritt
+digest-annotation-of-program = Die Beschriftung { $name } erzeugt das Programm, daher wurde sie nicht gelöscht. Entfernen Sie sie im Programm.
 digest-deleted = { $count ->
         [one] { $count } Vorkommen
        *[other] { $count } Vorkommen
