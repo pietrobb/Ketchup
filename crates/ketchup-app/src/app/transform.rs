@@ -3664,17 +3664,17 @@ pub(crate) fn push_pull_batch(
         if !selection.instance_path.is_root() {
             return None;
         }
-        let occurrence_id = selection.instance_path.root_occurrence();
-        let occurrence = snapshot.occurrence(occurrence_id)?;
+        let occurrence = snapshot.occurrence(selection.instance_path.root_occurrence())?;
         let ElementId::Face { side, .. } = selection.element else {
             return None;
         };
         let outward = if side == Side::Maximum { 1.0 } else { -1.0 };
         let old_extent = face_extent(item, Some(&selection.element))?;
         let delta = axis_vector(world_axis, (new_extent_mm - old_extent) * outward);
+        let (parent, local) = (occurrence.parent(), occurrence.transform());
         commands.push(CanonicalCommand::SetOccurrenceTransform {
-            id: occurrence_id,
-            transform: translated_transform(occurrence.transform(), delta).ok()?,
+            id: occurrence.id(),
+            transform: translated_in_parent_space(snapshot, parent, local, delta)?,
         });
     }
     Some(CommandBatch::new(commands))

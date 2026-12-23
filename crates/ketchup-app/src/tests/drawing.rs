@@ -1088,3 +1088,60 @@ fn exact_rectangle_and_push_pull_are_atomic_undo_steps() {
     assert!(app.redo());
     assert_eq!(app.active_boxes()[1].size_mm.z, 55.0);
 }
+
+/// Review R1223og-MV-13: the way a part gives when its minimum side is pulled is measured
+/// in the model, also in a turned group; the opposite side stays where it was.
+#[test]
+fn a_minimum_side_of_a_part_in_a_turned_group_moves_and_the_opposite_one_stays() {
+    for axis in [Axis::X, Axis::Y] {
+        let mut app = KetchupApp::new();
+        let turned = OccurrenceId(2);
+        app.document
+            .apply_batch(&CommandBatch::new(vec![
+                CanonicalCommand::CreateGroup {
+                    id: GroupId(1),
+                    name: "Turned".to_owned(),
+                    transform: world_axis_rotation_transform(
+                        Vec3::new(0.0, 0.0, 0.0),
+                        Vec3::new(0.0, 0.0, 1.0),
+                        90.0,
+                    )
+                    .unwrap(),
+                    parent: None,
+                },
+                CanonicalCommand::CreateOccurrence {
+                    id: turned,
+                    definition_id: INITIAL_BOX_DEFINITION,
+                    name: "Board".to_owned(),
+                    transform: Transform::from_translation(200.0, 0.0, 0.0).unwrap(),
+                    parent: Some(GroupId(1)),
+                    tags: Default::default(),
+                    visible: true,
+                },
+            ]))
+            .unwrap();
+        let bounds = |app: &KetchupApp| {
+            let boxes = app.active_boxes();
+            let item = boxes
+                .iter()
+                .find(|item| item.instance_path == InstancePath::root(turned))
+                .unwrap();
+            [item.origin_mm, item.origin_mm + item.size_mm]
+        };
+        let [low, high] = bounds(&app);
+        app.selection.primary = Some(SelectionId {
+            definition_id: INITIAL_BOX_DEFINITION,
+            instance_path: InstancePath::root(turned),
+            element: ElementId::Face {
+                axis,
+                side: Side::Minimum,
+            },
+        });
+        app.set_push_pull_distance_input("30");
+        assert!(app.start_preview() && app.confirm_preview(), "{axis:?}");
+        let [new_low, new_high] = bounds(&app);
+        assert!(length(new_high - high) < 1e-9, "{axis:?}: {new_high:?}");
+        let pulled = low - axis_vector(axis, 30.0);
+        assert!(length(new_low - pulled) < 1e-9, "{axis:?}: {new_low:?}");
+    }
+}
