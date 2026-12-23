@@ -1160,6 +1160,22 @@ impl Shell {
         self.run_idle();
     }
 
+    /// Evaluates the parts exactly and frames them with `margin` zoom steps of room around,
+    /// as the window of a user shows them: a click then picks a face of one part.
+    pub fn show_exact_parts(&mut self, margin: usize) {
+        self.app_mut()
+            .connect_exact_worker(env!("CARGO_BIN_EXE_ketchup-performance-exact-worker"))
+            .unwrap();
+        assert!(self.wait_until(|shell| {
+            shell.step();
+            shell.app().exact_render_body_count() > 0 && !shell.app().exact_evaluation_running()
+        }));
+        self.click_menu_command("menu-view", AppCommand::ZoomFit);
+        for _ in 0..margin {
+            self.key(Key::Minus, ctrl());
+        }
+    }
+
     /// Send the native event emitted by egui-winit for Ctrl+C.
     pub fn native_copy(&mut self) -> String {
         self.event(egui::Event::Copy);

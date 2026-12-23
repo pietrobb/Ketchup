@@ -2361,6 +2361,7 @@ impl KetchupApp {
         }
         let ordered_occurrence_ids = items.iter().map(|(id, _, _)| *id).collect();
         let source_coordinates_mm = items.iter().map(|(_, _, coordinate)| *coordinate).collect();
+        let snapshot = self.document.current();
         let mut commands = Vec::with_capacity(items.len() - 2);
         let mut preview_boxes = BTreeMap::new();
         let item_count = items.len();
@@ -2377,7 +2378,8 @@ impl KetchupApp {
                 continue;
             }
             let delta_mm = axis_vector(axis, offset_mm);
-            let transform = translated_transform(item.transform, delta_mm).ok()?;
+            let transform =
+                translated_in_parent_space(&snapshot, item.parent, item.transform, delta_mm)?;
             commands.push(CanonicalCommand::SetOccurrenceTransform { id, transform });
             let mut preview_box = item.render_box;
             preview_box.origin_mm += delta_mm;
@@ -2810,8 +2812,9 @@ impl KetchupApp {
         for source_id in source_occurrence_ids.iter().copied() {
             let source = snapshot.occurrence(source_id)?;
             let definition = snapshot.definition(source.definition_id())?;
+            let offset = Vec3::new(100.0, 100.0, 0.0);
             let transform =
-                translated_transform(source.transform(), Vec3::new(100.0, 100.0, 0.0)).ok()?;
+                translated_in_parent_space(&snapshot, source.parent(), source.transform(), offset)?;
             let existing = snapshot
                 .scene_query()
                 .into_iter()
@@ -3375,16 +3378,13 @@ const fn alignment_mode_label(mode: AlignMode) -> &'static str {
     }
 }
 
+/// `local` in `parent` moved by `delta` along the world axes, however the group is turned.
 pub(crate) fn translated_in_parent_space(
     snapshot: &Snapshot,
     parent: Option<GroupId>,
     local: Transform,
     delta: Vec3,
 ) -> Option<Transform> {
-    world_edit_in_parent_space(
-        snapshot,
-        parent,
-        local,
-        Transform::from_translation(delta.x, delta.y, delta.z).ok()?,
-    )
+    let world_edit = Transform::from_translation(delta.x, delta.y, delta.z).ok()?;
+    world_edit_in_parent_space(snapshot, parent, local, world_edit)
 }

@@ -40,6 +40,7 @@ mod scene_snapping_ui;
 mod sketch_tool_contract_ui;
 mod timber_frame_house;
 mod transform_tool_contract_ui;
+mod turned_group_ui;
 mod validation_context;
 mod validator_panel_ui;
 mod viewer_export_house;

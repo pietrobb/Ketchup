@@ -1026,7 +1026,7 @@ impl KetchupApp {
                     )
                 };
             let definition = snapshot.definition(definition_id)?;
-            let transform = translated_transform(source_transform, delta).ok()?;
+            let transform = translated_in_parent_space(&snapshot, parent, source_transform, delta)?;
             let existing = snapshot
                 .scene_query()
                 .into_iter()
