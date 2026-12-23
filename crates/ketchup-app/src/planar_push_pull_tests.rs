@@ -1,5 +1,5 @@
 use super::*;
-use crate::face_offset_preview::face_offset_failure_text;
+use crate::app::exact_candidate::candidate_failure_text;
 use ketchup_application::evaluation::publish_exact_products;
 
 pub(crate) const TEST_PRISM_DEFINITION: DefinitionId = DefinitionId(17);
@@ -1068,7 +1068,7 @@ fn failed_cancelled_or_stale_face_offset_never_changes_document() {
     }
     // The digest names why, in the window's language, instead of a fixed
     // English sentence.
-    let failure = face_offset_failure_text(
+    let failure = candidate_failure_text(
         app.push_pull
             .face_offset_evaluation
             .as_ref()
@@ -1163,7 +1163,7 @@ fn enter_after_a_timed_out_face_offset_preview_that_fails_again_says_why() {
     let steps = app.undo_step_count();
     app.headless_force_exact_worker_path("missing-exact-worker.exe");
     assert!(!app.apply_value_input(), "{}", app.digest);
-    let failure = face_offset_failure_text(
+    let failure = candidate_failure_text(
         app.push_pull
             .face_offset_evaluation
             .as_ref()

@@ -43,6 +43,7 @@ pub(crate) mod dwg_import;
 #[path = "app/dwg_import_tests.rs"]
 mod dwg_import_tests;
 mod exact;
+pub(crate) mod exact_candidate;
 pub(crate) mod exact_import_activity;
 #[cfg(test)]
 #[path = "app/exact_import_activity_tests.rs"]
@@ -53,6 +54,7 @@ mod fabrication_projection;
 mod fea_review;
 pub(crate) mod file_activity;
 mod file_menu;
+mod finish_commit;
 #[cfg(test)]
 #[path = "app/hidden_selection_tests.rs"]
 mod hidden_selection_tests;

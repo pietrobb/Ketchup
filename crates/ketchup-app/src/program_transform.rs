@@ -42,27 +42,37 @@ impl KetchupApp {
     ) -> Option<Result<(), Rejection>> {
         let current = self.program_evaluations.kept(program);
         let rewritten = rewrite_parts(program, current.as_deref(), changes).transpose()?;
-        Some(rewritten.and_then(|rewritten| self.publish_rewritten(rewritten, current)))
+        let finished = changes
+            .iter()
+            .find(|(_, change)| matches!(change, PartChange::Finish { .. }))
+            .map(|(part, _)| part.as_str());
+        Some(rewritten.and_then(|rewritten| self.publish_rewritten(rewritten, current, finished)))
     }
 
     /// Publishes `rewritten` over the document's program, whose evaluation
     /// the caller passes as `current` when it holds it: the edit evaluates
-    /// neither program again.
+    /// neither program again. A part `finished` by the edit is built by the
+    /// exact worker first, so a radius that does not fit changes nothing.
     fn publish_rewritten(
         &mut self,
         rewritten: RewrittenProgram,
         current: Option<Arc<Evaluated>>,
+        finished: Option<&str>,
     ) -> Result<(), Rejection> {
         let RewrittenProgram { source, evaluated } = rewritten;
-        ketchup_application::plan_rule_program_from(
+        let plan = ketchup_application::plan_rule_program_from(
             &self.document,
             &source,
             evaluated,
             current.as_deref(),
         )
-        .and_then(|plan| self.publish_program_plan(source, false, Vec::new(), plan))
-        .map(|_| ())
-        .map_err(|error| error.rejection())
+        .map_err(|error| error.rejection())?;
+        if let Some(part) = finished {
+            self.check_program_part(&plan, part)?;
+        }
+        self.publish_program_plan(source, false, Vec::new(), plan)
+            .map(|_| ())
+            .map_err(|error| error.rejection())
     }
 
     /// `None` when no program owns the document or the edit moves something
@@ -102,7 +112,7 @@ impl KetchupApp {
                 )
             });
         let result = match rewritten {
-            Ok(Some(rewritten)) => self.publish_rewritten(rewritten, current),
+            Ok(Some(rewritten)) => self.publish_rewritten(rewritten, current, None),
             // Not parts the program makes: the edit is committed as it is.
             Ok(None) if !replace_last => return None,
             Ok(None) => Err(Rejection::new(

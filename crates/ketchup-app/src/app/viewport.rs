@@ -1481,7 +1481,7 @@ impl KetchupApp {
                 text,
             );
             let hint_galley = painter.layout(
-                self.catalog.text(self.tool_hint_key()),
+                self.tool_hint(),
                 egui::FontId::proportional(SHELL_SMALL_SIZE),
                 dim,
                 body_width,

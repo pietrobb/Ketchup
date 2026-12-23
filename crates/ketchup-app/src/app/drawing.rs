@@ -1017,50 +1017,6 @@ impl KetchupApp {
             .is_some_and(|(plan, batch)| plan == preview.plan && batch == preview.batch)
     }
 
-    pub(crate) fn confirm_general_finish_preview(&mut self) -> bool {
-        if !self.general_finish_preview_is_current() {
-            self.tool_preview.close::<GeneralFinishPreview>();
-            self.status_key = "error-preview-stale";
-            return false;
-        }
-        // Naming the picked edges needs the program evaluated; the preview
-        // stays and the commit runs again once it is ready.
-        if self.program_is_planning() {
-            self.status_key = "status-program-planning";
-            self.digest = self.catalog.text("status-program-planning");
-            return false;
-        }
-        let Some(preview) = self.tool_preview.remove::<GeneralFinishPreview>() else {
-            return false;
-        };
-        let amount_mm = f64::from_bits(preview.plan.amount_mm_bits);
-        match self.program_general_finish(&preview.plan.source, amount_mm) {
-            Some(Err(error)) => {
-                self.digest = error.reason_text().to_owned();
-                return false;
-            }
-            Some(Ok(())) => {}
-            None => {
-                if self.apply_batch_with_work_recovery(&preview.batch).is_err() {
-                    self.status_key = "error-preview-stale";
-                    return false;
-                }
-            }
-        }
-        self.clear_ephemeral_edit_state();
-        self.active_tool = ActiveTool::Select;
-        self.value_box.input.clear();
-        self.status_key = "status-ready";
-        self.digest = self.catalog.format(
-            "digest-general-finish-committed",
-            &BTreeMap::from([(
-                "amount",
-                format_height(f64::from_bits(preview.plan.amount_mm_bits)),
-            )]),
-        );
-        true
-    }
-
     /// Current non-authoritative Circle preview as centre and radius.
     #[must_use]
     pub fn circle_preview_geometry(&self) -> Option<(Vec3, f64)> {

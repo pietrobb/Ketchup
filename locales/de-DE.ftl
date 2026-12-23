@@ -2030,6 +2030,7 @@ digest-move-anchor-set = Verschiebeanker gesetzt — klicken Sie auf das Ziel od
 digest-move-direction-missing = Zeigen Sie zuerst die Richtung der Verschiebung, dann geben Sie den Abstand ein — oder geben Sie x;y;z ein
 digest-push-pull-anchor-set = Drücken/Ziehen-Anker gesetzt — bewegen Sie den Zeiger, dann klicken Sie zum Bestätigen
 digest-push-pull-exact-failed = Drücken/Ziehen: Die exakte Auswertung ist fehlgeschlagen, Dokument unverändert: { $reason }
+digest-exact-refused = Nicht angewendet: { $reason }
 digest-move-start-missed = Verschieben muss auf einem Vorkommen beginnen — die aktuelle Auswahl wurde beibehalten
 digest-rotate-live = Drehen { $angle }° um { $axis } · nur Transformation des Vorkommens
 digest-rotate-copy-live = Gedrehte Kopie { $angle }° um { $axis } · gemeinsame Definition

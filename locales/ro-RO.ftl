@@ -2058,6 +2058,7 @@ digest-move-anchor-set = Punctul de ancorare a mutării a fost setat — faceți
 digest-move-direction-missing = Indicați mai întâi direcția mutării, apoi tastați distanța — sau tastați x;y;z
 digest-push-pull-anchor-set = Punctul de ancorare Împinge/Trage a fost setat — mișcați indicatorul, apoi faceți clic pentru a confirma
 digest-push-pull-exact-failed = Împinge/Trage: evaluarea exactă a eșuat, document neschimbat: { $reason }
+digest-exact-refused = Neaplicat: { $reason }
 digest-move-start-missed = Mutarea trebuie să înceapă pe o instanță — selecția curentă a fost păstrată
 digest-rotate-live = Rotește { $angle }° în jurul { $axis } · doar transformarea instanței
 digest-rotate-copy-live = Copie rotită { $angle }° în jurul { $axis } · definiție partajată

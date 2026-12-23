@@ -2030,6 +2030,7 @@ digest-move-anchor-set = Mozgatási horgonypont beállítva — kattints a célr
 digest-move-direction-missing = Előbb mutasd meg a mozgatás irányát, majd add meg a távolságát — vagy add meg így: x;y;z
 digest-push-pull-anchor-set = Tolási/húzási horgonypont beállítva — mozgasd a mutatót, majd kattintással erősítsd meg
 digest-push-pull-exact-failed = Tolás/húzás: a pontos kiértékelés sikertelen, a dokumentum változatlan: { $reason }
+digest-exact-refused = Nincs alkalmazva: { $reason }
 digest-move-start-missed = A mozgatásnak előfordulásról kell indulnia — az aktuális kijelölés megmaradt
 digest-rotate-live = Forgatás { $angle }°-kal a(z) { $axis } körül · csak az előfordulás transzformációja
 digest-rotate-copy-live = Forgatva másolás { $angle }°-kal a(z) { $axis } körül · megosztott definíció

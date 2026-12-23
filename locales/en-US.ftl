@@ -2030,6 +2030,7 @@ digest-move-anchor-set = Move anchor set — click the destination, or drag from
 digest-move-direction-missing = Point the direction of the move first, then type its distance — or type x;y;z
 digest-push-pull-anchor-set = Push/Pull anchor set — move the pointer, then click to confirm
 digest-push-pull-exact-failed = Push/Pull: the exact evaluation failed, document unchanged: { $reason }
+digest-exact-refused = Not applied: { $reason }
 digest-move-start-missed = Move must start on an occurrence — the current selection was preserved
 digest-rotate-live = Rotate { $angle }° about { $axis } · occurrence transform only
 digest-rotate-copy-live = Rotate copy { $angle }° about { $axis } · shared definition

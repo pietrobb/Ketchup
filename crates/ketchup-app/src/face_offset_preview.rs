@@ -2,43 +2,14 @@
 //! evaluated in the background while the user drags or types, drawn as a
 //! swept guide until it arrives, and committed with its exact result.
 use super::*;
+use crate::app::exact_candidate::{ExactCandidate, candidate_failure_text, candidate_rejection};
 use crate::planar_push_pull::planar_face;
-use ketchup_application::evaluation::{
-    ProducerKey, publish_exact_products, start_exact_evaluation_scoped,
-};
 
 pub(super) struct FaceOffsetDragMesh {
     pub(super) definition_id: DefinitionId,
     pub(super) caps: Vec<[Vec3; 3]>,
     pub(super) walls: Vec<[Vec3; 4]>,
     pub(super) distance_mm: f64,
-}
-
-pub(super) struct FaceOffsetEvaluation {
-    pub(super) source: ExactSource,
-    pub(super) document: DocumentStore,
-    pub(super) task: Option<ExactEvaluationTask>,
-    pub(super) render: ExactResultRegistry,
-    pub(super) topology: ExactResultRegistry,
-    pub(super) ready: bool,
-    /// Why the exact evaluation of the preview did not finish.
-    pub(super) failure: Option<Rejection>,
-}
-
-/// Longest a confirmation waits for the exact offset of its preview: a
-/// backstop only, the worker ends each request well before it.
-const FACE_OFFSET_CONFIRMATION_WAIT: Duration = Duration::from_secs(60);
-
-fn face_offset_rejection(reason: &str) -> Rejection {
-    Rejection::new("push_pull.exact_evaluation", RejectionPhase::Evaluation).reason(reason)
-}
-
-/// The reason of a failed preview evaluation followed by its causes.
-pub(super) fn face_offset_failure_text(failure: &Rejection) -> String {
-    std::iter::once(failure.reason_text().to_owned())
-        .chain(failure.causes())
-        .collect::<Vec<_>>()
-        .join(": ")
 }
 
 impl KetchupApp {
@@ -74,113 +45,18 @@ impl KetchupApp {
         {
             return;
         }
-        // The products publish into a store over the preview itself; the
-        // document is neither copied nor written and read back per distance.
-        let document = match DocumentStore::from_snapshot(&snapshot) {
-            Ok(document) => document,
-            Err(error) => {
-                self.report_face_offset_failure(
-                    &face_offset_rejection("the preview cannot be evaluated").caused_by(error),
-                );
-                return;
-            }
-        };
-        let Some(feature_id) = snapshot
-            .definition(preview.plan.source.target.definition_id)
-            .and_then(|definition| definition.feature_ids().last())
-            .copied()
-        else {
-            return;
-        };
-        let scope = BTreeSet::from([ProducerKey {
-            definition_id: preview.plan.source.target.definition_id,
-            feature_id,
-        }]);
-        let worker = self.exact.worker_path.clone().or_else(|| {
-            exact_worker_candidates()
-                .into_iter()
-                .find(|path| path.is_file())
-        });
-        let task = start_exact_evaluation_scoped(
-            snapshot,
-            &self.file.container_data,
-            &ExactResultRegistry::default(),
-            &ExactResultRegistry::default(),
-            worker,
-            Some(&scope),
-            || {},
-        );
-        self.push_pull.face_offset_evaluation = Some(FaceOffsetEvaluation {
-            source,
-            document,
-            task: Some(task),
-            render: ExactResultRegistry::default(),
-            topology: ExactResultRegistry::default(),
-            ready: false,
-            failure: None,
-        });
+        match ExactCandidate::start(self, snapshot, preview.plan.source.target.definition_id) {
+            Ok(evaluation) => self.push_pull.face_offset_evaluation = evaluation,
+            Err(error) => self.report_face_offset_failure(&error),
+        }
     }
 
-    /// Publishes the finished evaluation of the preview into its own store,
-    /// or records why it has no complete exact result. `wait` blocks for it
-    /// (the worker bounds each request, so it ends with the products or the
-    /// reason they did not come); otherwise an evaluation still running is
-    /// left alone and this answers false.
+    /// [`ExactCandidate::finish`] of the preview's evaluation, if one runs.
     fn finish_face_offset_evaluation(&mut self, wait: bool) -> bool {
-        let Some(evaluation) = self.push_pull.face_offset_evaluation.as_mut() else {
-            return false;
-        };
-        let Some(task) = evaluation.task.take() else {
-            return false;
-        };
-        let result = if wait {
-            Ok(task.wait(FACE_OFFSET_CONFIRMATION_WAIT))
-        } else {
-            match task.poll() {
-                Err(TryRecvError::Empty) => {
-                    evaluation.task = Some(task);
-                    return false;
-                }
-                result => result.map_err(|error| {
-                    face_offset_rejection("the exact evaluation stopped without an answer")
-                        .caused_by(error)
-                }),
-            }
-        };
-        let report = result
-            .and_then(|products| {
-                products.map_err(|error| {
-                    face_offset_rejection("the exact evaluation failed").caused_by(error)
-                })
-            })
-            .and_then(|products| {
-                publish_exact_products(
-                    &mut evaluation.document,
-                    &mut evaluation.render,
-                    &mut evaluation.topology,
-                    &task,
-                    products,
-                )
-                .map_err(|error| {
-                    face_offset_rejection("the exact result could not be published")
-                        .caused_by(error)
-                })
-            })
-            .and_then(|report| {
-                if report.complete && report.topology_complete {
-                    Ok(())
-                } else {
-                    Err(face_offset_rejection(
-                        report
-                            .not_evaluated
-                            .as_deref()
-                            .unwrap_or("the exact evaluation is incomplete"),
-                    ))
-                }
-            });
-        evaluation.ready = report.is_ok();
-        evaluation.failure = report.err();
-        true
+        self.push_pull
+            .face_offset_evaluation
+            .as_mut()
+            .is_some_and(|evaluation| evaluation.finish(wait))
     }
 
     /// Whether the exact offset of the preview could not be evaluated; its
@@ -234,7 +110,7 @@ impl KetchupApp {
     fn report_face_offset_failure(&mut self, failure: &Rejection) {
         self.digest = self.catalog.format(
             "digest-push-pull-exact-failed",
-            &BTreeMap::from([("reason", face_offset_failure_text(failure))]),
+            &BTreeMap::from([("reason", candidate_failure_text(failure))]),
         );
     }
 
@@ -304,7 +180,7 @@ impl KetchupApp {
         };
         if !evaluation.ready || !self.face_offset_evaluation_is_current() {
             let failure = evaluation.failure.clone().unwrap_or_else(|| {
-                face_offset_rejection("the preview changed while it was evaluated")
+                candidate_rejection("the preview changed while it was evaluated")
             });
             self.report_face_offset_failure(&failure);
             return false;
@@ -330,50 +206,22 @@ impl KetchupApp {
                 return false;
             }
         };
-        let Some(evaluation) = self.push_pull.face_offset_evaluation.as_ref() else {
-            return false;
-        };
         let Some(proposal) = self.push_pull.smart_proposal.take() else {
             return false;
         };
-        let mut render = ExactResultRegistry::carried_forward(&snapshot, &self.exact.results);
-        let mut topology =
-            ExactResultRegistry::carried_forward(&snapshot, &self.exact.topology_results);
-        for (registry, packages) in [
-            (&mut render, &evaluation.render),
-            (&mut topology, &evaluation.topology),
-        ] {
-            for package in packages.values() {
-                if registry
-                    .insert_current(&snapshot, Arc::clone(package))
-                    .is_err()
-                {
-                    return false;
-                }
-            }
-        }
+        let evaluation = self.push_pull.face_offset_evaluation.take();
         if self
-            .complete_mutation_and_exact_results_with_work_recovery(
-                move |document, exact_results, topology_results| {
-                    proposal
-                        .commit(document)
-                        .map_err(|error| failed("face_offset.commit", error))?;
-                    if let Some(source) = rule_program {
-                        document
-                            .bind_rule_program(source)
-                            .map_err(|error| failed("face_offset.bind_program", error))?;
-                    }
+            .commit_candidate(&snapshot, evaluation.as_ref(), move |document| {
+                proposal
+                    .commit(document)
+                    .map_err(|error| failed("face_offset.commit", error))?;
+                if let Some(source) = rule_program {
                     document
-                        .register_exact_reference_evidence(&render)
-                        .map_err(|error| failed("face_offset.render_evidence", error))?;
-                    document
-                        .register_exact_reference_evidence(&topology)
-                        .map_err(|error| failed("face_offset.topology_evidence", error))?;
-                    *exact_results = render;
-                    *topology_results = topology;
-                    Ok::<(), Rejection>(())
-                },
-            )
+                        .bind_rule_program(source)
+                        .map_err(|error| failed("face_offset.bind_program", error))?;
+                }
+                Ok(())
+            })
             .is_err()
         {
             return false;
