@@ -3,12 +3,13 @@
 An `#[ignore]` test runs only where a `cargo test` step passes `--ignored` with a
 filter that names it, for a crate the step tests, and no `--skip` drops it. One no
 step names checks nothing, while its name suggests it guards something (review
-2026-10-17 §3 P3: four such tests ran nowhere). Only two kinds may stay out of CI,
-and their ignore reason says so: the child process another test starts, and a test
-that needs a hardware GPU, which the runners do not have. A child process must also
+2026-10-17 §3 P3: four such tests ran nowhere). Only three kinds may stay out of CI,
+and their ignore reason says so: the child process another test starts, a test
+that needs a hardware GPU, which the runners do not have, and one that needs a source
+document kept outside the repository (R1223og-CI-1). A child process must also
 be named in a string by a test of its crate, the one that starts it: a reason that
 only mentions a subprocess exempts nothing (review 2026-10-19 P3). A step whose
-`if:` is false runs nothing. A hardware GPU exempts only a test a step running
+`if:` is false runs nothing. A hardware GPU or a source document exempts only a test a step running
 ignored tests of its crate `--skip`s by its name, as CI keeps it out on purpose, and
 `#[cfg_attr(<condition>, ignore)]` is an ignore like `#[ignore]` (review 2026-10-24
 CI-21).
@@ -30,7 +31,8 @@ IGNORED = re.compile(
     r"\s*(?:#\[[^\]]*\]\s*)*(?:async\s+)?fn\s+(\w+)"
 )
 CHILD = ("child process", "subprocess")
-GPU = "hardware GPU"
+# What the runners do not have; the ignore reason names it.
+UNAVAILABLE = ("hardware GPU", "source document outside the repository")
 # A string that names a function, alone or by its module path: how a test starts another as a child.
 QUOTED = re.compile(r'"(?:\w+::)*(\w+)"')
 
@@ -143,10 +145,11 @@ def unrun_tests(tests, runs, started=frozenset()):
     for crate, name, reason in tests:
         if runs_somewhere(crate, name, runs):
             continue
-        if GPU in reason:
+        missing = next((need for need in UNAVAILABLE if need in reason), None)
+        if missing:
             if not skipped_by_name(crate, name, runs):
                 problems.append(
-                    f"{crate} {name}: ignored as needing a hardware GPU, but no CI step that runs ignored tests "
+                    f"{crate} {name}: ignored as needing a {missing}, but no CI step that runs ignored tests "
                     f"of {crate} skips it by name; --skip it there or run it in a CI step"
                 )
             continue
