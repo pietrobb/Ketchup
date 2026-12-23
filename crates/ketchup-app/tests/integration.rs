@@ -41,6 +41,7 @@ mod rectangle_spatial_ui;
 mod scale_grips_ui;
 mod scene_snapping_ui;
 mod sketch_tool_contract_ui;
+mod solids_by_hand;
 mod timber_frame_house;
 mod transform_tool_contract_ui;
 mod turned_group_ui;

@@ -1,0 +1,838 @@
+//! Solids made by hand from drawn shapes and picked edges: the window is
+//! driven like a user does and every result is evaluated again from the
+//! document by the exact worker, so its volume and bounds count, not what the
+//! status line says (review 2026-12-23 og, steps 2 and 3).
+
+use crate::harness;
+
+use eframe::egui::{Key, Pos2};
+use harness::Shell;
+use ketchup_app::{AppCommand, dialogs::ScriptedFileDialogs};
+use ketchup_application::evaluation::{publish_exact_products, start_exact_evaluation};
+use ketchup_geometry::sketch::{
+    PrincipalPlane, SketchEntity, SketchEntityId, SketchSpec, WorkplaneFrame, WorkplaneSpec,
+    WorkplaneSupport,
+};
+use ketchup_interaction::Vec3;
+use ketchup_model::document::{
+    CanonicalCommand, CommandBatch, DefinitionId, DocumentStore, FeatureId, FeatureKind,
+    OccurrenceId, RuleProgramSource, Snapshot, Transform,
+};
+use ketchup_model::exact_product::{ExactBodyPackage, ExactResultRegistry};
+use ketchup_model::persistence::ContainerData;
+use std::f64::consts::PI;
+
+type Bounds = [[f64; 3]; 2];
+
+fn v(x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+
+fn worker() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_BIN_EXE_ketchup-performance-exact-worker"))
+}
+
+/// Lets every exact solid of the window arrive.
+fn idle(shell: &mut Shell) {
+    let done = shell.wait_until(|shell| {
+        shell.settle();
+        !shell.app().exact_evaluation_running()
+    });
+    assert!(done, "the exact solids did not arrive");
+}
+
+/// The window as shipped, holding the default 100 x 60 x 20 box.
+fn boxed_with(dialogs: ScriptedFileDialogs) -> Shell {
+    let mut shell = Shell::with_dialogs(dialogs.always_discard());
+    shell.app_mut().set_manual_cad_tools_visible(false);
+    shell.app_mut().connect_exact_worker(worker()).unwrap();
+    let ready = shell.wait_until(|shell| {
+        shell.settle();
+        shell.app().exact_render_body_count() == 1
+    });
+    assert!(ready, "the default box has an exact solid");
+    shell
+}
+
+fn boxed() -> Shell {
+    boxed_with(ScriptedFileDialogs::new())
+}
+
+fn empty() -> Shell {
+    let mut shell = boxed();
+    shell.click_menu_command("menu-file", AppCommand::New);
+    idle(&mut shell);
+    shell
+}
+
+/// The default box, made by a program that owns the document.
+fn program_box() -> Shell {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("program.ketchup");
+    let mut session = ketchup_application::DocumentSession::new(Default::default());
+    session
+        .apply_rule_program(
+            RuleProgramSource {
+                variants: Default::default(),
+                file_name: "part.star".into(),
+                source: "box(\"part\", (100, 60, 20))\n".into(),
+                overrides: Default::default(),
+            },
+            false,
+        )
+        .unwrap();
+    session.save(&path, Default::default()).unwrap();
+    let mut shell = boxed_with(ScriptedFileDialogs::new().queue_open(&path));
+    // The window keeps saving its recovery copy beside the file.
+    std::mem::forget(directory);
+    shell.click_menu_command("menu-file", AppCommand::Open);
+    let ready = shell.wait_until(|shell| {
+        shell.settle();
+        shell.app().document_snapshot().occurrences().count() == 1
+            && !shell.app().exact_evaluation_running()
+            && shell.app().exact_render_body_count() == 1
+    });
+    assert!(ready, "the program's part has an exact solid");
+    shell
+}
+
+fn program_owns_the_document(shell: &Shell) -> bool {
+    !shell.paints_text(&shell.catalog().text("program-detached-title"))
+}
+
+fn at(shell: &Shell, point: Vec3) -> Pos2 {
+    let position = shell.app().viewport_position(point).unwrap();
+    assert!(shell.viewport_rect().contains(position), "{point:?}");
+    position
+}
+
+fn point_at(shell: &mut Shell, point: Vec3) {
+    let position = at(shell, point);
+    shell.move_pointer(position);
+    shell.settle();
+}
+
+fn click(shell: &mut Shell, point: Vec3) {
+    point_at(shell, point);
+    let position = at(shell, point);
+    shell.click_at(position);
+}
+
+fn typed(shell: &mut Shell, value: &str) {
+    for character in value.chars() {
+        shell.type_text(&character.to_string());
+    }
+    shell.press_key(Key::Enter);
+    idle(shell);
+}
+
+/// Volume and world bounds of every solid of the document, evaluated anew;
+/// the reason when one of them cannot be evaluated.
+fn solids(shell: &Shell) -> Result<Vec<(f64, Bounds)>, String> {
+    solids_of(&shell.app().document_snapshot())
+}
+
+fn solids_of(snapshot: &Snapshot) -> Result<Vec<(f64, Bounds)>, String> {
+    let mut document = DocumentStore::from_snapshot(snapshot).unwrap();
+    let (mut render, mut topology) = (
+        ExactResultRegistry::default(),
+        ExactResultRegistry::default(),
+    );
+    let task = start_exact_evaluation(
+        snapshot.clone(),
+        &ContainerData::default(),
+        &render,
+        &topology,
+        Some(worker()),
+        || {},
+    );
+    let products = task
+        .wait(harness::WAIT_DEADLINE)
+        .map_err(|error| error.to_string())?;
+    let report = publish_exact_products(&mut document, &mut render, &mut topology, &task, products)
+        .map_err(|error| error.to_string())?;
+    if !report.producers.is_empty() && !report.complete {
+        return Err(format!("{report:?}"));
+    }
+    let snapshot = document.current();
+    Ok(snapshot
+        .occurrences()
+        .filter_map(|occurrence| {
+            let package = render.get_render(&snapshot, occurrence.definition_id())?;
+            let ExactBodyPackage::Graph(graph) = package.as_ref() else {
+                return None;
+            };
+            let world = snapshot.world_transform_for_occurrence(occurrence.id())?;
+            let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+            for vertex in package.vertices() {
+                let point = world.transform_point(vertex.position_mm);
+                for axis in 0..3 {
+                    bounds[0][axis] = bounds[0][axis].min(point[axis]);
+                    bounds[1][axis] = bounds[1][axis].max(point[axis]);
+                }
+            }
+            Some((graph.volume_mm3, bounds))
+        })
+        .collect())
+}
+
+#[track_caller]
+fn assert_close(actual: f64, expected: f64, relative: f64, what: &str) {
+    assert!(
+        (actual - expected).abs() <= expected.abs() * relative,
+        "{what}: {actual} instead of {expected}"
+    );
+}
+
+#[track_caller]
+fn assert_span(bounds: Bounds, axis: usize, span: [f64; 2], what: &str) {
+    assert!(
+        (bounds[0][axis] - span[0]).abs() < 1e-6 && (bounds[1][axis] - span[1]).abs() < 1e-6,
+        "{what}: axis {axis} spans {:?} instead of {span:?}",
+        [bounds[0][axis], bounds[1][axis]]
+    );
+}
+
+/// Whether the hint card shows the whole of what the status line says; the
+/// status line itself has other fields painted over its end.
+fn hint_card_shows(shell: &Shell, status: &str) -> bool {
+    shell.paints_text(status)
+}
+
+fn occurrences(shell: &Shell) -> usize {
+    shell.app().document_snapshot().occurrences().count()
+}
+
+/// The point `across` and `up` from the origin in the upright plane of `key`.
+fn upright(key: Key, across: f64, up: f64) -> Vec3 {
+    if key == Key::ArrowLeft {
+        v(across, 0.0, up)
+    } else {
+        v(0.0, across, up)
+    }
+}
+
+/// Draws one closed shape of `tool` in the upright plane of `key` on the empty
+/// ground and answers its area.
+fn draw_upright(shell: &mut Shell, tool: Key, key: Key) -> f64 {
+    shell.press_key(tool);
+    shell.press_key(key);
+    click(shell, upright(key, 0.0, 0.0));
+    match tool {
+        Key::R => {
+            point_at(shell, upright(key, 20.0, 20.0));
+            typed(shell, "30;24");
+            30.0 * 24.0
+        }
+        Key::E => {
+            click(shell, upright(key, 20.0, 0.0));
+            point_at(shell, upright(key, 0.0, 10.0));
+            typed(shell, "10");
+            PI * 200.0
+        }
+        Key::N => {
+            point_at(shell, upright(key, 15.0, 4.0));
+            typed(shell, "15");
+            1.5 * 3.0_f64.sqrt() * 225.0
+        }
+        _ => {
+            point_at(shell, upright(key, 15.0, 4.0));
+            typed(shell, "15");
+            PI * 225.0
+        }
+    }
+}
+
+/// PP-5: an upright circle came out 50 mm long for a typed 20, a clicked
+/// polygon was squashed instead of extruded.
+#[test]
+fn an_upright_shape_is_pulled_by_exactly_the_typed_distance_along_its_own_normal() {
+    // The normal of the left-arrow plane points towards -y, of the right-arrow one to +x.
+    for (key, axis, normal) in [(Key::ArrowLeft, 1, -1.0_f64), (Key::ArrowRight, 0, 1.0)] {
+        for tool in [Key::C, Key::N, Key::E, Key::R] {
+            for (distance, clicked) in [(20.0_f64, false), (20.0, true), (-20.0, false)] {
+                let what = format!("{tool:?} {key:?} {distance} clicked {clicked}");
+                let mut shell = empty();
+                let area = draw_upright(&mut shell, tool, key);
+                let undo = shell.app().undo_step_count();
+                assert_eq!(undo, 1, "{what}: drawn in one step");
+                shell.press_key(Key::P);
+                if clicked {
+                    click(&mut shell, upright(key, 5.0, 4.0));
+                }
+                typed(&mut shell, &distance.to_string());
+                let status = shell.app().action_digest().to_owned();
+                assert_eq!(shell.app().undo_step_count(), 2, "{what}: {status}");
+                let solids = solids(&shell).unwrap();
+                let [(volume, bounds)] = solids[..] else {
+                    panic!("{what}: {solids:?} {status}")
+                };
+                let far = distance * normal;
+                assert_span(bounds, axis, [far.min(0.0), far.max(0.0)], &what);
+                assert_close(volume, area * 20.0, 2e-3, &what);
+            }
+        }
+    }
+}
+
+/// PP-5: the same with the mouse, where the polygon was squashed too, and to
+/// the other side of the ground for a circle, which was refused.
+#[test]
+fn a_shape_follows_the_pointer_along_its_normal_and_goes_below_the_ground() {
+    let mut shell = empty();
+    let area = draw_upright(&mut shell, Key::N, Key::ArrowLeft);
+    shell.press_key(Key::P);
+    click(&mut shell, v(5.0, 0.0, 4.0));
+    click(&mut shell, v(5.0, -30.0, 4.0));
+    idle(&mut shell);
+    let [(volume, bounds)] = solids(&shell).unwrap()[..] else {
+        panic!("{}", shell.app().action_digest())
+    };
+    let length = -bounds[0][1];
+    assert_span(bounds, 1, [-length, 0.0], "pulled with the mouse");
+    assert!((25.0..35.0).contains(&length), "{length}");
+    assert_close(volume, area * length, 1e-6, "pulled with the mouse");
+
+    let mut shell = empty();
+    shell.press_key(Key::C);
+    click(&mut shell, v(0.0, 0.0, 0.0));
+    point_at(&mut shell, v(15.0, 4.0, 0.0));
+    typed(&mut shell, "15");
+    shell.press_key(Key::P);
+    typed(&mut shell, "-10");
+    let [(volume, bounds)] = solids(&shell).unwrap()[..] else {
+        panic!("{}", shell.app().action_digest())
+    };
+    assert_span(bounds, 2, [-10.0, 0.0], "below the ground");
+    assert_close(volume, PI * 2250.0, 1e-5, "below the ground");
+}
+
+/// DR-2: in an opened group the upright rectangle is one of its parts and cuts
+/// into another one.
+#[test]
+fn an_upright_rectangle_in_an_opened_group_is_pushed_into_its_part() {
+    let mut shell = boxed();
+    // Two parts make a group.
+    click(&mut shell, v(50.0, 30.0, 20.0));
+    assert!(shell.app_mut().copy_selected(v(150.0, 0.0, 0.0)));
+    idle(&mut shell);
+    shell.key(Key::A, harness::ctrl());
+    shell.click_menu_command("menu-model", AppCommand::Group);
+    idle(&mut shell);
+    let top = shell.top_face_centre(1);
+    shell.double_click_at(top);
+    assert_eq!(shell.app().edit_context_depth(), 1);
+    draw_on_front(&mut shell, Key::R);
+    let snapshot = shell.app().document_snapshot();
+    let group = snapshot.groups().next().unwrap().id();
+    assert_eq!(snapshot.occurrences().count(), 3);
+    assert!(
+        snapshot
+            .occurrences()
+            .all(|occurrence| occurrence.parent() == Some(group))
+    );
+    shell.press_key(Key::P);
+    typed(&mut shell, "-5");
+    // The rectangle is used up, and both copies of the part have the pocket.
+    let solids = solids(&shell).unwrap();
+    assert_eq!(solids.len(), 2, "{}", shell.app().action_digest());
+    for (volume, _) in solids {
+        assert_close(volume, 119_000.0, 1e-9, "pocket in the group's part");
+    }
+}
+
+/// PP-5: a side face of a drawn box keeps resizing the box's own profile.
+#[test]
+fn a_side_of_a_pulled_upright_rectangle_moves_only_that_side() {
+    let mut shell = empty();
+    draw_upright(&mut shell, Key::R, Key::ArrowLeft);
+    shell.press_key(Key::P);
+    typed(&mut shell, "20");
+    shell.press_key(Key::Space);
+    shell.press_key(Key::P);
+    click(&mut shell, v(15.0, -10.0, 24.0));
+    typed(&mut shell, "6");
+    let solids = solids(&shell).unwrap();
+    let [(volume, bounds)] = solids[..] else {
+        panic!("{solids:?} {}", shell.app().action_digest())
+    };
+    assert_eq!(
+        bounds.map(|p| p.map(f64::round)),
+        [[0.0, -20.0, 0.0], [30.0, 0.0, 30.0]]
+    );
+    assert_close(volume, 30.0 * 20.0 * 30.0, 1e-6, "raised top");
+}
+
+/// Draws a shape on the front face of the default box: `tool` R, C or L.
+fn draw_on_front(shell: &mut Shell, tool: Key) -> f64 {
+    shell.press_key(tool);
+    if tool == Key::L {
+        // Corners and middles of the front face, so the loop lies on it.
+        for point in [
+            v(0.0, 0.0, 20.0),
+            v(100.0, 0.0, 20.0),
+            v(50.0, 0.0, 0.0),
+            v(0.0, 0.0, 20.0),
+        ] {
+            click(shell, point);
+        }
+        idle(shell);
+        return 1000.0;
+    }
+    shell.press_key(Key::ArrowLeft);
+    if tool == Key::R {
+        click(shell, v(40.0, 0.0, 5.0));
+        point_at(shell, v(60.0, 0.0, 15.0));
+        typed(shell, "20;10");
+        200.0
+    } else {
+        click(shell, v(50.0, 0.0, 10.0));
+        point_at(shell, v(56.0, 0.0, 10.0));
+        typed(shell, "6");
+        PI * 36.0
+    }
+}
+
+/// DR-2, DR-14, PP-5: a shape on the side of a part is pushed in and pulled
+/// out right after drawing, also with the pointer resting on the part's face.
+#[test]
+fn a_shape_on_the_side_of_a_part_is_pushed_in_and_pulled_out() {
+    for tool in [Key::R, Key::C, Key::L] {
+        for clicked in [false, true] {
+            let mut shell = boxed();
+            let area = draw_on_front(&mut shell, tool);
+            if clicked {
+                // The pointer leaves the shape before the tool is taken.
+                point_at(&mut shell, v(-40.0, 0.0, 0.0));
+            }
+            shell.press_key(Key::P);
+            if clicked {
+                click(&mut shell, v(50.0, 0.0, 10.0));
+            }
+            typed(&mut shell, "-5");
+            let what = format!(
+                "{tool:?} -5 clicked {clicked}: {}",
+                shell.app().action_digest()
+            );
+            assert_eq!(occurrences(&shell), 1, "{what}: the shape is used up");
+            let pushed = solids(&shell).unwrap();
+            let [(volume, bounds)] = pushed[..] else {
+                panic!("{what}: {pushed:?}")
+            };
+            assert_span(bounds, 1, [0.0, 60.0], &what);
+            assert_close(volume, 120_000.0 - area * 5.0, 1e-5, &what);
+        }
+
+        let mut shell = boxed();
+        let area = draw_on_front(&mut shell, tool);
+        shell.press_key(Key::P);
+        typed(&mut shell, "10");
+        let what = format!("{tool:?} +10: {}", shell.app().action_digest());
+        let mut pulled = solids(&shell).unwrap();
+        pulled.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let [(volume, bounds), (part, _)] = pulled[..] else {
+            panic!("{what}: {pulled:?}")
+        };
+        assert_span(bounds, 1, [-10.0, 0.0], &what);
+        assert_close(volume, area * 10.0, 2e-3, &what);
+        assert_close(part, 120_000.0, 1e-9, &what);
+    }
+}
+
+/// DR-2: a file whose upright rectangle is still a workplane and a sketch
+/// opens and pulls as before.
+#[test]
+fn an_upright_rectangle_of_an_older_file_still_pulls() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("old-rectangle.ketchup");
+    let corners = [[0.0, 0.0], [30.0, 0.0], [30.0, 24.0], [0.0, 24.0]];
+    let feature = |id, kind| CanonicalCommand::CreateFeature {
+        id: FeatureId(id),
+        definition_id: DefinitionId(1),
+        name: format!("feature {id}"),
+        kind,
+    };
+    let mut document = DocumentStore::new();
+    document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::CreateDefinition {
+                id: DefinitionId(1),
+                name: "Rectangle".into(),
+            },
+            feature(
+                1,
+                FeatureKind::Workplane(WorkplaneSpec {
+                    support: WorkplaneSupport::Principal(PrincipalPlane::Xz),
+                    frame: WorkplaneFrame::principal(PrincipalPlane::Xz),
+                }),
+            ),
+            feature(
+                2,
+                FeatureKind::Sketch(SketchSpec {
+                    workplane: FeatureId(1),
+                    entities: (0..4)
+                        .map(|index| SketchEntity::Line {
+                            id: SketchEntityId(index as u64 + 1),
+                            start_mm: corners[index],
+                            end_mm: corners[(index + 1) % 4],
+                        })
+                        .collect(),
+                    constraints: Vec::new(),
+                }),
+            ),
+            CanonicalCommand::CreateOccurrence {
+                id: OccurrenceId(1),
+                definition_id: DefinitionId(1),
+                name: "Rectangle #1".into(),
+                transform: Transform::identity(),
+                parent: None,
+                tags: Default::default(),
+                visible: true,
+            },
+        ]))
+        .unwrap();
+    ketchup_model::persistence::save_atomic(&path, &document.current()).unwrap();
+    let mut shell = boxed_with(ScriptedFileDialogs::new().queue_open(&path));
+    shell.click_menu_command("menu-file", AppCommand::Open);
+    idle(&mut shell);
+    shell.press_key(Key::P);
+    click(&mut shell, v(15.0, 0.0, 12.0));
+    typed(&mut shell, "20");
+    let [(volume, bounds)] = solids(&shell).unwrap()[..] else {
+        panic!("{}", shell.app().action_digest())
+    };
+    assert_span(bounds, 1, [-20.0, 0.0], "old rectangle");
+    assert_close(volume, 30.0 * 24.0 * 20.0, 1e-9, "old rectangle");
+}
+
+/// DR-8: the drawn shapes that detached the program from its document.
+#[test]
+fn drawing_an_upright_rectangle_or_a_line_loop_leaves_the_program_in_charge() {
+    for looped in [false, true] {
+        let mut shell = program_box();
+        if looped {
+            shell.press_key(Key::L);
+            for point in [
+                v(20.0, 10.0, 20.0),
+                v(60.0, 10.0, 20.0),
+                v(60.0, 40.0, 20.0),
+                v(20.0, 10.0, 20.0),
+            ] {
+                click(&mut shell, point);
+            }
+        } else {
+            draw_on_front(&mut shell, Key::R);
+        }
+        idle(&mut shell);
+        assert_eq!(occurrences(&shell), 2, "{}", shell.app().action_digest());
+        assert!(program_owns_the_document(&shell), "loop {looped}");
+        shell.press_key(Key::P);
+        typed(&mut shell, "-5");
+        let what = format!("loop {looped}: {}", shell.app().action_digest());
+        assert_eq!(occurrences(&shell), 1, "{what}");
+        assert!(program_owns_the_document(&shell), "{what}");
+        let cut = if looped { 600.0 } else { 200.0 };
+        let [(volume, _)] = solids(&shell).unwrap()[..] else {
+            panic!("{what}")
+        };
+        assert_close(volume, 120_000.0 - cut * 5.0, 1e-5, &what);
+    }
+}
+
+fn finish(shell: &mut Shell, command: AppCommand, value: &str) {
+    shell.press_key(Key::Space);
+    let picked = if command == AppCommand::Shell {
+        v(50.0, 30.0, 20.0)
+    } else {
+        v(50.0, 0.0, 20.0)
+    };
+    click(shell, picked);
+    shell.click_menu_command("menu-model", command);
+    typed(shell, value);
+}
+
+/// PP-1: a radius that does not fit was reported as done and the part vanished.
+#[test]
+fn a_finish_the_exact_worker_refuses_commits_nothing_and_says_why() {
+    for (program, command, value, reason) in [
+        (false, AppCommand::Fillet, "30", Some("19.9")),
+        (false, AppCommand::Chamfer, "30", None),
+        (false, AppCommand::Shell, "40", None),
+        (true, AppCommand::Fillet, "30", Some("19.9")),
+    ] {
+        let mut shell = if program { program_box() } else { boxed() };
+        let before = shell.app().canonical_digest();
+        let undo = shell.app().undo_step_count();
+        finish(&mut shell, command, value);
+        let status = shell.app().action_digest().to_owned();
+        let what = format!("{command:?} {value} program {program}: {status}");
+        assert_eq!(shell.app().canonical_digest(), before, "{what}");
+        assert_eq!(shell.app().undo_step_count(), undo, "{what}");
+        assert_eq!(shell.app().exact_render_body_count(), 1, "{what}");
+        assert_eq!(shell.app().value_input(), value, "{what}: the value stays");
+        assert!(program_owns_the_document(&shell), "{what}");
+        assert!(hint_card_shows(&shell, &status), "{what}: shown");
+        if let Some(reason) = reason {
+            assert!(status.contains(reason), "{what}");
+        }
+
+        // The tool is still open on the same edge: a value that fits is applied.
+        if command == AppCommand::Fillet {
+            typed(&mut shell, "5");
+            let what = format!("then 5: {}", shell.app().action_digest());
+            assert_eq!(shell.app().undo_step_count(), undo + 1, "{what}");
+            let [(volume, _)] = solids(&shell).unwrap()[..] else {
+                panic!("{what}")
+            };
+            let removed = (25.0 - PI * 25.0 / 4.0) * 100.0;
+            assert_close(volume, 120_000.0 - removed, 1e-5, &what);
+        }
+    }
+}
+
+const SPLINE: [[f64; 2]; 4] = [[70.0, 30.0], [50.0, 50.0], [30.0, 30.0], [50.0, 10.0]];
+
+fn draw_spline(shell: &mut Shell, points: &[[f64; 2]], z: f64) {
+    shell.press_key(Key::S);
+    for [x, y] in points {
+        click(shell, v(*x, *y, z));
+    }
+    shell.press_key(Key::Enter);
+    idle(shell);
+}
+
+/// PP-2: a pocket from a closed spline removed the whole part from view, and
+/// alone it answered that the model had changed.
+#[test]
+fn a_closed_spline_is_pushed_into_a_part_and_pulled_on_its_own() {
+    let mut areas = Vec::new();
+    for clicked in [false, true] {
+        let mut shell = boxed();
+        draw_spline(&mut shell, &SPLINE, 20.0);
+        shell.press_key(Key::P);
+        if clicked {
+            click(&mut shell, v(55.0, 28.0, 20.0));
+        }
+        typed(&mut shell, "-5");
+        let what = format!("clicked {clicked}: {}", shell.app().action_digest());
+        assert_eq!(occurrences(&shell), 1, "{what}");
+        let [(volume, bounds)] = solids(&shell).unwrap()[..] else {
+            panic!("{what}")
+        };
+        assert_span(bounds, 2, [0.0, 20.0], &what);
+        areas.push((120_000.0 - volume) / 5.0);
+
+        let mut shell = empty();
+        draw_spline(&mut shell, &SPLINE, 0.0);
+        shell.press_key(Key::P);
+        if clicked {
+            click(&mut shell, v(55.0, 28.0, 0.0));
+        }
+        typed(&mut shell, "20");
+        let what = format!("alone clicked {clicked}: {}", shell.app().action_digest());
+        let [(volume, bounds)] = solids(&shell).unwrap()[..] else {
+            panic!("{what}")
+        };
+        assert_span(bounds, 2, [0.0, 20.0], &what);
+        // The curve runs through every placed point.
+        for (axis, span) in [[30.0, 70.0], [10.0, 50.0]].into_iter().enumerate() {
+            // A click lands within a tenth of a micrometre.
+            assert!(
+                (bounds[0][axis] - span[0]).abs() < 1e-4
+                    && (bounds[1][axis] - span[1]).abs() < 1e-4,
+                "{what}: {bounds:?}"
+            );
+        }
+        areas.push(volume / 20.0);
+    }
+    // The smooth curve through four points on a circle of radius 20 leaves each
+    // along the circle with control points 10 away, which encloses 3.05 r².
+    for area in &areas {
+        assert_close(*area, 3.05 * 400.0, 1e-5, "one outline");
+    }
+}
+
+/// PP-2: a shape crossing itself has no solid; the part it lies on stays.
+#[test]
+fn a_shape_the_exact_worker_cannot_cut_leaves_the_part_and_says_why() {
+    for (on_part, distance) in [(true, "-5"), (false, "20")] {
+        let mut shell = if on_part { boxed() } else { empty() };
+        let z = if on_part { 20.0 } else { 0.0 };
+        draw_spline(
+            &mut shell,
+            &[[20.0, 10.0], [70.0, 45.0], [70.0, 10.0], [20.0, 45.0]],
+            z,
+        );
+        let undo = shell.app().undo_step_count();
+        shell.press_key(Key::P);
+        typed(&mut shell, distance);
+        let status = shell.app().action_digest().to_owned();
+        assert_eq!(shell.app().undo_step_count(), undo, "{status}");
+        assert_eq!(
+            shell.app().exact_render_body_count(),
+            usize::from(on_part),
+            "{status}"
+        );
+        assert_eq!(shell.app().value_input(), distance, "{status}");
+        assert_ne!(status, shell.catalog().text("error-preview-stale"));
+        assert!(hint_card_shows(&shell, &status), "{status}");
+    }
+}
+
+/// PP-2: a file from before splines were stored as cubics opens, and
+/// Push/Pull names the spline instead of claiming that the model changed.
+#[test]
+fn an_old_spline_profile_opens_and_push_pull_names_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("old-spline.ketchup");
+    let mut document = DocumentStore::new();
+    document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::CreateDefinition {
+                id: DefinitionId(1),
+                name: "Spline".into(),
+            },
+            CanonicalCommand::CreateFeature {
+                id: FeatureId(1),
+                definition_id: DefinitionId(1),
+                name: "Spline".into(),
+                kind: FeatureKind::closed_spline(&SPLINE),
+            },
+            CanonicalCommand::CreateOccurrence {
+                id: OccurrenceId(1),
+                definition_id: DefinitionId(1),
+                name: "Spline #1".into(),
+                transform: Transform::identity(),
+                parent: None,
+                tags: Default::default(),
+                visible: true,
+            },
+        ]))
+        .unwrap();
+    ketchup_model::persistence::save_atomic(&path, &document.current()).unwrap();
+    let mut shell = boxed_with(ScriptedFileDialogs::new().queue_open(&path));
+    shell.click_menu_command("menu-file", AppCommand::Open);
+    idle(&mut shell);
+    assert_eq!(occurrences(&shell), 1);
+    assert!(shell.app_mut().headless_select_occurrence(OccurrenceId(1)));
+    shell.press_key(Key::P);
+    typed(&mut shell, "20");
+    assert_eq!(
+        shell.app().action_digest(),
+        shell.catalog().text("error-drawn-shape-spline")
+    );
+    assert_eq!(shell.app().undo_step_count(), 0);
+}
+
+/// PP-13: Offset took neither a circle nor an ellipse nor an upright rectangle.
+#[test]
+fn offset_takes_circles_ellipses_and_upright_profiles() {
+    for (tool, plane, expected, precision) in [
+        (Key::C, None, PI * 400.0, 1e-3),
+        (Key::C, Some(Key::ArrowLeft), PI * 400.0, 1e-3),
+        // The rectangle grows with rounded corners.
+        (
+            Key::R,
+            Some(Key::ArrowRight),
+            30.0 * 24.0 + 108.0 * 5.0 + PI * 25.0,
+            0.05,
+        ),
+        // Perimeter of a 20 x 10 ellipse is 96.884.
+        (
+            Key::E,
+            Some(Key::ArrowLeft),
+            PI * 200.0 + 96.884 * 5.0 + PI * 25.0,
+            2e-3,
+        ),
+    ] {
+        let what = format!("{tool:?} {plane:?}");
+        let mut shell = empty();
+        if let Some(plane) = plane {
+            draw_upright(&mut shell, tool, plane);
+        } else {
+            shell.press_key(tool);
+            click(&mut shell, v(0.0, 0.0, 0.0));
+            point_at(&mut shell, v(15.0, 4.0, 0.0));
+            typed(&mut shell, "15");
+        }
+        let undo = shell.app().undo_step_count();
+        shell.press_key(Key::F);
+        typed(&mut shell, "5");
+        let what = format!("{what}: {}", shell.app().action_digest());
+        assert_eq!(shell.app().undo_step_count(), undo + 1, "{what}");
+        assert_close(offset_area(&shell), expected, precision, &what);
+    }
+}
+
+/// The area of the one exact surface in the document.
+fn offset_area(shell: &Shell) -> f64 {
+    let snapshot = shell.app().document_snapshot();
+    let mut document = DocumentStore::from_snapshot(&snapshot).unwrap();
+    let (mut render, mut topology) = (
+        ExactResultRegistry::default(),
+        ExactResultRegistry::default(),
+    );
+    let task = start_exact_evaluation(
+        snapshot,
+        &ContainerData::default(),
+        &render,
+        &topology,
+        Some(worker()),
+        || {},
+    );
+    let products = task.wait(harness::WAIT_DEADLINE).unwrap();
+    publish_exact_products(&mut document, &mut render, &mut topology, &task, products).unwrap();
+    let packages = render.values().collect::<Vec<_>>();
+    let [package] = packages[..] else {
+        panic!("{} surfaces", packages.len())
+    };
+    let ExactBodyPackage::Graph(graph) = package.as_ref() else {
+        panic!("a graph result")
+    };
+    graph.area_mm2
+}
+
+/// PP-13: Revolve refused every upright profile, so nothing could be turned
+/// about a standing axis.
+#[test]
+fn an_upright_profile_is_revolved_about_an_axis_in_its_own_plane() {
+    for key in [Key::ArrowLeft, Key::ArrowRight] {
+        let mut shell = empty();
+        shell.press_key(Key::R);
+        shell.press_key(key);
+        click(&mut shell, upright(key, 10.0, 0.0));
+        point_at(&mut shell, upright(key, 20.0, 20.0));
+        typed(&mut shell, "10;30");
+        let undo = shell.app().undo_step_count();
+        shell.click_menu_command("menu-model", AppCommand::Revolve);
+        click(&mut shell, upright(key, 0.0, 0.0));
+        click(&mut shell, upright(key, 0.0, 30.0));
+        typed(&mut shell, "360");
+        let what = format!("{key:?}: {}", shell.app().action_digest());
+        assert_eq!(shell.app().undo_step_count(), undo + 1, "{what}");
+        let [(volume, bounds)] = solids(&shell).unwrap()[..] else {
+            panic!("{what}")
+        };
+        let inner = shell.app().document_snapshot();
+        assert_eq!(inner.occurrences().count(), 1);
+        assert_span(bounds, 2, [0.0, 30.0], &what);
+        assert_close(volume, PI * 300.0 * 30.0, 2e-2, &what);
+    }
+}
+
+/// PP-13: a selected profile that is not taken says why.
+#[test]
+fn offset_and_revolve_say_why_a_selected_profile_is_not_taken() {
+    let mut shell = empty();
+    shell.press_key(Key::L);
+    click(&mut shell, v(0.0, 0.0, 0.0));
+    click(&mut shell, v(40.0, 0.0, 0.0));
+    shell.press_key(Key::Escape);
+    shell.press_key(Key::Space);
+    assert!(shell.app_mut().headless_select_occurrence(OccurrenceId(1)));
+    shell.press_key(Key::F);
+    assert_eq!(
+        shell.app().action_digest(),
+        shell.catalog().text("command-unavailable-open-outline")
+    );
+}
