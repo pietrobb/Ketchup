@@ -824,6 +824,54 @@ pub fn ellipse_segments(
         .collect()
 }
 
+/// The smooth closed curve through `points_mm` in order, one cubic per point: the
+/// periodic interpolating spline with chord-length knots. It runs through the points
+/// exactly and its tangent and curvature go on through every one of them, whichever
+/// is the first. Unlike [`ProfileSegment::Spline`] every solid operation takes it.
+#[must_use]
+pub fn closed_spline_segments(points_mm: &[[f64; 2]]) -> Vec<ProfileSegment> {
+    let count = points_mm.len();
+    let next = |index: usize| (index + 1) % count;
+    let previous = |index: usize| (index + count - 1) % count;
+    // Points on each other span nothing; a length keeps them from dividing by zero.
+    let spans = (0..count)
+        .map(|index| {
+            let (from, to) = (points_mm[index], points_mm[next(index)]);
+            (to[0] - from[0]).hypot(to[1] - from[1]).max(ROUNDING)
+        })
+        .collect::<Vec<_>>();
+    // Equal curvature on both sides of each point ties its derivative to its
+    // neighbours' with at most half their weight, so the error at least halves
+    // with every pass and is below rounding after these.
+    let mut derivatives = vec![[0.0; 2]; count];
+    for _ in 0..64 {
+        for index in 0..count {
+            let (before, after) = (spans[previous(index)], spans[index]);
+            derivatives[index] = std::array::from_fn(|axis| {
+                let at = |index: usize| points_mm[index][axis];
+                let slopes = after / before * (at(index) - at(previous(index)))
+                    + before / after * (at(next(index)) - at(index));
+                let neighbours = after * derivatives[previous(index)][axis]
+                    + before * derivatives[next(index)][axis];
+                (3.0 * slopes - neighbours) / (2.0 * (before + after))
+            });
+        }
+    }
+    (0..count)
+        .map(|index| {
+            let (start, end) = (points_mm[index], points_mm[next(index)]);
+            let third = spans[index] / 3.0;
+            let (leaving, arriving) = (derivatives[index], derivatives[next(index)]);
+            ProfileSegment::CubicBezier {
+                start_mm: start,
+                control_1_mm: [0, 1].map(|axis| start[axis] + leaving[axis] * third),
+                control_2_mm: [0, 1].map(|axis| end[axis] - arriving[axis] * third),
+                end_mm: end,
+            }
+        })
+        .collect()
+}
+
 /// The corners of a closed chain of straight lines, or `None` when a segment is curved
 /// or the chain is not connected end to start.
 #[must_use]

@@ -38,6 +38,22 @@ impl KetchupApp {
             .map(|occurrence| occurrence.definition_id)
     }
 
+    /// Asks for a face to push or pull. An outline stored as one spline, as
+    /// older files have it, has none to pick and is named instead.
+    pub(crate) fn refuse_push_pull_without_face(&mut self) {
+        let snapshot = self.document.current();
+        let spline = self
+            .selected_definition()
+            .and_then(|id| drawn_outline(&snapshot, id))
+            .is_some_and(|(segments, _)| holds_spline(segments));
+        self.status_key = "error-push-pull-selection-required";
+        self.digest = self.catalog.text(if spline {
+            "error-drawn-shape-spline"
+        } else {
+            self.status_key
+        });
+    }
+
     /// Why Offset or Revolve does not take the selection, which is not one
     /// closed outline or a kind of outline it cannot work on; `None` when
     /// nothing is selected or the outline is fine.

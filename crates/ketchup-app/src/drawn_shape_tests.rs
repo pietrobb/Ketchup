@@ -557,8 +557,12 @@ fn a_refused_drawn_shape_is_told_in_the_users_language() {
     );
     let fails = DrawnShapeRefusal::ProgramFails("riadok 3".into()).rejection(&slovak);
     assert_eq!(fails.reason_text(), "Program sa nedá vyhodnotiť: riadok 3");
-    let curve = DrawnShapeRefusal::CurveOnProgramPart.rejection(&slovak);
-    assert!(curve.reason_text().starts_with("Nakreslenú krivku"));
+    let spline = DrawnShapeRefusal::Spline.rejection(&slovak);
+    assert!(
+        spline
+            .reason_text()
+            .starts_with("Z obrysu uloženého ako jeden spline")
+    );
 }
 
 #[test]

@@ -1055,7 +1055,14 @@ impl KetchupApp {
                 }) {
                     points.push([next.x, next.y]);
                 }
-                closed_spline_preview(&points)
+                closed_spline_segments(&points)
+                    .iter()
+                    .filter_map(|segment| {
+                        profile_segment_polyline(segment, PREVIEW_CURVE_SEGMENTS / 4)
+                    })
+                    // The end of each piece starts the next one.
+                    .flat_map(|line| line.into_iter().take(PREVIEW_CURVE_SEGMENTS / 4))
+                    .collect()
             }
             _ => return None,
         };
@@ -1745,8 +1752,7 @@ impl KetchupApp {
         self.push_pull.smart_planning = Some(planning.clone());
         let Some(selection) = self.selection.primary.clone() else {
             self.clear_ephemeral_edit_state();
-            self.status_key = "error-push-pull-selection-required";
-            self.digest = self.catalog.text("error-push-pull-selection-required");
+            self.refuse_push_pull_without_face();
             return false;
         };
         if !self.occurrence_in_active_context(&selection.instance_path) {
@@ -2579,9 +2585,7 @@ impl KetchupApp {
         }
         let created = self.create_segment_profile_at(
             self.drawing_transform(origin),
-            vec![ProfileSegment::Spline {
-                points_mm: points.iter().chain(points.first()).copied().collect(),
-            }],
+            closed_spline_segments(&points),
             true,
             "model-default-spline",
             "model-spline-curve",
@@ -3309,33 +3313,6 @@ pub(crate) fn exact_circle_geometry(
     }
     let radius = first_vector[0].hypot(first_vector[1]);
     (radius.is_finite() && radius > 0.0).then_some((*first_center, radius))
-}
-
-/// A closed curve through `points` that previews the spline being drawn: a
-/// uniform Catmull-Rom loop, close to the periodic spline the exact kernel
-/// builds through the same points.
-fn closed_spline_preview(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
-    let count = points.len();
-    if count < 2 {
-        return points.to_vec();
-    }
-    let steps = (PREVIEW_CURVE_SEGMENTS / count).max(4);
-    (0..count)
-        .flat_map(|span| {
-            let [p0, p1, p2, p3] =
-                [count - 1, 0, 1, 2].map(|offset| points[(span + offset) % count]);
-            (0..steps).map(move |step| {
-                let t = step as f64 / steps as f64;
-                let (t2, t3) = (t * t, t * t * t);
-                std::array::from_fn(|axis| {
-                    0.5 * (2.0 * p1[axis]
-                        + (p2[axis] - p0[axis]) * t
-                        + (2.0 * p0[axis] - 5.0 * p1[axis] + 4.0 * p2[axis] - p3[axis]) * t2
-                        + (3.0 * p1[axis] - p0[axis] - 3.0 * p2[axis] + p3[axis]) * t3)
-                })
-            })
-        })
-        .collect()
 }
 
 /// A value typed on the canvas within one frame, read from its keys in order.

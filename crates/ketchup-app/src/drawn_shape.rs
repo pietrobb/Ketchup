@@ -34,7 +34,10 @@ pub(super) enum DrawnShapeChange {
         consumed: Vec<CanonicalCommand>,
     },
     /// Features added to the part's definition, removing the drawn shape.
-    Definition(CommandBatch),
+    Definition {
+        definition_id: DefinitionId,
+        batch: CommandBatch,
+    },
 }
 
 /// A Push/Pull made from a drawn shape.
@@ -380,7 +383,7 @@ fn free_shape_program_edit(
     distance_mm: f64,
 ) -> Result<DrawnShapeEdit, DrawnShapeRefusal> {
     let transform = drawn.transform();
-    let world = world_segments(transform, segments).ok_or(DrawnShapeRefusal::CurveOnProgramPart)?;
+    let world = world_segments(transform, segments).ok_or(DrawnShapeRefusal::Spline)?;
     let at = |x, y, z| transform_model_point(transform, Vec3::new(x, y, z));
     let origin = at(0.0, 0.0, 0.0);
     let unit = |v: Vec3| v * (1.0 / length(v));
@@ -430,8 +433,8 @@ fn free_shape_program_edit(
 /// Why a drawn shape cannot be pushed or pulled into the part it lies on.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum DrawnShapeRefusal {
-    /// The shape holds a curve other than lines and arcs and lies on a program part.
-    CurveOnProgramPart,
+    /// The shape is a spline from an older file, which no solid can be made from.
+    Spline,
     /// The tool the distance asks for has no valid height.
     ToolLength { length_mm: f64 },
     /// The exact evaluator cannot build the cut into this part.
@@ -448,7 +451,7 @@ impl DrawnShapeRefusal {
     /// The refusal in the user's language; its code is the catalog key.
     pub(crate) fn rejection(&self, catalog: &LocaleCatalog) -> Rejection {
         match self {
-            Self::CurveOnProgramPart => catalog.refusal("error-drawn-shape-curve"),
+            Self::Spline => catalog.refusal("error-drawn-shape-spline"),
             Self::ToolLength { length_mm } => catalog.refusal_with(
                 "error-drawn-shape-tool-length",
                 &BTreeMap::from([("length", format_height(*length_mm))]),
@@ -503,6 +506,9 @@ impl KetchupApp {
         );
         let occurrence = snapshot.occurrence(selection.instance_path.root_occurrence())?;
         let segments = drawn_loop(&snapshot, occurrence.definition_id())?;
+        if crate::app::profile_source::holds_spline(&segments) {
+            return Some(Err(DrawnShapeRefusal::Spline));
+        }
         if let Some(program) = self.document.current_rule_program().filter(|_| !correcting) {
             // A Push/Pull drag asks on every pointer move and a house program
             // takes a second: until the background evaluation is ready the
@@ -559,7 +565,7 @@ impl KetchupApp {
         let owned = &evaluated.part_sources;
         let transform = occurrence.transform();
         let Some(world) = world_segments(transform, segments) else {
-            return Some(Err(DrawnShapeRefusal::CurveOnProgramPart));
+            return Some(Err(DrawnShapeRefusal::Spline));
         };
         let origin = transform_model_point(transform, Vec3::new(0.0, 0.0, 0.0));
         let drawn_normal = transform_model_point(transform, Vec3::new(0.0, 0.0, 1.0)) - origin;
@@ -929,11 +935,57 @@ impl KetchupApp {
             }));
         }
         Some(Ok(DrawnShapeEdit {
-            change: DrawnShapeChange::Definition(batch),
+            change: DrawnShapeChange::Definition {
+                definition_id,
+                batch,
+            },
             part: host.name().to_owned(),
             kind: DrawnShapeKind::Pocket,
             amount_mm,
         }))
+    }
+
+    /// Commits `edit` once the exact worker has built the part it changes; the
+    /// outer error is the worker's refusal, and then nothing was committed.
+    fn commit_drawn_shape(
+        &mut self,
+        edit: &DrawnShapeEdit,
+    ) -> Result<Result<(), Rejection>, Rejection> {
+        match &edit.change {
+            DrawnShapeChange::Program { source, consumed } => {
+                let plan = match ketchup_application::plan_rule_program(&self.document, source) {
+                    Ok(plan) => plan,
+                    Err(error) => return Ok(Err(error.rejection())),
+                };
+                self.check_program_part(&plan, &edit.part)?;
+                Ok(self
+                    .publish_program_plan(source.clone(), false, consumed.clone(), plan)
+                    .map(|_| ())
+                    .map_err(|error| error.rejection()))
+            }
+            DrawnShapeChange::Definition {
+                definition_id,
+                batch,
+            } => {
+                let Some((proposal, snapshot)) = self
+                    .prepare_manual_push_pull_proposal(batch.clone())
+                    .and_then(|proposal| {
+                        let snapshot = proposal.preview(&self.document)?;
+                        Some((proposal, snapshot))
+                    })
+                else {
+                    return Ok(Err(self.catalog.refusal("error-preview-stale")));
+                };
+                let candidate = self.evaluate_candidate(snapshot.clone(), *definition_id)?;
+                Ok(self
+                    .commit_candidate(&snapshot, candidate.as_ref(), |document| {
+                        proposal
+                            .commit(document)
+                            .map_err(|error| failed("drawn_shape.commit", error))
+                    })
+                    .map_err(|error| self.catalog.refusal_because("error-preview-stale", error)))
+            }
+        }
     }
 
     /// Starts the Push/Pull of a drawn shape into or out of a part. `None`
@@ -1010,23 +1062,16 @@ impl KetchupApp {
             self.digest = self.catalog.text("error-preview-stale");
             return Some(false);
         }
-        let edit = preview.edit;
-        let applied = match &edit.change {
-            DrawnShapeChange::Program { source, consumed } => self
-                .apply_program_source_with(source.clone(), false, consumed.clone())
-                .map(|_| ())
-                .map_err(|error| error.rejection()),
-            DrawnShapeChange::Definition(batch) => {
-                match self.prepare_manual_push_pull_proposal(batch.clone()) {
-                    Some(proposal) => self
-                        .complete_mutation_with_work_recovery(|document| proposal.commit(document))
-                        .map_err(|error| {
-                            self.catalog.refusal_because("error-preview-stale", error)
-                        }),
-                    None => Err(self.catalog.refusal("error-preview-stale")),
-                }
+        let applied = match self.commit_drawn_shape(&preview.edit) {
+            Ok(applied) => applied,
+            Err(refusal) => {
+                // The tool and its value stay, so another depth can be typed.
+                self.report_exact_refusal(&refusal);
+                self.tool_preview.open(preview);
+                return Some(false);
             }
         };
+        let edit = preview.edit;
         if let Err(error) = applied {
             self.status_key = "error-preview-stale";
             self.digest = error.reason_text().to_owned();

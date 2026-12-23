@@ -604,8 +604,7 @@ impl KetchupApp {
             self.selection.topological = last.topological;
         }
         let Some(selection) = self.selection.primary.clone() else {
-            self.status_key = "error-push-pull-selection-required";
-            self.digest = self.catalog.text("error-push-pull-selection-required");
+            self.refuse_push_pull_without_face();
             return false;
         };
         // A value typed straight after a Push/Pull is planned as an absolute

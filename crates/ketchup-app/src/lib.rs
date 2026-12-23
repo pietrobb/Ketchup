@@ -74,7 +74,7 @@ use ketchup_model::document::{
     SPLINE_MIN_POINTS, SceneOccurrence, SceneQueryContext, SectionPlane,
     SideEffectAuthorizationReceipt, Snapshot, SolidToolPlan, SpatialPathSegment, TagId,
     TipReplacementParent, TipReplacementProposal, Transform, TrustedConfirmationSurface,
-    ellipse_segments, polygon_segments, regular_polygon_points,
+    closed_spline_segments, ellipse_segments, polygon_segments, regular_polygon_points,
 };
 use ketchup_model::exact_brep_graph::ExactBRepGraph;
 use ketchup_model::exact_product::{

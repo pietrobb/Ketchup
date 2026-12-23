@@ -255,17 +255,18 @@ fn ellipse_takes_centre_and_both_half_axes_by_drag_click_or_typing_in_one_undo_s
 #[track_caller]
 fn latest_spline(shell: &Shell) -> Vec<Vec3> {
     let (transform, segments) = shell.app().latest_profile().unwrap();
-    let [ProfileSegment::Spline { points_mm }] = segments.as_slice() else {
-        panic!("a drawn spline is one spline segment, got {segments:?}");
-    };
-    assert_eq!(
-        points_mm.first(),
-        points_mm.last(),
-        "the spline closes on its first point"
-    );
-    points_mm[..points_mm.len() - 1]
+    // One cubic per placed point, each starting where the one before ends.
+    segments
         .iter()
-        .map(|point| world(&transform, *point))
+        .zip(segments.iter().cycle().skip(1))
+        .map(|(segment, next)| {
+            assert!(
+                matches!(segment, ProfileSegment::CubicBezier { .. }),
+                "a drawn spline is made of cubics, got {segments:?}"
+            );
+            assert_eq!(segment.end_mm(), next.start_mm(), "the spline is closed");
+            world(&transform, segment.start_mm())
+        })
         .collect()
 }
 
