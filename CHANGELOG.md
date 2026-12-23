@@ -5,6 +5,16 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 ## Unreleased
 
+- **Fillet**, **Chamfer** and **Shell** are built exactly before they are applied. A value that does not fit is refused with the reason and, for a fillet or chamfer, the largest size that fits; the part used to disappear while the status line reported success. **Push/Pull** of a drawn shape, **Offset** and **Revolve** are checked in the same way, and so is a result that is not finished within a minute: nothing is changed and the value stays to be corrected.
+- A drawn closed spline can be pushed into a part and pulled into a part of its own. A pocket from one used to make the whole part disappear. A closed spline saved by an older version opens as before, but has to be drawn again to be made solid; Push/Pull says so.
+- **Push/Pull** of an upright circle, polygon, ellipse or closed line gives exactly the typed length; the length used to include the shape's own height, or the shape was squashed. A drawn circle, ellipse or arc can also be pushed to the other side of its plane, below the ground too.
+- A rectangle drawn on the side of a part can be pushed in to make a slot or a mortise, or pulled out of the part. It is selected right after drawing, belongs to the opened group and no longer detaches a model from its program; neither does a closed line. Inside an opened component an upright rectangle still cannot be cut into the part.
+- **Offset** works on circles, ellipses, drawn closed splines and upright outlines, and **Revolve** on upright outlines, so a profile can be turned about a vertical axis. When a selected outline cannot be used, both say why. A greyed-out menu command shows its reason when pointed at.
+- Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste any part within a document again, including drilled, round, imported and program-made ones; since 0.6.5 they worked only on plain parts. Pasting such a part into another document says that it cannot be taken there and suggests STEP. A copy that takes nothing no longer puts a sentence on the system clipboard.
+- A dimension or other annotation picked on the model can be deleted with Delete, the Edit menu or the right-click menu. One that the program makes is removed in the program, and Ketchup says so. A picked dimension is let go by Esc or when something else is selected.
+- **Distribute**, **Duplicate**, **Edit > Paste** and Push/Pull of a side move a part of a turned or mirrored group along the axes shown in the view.
+- Holding Shift in **Move** keeps the move on one axis also when the pointer snaps to a point.
+- The **Rectangle** hint shows a size the value box takes, `3000;2000`.
 - The web Ketchup Viewer distribution ZIP contains the static site, a sample kitchen, and instructions for hosting, sharing links, and embedding a model. It is not among the desktop downloads for 0.6.5.
 
 ## 0.6.7 — 2026-12-20
