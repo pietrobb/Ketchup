@@ -440,10 +440,9 @@ fn a_shape_on_the_side_of_a_part_is_pushed_in_and_pulled_out() {
     }
 }
 
-/// DR-2: a file whose upright rectangle is still a workplane and a sketch
-/// opens and pulls as before.
-#[test]
-fn an_upright_rectangle_of_an_older_file_still_pulls() {
+/// The window with a file open whose upright rectangle is still a workplane and
+/// a sketch.
+fn old_rectangle() -> Shell {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("old-rectangle.ketchup");
     let corners = [[0.0, 0.0], [30.0, 0.0], [30.0, 24.0], [0.0, 24.0]];
@@ -494,8 +493,18 @@ fn an_upright_rectangle_of_an_older_file_still_pulls() {
         .unwrap();
     ketchup_model::persistence::save_atomic(&path, &document.current()).unwrap();
     let mut shell = boxed_with(ScriptedFileDialogs::new().queue_open(&path));
+    // The window keeps saving its recovery copy beside the file.
+    std::mem::forget(directory);
     shell.click_menu_command("menu-file", AppCommand::Open);
     idle(&mut shell);
+    shell
+}
+
+/// DR-2: a file whose upright rectangle is still a workplane and a sketch
+/// opens and pulls as before.
+#[test]
+fn an_upright_rectangle_of_an_older_file_still_pulls() {
+    let mut shell = old_rectangle();
     shell.press_key(Key::P);
     click(&mut shell, v(15.0, 0.0, 12.0));
     typed(&mut shell, "20");
@@ -928,6 +937,70 @@ fn offset_and_revolve_say_why_a_selected_profile_is_not_taken() {
         shell.app().action_digest(),
         shell.catalog().text("command-unavailable-open-outline")
     );
+}
+
+/// PP-13: a drawn outline picked in the outliner, not in the view, was called
+/// no selection at all.
+#[test]
+fn offset_and_revolve_take_an_outline_selected_as_a_part() {
+    for revolve in [false, true] {
+        let mut shell = empty();
+        shell.press_key(Key::R);
+        shell.press_key(Key::ArrowLeft);
+        click(&mut shell, v(10.0, 0.0, 0.0));
+        point_at(&mut shell, v(20.0, 0.0, 20.0));
+        typed(&mut shell, "10;30");
+        shell.press_key(Key::Space);
+        let part = shell
+            .app()
+            .document_snapshot()
+            .occurrences()
+            .next()
+            .unwrap()
+            .id();
+        assert!(shell.app_mut().headless_select_occurrence(part));
+        shell.settle();
+        let undo = shell.app().undo_step_count();
+        if revolve {
+            shell.click_menu_command("menu-model", AppCommand::Revolve);
+            click(&mut shell, v(0.0, 0.0, 0.0));
+            click(&mut shell, v(0.0, 0.0, 30.0));
+            typed(&mut shell, "360");
+        } else {
+            shell.press_key(Key::F);
+            typed(&mut shell, "5");
+        }
+        let what = format!("revolve {revolve}: {}", shell.app().action_digest());
+        assert_eq!(shell.app().undo_step_count(), undo + 1, "{what}");
+        if revolve {
+            let [(volume, _)] = solids(&shell).unwrap()[..] else {
+                panic!("{what}")
+            };
+            assert_close(volume, PI * 300.0 * 30.0, 2e-2, &what);
+        } else {
+            let grown = 300.0 + 80.0 * 5.0 + PI * 25.0;
+            assert_close(offset_area(&shell), grown, 0.05, &what);
+        }
+    }
+}
+
+/// PP-13: an outline an older version stored as a sketch is an outline, not a part.
+#[test]
+fn offset_and_revolve_name_an_outline_stored_as_a_sketch() {
+    let mut shell = old_rectangle();
+    for clicked in [true, false] {
+        if clicked {
+            click(&mut shell, v(15.0, 0.0, 12.0));
+        } else {
+            assert!(shell.app_mut().headless_select_occurrence(OccurrenceId(1)));
+        }
+        shell.press_key(Key::F);
+        assert_eq!(
+            shell.app().action_digest(),
+            shell.catalog().text("command-unavailable-sketch-outline"),
+            "clicked {clicked}"
+        );
+    }
 }
 
 /// A refusal of the kernel names what to change, not only what failed inside.

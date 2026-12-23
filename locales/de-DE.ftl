@@ -788,6 +788,7 @@ command-unavailable-selection = Jetzt nicht verfügbar: Wählen Sie zuerst aus, 
 command-unavailable-not-an-outline = Jetzt nicht verfügbar: Der Befehl wirkt auf einen geschlossenen Umriss aus den Zeichenwerkzeugen, nicht auf ein Teil.
 command-unavailable-open-outline = Jetzt nicht verfügbar: Der ausgewählte Umriss ist offen; zeichnen Sie ihn so, dass er dort endet, wo er beginnt.
 command-unavailable-spline-outline = Jetzt nicht verfügbar: Der ausgewählte Umriss ist wie in älteren Dateien als ein einziger Spline gespeichert; zeichnen Sie ihn mit dem Werkzeug Spline neu.
+command-unavailable-sketch-outline = Jetzt nicht verfügbar: Der ausgewählte Umriss ist wie in älteren Dateien als Skizze gespeichert; zeichnen Sie ihn mit den Zeichenwerkzeugen neu.
 command-unavailable-mixed-outline = Jetzt nicht verfügbar: Versetzen lassen sich Vielecke, Kreise, Ellipsen, geschlossene Kurven und Bögen mit Linien, die sich nicht nach innen wenden; der ausgewählte Umriss ist ein anderer.
 command-unavailable-open-group = In einer geöffneten Gruppe nicht verfügbar: Verlassen Sie sie zuerst mit Esc.
 menu-command = { $label }    { $shortcut }

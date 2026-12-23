@@ -788,6 +788,7 @@ command-unavailable-selection = Most nem érhető el: előbb válaszd ki, amin a
 command-unavailable-not-an-outline = Most nem érhető el: a parancs egy, a rajzeszközökkel rajzolt zárt körvonalon dolgozik, nem alkatrészen.
 command-unavailable-open-outline = Most nem érhető el: a kijelölt körvonal nyitott; rajzold meg úgy, hogy ott érjen véget, ahol kezdődik.
 command-unavailable-spline-outline = Most nem érhető el: a kijelölt körvonal egyetlen spline-ként van tárolva, mint a régebbi fájlokban; rajzold meg újra a Spline eszközzel.
+command-unavailable-sketch-outline = Most nem érhető el: a kijelölt körvonal vázlatként van tárolva, mint a régebbi fájlokban; rajzold meg újra a rajzeszközökkel.
 command-unavailable-mixed-outline = Most nem érhető el: sokszög, kör, ellipszis, zárt görbe, valamint befelé nem forduló ívek és vonalak tolhatók el; a kijelölt körvonal másfajta.
 command-unavailable-open-group = Megnyitott csoportban nem érhető el: előbb lépj ki belőle az Esc billentyűvel.
 menu-command = { $label }    { $shortcut }

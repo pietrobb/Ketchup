@@ -788,6 +788,7 @@ command-unavailable-selection = Not available now: select what the command works
 command-unavailable-not-an-outline = Not available now: this works on one closed outline drawn with the drawing tools, not on a part.
 command-unavailable-open-outline = Not available now: the selected outline is open; draw it so that it ends where it starts.
 command-unavailable-spline-outline = Not available now: the selected outline is stored as one spline, as older files have it; draw it again with the Spline tool.
+command-unavailable-sketch-outline = Not available now: the selected outline is stored as a sketch, as older files have it; draw it again with the drawing tools.
 command-unavailable-mixed-outline = Not available now: Offset takes polygons, circles, ellipses, closed curves, and arcs joined with lines that do not turn inwards; the selected outline is another kind.
 command-unavailable-open-group = Not available inside an opened group: leave it with Esc first.
 menu-command = { $label }    { $shortcut }

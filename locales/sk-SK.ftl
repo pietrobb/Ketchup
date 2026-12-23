@@ -788,6 +788,7 @@ command-unavailable-selection = Teraz nedostupné: najprv vyber, s čím príkaz
 command-unavailable-not-an-outline = Teraz nedostupné: príkaz pracuje s jedným uzavretým obrysom nakresleným kresliacimi nástrojmi, nie s dielom.
 command-unavailable-open-outline = Teraz nedostupné: vybraný obrys je otvorený; nakresli ho tak, aby skončil tam, kde začal.
 command-unavailable-spline-outline = Teraz nedostupné: vybraný obrys je uložený ako jeden spline, ako ho majú staršie súbory; nakresli ho znova nástrojom Spline.
+command-unavailable-sketch-outline = Teraz nedostupné: vybraný obrys je uložený ako náčrt, ako ho majú staršie súbory; nakresli ho znova kresliacimi nástrojmi.
 command-unavailable-mixed-outline = Teraz nedostupné: odsadiť sa dá mnohouholník, kruh, elipsa, uzavretá krivka a oblúky s úsečkami, ktoré sa nestáčajú dovnútra; vybraný obrys je iný.
 command-unavailable-open-group = Vnútri otvorenej skupiny nedostupné: najprv ju opusti klávesom Esc.
 menu-command = { $label }    { $shortcut }

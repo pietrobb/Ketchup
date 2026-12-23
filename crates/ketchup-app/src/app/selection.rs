@@ -554,7 +554,7 @@ impl KetchupApp {
     }
 
     pub(crate) fn selected_revolve_profile(&self) -> Option<RevolveToolState> {
-        let selection = self.selection.primary.as_ref()?;
+        let selection = self.selected_outline_face()?;
         let item = self
             .active_boxes()
             .into_iter()
@@ -823,17 +823,7 @@ impl KetchupApp {
         definition_id: DefinitionId,
         occurrence_id: OccurrenceId,
     ) {
-        let mut selection = SelectionId {
-            definition_id,
-            instance_path: InstancePath::root(occurrence_id),
-            element: ElementId::Face {
-                axis: Axis::Z,
-                side: Side::Maximum,
-            },
-        };
-        if let Some(profile) = self.drawn_profile(&self.document.current(), &selection) {
-            selection.element = face_element_from_normal(profile.normal);
-        }
+        let selection = self.drawn_profile_face(definition_id, InstancePath::root(occurrence_id));
         self.selection.select_exact(selection.clone(), false);
         self.hover.drawn_profile = Some((self.document.current().revision_id(), selection));
     }

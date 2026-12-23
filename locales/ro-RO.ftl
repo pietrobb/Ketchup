@@ -792,6 +792,7 @@ command-unavailable-selection = Indisponibil acum: selectați mai întâi elemen
 command-unavailable-not-an-outline = Indisponibil acum: comanda lucrează cu un contur închis desenat cu instrumentele de desen, nu cu o piesă.
 command-unavailable-open-outline = Indisponibil acum: conturul selectat este deschis; desenați-l astfel încât să se termine unde începe.
 command-unavailable-spline-outline = Indisponibil acum: conturul selectat este salvat ca un singur spline, ca în fișierele mai vechi; desenați-l din nou cu instrumentul Spline.
+command-unavailable-sketch-outline = Indisponibil acum: conturul selectat este salvat ca schiță, ca în fișierele mai vechi; desenați-l din nou cu instrumentele de desen.
 command-unavailable-mixed-outline = Indisponibil acum: se pot decala poligoane, cercuri, elipse, curbe închise și arce unite cu linii care nu se întorc spre interior; conturul selectat este de alt fel.
 command-unavailable-open-group = Indisponibil într-un grup deschis: ieșiți mai întâi din el cu Esc.
 menu-command = { $label }    { $shortcut }

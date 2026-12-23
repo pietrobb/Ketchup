@@ -3,6 +3,20 @@
 use super::profile_extrusion::placed_direction;
 use crate::*;
 
+/// Whether a definition is a sketch on its workplane and nothing more, as older
+/// versions stored an upright rectangle.
+fn bare_sketch(snapshot: &Snapshot, definition_id: DefinitionId) -> bool {
+    let Some([workplane, sketch]) = snapshot
+        .definition(definition_id)
+        .map(|definition| definition.feature_ids())
+    else {
+        return false;
+    };
+    let kind = |id| snapshot.feature(id).map(|feature| feature.kind());
+    matches!(kind(*workplane), Some(FeatureKind::Workplane(_)))
+        && matches!(kind(*sketch), Some(FeatureKind::Sketch(_)))
+}
+
 /// The segments of a definition that is one drawn outline, and whether it is closed.
 fn drawn_outline(
     snapshot: &Snapshot,
@@ -24,18 +38,53 @@ pub(crate) fn holds_spline(segments: &[ProfileSegment]) -> bool {
 }
 
 impl KetchupApp {
-    /// The definition of the one selected part, picked in the view or in the
+    /// The one selected part and its definition, picked in the view or in the
     /// outliner.
-    fn selected_definition(&self) -> Option<DefinitionId> {
+    fn selected_part(&self) -> Option<(InstancePath, DefinitionId)> {
         if let Some(selection) = &self.selection.primary {
-            return Some(selection.definition_id);
+            return Some((selection.instance_path.clone(), selection.definition_id));
         }
         let paths = self.selected_instance_paths();
         let path = paths.first().filter(|_| paths.len() == 1)?;
         self.active_scene_query()
             .into_iter()
             .find(|occurrence| occurrence.instance_path == *path)
-            .map(|occurrence| occurrence.definition_id)
+            .map(|occurrence| (occurrence.instance_path, occurrence.definition_id))
+    }
+
+    fn selected_definition(&self) -> Option<DefinitionId> {
+        self.selected_part().map(|(_, definition_id)| definition_id)
+    }
+
+    /// The front of the outline drawn as `definition_id` at `instance_path`.
+    pub(crate) fn drawn_profile_face(
+        &self,
+        definition_id: DefinitionId,
+        instance_path: InstancePath,
+    ) -> SelectionId {
+        let mut face = SelectionId {
+            definition_id,
+            instance_path,
+            element: ElementId::Face {
+                axis: Axis::Z,
+                side: Side::Maximum,
+            },
+        };
+        if let Some(profile) = self.drawn_profile(&self.document.current(), &face) {
+            face.element = face_element_from_normal(profile.normal);
+        }
+        face
+    }
+
+    /// The face Offset and Revolve work on: the one picked in the view, or that
+    /// of the one outline selected otherwise, as the outliner does.
+    pub(crate) fn selected_outline_face(&self) -> Option<SelectionId> {
+        if self.push_pull_face_selected() {
+            return self.selection.primary.clone();
+        }
+        let (path, definition_id) = self.selected_part()?;
+        drawn_outline(&self.document.current(), definition_id)?;
+        Some(self.drawn_profile_face(definition_id, path))
     }
 
     /// Asks for a face to push or pull. An outline stored as one spline, as
@@ -61,7 +110,11 @@ impl KetchupApp {
         let snapshot = self.document.current();
         let definition_id = self.selected_definition()?;
         let Some((segments, closed)) = drawn_outline(&snapshot, definition_id) else {
-            return Some("command-unavailable-not-an-outline");
+            return Some(if bare_sketch(&snapshot, definition_id) {
+                "command-unavailable-sketch-outline"
+            } else {
+                "command-unavailable-not-an-outline"
+            });
         };
         if !closed {
             return Some("command-unavailable-open-outline");

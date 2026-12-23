@@ -283,9 +283,8 @@ impl KetchupApp {
     }
 
     pub(crate) fn planar_offset_source_plan(&self) -> Option<PlanarOffsetSourcePlan> {
-        let selection = self.selection.primary.as_ref()?;
-        if !self.push_pull_face_selected()
-            || !selection.instance_path.is_root()
+        let selection = self.selected_outline_face()?;
+        if !selection.instance_path.is_root()
             || self
                 .profile_unavailable_key(AppCommand::PlanarOffset)
                 .is_some()
