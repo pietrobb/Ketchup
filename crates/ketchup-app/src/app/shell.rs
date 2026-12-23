@@ -270,6 +270,7 @@ impl KetchupApp {
             exact: app_state::ExactState {
                 worker_path: None,
                 worker_attempted: false,
+                confirmation_wait: exact_candidate::CONFIRMATION_WAIT,
                 task: None,
                 task_started: None,
                 producers_requested: 0,

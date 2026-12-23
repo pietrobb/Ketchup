@@ -52,7 +52,7 @@ impl KetchupApp {
     }
 
     /// [`ExactCandidate::finish`] of the preview's evaluation, if one runs.
-    fn finish_face_offset_evaluation(&mut self, wait: bool) -> bool {
+    fn finish_face_offset_evaluation(&mut self, wait: Option<Duration>) -> bool {
         self.push_pull
             .face_offset_evaluation
             .as_mut()
@@ -93,7 +93,7 @@ impl KetchupApp {
         if !running {
             return;
         }
-        if !self.finish_face_offset_evaluation(false) {
+        if !self.finish_face_offset_evaluation(None) {
             context.request_repaint_after(Duration::from_millis(16));
         } else if !self.face_offset_evaluation_is_current() {
             context.request_repaint();
@@ -169,7 +169,7 @@ impl KetchupApp {
                 self.push_pull.face_offset_evaluation = None;
             }
             self.begin_face_offset_evaluation();
-            self.finish_face_offset_evaluation(true);
+            self.finish_face_offset_evaluation(Some(self.exact.confirmation_wait));
             if self.face_offset_evaluation_is_current() {
                 break;
             }

@@ -358,6 +358,8 @@ pub(crate) struct ReviewWorkflows {
 pub(crate) struct ExactState {
     pub(crate) worker_path: Option<PathBuf>,
     pub(crate) worker_attempted: bool,
+    /// How long a confirmation waits for the exact result of its edit.
+    pub(crate) confirmation_wait: Duration,
     pub(crate) task: Option<ExactEvaluationTask>,
     /// When the running evaluation started; progress is shown only for long ones.
     pub(crate) task_started: Option<Instant>,

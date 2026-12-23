@@ -20,6 +20,7 @@ use ketchup_model::document::{
 };
 use ketchup_model::exact_product::{ExactBodyPackage, ExactResultRegistry};
 use ketchup_model::persistence::ContainerData;
+use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 type Bounds = [[f64; 3]; 2];
@@ -590,6 +591,87 @@ fn a_finish_the_exact_worker_refuses_commits_nothing_and_says_why() {
     }
 }
 
+/// A worker that greets and then never answers: only the greeting reaches the
+/// real one.
+#[cfg(unix)]
+fn hanging_worker(directory: &std::path::Path) -> std::path::PathBuf {
+    use ketchup_scheduler::protocol::{MAX_REQUEST_FRAME_BYTES, WorkerRequest, encode_frame};
+    use std::os::unix::fs::PermissionsExt as _;
+    let greeting = encode_frame(&WorkerRequest::Hello, MAX_REQUEST_FRAME_BYTES).unwrap();
+    let path = directory.join("hanging-worker");
+    std::fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\n(head -c {}; exec sleep 20) | '{}'\n",
+            greeting.len(),
+            worker().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// PP-1: a solid the worker did not finish in time was committed as done, and
+/// the part disappeared.
+#[cfg(unix)]
+#[test]
+fn a_solid_the_exact_worker_does_not_finish_commits_nothing_and_says_so() {
+    let directory = tempfile::tempdir().unwrap();
+    for (program, pocket) in [(false, false), (true, false), (false, true)] {
+        let mut shell = if program { program_box() } else { boxed() };
+        if pocket {
+            draw_on_front(&mut shell, Key::R);
+            shell.press_key(Key::P);
+        } else {
+            click(&mut shell, v(50.0, 0.0, 20.0));
+            shell.click_menu_command("menu-model", AppCommand::Fillet);
+        }
+        let before = shell.app().canonical_digest();
+        let undo = shell.app().undo_step_count();
+        shell
+            .app_mut()
+            .headless_force_exact_worker_path(hanging_worker(directory.path()));
+        shell
+            .app_mut()
+            .headless_set_exact_confirmation_wait(std::time::Duration::from_secs(2));
+        let value = if pocket { "-5" } else { "5" };
+        typed(&mut shell, value);
+        let status = shell.app().action_digest().to_owned();
+        let what = format!("program {program} pocket {pocket}: {status}");
+        assert_eq!(shell.app().canonical_digest(), before, "{what}");
+        assert_eq!(shell.app().undo_step_count(), undo, "{what}");
+        assert_eq!(shell.app().exact_render_body_count(), 1, "{what}");
+        assert_eq!(shell.app().value_input(), value, "{what}: the value stays");
+        assert_eq!(
+            status,
+            shell.catalog().format(
+                "digest-exact-refused",
+                &BTreeMap::from([("reason", shell.catalog().text("error-exact-out-of-time"))]),
+            )
+        );
+        assert!(hint_card_shows(&shell, &status), "{what}: shown");
+
+        // With a worker that answers, the same value typed again is applied.
+        shell.app_mut().headless_force_exact_worker_path(worker());
+        shell
+            .app_mut()
+            .headless_set_exact_confirmation_wait(harness::WAIT_DEADLINE);
+        typed(&mut shell, value);
+        let what = format!("{what}, then: {}", shell.app().action_digest());
+        assert_eq!(shell.app().undo_step_count(), undo + 1, "{what}");
+        let [(volume, _)] = solids(&shell).unwrap()[..] else {
+            panic!("{what}")
+        };
+        let removed = if pocket {
+            1000.0
+        } else {
+            (25.0 - PI * 25.0 / 4.0) * 100.0
+        };
+        assert_close(volume, 120_000.0 - removed, 1e-5, &what);
+    }
+}
+
 const SPLINE: [[f64; 2]; 4] = [[70.0, 30.0], [50.0, 50.0], [30.0, 30.0], [50.0, 10.0]];
 
 fn draw_spline(shell: &mut Shell, points: &[[f64; 2]], z: f64) {
@@ -655,8 +737,16 @@ fn a_closed_spline_is_pushed_into_a_part_and_pulled_on_its_own() {
 /// PP-2: a shape crossing itself has no solid; the part it lies on stays.
 #[test]
 fn a_shape_the_exact_worker_cannot_cut_leaves_the_part_and_says_why() {
-    for (on_part, distance) in [(true, "-5"), (false, "20")] {
-        let mut shell = if on_part { boxed() } else { empty() };
+    for (on_part, program, distance) in [
+        (true, false, "-5"),
+        (true, true, "-5"),
+        (false, false, "20"),
+    ] {
+        let mut shell = match (on_part, program) {
+            (true, true) => program_box(),
+            (true, false) => boxed(),
+            (false, _) => empty(),
+        };
         let z = if on_part { 20.0 } else { 0.0 };
         draw_spline(
             &mut shell,
@@ -674,7 +764,10 @@ fn a_shape_the_exact_worker_cannot_cut_leaves_the_part_and_says_why() {
             "{status}"
         );
         assert_eq!(shell.app().value_input(), distance, "{status}");
-        assert_ne!(status, shell.catalog().text("error-preview-stale"));
+        assert!(
+            status.contains(&shell.catalog().text("hint-exact-outline")),
+            "{status}"
+        );
         assert!(hint_card_shows(&shell, &status), "{status}");
     }
 }
@@ -835,4 +928,42 @@ fn offset_and_revolve_say_why_a_selected_profile_is_not_taken() {
         shell.app().action_digest(),
         shell.catalog().text("command-unavailable-open-outline")
     );
+}
+
+/// A refusal of the kernel names what to change, not only what failed inside.
+#[test]
+fn a_refused_outline_offset_or_revolve_says_what_to_change() {
+    for (command, hint) in [
+        (AppCommand::Revolve, "hint-exact-revolve"),
+        (AppCommand::PlanarOffset, "hint-exact-offset"),
+    ] {
+        let mut shell = empty();
+        shell.press_key(Key::L);
+        for [x, y] in [
+            [0.0, 0.0],
+            [40.0, 0.0],
+            [40.0, 10.0],
+            [10.0, 10.0],
+            [10.0, 40.0],
+            [0.0, 40.0],
+            [0.0, 0.0],
+        ] {
+            click(&mut shell, v(x, y, 0.0));
+        }
+        idle(&mut shell);
+        let undo = shell.app().undo_step_count();
+        shell.click_menu_command("menu-model", command);
+        if command == AppCommand::Revolve {
+            // The axis runs through the outline.
+            click(&mut shell, v(5.0, 0.0, 0.0));
+            click(&mut shell, v(5.0, 40.0, 0.0));
+            typed(&mut shell, "360");
+        } else {
+            typed(&mut shell, "-12");
+        }
+        let status = shell.app().action_digest().to_owned();
+        assert_eq!(shell.app().undo_step_count(), undo, "{status}");
+        assert!(status.contains(&shell.catalog().text(hint)), "{status}");
+        assert!(hint_card_shows(&shell, &status), "{status}");
+    }
 }

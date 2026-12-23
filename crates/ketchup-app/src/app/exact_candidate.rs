@@ -6,13 +6,25 @@
 //! on Enter. Both commit the solids they were shown.
 use crate::*;
 use ketchup_application::evaluation::{
-    EvaluationReport, EvidenceStatus, ProducerKey, publish_exact_products,
+    EvaluationReport, EvidenceStatus, ExactEvaluationError, ProducerKey, publish_exact_products,
     start_exact_evaluation_scoped,
 };
 
-/// Longest a confirmation waits for the exact result of its edit: a backstop
-/// only, the worker ends each request well before it.
-const CONFIRMATION_WAIT: Duration = Duration::from_secs(60);
+/// Longest a confirmation waits for the exact result of its edit, starting the
+/// worker included. The worker has as long for one request alone, so this wait
+/// ends first, and the edit is then refused as not finished in time.
+pub(crate) const CONFIRMATION_WAIT: Duration = Duration::from_secs(60);
+
+/// Why a candidate has no complete exact result.
+enum Unfinished {
+    /// No worker could be started or there was nothing for it to build.
+    NotAsked,
+    OutOfTime,
+    /// The kernel answered that it cannot build the shape.
+    Kernel,
+    /// The worker got the geometry and its answer is missing or unusable.
+    NoResult,
+}
 
 /// The exact evaluation of the one definition a candidate edit changes.
 pub(crate) struct ExactCandidate {
@@ -24,9 +36,7 @@ pub(crate) struct ExactCandidate {
     pub(crate) ready: bool,
     /// Why the exact evaluation did not finish.
     pub(crate) failure: Option<Rejection>,
-    /// Whether the worker answered and refused the geometry; without it no
-    /// worker answered at all.
-    refused: bool,
+    unfinished: Unfinished,
 }
 
 pub(crate) fn candidate_rejection(reason: &str) -> Rejection {
@@ -44,15 +54,28 @@ pub(crate) fn candidate_failure_text(failure: &Rejection) -> String {
     said.join(": ")
 }
 
-/// The words about the shape in the worker's `reason`, which also names its
-/// operation, input and backend; those are in the log.
-fn worker_diagnostic(reason: &str) -> &str {
-    reason
-        .split_once("diagnostic=")
-        .map_or(reason, |(_, said)| {
-            said.split_once("; input_digest=")
-                .map_or(said, |(said, _)| said)
-        })
+/// The words of the kernel about the shape in the worker's `reason`, which also
+/// names its operation, input and backend; those are in the log.
+fn kernel_diagnostic(reason: &str) -> Option<&str> {
+    let (_, said) = reason.split_once("diagnostic=")?;
+    Some(
+        said.split_once("; input_digest=")
+            .map_or(said, |(said, _)| said),
+    )
+}
+
+/// What to change about the outline, axis or distance of feature `id` when the kernel
+/// cannot build it; its own words do not say (AGENTS.md section 2).
+fn kernel_refusal_hint(snapshot: &Snapshot, id: FeatureId) -> Option<&'static str> {
+    match snapshot.feature(id)?.kind() {
+        FeatureKind::Pad(_) => Some("hint-exact-outline"),
+        FeatureKind::Revolve { .. } => Some("hint-exact-revolve"),
+        FeatureKind::PlanarOffset { .. } => Some("hint-exact-offset"),
+        // A pocket or boss: the outline of the tool it cuts or joins.
+        FeatureKind::Boolean { tool: body, .. }
+        | FeatureKind::RigidTransform { target: body, .. } => kernel_refusal_hint(snapshot, *body),
+        _ => None,
+    }
 }
 
 /// What the worker answered about a body it could not build.
@@ -61,7 +84,7 @@ fn refusal_reason(report: &EvaluationReport) -> Option<&str> {
         .producers
         .iter()
         .find_map(|producer| match &producer.render {
-            EvidenceStatus::Failed { reason } => Some(worker_diagnostic(reason)),
+            EvidenceStatus::Failed { reason } => Some(reason.as_str()),
             _ => None,
         })
 }
@@ -112,21 +135,21 @@ impl ExactCandidate {
             topology: ExactResultRegistry::default(),
             ready: false,
             failure: None,
-            refused: false,
+            unfinished: Unfinished::NotAsked,
         }))
     }
 
     /// Publishes the finished evaluation into its own store, or records why it
-    /// has no complete exact result. `wait` blocks for it (the worker bounds
-    /// each request, so it ends with the products or the reason they did not
-    /// come); otherwise an evaluation still running is left alone and this
-    /// answers false.
-    pub(crate) fn finish(&mut self, wait: bool) -> bool {
+    /// has no complete exact result. `wait` blocks for it that long and then
+    /// gives it up; otherwise an evaluation still running is left alone and
+    /// this answers false.
+    pub(crate) fn finish(&mut self, wait: Option<Duration>) -> bool {
         let Some(task) = self.task.take() else {
             return false;
         };
-        let result = if wait {
-            Ok(task.wait(CONFIRMATION_WAIT))
+        self.unfinished = Unfinished::NoResult;
+        let result = if let Some(wait) = wait {
+            Ok(task.wait(wait))
         } else {
             match task.poll() {
                 Err(TryRecvError::Empty) => {
@@ -142,6 +165,9 @@ impl ExactCandidate {
         let report = result
             .and_then(|products| {
                 products.map_err(|error| {
+                    if error == ExactEvaluationError::TimedOut {
+                        self.unfinished = Unfinished::OutOfTime;
+                    }
                     candidate_rejection("the exact evaluation failed").caused_by(error)
                 })
             })
@@ -162,9 +188,15 @@ impl ExactCandidate {
                     return Ok(());
                 }
                 let refusal = refusal_reason(&report);
-                self.refused = refusal.is_some();
+                let diagnostic = refusal.and_then(kernel_diagnostic);
+                self.unfinished = match (refusal, diagnostic) {
+                    (None, _) => Unfinished::NotAsked,
+                    (Some(_), None) => Unfinished::NoResult,
+                    (Some(_), Some(_)) => Unfinished::Kernel,
+                };
                 Err(candidate_rejection(
-                    refusal
+                    diagnostic
+                        .or(refusal)
                         .or(report.not_evaluated.as_deref())
                         .unwrap_or("the exact evaluation is incomplete"),
                 ))
@@ -198,8 +230,8 @@ impl ExactCandidate {
 impl KetchupApp {
     /// Waits for the exact solid `definition_id` has in `snapshot`, a preview
     /// about to be committed. A body the worker cannot build is an error with
-    /// its reason; `None` when no worker is connected or none answers, and the
-    /// edit is then committed unchecked.
+    /// its reason, and so is one it does not finish; `None` when no worker is
+    /// connected or none starts, and the edit is then committed unchecked.
     pub(crate) fn evaluate_candidate(
         &self,
         snapshot: Snapshot,
@@ -211,14 +243,32 @@ impl KetchupApp {
         let Some(mut candidate) = ExactCandidate::start(self, snapshot, definition_id)? else {
             return Ok(None);
         };
-        candidate.finish(true);
-        if candidate.ready {
+        candidate.finish(Some(self.exact.confirmation_wait));
+        let Some(failure) = candidate.failure.take() else {
             return Ok(Some(candidate));
+        };
+        match candidate.unfinished {
+            Unfinished::NotAsked => Ok(None),
+            Unfinished::NoResult => Err(failure),
+            Unfinished::OutOfTime => Err(self.catalog.refusal("error-exact-out-of-time")),
+            Unfinished::Kernel => {
+                let snapshot = candidate.document.current();
+                let hint = snapshot
+                    .definition(definition_id)
+                    .and_then(|definition| definition.feature_ids().last())
+                    .and_then(|id| kernel_refusal_hint(&snapshot, *id));
+                Err(match hint {
+                    Some(hint) => failure.fix_hint(self.catalog.text(hint)),
+                    None => failure,
+                })
+            }
         }
-        match candidate.failure.filter(|_| candidate.refused) {
-            Some(refusal) => Err(refusal),
-            None => Ok(None),
-        }
+    }
+
+    /// Gives up on an exact result sooner than a user would wait for it.
+    #[cfg(feature = "testing")]
+    pub fn headless_set_exact_confirmation_wait(&mut self, wait: Duration) {
+        self.exact.confirmation_wait = wait;
     }
 
     /// Refuses a program edit whose `part` the exact worker cannot build, while
@@ -276,15 +326,20 @@ impl KetchupApp {
         .map_err(|error| failed("exact_candidate.commit", error))
     }
 
-    /// Shows why the exact worker refused an edit that was not committed. The
-    /// tool keeps its preview, so another value can be typed.
+    /// Shows why the exact worker refused an edit that was not committed, and
+    /// what to change. The tool keeps its preview, so another value can be typed.
     pub(crate) fn report_exact_refusal(&mut self, refusal: &Rejection) {
         self.status_key = "digest-exact-refused";
-        self.digest = self.catalog.format(
-            self.status_key,
-            &BTreeMap::from([("reason", candidate_failure_text(refusal))]),
-        );
+        let mut reason = candidate_failure_text(refusal);
+        let hint = refusal.fix_hint_text();
+        if !hint.is_empty() {
+            reason = format!("{reason}. {hint}");
+        }
+        self.digest = self
+            .catalog
+            .format(self.status_key, &BTreeMap::from([("reason", reason)]));
     }
+
     /// The text of the hint card: how the tool works, or why the exact worker
     /// refused its last value. The status line cuts such a reason off before
     /// the value that would fit.
