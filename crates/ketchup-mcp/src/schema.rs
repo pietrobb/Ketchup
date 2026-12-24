@@ -396,8 +396,10 @@ pub fn tools() -> Value {
         },
         {
             "name": "view",
-            "description": "selection sets the window selection; view sets the camera (iso/top/front are orthographic; iso has Z up; zoom_fit preserves projection; every view frames the whole model); \
+            "description": "selection sets the window selection; view turns the window's camera (the sides and iso are orthographic; iso has Z up; zoom_fit preserves projection; every view frames the whole model); \
     image returns a PNG render of the CAD viewport (not a screenshot, not a geometry check). \
+    With view, look_from or style the image has a camera and style of its own and the window the user sees does not change, so prefer them to action view: view=four shows top, iso, front and right in one image, \
+    framing selection frames the selected parts from that side, style xray shows what is inside. \
     Saved views (stored in the document, never detach a program): saved_views lists them with hidden tag names and whether each is a Viewer scene; \
     save_view stores the current camera, display style and hidden tags under name (same name replaces; one Undo step); viewer true shares it as a Viewer scene, false leaves it out, unset keeps it; \
     show_view name restores one (tag visibility is one Undo step). tag_visibility name visible hides or shows every part of a tag, or an underlay or one of its layers by their tags (summary lists tags and underlays): \
@@ -412,8 +414,10 @@ pub fn tools() -> Value {
                 "normal": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "For section: direction of the hidden side, e.g. [0,0,1] hides everything above."},
                 "offset_mm": {"type": "number", "description": "For section: plane distance from the origin along normal, e.g. 1200 cuts at z=1200 for [0,0,1]."},
                 "occurrence_ids": {"type": "array", "items": {"type": "integer"}, "description": "For selection; [] clears it."},
-                "view": {"type": "string", "enum": ["iso", "top", "front", "zoom_fit"]},
-                "max_side_px": {"type": "integer", "minimum": 512, "maximum": 1600},
+                "view": {"type": "string", "enum": ["iso", "top", "bottom", "front", "back", "left", "right", "four", "zoom_fit"], "description": "For view: where the window's camera goes (not four). For image: the side the image looks from (not zoom_fit); front looks along +Y, right along -X; four has top and iso above front and right, and the answer's view lists where each picture is (px: x, y, width, height)."},
+                "look_from": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "For image instead of view: the direction from the model to the eye, e.g. [-1,-1,0.5] sees it from the front left and a little above. Z is up."},
+                "style": {"type": "string", "enum": ["shaded", "xray", "wireframe", "hidden_line"], "description": "For image: how it paints the faces; unset paints them as the window does. xray: see-through faces; wireframe: edges only; hidden_line: plain light faces with edges."},
+                "max_side_px": {"type": "integer", "minimum": 512, "maximum": 1600, "description": "For image: its longer side; default 512, for view=four 1600 (about 800 for each picture)."},
                 "framing": {"type": "string", "enum": ["viewport", "selection", "detail_selection"]},
                 "capture_mode": {"type": "string", "enum": ["offscreen", "visible_viewport"]},
                 "detail_occurrence_id": {"type": "integer", "description": "For detail_selection."},

@@ -5,6 +5,7 @@
 //! still queued, or begun and published without an answer (MECH-1).
 use crate::harness::{Shell, WAIT_DEADLINE, poll_until};
 use eframe::egui;
+use ketchup_app::ViewFlag;
 use ketchup_app::live_bridge::mcp_setup::{Environment, Harness, Registration};
 use serde_json::{Value, json};
 use std::{
@@ -456,4 +457,157 @@ fn a_client_whose_program_the_window_published_but_never_answered_is_told_it_was
     let (failed, read) = second.call(&mut shell, "program", json!({"action": "read"}));
     assert!(!failed, "{read}");
     assert!(read.to_string().contains("expect_gap"), "{read}");
+}
+
+/// A cube with a plate of its own colour on every side and a knob on its top, by the side
+/// each plate is seen from.
+const SIDES: [(&str, [u8; 3]); 6] = [
+    ("front", [220, 40, 40]),
+    ("back", [40, 180, 60]),
+    ("left", [40, 80, 220]),
+    ("right", [230, 210, 40]),
+    ("top", [40, 200, 210]),
+    ("bottom", [200, 50, 200]),
+];
+const SIDES_PROGRAM: &str = "\
+box('core', (100, 100, 100), color = (120, 120, 120), grounded = True)
+box('front', (100, 2, 100), at = (0, -2, 0), color = (220, 40, 40))
+box('back', (100, 2, 100), at = (0, 100, 0), color = (40, 180, 60))
+box('left', (2, 100, 100), at = (-2, 0, 0), color = (40, 80, 220))
+box('right', (2, 100, 100), at = (100, 0, 0), color = (230, 210, 40))
+box('top', (100, 100, 2), at = (0, 0, 100), color = (40, 200, 210))
+box('bottom', (100, 100, 2), at = (0, 0, -2), color = (200, 50, 200))
+box('knob', (5, 5, 5), at = (10, 10, 102), color = (240, 140, 30))
+";
+
+/// How far apart two colours are in their most different channel.
+fn apart(a: [u8; 3], b: [u8; 3]) -> u8 {
+    (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap()
+}
+
+/// The picture a client's `view image` answers with and what is told about it.
+fn picture(clients: &mut TwoClients, mut arguments: Value) -> (image::RgbImage, Value) {
+    arguments["action"] = json!("image");
+    let TwoClients { first, shell, .. } = clients;
+    let id = first.send(
+        "tools/call",
+        json!({"name": "view", "arguments": arguments}),
+    );
+    let mut answer = None;
+    let answered = poll_until(WAIT_DEADLINE, || {
+        shell.step();
+        shell.render_gpu();
+        while let Ok(message) = first.lines.try_recv() {
+            if message["id"] == id {
+                answer = Some(message);
+            }
+        }
+        answer.is_some()
+    });
+    assert!(answered, "no image for {arguments}");
+    let result = &answer.unwrap()["result"];
+    assert_eq!(result["isError"], false, "{arguments}: {result}");
+    let png = crate::live_bridge_image::decode64(result["content"][0]["data"].as_str().unwrap());
+    let told = serde_json::from_str(result["content"][1]["text"].as_str().unwrap()).unwrap();
+    (image::load_from_memory(&png).unwrap().to_rgb8(), told)
+}
+
+fn middle(image: &image::RgbImage) -> [u8; 3] {
+    image.get_pixel(image.width() / 2, image.height() / 2).0
+}
+
+/// An AI looks at the model from every side, see-through, as edges and from four sides at
+/// once, and the user's window keeps its camera, its display switches and its document.
+#[test]
+fn a_client_sees_every_side_and_style_and_the_window_keeps_its_view() {
+    let mut clients = two_clients();
+    clients.shell.initialize_gpu();
+    let (failed, applied) = clients.first.call(
+        &mut clients.shell,
+        "program",
+        json!({"action": "apply", "source": SIDES_PROGRAM, "file_name": "sides.star",
+               "replace_document": true}),
+    );
+    assert!(!failed, "{applied}");
+    clients.shell.settle();
+    let window = |shell: &Shell| {
+        let app = shell.app();
+        (
+            app.camera_orientation(),
+            app.camera_zoom(),
+            app.projection_mode(),
+            ViewFlag::ALL.map(|flag| app.view_visible(flag)),
+            app.live_bridge_stamp(),
+        )
+    };
+    let before = window(&clients.shell);
+
+    for (side, color) in SIDES {
+        let (image, told) = picture(&mut clients, json!({"view": side}));
+        assert!(apart(middle(&image), color) < 40, "{side}: {told}");
+        assert_eq!(told["view"]["name"], side);
+        assert_eq!(told["view"]["projection"], "Parallel");
+    }
+    let (image, _) = picture(&mut clients, json!({"look_from": [0.2, 3, 0]}));
+    assert!(apart(middle(&image), SIDES[1].1) < 40, "from the back");
+
+    let front = SIDES[0].1;
+    let (xray, _) = picture(&mut clients, json!({"view": "front", "style": "xray"}));
+    let (wireframe, _) = picture(&mut clients, json!({"view": "front", "style": "wireframe"}));
+    let (plain, _) = picture(
+        &mut clients,
+        json!({"view": "front", "style": "hidden_line"}),
+    );
+    assert!(apart(middle(&xray), front) > 40, "the front is see-through");
+    assert!(apart(middle(&xray), middle(&wireframe)) > 20, "and there");
+    assert!(apart(middle(&plain), [214, 218, 224]) < 10, "a plain face");
+    let background = wireframe.get_pixel(4, wireframe.height() / 2).0;
+    assert!(apart(middle(&wireframe), background) < 40, "no face");
+    assert!(
+        wireframe
+            .pixels()
+            .any(|pixel| apart(pixel.0, background) > 60),
+        "edges are drawn"
+    );
+
+    let (four, told) = picture(&mut clients, json!({"view": "four"}));
+    assert_eq!(four.width().max(four.height()), 1600);
+    let cells = told["view"].as_array().unwrap();
+    let names: Vec<_> = cells.iter().map(|cell| cell["name"].clone()).collect();
+    assert_eq!(names, ["top", "iso", "front", "right"]);
+    for (cell, side) in [(0, "top"), (2, "front"), (3, "right")] {
+        let px = [0, 1, 2, 3].map(|n| cells[cell]["px"][n].as_u64().unwrap() as u32);
+        let seen = four.get_pixel(px[0] + px[2] / 2, px[1] + px[3] / 2).0;
+        let color = SIDES.iter().find(|(name, _)| *name == side).unwrap().1;
+        assert!(apart(seen, color) < 40, "{side}: {seen:?}");
+    }
+
+    let (failed, found) = clients.first.call(
+        &mut clients.shell,
+        "inspect",
+        json!({"action": "query", "kind": "occurrences", "search": "knob", "limit": 5}),
+    );
+    assert!(!failed, "{found}");
+    let knob = &found["result"]["items"][0]["id"];
+    let (failed, selected) = clients.first.call(
+        &mut clients.shell,
+        "view",
+        json!({"action": "selection", "occurrence_ids": [knob]}),
+    );
+    assert!(!failed, "{selected}");
+    let (image, told) = picture(
+        &mut clients,
+        json!({"view": "back", "framing": "selection", "style": "shaded"}),
+    );
+    assert_eq!(told["framing"]["occurrence_ids"], json!([knob]));
+    let top = SIDES[4].1;
+    let below = image
+        .get_pixel(image.width() / 2, image.height() * 23 / 24)
+        .0;
+    assert!(
+        apart(middle(&image), top) > 40 && apart(below, top) < 40,
+        "the 5 mm knob fills the image above the edge of the top plate"
+    );
+
+    assert_eq!(window(&clients.shell), before, "the window's own view");
 }

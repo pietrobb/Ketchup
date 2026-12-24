@@ -1629,6 +1629,30 @@ fn tool_calls_reach_the_open_window_as_bridge_requests() {
     );
     assert!(image_request.get("view").is_none(), "{image_request}");
 
+    // An image with a camera of its own, at full size for four views; the zeros a client
+    // fills in are no direction.
+    for (arguments, expected) in [
+        (
+            json!({"action": "image", "view": "four", "look_from": [0, 0, 0], "style": ""}),
+            json!({"view": "four", "max_side_px": 1600}),
+        ),
+        (
+            json!({"action": "image", "look_from": [-1, 0, 0.5], "style": "xray", "view": ""}),
+            json!({"look_from": [-1, 0, 0.5], "style": "xray", "max_side_px": 512}),
+        ),
+    ] {
+        let image = call(&mut tools, "view", arguments);
+        assert_eq!(image["isError"], false, "{image}");
+        let request = received.recv().unwrap();
+        for field in ["view", "look_from", "style", "max_side_px"] {
+            assert_eq!(
+                request.get(field),
+                expected.get(field),
+                "{field}: {request}"
+            );
+        }
+    }
+
     // Review 2026-10-17 P3: a reply without the picture is an error, not an
     // image whose data is null.
     let missing = call(

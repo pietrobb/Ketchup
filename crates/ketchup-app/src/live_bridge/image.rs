@@ -1,7 +1,7 @@
 //! CAD-only readback. The GUI framebuffer is never an image source.
 use super::*;
 use crate::delivery::Deliver;
-use crate::{CameraViewState, ProjectedEdge, ProjectedFace, RenderBox, ViewFlag};
+use crate::{CameraViewState, ProjectedEdge, ProjectedFace, ProjectedViewportScene, ViewFlag};
 use egui::{ColorImage, Rect, Shape};
 use ketchup_interaction::{Vec3, projection::CanonicalInteractionProjection};
 use ketchup_model::{
@@ -11,9 +11,12 @@ use ketchup_model::{
 };
 use std::time::{Duration, Instant};
 
+#[path = "image_look.rs"]
+mod look;
 #[cfg(test)]
 #[path = "image_privacy_tests.rs"]
 mod privacy_tests;
+use look::Look;
 #[path = "image_target.rs"]
 mod target;
 
@@ -22,7 +25,9 @@ const MAX_SOURCE_PIXELS: usize = 16_777_216;
 #[derive(Default)]
 pub(super) struct ImageState {
     pending: Option<PendingImage>,
-    painted: Option<Result<Painted, &'static str>>,
+    /// What this frame painted for the image: nothing while an image with a camera of its
+    /// own waits, or once it is captured.
+    painted: Option<Result<Vec<Painted>, &'static str>>,
 }
 impl ImageState {
     pub(super) fn is_pending(&self) -> bool {
@@ -52,11 +57,33 @@ struct PendingImage {
     framing: ImageFraming,
     detail: Option<ResolvedImageDetail>,
     nonce: CaptureNonce,
-    capture: Option<(Painted, target::Readback, bool)>,
+    /// The camera and display switches of the image, when they are not the window's.
+    look: Option<Look>,
+    /// Each picture of the image once it is painted; the window's view is one.
+    capture: Vec<Shot>,
     /// A Zoom Fit was still pending when the image was requested, so the
     /// camera the request was issued with is intentionally superseded by the
     /// framed one. Any other camera change still makes the image stale.
     fit_pending_at_request: bool,
+}
+impl PendingImage {
+    fn may_wait(&self) -> bool {
+        Instant::now() + FIT_WAIT_RESERVE < self.deadline
+    }
+}
+/// One painted picture on its way back from the GPU.
+struct Shot {
+    painted: Painted,
+    readback: target::Readback,
+    /// Rendered at once, not by a callback of the window's frame.
+    direct: bool,
+    pixels: Option<ColorImage>,
+}
+/// The pixels of one picture as they go into the image, and what part of the source they are.
+struct Picture {
+    size: [usize; 2],
+    rgb: Vec<u8>,
+    crop_px: [usize; 4],
 }
 /// Leave the last second of the image deadline for the capture itself.
 const FIT_WAIT_RESERVE: Duration = Duration::from_secs(1);
@@ -84,8 +111,8 @@ struct VisualState {
     theme: String,
 }
 impl VisualState {
-    fn read(app: &KetchupApp) -> Result<Self, &'static str> {
-        Ok(Self {
+    fn read(app: &KetchupApp) -> Self {
+        Self {
             stamp: app.live_bridge_stamp(),
             camera: app.camera_view_state(),
             distance: app.camera.distance_mm,
@@ -99,8 +126,25 @@ impl VisualState {
                 )),
             evaluating: app.exact.task.is_some(),
             theme: format!("{:?}", app.window.theme),
-        })
+        }
     }
+
+    /// Whether both show the same model and selection, wherever their cameras are.
+    fn same_but_for_the_camera(&self, other: &Self) -> bool {
+        Self {
+            camera: other.camera,
+            distance: other.distance,
+            ..self.clone()
+        } == *other
+    }
+}
+/// Where a scene is painted: its rectangle on a screen of its own.
+#[derive(Clone, Copy)]
+struct Canvas {
+    rect: Rect,
+    screen: Rect,
+    ppp: f32,
+    pass: u64,
 }
 struct Painted {
     state: VisualState,
@@ -141,6 +185,14 @@ fn normalize(shape: &mut Shape, callbacks: &mut usize) {
         }
         _ => {}
     }
+}
+
+fn nothing_drawn(selection: &[u64]) -> &'static str {
+    failure(
+        "invalid_image_framing",
+        "The selected parts have nothing drawn in the view: they are hidden or still being evaluated.",
+        json!({"selection": selection}),
+    )
 }
 
 fn selection_crop(
@@ -192,13 +244,7 @@ fn selection_crop(
             .map(|point| Rect::from_min_max(point, point))
             .reduce(|left, right| left.union(right));
     }
-    let target = target.ok_or_else(|| {
-        failure(
-            "invalid_image_framing",
-            "The selected parts have nothing drawn in the view: they are hidden or still being evaluated.",
-            json!({"selection": selection}),
-        )
-    })?;
+    let target = target.ok_or_else(|| nothing_drawn(selection))?;
     let padding = target.width().max(target.height()).mul_add(0.12, 8.0);
     let crop = target.expand(padding).intersect(viewport.shrink(2.0));
     if crop.width() < 2.0 || crop.height() < 2.0 {
@@ -368,30 +414,78 @@ impl KetchupApp {
             bridge.image.painted = None;
         }
     }
-    /// Deliberately accepts CAD data, NOT a layer/range from the GUI context.
-    /// No menus, chat, viewport readouts, debug plugins or externally supplied
-    /// shapes can paint into this private context or its eventual GPU target.
+    /// Paints what the pending image shows: the scene of the window's view, or scenes of its
+    /// own camera.
     pub(crate) fn record_live_image_scene(
         &mut self,
         ui: &egui::Ui,
         rect: Rect,
-        boxes: &[RenderBox],
-        faces: &[ProjectedFace],
-        edges: &[ProjectedEdge],
-        plan: Option<Arc<crate::InstancedRenderPlan>>,
+        scene: &ProjectedViewportScene,
     ) {
-        let Some((mode, framing, detail)) = self
+        let Some(pending) = self
             .live
             .bridge
             .as_ref()
             .and_then(|bridge| bridge.image.pending.as_ref())
-            .map(|request| (request.mode, request.framing, request.detail.clone()))
         else {
             return;
         };
+        let (mode, framing, detail) = (pending.mode, pending.framing, pending.detail.clone());
+        let (look, max_side_px) = (pending.look.clone(), pending.max_side_px);
+        // An image with its own camera is painted once, when no exact result is on its way.
+        let painted_or_waits =
+            !pending.capture.is_empty() || (self.exact.task.is_some() && pending.may_wait());
         let painted = (|| {
+            let pass = ui.ctx().cumulative_pass_nr();
+            if let Some(look) = look {
+                if painted_or_waits {
+                    return Ok(Vec::new());
+                }
+                let screen = look.canvas(rect, max_side_px);
+                let canvas = Canvas {
+                    rect: screen,
+                    screen,
+                    ppp: 1.0,
+                    pass,
+                };
+                return look
+                    .sides
+                    .iter()
+                    .map(|side| {
+                        let bounds = match framing {
+                            ImageFraming::Viewport if side.keeps_direction() => Vec::new(),
+                            ImageFraming::Viewport => self.active_frame_bounds(),
+                            ImageFraming::Selection => {
+                                let selection = LiveBridge::viewed_selection(self)?;
+                                let bounds = self
+                                    .active_boxes()
+                                    .into_iter()
+                                    .filter(|part| {
+                                        selection.contains(&part.instance_path.root_occurrence().0)
+                                    })
+                                    .map(|part| (part.origin_mm, part.size_mm))
+                                    .collect::<Vec<_>>();
+                                if bounds.is_empty() {
+                                    return Err(nothing_drawn(&selection));
+                                }
+                                bounds
+                            }
+                            ImageFraming::DetailSelection => detail
+                                .as_ref()
+                                .ok_or("invalid_image_framing")?
+                                .world_points
+                                .iter()
+                                .map(|point| (*point, Vec3::new(0.0, 0.0, 0.0)))
+                                .collect(),
+                        };
+                        self.with_look(&look, *side, screen, &bounds, |app| {
+                            let scene = app.project_viewport_scene(screen, false);
+                            app.paint_cad(canvas, &scene)
+                        })
+                    })
+                    .collect();
+            }
             let screen = ui.ctx().screen_rect();
-            let ppp = ui.ctx().pixels_per_point();
             if mode == CaptureMode::VisibleViewport
                 && (!ui.is_visible()
                     || !ui.clip_rect().contains_rect(rect)
@@ -399,79 +493,106 @@ impl KetchupApp {
             {
                 return Err("hidden_viewport");
             }
-            target::dimensions(screen, ppp)?;
-            let cad = egui::Context::default();
-            cad.set_pixels_per_point(ppp);
-            let output = cad.run(
-                egui::RawInput {
-                    screen_rect: Some(screen),
-                    ..Default::default()
-                },
-                |ctx| {
-                    let painter =
-                        egui::Painter::new(ctx.clone(), egui::LayerId::background(), rect);
-                    let palette = self.palette();
-                    let (inner, outer) = if self.view.contains(ViewFlag::WhiteBackground) {
-                        (egui::Color32::WHITE, egui::Color32::WHITE)
-                    } else {
-                        (palette.viewport_inner, palette.viewport_outer)
-                    };
-                    crate::theme::paint_vignette(&painter, rect, inner, outer);
-                    self.paint_projected_shadows(&painter, rect, boxes);
-                    self.paint_scene_base_layers(&painter, rect, plan.clone());
-                    self.paint_projected_faces(&painter, faces);
-                    self.paint_projected_edges(&painter, edges);
-                    self.paint_viewport_fog(&painter, rect);
-                    self.paint_projected_selection(&painter, edges);
-                },
-            );
-            if output.shapes.is_empty() || output.shapes.len() > 100_000 {
-                return Err("response_limit");
-            }
-            let jobs = cad.tessellate(output.shapes.clone(), ppp);
-            let atlas = cad.fonts(|f| f.image());
-            let mut shapes = output.shapes;
-            let mut callbacks = 0;
-            for entry in &mut shapes {
-                normalize(&mut entry.shape, &mut callbacks);
-            }
-            // paint_scene_base_layers adds one callback for the underlays, one for the scene.
-            let painted_callbacks =
-                usize::from(plan.is_some()) + usize::from(!self.render.underlay_frame.is_empty());
-            if callbacks > painted_callbacks {
-                return Err("unsupported_image_renderer");
-            }
-            let state = VisualState::read(self)?;
-            let crop = match framing {
-                ImageFraming::Viewport => rect.shrink(2.0),
-                ImageFraming::Selection => selection_crop(
-                    self,
+            let mut painted = self.paint_cad(
+                Canvas {
                     rect,
-                    &state.selection.clone()?,
-                    state.primary.as_ref(),
-                    faces,
-                    edges,
-                )?,
-                ImageFraming::DetailSelection => {
-                    detail_crop(rect, self, detail.as_ref().ok_or("invalid_image_framing")?)?
+                    screen,
+                    ppp: ui.ctx().pixels_per_point(),
+                    pass,
+                },
+                scene,
+            )?;
+            match framing {
+                ImageFraming::Viewport => {}
+                ImageFraming::Selection => {
+                    painted.crop = selection_crop(
+                        self,
+                        rect,
+                        &painted.state.selection.clone()?,
+                        painted.state.primary.as_ref(),
+                        &scene.faces,
+                        &scene.edges,
+                    )?;
                 }
-            };
-            Ok(Painted {
-                state,
-                rect,
-                crop,
-                screen,
-                ppp,
-                pass: ui.ctx().cumulative_pass_nr(),
-                shapes,
-                callbacks,
-                jobs,
-                atlas,
-            })
+                ImageFraming::DetailSelection => {
+                    painted.crop =
+                        detail_crop(rect, self, detail.as_ref().ok_or("invalid_image_framing")?)?;
+                }
+            }
+            Ok(vec![painted])
         })();
         if let Some(bridge) = self.live.bridge.as_mut() {
             bridge.image.painted = Some(painted);
         }
+    }
+    /// Deliberately accepts CAD data, NOT a layer/range from the GUI context.
+    /// No menus, chat, viewport readouts, debug plugins or externally supplied
+    /// shapes can paint into this private context or its eventual GPU target.
+    fn paint_cad(
+        &self,
+        canvas: Canvas,
+        scene: &ProjectedViewportScene,
+    ) -> Result<Painted, &'static str> {
+        let Canvas {
+            rect,
+            screen,
+            ppp,
+            pass,
+        } = canvas;
+        let plan = &scene.scene_plan;
+        target::dimensions(screen, ppp)?;
+        let cad = egui::Context::default();
+        cad.set_pixels_per_point(ppp);
+        let output = cad.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                let painter = egui::Painter::new(ctx.clone(), egui::LayerId::background(), rect);
+                let palette = self.palette();
+                let (inner, outer) = if self.view.contains(ViewFlag::WhiteBackground) {
+                    (egui::Color32::WHITE, egui::Color32::WHITE)
+                } else {
+                    (palette.viewport_inner, palette.viewport_outer)
+                };
+                crate::theme::paint_vignette(&painter, rect, inner, outer);
+                self.paint_projected_shadows(&painter, rect, &scene.viewport_boxes);
+                self.paint_scene_base_layers(&painter, rect, plan.clone());
+                self.paint_projected_faces(&painter, &scene.faces);
+                self.paint_projected_edges(&painter, &scene.edges);
+                self.paint_viewport_fog(&painter, rect);
+                self.paint_projected_selection(&painter, &scene.edges);
+            },
+        );
+        if output.shapes.is_empty() || output.shapes.len() > 100_000 {
+            return Err("response_limit");
+        }
+        let jobs = cad.tessellate(output.shapes.clone(), ppp);
+        let atlas = cad.fonts(|f| f.image());
+        let mut shapes = output.shapes;
+        let mut callbacks = 0;
+        for entry in &mut shapes {
+            normalize(&mut entry.shape, &mut callbacks);
+        }
+        // paint_scene_base_layers adds one callback for the underlays, one for the scene.
+        let painted_callbacks =
+            usize::from(plan.is_some()) + usize::from(!self.render.underlay_frame.is_empty());
+        if callbacks > painted_callbacks {
+            return Err("unsupported_image_renderer");
+        }
+        Ok(Painted {
+            state: VisualState::read(self),
+            rect,
+            crop: rect.shrink(look::MARGIN),
+            screen,
+            ppp,
+            pass,
+            shapes,
+            callbacks,
+            jobs,
+            atlas,
+        })
     }
     pub(crate) fn finish_live_image_frame(&mut self, ctx: &egui::Context) {
         let Some(mut bridge) = self.live.bridge.take() else {
@@ -498,6 +619,7 @@ impl LiveBridge {
                 max_side_px,
                 framing,
                 detail_target,
+                ..
             } = &image;
             if *image_protocol_version != IMAGE_PROTOCOL_VERSION {
                 return Err("unsupported_image_protocol");
@@ -505,6 +627,7 @@ impl LiveBridge {
             if !(MIN_IMAGE_SIDE_PX..=MAX_IMAGE_SIDE_PX).contains(max_side_px) {
                 return Err("invalid_image_dimensions");
             }
+            let look = Look::of(&image).map_err(look::LookRefusal::code)?;
             Self::guard(app, expected)?;
             Self::available(app, super::ui_busy(ctx))?;
             if self.image.pending.is_some() {
@@ -517,7 +640,7 @@ impl LiveBridge {
             let mut nonce = [0; 32];
             getrandom::fill(&mut nonce)
                 .map_err(|error| failure("image_unavailable", error.to_string(), json!({})))?;
-            let initial = VisualState::read(app)?;
+            let initial = VisualState::read(app);
             let detail = match (*framing, detail_target.as_ref()) {
                 (ImageFraming::Viewport | ImageFraming::Selection, None) => None,
                 (ImageFraming::DetailSelection, Some(target)) => {
@@ -554,11 +677,12 @@ impl LiveBridge {
                 *max_side_px,
                 *framing,
                 detail,
+                look,
                 CaptureNonce(nonce),
             ))
         })();
         match result {
-            Ok((initial, mode, max_side_px, framing, detail, nonce)) => {
+            Ok((initial, mode, max_side_px, framing, detail, look, nonce)) => {
                 self.image.pending = Some(PendingImage {
                     queued,
                     deadline: Instant::now() + Duration::from_secs(5),
@@ -568,7 +692,8 @@ impl LiveBridge {
                     framing,
                     detail,
                     nonce,
-                    capture: None,
+                    look,
+                    capture: Vec::new(),
                     fit_pending_at_request: app.camera.zoom_fit_pending,
                 })
             }
@@ -601,14 +726,16 @@ impl LiveBridge {
             {
                 return Err("hidden_viewport");
             }
-            if request.capture.is_none() && request.fit_pending_at_request {
+            let state = VisualState::read(app);
+            let own_camera = request.look.is_some();
+            if request.capture.is_empty() && (request.fit_pending_at_request || own_camera) {
                 // A Zoom Fit asked for before the model was laid out or evaluated
                 // (typically right after launch) may still be waiting to frame it;
                 // photographing the unframed camera would show an empty grid.
-                let state = VisualState::read(app)?;
                 // Exact results landing mid-capture would also make it stale.
-                let settling = app.camera.zoom_fit_pending || state.evaluating;
-                if settling && Instant::now() + FIT_WAIT_RESERVE < request.deadline {
+                let settling = state.evaluating
+                    || (request.fit_pending_at_request && app.camera.zoom_fit_pending);
+                if settling && request.may_wait() {
                     return Ok(None);
                 }
                 request.initial.camera = state.camera;
@@ -621,37 +748,24 @@ impl LiveBridge {
                     "image_unavailable"
                 },
             )??;
-            if VisualState::read(app)? != painted.state {
+            // The camera of the image is not the window's, so the user may turn that one.
+            let current = |painted: &Painted| {
+                if own_camera {
+                    state.same_but_for_the_camera(&painted.state)
+                } else {
+                    state == painted.state
+                }
+            };
+            if !painted.iter().all(current) {
                 return Err("stale_image");
             }
-            if let Some((capture, readback, direct)) = &request.capture {
-                if !capture.same(&painted) {
-                    return Err("stale_image");
-                }
-                if let Some(pixels) = readback.take()? {
-                    if pixels.nonce != request.nonce
-                        || pixels.pass != capture.pass
-                        || painted.pass <= capture.pass
-                    {
-                        return Err("invalid_image_callback");
-                    }
-                    return thumbnail(
-                        capture,
-                        &pixels.image,
-                        request.mode,
-                        request.max_side_px,
-                        request.framing,
-                        request.detail.as_ref(),
-                        *direct,
-                    )
-                    .map(Some);
-                }
-                // A discarded pass never executes its GPU callback. Do not attach
-                // an old stamp to a later pass; fail closed rather than reuse it.
-            } else {
-                if painted.state.camera != request.initial.camera
-                    || painted.state.selection != request.initial.selection
-                    || painted.state.primary != request.initial.primary
+            if request.capture.is_empty() {
+                let Some(first) = painted.first() else {
+                    return Ok(None);
+                };
+                if (!own_camera && first.state.camera != request.initial.camera)
+                    || first.state.selection != request.initial.selection
+                    || first.state.primary != request.initial.primary
                 {
                     return Err("stale_image");
                 }
@@ -662,25 +776,56 @@ impl LiveBridge {
                     _ => None,
                 };
                 let direct = gpu.is_some();
-                let readback = if let Some((device, queue)) = gpu {
-                    target::submit(
-                        device,
-                        queue,
-                        &painted,
-                        request.nonce.clone(),
-                        request.queued.cancelled.clone(),
-                    )?
-                } else {
-                    target::schedule(
-                        ctx,
-                        &painted,
-                        request.nonce.clone(),
-                        request.queued.cancelled.clone(),
-                    )?
-                };
-                request.capture = Some((painted, readback, direct));
+                for painted in painted {
+                    let (nonce, cancelled) =
+                        (request.nonce.clone(), request.queued.cancelled.clone());
+                    let readback = if let Some((device, queue)) = gpu {
+                        target::submit(device, queue, &painted, nonce, cancelled)?
+                    } else {
+                        target::schedule(ctx, &painted, nonce, cancelled)?
+                    };
+                    request.capture.push(Shot {
+                        painted,
+                        readback,
+                        direct,
+                        pixels: None,
+                    });
+                }
+                return Ok(None);
             }
-            Ok(None)
+            let unchanged = if own_camera {
+                request.capture.iter().all(|shot| current(&shot.painted))
+            } else {
+                let mut shots = request.capture.iter();
+                painted
+                    .iter()
+                    .all(|painted| shots.next().is_some_and(|shot| shot.painted.same(painted)))
+            };
+            if !unchanged {
+                return Err("stale_image");
+            }
+            let pass = ctx.cumulative_pass_nr();
+            for shot in &mut request.capture {
+                if let Some(pixels) = shot.readback.take()? {
+                    if pixels.nonce != request.nonce
+                        || pixels.pass != shot.painted.pass
+                        || pass <= shot.painted.pass
+                    {
+                        return Err("invalid_image_callback");
+                    }
+                    shot.pixels = Some(pixels.image);
+                }
+                // A discarded pass never executes its GPU callback. Do not attach
+                // an old stamp to a later pass; fail closed rather than reuse it.
+            }
+            let mut pictures = Vec::with_capacity(request.capture.len());
+            for shot in &request.capture {
+                let Some(image) = &shot.pixels else {
+                    return Ok(None);
+                };
+                pictures.push(sampled(&shot.painted, image, request.max_side_px)?);
+            }
+            Ok(described(&request, pictures))
         })();
         match result {
             Ok(None) => {
@@ -712,9 +857,9 @@ impl LiveBridge {
 /// Answers a finished image request and revokes its retained callbacks,
 /// including ones from discarded passes.
 fn finish_image_request(app: &KetchupApp, request: PendingImage, mut response: Response) {
-    response.stamp = Some(request.capture.as_ref().map_or_else(
+    response.stamp = Some(request.capture.first().map_or_else(
         || app.live_bridge_stamp(),
-        |(p, _, _)| p.state.stamp.clone(),
+        |shot| shot.painted.state.stamp.clone(),
     ));
     if serde_json::to_vec(&response).map_or(true, |v| v.len() > MAX_IMAGE_FRAME_BYTES) {
         response = Response::error(request.queued.id, "response_limit");
@@ -724,15 +869,12 @@ fn finish_image_request(app: &KetchupApp, request: PendingImage, mut response: R
     }
     drop(request.capture);
 }
-fn thumbnail(
+/// The cropped part of `capture`'s pixels, at most `max_side_px` long.
+fn sampled(
     capture: &Painted,
     image: &ColorImage,
-    mode: CaptureMode,
     max_side_px: u32,
-    framing: ImageFraming,
-    detail: Option<&ResolvedImageDetail>,
-    direct: bool,
-) -> Result<Value, &'static str> {
+) -> Result<Picture, &'static str> {
     let ppp = capture.ppp;
     let expected = target::dimensions(capture.screen, ppp)?.map(|v| v as usize);
     let count = image.size[0]
@@ -768,36 +910,83 @@ fn thumbnail(
             rgb.extend_from_slice(&pixel.to_array()[..3]);
         }
     }
-    let png = png_rgb(w, h, &rgb);
-    let camera = &capture.state.camera;
-    let framing_occurrence_ids = match framing {
-        ImageFraming::Viewport => Vec::new(),
-        ImageFraming::Selection => capture.state.selection.clone()?,
-        ImageFraming::DetailSelection => detail
-            .map(|target| vec![target.request.occurrence_id])
-            .ok_or("invalid_image_framing")?,
+    Ok(Picture {
+        size: [w, h],
+        rgb,
+        crop_px: [x0, y0, sw, sh],
+    })
+}
+
+/// Where the camera of `state` looks from.
+fn view_json(state: &VisualState) -> Value {
+    let camera = &state.camera;
+    json!({"projection":format!("{:?}",camera.projection_mode),"yaw":camera.yaw,"pitch":camera.pitch,
+        "target_z_mm":camera.target_z,"zoom":camera.zoom,"pan":[camera.pan.x,camera.pan.y],"distance_mm":state.distance})
+}
+
+/// The answer to `request`, whose captured shots became `pictures`.
+fn described(request: &PendingImage, pictures: Vec<Picture>) -> Option<Value> {
+    let shot = request.capture.first()?;
+    let (capture, state) = (&shot.painted, &shot.painted.state);
+    let crop_px = pictures.first()?.crop_px;
+    let mut view = view_json(state);
+    let (size, rgb) = match &request.look {
+        None => {
+            let picture = pictures.into_iter().next()?;
+            (picture.size, picture.rgb)
+        }
+        Some(look) => {
+            let sheet = look.sheet(pictures);
+            if let [side] = look.sides.as_slice() {
+                view["name"] = json!(side.name);
+            } else {
+                view = look
+                    .sides
+                    .iter()
+                    .zip(&request.capture)
+                    .zip(&sheet.cells)
+                    .map(|((side, shot), cell)| {
+                        let mut view = view_json(&shot.painted.state);
+                        view["name"] = json!(side.name);
+                        view["px"] = json!(cell);
+                        view
+                    })
+                    .collect();
+            }
+            (sheet.size, sheet.rgb)
+        }
     };
-    let framing_detail = detail.map(|target| {
+    let framing = request.framing;
+    let framing_occurrence_ids: Vec<u64> = match framing {
+        ImageFraming::Viewport => Vec::new(),
+        ImageFraming::Selection => state.selection.iter().flatten().copied().collect(),
+        ImageFraming::DetailSelection => request
+            .detail
+            .iter()
+            .map(|target| target.request.occurrence_id)
+            .collect(),
+    };
+    let framing_detail = request.detail.as_ref().map(|target| {
         json!({"kind":target.kind_name,
             "entity_id":target.request.entity_id,"reference_id":target.reference_id})
     });
-    Ok(
-        json!({"mime_type":"image/png","encoding":"base64","data":base64(&png),"width":w,"height":h,
-        "scope":"cad_viewport","image_protocol_version":IMAGE_PROTOCOL_VERSION,"capture_mode":mode.as_str(),"stamp":capture.state.stamp,"capture_pass":capture.pass,
-        "source_size_px":image.size,"crop_px":[x0,y0,sw,sh],"pixels_per_point":ppp,
-        "sampling":"nearest_center","thumbnail":framing == ImageFraming::Viewport,"requested_max_side_px":max_side_px,
+    let mode = request.mode;
+    Some(
+        json!({"mime_type":"image/png","encoding":"base64","data":base64(&png_rgb(size[0], size[1], &rgb)),"width":size[0],"height":size[1],
+        "scope":"cad_viewport","image_protocol_version":IMAGE_PROTOCOL_VERSION,"capture_mode":mode.as_str(),"stamp":state.stamp,"capture_pass":capture.pass,
+        "source_size_px":shot.pixels.as_ref().map(|image| image.size),"crop_px":crop_px,"pixels_per_point":capture.ppp,
+        "sampling":"nearest_center","thumbnail":framing == ImageFraming::Viewport && request.look.is_none(),"requested_max_side_px":request.max_side_px,
         "framing":{"mode":framing.as_str(),"occurrence_ids":framing_occurrence_ids,"detail":framing_detail},
-        "view":{"projection":format!("{:?}",camera.projection_mode),"yaw":camera.yaw,"pitch":camera.pitch,
-            "target_z_mm":camera.target_z,"zoom":camera.zoom,"pan":[camera.pan.x,camera.pan.y],"distance_mm":capture.state.distance},
-        "selection":capture.state.selection.as_ref().ok(),
-        "render":{"render_correlated":true,"callback_correlated":!direct,
+        "view":view,
+        "selection":state.selection.as_ref().ok(),
+        "render":{"render_correlated":true,"callback_correlated":!shot.direct,
             "viewport_visibility_required":mode == CaptureMode::VisibleViewport,
             "viewport_unoccluded":mode == CaptureMode::VisibleViewport,"geometry_complete":false,
             "source":"isolated_cad_target","gui_overlays_included":false,
-            "completeness":"display_only_not_geometry_validation","exact_contents_stamp":capture.state.exact,
-            "topology_contents_stamp":capture.state.topology,"exact_evaluation_complete":capture.state.exact_complete,
-            "exact_evaluation_pending":capture.state.evaluating,"scene_callbacks":capture.callbacks,
-            "paint_shape_count":capture.shapes.len(),"style":format!("{:?}",camera),"theme":capture.state.theme}}),
+            "completeness":"display_only_not_geometry_validation","exact_contents_stamp":state.exact,
+            "topology_contents_stamp":state.topology,"exact_evaluation_complete":state.exact_complete,
+            "exact_evaluation_pending":state.evaluating,"scene_callbacks":capture.callbacks,
+            "paint_shape_count":capture.shapes.len(),"style":format!("{:?}",state.camera),"theme":state.theme}}),
     )
 }
 // Bounded RGB PNG using stored DEFLATE blocks: lossless and dependency-free.

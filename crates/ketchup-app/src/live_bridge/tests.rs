@@ -2096,7 +2096,7 @@ fn image_protocol_is_versioned_declared_and_required() {
         status["image_protocol"],
         json!({
             "version": IMAGE_PROTOCOL_VERSION,
-            "capabilities": ["capture_mode", "capture_metadata", "render_metadata", "variable_size", "selection_framing", "detail_selection_framing"],
+            "capabilities": ["capture_mode", "capture_metadata", "render_metadata", "variable_size", "selection_framing", "detail_selection_framing", "own_view", "own_style"],
             "capture_modes": ["offscreen", "visible_viewport"],
             "default_capture_mode": "offscreen",
             "framing_modes": ["viewport", "selection", "detail_selection"],
@@ -2134,6 +2134,9 @@ fn image_protocol_is_versioned_declared_and_required() {
                 max_side_px: MIN_IMAGE_SIDE_PX,
                 framing: ImageFraming::Viewport,
                 detail_target: None,
+                view: None,
+                look_from: None,
+                style: None,
             }),
             false,
         ),
@@ -2148,6 +2151,9 @@ fn image_protocol_is_versioned_declared_and_required() {
             max_side_px,
             framing: ImageFraming::Viewport,
             detail_target: None,
+            view: None,
+            look_from: None,
+            style: None,
         };
         bridge.request_image(
             &app,

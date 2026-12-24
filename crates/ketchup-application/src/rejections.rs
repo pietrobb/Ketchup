@@ -381,6 +381,13 @@ pub const HOST_REJECTIONS: &[HostRejection] = &[
         "Select occurrences for selection framing, or pass a detail from a topology query for detail_selection.",
     ),
     entry(
+        "invalid_image_view",
+        Request,
+        "view",
+        "The image cannot look the way it was asked to.",
+        "Pass view or look_from, not both, with capture_mode offscreen.",
+    ),
+    entry(
         "invalid_job_timeout",
         Request,
         "timeout_ms",
