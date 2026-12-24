@@ -70,7 +70,7 @@ OVERSIZED = {}
 # Modules AGENTS.md §6 forbids to grow, with their size: new code goes into new
 # modules, and an entry is lowered whenever its module shrinks (review UI-7).
 FROZEN_MODULES = {
-    "crates/ketchup-app/src/lib.rs": 2164,
+    "crates/ketchup-app/src/lib.rs": 2158,
     "crates/ketchup-model/src/document.rs": 314,
     # They kept growing past 3 000 lines (review 2026-11-07 P3).
     "crates/ketchup-manufacturing/src/fabrication.rs": 4131,
@@ -78,12 +78,12 @@ FROZEN_MODULES = {
     # Past FREEZE_AT_LINES when the check began to require it (review 2026-11-08 TST-253);
     # live_bridge.rs and exact_worker.rs are the ones that review found growing.
     "crates/ketchup-app/src/app/drawing.rs": 3351,
-    "crates/ketchup-app/src/app/structure.rs": 3389,
-    "crates/ketchup-app/src/app/transform.rs": 3803,
-    "crates/ketchup-app/src/app/viewport.rs": 4342,
+    "crates/ketchup-app/src/app/structure.rs": 3096,
+    "crates/ketchup-app/src/app/transform.rs": 3639,
+    "crates/ketchup-app/src/app/viewport.rs": 4314,
     "crates/ketchup-app/src/assembly_ui.rs": 3174,
     "crates/ketchup-app/src/feature_history_ui.rs": 3257,
-    "crates/ketchup-app/src/live_bridge.rs": 3325,
+    "crates/ketchup-app/src/live_bridge.rs": 3113,
     "crates/ketchup-application/src/planner.rs": 4194,
     "crates/ketchup-application/src/validation.rs": 4044,
     "crates/ketchup-assistant/src/sidecar.rs": 3879,
@@ -511,7 +511,7 @@ CASTS_AND_ALLOWS = {
     # %APPDATA% names them), so 19 -> 20. `#[cfg_attr(…, allow(…))]` counted too (review
     # 2026-11-21 ac P3): ten on items used on some platforms only, so 20 -> 30.
     "ketchup-app allows": 30,
-    "ketchup-app casts": 189,
+    "ketchup-app casts": 187,
     # One `#[expect(` on the CAM review's export (review 2026-11-20 ac P3), so 9 -> 10.
     "ketchup-application allows": 10,
     "ketchup-application casts": 24,

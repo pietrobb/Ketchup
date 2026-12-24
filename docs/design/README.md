@@ -134,7 +134,7 @@ Left → right: `Tool: push` (in `--text`), `1 selected`, spacer, `snap on|off` 
 - Perspective FOV 0.82 rad. Near plane 30 mm; polygons are clipped in view space before projection.
 
 ### Select
-Click a face → select its occurrence; Shift+click adds. Empty click clears. Digest names the definition **and how many occurrences share it** — this shared-definition awareness is the core teaching moment of the UI.
+Click → select the object under the pointer: the outermost group of the open level, else the component, else the part with its face. Shift+click adds or removes the whole object. Double-click opens one level, Esc leaves it. Empty click clears. Digest names the definition **and how many occurrences share it** — this shared-definition awareness is the core teaching moment of the UI.
 
 ### Rectangle
 Click corner 1 → live preview with live `W,D` mirrored into the value box → click corner 2 commits. Drawing plane = the hovered top face's plane if the first click is on one, otherwise Z=0. Typing `3000;2000` + Enter at any time creates the exact rectangle from corner 1, keeping the direction signs of the current drag. A rectangle creates a **new definition with h = 0** plus one occurrence positioned at the profile's min corner.
