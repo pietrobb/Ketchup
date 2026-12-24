@@ -53,6 +53,33 @@ fn without_tools_nothing_is_wrong_and_the_part_is_unverified() {
     assert_eq!((found.len(), open.len()), (0, 1));
 }
 
+/// Review run 1712: a recess made by subtract() got no warning and its part was
+/// not listed either, so the tools counted as checked.
+#[test]
+fn a_part_shaped_by_an_unjudged_operation_is_unverified() {
+    let recess = "subtract(p,box('t',(60,40,10),at=(1050,30,9),tool=True),name='seat')\n";
+    let hole = "hole(p,'z+',at=(20,20),diameter=5,depth=10)\n";
+    for source in [
+        format!("{SHOP}{PLATE}{recess}"),
+        format!("{SHOP}{PLATE}{recess}{hole}"),
+        format!("{SHOP}{PLATE}{hole}{recess}"),
+        format!("{PLATE}{recess}"),
+        format!("{SHOP}{PLATE}shell(p,thickness=3,open=['z+'])\n"),
+        format!("{SHOP}{PLATE}push_pull(p,face='z+',distance=4,name='raise')\n"),
+    ] {
+        assert_eq!(
+            report(&source),
+            (vec![], vec!["plate".to_owned()]),
+            "{source}"
+        );
+    }
+    // The same recess as a pocket is judged; a plain board has nothing to check.
+    let pocket = format!("{SHOP}{PLATE}pocket(p,'z+',rect=(50,30,110,70),depth=9,id='seat')\n");
+    says(&only(&pocket), "inner_corner_too_tight", &["seat"]);
+    assert_eq!(report(&pocket).1, Vec::<String>::new());
+    assert_eq!(report(&format!("{SHOP}{PLATE}")).1, Vec::<String>::new());
+}
+
 #[test]
 fn a_hole_needs_its_drill_or_a_cutter_no_wider_that_reaches() {
     let hole = |diameter: f64, depth: f64| {

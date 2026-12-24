@@ -3789,7 +3789,9 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #     inner_corner_too_tight: the narrowest cutter that reaches the floor leaves a larger
 #       radius than the inner corner has; corner_radius= accepts one up to that size.
 #     wall_too_thin: less than min_wall is left beside or under machining (only with min_wall).
-#   Not checked: the part's own outline, subtracted bodies and the radius of free curves.
+#   Not checked: the part's own outline and the radius of free curves. A part changed by
+#     subtract(), intersect(), union(), shell() or push_pull() stays not_verified: make its
+#     recesses with hole(), pocket() or cut() to have them checked.
 #   Example:
 #     workshop(drills = [(5, 60), (8, 80), (35, 15)], cutters = [(8, 25), (12, 45)],
 #              corner_radius = 4, min_wall = 3)

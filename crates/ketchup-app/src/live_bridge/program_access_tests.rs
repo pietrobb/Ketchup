@@ -947,13 +947,20 @@ fn the_cutting_section_lists_every_piece_on_its_bar_and_what_fits_no_stock() {
 fn the_machining_section_says_whether_the_tools_were_checked() {
     let part = "p = box('plate', (200, 100, 18))\n\
         hole(p, 'z+', at = (50, 50), diameter = 7, depth = 10, id = 'bore')\n";
-    for (tools, state) in [
-        ("", "not_verified"),
-        ("workshop(drills = [(8, 60)])\n", "checked"),
+    let recess = "subtract(p, box('t', (60, 40, 10), at = (90, 30, 9), tool = True))\n";
+    let shop = "workshop(drills = [(8, 60)])\n";
+    for (tools, recess, state) in [
+        ("", "", "not_verified"),
+        (shop, "", "checked"),
+        (shop, recess, "not_verified"),
     ] {
         let (mut app, mut bridge) = setup();
         bridge
-            .execute(&mut app, apply_source(&format!("{tools}{part}")), false)
+            .execute(
+                &mut app,
+                apply_source(&format!("{tools}{part}{recess}")),
+                false,
+            )
             .unwrap();
         let expected = app.live_bridge_stamp();
         let page = bridge
@@ -976,7 +983,7 @@ fn the_machining_section_says_whether_the_tools_were_checked() {
         let missing: Vec<_> = (issues.iter())
             .filter(|issue| issue["kind"] == "drill_missing")
             .collect();
-        assert_eq!(missing.is_empty(), open, "{issues:?}");
+        assert_eq!(missing.is_empty(), tools.is_empty(), "{issues:?}");
     }
 }
 

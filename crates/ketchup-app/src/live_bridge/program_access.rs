@@ -774,11 +774,12 @@ fn report_page(
     if let ReportSection::Machining = section {
         let open = &report.bom.tools_unverified;
         extra["tools"] = if open.is_empty() {
-            json!({"state": "checked"})
+            json!({"state": "checked",
+                "not_covered": "A part's own outline and the radius of free curves."})
         } else {
             json!({"state": "not_verified", "part_count": open.len(),
                 "parts": open.iter().take(8).collect::<Vec<_>>(),
-                "missing": "Declare the tools these parts are made with: workshop(drills=[(diameter, reach)], cutters=[(diameter, reach)]). A shelled, pushed or boolean part stays unverified."})
+                "missing": "Declare the tools these parts are made with: workshop(drills=[(diameter, reach)], cutters=[(diameter, reach)]). A part changed by subtract(), intersect(), union(), shell() or push_pull() stays unverified: make its recesses with hole(), pocket() or cut()."})
         };
     }
     page(section, &report_rows(report, section), offset, limit, extra)

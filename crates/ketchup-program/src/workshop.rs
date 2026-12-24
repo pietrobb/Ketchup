@@ -4,8 +4,9 @@
 //! as wrong, and the machining section says the tools were not checked.
 //!
 //! A hole is made by a drill of its diameter or milled by a cutter no wider
-//! than it. A cutter leaves its radius in every inner corner. The outline of a
-//! part, subtracted bodies and free curves are not checked.
+//! than it. A cutter leaves its radius in every inner corner. A part changed by
+//! a boolean, a shell or a pushed face is listed as unverified; the outline of
+//! a part and the radius of free curves are not checked.
 
 use crate::eval::number_text;
 use crate::material::leaves;
@@ -113,16 +114,33 @@ fn machined(part: &Part) -> bool {
     })
 }
 
-/// The made parts with holes, pockets or cuts whose tools were not all
-/// checked: no workshop is declared for them, it lists no such tools, or the
-/// part's material around the machining is not known here.
+/// Whether `part` was given a shape by an operation the tools are not checked
+/// against, so that a recess in it can go unseen.
+fn unjudged(part: &Part) -> bool {
+    part.operations.iter().any(|operation| {
+        matches!(
+            operation,
+            ProgramOperation::Boolean(_)
+                | ProgramOperation::Shell(_)
+                | ProgramOperation::FaceOffset(_)
+        )
+    })
+}
+
+/// The made parts whose machining was not all checked: it was made by an
+/// operation not judged here, no workshop is declared for the part or lists no
+/// such tools, or the material around the machining is not known.
 #[must_use]
 pub fn unverified_parts(model: &ProgramModel) -> Vec<String> {
     model
         .parts
         .iter()
-        .filter(|part| part.made() && model.in_production(part) && machined(part))
+        .filter(|part| part.made() && model.in_production(part))
+        .filter(|part| machined(part) || unjudged(part))
         .filter(|part| {
+            if unjudged(part) {
+                return true;
+            }
             let Some(shop) = shop_of(model, part) else {
                 return true;
             };
