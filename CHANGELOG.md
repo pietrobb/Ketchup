@@ -21,6 +21,10 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - In the Front, Back, Left and Right views shapes, **Move** and three-click **Rotate** work in the plane of the view. Drawing and Rotate did nothing there, and Move took the part hundreds of millimetres into the depth. When a pinned plane is seen from its edge, Ketchup says so.
 - An upright shape begun beside every part stands on the ground point clicked. It used to appear at the axis, partly below the ground.
 - **Dimension** on the model places its line where the third click goes in a side view: above a width or beside a height. Elevations on drawing sheets draw such a dimension and plans leave it out. A document with one is refused by Ketchup 0.6.7 and older as newer; other documents open there as before.
+- With an axis locked by an arrow key, **Line**, **Move** and **Measure** stop level with a marked corner beside the axis, so a post can be drawn as tall as another one. A dashed line shows where the corner falls on the axis. The corner used to be ignored or to give an unrelated length.
+- **Rotate** turns exactly to a marked point; beside one it keeps to its steps of 15°. **Hole** drills at the marked end of a drawn line or centre of a circle, not beside it.
+- **Measure** takes the face pointed at instead of the ground behind it. With an axis locked, a face square to the axis gives its height.
+- In a document with a drawing, **Dimension** measures a part when its first point is on a part, and the drawing otherwise. It used to measure the part flat on the drawing, 344 instead of 300. It also marks the corner it takes.
 - Holding Shift in **Move** keeps the move on one axis also when the pointer snaps to a point.
 - The **Rectangle** hint shows a size the value box takes, `3000;2000`.
 - The web Ketchup Viewer distribution ZIP contains the static site, a sample kitchen, and instructions for hosting, sharing links, and embedding a model. It is not among the desktop downloads for 0.6.5.

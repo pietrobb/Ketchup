@@ -23,21 +23,29 @@ fn world(point: Vec3) -> [f64; 3] {
 }
 
 impl KetchupApp {
-    /// Whether the Dimension or Aligned dimension tool dimensions the model, not a drawing:
-    /// the document has parts and no drawing to draw into.
-    pub(crate) fn dimensions_the_model(&self) -> bool {
+    /// Whether the Dimension or Aligned dimension tool has parts to dimension.
+    pub(crate) fn has_a_model_to_dimension(&self) -> bool {
         matches!(
             self.active_tool,
             ActiveTool::UnderlayDimension | ActiveTool::UnderlayAlignedDimension
-        ) && self.underlay_draw_target().is_none()
-            && !self.has_drawing_to_draw_into()
-            && self.document.current().occurrences().next().is_some()
+        ) && self.document.current().occurrences().next().is_some()
+    }
+
+    /// Whether the Dimension or Aligned dimension tool dimensions the model, not a drawing:
+    /// what the first point was clicked on decides, or before it what is pointed at
+    /// (R1223og-SN-5).
+    pub(crate) fn dimensions_the_model(&self) -> bool {
+        self.has_a_model_to_dimension()
+            && if self.gesture.underlay_dimension.is_empty() {
+                self.points_at_a_part()
+            } else {
+                self.gesture.dimensions_model
+            }
     }
 
     /// The point of a part under `pointer` that a click of the Dimension tool on the model
-    /// measures to, snapped to its corners and edges; none for the third click, which only
-    /// places the dimension line. Of corners that lie one behind another on screen, as the
-    /// top and bottom corner of a part seen from above, the one in view.
+    /// measures to: the marked one, or with no edge near that of the face there; none for
+    /// the third click, which only places the dimension line.
     pub(crate) fn model_dimension_point_at_screen(
         &self,
         pointer: Pos2,
@@ -46,13 +54,23 @@ impl KetchupApp {
         if !self.dimensions_the_model() || self.gesture.underlay_dimension.len() >= 2 {
             return None;
         }
+        self.model_dimension_snap(pointer, rect)
+            .map(|snap| snap.position_mm)
+            .or_else(|| {
+                self.pick_result_at_screen(pointer, rect, 0.0)
+                    .map(|pick| pick.primary.position_mm)
+            })
+    }
+
+    /// The corner or edge of a part near `pointer` the Dimension tool measures to and marks.
+    /// Of corners that lie one behind another on screen, as the top and bottom corner of a
+    /// part seen from above, the one in view.
+    pub(crate) fn model_dimension_snap(&self, pointer: Pos2, rect: Rect) -> Option<SnapResult> {
+        if !self.dimensions_the_model() || self.gesture.underlay_dimension.len() >= 2 {
+            return None;
+        }
         let snaps = self.scene_snaps_near(pointer, rect, SNAP_PIXELS);
-        let Some(rank) = snaps.iter().map(|(_, snap)| snap.score().kind_rank).min() else {
-            // With no visible edge, measure the face under the cursor, not the ground plane.
-            return self
-                .pick_result_at_screen(pointer, rect, 0.0)
-                .map(|pick| pick.primary.position_mm);
-        };
+        let rank = snaps.iter().map(|(_, snap)| snap.score().kind_rank).min()?;
         let snaps = snaps
             .into_iter()
             .filter(|(_, snap)| snap.score().kind_rank == rank)
@@ -69,8 +87,11 @@ impl KetchupApp {
         snaps
             .into_iter()
             .filter(|(distance, _)| *distance <= nearest + STACKED_PIXELS)
-            .map(|(_, snap)| snap.position_mm)
-            .min_by(|a, b| point_depth(*a, forward).total_cmp(&point_depth(*b, forward)))
+            .map(|(_, snap)| snap)
+            .min_by(|a, b| {
+                let depth = |snap: &SnapResult| point_depth(snap.position_mm, forward);
+                depth(a).total_cmp(&depth(b))
+            })
     }
 
     /// The way the line of a dimension from `from` to `to` is set off where the ground is
@@ -96,11 +117,14 @@ impl KetchupApp {
         let [first, second] = self.gesture.underlay_dimension.get(..2)? else {
             return None;
         };
-        if !self.dimensions_the_model() || self.plane_facing_view().is_none() {
+        if !self.dimensions_the_model() {
             return None;
         }
         if let Some(snap) = self.scene_snap_at_screen(pointer, rect, 8.0, None) {
             return Some(snap.position_mm);
+        }
+        if self.plane_facing_view().is_none() {
+            return self.screen_to_plane(pointer, rect, first.z);
         }
         let (from, to) = (world(*first), world(*second));
         let layout = DimensionLayout::new(from, to, 0.0, self.dimension_set_off(from, to));

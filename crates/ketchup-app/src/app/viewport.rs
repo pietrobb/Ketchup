@@ -1199,7 +1199,7 @@ impl KetchupApp {
             let travel = axis_travel_along(&ray, start, axis)?;
             return self
                 .scene_snap_at_screen(pointer, rect, 8.0, None)
-                .map(|snap| snap.position_mm)
+                .map(|snap| Self::on_locked_axis((start, axis), snap.position_mm))
                 .or(Some(start + axis_direction(axis) * travel));
         }
         self.drawing_input_point(pointer, rect)
@@ -1794,14 +1794,10 @@ impl KetchupApp {
                 if !self.rotate_preview_is_current(&anchor) {
                     self.commit_rotate_drag(&anchor);
                 } else if anchor.reference_mm.is_none() {
+                    let (centre, axis) = (anchor.centre_mm, anchor.axis);
                     anchor.reference_mm = self
-                        .screen_to_rotation_plane(
-                            pointer,
-                            response.rect,
-                            anchor.centre_mm,
-                            anchor.axis,
-                        )
-                        .map(|point| point - anchor.centre_mm)
+                        .rotation_arm_at_screen(pointer, response.rect, centre, axis)
+                        .map(|(arm, _)| arm)
                         .filter(|arm| length(*arm) >= ROTATION_MIN_ARM_MM);
                     self.set_rotate_session(ToolSessionPhase::Gesture, anchor);
                 } else {
@@ -3340,6 +3336,7 @@ impl KetchupApp {
         }
 
         self.paint_plane_mark(painter, response.hover_pos(), response.rect);
+        self.paint_axis_guide(painter, response.rect);
         self.paint_origin_snap(painter, response.hover_pos(), response.rect);
         self.paint_rotation_guide(painter, response.rect);
         self.paint_scale_grips(painter, response.rect, response.hover_pos());
@@ -3912,6 +3909,7 @@ impl KetchupApp {
         });
         self.hover.pick = pick;
         self.refresh_hover_choice();
+        self.hover.snap = self.snap_for_tool(rect);
         let moved = pointer_moved || on_before != self.hovered_references();
         self.update_underlay_preselection(pointer, rect, moved);
     }

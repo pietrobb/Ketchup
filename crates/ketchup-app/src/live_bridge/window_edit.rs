@@ -8,12 +8,17 @@ use super::plugin_menu::rejection_text;
 use super::window_request::{Polled, WindowRequest};
 use super::*;
 use crate::app::hole::HoleSpec;
-use ketchup_interaction::Ray;
+use ketchup_interaction::{Ray, Vec3};
 
 /// How an edit confirmed while an earlier one ran is picked again on the
 /// document that one left, whose faces belong to the earlier edit.
 pub(crate) enum Repick {
-    Hole { ray: Ray, spec: HoleSpec },
+    Hole {
+        ray: Ray,
+        /// The point its mark showed.
+        at: Option<Vec3>,
+        spec: HoleSpec,
+    },
 }
 
 /// The edit a confirmed preview hands to the bridge.
@@ -116,9 +121,9 @@ impl KetchupApp {
             edits.running_from = current.mutation_epoch;
             if follows
                 && current.mutation_epoch != expected.mutation_epoch
-                && let Some(Repick::Hole { ray, spec }) = repick
+                && let Some(Repick::Hole { ray, at, spec }) = repick
             {
-                let Some(operation) = self.hole_on_ray(ray, &spec) else {
+                let Some(operation) = self.hole_on_ray(ray, at, &spec) else {
                     self.digest = self.catalog.text("digest-hole-face-required");
                     self.finish_window_edit_turn();
                     return;

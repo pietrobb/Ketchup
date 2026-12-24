@@ -1,0 +1,245 @@
+//! What the mark shows is what the tool takes: a point beside a locked axis counts by how far
+//! along it lies (R1223og-SN-6, MV-4), a turn goes exactly to a marked point (MV-6), a hole
+//! to the end of a drawn line (PP-10), Measure to the face pointed at (SN-1).
+use crate::harness;
+use crate::solids_by_hand::{at, bounds_of, boxed_with, click, idle, placed_solids, point_at, v};
+
+use eframe::egui::{Key, Vec2};
+use harness::{BoxPart, Shell, replace_scene_with_boxes};
+use ketchup_app::{AppCommand, dialogs::ScriptedFileDialogs};
+use ketchup_interaction::{SnapKind, Vec3};
+use ketchup_model::document::{FeatureKind, OccurrenceId};
+
+/// A 100 x 60 x 40 box at the origin and 80 x 60 ones of the heights at the places given.
+fn scene(others: &[([f64; 3], f64)]) -> (Shell, OccurrenceId) {
+    let mut shell = boxed_with(ScriptedFileDialogs::new());
+    let mut parts = vec![BoxPart {
+        name: "A",
+        size_mm: [100.0, 60.0, 40.0],
+        origin_mm: [0.0; 3],
+    }];
+    parts.extend(others.iter().map(|(origin_mm, height)| BoxPart {
+        name: "B",
+        size_mm: [80.0, 60.0, *height],
+        origin_mm: *origin_mm,
+    }));
+    replace_scene_with_boxes(shell.app_mut(), &parts);
+    idle(&mut shell);
+    shell.key(Key::Z, harness::shift());
+    shell.settle();
+    let snapshot = shell.app().document_snapshot();
+    let first = snapshot.occurrences().next().unwrap().id();
+    (shell, first)
+}
+
+#[track_caller]
+fn assert_near(actual: Vec3, expected: Vec3, what: &str) {
+    let away = (actual - expected).length();
+    assert!(away < 1e-6, "{what}: {actual:?} instead of {expected:?}");
+}
+
+/// Points at `corner` from a few pixels away, so only the mark puts the point on it.
+fn aim_near(shell: &mut Shell, corner: Vec3) {
+    let near = at(shell, corner) + Vec2::new(3.0, -2.0);
+    shell.move_pointer(near);
+    shell.settle();
+    let marked = shell.app().hovered_snap_position();
+    assert_near(marked.expect("a mark"), corner, "marked");
+    assert_eq!(shell.app().hovered_snap_kind(), Some(SnapKind::Endpoint));
+}
+
+fn click_near(shell: &mut Shell, corner: Vec3) {
+    aim_near(shell, corner);
+    let near = at(shell, corner) + Vec2::new(3.0, -2.0);
+    shell.click_at(near);
+    idle(shell);
+}
+
+/// Both ends of the one line drawn.
+fn line_ends(shell: &Shell) -> [Vec3; 2] {
+    let snapshot = shell.app().document_snapshot();
+    snapshot
+        .occurrences()
+        .find_map(|occurrence| {
+            let [feature] = snapshot
+                .definition(occurrence.definition_id())?
+                .feature_ids()
+            else {
+                return None;
+            };
+            let FeatureKind::Profile { segments, .. } = snapshot.feature(*feature)?.kind() else {
+                return None;
+            };
+            let world = snapshot.world_transform_for_occurrence(occurrence.id())?;
+            let segment = segments.first()?;
+            Some(
+                [segment.start_mm(), segment.end_mm()]
+                    .map(|[x, y]| Vec3::from(world.transform_point([x, y, 0.0]))),
+            )
+        })
+        .expect("a line")
+}
+
+#[test]
+fn a_line_locked_to_an_axis_goes_as_far_as_the_marked_corner_beside_it() {
+    let corner = v(200.0, 50.0, 70.0);
+    for (key, end) in [
+        (Key::ArrowRight, v(200.0, 0.0, 40.0)),
+        (Key::ArrowLeft, v(0.0, 50.0, 40.0)),
+        (Key::ArrowUp, v(0.0, 0.0, 70.0)),
+    ] {
+        let (mut shell, _) = scene(&[([200.0, 50.0, 0.0], 70.0)]);
+        shell.press_key(Key::L);
+        click(&mut shell, v(0.0, 0.0, 40.0));
+        shell.press_key(key);
+        click_near(&mut shell, corner);
+        let [from, to] = line_ends(&shell);
+        assert_near(from, v(0.0, 0.0, 40.0), "start");
+        assert_near(to, end, "end");
+    }
+}
+
+#[test]
+fn a_part_moved_along_a_locked_axis_stops_level_with_the_marked_corner() {
+    let corner = v(200.0, 50.0, 70.0);
+    for (key, way) in [
+        (Key::ArrowRight, v(200.0, 0.0, 0.0)),
+        (Key::ArrowLeft, v(0.0, 50.0, 0.0)),
+        (Key::ArrowUp, v(0.0, 0.0, 30.0)),
+    ] {
+        let (mut shell, id) = scene(&[([200.0, 50.0, 0.0], 70.0)]);
+        shell.press_key(Key::M);
+        click(&mut shell, v(0.0, 0.0, 40.0));
+        shell.press_key(key);
+        // On the way there, the part goes with the pointer.
+        point_at(&mut shell, v(60.0, -40.0, 0.0));
+        click_near(&mut shell, corner);
+        let (origin, _) = shell.app().occurrence_box_geometry(id.0).unwrap();
+        assert_near(origin, way, &format!("{key:?}"));
+    }
+}
+
+/// A corner level with the start says nothing about how far to go, so the line follows the
+/// pointer there instead of shrinking to nothing.
+#[test]
+fn a_corner_level_with_the_start_does_not_hold_a_locked_line() {
+    let (mut shell, _) = scene(&[([200.0, 50.0, 0.0], 40.0)]);
+    shell.press_key(Key::L);
+    click(&mut shell, v(0.0, 0.0, 40.0));
+    shell.press_key(Key::ArrowUp);
+    point_at(&mut shell, v(200.0, 50.0, 40.0));
+    assert_ne!(shell.app().hovered_snap_kind(), Some(SnapKind::Endpoint));
+}
+
+#[test]
+fn a_part_is_turned_exactly_to_the_marked_corner() {
+    let target = v(180.0, 110.0, 40.0);
+    let (mut shell, id) = scene(&[([180.0, 110.0, 0.0], 40.0)]);
+    assert!(shell.app_mut().headless_select_occurrence(id));
+    shell.press_key(Key::Q);
+    click(&mut shell, v(0.0, 0.0, 40.0));
+    click_near(&mut shell, v(100.0, 0.0, 40.0));
+    click_near(&mut shell, target);
+    let snapshot = shell.app().document_snapshot();
+    let world = snapshot.world_transform_for_occurrence(id).unwrap();
+    let [from, to] = [[0.0; 3], [1.0, 0.0, 0.0]].map(|p| Vec3::from(world.transform_point(p)));
+    let way = target - v(0.0, 0.0, 40.0);
+    assert_near(
+        to - from,
+        way * (1.0 / way.length()),
+        "turned to the corner",
+    );
+}
+
+/// Beside every mark a turn still keeps to its steps, over an edge too.
+#[test]
+fn a_turn_beside_a_marked_point_keeps_to_whole_steps() {
+    let (mut shell, id) = scene(&[([180.0, 110.0, 0.0], 40.0)]);
+    assert!(shell.app_mut().headless_select_occurrence(id));
+    shell.press_key(Key::Q);
+    click(&mut shell, v(0.0, 0.0, 40.0));
+    click_near(&mut shell, v(100.0, 0.0, 40.0));
+    // On the near edge of the other box, a third along it: 26.9 degrees.
+    let on_edge = v(207.0, 110.0, 40.0);
+    point_at(&mut shell, on_edge);
+    assert_eq!(shell.app().hovered_snap_kind(), None);
+    click(&mut shell, on_edge);
+    idle(&mut shell);
+    let snapshot = shell.app().document_snapshot();
+    let world = snapshot.world_transform_for_occurrence(id).unwrap();
+    let [from, to] = [[0.0; 3], [1.0, 0.0, 0.0]].map(|p| Vec3::from(world.transform_point(p)));
+    let angle = (to - from).y.atan2((to - from).x).to_degrees();
+    assert!((angle - 30.0).abs() < 1e-6, "{angle}");
+}
+
+#[test]
+fn a_hole_is_drilled_at_the_marked_end_of_a_line_on_the_face() {
+    let mut shell = boxed_with(ScriptedFileDialogs::new());
+    shell.press_key(Key::L);
+    click(&mut shell, v(20.0, 15.0, 20.0));
+    click(&mut shell, v(57.0, 33.0, 20.0));
+    shell.press_key(Key::Escape);
+    let [_, end] = line_ends(&shell);
+    shell.click_menu_command("menu-model", AppCommand::Hole);
+    shell.close_menu("menu-model");
+    click_near(&mut shell, end);
+    let drilled = shell.wait_until(|shell| {
+        shell.settle();
+        placed_solids(&shell.app().document_snapshot())
+            .is_ok_and(|solids| solids.iter().any(|solid| solid.volume_mm3 < 119_900.0))
+    });
+    assert!(drilled, "{}", shell.app().action_digest());
+    let solids = placed_solids(&shell.app().document_snapshot()).unwrap();
+    let rim = solids[0]
+        .points
+        .iter()
+        .filter(|[x, y, z]| {
+            (z - 20.0).abs() < 1e-6 && (1.0..99.0).contains(x) && (1.0..59.0).contains(y)
+        })
+        .copied()
+        .collect::<Vec<_>>();
+    let [low, high] = bounds_of(&rim).expect("the rim of the hole");
+    let middle = [0, 1].map(|axis| (low[axis] + high[axis]) / 2.0);
+    // The rim is drawn by chords.
+    assert!(
+        (middle[0] - end.x).abs() < 0.05 && (middle[1] - end.y).abs() < 0.05,
+        "{middle:?} instead of {end:?}"
+    );
+}
+
+/// The corner of the part itself takes no hole: half of it would be outside.
+#[test]
+fn a_hole_beside_the_corner_of_the_part_is_drilled_where_it_is_pointed_at() {
+    let mut shell = boxed_with(ScriptedFileDialogs::new());
+    shell.click_menu_command("menu-model", AppCommand::Hole);
+    shell.close_menu("menu-model");
+    let corner = at(&shell, v(0.0, 0.0, 20.0));
+    let inside = at(&shell, v(50.0, 30.0, 20.0));
+    shell.move_pointer(corner + (inside - corner).normalized() * 6.0);
+    shell.settle();
+    assert_eq!(shell.app().hovered_snap_kind(), None);
+}
+
+#[test]
+fn measure_takes_the_face_pointed_at_not_the_ground_behind_it() {
+    let (mut shell, _) = scene(&[]);
+    shell.press_key(Key::T);
+    click(&mut shell, v(100.0, 0.0, 0.0));
+    click(&mut shell, v(40.0, 25.0, 40.0));
+    let (from, to) = shell.app().measured_points().unwrap();
+    assert_near(from, v(100.0, 0.0, 0.0), "from the corner");
+    assert!((to.z - 40.0).abs() < 1e-6, "{to:?}");
+    assert!((to - v(40.0, 25.0, 40.0)).length() < 0.5, "{to:?}");
+}
+
+/// With the blue axis locked, the top of a part says its height and its side does not.
+#[test]
+fn measure_along_a_locked_axis_takes_a_face_square_to_it() {
+    let (mut shell, _) = scene(&[([200.0, 50.0, 0.0], 70.0)]);
+    shell.press_key(Key::T);
+    click(&mut shell, v(100.0, 0.0, 0.0));
+    shell.press_key(Key::ArrowUp);
+    click(&mut shell, v(240.0, 80.0, 70.0));
+    let distance = shell.app().measured_distance_mm().unwrap();
+    assert!((distance - 70.0).abs() < 1e-6, "{distance}");
+}

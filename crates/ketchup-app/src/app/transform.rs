@@ -2330,14 +2330,9 @@ impl KetchupApp {
     /// The first sample after a pin only establishes where the gesture sits on
     /// that axis, so pinning mid-drag never makes the body jump.
     pub(crate) fn track_move(&self, drag: &mut MoveDrag, pointer: Pos2, rect: Rect, axial: bool) {
+        let target = self.move_target(drag);
         let Some(axis) = drag.axis else {
-            if let Some(snap) = self.hover.snap.as_ref().filter(|snap| {
-                // An underlay's lines share one path; those of what moves are not
-                // offered as snaps at all (UI-63).
-                snap.kind != SnapKind::Face
-                    && (matches!(snap.reference.element, ElementId::Underlay { .. })
-                        || snap.reference.instance_path != drag.selection.instance_path)
-            }) {
+            if let Some(snap) = target {
                 drag.delta_mm = snap.position_mm - drag.pointer_start_world;
             } else if let Some((world, axes, frame)) = underlay_of(&drag.selection)
                 .and_then(|id| {
@@ -2379,13 +2374,13 @@ impl KetchupApp {
         let Some(travel) = axis_travel_along(&ray, drag.pointer_start_world, axis) else {
             return;
         };
-        let Some(reference) = drag.axis_reference else {
-            drag.axis_reference = Some(travel);
-            drag.delta_mm = Vec3::ZERO;
-            return;
-        };
-        let distance = travel - reference;
-        drag.delta_mm = axis_direction(axis) * distance;
+        let reference = *drag.axis_reference.get_or_insert(travel);
+        let way = axis_direction(axis);
+        // A marked point says how far along the axis the grabbed one goes.
+        drag.delta_mm = way
+            * target.map_or(travel - reference, |snap| {
+                dot(snap.position_mm - drag.pointer_start_world, way)
+            });
     }
 
     pub(crate) fn apply_transform_input_event(
@@ -2877,16 +2872,19 @@ impl KetchupApp {
         rect: Rect,
         free: bool,
     ) {
-        let Some(world) = self.screen_to_rotation_plane(pointer, rect, drag.centre_mm, drag.axis)
-        else {
-            return;
-        };
-        let arm = world - drag.centre_mm;
-        let Some(reference_mm) = drag.reference_mm else {
+        let (Some(reference_mm), Some((arm, marked))) = (
+            drag.reference_mm,
+            self.rotation_arm_at_screen(pointer, rect, drag.centre_mm, drag.axis),
+        ) else {
             return;
         };
         if let Some(angle) = rotation_angle_degrees(reference_mm, arm, drag.axis) {
-            drag.angle_degrees = snapped_rotation_degrees(angle, free);
+            // Turned to a marked point the angle is that point's own, not the nearest step.
+            drag.angle_degrees = if marked {
+                angle
+            } else {
+                snapped_rotation_degrees(angle, free)
+            };
         }
     }
 

@@ -48,10 +48,11 @@ impl KetchupApp {
         self.gesture.measure.axis_lock
     }
 
-    /// The point a click at `pointer` measures to: a snap, else the point on
-    /// the plane at `plane_z` or a surface. With an axis locked while the
-    /// Measure tool waits for its second point, that point is moved onto the
-    /// axis through the first one; without a snap the pointer slides along it.
+    /// The point a click at `pointer` measures to: a snap, else for the Measure tool the
+    /// surface there and for the others the point on the plane at `plane_z`, else the other
+    /// one. With an axis locked while the Measure tool waits for its second point, that
+    /// point is moved onto the axis through the first one; a face square to the axis counts
+    /// as a snap, and without either the pointer slides along it.
     pub fn measurement_point_at_screen(
         &self,
         pointer: Pos2,
@@ -61,17 +62,32 @@ impl KetchupApp {
         let snap = self
             .scene_snap_at_screen(pointer, rect, 8.0, None)
             .map(|snap| snap.position_mm);
-        if self.active_tool == ActiveTool::Measure
-            && let (Some(start), Some(axis)) = (self.measure_anchor(), self.measure_axis_lock())
-        {
-            let direction = axis_direction(axis);
-            let travel = match snap {
-                Some(point) => dot(point - start, direction),
-                None => axis_travel_along(&self.view_ray(pointer, rect)?, start, axis)?,
-            };
-            return Some(start + direction * travel);
+        if self.active_tool != ActiveTool::Measure {
+            return snap
+                .or_else(|| self.viewport_point_at_screen(pointer, rect, plane_z))
+                .or_else(|| self.surface_point_at_screen(pointer, rect));
         }
-        snap.or_else(|| self.viewport_point_at_screen(pointer, rect, plane_z))
+        let surface = || self.face_hit_at_screen(pointer, rect);
+        if let Some((start, axis)) = self.locked_axis() {
+            let way = axis_direction(axis);
+            let square = || {
+                surface()
+                    .filter(|hit| dot(hit.normal, way).abs() >= 1.0 - APPROXIMATION)
+                    .map(|hit| hit.point)
+            };
+            if let Some(point) = snap.or_else(square) {
+                return Some(Self::on_locked_axis((start, axis), point));
+            }
+            let travel = axis_travel_along(&self.view_ray(pointer, rect)?, start, axis)?;
+            return Some(start + way * travel);
+        }
+        snap.or_else(|| surface().map(|hit| hit.point))
+            .or_else(|| {
+                let start = self.measure_anchor().unwrap_or(Vec3::ZERO);
+                let upright = flat_face::frame_through(self.plane_facing_view()?, start);
+                self.screen_to_workplane(pointer, rect, upright)
+            })
+            .or_else(|| self.viewport_point_at_screen(pointer, rect, plane_z))
             .or_else(|| self.surface_point_at_screen(pointer, rect))
     }
 

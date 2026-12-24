@@ -1,7 +1,7 @@
 # Review 2026-12-23 (og): stav opráv
 
 Review (`docs/archive/reviews/review-2026-12-23-og.md`) bol robený na `7cdbf6d6` (0.6.7).
-Opravené sú kroky 1 až 5 z jeho §8. Opravy sú na vetve spolu s review a na `main` ešte nie sú.
+Opravené sú kroky 1 až 6 z jeho §8. Opravy sú na vetve spolu s review a na `main` ešte nie sú.
 Každá má test; čo sa bez opravy pred ňou nevidelo zlyhať, je v riadku napísané.
 
 Stavy: **opravené**, **čiastočne** (v riadku je, čo ostáva), **otvorené** (nezačaté).
@@ -61,6 +61,17 @@ Pri tom sa opravilo aj toto:
 | R1223og-MV-9 | opravené | Rotate bez pripnutej osi otáča v rovine pohľadu; napísaný uhol sa ráta okolo kladnej osi, takže 30° ide spredu v smere hodín a zozadu proti nemu; výkres okolo osi, pozdĺž ktorej je videný. |
 | R1223og-SN-4 | opravené | Kóta v modeli má v bočnom pohľade čiaru tam, kam ide tretí klik. Smer odsadenia je nový nepovinný údaj, preto sa dokument s takou kótou ukladá vo formáte 135, ktorý Kečup 0.6.7 a staršie odmietnu ako novší. Nárys na výkrese ju nakreslí, pôdorys a plán DXF ju vynechajú. Funkcia `dim()` v programe smer nemá. |
 
+## Krok 6
+
+| ID | Stav | Oprava |
+|---|---|---|
+| R1223og-SN-6, MV-4 a návrh 2 (DR-G5) | opravené | So zamknutou osou platí aj značka vedľa osi: čiara, posun aj Measure skončia presne v úrovni označeného bodu a prerušovaná čiara ukáže, kam na os padne. Hrana platí, len keď je celá v jednej úrovni. Bod v úrovni začiatku sa nepoužije. |
+| R1223og-MV-6 | opravené | Rotate ide presne na označený bod, v ramene aj v cieli. Mimo značiek ostávajú kroky po 15°, so Shift po 0,1°. Hrany a otáčaný diel sa pri otáčaní neoznačujú. |
+| R1223og-PP-10 | opravené | Hole vŕta v označenom bode, ak leží v rovine plochy, aj keď čaká na predošlú dieru. Vlastné rohy a hrany dielu sa neoznačujú, polovica diery by bola mimo. |
+| R1223og-SN-1 | opravené | Measure berie plochu pod kurzorom pred rovinou za ňou. So zamknutou osou berie plochu kolmú na os. V bočnom pohľade meria vedľa dielov v rovine pohľadu. |
+| R1223og-SN-5 | opravené | O tom, či je kóta v modeli alebo vo výkrese, rozhoduje, na čo sa klikne prvý bod. |
+| R1223og-SN-9 | opravené | Kóta v modeli ukazuje značku na bode, ktorý vezme. |
+
 ## Nové, nájdené pri opravách
 
 | ID | Stav | Nález |
@@ -69,9 +80,8 @@ Pri tom sa opravilo aj toto:
 | R1223og-PP-17 (P3) | otvorené | Kým presný výpočet pri potvrdení beží, okno stojí, najviac 60 s. Face Push/Pull to tak mal už predtým, teraz to platí aj pre ostatné nástroje. Na veľkom dome sa to nemeralo. |
 | R1223og-SE-16 (P3) | otvorené | Vlastné slová kernelu v odmietnutí sú po anglicky v každom jazyku; veta, čo zmeniť, je preložená. |
 | R1223og-TST-1 (P3) | otvorené | `exact_assemblies::internal_motion_override_…` a `live_component_exact_reports_…` padajú, keď na štyroch jadrách bežia súbežne s ostatnými: odpoveď príde ako `exact_check_running` a test na výsledok nečaká. Rovnako padajú na `4eb9aaf9` pred opravami; po jednom prejdú. |
-
 | R1223og-PP-18 (P3) | otvorené | V zväčšenej alebo zmenšenej skupine sa tvar do dielu nezareže: vznikne v ňom samostatný diel a okno hlási úspech. Bolo to tak aj predtým. |
 | R1223og-MV-16 (P3) | otvorené | V dokumente s programom ostane zrkadlená kópia dielu zo skupiny a diel vytiahnutý z tvaru v otvorenej skupine mimo tej skupiny. Stoja na správnom mieste. |
 | R1223og-PP-19 (P3) | otvorené | Tvar nakreslený cez dva diely sa zareže len do jedného z nich, do toho, na ktorom ho leží viac. |
 
-Ostatné nálezy z review (kroky 6 až 10) sú **otvorené**.
+Ostatné nálezy z review (kroky 7 až 10) sú **otvorené**.

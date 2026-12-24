@@ -249,3 +249,97 @@ fn three_clicks_on_a_programs_part_dimension_it_and_keep_the_program() {
     settle(&mut harness);
     assert!(harness.state().document.current().annotations().is_empty());
 }
+
+/// SN-5: a drawing in the document made the dimension of a part one of the drawing, flat on
+/// it: 344 instead of 300. What the first point is clicked on decides.
+#[test]
+fn beside_a_drawing_a_part_is_dimensioned_as_a_part_and_the_drawing_as_a_drawing() {
+    const OUTLINE: &str = concat!(
+        "0\nLWPOLYLINE\n8\nwalls\n90\n4\n70\n1\n",
+        "10\n200\n20\n160\n10\n290\n20\n160\n10\n290\n20\n280\n10\n200\n20\n280\n",
+        // One that starts at the foot of the part.
+        "0\nLINE\n8\nwalls\n10\n100\n20\n0\n11\n100\n21\n-30\n",
+    );
+    for (points, line, value) in [
+        (
+            [v(0.0, 0.0, 20.0), v(100.0, 0.0, 20.0)],
+            v(50.0, -40.0, 20.0),
+            "100",
+        ),
+        (
+            [v(100.0, 0.0, 0.0), v(100.0, 0.0, 20.0)],
+            v(70.0, 0.0, 0.0),
+            "20",
+        ),
+    ] {
+        let mut app = super::underlay_snapping_tests::imported_with(OUTLINE);
+        crate::drawn_shape::tests::evaluate_exact(&mut app);
+        let mut harness = shell_of(app);
+        harness.state_mut().dispatch_command(AppCommand::ViewIso);
+        settle(&mut harness);
+        let edits = |app: &KetchupApp| {
+            let snapshot = app.document.current();
+            let drawing = snapshot.underlays().next().unwrap();
+            drawing.edits.added.len()
+        };
+        let before = edits(harness.state());
+        harness
+            .state_mut()
+            .dispatch_command(AppCommand::DimensionIntoUnderlay);
+        for point in points.into_iter().chain([line]) {
+            click(&mut harness, point);
+            settle(&mut harness);
+        }
+        let app = harness.state();
+        let snapshot = app.document.current();
+        let [dimension] = snapshot.annotations() else {
+            panic!("{value}: {:?} {}", snapshot.annotations(), app.digest);
+        };
+        assert_eq!(dimension.text().as_deref(), Some(value));
+        assert_eq!(edits(app), before, "nothing drawn into the drawing");
+
+        // The tool goes on with the drawing when that is clicked.
+        for point in [
+            v(200.0, 160.0, 0.0),
+            v(290.0, 160.0, 0.0),
+            v(245.0, 130.0, 0.0),
+        ] {
+            click(&mut harness, point);
+            settle(&mut harness);
+        }
+        let app = harness.state();
+        assert_eq!(edits(app), before + 1, "{}", app.digest);
+        assert_eq!(app.document.current().annotations().len(), 1);
+    }
+}
+
+fn v(x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3::new(x, y, z)
+}
+
+/// SN-9: the mark showed a corner within 8 pixels and the click took one within 12.
+#[test]
+fn the_dimension_tool_marks_the_corner_it_takes() {
+    let mut app = KetchupApp::new();
+    crate::drawn_shape::tests::evaluate_exact(&mut app);
+    let mut harness = shell_of(app);
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::DimensionIntoUnderlay);
+    settle(&mut harness);
+    let corner = v(100.0, 0.0, 20.0);
+    let rect = harness.state().camera.viewport_rect.unwrap();
+    for away in [4.0, 10.0] {
+        let at = harness.state().project(corner, rect) + Vec2::new(away, 0.0);
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(at));
+        harness.step();
+        settle(&mut harness);
+        let app = harness.state();
+        let taken = app.model_dimension_point_at_screen(at, rect).unwrap();
+        assert!(taken.distance(corner) < 1e-6, "{away}: {taken:?}");
+        assert_eq!(app.marked_point(), Some(taken), "{away}");
+    }
+}

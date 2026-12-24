@@ -1431,23 +1431,19 @@ impl KetchupApp {
                 })
                 .flatten()
         });
-        let line_axis = (self.active_tool == ActiveTool::Line)
-            .then(|| self.gesture.sketch.start.zip(self.gesture.sketch.axis_lock))
-            .flatten();
+        let locked_axis = self.locked_axis();
         let move_drag = self.move_session().map(|(drag, _)| drag);
-        if self.active_tool == ActiveTool::Move && move_drag.is_some_and(|d| d.axis.is_some()) {
-            return None;
-        }
         let mut candidates = Vec::new();
         let mut add = |reference: &SelectionId,
                        kind: SnapKind,
                        point: Vec3,
                        order: [usize; 4],
-                       underlay: Option<usize>| {
-            if line_axis.is_some_and(|(start, axis)| {
-                cross(point - start, axis_direction(axis)).length() > DEFAULT_LINEAR_TOLERANCE_MM
-            }) || move_drag
-                .is_some_and(|drag| self.move_drag_applies_to_path(drag, &reference.instance_path))
+                       underlay: Option<usize>,
+                       level: &dyn Fn(Vec3) -> bool| {
+            if !Self::snap_fits_locked_axis(locked_axis, point, level)
+                || move_drag.is_some_and(|drag| {
+                    self.move_drag_applies_to_path(drag, &reference.instance_path)
+                })
             {
                 return;
             }
@@ -1496,6 +1492,7 @@ impl KetchupApp {
                     snaps.at(*point),
                     [0, layer, index, 0],
                     None,
+                    &|_| true,
                 );
             }
             for [edge_index, start, end] in
@@ -1536,6 +1533,7 @@ impl KetchupApp {
                         segment[0] + edge * t,
                         [1, layer, edge_index, start + offset],
                         None,
+                        &|way| dot(edge, way).abs() <= DEFAULT_LINEAR_TOLERANCE_MM,
                     );
                 }
             }
@@ -1579,6 +1577,7 @@ impl KetchupApp {
                     at((low + high) * 0.5),
                     [2, layer, circle, 0],
                     None,
+                    &|way| dot(*x, way).abs().max(dot(*y, way).abs()) <= ROUNDING,
                 );
             }
         }
@@ -1590,7 +1589,16 @@ impl KetchupApp {
                 .into_iter()
                 .enumerate()
             {
-                add(&reference, kind, point, [3, 0, index, 0], Some(asked));
+                // The lines of a plan are level; which way one runs in it is not known here.
+                let level = |way: Vec3| kind != SnapKind::Edge || way.z.abs() > 0.5;
+                add(
+                    &reference,
+                    kind,
+                    point,
+                    [3, 0, index, 0],
+                    Some(asked),
+                    &level,
+                );
             }
         }
         if self.active_tool == ActiveTool::Arc
@@ -1625,6 +1633,7 @@ impl KetchupApp {
                             center + *x * p.x + *y * p.y,
                             [4, layer, circle, index],
                             None,
+                            &|_| true,
                         );
                     }
                 }

@@ -135,11 +135,13 @@ impl KetchupApp {
             return;
         }
         // On the model it draws no drawing, which would cost a program its model.
-        if self.dimensions_the_model() {
+        let drawing = self.underlay_draw_target().is_some() || self.has_drawing_to_draw_into();
+        let model = self.has_a_model_to_dimension();
+        if model && !drawing {
             self.status_key = "status-underlay-dimension-first";
             return;
         }
-        if self.underlay_draw_target().is_none() && !self.start_underlay_draw() {
+        if self.underlay_draw_target().is_none() && !self.start_underlay_draw() && !model {
             self.active_tool = ActiveTool::Select;
             self.status_key = "status-ready";
             return;
@@ -185,6 +187,9 @@ impl KetchupApp {
                 return false;
             };
             return self.draw_underlay_dimension(target.underlay, target.layer, dimension);
+        }
+        if self.gesture.underlay_dimension.is_empty() {
+            self.gesture.dimensions_model = self.dimensions_the_model();
         }
         let clicked = &mut self.gesture.underlay_dimension;
         if clicked.len() < 2 {

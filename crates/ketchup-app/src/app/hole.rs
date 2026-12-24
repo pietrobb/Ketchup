@@ -89,9 +89,10 @@ impl KetchupApp {
             self.digest = self.catalog.text("digest-hole-invalid-size");
             return false;
         };
+        let at = self.marked_point();
         let Some((ray, operation)) = self
             .view_ray(pointer, rect)
-            .and_then(|ray| Some((ray, self.hole_on_ray(ray, &spec)?)))
+            .and_then(|ray| Some((ray, self.hole_on_ray(ray, at, &spec)?)))
         else {
             self.digest = self.catalog.text("digest-hole-face-required");
             return false;
@@ -99,20 +100,21 @@ impl KetchupApp {
         self.queue_window_edit(
             operation,
             "digest-hole-created",
-            Some(Repick::Hole { ray, spec }),
+            Some(Repick::Hole { ray, at, spec }),
         );
         true
     }
 
     /// The hole `spec` at the exact face `ray` hits first, as the document is
-    /// now. A hole clicked while an earlier one was checked is picked again on
+    /// now, at the marked point `at` when that lies in the face's plane. A hole clicked while an earlier one was checked is picked again on
     /// the document that one left: its face then belongs to the new hole.
     pub(crate) fn hole_on_ray(
         &self,
         ray: Ray,
+        at: Option<Vec3>,
         spec: &HoleSpec,
     ) -> Option<AssistantCadEditOperation> {
-        let (reference, point_local_mm) = self.face_on_ray(ray)?;
+        let (reference, point_local_mm) = self.face_on_ray(ray, at)?;
         Some(AssistantCadEditOperation::DrillHoles {
             definition_id: reference.definition_id.0,
             name: self.catalog.text("model-hole-feature"),
@@ -133,10 +135,10 @@ impl KetchupApp {
         pointer: Pos2,
         rect: Rect,
     ) -> Option<(TopologicalElementRef, [f64; 3])> {
-        self.face_on_ray(self.view_ray(pointer, rect)?)
+        self.face_on_ray(self.view_ray(pointer, rect)?, None)
     }
 
-    fn face_on_ray(&self, ray: Ray) -> Option<(TopologicalElementRef, [f64; 3])> {
+    fn face_on_ray(&self, ray: Ray, at: Option<Vec3>) -> Option<(TopologicalElementRef, [f64; 3])> {
         let snapshot = self.document.current();
         let topology_results = self.topology_results_for_snapshot(&snapshot)?;
         let hit = ExactInteractionProjection::from_snapshot(&snapshot, topology_results)
@@ -155,7 +157,10 @@ impl KetchupApp {
             .ok()?
             .world_transform
             .rigid_inverse()?;
-        let point = hit.position_mm;
+        let in_face = |at: &Vec3| {
+            dot(*at - hit.position_mm, hit.outward_normal).abs() <= DEFAULT_LINEAR_TOLERANCE_MM
+        };
+        let point = at.filter(in_face).unwrap_or(hit.position_mm);
         Some((
             face.reference,
             to_local.transform_point([point.x, point.y, point.z]),
