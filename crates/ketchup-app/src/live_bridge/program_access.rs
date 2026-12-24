@@ -25,6 +25,7 @@ pub enum ReportSection {
     CncDxf,
     Machining,
     Relations,
+    Changes,
     Issues,
     MaterialTakeoff,
     SelectionTakeoff,
@@ -439,11 +440,29 @@ impl LiveBridge {
         if let Some((stamp, report, basis, exact)) = self.program_report.as_ref()
             && stamp == expected
         {
-            let mut page = report_page(report, section, offset, limit, basis)?;
+            let mut page = if let ReportSection::Changes = section {
+                let baseline = (self.program_baseline.as_ref())
+                    .filter(|(stamp, _)| stamp == expected)
+                    .map(|(_, baseline)| baseline);
+                let (rows, about) = program_changes::rows(baseline, report);
+                page(section, &rows, offset, limit, about)?
+            } else {
+                report_page(report, section, offset, limit, basis)?
+            };
             if let Some(exact) = exact {
                 page["exact_collisions"] = exact.clone();
             }
             return Ok(ReportPage::Ready(page));
+        }
+        if let ReportSection::Changes = section {
+            return page(
+                section,
+                &[],
+                offset,
+                limit,
+                program_changes::no_edit_reported(),
+            )
+            .map(ReportPage::Ready);
         }
         app.document
             .current_rule_program()
@@ -674,6 +693,7 @@ fn report_rows(report: &ketchup_program::Report, section: ReportSection) -> Vec<
         ReportSection::Issues => report.issues.iter().map(|row| json!(row)).collect(),
         ReportSection::MaterialTakeoff
         | ReportSection::SelectionTakeoff
+        | ReportSection::Changes
         | ReportSection::CncDxf => Vec::new(),
         ReportSection::Joints => report.joints.iter().map(|row| json!(row)).collect(),
         ReportSection::Loads => report.loads.members.iter().map(|row| json!(row)).collect(),

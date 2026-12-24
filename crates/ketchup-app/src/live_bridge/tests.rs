@@ -76,6 +76,8 @@ pub(super) mod presentation;
 mod product_integration;
 #[path = "program_access_tests.rs"]
 pub(super) mod program_access;
+#[path = "program_changes_tests.rs"]
+mod program_changes;
 #[path = "program_tests.rs"]
 mod program_edit;
 #[path = "program_purchased_tests.rs"]

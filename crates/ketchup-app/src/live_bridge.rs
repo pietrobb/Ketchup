@@ -77,6 +77,7 @@ mod image;
 mod interchange;
 use interchange::ReadAlready;
 mod program_access;
+mod program_changes;
 mod program_check;
 mod program_dry_run;
 mod program_navigation;
@@ -1072,7 +1073,7 @@ fn program_edit_result(
                 "hardware_items": report.bom.hardware.len(),
                 "machining_operations": report.bom.machining.iter().map(|part| part.operations.len()).sum::<usize>()},
             "statics": program_validation_summary::statics_summary(report),
-            "details": "program action=report with expected=after, section=cut_list/hardware/bar_schedule/cutting/quote/cnc_dxf/machining/relations/issues/material_takeoff/joints/loads/members; follow next_offset until null",
+            "details": "program action=report with expected=after, section=cut_list/hardware/bar_schedule/cutting/quote/cnc_dxf/machining/relations/changes/issues/material_takeoff/joints/loads/members; follow next_offset until null",
             "params": params,
             "params_total": report.params.len(),
             "unused_overrides": &report.unused_overrides[..report.unused_overrides.len().min(MAX_REPORTED_PARAMS)],
@@ -1397,6 +1398,8 @@ pub(crate) struct LiveBridge {
     /// document it was started for answers `stale_document` in another one.
     document_epoch: u64,
     program_report: Option<(Stamp, ketchup_program::Report, &'static str, Option<Value>)>,
+    /// What the program's state of the stamp is compared with (`section=changes`).
+    program_baseline: Option<(Stamp, program_changes::Baseline)>,
     /// The last complete exact check of an applied program: the next apply
     /// measures again only the pairs its change can have touched.
     exact_baseline: Option<Arc<ketchup_application::ExactBaseline>>,

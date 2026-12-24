@@ -1,0 +1,406 @@
+//! What an edit changed between two reports of one program: which issues came
+//! and went, which parts now touch, join, overlap or stand apart otherwise,
+//! and what carries what, each with its numbers before and after. A caller
+//! sees the effect of moving one part without comparing two whole reports.
+
+use crate::loads::Loads;
+use crate::relations::{OverlapStatus, RELATIONS_TRUNCATED, Relation, RelationKind};
+use crate::validate::{CHECKS_UNVERIFIED, IMPORT_UNREAD, Issue, Severity};
+use crate::{ProgramModel, Report};
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeKind {
+    Added,
+    Removed,
+    Changed,
+    /// One report measured the pair on the exact solids and the other only on
+    /// their boxes: the difference says nothing of the edit.
+    NotComparable,
+}
+
+/// One entry that differs. `before` and `after` hold what differs (and the
+/// kind of a relation), `None` for a report without the entry.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Change {
+    pub change: ChangeKind,
+    /// An issue's kind; `relation`; `carries` (the first part rests on the
+    /// second); `joint` or `member` for their checks.
+    pub about: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joint: Option<String>,
+    pub parts: Vec<String>,
+    pub before: Option<Value>,
+    pub after: Option<Value>,
+}
+
+/// How many entries of each kind a list of changes holds.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct Counts {
+    pub added: usize,
+    pub removed: usize,
+    pub changed: usize,
+    pub not_comparable: usize,
+}
+
+impl Counts {
+    #[must_use]
+    pub fn of(changes: &[Change]) -> Self {
+        let mut counts = Self::default();
+        for change in changes {
+            *match change.change {
+                ChangeKind::Added => &mut counts.added,
+                ChangeKind::Removed => &mut counts.removed,
+                ChangeKind::Changed => &mut counts.changed,
+                ChangeKind::NotComparable => &mut counts.not_comparable,
+            } += 1;
+        }
+        counts
+    }
+}
+
+/// Every difference of two reports, the most telling first in each list.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ReportChanges {
+    pub issues: Vec<Change>,
+    pub relations: Vec<Change>,
+    /// What rests on what, and the checks of joints and members.
+    pub statics: Vec<Change>,
+}
+
+/// The names parts of an earlier report have now, by the name they had.
+pub type Renames = BTreeMap<String, String>;
+
+/// `renames` followed by those `model` declares with `continue_part()`.
+#[must_use]
+pub fn renamed_by(mut renames: Renames, model: &ProgramModel) -> Renames {
+    for (now, was) in &model.continuations {
+        for name in renames.values_mut().filter(|name| *name == was) {
+            name.clone_from(now);
+        }
+        renames.entry(was.clone()).or_insert_with(|| now.clone());
+    }
+    renames
+}
+
+impl Report {
+    /// Whether the report lists every issue and relation of its model, so what
+    /// it does not list is not there: its checks ended, nothing was cut, and
+    /// every bought part was read.
+    #[must_use]
+    pub fn lists_everything(&self) -> bool {
+        !self.checks_pending()
+            && self.truncated.is_none()
+            && !self.issues.iter().any(|issue| {
+                [CHECKS_UNVERIFIED, RELATIONS_TRUNCATED, IMPORT_UNREAD].contains(&issue.kind)
+            })
+    }
+}
+
+impl ReportChanges {
+    /// The differences of `after` from `before`, whose parts are called as in
+    /// `renames` now. Both reports have to list everything
+    /// ([`Report::lists_everything`]): an entry one left out reads as gone.
+    #[must_use]
+    pub fn between(before: &Report, renames: &Renames, after: &Report) -> Self {
+        Self {
+            issues: issue_changes(before, renames, after),
+            relations: relation_changes(before, renames, after),
+            statics: static_changes(before, renames, after),
+        }
+    }
+}
+
+fn now<'a>(renames: &'a Renames, name: &'a str) -> &'a str {
+    renames.get(name).map_or(name, String::as_str)
+}
+
+/// Issues of one kind on the same parts are one entry whose message changed.
+fn issue_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Change> {
+    type Listed<'a> = BTreeMap<(&'a str, Vec<&'a str>), Vec<&'a Issue>>;
+    fn listed<'a>(report: &'a Report, name: impl Fn(&'a str) -> &'a str) -> Listed<'a> {
+        let mut by_key = Listed::new();
+        for issue in &report.issues {
+            let mut parts: Vec<&str> = issue.parts.iter().map(|part| name(part)).collect();
+            parts.sort_unstable();
+            by_key.entry((issue.kind, parts)).or_default().push(issue);
+        }
+        by_key
+    }
+    let mut old = listed(before, |name| now(renames, name));
+    let mut new = listed(after, |name| name);
+    let keys: BTreeSet<_> = old.keys().chain(new.keys()).cloned().collect();
+    let mut changes = Vec::new();
+    for key in keys {
+        let mut was = old.remove(&key).unwrap_or_default();
+        let mut is = new.remove(&key).unwrap_or_default();
+        is.retain(|issue| {
+            let same = was
+                .iter()
+                .position(|old| old.message == issue.message && old.severity == issue.severity);
+            same.map(|index| was.remove(index)).is_none()
+        });
+        for index in 0..was.len().max(is.len()) {
+            let (was, is) = (was.get(index), is.get(index));
+            let Some(issue) = is.or(was) else { continue };
+            changes.push(Change {
+                change: kind_of(was.is_some(), is.is_some()),
+                about: issue.kind.to_owned(),
+                severity: Some(issue.severity),
+                joint: None,
+                parts: key.1.iter().map(|&part| part.to_owned()).collect(),
+                before: was.map(|issue| json!(issue.message)),
+                after: is.map(|issue| json!(issue.message)),
+            });
+        }
+    }
+    // What is wrong now before what was put right, errors first.
+    changes.sort_by_key(|change| (change.after.is_none(), change.severity));
+    changes
+}
+
+fn kind_of(before: bool, after: bool) -> ChangeKind {
+    match (before, after) {
+        (false, _) => ChangeKind::Added,
+        (_, false) => ChangeKind::Removed,
+        _ => ChangeKind::Changed,
+    }
+}
+
+/// Whether the relation was read off the boxes of parts that may differ from
+/// their boxes.
+fn on_boxes(relation: &Relation) -> bool {
+    relation.approx
+        || matches!(
+            relation.status,
+            Some(OverlapStatus::Unverified | OverlapStatus::BoxesOnly | OverlapStatus::Unchecked)
+        )
+}
+
+/// The relation with its parts in name order, called as they are now.
+fn ordered(relation: &Relation, renames: &Renames) -> Relation {
+    let mut relation = relation.clone();
+    relation.parts = relation.parts.map(|part| now(renames, &part).to_owned());
+    relation.cut_in = relation.cut_in.map(|part| now(renames, &part).to_owned());
+    if relation.parts[0] > relation.parts[1] {
+        relation.parts.reverse();
+        relation.direction = relation.direction.map(|value| 0.0 - value);
+        if let Some(faces) = &mut relation.faces {
+            faces.reverse();
+        }
+    }
+    relation
+}
+
+fn relation_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Change> {
+    let none = Renames::new();
+    let by_parts = |report: &Report, renames: &Renames| -> BTreeMap<[String; 2], Relation> {
+        report
+            .relations
+            .iter()
+            .map(|relation| ordered(relation, renames))
+            .map(|relation| (relation.parts.clone(), relation))
+            .collect()
+    };
+    let (old, new) = (by_parts(before, renames), by_parts(after, &none));
+    let pairs: BTreeSet<_> = old.keys().chain(new.keys()).collect();
+    let mut changes = Vec::new();
+    for parts in pairs {
+        let (was, is) = (old.get(parts), new.get(parts));
+        if was == is {
+            continue;
+        }
+        let comparable = !matches!((was, is), (Some(a), Some(b)) if on_boxes(a) != on_boxes(b));
+        let (before, after) = differing(was.map(relation_state), is.map(relation_state));
+        changes.push((
+            relation_rank(was, is, comparable),
+            Change {
+                change: if comparable {
+                    kind_of(was.is_some(), is.is_some())
+                } else {
+                    ChangeKind::NotComparable
+                },
+                about: "relation".to_owned(),
+                severity: None,
+                joint: None,
+                parts: parts.to_vec(),
+                before,
+                after,
+            },
+        ));
+    }
+    in_order(changes)
+}
+
+fn in_order(mut changes: Vec<(u8, Change)>) -> Vec<Change> {
+    changes.sort_by_key(|(rank, _)| *rank);
+    changes.into_iter().map(|(_, change)| change).collect()
+}
+
+/// Parts that run into each other first, then what lost its hold, then other
+/// kinds of meeting, new neighbours and mere numbers.
+fn relation_rank(was: Option<&Relation>, is: Option<&Relation>, comparable: bool) -> u8 {
+    let kind = |relation: Option<&Relation>| relation.map(|relation| relation.kind);
+    let clashes = is.is_some_and(|relation| {
+        matches!(
+            relation.status,
+            Some(OverlapStatus::Collision | OverlapStatus::Unverified)
+        )
+    });
+    let lost_hold = was.is_some_and(|was| {
+        (was.kind == RelationKind::Contact && kind(is) != Some(RelationKind::Contact))
+            || (was.joint.is_some() && is.is_none_or(|is| is.joint.is_none()))
+    });
+    if !comparable {
+        5
+    } else if clashes {
+        0
+    } else if lost_hold {
+        1
+    } else if was.is_none() {
+        3
+    } else if kind(was) != kind(is) {
+        2
+    } else {
+        4
+    }
+}
+
+fn relation_state(relation: &Relation) -> Map<String, Value> {
+    let mut state = object(json!(relation));
+    state.remove("parts");
+    state
+}
+
+fn object(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    }
+}
+
+/// Both states without what they share, the kind of a relation aside.
+fn differing(
+    mut before: Option<Map<String, Value>>,
+    mut after: Option<Map<String, Value>>,
+) -> (Option<Value>, Option<Value>) {
+    if let (Some(before), Some(after)) = (&mut before, &mut after) {
+        let shared: Vec<String> = before
+            .iter()
+            .filter(|(key, value)| *key != "kind" && after.get(*key) == Some(*value))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in shared {
+            before.remove(&key);
+            after.remove(&key);
+        }
+    }
+    (before.map(Value::Object), after.map(Value::Object))
+}
+
+fn tenths(value: f64) -> f64 {
+    (value * 10.0).round() / 10.0 + 0.0
+}
+
+/// What identifies an entry of the statics: what it is about, the joint's
+/// name, and its parts.
+type StaticKey = (&'static str, Option<String>, Vec<String>);
+
+/// Every bearing of a member on a support, summed over its places, and the
+/// verdict of every joint and member check.
+fn static_states(report: &Report, renames: &Renames) -> BTreeMap<StaticKey, Map<String, Value>> {
+    let name = |part: &str| now(renames, part).to_owned();
+    let mut borne: BTreeMap<[String; 2], (Loads, f64, bool)> = BTreeMap::new();
+    for member in &report.loads.members {
+        for reaction in &member.reactions {
+            let (loads, contact, lifted) = borne
+                .entry([name(&member.part), name(&reaction.part)])
+                .or_insert_with(|| (Loads::new(), 0.0, true));
+            for (kind, newtons) in &reaction.loads_n {
+                *loads.entry(kind.clone()).or_default() += newtons;
+            }
+            *contact += reaction.contact_mm2;
+            *lifted &= reaction.lifted_off;
+        }
+    }
+    let mut states: BTreeMap<StaticKey, Map<String, Value>> = borne
+        .into_iter()
+        .map(|(parts, (loads, contact, lifted))| {
+            let loads: Loads = (loads.into_iter())
+                .map(|(kind, newtons)| (kind, tenths(newtons)))
+                .collect();
+            let mut state = object(json!({"loads_n": loads, "contact_mm2": tenths(contact)}));
+            if lifted {
+                state.insert("lifted_off".to_owned(), json!(true));
+            }
+            (("carries", None, parts.to_vec()), state)
+        })
+        .collect();
+    for joint in &report.joints {
+        let parts = joint.parts.iter().map(|part| name(part)).collect();
+        states.insert(
+            ("joint", Some(joint.joint.clone()), parts),
+            object(json!({"status": joint.status, "utilization": joint.utilization})),
+        );
+    }
+    for member in &report.design.members {
+        states.insert(
+            ("member", None, vec![name(&member.part)]),
+            object(
+                json!({"status": member.status, "utilization": member.utilization,
+                "governing": member.governing}),
+            ),
+        );
+    }
+    states
+}
+
+fn static_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Change> {
+    let mut old = static_states(before, renames);
+    let mut new = static_states(after, &Renames::new());
+    let keys: BTreeSet<_> = old.keys().chain(new.keys()).cloned().collect();
+    let mut changes = Vec::new();
+    for key in keys {
+        let (was, is) = (old.remove(&key), new.remove(&key));
+        if was == is {
+            continue;
+        }
+        let change = kind_of(was.is_some(), is.is_some());
+        let fails = is
+            .as_ref()
+            .is_some_and(|state| state.get("status") == Some(&json!("fail")));
+        let status = |state: &Option<Map<String, Value>>| {
+            state
+                .as_ref()
+                .and_then(|state| state.get("status").cloned())
+        };
+        let turned = status(&was) != status(&is);
+        let rank = match change {
+            _ if fails && turned => 0,
+            _ if turned => 1,
+            ChangeKind::Removed => 2,
+            ChangeKind::Added => 3,
+            _ => 4,
+        };
+        let (before, after) = differing(was, is);
+        let (about, joint, parts) = key;
+        changes.push((
+            rank,
+            Change {
+                change,
+                about: about.to_owned(),
+                severity: None,
+                joint,
+                parts,
+                before,
+                after,
+            },
+        ));
+    }
+    in_order(changes)
+}

@@ -14,6 +14,7 @@ pub mod bom;
 pub mod cad;
 pub mod calculation;
 mod certain_overlap;
+pub mod changes;
 pub mod clearance;
 pub mod cnc_dxf;
 mod connectivity;
@@ -57,6 +58,7 @@ pub mod validate;
 mod wire_names;
 
 pub use bom::{Bom, bom};
+pub use changes::ReportChanges;
 pub use eval::{
     CallFrame, CancelToken, ERROR_CODES, ErrorLocation, Evaluated, MetricThread, NumberedLine,
     PRELUDE, Position, ProgramError, SourceLines, evaluate, evaluate_cancellable,

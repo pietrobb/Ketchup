@@ -5,12 +5,12 @@ mod bounds;
 mod measurements;
 #[path = "collision_motion.rs"]
 mod motion;
-#[path = "collision_motion_planes.rs"]
-mod planes;
 #[path = "collision_order.rs"]
 mod order;
 #[path = "collision_pieces.rs"]
 mod pieces;
+#[path = "collision_motion_planes.rs"]
+mod planes;
 use crate::group_connectivity::validation_context as validation_context_with_groups;
 use crate::validation::AssistantValidationSelection;
 use crate::worker_pool::ExactWorkerUnavailable;

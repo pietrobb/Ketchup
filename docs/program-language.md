@@ -41,15 +41,26 @@ not as asked: a `--set` name the program has no `param()` of is listed in
 (`--set Snow_SK: the program has no parameter Snow_SK; did you mean snow_sk?`).
 
 The CLI/headless run returns the report below. MCP apply/patch returns a concise
-source diff, summary counts and bounded issue/relation previews. Retrieve complete
+source diff, summary counts, bounded issue previews and `changes` (below). Retrieve complete
 model-derived details with `program action=report expected=<stamp> section=...`:
-`cut_list`, `hardware`, `machining`, `relations`, or `issues`. Use `limit` (1–100,
+`cut_list`, `hardware`, `machining`, `relations`, `changes`, or `issues`. Use `limit` (1–100,
 default 50) and follow `next_offset` until null with the same stamp and section.
 Cut-list pages have one row per part with `group`, `group_count`, material and
 sorted dimensions; regroup by `group`. Machining pages have one operation per
 row; regroup by `part`. This avoids truncating large nested lists. `basis=apply_report`
 reuses the last apply report; `program_evaluation` after opening/undo is a fresh
 program evaluation, not a native geometry check. Unverified is neither wrong nor passed.
+
+`changes` compares the edited program with the last complete report before it (`since`):
+`issues`, `relations` (contact, gap, overlap or joint of a pair) and `statics` (`carries`:
+the first part rests on the second; the checks of `joint` and `member`). Each row says
+`added`, `removed` or `changed` and holds what differs in `before` and `after`; `null` means
+no such entry (parts over 20 mm apart have no relation). `not_comparable` marks a pair only
+one of the two reports measured on the exact solids. The answer shows the first 8 rows of
+each list, clashes and lost contacts first; `counts` has the totals, `truncated` says rows
+are left out, and `section=changes` pages them all. `state` is `compared`, `pending` while
+the checks run, or `unknown` with the reason (a new document, a report cut short): unknown
+never means unchanged. An answer without a comparison previews the first relations instead.
 
 For a local edit, read `program action=read` (source only, no full part map), or
 `mode=selection` for selected part lines and pick context. Selection lines include
@@ -95,7 +106,7 @@ Full report fields:
   (`gap_mm`); `direction`
   is the world unit vector from the first part towards the second; `joint`
   names a declared joint; `approx` marks a pair measured on the box of a
-  profile body or an intersected part. MCP previews at most 8; report pages retrieve every relation.
+  profile body or an intersected part. Report pages retrieve every relation.
 - `params`: every parameter with its value, default and range;
 - `bom.cut_list`: identical parts grouped by material and sorted dimensions;
 - `bom.hardware`: fasteners from joints, e.g. `dowel 8x30: 8`;

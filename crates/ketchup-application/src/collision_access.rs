@@ -34,8 +34,7 @@ fn envelope(
     scratch
         .apply_batch(&batch)
         .map_err(|error| json!({"reason": "invalid_tool_envelope", "cause": error.to_string()}))?;
-    let (mut bodies, unavailable) =
-        motion_program::bodies(&scratch.current(), cancelled);
+    let (mut bodies, unavailable) = motion_program::bodies(&scratch.current(), cancelled);
     if !unavailable.is_empty() || bodies.len() != 1 {
         return Err(
             json!({"reason": "unavailable_tool_solid", "details": unavailable, "body_count": bodies.len()}),
