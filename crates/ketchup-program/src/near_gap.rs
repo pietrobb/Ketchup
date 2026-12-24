@@ -48,7 +48,8 @@ impl Near<'_> {
 }
 
 /// The pairs that may almost touch without the program saying so, in model
-/// order; those whose boxes meet only when `meeting`.
+/// order; those whose boxes meet, short of a whole contact fit apart, only when
+/// `meeting`.
 fn unstated(model: &ProgramModel, meeting: bool) -> Vec<Near<'_>> {
     let parts = &model.parts;
     let bounds: Vec<_> = parts.iter().map(Part::world_bounds).collect();
@@ -62,7 +63,9 @@ fn unstated(model: &ProgramModel, meeting: bool) -> Vec<Near<'_>> {
         let (box_a, box_b) = (parts[a].obb(), parts[b].obb());
         let boxes_mm = box_a.separation(&box_b);
         let near = if boxes_mm <= CONTACT_FIT_MM {
-            meeting && !(boxed[a] && boxed[b])
+            // The collision check may find boxes a whole contact fit apart not
+            // to meet, and then gives no distance: they are asked for here.
+            (meeting || boxes_mm > CONTACT_FIT_MM / 2.0) && !(boxed[a] && boxed[b])
         } else {
             boxes_mm < NEAR_GAP_MM && box_a.distance(&box_b) < NEAR_GAP_MM
         };

@@ -325,6 +325,13 @@ pub const HOST_REJECTIONS: &[HostRejection] = &[
         "Keep the window open and not minimized, then request the image again.",
     ),
     entry(
+        "image_too_detailed",
+        Request,
+        "view",
+        "The view draws more lines and shapes than an image holds.",
+        "Ask for style shaded, which the graphics card draws whole, or hide parts with tag_visibility first.",
+    ),
+    entry(
         "image_unavailable",
         Io,
         "image",

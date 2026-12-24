@@ -617,3 +617,35 @@ fn a_client_sees_every_side_and_style_and_the_window_keeps_its_view() {
 
     assert_eq!(window(&clients.shell), before, "the window's own view");
 }
+
+/// Every edge of a see-through part is painted as segments: 720 holes have over 100 000,
+/// which an image refused as an answer too large for its frame.
+#[test]
+fn a_client_sees_through_boards_with_hundreds_of_holes() {
+    let mut clients = two_clients();
+    // The window's own view is the graphics card's, as in the program.
+    clients.shell.app_mut().enable_headless_instanced_scene();
+    clients.shell.initialize_gpu();
+    let source = "for n in range(36):\n    \
+                  board = box('board ' + str(n), (110, 90, 18), at = (120 * n, 0, 0), grounded = True)\n    \
+                  for i in range(5):\n        for j in range(4):\n            \
+                  hole(board, 'z+', at = (15 + 20 * i, 15 + 20 * j), diameter = 8, depth = 12)\n";
+    let (failed, applied) = clients.first.call(
+        &mut clients.shell,
+        "program",
+        json!({"action": "apply", "source": source, "file_name": "holes.star",
+               "replace_document": true}),
+    );
+    assert!(!failed, "{applied}");
+    let evaluated = clients.shell.wait_until(|shell| {
+        shell.step();
+        !shell.app().exact_evaluation_running()
+    });
+    assert!(evaluated);
+    clients.shell.settle();
+    let (_, told) = picture(
+        &mut clients,
+        json!({"view": "iso", "style": "xray", "max_side_px": 512}),
+    );
+    assert_eq!(told["view"]["name"], "iso", "{told}");
+}

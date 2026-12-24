@@ -21,6 +21,14 @@ use look::Look;
 mod target;
 
 const MAX_SOURCE_PIXELS: usize = 16_777_216;
+/// Every edge segment painted by the CPU is a shape: a see-through cabinet with 736 dowel
+/// holes has 110 000.
+const MAX_SHAPES: usize = 400_000;
+/// How long the window's own view may take to come back from the GPU.
+const WINDOW_VIEW_TIME: Duration = Duration::from_secs(5);
+/// The same for an image with its own camera: up to four pictures are painted and read back
+/// one after another. The server waits longer ([`ketchup_mcp::DEFAULT_RESPONSE_WAIT`]).
+const OWN_VIEW_TIME: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
 pub(super) struct ImageState {
@@ -567,8 +575,18 @@ impl KetchupApp {
                 self.paint_projected_selection(&painter, &scene.edges);
             },
         );
-        if output.shapes.is_empty() || output.shapes.len() > 100_000 {
-            return Err("response_limit");
+        if output.shapes.is_empty() {
+            return Err("image_unavailable");
+        }
+        if output.shapes.len() > MAX_SHAPES {
+            return Err(failure(
+                "image_too_detailed",
+                format!(
+                    "The view draws {} lines and shapes; an image holds {MAX_SHAPES}.",
+                    output.shapes.len()
+                ),
+                json!({"shapes": output.shapes.len(), "limit": MAX_SHAPES}),
+            ));
         }
         let jobs = cad.tessellate(output.shapes.clone(), ppp);
         let atlas = cad.fonts(|f| f.image());
@@ -687,7 +705,12 @@ impl LiveBridge {
             Ok((initial, mode, max_side_px, framing, detail, look, nonce)) => {
                 self.image.pending = Some(PendingImage {
                     queued,
-                    deadline: Instant::now() + Duration::from_secs(5),
+                    deadline: Instant::now()
+                        + if look.is_some() {
+                            OWN_VIEW_TIME
+                        } else {
+                            WINDOW_VIEW_TIME
+                        },
                     initial,
                     mode,
                     max_side_px,

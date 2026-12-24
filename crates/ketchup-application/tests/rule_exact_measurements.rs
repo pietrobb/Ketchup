@@ -219,6 +219,24 @@ fn almost_touching_solids_are_measured_without_being_asked_and_only_the_near_one
 }
 
 #[test]
+fn a_gap_at_the_edge_of_the_contact_fit_is_measured_too() {
+    let _turn = crate::integration_support::file_turn();
+    // Neither the search for collisions nor the one for near gaps asked for it.
+    let (report, exact) = checked(
+        "post=box('post',(100,100,1000),grounded=True)\n\
+         saw=box('saw',(50,120,50),at=(-10,-10,900),tool=True)\nsubtract(post,saw)\n\
+         beam=box('beam',(100,100,100),at=(100.01,0,0),grounded=True)\n"
+            .into(),
+    );
+    assert_eq!(exact["state"], "verified", "{exact}");
+    assert!(
+        (report.issues.iter()).all(|issue| issue.kind != "near_gap_unverified"),
+        "{:?}",
+        report.issues
+    );
+}
+
+#[test]
 fn a_slip_inside_the_box_of_an_angle_is_named_and_the_clearance_of_a_fit_is_not() {
     let _turn = crate::integration_support::file_turn();
     let angle = "bracket=extrude('bracket',profile=[(0,0),(200,0),(200,18),(18,18),(18,200),(0,200)],distance=100,grounded=True)\n\
