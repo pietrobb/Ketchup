@@ -535,6 +535,10 @@ def distribute(parts, a, b, face = None):
 #   fillet(part, edges=[[face_a, face_b], ...], radius=, name=)
 #     rounds each edge where the two named faces meet, e.g.
 #     fillet(top, edges=[["front", "end"], ["right", "end"]], radius=3)
+#     It runs on along the edge through every smooth joint: one side of a
+#     round_corners() outline is rounded all round, and so is a box whose
+#     corners an earlier fillet() rounded. An edge that ends at an earlier
+#     fillet runs on round it too; name edges that meet in one call to stop there.
 #   chamfer(part, edges=[[face_a, face_b], ...], distance=, name=)
 #     bevels the same way, e.g. chamfer(ring, edges=[["top", "outer"]], distance=2)
 #   cut(part, profile=, depth=, name=, through=False)
@@ -3793,7 +3797,8 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #       between two holes from one side, or between any of them and a chamfered or rounded
 #       edge. Without min_wall no such wall is judged: the validation then names the machined
 #       parts in workshop_tools.walls and does not pass. Nor does it when a finish is on an
-#       edge the wall is not measured to (beside a curved side along z): walls.finishes.
+#       edge the wall is not measured to (beside a curved side along z, or ending at an
+#       earlier finish it runs on round): walls.finishes.
 #     hole_wall_too_thin, opposing_holes_wall_too_thin: less than min_wall, and never less than
 #       3 mm, is left behind a blind hole or between holes from opposite sides.
 #   Not checked: the part's own outline, the radius of free curves and the wall between holes

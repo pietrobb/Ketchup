@@ -805,3 +805,56 @@ fn census_of_shells_of_filleted_bodies() {
         ),
     ]);
 }
+
+/// Where a finish of one edge stops. The wall check of `ketchup-program`
+/// (`workshop/finishes.rs`) draws finishes by this rule: on through every joint
+/// that turns by a sine below 0.1, and round an earlier finish it ends at.
+#[test]
+fn a_finish_runs_on_through_smooth_joints() {
+    let backend = ExactBackend::new();
+    let front = [LENGTH / 2.0, 0.0, HEIGHT];
+    let sharp = block(&backend);
+    let uprights = vertical_block_edges(&sharp.body);
+    let upright = filleted(&backend, &sharp.body, &uprights, 5.0);
+    let topped = filleted(&backend, &sharp.body, &edges_at(&sharp.body, &[front]), 5.0);
+    let bent = |degrees: f64| {
+        let drop = LENGTH / 2.0 * (degrees / 2.0).to_radians().tan();
+        let points = [
+            [0.0, 0.0],
+            [LENGTH / 2.0, -drop],
+            [LENGTH, 0.0],
+            [LENGTH, WIDTH],
+            [0.0, WIDTH],
+        ];
+        let body = backend
+            .extrude_mixed_profile(&segments(polygon(&points)), HEIGHT)
+            .expect("bent block");
+        (body, [LENGTH / 4.0, -drop / 2.0, HEIGHT])
+    };
+    // What 2 mm takes off a straight edge, per mm of its length.
+    for (finish, per_mm) in [
+        (EdgeFinish::Fillet, ROUND_2_PER_MM),
+        (EdgeFinish::Chamfer, 2.0),
+    ] {
+        // The length of straight edge that takes off as much.
+        let length = |base: &ExactOpOutput, at: [f64; 3]| {
+            let made = backend
+                .finish_body(&base.body, &edges_at(&base.body, &[at]), finish, 2.0)
+                .expect("finished");
+            (base.body.topology.volume_mm3 - made.body.topology.volume_mm3) / per_mm
+        };
+        assert!((length(&sharp, front) - LENGTH).abs() < 1.0e-6);
+        // Four sides of 100 mm in all and the corners, not one of 30 mm.
+        for base in [&rounded_block(&backend), &upright] {
+            let all_round = length(base, front);
+            assert!((120.0..132.0).contains(&all_round), "{all_round}");
+        }
+        // 25 mm of the left top edge are left; it runs on down the upright.
+        let left = length(&topped, [0.0, 17.5, HEIGHT]);
+        assert!((40.0..50.0).contains(&left), "{left}");
+        let [(smooth, on_it), (corner, before_it)] = [5.6, 5.9].map(bent);
+        let (through, stopped) = (length(&smooth, on_it), length(&corner, before_it));
+        assert!((through - LENGTH).abs() < 1.0, "{through}");
+        assert!(stopped < 0.75 * LENGTH, "{stopped}");
+    }
+}

@@ -2,15 +2,19 @@
 //! edges, and the walls between them and machining. `Part::material_test`
 //! leaves edge finishes out, so a wall read in it reaches the edge as it was
 //! before its finish (review run 1723: 0.7 mm beside a bevel went unsaid).
+//!
+//! The exact kernel carries a finish on through every smooth joint of an edge,
+//! so one named side of a rounded outline is finished all round (review run
+//! 1724). A corner is also smooth once an earlier finish has rounded it.
 
 use super::walls::Gap;
-use super::{CORNER_SINE, PROBE_MM};
+use super::{CORNER_SINE, PROBE_MM, travel};
 use crate::contact::polygon::{Point, Rings, contains, edges};
 use crate::faces::profile_outline;
 use crate::frame::closest_points;
 use crate::model::{
-    FULL_CIRCLE, Part, ProgramEdgeFillet, ProgramEdgeFinishKind, ProgramOperation, ProgramPartBody,
-    ProgramProfileSegment, segment_label,
+    Part, ProgramArc, ProgramEdgeFillet, ProgramEdgeFinishKind, ProgramOperation, ProgramPartBody,
+    ProgramProfileSegment,
 };
 use ketchup_geometry::linalg::{
     add, cross2, dot, dot2, length, nearest_point_on_segment2, point_segment_distance2, scale, sub,
@@ -22,6 +26,9 @@ use ketchup_model::tolerance::CONTACT_FIT_MM;
 /// radius of 10 mm.
 // not a tolerance: a sampling count.
 const ROUND_PIECES: u32 = 32;
+/// How near `CORNER_SINE` a turn is not told from a smooth joint.
+// not a tolerance: the kernel's limit was measured between 5.7 and 5.8 degrees.
+const CORNER_SINE_UNSURE: f64 = 0.002;
 
 /// A section drawn along `axes[0]` and `axes[1]` and pulled along `axes[2]`.
 pub(super) struct Prism {
@@ -237,31 +244,136 @@ fn face<'a>(part: &'a Part, name: &str) -> Option<Face<'a>> {
     None
 }
 
+/// The sine and cosine of the turn from `this` to `next` where they join.
+fn turn(this: &ProgramProfileSegment, next: &ProgramProfileSegment) -> [f64; 2] {
+    let (a, b) = (travel(this, 1.0), travel(next, 0.0));
+    [cross2(a, b), dot2(a, b)]
+}
+
+/// Whether the kernel carries a finish on through a joint; `None` when that is
+/// not certain.
+fn smooth([sine, cosine]: [f64; 2]) -> Option<bool> {
+    let over = sine.abs() - CORNER_SINE;
+    if over > CORNER_SINE_UNSURE {
+        return Some(false);
+    }
+    (cosine > 0.0 && over < -CORNER_SINE_UNSURE).then_some(true)
+}
+
+/// The sides one finish along an end or a floor runs over.
+struct Run {
+    segments: Vec<ProgramProfileSegment>,
+    /// The turns before the first side and after the last one; none all round.
+    ends: Option<[[f64; 2]; 2]>,
+    /// The names of the sides and of the two they stop at.
+    touched: Vec<String>,
+}
+
 impl Side<'_> {
     fn segment(&self) -> &ProgramProfileSegment {
         &self.segments[self.index]
     }
 
-    /// The sine and cosine of the turn to `next` at this segment's end, the
-    /// sine positive where the material has a corner; `None` beside a curve.
-    fn turn(&self, next: &ProgramProfileSegment) -> Option<[f64; 2]> {
-        let this = self.segment();
-        if !this.is_line() || !next.is_line() {
-            return None;
+    /// The two sides in their order along the outline, when they join.
+    fn joint<'s>(&'s self, other: &'s Self) -> Option<(&'s Self, &'s Self)> {
+        let count = self.segments.len();
+        if count < 3 || self.cut != other.cut {
+            None
+        } else if (self.index + 1) % count == other.index {
+            Some((self, other))
+        } else if (other.index + 1) % count == self.index {
+            Some((other, self))
+        } else {
+            None
         }
-        let [a, b] = [this, next].map(|segment| {
-            let step = sub2(segment.end_mm, segment.start_mm);
-            let size = step[0].hypot(step[1]);
-            [step[0] / size, step[1] / size]
-        });
-        Some([cross2(a, b) * self.sense, dot2(a, b)])
     }
 
-    fn beside(&self, steps: usize) -> Self {
-        Self {
-            index: (self.index + steps) % self.segments.len(),
-            ..*self
+    /// The outline as the finishes before operation `index` left its corners;
+    /// `None` when one of them is not worked out.
+    fn outline(&self, part: &Part, index: usize) -> Option<Vec<ProgramProfileSegment>> {
+        let mut outline = self.segments.to_vec();
+        let mut corners = Vec::new();
+        for (_, finish, faces) in before(part, index) {
+            let [Face::Side(a), Face::Side(b)] = faces else {
+                continue;
+            };
+            if a.cut != self.cut || b.cut != self.cut {
+                continue;
+            }
+            let (this, next) = a.joint(&b)?;
+            let [sine, cosine] = turn(this.segment(), next.segment());
+            if !this.segment().is_line()
+                || !next.segment().is_line()
+                || smooth([sine, cosine]) != Some(false)
+            {
+                return None;
+            }
+            let size = finish.radius_mm;
+            let reach = match finish.kind {
+                ProgramEdgeFinishKind::Chamfer => size,
+                ProgramEdgeFinishKind::Fillet => size * (sine.abs().atan2(cosine) / 2.0).tan(),
+            };
+            let corner = this.segment().end_mm;
+            let (along, on) = (travel(this.segment(), 1.0), travel(next.segment(), 0.0));
+            let from = [corner[0] - along[0] * reach, corner[1] - along[1] * reach];
+            let to = [corner[0] + on[0] * reach, corner[1] + on[1] * reach];
+            let mut eased = ProgramProfileSegment::line("", from, to);
+            if finish.kind == ProgramEdgeFinishKind::Fillet {
+                let toward = size * sine.signum();
+                eased.arc = Some(ProgramArc {
+                    center_mm: [from[0] - along[1] * toward, from[1] + along[0] * toward],
+                    clockwise: sine < 0.0,
+                });
+            }
+            outline[this.index].end_mm = from;
+            outline[next.index].start_mm = to;
+            corners.push((this.index, eased));
         }
+        let kept = |(was, now): (&ProgramProfileSegment, &ProgramProfileSegment)| {
+            let [was, now] = [was, now].map(|segment| sub2(segment.end_mm, segment.start_mm));
+            was == now || dot2(was, now) > 0.0
+        };
+        if !self.segments.iter().zip(&outline).all(kept) {
+            return None;
+        }
+        corners.sort_by_key(|(index, _)| std::cmp::Reverse(*index));
+        for (index, eased) in corners {
+            outline.insert(index + 1, eased);
+        }
+        Some(outline)
+    }
+
+    /// What a finish along this side, made as operation `index`, runs over.
+    fn run(&self, part: &Part, index: usize) -> Option<Run> {
+        let outline = self.outline(part, index)?;
+        let count = outline.len();
+        let named = (outline.iter()).position(|segment| segment.name == self.segment().name)?;
+        let side = |steps: usize| &outline[(named + steps) % count];
+        let joint = |steps: usize| turn(side(steps), side(steps + 1));
+        let mut ahead = 0;
+        while ahead < count && smooth(joint(ahead))? {
+            ahead += 1;
+        }
+        if ahead == count {
+            return Some(Run {
+                touched: outline.iter().map(|side| side.name.clone()).collect(),
+                segments: outline,
+                ends: None,
+            });
+        }
+        // Steps are counted on from the named side, so back is round the loop.
+        let mut first = count;
+        while smooth(joint(first - 1))? {
+            first -= 1;
+        }
+        let last = count + ahead;
+        Some(Run {
+            segments: (first..=last).map(|steps| side(steps).clone()).collect(),
+            ends: Some([joint(first - 1), joint(last)]),
+            touched: (first - 1..=last + 1)
+                .map(|steps| side(steps).name.clone())
+                .collect(),
+        })
     }
 
     /// `at` of the segments' plane on the finished part, and a direction there.
@@ -280,7 +392,7 @@ impl Side<'_> {
         &self,
         part: &Part,
         (z, inward): (f64, f64),
-        finish: &ProgramEdgeFillet,
+        (index, finish): (usize, &ProgramEdgeFillet),
     ) -> Option<Vec<Prism>> {
         let reaches = self.z.iter().any(|own| {
             (self.carried(part, [0.0; 2], *own, [0.0; 2]).0[2] - z).abs() <= CONTACT_FIT_MM
@@ -288,26 +400,17 @@ impl Side<'_> {
         if !reaches {
             return None;
         }
+        let run = self.run(part, index)?;
         // Past an obtuse corner the finish runs on to the next side.
-        let past = |turn: Option<[f64; 2]>| match turn {
-            Some([sine, cosine]) if sine > CORNER_SINE => {
-                (finish.radius_mm * cosine / sine).max(0.0)
+        let ends = (run.ends.unwrap_or_default()).map(|[sine, cosine]| {
+            if sine * self.sense > CORNER_SINE {
+                (finish.radius_mm * cosine / sine.abs()).max(0.0)
+            } else {
+                0.0
             }
-            _ => 0.0,
-        };
-        let before = self.beside(self.segments.len() - 1);
-        let ends = [
-            past(before.turn(self.segment())),
-            past(self.turn(self.beside(1).segment())),
-        ];
-        // Both halves of a full circle are one face, finished all round.
-        let drawn = if segment_label(self.segments, self.index) == FULL_CIRCLE {
-            self.segments
-        } else {
-            std::slice::from_ref(self.segment())
-        };
-        let mut points = profile_outline(drawn);
-        points.push(drawn[drawn.len() - 1].end_mm);
+        });
+        let mut points = profile_outline(&run.segments);
+        points.extend(run.segments.last().map(|segment| segment.end_mm));
         let last = points.len() - 2;
         let pieces = points.windows(2).enumerate().map(|(index, pair)| {
             let step = sub2(pair[1], pair[0]);
@@ -331,16 +434,13 @@ impl Side<'_> {
 
     /// Along the edge with `other` of the same outline.
     fn upright(&self, part: &Part, other: &Self, finish: &ProgramEdgeFillet) -> Option<Vec<Prism>> {
-        let count = self.segments.len();
-        let (this, next) = if (self.index + 1) % count == other.index {
-            (self, other)
-        } else if (other.index + 1) % count == self.index {
-            (other, self)
-        } else {
+        let (this, next) = self.joint(other)?;
+        if !this.segment().is_line() || !next.segment().is_line() {
             return None;
-        };
-        let [sine, cosine] = this.turn(next.segment())?;
-        if count < 3 || sine.abs() <= CORNER_SINE {
+        }
+        let [sine, cosine] = turn(this.segment(), next.segment());
+        let sine = sine * this.sense;
+        if sine.abs() <= CORNER_SINE {
             return None;
         }
         if sine < 0.0 {
@@ -387,15 +487,86 @@ fn section(finish: &ProgramEdgeFillet, angle: f64) -> Rings {
     vec![ring]
 }
 
-fn edge(part: &Part, finish: &ProgramEdgeFillet, names: &[String; 2]) -> Option<Vec<Prism>> {
+/// The finishes of `part` with their places among its operations.
+fn finishes(part: &Part) -> impl Iterator<Item = (usize, &ProgramEdgeFillet)> {
+    (part.operations.iter().enumerate()).filter_map(|(index, operation)| match operation {
+        ProgramOperation::Finish(finish) => Some((index, finish)),
+        _ => None,
+    })
+}
+
+/// The edges finished before operation `index`, by the faces they are named
+/// with.
+fn before(
+    part: &Part,
+    index: usize,
+) -> impl Iterator<Item = (usize, &ProgramEdgeFillet, [Face<'_>; 2])> {
+    (finishes(part).take_while(move |(at, _)| *at < index)).flat_map(move |(at, finish)| {
+        (finish.edges.iter()).filter_map(move |[a, b]| {
+            let faces = [face(part, a)?, face(part, b)?];
+            Some((at, finish, faces))
+        })
+    })
+}
+
+/// Whether an edge finished before operation `index` along an end or a floor
+/// `across` the outline of `side` ran over one of the sides named `touched`.
+/// The new edge then ends at that finish and runs on round it, off its own
+/// two faces. `None` when that is not worked out.
+fn runs_off(
+    part: &Part,
+    index: usize,
+    side: &Side,
+    across: impl Fn(&Face) -> bool,
+    touched: &[String],
+) -> Option<bool> {
+    for (at, _, faces) in before(part, index) {
+        let ((Face::Side(other), end) | (end, Face::Side(other))) = faces.into() else {
+            continue;
+        };
+        if matches!(end, Face::Side(_)) || other.cut != side.cut || !across(&end) {
+            continue;
+        }
+        let run = other.run(part, at)?;
+        // The outermost two names are the sides it stopped at.
+        let over = match run.ends {
+            Some(_) => &run.touched[1..run.touched.len() - 1],
+            None => &run.touched[..],
+        };
+        if (over.iter()).any(|name| !name.is_empty() && touched.contains(name)) {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+fn edge(
+    part: &Part,
+    (index, finish): (usize, &ProgramEdgeFillet),
+    names: &[String; 2],
+) -> Option<Vec<Prism>> {
+    let stays = |side: &Side, across: &dyn Fn(&Face) -> bool, touched: &[String]| {
+        runs_off(part, index, side, across, touched).filter(|off| !off)
+    };
     match (face(part, &names[0])?, face(part, &names[1])?) {
         (Face::End { z, inward }, Face::Side(side))
-        | (Face::Side(side), Face::End { z, inward }) => side.end_edge(part, (z, inward), finish),
-        (Face::Side(a), Face::Side(b)) if a.cut == b.cut => a.upright(part, &b, finish),
+        | (Face::Side(side), Face::End { z, inward }) => {
+            let same =
+                |face: &Face| matches!(face, Face::End { inward: other, .. } if *other == inward);
+            stays(&side, &same, &side.run(part, index)?.touched)?;
+            side.end_edge(part, (z, inward), (index, finish))
+        }
+        (Face::Side(a), Face::Side(b)) => {
+            let touched = [&a, &b].map(|side| side.segment().name.clone());
+            stays(&a, &|_| true, &touched)?;
+            a.upright(part, &b, finish)
+        }
         // Along the floor of a cut a finish adds material.
         (Face::Floor(floor), Face::Side(side)) | (Face::Side(side), Face::Floor(floor))
             if side.cut == floor =>
         {
+            let same = |face: &Face| matches!(face, Face::Floor(_));
+            stays(&side, &same, &side.run(part, index)?.touched)?;
             Some(Vec::new())
         }
         _ => None,
@@ -404,12 +575,14 @@ fn edge(part: &Part, finish: &ProgramEdgeFillet, names: &[String; 2]) -> Option<
 
 /// What each finished edge of `part` takes away, where that is worked out.
 pub(super) fn taken(part: &Part) -> Vec<Taken<'_>> {
-    (part.finishes())
-        .flat_map(|finish| finish.edges.iter().map(move |names| (finish, names)))
+    finishes(part)
+        .flat_map(|(index, finish)| {
+            (finish.edges.iter()).map(move |names| ((index, finish), names))
+        })
         .filter_map(|(finish, names)| {
             let pieces = edge(part, finish, names)?.into_iter();
             Some(Taken {
-                name: &finish.name,
+                name: &finish.1.name,
                 pieces: pieces
                     .map(|prism| {
                         let bounds = prism.bounds();
@@ -421,9 +594,10 @@ pub(super) fn taken(part: &Part) -> Vec<Taken<'_>> {
         .collect()
 }
 
-/// The finishes of `part` with an edge whose place is not worked out here, as
-/// one between a side and a curve.
+/// The finishes of `part` with an edge whose place is not worked out here: one
+/// between a side and a curve, or one that runs on round an earlier finish.
 pub(super) fn unplaced(part: &Part) -> impl Iterator<Item = &ProgramEdgeFillet> {
-    (part.finishes())
-        .filter(|finish| (finish.edges.iter()).any(|names| edge(part, finish, names).is_none()))
+    finishes(part)
+        .filter(|finish| (finish.1.edges.iter()).any(|names| edge(part, *finish, names).is_none()))
+        .map(|(_, finish)| finish)
 }

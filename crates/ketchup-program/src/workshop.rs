@@ -50,7 +50,8 @@ const RIM_LINES: u32 = 32;
 // not a tolerance: sampling places.
 const ALONG: [f64; 5] = [0.02, 0.25, 0.5, 0.75, 0.98];
 const DOWN: [f64; 3] = [0.1, 0.5, 0.9];
-/// The sine of the least turn that is a corner, not a smooth joint.
+/// The sine of the least turn that is a corner, not a smooth joint. The exact
+/// kernel carries a chamfer or fillet on through a joint up to the same turn.
 // not a tolerance: about 6 degrees.
 const CORNER_SINE: f64 = 0.1;
 /// Most operations one issue names.
@@ -467,6 +468,17 @@ fn footprint(corners: &[[f64; 3]; 8]) -> Vec<[f64; 2]> {
         .to_vec()
 }
 
+/// The unit direction of travel at `t` of a segment, from a short chord.
+fn travel(segment: &ProgramProfileSegment, t: f64) -> [f64; 2] {
+    let (a, b) = (
+        segment.point_at((t - 0.001).max(0.0)),
+        segment.point_at((t + 0.001).min(1.0)),
+    );
+    let step = [b[0] - a[0], b[1] - a[1]];
+    let size = step[0].hypot(step[1]).max(ROUNDING);
+    [step[0] / size, step[1] / size]
+}
+
 /// The cut `index` of `part`, made while the body stood between the heights `z`.
 fn cut_recess<'a>(part: &Part, index: usize, cut: &'a ProgramCut, z: [f64; 2]) -> Recess<'a> {
     // Mirrors written after the cut carry it on.
@@ -475,16 +487,6 @@ fn cut_recess<'a>(part: &Part, index: usize, cut: &'a ProgramCut, z: [f64; 2]) -
     let depth_mm = cut.depth_mm.unwrap_or(z[1] - z[0]).min(z[1] - z[0]);
     let segments = &cut.segments;
     let sense = ProgramProfileSegment::doubled_signed_area(segments).signum();
-    // The unit direction of travel at `t` of a segment, from a short chord.
-    let travel = |segment: &ProgramProfileSegment, t: f64| {
-        let (a, b) = (
-            segment.point_at((t - 0.001).max(0.0)),
-            segment.point_at((t + 0.001).min(1.0)),
-        );
-        let step = [b[0] - a[0], b[1] - a[1]];
-        let size = step[0].hypot(step[1]).max(ROUNDING);
-        [step[0] / size, step[1] / size]
-    };
     // Out of the removed region: to the right of a counter-clockwise loop.
     let outward = |step: [f64; 2]| [step[1] * sense, -step[0] * sense, 0.0];
     let lift = |at: [f64; 2]| [at[0], at[1], z[1]];

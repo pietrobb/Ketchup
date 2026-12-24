@@ -734,7 +734,8 @@ checks from passes. In a program with `workshop()`, `validation.workshop_tools`
 names the parts its tools were not checked against, and its `walls` the parts
 with holes, pockets or cuts whose workshop gives no `min_wall`, and as
 `finishes` the chamfers and fillets the walls were not measured to (an upright
-edge beside a curved side); each leaves the summary `incomplete`. Without `workshop()` it lists `workshop_tools` in `not_assessed`.
+edge beside a curved side, or an edge that ends at an earlier finish and runs on
+round it); each leaves the summary `incomplete`. Without `workshop()` it lists `workshop_tools` in `not_assessed`.
 Standalone `ketchup-program` has no OCCT and reports that limit.
 
 Checks report; they never stop the program from being evaluated or built.

@@ -579,6 +579,98 @@ fn a_chamfered_or_rounded_edge_thins_the_wall_beside_machining() {
     }
 }
 
+/// Review run 1724: the kernel carries a finish on round smooth corners, but
+/// the walls were measured to the named side alone, so 2 mm went unsaid.
+#[test]
+fn a_finish_runs_on_round_smooth_corners() {
+    let shop = "workshop(drills=[(8,40)],min_wall=4)\n";
+    let plate = |radii: &str| {
+        format!(
+            "p=extrude('plate',profile=round_corners([[0,0],[200,0],[200,100],[0,100]],{radii}),\
+             distance=18)\n"
+        )
+    };
+    let hole =
+        |face: &str, x: f64| format!("hole(p,'{face}',at=({x},50),diameter=8,depth=9,id='h')\n");
+    let found = |source: &str| {
+        let report = run("workshop.star", source, &BTreeMap::new()).unwrap().1;
+        let thin: Vec<_> = (report.issues.iter())
+            .filter(|issue| issue.kind == "wall_too_thin")
+            .map(|issue| issue.message.clone())
+            .collect();
+        (thin, report.bom.finishes_unverified)
+    };
+    let thin = |source: &str| {
+        let (thin, open) = found(source);
+        assert_eq!(
+            (thin.len(), open.len()),
+            (1, 0),
+            "{source}: {thin:?} {open:?}"
+        );
+        assert!(thin[0].starts_with("h and ease in plate: 2 mm"), "{thin:?}");
+    };
+    let none = |source: &str| assert_eq!(found(source), (vec![], vec![]), "{source}");
+    let open = |source: &str, name: &str| {
+        assert_eq!(found(source).1, [format!("{name} in plate")], "{source}");
+    };
+    let finish = |kind: &str, edge: &str, size: f64, name: &str| {
+        let measure = if kind == "fillet" {
+            "radius"
+        } else {
+            "distance"
+        };
+        format!("{kind}(p,edges=[{edge}],{measure}={size},name='{name}')\n")
+    };
+    for kind in ["fillet", "chamfer"] {
+        let ease = |edge: &str| finish(kind, edge, 3.0, "ease");
+        let front = ease("['end','segment1']");
+        let rounded = plate("20");
+        thin(&format!("{shop}{rounded}{front}{}", hole("end", 191.0)));
+        thin(&format!("{shop}{rounded}{front}{}", hole("end", 9.0)));
+        none(&format!("{shop}{rounded}{}", hole("end", 191.0)));
+        none(&format!("{shop}{rounded}{front}{}", hole("end", 180.0)));
+        // It stops at a sharp corner, whichever way round it comes.
+        none(&format!(
+            "{shop}{}{front}{}",
+            plate("0"),
+            hole("end", 191.0)
+        ));
+        let half = plate("[20,0,0,20]");
+        thin(&format!("{shop}{half}{front}{}", hole("end", 9.0)));
+        none(&format!("{shop}{half}{front}{}", hole("end", 191.0)));
+        // A turn at the kernel's limit is not told from a smooth joint.
+        let bent = plate("0").replace("[200,0]", "[100,-5.0137],[200,0]");
+        open(
+            &format!("{shop}{bent}{front}{}", hole("end", 191.0)),
+            "ease",
+        );
+
+        // A box corner is smooth once it was rounded, not when bevelled.
+        let (front, bored) = (ease("['z+','y-']"), hole("z+", 191.0));
+        let corner = |kind: &str| finish(kind, "['y-','x+']", 20.0, "corner");
+        let (round, bevel) = (corner("fillet"), corner("chamfer"));
+        thin(&format!("{shop}{PLATE}{round}{front}{bored}"));
+        none(&format!("{shop}{PLATE}{bevel}{front}{bored}"));
+        none(&format!("{shop}{PLATE}{front}{bored}"));
+        // An edge that ends at an earlier finish runs on round it, off its faces.
+        open(&format!("{shop}{PLATE}{front}{round}{bored}"), "corner");
+        let next = finish(kind, "['z+','x-']", 3.0, "next");
+        open(&format!("{shop}{PLATE}{front}{next}{bored}"), "next");
+        // Finishes that do not meet, or are made at once, stay where they are.
+        let back = finish(kind, "['z+','y+']", 3.0, "back");
+        none(&format!("{shop}{PLATE}{front}{back}{bored}"));
+        let both = ease("['z+','y-'],['z+','x-']");
+        none(&format!("{shop}{PLATE}{both}{bored}"));
+    }
+    // The rim of a cut with rounded corners, all round: 6 - 3 mm.
+    let window = "cut(p,profile=round_corners([[50,20],[110,20],[110,60],[50,60]],8),through=True,\
+                  name='win')\nfillet(p,edges=[['z+','win.segment1']],radius=3,name='rim')\n";
+    let beside = "hole(p,'z+',at=(120,40),diameter=8,depth=9,id='h')\n";
+    let (thin, open) = found(&format!("{shop}{PLATE}{window}{beside}"));
+    assert_eq!((thin.len(), open.len()), (1, 0), "{thin:?} {open:?}");
+    assert!(thin[0].contains("h and rim in plate: 3 mm"), "{thin:?}");
+}
+
 /// A finish of an edge whose place is not worked out leaves the walls open.
 #[test]
 fn a_finish_the_walls_are_not_measured_to_is_named() {
