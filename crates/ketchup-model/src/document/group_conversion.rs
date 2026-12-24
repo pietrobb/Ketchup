@@ -494,19 +494,21 @@ pub(super) fn conversion_mappings(
 }
 
 impl Snapshot {
-    /// Refuses a group that cannot become a component without losing what the document says
-    /// about its parts (a joint, a collection, a production code, …), and names the first
-    /// part and what holds it. `ConvertGroupToComponent` refuses the same.
-    pub fn check_group_conversion(&self, group_id: GroupId) -> Result<(), CanonicalError> {
-        let layout = ConversionLayout::new(&self.product, group_id)?;
-        check_conversion(&self.product, &layout).map(|_grounded| ())
+    /// Refuses parts that cannot go into one component without losing what the document says
+    /// about them (a joint, a collection, a production code, …), and names the first one and
+    /// what holds it. `ConvertGroupToComponent` refuses the parts of its group the same way.
+    pub fn check_component_parts(
+        &self,
+        parts: &BTreeSet<OccurrenceId>,
+    ) -> Result<(), CanonicalError> {
+        check_parts(&self.product, parts).map(|_grounded| ())
     }
 }
 
-/// Whether the component stands on the ground, as all of its parts did.
-fn check_conversion(
+/// Whether the component stands on the ground, as all of its `parts` did.
+fn check_parts(
     product: &ProductModel,
-    layout: &ConversionLayout,
+    parts: &BTreeSet<OccurrenceId>,
 ) -> Result<bool, CanonicalError> {
     let grounded = |id: &OccurrenceId| {
         product.grounded_occurrences.contains(id)
@@ -514,21 +516,18 @@ fn check_conversion(
                 .grounded_instances
                 .contains(&InstancePath::root(*id))
     };
-    let grounded_parts = layout.parts.keys().filter(|id| grounded(id)).count();
-    let all_grounded = grounded_parts > 0 && grounded_parts == layout.parts.len();
-    let held = part_references::held_parts(product, &|path| {
-        layout.parts.contains_key(&path.root_occurrence())
-    })
-    .into_iter()
-    .find(|held| !(all_grounded && held.path.is_root() && held.holder == PartHolder::Grounding))
-    .or_else(|| {
-        let id = layout
-            .parts
-            .keys()
-            .find(|id| !all_grounded && grounded(id))?;
-        let path = InstancePath::root(*id);
-        Some(HeldPart::new(product, path, PartHolder::Grounding))
-    });
+    let all_grounded = !parts.is_empty() && parts.iter().all(grounded);
+    let held =
+        part_references::held_parts(product, &|path| parts.contains(&path.root_occurrence()))
+            .into_iter()
+            .find(|held| {
+                !(all_grounded && held.path.is_root() && held.holder == PartHolder::Grounding)
+            })
+            .or_else(|| {
+                let id = parts.iter().find(|id| !all_grounded && grounded(id))?;
+                let path = InstancePath::root(*id);
+                Some(HeldPart::new(product, path, PartHolder::Grounding))
+            });
     held.map_or(Ok(all_grounded), |held| Err(CanonicalError::PartHeld(held)))
 }
 
@@ -547,7 +546,7 @@ pub(super) fn convert_group_to_component_model(
         ));
     }
     let layout = ConversionLayout::new(product, plan.group_id)?;
-    let grounded = check_conversion(product, &layout)?;
+    let grounded = check_parts(product, &layout.parts.keys().copied().collect())?;
     let inherited_classifications = shared_classifications(product, &layout);
     product.definitions.insert(
         definition_id,

@@ -243,7 +243,10 @@ pub struct HeldPart {
 
 impl HeldPart {
     pub(super) fn new(product: &ProductModel, path: InstancePath, holder: PartHolder) -> Self {
-        let name = part_name(product, &path).unwrap_or_default().to_owned();
+        let name = part_name(product, &path).map_or_else(
+            || format!("occurrence:{}", path.root_occurrence().0),
+            ToOwned::to_owned,
+        );
         Self { path, name, holder }
     }
 }

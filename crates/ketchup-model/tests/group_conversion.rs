@@ -319,7 +319,9 @@ fn what_the_document_says_about_a_part_refuses_the_conversion_and_is_kept() {
         let mut document = kitchen();
         apply(&mut document, commands);
         let before = document.current().canonical_digest();
-        let refused = document.current().check_group_conversion(CABINET);
+        let refused = document
+            .current()
+            .check_component_parts(&[SIDE, FRONT, SCREW].into());
         let error = document
             .convert_group_to_component(CABINET, "Cabinet")
             .err()
