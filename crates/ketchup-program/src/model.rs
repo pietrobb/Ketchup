@@ -2279,6 +2279,9 @@ pub struct ProgramModel {
     /// Conditions the program states about its geometry (`expect()`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expectations: Vec<crate::expect::Expectation>,
+    /// Conditions the program states about its motions (`expect_motion()`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub motion_conditions: Vec<crate::motion::MotionCondition>,
     /// Spaces parts must stay out of (`keep_clear()`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub free_spaces: Vec<crate::clearance::FreeSpace>,

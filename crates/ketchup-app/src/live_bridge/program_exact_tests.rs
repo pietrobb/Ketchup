@@ -1111,3 +1111,31 @@ pub(crate) fn settled_exact_check(wire: &mut Wire, result: &Value) -> (Value, Ve
         }
     }
 }
+
+#[test]
+fn a_stated_motion_condition_is_checked_by_apply_validate_and_dry_run_without_being_asked() {
+    let source = "a=box('side',(18,500,700),grounded=True)\nd=box('door',(600,18,700),at=(0,-20,0))\njoint(a,d,kind='motion',name='swing',motion=rotate_motion((0,0,1),-110,0,pivot=(0,-20,0)))\nexpect_motion('swing',clearance=2)\n";
+    let blocked = format!("{source}box('post',(50,50,700),at=(300,-420,0),grounded=True)\n");
+    let mut wire = Wire::new();
+    let first = wire
+        .call_within(apply(source, true), Duration::from_secs(60))
+        .result
+        .unwrap();
+    let motions = |result: &Value| result["exact_collisions"]["motions"].clone();
+    let blocked_by_post = |result: &Value| {
+        (result["report"]["issues"].as_array().unwrap().iter())
+            .any(|issue| issue["kind"] == "motion_blocked" && issue["parts"][1] == "post")
+    };
+    assert_eq!(motions(&first)[0]["state"], "passed", "{first}");
+    assert_eq!(
+        first["validation"]["declared_intent"]["state"], "passed",
+        "{first}"
+    );
+    let second = wire
+        .call_within(apply(&blocked, false), Duration::from_secs(60))
+        .result
+        .unwrap();
+    assert_eq!(motions(&second)[0]["state"], "failed", "{second}");
+    assert!(blocked_by_post(&second), "{second}");
+    assert_eq!(second["validation"]["declared_intent"]["state"], "failed");
+}

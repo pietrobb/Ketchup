@@ -5,6 +5,8 @@ mod bounds;
 mod measurements;
 #[path = "collision_motion.rs"]
 mod motion;
+#[path = "collision_motion_planes.rs"]
+mod planes;
 #[path = "collision_order.rs"]
 mod order;
 #[path = "collision_pieces.rs"]
@@ -47,6 +49,9 @@ pub use motion::{ExactMotionPair, exact_motion_pair_with_worker};
 #[path = "collision_motion_program.rs"]
 mod motion_program;
 pub use motion_program::{ProgramMotionCheck, verify_rule_program_motion};
+#[path = "collision_motion_conditions.rs"]
+mod motion_conditions;
+pub(crate) use motion_conditions::settle_motion_conditions;
 #[path = "collision_assembly.rs"]
 mod assembly;
 pub use assembly::verify_rule_program_assembly;
@@ -2629,6 +2634,7 @@ box('beside', (100, 100, 18), at=(100, 300, 0))";
             from: 0.,
             to: 20.,
             tolerance_mm: 0.001,
+            clearance_mm: 0.0,
             allow_contact: false,
         };
         let report = exact_motion_pair_with_worker(

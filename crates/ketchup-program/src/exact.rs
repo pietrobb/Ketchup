@@ -279,6 +279,13 @@ pub fn exact_candidates(model: &ProgramModel) -> BTreeSet<String> {
     names
 }
 
+/// Whether the native solids have something to settle: a pair of parts or a
+/// stated motion condition.
+#[must_use]
+pub fn needs_exact_check(model: &ProgramModel) -> bool {
+    !model.motion_conditions.is_empty() || !exact_candidates(model).is_empty()
+}
+
 /// The candidates a check has to measure again after the parts of `changed`
 /// changed since a complete check of the parts of `unchanged`: those not
 /// unchanged, and those within the contact tolerance of a changed part. The

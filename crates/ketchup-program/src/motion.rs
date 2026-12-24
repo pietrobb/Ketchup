@@ -39,6 +39,85 @@ pub struct ProgramToolAccess {
     pub end: f64,
 }
 
+/// A stated condition on a named motion (`expect_motion()`): over the whole
+/// travel the moving parts stay clear of everything else. Instanced copies of
+/// the motion are held to it too.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct MotionCondition {
+    pub name: String,
+    pub motion: String,
+    /// Travel in the unit of the motion; `None` is its declared limit.
+    pub from: Option<f64>,
+    pub to: Option<f64>,
+    /// Least distance to every other part; 0 allows contact, not collision.
+    pub clearance_mm: f64,
+    /// Parts and groups that touch the moving parts by design (hinges, runners).
+    pub ignore: BTreeSet<String>,
+    pub hint: String,
+}
+
+/// One motion a [`MotionCondition`] covers: the named one or an instanced copy.
+#[derive(Clone, Debug)]
+pub struct CoveredMotion<'m> {
+    pub condition: &'m MotionCondition,
+    pub motion: &'m ProgramMotion,
+    pub from: f64,
+    pub to: f64,
+    /// The ignored parts, with the members of groups; those of the copy for a copy.
+    pub ignored: BTreeSet<String>,
+}
+
+/// Issue kind of a motion condition the exact solids have not settled.
+pub const MOTION_UNVERIFIED: &str = "motion_unverified";
+/// Issue kind of a motion condition that does not hold.
+pub const MOTION_BLOCKED: &str = "motion_blocked";
+
+impl CoveredMotion<'_> {
+    #[must_use]
+    pub fn unit(&self) -> &'static str {
+        match self.motion.kind {
+            AssemblyJointKind::Prismatic { .. } => "mm",
+            _ => "degrees",
+        }
+    }
+
+    /// The condition in words, for messages.
+    #[must_use]
+    pub fn requirement(&self) -> String {
+        let text = crate::eval::number_text;
+        let required = if self.condition.clearance_mm > 0.0 {
+            format!("at least {} mm", text(self.condition.clearance_mm))
+        } else {
+            "no collision".to_owned()
+        };
+        format!(
+            "{required} from {} to {} {}",
+            text(self.from),
+            text(self.to),
+            self.unit()
+        )
+    }
+
+    /// The condition was not settled, and `reason` says why.
+    #[must_use]
+    pub fn unverified(&self, reason: &str, hint: String) -> crate::Issue {
+        crate::Issue {
+            source_lines: Vec::new(),
+            severity: crate::Severity::Warning,
+            kind: MOTION_UNVERIFIED,
+            parts: self.motion.endpoints.to_vec(),
+            message: format!(
+                "{}: motion {} is not verified ({reason}); required: {}",
+                self.condition.name,
+                self.motion.name,
+                self.requirement()
+            ),
+            where_mm: None,
+            hint,
+        }
+    }
+}
+
 impl ProgramMotion {
     pub fn transform(&self) -> Option<Transform> {
         self.kind.transform_from_zero()
@@ -100,6 +179,56 @@ impl ProgramModel {
             }
         }
         names
+    }
+
+    /// Every motion the conditions of the program cover, with its travel.
+    /// Conditions that name no motion or leave its limits are not among them:
+    /// [`crate::validate()`] reports those.
+    #[must_use]
+    pub fn covered_motions(&self) -> Vec<CoveredMotion<'_>> {
+        self.motion_conditions
+            .iter()
+            .flat_map(|condition| self.motions_of(condition))
+            .filter(|covered| {
+                covered.motion.limits.contains(covered.from)
+                    && covered.motion.limits.contains(covered.to)
+            })
+            .collect()
+    }
+
+    fn motions_of<'m>(
+        &'m self,
+        condition: &'m MotionCondition,
+    ) -> impl Iterator<Item = CoveredMotion<'m>> {
+        self.motions.iter().filter_map(move |motion| {
+            // "copy/inner/" of the copy "copy/inner/travel" of "travel".
+            let copy = motion.name.strip_suffix(condition.motion.as_str())?;
+            if !copy.is_empty() && !(motion.instanced && copy.ends_with('/')) {
+                return None;
+            }
+            let ignored = condition
+                .ignore
+                .iter()
+                .flat_map(|name| {
+                    // A copy ignores its own hinge, not the original's.
+                    let copied = format!("{copy}{name}");
+                    let names = self.member_names(&copied);
+                    let known = names.len() > 1 || self.part(&copied).is_some();
+                    if known {
+                        names
+                    } else {
+                        self.member_names(name)
+                    }
+                })
+                .collect();
+            Some(CoveredMotion {
+                condition,
+                motion,
+                from: condition.from.unwrap_or(motion.limits.min()),
+                to: condition.to.unwrap_or(motion.limits.max()),
+                ignored,
+            })
+        })
     }
 }
 
@@ -237,6 +366,56 @@ pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<crate::Issue>) {
                     "Set the position inside the declared travel range; the pose was not clamped."
                         .to_owned(),
             });
+        }
+    }
+    for condition in &model.motion_conditions {
+        condition_issues(model, condition, issues);
+    }
+}
+
+/// A condition stays unverified until the exact solids settle it; one that
+/// cannot be checked at all must not look met.
+fn condition_issues(
+    model: &ProgramModel,
+    condition: &MotionCondition,
+    issues: &mut Vec<crate::Issue>,
+) {
+    let invalid = |parts: Vec<String>, message: String, hint: &str| crate::Issue {
+        source_lines: Vec::new(),
+        severity: crate::Severity::Error,
+        kind: "motion_condition_invalid",
+        parts,
+        message: format!("{}: {message}", condition.name),
+        where_mm: None,
+        hint: hint.to_owned(),
+    };
+    let mut covered = model.motions_of(condition).peekable();
+    if covered.peek().is_none() {
+        issues.push(invalid(
+            Vec::new(),
+            format!("the program has no motion named {:?}", condition.motion),
+            "Name a motion declared with joint(a, b, kind=\"motion\", name=..., motion=...).",
+        ));
+    }
+    for covered in covered {
+        let limits = covered.motion.limits;
+        if limits.contains(covered.from) && limits.contains(covered.to) {
+            issues.push(covered.unverified(
+                "the exact solids were not checked",
+                "Apply or validate the program in Kečup, which checks the whole travel.".to_owned(),
+            ));
+        } else {
+            issues.push(invalid(
+                covered.motion.endpoints.to_vec(),
+                format!(
+                    "the travel {} to {} leaves the limits of motion {}, {}",
+                    crate::eval::number_text(covered.from),
+                    crate::eval::number_text(covered.to),
+                    covered.motion.name,
+                    crate::eval::range_text(Some(limits.min()), Some(limits.max()))
+                ),
+                "Keep start and end inside the limits of the motion, or widen its limits.",
+            ));
         }
     }
 }

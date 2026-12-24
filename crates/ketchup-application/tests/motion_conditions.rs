@@ -1,0 +1,194 @@
+//! `expect_motion()`: a program's own condition on a motion, settled on the
+//! exact solids with every check of the program.
+use ketchup_application::{
+    DocumentSession, SaveOptions, SessionSettings, program_isolation::CheckDeadline,
+    verify_rule_program_exact,
+};
+use ketchup_model::document::RuleProgramSource;
+use ketchup_program::Issue;
+use serde_json::Value;
+use std::sync::{Arc, atomic::AtomicBool};
+use std::time::Duration;
+
+/// A door in front of a cabinet side, turning about its front edge on a hinge
+/// that touches both.
+const DOOR: &str = r#"
+gap=param("gap",2)
+side=box("side",(18,500,700),grounded=True)
+door=box("door",(600,18,700),at=(0,-18-gap,0))
+hinge=box("hinge",(10,gap,40),at=(4,-gap,300))
+joint(side,door,kind="motion",name="swing",motion=rotate_motion((0,0,1),-110,0,pivot=(0,-18-gap,0)))
+"#;
+const TWO_MM: &str = "expect_motion('swing',clearance=2,ignore=[hinge])\n";
+
+fn program(source: String) -> RuleProgramSource {
+    RuleProgramSource {
+        variants: Default::default(),
+        file_name: "door.star".into(),
+        source,
+        overrides: Default::default(),
+    }
+}
+
+/// What the exact check says about the program the session holds now.
+fn checked(session: &DocumentSession) -> (Vec<Issue>, Value) {
+    let held = session.rule_program().expect("a program owns the document");
+    let (evaluated, mut report) =
+        ketchup_program::run(&held.file_name, &held.source, &held.overrides).unwrap();
+    assert!(
+        report.issues.iter().any(|i| i.kind == "motion_unverified"),
+        "without the solids no motion is verified: {:?}",
+        report.issues
+    );
+    let exact = verify_rule_program_exact(
+        &session.snapshot(),
+        &evaluated.model,
+        &mut report,
+        session.container_data(),
+        None,
+        CheckDeadline::after(Duration::from_secs(600)),
+        Arc::new(AtomicBool::new(false)),
+    )
+    .expect("a motion condition asks for the exact check");
+    let issues = (report.issues.into_iter())
+        .filter(|issue| issue.kind.starts_with("motion_"))
+        .collect();
+    (issues, exact["motions"].clone())
+}
+
+fn check(source: String) -> (Vec<Issue>, Value) {
+    let mut session = DocumentSession::new(SessionSettings::default());
+    session.apply_rule_program(program(source), false).unwrap();
+    checked(&session)
+}
+
+#[test]
+fn a_door_that_keeps_two_mm_over_its_whole_swing_passes_and_names_what_was_ignored() {
+    let _turn = crate::integration_support::file_turn();
+    let (issues, motions) = check(format!("{DOOR}{TWO_MM}"));
+    assert!(issues.is_empty(), "{issues:?} {motions}");
+    assert_eq!(motions[0]["state"], "passed", "{motions}");
+    assert_eq!(
+        motions[0]["requested_interval"],
+        serde_json::json!([-110., 0.])
+    );
+    assert_eq!(motions[0]["ignored_parts"], serde_json::json!(["hinge"]));
+}
+
+#[test]
+fn a_gap_under_the_limit_is_an_error_with_the_measured_and_required_distance() {
+    let _turn = crate::integration_support::file_turn();
+    let source = format!("{DOOR}{TWO_MM}").replace("\"gap\",2", "\"gap\",1.5");
+    let (issues, motions) = check(source);
+    assert_eq!(issues.len(), 1, "{issues:?} {motions}");
+    let issue = &issues[0];
+    assert_eq!(issue.kind, "motion_blocked");
+    assert_eq!(issue.parts, ["door", "side"]);
+    assert!(
+        issue.message.contains("door comes within 1.5 mm of side"),
+        "{issue:?}"
+    );
+    assert!(
+        issue
+            .message
+            .contains("at least 2 mm from -110 to 0 degrees"),
+        "{issue:?}"
+    );
+    let (min, max) = issue.where_mm.expect("the place is named");
+    assert!(
+        (min[1] + 1.5).abs() < 1e-6 && max[1].abs() < 1e-6,
+        "{issue:?}"
+    );
+    assert!(issue.hint.contains("ignore="), "{issue:?}");
+}
+
+#[test]
+fn an_edit_that_blocks_the_door_is_reported_and_undo_redo_and_reopening_keep_the_condition() {
+    let _turn = crate::integration_support::file_turn();
+    let free = format!("{DOOR}{TWO_MM}");
+    let blocked = format!("{free}box('post',(50,50,700),at=(300,-420,0),grounded=True)\n");
+    let mut session = DocumentSession::new(SessionSettings::default());
+    session.apply_rule_program(program(free), false).unwrap();
+    assert!(checked(&session).0.is_empty());
+    session.apply_rule_program(program(blocked), false).unwrap();
+    let assert_blocked = |session: &DocumentSession| {
+        let (issues, motions) = checked(session);
+        assert_eq!(issues.len(), 1, "{issues:?} {motions}");
+        assert_eq!(issues[0].kind, "motion_blocked");
+        assert_eq!(issues[0].parts, ["door", "post"]);
+        // The door passes the post at about -45 degrees, clear at both ends.
+        let at = motions[0]["pairs"][0]["issues"][0]["position"]
+            .as_f64()
+            .unwrap();
+        assert!((-70.0..-30.0).contains(&at), "{motions}");
+    };
+    assert_blocked(&session);
+    session.undo().unwrap();
+    assert!(checked(&session).0.is_empty());
+    session.redo().unwrap();
+    assert_blocked(&session);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("door.ketchup");
+    session
+        .save(&path, SaveOptions { overwrite: false })
+        .unwrap();
+    drop(session);
+    let reopened = DocumentSession::open(&path, SessionSettings::default()).unwrap();
+    assert_blocked(&reopened);
+}
+
+#[test]
+fn a_hinge_not_ignored_blocks_and_a_door_of_unknown_reach_is_unverified() {
+    let _turn = crate::integration_support::file_turn();
+    let (issues, _) = check(format!("{DOOR}expect_motion('swing',clearance=2)\n"));
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.kind == "motion_blocked" && i.parts == ["door", "hinge"]),
+        "{issues:?}"
+    );
+    // A shell may grow a solid, so nothing bounds the door between two poses.
+    let (issues, motions) = check(format!(
+        "{DOOR}shell(door,thickness=2,open=['y-'])\n{TWO_MM}"
+    ));
+    assert_eq!(issues.len(), 1, "{issues:?} {motions}");
+    assert_eq!(issues[0].kind, "motion_unverified");
+    assert!(
+        issues[0].message.contains("uncertified_motion_envelope"),
+        "{issues:?}"
+    );
+    assert_eq!(motions[0]["state"], "incomplete", "{motions}");
+}
+
+#[test]
+fn a_drawer_may_slide_on_its_runner_but_not_through_a_stop() {
+    let _turn = crate::integration_support::file_turn();
+    let drawer = "runner=box('runner',(40,900,20),grounded=True)\ndrawer=box('drawer',(400,450,150),at=(0,0,20))\njoint(runner,drawer,kind='motion',name='pull',motion=slide((0,1,0),0,400))\nexpect_motion('pull')\n";
+    let (issues, motions) = check(drawer.to_owned());
+    assert!(issues.is_empty(), "{issues:?} {motions}");
+    let (issues, motions) = check(format!(
+        "{drawer}box('stop',(30,30,300),at=(200,600,0),grounded=True)\n"
+    ));
+    assert_eq!(issues.len(), 1, "{issues:?} {motions}");
+    assert!(
+        issues[0].message.contains("drawer runs into stop"),
+        "{issues:?}"
+    );
+}
+
+#[test]
+fn every_copy_of_a_cabinet_is_held_to_the_condition_where_it_stands() {
+    let _turn = crate::integration_support::file_turn();
+    let (issues, motions) = check(format!(
+        "{DOOR}{TWO_MM}c=component('cabinet',[side,door,hinge])\ninstance('second',c,at=(2000,0,0))\nbox('column',(50,50,700),at=(2300,-420,0),grounded=True)\n"
+    ));
+    assert_eq!(motions.as_array().unwrap().len(), 2, "{motions}");
+    assert_eq!(motions[0]["state"], "passed", "{motions}");
+    assert_eq!(motions[1]["motion"], "second/swing");
+    assert_eq!(
+        motions[1]["ignored_parts"],
+        serde_json::json!(["second/hinge"])
+    );
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert_eq!(issues[0].parts, ["second/door", "column"]);
+}

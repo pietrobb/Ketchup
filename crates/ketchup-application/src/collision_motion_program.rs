@@ -14,8 +14,21 @@ pub struct ProgramMotionCheck {
 pub(super) struct MotionBody {
     pub(super) occurrence: SceneOccurrence,
     body_id: BodyId,
+    /// The program part the body belongs to; none for geometry drawn by hand.
+    name: Option<String>,
     pub(super) graph: ExactBRepGraph,
-    moving: bool,
+    /// Convex pieces around the body where it stands.
+    enclosure: Option<Vec<pieces::Piece>>,
+}
+
+/// The visible solids of a snapshot and why others are missing.
+pub(super) type MotionScene = (Vec<MotionBody>, Vec<Value>);
+
+/// What a motion is held to and which parts do not take part.
+pub(super) struct MotionRules<'a> {
+    pub(super) absent: &'a BTreeSet<String>,
+    pub(super) allow_contact: bool,
+    pub(super) clearance_mm: f64,
 }
 
 fn selection<'a>(
@@ -50,15 +63,12 @@ fn selection<'a>(
     Ok((motion, moving, inverse))
 }
 
-pub(super) fn bodies(
-    snapshot: &Snapshot,
-    moving: &BTreeSet<String>,
-    cancelled: &AtomicBool,
-) -> (Vec<MotionBody>, Vec<Value>) {
+/// Far bodies cost a motion no native query, so a whole house fits.
+pub(super) fn bodies(snapshot: &Snapshot, cancelled: &AtomicBool) -> MotionScene {
     let mut bodies = Vec::new();
     let mut unavailable = Vec::new();
     let scene = match snapshot.scene_query_bounded(
-        MAX_COLLISION_BODIES,
+        MAX_SCOPED_COLLISION_OCCURRENCES,
         limits::INSTANCE_PATH_STEPS,
         limits::REPORT_TEXT_BYTES,
     ) {
@@ -101,7 +111,7 @@ pub(super) fn bodies(
             {
                 continue;
             }
-            if bodies.len() >= MAX_COLLISION_BODIES {
+            if bodies.len() >= MAX_SCOPED_COLLISION_BODIES {
                 unavailable.push(json!({"reason": "motion_geometry_resource_limit"}));
                 return (bodies, unavailable);
             }
@@ -112,7 +122,8 @@ pub(super) fn bodies(
                         continue;
                     }
                     let name = crate::rule_program_part_name(snapshot, &occurrence.instance_path);
-                    bodies.push(MotionBody { moving: name.is_some_and(|n| moving.contains(&n)), occurrence: occurrence.clone(), body_id, graph });
+                    let enclosure = planes::enclosure(&graph, occurrence.transform);
+                    bodies.push(MotionBody { name, occurrence: occurrence.clone(), body_id, graph, enclosure });
                 }
                 Err(error) => unavailable.push(json!({"reason": "exact_graph_unavailable", "instance_path": path_json(&occurrence.instance_path), "cause": error.to_string()})),
             }
@@ -121,9 +132,8 @@ pub(super) fn bodies(
     (bodies, unavailable)
 }
 
-pub(super) fn body_identity(snapshot: &Snapshot, body: &MotionBody) -> Value {
-    json!({"name": crate::rule_program_part_name(snapshot, &body.occurrence.instance_path)
-        .unwrap_or_else(|| body.occurrence.occurrence_name.clone()),
+pub(super) fn body_identity(body: &MotionBody) -> Value {
+    json!({"name": body.name.as_ref().unwrap_or(&body.occurrence.occurrence_name),
         "instance_path": path_json(&body.occurrence.instance_path), "body_id": body.body_id.0})
 }
 
@@ -138,25 +148,55 @@ pub fn verify_rule_program_motion(
     timeout: Duration,
     cancelled: Arc<AtomicBool>,
 ) -> Value {
+    let started = Instant::now();
     verify_motion_in_scene(
         snapshot,
+        &bodies(snapshot, &cancelled),
         model,
         request,
-        &BTreeSet::new(),
-        false,
+        &MotionRules {
+            absent: &BTreeSet::new(),
+            allow_contact: false,
+            clearance_mm: 0.0,
+        },
         worker_path,
-        timeout,
+        timeout.saturating_sub(started.elapsed()),
         cancelled,
     )
+}
+
+/// The result of a pair that convex enclosures already prove clear, so far
+/// apart bodies ask nothing of the native worker.
+fn clear_of(
+    mover: &[pieces::Piece],
+    obstacle: &MotionBody,
+    motion: &ProgramMotion,
+    request: &ProgramMotionCheck,
+    least_mm: f64,
+) -> Option<Value> {
+    let interval = [request.from, request.to];
+    planes::clear(
+        mover,
+        motion.kind,
+        interval,
+        obstacle.enclosure.as_deref()?,
+        least_mm,
+    )
+    .then(|| {
+        json!({"state": "passed", "complete": true, "checked_pose_count": 0,
+        "requested_interval": interval, "unresolved_intervals": [], "issues": [], "not_evaluated": [],
+        "verified_intervals": [{"interval": interval, "method": motion::PLANES_METHOD,
+            "clearance_lower_bound_mm": least_mm}]})
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn verify_motion_in_scene(
     snapshot: &Snapshot,
+    (bodies, missing): &MotionScene,
     model: &ProgramModel,
     request: &ProgramMotionCheck,
-    absent: &BTreeSet<String>,
-    allow_contact: bool,
+    rules: &MotionRules<'_>,
     worker_path: Option<PathBuf>,
     timeout: Duration,
     cancelled: Arc<AtomicBool>,
@@ -174,41 +214,58 @@ pub(super) fn verify_motion_in_scene(
             return report;
         }
     };
-    let (mut bodies, mut unavailable) = bodies(snapshot, &moving, &cancelled);
-    bodies.retain(|b| {
-        crate::rule_program_part_name(snapshot, &b.occurrence.instance_path)
-            .is_none_or(|name| !absent.contains(&name))
-    });
-    report["absent_parts"] = json!(absent);
+    let mut unavailable = missing.clone();
+    report["absent_parts"] = json!(rules.absent);
     if started.elapsed() >= timeout || cancelled.load(Ordering::Acquire) {
         unavailable.push(json!({"reason": "motion_timeout_or_cancellation"}));
     }
-    let movers = bodies.iter().filter(|b| b.moving).collect::<Vec<_>>();
-    let obstacles = bodies.iter().filter(|b| !b.moving).collect::<Vec<_>>();
+    let named = |body: &MotionBody, names: &BTreeSet<String>| {
+        body.name.as_ref().is_some_and(|name| names.contains(name))
+    };
+    let (movers, obstacles): (Vec<_>, Vec<_>) = bodies
+        .iter()
+        .filter(|body| !named(body, rules.absent))
+        .partition(|body| named(body, &moving));
     if movers.is_empty() {
         unavailable.push(json!({"reason": "no_visible_moving_solids"}));
     }
     let mut pairs = Vec::new();
     let mut failed = false;
+    let mut measured = 0;
+    let tolerance_mm = snapshot.tolerance().linear_mm();
+    let least_mm = tolerance_mm.max(rules.clearance_mm - CONTACT_FIT_MM);
     'pairs: for left in &movers {
+        let zero_transform = inverse.compose(left.occurrence.transform);
+        let mover = planes::enclosure(&left.graph, zero_transform);
         for right in &obstacles {
-            if pairs.len() >= MAX_PROGRAM_CHECK_PAIRS
+            if measured >= MAX_PROGRAM_CHECK_PAIRS
                 || started.elapsed() >= timeout
                 || cancelled.load(Ordering::Acquire)
             {
                 unavailable.push(json!({"reason": "motion_work_limit_or_cancellation", "checked_pairs": pairs.len(), "total_pairs": movers.len() * obstacles.len()}));
                 break 'pairs;
             }
+            if let Some(mut clear) = mover
+                .as_deref()
+                .and_then(|mover| clear_of(mover, right, motion, request, least_mm))
+            {
+                clear["moving"] = body_identity(left);
+                clear["obstacle"] = body_identity(right);
+                pairs.push(clear);
+                continue;
+            }
+            measured += 1;
             let pair = ExactMotionPair {
                 moving: left.graph.clone(),
                 obstacle: right.graph.clone(),
-                zero_transform: inverse.compose(left.occurrence.transform),
+                zero_transform,
                 obstacle_transform: right.occurrence.transform,
                 motion: motion.kind,
                 from: request.from,
                 to: request.to,
-                tolerance_mm: snapshot.tolerance().linear_mm(),
-                allow_contact,
+                tolerance_mm,
+                clearance_mm: rules.clearance_mm,
+                allow_contact: rules.allow_contact,
             };
             let mut result = exact_motion_pair_with_worker(
                 &pair,
@@ -217,8 +274,8 @@ pub(super) fn verify_motion_in_scene(
                 timeout.saturating_sub(started.elapsed()),
                 Arc::clone(&cancelled),
             );
-            result["moving"] = body_identity(snapshot, left);
-            result["obstacle"] = body_identity(snapshot, right);
+            result["moving"] = body_identity(left);
+            result["obstacle"] = body_identity(right);
             failed |= result["state"] == "failed";
             pairs.push(result);
         }

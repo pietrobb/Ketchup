@@ -2590,7 +2590,22 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 #   expect_symmetric(a, b, about, axis="x", tolerance=0.1)  a and b mirror
 #     each other about the middle of `about` across its own axis
 #   expect_inside(part, container, tolerance=0.1)  within the container
-# They are built on one generic builtin:
+# A motion is held to its condition over the whole travel, not at sampled poses:
+#   expect_motion("swing", start=None, end=None, clearance=0, ignore=[],
+#                 name=None, hint=None)
+#     "swing" names a joint(a, b, kind="motion", name="swing", motion=...);
+#     start/end in its unit (mm or degrees), by default its limits. The moving
+#     parts keep `clearance` mm (met within 0.01 mm) to every other visible part;
+#     clearance=0 lets a slide touch what it runs on but hit nothing. ignore= parts or
+#     groups that touch the moving ones by design (hinges, runners); list the
+#     whole hardware, it is then not checked at all. Copies of the motion in
+#     instances are checked too. State it once: every apply, check and validate
+#     tests it on the exact solids and exact_collisions.motions gives the result.
+#     motion_blocked (error) names both parts, the position, the measured and the
+#     required mm; motion_unverified (warning) is never a pass. Other motions
+#     stay at their modeled position.
+#     E.g. expect_motion("swing", clearance=2, ignore=[hinge_top, hinge_bottom])
+# The other helpers are built on one generic builtin:
 #   expect(name, terms=[(coefficient, measure), ...], op="==", value=0,
 #          tolerance=0.1, unit="mm", hint=)
 #     measure = ("reach", part, direction) | ("distance", a, b) (negative
@@ -3931,6 +3946,8 @@ def snow_load(sk, pitch, exposure = 1.0, thermal = 1.0):
 # Identical shared global inputs coalesce; conflicting values or non-program name collisions reject.
 # Other attributes (e.g. grain) remain program metadata; they are not evaluator inputs.
 # Motion: name a joint, e.g. joint(a,b,kind="motion",name="travel",motion=slide((1,0,0),0,100)).
+# State what the motion must keep with expect_motion() (topic intent): it is then checked
+# after every edit without asking. For a single question about a motion,
 # MCP program(action="validate",motion={"name":"travel","from":0,"to":100}) checks the
 # whole interval using native solid distances and conservative interval travel bounds.
 # Units: mm for slide, degrees for rotation. Stay inside declared limits. Other joints

@@ -101,7 +101,7 @@ fn check(
         }
     };
     let model = plan.evaluated.model;
-    let exact = if ketchup_program::exact_candidates(&model).is_empty() {
+    let exact = if !ketchup_program::needs_exact_check(&model) {
         None
     } else {
         ketchup_application::verify_rule_program_exact(

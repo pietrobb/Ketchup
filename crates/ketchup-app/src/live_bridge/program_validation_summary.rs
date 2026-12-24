@@ -38,12 +38,17 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         || report.truncated.is_some()
         || has(ketchup_program::REPORT_TRUNCATED)
         || has(ketchup_program::CHECKS_UNVERIFIED);
-    let dimensions = if model.expectations.is_empty() {
+    let intents = model.expectations.len() + model.motion_conditions.len();
+    let dimensions = if intents == 0 {
         "not_requested"
-    } else if has("expectation_failed") {
+    } else if has("expectation_failed")
+        || has(ketchup_program::motion::MOTION_BLOCKED)
+        || has("motion_condition_invalid")
+    {
         "failed"
     } else if partial
         || has("expectation_unverified")
+        || has(ketchup_program::motion::MOTION_UNVERIFIED)
         || (required_exact_distances && (!exact_complete || distance_incomplete))
     {
         "incomplete"
@@ -116,7 +121,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         "state": state,
         "program": {"state": "accepted", "method": "starlark_evaluation"},
         "declared_intent": {
-            "state": dimensions, "checks": model.expectations.len(),
+            "state": dimensions, "checks": intents,
             "method": "program_constraints_with_available_exact_evidence",
             "scope": "declared_expectations_only"
         },

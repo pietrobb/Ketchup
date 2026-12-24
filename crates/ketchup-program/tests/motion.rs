@@ -148,3 +148,43 @@ fn invalid_or_coupled_motion_cannot_silently_pass() {
         assert!(error.message.contains(message), "{error}");
     }
 }
+
+#[test]
+fn a_motion_condition_that_cannot_be_checked_is_an_error_and_any_other_asks_for_the_solids() {
+    let parts = "a=box('a',(10,10,10))\nb=box('b',(10,10,10),at=(50,0,0))\njoint(a,b,kind='motion',name='travel',motion=slide((1,0,0),0,100))\n";
+    for (condition, kind, says) in [
+        (
+            "expect_motion('travel')",
+            "motion_unverified",
+            "from 0 to 100 mm",
+        ),
+        (
+            "expect_motion('travel',end=120)",
+            "motion_condition_invalid",
+            "leaves the limits",
+        ),
+        (
+            "expect_motion('swing')",
+            "motion_condition_invalid",
+            "no motion named",
+        ),
+    ] {
+        let source = format!("{parts}{condition}");
+        let (evaluated, report) = run("condition.star", &source, &BTreeMap::new()).unwrap();
+        let issues: Vec<_> = (report.issues.iter())
+            .filter(|issue| issue.kind.starts_with("motion_"))
+            .collect();
+        assert_eq!(issues.len(), 1, "{condition}: {issues:?}");
+        assert_eq!(issues[0].kind, kind, "{condition}");
+        assert!(issues[0].message.contains(says), "{issues:?}");
+        assert!(ketchup_program::needs_exact_check(&evaluated.model));
+    }
+    for (condition, says) in [
+        ("expect_motion('travel',clearance=-1)", "zero or more mm"),
+        ("expect_motion('travel',ignore=['c'])", "no part or group"),
+    ] {
+        let source = format!("{parts}{condition}");
+        let error = evaluate("refused.star", &source, &BTreeMap::new()).unwrap_err();
+        assert!(error.message.contains(says), "{error}");
+    }
+}

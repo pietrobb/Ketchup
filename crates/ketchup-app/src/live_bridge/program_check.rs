@@ -14,7 +14,7 @@ use ketchup_application::program_imports::ImportFiles;
 use ketchup_application::program_isolation::{CheckDeadline, complete_pending_checks};
 use ketchup_application::{ExactBaseline, RuleProgramApplyError, RuleProgramPlan};
 use ketchup_model::document::RuleProgramSource;
-use ketchup_program::{ProgramModel, Report, exact_candidates};
+use ketchup_program::{ProgramModel, Report, needs_exact_check};
 use step_files::StepFiles;
 
 /// Plans the program and lists its report, both off the UI thread when queued.
@@ -45,7 +45,7 @@ fn plan_with_report(
         cancel,
     )?;
     refuse_given_overrides(&plan.evaluated.model, given)?;
-    let report = if exact_follows && !exact_candidates(&plan.evaluated.model).is_empty() {
+    let report = if exact_follows && needs_exact_check(&plan.evaluated.model) {
         plan.report_before_exact(deadline, cancel)
     } else {
         plan.report(deadline, cancel)
@@ -155,7 +155,7 @@ impl AppliedProgram {
     }
 
     fn needs_exact_check(&self) -> bool {
-        !exact_candidates(&self.model).is_empty()
+        needs_exact_check(&self.model)
     }
 }
 

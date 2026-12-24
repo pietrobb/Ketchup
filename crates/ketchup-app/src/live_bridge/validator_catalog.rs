@@ -22,7 +22,7 @@ pub(super) fn catalog() -> Value {
     validators.extend([
         json!({
             "id":"program_geometry", "kind":"program_default",
-            "checks":"Native geometry and collisions of visible program parts, declared expectations including minimum distances, and declared joint/machining rules.",
+            "checks":"Native geometry and collisions of visible program parts, declared expectations including minimum distances, motions stated by expect_motion() over their whole travel, and declared joint/machining rules.",
             "required_inputs":["A document owned by a program; declare expectations for intended dimensions/distances."],
             "run":{"tool":"program", "arguments":{"action":"validate"}},
             "result_path":"result.validation", "requires_program":true,
@@ -35,7 +35,7 @@ pub(super) fn catalog() -> Value {
             "run":{"tool":"program", "arguments":{"action":"validate", "motion":{"name":"travel", "from":0, "to":100}}},
             "example_arguments":true,
             "result_path":"result.validation.motion", "requires_program":true,
-            "limitations":["Use the motion argument, not validators:[\"motion\"]. Replace the example name and interval with the model's declaration.", "Other joints remain at current poses. Unsupported parent frames, unproven contact and exhausted work limits remain incomplete."]
+            "limitations":["For a motion that must stay clear after every edit, state expect_motion() in the program instead: it is checked without asking.", "Use the motion argument, not validators:[\"motion\"]. Replace the example name and interval with the model's declaration.", "Other joints remain at current poses. Unsupported parent frames, unproven contact and exhausted work limits remain incomplete."]
         }),
         json!({
             "id":"assembly_path", "kind":"program",

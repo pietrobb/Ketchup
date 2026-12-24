@@ -17,6 +17,9 @@ pub struct ExactMotionPair {
     pub from: f64,
     pub to: f64,
     pub tolerance_mm: f64,
+    /// Least distance the solids keep, met within [`CONTACT_FIT_MM`]; 0 asks
+    /// only that they stay apart.
+    pub clearance_mm: f64,
     /// Permit the existing native contact tolerance only with a whole-interval hull proof.
     pub allow_contact: bool,
 }
@@ -37,10 +40,48 @@ impl Interval {
     }
 }
 
+/// Convex enclosures of the moving solid at position zero and the obstacle.
+struct Enclosures {
+    moving: Vec<pieces::Piece>,
+    obstacle: Vec<pieces::Piece>,
+}
+
 const MAX_MOTION_QUERIES: usize = 256;
 const MAX_MOTION_DEPTH: u32 = 24;
+pub(super) const PLANES_METHOD: &str = "separating_planes_over_interval";
 
 impl ExactMotionPair {
+    /// The distance every pose has to exceed.
+    fn least_mm(&self) -> f64 {
+        self.tolerance_mm.max(self.clearance_mm - CONTACT_FIT_MM)
+    }
+
+    fn enclosures(&self) -> Option<Enclosures> {
+        Some(Enclosures {
+            moving: planes::enclosure(&self.moving, self.zero_transform)?,
+            obstacle: planes::enclosure(&self.obstacle, self.obstacle_transform)?,
+        })
+    }
+
+    fn planes_clear(&self, enclosures: &Enclosures, interval: Interval) -> bool {
+        planes::clear(
+            &enclosures.moving,
+            self.motion,
+            [interval.from, interval.to],
+            &enclosures.obstacle,
+            self.least_mm(),
+        )
+    }
+
+    /// Where the solids meet, or the gap between them, at `position`.
+    fn place_mm(&self, enclosures: &Enclosures, position: f64) -> Option<[[f64; 3]; 2]> {
+        let place = self.motion.with_position(position)?.transform_from_zero()?;
+        let moving: Vec<_> = (enclosures.moving.iter())
+            .map(|piece| piece.placed(place))
+            .collect();
+        Some(planes::meeting_box(&moving, &enclosures.obstacle))
+    }
+
     fn bounds(&self) -> Option<Aabb> {
         let coordinates = bounds::certified_bounds(&self.moving)?
             .world(*self.zero_transform.matrix(), 0.0)?
@@ -100,7 +141,9 @@ impl ExactMotionPair {
 
 /// Read-only clearance over the entire requested interval, not just sampled poses.
 /// A positive native common volume proves a collision. An exact distance greater
-/// than the conservative travel bound plus tolerance proves a whole interval clear.
+/// than the conservative travel bound plus tolerance proves a whole interval clear,
+/// and so does a plane between convex enclosures at every position of the interval.
+/// With a required clearance, a measured pose nearer than it is a violation.
 /// Contact requires opt-in and a whole translation swept-hull proof within native
 /// tolerance. Unsupported bounds, cancellation and exhausted work remain incomplete.
 pub fn exact_motion_pair_with_worker(
@@ -115,6 +158,7 @@ pub fn exact_motion_pair_with_worker(
         "state": "incomplete", "complete": false,
         "method": "occt_distance_with_interval_displacement_bound",
         "requested_interval": [pair.from, pair.to],
+        "required_clearance_mm": pair.clearance_mm,
         "contact_policy": if pair.allow_contact { "native_tolerance_with_translation_swept_hull" } else { "positive_clearance" },
         "position_unit": if matches!(pair.motion, AssemblyJointKind::Prismatic { .. }) { "mm" } else { "degrees" },
         "checked_pose_count": 0, "verified_intervals": [], "unresolved_intervals": [],
@@ -123,6 +167,8 @@ pub fn exact_motion_pair_with_worker(
     });
     if !pair.tolerance_mm.is_finite()
         || pair.tolerance_mm < 0.0
+        || !pair.clearance_mm.is_finite()
+        || pair.clearance_mm < 0.0
         || pair.candidate(pair.from).is_none()
         || pair.candidate(pair.to).is_none()
     {
@@ -153,6 +199,7 @@ pub fn exact_motion_pair_with_worker(
         },
     ];
     let bounds = pair.bounds();
+    let enclosures = pair.enclosures();
     let worker_cancelled = Arc::new(AtomicBool::new(false));
     let mut checked = 0;
     let mut verified = Vec::new();
@@ -241,7 +288,7 @@ pub fn exact_motion_pair_with_worker(
             };
             classify_interval(
                 pair,
-                bounds,
+                (bounds, enclosures.as_ref()),
                 interval,
                 answer,
                 &mut verified,
@@ -287,7 +334,7 @@ fn graph_failure(graphs: &[ExactBRepGraph]) -> Option<Value> {
 #[allow(clippy::too_many_arguments)]
 fn classify_interval(
     pair: &ExactMotionPair,
-    bounds: Option<Aabb>,
+    (bounds, enclosures): (Option<Aabb>, Option<&Enclosures>),
     interval: Interval,
     answer: ExactPairQueryResult,
     verified: &mut Vec<Value>,
@@ -297,8 +344,16 @@ fn classify_interval(
 ) {
     if answer.relation == ExactPairRelation::Penetrating {
         issues.push(json!({"kind": "collision", "position": interval.midpoint(),
+            "where_mm": enclosures.and_then(|e| pair.place_mm(e, interval.midpoint())),
             "common_volume_mm3": answer.common_volume_mm3, "distance_mm": answer.distance_mm}));
         // A witness proves failure, not that all other positions were checked.
+        unresolved.push(interval.json());
+        return;
+    }
+    if pair.clearance_mm > 0.0 && answer.distance_mm < pair.least_mm() {
+        issues.push(json!({"kind": "clearance", "position": interval.midpoint(),
+            "where_mm": enclosures.and_then(|e| pair.place_mm(e, interval.midpoint())),
+            "distance_mm": answer.distance_mm, "required_mm": pair.clearance_mm}));
         unresolved.push(interval.json());
         return;
     }
@@ -308,7 +363,7 @@ fn classify_interval(
         bounds.and_then(|b| pair.travel(b, interval))
     };
     if let Some(travel) = travel
-        && answer.distance_mm > travel + pair.tolerance_mm
+        && answer.distance_mm > travel + pair.least_mm()
     {
         verified.push(
             json!({"interval": interval.json(), "sample_position": interval.midpoint(),
@@ -321,7 +376,15 @@ fn classify_interval(
         verified.push(
             json!({"interval": interval.json(), "sample_position": interval.midpoint(),
             "method": "translation_swept_hull_with_native_contact_tolerance",
-            "contact_tolerance_mm": pair.tolerance_mm, "distance_mm": answer.distance_mm}),
+            "contact_tolerance_mm": CONTACT_FIT_MM, "distance_mm": answer.distance_mm}),
+        );
+        return;
+    }
+    if enclosures.is_some_and(|e| pair.planes_clear(e, interval)) {
+        verified.push(
+            json!({"interval": interval.json(), "sample_position": interval.midpoint(),
+            "method": PLANES_METHOD, "distance_mm": answer.distance_mm,
+            "clearance_lower_bound_mm": pair.least_mm()}),
         );
         return;
     }
