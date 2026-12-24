@@ -2,6 +2,8 @@
 //! AI select. The window's own edit may also name parts of a group, which the
 //! user picked in it (review R1223og-MV-14).
 use super::*;
+use crate::EditContext;
+use ketchup_model::document::GroupId;
 
 impl LiveBridge {
     pub(super) fn program_scope(
@@ -61,13 +63,50 @@ impl LiveBridge {
                 | AssistantCadEditOperation::DeleteDimension { .. }
                 | AssistantCadEditOperation::SetEvaluatorInput { .. } => None,
             };
-            if let Some(AssistantCadEntitySelector::Occurrences { occurrence_ids }) = selector {
-                match requester {
-                    busy::Requester::Client { .. } => Self::root_ids(app, occurrence_ids)?,
-                    busy::Requester::Window => Self::visible_root_ids(app, occurrence_ids)?,
+            let (occurrence_ids, group_ids) = match selector {
+                Some(AssistantCadEntitySelector::Occurrences { occurrence_ids }) => {
+                    (occurrence_ids, &[][..])
                 }
+                Some(AssistantCadEntitySelector::Roots {
+                    occurrence_ids,
+                    group_ids,
+                }) => (occurrence_ids, &group_ids[..]),
+                Some(AssistantCadEntitySelector::CurrentSelection {}) | None => continue,
+            };
+            match requester {
+                busy::Requester::Client { .. } => Self::root_ids(app, occurrence_ids)?,
+                busy::Requester::Window => Self::visible_root_ids(app, occurrence_ids)?,
+            }
+            Self::group_ids(app, group_ids)?;
+        }
+        Ok(())
+    }
+
+    /// The groups must lie directly in the open context, or in groups that only
+    /// keep parts together to be found. What is hidden in them is copied too.
+    fn group_ids(app: &KetchupApp, ids: &[u64]) -> Result<(), &'static str> {
+        let snapshot = app.document.current();
+        for id in ids {
+            let open = match app.selection.edit_context.last() {
+                None => None,
+                Some(EditContext::Group(open)) => Some(*open),
+                Some(EditContext::Definition { .. }) => return Err("unsupported_selection_scope"),
+            };
+            let mut parent = (snapshot.group(GroupId(*id)))
+                .ok_or("entity_not_found")?
+                .parent();
+            while parent != open {
+                parent = parent
+                    .and_then(|id| snapshot.group(id))
+                    .filter(|group| group.logical())
+                    .ok_or("unsupported_selection_scope")?
+                    .parent();
             }
         }
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "program_scope_tests.rs"]
+mod tests;
