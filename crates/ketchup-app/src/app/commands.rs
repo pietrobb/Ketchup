@@ -57,6 +57,12 @@ impl KetchupApp {
                 {
                     true
                 }
+                // The parts can be dimensioned whichever drawing is meant.
+                AppCommand::DimensionIntoUnderlay | AppCommand::AlignedDimensionIntoUnderlay
+                    if snapshot.occurrences().next().is_some() =>
+                {
+                    true
+                }
                 AppCommand::ContinuedDimensionIntoUnderlay => {
                     self.underlay_dimension_to_continue().is_some()
                 }

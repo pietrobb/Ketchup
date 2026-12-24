@@ -11,6 +11,7 @@
 //! of their own.
 
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
+use crate::app::underlay_snapping::underlay_of;
 use crate::*;
 use ketchup_model::underlay::UnderlayId;
 use ketchup_model::underlay::dimension::{
@@ -148,7 +149,7 @@ impl KetchupApp {
             return;
         }
         let said = self.digest.clone();
-        if !self.dimension_into_a_drawing() {
+        if !self.dimension_into_a_drawing(None) {
             if !model {
                 self.active_tool = ActiveTool::Select;
                 self.status_key = "status-ready";
@@ -173,12 +174,16 @@ impl KetchupApp {
         }
     }
 
-    /// Draws into the drawing being drawn into, or starts to; false with the reason said.
-    fn dimension_into_a_drawing(&mut self) -> bool {
+    /// Draws into the drawing being drawn into, or starts to, into the one clicked when it
+    /// is known; false with the reason said.
+    fn dimension_into_a_drawing(&mut self, clicked: Option<UnderlayId>) -> bool {
         if self.underlay_draw_target().is_some() {
             return true;
         }
-        self.gesture.dimension_began_drawing = self.start_underlay_draw();
+        self.gesture.dimension_began_drawing = match clicked {
+            Some(underlay) => self.start_drawing_into(underlay),
+            None => self.start_underlay_draw(),
+        };
         self.gesture.dimension_began_drawing
     }
 
@@ -188,7 +193,9 @@ impl KetchupApp {
     fn settle_what_is_dimensioned(&mut self) -> bool {
         self.gesture.dimensions_model = self.dimensions_the_model();
         if !self.gesture.dimensions_model {
-            return self.dimension_into_a_drawing();
+            let marked = self.hover.snap.as_ref();
+            let clicked = marked.and_then(|snap| underlay_of(&snap.reference));
+            return self.dimension_into_a_drawing(clicked);
         }
         if std::mem::take(&mut self.gesture.dimension_began_drawing) {
             self.gesture.underlay_draw = None;

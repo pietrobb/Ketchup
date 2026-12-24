@@ -339,3 +339,43 @@ fn measure_along_a_locked_axis_does_not_stay_on_the_face_it_starts_from() {
     let distance = shell.app().measured_distance_mm().unwrap();
     assert!((distance - 20.0).abs() < 0.5, "{distance}");
 }
+
+/// The floor behind the axis is not what the pointer going up along it points at.
+#[test]
+fn measure_along_a_locked_axis_is_not_pulled_down_to_the_floor_behind_it() {
+    let (mut shell, _) = scene(&[]);
+    let floor = BoxPart {
+        name: "Floor",
+        size_mm: [800.0, 800.0, 10.0],
+        origin_mm: [-300.0, -300.0, -10.0],
+    };
+    let part = BoxPart {
+        name: "A",
+        size_mm: [100.0, 60.0, 40.0],
+        origin_mm: [0.0; 3],
+    };
+    replace_scene_with_boxes(shell.app_mut(), &[part, floor]);
+    idle(&mut shell);
+    shell.press_key(Key::T);
+    let start = v(0.0, 0.0, 40.0);
+    click(&mut shell, start);
+    shell.press_key(Key::ArrowUp);
+    click(&mut shell, start + v(0.0, 0.0, 90.0));
+    let distance = shell.app().measured_distance_mm().unwrap();
+    assert!((distance - 90.0).abs() < 1.0, "{distance}");
+}
+
+/// Pointed at beside the axis, a level edge says its height.
+#[test]
+fn a_locked_line_goes_level_with_the_edge_pointed_at() {
+    let (mut shell, _) = scene(&[([200.0, 50.0, 0.0], 70.0)]);
+    shell.press_key(Key::L);
+    click(&mut shell, v(0.0, 0.0, 40.0));
+    shell.press_key(Key::ArrowUp);
+    let edge = v(222.0, 50.0, 70.0);
+    point_at(&mut shell, edge);
+    assert_eq!(shell.app().hovered_snap_kind(), Some(SnapKind::Edge));
+    click(&mut shell, edge);
+    idle(&mut shell);
+    assert_near(line_ends(&shell)[1], v(0.0, 0.0, 70.0), "end");
+}

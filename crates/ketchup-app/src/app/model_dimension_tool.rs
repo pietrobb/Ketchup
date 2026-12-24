@@ -121,8 +121,8 @@ impl KetchupApp {
         if !self.dimensions_the_model() {
             return None;
         }
-        if let Some(snap) = self.scene_snap_at_screen(pointer, rect, 8.0, None) {
-            return Some(snap.position_mm);
+        if let Some(marked) = self.marked_point() {
+            return Some(marked);
         }
         if self.plane_facing_view().is_none() {
             return self.screen_to_plane(pointer, rect, first.z);

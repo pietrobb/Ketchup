@@ -3540,22 +3540,11 @@ impl KetchupApp {
         .flatten()
         .fold(f64::INFINITY, f64::min);
         let coplanar_mm = DEFAULT_LINEAR_TOLERANCE_MM * nearest_mm.abs().max(1.0);
-        let is_flat_profile = |definition_id: DefinitionId| {
-            snapshot
-                .definition(definition_id)
-                .is_some_and(|definition| {
-                    definition.feature_ids().iter().all(|feature_id| {
-                        snapshot
-                            .feature(*feature_id)
-                            .is_some_and(|feature| !feature.kind().produces_body())
-                    })
-                })
-        };
         let flat_mesh = mesh_hits
             .iter()
             .find(|hit| {
                 hit.ray_distance_mm <= nearest_mm + coplanar_mm
-                    && is_flat_profile(hit.definition_id)
+                    && app::tool_snaps::is_flat_shape(&snapshot, hit.definition_id)
             })
             .cloned();
         let flat_box_hit = box_pick
@@ -3566,7 +3555,10 @@ impl KetchupApp {
                     .iter()
                     .find(|hit| {
                         hit.ray_distance_mm <= nearest_mm + coplanar_mm
-                            && is_flat_profile(hit.reference.definition_id)
+                            && app::tool_snaps::is_flat_shape(
+                                &snapshot,
+                                hit.reference.definition_id,
+                            )
                     })
                     .cloned()
             });

@@ -2135,6 +2135,7 @@ blank-drawing-name = Rajz
 digest-blank-drawing-added = A projektnek nem volt rajza, ezért készítettünk hozzá egy üreset, Rajz néven, alaprajzként fekve, 0 réteggel (egy visszavonási lépés).
 digest-underlay-draw-on = A Vonal, a Téglalap, a Kör és az Ív most a rajzba rajzol, a(z) { $layer } rétegen; a Rajzolás a rajzba újbóli választása befejezi
 digest-underlay-draw-not-plan = A rajzeszközök csak alaprajzként fekvő rajzba rajzolnak, a talajon vagy megemelve; fektesd vissza a rajzot alaprajzként, hogy rajzolhass bele
+digest-underlay-draw-select = Jelöld ki a rajzot, amelybe rajzolni szeretnél, majd kattints újra
 digest-underlay-draw-ended = A rajz, amelybe rajzoltál, nézetként áll vagy eltűnt, ezért a bele rajzolás befejeződött, és semmi nem rajzolódott; a rajzeszközök újra a modellbe rajzolnak
 digest-underlay-exported = A rajz a módosításaival kiírva ide: { $path }
 digest-underlay-exported-incomplete = A rajz a módosításaival kiírva ide: { $path }, { $count ->

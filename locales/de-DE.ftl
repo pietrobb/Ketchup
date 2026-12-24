@@ -2135,6 +2135,7 @@ blank-drawing-name = Zeichnung
 digest-blank-drawing-added = Das Projekt hatte keine Zeichnung, daher wurde eine leere, Zeichnung, als Grundriss mit Ebene 0 angelegt (ein Rückgängig-Schritt).
 digest-underlay-draw-on = Linie, Rechteck, Kreis und Bogen zeichnen jetzt in die Zeichnung, auf Ebene { $layer }; erneutes In die Zeichnung zeichnen beendet es
 digest-underlay-draw-not-plan = Die Zeichenwerkzeuge zeichnen nur in eine als Grundriss liegende Zeichnung, auf dem Boden oder angehoben; legen Sie die Zeichnung wieder als Grundriss, um hineinzuzeichnen
+digest-underlay-draw-select = Wählen Sie die Zeichnung aus, in die gezeichnet werden soll, und klicken Sie dann erneut
 digest-underlay-draw-ended = Die Zeichnung, in die gezeichnet wurde, steht als Ansicht oder ist weg, daher wurde das Hineinzeichnen beendet und nichts gezeichnet; die Zeichenwerkzeuge zeichnen wieder ins Modell
 digest-underlay-exported = Die Zeichnung mit ihren Änderungen wurde nach { $path } geschrieben
 digest-underlay-exported-incomplete = Die Zeichnung mit ihren Änderungen wurde nach { $path } geschrieben, ohne { $count ->

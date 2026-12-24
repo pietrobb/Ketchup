@@ -2167,6 +2167,7 @@ blank-drawing-name = Desen
 digest-blank-drawing-added = Proiectul nu avea niciun desen, așa că a fost creat unul gol, Desen, așezat ca plan cu stratul 0 (un pas de anulare).
 digest-underlay-draw-on = Linie, Dreptunghi, Cerc și Arc desenează acum în desen, pe stratul { $layer }; Desenează în desen din nou încheie
 digest-underlay-draw-not-plan = Instrumentele de desen desenează doar într-un desen așezat ca plan, pe sol sau ridicat; așezați din nou desenul ca plan pentru a desena în el
+digest-underlay-draw-select = Selectați desenul în care se desenează, apoi faceți clic din nou
 digest-underlay-draw-ended = Desenul în care se desena stă ca vedere sau a dispărut, așa că desenarea în el s-a încheiat și nu s-a desenat nimic; instrumentele de desen desenează din nou în model
 digest-underlay-exported = Desenul cu modificările sale a fost scris în { $path }
 digest-underlay-exported-incomplete = Desenul cu modificările sale a fost scris în { $path } fără { $count ->

@@ -2135,6 +2135,7 @@ blank-drawing-name = Drawing
 digest-blank-drawing-added = The project had no drawing, so an empty one, Drawing, lying as a plan with layer 0, was made for it (one Undo step).
 digest-underlay-draw-on = Line, Rectangle, Circle and Arc now draw into the drawing, on layer { $layer }; Draw into drawing again ends it
 digest-underlay-draw-not-plan = The drawing tools draw into a drawing lying as a plan only, on the ground or raised; lay the drawing back as a plan to draw into it
+digest-underlay-draw-select = Select the drawing to draw into, then click again
 digest-underlay-draw-ended = The drawing being drawn into stands as a view or is gone, so drawing into it ended and nothing was drawn; the drawing tools draw into the model again
 digest-underlay-exported = The drawing with its changes was written to { $path }
 digest-underlay-exported-incomplete = The drawing with its changes was written to { $path } without { $count ->

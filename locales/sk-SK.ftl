@@ -2110,6 +2110,7 @@ blank-drawing-name = Výkres
 digest-blank-drawing-added = Projekt nemal výkres, preto sa preň vytvoril prázdny výkres Výkres ležiaci ako pôdorys s vrstvou 0 (jeden krok Späť).
 digest-underlay-draw-on = Čiara, Obdĺžnik, Kružnica a Oblúk teraz kreslia do výkresu, na vrstvu { $layer }; opäť Kresliť do výkresu to ukončí
 digest-underlay-draw-not-plan = Kresliace nástroje kreslia len do výkresu ležiaceho ako pôdorys, na zemi alebo zdvihnutého; aby si doň kreslil, polož výkres späť ako pôdorys
+digest-underlay-draw-select = Vyber výkres, do ktorého sa má kresliť, a klikni znova
 digest-underlay-draw-ended = Výkres, do ktorého sa kreslilo, stojí ako pohľad alebo už nie je, preto kreslenie doň skončilo a nič sa nenakreslilo; kresliace nástroje opäť kreslia do modelu
 digest-underlay-exported = Výkres so zmenami je zapísaný do { $path }
 digest-underlay-exported-incomplete = Výkres so zmenami je zapísaný do { $path } bez { $count ->

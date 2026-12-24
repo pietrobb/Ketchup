@@ -362,6 +362,63 @@ fn a_line_of_the_plan_behind_a_part_does_not_take_its_dimension() {
         assert!((point.z - 20.0).abs() < 1e-6, "{point:?}");
     }
     assert!(app.gesture.underlay_draw.is_none());
+
+    // The third click does not go to the hidden line either.
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::DimensionIntoUnderlay);
+    settle(&mut harness);
+    for corner in [v(0.0, 0.0, 20.0), v(100.0, 0.0, 20.0)] {
+        click(&mut harness, corner);
+        settle(&mut harness);
+    }
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(hidden));
+    settle(&mut harness);
+    let line = harness
+        .state()
+        .dimension_line_point_at_screen(hidden, rect)
+        .unwrap();
+    assert!((line.z - 20.0).abs() < 1e-6, "{line:?}");
+}
+
+/// With two drawings and none selected a part is dimensioned as a part, and the next
+/// dimension goes into the drawing whose line is clicked.
+#[test]
+fn between_two_drawings_the_one_clicked_is_dimensioned() {
+    const LINE: &str = "0\nLINE\n8\nwalls\n10\n200\n20\n160\n11\n290\n21\n160\n";
+    let mut app = super::underlay_snapping_tests::imported_with(LINE);
+    let plan = app.document.current().underlays().next().unwrap().id;
+    app.add_blank_drawing().unwrap();
+    app.selection.clear();
+    crate::drawn_shape::tests::evaluate_exact(&mut app);
+    assert_eq!(app.document.current().underlays().count(), 2);
+    let mut harness = shell_of(app);
+    harness.state_mut().dispatch_command(AppCommand::ViewIso);
+    settle(&mut harness);
+    let app = harness.state_mut();
+    assert!(app.drawing_to_draw_into().is_none());
+    assert!(app.command_enabled(AppCommand::DimensionIntoUnderlay));
+    app.dispatch_command(AppCommand::DimensionIntoUnderlay);
+    for points in [
+        [v(0.0, 0.0, 20.0), v(100.0, 0.0, 20.0), v(50.0, -40.0, 20.0)],
+        [
+            v(200.0, 160.0, 0.0),
+            v(290.0, 160.0, 0.0),
+            v(245.0, 130.0, 0.0),
+        ],
+    ] {
+        for point in points {
+            click(&mut harness, point);
+            settle(&mut harness);
+        }
+    }
+    let snapshot = harness.state().document.current();
+    assert_eq!(snapshot.annotations().len(), 1);
+    let added = |id| snapshot.underlay(id).unwrap().edits.added.len();
+    assert_eq!(added(plan), 1, "{}", harness.state().digest);
 }
 
 /// With only an upright drawing the parts can still be dimensioned, and a click on nothing

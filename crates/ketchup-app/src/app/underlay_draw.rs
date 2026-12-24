@@ -113,8 +113,22 @@ impl KetchupApp {
                     return false;
                 }
             },
-            None => return false,
+            None => {
+                self.digest = self.catalog.text("digest-underlay-draw-select");
+                return false;
+            }
         };
+        if !self.start_drawing_into(underlay) {
+            return false;
+        }
+        if let Some(made) = made {
+            self.digest = format!("{made} {}", self.digest);
+        }
+        true
+    }
+
+    /// Drawing into `underlay` on, on the layer it starts on; says so, or why not.
+    pub(super) fn start_drawing_into(&mut self, underlay: UnderlayId) -> bool {
         let snapshot = self.document.current();
         if snapshot
             .underlay(underlay)
@@ -130,9 +144,6 @@ impl KetchupApp {
             "digest-underlay-draw-on",
             &BTreeMap::from([("layer", layer.clone())]),
         );
-        if let Some(made) = made {
-            self.digest = format!("{made} {}", self.digest);
-        }
         self.gesture.underlay_draw = Some(UnderlayDrawTarget { underlay, layer });
         true
     }

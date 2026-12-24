@@ -9,14 +9,28 @@ use crate::*;
 /// The dashes of the guide from a point to where it falls on the locked axis, in points.
 const GUIDE_DASH: f32 = 5.0;
 const GUIDE_GAP: f32 = 4.0;
-/// How near the pointer an edge beside the locked axis must put the point, in points. The
-/// edges behind the axis would else throw it far off each time the pointer crosses one.
-const LEVEL_EDGE_PIXELS: f32 = 16.0;
+/// How near the locked axis, in points, the pointer goes along it: the edges and faces it
+/// crosses there lie behind the axis by chance and would throw the point far off. Farther
+/// away it points at them.
+const ALONG_AXIS_PIXELS: f32 = 16.0;
 
 /// The way from `centre` to `point` in the plane square to `axis`.
 fn arm_in_plane(point: Vec3, centre: Vec3, axis: Axis) -> Vec3 {
     let way = axis_direction(axis);
     point - centre - way * dot(point - centre, way)
+}
+
+/// Whether the definition has no body, as a shape drawn on a face.
+pub(crate) fn is_flat_shape(snapshot: &Snapshot, definition_id: DefinitionId) -> bool {
+    snapshot
+        .definition(definition_id)
+        .is_some_and(|definition| {
+            definition.feature_ids().iter().all(|feature_id| {
+                snapshot
+                    .feature(*feature_id)
+                    .is_some_and(|feature| !feature.kind().produces_body())
+            })
+        })
 }
 
 impl KetchupApp {
@@ -141,21 +155,7 @@ impl KetchupApp {
     /// outside the part.
     fn is_drawn_only(&self, reference: &SelectionId) -> bool {
         underlay_of(reference).is_some()
-            || self
-                .document
-                .current()
-                .definition(reference.definition_id)
-                .is_some_and(|definition| {
-                    let snapshot = self.document.current();
-                    definition.feature_ids().iter().all(|id| {
-                        snapshot.feature(*id).is_some_and(|feature| {
-                            matches!(
-                                feature.kind(),
-                                FeatureKind::Profile { .. } | FeatureKind::Sketch(_)
-                            )
-                        })
-                    })
-                })
+            || is_flat_shape(&self.document.current(), reference.definition_id)
     }
 
     /// Whether an arm of the turn goes to `point`. Along an edge the angle is the pointer's,
@@ -171,17 +171,25 @@ impl KetchupApp {
                 || !self.rotate_drag_applies_to_path(drag, &reference.instance_path))
     }
 
-    /// Whether an edge beside the locked axis puts the point near the pointer.
-    pub(crate) fn level_edge_is_near(
-        locked: Option<(Vec3, Axis)>,
-        kind: SnapKind,
-        point: Vec3,
-        distance_px: impl Fn(Vec3) -> f32,
+    /// Whether the pointer is off the locked axis, so that it points at what is there.
+    pub(crate) fn points_beside_axis(
+        &self,
+        pointer: Pos2,
+        rect: Rect,
+        (start, axis): (Vec3, Axis),
     ) -> bool {
-        kind != SnapKind::Edge
-            || locked.is_none_or(|locked| {
-                distance_px(Self::on_locked_axis(locked, point)) <= LEVEL_EDGE_PIXELS
+        self.view_ray(pointer, rect)
+            .and_then(|ray| axis_travel_along(&ray, start, axis))
+            // None: the axis points into the view.
+            .is_none_or(|travel| {
+                let on_axis = start + axis_direction(axis) * travel;
+                self.project(on_axis, rect).distance(pointer) > ALONG_AXIS_PIXELS
             })
+    }
+
+    /// Whether an edge that puts the point `away` from the pointer, in points, may be taken.
+    pub(crate) fn takes_level_edge(beside_axis: bool, kind: SnapKind, away: f32) -> bool {
+        beside_axis || kind != SnapKind::Edge || away <= ALONG_AXIS_PIXELS
     }
 
     /// The arm of a turn about `centre` the pointer gives, in the plane square to `axis`,
@@ -218,7 +226,10 @@ impl KetchupApp {
                 let near = self.hover.pointer.zip(self.camera.viewport_rect);
                 near.is_some_and(|(pointer, rect)| {
                     let same_place = |part: &SnapResult| {
+                        let ends = [part, snap].map(|snap| self.project(snap.position_mm, rect));
+                        let both_edges = [part, snap].iter().all(|s| s.kind == SnapKind::Edge);
                         length(part.position_mm - snap.position_mm) <= DEFAULT_LINEAR_TOLERANCE_MM
+                            || (both_edges && ends[0].distance(ends[1]) < 1.0)
                     };
                     !from_above
                         && (self.hidden_behind_a_part(snap, pointer, rect)
