@@ -25,6 +25,7 @@ mod operation_checks;
 mod program_references;
 mod spatial_path;
 mod structure_change;
+pub use structure_change::AssistantStructureChange;
 
 pub use assembly_relations::{
     AssistantAssemblyJointAxis, AssistantAssemblyJointKind, AssistantAssemblyJointLimits,
@@ -1924,62 +1925,6 @@ pub enum AssistantDimensionUnit {
     Mm,
     Cm,
     In,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum AssistantStructureChange {
-    /// A new empty group at the root, or inside `parent_group_id`.
-    CreateGroup {
-        group_id: u64,
-        name: String,
-        parent_group_id: Option<u64>,
-    },
-    /// Moves an occurrence into `group_id`, or back to the root without it.
-    MoveOccurrence {
-        occurrence_id: u64,
-        group_id: Option<u64>,
-    },
-    /// Nests a group inside `parent_group_id`, or moves it back to the root.
-    MoveGroup {
-        group_id: u64,
-        parent_group_id: Option<u64>,
-    },
-    /// Sets the translation of a group, keeping its rotation; its content moves with it.
-    SetGroupTranslation {
-        group_id: u64,
-        translation_mm: [f64; 3],
-    },
-    /// Removes an empty group.
-    DeleteGroup {
-        group_id: u64,
-    },
-    /// Turns a group and its content into one component occurrence of a new definition.
-    MakeComponent {
-        group_id: u64,
-        name: String,
-    },
-    /// Points an occurrence at another existing definition.
-    ReplaceDefinition {
-        occurrence_id: u64,
-        definition_id: u64,
-    },
-    RenameDefinition {
-        definition_id: u64,
-        name: String,
-    },
-    SetOccurrenceVisibility {
-        occurrence_id: u64,
-        visible: bool,
-    },
-    /// Removes a tag no occurrence carries.
-    DeleteTag {
-        tag_id: u64,
-    },
-    /// Removes a definition no occurrence uses.
-    DeleteDefinition {
-        definition_id: u64,
-    },
 }
 
 fn assistant_cad_vector_is_bounded(vector: [f64; 3]) -> bool {

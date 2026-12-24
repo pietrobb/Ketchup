@@ -194,6 +194,7 @@ mod tests {
         for change in [
             "\"create_group\"",
             "\"make_component\"",
+            "\"explode_component\"",
             "\"delete_definition\"",
         ] {
             assert!(changes.contains(change), "{changes}");

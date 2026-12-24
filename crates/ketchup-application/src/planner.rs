@@ -2737,14 +2737,14 @@ pub fn plan_assistant_cad_edit_program_with_outputs(
                 }
             }
             AssistantCadEditOperation::Structure { change } => {
-                let (command, created) = plan_structure_change(
+                let (commands, created) = plan_structure_change(
                     change,
                     staged_planning.staged_snapshot(),
                     &mut next_definition,
                     &mut next_occurrence,
                     &document_target,
                 )?;
-                staged_planning.push(command);
+                staged_planning.extend(commands);
                 if let Some((definition_id, occurrence_id)) = created {
                     staged_planning.record_output(
                         operation_index,
