@@ -1,6 +1,7 @@
 //! Groups, components, tags, clipboard and selection commands.
 
 use super::*;
+use crate::app::component_authoring_tests::parts;
 use ketchup_model::document::CollectionId;
 
 #[test]
@@ -619,7 +620,7 @@ fn make_component_converts_a_nested_group_subtree_in_one_undo_step() {
     let before = app.canonical_digest();
     let revision = app.document_revision();
     let undo_steps = app.document.visible_undo_steps();
-    assert!(app.make_component_source_plan().is_some());
+    assert!(app.make_component_source_plan().is_ok());
 
     assert!(app.make_component());
 
@@ -687,7 +688,7 @@ fn make_component_plan_rejects_tampering_context_drift_and_staleness_without_sid
 
     let mut tampered = plan.clone();
     tampered.group_name.push('!');
-    assert!(!app.apply_make_component_source_plan(tampered));
+    assert!(app.apply_make_component_source_plan(tampered).is_err());
     assert_eq!(app.document_revision(), revision);
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), undo_steps);
@@ -697,7 +698,7 @@ fn make_component_plan_rejects_tampering_context_drift_and_staleness_without_sid
     app.selection
         .edit_context
         .push(EditContext::Group(group_id));
-    assert!(!app.apply_make_component_source_plan(plan.clone()));
+    assert!(app.apply_make_component_source_plan(plan.clone()).is_err());
     app.selection.edit_context.clear();
     assert_eq!(app.document_revision(), revision);
     assert_eq!(app.canonical_digest(), digest);
@@ -711,7 +712,7 @@ fn make_component_plan_rejects_tampering_context_drift_and_staleness_without_sid
     let stale_digest = app.canonical_digest();
     let stale_undo_steps = app.undo_step_count();
     let stale_action_digest = app.action_digest().to_owned();
-    assert!(!app.apply_make_component_source_plan(plan));
+    assert!(app.apply_make_component_source_plan(plan).is_err());
     assert_eq!(app.document_revision(), stale_revision);
     assert_eq!(app.canonical_digest(), stale_digest);
     assert_eq!(app.undo_step_count(), stale_undo_steps);
@@ -720,7 +721,7 @@ fn make_component_plan_rejects_tampering_context_drift_and_staleness_without_sid
 }
 
 #[test]
-fn make_component_rejects_a_nested_local_id_collision_without_mutation() {
+fn a_group_in_a_group_becomes_a_component_with_its_parts_where_they_stood() {
     let mut app = KetchupApp::new();
     assert!(app.create_box());
     assert!(app.create_box());
@@ -732,24 +733,46 @@ fn make_component_rejects_a_nested_local_id_collision_without_mutation() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(3)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(4)), true);
     assert!(app.group_selected());
+    // Its number is that of a part, and a component numbers its groups and parts together.
     let child_group = app.selection.single_group().unwrap();
+    assert!(
+        app.document
+            .current()
+            .occurrence(OccurrenceId(child_group.0))
+            .is_some()
+    );
     app.document
         .apply_batch(&CommandBatch::new(vec![CanonicalCommand::SetGroupParent {
             id: child_group,
             parent: Some(parent_group),
         }]))
         .unwrap();
-    assert!(app.select_group(parent_group));
-    let revision = app.document_revision();
-    let digest = app.canonical_digest();
+    let child_name = app
+        .document
+        .current()
+        .group(child_group)
+        .unwrap()
+        .name()
+        .to_owned();
+    let before = parts(&app);
     let undo_steps = app.document.visible_undo_steps();
+    assert!(app.select_group(parent_group));
+    assert!(app.command_enabled(AppCommand::MakeComponent));
 
-    assert!(app.make_component_source_plan().is_none());
-    assert!(!app.command_enabled(AppCommand::MakeComponent));
-    assert!(!app.make_component());
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.document.visible_undo_steps(), undo_steps);
+    assert!(app.make_component());
+
+    assert_eq!(parts(&app), before);
+    assert_eq!(app.document.visible_undo_steps(), undo_steps + 1);
+    let snapshot = app.document.current();
+    assert_eq!(snapshot.occurrences().count(), 1);
+    let inner = snapshot.local_groups().collect::<Vec<_>>();
+    assert_eq!(inner.len(), 1);
+    assert_eq!(inner[0].name(), child_name);
+    let in_it = snapshot
+        .local_occurrences()
+        .filter(|part| part.parent() == Some(inner[0].key().local_id))
+        .count();
+    assert_eq!(in_it, 2);
 }
 
 #[test]
@@ -1053,7 +1076,7 @@ fn grounded_repeated_nested_instances_create_associative_drawing_with_roundtrip_
 }
 
 #[test]
-fn purge_preserves_definitions_referenced_by_nested_component_occurrences() {
+fn purge_takes_a_component_nobody_uses_together_with_its_parts() {
     let mut app = KetchupApp::new();
     assert!(app.create_box());
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
@@ -1065,13 +1088,13 @@ fn purge_preserves_definitions_referenced_by_nested_component_occurrences() {
 
     assert!(app.delete_selected());
     assert_eq!(app.occurrence_count(), 0);
-    assert_eq!(app.purgeable_definition_count(), 0);
-    let revision = app.document_revision();
-    let digest = app.canonical_digest();
-    assert!(!app.purge_unused_definitions());
+    assert_eq!(app.purgeable_definition_count(), 3);
+    let undo_steps = app.undo_step_count();
+    assert!(app.purge_unused_definitions());
+    assert_eq!(app.definition_count(), 0);
+    assert_eq!(app.undo_step_count(), undo_steps + 1);
+    assert!(app.undo());
     assert_eq!(app.definition_count(), 3);
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
 }
 
 #[test]
@@ -1083,7 +1106,7 @@ fn purge_source_plan_is_exact_stale_safe_and_one_undo_step() {
         .current()
         .definitions()
         .map(|definition| definition.id())
-        .collect::<BTreeSet<_>>();
+        .collect::<Vec<_>>();
     assert_eq!(expected_definition_ids.len(), 2);
     assert!(app.select_all());
     assert!(app.delete_selected());

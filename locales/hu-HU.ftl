@@ -1906,6 +1906,30 @@ digest-made-component = A(z) „{ $name }” komponens kész · { $count ->
         [one] { $count } megosztott előfordulás
        *[other] { $count } megosztott előfordulás
     }
+digest-exploded-component = A(z) „{ $name }” komponens mostantól csoport, az alkatrészei a helyükön maradtak · alkatrészek: { $count } · 1 visszavonási lépés
+component-refused-open-component = Megnyitott komponensben ez nem lehetséges. Előbb lépj ki belőle az Esc billentyűvel
+component-refused-open-group = Ez a csoport meg van nyitva. Lépj ki belőle az Esc billentyűvel, majd jelöld ki
+component-refused-hidden = Az alkatrészek rejtettek. Előbb jelenítsd meg őket, hogy látszódjon, miből lesz a komponens
+component-refused-empty-group = A csoportban nincs alkatrész. Előbb tegyél bele alkatrészeket
+component-refused-one-part = Egyetlen alkatrész kevés egy komponenshez. Jelölj ki több alkatrészt vagy egy csoportot
+component-refused-inside-component = A(z) „{ $part }” egy komponens alkatrésze. Nyisd meg azt a komponenst, vagy előbb bontsd szét
+component-refused-single-part = A(z) „{ $part }” egyetlen alkatrész, nincs mire szétbontani
+component-refused-own-shape = A(z) „{ $part }” komponensnek az alkatrészein kívül saját alakja is van, és az elveszne. Nyisd meg a komponenst, és előbb töröld ezt az alakot
+component-held-collection = A(z) „{ $part }” a(z) „{ $holder }” gyűjteményben van, és kiesne belőle. Előbb vedd ki a gyűjteményből
+component-held-mate = A(z) „{ $part }” alkatrészt a(z) { $holder } illesztés tartja, és az elveszne. Előbb töröld az illesztést, utána állítsd be újra
+component-held-assembly-joint = A(z) „{ $part }” alkatrészt a(z) { $holder } csukló tartja, és az elveszne. Előbb töröld a csuklót, utána állítsd be újra
+component-held-spring = A(z) „{ $part }” alkatrészhez a(z) { $holder } rugó van rögzítve, és az elveszne. Előbb töröld a rugót, utána állítsd be újra
+component-held-ground-contact = A(z) „{ $part }” alkatrészen a(z) { $holder } talajérintkezés van, és az elveszne. Előbb töröld az érintkezést, utána állítsd be újra
+component-held-interface = A(z) „{ $part }” alkatrészen a(z) { $holder } mechanikai csatlakozás van, és az elveszne. Előbb töröld a csatlakozást, utána állítsd be újra
+component-held-pin-joint = A(z) „{ $part }” alkatrészt a(z) „{ $holder }” csapos kötés tartja, és az elveszne. Előbb töröld a kötést, utána állítsd be újra
+component-held-joint = A(z) „{ $part }” alkatrészt a(z) { $holder } kötés tartja, és az elveszne. Előbb töröld a kötést, utána állítsd be újra
+component-held-contact-joint = A program a(z) „{ $part }” alkatrészhez a(z) „{ $holder }” kötést adja meg, és az elveszne. Előbb töröld a joint() sorát a programból, utána írd be újra
+component-held-recipe = A(z) „{ $part }” alkatrészt a szerelési előírás helyezi el, és többé nem találná. Előbb töröld az előírást, utána állítsd be újra
+component-held-clearance = A(z) „{ $part }” alkatrészhez a(z) { $holder } szabad térfogat tartozik, és az elveszne. Előbb töröld a térfogatot, utána állítsd be újra
+component-held-sheet = A(z) „{ $part }” a(z) „{ $holder }” rajzlapon szerepel, és a lap többé nem találná. Előbb töröld a rajzlapot, utána rajzold meg újra
+component-held-code = A(z) „{ $part }” gyártási kódja { $holder }, és az elveszne. Előbb töröld a kódot, utána oszd ki újra
+component-held-grounded = A(z) „{ $part }” rögzítve van, a többi alkatrész nincs. Rögzítsd mindet vagy egyiket se, és próbáld újra
+component-held-pose = A(z) „{ $part }” csak a komponensnek ebben a példányában van elmozdítva, és ez a hely elveszne. Illeszd be a komponens új példányát, és azt használd
 digest-made-unique = Egyedivé tetted — új definíció, a többi előfordulás érintetlen · 1 visszavonási lépés
 digest-undo = Visszavonás — egy parancsköteg visszavonva
 digest-redo = Újra

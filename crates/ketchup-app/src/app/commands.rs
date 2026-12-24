@@ -165,7 +165,7 @@ impl KetchupApp {
                     self.ungroup_selection_source_plan().is_some()
                         || self.picked_underlay_objects_grouped()
                 }
-                AppCommand::MakeComponent => self.make_component_source_plan().is_some(),
+                AppCommand::MakeComponent => self.make_component_source_plan().is_ok(),
                 AppCommand::MakeUnique => self.make_unique_source_plan().is_some(),
                 AppCommand::ConvertSelectedMeshToExact => {
                     self.selected_mesh_feature_id().is_some() && !self.mesh_conversion_active()
@@ -786,7 +786,6 @@ impl KetchupApp {
             | AppCommand::Delete
             | AppCommand::Group
             | AppCommand::Ungroup
-            | AppCommand::MakeComponent
             | AppCommand::AssignTag
             | AppCommand::GroundOccurrence
             | AppCommand::AlignOccurrences
@@ -803,6 +802,12 @@ impl KetchupApp {
             return self.catalog.text("command-unavailable-open-component");
         }
         let key = match id {
+            AppCommand::MakeComponent => {
+                return self
+                    .make_component_source_plan()
+                    .err()
+                    .map_or_else(String::new, |refusal| refusal.reason_text().to_owned());
+            }
             AppCommand::Undo => "command-unavailable-nothing-to-undo",
             AppCommand::Redo => "command-unavailable-nothing-to-redo",
             AppCommand::Paste if !self.clipboard.occurrences.is_empty() => {

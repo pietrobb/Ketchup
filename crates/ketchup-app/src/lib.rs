@@ -1390,7 +1390,7 @@ struct SelectAllInstancesSourcePlan {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PurgeUnusedSourcePlan {
-    definition_ids: BTreeSet<DefinitionId>,
+    definition_ids: Vec<DefinitionId>,
     definition_count: usize,
 }
 

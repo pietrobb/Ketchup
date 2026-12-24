@@ -1906,6 +1906,30 @@ digest-made-component = Component “{ $name }” ready · { $count ->
         [one] { $count } shared occurrence
        *[other] { $count } shared occurrences
     }
+digest-exploded-component = Component “{ $name }” is a group now, its parts stand where they stood · parts: { $count } · 1 undo step
+component-refused-open-component = Not possible inside an opened component. Leave it with Esc first
+component-refused-open-group = This group is open. Leave it with Esc and select it
+component-refused-hidden = The parts are hidden. Show them first, so that you see what the component is made of
+component-refused-empty-group = The group has no parts. Put parts in it first
+component-refused-one-part = One part is not enough for a component. Select more parts, or a group
+component-refused-inside-component = “{ $part }” is a part of a component. Open that component, or explode it first
+component-refused-single-part = “{ $part }” is a single part, so there is nothing to explode it into
+component-refused-own-shape = Component “{ $part }” has a shape of its own besides its parts, and it would be lost. Open the component and delete that shape first
+component-held-collection = “{ $part }” is in the collection “{ $holder }”, which would lose it. Take it out of the collection first
+component-held-mate = Mate { $holder } holds “{ $part }” and would be lost. Delete the mate first and set it again afterwards
+component-held-assembly-joint = Motion joint { $holder } holds “{ $part }” and would be lost. Delete the joint first and set it again afterwards
+component-held-spring = Spring { $holder } is fixed to “{ $part }” and would be lost. Delete the spring first and set it again afterwards
+component-held-ground-contact = Ground contact { $holder } is on “{ $part }” and would be lost. Delete the contact first and set it again afterwards
+component-held-interface = Mechanical interface { $holder } is on “{ $part }” and would be lost. Delete the interface first and set it again afterwards
+component-held-pin-joint = Pin joint “{ $holder }” holds “{ $part }” and would be lost. Delete the pin joint first and set it again afterwards
+component-held-joint = Joint { $holder } holds “{ $part }” and would be lost. Delete the joint first and set it again afterwards
+component-held-contact-joint = The program declares the joint “{ $holder }” of “{ $part }”, which would be lost. Remove its joint() line from the program first and declare it again afterwards
+component-held-recipe = The assembly recipe places “{ $part }” and would no longer find it. Delete the recipe first and set it again afterwards
+component-held-clearance = Clearance volume { $holder } belongs to “{ $part }” and would be lost. Delete the volume first and set it again afterwards
+component-held-sheet = Drawing sheet “{ $holder }” shows “{ $part }” and would no longer find it. Delete the sheet first and draw it again afterwards
+component-held-code = “{ $part }” has the production code { $holder }, which would be lost. Clear the code first and assign it again afterwards
+component-held-grounded = “{ $part }” is grounded and the other parts are not. Ground all of them, or none, and try again
+component-held-pose = “{ $part }” has been moved in this copy of its component only, and that place would be lost. Insert a new copy of the component and use that one
 digest-made-unique = Made unique — new definition, other occurrences untouched · 1 undo step
 digest-undo = Undo — one command batch reverted
 digest-redo = Redo

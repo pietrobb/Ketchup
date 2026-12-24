@@ -15,6 +15,10 @@ mod cad_program;
 mod cam_export;
 pub(crate) mod clipboard;
 mod commands;
+mod component_authoring;
+#[cfg(test)]
+#[path = "app/component_authoring_tests.rs"]
+pub(crate) mod component_authoring_tests;
 pub(crate) mod connect_ai;
 pub(crate) mod dimension_style;
 pub(crate) mod dimensions_ui;

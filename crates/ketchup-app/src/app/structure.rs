@@ -1,6 +1,7 @@
 //! Model structure: occurrences, definitions, groups, components, renaming, replacing and visibility.
 
 use crate::*;
+use ketchup_application::unused_definitions::unused_definitions;
 
 impl KetchupApp {
     #[cfg(feature = "testing")]
@@ -958,30 +959,8 @@ impl KetchupApp {
         self.apply_definition_rename_plan(plan)
     }
 
-    pub(crate) fn purgeable_definition_ids(&self) -> BTreeSet<DefinitionId> {
-        let snapshot = self.document.current();
-        let referenced = snapshot
-            .occurrences()
-            .map(|occurrence| occurrence.definition_id())
-            .chain(
-                snapshot
-                    .local_occurrences()
-                    .map(|occurrence| occurrence.definition_id()),
-            )
-            .collect::<BTreeSet<_>>();
-        snapshot
-            .definitions()
-            .filter(|definition| {
-                !referenced.contains(&definition.id())
-                    && definition.local_occurrence_ids().is_empty()
-                    && definition.local_group_ids().is_empty()
-            })
-            .map(|definition| definition.id())
-            .collect()
-    }
-
     pub(crate) fn purge_unused_source_plan(&self) -> Option<PurgeUnusedSourcePlan> {
-        let definition_ids = self.purgeable_definition_ids();
+        let definition_ids = unused_definitions(&self.document.current());
         let definition_count = definition_ids.len();
         (definition_count > 0).then_some(PurgeUnusedSourcePlan {
             definition_ids,
@@ -1037,7 +1016,7 @@ impl KetchupApp {
         true
     }
 
-    /// Remove every unreferenced leaf definition as one canonical undo step.
+    /// Remove every definition nothing is made from as one canonical undo step.
     pub fn purge_unused_definitions(&mut self) -> bool {
         let Some(plan) = self.purge_unused_source_plan() else {
             return false;
@@ -1237,154 +1216,6 @@ impl KetchupApp {
             .iter()
             .filter(|item| !item.visible)
             .count()
-    }
-
-    pub(crate) fn make_component_source_plan(&self) -> Option<MakeComponentSourcePlan> {
-        if !self.component_is_closed() {
-            return None;
-        }
-        let snapshot = self.document.current();
-        let (
-            group_id,
-            group_name,
-            occurrence_paths,
-            occurrence_count,
-            subtree_occurrence_count,
-            mut commands,
-        ) = if let Some(group_id) = self.selection.single_group() {
-            let group = snapshot.group(group_id)?;
-            let expected_selection = self.selection.occurrences.clone();
-            let subtree_occurrence_count =
-                local_ids_after_conversion(&snapshot, &BTreeSet::from([group_id]), false)?;
-            (
-                group_id,
-                group.name().to_owned(),
-                expected_selection.clone(),
-                expected_selection.len(),
-                subtree_occurrence_count,
-                Vec::new(),
-            )
-        } else {
-            let group_plan = self.group_selection_source_plan()?;
-            let held = local_ids_after_conversion(&snapshot, &group_plan.child_groups, true)?;
-            let occurrence_paths = self.selection.occurrences.clone();
-            let occurrence_count = occurrence_paths.len();
-            let subtree_occurrence_count = held + group_plan.occurrence_count;
-            (
-                group_plan.group_id,
-                self.catalog.format(
-                    "model-default-group",
-                    &BTreeMap::from([("number", group_plan.group_id.0.to_string())]),
-                ),
-                occurrence_paths,
-                occurrence_count,
-                subtree_occurrence_count,
-                group_plan.commands,
-            )
-        };
-        if subtree_occurrence_count == 0 {
-            return None;
-        }
-        let new_definition_id = DefinitionId(
-            snapshot
-                .definitions()
-                .map(|definition| definition.id().0)
-                .max()
-                .unwrap_or(0)
-                .checked_add(1)?,
-        );
-        let new_occurrence_id = OccurrenceId(
-            snapshot
-                .occurrences()
-                .map(|occurrence| occurrence.id().0)
-                .max()
-                .unwrap_or(0)
-                .checked_add(1)?,
-        );
-        let component_name = self.catalog.format(
-            "model-component-name",
-            &BTreeMap::from([("number", group_id.0.to_string())]),
-        );
-        commands.push(CanonicalCommand::ConvertGroupToComponent(
-            ConvertGroupPlan::new(
-                group_id,
-                new_definition_id,
-                new_occurrence_id,
-                component_name.clone(),
-            ),
-        ));
-        Some(MakeComponentSourcePlan {
-            source_revision: snapshot.revision_id(),
-            group_id,
-            group_name,
-            occurrence_count,
-            occurrence_paths,
-            primary: self.selection.primary.clone(),
-            groups: self.selection.groups.clone(),
-            edit_context: self.selection.edit_context.clone(),
-            component_name,
-            subtree_occurrence_count,
-            new_definition_id,
-            new_occurrence_id,
-            commands,
-        })
-    }
-
-    pub(crate) fn apply_make_component_source_plan(
-        &mut self,
-        plan: MakeComponentSourcePlan,
-    ) -> bool {
-        if plan.source_revision != self.document_revision()
-            || plan.occurrence_count != plan.occurrence_paths.len()
-            || self.make_component_source_plan().as_ref() != Some(&plan)
-        {
-            return false;
-        }
-        let MakeComponentSourcePlan {
-            group_id,
-            component_name,
-            subtree_occurrence_count,
-            new_definition_id,
-            new_occurrence_id,
-            commands,
-            ..
-        } = plan;
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
-            return false;
-        }
-        debug_assert!(
-            self.document
-                .current()
-                .definition(new_definition_id)
-                .is_some()
-        );
-        debug_assert!(
-            self.document
-                .current()
-                .occurrence(new_occurrence_id)
-                .is_some()
-        );
-        debug_assert!(self.document.current().group(group_id).is_none());
-        self.selection.clear();
-        self.selection.select_occurrence(new_occurrence_id, false);
-        self.digest = self.catalog.format(
-            "digest-made-component",
-            &BTreeMap::from([
-                ("name", component_name),
-                ("count", subtree_occurrence_count.to_string()),
-            ]),
-        );
-        true
-    }
-
-    pub fn make_component(&mut self) -> bool {
-        let Some(plan) = self.make_component_source_plan() else {
-            return false;
-        };
-        self.apply_make_component_source_plan(plan)
     }
 
     pub(crate) fn apply_make_unique_source_plan(&mut self, plan: MakeUniqueSourcePlan) -> bool {
@@ -3066,31 +2897,4 @@ pub(crate) fn translated_in_parent_space(
     delta: Vec3,
 ) -> Option<Transform> {
     moved_in_parent_space(snapshot, parent, local, delta).ok()
-}
-
-/// How many parts Make component would take out of `groups`, which become groups of the
-/// component too when `kept`. `None` when a group and a part would get the same id there:
-/// a component numbers both together.
-fn local_ids_after_conversion(
-    snapshot: &Snapshot,
-    groups: &BTreeSet<GroupId>,
-    kept: bool,
-) -> Option<usize> {
-    let mut ids: BTreeSet<_> = snapshot
-        .groups()
-        .filter(|group| kept || !groups.contains(&group.id()))
-        .filter(|group| {
-            let lineage = snapshot.group_lineage(group.id());
-            lineage.iter().any(|id| groups.contains(id))
-        })
-        .map(|group| group.id().0)
-        .collect();
-    let mut parts = 0;
-    for part in object_pick::group_parts(snapshot, groups) {
-        if !ids.insert(part.id().0) {
-            return None;
-        }
-        parts += 1;
-    }
-    Some(parts)
 }

@@ -1906,6 +1906,30 @@ digest-made-component = Komponente „{ $name }“ bereit · { $count ->
         [one] { $count } gemeinsames Vorkommen
        *[other] { $count } gemeinsame Vorkommen
     }
+digest-exploded-component = Komponente „{ $name }“ ist jetzt eine Gruppe, ihre Teile stehen, wo sie standen · Teile: { $count } · 1 Rückgängig-Schritt
+component-refused-open-component = In einer geöffneten Komponente nicht möglich. Verlassen Sie sie zuerst mit Esc
+component-refused-open-group = Diese Gruppe ist geöffnet. Verlassen Sie sie mit Esc und wählen Sie sie dann aus
+component-refused-hidden = Die Teile sind ausgeblendet. Blenden Sie sie zuerst ein, damit zu sehen ist, woraus die Komponente besteht
+component-refused-empty-group = Die Gruppe enthält keine Teile. Legen Sie zuerst Teile hinein
+component-refused-one-part = Ein Teil reicht nicht für eine Komponente. Wählen Sie mehrere Teile oder eine Gruppe aus
+component-refused-inside-component = „{ $part }“ ist Teil einer Komponente. Öffnen Sie diese Komponente oder lösen Sie sie zuerst auf
+component-refused-single-part = „{ $part }“ ist ein einzelnes Teil und lässt sich nicht weiter auflösen
+component-refused-own-shape = Komponente „{ $part }“ hat neben ihren Teilen eine eigene Form, die verloren ginge. Öffnen Sie die Komponente und löschen Sie zuerst diese Form
+component-held-collection = „{ $part }“ ist in der Sammlung „{ $holder }“ und würde dort fehlen. Nehmen Sie es zuerst aus der Sammlung
+component-held-mate = Verknüpfung { $holder } hält „{ $part }“ und ginge verloren. Löschen Sie die Verknüpfung zuerst und legen Sie sie danach neu an
+component-held-assembly-joint = Gelenk { $holder } hält „{ $part }“ und ginge verloren. Löschen Sie das Gelenk zuerst und legen Sie es danach neu an
+component-held-spring = Feder { $holder } ist an „{ $part }“ befestigt und ginge verloren. Löschen Sie die Feder zuerst und legen Sie sie danach neu an
+component-held-ground-contact = Bodenkontakt { $holder } liegt an „{ $part }“ und ginge verloren. Löschen Sie den Kontakt zuerst und legen Sie ihn danach neu an
+component-held-interface = Mechanische Schnittstelle { $holder } liegt an „{ $part }“ und ginge verloren. Löschen Sie die Schnittstelle zuerst und legen Sie sie danach neu an
+component-held-pin-joint = Stiftverbindung „{ $holder }“ hält „{ $part }“ und ginge verloren. Löschen Sie die Verbindung zuerst und legen Sie sie danach neu an
+component-held-joint = Verbindung { $holder } hält „{ $part }“ und ginge verloren. Löschen Sie die Verbindung zuerst und legen Sie sie danach neu an
+component-held-contact-joint = Das Programm gibt für „{ $part }“ die Verbindung „{ $holder }“ an, die verloren ginge. Entfernen Sie zuerst ihre Zeile joint() im Programm und geben Sie sie danach wieder an
+component-held-recipe = Die Montagevorschrift platziert „{ $part }“ und fände es nicht mehr. Löschen Sie die Vorschrift zuerst und legen Sie sie danach neu an
+component-held-clearance = Freiraum { $holder } gehört zu „{ $part }“ und ginge verloren. Löschen Sie den Freiraum zuerst und legen Sie ihn danach neu an
+component-held-sheet = Zeichnungsblatt „{ $holder }“ zeigt „{ $part }“ und fände es nicht mehr. Löschen Sie das Blatt zuerst und zeichnen Sie es danach neu
+component-held-code = „{ $part }“ hat den Fertigungscode { $holder }, der verloren ginge. Entfernen Sie zuerst den Code und weisen Sie ihn danach wieder zu
+component-held-grounded = „{ $part }“ ist fixiert, die anderen Teile sind es nicht. Fixieren Sie alle oder keines und versuchen Sie es erneut
+component-held-pose = „{ $part }“ wurde nur in dieser Kopie der Komponente verschoben, und dieser Platz ginge verloren. Fügen Sie eine neue Kopie der Komponente ein und verwenden Sie diese
 digest-made-unique = Eindeutig gemacht — neue Definition, andere Vorkommen unberührt · 1 Rückgängig-Schritt
 digest-undo = Rückgängig — ein Befehlsstapel zurückgenommen
 digest-redo = Wiederholen

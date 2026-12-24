@@ -1925,6 +1925,30 @@ digest-made-component = Componenta „{ $name }” este gata · { $count ->
         [few] { $count } instanțe partajate
        *[other] { $count } de instanțe partajate
     }
+digest-exploded-component = Componenta „{ $name }” este acum un grup, piesele ei au rămas la locul lor · piese: { $count } · 1 pas de anulare
+component-refused-open-component = Nu este posibil într-o componentă deschisă. Ieșiți mai întâi din ea cu Esc
+component-refused-open-group = Acest grup este deschis. Ieșiți din el cu Esc, apoi selectați-l
+component-refused-hidden = Piesele sunt ascunse. Afișați-le mai întâi, ca să se vadă din ce va fi făcută componenta
+component-refused-empty-group = Grupul nu are piese. Puneți mai întâi piese în el
+component-refused-one-part = O singură piesă nu ajunge pentru o componentă. Selectați mai multe piese sau un grup
+component-refused-inside-component = „{ $part }” face parte dintr-o componentă. Deschideți acea componentă sau descompuneți-o mai întâi
+component-refused-single-part = „{ $part }” este o singură piesă și nu are în ce să fie descompusă
+component-refused-own-shape = Componenta „{ $part }” are, pe lângă piesele ei, și o formă proprie, care s-ar pierde. Deschideți componenta și ștergeți mai întâi acea formă
+component-held-collection = „{ $part }” este în colecția „{ $holder }”, care ar pierde-o. Scoateți-o mai întâi din colecție
+component-held-mate = Constrângerea { $holder } ține „{ $part }” și s-ar pierde. Ștergeți mai întâi constrângerea și refaceți-o apoi
+component-held-assembly-joint = Articulația { $holder } ține „{ $part }” și s-ar pierde. Ștergeți mai întâi articulația și refaceți-o apoi
+component-held-spring = Arcul { $holder } este prins de „{ $part }” și s-ar pierde. Ștergeți mai întâi arcul și refaceți-l apoi
+component-held-ground-contact = Contactul cu solul { $holder } este pe „{ $part }” și s-ar pierde. Ștergeți mai întâi contactul și refaceți-l apoi
+component-held-interface = Interfața mecanică { $holder } este pe „{ $part }” și s-ar pierde. Ștergeți mai întâi interfața și refaceți-o apoi
+component-held-pin-joint = Îmbinarea cu știfturi „{ $holder }” ține „{ $part }” și s-ar pierde. Ștergeți mai întâi îmbinarea și refaceți-o apoi
+component-held-joint = Îmbinarea { $holder } ține „{ $part }” și s-ar pierde. Ștergeți mai întâi îmbinarea și refaceți-o apoi
+component-held-contact-joint = Programul declară pentru „{ $part }” îmbinarea „{ $holder }”, care s-ar pierde. Ștergeți mai întâi linia ei joint() din program și declarați-o din nou apoi
+component-held-recipe = Rețeta de asamblare așază „{ $part }” și nu ar mai găsi-o. Ștergeți mai întâi rețeta și refaceți-o apoi
+component-held-clearance = Volumul liber { $holder } ține de „{ $part }” și s-ar pierde. Ștergeți mai întâi volumul și refaceți-l apoi
+component-held-sheet = Planșa „{ $holder }” arată „{ $part }” și nu ar mai găsi-o. Ștergeți mai întâi planșa și desenați-o din nou apoi
+component-held-code = „{ $part }” are codul de producție { $holder }, care s-ar pierde. Ștergeți mai întâi codul și atribuiți-l din nou apoi
+component-held-grounded = „{ $part }” este fixată, iar celelalte piese nu. Fixați-le pe toate sau pe niciuna și încercați din nou
+component-held-pose = „{ $part }” a fost mutată doar în această copie a componentei, iar acel loc s-ar pierde. Inserați o copie nouă a componentei și folosiți-o pe aceea
 digest-made-unique = Făcut unic — definiție nouă, celelalte instanțe neatinse · 1 pas de anulare
 digest-undo = Anulare — un lot de comenzi a fost revocat
 digest-redo = Refacere
