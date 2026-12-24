@@ -10,6 +10,7 @@
 //! angle to each other are not checked.
 
 use crate::eval::number_text;
+use crate::faces::profile_outline;
 use crate::material::leaves;
 use crate::model::{
     Hole, Part, ProgramCut, ProgramModel, ProgramOperation, ProgramPartBody, ProgramProfileSegment,
@@ -21,6 +22,8 @@ use ketchup_model::tolerance::{CONTACT_FIT_MM, ROUNDING};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+mod walls;
+
 /// No declared drill or cutter makes a hole of this diameter.
 pub const DRILL_MISSING: &str = "drill_missing";
 /// The tools that fit do not reach the depth.
@@ -29,7 +32,8 @@ pub const TOOL_TOO_SHORT: &str = "tool_too_short";
 pub const CUTTER_TOO_WIDE: &str = "cutter_too_wide";
 /// A cutter leaves a larger radius in an inner corner than the model has.
 pub const INNER_CORNER_TOO_TIGHT: &str = "inner_corner_too_tight";
-/// Less material than `min_wall` is left beside machining or under a recess;
+/// Less material than `min_wall` is left beside machining, under a recess or
+/// between two;
 /// `wall_kept` gives the limit for the material behind a hole.
 pub const WALL_TOO_THIN: &str = "wall_too_thin";
 
@@ -38,7 +42,8 @@ const PROBE_MM: f64 = 2.0 * CONTACT_FIT_MM;
 /// Directions a hole's wall is measured in.
 // not a tolerance: a sampling count.
 const RIM_LINES: u32 = 32;
-/// Places along a wall, and down its depth, it is measured at.
+/// Places along a recess's wall it is looked for at, and down a hole's depth
+/// its wall is measured at.
 // not a tolerance: sampling places.
 const ALONG: [f64; 5] = [0.02, 0.25, 0.5, 0.75, 0.98];
 const DOWN: [f64; 3] = [0.1, 0.5, 0.9];
@@ -186,15 +191,14 @@ pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<Issue>) {
             drilled(part, shop, hole, entry, inward, &mut found);
         }
         if let Some(material) = part.material_test(true) {
-            for recess in recesses(part) {
-                if !shop.cutters.is_empty() {
-                    milled(shop, &recess, &material, &mut found);
-                }
-                if let Some(least) = shop.min_wall_mm {
-                    recess_walls(&recess, &material, least, &mut found);
+            let recesses = recesses(part);
+            if !shop.cutters.is_empty() {
+                for recess in &recesses {
+                    milled(shop, recess, &material, &mut found);
                 }
             }
             if let Some(least) = shop.min_wall_mm {
+                walls::find(part, &recesses, &material, least, &mut found);
                 hole_walls(part, &material, least, &mut found);
             }
         }
@@ -344,6 +348,9 @@ struct Recess<'a> {
     walls: Vec<Wall>,
     corners: Vec<Corner>,
     bounds: [[f64; 3]; 2],
+    /// The outline across the part's z, and the heights it spans.
+    outline: Vec<[f64; 2]>,
+    z: [f64; 2],
 }
 
 fn recesses(part: &Part) -> Vec<Recess<'_>> {
@@ -391,6 +398,11 @@ fn recesses(part: &Part) -> Vec<Recess<'_>> {
                     corner(3, [u, v]),
                 ],
                 bounds: [corners[0], corners[7]],
+                outline: footprint(&corners),
+                z: [
+                    corners[0][2].min(corners[7][2]),
+                    corners[0][2].max(corners[7][2]),
+                ],
             })
         })
         .collect();
@@ -409,6 +421,18 @@ fn recesses(part: &Part) -> Vec<Recess<'_>> {
         }
     }
     all
+}
+
+/// The outline across z of a block with an edge along it: every flat face of
+/// an extrusion lies across z or along it.
+fn footprint(corners: &[[f64; 3]; 8]) -> Vec<[f64; 2]> {
+    let rise = |bit: usize| (corners[1 << bit][2] - corners[0][2]).abs();
+    let up = usize::from(rise(1) > rise(0));
+    let up = if rise(2) > rise(up) { 2 } else { up };
+    let (a, b) = (1 << ((up + 1) % 3), 1 << ((up + 2) % 3));
+    [0, a, a | b, b]
+        .map(|index| [corners[index][0], corners[index][1]])
+        .to_vec()
 }
 
 /// The cut `index` of `part`, made while the body stood between the heights `z`.
@@ -468,6 +492,7 @@ fn cut_recess<'a>(part: &Part, index: usize, cut: &'a ProgramCut, z: [f64; 2]) -
     }
     let (_, widths) = smallest_enclosing_rectangle(segments);
     let (min, max) = crate::model::profile_bounds(segments);
+    let ends = [z[1] - depth_mm, z[1]].map(|z| point([min[0], min[1], z])[2]);
     Recess {
         name: &cut.name,
         down: turned(lift(min), [0.0, 0.0, -1.0]),
@@ -479,6 +504,12 @@ fn cut_recess<'a>(part: &Part, index: usize, cut: &'a ProgramCut, z: [f64; 2]) -
             point([min[0], min[1], z[1] - depth_mm]),
             point([max[0], max[1], z[1]]),
         ],
+        outline: profile_outline(segments)
+            .into_iter()
+            .map(|at| point(lift(at)))
+            .map(|at| [at[0], at[1]])
+            .collect(),
+        z: [ends[0].min(ends[1]), ends[0].max(ends[1])],
     }
 }
 
@@ -630,61 +661,51 @@ fn wall_distance(pair: &[Wall]) -> f64 {
 
 fn thin(
     kind_of: &str,
-    operation: &str,
+    operation: String,
     wall: f64,
     least: f64,
-    from: [f64; 3],
-    direction: [f64; 3],
+    where_mm: [[f64; 3]; 2],
 ) -> Finding {
     Finding {
         kind: WALL_TOO_THIN,
-        operation: operation.to_owned(),
+        operation,
         detail: format!(
             "{} mm of material is left {kind_of}; the workshop keeps at least {} mm",
             text(wall),
             text(least)
         ),
         rank: wall,
-        where_mm: [from, add(from, scale(direction, wall))],
+        where_mm,
         hint: "Move the machining away from the edge or its neighbour, make it smaller, or use a thicker part."
             .to_owned(),
     }
 }
 
-/// The thinnest of the walls met from `starts`; one that starts outside the
-/// material is open, not thin.
+/// The thinnest of the walls to the outside of `stock` met from `starts`; one
+/// that starts outside the material is open, not thin.
 fn thinnest(
     material: &impl Fn([f64; 3]) -> bool,
+    stock: &impl Fn([f64; 3]) -> bool,
     starts: impl Iterator<Item = ([f64; 3], [f64; 3])>,
     least: f64,
 ) -> Option<(f64, [f64; 3], [f64; 3])> {
     starts
         .map(|(from, out)| (leaves(material, from, out, 0.0, least + 1.0), from, out))
         .filter(|(wall, ..)| *wall > PROBE_MM && *wall < least - CONTACT_FIT_MM)
+        .filter(|(wall, from, out)| !stock(add(*from, scale(*out, wall + PROBE_MM))))
         .min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
-fn recess_walls(
-    recess: &Recess<'_>,
-    material: &impl Fn([f64; 3]) -> bool,
-    least: f64,
-    found: &mut Vec<Finding>,
-) {
-    let places = || recess.walls.iter().flat_map(|wall| wall.places.iter());
-    let beside = places().flat_map(|(at, out)| {
-        DOWN.into_iter()
-            .map(|share| (recess.deep(*at, share), *out))
-    });
-    if let Some((wall, from, out)) = thinnest(material, beside, least) {
-        found.push(thin("beside it", recess.name, wall, least, from, out));
-    }
-    let under = places().map(|(at, out)| {
-        let inside = add(*at, scale(*out, -PROBE_MM));
-        (recess.deep(inside, 1.0), recess.down)
-    });
-    if let Some((wall, from, out)) = thinnest(material, under, least) {
-        found.push(thin("under it", recess.name, wall, least, from, out));
-    }
+/// The corners of the finished part's outline across its z.
+fn outline_corners(part: &Part) -> Vec<[f64; 3]> {
+    let ProgramPartBody::Extrusion { segments, .. } = &part.body else {
+        return Vec::new();
+    };
+    profile_outline(segments)
+        .into_iter()
+        .map(|at| [at[0], at[1], 0.0])
+        .map(|at| part.bounds_after(0, (at, at)).0)
+        .collect()
 }
 
 fn hole_walls(
@@ -694,6 +715,11 @@ fn hole_walls(
     found: &mut Vec<Finding>,
 ) {
     let holes: Vec<_> = part.finished_holes().collect();
+    // The wall to a recess is `walls::find`'s.
+    let Some(stock) = part.material_test(false) else {
+        return;
+    };
+    let corners = outline_corners(part);
     for (index, (hole, (entry, inward))) in holes.iter().enumerate() {
         let radius = hole.diameter_mm / 2.0;
         let world = crate::frame::apply(&part.rotation, *inward);
@@ -707,16 +733,28 @@ fn hole_walls(
         let across = cross(*inward, axis);
         let u = scale(across, 1.0 / length(across));
         let v = cross(*inward, u);
+        // Across z the part's outline changes along the hole, at its corners.
+        let mut depths = DOWN.map(|share| depth * share).to_vec();
+        if inward[2].abs() < 0.5 {
+            depths.extend(
+                (corners.iter())
+                    .map(|corner| dot(sub(*corner, *entry), *inward))
+                    .flat_map(|at| [at - PROBE_MM, at + PROBE_MM])
+                    .filter(|at| (depth * DOWN[0]..=depth).contains(at)),
+            );
+        }
+        let depths = &depths;
         let rim = (0..RIM_LINES).flat_map(|line| {
             let angle = std::f64::consts::TAU * f64::from(line) / f64::from(RIM_LINES);
             let out = add(scale(u, angle.cos()), scale(v, angle.sin()));
-            DOWN.into_iter().map(move |share| {
-                let down = scale(*inward, depth * share);
+            depths.iter().map(move |down| {
+                let down = scale(*inward, *down);
                 (add(add(*entry, down), scale(out, radius)), out)
             })
         });
-        if let Some((wall, from, out)) = thinnest(material, rim, least) {
-            found.push(thin("beside it", &hole.id, wall, least, from, out));
+        if let Some((wall, from, out)) = thinnest(material, &stock, rim, least) {
+            let place = [from, add(from, scale(out, wall))];
+            found.push(thin("beside it", hole.id.clone(), wall, least, place));
         }
         // Holes from the same side; opposing_holes checks those that face.
         for (other, (other_entry, other_inward)) in &holes[index + 1..] {
@@ -740,9 +778,9 @@ fn hole_walls(
                 add(*entry, scale(*inward, along.max(0.0))),
                 scale(out, radius),
             );
-            let mut finding = thin("between them", &hole.id, wall, least, from, out);
-            finding.operation = format!("{} and {}", hole.id, other.id);
-            found.push(finding);
+            let name = format!("{} and {}", hole.id, other.id);
+            let place = [from, add(from, scale(out, wall))];
+            found.push(thin("between them", name, wall, least, place));
         }
     }
 }
