@@ -6,6 +6,7 @@ use crate::*;
 use egui_kittest::Harness;
 use ketchup_model::annotation::AnnotationMark;
 use ketchup_model::document::RuleProgramSource;
+use ketchup_model::underlay::view::ViewPlane;
 
 fn program(source: &str) -> RuleProgramSource {
     RuleProgramSource {
@@ -315,6 +316,87 @@ fn beside_a_drawing_a_part_is_dimensioned_as_a_part_and_the_drawing_as_a_drawing
 
 fn v(x: f64, y: f64, z: f64) -> Vec3 {
     Vec3::new(x, y, z)
+}
+
+/// A part standing on its plan hides the lines behind it: on its face the dimension is the
+/// part's. The drawing the tool began to draw into is left again, so that the next shape
+/// does not land in it.
+#[test]
+fn a_line_of_the_plan_behind_a_part_does_not_take_its_dimension() {
+    const BEHIND: &str = "0\nLINE\n8\nwalls\n10\n0\n20\n70\n11\n60\n21\n70\n0\nLINE\n8\nwalls\n10\n30\n20\n0\n11\n30\n21\n60\n";
+    let mut app = super::underlay_snapping_tests::imported_with(BEHIND);
+    crate::drawn_shape::tests::evaluate_exact(&mut app);
+    let mut harness = shell_of(app);
+    harness.state_mut().dispatch_command(AppCommand::ViewIso);
+    settle(&mut harness);
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::DimensionIntoUnderlay);
+    settle(&mut harness);
+    assert!(harness.state().gesture.underlay_draw.is_some());
+    // Where the pointer is over the top of the part and a line of the plan right behind.
+    let rect = harness.state().camera.viewport_rect.unwrap();
+    let app = harness.state();
+    let hidden = (4..56)
+        .map(|y| app.project(v(30.0, f64::from(y), 0.0), rect))
+        .find(|at| {
+            app.surface_point_at_screen(*at, rect)
+                .is_some_and(|hit| (hit.z - 20.0).abs() < 1e-6)
+                && app.scene_snaps_near(*at, rect, 12.0).is_empty()
+        })
+        .expect("a line hidden behind the top");
+    let on_top = app.surface_point_at_screen(hidden, rect).unwrap();
+    for pos in [hidden, hidden] {
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(pos));
+        settle(&mut harness);
+        assert_eq!(harness.state().marked_point(), None);
+        click(&mut harness, on_top);
+        settle(&mut harness);
+    }
+    let app = harness.state();
+    assert!(app.gesture.dimensions_model);
+    for point in &app.gesture.underlay_dimension {
+        assert!((point.z - 20.0).abs() < 1e-6, "{point:?}");
+    }
+    assert!(app.gesture.underlay_draw.is_none());
+}
+
+/// With only an upright drawing the parts can still be dimensioned, and a click on nothing
+/// says why it does not count instead of starting a dimension that never ends.
+#[test]
+fn beside_an_upright_drawing_a_part_is_dimensioned() {
+    let mut app = super::underlay_snapping_tests::imported_with("");
+    crate::drawn_shape::tests::evaluate_exact(&mut app);
+    let id = app.document.current().underlays().next().unwrap().id;
+    assert!(app.set_underlay_view(id, ViewPlane::Front));
+    let mut harness = shell_of(app);
+    harness.state_mut().dispatch_command(AppCommand::ViewIso);
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::DimensionIntoUnderlay);
+    settle(&mut harness);
+    click(&mut harness, v(50.0, -60.0, 0.0));
+    settle(&mut harness);
+    let app = harness.state();
+    assert_eq!(app.active_tool, ActiveTool::UnderlayDimension);
+    assert!(app.gesture.underlay_dimension.is_empty());
+    assert_eq!(
+        app.digest,
+        app.catalog.text("digest-underlay-draw-not-plan")
+    );
+    for point in [v(0.0, 0.0, 20.0), v(100.0, 0.0, 20.0), v(50.0, -40.0, 20.0)] {
+        click(&mut harness, point);
+        settle(&mut harness);
+    }
+    let app = harness.state();
+    let snapshot = app.document.current();
+    let [dimension] = snapshot.annotations() else {
+        panic!("{:?} {}", snapshot.annotations(), app.digest);
+    };
+    assert_eq!(dimension.text().as_deref(), Some("100"));
 }
 
 /// SN-9: the mark showed a corner within 8 pixels and the click took one within 12.

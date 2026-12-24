@@ -48,6 +48,13 @@ fn aim_near(shell: &mut Shell, corner: Vec3) {
     assert_eq!(shell.app().hovered_snap_kind(), Some(SnapKind::Endpoint));
 }
 
+/// At most the face under the pointer is marked, which leaves the point to the pointer.
+#[track_caller]
+fn assert_no_point_marked(shell: &Shell) {
+    let marked = shell.app().hovered_snap_kind();
+    assert!(matches!(marked, None | Some(SnapKind::Face)), "{marked:?}");
+}
+
 fn click_near(shell: &mut Shell, corner: Vec3) {
     aim_near(shell, corner);
     let near = at(shell, corner) + Vec2::new(3.0, -2.0);
@@ -162,7 +169,7 @@ fn a_turn_beside_a_marked_point_keeps_to_whole_steps() {
     // On the near edge of the other box, a third along it: 26.9 degrees.
     let on_edge = v(207.0, 110.0, 40.0);
     point_at(&mut shell, on_edge);
-    assert_eq!(shell.app().hovered_snap_kind(), None);
+    assert_no_point_marked(&shell);
     click(&mut shell, on_edge);
     idle(&mut shell);
     let snapshot = shell.app().document_snapshot();
@@ -207,17 +214,92 @@ fn a_hole_is_drilled_at_the_marked_end_of_a_line_on_the_face() {
     );
 }
 
-/// The corner of the part itself takes no hole: half of it would be outside.
+/// Edges and corners of the part, or of one flush with it, take no hole: half of it would
+/// be outside and it would be refused.
 #[test]
-fn a_hole_beside_the_corner_of_the_part_is_drilled_where_it_is_pointed_at() {
-    let mut shell = boxed_with(ScriptedFileDialogs::new());
+fn a_hole_beside_an_edge_is_drilled_where_it_is_pointed_at() {
+    let (mut shell, _) = scene(&[([100.0, 0.0, 0.0], 40.0)]);
     shell.click_menu_command("menu-model", AppCommand::Hole);
     shell.close_menu("menu-model");
-    let corner = at(&shell, v(0.0, 0.0, 20.0));
-    let inside = at(&shell, v(50.0, 30.0, 20.0));
-    shell.move_pointer(corner + (inside - corner).normalized() * 6.0);
-    shell.settle();
-    assert_eq!(shell.app().hovered_snap_kind(), None);
+    for (edge, inside) in [
+        (v(0.0, 0.0, 40.0), v(50.0, 30.0, 40.0)),
+        (v(100.0, 20.0, 40.0), v(50.0, 20.0, 40.0)),
+        (v(100.0, 20.0, 40.0), v(150.0, 20.0, 40.0)),
+        (v(100.0, 30.0, 40.0), v(150.0, 30.0, 40.0)),
+    ] {
+        let from = at(&shell, edge);
+        let way = (at(&shell, inside) - from).normalized();
+        shell.move_pointer(from + way * 6.0);
+        shell.settle();
+        assert_no_point_marked(&shell);
+    }
+}
+
+/// Pinned in the middle of a move the part starts from the pin, but once it went to a mark
+/// it keeps level with the pointer and does not leap back beside it.
+#[test]
+fn a_part_pinned_in_the_middle_of_a_move_does_not_leap_back_after_a_mark() {
+    let (mut shell, id) = scene(&[([200.0, 50.0, 0.0], 70.0)]);
+    shell.press_key(Key::M);
+    click(&mut shell, v(0.0, 0.0, 40.0));
+    point_at(&mut shell, v(120.0, 0.0, 40.0));
+    shell.press_key(Key::ArrowRight);
+    point_at(&mut shell, v(130.0, 0.0, 40.0));
+    aim_near(&mut shell, v(200.0, 50.0, 70.0));
+    let beside = v(230.0, 0.0, 40.0);
+    point_at(&mut shell, beside);
+    assert_no_point_marked(&shell);
+    click(&mut shell, beside);
+    idle(&mut shell);
+    let (origin, _) = shell.app().occurrence_box_geometry(id.0).unwrap();
+    assert!((origin - v(230.0, 0.0, 0.0)).length() < 0.5, "{origin:?}");
+}
+
+/// Seen from straight above, the blue axis points into the view: only a marked corner says
+/// how far along it to go.
+#[test]
+fn a_locked_axis_pointing_into_the_view_takes_the_marked_corner() {
+    let corner = v(200.0, 50.0, 70.0);
+    for key in [Key::L, Key::M] {
+        let (mut shell, id) = scene(&[([200.0, 50.0, 0.0], 70.0)]);
+        shell.click_menu_command("menu-view", AppCommand::ViewTop);
+        shell.close_menu("menu-view");
+        idle(&mut shell);
+        shell.press_key(key);
+        click(&mut shell, v(0.0, 0.0, 40.0));
+        shell.press_key(Key::ArrowUp);
+        click_near(&mut shell, corner);
+        if key == Key::L {
+            assert_near(line_ends(&shell)[1], v(0.0, 0.0, 70.0), "line");
+        } else {
+            let (origin, _) = shell.app().occurrence_box_geometry(id.0).unwrap();
+            assert_near(origin, v(0.0, 0.0, 30.0), "move");
+        }
+    }
+}
+
+/// The pointer going up along the blue axis crosses edges far behind it; none of them pulls
+/// the end of the line away from the pointer.
+#[test]
+fn edges_behind_a_locked_axis_do_not_throw_the_line_about() {
+    let (mut shell, _) = scene(&[([-60.0, 200.0, 0.0], 70.0), ([-90.0, 320.0, 0.0], 25.0)]);
+    let start = v(0.0, 0.0, 40.0);
+    shell.press_key(Key::L);
+    click(&mut shell, start);
+    shell.press_key(Key::ArrowUp);
+    let mut edges = 0;
+    for step in 4..90 {
+        let up = v(0.0, 0.0, 40.0 + f64::from(step) * 3.0);
+        point_at(&mut shell, up);
+        let marked = shell.app().hovered_snap_position();
+        if shell.app().hovered_snap_kind() == Some(SnapKind::Edge) {
+            edges += 1;
+            let end = v(0.0, 0.0, marked.expect("an edge").z);
+            let away = at(&shell, end).distance(at(&shell, up));
+            assert!(away <= 17.0, "at {up:?} the line ends {away} px away");
+        }
+    }
+    assert!(edges < 80, "{edges}");
 }
 
 #[test]
@@ -242,4 +324,18 @@ fn measure_along_a_locked_axis_takes_a_face_square_to_it() {
     click(&mut shell, v(240.0, 80.0, 70.0));
     let distance = shell.app().measured_distance_mm().unwrap();
     assert!((distance - 70.0).abs() < 1e-6, "{distance}");
+}
+
+/// The top the measuring starts from says no height: over it the end goes along the axis
+/// with the pointer.
+#[test]
+fn measure_along_a_locked_axis_does_not_stay_on_the_face_it_starts_from() {
+    let (mut shell, _) = scene(&[]);
+    shell.press_key(Key::T);
+    let start = v(100.0, 0.0, 40.0);
+    click(&mut shell, start);
+    shell.press_key(Key::ArrowUp);
+    click(&mut shell, start + v(0.0, 0.0, 20.0));
+    let distance = shell.app().measured_distance_mm().unwrap();
+    assert!((distance - 20.0).abs() < 0.5, "{distance}");
 }

@@ -1411,6 +1411,7 @@ impl KetchupApp {
         }
         let tolerance_px = tolerances_px.into_iter().fold(0.0_f32, f32::max);
         let snapshot = self.document.current();
+        let drilled = self.face_to_drill(pointer, rect);
         self.refresh_interaction_projection_cache(&snapshot);
         let cache = self.hover.projection_cache.borrow();
         let cache = cache.as_ref()?;
@@ -1455,7 +1456,12 @@ impl KetchupApp {
             }
             let distance = projector.project(point).distance(pointer);
             let locked = retained.is_some_and(|s| s.reference == *reference && s.kind == kind);
-            if distance <= tolerance_px * if locked { 1.5 } else { 1.0 } {
+            if distance <= tolerance_px * if locked { 1.5 } else { 1.0 }
+                && Self::level_edge_is_near(locked_axis, kind, point, |at| {
+                    projector.project(at).distance(pointer)
+                })
+                && self.tool_takes_snap(reference, kind, point, drilled.as_ref())
+            {
                 if underlay.is_none()
                     && frame.is_none()
                     && !self.snap_visible(cache, pointer_ray, point)

@@ -2368,19 +2368,18 @@ impl KetchupApp {
             }
             return;
         };
-        let Some(ray) = self.view_ray(pointer, rect) else {
-            return;
-        };
-        let Some(travel) = axis_travel_along(&ray, drag.pointer_start_world, axis) else {
-            return;
-        };
-        let reference = *drag.axis_reference.get_or_insert(travel);
-        let way = axis_direction(axis);
-        // A marked point says how far along the axis the grabbed one goes.
-        drag.delta_mm = way
-            * target.map_or(travel - reference, |snap| {
-                dot(snap.position_mm - drag.pointer_start_world, way)
-            });
+        let (way, start) = (axis_direction(axis), drag.pointer_start_world);
+        // A marked point says how far along the axis the grabbed one goes. From then on the
+        // part keeps level with the pointer too, or it would leap back beside the mark.
+        if let Some(snap) = target {
+            drag.axis_reference = Some(0.0);
+            drag.delta_mm = way * dot(snap.position_mm - start, way);
+        } else if let Some(travel) = self
+            .view_ray(pointer, rect)
+            .and_then(|ray| axis_travel_along(&ray, start, axis))
+        {
+            drag.delta_mm = way * (travel - *drag.axis_reference.get_or_insert(travel));
+        }
     }
 
     pub(crate) fn apply_transform_input_event(

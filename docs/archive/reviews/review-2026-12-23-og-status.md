@@ -65,11 +65,11 @@ Pri tom sa opravilo aj toto:
 
 | ID | Stav | Oprava |
 |---|---|---|
-| R1223og-SN-6, MV-4 a návrh 2 (DR-G5) | opravené | So zamknutou osou platí aj značka vedľa osi: čiara, posun aj Measure skončia presne v úrovni označeného bodu a prerušovaná čiara ukáže, kam na os padne. Hrana platí, len keď je celá v jednej úrovni. Bod v úrovni začiatku sa nepoužije. |
+| R1223og-SN-6, MV-4 a návrh 2 (DR-G5) | opravené | So zamknutou osou platí aj značka vedľa osi: čiara, posun aj Measure skončia presne v úrovni označeného bodu a prerušovaná čiara ukáže, kam na os padne. Hrana platí, len keď je celá v jednej úrovni a bod na osi by bol najviac 16 px od kurzora. Bod v úrovni začiatku sa nepoužije. |
 | R1223og-MV-6 | opravené | Rotate ide presne na označený bod, v ramene aj v cieli. Mimo značiek ostávajú kroky po 15°, so Shift po 0,1°. Hrany a otáčaný diel sa pri otáčaní neoznačujú. |
-| R1223og-PP-10 | opravené | Hole vŕta v označenom bode, ak leží v rovine plochy, aj keď čaká na predošlú dieru. Vlastné rohy a hrany dielu sa neoznačujú, polovica diery by bola mimo. |
+| R1223og-PP-10 | opravené | Hole vŕta v označenom bode, ak leží v rovine plochy, aj keď čaká na predošlú dieru. Berú sa body výkresov a plochých tvarov a stredy. Rohy a hrany telies vrátane susedného dielu nie, polovica diery by bola mimo. |
 | R1223og-SN-1 | opravené | Measure berie plochu pod kurzorom pred rovinou za ňou. So zamknutou osou berie plochu kolmú na os. V bočnom pohľade meria vedľa dielov v rovine pohľadu. |
-| R1223og-SN-5 | opravené | O tom, či je kóta v modeli alebo vo výkrese, rozhoduje, na čo sa klikne prvý bod. |
+| R1223og-SN-5 | opravené | O tom, či je kóta v modeli alebo vo výkrese, rozhoduje, na čo sa klikne prvý bod. Čiara výkresu skrytá za dielom sa neráta, okrem pohľadu zhora. Po kóte dielu nástroj neostane kresliť do výkresu a stojatý výkres kótovaniu dielov nebráni. |
 | R1223og-SN-9 | opravené | Kóta v modeli ukazuje značku na bode, ktorý vezme. |
 
 ## Nové, nájdené pri opravách

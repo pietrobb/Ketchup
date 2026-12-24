@@ -23,6 +23,7 @@ impl KetchupApp {
     /// in it (else layer "0", else its first layer) with the Line tool unless a drawing tool
     /// is on; or turns it off.
     pub(crate) fn toggle_underlay_draw(&mut self) {
+        self.gesture.dimension_began_drawing = false;
         if self.gesture.underlay_draw.take().is_some() {
             self.gesture.underlay_draw_declined = true;
             self.digest = self.catalog.text("digest-underlay-draw-off");

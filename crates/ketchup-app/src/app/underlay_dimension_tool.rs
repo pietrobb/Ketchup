@@ -82,6 +82,12 @@ impl KetchupApp {
             self.click_underlay_leader(pointer, rect);
             return;
         }
+        if self.has_a_model_to_dimension()
+            && self.gesture.underlay_dimension.is_empty()
+            && !self.settle_what_is_dimensioned()
+        {
+            return;
+        }
         let plane_z = self.gesture.underlay_dimension.first().map_or(0.0, |p| p.z);
         if let Some(point) = self
             .model_dimension_point_at_screen(pointer, rect)
@@ -141,10 +147,15 @@ impl KetchupApp {
             self.status_key = "status-underlay-dimension-first";
             return;
         }
-        if self.underlay_draw_target().is_none() && !self.start_underlay_draw() && !model {
-            self.active_tool = ActiveTool::Select;
-            self.status_key = "status-ready";
-            return;
+        let said = self.digest.clone();
+        if !self.dimension_into_a_drawing() {
+            if !model {
+                self.active_tool = ActiveTool::Select;
+                self.status_key = "status-ready";
+                return;
+            }
+            // The parts can still be dimensioned.
+            self.digest = said;
         }
         if continued {
             self.gesture.underlay_dimension_chain = base;
@@ -160,6 +171,29 @@ impl KetchupApp {
         } else {
             self.status_key = "status-underlay-dimension-first";
         }
+    }
+
+    /// Draws into the drawing being drawn into, or starts to; false with the reason said.
+    fn dimension_into_a_drawing(&mut self) -> bool {
+        if self.underlay_draw_target().is_some() {
+            return true;
+        }
+        self.gesture.dimension_began_drawing = self.start_underlay_draw();
+        self.gesture.dimension_began_drawing
+    }
+
+    /// What is under the pointer at the first click decides what the Dimension tool goes on
+    /// to dimension. On a part it ends the drawing into a drawing it began itself, or the
+    /// next shape on the part would land in the drawing.
+    fn settle_what_is_dimensioned(&mut self) -> bool {
+        self.gesture.dimensions_model = self.dimensions_the_model();
+        if !self.gesture.dimensions_model {
+            return self.dimension_into_a_drawing();
+        }
+        if std::mem::take(&mut self.gesture.dimension_began_drawing) {
+            self.gesture.underlay_draw = None;
+        }
+        true
     }
 
     /// The dimension the Continued dimension tool goes on from: the one picked alone in the
@@ -187,9 +221,6 @@ impl KetchupApp {
                 return false;
             };
             return self.draw_underlay_dimension(target.underlay, target.layer, dimension);
-        }
-        if self.gesture.underlay_dimension.is_empty() {
-            self.gesture.dimensions_model = self.dimensions_the_model();
         }
         let clicked = &mut self.gesture.underlay_dimension;
         if clicked.len() < 2 {

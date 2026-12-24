@@ -2,12 +2,22 @@
 //! axis counts by how far along the axis it lies, so a post is drawn as tall as another one
 //! (R1223og-SN-6, MV-4); Rotate, Hole and Dimension use only the points that make sense for
 //! them, and only those are marked (MV-6, PP-10, SN-9).
+use super::flat_face::SurfaceHit;
 use super::underlay_snapping::underlay_of;
 use crate::*;
 
 /// The dashes of the guide from a point to where it falls on the locked axis, in points.
 const GUIDE_DASH: f32 = 5.0;
 const GUIDE_GAP: f32 = 4.0;
+/// How near the pointer an edge beside the locked axis must put the point, in points. The
+/// edges behind the axis would else throw it far off each time the pointer crosses one.
+const LEVEL_EDGE_PIXELS: f32 = 16.0;
+
+/// The way from `centre` to `point` in the plane square to `axis`.
+fn arm_in_plane(point: Vec3, centre: Vec3, axis: Axis) -> Vec3 {
+    let way = axis_direction(axis);
+    point - centre - way * dot(point - centre, way)
+}
 
 impl KetchupApp {
     /// The axis an arrow key pinned the point being placed to, and the point it goes
@@ -69,30 +79,109 @@ impl KetchupApp {
         })
     }
 
-    /// The snap under the pointer as the active tool uses it, none where it would not.
+    /// The snap to mark for the active tool: the hovered one, for the Dimension tool on the
+    /// model the corner it takes rather than a line of a drawing hidden behind the part.
     pub(crate) fn snap_for_tool(&self, rect: Rect) -> Option<SnapResult> {
         let snap = self.hover.snap.clone();
+        let dimension = matches!(
+            self.active_tool,
+            ActiveTool::UnderlayDimension | ActiveTool::UnderlayAlignedDimension
+        );
+        let Some(pointer) = self.hover.pointer.filter(|_| dimension) else {
+            return snap;
+        };
+        self.model_dimension_snap(pointer, rect).or_else(|| {
+            snap.filter(|snap| {
+                !self.dimensions_the_model() || !self.hidden_behind_a_part(snap, pointer, rect)
+            })
+        })
+    }
+
+    /// Whether `snap` is a point of a drawing with a part in front of it.
+    fn hidden_behind_a_part(&self, snap: &SnapResult, pointer: Pos2, rect: Rect) -> bool {
+        let (_, _, forward) = self.camera_basis();
+        underlay_of(&snap.reference).is_some()
+            && self
+                .surface_hit_at_screen(pointer, rect)
+                .is_some_and(|hit| {
+                    dot(snap.position_mm - hit.point, forward) > DEFAULT_LINEAR_TOLERANCE_MM
+                        && dot(snap.position_mm - hit.point, hit.normal)
+                            < -DEFAULT_LINEAR_TOLERANCE_MM
+                })
+    }
+
+    /// The face under the pointer, for the Hole tool.
+    pub(crate) fn face_to_drill(&self, pointer: Pos2, rect: Rect) -> Option<SurfaceHit> {
+        (self.active_tool == ActiveTool::Hole)
+            .then(|| self.surface_hit_at_screen(pointer, rect))
+            .flatten()
+    }
+
+    /// Whether the active tool can take a snap of this kind at `point`; `face` is
+    /// [`Self::face_to_drill`].
+    pub(crate) fn tool_takes_snap(
+        &self,
+        reference: &SelectionId,
+        kind: SnapKind,
+        point: Vec3,
+        face: Option<&SurfaceHit>,
+    ) -> bool {
         match self.active_tool {
-            ActiveTool::Rotate => snap.filter(|snap| self.turns_to(snap)),
-            ActiveTool::Hole => snap.filter(|snap| self.drills_at(snap, rect)),
-            ActiveTool::UnderlayDimension | ActiveTool::UnderlayAlignedDimension => self
-                .hover
-                .pointer
-                .and_then(|pointer| self.model_dimension_snap(pointer, rect))
-                .or(snap),
-            _ => snap,
+            ActiveTool::Rotate => self.turns_to(reference, kind, point),
+            ActiveTool::Hole => face.is_some_and(|hit| {
+                dot(point - hit.point, hit.normal).abs() <= DEFAULT_LINEAR_TOLERANCE_MM
+                    && (kind == SnapKind::Center || self.is_drawn_only(reference))
+            }),
+            _ => true,
         }
     }
 
-    /// Whether an arm of the turn goes to `snap`. Along an edge the angle is the pointer's,
-    /// kept to its steps; the part being turned is no target of its own turn.
-    fn turns_to(&self, snap: &SnapResult) -> bool {
+    /// Whether what `reference` names has no body: a drawing or a flat shape. A hole on an
+    /// edge or a corner of a body, the drilled part's or its neighbour's, would lie half
+    /// outside the part.
+    fn is_drawn_only(&self, reference: &SelectionId) -> bool {
+        underlay_of(reference).is_some()
+            || self
+                .document
+                .current()
+                .definition(reference.definition_id)
+                .is_some_and(|definition| {
+                    let snapshot = self.document.current();
+                    definition.feature_ids().iter().all(|id| {
+                        snapshot.feature(*id).is_some_and(|feature| {
+                            matches!(
+                                feature.kind(),
+                                FeatureKind::Profile { .. } | FeatureKind::Sketch(_)
+                            )
+                        })
+                    })
+                })
+    }
+
+    /// Whether an arm of the turn goes to `point`. Along an edge the angle is the pointer's,
+    /// kept to its steps; the part being turned is no target of its own turn, and a point
+    /// over the centre has no direction.
+    fn turns_to(&self, reference: &SelectionId, kind: SnapKind, point: Vec3) -> bool {
         let Some((drag, _)) = self.rotate_session() else {
             return true;
         };
-        !matches!(snap.kind, SnapKind::Edge)
+        kind != SnapKind::Edge
+            && length(arm_in_plane(point, drag.centre_mm, drag.axis)) >= ROTATION_MIN_ARM_MM
             && (drag.reference_mm.is_none()
-                || !self.rotate_drag_applies_to_path(drag, &snap.reference.instance_path))
+                || !self.rotate_drag_applies_to_path(drag, &reference.instance_path))
+    }
+
+    /// Whether an edge beside the locked axis puts the point near the pointer.
+    pub(crate) fn level_edge_is_near(
+        locked: Option<(Vec3, Axis)>,
+        kind: SnapKind,
+        point: Vec3,
+        distance_px: impl Fn(Vec3) -> f32,
+    ) -> bool {
+        kind != SnapKind::Edge
+            || locked.is_none_or(|locked| {
+                distance_px(Self::on_locked_axis(locked, point)) <= LEVEL_EDGE_PIXELS
+            })
     }
 
     /// The arm of a turn about `centre` the pointer gives, in the plane square to `axis`,
@@ -104,33 +193,15 @@ impl KetchupApp {
         centre: Vec3,
         axis: Axis,
     ) -> Option<(Vec3, bool)> {
-        let way = axis_direction(axis);
-        let in_plane = |point: Vec3| point - centre - way * dot(point - centre, way);
-        let long_enough = |arm: &Vec3| length(*arm) >= ROTATION_MIN_ARM_MM;
-        if let Some(arm) = self.marked_point().map(in_plane).filter(long_enough) {
+        let marked = self
+            .marked_point()
+            .map(|point| arm_in_plane(point, centre, axis))
+            .filter(|arm| length(*arm) >= ROTATION_MIN_ARM_MM);
+        if let Some(arm) = marked {
             return Some((arm, true));
         }
         self.screen_to_rotation_plane(pointer, rect, centre, axis)
             .map(|point| (point - centre, false))
-    }
-
-    /// Whether a hole goes to `snap`: a point drawn on the face pointed at, or the centre of
-    /// something round there. The edges and corners of the part itself would put half of
-    /// the hole outside it.
-    fn drills_at(&self, snap: &SnapResult, rect: Rect) -> bool {
-        let own = self.hover.pick.as_ref().is_some_and(|pick| {
-            pick.primary.reference.instance_path == snap.reference.instance_path
-        });
-        let on_face = || {
-            self.hover
-                .pointer
-                .and_then(|pointer| self.surface_hit_at_screen(pointer, rect))
-                .is_some_and(|hit| {
-                    dot(snap.position_mm - hit.point, hit.normal).abs()
-                        <= DEFAULT_LINEAR_TOLERANCE_MM
-                })
-        };
-        snap.kind == SnapKind::Face || ((!own || snap.kind == SnapKind::Center) && on_face())
     }
 
     /// Whether what is under the pointer is a part rather than a line of a drawing; without
@@ -143,16 +214,17 @@ impl KetchupApp {
         if let Some(snap) = &self.hover.snap {
             let on_a_part = || {
                 let (_, _, forward) = self.camera_basis();
+                let from_above = forward.z <= ROUNDING - 1.0;
                 let near = self.hover.pointer.zip(self.camera.viewport_rect);
-                forward.z > ROUNDING - 1.0
-                    && near.is_some_and(|(pointer, rect)| {
-                        self.scene_snaps_near(pointer, rect, 8.0)
-                            .iter()
-                            .any(|(_, part)| {
-                                length(part.position_mm - snap.position_mm)
-                                    <= DEFAULT_LINEAR_TOLERANCE_MM
-                            })
-                    })
+                near.is_some_and(|(pointer, rect)| {
+                    let same_place = |part: &SnapResult| {
+                        length(part.position_mm - snap.position_mm) <= DEFAULT_LINEAR_TOLERANCE_MM
+                    };
+                    !from_above
+                        && (self.hidden_behind_a_part(snap, pointer, rect)
+                            || (self.scene_snaps_near(pointer, rect, 8.0).iter())
+                                .any(|(_, part)| same_place(part)))
+                })
             };
             return underlay_of(&snap.reference).is_none() || on_a_part();
         }

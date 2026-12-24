@@ -72,7 +72,10 @@ impl KetchupApp {
             let way = axis_direction(axis);
             let square = || {
                 surface()
-                    .filter(|hit| dot(hit.normal, way).abs() >= 1.0 - APPROXIMATION)
+                    .filter(|hit| {
+                        dot(hit.normal, way).abs() >= 1.0 - APPROXIMATION
+                            && dot(hit.point - start, way).abs() > limits::MIN_LENGTH_MM
+                    })
                     .map(|hit| hit.point)
             };
             if let Some(point) = snap.or_else(square) {
@@ -85,7 +88,8 @@ impl KetchupApp {
             .or_else(|| {
                 let start = self.measure_anchor().unwrap_or(Vec3::ZERO);
                 let upright = flat_face::frame_through(self.plane_facing_view()?, start);
-                self.screen_to_workplane(pointer, rect, upright)
+                self.origin_snap_at_screen(pointer, rect, plane_z)
+                    .or_else(|| self.screen_to_workplane(pointer, rect, upright))
             })
             .or_else(|| self.viewport_point_at_screen(pointer, rect, plane_z))
             .or_else(|| self.surface_point_at_screen(pointer, rect))

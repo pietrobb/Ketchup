@@ -56,6 +56,7 @@ impl KetchupApp {
         }
         self.model_dimension_snap(pointer, rect)
             .map(|snap| snap.position_mm)
+            .or_else(|| self.marked_point())
             .or_else(|| {
                 self.pick_result_at_screen(pointer, rect, 0.0)
                     .map(|pick| pick.primary.position_mm)

@@ -54,6 +54,8 @@ pub(crate) struct Gesture {
     pub(crate) underlay_dimension: Vec<Vec3>,
     /// The first of those points was clicked on a part, so the dimension is the model's.
     pub(crate) dimensions_model: bool,
+    /// The Dimension tool, not the user, began drawing into a drawing.
+    pub(crate) dimension_began_drawing: bool,
     /// The straight pieces of a drawing the Angular dimension tool measures the angle of,
     /// in the millimetres of its lines, until the click that places its arc.
     pub(crate) underlay_angle_lines: Vec<[[f64; 2]; 2]>,

@@ -1195,12 +1195,14 @@ impl KetchupApp {
             && let (Some(start), Some(axis)) =
                 (self.gesture.sketch.start, self.gesture.sketch.axis_lock)
         {
-            let ray = self.view_ray(pointer, rect)?;
-            let travel = axis_travel_along(&ray, start, axis)?;
             return self
                 .scene_snap_at_screen(pointer, rect, 8.0, None)
                 .map(|snap| Self::on_locked_axis((start, axis), snap.position_mm))
-                .or(Some(start + axis_direction(axis) * travel));
+                .or_else(|| {
+                    let ray = self.view_ray(pointer, rect)?;
+                    let travel = axis_travel_along(&ray, start, axis)?;
+                    Some(start + axis_direction(axis) * travel)
+                });
         }
         self.drawing_input_point(pointer, rect)
     }
