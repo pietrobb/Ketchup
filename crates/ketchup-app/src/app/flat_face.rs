@@ -478,19 +478,20 @@ impl KetchupApp {
     }
 
     /// [`Self::datum_snap_at_screen`] without the origin and the parts of the axes hidden
-    /// behind the face pointed at.
+    /// behind the face pointed at, which would take the shape off it. A pinned plane is
+    /// often meant to go through them, so there they count.
     pub(crate) fn seen_datum_snap_at_screen(
         &self,
         pointer: Pos2,
         rect: Rect,
         frame: Option<WorkplaneFrame>,
     ) -> Option<(Vec3, Option<Axis>)> {
-        self.datum_snap_at_screen(pointer, rect, frame)
-            .filter(|(point, _)| {
-                self.face_hit_at_screen(pointer, rect).is_none_or(|hit| {
-                    dot(*point - hit.point, hit.normal) >= -DEFAULT_LINEAR_TOLERANCE_MM
-                })
-            })
+        let (point, axis) = self.datum_snap_at_screen(pointer, rect, frame)?;
+        let hidden = self.plane_is_automatic()
+            && self.face_hit_at_screen(pointer, rect).is_some_and(|hit| {
+                dot(point - hit.point, hit.normal) < -DEFAULT_LINEAR_TOLERANCE_MM
+            });
+        (!hidden).then_some((point, axis))
     }
 
     /// A small square at the pointer in the plane the next shape begins in, unless that is
