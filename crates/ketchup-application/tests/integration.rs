@@ -28,6 +28,7 @@ mod model_query_catalogs;
 mod operations_support;
 mod plan_dxf_export;
 mod plugin_apply;
+mod program_group_copy;
 mod program_isolation;
 mod rule_exact_assemblies;
 mod rule_exact_collisions;

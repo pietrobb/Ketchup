@@ -2162,7 +2162,7 @@ impl LiveBridge {
             before: app.live_bridge_stamp(),
             selection,
             proposal,
-            program: rewritten,
+            program: rewritten.map(|edit| edit.source),
             candidate,
             save_path,
             timeout_ms,
@@ -2916,7 +2916,7 @@ impl LiveBridge {
                     epoch: app.document.mutation_epoch(),
                     selection,
                     proposal,
-                    program: rewritten,
+                    program: rewritten.map(|edit| edit.source),
                 });
                 Ok(value)
             }

@@ -32,6 +32,7 @@ pub mod pdm_workflow;
 mod planner;
 mod plugin;
 mod product_change;
+pub mod program_group_copy;
 pub mod program_imports;
 pub mod program_isolation;
 mod program_part_change;

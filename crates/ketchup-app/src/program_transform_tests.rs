@@ -274,9 +274,9 @@ fn two_mirrors_of_one_part_in_one_program_get_two_names() {
     let program = AssistantCadEditProgram {
         operations: vec![mirror([1.0, 0.0, 0.0]), mirror([0.0, 1.0, 0.0])],
     };
-    let source = app.program_edit_source(&program).unwrap().unwrap().source;
+    let written = app.program_edit_source(&program).unwrap().unwrap();
     assert_eq!(
-        source,
+        written.source.source,
         format!(
             "{PARTS}mirrored(\"a\", \"a mirrored\", point=(0, 0, 0), normal=(1, 0, 0))\n\
              mirrored(\"a\", \"a mirrored 2\", point=(0, 0, 0), normal=(0, 1, 0))\n"
@@ -379,4 +379,124 @@ fn turning_a_program_part_writes_a_rotate_line() {
         source(&app).ends_with("rotate(\"a\", axis=(0, 0, -1), angle=90, pivot=(110, 15, 5))\n")
     );
     assert_eq!(app.undo_step_count(), steps + 1);
+}
+
+const GROUPED: &str = "c = box(\"c\", (10, 10, 10), at = (100, 0, 0))\n\
+                       d = box(\"d\", (10, 10, 10), at = (110, 0, 0))\n\
+                       g = group(\"g\", [c, d])\n\
+                       e = box(\"e\", (10, 10, 10), at = (120, 0, 0))\n\
+                       group(\"outer\", [g, e])\n";
+
+/// A window with the parts of [`GROUPED`], in `g` and `outer`.
+fn grouped() -> KetchupApp {
+    let mut app = KetchupApp::new();
+    let program = RuleProgramSource {
+        variants: Default::default(),
+        file_name: "grouped.star".into(),
+        source: GROUPED.into(),
+        overrides: BTreeMap::new(),
+    };
+    app.apply_program_source(program, true).unwrap();
+    app
+}
+
+fn mirror_across_x(app: &mut KetchupApp, selector: AssistantCadEntitySelector) {
+    app.queue_window_edit(
+        AssistantCadEditOperation::Mirror {
+            selector,
+            plane_origin_mm: [0.0; 3],
+            plane_normal: [1.0, 0.0, 0.0],
+        },
+        "digest-mirror-created",
+        None,
+    );
+    app.finish_window_edit();
+}
+
+fn group_named(app: &KetchupApp, name: &str) -> Option<ketchup_model::document::Group> {
+    let snapshot = app.document.current();
+    snapshot
+        .groups()
+        .find(|group| group.name() == name)
+        .cloned()
+}
+
+/// R1223og-MV-16: the copy of a part in a group lay outside the group, and a
+/// mirrored group came out as loose parts.
+#[test]
+fn mirroring_a_part_in_a_program_group_puts_the_copy_in_the_group() {
+    let mut app = grouped();
+    let c = occurrence(&app, "c").unwrap();
+    let steps = app.undo_step_count();
+    mirror_across_x(
+        &mut app,
+        AssistantCadEntitySelector::Occurrences {
+            occurrence_ids: vec![c.0],
+        },
+    );
+    assert_eq!(
+        source(&app),
+        format!(
+            "{GROUPED}mirrored(\"c\", \"c mirrored\", point=(0, 0, 0), normal=(1, 0, 0))\n\
+             add_to_group(\"g\", [\"c mirrored\"])\n"
+        )
+    );
+    let copy = occurrence(&app, "c mirrored").unwrap();
+    let parent = app.document.current().occurrence(copy).unwrap().parent();
+    assert_eq!(parent, group_named(&app, "g").map(|group| group.id()));
+    assert_eq!(app.undo_step_count(), steps + 1);
+
+    // Deleted again, the copy takes both of its lines with it.
+    select(&mut app, "c mirrored");
+    assert!(app.commit_part_batch(CommandBatch::new(vec![
+        CanonicalCommand::DeleteOccurrence { id: copy }
+    ])));
+    assert_eq!(source(&app), GROUPED);
+}
+
+#[test]
+fn mirroring_a_whole_program_group_makes_a_group_of_copies() {
+    let mut app = grouped();
+    let d = occurrence(&app, "d").unwrap();
+    app.document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::SetOccurrenceVisibility {
+                id: d,
+                visible: false,
+            },
+        ]))
+        .unwrap();
+    let outer = group_named(&app, "outer").unwrap().id();
+    let steps = app.undo_step_count();
+    mirror_across_x(
+        &mut app,
+        AssistantCadEntitySelector::Roots {
+            occurrence_ids: Vec::new(),
+            group_ids: vec![outer.0],
+        },
+    );
+    let written = source(&app);
+    assert!(
+        written.ends_with(
+            "group(\"g mirrored\", [\"c mirrored\", \"d mirrored\"])\n\
+             group(\"outer mirrored\", [\"g mirrored\", \"e mirrored\"])\n"
+        ),
+        "{written}"
+    );
+    let outer = group_named(&app, "outer mirrored").unwrap();
+    assert_eq!(outer.parent(), None);
+    let inner = group_named(&app, "g mirrored").unwrap();
+    assert_eq!(inner.parent(), Some(outer.id()));
+    // What is hidden in the original is hidden in the copy.
+    let snapshot = app.document.current();
+    for (name, visible) in [("c mirrored", true), ("d mirrored", false)] {
+        let part = snapshot
+            .occurrence(occurrence(&app, name).unwrap())
+            .unwrap();
+        assert_eq!(part.visible(), visible, "{name}");
+        assert_eq!(part.parent(), Some(inner.id()));
+    }
+    assert_eq!(app.undo_step_count(), steps + 1);
+    assert!(app.undo());
+    assert_eq!(source(&app), GROUPED);
 }

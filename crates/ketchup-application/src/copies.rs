@@ -162,6 +162,11 @@ impl CopySource {
         self.parts.iter().copied()
     }
 
+    /// Every group copied, each after the group it lies in.
+    pub fn groups(&self) -> impl Iterator<Item = GroupId> + '_ {
+        self.groups.iter().copied()
+    }
+
     /// How many joints, mates and springs hold two of the copied parts together.
     /// The copies do not get them, which the user has to be told.
     #[must_use]

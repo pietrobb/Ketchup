@@ -4,11 +4,21 @@
 //! back in one step.
 use super::*;
 use crate::transform_operation::TransformTarget;
+use ketchup_application::copies::CopyRoots;
+use ketchup_application::program_group_copy::{MirrorPlane, mirror_in_program};
 use ketchup_application::{PartChange, RewrittenProgram};
 use ketchup_assistant::sidecar::AssistantCadRotation;
 use ketchup_model::document::RuleProgramSource;
 use ketchup_program::Evaluated;
 use std::sync::Arc;
+
+/// The document's program with typed edits written into it.
+pub(crate) struct WrittenProgram {
+    pub(crate) source: RuleProgramSource,
+    /// New parts to hide: the copies of hidden ones. A program does not say
+    /// what is hidden.
+    pub(crate) hidden: BTreeSet<String>,
+}
 
 impl KetchupApp {
     /// Commits a batch of the editor that deletes, recolours or renames
@@ -136,19 +146,14 @@ impl KetchupApp {
     pub(crate) fn program_edit_source(
         &self,
         program: &AssistantCadEditProgram,
-    ) -> Option<Result<RuleProgramSource, Rejection>> {
+    ) -> Option<Result<WrittenProgram, Rejection>> {
         let mut source = self.document.current_rule_program()?.clone();
         if program.operations.is_empty() {
             return None;
         }
         let mut current = self.program_evaluations.kept(&source);
         let snapshot = self.document.current();
-        // Names of the parts, and of the copies earlier mirrors of this
-        // program make, that a new copy may not take.
-        let mut taken = snapshot
-            .occurrences()
-            .map(|occurrence| occurrence.name().to_owned())
-            .collect::<BTreeSet<_>>();
+        let mut hidden = BTreeSet::new();
         for operation in &program.operations {
             let rewritten = match operation {
                 AssistantCadEditOperation::Transform {
@@ -196,33 +201,27 @@ impl KetchupApp {
                     rewrite_parts(&source, current.as_deref(), &changes)
                 }
                 AssistantCadEditOperation::Mirror {
-                    selector: AssistantCadEntitySelector::Occurrences { occurrence_ids },
+                    selector,
                     plane_origin_mm,
                     plane_normal,
                 } => {
-                    let changes = occurrence_ids
-                        .iter()
-                        .map(|id| {
-                            let name = ketchup_application::rule_program_part_name(
-                                &snapshot,
-                                &InstancePath::root(OccurrenceId(*id)),
-                            )?;
-                            let copy = (1..)
-                                .map(|n| match n {
-                                    1 => format!("{name} mirrored"),
-                                    n => format!("{name} mirrored {n}"),
-                                })
-                                .find(|copy| !taken.contains(copy))?;
-                            taken.insert(copy.clone());
-                            let change = PartChange::Mirror {
-                                copy,
-                                point: *plane_origin_mm,
-                                normal: *plane_normal,
-                            };
-                            Some((name, change))
+                    let plane = MirrorPlane {
+                        point: *plane_origin_mm,
+                        normal: *plane_normal,
+                    };
+                    mirror_in_program(
+                        &source,
+                        current.as_deref(),
+                        &snapshot,
+                        named_roots(selector)?,
+                        plane,
+                    )
+                    .map(|mirrored| {
+                        mirrored.map(|mirrored| {
+                            hidden.extend(mirrored.hidden);
+                            mirrored.program
                         })
-                        .collect::<Option<Vec<_>>>()?;
-                    rewrite_parts(&source, current.as_deref(), &changes)
+                    })
                 }
                 _ => return None,
             };
@@ -236,7 +235,7 @@ impl KetchupApp {
                 Err(rejection) => return Some(Err(rejection)),
             }
         }
-        Some(Ok(source))
+        Some(Ok(WrittenProgram { source, hidden }))
     }
 
     /// The canonical edit of one typed operation: the planner resolves its
@@ -248,22 +247,45 @@ impl KetchupApp {
         .map_err(|diagnostic| Rejection::from(*diagnostic))
     }
 
-    /// The canonical edit that brings the document to what `source` makes,
-    /// for a caller that commits it and binds `source` in the same step.
+    /// The canonical edit that brings the document to what `written` makes, for a
+    /// caller that commits it and binds the source in the same step.
     pub(crate) fn program_source_proposal(
         &self,
-        source: &RuleProgramSource,
+        written: &WrittenProgram,
     ) -> Result<Proposal, Rejection> {
-        let plan = ketchup_application::plan_rule_program(&self.document, source)
+        let plan = ketchup_application::plan_rule_program(&self.document, &written.source)
             .map_err(|error| error.rejection())?;
         let ketchup_application::RuleProgramChange::Incremental(batch) = plan.change else {
             return Err(Rejection::new("program.apply", RejectionPhase::Planning)
                 .reason("the program edit does not change the model in place"));
         };
+        let mut commands = batch.commands().to_vec();
+        for command in &mut commands {
+            if let CanonicalCommand::CreateOccurrence { name, visible, .. } = command {
+                *visible &= !written.hidden.contains(name.as_str());
+            }
+        }
+        let batch = CommandBatch::new(commands);
         self.document
             .prepare_proposal_with_context(batch, ProposalContext::rule_program())
             .map_err(|error| failed("program.apply", error))
     }
+}
+
+/// The parts and groups `selector` names by ID.
+fn named_roots(selector: &AssistantCadEntitySelector) -> Option<CopyRoots> {
+    let (parts, groups) = match selector {
+        AssistantCadEntitySelector::Occurrences { occurrence_ids } => (occurrence_ids, &[][..]),
+        AssistantCadEntitySelector::Roots {
+            occurrence_ids,
+            group_ids,
+        } => (occurrence_ids, &group_ids[..]),
+        AssistantCadEntitySelector::CurrentSelection {} => return None,
+    };
+    Some(CopyRoots {
+        parts: parts.iter().copied().map(OccurrenceId).collect(),
+        groups: groups.iter().copied().map(GroupId).collect(),
+    })
 }
 
 /// The part changes `commands` make, when each deletes, recolours or renames

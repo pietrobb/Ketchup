@@ -39,6 +39,23 @@ fn delete_removes_the_creating_line_and_the_lines_that_only_change_the_part() {
     assert_eq!(after.parts[0].at_mm, [50.0, 0.0, 0.0]);
 }
 
+/// The line that puts a mirrored copy into the group of its original is the
+/// copy's alone and goes with it.
+#[test]
+fn delete_takes_the_line_that_put_the_part_in_a_group() {
+    let grouped = "a = box(\"a\", (10, 20, 30))\ngroup(\"g\", [a])\n";
+    let copied = format!(
+        "{grouped}mirrored(\"a\", \"b\", point=(0, 0, 0), normal=(1, 0, 0))\n\
+         add_to_group(\"g\", [\"b\"])\n"
+    );
+    let deleted = change(&copied, "b", PartChange::Delete);
+    assert_eq!(deleted.source, grouped);
+    assert_eq!(model(&deleted).groups[0].members, ["a"]);
+    // Renamed, it stays in the group under its new name.
+    let renamed = change(&copied, "b", PartChange::Rename("c".to_owned()));
+    assert_eq!(model(&renamed).groups[0].members, ["a", "c"]);
+}
+
 #[test]
 fn deleting_the_last_part_detaches_even_with_a_comment_or_param_left() {
     // Review 2026-10-19 P3: a comment or param() left behind kept the program
@@ -392,39 +409,6 @@ fn rename_is_refused_with_the_line_that_still_needs_the_old_name() {
         message.contains("lines 2, 3 of the program read \"oak\""),
         "{message}"
     );
-}
-
-#[test]
-fn mirror_adds_a_mirrored_copy_across_the_plane() {
-    let source = "box(\"a\", (10, 20, 30), at=(100, 0, 0))\n";
-    let mirrored = change(
-        source,
-        "a",
-        PartChange::Mirror {
-            copy: "a mirrored".to_owned(),
-            point: [0.0, 0.0, 0.0],
-            normal: [2.0, 0.0, 0.0],
-        },
-    );
-    assert!(
-        mirrored
-            .source
-            .ends_with("mirrored(\"a\", \"a mirrored\", point=(0, 0, 0), normal=(1, 0, 0))\n"),
-        "{}",
-        mirrored.source
-    );
-    // x 100..110 mirrored across x = 0 is x -110..-100; y and z stay.
-    let after = model(&mirrored);
-    let (min, max) = after.part("a mirrored").unwrap().world_bounds();
-    assert!(
-        (0..3).all(|i| (min[i] - [-110.0, 0.0, 0.0][i]).abs() < 1.0e-9),
-        "{min:?}"
-    );
-    assert!(
-        (0..3).all(|i| (max[i] - [-100.0, 20.0, 30.0][i]).abs() < 1.0e-9),
-        "{max:?}"
-    );
-    assert_eq!(after.part("a").unwrap().at_mm, [100.0, 0.0, 0.0]);
 }
 
 #[test]
@@ -1289,13 +1273,6 @@ fn a_name_the_program_gives_is_refused_with_the_line_that_gives_it() {
         message.contains("a part named \"b\" on line 2; choose another name"),
         "{message}"
     );
-    let mirror = PartChange::Mirror {
-        copy: "b".to_owned(),
-        point: [0.0; 3],
-        normal: [1.0, 0.0, 0.0],
-    };
-    let message = refusal(TWO, "a", mirror);
-    assert!(message.contains("named \"b\" on line 2;"), "{message}");
     let message = refusal(TWO, "a", PartChange::Rename(" ".to_owned()));
     assert!(message.contains("a part needs a name"), "{message}");
 }
@@ -1399,103 +1376,35 @@ fn a_later_change_of_a_batch_is_refused_on_the_users_lines() {
         "{location:?}"
     );
 
-    // A name an earlier change gave on a line it added: the user has no such
-    // line to look at.
-    let source = "box(\"a\", (5, 5, 5))\nbox(\"b\", (5, 5, 5), at=(50, 0, 0))\n";
-    let error = rewrite_rule_program_parts(
-        &program(source),
-        &[
-            (
-                "a".to_owned(),
-                PartChange::Mirror {
-                    copy: "m".to_owned(),
-                    point: [100.0, 0.0, 0.0],
-                    normal: [1.0, 0.0, 0.0],
-                },
-            ),
-            ("b".to_owned(), PartChange::Rename("m".to_owned())),
-        ],
-    )
-    .expect_err("refused");
-    let RuleProgramApplyError::Program {
-        message, location, ..
-    } = &error
-    else {
-        panic!("{error:?}");
-    };
-    assert!(location.is_none(), "{location:?}");
-    assert!(
-        message.contains("named \"m\" on a line an earlier change of the edit adds"),
-        "{message}"
-    );
-
-    // The same after an earlier change deleted a line: the added line is not
-    // the user's line 3, `box("b"…)` (capability finding run 319).
-    let source = "box(\"a\", (5, 5, 5))\n\
-                  box(\"c\", (5, 5, 5), at=(0, 50, 0))\n\
-                  box(\"b\", (5, 5, 5), at=(50, 0, 0))\n";
-    let error = rewrite_rule_program_parts(
-        &program(source),
-        &[
-            ("c".to_owned(), PartChange::Delete),
-            (
-                "a".to_owned(),
-                PartChange::Mirror {
-                    copy: "m".to_owned(),
-                    point: [100.0, 0.0, 0.0],
-                    normal: [1.0, 0.0, 0.0],
-                },
-            ),
-            ("b".to_owned(), PartChange::Rename("m".to_owned())),
-        ],
-    )
-    .expect_err("refused");
-    let RuleProgramApplyError::Program {
-        message, location, ..
-    } = &error
-    else {
-        panic!("{error:?}");
-    };
-    assert!(location.is_none(), "{location:?}");
-    assert!(
-        message.contains("named \"m\" on a line an earlier change of the edit adds"),
-        "{message}"
-    );
-
-    // The same when the deleted line is the last one, right where the mirror
-    // appends: the text then reads like the user's line 3 rewritten in place,
-    // so where a line came from is followed change by change (capability
-    // finding run 321).
-    let source = "box(\"a\", (5, 5, 5))\n\
-                  box(\"b\", (5, 5, 5), at=(50, 0, 0))\n\
-                  box(\"c\", (5, 5, 5), at=(0, 50, 0))\n";
-    let error = rewrite_rule_program_parts(
-        &program(source),
-        &[
-            ("c".to_owned(), PartChange::Delete),
-            (
-                "a".to_owned(),
-                PartChange::Mirror {
-                    copy: "m".to_owned(),
-                    point: [100.0, 0.0, 0.0],
-                    normal: [1.0, 0.0, 0.0],
-                },
-            ),
-            ("b".to_owned(), PartChange::Rename("m".to_owned())),
-        ],
-    )
-    .expect_err("refused");
-    let RuleProgramApplyError::Program {
-        message, location, ..
-    } = &error
-    else {
-        panic!("{error:?}");
-    };
-    assert!(location.is_none(), "{message}\n{location:?}");
-    assert!(
-        message.contains("named \"m\" on a line an earlier change of the edit adds"),
-        "{message}"
-    );
+    // A line the edit adds after an earlier change deleted one is not the
+    // user's line 3 (capability finding run 319), also when the deleted line is
+    // the last one, right where the edit appends, and the text reads like that
+    // line rewritten in place (capability finding run 321).
+    let parts = [
+        "box(\"a\", (5, 5, 5))\n",
+        "box(\"b\", (5, 5, 5), at=(50, 0, 0))\n",
+        "box(\"c\", (5, 5, 5), at=(0, 50, 0))\n",
+    ];
+    for order in [[0, 1, 2], [0, 2, 1]] {
+        let source = order.map(|at| parts[at]).concat();
+        let pull = PartChange::PushPull {
+            face: "nope".to_owned(),
+            distance: 5.0,
+        };
+        let error = rewrite_rule_program_parts(
+            &program(&source),
+            &[("c".to_owned(), PartChange::Delete), ("a".to_owned(), pull)],
+        )
+        .expect_err("refused");
+        let RuleProgramApplyError::Program {
+            message, location, ..
+        } = &error
+        else {
+            panic!("{error:?}");
+        };
+        assert!(location.is_none(), "{message}\n{location:?}");
+        assert!(message.starts_with("the line the edit adds"), "{message}");
+    }
 }
 
 /// Review 2026-10-26 WB-45: colouring several parts at once that the program does not make
