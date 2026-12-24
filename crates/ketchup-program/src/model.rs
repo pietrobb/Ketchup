@@ -1413,7 +1413,7 @@ impl Part {
         })
     }
 
-    fn body_bounds(&self) -> ([f64; 3], [f64; 3]) {
+    pub(crate) fn body_bounds(&self) -> ([f64; 3], [f64; 3]) {
         match &self.body {
             ProgramPartBody::Profile { segments, .. } => {
                 let (min, max) = profile_bounds(segments);
@@ -1519,7 +1519,7 @@ impl Part {
     /// by its distance on every side, the last value; moved in, it leaves the
     /// bounds, which still hold the part. A face pulled in shrinks them
     /// (review 2026-10-24 WB-28), a part of a split face (`z+#2`) does not.
-    fn pulled_profile(
+    pub(crate) fn pulled_profile(
         &self,
         segments: &[ProgramProfileSegment],
         distance_mm: f64,

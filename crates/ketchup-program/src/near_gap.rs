@@ -2,21 +2,21 @@
 //! [`NEAR_GAP_MM`] is usually a slip of a sum, and neither a collision nor a
 //! missing contact names it. A gap the program states is meant: `expect_gap()`
 //! (any distance condition of the pair) checks it, and a joint of the pair
-//! checks it against its `max_gap`. A part lying in a hole, pocket, cut or notch
-//! made for it is a fit, not a gap, and is left alone. Other parts whose boxes
-//! overlap while a solid is smaller than its box (one in the corner of an
-//! angle) are asked like any others, on the exact solids.
+//! checks it against its `max_gap`. A part standing snugly between two opposite
+//! walls of the other (a pin in its bore, a tongue in its groove) is a fit, not a
+//! gap, and is left alone, whichever operation made the walls. Other parts whose
+//! boxes overlap while a solid is smaller than its box (one in the corner of an
+//! angle or of a large cut-out) are asked like any others, on the exact solids.
 
 use crate::exact::{ExactShapes, box_is_solid, measured_pairs};
 use crate::frame::{self, Obb};
 use crate::imported::same_assembly_placement;
-use crate::model::{Part, ProgramBooleanKind, ProgramModel, ProgramOperation, profile_bounds};
+use crate::model::{Part, ProgramModel};
 use crate::near_pairs::near_pairs;
 use crate::validate::{Issue, Severity};
-use ketchup_geometry::linalg::{dot, length};
+use ketchup_geometry::linalg::dot;
 use ketchup_model::tolerance::{CONTACT_FIT_MM, NEAR_GAP_MM};
 use std::collections::BTreeSet;
-use std::f64::consts::SQRT_2;
 use std::ops::ControlFlow;
 
 /// Issue kind of two parts that almost touch.
@@ -119,13 +119,16 @@ pub fn pairs_to_measure(model: &ProgramModel) -> BTreeSet<(String, String)> {
         .collect()
 }
 
-/// Whether one of `a` and `b` lies in the other as in its place: what its
-/// pieces (a bolt's shank and its head) share with the other's box lies in one
-/// hole, pocket, cut or notch each. The clearance around it is its fit; a
-/// piece almost touching the other from outside, as a head over its seat, is not.
+/// Whether one of `a` and `b` lies in the other as in its place: each of its
+/// pieces (a bolt's shank and its head) that reaches into the other's box is
+/// [`snug`] there. The clearance around it is its fit; a piece almost touching
+/// the other from outside, as a head over its seat, is not.
 fn fitted(a: &Part, b: &Part) -> bool {
     [(a, b), (b, a)].into_iter().any(|(host, guest)| {
         let host_box = host.obb();
+        let (host_solid, guest_solid) = (host.solid_test(), guest.solid_test());
+        let in_host = |at: [f64; 3]| host_solid(host.to_local(at));
+        let in_guest = |at: [f64; 3]| guest_solid(guest.to_local(at));
         let mut placed = false;
         for (min, max) in guest.piece_bounds() {
             let piece = Obb::new(guest.at_mm, &guest.rotation, min, max);
@@ -136,11 +139,7 @@ fn fitted(a: &Part, b: &Part) -> bool {
             if apart >= -CONTACT_FIT_MM {
                 continue;
             }
-            let shared: Vec<_> = frame::intersection_vertices(&[host_box, piece], CONTACT_FIT_MM)
-                .into_iter()
-                .map(|at| host.to_local(at))
-                .collect();
-            if !in_one_void(host, &shared) {
+            if !snug(&in_host, &host_box, &in_guest, &piece) {
                 return false;
             }
             placed = true;
@@ -149,66 +148,72 @@ fn fitted(a: &Part, b: &Part) -> bool {
     })
 }
 
-/// Whether the points `shared`, in the frame of `part`, lie in one hole,
-/// pocket, cut or subtracted notch of it, by the bounds of the last three.
-/// They are corners of a box, which reach past a round pin inside it. The
-/// depth of a cut is left out: a part below its floor would collide.
-fn in_one_void(part: &Part, shared: &[[f64; 3]]) -> bool {
-    let within = |min: [f64; 3], max: [f64; 3]| {
-        shared.iter().all(|at| {
-            (0..3).all(|i| at[i] >= min[i] - CONTACT_FIT_MM && at[i] <= max[i] + CONTACT_FIT_MM)
-        })
-    };
-    let hole = part.finished_holes().any(|(hole, (entry, inward))| {
-        let Some(inward) = frame::normalized(inward) else {
-            return false;
-        };
-        let reach = hole.diameter_mm / 2.0 * SQRT_2 + CONTACT_FIT_MM;
-        shared.iter().all(|at| {
-            let from: [f64; 3] = std::array::from_fn(|i| at[i] - entry[i]);
-            let depth = dot(from, inward);
-            let aside = length(std::array::from_fn(|i| from[i] - depth * inward[i]));
-            aside <= reach
-                && depth >= -CONTACT_FIT_MM
-                && (hole.through || depth <= hole.depth_mm + CONTACT_FIT_MM)
+/// Whether `piece`, the box of a piece of the solid `guest`, stands between two
+/// opposite walls of the solid `host` in `host_box`, with less play between
+/// them than a near gap on either side. It asks the solids, not the operation
+/// that made the void: a groove is the same milled, subtracted or drawn in the
+/// profile, and a corner has one wall only. The walls are looked for from the
+/// middle of the piece and near the ends of what it shares with the box, where
+/// a tube has them.
+fn snug(
+    host: &impl Fn([f64; 3]) -> bool,
+    host_box: &Obb,
+    guest: &impl Fn([f64; 3]) -> bool,
+    piece: &Obb,
+) -> bool {
+    // not a tolerance: how finely the play is walked.
+    const STEP_MM: f64 = 0.05;
+    // A tube has its wall at the end of the shared region.
+    // not a tolerance: how far in from that end it is looked for.
+    const END_MM: f64 = 0.5;
+    let shared = frame::intersection_vertices(&[*host_box, *piece], CONTACT_FIT_MM);
+    let spans: [[f64; 2]; 3] = std::array::from_fn(|i| {
+        let along = shared.iter().map(|at| dot(*at, piece.axes[i]));
+        along.fold([f64::INFINITY, f64::NEG_INFINITY], |[low, high], at| {
+            [low.min(at), high.max(at)]
         })
     });
-    let pocket = || {
-        part.finished_pockets().any(|(_, corners)| {
-            let side = |pick: fn(f64, f64) -> f64, from: f64| {
-                std::array::from_fn(|i| corners.iter().map(|at| at[i]).fold(from, pick))
-            };
-            within(
-                side(f64::min, f64::INFINITY),
-                side(f64::max, f64::NEG_INFINITY),
-            )
-        })
+    let stations = spans.map(|[low, high]| {
+        let (size, end) = (high - low, END_MM.min((high - low) / 4.0));
+        [
+            low + size / 2.0,
+            low + end,
+            high - end,
+            low + size / 4.0,
+            high - size / 4.0,
+        ]
+    });
+    // A step more on either side: the walk stops up to one past each wall.
+    let most = 2.0 * (NEAR_GAP_MM + STEP_MM);
+    let walk = || {
+        (0..)
+            .map(|n| f64::from(n) * STEP_MM)
+            .take_while(move |mm| *mm <= most)
     };
-    let cut = || {
-        part.operations.iter().zip(1..).any(|(operation, after)| {
-            let ProgramOperation::Cut(cut) = operation else {
-                return false;
-            };
-            let (min, max) = profile_bounds(&cut.segments);
-            let (min, max) = part.bounds_after(
-                after,
-                (
-                    [min[0], min[1], f64::NEG_INFINITY],
-                    [max[0], max[1], f64::INFINITY],
-                ),
-            );
-            within(min, max)
+    (0..3).any(|across| {
+        let (j, k) = ((across + 1) % 3, (across + 2) % 3);
+        let [low, high] = spans[across];
+        stations[j].iter().any(|&v| {
+            stations[k].iter().any(|&w| {
+                let at = |u: f64| {
+                    std::array::from_fn(|i| {
+                        u * piece.axes[across][i] + v * piece.axes[j][i] + w * piece.axes[k][i]
+                    })
+                };
+                // From the guest's own surface, which a round one has at its
+                // box only in the middle, out to the wall.
+                let play = |side: f64, out: f64| {
+                    let surface = walk()
+                        .map(|depth| side - out * depth)
+                        .find(|u| guest(at(*u)))?;
+                    walk().find(|play| host(at(surface + out * play)))
+                };
+                play(low, -1.0)
+                    .zip(play(high, 1.0))
+                    .is_some_and(|(below, above)| below + above <= most)
+            })
         })
-    };
-    let notch = || {
-        part.finished_booleans().any(|(boolean, tool)| {
-            boolean.kind == ProgramBooleanKind::Subtract
-                && shared
-                    .iter()
-                    .all(|at| tool.contains(part.to_world(*at), CONTACT_FIT_MM))
-        })
-    };
-    hole || pocket() || cut() || notch()
+    })
 }
 
 pub(crate) fn issues(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec<Issue>) {
@@ -225,7 +230,8 @@ pub(crate) fn issues(model: &ProgramModel, exact: &ExactShapes, issues: &mut Vec
         } else {
             measured.and_then(|pair| pair.gap_mm())
         };
-        if gap.is_some_and(|gap| gap <= CONTACT_FIT_MM || gap >= NEAR_GAP_MM)
+        // The exact distance of a 1 mm gap may come a hair short of it.
+        if gap.is_some_and(|gap| gap <= CONTACT_FIT_MM || gap >= NEAR_GAP_MM - CONTACT_FIT_MM)
             || near.boxes_meet() && fitted(near.a, near.b)
         {
             continue;

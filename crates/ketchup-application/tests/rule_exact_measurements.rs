@@ -230,11 +230,37 @@ fn a_slip_inside_the_box_of_an_angle_is_named_and_the_clearance_of_a_fit_is_not(
                 hole(board,'z+',at=(50,50),diameter=8,depth=12)\n\
                 pin=extrude('pin',profile=[['a',[53.8,50],[46.2,50],{'through':(50,53.8)}],['b',[46.2,50],[53.8,50],{'through':(50,46.2)}]],distance=30,at=(0,0,6.3),grounded=True)\n";
     let stated = format!("{angle}expect_gap(bracket,shelf,0.3)\n");
+    // The same solids by other operations: the answer is theirs, not the operation's.
+    let shelf = angle.split_once('\n').unwrap().1;
+    let block = "bracket=box('bracket',(200,200,100),grounded=True)\n";
+    let subtracted = format!(
+        "{block}tool=box('tool',(200,200,102),at=(18,18,-1),tool=True)\nsubtract(bracket,tool)\n{shelf}"
+    );
+    let cut = format!(
+        "{block}cut(bracket,profile=[(18,18),(201,18),(201,201),(18,201)],through=True,name='corner')\n{shelf}"
+    );
+    let drawn_groove = format!(
+        "side=extrude('side',profile=[(0,0),(18,0),(18,100),(10,100),(10,104),(18,104),(18,300),(0,300)],distance=700,grounded=True)\n{}",
+        groove.split_once("depth=8)\n").unwrap().1
+    );
+    // A pin near one side of an opening much larger than it, and an anchor
+    // with 1 mm around it.
+    let opening = "board=box('board',(100,100,18),grounded=True)\n\
+                   hole(board,'z+',at=(50,50),diameter=80,depth=18,through=True)\n\
+                   pin=extrude('pin',profile=[['a',[25,0],[-25,0],{'through':(0,25)}],['b',[-25,0],[25,0],{'through':(0,-25)}]],distance=30,at=(64.7,50,-5),grounded=True)\n";
+    let anchor = "board=box('board',(100,100,18),grounded=True)\n\
+                  hole(board,'z+',at=(50,50),diameter=14,depth=18,through=True)\n\
+                  pin=extrude('pin',profile=[['a',[6,0],[-6,0],{'through':(0,6)}],['b',[-6,0],[6,0],{'through':(0,-6)}]],distance=30,at=(50,50,-5),grounded=True)\n";
     for (source, named) in [
         (angle, true),
+        (&subtracted, true),
+        (&cut, true),
+        (opening, true),
         (&stated, false),
         (groove, false),
+        (&drawn_groove, false),
         (bore, false),
+        (anchor, false),
     ] {
         let (report, exact) = checked(source.to_owned());
         assert_eq!(exact["state"], "verified", "{source}: {exact}");
