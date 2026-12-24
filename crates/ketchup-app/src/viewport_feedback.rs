@@ -168,7 +168,7 @@ impl KetchupApp {
         let frame = (self.active_tool != ActiveTool::Line
             && (!self.uses_drawing_plane() || self.gesture.sketch.start.is_some()))
         .then_some(frame);
-        let Some((origin, axis)) = self.datum_snap_at_screen(pointer, rect, frame) else {
+        let Some((origin, axis)) = self.seen_datum_snap_at_screen(pointer, rect, frame) else {
             return;
         };
         if axis.is_some()

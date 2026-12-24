@@ -24,8 +24,23 @@ pub(crate) struct SurfaceHit {
     pub(crate) point: Vec3,
     /// The outward normal there.
     pub(crate) normal: Vec3,
-    /// The face of the exact body it is on; none on a mesh.
-    face: Option<SnapshotBoundTopologicalSelection>,
+    face: HitFace,
+}
+
+/// What a hit says about the face it is on.
+enum HitFace {
+    /// A face of an exact body; none when the body does not name it.
+    Exact(Option<Box<SnapshotBoundTopologicalSelection>>),
+    /// A triangle of a mesh, or a side of a box whose exact body is not there yet.
+    Facet,
+}
+
+/// The plane a shape in progress is drawn in, by its directions.
+#[derive(Clone, Copy)]
+pub(crate) struct ShapePlane {
+    pub(crate) frame: WorkplaneFrame,
+    /// It is that of a face, not the ground, the plane of the view or a pinned one.
+    pub(crate) on_face: bool,
 }
 
 /// The outward normal of a flat face and the direction most of its outline runs in.
@@ -52,11 +67,13 @@ fn frame_facing(normal: Vec3, along: Option<Vec3>) -> WorkplaneFrame {
     .unwrap_or(normal);
     let up = Vec3::new(0.0, 0.0, 1.0);
     let x = if normal.z.abs() >= 1.0 - ROUNDING {
-        Vec3::new(1.0, 0.0, 0.0)
+        // A hair off level, the world's x is not quite in the plane.
+        let world = Vec3::new(1.0, 0.0, 0.0);
+        world - normal * dot(world, normal)
     } else {
-        let level = cross(up, normal);
-        level * (1.0 / length(level))
+        cross(up, normal)
     };
+    let x = x * (1.0 / length(x));
     let y = cross(normal, x);
     let turn = along.map_or(0.0, |along| {
         let angle = dot(along, y).atan2(dot(along, x));
@@ -151,8 +168,8 @@ impl KetchupApp {
     pub(crate) fn surface_hit_at_screen(&self, pointer: Pos2, rect: Rect) -> Option<SurfaceHit> {
         let ray = self.view_ray(pointer, rect)?;
         let snapshot = self.document.current();
-        let exact = self
-            .exact_projection(&snapshot)
+        let projection = self.exact_projection(&snapshot);
+        let exact = projection
             .exact_surface_picks(ray)
             .into_iter()
             .find(|hit| self.section_keeps(hit.position_mm))
@@ -160,7 +177,7 @@ impl KetchupApp {
                 let surface = SurfaceHit {
                     point: hit.position_mm,
                     normal: hit.outward_normal,
-                    face: hit.topological_target,
+                    face: HitFace::Exact(hit.topological_target.map(Box::new)),
                 };
                 (hit.ray_distance_mm, surface)
             });
@@ -179,12 +196,17 @@ impl KetchupApp {
         let mesh = mesh
             .exact_surface_picks(ray)
             .into_iter()
-            .find(|hit| self.section_keeps(hit.position_mm))
+            // The mesh of a part with an exact body only repeats its faces, without
+            // naming them.
+            .find(|hit| {
+                self.section_keeps(hit.position_mm)
+                    && !projection.contains_occurrence(&hit.instance_path)
+            })
             .map(|hit| {
                 let surface = SurfaceHit {
                     point: hit.position_mm,
                     normal: hit.outward_normal,
-                    face: None,
+                    face: HitFace::Facet,
                 };
                 (hit.ray_distance_mm, surface)
             });
@@ -207,7 +229,7 @@ impl KetchupApp {
             Some(SurfaceHit {
                 point: pick.position_mm,
                 normal: axis_vector(axis, away),
-                face: None,
+                face: HitFace::Facet,
             })
         })
     }
@@ -237,11 +259,14 @@ impl KetchupApp {
     }
 
     fn flat_face_of(&self, hit: &SurfaceHit) -> Option<FlatFace> {
-        let Some(selection) = &hit.face else {
-            return Some(FlatFace {
-                normal: hit.normal,
-                along: None,
-            });
+        let selection = match &hit.face {
+            HitFace::Exact(selection) => selection.as_deref()?,
+            HitFace::Facet => {
+                return Some(FlatFace {
+                    normal: hit.normal,
+                    along: None,
+                });
+            }
         };
         if let Some((known, face)) = self.hover.flat_face.borrow().as_ref()
             && known == selection
@@ -254,8 +279,13 @@ impl KetchupApp {
             .resolve_instance_path(&target.instance_path)
             .ok()
             .and_then(|part| {
-                let results = self.topology_results_for_snapshot(&snapshot)?;
-                let package = results.get_render(&snapshot, part.definition_id)?;
+                // A part may show several bodies; the face is one of theirs.
+                let projection = self.exact_projection(&snapshot);
+                let bodies = projection.render_packages(part.definition_id).iter();
+                let package = bodies.into_iter().find(|package| {
+                    let references = package.topological_references();
+                    references.contains(&target.reference)
+                })?;
                 flat_face(package, &target.reference, part.world_transform)
             });
         *self.hover.flat_face.borrow_mut() = Some((selection.clone(), found));
@@ -297,6 +327,20 @@ impl KetchupApp {
             .unwrap_or(Axis::Z)
     }
 
+    /// The axis of the Rotate guide before a turn begins. A typed angle corrects the last
+    /// turn about its own axis, whatever the view is now.
+    pub(crate) fn shown_turning_axis(&self) -> Axis {
+        self.transform_tool
+            .correction
+            .as_ref()
+            .filter(|session| self.correction_session_is_current(session))
+            .and_then(|session| match &session.operation {
+                CorrectionOperation::Rotate(last) => Some(last.axis),
+                _ => None,
+            })
+            .unwrap_or_else(|| self.turning_axis())
+    }
+
     /// Where a move grabbed at `start` takes its target under the pointer: the plane facing
     /// the view when the level one it otherwise slides on is seen from its edge, with the
     /// two axes it goes along. A profile inside a part stays in its own plane.
@@ -315,41 +359,71 @@ impl KetchupApp {
         Some((world, axes, Some(frame)))
     }
 
-    /// The plane a shape begun under the pointer is drawn in: the one pinned with an arrow
-    /// key, that of the face there, the one facing the view, or the ground.
-    pub(crate) fn plane_to_draw_in(&self, pointer: Pos2, rect: Rect) -> WorkplaneFrame {
-        let ground = WorkplaneFrame::principal(PrincipalPlane::Xy);
-        if self.underlay_draw_target().is_some() {
-            return ground;
-        }
-        // A line has no pinned plane: the arrow keys lock its direction.
-        let pinned = self
-            .pinned_drawing_plane()
-            .filter(|_| self.uses_drawing_plane());
-        if let Some(plane) = pinned {
-            return WorkplaneFrame::principal(plane);
-        }
-        self.face_frame_at_screen(pointer, rect)
-            .map(|(frame, _)| frame)
-            .or_else(|| self.plane_facing_view())
-            .unwrap_or(ground)
+    /// The plane drawn in beside every part: the one facing the view, or the ground.
+    fn plane_beside_parts(&self) -> WorkplaneFrame {
+        self.plane_facing_view()
+            .unwrap_or_else(|| WorkplaneFrame::principal(PrincipalPlane::Xy))
     }
 
-    /// Whether the shape being drawn still takes its plane from the face pointed at: it has
-    /// one point, no plane is pinned and it does not go into a drawing.
+    /// Whether shapes take their plane from what is pointed at: not in a drawing, nor with
+    /// a plane pinned, which a line has none of, as the arrow keys lock its direction.
+    fn plane_is_automatic(&self) -> bool {
+        self.underlay_draw_target().is_none()
+            && (!self.uses_drawing_plane() || self.pinned_drawing_plane().is_none())
+    }
+
+    /// The plane a shape begun under the pointer is drawn in: the one pinned with an arrow
+    /// key, that of the face there, the one facing the view, or the ground.
+    pub(crate) fn plane_to_draw_in(&self, pointer: Pos2, rect: Rect) -> ShapePlane {
+        if !self.plane_is_automatic() {
+            let pinned = self.pinned_drawing_plane();
+            let pinned = pinned.filter(|_| self.underlay_draw_target().is_none());
+            return ShapePlane {
+                frame: WorkplaneFrame::principal(pinned.unwrap_or(PrincipalPlane::Xy)),
+                on_face: false,
+            };
+        }
+        let face = self.face_frame_at_screen(pointer, rect);
+        ShapePlane {
+            on_face: face.is_some(),
+            frame: face.map_or_else(|| self.plane_beside_parts(), |(frame, _)| frame),
+        }
+    }
+
+    /// The automatic plane of a shape begun at `start` as things are now: that of the face
+    /// pointed at when the point is on it, else the one beside the parts.
+    pub(crate) fn automatic_plane_through(&self, start: Vec3) -> Option<ShapePlane> {
+        if !self.plane_is_automatic() {
+            return None;
+        }
+        let face = self
+            .hover
+            .pointer
+            .zip(self.camera.viewport_rect)
+            .and_then(|(pointer, rect)| self.face_frame_at_screen(pointer, rect))
+            .map(|(frame, _)| frame)
+            .filter(|frame| drawing_plane::point_in_frame(start, *frame));
+        Some(ShapePlane {
+            on_face: face.is_some(),
+            frame: face.unwrap_or_else(|| self.plane_beside_parts()),
+        })
+    }
+
+    /// Whether the shape being drawn still takes its plane from what is pointed at: it has
+    /// one point.
     fn plane_still_free(&self) -> bool {
         let sketch = &self.gesture.sketch;
         sketch.armed
             && sketch.start.is_some()
             && sketch.end.is_none()
             && sketch.chain_points.len() <= 1
-            && self.underlay_draw_target().is_none()
-            && (!self.uses_drawing_plane() || self.pinned_drawing_plane().is_none())
+            && self.plane_is_automatic()
     }
 
-    /// A first point on an edge or a corner is on several faces: the shape goes onto the one
-    /// the pointer then moves over, as long as the point lies on it. Along the edge between
-    /// it and the face the shape is on, it stays on that one.
+    /// A first point on an edge or a corner is on several faces, and on the ground or level
+    /// with it: the shape goes where the pointer then moves, onto the face there when the
+    /// point lies on it, else beside the part. Along the edge of the plane it is in, and
+    /// over a corner of it, it stays in that one.
     pub(crate) fn follow_face_plane(&mut self, pointer: Pos2, rect: Rect) {
         let Some(start) = self
             .gesture
@@ -359,18 +433,64 @@ impl KetchupApp {
         else {
             return;
         };
-        let Some((frame, at)) = self.face_frame_at_screen(pointer, rect) else {
-            return;
+        let now = self.drawing_frame(Some(start));
+        let normal = Vec3::from(now.normal);
+        let on_face = self.gesture.sketch.plane.is_some_and(|plane| plane.on_face);
+        let next = if let Some((frame, at)) = self.face_frame_at_screen(pointer, rect) {
+            let on_plane = at - normal * dot(at - start, normal);
+            let away = self
+                .project(at, rect)
+                .distance(self.project(on_plane, rect));
+            let level = dot(normal, Vec3::from(frame.normal)).abs() >= 1.0 - APPROXIMATION;
+            let other = away > drawing_plane::DRAWING_SNAP_PIXELS || (level && !on_face);
+            (other && drawing_plane::point_in_frame(start, frame)).then_some(ShapePlane {
+                frame,
+                on_face: true,
+            })
+        } else {
+            let leaves = on_face
+                && self.gesture.sketch.start_on_edge
+                && self.face_hit_at_screen(pointer, rect).is_none()
+                && self
+                    .scene_snap_at_screen(
+                        pointer,
+                        rect,
+                        drawing_plane::DRAWING_SNAP_PIXELS,
+                        Some(now),
+                    )
+                    .is_none();
+            leaves.then(|| ShapePlane {
+                frame: self.plane_beside_parts(),
+                on_face: false,
+            })
         };
-        let now = Vec3::from(self.drawing_frame(Some(start)).normal);
-        let on_plane = at - now * dot(at - start, now);
-        let away = self
-            .project(at, rect)
-            .distance(self.project(on_plane, rect));
-        if away > drawing_plane::DRAWING_SNAP_PIXELS && drawing_plane::point_in_frame(start, frame)
-        {
-            self.gesture.sketch.frame = Some(frame);
+        if next.is_some() {
+            self.gesture.sketch.plane = next;
         }
+    }
+
+    /// Takes the plane and the kind of point a shape begins with under the pointer.
+    pub(crate) fn begin_shape_plane(&mut self, pointer: Pos2, rect: Rect) {
+        self.gesture.sketch.plane = Some(self.plane_to_draw_in(pointer, rect));
+        self.gesture.sketch.start_on_edge = self
+            .scene_snap_at_screen(pointer, rect, drawing_plane::DRAWING_SNAP_PIXELS, None)
+            .is_some();
+    }
+
+    /// [`Self::datum_snap_at_screen`] without the origin and the parts of the axes hidden
+    /// behind the face pointed at.
+    pub(crate) fn seen_datum_snap_at_screen(
+        &self,
+        pointer: Pos2,
+        rect: Rect,
+        frame: Option<WorkplaneFrame>,
+    ) -> Option<(Vec3, Option<Axis>)> {
+        self.datum_snap_at_screen(pointer, rect, frame)
+            .filter(|(point, _)| {
+                self.face_hit_at_screen(pointer, rect).is_none_or(|hit| {
+                    dot(*point - hit.point, hit.normal) >= -DEFAULT_LINEAR_TOLERANCE_MM
+                })
+            })
     }
 
     /// A small square at the pointer in the plane the next shape begins in, unless that is
@@ -387,7 +507,7 @@ impl KetchupApp {
         if !self.gesture.sketch.armed || self.gesture.sketch.start.is_some() {
             return;
         }
-        let frame = self.plane_to_draw_in(pointer, rect);
+        let frame = self.plane_to_draw_in(pointer, rect).frame;
         let level = frame.normal[2].abs() >= 1.0 - ROUNDING;
         if level && frame.x_axis[1].abs() <= ACCUMULATED_ROUNDING {
             return;
@@ -425,6 +545,25 @@ mod tests {
         let back = frame_facing(Vec3::new(0.0, 1.0, 0.0), None);
         near(back.x_axis, [-1.0, 0.0, 0.0]);
         near(back.y_axis, [0.0, 0.0, 1.0]);
+    }
+
+    /// Its frame was skewed by as much as the face was off level, so the shape's placement
+    /// counted as sheared.
+    #[test]
+    fn a_plane_a_hair_off_level_is_square() {
+        for tilt in [1e-9, 1e-8, 1e-7, 1e-6, 1e-5, 4e-5, 1e-4, 1e-3_f64] {
+            for normal in [
+                Vec3::new(tilt.sin(), 0.0, tilt.cos()),
+                Vec3::new(0.0, tilt.sin(), tilt.cos()),
+            ] {
+                let frame = frame_facing(normal, None);
+                let axes = [frame.x_axis, frame.y_axis, frame.normal].map(Vec3::from);
+                for (index, axis) in axes.into_iter().enumerate() {
+                    assert!((length(axis) - 1.0).abs() < 1e-12, "{tilt}");
+                    assert!(dot(axis, axes[(index + 1) % 3]).abs() < 1e-12, "{tilt}");
+                }
+            }
+        }
     }
 
     #[test]

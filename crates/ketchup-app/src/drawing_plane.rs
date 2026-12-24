@@ -44,8 +44,10 @@ impl KetchupApp {
     /// The plane the shape in progress is drawn in, or the pinned one, through `point`.
     pub(crate) fn drawing_frame(&self, point: Option<Vec3>) -> WorkplaneFrame {
         let sketch = &self.gesture.sketch;
-        let frame = sketch.frame.filter(|_| sketch.start.is_some());
-        let frame = frame.unwrap_or_else(|| WorkplaneFrame::principal(self.face_workflow_datum()));
+        let plane = sketch.plane.filter(|_| sketch.start.is_some());
+        let frame = plane
+            .map(|plane| plane.frame)
+            .unwrap_or_else(|| WorkplaneFrame::principal(self.face_workflow_datum()));
         point.map_or(frame, |point| app::flat_face::frame_through(frame, point))
     }
 
@@ -55,12 +57,12 @@ impl KetchupApp {
         if self.gesture.sketch.start.is_some() {
             return self.drawing_frame(self.gesture.sketch.start);
         }
-        let frame = self.plane_to_draw_in(pointer, rect);
+        let frame = self.plane_to_draw_in(pointer, rect).frame;
         let point = self
             .scene_snap_at_screen(pointer, rect, 8.0, None)
             .map(|snap| snap.position_mm)
             .or_else(|| {
-                self.datum_snap_at_screen(pointer, rect, None)
+                self.seen_datum_snap_at_screen(pointer, rect, None)
                     .map(|(p, _)| p)
             })
             .or_else(|| self.surface_point_at_screen(pointer, rect))
@@ -85,7 +87,7 @@ impl KetchupApp {
     }
 
     pub(super) fn drawing_origin_snap(&self, pointer: Pos2, rect: Rect) -> Option<Vec3> {
-        self.datum_snap_at_screen(pointer, rect, self.snapping_frame())
+        self.seen_datum_snap_at_screen(pointer, rect, self.snapping_frame())
             .filter(|(_, axis)| axis.is_none())
             .map(|(point, _)| point)
     }
@@ -119,7 +121,7 @@ impl KetchupApp {
                     .map(|snap| snap.position_mm)
             })
             .or_else(|| {
-                self.datum_snap_at_screen(pointer, rect, self.snapping_frame())
+                self.seen_datum_snap_at_screen(pointer, rect, self.snapping_frame())
                     .map(|(point, _)| point)
             })
             .or_else(|| self.screen_to_workplane(pointer, rect, frame))
@@ -194,8 +196,8 @@ impl KetchupApp {
             };
             let end = local(self, self.gesture.sketch.end);
             let cursor = local(self, self.gesture.sketch.cursor);
-            self.gesture.sketch.frame = None;
             self.face_workflow.set_datum(plane);
+            self.gesture.sketch.plane = self.automatic_plane_through(start);
             self.gesture.sketch.end = end.map(|p| self.drawing_world_delta(start, p));
             self.gesture.sketch.cursor = cursor.map(|p| self.drawing_world_delta(start, p));
             self.hover.snap = None;

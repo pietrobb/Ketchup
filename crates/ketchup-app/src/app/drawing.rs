@@ -2245,8 +2245,8 @@ impl KetchupApp {
             return false;
         }
         let sketch = &self.gesture.sketch;
-        let out = sketch.frame.map(|frame| Vec3::from(frame.normal));
-        let Some((world, points)) = line_geometry::planar_points(&sketch.chain_points, out) else {
+        let drawn = line_geometry::planar_points(&sketch.chain_points, sketch.plane);
+        let Some((world, points)) = drawn else {
             return false;
         };
         let Some((parent, transform)) = self.placed_in_open_group(world) else {

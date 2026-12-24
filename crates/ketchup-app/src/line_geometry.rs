@@ -1,9 +1,13 @@
 use super::{Transform, Vec3, cross, dot, length};
+use crate::app::flat_face::ShapePlane;
 use ketchup_model::tolerance::DEFAULT_LINEAR_TOLERANCE_MM;
 
-/// Represent coplanar world points in a rigid local XY frame, without flattening them. Its
-/// normal is on the side of `out`, the way out of the face they are drawn on, if there is one.
-pub(super) fn planar_points(points: &[Vec3], out: Option<Vec3>) -> Option<(Transform, Vec<Vec3>)> {
+/// Represent coplanar world points in a rigid local XY frame, without flattening them: with
+/// the directions of `drawn_in`, the plane they were drawn in, when they lie in it.
+pub(super) fn planar_points(
+    points: &[Vec3],
+    drawn_in: Option<ShapePlane>,
+) -> Option<(Transform, Vec<Vec3>)> {
     let origin = *points.first()?;
     if points.len() < 2
         || points
@@ -12,7 +16,20 @@ pub(super) fn planar_points(points: &[Vec3], out: Option<Vec3>) -> Option<(Trans
     {
         return None;
     }
-    let (x, y, normal) = if points
+    let drawn_in = drawn_in.map(|plane| plane.frame).filter(|frame| {
+        let normal = Vec3::from(frame.normal);
+        let off_plane = |point: &Vec3| dot(*point - origin, normal).abs();
+        points
+            .iter()
+            .all(|point| off_plane(point) <= DEFAULT_LINEAR_TOLERANCE_MM)
+    });
+    let (x, y, normal) = if let Some(frame) = drawn_in {
+        (
+            Vec3::from(frame.x_axis),
+            Vec3::from(frame.y_axis),
+            Vec3::from(frame.normal),
+        )
+    } else if points
         .iter()
         .all(|point| (point.z - origin.z).abs() <= DEFAULT_LINEAR_TOLERANCE_MM)
     {
@@ -40,12 +57,9 @@ pub(super) fn planar_points(points: &[Vec3], out: Option<Vec3>) -> Option<(Trans
                 cross(x, reference)
             });
         let normal = normal * (1.0 / length(normal));
-        // The same side is out whichever way round the lines were drawn, the one the
-        // other shapes have: off the face drawn on, else up, else -y or +x.
-        let off_face = out.map_or(0.0, |out| dot(normal, out));
-        let lean = if off_face.abs() > DEFAULT_LINEAR_TOLERANCE_MM {
-            off_face
-        } else if normal.z.abs() > DEFAULT_LINEAR_TOLERANCE_MM {
+        // The same side is out whichever way round the lines were drawn, the
+        // one the other shapes have on the drawing planes: up, else -y or +x.
+        let lean = if normal.z.abs() > DEFAULT_LINEAR_TOLERANCE_MM {
             normal.z
         } else {
             normal.x - normal.y

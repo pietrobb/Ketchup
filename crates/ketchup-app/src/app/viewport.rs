@@ -1599,7 +1599,7 @@ impl KetchupApp {
             });
         } else if self.gesture.sketch.armed {
             if self.gesture.sketch.start.is_none() {
-                self.gesture.sketch.frame = Some(self.plane_to_draw_in(pointer, response.rect));
+                self.begin_shape_plane(pointer, response.rect);
             }
             if let Some(point) = self.sketch_point_at_screen(pointer, response.rect) {
                 self.gesture.sketch.dragging_first_point = self.gesture.sketch.start.is_none();

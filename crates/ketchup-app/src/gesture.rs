@@ -13,9 +13,9 @@ use super::{
     OccurrenceId, Pos2, PushPullSourcePlan, SelectionId, SnapshotBoundTopologicalSelection, Vec2,
     Vec3, planar_push_pull,
 };
+use crate::app::flat_face::ShapePlane;
 use crate::app::underlay_grips::UnderlayGripDrag;
 use crate::slot::slot_variants;
-use ketchup_geometry::sketch::WorkplaneFrame;
 
 #[derive(Default)]
 pub(crate) struct Gesture {
@@ -93,9 +93,11 @@ pub(crate) struct SketchGesture {
     /// The drawing tool waits for points.
     pub(crate) armed: bool,
     pub(crate) start: Option<Vec3>,
-    /// The plane the shape begun at `start` is drawn in, by its directions; the pinned one
-    /// or the ground without it. Left over from the last shape while there is no `start`.
-    pub(crate) frame: Option<WorkplaneFrame>,
+    /// The plane the shape begun at `start` is drawn in; the pinned one or the ground
+    /// without it. Left over from the last shape while there is no `start`.
+    pub(crate) plane: Option<ShapePlane>,
+    /// `start` was taken from an edge, a corner or the like, not freely on a face.
+    pub(crate) start_on_edge: bool,
     /// The document and revision `start` was placed on; a commit against any
     /// other is refused, like a stale transform preview.
     pub(crate) source: Option<(DocumentId, u64)>,

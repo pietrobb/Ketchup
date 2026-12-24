@@ -3034,7 +3034,7 @@ impl KetchupApp {
                 angle_degrees: drag.angle_degrees,
             });
         }
-        let axis = self.turning_axis();
+        let axis = self.shown_turning_axis();
         let bounds = if let Some(group_id) = self.selection.selected_group {
             let snapshot = self.document.current();
             self.rotation_bounds_for(&|path: &InstancePath| {

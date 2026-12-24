@@ -53,12 +53,12 @@ Pri tom sa opravilo aj toto:
 
 | ID | Stav | Oprava |
 |---|---|---|
-| návrh 3 (DR-G1) | opravené | Tvar sa kreslí na rovinnú plochu pod kurzorom, aj otočenú, šikmú alebo zrkadlenú, a rozmery idú rovnobežne s hranami, ktoré tvoria väčšinu jej obrysu. Zatlačenie reže kolmo na plochu. Tvar začatý na rohu prejde na plochu, na ktorú kurzor ukáže potom. Šípky ďalej pripnú rovinu, ↓ ju vráti na automatickú a stav ju pomenuje; tým je hotová aj prvá časť DR-12. Pri kurzore je malý štvorec roviny. |
+| návrh 3 (DR-G1) | opravené | Tvar sa kreslí na rovinnú plochu pod kurzorom, aj otočenú, šikmú alebo zrkadlenú, a rozmery idú rovnobežne s hranami, ktoré tvoria väčšinu jej obrysu. Zatlačenie reže kolmo na plochu. Na importovanej sieti je obdĺžnik vodorovný, nie podľa hrán. Tvar začatý na rohu alebo hrane prejde na plochu, na ktorú kurzor ukáže potom, vedľa dielu na zem. Šípky ďalej pripnú rovinu, ↓ ju vráti na automatickú a stav ju pomenuje; tým je hotová aj prvá časť DR-12. Pri kurzore je malý štvorec roviny. |
 | R1223og-DR-5 | opravené | V pohľade spredu, zozadu, zľava a sprava kreslia Rectangle, Circle aj Line v zvislej rovine čelom k pohľadu, keď je zem videná z hrany (pod asi 6°). Na pripnutú rovinu videnú z hrany sa bod nedá položiť a okno to povie. |
 | R1223og-DR-6 | opravené | Čiara začatá na boku dielu leží na ňom. |
 | R1223og-DR-7 | opravené | Zvislý tvar začatý vedľa dielov stojí na bode zeme, na ktorý sa kliklo. |
 | R1223og-MV-3 | opravené | Move v týchto pohľadoch posúva v rovine pohľadu, v perspektíve aj rovnobežne. |
-| R1223og-MV-9 | opravené | Rotate bez pripnutej osi otáča v rovine pohľadu; výkres okolo osi, pozdĺž ktorej je videný. |
+| R1223og-MV-9 | opravené | Rotate bez pripnutej osi otáča v rovine pohľadu; napísaný uhol sa ráta okolo kladnej osi, takže 30° ide spredu v smere hodín a zozadu proti nemu; výkres okolo osi, pozdĺž ktorej je videný. |
 | R1223og-SN-4 | opravené | Kóta v modeli má v bočnom pohľade čiaru tam, kam ide tretí klik. Smer odsadenia je nový nepovinný údaj, preto sa dokument s takou kótou ukladá vo formáte 135, ktorý Kečup 0.6.7 a staršie odmietnu ako novší. Nárys na výkrese ju nakreslí, pôdorys a plán DXF ju vynechajú. Funkcia `dim()` v programe smer nemá. |
 
 ## Nové, nájdené pri opravách
