@@ -121,11 +121,9 @@ impl MirrorPlane {
                 std::array::from_fn(|i| world[i] - self.point[i]),
                 self.normal,
             );
-            for i in 0..3 {
-                let reflected = world[i] - 2.0 * across * self.normal[i];
-                bounds.0[i] = bounds.0[i].min(reflected);
-                bounds.1[i] = bounds.1[i].max(reflected);
-            }
+            let image: [f64; 3] = std::array::from_fn(|i| world[i] - 2.0 * across * self.normal[i]);
+            bounds.0 = std::array::from_fn(|i| bounds.0[i].min(image[i]));
+            bounds.1 = std::array::from_fn(|i| bounds.1[i].max(image[i]));
         }
         bounds
     }

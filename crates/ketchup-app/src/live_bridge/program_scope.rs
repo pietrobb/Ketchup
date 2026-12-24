@@ -77,33 +77,35 @@ impl LiveBridge {
                 busy::Requester::Client { .. } => Self::root_ids(app, occurrence_ids)?,
                 busy::Requester::Window => Self::visible_root_ids(app, occurrence_ids)?,
             }
-            Self::group_ids(app, group_ids)?;
+            for id in group_ids.iter().copied().map(GroupId) {
+                if app.document.current().group(id).is_none() {
+                    return Err("entity_not_found");
+                }
+                if !Self::group_in_context(app, id) {
+                    return Err("unsupported_selection_scope");
+                }
+            }
         }
         Ok(())
     }
 
-    /// The groups must lie directly in the open context, or in groups that only
-    /// keep parts together to be found. What is hidden in them is copied too.
-    fn group_ids(app: &KetchupApp, ids: &[u64]) -> Result<(), &'static str> {
+    /// Whether a group lies directly in the open context, or there in groups that
+    /// only keep parts together to be found. What is hidden in it is copied too.
+    fn group_in_context(app: &KetchupApp, id: GroupId) -> bool {
+        let open = match app.selection.edit_context.last() {
+            None => None,
+            Some(EditContext::Group(open)) => Some(*open),
+            Some(EditContext::Definition { .. }) => return false,
+        };
         let snapshot = app.document.current();
-        for id in ids {
-            let open = match app.selection.edit_context.last() {
-                None => None,
-                Some(EditContext::Group(open)) => Some(*open),
-                Some(EditContext::Definition { .. }) => return Err("unsupported_selection_scope"),
-            };
-            let mut parent = (snapshot.group(GroupId(*id)))
-                .ok_or("entity_not_found")?
-                .parent();
-            while parent != open {
-                parent = parent
-                    .and_then(|id| snapshot.group(id))
-                    .filter(|group| group.logical())
-                    .ok_or("unsupported_selection_scope")?
-                    .parent();
+        let mut parent = snapshot.group(id).and_then(|group| group.parent());
+        while parent != open {
+            match parent.and_then(|id| snapshot.group(id)) {
+                Some(group) if group.logical() => parent = group.parent(),
+                _ => return false,
             }
         }
-        Ok(())
+        true
     }
 }
 

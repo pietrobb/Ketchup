@@ -389,11 +389,15 @@ const GROUPED: &str = "c = box(\"c\", (10, 10, 10), at = (100, 0, 0))\n\
 
 /// A window with the parts of [`GROUPED`], in `g` and `outer`.
 fn grouped() -> KetchupApp {
+    program_app(GROUPED)
+}
+
+fn program_app(source: &str) -> KetchupApp {
     let mut app = KetchupApp::new();
     let program = RuleProgramSource {
         variants: Default::default(),
         file_name: "grouped.star".into(),
-        source: GROUPED.into(),
+        source: source.into(),
         overrides: BTreeMap::new(),
     };
     app.apply_program_source(program, true).unwrap();
@@ -499,4 +503,35 @@ fn mirroring_a_whole_program_group_makes_a_group_of_copies() {
     assert_eq!(app.undo_step_count(), steps + 1);
     assert!(app.undo());
     assert_eq!(source(&app), GROUPED);
+}
+
+/// A copy of a component is no part of its own in the program: the whole group
+/// is copied in the document, never half of it in the program.
+#[test]
+fn mirroring_a_group_the_program_cannot_copy_detaches_with_the_whole_copy() {
+    let mut app = program_app(
+        "a = box(\"a\", (10, 10, 10), at = (100, 0, 0))\n\
+         k = component(\"k\", [box(\"b\", (10, 10, 10), at = (110, 0, 0))])\n\
+         group(\"both\", [a, k])\n",
+    );
+    let both = group_named(&app, "both").unwrap().id();
+    let steps = app.undo_step_count();
+    mirror_across_x(
+        &mut app,
+        AssistantCadEntitySelector::Roots {
+            occurrence_ids: Vec::new(),
+            group_ids: vec![both.0],
+        },
+    );
+    assert!(app.document.current_rule_program().is_none());
+    let copy = group_named(&app, "both 2").unwrap().id();
+    let snapshot = app.document.current();
+    let copied = (snapshot.occurrences())
+        .filter(|part| part.parent() == Some(copy))
+        .count();
+    assert_eq!((copied, snapshot.occurrences().count()), (2, 4));
+    assert_eq!(app.undo_step_count(), steps + 1);
+    assert!(app.undo());
+    assert!(app.document.current_rule_program().is_some());
+    assert!(group_named(&app, "both 2").is_none());
 }

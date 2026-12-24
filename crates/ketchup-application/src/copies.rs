@@ -453,7 +453,7 @@ impl CopyNames {
     }
 
     fn group(&mut self, name: &str) -> String {
-        // A copy of "Cabinet 2" beside "Cabinet" is "Cabinet 3"; "Wall 40"
+        // A copy of "Frame 2" beside "Frame" is "Frame 3"; "Wall 40"
         // alone is a name of its own and its copy "Wall 40 2".
         let base = name
             .rsplit_once(' ')
