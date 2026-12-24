@@ -12,6 +12,40 @@ fn check_name(state: &State, name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Which declaration owns the members of `group`, so that none can be added
+/// to it any more.
+fn closed_group(model: &ProgramModel, group: &str) -> Option<String> {
+    let captured = (model.components.iter())
+        .find(|component| component.groups.iter().any(|item| item.name == group))
+        .map(|component| format!("component({:?})", component.name));
+    captured.or_else(|| {
+        let instance = model.instances.iter().find(|instance| {
+            (model.components.iter())
+                .filter(|component| component.name == instance.component)
+                .flat_map(|component| instance_groups(component, instance))
+                .any(|item| item.name == group)
+        })?;
+        Some(format!("instance({:?})", instance.name))
+    })
+}
+
+fn check_member(state: &State, group: &str, member: &str) -> anyhow::Result<()> {
+    if !matches!(
+        state.names.borrow().get(member),
+        Some(Named::Part | Named::Group)
+    ) {
+        anyhow::bail!(
+            "group {group:?} refers to unknown member {member:?}; declare the part or group first"
+        );
+    }
+    if let Some(parent) = state.group_of.borrow().get(member) {
+        anyhow::bail!(
+            "{member:?} already belongs to group {parent:?}; a member can have only one parent"
+        );
+    }
+    Ok(())
+}
+
 fn add_group(
     state: &State,
     model: &mut ProgramModel,
@@ -29,19 +63,7 @@ fn add_group(
         if !unique.insert(member) {
             anyhow::bail!("group {name:?} lists {member:?} twice; list each member once");
         }
-        if !matches!(
-            state.names.borrow().get(member),
-            Some(Named::Part | Named::Group)
-        ) {
-            anyhow::bail!(
-                "group {name:?} refers to unknown member {member:?}; declare the part or group first"
-            );
-        }
-        if let Some(parent) = state.group_of.borrow().get(member) {
-            anyhow::bail!(
-                "{member:?} already belongs to group {parent:?}; a member can have only one parent"
-            );
-        }
+        check_member(state, name, member)?;
     }
     let group = ProgramGroup {
         name: name.to_owned(),
@@ -367,6 +389,47 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
             logical,
         )?;
         Ok(heap.alloc(AllocStruct([("name", heap.alloc(name))])))
+    }
+
+    /// Puts parts or groups that are in no group yet into `group`, declared
+    /// before, without moving them; before the component() that takes it.
+    fn add_to_group<'v>(
+        #[starlark(require = pos)] group: Value<'v>,
+        #[starlark(require = pos)] items: Value<'v>,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> anyhow::Result<NoneType> {
+        let heap = eval.heap();
+        let group = part_name(group, heap)?;
+        let members = members(items, heap)?;
+        let state = state(eval)?;
+        let mut model = state.model.borrow_mut();
+        if let Some(owner) = closed_group(&model, &group) {
+            anyhow::bail!(
+                "group {group:?} belongs to {owner}, which already has its members; add {members:?} before the component() is declared"
+            );
+        }
+        for member in &members {
+            let mut above = Some(group.clone());
+            while let Some(name) = above {
+                if name == *member {
+                    anyhow::bail!("group {member:?} cannot lie in itself");
+                }
+                above = state.group_of.borrow().get(&name).cloned();
+            }
+            check_member(&state, &group, member)?;
+            let Some(into) = model.groups.iter_mut().find(|item| item.name == group) else {
+                anyhow::bail!("unknown group {group:?}; declare group() first");
+            };
+            into.members.push(member.clone());
+            state
+                .group_of
+                .borrow_mut()
+                .insert(member.clone(), group.clone());
+            if model.part(member).is_some() {
+                record_source(eval, &state, &[member]);
+            }
+        }
+        Ok(NoneType)
     }
 
     /// Adds document tags (layers) to parts: `items` is a part, a group (every
