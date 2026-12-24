@@ -3789,9 +3789,11 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #     inner_corner_too_tight: the narrowest cutter that reaches the floor leaves a larger
 #       radius than the inner corner has; corner_radius= accepts one up to that size.
 #     wall_too_thin: less than min_wall is left beside machining, under a pocket or cut,
-#       between two pockets or cuts, between one and a hole (where they come nearest), or
-#       between two holes from one side. Without min_wall no such wall is judged: the
-#       validation then names the machined parts in workshop_tools.walls and does not pass.
+#       between two pockets or cuts, between one and a hole (where they come nearest),
+#       between two holes from one side, or between any of them and a chamfered or rounded
+#       edge. Without min_wall no such wall is judged: the validation then names the machined
+#       parts in workshop_tools.walls and does not pass. Nor does it when a finish is on an
+#       edge the wall is not measured to (beside a curved side along z): walls.finishes.
 #     hole_wall_too_thin, opposing_holes_wall_too_thin: less than min_wall, and never less than
 #       3 mm, is left behind a blind hole or between holes from opposite sides.
 #   Not checked: the part's own outline, the radius of free curves and the wall between holes

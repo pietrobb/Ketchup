@@ -2,15 +2,17 @@
 //! hole, and to the outside. An extrusion's pockets and cuts are all prisms
 //! along its own z, so the wall between two is the distance of their shapes,
 //! wherever they come nearest, not a reading at fixed places (review run 1721:
-//! 2 mm left where two grooves cross fell between the places).
+//! 2 mm left where two grooves cross fell between the places). A chamfered or
+//! rounded edge is a shape taken away too (`finishes`).
 
-use super::{Finding, PROBE_MM, Recess, outline_corners, thin};
+use super::finishes::{self, Prism, Taken};
+use super::{Finding, PROBE_MM, RIM_LINES, Recess, outline_corners, thin};
 use crate::contact::polygon::{Rings, area, boolean, contains, edges, on_boundary};
 use crate::material::leaves;
 use crate::model::{Hole, Part, ProgramPartBody};
 use ketchup_geometry::linalg::{
-    add, cross2, dot, dot2, length, nearest_point_on_segment2 as nearest, point_segment_distance2,
-    scale, sub, sub2,
+    add, cross, cross2, dot, dot2, length, nearest_point_on_segment2 as nearest,
+    point_segment_distance2, scale, sub, sub2,
 };
 use ketchup_model::tolerance::{CONTACT_FIT_MM, ROUNDING};
 use std::collections::BTreeMap;
@@ -23,7 +25,7 @@ type Point = [f64; 2];
 const OPEN_END: f64 = 0.02;
 
 /// A wall's thickness and the two places it stands between.
-type Gap = (f64, [f64; 3], [f64; 3]);
+pub(super) type Gap = (f64, [f64; 3], [f64; 3]);
 
 /// A recess inside the part: its outline across z, filled on the left of every
 /// edge, and the heights it spans.
@@ -32,6 +34,17 @@ struct Shape<'a> {
     outline: Rings,
     z: [f64; 2],
     down: [f64; 3],
+}
+
+impl Shape<'_> {
+    fn prism(&self) -> Prism {
+        Prism {
+            origin: [0.0, 0.0, self.z[0]],
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            height: self.z[1] - self.z[0],
+            section: self.outline.clone(),
+        }
+    }
 }
 
 fn at(point: Point, z: f64) -> [f64; 3] {
@@ -86,13 +99,13 @@ fn levels(span: [f64; 2], shapes: &[&Shape<'_>]) -> Vec<f64> {
         .collect()
 }
 
-/// Whether material fills the wall all the way; along the part's edge it is
-/// read just inside.
+/// Whether material fills the wall all the way; along the part's edge or on
+/// its face it is read just inside.
 fn stands(material: &impl Fn([f64; 3]) -> bool, (wall, from, to): &Gap) -> bool {
     let along = scale(sub(*to, *from), 1.0 / wall);
     let flat = along[0].hypot(along[1]);
     let sideways = if flat > ROUNDING {
-        vec![[-along[1] / flat, along[0] / flat, 0.0]]
+        vec![[-along[1] / flat, along[0] / flat, 0.0], [0.0, 0.0, 1.0]]
     } else {
         vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
     };
@@ -224,6 +237,26 @@ impl Bore {
         add(self.entry, scale(self.inward, self.depth))
     }
 
+    fn prism(&self) -> Prism {
+        let axis = if self.inward[0].abs() < 0.9 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let across = cross(self.inward, axis);
+        let u = scale(across, 1.0 / length(across));
+        let rim = (0..2 * RIM_LINES).map(|line| {
+            let angle = std::f64::consts::PI * f64::from(line) / f64::from(RIM_LINES);
+            [self.radius * angle.cos(), self.radius * angle.sin()]
+        });
+        Prism {
+            origin: self.entry,
+            axes: [u, cross(self.inward, u), self.inward],
+            height: self.depth,
+            section: vec![rim.collect()],
+        }
+    }
+
     /// Whether any part of the wall to `shape` can be thinner than `least`.
     fn near(&self, shape: &Shape<'_>, least: f64) -> bool {
         let (entry, end) = (self.entry, self.end());
@@ -335,7 +368,25 @@ impl Bore {
     }
 }
 
-/// The walls thinner than `least` that the recesses of `part` leave.
+/// The walls thinner than `least` from `machined` to the finished edges.
+fn to_finishes(
+    name: &str,
+    machined: &Prism,
+    taken: &[Taken<'_>],
+    material: &impl Fn([f64; 3]) -> bool,
+    least: f64,
+    found: &mut Vec<Finding>,
+) {
+    for finish in taken {
+        if let Some((wall, from, to)) = first_standing(material, finish.walls(machined, least)) {
+            let name = format!("{name} and {}", finish.name);
+            found.push(thin("between them", name, wall, least, [from, to]));
+        }
+    }
+}
+
+/// The walls thinner than `least` that the recesses of `part` leave, and those
+/// its holes leave to recesses and finished edges.
 pub(super) fn find(
     part: &Part,
     recesses: &[Recess<'_>],
@@ -369,7 +420,11 @@ pub(super) fn find(
     };
     let pair =
         |a: usize, b: usize| format!("{} and {}", shapes[a.min(b)].name, shapes[a.max(b)].name);
+    let taken = finishes::taken(part);
     for (index, shape) in shapes.iter().enumerate() {
+        if !taken.is_empty() {
+            to_finishes(shape.name, &shape.prism(), &taken, material, least, found);
+        }
         for other in near(index).filter(|other| *other > index) {
             if apart(shape.z, shapes[other].z) >= least - CONTACT_FIT_MM {
                 continue;
@@ -399,6 +454,9 @@ pub(super) fn find(
     }
     for (hole, placed) in part.finished_holes() {
         let bore = Bore::new(part, hole, placed);
+        if !taken.is_empty() {
+            to_finishes(&hole.id, &bore.prism(), &taken, material, least, found);
+        }
         let close: Vec<&Shape<'_>> = (shapes.iter())
             .filter(|shape| bore.near(shape, least))
             .collect();

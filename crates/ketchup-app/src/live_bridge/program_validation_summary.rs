@@ -23,19 +23,32 @@ pub(super) fn statics_summary(report: &Report) -> Value {
 }
 
 /// Whether the tools of `workshop()` were checked against every made part, and
-/// under `walls` the parts whose walls no `min_wall` was given for. A check
-/// that did not run, or has not yet, is never `checked`.
+/// under `walls` the parts whose walls no `min_wall` was given for and the edge
+/// finishes the walls were not measured to. A check that did not run, or has
+/// not yet, is never `checked`.
 pub(super) fn workshop_tools(report: &Report) -> Value {
     let mut tools = tools_state(report);
     let open = &report.bom.walls_unverified;
-    if !open.is_empty() {
-        tools["walls"] = json!({
-            "state": "not_verified",
-            "part_count": open.len(),
-            "parts": open.iter().take(8).collect::<Vec<_>>(),
-            "missing": "No limit was given for the walls left beside, under and between the holes, pockets and cuts of these parts, so a thin one is not reported: give the workshop() that makes them min_wall=.",
-        });
+    let finishes = &report.bom.finishes_unverified;
+    if open.is_empty() && finishes.is_empty() {
+        return tools;
     }
+    let mut walls = json!({"state": "not_verified"});
+    if !open.is_empty() {
+        walls["part_count"] = json!(open.len());
+        walls["parts"] = json!(open.iter().take(8).collect::<Vec<_>>());
+        walls["missing"] = json!(
+            "No limit was given for the walls left beside, under and between the holes, pockets and cuts of these parts, so a thin one is not reported: give the workshop() that makes them min_wall=."
+        );
+    }
+    if !finishes.is_empty() {
+        walls["finish_count"] = json!(finishes.len());
+        walls["finishes"] = json!(finishes.iter().take(8).collect::<Vec<_>>());
+        walls["finishes_missing"] = json!(
+            "The walls to these chamfers and fillets were not measured, so a thin one is not reported. Measured are finishes of the edge between an end of an extruded part and a side of it or of a cut, and between two straight sides."
+        );
+    }
+    tools["walls"] = walls;
     tools
 }
 
@@ -352,6 +365,45 @@ mod tests {
         let (plain, _) = summarized(&shop(""), "");
         assert_eq!(plain["state"], "passed", "{plain:#}");
         assert_eq!(plain["workshop_tools"]["walls"], Value::Null);
+    }
+
+    /// Review run 1723: 0.7 mm left between a pocket and a chamfer passed.
+    #[test]
+    fn a_thin_wall_at_a_chamfer_is_reported_or_no_pass() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |part: &str| {
+            let source = format!(
+                "workshop(drills = [(5, 40)], cutters = [(8, 20)], corner_radius = 4, min_wall = 4)\n{part}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("bevel.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let thin = (report.issues.iter())
+                .filter(|issue| issue.kind == ketchup_program::workshop::WALL_TOO_THIN)
+                .map(|issue| issue.message.clone())
+                .collect::<Vec<_>>();
+            (summary(&report, &evaluated.model, Some(&exact)), thin)
+        };
+        let plate = "p = box('plate', (200, 100, 18), grounded = True)\n";
+        let seat = "pocket(p, 'z+', rect = (50, 6.5, 110, 40), depth = 13.5, id = 'seat')\n";
+        let bevel = "chamfer(p, edges = [['z-', 'y-']], distance = 10, name = 'bevel')\n";
+        let (measured, thin) = summarized(&format!("{plate}{bevel}{seat}"));
+        assert_eq!(thin.len(), 1, "{thin:?}");
+        assert!(thin[0].contains("seat and bevel") && thin[0].contains("0.707 mm"));
+        assert_eq!(measured["workshop_tools"]["walls"], Value::Null);
+        assert_eq!(
+            summarized(&format!("{plate}{seat}")).1,
+            Vec::<String>::new()
+        );
+
+        // An edge between a line and an arc: named, and no pass.
+        let half = "p = extrude('plate', profile = [['bow', [100, 0], [0, 0], {'center': (50, 0), 'clockwise': False}], ['flat', [0, 0], [100, 0]]], distance = 18, grounded = True)\nfillet(p, edges = [['bow', 'flat']], radius = 2, name = 'ease')\nhole(p, 'end', at = (50, 20), diameter = 5, depth = 9)\n";
+        let (open, _) = summarized(half);
+        assert_eq!(open["state"], "incomplete", "{open:#}");
+        let walls = &open["workshop_tools"]["walls"];
+        assert_eq!(walls["state"], "not_verified", "{open:#}");
+        assert_eq!(walls["finishes"], json!(["ease in plate"]));
+        assert_eq!(walls["parts"], Value::Null);
     }
 
     #[test]

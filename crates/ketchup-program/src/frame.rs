@@ -294,6 +294,17 @@ impl Obb {
 
 /// Shortest distance between segments `p0-p1` and `q0-q1`.
 fn segment_distance(p0: [f64; 3], p1: [f64; 3], q0: [f64; 3], q1: [f64; 3]) -> f64 {
+    let (p, q) = closest_points(p0, p1, q0, q1);
+    length(std::array::from_fn(|i| p[i] - q[i]))
+}
+
+/// The points of segments `p0-p1` and `q0-q1` nearest each other.
+pub(crate) fn closest_points(
+    p0: [f64; 3],
+    p1: [f64; 3],
+    q0: [f64; 3],
+    q1: [f64; 3],
+) -> ([f64; 3], [f64; 3]) {
     let sub = |a: [f64; 3], b: [f64; 3]| -> [f64; 3] { std::array::from_fn(|i| a[i] - b[i]) };
     let (d1, d2, r) = (sub(p1, p0), sub(q1, q0), sub(p0, q0));
     let (a, e, f) = (dot(d1, d1), dot(d2, d2), dot(d2, r));
@@ -321,9 +332,10 @@ fn segment_distance(p0: [f64; 3], p1: [f64; 3], q0: [f64; 3], q1: [f64; 3]) -> f
         }
         (s, t)
     };
-    let closest_p: [f64; 3] = std::array::from_fn(|i| p0[i] + d1[i] * s);
-    let closest_q: [f64; 3] = std::array::from_fn(|i| q0[i] + d2[i] * t);
-    length(sub(closest_p, closest_q))
+    (
+        std::array::from_fn(|i| p0[i] + d1[i] * s),
+        std::array::from_fn(|i| q0[i] + d2[i] * t),
+    )
 }
 
 /// Vertices of the convex region shared by all `boxes`: every point where

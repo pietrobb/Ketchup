@@ -8,7 +8,8 @@
 //! a boolean, a shell or a pushed face is listed as unverified; the outline of
 //! a part, the radius of free curves and the wall between holes drilled at an
 //! angle to each other are not checked. Without `min_wall` the walls are not
-//! measured against a limit, and the machined parts are listed for that.
+//! measured against a limit, and the machined parts are listed for that; so are
+//! the edge finishes the walls are not measured to.
 
 use crate::eval::number_text;
 use crate::faces::profile_outline;
@@ -23,6 +24,7 @@ use ketchup_model::tolerance::{CONTACT_FIT_MM, ROUNDING};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+mod finishes;
 mod walls;
 
 /// No declared drill or cutter makes a hole of this diameter.
@@ -33,8 +35,8 @@ pub const TOOL_TOO_SHORT: &str = "tool_too_short";
 pub const CUTTER_TOO_WIDE: &str = "cutter_too_wide";
 /// A cutter leaves a larger radius in an inner corner than the model has.
 pub const INNER_CORNER_TOO_TIGHT: &str = "inner_corner_too_tight";
-/// Less material than `min_wall` is left beside machining, under a recess or
-/// between two;
+/// Less material than `min_wall` is left beside machining, under a recess,
+/// between two, or to a chamfered or rounded edge;
 /// `wall_kept` gives the limit for the material behind a hole.
 pub const WALL_TOO_THIN: &str = "wall_too_thin";
 
@@ -186,6 +188,22 @@ pub fn walls_unverified(model: &ProgramModel) -> Vec<String> {
         .filter(|part| part.made() && model.in_production(part) && machined(part))
         .filter(|part| shop_of(model, part).is_some_and(|shop| shop.min_wall_mm.is_none()))
         .map(|part| part.name.clone())
+        .collect()
+}
+
+/// The chamfers and fillets, as "bevel in plate", of machined parts with a
+/// `min_wall` that the walls were not measured to.
+#[must_use]
+pub fn finishes_unverified(model: &ProgramModel) -> Vec<String> {
+    model
+        .parts
+        .iter()
+        .filter(|part| part.made() && model.in_production(part) && machined(part))
+        .filter(|part| shop_of(model, part).is_some_and(|shop| shop.min_wall_mm.is_some()))
+        .filter(|part| part.material_test(true).is_some())
+        .flat_map(|part| {
+            finishes::unplaced(part).map(|finish| format!("{} in {}", finish.name, part.name))
+        })
         .collect()
 }
 

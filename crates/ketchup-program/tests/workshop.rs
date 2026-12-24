@@ -482,6 +482,126 @@ fn machined_parts_without_a_declared_wall_are_listed() {
     }
 }
 
+/// Review run 1723: the walls were measured to the edge before its chamfer, so
+/// 0.7 mm left between a pocket and a bevel gave no warning.
+#[test]
+fn a_chamfered_or_rounded_edge_thins_the_wall_beside_machining() {
+    let shop = "workshop(drills=[(8,40)],cutters=[(4,20)],corner_radius=4,min_wall=4)\n";
+    let bevel = "chamfer(p,edges=[['z-','y-']],distance=10,name='bevel')\n";
+    let seat = "pocket(p,'z+',rect=(50,6.5,110,40),depth=13.5,id='seat')\n";
+    // The lower edge of the pocket to the plane y + z = 10.
+    for source in [
+        format!("{shop}{PLATE}{bevel}{seat}"),
+        format!("{shop}{PLATE}{seat}{bevel}"),
+        format!("{shop}{PLATE}{seat}{bevel}mirror(p,axis='z')\n"),
+        // The coordinates on a face are mirrored with it.
+        format!("{shop}{PLATE}{bevel}mirror(p,axis='y')\n{seat}"),
+    ] {
+        let issue = only(&source);
+        says(
+            &issue,
+            "wall_too_thin",
+            &["seat and bevel in plate: 0.707 mm", "at least 4 mm"],
+        );
+    }
+    let place = only(&format!("{shop}{PLATE}{bevel}{seat}")).where_mm;
+    let (low, high) = place.unwrap();
+    assert_eq!((low[1], low[2]), (6., 4.));
+    assert_eq!((high[1], high[2]), (6.5, 4.5));
+    // The same pocket without the bevel, and a bevel far from it.
+    for machining in [
+        seat.to_owned(),
+        seat.to_owned() + &bevel.replace("y-", "y+"),
+    ] {
+        assert_eq!(report(&format!("{shop}{PLATE}{machining}")).0, []);
+    }
+    // Rounded: 10 mm from the axis at y = z = 10 to the surface.
+    let round = bevel
+        .replace("chamfer", "fillet")
+        .replace("distance", "radius");
+    let close = seat.replace("6.5,", "5,").replace("13.5", "14");
+    says(
+        &only(&format!("{shop}{PLATE}{round}{close}")),
+        "wall_too_thin",
+        // 10 - |(10, 10) - (5, 4)| = 2.19
+        &["seat and bevel in plate: 2.1"],
+    );
+    // A hole beside a bevelled corner: (10 + 10 - 10) / √2 - 4.
+    let corner = "chamfer(p,edges=[['x-','y-']],distance=10,name='bevel')\n";
+    let bore = |at: f64| {
+        format!("{shop}{PLATE}{corner}hole(p,'z+',at=({at},{at}),diameter=8,depth=9,id='h')\n")
+    };
+    says(
+        &only(&bore(10.0)),
+        "wall_too_thin",
+        &["h and bevel in plate: 3.071 mm"],
+    );
+    assert_eq!(report(&bore(12.0)).0, []);
+    // Beside a dowel hole in the middle of an edge, rounding takes 2 of 5 mm.
+    let dowel = "hole(p,'x-',at=(50,9),diameter=8,depth=30,id='h')\n";
+    let eased = |radius: f64| {
+        format!("{shop}{PLATE}{dowel}fillet(p,edges=[['x-','z+']],radius={radius},name='ease')\n")
+    };
+    says(
+        &only(&eased(2.0)),
+        "wall_too_thin",
+        &["h and ease in plate: 3 mm"],
+    );
+    assert_eq!(report(&eased(1.0)).0, []);
+    // A groove running out through a bevel is one shape with it.
+    let groove = "pocket(p,'z+',rect=(-1,30,201,40),depth=9,id='groove')\n";
+    let ends = "chamfer(p,edges=[['z+','x-'],['z+','x+']],distance=3,name='ends')\n";
+    assert_eq!(report(&format!("{shop}{PLATE}{groove}{ends}")).0, []);
+    // The bevelled rim of a cut takes 3 of the 6 mm to a pocket beside it.
+    let window = "cut(p,profile=[['low',[50,20],[110,20]],['right',[110,20],[110,60]],\
+                  ['top',[110,60],[50,60]],['left',[50,60],[50,20]]],through=True,name='win')\n\
+                  chamfer(p,edges=[['z+','win.low']],distance=3,name='rim')\n";
+    says(
+        &only(&format!(
+            "{shop}{PLATE}{window}pocket(p,'z+',rect=(50,5,110,14),depth=5,id='seat')\n"
+        )),
+        "wall_too_thin",
+        &["seat and rim in plate: 3 mm"],
+    );
+    // And the rim of a round part 3 of the 5 mm beside a hole.
+    let disc = "p=extrude('plate',profile=[['a',[100,50],[0,50],{'center':(50,50),'clockwise':False}],\
+                ['b',[0,50],[100,50],{'center':(50,50),'clockwise':False}]],distance=18)\n\
+                hole(p,'end',at=(91,50),diameter=8,depth=9,id='h')\n";
+    assert_eq!(report(&format!("{shop}{disc}")).0, []);
+    // Either half of a circle names the whole of its one face.
+    for half in ["a", "b"] {
+        let issue = only(&format!(
+            "{shop}{disc}chamfer(p,edges=[['end','{half}']],distance=3,name='rim')\n"
+        ));
+        let wall = issue.message.strip_prefix("h and rim in plate: ").unwrap();
+        let wall: f64 = wall.split(' ').next().unwrap().parse().unwrap();
+        assert!((wall - 2.0).abs() < 0.02, "{issue:?}");
+    }
+}
+
+/// A finish of an edge whose place is not worked out leaves the walls open.
+#[test]
+fn a_finish_the_walls_are_not_measured_to_is_named() {
+    let open = |source: &str| {
+        let report = run("workshop.star", source, &BTreeMap::new()).unwrap().1;
+        report.bom.finishes_unverified
+    };
+    let half = "p=extrude('plate',profile=[['bow',[100,0],[0,0],{'center':(50,0),'clockwise':False}],\
+                ['flat',[0,0],[100,0]]],distance=18)\n\
+                fillet(p,edges=[['bow','flat']],radius=2,name='ease')\n";
+    let hole = "hole(p,'end',at=(50,20),diameter=5,depth=9)\n";
+    let shop = "workshop(drills=[(5,40)],min_wall=4)\n";
+    assert_eq!(open(&format!("{shop}{half}{hole}")), ["ease in plate"]);
+    for source in [
+        // No machining, no limit, or an edge whose place is known.
+        format!("{shop}{half}"),
+        format!("workshop(drills=[(5,40)])\n{half}{hole}"),
+        format!("{shop}{half}{hole}").replace("['bow','flat']", "['end','flat']"),
+    ] {
+        assert_eq!(open(&source), Vec::<String>::new(), "{source}");
+    }
+}
+
 #[test]
 fn tools_are_declared_completely_and_once() {
     for (source, words) in [

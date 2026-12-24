@@ -94,6 +94,10 @@ pub struct Bom {
     /// the walls left in them were checked against no limit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub walls_unverified: Vec<String>,
+    /// The chamfers and fillets, as "bevel in plate", the walls beside
+    /// machining were not measured to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub finishes_unverified: Vec<String>,
     pub total_parts: usize,
     /// The cut list's parts on the stock declared for their material (`stock()`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -308,6 +312,7 @@ pub fn bom(model: &ProgramModel) -> Bom {
         machining,
         tools_unverified: crate::workshop::unverified_parts(model),
         walls_unverified: crate::workshop::walls_unverified(model),
+        finishes_unverified: crate::workshop::finishes_unverified(model),
         total_parts: model
             .parts
             .iter()

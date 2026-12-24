@@ -204,10 +204,13 @@ pub struct ProgramArc {
     pub clockwise: bool,
 }
 
+/// The label of the one face a full circle of two half arcs has.
+pub(crate) const FULL_CIRCLE: &str = "face";
+
 /// The exact kernel's label of profile segment `index`. A full circle drawn
 /// as two half arcs becomes one cylindrical face, `face`, so both halves
 /// name it.
-fn segment_label(segments: &[ProgramProfileSegment], index: usize) -> String {
+pub(crate) fn segment_label(segments: &[ProgramProfileSegment], index: usize) -> String {
     if let [first, second] = segments
         && let (Some(a), Some(b)) = (first.arc, second.arc)
         && a == b
@@ -224,7 +227,7 @@ fn segment_label(segments: &[ProgramProfileSegment], index: usize) -> String {
         ];
         let radius = start[0].hypot(start[1]);
         if (start[0] + end[0]).hypot(start[1] + end[1]) <= ROUNDING * radius.max(1.0) {
-            return "face".to_owned();
+            return FULL_CIRCLE.to_owned();
         }
     }
     format!("segment_{}", index + 1)
