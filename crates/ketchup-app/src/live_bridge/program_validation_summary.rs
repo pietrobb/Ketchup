@@ -22,9 +22,24 @@ pub(super) fn statics_summary(report: &Report) -> Value {
     })
 }
 
-/// Whether the tools of `workshop()` were checked against every made part. A
-/// check that did not run, or has not yet, is never `checked`.
+/// Whether the tools of `workshop()` were checked against every made part, and
+/// under `walls` the parts whose walls no `min_wall` was given for. A check
+/// that did not run, or has not yet, is never `checked`.
 pub(super) fn workshop_tools(report: &Report) -> Value {
+    let mut tools = tools_state(report);
+    let open = &report.bom.walls_unverified;
+    if !open.is_empty() {
+        tools["walls"] = json!({
+            "state": "not_verified",
+            "part_count": open.len(),
+            "parts": open.iter().take(8).collect::<Vec<_>>(),
+            "missing": "No limit was given for the walls left beside, under and between the holes, pockets and cuts of these parts, so a thin one is not reported: give the workshop() that makes them min_wall=.",
+        });
+    }
+    tools
+}
+
+fn tools_state(report: &Report) -> Value {
     let open = &report.bom.tools_unverified;
     let stopped =
         (report.issues.iter()).any(|issue| issue.kind == ketchup_program::CHECKS_UNVERIFIED);
@@ -96,7 +111,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
     } else {
         workshop_tools(report)
     };
-    let tools_open = !tools.is_null() && tools["state"] != "checked";
+    let tools_open = !tools.is_null() && (tools["state"] != "checked" || !tools["walls"].is_null());
     let mut load_state = None;
     let load_capacity = if report.design.is_empty() {
         not_assessed.insert(0, "load_capacity");
@@ -251,7 +266,8 @@ mod tests {
             assert_eq!(report.errors, 0, "{:?}", report.issues);
             summary(&report, &evaluated.model, Some(&exact))
         };
-        let tools = "workshop(drills = [(5, 40), (8, 12)], cutters = [(8, 20), (12, 40)])";
+        let tools =
+            "workshop(drills = [(5, 40), (8, 12)], cutters = [(8, 20), (12, 40)], min_wall = 4)";
         let seat =
             "subtract(p, box('t', (60, 40, 10), at = (1050, 30, 9), tool = True), name = 'seat')";
         let bored = "hole(p, 'z+', at = (50, 50), diameter = 5, depth = 10)";
@@ -285,6 +301,57 @@ mod tests {
         assert_eq!(unasked["workshop_tools"], Value::Null);
         let left = unasked["not_assessed"].as_array().unwrap();
         assert!(left.contains(&json!("workshop_tools")), "{unasked:#}");
+    }
+
+    /// Review run 1722: with tools but no `min_wall`, 0.5 mm left under a
+    /// pocket gave no warning and the summary passed.
+    #[test]
+    fn walls_without_a_declared_limit_are_no_pass() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let pocket = "pocket(p, 'z+', rect = (50, 30, 110, 70), depth = 17.5, id = 'seat')";
+        let bore = "hole(p, 'z+', at = (50, 50), diameter = 5, depth = 10)";
+        let summarized = |shops: &str, machining: &str| {
+            let source = format!(
+                "{shops}\np = box('plate', (200, 100, 18), material = 'MDF', grounded = True)\n{machining}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("walls.star", &source, &BTreeMap::new()).unwrap();
+            let thin = (report.issues.iter())
+                .filter(|issue| issue.kind == ketchup_program::workshop::WALL_TOO_THIN)
+                .map(|issue| issue.message.clone())
+                .collect::<Vec<_>>();
+            (summary(&report, &evaluated.model, Some(&exact)), thin)
+        };
+        let shop = |rest: &str| {
+            format!("workshop(drills = [(5, 40)], cutters = [(8, 20)], corner_radius = 4{rest})")
+        };
+        let others = shop(", min_wall = 4, materials = 'steel'");
+        for (shops, machining) in [
+            (shop(""), pocket),
+            (shop(""), bore),
+            // The limit of another material's workshop is not this part's.
+            (format!("{others}\n{}", shop("")), pocket),
+        ] {
+            let (open, thin) = summarized(&shops, machining);
+            assert_eq!(thin, Vec::<String>::new());
+            assert_eq!(open["state"], "incomplete", "{open:#}");
+            let tools = &open["workshop_tools"];
+            assert_eq!(tools["state"], "checked", "{open:#}");
+            assert_eq!(tools["walls"]["state"], "not_verified", "{open:#}");
+            assert_eq!(tools["walls"]["part_count"], 1);
+            assert_eq!(tools["walls"]["parts"], json!(["plate"]));
+            let missing = tools["walls"]["missing"].as_str().unwrap();
+            assert!(missing.contains("min_wall"), "{missing}");
+        }
+        // With the limit the thin floor is measured, and nothing is open.
+        let (given, thin) = summarized(&shop(", min_wall = 4"), pocket);
+        assert_eq!(thin.len(), 1, "{thin:?}");
+        assert!(thin[0].contains("0.5 mm") && thin[0].contains("at least 4 mm"));
+        assert_eq!(given["workshop_tools"]["walls"], Value::Null);
+        // A part without machining has no wall to ask about.
+        let (plain, _) = summarized(&shop(""), "");
+        assert_eq!(plain["state"], "passed", "{plain:#}");
+        assert_eq!(plain["workshop_tools"]["walls"], Value::Null);
     }
 
     #[test]

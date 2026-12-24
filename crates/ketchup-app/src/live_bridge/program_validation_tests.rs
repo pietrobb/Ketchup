@@ -253,7 +253,8 @@ fn validation_names_the_part_the_declared_tools_were_not_checked_against() {
     let _turn = integration_support::file_turn();
     let (mut app, mut bridge) = setup();
     app.new_document();
-    let head = "workshop(drills=[(5,40)],cutters=[(8,20)])\np=box('plate',(200,100,18))\n";
+    let head =
+        "workshop(drills=[(5,40)],cutters=[(8,20)],min_wall=4)\np=box('plate',(200,100,18))\n";
     for (recess, state, tools) in [
         (
             "hole(p,'z+',at=(50,50),diameter=5,depth=10)",

@@ -452,6 +452,36 @@ fn the_wall_between_two_recesses_is_measured_wherever_they_come_near() {
     assert_eq!(report(&format!("{shop}{PLATE}{gone}")).0, []);
 }
 
+/// Review run 1722: without `min_wall` the thin floor of a pocket went unsaid.
+#[test]
+fn machined_parts_without_a_declared_wall_are_listed() {
+    let open = |source: &str| {
+        let report = run("workshop.star", source, &BTreeMap::new()).unwrap().1;
+        report.bom.walls_unverified
+    };
+    let pocket = "pocket(p,'z+',rect=(50,30,110,70),depth=17.5,id='seat')\n";
+    let hole = "hole(p,'z+',at=(50,50),diameter=5,depth=10)\n";
+    let cut = "cut(p,profile=[(50,20),(110,20),(110,60)],through=True,name='win')\n";
+    for machining in [pocket, hole, cut] {
+        assert_eq!(open(&format!("{SHOP}{PLATE}{machining}")), ["plate"]);
+    }
+    let steel = "workshop(drills=[(5,40)],min_wall=4,materials='steel')\n";
+    let board = "workshop(cutters=[(8,20)],materials='MDF')\n";
+    assert_eq!(
+        open(&format!("{steel}{board}{PLATE}{pocket}")),
+        ["plate"],
+        "the limit of another material is not this part's"
+    );
+    for source in [
+        format!("workshop(min_wall=4)\n{PLATE}{pocket}"),
+        format!("{SHOP}{PLATE}"),
+        // Without a workshop the part is unverified as a whole.
+        format!("{PLATE}{pocket}"),
+    ] {
+        assert_eq!(open(&source), Vec::<String>::new(), "{source}");
+    }
+}
+
 #[test]
 fn tools_are_declared_completely_and_once() {
     for (source, words) in [

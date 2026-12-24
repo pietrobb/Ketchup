@@ -979,6 +979,9 @@ fn the_machining_section_says_whether_the_tools_were_checked() {
         assert_eq!(page["tools"]["state"], state, "{page}");
         let open = state == "not_verified";
         assert_eq!(page["tools"]["parts"][0] == "plate", open, "{page}");
+        // The shop gives no min_wall, so the walls beside the bore are open.
+        let walls = &page["tools"]["walls"];
+        assert_eq!(walls["parts"][0] == "plate", !tools.is_empty(), "{page}");
         let issues = all_rows(&mut app, &mut bridge, ReportSection::Issues);
         let missing: Vec<_> = (issues.iter())
             .filter(|issue| issue["kind"] == "drill_missing")

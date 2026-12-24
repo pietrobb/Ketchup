@@ -7,7 +7,8 @@
 //! than it. A cutter leaves its radius in every inner corner. A part changed by
 //! a boolean, a shell or a pushed face is listed as unverified; the outline of
 //! a part, the radius of free curves and the wall between holes drilled at an
-//! angle to each other are not checked.
+//! angle to each other are not checked. Without `min_wall` the walls are not
+//! measured against a limit, and the machined parts are listed for that.
 
 use crate::eval::number_text;
 use crate::faces::profile_outline;
@@ -171,6 +172,19 @@ pub fn unverified_parts(model: &ProgramModel) -> Vec<String> {
                 || milled && shop.cutters.is_empty()
                 || (milled || shop.min_wall_mm.is_some()) && part.material_test(true).is_none()
         })
+        .map(|part| part.name.clone())
+        .collect()
+}
+
+/// The made parts with holes, pockets or cuts whose workshop declares no
+/// `min_wall`: how thin a wall may be left in them was not said.
+#[must_use]
+pub fn walls_unverified(model: &ProgramModel) -> Vec<String> {
+    model
+        .parts
+        .iter()
+        .filter(|part| part.made() && model.in_production(part) && machined(part))
+        .filter(|part| shop_of(model, part).is_some_and(|shop| shop.min_wall_mm.is_none()))
         .map(|part| part.name.clone())
         .collect()
 }
