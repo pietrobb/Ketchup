@@ -1,6 +1,7 @@
 //! Edits of a drawing by hand, in a headless window, change what was edited and nothing
 //! beside it (review R1223og §8, step 7).
 use super::underlay_edit_tests::{picked, platform_copy, platform_paste};
+use super::underlay_grips_tests::drag;
 use super::underlay_hatch_card::HatchChoice;
 use super::underlay_hatch_card_tests::pick_hatch;
 use super::underlay_snapping_tests::{imported_alone_with, imported_dxf_into, imported_with};
@@ -294,4 +295,52 @@ fn the_hatch_card_shows_the_scale_and_angle_of_the_file_and_apply_keeps_them() {
         runs
     };
     assert_eq!(sorted(runs(&h, hatch)), sorted(before));
+}
+
+/// The grip of a dimension of a drawing in metres, dragged by the mouse, writes the number
+/// as the dimension beside it does; one with a number typed over it returns to its value.
+#[test]
+fn a_dimension_dragged_by_its_grip_writes_as_its_drawing_does() {
+    let dimension = |at: i32, shown: &str, given: &str, [y, end]: [i32; 2]| {
+        let block = format!(
+            "0\nBLOCK\n8\n0\n2\n*D{at}\n70\n1\n10\n0\n20\n0\n\
+             0\nLINE\n8\n0\n10\n40\n20\n{y}\n11\n{end}\n21\n{y}\n\
+             0\nTEXT\n8\n0\n10\n100\n20\n{y}\n40\n5\n1\n{shown}\n0\nENDBLK\n8\n0\n"
+        );
+        let foot = y - 30;
+        let entity = format!(
+            "0\nDIMENSION\n8\ndims\n2\n*D{at}\n10\n{end}\n20\n{y}\n70\n32\n\
+             13\n40\n23\n{foot}\n14\n{end}\n24\n{foot}\n42\n{}\n{given}",
+            end - 40
+        );
+        (block, entity)
+    };
+    for (first, second, reads) in [
+        (["0,14", ""], ["0,20", ""], "0,20"),
+        (["70", "1\n70\n"], ["200", ""], "200"),
+    ] {
+        let one = dimension(1, first[0], first[1], [100, 180]);
+        let two = dimension(2, second[0], second[1], [240, 240]);
+        let dxf = format!(
+            "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nBLOCKS\n{}{}\
+             0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{}{}0\nENDSEC\n0\nEOF\n",
+            one.0, two.0, one.1, two.1
+        );
+        let mut h = shell_of(imported_dxf_into(KetchupApp::new(), &dxf));
+        let undo = h.state().undo_step_count();
+        let id = drawn(&h, |underlay, _| underlay.id);
+        h.state_mut().pick_underlay_object_id(id, 0, false);
+        h.step();
+        drag(&mut h, Vec3::new(180., 70., 0.), Vec3::new(240., 240., 0.));
+        assert_eq!(
+            h.state().undo_step_count(),
+            undo + 1,
+            "{}",
+            h.state().digest
+        );
+        let text = drawn(&h, |_, lines| {
+            ObjectIndex::new(lines).own_texts(0)[0].text.clone()
+        });
+        assert_eq!(text, reads);
+    }
 }

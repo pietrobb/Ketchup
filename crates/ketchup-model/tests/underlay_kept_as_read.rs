@@ -12,7 +12,7 @@ use ketchup_model::import::{DxfImportOptions, read_dxf_underlay, write_edited_dx
 use ketchup_model::persistence;
 use ketchup_model::underlay::colors::{ObjectColor, plan_underlay_color};
 use ketchup_model::underlay::dimension::{
-    DimensionGrip, LinearDimension, plan_underlay_dimension_edit,
+    DimensionGrip, DimensionMark, DimensionStyle, LinearDimension, plan_underlay_dimension_edit,
 };
 use ketchup_model::underlay::drawn::{AddedObject, DrawnShape};
 use ketchup_model::underlay::drawn_style::drawn_style;
@@ -21,6 +21,8 @@ use ketchup_model::underlay::edits::{
     plan_underlay_object_transform,
 };
 use ketchup_model::underlay::hatch_pattern::standard_patterns;
+use ketchup_model::underlay::linetypes::{GivenLinetype, Linetype, plan_underlay_linetype};
+use ketchup_model::underlay::matching::plan_underlay_match;
 use ketchup_model::underlay::object_query::ObjectIndex;
 use ketchup_model::underlay::paste::{CopiedObjects, plan_underlay_object_paste};
 use ketchup_model::underlay::radial_dimension::RadialGrip;
@@ -194,7 +196,7 @@ fn the_brush_gives_a_hatch_as_its_file_laid_it() {
     let mut read = Read::of(&drawing(4, "", &(first + &second)));
     let (from, to) = (read.object(0x20), read.object(0x21));
     read.edit(|read, lines| {
-        ketchup_model::underlay::matching::plan_underlay_match(
+        plan_underlay_match(
             &read.document.current(),
             read.id,
             lines,
@@ -353,6 +355,184 @@ fn a_dimension_kecup_would_write_otherwise_is_not_drawn_anew() {
     }
 }
 
+/// Dimensions of a drawing as read, one below another: how long each is, the text it shows,
+/// and the one it is given instead of its value.
+fn dimensions(insunits: u32, of: &[(f64, &str, &str)]) -> Read {
+    let (mut blocks, mut entities) = (String::new(), String::new());
+    for (at, (length, shown, given)) in (0_u32..).zip(of) {
+        let y = f64::from(at) * 100.0;
+        let points = [[0.0, y], [*length, y], [*length, y - 50.0]];
+        let more = if given.is_empty() {
+            format!("42\n{length}\n")
+        } else {
+            format!("42\n{length}\n1\n{given}\n")
+        };
+        let (block, entity) = dimension(points, &more, shown);
+        blocks += &block.replace("*D1", &format!("*D{at}"));
+        entities += &(entity.replace("*D1", &format!("*D{at}")))
+            .replace("5\n40\n", &format!("5\n{:X}\n", 0x40 + at));
+    }
+    Read::of(&drawing(insunits, &blocks, &entities))
+}
+
+/// What the first of `of` reads once its second point is moved to `length_mm`, any text it
+/// is given gone.
+fn moved_reads(insunits: u32, of: &[(f64, &str, &str)], length_mm: f64) -> String {
+    let now = live(&dimensions(insunits, of)).unwrap_or_else(|| panic!("{of:?} is live"));
+    let shown = now.with_grip_at(DimensionGrip::Second, [length_mm, now.second_mm[1]]);
+    shown.text()
+}
+
+/// R1223og-AN-5: where one text does not tell, the drawing's other dimensions do: whether
+/// zeros are kept, how many decimals there are and which sign.
+#[test]
+fn a_dimension_writes_its_number_as_the_rest_of_its_drawing_does() {
+    // Two decimals kept: 0,14 is exact, 0,20 beside it says its zeros stay.
+    let kept = [(0.14, "0,14", ""), (0.2, "0,20", "")];
+    assert_eq!(moved_reads(6, &kept, 200.0), "0,20");
+    assert_eq!(moved_reads(6, &kept, 201.5), "0,20");
+    // Zeros left out of two decimals: 3,53 beside it is rounded.
+    let trimmed = [(3.0, "3", ""), (3.5278, "3,53", "")];
+    assert_eq!(moved_reads(6, &trimmed, 3527.8), "3,53");
+    assert_eq!(moved_reads(6, &trimmed, 3500.0), "3,5");
+    // A number without a decimal sign takes it from the rest.
+    assert_eq!(
+        moved_reads(6, &[(3.0, "3", ""), (3.52, "3.52", "")], 3020.0),
+        "3.02"
+    );
+    // One rounded otherwise than the rest stays so.
+    assert_eq!(
+        moved_reads(6, &[(3.5278, "3,528", ""), (3.5278, "3,53", "")], 3600.0),
+        "3,600"
+    );
+}
+
+/// R1223og-AN-5: half of the last digit goes up, as CAD programs write it; rounded to even,
+/// every other dimension ending in 5 had no grips.
+#[test]
+fn a_dimension_halfway_between_two_numbers_is_rounded_up() {
+    for (insunits, length, shown) in [
+        (6, 3.525, "3,53"),
+        (6, 0.125, "0,13"),
+        (6, 3.505, "3,51"),
+        (5, 350.5, "351"),
+        (4, 3500.5, "3501"),
+        (4, 1234.5, "1235"),
+    ] {
+        let read = dimensions(insunits, &[(length, shown, "")]);
+        assert_eq!(live(&read).map(|now| now.text()).as_deref(), Some(shown));
+    }
+    let read = dimensions(6, &[(3.525, "3,52", "")]);
+    assert_eq!(live(&read), None, "nor is it changed");
+}
+
+/// R1223og-AN-5: a number typed over a dimension is no scale of it: 240 with 120 typed over
+/// it was measured in halves from then on. The rest of the drawing says how it is written.
+#[test]
+fn a_text_typed_over_a_dimension_does_not_tell_how_its_value_is_written() {
+    for typed in ["120", "480", "VAR", "2x120", "1,2"] {
+        assert_eq!(moved_reads(4, &[(240.0, typed, typed)], 161.0), "161");
+        let beside = [(240.0, typed, typed), (300.0, "300", "")];
+        assert_eq!(moved_reads(4, &beside, 161.0), "161", "{typed}");
+    }
+    // In a drawing of metres or centimetres what comes back is in them.
+    for typed in ["TYP", "3,5 m", "3,55", "7"] {
+        let beside = [(3.5, typed, typed), (2.4, "2,40", ""), (3.55, "3,55", "")];
+        assert_eq!(moved_reads(6, &beside, 3520.0), "3,52", "{typed}");
+        let beside = [(350.0, typed, typed), (315.5, "315.5", "")];
+        assert_eq!(moved_reads(5, &beside, 3525.0), "352.5", "{typed}");
+    }
+    // A program that writes every number as a text given: they are in the drawing's unit.
+    let all = [
+        (3.5, "3,50", "3,50"),
+        (2.4, "2,40", "2,40"),
+        (3.0, "TYP", "TYP"),
+    ];
+    assert_eq!(moved_reads(6, &all, 3520.0), "3,52");
+    // A mark that happens to be a number among other ones is none.
+    let marks = [(1000.0, "1", "1"), (1200.0, "2", "2"), (900.0, "3", "3")];
+    assert_eq!(moved_reads(4, &marks, 1100.0), "1100");
+}
+
+/// R1223og-AN-5: the signs of a text given are codes in the file and signs in what is shown.
+#[test]
+fn a_dimension_given_codes_around_its_value_is_live() {
+    for (given, shown, longer) in [
+        ("%%c<>", "\u{2300}3500", "\u{2300}3520"),
+        ("%%p<>", "±3500", "±3520"),
+        ("\\A1;<>", "3500", "3520"),
+        ("{\\H0.8x;<>} mm", "3500 mm", "3520 mm"),
+    ] {
+        let read = dimensions(4, &[(3500.0, shown, given)]);
+        let now = live(&read).unwrap_or_else(|| panic!("{given} is live"));
+        assert_eq!(now.text(), shown);
+        let moved = now.with_grip_at(DimensionGrip::Second, [3520.0, 0.0]);
+        assert_eq!(moved.text(), longer);
+    }
+}
+
+/// R1223og-AN-5: the brush gave a plan's dimension the scale of a detail's, 240 became 48.
+#[test]
+fn the_brush_does_not_change_the_number_of_a_dimension() {
+    let mut read = dimensions(4, &[(200.0, "40", ""), (240.0, "240", "")]);
+    let [from, to] = [0x40, 0x41].map(|handle| read.object(handle));
+    let arrows = LinearDimension {
+        style: DimensionStyle {
+            mark: DimensionMark::Arrow,
+            ..live(&read).unwrap().style
+        },
+        ..live(&read).unwrap()
+    };
+    read.edit(|read, lines| {
+        plan_underlay_dimension_edit(&read.document.current(), read.id, lines, from, arrows)
+    });
+    read.edit(|read, lines| {
+        let current = read.document.current();
+        plan_underlay_match(&current, read.id, lines, from, &[to], &standard_patterns())
+    });
+    let now = (read.drawn().linear_dimension(&read.edits(), to)).unwrap();
+    assert_eq!(now.style.mark, DimensionMark::Arrow, "it takes the look");
+    assert_eq!(now.text(), "240");
+}
+
+/// R1223og-AN-5: a dimension enlarged with its drawing still shows the number it was read
+/// with, and one made longer measures as it now lies.
+#[test]
+fn a_dimension_enlarged_in_kecup_stays_live() {
+    let mut read = dimensions(6, &[(3.5, "3,50", "")]);
+    let id = read.object(0x40);
+    let twice = [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
+    read.edit(|read, lines| {
+        let current = read.document.current();
+        plan_underlay_object_transform(&current, read.id, &read.lines, lines, &[id], &twice, false)
+    });
+    assert_eq!(live(&read).unwrap().text(), "7,00");
+}
+
+/// R1223og-AN-5: an angle in minutes is none Kečup writes; in degrees it keeps its decimals.
+#[test]
+fn an_angle_kecup_would_write_otherwise_is_not_drawn_anew() {
+    for (shown, is_live) in [
+        ("45°", true),
+        ("45.0°", true),
+        ("45°0'", false),
+        ("50g", false),
+    ] {
+        let block = format!(
+            "0\nBLOCK\n8\n0\n2\n*D1\n70\n1\n10\n0\n20\n0\n3\n*D1\n\
+             0\nTEXT\n8\n0\n10\n80\n20\n30\n40\n2.5\n1\n{shown}\n0\nENDBLK\n8\n0\n"
+        );
+        let entity = "0\nDIMENSION\n5\n40\n100\nAcDbEntity\n8\ndims\n100\nAcDbDimension\n2\n*D1\n\
+             10\n90\n20\n40\n11\n80\n21\n30\n70\n37\n13\n100\n23\n0\n14\n100\n24\n100\n15\n0\n25\n0\n";
+        let read = Read::of(&drawing(4, &block, entity));
+        let angle = (read.lines).angular_dimension(&read.edits(), read.object(0x40));
+        assert_eq!(
+            angle.map(|angle| angle.text()),
+            is_live.then(|| shown.to_owned())
+        );
+    }
+}
+
 /// R1223og-AN-2: point 10 may be any point of the dimension line; its direction is group 50.
 #[test]
 fn a_rotated_dimension_runs_the_way_its_drawing_says() {
@@ -403,6 +583,23 @@ fn a_rotated_dimension_runs_the_way_its_drawing_says() {
         let off = |at: [f64; 2]| at[1] * cos - at[0] * sin;
         assert!((off(now.ends()[0]) - off(points[2])).abs() < 1e-6);
     }
+}
+
+/// R1223og-AN-2: a rotated dimension that does not name its direction runs along X, also
+/// with a text given; one that would measure otherwise than its drawing says stays as read.
+#[test]
+fn a_rotated_dimension_without_a_direction_is_level() {
+    let points = [[0.0, 0.0], [3000.0, 800.0], [1500.0, -500.0]];
+    for (text, given) in [("3000", ""), ("EQ", "1\nEQ\n")] {
+        let read = linear(4, points, &format!("42\n3000\n{given}"), text);
+        let now = live(&read).unwrap_or_else(|| panic!("{text}"));
+        assert!(
+            (now.angle_deg, now.measurement()) == (0.0, 3000.0),
+            "{now:?}"
+        );
+    }
+    let read = linear(4, points, "42\n2500\n1\nEQ\n", "EQ");
+    assert_eq!(live(&read), None);
 }
 
 /// R1223og-AN-5: a radius of a drawing in metres moved by its text stays in metres.
@@ -618,6 +815,137 @@ fn a_paste_brings_back_the_layer_of_what_was_copied() {
     );
 }
 
+/// R1223og-UL-2: a dimension moved by a grip is one object, whatever its block had placed;
+/// counted with them, what was copied beside it gave its color to an object drawn later.
+#[test]
+fn what_is_copied_beside_a_moved_dimension_keeps_its_own_color() {
+    let points = [[0.0, 0.0], [3500.0, 0.0], [3500.0, -500.0]];
+    let (block, entity) = dimension(points, "42\n3500\n", "3500");
+    let wall = line(0x50, "walls", [0.0, 0.0, 3500.0, 0.0]);
+    let mut read = Read::of(&drawing(4, &block, &(entity + &wall)));
+    let [measured, wall] = [0x40, 0x50].map(|handle| read.object(handle));
+    let longer = (live(&read).unwrap()).with_grip_at(DimensionGrip::Second, [3520.0, 0.0]);
+    read.edit(|read, lines| {
+        plan_underlay_dimension_edit(&read.document.current(), read.id, lines, measured, longer)
+    });
+    let red = ObjectColor::Index(1);
+    read.edit(|read, lines| {
+        plan_underlay_color(&read.document.current(), read.id, lines, &[wall], red)
+    });
+    let up = [[1.0, 0.0, 0.0], [0.0, 1.0, 5000.0]];
+    let next = u32::try_from(read.drawn().objects().objects.len()).unwrap();
+    read.edit(|read, lines| {
+        let current = read.document.current();
+        let both = [measured, wall];
+        plan_underlay_object_transform(&current, read.id, &read.lines, lines, &both, &up, true)
+    });
+    let drawn = read.drawn();
+    assert_eq!(
+        drawn.objects().objects.len(),
+        2 + usize::try_from(next).unwrap()
+    );
+    assert_eq!(read.runs(next + 1), [[[0.0, 5000.0], [3500.0, 5000.0]]]);
+    let edits = read.edits();
+    assert_eq!(edits.colored_objects.get(&(next + 1)), Some(&red));
+    assert_eq!(
+        edits.colored_objects.len(),
+        2,
+        "{:?}",
+        edits.colored_objects
+    );
+}
+
+/// R1223og-UL-2: a linetype undone since comes back with the line; one defined otherwise
+/// since is refused by that reason.
+#[test]
+fn a_paste_brings_back_the_linetype_of_what_was_copied() {
+    let mut read = Read::of(&drawing(
+        4,
+        "",
+        &(line(0x10, "walls", [0.0, 0.0, 900.0, 0.0])
+            + &line(0x11, "walls", [0.0, 9.0, 900.0, 9.0])),
+    ));
+    let dashed = |dash: f64| GivenLinetype {
+        name: Some("MINE".to_owned()),
+        definition: Some(Linetype {
+            description: String::new(),
+            pattern: vec![dash, -5.0],
+        }),
+        scale: Some(1.0),
+    };
+    let give = |read: &mut Read, object: u32, dash: f64| {
+        read.edit(|read, lines| {
+            let current = read.document.current();
+            plan_underlay_linetype(&current, read.id, lines, &[object], &dashed(dash))
+        });
+    };
+    give(&mut read, 0, 10.0);
+    let copied = CopiedObjects {
+        underlay: read.document.current().underlay(read.id).unwrap().clone(),
+        lines: Arc::new(read.drawn()),
+        objects: BTreeSet::from([0]),
+    };
+    read.document.undo();
+    assert!(read.edits().linetypes.is_empty());
+    let paste = |read: &Read| {
+        let current = read.document.current();
+        let lines = read.drawn();
+        plan_underlay_object_paste(&current, read.id, &read.lines, &lines, &copied, &IDENTITY)
+    };
+    read.edit(|read, _| paste(read));
+    assert_eq!(read.edits().linetypes["MINE"].pattern, [10.0, -5.0]);
+    read.document.undo();
+    give(&mut read, 1, 20.0);
+    assert_eq!(
+        paste(&read).unwrap_err(),
+        UnderlayObjectError::LinetypeDefinedOtherwise("MINE".to_owned())
+    );
+}
+
+/// A column hatched under the sparser hatch of the floor shows through it, and is picked.
+#[test]
+fn the_smallest_hatch_holding_a_point_is_picked() {
+    let floor = hatch("ANSI31", "76\n1\n52\n0\n41\n50\n77\n0\n");
+    let column = |name: &str, more: &str| {
+        (hatch(name, more).replace("5\n20\n", "5\n21\n")).replace("1000", "400")
+    };
+    for column in [
+        column("ANSI37", "76\n1\n52\n0\n41\n10\n77\n0\n"),
+        column("SOLID", "76\n1\n").replace("70\n0\n71", "70\n1\n71"),
+    ] {
+        for entities in [column.clone() + &floor, floor.clone() + &column] {
+            let read = Read::of(&drawing(4, "", &entities));
+            let index = ObjectIndex::new(&read.lines);
+            let at = |point| index.object_with_area_at(point, |_| true, |_, _| false);
+            assert_eq!(at([200.0, 200.0]), Some(read.object(0x21)));
+            assert_eq!(at([700.0, 700.0]), Some(read.object(0x20)));
+        }
+    }
+    // Under a painted floor nothing painted shows.
+    let floor = (hatch("SOLID", "76\n1\n")).replace("70\n0\n71", "70\n1\n71");
+    let column = floor.replace("5\n20\n", "5\n21\n").replace("1000", "400");
+    let read = Read::of(&drawing(4, "", &(column + &floor)));
+    let index = ObjectIndex::new(&read.lines);
+    let at = index.object_with_area_at([200.0, 200.0], |_| true, |_, _| false);
+    assert_eq!(at, Some(read.object(0x20)));
+}
+
+/// R1223og-UL-1: an edge ending on the line but for the rounding of its file still cuts it.
+#[test]
+fn trim_cuts_at_an_edge_ending_on_the_line_within_rounding() {
+    let edge = "0\nLINE\n5\n11\n100\nAcDbEntity\n8\nwalls\n100\nAcDbLine\n10\n2000\n20\n0.000001\n11\n2000\n21\n4000\n";
+    let mut read = Read::of(&drawing(
+        4,
+        "",
+        &(line(0x10, "walls", [0.0, 0.0, 4000.0, 0.0]) + edge),
+    ));
+    read.edit(|read, lines| {
+        let current = read.document.current();
+        Ok(plan_trim(&current, read.id, lines, 0, [3000.0, 0.0], &BTreeSet::new()).unwrap())
+    });
+    assert_eq!(read.runs(0), [[[0.0, 0.0], [2000.0, 0.0]]]);
+}
+
 /// A pattern of more families of lines than Kečup keeps, by the name of one it knows, is not
 /// taken for that one: the hatch stays as read.
 #[test]
@@ -633,6 +961,28 @@ fn a_hatch_whose_pattern_is_not_kept_is_not_given_another() {
     assert_eq!(hatch.pattern, None);
     let object = &read.lines.objects().objects[usize::try_from(id).unwrap()];
     assert!(is_kept_as_read(object, &hatch));
+    // Nor does the brush paint another hatch solid for it.
+    let two = hatch_of_two(&pattern);
+    let refused = plan_underlay_match(
+        &two.document.current(),
+        two.id,
+        &two.lines,
+        two.object(0x20),
+        &[two.object(0x21)],
+        &standard_patterns(),
+    );
+    if let Ok(batch) = refused {
+        let mut two = two;
+        two.document.apply_batch(&batch).unwrap();
+        assert!(two.edits().rehatched_objects.is_empty());
+    }
+}
+
+/// The square hatched in `pattern` and beside it, handle 21, one in ANSI31.
+fn hatch_of_two(pattern: &str) -> Read {
+    let known = hatch("ANSI31", "76\n1\n52\n30\n41\n25\n77\n0\n");
+    let entities = hatch("ANSI31", pattern) + &known.replace("5\n20\n", "5\n21\n");
+    Read::of(&drawing(4, "", &entities))
 }
 
 /// R1223og-UL-1: the red preview of Trim read every line of the layer again for each line
@@ -665,6 +1015,11 @@ fn perf_trim_preview_of_a_large_drawing() {
     )
     .unwrap();
     let took = begin.elapsed();
-    assert_eq!(trim.removed, [[500.0, 2000.0], [500.0, 2010.0]]);
+    let removed = trim.removed.iter().map(|at| at.map(rounded));
+    assert_eq!(
+        removed.collect::<Vec<_>>(),
+        [[500.0, 2000.0], [500.0, 2010.0]]
+    );
+    eprintln!("trim preview: {took:?}");
     assert!(took.as_millis() < 250, "{took:?}");
 }

@@ -72,7 +72,7 @@ pub fn plan_underlay_object_paste(
             .entry(name.clone())
             .or_insert_with(|| linetype.clone());
         if known != linetype {
-            return Err(UnderlayObjectError::InvalidLinetype(name.clone()));
+            return Err(UnderlayObjectError::LinetypeDefinedOtherwise(name.clone()));
         }
     }
     with_edits_on_layers(snapshot, underlay, edits, &layers)

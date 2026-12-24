@@ -1,9 +1,13 @@
 //! How a dimension writes the value it measures: the drawing's unit or detail scale, its
 //! decimals and its decimal sign. Read from the text the drawing shows, so a dimension
-//! drawn anew keeps the number and its form (R1223og-AN-5); one whose text tells no such
-//! form is not drawn anew at all.
+//! drawn anew keeps the number and its form (R1223og-AN-5), and where its own text does not
+//! tell (`3` may stand for `3,00` or `3,000`) from those of the drawing's other dimensions;
+//! one whose text tells no such form is not drawn anew at all.
 
-use super::dimension::DimensionStyle;
+use super::UnderlayLines;
+use super::dimension::{DimensionStyle, LinearDimension};
+use super::objects::ObjectDetail;
+use super::radial_dimension::RadialDimension;
 use crate::tolerance::APPROXIMATION;
 
 /// How a length in millimetres is written.
@@ -47,6 +51,9 @@ const FACTORS: [(f64, u8); 13] = [
     (10.0, 0),
 ];
 
+/// How many of [`FACTORS`], from the first, are units a drawing is dimensioned in.
+const UNITS: usize = 4;
+
 impl ValueFormat {
     pub(super) fn is_default(&self) -> bool {
         *self == Self::default()
@@ -56,9 +63,12 @@ impl ValueFormat {
         self.factor.is_finite() && self.factor > 0.0
     }
 
-    /// `value` with `decimals`, in this form.
+    /// `value` with `decimals`, in this form; one halfway between two is rounded up, as CAD
+    /// programs round it.
     fn write(&self, value: f64, decimals: u8) -> String {
-        let mut text = format!("{:.*}", usize::from(decimals), value);
+        let step = 10_f64.powi(i32::from(decimals));
+        let rounded = (value * step + 0.5 + APPROXIMATION).floor() / step;
+        let mut text = format!("{:.*}", usize::from(decimals), rounded);
         if self.trims_zeros && text.contains('.') {
             text.truncate(text.trim_end_matches('0').trim_end_matches('.').len());
         }
@@ -83,6 +93,179 @@ impl DimensionStyle {
     }
 }
 
+/// How the dimensions of a drawing that show one factor write their numbers.
+#[derive(Clone, Copy, Debug)]
+struct Form {
+    /// The index of it in [`FACTORS`].
+    factor: usize,
+    count: usize,
+    /// The most decimals shown.
+    most: u8,
+    /// The fewest shown of a value they write exactly; one rounded to fewer than the rest
+    /// is written otherwise, not without its zeros.
+    least: Option<u8>,
+    /// A number ends in a decimal zero: zeros are written.
+    keeps_zeros: bool,
+    /// A number was rounded to its decimals.
+    rounds: bool,
+    commas: usize,
+    points: usize,
+}
+
+/// One number a dimension shows, read as the value it measures.
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    factor: usize,
+    decimals: u8,
+    /// It is the value, not the value rounded.
+    exact: bool,
+    ends_in_zero: bool,
+    /// Its decimal sign is a point; `None` without decimals.
+    point: Option<bool>,
+}
+
+impl Seen {
+    /// `digits` read as `value` by the first of `factors` that writes it so.
+    fn of(value: f64, digits: &str, factors: &[(f64, u8)]) -> Option<Self> {
+        let (whole, part) = digits.split_once([',', '.']).unwrap_or((digits, ""));
+        let decimals = u8::try_from(part.len()).ok()?;
+        let shown = format!("{whole}.{part}0").parse::<f64>().ok()?;
+        let point = (!part.is_empty()).then(|| digits.contains('.'));
+        let factor = factors.iter().position(|&(factor, _)| {
+            let format = ValueFormat {
+                factor,
+                trims_zeros: false,
+                point: point.unwrap_or(false),
+            };
+            shown > 0.0 && format.write(value * factor, decimals) == digits
+        })?;
+        Some(Self {
+            factor,
+            decimals,
+            exact: (value * factors[factor].0 - shown).abs() <= APPROXIMATION * shown.max(1.0),
+            ends_in_zero: part.ends_with('0'),
+            point,
+        })
+    }
+}
+
+impl Form {
+    fn of(seen: &Seen) -> Self {
+        Self {
+            factor: seen.factor,
+            count: 1,
+            most: seen.decimals,
+            least: seen.exact.then_some(seen.decimals),
+            keeps_zeros: seen.ends_in_zero,
+            rounds: !seen.exact,
+            commas: usize::from(seen.point == Some(false)),
+            points: usize::from(seen.point == Some(true)),
+        }
+    }
+
+    fn add(&mut self, seen: &Seen) {
+        let other = Self::of(seen);
+        self.count += other.count;
+        self.most = self.most.max(other.most);
+        self.least = (self.least.iter().chain(&other.least)).min().copied();
+        self.keeps_zeros |= other.keeps_zeros;
+        self.rounds |= other.rounds;
+        self.commas += other.commas;
+        self.points += other.points;
+    }
+
+    /// `style` writing numbers in this form, as one that shows `seen` does.
+    fn style(&self, seen: &Seen, style: DimensionStyle) -> DimensionStyle {
+        let (factor, whole_mm) = FACTORS[self.factor];
+        let fewer = |decimals: u8| self.least.is_some_and(|least| least < decimals);
+        let (decimals, trims_zeros) = if self.keeps_zeros {
+            // One of fewer decimals beside them leaves its zeros out itself.
+            let short = seen.exact && seen.decimals < self.most;
+            (if short { self.most } else { seen.decimals }, short)
+        } else if self.rounds {
+            (self.most, fewer(self.most))
+        } else {
+            // Every number is exact and none ends in zero: zeros may be left out, and the
+            // next value is written to the millimetre.
+            let decimals = self.most.max(whole_mm);
+            (decimals, fewer(decimals))
+        };
+        DimensionStyle {
+            decimals,
+            value: ValueFormat {
+                factor,
+                trims_zeros,
+                point: seen.point.unwrap_or(self.points > self.commas),
+            },
+            ..style
+        }
+    }
+}
+
+/// How the dimensions of a drawing as read write their numbers, one [`Form`] for each
+/// factor they show.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Numbers(Vec<Form>);
+
+impl Numbers {
+    fn add(&mut self, seen: &Seen) {
+        match self.0.iter_mut().find(|form| form.factor == seen.factor) {
+            Some(form) => form.add(seen),
+            None => self.0.push(Form::of(seen)),
+        }
+    }
+
+    /// The form most of them have.
+    fn main(&self) -> Option<&Form> {
+        (self.0.iter()).max_by_key(|form| (form.count, std::cmp::Reverse(form.factor)))
+    }
+
+    /// The forms the linear, radius and diameter dimensions of `lines`, as read, show:
+    /// of those that show their value, or of those given it as a text when none does and
+    /// most given a number are given the value in one unit.
+    pub(super) fn of(lines: &UnderlayLines) -> Self {
+        let children = lines.children_index();
+        let (mut valued, mut typed) = (Self::default(), Self::default());
+        let mut typed_numbers = 0;
+        for (id, object) in (0_u32..).zip(&lines.objects.objects) {
+            if object.removed || !matches!(object.detail, ObjectDetail::Dimension { .. }) {
+                continue;
+            }
+            let shown = lines.dimension_texts(id, &children).0;
+            let detail = object.detail.with_plain_override();
+            let style = DimensionStyle::default();
+            let linear = LinearDimension::from_detail(&detail, style);
+            let radial = RadialDimension::from_detail(&detail, style);
+            let read = match (&linear, &radial) {
+                (Some(linear), _) => linear.read(1.0),
+                (None, Some(radial)) => radial.read(1.0),
+                (None, None) => continue,
+            };
+            let [shown] = &shown[..] else {
+                continue;
+            };
+            let Some(digits) = read.digits(shown) else {
+                continue;
+            };
+            if read.is_valued() {
+                if let Some(seen) = Seen::of(read.value, &digits, &FACTORS) {
+                    valued.add(&seen);
+                }
+            } else if digits.contains(|c: char| c.is_ascii_digit()) {
+                typed_numbers += 1;
+                if let Some(seen) = Seen::of(read.value, &digits, &FACTORS[..UNITS]) {
+                    typed.add(&seen);
+                }
+            }
+        }
+        if !valued.0.is_empty() {
+            return valued;
+        }
+        typed.0.retain(|form| 2 * form.count > typed_numbers);
+        typed
+    }
+}
+
 /// What a dimension of a drawing measures and the signs written around its value.
 pub(super) struct Read<'a> {
     /// The text it is given instead of its value, `<>` standing for the value.
@@ -95,57 +278,76 @@ pub(super) struct Read<'a> {
 }
 
 impl Read<'_> {
+    /// Whether it shows its value, not a text given instead.
+    pub(super) fn is_valued(&self) -> bool {
+        self.text_override.is_empty() || self.text_override.contains("<>")
+    }
+
     /// `style` writing the value as the texts `shown` do, all the drawing draws of the
-    /// dimension; `None` when they show what no style writes: another value, a tolerance,
-    /// a prefix, digits set apart. With no text shown there is no number to keep.
-    pub(super) fn style(&self, style: DimensionStyle, shown: &[String]) -> Option<DimensionStyle> {
+    /// dimension, and otherwise as the other dimensions of the drawing, `numbers`; `None`
+    /// when they show what no style writes: another value, a tolerance, a prefix, digits
+    /// set apart. With no text shown there is no number to keep.
+    pub(super) fn style(
+        &self,
+        style: DimensionStyle,
+        shown: &[String],
+        numbers: &Numbers,
+    ) -> Option<DimensionStyle> {
         let shown = match shown {
             [] => return Some(style),
             [shown] => shown.trim(),
             _ => return None,
         };
-        let valued = self.text_override.is_empty() || self.text_override.contains("<>");
-        if !valued {
-            // What it is given is shown; a value beside it would only show once it goes.
-            return same(self.text_override.trim(), shown)
-                .then(|| self.reading(style, shown).unwrap_or(style));
+        let digits = self.digits(shown);
+        if !self.is_valued() {
+            if !same(self.text_override.trim(), shown) {
+                return None;
+            }
+            // What it is given is shown, whatever number it is: its value, once shown, is
+            // written as the other dimensions of the drawing write theirs.
+            let Some(form) = numbers.main().filter(|_| !self.angle) else {
+                return Some(style);
+            };
+            let own = digits
+                .and_then(|digits| Seen::of(self.value, &digits, &FACTORS))
+                .filter(|seen| seen.factor == form.factor);
+            let seen = own.unwrap_or(Seen {
+                factor: form.factor,
+                decimals: form.most,
+                exact: false,
+                ends_in_zero: false,
+                point: None,
+            });
+            return Some(form.style(&seen, style));
         }
-        let (first, last) = self.text_override.split_once("<>").unwrap_or_default();
-        let number = plain(shown)
-            .strip_prefix(&plain(first.trim_start()))?
-            .strip_suffix(&plain(last.trim_end()))?
-            .to_owned();
-        self.reading(style, &number)
+        let digits = digits?;
+        let factors = if self.angle {
+            &FACTORS[..1]
+        } else {
+            &FACTORS[..]
+        };
+        let seen = Seen::of(self.value, &digits, factors)?;
+        let shared = (numbers.0.iter()).find(|form| !self.angle && form.factor == seen.factor);
+        // One written otherwise than the rest keeps its own form.
+        let own = Form::of(&seen);
+        [shared, Some(&own)].into_iter().flatten().find_map(|form| {
+            let read = form.style(&seen, style);
+            let value = self.value * read.value.factor;
+            (read.value.write(value, read.decimals) == digits && read.is_valid()).then_some(read)
+        })
     }
 
-    /// `style` writing the value as `number`, with the signs around it.
-    fn reading(&self, style: DimensionStyle, number: &str) -> Option<DimensionStyle> {
-        let number = plain(number);
-        let digits = number
-            .strip_prefix(&plain(self.before))?
-            .strip_suffix(&plain(self.after))?;
-        let (whole, part) = digits.split_once([',', '.']).unwrap_or((digits, ""));
-        let decimals = u8::try_from(part.len()).ok()?;
-        let shown = format!("{whole}.{part}0").parse::<f64>().ok()?;
-        let factors = if self.angle { &FACTORS[..1] } else { &FACTORS };
-        factors.iter().find_map(|&(factor, whole_mm)| {
-            let value = self.value * factor;
-            let exact = (value - shown).abs() <= APPROXIMATION * shown.max(1.0);
-            // A value a whole number of these decimals writes exactly may have had zeros
-            // left out: the next one is written to the millimetre.
-            let trims_zeros = exact && whole_mm > decimals && !part.ends_with('0');
-            let read = DimensionStyle {
-                decimals: if trims_zeros { whole_mm } else { decimals },
-                value: ValueFormat {
-                    factor,
-                    trims_zeros,
-                    point: digits.contains('.'),
-                },
-                ..style
-            };
-            let written = read.value.write(value, read.decimals);
-            (shown > 0.0 && written == digits && read.is_valid()).then_some(read)
-        })
+    /// The number in the text `shown`, without the signs and the given text around it.
+    fn digits(&self, shown: &str) -> Option<String> {
+        let (first, last) = self.text_override.split_once("<>").unwrap_or_default();
+        let [first, last, before, after] =
+            [first.trim_start(), last.trim_end(), self.before, self.after].map(plain);
+        plain(shown.trim())
+            .strip_prefix(&first)?
+            .strip_suffix(&last)?
+            .strip_prefix(&before)?
+            .strip_suffix(&after)
+            .map(str::to_owned)
     }
 }
 

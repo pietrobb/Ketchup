@@ -155,7 +155,10 @@ pub(super) fn carry_to_copies(
                 .retexted_objects
                 .insert(next.saturating_add(past), edit);
         }
-        next = next.saturating_add(sizes.get(id).copied().unwrap_or(1));
+        // A dimension drawn anew is one object, whatever its block placed.
+        let anew = from.redimensioned_objects.contains_key(id);
+        let size = sizes.get(id).copied().filter(|_| !anew);
+        next = next.saturating_add(size.unwrap_or(1));
     }
 }
 

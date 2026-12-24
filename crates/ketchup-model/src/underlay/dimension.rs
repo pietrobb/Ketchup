@@ -238,24 +238,25 @@ impl LinearDimension {
         let (first, second, line) = (point(13)?, point(14)?, point(10)?);
         let along = |from: [f64; 2], to: [f64; 2]| {
             let [x, y] = sub(to, from);
-            (x.hypot(y) > NEGLIGIBLE).then(|| y.atan2(x).to_degrees())
+            apart(from, to).then(|| y.atan2(x).to_degrees())
         };
         let across = |from: [f64; 2]| along(from, line).map(|angle| angle - 90.0);
         let angle_deg = if *dimension_type == 1 {
             along(first, second)?
         } else {
-            let [dx, dy] = sub(second, first);
+            let span = sub(second, first);
             let value = measurement.filter(|value| *value > 0.0);
             let off = |angle: f64| {
                 let (sin, cos) = angle.to_radians().sin_cos();
-                value.map_or(0.0, |value| ((dx * cos + dy * sin).abs() - value).abs())
+                value.map_or(0.0, |value| (dot(span, [cos, sin]).abs() - value).abs())
             };
             // The first of those that measure alike.
             [across(second), across(first), along(first, second)]
                 .into_iter()
                 .flatten()
                 .reduce(|best, next| {
-                    let nearer = off(best) - off(next) > APPROXIMATION * dx.hypot(dy).max(1.0);
+                    let nearer =
+                        off(best) - off(next) > APPROXIMATION * span[0].hypot(span[1]).max(1.0);
                     if nearer { next } else { best }
                 })?
         };
@@ -380,11 +381,26 @@ impl LinearDimension {
     /// The text it shows: its value as its style writes it, or its own text with `<>` standing for the value.
     #[must_use]
     pub fn text(&self) -> String {
-        let value = self.style.length_text(self.measurement());
+        let value = self.value_text();
         if self.text_override.is_empty() {
             value
         } else {
             self.text_override.replace("<>", &value)
+        }
+    }
+
+    fn value_text(&self) -> String {
+        self.style.length_text(self.measurement())
+    }
+
+    /// What it, read and drawn `scale` times larger than read, measured in its drawing.
+    pub(super) fn read(&self, scale: f64) -> super::dimension_value::Read<'_> {
+        super::dimension_value::Read {
+            text_override: &self.text_override,
+            before: "",
+            after: "",
+            value: self.measurement() / scale,
+            angle: false,
         }
     }
 
@@ -662,24 +678,33 @@ impl super::UnderlayLines {
             None => {
                 let (style, shown) = self.read_dimension_style(id);
                 let scale = edits.moved_scale(id);
-                let mut detail = object.detail.clone();
+                let mut detail = object.detail.with_plain_override();
                 if let ObjectDetail::Dimension { measurement, .. } = &mut detail {
                     // Kept as read, while its points are where it was moved.
                     *measurement = measurement.map(|value| value * scale);
                 }
                 let mut read = LinearDimension::from_detail(&detail, style)?;
-                let written = super::dimension_value::Read {
-                    text_override: &read.text_override,
-                    before: "",
-                    after: "",
-                    value: read.measurement() / scale,
-                    angle: false,
+                let numbers = self.dimension_numbers();
+                read.style = read.read(scale).style(read.style, &shown, numbers)?;
+                let ObjectDetail::Dimension { measurement, .. } = &detail else {
+                    return None;
                 };
-                read.style = written.style(read.style, &shown)?;
-                Some(read)
+                // A text given instead of the value does not show that the points were
+                // understood; what the drawing says it measures does.
+                let agrees = read.read(scale).is_valued()
+                    || (measurement.filter(|value| *value > 0.0))
+                        .is_none_or(|value| read.style.length_text(value) == read.value_text());
+                agrees.then_some(read)
             }
         }
     }
+}
+
+/// Whether two points lie apart by more than the rounding of their coordinates.
+pub(crate) fn apart(a: [f64; 2], b: [f64; 2]) -> bool {
+    let [x, y] = sub(a, b);
+    let size = (a.iter().chain(&b)).fold(1.0_f64, |size, value| size.max(value.abs()));
+    x.hypot(y) > NEGLIGIBLE * size
 }
 
 /// `angle_deg` turned half round when the text along it would read upside down.

@@ -13,10 +13,12 @@ use super::angular_dimension::AngularDimension;
 use super::dimension::{
     DimensionDrawing, DimensionMark, DimensionStyle, DimensionTextPlace, LinearDimension,
 };
+use super::dimension_value::Numbers;
 use super::elevation_mark::ElevationMark;
 use super::leader::Leader;
 use super::objects::{Affine, ObjectDetail, ObjectKind};
 use super::radial_dimension::{RadialDimension, RadialKind};
+use super::retext::TextFont;
 
 /// A dimension of the drawing as read with one of its grips moved: drawn anew as this,
 /// written back into its own entity.
@@ -255,7 +257,25 @@ impl UnderlayLines {
     /// ticks) with the other sizes in Peťo's proportions to that height; and every text it
     /// draws.
     pub(super) fn read_dimension_style(&self, id: u32) -> (DimensionStyle, Vec<String>) {
-        let children = self.children_index();
+        let (shown, text, fills) = self.dimension_texts(id, &self.children_index());
+        // Peťo's style is 2.5 mm text at 1 : 50; the drawing's text gives its scale.
+        let mut style = DimensionStyle::for_scale(text.map_or(50.0, |(height, _)| height / 2.5));
+        // A text its block sets in a font Kečup draws stays in it, drawn anew.
+        style.font = text.map_or_else(Default::default, |(_, font)| font);
+        if fills {
+            style.mark = DimensionMark::Arrow;
+        }
+        (style, shown)
+    }
+
+    /// Every text object `id`, a dimension as read, and what its block placed draw, the
+    /// height and font of the first, and whether they fill any area; `children` as
+    /// [`Self::children_index`] gives them.
+    pub(super) fn dimension_texts(
+        &self,
+        id: u32,
+        children: &[Vec<u32>],
+    ) -> (Vec<String>, Option<(f64, TextFont)>, bool) {
         let mut text = None;
         let mut shown = Vec::new();
         let mut fills = false;
@@ -279,13 +299,26 @@ impl UnderlayLines {
             }
             queue.extend(children.get(super::index(at)).into_iter().flatten());
         }
-        // Peťo's style is 2.5 mm text at 1 : 50; the drawing's text gives its scale.
-        let mut style = DimensionStyle::for_scale(text.map_or(50.0, |(height, _)| height / 2.5));
-        // A text its block sets in a font Kečup draws stays in it, drawn anew.
-        style.font = text.map_or_else(Default::default, |(_, font)| font);
-        if fills {
-            style.mark = DimensionMark::Arrow;
+        (shown, text, fills)
+    }
+
+    /// How the dimensions of the drawing as read write their numbers.
+    pub(super) fn dimension_numbers(&self) -> &Numbers {
+        self.dimension_numbers.get_or_init(|| Numbers::of(self))
+    }
+}
+
+impl ObjectDetail {
+    /// The same with the text a dimension is given as the drawing shows it, without its
+    /// codes (`%%c`, `\\A1;`); `<>` alone is no text given.
+    pub(super) fn with_plain_override(&self) -> Self {
+        let mut plain = self.clone();
+        if let Self::Dimension { text_override, .. } = &mut plain {
+            *text_override = crate::import::dxf::shown_text(text_override);
+            if text_override == "<>" {
+                text_override.clear();
+            }
         }
-        (style, shown)
+        plain
     }
 }

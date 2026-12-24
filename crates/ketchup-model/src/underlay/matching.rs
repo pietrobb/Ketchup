@@ -113,13 +113,17 @@ pub fn plan_underlay_match(
         }
         if let Some(from) = &source_dimension
             && let Some(dimension) = lines.linear_dimension(before, target)
-            && dimension.style != from.style
         {
+            // How it looks, not the number it shows: a detail's scale stays the detail's.
             let matched = super::dimension::LinearDimension {
-                style: from.style,
-                ..dimension
+                style: super::dimension::DimensionStyle {
+                    decimals: dimension.style.decimals,
+                    value: dimension.style.value,
+                    ..from.style
+                },
+                ..dimension.clone()
             };
-            if matched.is_valid() {
+            if matched != dimension && matched.is_valid() {
                 super::dimension::redimension(&mut edits, object.added_by, target, matched)?;
             }
         }

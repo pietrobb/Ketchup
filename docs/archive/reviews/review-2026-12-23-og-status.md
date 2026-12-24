@@ -1,7 +1,7 @@
 # Review 2026-12-23 (og): stav opráv
 
 Review (`docs/archive/reviews/review-2026-12-23-og.md`) bol robený na `7cdbf6d6` (0.6.7).
-Opravené sú kroky 1 až 6 z jeho §8. Opravy sú na vetve spolu s review a na `main` ešte nie sú.
+Opravené sú kroky 1 až 7 z jeho §8. Opravy sú na vetve spolu s review a na `main` ešte nie sú.
 Každá má test; čo sa bez opravy pred ňou nevidelo zlyhať, je v riadku napísané.
 
 Stavy: **opravené**, **čiastočne** (v riadku je, čo ostáva), **otvorené** (nezačaté).
@@ -72,6 +72,20 @@ Pri tom sa opravilo aj toto:
 | R1223og-SN-5 | opravené | O tom, či je kóta v modeli alebo vo výkrese, rozhoduje, na čo sa klikne prvý bod. Čiara výkresu skrytá za dielom sa neráta, okrem pohľadu zhora. Po kóte dielu nástroj neostane kresliť do výkresu a stojatý výkres kótovaniu dielov nebráni. Pri viacerých výkresoch sa kótuje do toho, na ktorého čiaru sa klikne. |
 | R1223og-SN-9 | opravené | Kóta v modeli ukazuje značku na bode, ktorý vezme. |
 
+## Krok 7
+
+| ID | Stav | Oprava |
+|---|---|---|
+| R1223og-AN-1 | opravené | Šrafa sa upravuje v mierke, uhle a čiarach, ktoré jej dal súbor. Vzor známeho mena s inými čiarami je vzor výkresu a na karte sa tak aj ukáže. Vzor, ktorý sa nezachoval, sa neprekresľuje, neplní sa plnou farbou. |
+| R1223og-AN-2 | opravené | Smer kóty je z jej skupiny 50, nech bod 10 leží na kótovacej čiare kdekoľvek. Zo smerov, ktoré body pripúšťajú, sa berie ten, ktorého dĺžka sedí s nameranou hodnotou. |
+| R1223og-AN-3, AN-4 | opravené | Čiary šrafy sa neponúkajú ako body ani na výber. Klik na obrys vyberie obrys, klik do vnútra vyberie šrafu podľa jej plochy. |
+| R1223og-AN-5 | opravené | Jednotka, počet desatinných miest, koncové nuly a čiarka sa berú z textu, ktorý výkres ukazuje, a z nameranej hodnoty, nie z `DIMLFAC` a `DIMDEC`: platí to aj pre programy, ktoré ich nepíšu. Kóta, ktorej text by Kečup napísal inak (tolerancie, palce, zaokrúhlenie, medzery v tisícoch), sa neprekresľuje a nemá úchopy. Formát 136. |
+| R1223og-UL-1 | opravené | Náhľad Trim pozerá len na čiary, ktorých obrys sa čiary dotýka, a každú číta raz. |
+| R1223og-UL-2 | opravené | Kópia si drží výkres, ako bol pri kopírovaní. Prilepí sa to, čo sa skopírovalo, aj keď sa originál medzitým zmenil alebo zmazal. |
+| R1223og-UL-3 | opravené | Objekt, ktorý nič nekreslí, sa pri kopírovaní preskočí. Kopírujú sa aj výplne šípok. |
+| R1223og-UL-4 | opravené | Časti orezanej hrany sú ďalej hranami. Po Undo sa hranou nestane iná čiara, ktorá dostala to isté číslo. |
+| R1223og-UL-5 | opravené | Časti ručne kreslenej čiary majú farbu a hrúbku podľa vrstvy; vlastný štýl si nechajú. |
+
 ## Nové, nájdené pri opravách
 
 | ID | Stav | Nález |
@@ -84,4 +98,4 @@ Pri tom sa opravilo aj toto:
 | R1223og-MV-16 (P3) | otvorené | V dokumente s programom ostane zrkadlená kópia dielu zo skupiny a diel vytiahnutý z tvaru v otvorenej skupine mimo tej skupiny. Stoja na správnom mieste. |
 | R1223og-PP-19 (P3) | otvorené | Tvar nakreslený cez dva diely sa zareže len do jedného z nich, do toho, na ktorom ho leží viac. |
 
-Ostatné nálezy z review (kroky 7 až 10) sú **otvorené**.
+Ostatné nálezy z review (kroky 8 až 10) sú **otvorené**.

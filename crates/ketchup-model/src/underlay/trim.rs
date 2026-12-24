@@ -315,10 +315,13 @@ pub struct Trim {
 /// bulges by half its chord at most.
 fn extent(index: &ObjectIndex<'_>, id: u32) -> Option<[Point; 2]> {
     let [low, high] = index.bounds(id)?;
+    let size = norm(sub(high, low));
+    // A crossing may lie past an end by as much of the length ([`Piece::intersections`]).
+    let past = EPS * size.max(1.);
     let bulge = if index.object(id)?.kind.name() == "LINE" {
-        EPS
+        past
     } else {
-        EPS + norm(sub(high, low)) / 2.
+        past + size / 2.
     };
     Some([low.map(|v| v - bulge), high.map(|v| v + bulge)])
 }
@@ -536,7 +539,7 @@ pub fn plan_trim(
             .entry(name.clone())
             .or_insert_with(|| def.clone());
         if existing.pattern != def.pattern {
-            return Err(Error::InvalidLinetype(name.clone()));
+            return Err(Error::LinetypeDefinedOtherwise(name.clone()));
         }
         Some(read.clone())
     } else {

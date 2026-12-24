@@ -145,6 +145,7 @@ use polyline::{PolylineVertex, build_polyline_profile, parse_lwpolyline, parse_p
 pub use rewrite::*;
 use style::EntityStyle;
 use text::OrderedText;
+pub(crate) use text::shown_text;
 pub use underlay::{DxfUnderlay, read_dxf_underlay, read_dxf_underlay_from};
 
 #[derive(Clone, Debug, PartialEq)]

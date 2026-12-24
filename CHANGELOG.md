@@ -27,6 +27,11 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - In a document with a drawing, **Dimension** measures a part when its first point is on a part, and the drawing otherwise. It used to measure the part flat on the drawing, 344 instead of 300. It also marks the corner it takes.
 - Holding Shift in **Move** keeps the move on one axis also when the pointer snaps to a point.
 - The **Rectangle** hint shows a size the value box takes, `3000;2000`.
+- A hatch of a DXF or DWG keeps the scale, angle and lines it was read with when its boundary is moved or the Hatch card is applied. ANSI31 and ANSI37 used to come back at scale 1 and angle 0, and a pattern without lines of its own became solid.
+- A dimension of a DXF or DWG moved by a grip keeps the unit and decimals it was drawn with, `315,5` stays in centimetres, and one from another program keeps its direction. A dimension with a text Ketchup would write differently (tolerances, feet, a rounded or a stale value) is shown as it is and is not offered for editing. A document with a dimension kept in such a unit is refused by Ketchup 0.6.7 and older as newer; other documents open there as before.
+- The lines of a hatch no longer catch the pointer: a dimension, a line or Measure takes the wall beside it, and a click on the outline picks the outline. A click inside the hatch still picks the hatch.
+- What was copied from a drawing pastes as it was copied, with its colour, hatch and blocks, also after the drawing was changed or the original deleted. Ctrl+C no longer refuses a selection for a dimension of a DXF in it.
+- **Trim** shows its preview at once in a drawing of tens of thousands of lines. A cutting edge that was itself trimmed keeps cutting, and what is left of a line drawn in Ketchup keeps the colour and weight of its layer.
 - The web Ketchup Viewer distribution ZIP contains the static site, a sample kitchen, and instructions for hosting, sharing links, and embedding a model. It is not among the desktop downloads for 0.6.5.
 
 ## 0.6.7 — 2026-12-20

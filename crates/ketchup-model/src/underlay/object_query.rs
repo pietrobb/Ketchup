@@ -254,9 +254,10 @@ impl<'a> ObjectIndex<'a> {
     }
 
     /// The object drawn last of those that draw a text `text_holds` says holds `point_mm`
-    /// on a layer `shown` keeps, or else of those that paint a fill or lay a hatch pattern
-    /// there: a click on a label inside a hatched room picks the label. No snap leads to
-    /// them ([`super::snap`]).
+    /// on a layer `shown` keeps, or else the smallest of those that paint a fill or lay a
+    /// hatch pattern there, for a column hatched under the pattern of the floor shows
+    /// through it: a click on a label inside a hatched room picks the label. No snap leads
+    /// to them ([`super::snap`]).
     #[must_use]
     pub fn object_with_area_at(
         &self,
@@ -266,35 +267,47 @@ impl<'a> ObjectIndex<'a> {
     ) -> Option<u32> {
         let objects = &self.lines.objects().objects;
         let layers = self.lines.layers();
-        let hit = |holds: &dyn Fn(&UnderlayObject, &super::LayerLines, &ObjectPart) -> bool| {
-            objects
-                .iter()
-                .rposition(|object| {
-                    !object.removed
-                        && object.parts.iter().any(|part| {
-                            let layer = as_index(part.layer);
-                            shown(layer)
-                                && (layers.get(layer))
-                                    .is_some_and(|lines| holds(object, lines, part))
-                        })
-                })
-                .and_then(|index| u32::try_from(index).ok())
-        };
         let range = |range: &std::ops::Range<u32>| as_index(range.start)..as_index(range.end);
-        hit(&|_, layer, part| {
-            layer
-                .texts()
-                .get(range(&part.texts))
-                .is_some_and(|texts| texts.iter().any(|text| text_holds(text, point_mm)))
-        })
-        .or_else(|| {
-            hit(&|object, layer, part| {
-                layer
-                    .fills()
-                    .get(range(&part.fills))
-                    .is_some_and(|fills| fills.iter().any(|fill| fill.contains(point_mm)))
-                    || pattern_covers(object, point_mm)
-            })
+        let label = objects.iter().rposition(|object| {
+            !object.removed
+                && object.parts.iter().any(|part| {
+                    let layer = as_index(part.layer);
+                    shown(layer)
+                        && (layers.get(layer))
+                            .and_then(|lines| lines.texts().get(range(&part.texts)))
+                            .is_some_and(|texts| {
+                                texts.iter().any(|text| text_holds(text, point_mm))
+                            })
+                })
+        });
+        let label = label.and_then(|index| u32::try_from(index).ok());
+        label.or_else(|| {
+            let mut best = None::<(f64, u32)>;
+            let mut painted = false;
+            for (index, object) in objects.iter().enumerate().rev() {
+                let mut parts = (object.parts.iter())
+                    .filter(|part| !object.removed && shown(as_index(part.layer)));
+                let paints = (parts.clone()).any(|part| {
+                    (layers.get(as_index(part.layer)))
+                        .and_then(|layer| layer.fills().get(range(&part.fills)))
+                        .is_some_and(|fills| fills.iter().any(|fill| fill.contains(point_mm)))
+                });
+                // Nothing painted shows under what is painted over it.
+                let holds = if paints {
+                    !std::mem::replace(&mut painted, true)
+                } else {
+                    parts.next().is_some() && pattern_covers(object, point_mm)
+                };
+                let id = u32::try_from(index).ok().filter(|_| holds);
+                let Some((id, [low, high])) = id.and_then(|id| Some((id, self.bounds(id)?))) else {
+                    continue;
+                };
+                let area = (high[0] - low[0]) * (high[1] - low[1]);
+                if best.is_none_or(|(smallest, _)| area < smallest) {
+                    best = Some((area, id));
+                }
+            }
+            best.map(|(_, id)| id)
         })
     }
 

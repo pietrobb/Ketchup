@@ -6,7 +6,7 @@
 
 use super::style::UNCLAIMED;
 use super::*;
-use crate::tolerance::NEGLIGIBLE;
+use crate::underlay::dimension::apart;
 use crate::underlay::objects::{Affine, ObjectDetail, ObjectKind};
 use ketchup_geometry::linalg::{dot2, sub2};
 
@@ -361,10 +361,9 @@ fn lay_across(points_mm: &mut [(u8, [f64; 2])], angle_deg: f64) {
         let t = dot2(sub2(point, line), [cos, sin]);
         [line[0] + t * cos, line[1] + t * sin]
     };
-    let across = [second, first].into_iter().find(|point| {
-        let [x, y] = sub2(foot(*point), *point);
-        x.hypot(y) > NEGLIGIBLE
-    });
+    let across = [second, first]
+        .into_iter()
+        .find(|point| apart(foot(*point), *point));
     if let Some(from) = across
         && let Some((_, line)) = points_mm.iter_mut().find(|(code, _)| *code == 10)
     {
@@ -398,8 +397,9 @@ fn dimension_detail(record: &[DxfPair<'_>], units: ImportUnitDecision) -> Object
             Some((code, [x * scale, y * scale]))
         })
         .collect::<Vec<_>>();
-    if let (0, Some(angle_deg)) = (dimension_type, number(50)) {
-        lay_across(&mut points_mm, angle_deg);
+    if dimension_type == 0 {
+        // One that does not say runs along X.
+        lay_across(&mut points_mm, number(50).unwrap_or(0.0));
     }
     ObjectDetail::Dimension {
         dimension_type,

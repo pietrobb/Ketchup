@@ -456,7 +456,8 @@ impl UnderlayLines {
             Some(_) => None,
             None => {
                 let (style, shown) = self.read_dimension_style(id);
-                let mut read = AngularDimension::from_detail(&object.detail, style)?;
+                let mut read =
+                    AngularDimension::from_detail(&object.detail.with_plain_override(), style)?;
                 let written = super::dimension_value::Read {
                     text_override: &read.text_override,
                     before: "",
@@ -464,7 +465,7 @@ impl UnderlayLines {
                     value: read.measurement(),
                     angle: true,
                 };
-                read.style = written.style(read.style, &shown)?;
+                read.style = written.style(read.style, &shown, self.dimension_numbers())?;
                 Some(read)
             }
         }

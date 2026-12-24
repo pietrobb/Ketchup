@@ -147,6 +147,17 @@ impl RadialDimension {
             && self.style.is_valid()
     }
 
+    /// What it, read and drawn `scale` times larger than read, measured in its drawing.
+    pub(super) fn read(&self, scale: f64) -> super::dimension_value::Read<'_> {
+        super::dimension_value::Read {
+            text_override: &self.text_override,
+            before: self.kind.sign(),
+            after: "",
+            value: self.measurement() / scale,
+            angle: false,
+        }
+    }
+
     /// The text it shows: `R` or `Ø` and its value with its style's decimals and a decimal
     /// comma, or its own text with `<>` standing for that.
     #[must_use]
@@ -424,15 +435,11 @@ impl UnderlayLines {
             Some(_) => None,
             None => {
                 let (style, shown) = self.read_dimension_style(id);
-                let mut read = RadialDimension::from_detail(&object.detail, style)?;
-                let written = super::dimension_value::Read {
-                    text_override: &read.text_override,
-                    before: read.kind.sign(),
-                    after: "",
-                    value: read.measurement() / edits.moved_scale(id),
-                    angle: false,
-                };
-                read.style = written.style(read.style, &shown)?;
+                let mut read =
+                    RadialDimension::from_detail(&object.detail.with_plain_override(), style)?;
+                let numbers = self.dimension_numbers();
+                read.style =
+                    (read.read(edits.moved_scale(id))).style(read.style, &shown, numbers)?;
                 Some(read)
             }
         }

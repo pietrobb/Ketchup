@@ -153,6 +153,8 @@ pub struct UnderlayLines {
     pub(crate) read_arcs: std::collections::BTreeMap<u32, [f64; 5]>,
     pub(crate) read_circles: std::collections::BTreeMap<u32, [f64; 3]>,
     pub(crate) read_bulges: std::collections::BTreeMap<u32, Vec<BulgeArc>>,
+    /// How its dimensions as read write their numbers, worked out once.
+    dimension_numbers: std::sync::OnceLock<dimension_value::Numbers>,
 }
 
 /// The exact group-42 arc and the inclusive indices of its vertices in the display run.
@@ -1169,7 +1171,7 @@ impl UnderlayLines {
         if crossings > limits::DRAWING_ENTITIES {
             return Err(UnderlayLinesError::FillTooLarge(crossings));
         }
-        Ok(Self {
+        let lines = Self {
             layers,
             styles,
             objects,
@@ -1178,7 +1180,11 @@ impl UnderlayLines {
             read_circles,
             read_bulges,
             pattern_unit_mm,
-        })
+            dimension_numbers: Default::default(),
+        };
+        // Once here, for every copy of them an edit draws.
+        lines.dimension_numbers();
+        Ok(lines)
     }
 }
 
@@ -1505,6 +1511,7 @@ impl UnderlayLinesBuilder {
                 read_circles: Default::default(),
                 read_bulges: Default::default(),
                 pattern_unit_mm: None,
+                dimension_numbers: Default::default(),
             },
         )
     }

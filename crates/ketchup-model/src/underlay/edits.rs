@@ -264,6 +264,8 @@ impl UnderlayLines {
         if edits.draws_as_read() {
             return self;
         }
+        // Of the dimensions as read, not as edited.
+        self.dimension_numbers();
         let children = self.children_index();
         // A stretched line is drawn as a moved one: its widths are not drawn.
         let moved = edits
@@ -632,6 +634,9 @@ pub enum UnderlayObjectError {
     NoLineToWeigh,
     /// A linetype a drawing cannot name or hold, or one named without its definition.
     InvalidLinetype(String),
+    /// The drawing now draws the linetype of that name in another pattern than what is
+    /// added to it does.
+    LinetypeDefinedOtherwise(String),
     /// A linetype scale not finite and above zero.
     InvalidLinetypeScale,
     /// No object named is a line, arc, circle or polyline, which alone take a linetype.
@@ -721,6 +726,10 @@ impl std::fmt::Display for UnderlayObjectError {
                 formatter,
                 "linetype {name:?} needs a name without <>/\\\":;?*|,=` and 1 to {} dashes, gaps and dots, not all of them dots",
                 super::linetypes::MAX_PATTERN
+            ),
+            Self::LinetypeDefinedOtherwise(name) => write!(
+                formatter,
+                "linetype {name:?} is now defined with another pattern in this drawing; give the lines drawn in it another linetype first"
             ),
             Self::InvalidLinetypeScale => {
                 formatter.write_str("a linetype scale must be a number above zero")

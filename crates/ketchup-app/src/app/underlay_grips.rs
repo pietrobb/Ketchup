@@ -272,7 +272,7 @@ impl KetchupApp {
         }
         if is_hatch(found) {
             // A pattern of the drawing Kečup cannot draw anew would be lost by a moved
-            // corner: no grips until its .PAT file is loaded.
+            // corner: no grips until the Hatch card gives it one.
             let (_, _, hatch, read_name) = self.picked_underlay_hatch()?;
             return (read_name.is_none() || hatch.pattern.is_some())
                 .then(|| (id, object, hatch_grips(&hatch)));
