@@ -249,7 +249,8 @@ fn group_datum_rectangle_creates_a_separate_part_in_parent_space() {
         shell.click_menu_command("menu-view", AppCommand::ZoomFit);
         let centre = shell.top_face_centre(1);
         shell.double_click_at(centre);
-        assert_eq!(shell.app().edit_context_depth(), 1);
+        shell.double_click_at(centre);
+        assert_eq!(shell.app().edit_context_depth(), 2);
         let before = shell.app().document_snapshot();
         let expected = draw(&mut shell, plane);
         let (definition, local) = local_corners(&shell);
@@ -392,10 +393,11 @@ fn nested_shared_definition_rectangle_uses_active_context_and_world_to_local_fra
         shell.click_menu_command("menu-file", AppCommand::Open);
         shell.click_menu_command("menu-view", AppCommand::ZoomFit);
         let centre = shell.top_face_centre(1);
-        shell.double_click_at(centre);
-        assert_eq!(shell.app().edit_context_depth(), 1);
-        shell.double_click_at(centre);
-        assert_eq!(shell.app().edit_context_depth(), 2);
+        // The outer group, the inner one and the part itself.
+        for depth in 1..=3 {
+            shell.double_click_at(centre);
+            assert_eq!(shell.app().edit_context_depth(), depth);
+        }
         let expected = draw(&mut shell, plane);
         let (definition, local) = local_corners(&shell);
         assert_eq!(

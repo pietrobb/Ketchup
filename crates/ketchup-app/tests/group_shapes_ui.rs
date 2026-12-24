@@ -273,7 +273,8 @@ fn a_shape_drawn_in_an_opened_group_belongs_to_it_and_can_be_pushed_and_pulled()
                 .viewport_position(placed(world, 70.0, 45.0, 20.0))
                 .unwrap();
             shell.double_click_at(open);
-            assert_eq!(shell.app().edit_context_depth(), 1, "{what}");
+            shell.double_click_at(open);
+            assert_eq!(shell.app().edit_context_depth(), 2, "{what}");
             let middle = placed(world, 40.0, 25.0, 20.0);
             draw(&mut shell, tool, middle);
             let (area, outline, id) = drawn_outline(&shell);
@@ -354,11 +355,12 @@ fn a_shape_on_a_part_inside_a_component_is_cut_into_that_part() {
 #[test]
 fn a_shape_outside_the_opened_component_is_named_as_the_reason() {
     let (_directory, mut shell, _) = grouped(Transform::identity(), Transform::identity());
-    let top = shell.top_face_centre(1);
-    shell.double_click_at(top);
-    let top = shell.top_face_centre(1);
-    shell.double_click_at(top);
-    assert_eq!(shell.app().edit_context_depth(), 2);
+    // The outer group, the inner one and the part itself.
+    for depth in 1..=3 {
+        let top = shell.top_face_centre(1);
+        shell.double_click_at(top);
+        assert_eq!(shell.app().edit_context_depth(), depth);
+    }
     draw(&mut shell, Key::C, v(50.0, 90.0, 0.0));
     shell.press_key(Key::P);
     typed(&mut shell, "5");
@@ -368,15 +370,18 @@ fn a_shape_outside_the_opened_component_is_named_as_the_reason() {
     );
 }
 
-fn open_group(shell: &mut Shell, at: Vec3) {
-    let position = shell.app().viewport_position(at).unwrap();
-    shell.double_click_at(position);
-    assert_eq!(shell.app().edit_context_depth(), 1);
+/// Opens as many `levels` of groups as the part at `at` lies in, one by a double-click.
+fn open_groups(shell: &mut Shell, at: Vec3, levels: usize) {
+    for depth in 1..=levels {
+        let position = shell.app().viewport_position(at).unwrap();
+        shell.double_click_at(position);
+        assert_eq!(shell.app().edit_context_depth(), depth);
+    }
 }
 
-/// Esc ends the tool and drops the selection before it leaves the group.
-fn leave_group(shell: &mut Shell) {
-    for _ in 0..3 {
+/// Esc ends the tool and drops the selection before it leaves the groups.
+fn leave_groups(shell: &mut Shell) {
+    for _ in 0..4 {
         if shell.app().edit_context_depth() > 0 {
             shell.press_key(Key::Escape);
         }
@@ -389,11 +394,11 @@ fn leave_group(shell: &mut Shell) {
 fn a_shape_drawn_in_a_group_is_pushed_after_the_group_is_left() {
     for (case, inner, outer) in placements() {
         let (_directory, mut shell, world) = grouped(inner, outer);
-        open_group(&mut shell, placed(world, 70.0, 45.0, 20.0));
+        open_groups(&mut shell, placed(world, 70.0, 45.0, 20.0), 2);
         let middle = placed(world, 40.0, 25.0, 20.0);
         draw(&mut shell, Key::C, middle);
         let (area, outline, _) = drawn_outline(&shell);
-        leave_group(&mut shell);
+        leave_groups(&mut shell);
         shell.press_key(Key::P);
         click(&mut shell, middle);
         typed(&mut shell, "-5");
@@ -425,7 +430,7 @@ fn a_shape_beside_a_part_of_a_turned_group_is_cut_into_the_part_it_lies_on() {
 fn a_shape_drawn_in_an_opened_group_does_not_cut_a_part_outside_it() {
     let far = [([0.0, 0.0], None), ([150.0, 0.0], INNER)];
     let (_directory, mut shell, world) = boards(Transform::identity(), Transform::identity(), &far);
-    open_group(&mut shell, placed(world, 220.0, 45.0, 20.0));
+    open_groups(&mut shell, placed(world, 220.0, 45.0, 20.0), 2);
     draw(&mut shell, Key::R, v(40.0, 25.0, 20.0));
     let revision = shell.app().document_snapshot().revision_id();
     shell.press_key(Key::P);
@@ -440,7 +445,7 @@ fn a_shape_drawn_in_an_opened_group_does_not_cut_a_part_outside_it() {
     );
     // Left with Esc, as the message says, the shape is pushed into that part.
     let (area, outline, _) = drawn_outline(&shell);
-    leave_group(&mut shell);
+    leave_groups(&mut shell);
     shell.press_key(Key::P);
     click(&mut shell, v(40.0, 25.0, 20.0));
     typed(&mut shell, "-5");
@@ -453,7 +458,7 @@ fn a_shape_on_a_part_of_a_subgroup_of_the_opened_group_is_cut_into_it() {
     let nested = [([0.0, 0.0], Some(GroupId(1))), ([0.0, 0.0], INNER)];
     let (_directory, mut shell, world) =
         boards(moved(150.0, 0.0, 0.0), Transform::identity(), &nested);
-    open_group(&mut shell, v(70.0, 45.0, 20.0));
+    open_groups(&mut shell, v(70.0, 45.0, 20.0), 1);
     draw(&mut shell, Key::R, placed(world, 40.0, 25.0, 20.0));
     let (area, outline, id) = drawn_outline(&shell);
     let parent = shell.app().document_snapshot();
@@ -553,7 +558,7 @@ fn a_value_typed_after_a_pocket_sets_its_depth_again() {
     for opened in [false, true] {
         let (_directory, mut shell, world) = grouped(turn(30.0), Transform::identity());
         if opened {
-            open_group(&mut shell, placed(world, 70.0, 45.0, 20.0));
+            open_groups(&mut shell, placed(world, 70.0, 45.0, 20.0), 2);
         }
         draw(&mut shell, Key::C, placed(world, 40.0, 25.0, 20.0));
         let (area, _, _) = drawn_outline(&shell);
@@ -589,7 +594,7 @@ fn hide(shell: &mut Shell) {
 #[test]
 fn a_hidden_part_is_not_cut_and_not_pushed() {
     let (_directory, mut shell, world) = grouped(turn(30.0), Transform::identity());
-    open_group(&mut shell, placed(world, 70.0, 45.0, 20.0));
+    open_groups(&mut shell, placed(world, 70.0, 45.0, 20.0), 2);
     let middle = placed(world, 40.0, 25.0, 20.0);
     draw(&mut shell, Key::C, middle);
     let (area, _, _) = drawn_outline(&shell);
@@ -633,7 +638,7 @@ fn a_program_part_outside_the_opened_group_or_hidden_is_not_cut() {
     let on_a = v(40.0, 25.0, 20.0);
 
     let mut shell = program_document(PROGRAM, 2);
-    open_group(&mut shell, v(200.0, 45.0, 20.0));
+    open_groups(&mut shell, v(200.0, 45.0, 20.0), 1);
     draw(&mut shell, Key::R, on_a);
     shell.press_key(Key::P);
     typed(&mut shell, "-5");
@@ -643,7 +648,7 @@ fn a_program_part_outside_the_opened_group_or_hidden_is_not_cut() {
     );
     assert_eq!(shell.app().action_digest(), refused);
     assert_eq!(assert_solids(&shell, &[], "refused"), 2);
-    leave_group(&mut shell);
+    leave_groups(&mut shell);
     shell.press_key(Key::P);
     click(&mut shell, on_a);
     typed(&mut shell, "-5");

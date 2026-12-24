@@ -10,7 +10,6 @@ use crate::harness::{Shell, ctrl, ctrl_shift};
 use eframe::egui::{Key, Modifiers, Pos2};
 use ketchup_app::AppCommand;
 use ketchup_interaction::Vec3;
-use std::collections::BTreeMap;
 
 fn exact_worker_path() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_BIN_EXE_ketchup-performance-exact-worker"))
@@ -194,37 +193,31 @@ fn a_group_is_built_opened_and_taken_apart_by_shortcuts() {
     shortcut_applied(&mut shell, Key::G, ctrl(), &mut history);
     shell.press_key(Key::Escape);
 
-    // Once the exact faces are shown (one body, both parts share it) a click
-    // picks the part it lands on.
+    // A click picks the group, whether the exact faces are shown (one body, both parts
+    // share it) or not.
     assert!(shell.wait_until(|shell| {
         shell.step();
         shell.app().exact_render_body_count() == 1
     }));
     shell.click_at(shell.top_face_centre(1));
-    assert_eq!(shell.app().selected_occurrence_count(), 1);
+    assert_eq!(shell.app().selected_occurrence_count(), 2);
 
-    // Inside the opened group a click picks one part; changing what the group
-    // holds is refused by name until the group is left again.
+    // Inside the opened group a click picks one part, and what is copied and deleted
+    // there is in the group.
     shell.double_click_at(shell.top_face_centre(2));
     assert_eq!(shell.app().edit_context_depth(), 1);
     shell.click_at(shell.top_face_centre(2));
     assert_eq!(shell.app().selected_occurrence_count(), 1);
-    shortcut_refused(
-        &mut shell,
-        Key::Delete,
-        Modifiers::NONE,
-        "command-unavailable-open-group",
-    );
-    shortcut_refused(&mut shell, Key::D, ctrl(), "command-unavailable-open-group");
-    shell.press_key(Key::Escape);
+    shortcut_applied(&mut shell, Key::D, ctrl(), &mut history);
+    let snapshot = shell.app().document_snapshot();
+    assert_eq!(snapshot.occurrences().count(), 3);
+    assert!(snapshot.occurrences().all(|part| part.parent().is_some()));
+    shortcut_applied(&mut shell, Key::Delete, Modifiers::NONE, &mut history);
+    assert_eq!(shell.app().occurrence_count(), 2);
+    assert_eq!(shell.app().edit_context_depth(), 1);
     shell.press_key(Key::Escape);
     assert_eq!(shell.app().edit_context_depth(), 0);
-    // A viewport click picks a part, so the group itself is picked in the
-    // outliner, then taken apart by its shortcut.
-    shell.click_row(&shell.catalog().format(
-        "outliner-group",
-        &BTreeMap::from([("name", "Group 1".to_owned()), ("count", "2".to_owned())]),
-    ));
+    shell.click_at(shell.top_face_centre(1));
     shortcut_applied(&mut shell, Key::G, ctrl_shift(), &mut history);
     assert_eq!(shell.app().group_count(), 0);
     assert_eq!(shell.app().selected_occurrence_count(), 2);

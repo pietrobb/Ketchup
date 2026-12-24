@@ -34,6 +34,7 @@ mod manual_bottle_documentation;
 mod manual_workflow_ui;
 mod move_one_axis_ui;
 mod nested_transform_ui;
+mod object_selection_ui;
 mod occurrence_color_ui;
 mod performance_ai_house;
 mod production_performance;

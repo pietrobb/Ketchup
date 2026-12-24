@@ -101,15 +101,22 @@ pub(crate) fn mirror_x() -> Transform {
     Transform::from_matrix(matrix).unwrap()
 }
 
+fn top_of(shell: &Shell, id: OccurrenceId) -> Pos2 {
+    let (origin, size) = shell.app().occurrence_box_geometry(id.0).unwrap();
+    let middle = origin + size * 0.5;
+    at(shell, middle.x, middle.y, origin.z + size.z)
+}
+
+/// Clicks the boards `ids` one after the other, inside the inner group.
 fn select(shell: &mut Shell, ids: &[OccurrenceId]) {
+    while shell.app().edit_context_depth() < 2 {
+        let depth = shell.app().edit_context_depth();
+        let top = top_of(shell, ids[0]);
+        shell.double_click_at(top);
+        assert_eq!(shell.app().edit_context_depth(), depth + 1);
+    }
     for (index, id) in ids.iter().enumerate() {
-        let (origin, size) = shell.app().occurrence_box_geometry(id.0).unwrap();
-        let top = at(
-            shell,
-            origin.x + size.x / 2.0,
-            origin.y + size.y / 2.0,
-            origin.z + size.z,
-        );
+        let top = top_of(shell, *id);
         let held = if index == 0 { Modifiers::NONE } else { shift() };
         shell.click_at_with(top, held);
     }
@@ -179,21 +186,20 @@ fn duplicate_and_paste_put_the_copy_beside_a_board_of_a_turned_group() {
                 "{case} {commands:?}: {way:?}"
             );
             shell.key(Key::Z, ctrl());
-            shell.press_key(Key::Escape);
         }
     }
 }
 
-/// Clicks a board of the closed group, or opens the group first and clicks it there.
+/// Picks a board of the closed group by its row, or opens the groups and clicks it there.
 fn select_board(shell: &mut Shell, id: OccurrenceId, opened: bool) {
     if opened {
-        let (origin, size) = shell.app().occurrence_box_geometry(id.0).unwrap();
-        let top = origin + size * 0.5 + Vec3::new(0.0, 0.0, size.z * 0.5);
-        let top = at(shell, top.x, top.y, top.z);
-        shell.double_click_at(top);
-        assert_eq!(shell.app().edit_context_depth(), 1);
+        select(shell, &[id]);
+    } else {
+        shell.click_row("Board    3×    20 × 60 × 40 mm");
+        shell.click_row(&format!("◉  Board {}    · Group 2", id.0));
+        assert!(shell.app().occurrence_is_selected(id));
+        assert_eq!(shell.app().selected_occurrence_count(), 1);
     }
-    select(shell, &[id]);
 }
 
 #[test]

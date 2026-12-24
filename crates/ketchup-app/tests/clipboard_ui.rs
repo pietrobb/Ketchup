@@ -220,9 +220,9 @@ fn ctrl_c_with_nothing_to_copy_leaves_no_older_copy_and_no_sentence() {
     assert_eq!(shell.app().canonical_digest(), before);
 }
 
-/// Inside an opened group neither way pastes, and both say why.
+/// Inside an opened group the copy joins the group, at the place of the first board.
 #[test]
-fn ctrl_v_in_an_opened_group_says_to_leave_it() {
+fn ctrl_v_in_an_opened_group_puts_the_copy_into_it() {
     let mut shell = Shell::new();
     let boxes = ["A", "B"].map(|name| BoxPart {
         name,
@@ -235,16 +235,16 @@ fn ctrl_v_in_an_opened_group_says_to_leave_it() {
     shell.click_at_with(at(&shell, 250.0, 30.0, 40.0), shift());
     shell.key(Key::G, ctrl());
     shell.press_key(Key::Escape);
-    shell.click_at(at(&shell, 50.0, 30.0, 40.0));
-    let text = shell.native_copy();
     shell.double_click_at(at(&shell, 50.0, 30.0, 40.0));
     assert_eq!(shell.app().edit_context_depth(), 1);
+    shell.click_at(at(&shell, 50.0, 30.0, 40.0));
+    let text = shell.native_copy();
     shell.native_paste_text(&text);
-    assert_eq!(shell.app().occurrence_count(), 2);
-    assert_eq!(
-        shell.app().action_digest(),
-        shell.catalog().text("command-unavailable-open-group")
-    );
+    let snapshot = shell.app().document_snapshot();
+    let parents: Vec<_> = snapshot.occurrences().map(|part| part.parent()).collect();
+    assert_eq!(parents.len(), 3, "{}", shell.app().action_digest());
+    assert!(parents[0].is_some() && parents.iter().all(|parent| *parent == parents[0]));
+    assert_eq!(shell.app().edit_context_depth(), 1, "the group stays open");
 }
 
 /// A copy names the part, it does not keep it: once the part, or the shape of a cut one, is

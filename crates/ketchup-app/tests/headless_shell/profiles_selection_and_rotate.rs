@@ -2003,7 +2003,7 @@ fn shift_click_removing_the_primary_occurrence_promotes_the_remaining_exact_face
 }
 
 #[test]
-fn shift_click_adds_the_clicked_part_of_a_group_not_the_whole_group() {
+fn shift_click_toggles_a_closed_group_whole_and_an_open_one_part_by_part() {
     let mut shell = Shell::new();
     shell.click_at(shell.viewport_rect().center());
     for _ in 0..3 {
@@ -2019,7 +2019,14 @@ fn shift_click_adds_the_clicked_part_of_a_group_not_the_whole_group() {
     // The copies share one definition, so one exact body serves all four.
     wait_for_one_exact_body(&mut shell);
     shell.click_command(AppCommand::Select);
-    // With exact faces a click picks the part inside the group, not the group.
+    // With exact faces too a click picks the group, not the part.
+    shell.click_at(shell.top_face_centre(1));
+    assert_eq!(shell.app().selected_occurrence_count(), 4);
+    shell.click_at_with(shell.top_face_centre(2), shift());
+    assert_eq!(shell.app().selected_occurrence_count(), 0);
+
+    shell.double_click_at(shell.top_face_centre(1));
+    assert_eq!(shell.app().edit_context_depth(), 1);
     shell.click_at(shell.top_face_centre(1));
     assert_eq!(shell.app().selected_occurrence_count(), 1);
 
