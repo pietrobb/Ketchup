@@ -21,8 +21,8 @@ use look::Look;
 mod target;
 
 const MAX_SOURCE_PIXELS: usize = 16_777_216;
-/// Every edge segment painted by the CPU is a shape: a see-through cabinet with 736 dowel
-/// holes has 110 000.
+/// Every edge segment painted by the CPU is a shape: a see-through model of 88 parts with
+/// 736 round holes has 110 000.
 const MAX_SHAPES: usize = 400_000;
 /// How long the window's own view may take to come back from the GPU.
 const WINDOW_VIEW_TIME: Duration = Duration::from_secs(5);
