@@ -43,6 +43,27 @@ impl InstancePath {
     pub fn is_prefix_of(&self, other: &Self) -> bool {
         self.root == other.root && other.steps.starts_with(&self.steps)
     }
+
+    /// This path and each path it lies in, from its root occurrence down.
+    pub fn prefixes(&self) -> impl DoubleEndedIterator<Item = Self> {
+        (0..=self.steps.len()).map(|length| Self {
+            root: self.root,
+            steps: self.steps[..length].to_vec(),
+        })
+    }
+
+    /// The occurrence whose definition this path's local groups are in: the path without
+    /// the groups it ends in.
+    #[must_use]
+    pub fn owner_occurrence(&self) -> Self {
+        let groups = self.steps.iter().rev();
+        let groups = groups.take_while(|step| matches!(step, InstancePathStep::Group(_)));
+        let length = self.steps.len() - groups.count();
+        Self {
+            root: self.root,
+            steps: self.steps[..length].to_vec(),
+        }
+    }
 }
 
 #[derive(

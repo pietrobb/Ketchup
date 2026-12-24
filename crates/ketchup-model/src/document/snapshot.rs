@@ -924,10 +924,16 @@ impl Snapshot {
                 definition_id,
                 instance_path,
             } => {
+                let in_group = instance_path.owner_occurrence() != *instance_path;
                 self.resolve_instance_path(instance_path)
                     .is_ok_and(|resolved| resolved.definition_id == *definition_id)
                     && self.scene_query().into_iter().any(|occurrence| {
-                        occurrence.instance_path == *instance_path && occurrence.visible
+                        occurrence.visible
+                            && if in_group {
+                                instance_path.is_prefix_of(&occurrence.instance_path)
+                            } else {
+                                occurrence.instance_path == *instance_path
+                            }
                     })
             }
         };
@@ -958,9 +964,7 @@ impl Snapshot {
                 && match &query.context {
                     SceneQueryContext::Group(group_id) => {
                         occurrence.instance_path.is_root()
-                            && self
-                                .occurrence(occurrence.instance_path.root_occurrence())
-                                .is_some_and(|root| root.parent() == Some(*group_id))
+                            && self.group_holds(*group_id, occurrence.occurrence_id)
                     }
                     SceneQueryContext::Definition {
                         definition_id,
@@ -1058,6 +1062,19 @@ impl Snapshot {
             parent_world_transform,
             world_transform: transform,
         })
+    }
+
+    /// Whether the root occurrence `id` lies in `group` or in a group inside it.
+    #[must_use]
+    pub fn group_holds(&self, group: GroupId, id: OccurrenceId) -> bool {
+        let parent = self.occurrence(id).and_then(Occurrence::parent);
+        std::iter::successors(parent, |id| self.group(*id)?.parent()).any(|id| id == group)
+    }
+
+    /// `group` and the groups it lies in, from the innermost out.
+    #[must_use]
+    pub fn group_lineage(&self, group: GroupId) -> Vec<GroupId> {
+        std::iter::successors(Some(group), |id| self.group(*id)?.parent()).collect()
     }
 
     #[must_use]
