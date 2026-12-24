@@ -1190,7 +1190,6 @@ impl KetchupApp {
         &self,
         pointer: Pos2,
         rect: Rect,
-        plane_z: f64,
     ) -> Option<Vec3> {
         if self.active_tool == ActiveTool::Line
             && let (Some(start), Some(axis)) =
@@ -1203,7 +1202,7 @@ impl KetchupApp {
                 .map(|snap| snap.position_mm)
                 .or(Some(start + axis_direction(axis) * travel));
         }
-        self.viewport_point_at_screen(pointer, rect, plane_z)
+        self.drawing_input_point(pointer, rect)
     }
 
     fn navigation_anchor(&self, pointer: Pos2, rect: Rect) -> Option<Vec3> {
@@ -1246,50 +1245,6 @@ impl KetchupApp {
         self.refresh_camera_distance();
         let new_position = self.project(anchor, rect);
         self.camera.pan += old_position - new_position;
-    }
-
-    /// The nearest exact or mesh surface under the pointer that the section
-    /// keeps: the point hit and the outward normal there.
-    pub(crate) fn surface_hit_at_screen(&self, pointer: Pos2, rect: Rect) -> Option<(Vec3, Vec3)> {
-        let ray = self.view_ray(pointer, rect)?;
-        let snapshot = self.document.current();
-        let exact = self
-            .exact_projection(&snapshot)
-            .exact_surface_picks(ray)
-            .into_iter()
-            .find(|hit| self.section_keeps(hit.position_mm))
-            .map(|hit| (hit.ray_distance_mm, hit.position_mm, hit.outward_normal));
-        let mut mesh_cache = self.hover.mesh_projection_cache.borrow_mut();
-        mesh_cache.take_if(|projection| !projection.is_current(&snapshot));
-        let mesh = mesh_cache.get_or_insert_with(|| {
-            MeshInteractionProjection::from_snapshot_sharing(
-                &snapshot,
-                |_| true,
-                &self.hover.mesh_share,
-            )
-        });
-        if self.mesh_still_indexing(mesh, ray, 0.0) {
-            return None;
-        }
-        let mesh = mesh
-            .exact_surface_picks(ray)
-            .into_iter()
-            .find(|hit| self.section_keeps(hit.position_mm))
-            .map(|hit| (hit.ray_distance_mm, hit.position_mm, hit.outward_normal));
-        [exact, mesh]
-            .into_iter()
-            .flatten()
-            .min_by(|left, right| left.0.total_cmp(&right.0))
-            .map(|(_, point, normal)| (point, normal))
-    }
-
-    pub(crate) fn surface_point_at_screen(&self, pointer: Pos2, rect: Rect) -> Option<Vec3> {
-        self.surface_hit_at_screen(pointer, rect)
-            .map(|(point, _)| point)
-            .or_else(|| {
-                self.pick_result_at_screen(pointer, rect, 8.0)
-                    .map(|pick| pick.primary.position_mm)
-            })
     }
 
     pub(crate) fn viewport_overlays(&mut self, ui: &mut egui::Ui, rect: Rect) {
@@ -1643,18 +1598,14 @@ impl KetchupApp {
                 cursor: pointer,
             });
         } else if self.gesture.sketch.armed {
-            let point = if self.uses_drawing_plane() {
-                self.drawing_input_point(pointer, response.rect)
-            } else {
-                let plane_z = self.gesture.sketch.start.map_or_else(
-                    || self.rectangle_plane_z(pointer, response.rect),
-                    |start| start.z,
-                );
-                self.sketch_point_at_screen(pointer, response.rect, plane_z)
-            };
-            if let Some(point) = point {
+            if self.gesture.sketch.start.is_none() {
+                self.gesture.sketch.frame = Some(self.plane_to_draw_in(pointer, response.rect));
+            }
+            if let Some(point) = self.sketch_point_at_screen(pointer, response.rect) {
                 self.gesture.sketch.dragging_first_point = self.gesture.sketch.start.is_none();
                 self.place_sketch_point(point);
+            } else {
+                self.digest = self.catalog.text("digest-plane-edge-on");
             }
         } else if self.active_tool == ActiveTool::Revolve {
             if let Some(point) = self.revolve_axis_point_at_screen(pointer, response.rect) {
@@ -2111,14 +2062,11 @@ impl KetchupApp {
             } else if self.active_tool == ActiveTool::Pan {
                 self.camera.pan += pointer_delta;
             } else if self.gesture.sketch.armed {
-                if let (Some(start), Some(pointer)) =
-                    (self.gesture.sketch.start, response.interact_pointer_pos())
+                if self.gesture.sketch.start.is_some()
+                    && let Some(pointer) = response.interact_pointer_pos()
                 {
-                    self.gesture.sketch.cursor = if self.uses_drawing_plane() {
-                        self.drawing_input_point(pointer, response.rect)
-                    } else {
-                        self.sketch_point_at_screen(pointer, response.rect, start.z)
-                    };
+                    self.gesture.sketch.cursor =
+                        self.sketch_point_at_screen(pointer, response.rect);
                 }
             } else if let (Some(mut drag), Some(pointer)) = (
                 self.move_session().and_then(|(drag, phase)| {
@@ -2273,12 +2221,7 @@ impl KetchupApp {
             && response.hovered()
             && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
         {
-            self.gesture.sketch.cursor = if self.uses_drawing_plane() {
-                self.drawing_input_point(pointer, response.rect)
-            } else {
-                let plane_z = self.gesture.sketch.start.map_or(0.0, |start| start.z);
-                self.sketch_point_at_screen(pointer, response.rect, plane_z)
-            };
+            self.gesture.sketch.cursor = self.sketch_point_at_screen(pointer, response.rect);
             // Once the user starts typing, the value box owns the value: the
             // focus request only takes effect next frame, so the freshly typed
             // text would otherwise be overwritten by the hovered dimensions.
@@ -3396,6 +3339,7 @@ impl KetchupApp {
             ));
         }
 
+        self.paint_plane_mark(painter, response.hover_pos(), response.rect);
         self.paint_origin_snap(painter, response.hover_pos(), response.rect);
         self.paint_rotation_guide(painter, response.rect);
         self.paint_scale_grips(painter, response.rect, response.hover_pos());
@@ -3925,6 +3869,9 @@ impl KetchupApp {
     }
 
     pub(crate) fn update_viewport_inference(&mut self, pointer: Option<Pos2>, rect: Rect) {
+        if let Some(pointer) = pointer {
+            self.follow_face_plane(pointer, rect);
+        }
         // The pick's snap and hover's own, from one search of a large scene's
         // snap geometry instead of two.
         let mut scene_snaps = pointer
@@ -4044,7 +3991,7 @@ impl KetchupApp {
         if let Some(point) = self.underlay_draw_point_at_screen(pointer, rect) {
             return point;
         }
-        if self.uses_drawing_plane() {
+        if self.uses_drawing_plane() || self.active_tool == ActiveTool::Line {
             return self.drawing_input_point(pointer, rect);
         }
         if !self.face_workflow.snaps_enabled()
@@ -4057,21 +4004,14 @@ impl KetchupApp {
         self.scene_snap_at_screen(pointer, rect, 8.0, None)
             .map(|snap| snap.position_mm)
             .or_else(|| {
-                self.datum_snap_at_screen(
-                    pointer,
-                    rect,
-                    if self.active_tool == ActiveTool::Line {
-                        None
-                    } else {
-                        Some(WorkplaneFrame {
-                            origin_mm: [0.0, 0.0, plane_z],
-                            x_axis: [1.0, 0.0, 0.0],
-                            y_axis: [0.0, 1.0, 0.0],
-                            normal: [0.0, 0.0, 1.0],
-                        })
-                    },
-                )
-                .map(|(point, _)| point)
+                let level = WorkplaneFrame {
+                    origin_mm: [0.0, 0.0, plane_z],
+                    x_axis: [1.0, 0.0, 0.0],
+                    y_axis: [0.0, 1.0, 0.0],
+                    normal: [0.0, 0.0, 1.0],
+                };
+                self.datum_snap_at_screen(pointer, rect, Some(level))
+                    .map(|(point, _)| point)
             })
             .or_else(|| self.screen_to_plane(pointer, rect, plane_z))
     }

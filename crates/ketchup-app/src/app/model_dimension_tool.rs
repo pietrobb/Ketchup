@@ -73,6 +73,46 @@ impl KetchupApp {
             .min_by(|a, b| point_depth(*a, forward).total_cmp(&point_depth(*b, forward)))
     }
 
+    /// The way the line of a dimension from `from` to `to` is set off where the ground is
+    /// seen from its edge: across the view, so it can be put where the pointer is; `None`
+    /// where the level way every other dimension has does (R1223og-SN-4).
+    fn dimension_set_off(&self, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 3]> {
+        let facing = Vec3::from(self.plane_facing_view()?.normal);
+        let level = DimensionLayout::new(from, to, 0.0, None);
+        let across = cross(facing, Vec3::from(level.along));
+        // Measured straight into the view, it has no way across it.
+        if length(across) <= APPROXIMATION {
+            return None;
+        }
+        let across = across * (1.0 / length(across));
+        let same = dot(across, Vec3::from(level.across)).abs() >= 1.0 - ROUNDING;
+        (!same).then(|| across.to_array())
+    }
+
+    /// Where the third click of the Dimension tool on the model puts the dimension line: a
+    /// corner to line up with, or the point under the pointer in the plane the dimension
+    /// is drawn in.
+    pub(crate) fn dimension_line_point_at_screen(&self, pointer: Pos2, rect: Rect) -> Option<Vec3> {
+        let [first, second] = self.gesture.underlay_dimension.get(..2)? else {
+            return None;
+        };
+        if !self.dimensions_the_model() || self.plane_facing_view().is_none() {
+            return None;
+        }
+        if let Some(snap) = self.scene_snap_at_screen(pointer, rect, 8.0, None) {
+            return Some(snap.position_mm);
+        }
+        let (from, to) = (world(*first), world(*second));
+        let layout = DimensionLayout::new(from, to, 0.0, self.dimension_set_off(from, to));
+        let frame = WorkplaneFrame {
+            origin_mm: from,
+            x_axis: layout.along,
+            y_axis: layout.across,
+            normal: cross(Vec3::from(layout.along), Vec3::from(layout.across)).to_array(),
+        };
+        self.screen_to_workplane(pointer, rect, frame)
+    }
+
     /// The dimension of the two points clicked with its line through `point`; none before
     /// both are clicked or when they lie on one spot.
     fn model_dimension_through(&self, point: Vec3) -> Option<Annotation> {
@@ -80,7 +120,8 @@ impl KetchupApp {
             return None;
         };
         let (from_mm, to_mm) = (world(*first), world(*second));
-        let layout = DimensionLayout::new(from_mm, to_mm, 0.0);
+        let across = self.dimension_set_off(from_mm, to_mm);
+        let layout = DimensionLayout::new(from_mm, to_mm, 0.0, across);
         if layout.value_mm < MIN_DIMENSION_MM {
             return None;
         }
@@ -103,6 +144,7 @@ impl KetchupApp {
                 to_mm,
                 offset_mm,
                 height_mm: TEXT_HEIGHT_MM,
+                across,
             },
         })
     }

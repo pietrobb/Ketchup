@@ -12,6 +12,7 @@ mod capstone_chain;
 mod clipboard_ui;
 mod command_line;
 mod connect_ai_e2e;
+mod drawing_planes_ui;
 mod drawing_tools_ui;
 mod exact_house_xray;
 mod face_workflow_ui;

@@ -46,25 +46,35 @@ impl KetchupApp {
         self.remember_display_settings();
     }
 
-    /// The point a line being drawn takes under the pointer: with Ortho on and no axis
-    /// pinned, straight along an axis from where the line starts.
-    pub(crate) fn sketch_point_at_screen(
-        &self,
-        pointer: Pos2,
-        rect: Rect,
-        plane_z: f64,
-    ) -> Option<Vec3> {
-        let point = self.sketch_point_at_screen_unsquared(pointer, rect, plane_z)?;
+    /// The point a shape being drawn takes under the pointer: for a line with Ortho on and
+    /// no axis pinned, straight along an axis from where it starts.
+    pub(crate) fn sketch_point_at_screen(&self, pointer: Pos2, rect: Rect) -> Option<Vec3> {
+        let point = self.sketch_point_at_screen_unsquared(pointer, rect)?;
         Some(match self.gesture.sketch.start {
             Some(start)
                 if self.window.ortho
                     && self.active_tool == ActiveTool::Line
                     && self.gesture.sketch.axis_lock.is_none() =>
             {
-                start + square(point - start)
+                self.squared_from(start, point)
             }
             _ => point,
         })
+    }
+
+    /// `point` moved straight along an axis from `start`: one of the model's, or of the
+    /// drawing plane when that is sloped, so the line stays on the face it is drawn on.
+    fn squared_from(&self, start: Vec3, point: Vec3) -> Vec3 {
+        let frame = self.drawing_frame(Some(start));
+        let sloped = frame
+            .normal
+            .iter()
+            .all(|value| value.abs() < 1.0 - ROUNDING);
+        if sloped && drawing_plane::point_in_frame(point, frame) {
+            let way = square(self.drawing_local_delta(start, point));
+            return self.drawing_world_delta(start, way);
+        }
+        start + square(point - start)
     }
 
     /// Re-reads a move from the pointer: with Shift held (`shift`) or Ortho on and no axis

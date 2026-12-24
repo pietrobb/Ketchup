@@ -209,6 +209,7 @@ impl KetchupApp {
                 alt_choice: false,
                 kept_tie: false,
                 pointer: None,
+                flat_face: RefCell::default(),
                 projection_cache: RefCell::new(None),
                 answered_parts_only: std::cell::Cell::new(false),
                 background_snap_triangles: scene_snapping::BACKGROUND_SNAP_TRIANGLES,

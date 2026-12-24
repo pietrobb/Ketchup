@@ -125,6 +125,7 @@ fn a_dimension_drawn_by_hand_keeps_the_program_and_outlives_its_next_apply() {
             to_mm: [150.0, -150.0, 25.0],
             offset_mm: 200.0,
             height_mm: 2.5,
+            across: None,
         },
     };
     annotations.push(by_hand.clone());

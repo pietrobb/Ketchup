@@ -99,8 +99,9 @@ pub(crate) fn plan_annotations(
                 to_mm,
                 offset_mm,
                 height_mm,
+                across,
             } => {
-                let layout = DimensionLayout::new(*from_mm, *to_mm, *offset_mm);
+                let layout = DimensionLayout::new(*from_mm, *to_mm, *offset_mm, *across);
                 if !plan.dimension(
                     &layer,
                     [*from_mm, *to_mm],
@@ -173,7 +174,7 @@ impl PlanAnnotations {
     ) -> bool {
         let points = measured.map(plan_point);
         let line = layout.line.map(plan_point);
-        if distance(line[0], line[1]) < MIN_DIMENSION_MM {
+        if layout.stands_upright() || distance(line[0], line[1]) < MIN_DIMENSION_MM {
             return false;
         }
         let Some(marks) = paper::dimension_marks(points, line, scale) else {
@@ -366,7 +367,7 @@ mod tests {
     fn a_dimensions_value_sits_one_millimetre_on_paper_above_its_line() {
         let mut plan = PlanAnnotations::default();
         let (from, to) = ([0.0, 0.0, 0.0], [4000.0, 0.0, 0.0]);
-        let layout = DimensionLayout::new(from, to, 500.0);
+        let layout = DimensionLayout::new(from, to, 500.0, None);
         assert!(plan.dimension(
             "plan",
             [from, to],
@@ -394,7 +395,7 @@ mod tests {
         let dimension = |to: [f64; 3], separator: DecimalMark| {
             let mut plan = PlanAnnotations::default();
             let from = [0.0, 0.0, 0.0];
-            let layout = DimensionLayout::new(from, to, 500.0);
+            let layout = DimensionLayout::new(from, to, 500.0, None);
             assert!(plan.dimension("plan", [from, to], &layout, 250.0, 100.0, separator));
             plan
         };

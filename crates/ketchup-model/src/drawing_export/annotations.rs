@@ -164,10 +164,13 @@ impl Marks<'_> {
                 to_mm,
                 offset_mm,
                 height_mm,
+                across,
             } => {
-                let layout = DimensionLayout::new(*from_mm, *to_mm, *offset_mm);
+                let layout = DimensionLayout::new(*from_mm, *to_mm, *offset_mm, *across);
                 let [start, end] = layout.line;
-                if (end[0] - start[0]).hypot(end[1] - start[1]) < MIN_DIMENSION_MM {
+                if layout.stands_upright()
+                    || (end[0] - start[0]).hypot(end[1] - start[1]) < MIN_DIMENSION_MM
+                {
                     return false;
                 }
                 self.dimension(

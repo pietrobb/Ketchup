@@ -153,6 +153,7 @@ fn document_builtins(builder: &mut GlobalsBuilder) {
             to_mm: point(b, heap, "dim b")?,
             offset_mm: given(offset_mm).map_or(Ok(0.0), |value| number(value, "offset_mm"))?,
             height_mm: height(height_mm)?,
+            across: None,
         };
         add(eval, "dim", name, tags, mark)
     }

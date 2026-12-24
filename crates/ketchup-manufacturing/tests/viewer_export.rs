@@ -579,6 +579,7 @@ fn document_dimensions_of_shown_tags_follow_the_authored_ones_and_other_marks_ar
         to_mm,
         offset_mm,
         height_mm: 3.5,
+        across: None,
     };
     let text = || AnnotationMark::Text {
         at_mm: [0.0; 3],
@@ -685,6 +686,7 @@ fn a_saved_scene_shows_the_document_dimensions_of_the_layers_it_shows() {
             to_mm: [600.0, 0.0, 0.0],
             offset_mm: 0.0,
             height_mm: 3.5,
+            across: None,
         },
     };
     let saved = |id, name: &str, hidden_tags: &[u64]| {

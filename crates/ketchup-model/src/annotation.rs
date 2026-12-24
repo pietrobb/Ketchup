@@ -8,7 +8,8 @@
 pub mod paper;
 
 use crate::document::TagId;
-use crate::tolerance::{MAX_COORDINATE_MM, MIN_DIMENSION_MM, ROUNDING};
+use crate::tolerance::{APPROXIMATION, MAX_COORDINATE_MM, MIN_DIMENSION_MM, ROUNDING};
+use ketchup_geometry::linalg::{dot, sub};
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -49,6 +50,10 @@ pub enum AnnotationMark {
         to_mm: [f64; 3],
         offset_mm: f64,
         height_mm: f64,
+        /// The way `offset_mm` goes instead, a unit vector square to the measured
+        /// one: up in a dimension drawn in an elevation (R1223og-SN-4).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        across: Option<[f64; 3]>,
     },
     /// An arrow at `point_mm` and a line to `text`, which starts at `at_mm`.
     Leader {
@@ -108,9 +113,10 @@ impl Annotation {
                 from_mm,
                 to_mm,
                 offset_mm,
+                across,
                 ..
             } => {
-                let layout = DimensionLayout::new(*from_mm, *to_mm, *offset_mm);
+                let layout = DimensionLayout::new(*from_mm, *to_mm, *offset_mm, *across);
                 vec![*from_mm, *to_mm, layout.line[0], layout.line[1]]
             }
             AnnotationMark::Leader {
@@ -128,8 +134,9 @@ impl Annotation {
                 from_mm,
                 to_mm,
                 offset_mm,
+                across,
                 ..
-            } => Some(DimensionLayout::new(from_mm, to_mm, offset_mm)),
+            } => Some(DimensionLayout::new(from_mm, to_mm, offset_mm, across)),
             _ => None,
         }
     }
@@ -158,9 +165,25 @@ impl Annotation {
             AnnotationMark::Text { text, .. } | AnnotationMark::Leader { text, .. } => {
                 text_problem(text)
             }
-            AnnotationMark::Dimension { from_mm, to_mm, .. } => (distance(*from_mm, *to_mm)
-                < MIN_DIMENSION_MM)
-                .then_some(AnnotationProblem::DimensionTooShort),
+            AnnotationMark::Dimension {
+                from_mm,
+                to_mm,
+                across,
+                ..
+            } => {
+                let measured = distance(*from_mm, *to_mm);
+                let along = |across: [f64; 3]| dot(across, sub(*to_mm, *from_mm)).abs() / measured;
+                if measured < MIN_DIMENSION_MM {
+                    Some(AnnotationProblem::DimensionTooShort)
+                } else {
+                    across
+                        .filter(|across| {
+                            let unit = (dot(*across, *across) - 1.0).abs() <= APPROXIMATION;
+                            !(unit && along(*across) <= APPROXIMATION)
+                        })
+                        .map(|_| AnnotationProblem::OffsetDirection)
+                }
+            }
             AnnotationMark::Line { points_mm, closed } => {
                 let least = if *closed { 3 } else { 2 };
                 (points_mm.len() < least || points_mm.len() > MAX_LINE_POINTS)
@@ -236,8 +259,8 @@ pub fn dimension_text_with(length_mm: f64, mark: DecimalMark) -> String {
 
 /// Where a dimension is drawn. The dimension line runs parallel to the measured
 /// points, moved by the offset to the left of the way from the first point to the
-/// second as seen from above; a vertical dimension moves along −x. The value is the
-/// straight distance between the points.
+/// second as seen from above, a vertical dimension along −x, unless the dimension has a
+/// way of its own. The value is the straight distance between the points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DimensionLayout {
     pub value_mm: f64,
@@ -251,7 +274,7 @@ pub struct DimensionLayout {
 
 impl DimensionLayout {
     #[must_use]
-    pub fn new(from: [f64; 3], to: [f64; 3], offset_mm: f64) -> Self {
+    pub fn new(from: [f64; 3], to: [f64; 3], offset_mm: f64, across: Option<[f64; 3]>) -> Self {
         let value_mm = distance(from, to);
         let along = if value_mm > 0.0 {
             std::array::from_fn(|axis| (to[axis] - from[axis]) / value_mm)
@@ -259,11 +282,11 @@ impl DimensionLayout {
             [1.0, 0.0, 0.0]
         };
         let plan = along[0].hypot(along[1]);
-        let across = if plan > ROUNDING {
+        let across = across.unwrap_or(if plan > ROUNDING {
             [-along[1] / plan, along[0] / plan, 0.0]
         } else {
             [-1.0, 0.0, 0.0]
-        };
+        });
         let moved =
             |point: [f64; 3]| std::array::from_fn(|axis| point[axis] + across[axis] * offset_mm);
         Self {
@@ -272,6 +295,13 @@ impl DimensionLayout {
             across,
             line: [moved(from), moved(to)],
         }
+    }
+
+    /// Whether it stands upright, as one drawn in an elevation: a plan would show its line
+    /// over what it measures, so it is left out there.
+    #[must_use]
+    pub fn stands_upright(&self) -> bool {
+        self.across[2].abs() > ROUNDING
     }
 
     /// The middle of the dimension line, where its value is written.
@@ -292,6 +322,8 @@ pub enum AnnotationProblem {
     TextLength,
     ControlCharacter,
     DimensionTooShort,
+    /// The way a dimension's line is set off is no unit vector square to what it measures.
+    OffsetDirection,
     LinePoints,
     TooMany,
 }
@@ -319,6 +351,9 @@ impl fmt::Display for AnnotationProblem {
             Self::DimensionTooShort => write!(
                 formatter,
                 "measures two points less than {MIN_DIMENSION_MM} mm apart"
+            ),
+            Self::OffsetDirection => formatter.write_str(
+                "needs the way its line is set off as a unit vector square to the measured points",
             ),
             Self::LinePoints => write!(
                 formatter,
@@ -364,7 +399,29 @@ mod tests {
                 to_mm: to,
                 offset_mm,
                 height_mm: 2.5,
+                across: None,
             },
+        }
+    }
+
+    #[test]
+    fn a_dimension_with_a_way_of_its_own_is_set_off_along_it() {
+        let own = |across| {
+            let mut own = dimension([0.0; 3], [300.0, 0.0, 0.0], 50.0);
+            if let AnnotationMark::Dimension { across: own, .. } = &mut own.mark {
+                *own = Some(across);
+            }
+            own
+        };
+        let layout = own([0.0, 0.0, 1.0]).dimension().unwrap();
+        assert_eq!(layout.line, [[0.0, 0.0, 50.0], [300.0, 0.0, 50.0]]);
+        assert!(layout.stands_upright());
+        assert_eq!(first_problem(&[own([0.0, 0.0, 1.0])]), None);
+        for across in [[1.0, 0.0, 0.0], [0.0, 0.0, 2.0], [0.0, 0.0, 0.0]] {
+            assert_eq!(
+                first_problem(&[own(across)]).map(|(_, problem)| problem),
+                Some(AnnotationProblem::OffsetDirection)
+            );
         }
     }
 

@@ -19,18 +19,10 @@ impl KetchupApp {
     pub(crate) fn mirror_plane_at_screen(&self, pointer: Pos2, rect: Rect) -> Option<MirrorPlane> {
         let snapshot = self.document.current();
         let source = (snapshot.document_id(), snapshot.revision_id());
-        self.surface_hit_at_screen(pointer, rect)
-            .or_else(|| {
-                let pick = self.pick_result_at_screen(pointer, rect, 0.0)?;
-                let ElementId::Face { axis, side } = pick.primary.reference.element else {
-                    return None;
-                };
-                let sign = if side == Side::Maximum { 1.0 } else { -1.0 };
-                Some((pick.primary.position_mm, axis_vector(axis, sign)))
-            })
-            .map(|(point_mm, normal)| MirrorPlane {
-                point_mm,
-                normal,
+        self.face_hit_at_screen(pointer, rect)
+            .map(|hit| MirrorPlane {
+                point_mm: hit.point,
+                normal: hit.normal,
                 source,
             })
     }

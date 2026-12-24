@@ -638,11 +638,7 @@ impl KetchupApp {
         let Some(centre_mm) = self.rotation_centre_for(&applies) else {
             return false;
         };
-        self.rotate_selected_around(
-            centre_mm,
-            self.gesture.transform.rotate_axis_lock.unwrap_or(Axis::Z),
-            angle_degrees,
-        )
+        self.rotate_selected_around(centre_mm, self.turning_axis(), angle_degrees)
     }
 
     pub(crate) fn rotate_selected_around(
@@ -690,7 +686,8 @@ impl KetchupApp {
         };
         // Picking a different axis means the user wants another turn, not a
         // different value for the one already made.
-        if previous.axis != self.gesture.transform.rotate_axis_lock.unwrap_or(Axis::Z) {
+        let pinned = self.gesture.transform.rotate_axis_lock;
+        if pinned.is_some_and(|axis| axis != previous.axis) {
             return false;
         }
         let Ok(rotation) =
@@ -2250,21 +2247,20 @@ impl KetchupApp {
         if circular_profile.is_some() || !self.selection.contains(&selection.instance_path) {
             self.select_from_viewport(Some(selection.clone()), false);
         }
+        let picked = self.hover.pick.as_ref().and_then(|pick| {
+            let on_part = pick.primary.reference.instance_path == selection.instance_path;
+            on_part.then_some(pick.primary.position_mm)
+        });
         let plane_z = circular_profile
             .as_ref()
             .map(|(_, _, position)| position.z)
             .or_else(|| {
-                self.hover
-                    .pick
-                    .as_ref()
-                    .filter(|pick| pick.primary.reference.instance_path == selection.instance_path)
-                    .map(|pick| pick.primary.position_mm.z)
-                    .or_else(|| {
-                        self.active_boxes()
-                            .into_iter()
-                            .find(|item| item.instance_path == selection.instance_path)
-                            .map(|item| item.origin_mm.z)
-                    })
+                picked.map(|point| point.z).or_else(|| {
+                    self.active_boxes()
+                        .into_iter()
+                        .find(|item| item.instance_path == selection.instance_path)
+                        .map(|item| item.origin_mm.z)
+                })
             });
         let Some(plane_z) = plane_z else {
             return false;
@@ -2282,6 +2278,7 @@ impl KetchupApp {
                     })
                     .map(|snap| snap.position_mm)
                     .or_else(|| self.screen_to_plane(pointer, rect, plane_z))
+                    .or(picked)
             });
         let Some(pointer_start_world) = pointer_start_world else {
             return false;
@@ -2358,6 +2355,7 @@ impl KetchupApp {
                     };
                     Some((world, [Vec3::from(x_axis), Vec3::from(y_axis)], Some(frame)))
                 })
+                .or_else(|| self.upright_move_target(drag, pointer, rect))
                 .or_else(|| {
                     let world = self.screen_to_plane(pointer, rect, drag.plane_z)?;
                     let axes = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)];
@@ -2427,13 +2425,11 @@ impl KetchupApp {
                 if let Some(drag) = self.rotate_session_mut() {
                     drag.copy = drag.group_id.is_none() && copy_mode;
                 }
-                let (angle, axis) = self.rotate_session().map_or(
-                    (
-                        0.0,
-                        self.gesture.transform.rotate_axis_lock.unwrap_or(Axis::Z),
-                    ),
-                    |(drag, _)| (drag.angle_degrees, drag.axis),
-                );
+                let (angle, axis) = self
+                    .rotate_session()
+                    .map_or((0.0, self.turning_axis()), |(drag, _)| {
+                        (drag.angle_degrees, drag.axis)
+                    });
                 self.digest = self.catalog.format(
                     if self.gesture.transform.rotate_copy {
                         "digest-rotate-copy-live"
@@ -2922,7 +2918,7 @@ impl KetchupApp {
         let snapshot = self.document.current();
         let group_id = self.selection.selected_group;
         let occurrence_paths = self.selected_instance_paths();
-        let axis = self.gesture.transform.rotate_axis_lock.unwrap_or(Axis::Z);
+        let axis = self.turning_axis();
         let applies: Box<dyn Fn(&InstancePath) -> bool> = match group_id {
             Some(group_id) => {
                 let snapshot = snapshot.clone();
@@ -2994,7 +2990,7 @@ impl KetchupApp {
             self.end_transform_correction();
         }
         self.gesture.transform.rotate_axis_lock = axis;
-        let resolved = axis.unwrap_or(Axis::Z);
+        let resolved = self.turning_axis();
         if let Some(drag) = self.rotate_session_mut() {
             drag.axis = resolved;
             drag.reference_mm = None;
@@ -3038,7 +3034,7 @@ impl KetchupApp {
                 angle_degrees: drag.angle_degrees,
             });
         }
-        let axis = self.gesture.transform.rotate_axis_lock.unwrap_or(Axis::Z);
+        let axis = self.turning_axis();
         let bounds = if let Some(group_id) = self.selection.selected_group {
             let snapshot = self.document.current();
             self.rotation_bounds_for(&|path: &InstancePath| {

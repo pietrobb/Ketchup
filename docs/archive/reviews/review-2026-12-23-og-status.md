@@ -1,7 +1,7 @@
 # Review 2026-12-23 (og): stav opráv
 
 Review (`docs/archive/reviews/review-2026-12-23-og.md`) bol robený na `7cdbf6d6` (0.6.7).
-Opravené sú kroky 1 až 4 z jeho §8. Opravy sú na vetve spolu s review a na `main` ešte nie sú.
+Opravené sú kroky 1 až 5 z jeho §8. Opravy sú na vetve spolu s review a na `main` ešte nie sú.
 Každá má test; čo sa bez opravy pred ňou nevidelo zlyhať, je v riadku napísané.
 
 Stavy: **opravené**, **čiastočne** (v riadku je, čo ostáva), **otvorené** (nezačaté).
@@ -49,6 +49,18 @@ Pri tom sa opravilo aj toto:
 - Na zrkadlenom diele nástroj Čiara kreslil na zem namiesto steny a Mirror s odstupom položil kópiu do originálu.
 - Program, ktorý zruší alebo premenuje skupinu, sa dá použiť, aj keď v nej používateľ niečo nakreslil; nakreslené ostane na mieste.
 
+## Krok 5
+
+| ID | Stav | Oprava |
+|---|---|---|
+| návrh 3 (DR-G1) | opravené | Tvar sa kreslí na rovinnú plochu pod kurzorom, aj otočenú, šikmú alebo zrkadlenú, a rozmery idú rovnobežne s hranami, ktoré tvoria väčšinu jej obrysu. Zatlačenie reže kolmo na plochu. Tvar začatý na rohu prejde na plochu, na ktorú kurzor ukáže potom. Šípky ďalej pripnú rovinu, ↓ ju vráti na automatickú a stav ju pomenuje; tým je hotová aj prvá časť DR-12. Pri kurzore je malý štvorec roviny. |
+| R1223og-DR-5 | opravené | V pohľade spredu, zozadu, zľava a sprava kreslia Rectangle, Circle aj Line v zvislej rovine čelom k pohľadu, keď je zem videná z hrany (pod asi 6°). Na pripnutú rovinu videnú z hrany sa bod nedá položiť a okno to povie. |
+| R1223og-DR-6 | opravené | Čiara začatá na boku dielu leží na ňom. |
+| R1223og-DR-7 | opravené | Zvislý tvar začatý vedľa dielov stojí na bode zeme, na ktorý sa kliklo. |
+| R1223og-MV-3 | opravené | Move v týchto pohľadoch posúva v rovine pohľadu, v perspektíve aj rovnobežne. |
+| R1223og-MV-9 | opravené | Rotate bez pripnutej osi otáča v rovine pohľadu; výkres okolo osi, pozdĺž ktorej je videný. |
+| R1223og-SN-4 | opravené | Kóta v modeli má v bočnom pohľade čiaru tam, kam ide tretí klik. Smer odsadenia je nový nepovinný údaj, preto sa dokument s takou kótou ukladá vo formáte 135, ktorý Kečup 0.6.7 a staršie odmietnu ako novší. Nárys na výkrese ju nakreslí, pôdorys a plán DXF ju vynechajú. Funkcia `dim()` v programe smer nemá. |
+
 ## Nové, nájdené pri opravách
 
 | ID | Stav | Nález |
@@ -62,4 +74,4 @@ Pri tom sa opravilo aj toto:
 | R1223og-MV-16 (P3) | otvorené | V dokumente s programom ostane zrkadlená kópia dielu zo skupiny a diel vytiahnutý z tvaru v otvorenej skupine mimo tej skupiny. Stoja na správnom mieste. |
 | R1223og-PP-19 (P3) | otvorené | Tvar nakreslený cez dva diely sa zareže len do jedného z nich, do toho, na ktorom ho leží viac. |
 
-Ostatné nálezy z review (kroky 5 až 10) sú **otvorené**.
+Ostatné nálezy z review (kroky 6 až 10) sú **otvorené**.

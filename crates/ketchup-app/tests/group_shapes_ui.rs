@@ -18,11 +18,11 @@ use ketchup_model::document::{
 };
 use ketchup_model::persistence;
 
-const INNER: Option<GroupId> = Some(GroupId(2));
-const BOX: [f64; 3] = [100.0, 60.0, 20.0];
-const BOX_MM3: f64 = 100.0 * 60.0 * 20.0;
+pub(crate) const INNER: Option<GroupId> = Some(GroupId(2));
+pub(crate) const BOX: [f64; 3] = [100.0, 60.0, 20.0];
+pub(crate) const BOX_MM3: f64 = 100.0 * 60.0 * 20.0;
 
-fn moved(x: f64, y: f64, z: f64) -> Transform {
+pub(crate) fn moved(x: f64, y: f64, z: f64) -> Transform {
     Transform::from_translation(x, y, z).unwrap()
 }
 
@@ -52,7 +52,7 @@ fn grouped(inner: Transform, outer: Transform) -> (tempfile::TempDir, Shell, Tra
 
 /// Boxes sharing a definition, each at its (x, y) in a group (the inner one is 2, the outer
 /// one 1), or in the model.
-fn boards(
+pub(crate) fn boards(
     inner: Transform,
     outer: Transform,
     boards: &[([f64; 2], Option<GroupId>)],
@@ -113,13 +113,13 @@ fn boards(
     (directory, shell, outer.compose(inner))
 }
 
-fn placed(world: Transform, x: f64, y: f64, z: f64) -> Vec3 {
+pub(crate) fn placed(world: Transform, x: f64, y: f64, z: f64) -> Vec3 {
     let [x, y, z] = world.transform_point([x, y, z]);
     v(x, y, z)
 }
 
 /// Draws the shape of `tool` in the plane at height `z` around a middle point.
-fn draw(shell: &mut Shell, tool: Key, middle: Vec3) {
+pub(crate) fn draw(shell: &mut Shell, tool: Key, middle: Vec3) {
     shell.press_key(tool);
     match tool {
         Key::R => {
@@ -171,7 +171,7 @@ fn along(segment: &ProfileSegment) -> Vec<[f64; 2]> {
 }
 
 /// Area and world bounds of the one drawn outline that is no solid yet.
-fn drawn_outline(shell: &Shell) -> (f64, Bounds, OccurrenceId) {
+pub(crate) fn drawn_outline(shell: &Shell) -> (f64, Bounds, OccurrenceId) {
     let snapshot = shell.app().document_snapshot();
     let mut outlines = snapshot.occurrences().filter_map(|occurrence| {
         let [feature] = snapshot
@@ -217,7 +217,7 @@ fn assert_same_bounds(actual: Bounds, expected: Bounds, tolerance: f64, what: &s
 /// Asserts that both boxes have a pocket 5 mm deep of the drawn `area`, and that one of
 /// them has it under the drawn `outline`.
 #[track_caller]
-fn assert_pocket(shell: &Shell, area: f64, outline: Bounds, what: &str) {
+pub(crate) fn assert_pocket(shell: &Shell, area: f64, outline: Bounds, what: &str) {
     let solids = placed_solids(&shell.app().document_snapshot()).unwrap();
     assert_eq!(solids.len(), 2, "{what}: {}", shell.app().action_digest());
     for solid in &solids {
@@ -280,7 +280,8 @@ fn a_shape_drawn_in_an_opened_group_belongs_to_it_and_can_be_pushed_and_pulled()
             let snapshot = shell.app().document_snapshot();
             let parent = snapshot.occurrence(id).unwrap().parent();
             assert_eq!(parent, Some(GroupId(2)), "{what}");
-            let reach = if tool == Key::L { 9.0 } else { 10.0 };
+            // A rectangle is square to the board, turned about its first corner.
+            let reach = if tool == Key::R { 20.0 } else { 10.0 };
             assert!(
                 (outline[0][2] - middle.z).abs() < 1e-6,
                 "{what}: {outline:?}"

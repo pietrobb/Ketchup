@@ -734,7 +734,7 @@ fn the_hole_and_mirror_tools_never_reach_the_face_a_section_hides() {
     app.set_section(crate::app::plane_at([0.0, 0.0, 1.0], (low + high) / 2.0));
 
     // Mirror's plane: the kept bottom face, seen from inside the cut part.
-    let (hit, _) = app.surface_hit_at_screen(click, rect).unwrap();
+    let hit = app.surface_hit_at_screen(click, rect).unwrap().point;
     assert!(
         (hit.z - low).abs() < 1e-6,
         "{hit:?} is not on the kept face"

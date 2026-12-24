@@ -245,11 +245,12 @@ fn annotation_dimensions<'a>(
                 from_mm,
                 to_mm,
                 offset_mm,
+                across,
                 ..
             } => marks.push((
                 from_mm,
                 to_mm,
-                DimensionLayout::new(from_mm, to_mm, offset_mm),
+                DimensionLayout::new(from_mm, to_mm, offset_mm, across),
                 &annotation.tags,
             )),
             _ => omitted += 1,

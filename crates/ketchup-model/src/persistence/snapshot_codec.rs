@@ -52,7 +52,8 @@
 //! (`UnderlayEdits::text_font`, Peťo k44420) or a dimension's text given a font
 //! (`DimensionStyle::font`, Peťo #16414 bod 9); 134 a spring between two parts of an assembly
 //! (`ProductModel::assembly_springs`, mechanism check A1) or a one-sided contact with friction
-//! (`ProductModel::assembly_ground_contacts`, mechanism check A3). Older files have no generated ownership and need no
+//! (`ProductModel::assembly_ground_contacts`, mechanism check A3); 135 a dimension whose line is
+//! set off along a way of its own (`AnnotationMark::Dimension::across`, R1223og-SN-4). Older files have no generated ownership and need no
 //! conversion; they retain their original encoding and canonical digest. An older
 //! file has none, so it reads
 //! without a conversion, and a document without them is still written as 103 when
@@ -70,7 +71,7 @@ use crate::underlay::drawn::{AddedObject, DrawnShape};
 use std::collections::BTreeMap;
 
 /// The newest format number written after the magic.
-pub(super) const SNAPSHOT_FORMAT: u16 = 134;
+pub(super) const SNAPSHOT_FORMAT: u16 = 135;
 
 /// The oldest format this version writes. A snapshot is written in the oldest format
 /// that holds it ([`format_of`]), so Kečup 0.2.0, which reads 103, opens a document
@@ -79,6 +80,7 @@ pub(super) const SNAPSHOT_FORMAT: u16 = 134;
 /// 103 document with a `program.json`, for damage (review 2026-11-01 DOC-100).
 pub(super) const OLDEST_WRITTEN_FORMAT: u16 = 103;
 
+/// 135 with a dimension set off along a way of its own, which a Kečup that writes 134 would drop, else
 /// 134 with a spring between two parts or a ground contact, which a Kečup that writes 133 would drop, else
 /// 133 with every text of an underlay's drawing set in one font, or a dimension's text given
 /// a font, which a Kečup that writes 132 would drop, else 132 with a hatch of an underlay's drawing changed, which a Kečup that writes 131 would
@@ -193,8 +195,20 @@ fn format_of(product: &ProductModel) -> u16 {
                 _ => false,
             })
     };
-    if !product.assembly_springs.is_empty() || !product.assembly_ground_contacts.is_empty() {
+    let set_off = |annotation: &crate::annotation::Annotation| {
+        use crate::annotation::AnnotationMark::Dimension;
+        matches!(
+            annotation.mark,
+            Dimension {
+                across: Some(_),
+                ..
+            }
+        )
+    };
+    if product.annotations.iter().any(set_off) {
         SNAPSHOT_FORMAT
+    } else if !product.assembly_springs.is_empty() || !product.assembly_ground_contacts.is_empty() {
+        134
     } else if (product.underlays.values())
         .any(|underlay| underlay.edits.text_font.is_some() || lettered(&underlay.edits))
     {

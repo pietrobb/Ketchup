@@ -2205,7 +2205,7 @@ impl KetchupApp {
         if !length_mm.is_finite() || length_mm <= 0.01 {
             return false;
         }
-        let Some((transform, points)) = line_geometry::planar_points(&[start, end]) else {
+        let Some((transform, points)) = line_geometry::planar_points(&[start, end], None) else {
             return false;
         };
         let created = self.create_segment_profile_at(
@@ -2244,8 +2244,9 @@ impl KetchupApp {
         if self.sketch_source_is_stale() {
             return false;
         }
-        let Some((world, points)) = line_geometry::planar_points(&self.gesture.sketch.chain_points)
-        else {
+        let sketch = &self.gesture.sketch;
+        let out = sketch.frame.map(|frame| Vec3::from(frame.normal));
+        let Some((world, points)) = line_geometry::planar_points(&sketch.chain_points, out) else {
             return false;
         };
         let Some((parent, transform)) = self.placed_in_open_group(world) else {
@@ -2737,17 +2738,6 @@ impl KetchupApp {
         created
     }
 
-    pub(crate) fn drawing_frame(&self, point: Option<Vec3>) -> WorkplaneFrame {
-        let plane = self.face_workflow_datum();
-        let mut frame = WorkplaneFrame::principal(plane);
-        if let Some(point) = point {
-            let n = frame.normal;
-            let offset = dot(point, Vec3::new(n[0], n[1], n[2]));
-            frame.origin_mm = n.map(|v| v * offset);
-        }
-        frame
-    }
-
     /// The height of the upward face under the pointer, a box's top or a
     /// face of an exact body, or the ground when there is none. Once the
     /// exact body is shown the pick names its exact face, not the box's top,
@@ -2767,8 +2757,8 @@ impl KetchupApp {
             return item.origin_mm.z + item.size_mm.z;
         }
         self.surface_hit_at_screen(pointer, rect)
-            .filter(|(_, normal)| normal.z >= 1.0 - ROUNDING)
-            .map_or(0.0, |(point, _)| point.z)
+            .filter(|hit| hit.normal.z >= 1.0 - ROUNDING)
+            .map_or(0.0, |hit| hit.point.z)
     }
 
     pub(crate) fn handle_shortcuts(&mut self, context: &egui::Context) {
@@ -3001,11 +2991,13 @@ impl KetchupApp {
                     ActiveTool::Scale => self.gesture.transform.scale_axis_lock,
                     ActiveTool::Line => self.gesture.sketch.axis_lock,
                     ActiveTool::Measure => self.gesture.measure.axis_lock,
-                    _ if self.uses_drawing_plane() => Some(match self.face_workflow_datum() {
-                        PrincipalPlane::Xy => Axis::Z,
-                        PrincipalPlane::Xz => Axis::Y,
-                        PrincipalPlane::Yz => Axis::X,
-                    }),
+                    _ if self.uses_drawing_plane() => {
+                        self.pinned_drawing_plane().map(|plane| match plane {
+                            PrincipalPlane::Xy => Axis::Z,
+                            PrincipalPlane::Xz => Axis::Y,
+                            PrincipalPlane::Yz => Axis::X,
+                        })
+                    }
                     _ => self.gesture.transform.rotate_axis_lock,
                 };
                 // Pressing the axis already held releases it, so one key both
@@ -3020,11 +3012,13 @@ impl KetchupApp {
                     ActiveTool::Scale => self.set_scale_axis_lock(axis),
                     ActiveTool::Line => self.set_line_axis_lock(axis),
                     ActiveTool::Measure => self.set_measure_axis_lock(axis),
-                    _ if self.uses_drawing_plane() => self.set_drawing_plane(match axis {
-                        Some(Axis::X) => PrincipalPlane::Yz,
-                        Some(Axis::Y) => PrincipalPlane::Xz,
-                        _ => PrincipalPlane::Xy,
-                    }),
+                    _ if self.uses_drawing_plane() => {
+                        self.pin_drawing_plane(axis.map(|axis| match axis {
+                            Axis::X => PrincipalPlane::Yz,
+                            Axis::Y => PrincipalPlane::Xz,
+                            Axis::Z => PrincipalPlane::Xy,
+                        }));
+                    }
                     _ => self.set_rotate_axis_lock(axis),
                 }
                 if let Some(value) = typed_value {

@@ -61,12 +61,12 @@ pub(super) fn triangle_element(
         })
 }
 
-pub(super) fn planar_face(
+/// The triangles of the face `reference`, where the body has them.
+pub(super) fn face_triangles(
     package: &ExactBodyPackage,
     reference: &TopologicalElementRef,
-    transform: Transform,
-) -> Option<PlanarFace> {
-    let triangles = package
+) -> Vec<[Vec3; 3]> {
+    package
         .triangles()
         .iter()
         .enumerate()
@@ -77,7 +77,15 @@ pub(super) fn planar_face(
                 Vec3::new(p[0], p[1], p[2])
             })
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+pub(super) fn planar_face(
+    package: &ExactBodyPackage,
+    reference: &TopologicalElementRef,
+    transform: Transform,
+) -> Option<PlanarFace> {
+    let triangles = face_triangles(package, reference);
     let first = *triangles.first()?;
     let local_normal = normalize_within(triangle_normal(first), ROUNDING)?;
     let tolerance = package

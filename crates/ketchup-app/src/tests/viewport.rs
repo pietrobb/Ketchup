@@ -863,9 +863,10 @@ fn selection_motion(path: &std::path::Path, v: [f64; 6], expected: Option<usize>
     assert_eq!(app.selection_count(), 0);
 
     let at = window.intersect(rect).center();
-    let (surface, _) = app
+    let surface = app
         .surface_hit_at_screen(at, rect)
-        .expect("surface in the profiled area");
+        .expect("surface in the profiled area")
+        .point;
     let orientation = app.camera_orientation();
     let end = at + Vec2::new(75.0, -40.0);
     for event in [

@@ -55,6 +55,7 @@ mod fea_review;
 pub(crate) mod file_activity;
 mod file_menu;
 mod finish_commit;
+pub(crate) mod flat_face;
 #[cfg(test)]
 #[path = "app/hidden_selection_tests.rs"]
 mod hidden_selection_tests;

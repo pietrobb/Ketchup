@@ -186,6 +186,8 @@ pub(crate) struct HoverState {
     /// resting pointer; nobody chose it, so moving the pointer drops it.
     pub(crate) kept_tie: bool,
     pub(crate) pointer: Option<Pos2>,
+    /// The face under the pointer as the drawing tools last read it.
+    pub(crate) flat_face: RefCell<crate::app::flat_face::FlatFaceMemo>,
     pub(crate) projection_cache: RefCell<Option<InteractionProjectionCache>>,
     /// Set while the viewport's frame searches snaps: the searches take the
     /// parts the store's thread has answered and wait for none. A click

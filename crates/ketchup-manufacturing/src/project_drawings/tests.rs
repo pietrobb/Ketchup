@@ -1196,6 +1196,7 @@ fn sections_and_elevations_draw_the_vertical_dimensions() {
             to_mm,
             offset_mm: 500.0,
             height_mm: 2.5,
+            across: None,
         },
     };
     let mut options = options(&room(), None);
@@ -2425,6 +2426,7 @@ fn each_storey_has_a_plan_sheet_of_its_own_with_its_annotations() {
             to_mm: [6000.0, -500.0, z],
             offset_mm: -500.0,
             height_mm: 2.5,
+            across: None,
         },
     };
     let mut options = options(&house, None);
@@ -2833,6 +2835,7 @@ fn anchor_plan() -> Vec<Annotation> {
                 to_mm: point(index + 1),
                 offset_mm: -1500.0,
                 height_mm: 2.5,
+                across: None,
             },
         )
     }));

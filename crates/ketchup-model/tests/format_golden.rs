@@ -482,6 +482,7 @@ fn annotations() -> Vec<Annotation> {
                 to_mm: [1944.4, 0.0, 5.0],
                 offset_mm: -800.0,
                 height_mm: 2.5,
+                across: None,
             },
         ),
         annotation(
@@ -1045,6 +1046,7 @@ fn a_drawing_standing_as_a_view_is_saved_as_format_106() {
 /// with 108; a drawn fill is a new shape, not a field, and came with 109; an underlay's
 /// `code_page` with 110.
 const OPTIONAL_FIELDS: &[&str] = &[
+    "annotation.rs: across",                   // Format 135.
     "assembly_spring.rs: catalogue_reference", // Format 134, with the spring.
     "cam.rs: point_angle_deg",                 // Format 120.
     // CncPart is a generated DXF export, not part of the saved ProductModel.
@@ -1337,4 +1339,37 @@ fn a_boundary_surface_needs_format_115_and_reopens_as_saved() {
         reopened.canonical_digest(),
         document.current().canonical_digest()
     );
+}
+
+/// A Kečup that writes 134 would drop the way a dimension drawn in an elevation is set off,
+/// so such a document saves as 135 and reopens as saved; one without it stays 105.
+#[test]
+fn a_dimension_set_off_upright_needs_format_135_and_reopens_as_saved() {
+    for (across, format) in [(None, 105), (Some([0.0, 0.0, 1.0]), 135)] {
+        let mut document = DocumentStore::new();
+        let annotations = vec![Annotation {
+            name: "width".to_owned(),
+            tags: BTreeSet::new(),
+            mark: AnnotationMark::Dimension {
+                from_mm: [0.0; 3],
+                to_mm: [300.0, 0.0, 0.0],
+                offset_mm: 40.0,
+                height_mm: 2.5,
+                across,
+            },
+        }];
+        document
+            .apply_batch(&CommandBatch::new(vec![CanonicalCommand::SetAnnotations {
+                annotations: annotations.clone(),
+            }]))
+            .unwrap();
+        let bytes = persistence::save(&document.current());
+        assert_eq!(u16::from_le_bytes([bytes[10], bytes[11]]), format);
+        let reopened = persistence::load(&bytes).unwrap().snapshot();
+        assert_eq!(reopened.annotations(), annotations);
+        assert_eq!(
+            reopened.canonical_digest(),
+            document.current().canonical_digest()
+        );
+    }
 }

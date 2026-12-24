@@ -85,9 +85,12 @@ impl KetchupApp {
         let plane_z = self.gesture.underlay_dimension.first().map_or(0.0, |p| p.z);
         if let Some(point) = self
             .model_dimension_point_at_screen(pointer, rect)
+            .or_else(|| self.dimension_line_point_at_screen(pointer, rect))
             .or_else(|| self.viewport_point_at_screen(pointer, rect, plane_z))
         {
             self.click_underlay_dimension(point);
+        } else {
+            self.digest = self.catalog.text("digest-plane-edge-on");
         }
     }
 
@@ -336,7 +339,10 @@ impl KetchupApp {
             let Some(first) = self.gesture.underlay_dimension.first() else {
                 return;
             };
-            let Some(cursor) = self.viewport_point_at_screen(pointer, rect, first.z) else {
+            let Some(cursor) = self
+                .dimension_line_point_at_screen(pointer, rect)
+                .or_else(|| self.viewport_point_at_screen(pointer, rect, first.z))
+            else {
                 return;
             };
             if self.dimensions_the_model() {

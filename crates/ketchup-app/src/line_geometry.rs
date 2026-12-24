@@ -1,8 +1,9 @@
 use super::{Transform, Vec3, cross, dot, length};
 use ketchup_model::tolerance::DEFAULT_LINEAR_TOLERANCE_MM;
 
-/// Represent coplanar world points in a rigid local XY frame, without flattening them.
-pub(super) fn planar_points(points: &[Vec3]) -> Option<(Transform, Vec<Vec3>)> {
+/// Represent coplanar world points in a rigid local XY frame, without flattening them. Its
+/// normal is on the side of `out`, the way out of the face they are drawn on, if there is one.
+pub(super) fn planar_points(points: &[Vec3], out: Option<Vec3>) -> Option<(Transform, Vec<Vec3>)> {
     let origin = *points.first()?;
     if points.len() < 2
         || points
@@ -39,9 +40,12 @@ pub(super) fn planar_points(points: &[Vec3]) -> Option<(Transform, Vec<Vec3>)> {
                 cross(x, reference)
             });
         let normal = normal * (1.0 / length(normal));
-        // The same side is out whichever way round the lines were drawn, the
-        // one the other shapes have on the drawing planes: up, else -y or +x.
-        let lean = if normal.z.abs() > DEFAULT_LINEAR_TOLERANCE_MM {
+        // The same side is out whichever way round the lines were drawn, the one the
+        // other shapes have: off the face drawn on, else up, else -y or +x.
+        let off_face = out.map_or(0.0, |out| dot(normal, out));
+        let lean = if off_face.abs() > DEFAULT_LINEAR_TOLERANCE_MM {
+            off_face
+        } else if normal.z.abs() > DEFAULT_LINEAR_TOLERANCE_MM {
             normal.z
         } else {
             normal.x - normal.y

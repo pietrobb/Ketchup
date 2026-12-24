@@ -22,11 +22,15 @@ impl KetchupApp {
         }
         let frame = self.drawing_frame(Some(start));
         let [a, c] = [start, end].map(|point| drawing_plane::local_point(frame, point));
-        let (width, depth) = ((c.x - a.x).abs(), (c.y - a.y).abs());
+        // A typed 30 is stored as 30, not as what is left of it between two corners.
+        let steps_per_mm = ROUNDING.recip().round();
+        let size = |from: f64, to: f64| ((to - from).abs() * steps_per_mm).round() / steps_per_mm;
+        let (width, depth) = (size(a.x, c.x), size(a.y, c.y));
         if !(width > limits::MIN_LENGTH_MM && depth > limits::MIN_LENGTH_MM) {
             return false;
         }
-        let upright = self.face_workflow_datum() != PrincipalPlane::Xy;
+        let ground = WorkplaneFrame::principal(PrincipalPlane::Xy);
+        let upright = frame.normal != ground.normal;
         let origin = drawing_plane::world_point(frame, Vec3::new(a.x.min(c.x), a.y.min(c.y), 0.0));
         let world = self.drawing_transform(origin);
         let context = self.selection.edit_context.last().filter(|_| upright);
@@ -148,12 +152,10 @@ impl KetchupApp {
             });
         }
         constraints.sort_by_key(|constraint| constraint.id);
-        let plane = self.face_workflow_datum();
-        let support = if local_frame == WorkplaneFrame::principal(plane) {
-            WorkplaneSupport::Principal(plane)
-        } else {
-            WorkplaneSupport::Free
-        };
+        let support = [PrincipalPlane::Xy, PrincipalPlane::Xz, PrincipalPlane::Yz]
+            .into_iter()
+            .find(|plane| local_frame == WorkplaneFrame::principal(*plane))
+            .map_or(WorkplaneSupport::Free, WorkplaneSupport::Principal);
         Some(CommandBatch::new(vec![
             CanonicalCommand::CreateFeature {
                 id: workplane,
