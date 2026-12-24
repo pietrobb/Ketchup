@@ -679,6 +679,10 @@ impl KetchupApp {
     }
 
     pub(crate) fn frame_bounds(&mut self, bounds: &[(Vec3, Vec3)]) -> bool {
+        self.frame_bounds_within(bounds, MAX_CAMERA_ZOOM)
+    }
+
+    pub(crate) fn frame_bounds_within(&mut self, bounds: &[(Vec3, Vec3)], max_zoom: f32) -> bool {
         let Some(rect) = self.camera.viewport_rect else {
             return false;
         };
@@ -702,7 +706,7 @@ impl KetchupApp {
         let flat = projected_bounds(&corners, |point| self.project(point, rect));
         let fit =
             (rect.width() / flat.width().max(1.0)).min(rect.height() / flat.height().max(1.0));
-        self.camera.zoom = (fit * 0.82).clamp(MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
+        self.camera.zoom = (fit * 0.82).clamp(MIN_CAMERA_ZOOM, max_zoom);
         let scaled = projected_bounds(&corners, |point| self.project(point, rect));
         self.camera.pan = rect.center() - scaled.center();
         true

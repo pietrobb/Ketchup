@@ -529,6 +529,12 @@ fn a_client_sees_every_side_and_style_and_the_window_keeps_its_view() {
                "replace_document": true}),
     );
     assert!(!failed, "{applied}");
+    // The window frames the new program once its exact parts are there.
+    let evaluated = clients.shell.wait_until(|shell| {
+        shell.step();
+        !shell.app().exact_evaluation_running()
+    });
+    assert!(evaluated);
     clients.shell.settle();
     let window = |shell: &Shell| {
         let app = shell.app();

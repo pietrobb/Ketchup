@@ -15,6 +15,8 @@ const GAP_PX: u16 = 2;
 /// What [`KetchupApp::paint_cad`] leaves off on each side of its canvas.
 pub(super) const MARGIN: f32 = 2.0;
 const GAP_RGB: u8 = 96;
+/// How close an image looks at a small part; the window's own zoom stops sooner.
+const MAX_IMAGE_ZOOM: f32 = 100.0;
 
 /// Why an image cannot look as asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,7 +184,7 @@ impl KetchupApp {
                 self.view.set(ViewFlag::Edges, true);
             }
         }
-        if !self.frame_bounds(bounds)
+        if !self.frame_bounds_within(bounds, MAX_IMAGE_ZOOM)
             && let Some(window) = window
         {
             // The pan is in pixels of the window.

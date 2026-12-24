@@ -280,7 +280,13 @@ fn native_harness_with_size(ppp: f32, size: egui::Vec2) -> Harness<'static, Ketc
 fn readback_pixels(h: &Harness<'_, KetchupApp>, what: &str) -> target::Pixels {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        if let Some(pixels) = capture(h).readback.take().expect("GPU readback") {
+        if let Some(pixels) = capture(h)
+            .readback
+            .as_ref()
+            .unwrap()
+            .take()
+            .expect("GPU readback")
+        {
             return pixels;
         }
         assert!(Instant::now() < deadline, "no {what}");
@@ -329,6 +335,8 @@ fn native_pixel_proof(ppp: f32) -> Value {
         .find_map(|_| {
             let result = capture(&h)
                 .readback
+                .as_ref()
+                .unwrap()
                 .take()
                 .expect("GPU readback must succeed");
             if result.is_none() {

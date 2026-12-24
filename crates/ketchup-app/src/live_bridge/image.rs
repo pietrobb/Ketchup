@@ -74,7 +74,9 @@ impl PendingImage {
 /// One painted picture on its way back from the GPU.
 struct Shot {
     painted: Painted,
-    readback: target::Readback,
+    /// None while an earlier picture of the image is on its way: several at once came back
+    /// empty from the software renderer.
+    readback: Option<target::Readback>,
     /// Rendered at once, not by a callback of the window's frame.
     direct: bool,
     pixels: Option<ColorImage>,
@@ -769,54 +771,57 @@ impl LiveBridge {
                 {
                     return Err("stale_image");
                 }
-                let gpu = match (&app.render.wgpu_device, &app.render.wgpu_queue) {
-                    (Some(device), Some(queue)) if request.mode == CaptureMode::Offscreen => {
-                        Some((device, queue))
-                    }
-                    _ => None,
+                request.capture = painted
+                    .into_iter()
+                    .map(|painted| Shot {
+                        painted,
+                        readback: None,
+                        direct: false,
+                        pixels: None,
+                    })
+                    .collect();
+            } else {
+                let unchanged = if own_camera {
+                    request.capture.iter().all(|shot| current(&shot.painted))
+                } else {
+                    let mut shots = request.capture.iter();
+                    painted
+                        .iter()
+                        .all(|painted| shots.next().is_some_and(|shot| shot.painted.same(painted)))
                 };
-                let direct = gpu.is_some();
-                for painted in painted {
+                if !unchanged {
+                    return Err("stale_image");
+                }
+            }
+            if let Some(shot) = request
+                .capture
+                .iter_mut()
+                .find(|shot| shot.pixels.is_none())
+            {
+                let Some(readback) = &shot.readback else {
                     let (nonce, cancelled) =
                         (request.nonce.clone(), request.queued.cancelled.clone());
-                    let readback = if let Some((device, queue)) = gpu {
-                        target::submit(device, queue, &painted, nonce, cancelled)?
-                    } else {
-                        target::schedule(ctx, &painted, nonce, cancelled)?
-                    };
-                    request.capture.push(Shot {
-                        painted,
-                        readback,
-                        direct,
-                        pixels: None,
+                    shot.readback = Some(match (&app.render.wgpu_device, &app.render.wgpu_queue) {
+                        (Some(device), Some(queue)) if request.mode == CaptureMode::Offscreen => {
+                            shot.direct = true;
+                            target::submit(device, queue, &shot.painted, nonce, cancelled)?
+                        }
+                        _ => target::schedule(ctx, &shot.painted, nonce, cancelled)?,
                     });
-                }
-                return Ok(None);
-            }
-            let unchanged = if own_camera {
-                request.capture.iter().all(|shot| current(&shot.painted))
-            } else {
-                let mut shots = request.capture.iter();
-                painted
-                    .iter()
-                    .all(|painted| shots.next().is_some_and(|shot| shot.painted.same(painted)))
-            };
-            if !unchanged {
-                return Err("stale_image");
-            }
-            let pass = ctx.cumulative_pass_nr();
-            for shot in &mut request.capture {
-                if let Some(pixels) = shot.readback.take()? {
-                    if pixels.nonce != request.nonce
-                        || pixels.pass != shot.painted.pass
-                        || pass <= shot.painted.pass
-                    {
-                        return Err("invalid_image_callback");
-                    }
-                    shot.pixels = Some(pixels.image);
-                }
+                    return Ok(None);
+                };
                 // A discarded pass never executes its GPU callback. Do not attach
                 // an old stamp to a later pass; fail closed rather than reuse it.
+                let Some(pixels) = readback.take()? else {
+                    return Ok(None);
+                };
+                if pixels.nonce != request.nonce
+                    || pixels.pass != shot.painted.pass
+                    || ctx.cumulative_pass_nr() <= shot.painted.pass
+                {
+                    return Err("invalid_image_callback");
+                }
+                shot.pixels = Some(pixels.image);
             }
             let mut pictures = Vec::with_capacity(request.capture.len());
             for shot in &request.capture {
