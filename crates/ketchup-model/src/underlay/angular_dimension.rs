@@ -187,8 +187,7 @@ impl AngularDimension {
     /// and `°`, or its own text with `<>` standing for the value.
     #[must_use]
     pub fn text(&self) -> String {
-        let decimals = usize::from(self.style.decimals);
-        let value = format!("{:.*}°", decimals, self.measurement()).replace('.', ",");
+        let value = format!("{}°", self.style.angle_text(self.measurement()));
         if self.text_override.is_empty() {
             value
         } else {
@@ -455,7 +454,19 @@ impl UnderlayLines {
         match edits.redimensioned_objects.get(&id) {
             Some(ReadDimension::Angular(dimension)) => Some(dimension.clone()),
             Some(_) => None,
-            None => AngularDimension::from_detail(&object.detail, self.read_dimension_style(id)),
+            None => {
+                let (style, shown) = self.read_dimension_style(id);
+                let mut read = AngularDimension::from_detail(&object.detail, style)?;
+                let written = super::dimension_value::Read {
+                    text_override: &read.text_override,
+                    before: "",
+                    after: "°",
+                    value: read.measurement(),
+                    angle: true,
+                };
+                read.style = written.style(read.style, &shown)?;
+                Some(read)
+            }
         }
     }
 }

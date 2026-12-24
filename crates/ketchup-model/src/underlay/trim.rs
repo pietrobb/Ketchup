@@ -311,16 +311,37 @@ pub struct Trim {
     kept: Vec<DrawnShape>,
 }
 
+/// The box object `id` lies in, `[low, high]`. Its arcs are drawn by chords, past which each
+/// bulges by half its chord at most.
+fn extent(index: &ObjectIndex<'_>, id: u32) -> Option<[Point; 2]> {
+    let [low, high] = index.bounds(id)?;
+    let bulge = if index.object(id)?.kind.name() == "LINE" {
+        EPS
+    } else {
+        EPS + norm(sub(high, low)) / 2.
+    };
+    Some([low.map(|v| v - bulge), high.map(|v| v + bulge)])
+}
+
+/// Whether two boxes share a point.
+fn meet(a: [Point; 2], b: [Point; 2]) -> bool {
+    (0..2).all(|axis| a[0][axis] <= b[1][axis] && b[0][axis] <= a[1][axis])
+}
+
+/// What a click at `pick` on `object` of `lines`, the lines of `u` as `index` indexes them,
+/// trims away: its piece between the lines crossing it on both sides, of `boundaries` or,
+/// with none chosen, of all shown.
 pub fn trim_span(
     snapshot: &Snapshot,
     u: &Underlay,
     lines: &UnderlayLines,
+    index: &ObjectIndex<'_>,
     object: u32,
     pick: Point,
     boundaries: &BTreeSet<(UnderlayId, u32)>,
 ) -> Result<Trim, Error> {
-    let index = ObjectIndex::new(lines);
-    let curve = Curve::from(&index, lines, u, object).ok_or(Error::NotALine(object))?;
+    let curve = Curve::from(index, lines, u, object).ok_or(Error::NotALine(object))?;
+    let extent = extent(index, object).ok_or(Error::NotALine(object))?;
     let end = f64::from(
         u32::try_from(curve.pieces.len())
             .map_err(|_out_of_range: std::num::TryFromIntError| Error::NotALine(object))?,
@@ -335,7 +356,9 @@ pub fn trim_span(
         .ok_or(Error::NotALine(object))?;
     let mut hits = Vec::new();
     for (id, o) in (0_u32..).zip(&lines.objects().objects) {
+        // A line whose bounds are off those of the one trimmed does not cross it.
         if id == object
+            || !self::extent(index, id).is_some_and(|own| meet(own, extent))
             || (!boundaries.is_empty() && !boundaries.contains(&(u.id, id)))
             || o.parts.iter().any(|p| {
                 u.layers
@@ -346,7 +369,7 @@ pub fn trim_span(
         {
             continue;
         }
-        let Some(cutter) = Curve::from(&index, lines, u, id) else {
+        let Some(cutter) = Curve::from(index, lines, u, id) else {
             continue;
         };
         for (j, &p) in (0_u32..).zip(&curve.pieces) {
@@ -431,9 +454,9 @@ pub fn plan_trim(
     let u = snapshot.underlay(id).ok_or(Error::NoObjects)?;
     let objects = lines.objects();
     let old = top_level(&objects.objects, object)?;
-    let trim = trim_span(snapshot, u, lines, object, pick, boundaries)?;
-    let mut edits = u.edits.clone();
     let index = ObjectIndex::new(lines);
+    let trim = trim_span(snapshot, u, lines, &index, object, pick, boundaries)?;
+    let mut edits = u.edits.clone();
     let runs = index.own_polylines(object);
     if let [[a, b]] = runs.as_slice() {
         let current = match old.added_by {
@@ -443,10 +466,12 @@ pub fn plan_trim(
         if let AddedObject::Copy { of, map } | AddedObject::Stretched { of, map } = current {
             if trim.kept.len() > 1 {
                 super::weights::carry_to_copies(
-                    &mut edits,
+                    &u.edits,
                     lines,
                     &BTreeSet::from([object]),
                     &IDENTITY,
+                    &mut edits,
+                    u32::try_from(objects.objects.len()).unwrap_or(u32::MAX),
                 );
             }
             for (i, shape) in trim.kept.into_iter().enumerate() {
@@ -478,30 +503,29 @@ pub fn plan_trim(
         .iter()
         .map(|(k, v)| (k.as_str(), v))
         .chain(standard.iter().map(|(k, v)| (*k, v)));
-    let style = super::drawn_style::drawn_style(lines, &index, object, known)
+    let style = super::drawn_style::drawn_style(lines, &u.edits, &index, object, known)
         .ok_or(Error::NotALine(object))?;
-    let color = u
-        .edits
-        .colored_objects
-        .get(&object)
-        .copied()
-        .unwrap_or(style.color);
-    let weight = u
-        .edits
-        .weighted_objects
-        .get(&object)
-        .copied()
-        .unwrap_or(style.weight);
+    // The pieces of a shape drawn in Kečup are drawn with what it was given, as it is; those
+    // of a curve read are new shapes that need what it was read with.
+    let by_hand = old
+        .added_by
+        .is_some_and(|n| edits.added[super::objects::index(n)].copy_of().is_none());
+    let color = (u.edits.colored_objects.get(&object).copied())
+        .or_else(|| (!by_hand).then_some(style.color));
+    let weight = (u.edits.weighted_objects.get(&object).copied())
+        .or_else(|| (!by_hand).then_some(style.weight));
     let source = old
         .added_by
         .and_then(|n| edits.added[super::objects::index(n)].copy_of())
         .unwrap_or(object);
     let lt = if let Some(given) = edits.linetyped_objects.get(&object) {
-        given.clone()
+        Some(given.clone())
+    } else if by_hand {
+        None
     } else if let Some(read) = lines.read_linetype(source)
         && read.name.as_deref() == Some(super::linetypes::CONTINUOUS)
     {
-        read.clone()
+        Some(read.clone())
     } else if let Some(read) = lines.read_linetype(source)
         && let Some(name) = &read.name
         && let Some(def) = lines.read_linetype_definition(name)
@@ -514,14 +538,14 @@ pub fn plan_trim(
         if existing.pattern != def.pattern {
             return Err(Error::InvalidLinetype(name.clone()));
         }
-        read.clone()
+        Some(read.clone())
     } else {
-        super::linetypes::ObjectLinetype {
+        Some(super::linetypes::ObjectLinetype {
             name: style.linetype,
             scale: 1.,
-        }
+        })
     };
-    if let Some(name) = &lt.name
+    if let Some(name) = lt.as_ref().and_then(|lt| lt.name.as_ref())
         && let Some((_, def)) = standard.iter().find(|(k, _)| *k == name)
     {
         edits
@@ -537,11 +561,15 @@ pub fn plan_trim(
             layer: layer.clone(),
             shape,
         });
-        edits.colored_objects.insert(next, color);
-        if super::weights::is_lineweight(weight) {
+        if let Some(color) = color {
+            edits.colored_objects.insert(next, color);
+        }
+        if let Some(weight) = weight.filter(|weight| super::weights::is_lineweight(*weight)) {
             edits.weighted_objects.insert(next, weight);
         }
-        edits.linetyped_objects.insert(next, lt.clone());
+        if let Some(lt) = &lt {
+            edits.linetyped_objects.insert(next, lt.clone());
+        }
         for group in &mut edits.groups {
             if group.contains(&object) {
                 group.insert(next);

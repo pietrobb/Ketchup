@@ -53,7 +53,9 @@
 //! (`DimensionStyle::font`, Peťo #16414 bod 9); 134 a spring between two parts of an assembly
 //! (`ProductModel::assembly_springs`, mechanism check A1) or a one-sided contact with friction
 //! (`ProductModel::assembly_ground_contacts`, mechanism check A3); 135 a dimension whose line is
-//! set off along a way of its own (`AnnotationMark::Dimension::across`, R1223og-SN-4). Older files have no generated ownership and need no
+//! set off along a way of its own (`AnnotationMark::Dimension::across`, R1223og-SN-4); 136 a
+//! dimension of an underlay's drawing whose value is written as its drawing writes it, in metres or
+//! to another scale (`DimensionStyle::value`, R1223og-AN-5). Older files have no generated ownership and need no
 //! conversion; they retain their original encoding and canonical digest. An older
 //! file has none, so it reads
 //! without a conversion, and a document without them is still written as 103 when
@@ -71,7 +73,7 @@ use crate::underlay::drawn::{AddedObject, DrawnShape};
 use std::collections::BTreeMap;
 
 /// The newest format number written after the magic.
-pub(super) const SNAPSHOT_FORMAT: u16 = 135;
+pub(super) const SNAPSHOT_FORMAT: u16 = 136;
 
 /// The oldest format this version writes. A snapshot is written in the oldest format
 /// that holds it ([`format_of`]), so Kečup 0.2.0, which reads 103, opens a document
@@ -80,6 +82,8 @@ pub(super) const SNAPSHOT_FORMAT: u16 = 135;
 /// 103 document with a `program.json`, for damage (review 2026-11-01 DOC-100).
 pub(super) const OLDEST_WRITTEN_FORMAT: u16 = 103;
 
+/// 136 with a dimension of an underlay's drawing whose value is written in its drawing's own form, which
+/// a Kečup that writes 135 would write in millimetres, else
 /// 135 with a dimension set off along a way of its own, which a Kečup that writes 134 would drop, else
 /// 134 with a spring between two parts or a ground contact, which a Kečup that writes 133 would drop, else
 /// 133 with every text of an underlay's drawing set in one font, or a dimension's text given
@@ -182,16 +186,18 @@ fn format_of(product: &ProductModel) -> u16 {
             })
     };
     // A dimension whose text is given a font (bod 9) is 133 too.
-    let lettered = |edits: &crate::underlay::edits::UnderlayEdits| {
-        use crate::underlay::dimension::DimensionStyle;
-        let font = |style: &DimensionStyle| style.font != crate::underlay::retext::TextFont::AsRead;
-        (edits.redimensioned_objects.values()).any(|now| now.style().is_some_and(font))
+    use crate::underlay::dimension::DimensionStyle;
+    let lettered = |style: &DimensionStyle| style.font != crate::underlay::retext::TextFont::AsRead;
+    let valued = |style: &DimensionStyle| style.value != Default::default();
+    let styled = |edits: &crate::underlay::edits::UnderlayEdits,
+                  is: fn(&DimensionStyle) -> bool| {
+        (edits.redimensioned_objects.values()).any(|now| now.style().is_some_and(is))
             || (edits.added.iter()).any(|added| match added {
-                AddedObject::Dimension { dimension, .. } => font(&dimension.style),
-                AddedObject::Angular { dimension, .. } => font(&dimension.style),
-                AddedObject::Radial { dimension, .. } => font(&dimension.style),
-                AddedObject::Elevation { mark, .. } => font(&mark.style),
-                AddedObject::Redimensioned { dimension, .. } => dimension.style().is_some_and(font),
+                AddedObject::Dimension { dimension, .. } => is(&dimension.style),
+                AddedObject::Angular { dimension, .. } => is(&dimension.style),
+                AddedObject::Radial { dimension, .. } => is(&dimension.style),
+                AddedObject::Elevation { mark, .. } => is(&mark.style),
+                AddedObject::Redimensioned { dimension, .. } => dimension.style().is_some_and(is),
                 _ => false,
             })
     };
@@ -205,12 +211,14 @@ fn format_of(product: &ProductModel) -> u16 {
             }
         )
     };
-    if product.annotations.iter().any(set_off) {
+    if (product.underlays.values()).any(|underlay| styled(&underlay.edits, valued)) {
         SNAPSHOT_FORMAT
+    } else if product.annotations.iter().any(set_off) {
+        135
     } else if !product.assembly_springs.is_empty() || !product.assembly_ground_contacts.is_empty() {
         134
     } else if (product.underlays.values())
-        .any(|underlay| underlay.edits.text_font.is_some() || lettered(&underlay.edits))
+        .any(|underlay| underlay.edits.text_font.is_some() || styled(&underlay.edits, lettered))
     {
         133
     } else if product

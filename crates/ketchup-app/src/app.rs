@@ -229,6 +229,9 @@ pub(crate) mod underlay_hatch_tool;
 #[cfg(test)]
 #[path = "app/underlay_hatch_tool_tests.rs"]
 mod underlay_hatch_tool_tests;
+#[cfg(test)]
+#[path = "app/underlay_kept_as_read_tests.rs"]
+mod underlay_kept_as_read_tests;
 mod underlay_leader_tool;
 #[cfg(test)]
 #[path = "app/underlay_leader_tool_tests.rs"]

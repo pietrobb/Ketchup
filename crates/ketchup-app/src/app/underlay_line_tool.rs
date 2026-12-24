@@ -87,6 +87,10 @@ impl KetchupApp {
                 &snapshot,
                 u,
                 &lines,
+                &ketchup_model::underlay::object_query::ObjectIndex::with_tree(
+                    &lines,
+                    self.cached_object_tree(u, &lines),
+                ),
                 object,
                 pick,
                 &self.gesture.trim_boundaries,
@@ -98,6 +102,7 @@ impl KetchupApp {
 
     fn trim_click(&mut self, id: UnderlayId, object: u32, pick: [f64; 2]) {
         let boundaries = self.gesture.trim_boundaries.clone();
+        let before = self.underlay_object_count(id);
         match self.edit_underlay_drawing(id, FindRegions::OffUiThread, |snapshot, lines| {
             ketchup_model::underlay::trim::plan_trim(snapshot, id, lines, object, pick, &boundaries)
         }) {
@@ -121,8 +126,32 @@ impl KetchupApp {
                 )
             }
             Ok(changes) => {
+                self.trimmed_pieces_cut_as(id, object, before);
                 self.digest = self.catalog.text("digest-underlay-line-trimmed")
                     + &self.followed_note(&changes)
+            }
+        }
+    }
+
+    /// How many objects the drawing of `id` has as drawn now, those taken out too.
+    fn underlay_object_count(&self, id: UnderlayId) -> u32 {
+        (self.document.current().underlay(id))
+            .and_then(|underlay| self.cached_underlay_lines(underlay))
+            .map_or(0, |lines| {
+                u32::try_from(lines.objects().objects.len()).unwrap_or(u32::MAX)
+            })
+    }
+
+    /// The pieces a trim left of `object`, the objects from number `before` on, cut the next
+    /// lines where `object` was picked to cut, and only there (R1223og-UL-4). `object` stays
+    /// picked: Undo brings it back.
+    fn trimmed_pieces_cut_as(&mut self, id: UnderlayId, object: u32, before: u32) {
+        let cuts = self.gesture.trim_boundaries.contains(&(id, object));
+        for piece in before..self.underlay_object_count(id) {
+            if cuts {
+                self.gesture.trim_boundaries.insert((id, piece));
+            } else {
+                self.gesture.trim_boundaries.remove(&(id, piece));
             }
         }
     }

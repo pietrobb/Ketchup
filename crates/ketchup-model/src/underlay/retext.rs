@@ -408,31 +408,20 @@ pub(crate) fn attribute_ids(objects: &[UnderlayObject], object: u32) -> Vec<u32>
         .collect()
 }
 
-/// Gives the text changes of the attributes of `object`, moved by `map`, the move; of a
-/// copy of it, whose first object is `copy`, when `copy` is given: its attributes are as
-/// many objects past it as they are past `object`.
-pub(super) fn carry_attribute_edits(
-    edits: &mut UnderlayEdits,
+/// The text changes `edits` hold of the attributes of `object`, each moved by `map`, by how
+/// many objects past `object` its attribute is, as in every copy of it.
+pub(super) fn attribute_edits(
+    edits: &UnderlayEdits,
     objects: &[UnderlayObject],
     object: u32,
     map: &Affine,
-    copy: Option<u32>,
-) {
-    for attribute in attribute_ids(objects, object) {
-        let Some(edit) = edits.retexted_objects.get(&attribute) else {
-            continue;
-        };
-        let moved = edit.transformed(map);
-        match copy {
-            Some(copy) => {
-                let at = copy.saturating_add(attribute.saturating_sub(object));
-                edits.retexted_objects.insert(at, moved);
-            }
-            None => {
-                edits.retexted_objects.insert(attribute, moved);
-            }
-        }
-    }
+) -> Vec<(u32, TextEdit)> {
+    (attribute_ids(objects, object).into_iter())
+        .filter_map(|attribute| {
+            let edit = edits.retexted_objects.get(&attribute)?;
+            Some((attribute.saturating_sub(object), edit.transformed(map)))
+        })
+        .collect()
 }
 
 /// Whether every text change of `edits` is one a drawing can hold.

@@ -1,13 +1,14 @@
 //! Platform clipboard: only selected geometry, no document, source paths or commands.
 use super::underlay_draw::UnderlayDrawTarget;
-use super::underlay_edit::{FindRegions, UnderlayEditError};
+use super::underlay_edit::{FindRegions, FollowedChange, UnderlayEditError};
 use crate::*;
 use ketchup_model::underlay::colors::ObjectColor;
-use ketchup_model::underlay::drawn::{AddedObject, DrawnShape, inverse};
+use ketchup_model::underlay::drawn::{AddedObject, DrawnShape, inverse, then};
 use ketchup_model::underlay::drawn_style::drawn_style;
 use ketchup_model::underlay::edits::UnderlayObjectError;
 use ketchup_model::underlay::object_query::ObjectIndex;
 use ketchup_model::underlay::objects::ObjectDetail;
+use ketchup_model::underlay::paste::{CopiedObjects, plan_underlay_object_paste};
 use ketchup_model::underlay::{UnderlayId, UnderlayLayer, UnderlayPlanError, linetypes, weights};
 use serde::{Deserialize, Serialize};
 
@@ -450,23 +451,12 @@ impl KetchupApp {
                 _ => None,
             };
             if let Some(shape) = curve {
-                let mut drawn = match added {
+                let drawn = match added {
                     None | Some(AddedObject::Copy { .. }) => {
-                        drawn_style(&lines, &index, id, std::iter::empty())
+                        drawn_style(&lines, &u.edits, &index, id, std::iter::empty())
                     }
                     _ => None,
                 };
-                // The copy has its own strokes, but only the imported object has BYLAYER flags.
-                if let (Some(AddedObject::Copy { of, .. }), Some(style)) = (added, &mut drawn) {
-                    use ketchup_model::underlay::by_layer::{COLOR, WEIGHT};
-                    let flags = lines.objects().read_by_layer(*of);
-                    if flags & COLOR != 0 {
-                        style.color = ObjectColor::ByLayer;
-                    }
-                    if flags & WEIGHT != 0 {
-                        style.weight = weights::BY_LAYER;
-                    }
-                }
                 shapes.push(DrawingItem {
                     shape: shape.transformed(&u.plane_map()),
                     layer: lines.objects().layer_name(object).to_owned(),
@@ -490,10 +480,10 @@ impl KetchupApp {
                 });
                 continue;
             }
-            let before = shapes.len();
+            // An object that draws nothing of its own (a point) has nothing to carry.
             let mut add = |shape: DrawnShape| {
                 let style = if object.kind.name() == "LINE" && shape.kind() == "LINE" {
-                    let drawn = drawn_style(&lines, &index, id, std::iter::empty());
+                    let drawn = drawn_style(&lines, &u.edits, &index, id, std::iter::empty());
                     Some(DrawingStyle {
                         weight: u
                             .edits
@@ -537,6 +527,12 @@ impl KetchupApp {
                         closed,
                     });
                 }
+                // What it paints besides: a SOLID, the arrow of a dimension.
+                for fill in index.own_fills(id) {
+                    add(DrawnShape::Hatch {
+                        rings_mm: fill.rings().map(<[_]>::to_vec).collect(),
+                    });
+                }
             }
             for t in index.own_texts(id) {
                 add(DrawnShape::Text {
@@ -545,9 +541,6 @@ impl KetchupApp {
                     rotation_deg: t.rotation_rad.to_degrees(),
                     text: t.text.clone(),
                 });
-            }
-            if shapes.len() == before && index.children(id).is_empty() {
-                return None;
             }
         }
         let data = Transfer::Drawing(shapes);
@@ -760,21 +753,13 @@ impl KetchupApp {
         };
         match pending.data {
             Payload::Drawing(shapes, target) => {
-                if let Some(source) = &self.clipboard.drawing
-                    && source.underlay == target.underlay
-                    && self.clipboard.local_revision == Some(pending.revision)
-                {
-                    let ids = source.objects.clone();
-                    let Some(edit) = transfer_step(
-                        "drawing placement",
-                        Transform::from_translation(delta.x, delta.y, 0.),
-                    ) else {
-                        self.digest = self.catalog.text("digest-clipboard-unsupported");
-                        return;
-                    };
-                    if self.commit_underlay_objects_edit(target.underlay, &ids, Some(edit), true) {
-                        self.clipboard.local_revision = Some(self.document.current().revision_id());
-                    }
+                let copied = (self.clipboard.drawing.as_ref()).filter(|copied| {
+                    (self.document.current().underlay(target.underlay))
+                        .is_some_and(|underlay| copied.are_of(underlay))
+                });
+                if let Some(copied) = copied {
+                    let copied = copied.clone();
+                    self.paste_copied_objects(target.underlay, copied, [delta.x, delta.y]);
                     return;
                 }
                 let Some(mut map) = self
@@ -801,6 +786,53 @@ impl KetchupApp {
                 }
             }
         }
+    }
+
+    /// Pastes `copied` into `underlay`, the drawing they were copied from, moved by `by` in
+    /// the document from where they were then, one Undo step. What is picked stays picked.
+    fn paste_copied_objects(&mut self, underlay: UnderlayId, copied: CopiedObjects, by: [f64; 2]) {
+        let result = self.plan_copied_paste(underlay, &copied, by);
+        match result {
+            Err(UnderlayEditError::FindingRegions(batch)) => {
+                self.await_followed_regions(batch, move |app| {
+                    app.paste_copied_objects(underlay, copied, by);
+                })
+            }
+            Err(error) => self.refuse_underlay_edit(error.to_string()),
+            Ok(changes) => {
+                self.status_key = "status-object-copied";
+                self.digest = self.catalog.format(
+                    "digest-underlay-objects-copied",
+                    &BTreeMap::from([("count", copied.objects.len().to_string())]),
+                ) + &self.followed_note(&changes);
+            }
+        }
+    }
+
+    fn plan_copied_paste(
+        &mut self,
+        underlay: UnderlayId,
+        copied: &CopiedObjects,
+        [x, y]: [f64; 2],
+    ) -> Result<Vec<FollowedChange>, UnderlayEditError> {
+        let snapshot = self.document.current();
+        let found = snapshot.underlay(underlay).ok_or(UnderlayEditError::Plan(
+            UnderlayObjectError::Plan(UnderlayPlanError::NotFound(underlay)),
+        ))?;
+        let read = self
+            .cached_decoded_underlay_lines(found)
+            .ok_or(UnderlayEditError::NoLines)?;
+        let back = inverse(&found.plane_map())
+            .ok_or(UnderlayEditError::Plan(UnderlayObjectError::InvalidMap))?;
+        // Into the document where it was, moved, and back into the lines as they lie now.
+        let moved = then(
+            &copied.underlay.plane_map(),
+            &[[1.0, 0.0, x], [0.0, 1.0, y]],
+        );
+        let map = then(&moved, &back);
+        self.edit_underlay_drawing(underlay, FindRegions::OffUiThread, |snapshot, lines| {
+            plan_underlay_object_paste(snapshot, underlay, &read, lines, copied, &map)
+        })
     }
 
     fn paste_styled_drawing(&mut self, target: UnderlayDrawTarget, items: Vec<DrawingItem>) {

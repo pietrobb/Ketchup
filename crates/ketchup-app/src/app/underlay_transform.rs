@@ -75,7 +75,7 @@ impl KetchupApp {
         }
     }
 
-    fn refuse_underlay_edit(&mut self, reason: String) {
+    pub(super) fn refuse_underlay_edit(&mut self, reason: String) {
         self.digest = self.catalog.format(
             "digest-underlay-edit-failed",
             &BTreeMap::from([("reason", reason)]),

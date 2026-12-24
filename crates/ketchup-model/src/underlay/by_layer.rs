@@ -23,7 +23,7 @@ pub const COLOR: u8 = 1;
 pub const LINETYPE: u8 = 2;
 /// The lineweight is the layer's.
 pub const WEIGHT: u8 = 4;
-const ALL: u8 = COLOR | LINETYPE | WEIGHT;
+pub(super) const ALL: u8 = COLOR | LINETYPE | WEIGHT;
 
 impl UnderlayObjects {
     /// Which of [`COLOR`], [`LINETYPE`] and [`WEIGHT`] object `id` took from its layer as

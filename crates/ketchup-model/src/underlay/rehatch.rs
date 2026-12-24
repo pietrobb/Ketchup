@@ -8,7 +8,7 @@ use super::drawn::{AddedObject, DrawnShape, scale_of};
 use super::edits::{
     UnderlayEdits, UnderlayObjectError, drawable_layer, top_level, with_edits, with_edits_on,
 };
-use super::hatch_pattern::{HatchPattern, MAX_DRAWN_DASHES, PatternError, pattern_pieces};
+use super::hatch_pattern::{HatchPattern, MAX_DRAWN_DASHES, PatternError, pattern_pieces, turned};
 use super::objects::{Affine, ObjectDetail, UnderlayObject, apply};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError, index};
 use crate::document::{CommandBatch, Snapshot};
@@ -139,10 +139,10 @@ pub fn is_hatch(object: &UnderlayObject) -> bool {
 }
 
 /// What hatch object `object_id` of `lines`, the lines of an underlay drawn with `edits`,
-/// is now: as kept in `edits`, or else its boundary, solid or drawn in the one of `known`
-/// its pattern is named as, at scale 1 and angle 0, else in the pattern its file defines at
-/// the scale and angle read; `None` for an object that is no hatch. A pattern neither
-/// known nor defined is left `None`, solid.
+/// is now: as kept in `edits`, or else its boundary, solid or drawn in the pattern the
+/// drawing laid in it, at its scale and angle: the one of `known` of its name when the
+/// drawing drew just that, else as the drawing drew it (R1223og-AN-1). `None` for an object
+/// that is no hatch. A pattern of no lines kept is left `None` ([`is_kept_as_read`]).
 #[must_use]
 pub fn hatch_of(
     lines: &UnderlayLines,
@@ -164,25 +164,36 @@ pub fn hatch_of(
         return None;
     };
     let mut hatch = Hatch::solid(rings.clone());
-    hatch.pattern = known
-        .iter()
-        .find(|known| known.name.eq_ignore_ascii_case(pattern))
-        .cloned();
-    // A pattern the file defines is drawn as the file draws it, at its scale and angle
-    // (Peťo 2026-12-11, bod 11).
-    if let (None, Some(read)) = (&hatch.pattern, read) {
+    if let Some(read) = read {
         let own = HatchPattern {
             name: pattern.clone(),
             description: String::new(),
             lines: read.unit_lines(),
         };
-        if own.is_valid() {
+        let known = known
+            .iter()
+            .filter(|known| known.name.eq_ignore_ascii_case(pattern))
+            .find_map(|known| Some((known.clone(), known.laid_as(&own)?)));
+        if let Some((known, base)) = known {
+            hatch.pattern = Some(known);
+            hatch.origin_mm = turned(base, read.scale, read.angle_deg);
+        } else if own.is_valid() {
             hatch.pattern = Some(own);
+        }
+        if hatch.pattern.is_some() {
             hatch.scale = read.scale;
             hatch.angle_deg = read.angle_deg;
         }
     }
     Some(hatch)
+}
+
+/// Whether hatch `object`, now `hatch` ([`hatch_of`]), is drawn in a pattern whose lines
+/// Kečup does not have: it stays as it was read, for nothing can draw it anew.
+#[must_use]
+pub fn is_kept_as_read(object: &UnderlayObject, hatch: &Hatch) -> bool {
+    hatch.pattern.is_none()
+        && matches!(&object.detail, ObjectDetail::Hatch { pattern, solid: false, .. } if pattern != SOLID)
 }
 
 /// One batch, so one Undo step, that makes the hatch object `object_id` of the drawing of
@@ -265,8 +276,8 @@ pub fn plan_underlay_hatch_drawing(
 /// any order, with those corners where `after` has them (Peťo 2026-12-11, bod 11: a hatch
 /// follows the polyline around it). Its other points on a side go along that side; those
 /// off the polyline, where another shape cuts into the area, stay (capability review run
-/// 1533: a footing crossing the side). A hatch whose pattern Kečup cannot draw anew, of none
-/// of `known` nor defined by its file, stays as it is.
+/// 1533: a footing crossing the side). A hatch whose pattern Kečup cannot draw anew
+/// ([`is_kept_as_read`]) stays as it is.
 pub(super) fn follow_boundary(
     edits: &mut UnderlayEdits,
     lines: &UnderlayLines,
@@ -306,10 +317,9 @@ pub(super) fn follow_boundary(
         let Some(mut hatch) = hatch_of(lines, edits, id, known) else {
             continue;
         };
-        let undrawable = matches!(
-            &object.detail,
-            ObjectDetail::Hatch { pattern, solid: false, .. } if hatch.pattern.is_none() && pattern != SOLID
-        );
+        if is_kept_as_read(object, &hatch) {
+            continue;
+        }
         let mut followed = false;
         for ring in &mut hatch.rings_mm {
             if !before
@@ -326,7 +336,7 @@ pub(super) fn follow_boundary(
             }
             followed = true;
         }
-        if followed && !undrawable && hatch.is_valid() {
+        if followed && hatch.is_valid() {
             edits.rehatched_objects.insert(id, hatch);
         }
     }

@@ -12,6 +12,7 @@
 
 use ketchup_geometry::linalg::{dot2 as dot, sub2 as sub};
 
+use super::dimension_value::ValueFormat;
 use super::drawn::AddedObject;
 use super::edits::{UnderlayObjectError, drawable_layer, top_level, with_edits, with_edits_on};
 use super::objects::{Affine, ObjectDetail, apply};
@@ -20,7 +21,7 @@ use super::retext::{TextFace, TextFont};
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
-use crate::tolerance::NEGLIGIBLE;
+use crate::tolerance::{APPROXIMATION, NEGLIGIBLE};
 
 /// What marks the ends of the dimension line.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -59,8 +60,12 @@ pub struct DimensionStyle {
     pub extension_gap_mm: f64,
     /// How far an extension line runs on past the dimension line.
     pub extension_beyond_mm: f64,
-    /// Decimal places of the value, written with a decimal comma.
+    /// Decimal places of the value.
     pub decimals: u8,
+    /// How the value is written; millimetres with a decimal comma unless its drawing
+    /// writes it otherwise.
+    #[serde(default, skip_serializing_if = "ValueFormat::is_default")]
+    pub value: ValueFormat,
     /// The font its text is drawn and written in (Peťo #16414 bod 9: a font for one
     /// dimension); as read, the one its drawing gives it.
     #[serde(default, skip_serializing_if = "is_as_read")]
@@ -85,6 +90,7 @@ impl DimensionStyle {
             extension_gap_mm: 1.0 * scale,
             extension_beyond_mm: 2.0 * scale,
             decimals: 0,
+            value: ValueFormat::default(),
             font: TextFont::AsRead,
         }
     }
@@ -107,6 +113,7 @@ impl DimensionStyle {
             && not_negative(self.extension_gap_mm)
             && not_negative(self.extension_beyond_mm)
             && self.decimals <= 8
+            && self.value.is_valid()
     }
 }
 
@@ -209,15 +216,15 @@ impl LinearDimension {
 
     /// A rotated or aligned dimension a drawing records (types 0 and 1), drawn in `style`;
     /// `None` for another kind, or one missing its points. Its direction is that of its
-    /// points for an aligned one, else across its second extension line (from 14 to 10),
-    /// and where the drawing puts its text (11) gives the text's shift and place.
+    /// points for an aligned one, else across its second extension line (from 14 to 10) or
+    /// its first, whichever measures nearest what the drawing says (42), and where the drawing puts its text (11) gives the text's shift and place.
     #[must_use]
     pub fn from_detail(detail: &ObjectDetail, style: DimensionStyle) -> Option<Self> {
         let ObjectDetail::Dimension {
             dimension_type: dimension_type @ (0 | 1),
             text_override,
             points_mm,
-            ..
+            measurement,
         } = detail
         else {
             return None;
@@ -237,9 +244,20 @@ impl LinearDimension {
         let angle_deg = if *dimension_type == 1 {
             along(first, second)?
         } else {
-            across(second)
-                .or_else(|| across(first))
-                .or_else(|| along(first, second))?
+            let [dx, dy] = sub(second, first);
+            let value = measurement.filter(|value| *value > 0.0);
+            let off = |angle: f64| {
+                let (sin, cos) = angle.to_radians().sin_cos();
+                value.map_or(0.0, |value| ((dx * cos + dy * sin).abs() - value).abs())
+            };
+            // The first of those that measure alike.
+            [across(second), across(first), along(first, second)]
+                .into_iter()
+                .flatten()
+                .reduce(|best, next| {
+                    let nearer = off(best) - off(next) > APPROXIMATION * dx.hypot(dy).max(1.0);
+                    if nearer { next } else { best }
+                })?
         };
         let angle_deg = readable_angle(angle_deg);
         let mut dimension = Self::new(first, second, line, angle_deg, style);
@@ -359,12 +377,10 @@ impl LinearDimension {
         dot(sub(self.second_mm, self.first_mm), u).abs()
     }
 
-    /// The text it shows: its value written with its style's decimals and a decimal
-    /// comma, or its own text with `<>` standing for the value.
+    /// The text it shows: its value as its style writes it, or its own text with `<>` standing for the value.
     #[must_use]
     pub fn text(&self) -> String {
-        let decimals = usize::from(self.style.decimals);
-        let value = format!("{:.*}", decimals, self.measurement()).replace('.', ",");
+        let value = self.style.length_text(self.measurement());
         if self.text_override.is_empty() {
             value
         } else {
@@ -617,7 +633,9 @@ impl super::UnderlayLines {
     /// Object `id` of these lines, drawn now with `edits`, as a linear dimension: as it was
     /// drawn or edited in Kečup, or as the drawing records it, in a style taken from what
     /// its block draws (the height of its text; arrows when it fills any, else ticks) with
-    /// the other sizes in Peťo's proportions to that height. `None` for any other object.
+    /// the other sizes in Peťo's proportions to that height. `None` for any other object,
+    /// and for one whose text Kečup would write otherwise than the drawing does
+    /// ([`super::dimension_value`]).
     #[must_use]
     pub fn linear_dimension(
         &self,
@@ -641,7 +659,25 @@ impl super::UnderlayLines {
         match edits.redimensioned_objects.get(&id) {
             Some(ReadDimension::Linear(dimension)) => Some(dimension.clone()),
             Some(_) => None,
-            None => LinearDimension::from_detail(&object.detail, self.read_dimension_style(id)),
+            None => {
+                let (style, shown) = self.read_dimension_style(id);
+                let scale = edits.moved_scale(id);
+                let mut detail = object.detail.clone();
+                if let ObjectDetail::Dimension { measurement, .. } = &mut detail {
+                    // Kept as read, while its points are where it was moved.
+                    *measurement = measurement.map(|value| value * scale);
+                }
+                let mut read = LinearDimension::from_detail(&detail, style)?;
+                let written = super::dimension_value::Read {
+                    text_override: &read.text_override,
+                    before: "",
+                    after: "",
+                    value: read.measurement() / scale,
+                    angle: false,
+                };
+                read.style = written.style(read.style, &shown)?;
+                Some(read)
+            }
         }
     }
 }

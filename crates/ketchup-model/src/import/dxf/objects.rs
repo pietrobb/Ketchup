@@ -6,7 +6,9 @@
 
 use super::style::UNCLAIMED;
 use super::*;
+use crate::tolerance::NEGLIGIBLE;
 use crate::underlay::objects::{Affine, ObjectDetail, ObjectKind};
+use ketchup_geometry::linalg::{dot2, sub2};
 
 /// An object as read, in the coordinates of what it was read in (the drawing or a block).
 #[derive(Clone)]
@@ -345,6 +347,31 @@ fn leader_detail(record: &[DxfPair<'_>], units: ImportUnitDecision) -> ObjectDet
     }
 }
 
+/// Puts point 10 of a rotated dimension, any point of its line along `angle_deg` (50),
+/// where AutoCAD writes it: across from the second point measured (14), or from the first
+/// (13) when the second lies on the line. The two then tell the way the line runs, which
+/// the objects of an underlay do not keep (R1223og-AN-2).
+fn lay_across(points_mm: &mut [(u8, [f64; 2])], angle_deg: f64) {
+    let at = |code: u8| (points_mm.iter()).find_map(|(own, at)| (*own == code).then_some(*at));
+    let (Some(line), Some(first), Some(second)) = (at(10), at(13), at(14)) else {
+        return;
+    };
+    let (sin, cos) = angle_deg.to_radians().sin_cos();
+    let foot = |point: [f64; 2]| {
+        let t = dot2(sub2(point, line), [cos, sin]);
+        [line[0] + t * cos, line[1] + t * sin]
+    };
+    let across = [second, first].into_iter().find(|point| {
+        let [x, y] = sub2(foot(*point), *point);
+        x.hypot(y) > NEGLIGIBLE
+    });
+    if let Some(from) = across
+        && let Some((_, line)) = points_mm.iter_mut().find(|(code, _)| *code == 10)
+    {
+        *line = foot(from);
+    }
+}
+
 /// The type, measurement, text and definition points of a DIMENSION `record`.
 fn dimension_detail(record: &[DxfPair<'_>], units: ImportUnitDecision) -> ObjectDetail {
     let number = |code| parse_optional_number(record, code).ok().flatten();
@@ -363,14 +390,17 @@ fn dimension_detail(record: &[DxfPair<'_>], units: ImportUnitDecision) -> Object
             value * scale
         }
     });
-    let points_mm = [10_u8, 11, 13, 14, 15, 16]
+    let mut points_mm = [10_u8, 11, 13, 14, 15, 16]
         .into_iter()
         .filter_map(|code| {
             let x = number(i16::from(code))?;
             let y = number(i16::from(code) + 10)?;
             Some((code, [x * scale, y * scale]))
         })
-        .collect();
+        .collect::<Vec<_>>();
+    if let (0, Some(angle_deg)) = (dimension_type, number(50)) {
+        lay_across(&mut points_mm, angle_deg);
+    }
     ObjectDetail::Dimension {
         dimension_type,
         measurement,

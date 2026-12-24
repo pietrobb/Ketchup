@@ -334,7 +334,7 @@ impl UnderlayLines {
         match edits.redimensioned_objects.get(&id) {
             Some(ReadDimension::Elevation(mark)) => Some(mark.clone()),
             Some(_) => None,
-            None => ElevationMark::from_detail(&object.detail, self.read_dimension_style(id)),
+            None => ElevationMark::from_detail(&object.detail, self.read_dimension_style(id).0),
         }
     }
 }

@@ -27,11 +27,11 @@ fn end_at(harness: &mut Harness<'_, KetchupApp>, at: [f64; 2]) -> bool {
         })
 }
 
-fn picked(harness: &Harness<'_, KetchupApp>) -> usize {
+pub(super) fn picked(harness: &Harness<'_, KetchupApp>) -> usize {
     harness.state().selection.underlay_objects().len()
 }
 
-fn platform_copy(h: &mut Harness<'_, KetchupApp>) -> String {
+pub(super) fn platform_copy(h: &mut Harness<'_, KetchupApp>) -> String {
     h.input_mut().events.push(egui::Event::Copy);
     h.step();
     h.output()
@@ -45,7 +45,7 @@ fn platform_copy(h: &mut Harness<'_, KetchupApp>) -> String {
         .expect("system clipboard output")
 }
 
-fn platform_paste(h: &mut Harness<'_, KetchupApp>, text: &str, at: Vec3) {
+pub(super) fn platform_paste(h: &mut Harness<'_, KetchupApp>, text: &str, at: Vec3) {
     point(h, at);
     h.input_mut().modifiers = egui::Modifiers::COMMAND;
     h.input_mut()

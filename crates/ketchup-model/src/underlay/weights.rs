@@ -91,28 +91,30 @@ pub fn plan_underlay_lineweight(
     Ok(with_edits(underlay, edits))
 }
 
-/// Gives the copies about to be added of the top-level objects `copied` of `lines`, in
-/// that order and mapped by `map`, the lineweight, linetype, color, layer, text and hatch
-/// change given to what they copy: each copy takes the ids after the objects of `lines`, as many
-/// as its object is with all it placed.
+/// Gives in `edits` the copies about to be added of the top-level objects `copied` of
+/// `lines`, drawn with `from`, in that order and mapped by `map`, the lineweight, linetype,
+/// color, layer, text and hatch change given in `from` to what they copy: the copies take
+/// the ids from `next` on, each as many as its object is with all it placed.
 pub(super) fn carry_to_copies(
-    edits: &mut UnderlayEdits,
+    from: &UnderlayEdits,
     lines: &UnderlayLines,
     copied: &BTreeSet<u32>,
     map: &super::objects::Affine,
+    edits: &mut UnderlayEdits,
+    mut next: u32,
 ) {
     let objects = &lines.objects().objects;
-    let attribute_edited = (edits.retexted_objects.keys())
+    let attribute_edited = (from.retexted_objects.keys())
         .filter_map(|id| objects.get(index(*id))?.parent)
         .any(|parent| copied.contains(&parent));
     if !attribute_edited
         && !copied.iter().any(|id| {
-            edits.weighted_objects.contains_key(id)
-                || edits.linetyped_objects.contains_key(id)
-                || edits.colored_objects.contains_key(id)
-                || edits.layered_objects.contains_key(id)
-                || edits.retexted_objects.contains_key(id)
-                || edits.rehatched_objects.contains_key(id)
+            from.weighted_objects.contains_key(id)
+                || from.linetyped_objects.contains_key(id)
+                || from.colored_objects.contains_key(id)
+                || from.layered_objects.contains_key(id)
+                || from.retexted_objects.contains_key(id)
+                || from.rehatched_objects.contains_key(id)
         })
     {
         return;
@@ -129,29 +131,30 @@ pub(super) fn carry_to_copies(
             *sizes.entry(top).or_default() += 1;
         }
     }
-    let mut next = u32::try_from(objects.len()).unwrap_or(u32::MAX);
     for id in copied {
-        if let Some(&weight) = edits.weighted_objects.get(id) {
+        if let Some(&weight) = from.weighted_objects.get(id) {
             edits.weighted_objects.insert(next, weight);
         }
-        if let Some(linetype) = edits.linetyped_objects.get(id).cloned() {
-            edits.linetyped_objects.insert(next, linetype);
+        if let Some(linetype) = from.linetyped_objects.get(id) {
+            edits.linetyped_objects.insert(next, linetype.clone());
         }
-        if let Some(&color) = edits.colored_objects.get(id) {
+        if let Some(&color) = from.colored_objects.get(id) {
             edits.colored_objects.insert(next, color);
         }
-        if let Some(layer) = edits.layered_objects.get(id).cloned() {
-            edits.layered_objects.insert(next, layer);
+        if let Some(layer) = from.layered_objects.get(id) {
+            edits.layered_objects.insert(next, layer.clone());
         }
-        if let Some(edit) = edits.retexted_objects.get(id) {
-            let edit = edit.transformed(map);
-            edits.retexted_objects.insert(next, edit);
+        if let Some(edit) = from.retexted_objects.get(id) {
+            edits.retexted_objects.insert(next, edit.transformed(map));
         }
-        if let Some(hatch) = edits.rehatched_objects.get(id) {
-            let hatch = hatch.transformed(map);
-            edits.rehatched_objects.insert(next, hatch);
+        if let Some(hatch) = from.rehatched_objects.get(id) {
+            edits.rehatched_objects.insert(next, hatch.transformed(map));
         }
-        super::retext::carry_attribute_edits(edits, objects, *id, map, Some(next));
+        for (past, edit) in super::retext::attribute_edits(from, objects, *id, map) {
+            edits
+                .retexted_objects
+                .insert(next.saturating_add(past), edit);
+        }
         next = next.saturating_add(sizes.get(id).copied().unwrap_or(1));
     }
 }

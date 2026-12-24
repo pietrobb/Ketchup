@@ -252,10 +252,12 @@ impl ElevationMark {
 impl UnderlayLines {
     /// The style a dimension of the drawing as read, object `id`, is drawn in: taken from
     /// what its block draws (the height and font of its text; arrows when it fills any, else
-    /// ticks) with the other sizes in Peťo's proportions to that height.
-    pub(super) fn read_dimension_style(&self, id: u32) -> DimensionStyle {
+    /// ticks) with the other sizes in Peťo's proportions to that height; and every text it
+    /// draws.
+    pub(super) fn read_dimension_style(&self, id: u32) -> (DimensionStyle, Vec<String>) {
         let children = self.children_index();
         let mut text = None;
+        let mut shown = Vec::new();
         let mut fills = false;
         let mut queue = vec![id];
         while let Some(at) = queue.pop() {
@@ -267,13 +269,11 @@ impl UnderlayLines {
                     continue;
                 };
                 let texts = super::index(part.texts.start)..super::index(part.texts.end);
-                if text.is_none() {
-                    text = layer.texts.get(texts).and_then(|texts| {
-                        texts
-                            .iter()
-                            .find(|text| text.height_mm > 0.0)
-                            .map(|text| (text.height_mm, text.face.font))
-                    });
+                for drawn in (layer.texts.get(texts).into_iter().flatten())
+                    .filter(|text| text.height_mm > 0.0)
+                {
+                    text.get_or_insert((drawn.height_mm, drawn.face.font));
+                    shown.push(drawn.text.clone());
                 }
                 fills |= part.fills.start < part.fills.end;
             }
@@ -286,6 +286,6 @@ impl UnderlayLines {
         if fills {
             style.mark = DimensionMark::Arrow;
         }
-        style
+        (style, shown)
     }
 }

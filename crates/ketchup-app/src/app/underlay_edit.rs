@@ -15,6 +15,7 @@ use ketchup_model::underlay::edits::{
 use ketchup_model::underlay::line_edit::{LineEdit, plan_underlay_line_edit};
 use ketchup_model::underlay::object_query::ObjectIndex;
 use ketchup_model::underlay::objects::Affine;
+use ketchup_model::underlay::paste::CopiedObjects;
 use ketchup_model::underlay::{UnderlayId, UnderlayLines, UnderlayPlanError};
 
 /// The most points the picked objects are drawn with in one frame.
@@ -201,9 +202,9 @@ impl KetchupApp {
         self.digest = self.picked_underlay_objects_readout(underlay);
     }
 
-    /// The top-level object of a shown underlay whose text or fill lies under `pointer`,
-    /// of the underlay drawn last where several do. A text or a hatch draws no straight
-    /// piece, so no line snap leads to it.
+    /// The top-level object of a shown underlay whose text, fill or hatch lies under
+    /// `pointer`, of the underlay drawn last where several do. No line snap leads to a text
+    /// or a hatch.
     pub(crate) fn underlay_object_at_screen(
         &self,
         pointer: Pos2,
@@ -335,17 +336,21 @@ impl KetchupApp {
 
     pub(crate) fn copy_drawing_objects(&mut self, id: UnderlayId, objects: Vec<u32>) -> bool {
         let snapshot = self.document.current();
-        let Some(text) = self.drawing_transfer(id, &objects) else {
+        let copied = snapshot
+            .underlay(id)
+            .and_then(|underlay| Some((underlay.clone(), self.cached_underlay_lines(underlay)?)));
+        let Some(((underlay, lines), text)) = copied.zip(self.drawing_transfer(id, &objects))
+        else {
             self.digest = self.catalog.text("digest-drawing-copy-failed");
             return false;
         };
         self.clipboard.occurrences.clear();
         self.clipboard.cut_occurrences.clear();
-        self.clipboard.drawing = Some(crate::app_state::DrawingClipboard {
-            underlay: id,
-            objects,
+        self.clipboard.drawing = Some(CopiedObjects {
+            underlay,
+            lines,
+            objects: objects.into_iter().collect(),
         });
-        self.clipboard.local_revision = Some(snapshot.revision_id());
         self.clipboard.text = text;
         self.digest = self.catalog.text("digest-drawing-copy");
         true

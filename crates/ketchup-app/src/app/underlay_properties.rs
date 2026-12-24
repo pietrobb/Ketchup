@@ -79,7 +79,7 @@ pub(crate) fn picked_properties(
                         .iter()
                         .map(|(name, linetype)| (name.as_str(), linetype)),
                 );
-            drawn_style(lines, &index, *id, known)
+            drawn_style(lines, edits, &index, *id, known)
         })
         .collect::<Vec<_>>();
     let layer = Shared::of(

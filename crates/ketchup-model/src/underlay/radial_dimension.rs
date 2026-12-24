@@ -32,6 +32,17 @@ pub enum RadialKind {
     Diameter,
 }
 
+impl RadialKind {
+    /// The sign before its value.
+    #[must_use]
+    pub fn sign(self) -> &'static str {
+        match self {
+            Self::Radius => "R",
+            Self::Diameter => "Ø",
+        }
+    }
+}
+
 /// A radius or diameter dimension of the circle about `center_mm` through `chord_mm`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RadialDimension {
@@ -140,12 +151,8 @@ impl RadialDimension {
     /// comma, or its own text with `<>` standing for that.
     #[must_use]
     pub fn text(&self) -> String {
-        let decimals = usize::from(self.style.decimals);
-        let sign = match self.kind {
-            RadialKind::Radius => 'R',
-            RadialKind::Diameter => 'Ø',
-        };
-        let value = format!("{sign}{:.*}", decimals, self.measurement()).replace('.', ",");
+        let value = self.style.length_text(self.measurement());
+        let value = format!("{}{value}", self.kind.sign());
         if self.text_override.is_empty() {
             value
         } else {
@@ -415,7 +422,19 @@ impl UnderlayLines {
         match edits.redimensioned_objects.get(&id) {
             Some(ReadDimension::Radial(dimension)) => Some(dimension.clone()),
             Some(_) => None,
-            None => RadialDimension::from_detail(&object.detail, self.read_dimension_style(id)),
+            None => {
+                let (style, shown) = self.read_dimension_style(id);
+                let mut read = RadialDimension::from_detail(&object.detail, style)?;
+                let written = super::dimension_value::Read {
+                    text_override: &read.text_override,
+                    before: read.kind.sign(),
+                    after: "",
+                    value: read.measurement() / edits.moved_scale(id),
+                    angle: false,
+                };
+                read.style = written.style(read.style, &shown)?;
+                Some(read)
+            }
         }
     }
 }
