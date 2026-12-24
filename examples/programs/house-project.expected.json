@@ -9,9 +9,11 @@
   },
   "errors": 0,
   "issues": {
-    "count": 163,
+    "count": 264,
     "kinds": {
-      "collision_unverified": 163
+      "collision_unverified": 163,
+      "near_gap": 12,
+      "near_gap_unverified": 89
     }
   },
   "log": [],
@@ -27,5 +29,5 @@
     }
   },
   "unused_overrides": [],
-  "warnings": 163
+  "warnings": 264
 }

@@ -217,3 +217,35 @@ fn almost_touching_solids_are_measured_without_being_asked_and_only_the_near_one
     );
     assert_eq!(exact["measurements_total"], 0, "{exact}");
 }
+
+#[test]
+fn a_slip_inside_the_box_of_an_angle_is_named_and_the_clearance_of_a_fit_is_not() {
+    let _turn = crate::integration_support::file_turn();
+    let angle = "bracket=extrude('bracket',profile=[(0,0),(200,0),(200,18),(18,18),(18,200),(0,200)],distance=100,grounded=True)\n\
+                 shelf=box('shelf',(100,100,100),at=(18.3,18.3,0),grounded=True)\n";
+    let groove = "side=box('side',(18,300,700),grounded=True)\n\
+                  pocket(side,'x+',rect=(100,-1,104,701),depth=8)\n\
+                  back=box('back',(300,3.6,700),at=(10.2,100.2,0),grounded=True)\n";
+    let bore = "board=box('board',(100,100,18),grounded=True)\n\
+                hole(board,'z+',at=(50,50),diameter=8,depth=12)\n\
+                pin=extrude('pin',profile=[['a',[53.8,50],[46.2,50],{'through':(50,53.8)}],['b',[46.2,50],[53.8,50],{'through':(50,46.2)}]],distance=30,at=(0,0,6.3),grounded=True)\n";
+    let stated = format!("{angle}expect_gap(bracket,shelf,0.3)\n");
+    for (source, named) in [
+        (angle, true),
+        (&stated, false),
+        (groove, false),
+        (bore, false),
+    ] {
+        let (report, exact) = checked(source.to_owned());
+        assert_eq!(exact["state"], "verified", "{source}: {exact}");
+        let near: Vec<_> = (report.issues.iter())
+            .filter(|issue| issue.kind.starts_with("near_gap"))
+            .collect();
+        assert_eq!(near.len(), usize::from(named), "{source}: {near:?}");
+        assert!(
+            near.iter()
+                .all(|issue| issue.kind == "near_gap" && issue.message.contains("0.3 mm apart")),
+            "{near:?}"
+        );
+    }
+}

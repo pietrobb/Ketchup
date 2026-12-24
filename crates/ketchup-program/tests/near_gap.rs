@@ -90,3 +90,38 @@ fn solids_that_are_not_their_boxes_are_measured_before_the_gap_is_named() {
         assert!(issues.iter().all(|issue| issue.kind == "near_gap"));
     }
 }
+
+/// A box 0.3 mm from both legs of an angle, whose box holds all of it.
+const ANGLE: &str = "bracket=extrude('bracket',profile=[(0,0),(200,0),(200,18),(18,18),(18,200),(0,200)],distance=100,grounded=True)\nshelf=box('shelf',(100,100,100),at=(18.3,18.3,0),grounded=True)\n";
+
+#[test]
+fn a_part_inside_the_box_of_an_angle_is_asked_on_the_exact_solids() {
+    let (evaluated, report) = run("angle.star", ANGLE, &Default::default()).unwrap();
+    // Not measured yet: the overlap of the boxes says so once.
+    assert!(gaps(report.issues.clone()).is_empty());
+    assert!((report.issues.iter()).any(|issue| issue.kind == "collision_unverified"));
+    for (distance_mm, kinds) in [
+        (Some(0.3), vec!["near_gap"]),
+        (Some(0.0), vec![]),
+        (Some(7.0), vec![]),
+        (None, vec!["near_gap_unverified"]),
+    ] {
+        let mut exact = ExactShapes::default();
+        exact.insert(
+            "bracket",
+            "shelf",
+            ExactPair {
+                distance_mm,
+                ..ExactPair::default()
+            },
+        );
+        let issues = gaps(refine(&evaluated.model, &exact).issues);
+        let named: Vec<_> = issues.iter().map(|issue| issue.kind).collect();
+        assert_eq!(named, kinds, "{distance_mm:?}: {issues:?}");
+        for issue in issues.iter().filter(|issue| issue.kind == "near_gap") {
+            assert_eq!(issue.parts, ["bracket", "shelf"]);
+            assert!(issue.message.contains("0.3 mm apart"), "{issue:?}");
+            assert!(!issue.hint.contains("along ("), "{issue:?}");
+        }
+    }
+}
