@@ -7,10 +7,7 @@ use crate::diagnostics::{
 use crate::drill_holes::{Drill, admit_drill_holes, admit_hole_thread};
 use crate::product_change::plan_product_change;
 use crate::structure_change::plan_structure_change;
-use crate::transforms::{
-    CopyNames, MirrorCopyError, copy_commands, mirrored_copy_commands, moved_placement,
-    rotation_in_parent_space, world_axis_rotation_transform, world_plane_mirror_transform,
-};
+use crate::transforms::{moved_placement, rotation_in_parent_space, world_axis_rotation_transform};
 use ketchup_assistant::sidecar::{
     AssistantAssemblyJointAxis, AssistantAssemblyJointKind, AssistantAssemblyJointLimits,
     AssistantAxisSpec, AssistantCadBodyFeature, AssistantCadDeletePolicy,
@@ -61,9 +58,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod assembly_relations;
 mod cam_kinds;
+mod copies;
 mod program_rejections;
 mod surface_body_references;
-use program_rejections::{batch_rejection, program_invalid_rejection};
+use program_rejections::{
+    batch_rejection, deleted_earlier, program_invalid_rejection, selector_rejection,
+};
 
 const MAX_AXIS_INSTANCE_OCCURRENCES: usize = 10_000;
 
@@ -371,17 +371,23 @@ impl StagedPlanningContext {
         }
     }
 
-    fn resolve_base_selector(
+    /// The parts `selector` names in the model the program started from; none may be
+    /// gone by this operation.
+    fn resolve_targets(
         &self,
         current_selection: &BTreeSet<OccurrenceId>,
         selector: &AssistantCadEntitySelector,
         operation: &str,
     ) -> AssistantPlanningResult<Vec<OccurrenceId>> {
+        selector
+            .validate_single_parts()
+            .map_err(|error| selector_rejection(&error, operation))?;
         let ids = match selector {
             AssistantCadEntitySelector::CurrentSelection {} => {
                 current_selection.iter().copied().collect::<Vec<_>>()
             }
-            AssistantCadEntitySelector::Occurrences { occurrence_ids } => occurrence_ids
+            AssistantCadEntitySelector::Occurrences { occurrence_ids }
+            | AssistantCadEntitySelector::Roots { occurrence_ids, .. } => occurrence_ids
                 .iter()
                 .copied()
                 .map(OccurrenceId)
@@ -389,26 +395,27 @@ impl StagedPlanningContext {
         };
         selector
             .validate_resolved_target_count(ids.len())
-            .map_err(|error| {
-                assistant_planning_rejection(
-                    "planning.cad_selector_invalid",
-                    operation,
-                    "occurrence_selection",
-                    error.to_string(),
-                    "Select between one and 100 root occurrences that still exist, then retry.",
-                )
-            })?;
-        if let Some(id) = ids
-            .iter()
-            .find(|id| self.base_snapshot().occurrence(**id).is_none())
-        {
+            .map_err(|error| selector_rejection(&error, operation))?;
+        self.check_targets(&ids, operation)?;
+        Ok(ids)
+    }
+
+    fn check_targets(&self, ids: &[OccurrenceId], operation: &str) -> AssistantPlanningResult<()> {
+        let missing = |snapshot: &Snapshot| {
+            let id = ids.iter().find(|id| snapshot.occurrence(**id).is_none());
+            id.map(|id| (*id, format!("occurrence:{}", id.0)))
+        };
+        if let Some((id, target)) = missing(self.base_snapshot()) {
             return Err(assistant_canonical_rejection(
-                CanonicalError::OccurrenceNotFound(*id),
+                CanonicalError::OccurrenceNotFound(id),
                 operation,
-                &format!("occurrence:{}", id.0),
+                &target,
             ));
         }
-        Ok(ids)
+        match missing(self.staged_snapshot()) {
+            Some((_, target)) => Err(deleted_earlier(operation, &target)),
+            None => Ok(()),
+        }
     }
 
     fn topology(&self, base_topology: &ExactResultRegistry) -> ExactResultRegistry {
@@ -2120,35 +2127,6 @@ fn plan_assistant_helix_sweep_creation(
     ))
 }
 
-fn mirror_copy_rejection(
-    error: MirrorCopyError,
-    operation: &str,
-    id: OccurrenceId,
-) -> AssistantRejection {
-    let target = format!("occurrence:{}", id.0);
-    match error {
-        MirrorCopyError::MissingOccurrence => assistant_canonical_rejection(
-            CanonicalError::OccurrenceNotFound(id),
-            operation,
-            &target,
-        ),
-        MirrorCopyError::ParentTransform => assistant_planning_rejection(
-            "planning.cad_parent_transform_unavailable",
-            operation,
-            &target,
-            "The occurrence parent transform could not be resolved.",
-            "Refresh the document context and retry the mirror.",
-        ),
-        MirrorCopyError::Transform => assistant_planning_rejection(
-            "planning.cad_mirror_invalid",
-            operation,
-            &target,
-            "The requested mirror could not be represented in the occurrence parent.",
-            "Use a finite invertible parent transform and mirror plane.",
-        ),
-    }
-}
-
 /// The BOM items of `snapshot`: a new sheet's balloons get one position per
 /// item of the fabrication bill of materials (review 2026-10-18 MF-12).
 fn drawing_bom_items<'a>(
@@ -2208,6 +2186,7 @@ pub fn plan_assistant_cad_edit_program_with_outputs(
     let mut next_assembly_joint = next_id(snapshot.assembly_joints().map(|item| item.id().0));
     let mut next_pin_joint = next_id(snapshot.pin_joints().map(|item| item.id.0));
     let mut next_drawing_sheet = next_id(snapshot.drawing_sheets().map(|item| item.id().0));
+    let mut copied_parts = 0;
 
     for (operation_index, operation) in program.operations.iter().enumerate() {
         let operation_name = operation_name(operation);
@@ -2226,24 +2205,22 @@ pub fn plan_assistant_cad_edit_program_with_outputs(
         )?
         .or_else(|| edge_finish_feature(operation));
         let operation = normalized_operation.as_ref().unwrap_or(operation);
+        if let Some(selector) = operation.copied() {
+            let last = copies::plan_copy_operation(
+                operation,
+                selector,
+                current_selection,
+                &mut staged_planning,
+                &mut copied_parts,
+                operation_name,
+            )?;
+            next_occurrence = last.map_or(next_occurrence, |id| id.0.checked_add(1));
+            continue;
+        }
         let targets = operation_selector(operation).map_or_else(
             || Ok(Vec::new()),
-            |selector| {
-                staged_planning.resolve_base_selector(current_selection, selector, operation_name)
-            },
+            |selector| staged_planning.resolve_targets(current_selection, selector, operation_name),
         )?;
-        if let Some(id) = targets
-            .iter()
-            .find(|id| staged_planning.staged_snapshot().occurrence(**id).is_none())
-        {
-            return Err(assistant_planning_rejection(
-                "planning.cad_target_deleted",
-                operation_name,
-                &format!("occurrence:{}", id.0),
-                "An earlier operation in this CAD edit program already deleted the target.",
-                "Remove the later operation or target an occurrence that remains in the program.",
-            ));
-        }
 
         match operation {
             AssistantCadEditOperation::CreatePart {
@@ -3640,211 +3617,6 @@ pub fn plan_assistant_cad_edit_program_with_outputs(
                     });
                 }
             }
-            AssistantCadEditOperation::Copy { translation_mm, .. } => {
-                let delta = Vec3::new(translation_mm[0], translation_mm[1], translation_mm[2]);
-                let mut names = CopyNames::new(staged_planning.staged_snapshot());
-                for id in targets {
-                    let source = staged_planning
-                        .staged_snapshot()
-                        .occurrence(id)
-                        .cloned()
-                        .expect("resolved CAD selector targets a staged occurrence");
-                    let transform = moved_placement(
-                        staged_planning.staged_snapshot(),
-                        &source,
-                        delta,
-                        operation_name,
-                        "planning.cad_copy_invalid",
-                        "copy transform",
-                    )?;
-                    let occurrence_id = next_occurrence.map(OccurrenceId).ok_or_else(|| {
-                        assistant_canonical_rejection(
-                            CanonicalError::IdExhausted,
-                            operation_name,
-                            &document_target,
-                        )
-                    })?;
-                    next_occurrence = occurrence_id.0.checked_add(1);
-                    let name =
-                        names.next(staged_planning.staged_snapshot(), source.definition_id());
-                    for command in copy_commands(&source, occurrence_id, name, transform) {
-                        staged_planning.push(command);
-                    }
-                }
-            }
-            AssistantCadEditOperation::LinearPattern {
-                instances,
-                step_mm,
-                secondary,
-                ..
-            } => {
-                let step = Vec3::new(step_mm[0], step_mm[1], step_mm[2]);
-                let (rows, row_step) = secondary.as_ref().map_or((1, Vec3::ZERO), |row| {
-                    (
-                        row.instances,
-                        Vec3::new(row.step_mm[0], row.step_mm[1], row.step_mm[2]),
-                    )
-                });
-                let mut names = CopyNames::new(staged_planning.staged_snapshot());
-                // Row by row; the source itself is the first place of the first row.
-                let places = (0..rows)
-                    .flat_map(|row| (0..*instances).map(move |instance| (row, instance)))
-                    .skip(1);
-                for (row, instance) in places {
-                    let delta = step * f64::from(instance) + row_step * f64::from(row);
-                    for id in &targets {
-                        let source = staged_planning
-                            .staged_snapshot()
-                            .occurrence(*id)
-                            .cloned()
-                            .expect("resolved CAD selector targets a staged occurrence");
-                        let transform = moved_placement(
-                            staged_planning.staged_snapshot(),
-                            &source,
-                            delta,
-                            operation_name,
-                            "planning.cad_pattern_invalid",
-                            "pattern transform",
-                        )?;
-                        let occurrence_id = next_occurrence.map(OccurrenceId).ok_or_else(|| {
-                            assistant_canonical_rejection(
-                                CanonicalError::IdExhausted,
-                                operation_name,
-                                &document_target,
-                            )
-                        })?;
-                        next_occurrence = occurrence_id.0.checked_add(1);
-                        let name =
-                            names.next(staged_planning.staged_snapshot(), source.definition_id());
-                        for command in copy_commands(&source, occurrence_id, name, transform) {
-                            staged_planning.push(command);
-                        }
-                    }
-                }
-            }
-            AssistantCadEditOperation::CircularPattern {
-                instances,
-                axis,
-                angle_step_degrees,
-                ..
-            } => {
-                let (origin_mm, direction) = axis
-                    .origin_and_direction()
-                    .expect("referenced circular pattern axis was normalized before planning");
-                let centre = Vec3::new(origin_mm[0], origin_mm[1], origin_mm[2]);
-                let direction = Vec3::new(direction[0], direction[1], direction[2]);
-                let mut names = CopyNames::new(staged_planning.staged_snapshot());
-                for instance in 1..*instances {
-                    let world_rotation = world_axis_rotation_transform(
-                        centre,
-                        direction,
-                        angle_step_degrees * f64::from(instance),
-                    )
-                    .map_err(|error| {
-                        assistant_planning_rejection(
-                            "planning.cad_pattern_invalid",
-                            operation_name,
-                            "occurrence_selection",
-                            "The requested circular pattern transform could not be represented.",
-                            "Use a valid shared axis, finite angle step, and instance count.",
-                        )
-                        .caused_by(&error)
-                    })?;
-                    for id in &targets {
-                        let source = staged_planning
-                            .staged_snapshot()
-                            .occurrence(*id)
-                            .cloned()
-                            .expect("resolved CAD selector targets a staged occurrence");
-                        let parent_transform = source
-                            .parent()
-                            .map_or(Some(Transform::identity()), |parent| {
-                                staged_planning
-                                    .staged_snapshot()
-                                    .world_transform_for_group(parent)
-                            })
-                            .ok_or_else(|| {
-                                assistant_planning_rejection(
-                                    "planning.cad_parent_transform_unavailable",
-                                    operation_name,
-                                    &format!("occurrence:{}", id.0),
-                                    "The occurrence parent transform could not be resolved.",
-                                    "Refresh the document context and retry the circular pattern.",
-                                )
-                            })?;
-                        let transform = rotation_in_parent_space(
-                            world_rotation,
-                            parent_transform,
-                            source.transform(),
-                        )
-                        .ok_or_else(|| {
-                            assistant_planning_rejection(
-                                "planning.cad_pattern_invalid",
-                                operation_name,
-                                &format!("occurrence:{}", id.0),
-                                "The circular pattern could not be represented in the occurrence parent.",
-                                "Use a finite invertible parent transform and shared axis.",
-                            )
-                        })?;
-                        let occurrence_id = next_occurrence.map(OccurrenceId).ok_or_else(|| {
-                            assistant_canonical_rejection(
-                                CanonicalError::IdExhausted,
-                                operation_name,
-                                &document_target,
-                            )
-                        })?;
-                        next_occurrence = occurrence_id.0.checked_add(1);
-                        let name =
-                            names.next(staged_planning.staged_snapshot(), source.definition_id());
-                        for command in copy_commands(&source, occurrence_id, name, transform) {
-                            staged_planning.push(command);
-                        }
-                    }
-                }
-            }
-            AssistantCadEditOperation::Mirror {
-                plane_origin_mm,
-                plane_normal,
-                ..
-            } => {
-                let world_mirror = world_plane_mirror_transform(
-                    Vec3::new(plane_origin_mm[0], plane_origin_mm[1], plane_origin_mm[2]),
-                    Vec3::new(plane_normal[0], plane_normal[1], plane_normal[2]),
-                )
-                .map_err(|error| {
-                    assistant_planning_rejection(
-                        "planning.cad_mirror_invalid",
-                        operation_name,
-                        "occurrence_selection",
-                        "The requested mirror plane could not be represented.",
-                        "Use a finite plane origin and non-zero finite normal.",
-                    )
-                    .caused_by(&error)
-                })?;
-                let mut names = CopyNames::new(staged_planning.staged_snapshot());
-                for id in targets {
-                    let occurrence_id = next_occurrence.map(OccurrenceId).ok_or_else(|| {
-                        assistant_canonical_rejection(
-                            CanonicalError::IdExhausted,
-                            operation_name,
-                            &document_target,
-                        )
-                    })?;
-                    next_occurrence = occurrence_id.0.checked_add(1);
-                    let snapshot = staged_planning.staged_snapshot();
-                    let name = snapshot
-                        .occurrence(id)
-                        .map(|source| names.next(snapshot, source.definition_id()))
-                        .unwrap_or_default();
-                    let commands =
-                        mirrored_copy_commands(snapshot, id, world_mirror, occurrence_id, name)
-                            .map_err(|error| mirror_copy_rejection(error, operation_name, id))?;
-                    for command in commands {
-                        staged_planning.push(command);
-                    }
-                }
-            }
-
             AssistantCadEditOperation::FilletEdges { .. }
             | AssistantCadEditOperation::ChamferEdges { .. }
             | AssistantCadEditOperation::DraftFaces { .. }
@@ -3858,8 +3630,12 @@ pub fn plan_assistant_cad_edit_program_with_outputs(
             | AssistantCadEditOperation::DeleteDimension { .. }
             | AssistantCadEditOperation::CreateEvaluatorInput { .. }
             | AssistantCadEditOperation::SetEvaluatorInput { .. }
-            | AssistantCadEditOperation::CreateAssemblySpring { .. } => {
-                unreachable!("edge finishes are normalized and spaces planned before this")
+            | AssistantCadEditOperation::CreateAssemblySpring { .. }
+            | AssistantCadEditOperation::Copy { .. }
+            | AssistantCadEditOperation::LinearPattern { .. }
+            | AssistantCadEditOperation::CircularPattern { .. }
+            | AssistantCadEditOperation::Mirror { .. } => {
+                unreachable!("edge finishes are normalized, copies and spaces planned before this")
             }
         }
     }

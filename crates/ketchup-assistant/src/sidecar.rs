@@ -23,6 +23,7 @@ mod feature_checks;
 mod loft;
 mod operation_checks;
 mod program_references;
+mod selector;
 mod spatial_path;
 mod structure_change;
 pub use structure_change::AssistantStructureChange;
@@ -32,12 +33,12 @@ pub use assembly_relations::{
     AssistantAssemblySpringEnd, AssistantAssemblySpringInstallation,
 };
 pub use cam_kinds::{AssistantCamToolKind, AssistantCamWorkOffset};
+pub use selector::AssistantCadEntitySelector;
+use selector::MAX_CAD_SELECTOR_TARGETS;
 pub use spatial_path::validated_spatial_path_segments;
 
 /// Most operations in one CAD edit program.
 const MAX_CAD_EDIT_OPERATIONS: usize = 64;
-/// Most occurrences one selector may name.
-const MAX_CAD_SELECTOR_TARGETS: usize = 100;
 /// Most occurrences one CAD edit program may create, so also the most new
 /// copies one pattern may make, from MCP and from the window alike.
 pub const MAX_CAD_GENERATED_OCCURRENCES: usize = 512;
@@ -59,13 +60,6 @@ const ELLIPSE_CUBIC_MAX_NORMALIZED_RADIAL_DEVIATION: f64 = 0.000_273;
 #[serde(deny_unknown_fields)]
 pub struct AssistantCadEditProgram {
     pub operations: Vec<AssistantCadEditOperation>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum AssistantCadEntitySelector {
-    CurrentSelection {},
-    Occurrences { occurrence_ids: Vec<u64> },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -1868,10 +1862,14 @@ pub enum AssistantCadEditOperation {
         value: f64,
     },
     Copy {
+        /// Parts, or whole groups with everything in them by type `roots`: a group is
+        /// copied into a new group. Every part inside counts to the 512 a program makes.
         selector: AssistantCadEntitySelector,
         translation_mm: [f64; 3],
     },
     LinearPattern {
+        /// Parts, or whole groups with everything in them by type `roots`: a group is
+        /// copied into a new group. Every part inside counts to the 512 a program makes.
         selector: AssistantCadEntitySelector,
         instances: u32,
         step_mm: [f64; 3],
@@ -1880,12 +1878,16 @@ pub enum AssistantCadEditOperation {
         secondary: Option<AssistantPatternDirection>,
     },
     CircularPattern {
+        /// Parts, or whole groups with everything in them by type `roots`: a group is
+        /// copied into a new group. Every part inside counts to the 512 a program makes.
         selector: AssistantCadEntitySelector,
         instances: u32,
         axis: AssistantAxisSpec,
         angle_step_degrees: f64,
     },
     Mirror {
+        /// Parts, or whole groups with everything in them by type `roots`: a group is
+        /// copied into a new group. Every part inside counts to the 512 a program makes.
         selector: AssistantCadEntitySelector,
         plane_origin_mm: [f64; 3],
         plane_normal: [f64; 3],
@@ -1981,38 +1983,6 @@ impl AssistantInstancePath {
             })
         {
             return Err(AssistantRequestInvalid::invalid("instance path"));
-        }
-        Ok(())
-    }
-}
-
-impl AssistantCadEntitySelector {
-    fn bounded_target_count(&self) -> Result<usize, AssistantRequestInvalid> {
-        match self {
-            Self::CurrentSelection {} => Ok(MAX_CAD_SELECTOR_TARGETS),
-            Self::Occurrences { occurrence_ids } => {
-                let unique = occurrence_ids.iter().copied().collect::<BTreeSet<_>>();
-                if occurrence_ids.is_empty()
-                    || occurrence_ids.len() > MAX_CAD_SELECTOR_TARGETS
-                    || unique.len() != occurrence_ids.len()
-                    || occurrence_ids.contains(&0)
-                {
-                    return Err(AssistantRequestInvalid::invalid("CAD selector"));
-                }
-                Ok(occurrence_ids.len())
-            }
-        }
-    }
-
-    pub fn validate_resolved_target_count(
-        &self,
-        target_count: usize,
-    ) -> Result<(), AssistantRequestInvalid> {
-        self.bounded_target_count()?;
-        if target_count == 0 || target_count > MAX_CAD_SELECTOR_TARGETS {
-            return Err(AssistantRequestInvalid::invalid(
-                "CAD resolved selector target count",
-            ));
         }
         Ok(())
     }
@@ -2701,8 +2671,11 @@ impl AssistantCadEditProgram {
             | AssistantCadEditOperation::SetProductionCode { selector, .. }
             | AssistantCadEditOperation::SetOccurrenceTag { selector, .. }
             | AssistantCadEditOperation::SetOccurrenceClassification { selector, .. }
-            | AssistantCadEditOperation::Transform { selector, .. }
-            | AssistantCadEditOperation::Copy { selector, .. }
+            | AssistantCadEditOperation::Transform { selector, .. } => {
+                selector.validate_single_parts()?;
+                selector.bounded_target_count()?
+            }
+            AssistantCadEditOperation::Copy { selector, .. }
             | AssistantCadEditOperation::LinearPattern { selector, .. }
             | AssistantCadEditOperation::CircularPattern { selector, .. }
             | AssistantCadEditOperation::Mirror { selector, .. } => {

@@ -32,6 +32,31 @@ pub(super) fn program_invalid_rejection(
     )
 }
 
+/// A selector that names nothing usable, or whole groups where only parts are taken.
+pub(super) fn selector_rejection(
+    error: &AssistantRequestInvalid,
+    operation: &str,
+) -> AssistantRejection {
+    assistant_planning_rejection(
+        "planning.cad_selector_invalid",
+        operation,
+        "occurrence_selection",
+        error.to_string(),
+        "Select between one and 100 root occurrences that still exist, then retry.",
+    )
+}
+
+/// `target` was in the model when the program started and is no longer.
+pub(super) fn deleted_earlier(operation: &str, target: &str) -> AssistantRejection {
+    assistant_planning_rejection(
+        "planning.cad_target_deleted",
+        operation,
+        target,
+        "An earlier operation in this CAD edit program already deleted the target.",
+        "Remove the later operation or target an occurrence that remains in the program.",
+    )
+}
+
 /// `error` of the batch so far: a refused input of a feature an operation of the
 /// program made names that operation, which the program knows, and its field.
 pub(super) fn batch_rejection(

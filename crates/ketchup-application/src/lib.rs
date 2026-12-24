@@ -8,6 +8,7 @@ mod cancel_ratchet_tests;
 mod collision;
 mod contact_joints;
 pub mod contents;
+pub mod copies;
 mod creation;
 pub mod diagnostics;
 pub mod draft_analysis;

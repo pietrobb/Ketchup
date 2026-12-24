@@ -216,6 +216,17 @@ mod tests {
                 .unwrap()
                 .contains("first_insertion_mm")
         );
+        let copy = cad_operation_catalog(Some("copy")).unwrap();
+        let selector = copy["types"]["AssistantCadEntitySelector"]
+            .as_str()
+            .unwrap();
+        assert!(
+            selector
+                .contains("{group_ids?: [integer], occurrence_ids?: [integer], type: \"roots\"}"),
+            "{selector}"
+        );
+        let note = copy["field_notes"]["selector"].as_str().unwrap();
+        assert!(note.contains("new group"), "{note}");
         assert_eq!(
             cad_operation_catalog(Some("nope")),
             Err("unknown_operation")
