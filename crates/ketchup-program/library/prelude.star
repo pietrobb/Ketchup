@@ -2585,12 +2585,31 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 # floating parts, joints and the relation map (relations lose "approx").
 #   expect_contact(part, target, face=None, tolerance=0.1)  touching, not
 #     apart or overlapping; with face, face to face against that target face
-#   expect_gap(part, target, mm, tolerance=0.1)  clearance of mm between them
+#   expect_gap(part, target, mm, tolerance=0.1)  clearance of mm between them;
+#     parts under 1 mm apart that do not touch are a near_gap warning until
+#     expect_gap or a joint of the two says that the gap is meant; a part
+#     snug between two opposite walls of the other (pin in its bore, panel in
+#     its groove) is a fit, not asked; one near a single wall is
 #   expect_flush(part, target, face, tolerance=0.1)  level with target's face
 #   expect_symmetric(a, b, about, axis="x", tolerance=0.1)  a and b mirror
 #     each other about the middle of `about` across its own axis
 #   expect_inside(part, container, tolerance=0.1)  within the container
-# They are built on one generic builtin:
+# A motion is held to its condition over the whole travel, not at sampled poses:
+#   expect_motion("swing", start=None, end=None, clearance=0, ignore=[],
+#                 name=None, hint=None)
+#     "swing" names a joint(a, b, kind="motion", name="swing", motion=...);
+#     start/end in its unit (mm or degrees), by default its limits. The moving
+#     parts keep `clearance` mm (met within 0.01 mm) to every other visible part;
+#     clearance=0 lets a slide touch what it runs on but hit nothing. ignore= parts or
+#     groups that touch the moving ones by design (hinges, runners); list the
+#     whole hardware, it is then not checked at all. Copies of the motion in
+#     instances are checked too. State it once: every apply, check and validate
+#     tests it on the exact solids and exact_collisions.motions gives the result.
+#     motion_blocked (error) names both parts, the position, the measured and the
+#     required mm; motion_unverified (warning) is never a pass. Other motions
+#     stay at their modeled position.
+#     E.g. expect_motion("swing", clearance=2, ignore=[hinge_top, hinge_bottom])
+# The other helpers are built on one generic builtin:
 #   expect(name, terms=[(coefficient, measure), ...], op="==", value=0,
 #          tolerance=0.1, unit="mm", hint=)
 #     measure = ("reach", part, direction) | ("distance", a, b) (negative
@@ -3755,6 +3774,33 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
     attribute along the sheet's length."""
     stock(material, sheets = sheets, kerf = kerf, trim = trim, along = "grain" if grain else None)
 
+#@topic workshop: The workshop's tools and what they can make
+#
+#   workshop(drills=None, cutters=None, depth_ratio=None, corner_radius=None, min_wall=None,
+#            materials=None)  (builtin)
+#     drills and cutters: [(diameter, reach), ...] in mm, or bare diameters that reach
+#     depth_ratio times themselves. Kečup knows no tools: without workshop() nothing is
+#     reported and report section "machining" says tools.state = "not_verified".
+#     materials: the materials these tools make; one workshop() without it makes the rest.
+#   Warnings, each with the part, the place, the measured value, the limit and what to do:
+#     drill_missing: no drill has the hole's diameter and no cutter is narrow enough.
+#     tool_too_short: the tools that fit do not reach the depth.
+#     cutter_too_wide: a pocket, groove or cut is narrower than every cutter.
+#     inner_corner_too_tight: the narrowest cutter that reaches the floor leaves a larger
+#       radius than the inner corner has; corner_radius= accepts one up to that size.
+#     wall_too_thin: less than min_wall is left beside machining, under a pocket or cut,
+#       between two pockets or cuts, between one and a hole (where they come nearest), or
+#       between two holes from one side (only with min_wall).
+#     hole_wall_too_thin, opposing_holes_wall_too_thin: less than min_wall, and never less than
+#       3 mm, is left behind a blind hole or between holes from opposite sides.
+#   Not checked: the part's own outline, the radius of free curves and the wall between holes
+#     drilled at an angle to each other. A part changed by
+#     subtract(), intersect(), union(), shell() or push_pull() stays not_verified: make its
+#     recesses with hole(), pocket() or cut() to have them checked.
+#   Example:
+#     workshop(drills = [(5, 60), (8, 80), (35, 15)], cutters = [(8, 25), (12, 45)],
+#              corner_radius = 4, min_wall = 3)
+
 #@topic quote: Prices and the quote
 #
 #   price(item, value, per, currency=None, source=None)  (builtin)
@@ -3931,6 +3977,8 @@ def snow_load(sk, pitch, exposure = 1.0, thermal = 1.0):
 # Identical shared global inputs coalesce; conflicting values or non-program name collisions reject.
 # Other attributes (e.g. grain) remain program metadata; they are not evaluator inputs.
 # Motion: name a joint, e.g. joint(a,b,kind="motion",name="travel",motion=slide((1,0,0),0,100)).
+# State what the motion must keep with expect_motion() (topic intent): it is then checked
+# after every edit without asking. For a single question about a motion,
 # MCP program(action="validate",motion={"name":"travel","from":0,"to":100}) checks the
 # whole interval using native solid distances and conservative interval travel bounds.
 # Units: mm for slide, degrees for rotation. Stay inside declared limits. Other joints

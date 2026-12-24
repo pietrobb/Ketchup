@@ -74,9 +74,14 @@ mod drawings;
 mod dwg_import;
 mod exchange_export;
 mod image;
+mod image_request;
+pub use image_request::{
+    CaptureMode, ImageDetailTarget, ImageFraming, ImageRequest, ImageStyle, ImageView, View,
+};
 mod interchange;
 use interchange::ReadAlready;
 mod program_access;
+mod program_changes;
 mod program_check;
 mod program_dry_run;
 mod program_navigation;
@@ -751,74 +756,6 @@ pub enum Request {
     Disconnect {},
 }
 
-/// What a client asks of one CAD image; it answers only after a painted frame.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ImageRequest {
-    #[serde(default)]
-    pub expected: Option<Stamp>,
-    pub image_protocol_version: u32,
-    pub capture_mode: CaptureMode,
-    pub max_side_px: u32,
-    #[serde(default)]
-    pub framing: ImageFraming,
-    #[serde(default)]
-    pub detail_target: Option<ImageDetailTarget>,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum CaptureMode {
-    #[default]
-    Offscreen,
-    VisibleViewport,
-}
-
-impl CaptureMode {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Offscreen => "offscreen",
-            Self::VisibleViewport => "visible_viewport",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ImageFraming {
-    #[default]
-    Viewport,
-    Selection,
-    DetailSelection,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct ImageDetailTarget {
-    pub occurrence_id: u64,
-    pub kind: EntityKind,
-    pub entity_id: u64,
-}
-
-impl ImageFraming {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Viewport => "viewport",
-            Self::Selection => "selection",
-            Self::DetailSelection => "detail_selection",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum View {
-    Iso,
-    Top,
-    Front,
-    ZoomFit,
-}
-
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Response {
@@ -1022,8 +959,7 @@ fn program_edit_result(
         .collect::<Vec<_>>();
     let truncated = added.len() < added_total
         || removed.len() < removed_total
-        || report.issues.len() > MAX_REPORTED_ISSUES
-        || report.relations.len() > MAX_REPORTED_RELATIONS;
+        || report.issues.len() > MAX_REPORTED_ISSUES;
     let issues = report
         .issues
         .iter()
@@ -1066,13 +1002,12 @@ fn program_edit_result(
             "warnings": report.warnings,
             "issues": issues,
             "issues_total": report.truncated.map_or(report.issues.len(), |whole| whole.issues),
-            "relations": &report.relations[..report.relations.len().min(MAX_REPORTED_RELATIONS)],
             "relations_total": report.truncated.map_or(report.relations.len(), |whole| whole.relations),
             "bom": {"total_parts": report.bom.total_parts, "cut_list_groups": report.bom.cut_list.len(),
                 "hardware_items": report.bom.hardware.len(),
                 "machining_operations": report.bom.machining.iter().map(|part| part.operations.len()).sum::<usize>()},
             "statics": program_validation_summary::statics_summary(report),
-            "details": "program action=report with expected=after, section=cut_list/hardware/bar_schedule/cutting/quote/cnc_dxf/machining/relations/issues/material_takeoff/joints/loads/members; follow next_offset until null",
+            "details": "program action=report with expected=after, section=cut_list/hardware/bar_schedule/cutting/quote/cnc_dxf/machining/relations/changes/issues/material_takeoff/joints/loads/members; follow next_offset until null",
             "params": params,
             "params_total": report.params.len(),
             "unused_overrides": &report.unused_overrides[..report.unused_overrides.len().min(MAX_REPORTED_PARAMS)],
@@ -1096,7 +1031,6 @@ fn restore_error_details(details: Option<Value>) {
 }
 
 const MAX_REPORTED_ISSUES: usize = 12;
-const MAX_REPORTED_RELATIONS: usize = 8;
 const MAX_REPORTED_PARTS: usize = 100;
 const MAX_ISSUE_BYTES: usize = 1024;
 
@@ -1397,6 +1331,8 @@ pub(crate) struct LiveBridge {
     /// document it was started for answers `stale_document` in another one.
     document_epoch: u64,
     program_report: Option<(Stamp, ketchup_program::Report, &'static str, Option<Value>)>,
+    /// What the program's state of the stamp is compared with (`section=changes`).
+    program_baseline: Option<(Stamp, program_changes::Baseline)>,
     /// The last complete exact check of an applied program: the next apply
     /// measures again only the pairs its change can have touched.
     exact_baseline: Option<Arc<ketchup_application::ExactBaseline>>,
@@ -2961,7 +2897,7 @@ impl LiveBridge {
         match request {
             Request::Status {} => Ok(
                 json!({"connected":true,"protocol":1,"version":KetchupApp::build_version(),"image":"cad_viewport_png_thumbnail",
-                "image_protocol":{"version":IMAGE_PROTOCOL_VERSION,"capabilities":["capture_mode","capture_metadata","render_metadata","variable_size","selection_framing","detail_selection_framing"],"capture_modes":["offscreen","visible_viewport"],"default_capture_mode":"offscreen","framing_modes":["viewport","selection","detail_selection"],"default_framing":"viewport","min_side_px":MIN_IMAGE_SIDE_PX,"max_side_px":MAX_IMAGE_SIDE_PX,"default_side_px":512},
+                "image_protocol":{"version":IMAGE_PROTOCOL_VERSION,"capabilities":["capture_mode","capture_metadata","render_metadata","variable_size","selection_framing","detail_selection_framing","own_view","own_style"],"capture_modes":["offscreen","visible_viewport"],"default_capture_mode":"offscreen","framing_modes":["viewport","selection","detail_selection"],"default_framing":"viewport","min_side_px":MIN_IMAGE_SIDE_PX,"max_side_px":MAX_IMAGE_SIDE_PX,"default_side_px":512},
                 "busy":!self.busy_diagnostics(app, ui_busy).is_empty(),"busy_reasons":self.busy_diagnostics(app, ui_busy),"read_only":app.file.review_candidate.is_some(),
                 "selection":Self::viewed_selection(app).ok(),"selection_scope":"root_occurrences_only",
                 "selected_context":Self::selected_context(app),"picked_annotation":app.picked_annotation_summary(),
@@ -3274,12 +3210,7 @@ impl LiveBridge {
             }
             Request::View { view, .. } => {
                 Self::available(app, ui_busy)?;
-                let command = match view {
-                    View::Iso => AppCommand::ViewIso,
-                    View::Top => AppCommand::ViewTop,
-                    View::Front => AppCommand::ViewFront,
-                    View::ZoomFit => AppCommand::ZoomFit,
-                };
+                let command = view.command();
                 if !app.command_enabled(command) {
                     return Err("view_unavailable");
                 }

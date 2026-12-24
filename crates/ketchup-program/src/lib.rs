@@ -14,6 +14,7 @@ pub mod bom;
 pub mod cad;
 pub mod calculation;
 mod certain_overlap;
+pub mod changes;
 pub mod clearance;
 pub mod cnc_dxf;
 mod connectivity;
@@ -39,6 +40,7 @@ mod material;
 pub mod member_check;
 pub mod model;
 pub mod motion;
+pub mod near_gap;
 mod near_pairs;
 mod nesting;
 mod opposing_holes;
@@ -54,14 +56,16 @@ pub mod takeoff;
 pub mod thermal;
 pub mod validate;
 mod wire_names;
+pub mod workshop;
 
 pub use bom::{Bom, bom};
+pub use changes::ReportChanges;
 pub use eval::{
     CallFrame, CancelToken, ERROR_CODES, ErrorLocation, Evaluated, MetricThread, NumberedLine,
     PRELUDE, Position, ProgramError, SourceLines, evaluate, evaluate_cancellable,
     library_material_weights, library_metric_threads, use_prelude,
 };
-pub use exact::{ExactPair, ExactShapes, exact_candidates, rechecked};
+pub use exact::{ExactPair, ExactShapes, exact_candidates, needs_exact_check, rechecked};
 pub use execution_budget::{MAX_HEAP_BYTES as EVALUATION_HEAP_BYTES, MAX_TIME as EVALUATION_TIME};
 
 /// How long evaluating a program and every check of its model may take

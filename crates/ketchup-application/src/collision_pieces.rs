@@ -209,7 +209,57 @@ impl Piece {
             })
     }
 
-    fn extent(&self, axis: [f64; 3]) -> (f64, f64) {
+    /// The box between two opposite corners.
+    pub(super) fn block([low, high]: [[f64; 3]; 2]) -> Option<Self> {
+        let face = |z| {
+            vec![
+                [low[0], low[1], z],
+                [high[0], low[1], z],
+                [high[0], high[1], z],
+                [low[0], high[1], z],
+            ]
+        };
+        Self::prism(face(low[2]), face(high[2]), [0.0, 0.0, 1.0])
+    }
+
+    /// The piece moved by a rigid `place`.
+    pub(super) fn placed(&self, place: Transform) -> Self {
+        let points = |points: &[[f64; 3]]| -> Vec<[f64; 3]> {
+            points.iter().map(|p| place.transform_point(*p)).collect()
+        };
+        Self {
+            vertices: points(&self.vertices),
+            faces: self
+                .faces
+                .iter()
+                .map(|face| Face {
+                    normal: place.transform_vector(face.normal),
+                    points: points(&face.points),
+                })
+                .collect(),
+            edges: self
+                .edges
+                .iter()
+                .map(|edge| place.transform_vector(*edge))
+                .collect(),
+        }
+    }
+
+    pub(super) fn vertices(&self) -> &[[f64; 3]] {
+        &self.vertices
+    }
+
+    /// Outward unit normals of the faces.
+    pub(super) fn normals(&self) -> impl Iterator<Item = [f64; 3]> {
+        self.faces.iter().map(|face| face.normal)
+    }
+
+    /// Unit directions of the edges.
+    pub(super) fn edges(&self) -> &[[f64; 3]] {
+        &self.edges
+    }
+
+    pub(super) fn extent(&self, axis: [f64; 3]) -> (f64, f64) {
         self.vertices
             .iter()
             .map(|p| dot(*p, axis))
@@ -219,7 +269,7 @@ impl Piece {
     }
 }
 
-fn unit(v: [f64; 3]) -> Option<[f64; 3]> {
+pub(super) fn unit(v: [f64; 3]) -> Option<[f64; 3]> {
     let norm = dot(v, v).sqrt();
     (norm > ROUNDING && norm.is_finite()).then(|| v.map(|x| x / norm))
 }
@@ -277,7 +327,8 @@ fn relate_solids(a: &[Piece], b: &[Piece], tolerance_mm: f64) -> Option<Option<V
 }
 
 /// True when every position of `a` along the straight translation `sweep`
-/// stays apart from or only touches `b`, within the contact tolerance.
+/// stays apart from or only touches `b`: overlapping by no more than parts that
+/// touch may ([`CONTACT_FIT_MM`], as in the static check).
 pub(super) fn sweep_clear(a: &[Piece], sweep: [f64; 3], b: &[Piece], tolerance_mm: f64) -> bool {
     let scale = a
         .iter()
@@ -289,7 +340,7 @@ pub(super) fn sweep_clear(a: &[Piece], sweep: [f64; 3], b: &[Piece], tolerance_m
     a.iter().all(|left| {
         b.iter().all(|right| {
             least_overlap(left, sweep, margin, right, tolerance_mm)
-                .is_none_or(|overlap| overlap <= COINCIDENT_SLAB_TOLERANCES * tolerance_mm)
+                .is_none_or(|overlap| overlap <= CONTACT_FIT_MM)
         })
     })
 }

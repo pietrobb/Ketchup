@@ -8,6 +8,7 @@ mod buildup;
 mod calculation;
 mod calculation_texts;
 mod certain_overlaps;
+mod changes;
 mod cnc_dxf;
 mod components;
 mod connectivity;
@@ -35,6 +36,7 @@ mod member_design;
 mod member_loads;
 mod member_orientation;
 mod motion;
+mod near_gap;
 mod openings;
 mod opposing_holes;
 mod overlapping_parts;
@@ -53,6 +55,7 @@ mod sweep_loft;
 mod takeoff_house;
 mod thermal;
 mod unverified_report;
+mod workshop;
 
 #[path = "../../ketchup-model/tests/support/integration_support.rs"]
 mod integration_support;

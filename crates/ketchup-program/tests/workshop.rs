@@ -1,0 +1,470 @@
+//! What the declared tools can make: each warning names the part, the place,
+//! the measured value and the limit, and nothing is said without a declaration.
+use ketchup_program::{Issue, Severity, run};
+use std::collections::BTreeMap;
+
+const KINDS: [&str; 5] = [
+    "drill_missing",
+    "tool_too_short",
+    "cutter_too_wide",
+    "inner_corner_too_tight",
+    "wall_too_thin",
+];
+const PLATE: &str = "p=box('plate',(200,100,18),at=(1000,0,0),material='MDF')\n";
+const SHOP: &str = "workshop(drills=[(5,40),(8,12)],cutters=[(8,20),(12,40)])\n";
+
+fn report(source: &str) -> (Vec<Issue>, Vec<String>) {
+    let report = run("workshop.star", source, &BTreeMap::new()).unwrap().1;
+    let found = (report.issues.into_iter())
+        .filter(|issue| KINDS.contains(&issue.kind))
+        .collect();
+    (found, report.bom.tools_unverified)
+}
+
+fn only(source: &str) -> Issue {
+    let (mut found, _) = report(source);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let issue = found.remove(0);
+    assert_eq!(issue.severity, Severity::Warning);
+    assert_eq!(issue.parts, ["plate"]);
+    assert!(!issue.hint.is_empty());
+    issue
+}
+
+fn says(issue: &Issue, kind: &str, words: &[&str]) {
+    assert_eq!(issue.kind, kind, "{issue:?}");
+    for word in words {
+        assert!(issue.message.contains(word), "{word}: {issue:?}");
+    }
+}
+
+#[test]
+fn without_tools_nothing_is_wrong_and_the_part_is_unverified() {
+    let hole = "hole(p,'z+',at=(50,50),diameter=7,depth=10)\n";
+    let (found, open) = report(&format!("{PLATE}{hole}"));
+    assert_eq!(found, []);
+    assert_eq!(open, ["plate"]);
+    let (_, open) = report(&format!("{SHOP}{PLATE}{hole}"));
+    assert_eq!(open, Vec::<String>::new());
+    // Tools of another material do not check this one.
+    let (found, open) = report(&format!(
+        "workshop(drills=[(5,40)],materials='steel')\n{PLATE}{hole}"
+    ));
+    assert_eq!((found.len(), open.len()), (0, 1));
+}
+
+/// Review run 1712: a recess made by subtract() got no warning and its part was
+/// not listed either, so the tools counted as checked.
+#[test]
+fn a_part_shaped_by_an_unjudged_operation_is_unverified() {
+    let recess = "subtract(p,box('t',(60,40,10),at=(1050,30,9),tool=True),name='seat')\n";
+    let hole = "hole(p,'z+',at=(20,20),diameter=5,depth=10)\n";
+    for source in [
+        format!("{SHOP}{PLATE}{recess}"),
+        format!("{SHOP}{PLATE}{recess}{hole}"),
+        format!("{SHOP}{PLATE}{hole}{recess}"),
+        format!("{PLATE}{recess}"),
+        format!("{SHOP}{PLATE}shell(p,thickness=3,open=['z+'])\n"),
+        format!("{SHOP}{PLATE}push_pull(p,face='z+',distance=4,name='raise')\n"),
+    ] {
+        assert_eq!(
+            report(&source),
+            (vec![], vec!["plate".to_owned()]),
+            "{source}"
+        );
+    }
+    // The same recess as a pocket is judged; a plain board has nothing to check.
+    let pocket = format!("{SHOP}{PLATE}pocket(p,'z+',rect=(50,30,110,70),depth=9,id='seat')\n");
+    says(&only(&pocket), "inner_corner_too_tight", &["seat"]);
+    assert_eq!(report(&pocket).1, Vec::<String>::new());
+    assert_eq!(report(&format!("{SHOP}{PLATE}")).1, Vec::<String>::new());
+}
+
+#[test]
+fn a_hole_needs_its_drill_or_a_cutter_no_wider_that_reaches() {
+    let hole = |diameter: f64, depth: f64| {
+        format!(
+            "{SHOP}{PLATE}hole(p,'z+',at=(50,50),diameter={diameter},depth={depth},id='bore')\n"
+        )
+    };
+    let missing = only(&hole(7.0, 10.0));
+    says(&missing, "drill_missing", &["bore", "d7", "d5", "d8"]);
+    assert_eq!(
+        missing.where_mm,
+        Some(([1050., 50., 8.], [1050., 50., 18.]))
+    );
+    // The d8 drill reaches 12 mm, but the d8 cutter reaches 20.
+    assert_eq!(report(&hole(8.0, 14.0)).0, []);
+    // Milled by the d8 cutter, though no d10 drill is there.
+    assert_eq!(report(&hole(10.0, 14.0)).0, []);
+    assert_eq!(report(&hole(5.0, 14.0)).0, []);
+    let deep = only(
+        "workshop(drills=[5],depth_ratio=2)\np=box('plate',(200,100,18))\nhole(p,'z+',at=(50,50),diameter=5,depth=14)\n",
+    );
+    says(&deep, "tool_too_short", &["14 mm deep", "2.8 x", "10 mm"]);
+}
+
+#[test]
+fn like_holes_are_one_warning_that_names_them() {
+    let issue = only(&format!(
+        "{SHOP}{PLATE}for i in range(12):\n    hole(p,'z+',at=(10+15*i,50),diameter=7,depth=10,id='h%d' % i)\n"
+    ));
+    says(&issue, "drill_missing", &["h0, h1", "and 4 more"]);
+}
+
+#[test]
+fn a_closed_pocket_keeps_the_radius_of_the_cutter_that_reaches() {
+    let pocket = |extra: &str, rect: &str, depth: f64| {
+        format!(
+            "workshop(cutters=[(8,10),(12,40)]{extra})\n{PLATE}pocket(p,'z+',rect={rect},depth={depth},id='seat')\n"
+        )
+    };
+    let closed = "(50,30,110,70)";
+    let shallow = only(&pocket("", closed, 9.0));
+    says(
+        &shallow,
+        "inner_corner_too_tight",
+        &["seat", "4 inner corners", "radius 0 mm", "leaves 4 mm"],
+    );
+    assert_eq!(
+        shallow.where_mm,
+        Some(([1050., 30., 9.], [1110., 70., 18.]))
+    );
+    says(
+        &only(&pocket("", closed, 12.0)),
+        "inner_corner_too_tight",
+        &["leaves 6 mm"],
+    );
+    assert_eq!(report(&pocket(",corner_radius=4", closed, 9.0)).0, []);
+    assert_eq!(report(&pocket(",corner_radius=4", closed, 12.0)).0.len(), 1);
+    // A groove running out at both ends and a rebate have no inner corner.
+    assert_eq!(report(&pocket("", "(-1,30,201,40)", 9.0)).0, []);
+    assert_eq!(report(&pocket("", "(-1,90,201,101)", 9.0)).0, []);
+    // Out at one end: two corners.
+    says(
+        &only(&pocket("", "(-1,30,100,60)", 9.0)),
+        "inner_corner_too_tight",
+        &["2 inner corners"],
+    );
+    says(
+        &only(&pocket("", "(-1,30,201,36)", 9.0)),
+        "cutter_too_wide",
+        &["6 mm wide", "d8, d12"],
+    );
+    says(
+        &only(&pocket("", "(-1,30,201,40)", 12.0)),
+        "tool_too_short",
+        &["12 mm deep", "reach 10 mm"],
+    );
+}
+
+#[test]
+fn a_cut_is_judged_by_its_corners_arcs_and_width() {
+    let shop = "workshop(drills=[(30,20)],cutters=[(8,20),(12,40)])\n";
+    let cut =
+        |profile: &str| format!("{shop}{PLATE}cut(p,profile={profile},through=True,name='win')\n");
+    let window = "[(50,20),(110,20),(110,60),(50,60)]";
+    says(
+        &only(&cut(window)),
+        "inner_corner_too_tight",
+        &["win", "4 inner corners", "leaves 4 mm"],
+    );
+    // Drawn the other way round, and a notch open at the edge.
+    says(
+        &only(&cut("[(50,60),(110,60),(110,20),(50,20)]")),
+        "inner_corner_too_tight",
+        &["4 inner corners"],
+    );
+    says(
+        &only(&cut("[(-5,-5),(30,-5),(30,30),(-5,30)]")),
+        "inner_corner_too_tight",
+        &["1 inner corner of"],
+    );
+    let slot = |radius: f64| {
+        let (low, mid, high) = (20.0, 20.0 + radius, 20.0 + 2.0 * radius);
+        cut(&format!(
+            "[['a',[50,{low}],[100,{low}]],['b',[100,{low}],[100,{high}],{{'center':(100,{mid}),'clockwise':False}}],\
+             ['c',[100,{high}],[50,{high}]],['d',[50,{high}],[50,{low}],{{'center':(50,{mid}),'clockwise':False}}]]"
+        ))
+    };
+    assert_eq!(report(&slot(5.0)).0, []);
+    says(&only(&slot(3.0)), "cutter_too_wide", &["6 mm wide"]);
+    let round = "[['a',[65,50],[35,50],{'center':(50,50),'clockwise':False}],\
+                  ['b',[35,50],[65,50],{'center':(50,50),'clockwise':False}]]";
+    assert_eq!(report(&cut(round)).0, []);
+    // A mirror carries the pocket and its open end on.
+    let mirrored = only(&format!(
+        "{shop}{PLATE}pocket(p,'z+',rect=(-1,30,100,60),depth=9,id='seat')\nmirror(p,axis='x')\n"
+    ));
+    says(&mirrored, "inner_corner_too_tight", &["2 inner corners"]);
+    assert_eq!(
+        mirrored.where_mm,
+        Some(([1100., 30., 9.], [1201., 60., 18.]))
+    );
+}
+
+#[test]
+fn a_thin_wall_is_measured_beside_under_and_between() {
+    let shop = "workshop(min_wall=4)\n";
+    let edge = only(&format!(
+        "{shop}{PLATE}hole(p,'z+',at=(6,50),diameter=8,depth=10,id='edge')\n"
+    ));
+    says(
+        &edge,
+        "wall_too_thin",
+        &["edge", "2 mm of material", "at least 4 mm"],
+    );
+    let (low, high) = edge.where_mm.unwrap();
+    assert_eq!((low[0], high[0]), (1000., 1002.));
+    assert_eq!(
+        report(&format!(
+            "{shop}{PLATE}hole(p,'z+',at=(8,50),diameter=8,depth=10)\n"
+        ))
+        .0,
+        []
+    );
+    let between = only(&format!(
+        "{shop}{PLATE}hole(p,'z+',at=(50,50),diameter=8,depth=10,id='a')\nhole(p,'z+',at=(61,50),diameter=8,depth=10,id='b')\n"
+    ));
+    says(
+        &between,
+        "wall_too_thin",
+        &["a and b", "3 mm of material is left between"],
+    );
+    // A counterbore is one shape with its hole.
+    assert_eq!(
+        report(&format!(
+            "{shop}{PLATE}hole(p,'z+',at=(50,50),diameter=5,depth=18,through=True)\nhole(p,'z+',at=(50,50),diameter=10,depth=5)\n"
+        ))
+        .0,
+        []
+    );
+    says(
+        &only(&format!(
+            "{shop}{PLATE}pocket(p,'z+',rect=(50,30,110,70),depth=16,id='seat')\n"
+        )),
+        "wall_too_thin",
+        &["seat", "2 mm of material is left under"],
+    );
+    says(
+        &only(&format!(
+            "{shop}{PLATE}pocket(p,'z+',rect=(50,3,110,70),depth=9,id='seat')\n"
+        )),
+        "wall_too_thin",
+        &["seat", "3 mm of material is left beside"],
+    );
+}
+
+/// Review run 1719: the material behind a blind hole and between holes from
+/// opposite sides was held to 3 mm only, whatever `min_wall` was declared.
+#[test]
+fn the_declared_wall_is_kept_behind_a_blind_hole_and_between_opposing_ones() {
+    let walls = |shop: &str, machining: &str| {
+        let source = format!("{shop}{PLATE}{machining}");
+        let report = run("workshop.star", &source, &BTreeMap::new()).unwrap().1;
+        assert_eq!(report.bom.tools_unverified, Vec::<String>::new());
+        (report.issues.into_iter())
+            .filter(|issue| issue.kind.contains("wall_too_thin"))
+            .collect::<Vec<_>>()
+    };
+    let shop = "workshop(drills=[(5,40)],cutters=[(8,20)],corner_radius=4,min_wall=6)\n";
+    let bore = |depth: f64| format!("hole(p,'z+',at=(50,50),diameter=5,depth={depth},id='bore')\n");
+    let facing = "hole(p,'z+',at=(50,50),diameter=5,depth=7,id='a')\nhole(p,'z-',at=(50,50),diameter=5,depth=7,id='b')\n";
+    for (machining, kind, words) in [
+        (
+            bore(14.0),
+            "hole_wall_too_thin",
+            ["bore", "leaving 4 mm", "at least 6 mm"],
+        ),
+        // Under 3 mm it is still one warning, with the declared limit.
+        (
+            bore(16.0),
+            "hole_wall_too_thin",
+            ["bore", "leaving 2 mm", "at least 6 mm"],
+        ),
+        // Down to a pocket in the back, not to the far face.
+        (
+            format!(
+                "pocket(p,'z-',rect=(30,30,70,70),depth=4,id='seat')\n{}",
+                bore(10.0)
+            ),
+            "hole_wall_too_thin",
+            ["bore", "leaving 4 mm", "at least 6 mm"],
+        ),
+        (
+            facing.to_owned(),
+            "opposing_holes_wall_too_thin",
+            ["a and b", "leave 4 mm", "at least 6 mm"],
+        ),
+    ] {
+        let found = walls(shop, &machining);
+        assert_eq!(found.len(), 1, "{machining}: {found:?}");
+        says(&found[0], kind, &words);
+        assert_eq!(found[0].severity, Severity::Warning);
+    }
+    assert_eq!(walls(shop, &bore(12.0)), []);
+    // Without a declared wall, or with a thinner one, 3 mm are kept.
+    for shop in [
+        "workshop(drills=[(5,40)])\n",
+        "workshop(drills=[(5,40)],min_wall=1)\n",
+    ] {
+        assert_eq!(walls(shop, &bore(14.0)), []);
+        assert_eq!(walls(shop, facing), []);
+        says(
+            &walls(shop, &bore(16.0))[0],
+            "hole_wall_too_thin",
+            &["leaving 2 mm", "at least 3 mm"],
+        );
+    }
+}
+
+/// Review run 1721: the floor of a recess was measured at five fixed places
+/// along its walls, so 2 mm left where two grooves cross went unseen.
+#[test]
+fn the_wall_between_two_recesses_is_measured_wherever_they_come_near() {
+    let shop = "workshop(drills=[(5,120),(40,20)],cutters=[(4,20)],corner_radius=4,min_wall=4)\n";
+    let top = "pocket(p,'z+',rect=(-1,30,201,40),depth=10,id='top')\n";
+    for left in (5..190).step_by(9) {
+        let bottom = format!(
+            "pocket(p,'z-',rect=({left},-1,{},101),depth=6,id='bottom')\n",
+            left + 10
+        );
+        let source = format!("{shop}{PLATE}{top}{bottom}");
+        says(
+            &only(&source),
+            "wall_too_thin",
+            &["top", "bottom", "2 mm of material", "at least 4 mm"],
+        );
+        assert_eq!(report(&source).1, Vec::<String>::new());
+        let (low, high) = only(&source).where_mm.unwrap();
+        let left = f64::from(left);
+        assert_eq!(low, [1000. + left, 30., 6.]);
+        assert_eq!(high, [1010. + left, 40., 8.]);
+    }
+    let pocket = |id: &str, face: &str, rect: &str, depth: f64| {
+        format!("pocket(p,'{face}',rect={rect},depth={depth},id='{id}')\n")
+    };
+    let cut = |id: &str, profile: &str, depth: f64| {
+        format!("cut(p,profile={profile},depth={depth},name='{id}')\n")
+    };
+    let hole = |id: &str, face: &str, at: &str, diameter: f64, depth: f64| {
+        format!("hole(p,'{face}',at={at},diameter={diameter},depth={depth},id='{id}')\n")
+    };
+    let long = "(20,20,180,40)";
+    for (machining, names, wall) in [
+        // Side by side: a short pocket next to a long one, off its middle.
+        (
+            pocket("a", "z+", long, 9.0) + &pocket("b", "z+", "(70,42,80,60)", 9.0),
+            "a and b",
+            "2 mm",
+        ),
+        // Corner to corner: 1.5 mm aside each way, or aside and in depth.
+        (
+            pocket("a", "z+", long, 9.0) + &pocket("b", "z+", "(181.5,41.5,195,60)", 9.0),
+            "a and b",
+            "2.121 mm",
+        ),
+        (
+            pocket("a", "z+", long, 9.0) + &pocket("b", "z-", "(70,41.5,80,60)", 7.0),
+            "a and b",
+            "2.5 mm",
+        ),
+        // A slanted cut over a groove in the back.
+        (
+            pocket("a", "z-", "(-1,30,201,40)", 6.0)
+                + &cut("b", "[(60,10),(75,10),(95,60),(80,60)]", 10.0),
+            "a and b",
+            "2 mm",
+        ),
+        // A hole beside a pocket, off its middle, and one drilled from the edge
+        // that passes under a narrow groove.
+        (
+            pocket("a", "z+", long, 9.0) + &hole("h", "z+", "(73,45)", 5.0, 9.0),
+            "h and a",
+            "2.5 mm",
+        ),
+        (
+            pocket("a", "z+", "(62,-1,71,101)", 5.0) + &hole("h", "x-", "(50,9)", 5.0, 100.0),
+            "h and a",
+            "1.5 mm",
+        ),
+        // A small pocket behind a wide blind hole, between its axis and rim.
+        (
+            pocket("a", "z-", "(58,48,66,52)", 6.0) + &hole("h", "z+", "(50,50)", 40.0, 10.0),
+            "h and a",
+            "2 mm",
+        ),
+    ] {
+        let machining = machining.as_str();
+        // Mirrored, the same wall is found on the other side.
+        for turned in ["", "mirror(p,axis='z')\n", "mirror(p,axis='x')\n"] {
+            let source = format!("{shop}{PLATE}{machining}{turned}");
+            let issue = only(&source);
+            says(
+                &issue,
+                "wall_too_thin",
+                &[&format!(
+                    "{names} in plate: {wall} of material is left between"
+                )],
+            );
+        }
+    }
+    // Two that meet are one shape, and 4 mm are enough.
+    for machining in [
+        pocket("a", "z+", long, 9.0) + &pocket("b", "z+", "(70,40,80,60)", 9.0),
+        pocket("a", "z+", long, 9.0) + &pocket("b", "z+", "(70,30,80,60)", 12.0),
+        pocket("a", "z+", long, 9.0) + &pocket("b", "z+", "(70,44,80,60)", 9.0),
+        pocket("a", "z+", long, 9.0) + &pocket("b", "z-", "(70,-1,80,101)", 5.0),
+        pocket("a", "z+", long, 9.0) + &hole("h", "z+", "(73,30)", 5.0, 13.0),
+        // The groove ends in a wedge at a slanted edge; it has no thin wall.
+        cut("a", "[(150,-1),(201,-1),(201,60)]", 13.0) + &pocket("b", "z+", "(-1,30,201,40)", 9.0),
+    ] {
+        assert_eq!(
+            report(&format!("{shop}{PLATE}{machining}")).0,
+            [],
+            "{machining}"
+        );
+    }
+    // Nor at a slanted edge of the part itself; a pocket near that edge has.
+    let mitred = |rect: &str| {
+        format!(
+            "{shop}p=extrude('plate',profile=[(0,0),(200,0),(140,100),(0,100)],distance=18)\npocket(p,'end',rect={rect},depth=9,id='a')\n"
+        )
+    };
+    assert_eq!(report(&mitred("(-1,30,201,40)")).0, []);
+    // 4.5 mm along the plate, 4.5·100/√(60² + 100²) across the wall.
+    let slanted = only(&mitred("(20,30,159.5,60)"));
+    says(
+        &slanted,
+        "wall_too_thin",
+        &["a in plate: 3.859 mm", "beside it"],
+    );
+    // Where a third recess opens the thinnest place, the wall beside it counts.
+    let opened = pocket("a", "z+", "(20,20,60,40)", 9.0)
+        + &pocket("b", "z+", "(20,42,60,60)", 9.0)
+        + &pocket("c", "z+", "(30,35,50,45)", 9.0);
+    says(
+        &only(&format!("{shop}{PLATE}{opened}")),
+        "wall_too_thin",
+        &["a and b in plate: 2 mm"],
+    );
+    let gone = opened.replace("(30,35,50,45)", "(19,35,61,45)");
+    assert_eq!(report(&format!("{shop}{PLATE}{gone}")).0, []);
+}
+
+#[test]
+fn tools_are_declared_completely_and_once() {
+    for (source, words) in [
+        ("workshop()", "give drills="),
+        ("workshop(drills=[5])", "depth_ratio"),
+        ("workshop(drills=[(0,5)])", "positive"),
+        ("workshop(min_wall=1)\nworkshop(min_wall=2)", "given before"),
+        (
+            "workshop(min_wall=1,materials='a')\nworkshop(min_wall=2,materials=['b','a'])",
+            "given before",
+        ),
+    ] {
+        let error = run("workshop.star", source, &BTreeMap::new()).unwrap_err();
+        assert!(error.to_string().contains(words), "{source}: {error}");
+    }
+}

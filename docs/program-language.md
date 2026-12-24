@@ -41,15 +41,29 @@ not as asked: a `--set` name the program has no `param()` of is listed in
 (`--set Snow_SK: the program has no parameter Snow_SK; did you mean snow_sk?`).
 
 The CLI/headless run returns the report below. MCP apply/patch returns a concise
-source diff, summary counts and bounded issue/relation previews. Retrieve complete
+source diff, summary counts, bounded issue previews and `changes` (below). Retrieve complete
 model-derived details with `program action=report expected=<stamp> section=...`:
-`cut_list`, `hardware`, `machining`, `relations`, or `issues`. Use `limit` (1–100,
+`cut_list`, `hardware`, `machining`, `relations`, `changes`, or `issues`. Use `limit` (1–100,
 default 50) and follow `next_offset` until null with the same stamp and section.
 Cut-list pages have one row per part with `group`, `group_count`, material and
 sorted dimensions; regroup by `group`. Machining pages have one operation per
 row; regroup by `part`. This avoids truncating large nested lists. `basis=apply_report`
 reuses the last apply report; `program_evaluation` after opening/undo is a fresh
 program evaluation, not a native geometry check. Unverified is neither wrong nor passed.
+
+`changes` compares the edited program with the last complete report before it (`since`):
+`issues`, `relations` (contact, gap, overlap or joint of a pair) and `statics` (`carries`:
+the first part rests on the second; the checks of `joint` and `member`). Each row says
+`added`, `removed` or `changed` and holds what differs in `before` and `after`; `null` means
+no such entry (parts over 20 mm apart have no relation). `not_comparable` marks a pair only
+one of the two reports measured on the exact solids. The answer shows the first 8 rows of
+each list, clashes and lost contacts first; `counts` has the totals, `truncated` says rows
+are left out, and `section=changes` pages them all. `state` is `compared`, `pending` while
+the checks run, or `unknown` with the reason (a new document, a report cut short): unknown
+never means unchanged. An answer without a comparison previews the first relations instead.
+`incomplete` names the kinds of issues a report lists only up to a limit (over 100 near gaps or
+collisions): their added or removed rows are given only where the lists prove them, while
+`relations` still tells how each of those pairs sat before and after.
 
 For a local edit, read `program action=read` (source only, no full part map), or
 `mode=selection` for selected part lines and pick context. Selection lines include
@@ -95,7 +109,7 @@ Full report fields:
   (`gap_mm`); `direction`
   is the world unit vector from the first part towards the second; `joint`
   names a declared joint; `approx` marks a pair measured on the box of a
-  profile body or an intersected part. MCP previews at most 8; report pages retrieve every relation.
+  profile body or an intersected part. Report pages retrieve every relation.
 - `params`: every parameter with its value, default and range;
 - `bom.cut_list`: identical parts grouped by material and sorted dimensions;
 - `bom.hardware`: fasteners from joints, e.g. `dowel 8x30: 8`;
@@ -126,6 +140,7 @@ point and outward normal in the part's frame and in the world. An edge gives
 | `contact(a, b)` | where two parts touch: `axis`, `face_a`, `face_b`, `min`, `max`, or `None` |
 | `joint(a, b, kind=, fasteners=, fastener=, volume=, max_gap=, name=, links=[], bearing=, rating=, hardware=, axis=)` | a declared connection; links explicitly associate operations and optional physical hardware; `hardware` {item: count} is what one connection is bought as when no rating counts it; sliding hardware (`kind="drawer slide"`, `"runner"` and their Slovak, Czech and German names) takes its world travel direction `axis=(x, y, z)` and holds a part up only when that lies level (within 0.5°), and never braces a member |
 | `expect(name, terms=, op=, value=, tolerance=, unit=, hint=)` | a condition on the final model: a sum of `reach`/`distance`/`contact_area` measures compared with a value; the library's `expect_contact`, `expect_gap`, `expect_flush`, `expect_symmetric` and `expect_inside` are built on it |
+| `expect_motion(motion, start=, end=, clearance=0, ignore=[], name=, hint=)` | a condition on a named motion joint and its copies in instances: over the whole travel (by default its limits) the moving parts keep `clearance` mm to every other visible part, met within 0.01 mm; 0 lets a slide touch what it runs on but hit nothing; `ignore` names parts and groups that touch the moving ones by design. Every exact check of the program settles it |
 | `extrude(name, profile=, distance=, at=, tool=)`, `revolve(name, profile=, axis=, angle=, at=, tool=)` | a closed profile in the local XY plane padded along local +z or turned about `axis` |
 | `sweep(name, profile=, path=, bend=None, up=None, at=, tool=)`, `loft(name, sections=[(profile, z), ...], at=, tool=)` | a closed profile carried along a smooth path; a solid through 2 to 16 stacked sections |
 | `helix(radius=, pitch=, turns=, at=(0, 0, 0), axis=(0, 0, 1), start_angle=0, left=False)` | a sweep path; swept with `up=axis` the profile keeps its axial section on every turn, so a thread profile (`v_thread`, `trapezoid_thread`, `round_thread`) makes a thread |
@@ -147,6 +162,7 @@ point and outward normal in the part's frame and in the world. An edge gives
 | `text(name, value, at=, height_mm=2.5, tags=)`, `dim(name, a, b, offset_mm=0, height_mm=2.5, tags=)`, `leader(name, value, point=, at=, height_mm=2.5, tags=)`, `polyline(name, points, closed=False, tags=)` | drawing annotations, no parts (never in the cut list, collisions, mass or takeoff): a text at a point, a dimension whose value Kečup measures between two points, an arrow from a point to a text, drawn lines; text height in mm on paper, the dimension offset in model mm; the library's `chain_dim(name, points, offset_mm=)` dimensions neighbouring points |
 | `timber_strength(material, strength_class=, service_class=, glulam=, fm_k=, fv_k=, fc0_k=, fc90_k=, e0_mean=, e0_05=, source=, rho_k=, product=)` | the EC5 characteristic values in N/mm² of one material, behind the library's `timber_design`; `product` (solid, glulam, lvl, plywood, osb2, osb3, osb4, particleboard_p5/p6/p7) picks its kmod, kdef and gamma_M; without it (and not `glulam`) the material's members are not verified |
 | `stock(material, lengths=None, sheets=None, kerf=0, trim=0, along=None)` | the stock lengths (bars) or sheets the made parts of a material are cut from, behind the library's `bar_stock` and `sheet_stock` and report section `cutting`. `along` declares which part attribute names the local axis (`"x"`, `"y"`) that runs along a sheet's length, e.g. the library's `"grain"`; for parts of that material only that attribute keeps the blank square to the axis, so name a direction attribute, never one such as `grid` |
+| `workshop(drills=None, cutters=None, depth_ratio=None, corner_radius=None, min_wall=None, materials=None)` | the tools the made parts are checked against, as `(diameter, reach)` or bare diameters with `depth_ratio`; `corner_radius` is the radius accepted in sharp inner corners, `min_wall` the least material beside and under machining, `materials` the materials these tools make. Without it no tool warning is given and report section `machining` says `tools.state = "not_verified"`, as it does for a part changed by `subtract()`, `intersect()`, `union()`, `shell()` or `push_pull()`, whose recesses are not checked |
 | `price(item, value, per, currency=None, source=None)` | the unit price of a material (per `m3`, `m2`, `m`, `piece`), a bought item (`piece`), a bar grade (`kg`, `m`, `piece`) or a machining operation (`operation`), behind the library's `price_list` and report section `quote` |
 
 A box's faces are `x-`, `x+`, `y-`, `y+`, `z-` and `z+` in the part's own
@@ -635,7 +651,7 @@ value at once; another value in `attributes=` stops the export, which names it.
 
 The file is split into topics by `#@topic id: title` lines (`basics`,
 `placement`, `profiles`, `machining`, `joinery`, `fasteners`, `intent`, `annotations`, `space`, `buildup`,
-`openings`, `loads`, `cutting`, `quote`, `cnc_dxf`, `member_check`, `validation`, `report`). Each
+`openings`, `loads`, `cutting`, `workshop`, `quote`, `cnc_dxf`, `member_check`, `validation`, `report`). Each
 topic holds the comments that document its builtins and the helpers that
 belong to it, so an AI reads the index and then only the topics it needs;
 concise topic answers contain signatures, rules and a short example; helper code is
@@ -682,7 +698,12 @@ outside it.
 | `hole_outside_face` | error | a hole does not fit on its face |
 | `hole_breaks_through` | error | a blind hole is as deep as the part is thick; `through=True` explicitly declares intentional penetration |
 | `through_hole_too_shallow` | error | the requested through depth does not span the part; numeric geometry is retained, never silently deepened |
-| `hole_wall_too_thin` | warning | a blind hole leaves less than 3 mm of the part behind it |
+| `hole_wall_too_thin` | warning | a blind hole leaves less than 3 mm of the part behind it, or less than a larger `workshop(min_wall=…)` |
+| `drill_missing` | warning | `workshop()` has no drill of the hole's diameter and no cutter narrow enough to mill it |
+| `tool_too_short` | warning | the declared tools that fit a hole, pocket or cut do not reach its depth; the message gives both |
+| `cutter_too_wide` | warning | a pocket, groove or enclosed cut is narrower than every declared cutter |
+| `inner_corner_too_tight` | warning | the narrowest cutter that reaches the floor leaves a larger radius than an inner corner has; `workshop(corner_radius=…)` accepts it |
+| `wall_too_thin` | warning | machining leaves less than `workshop(min_wall=…)` beside it, under a pocket or cut, between two pockets or cuts, between one and a hole (measured where they come nearest, corner to corner too), or between two holes from one side; the wall behind a blind hole is `hole_wall_too_thin`, the one between holes drilled at an angle to each other is not checked |
 | `joint_without_contact` | error | a joint connects parts that are further apart than its `max_gap` |
 | `param_out_of_range` | error | a parameter's default is outside its `min`/`max` (an override outside them stops the program at `param()`) |
 | `program_condition_failed` | error | `check(condition, message, parts=[...], hint=...)` found a library design problem; evaluation continues and the condition is returned |
@@ -694,6 +715,11 @@ outside it.
 | `relations_truncated` | warning | more than 20 000 pairs of parts overlap; `relations` lists the first 20 000 and leaves the rest out |
 | `purchased_assembly_contact` | warning | the solids of two different parts of one STEP assembly file overlap where that file places them (both `part=` of the same file, placed from the same frame): the maker assembled them so, and it is no collision |
 | `expectation_unverified` | warning | a condition needs the distance of two solids that are apart, but that distance was not measured |
+| `motion_blocked` | error | a motion stated by `expect_motion()` hits another part or comes nearer to it than its clearance; the message gives both parts, the position, the measured and the required value |
+| `motion_unverified` | warning | the exact solids did not settle a stated motion, with the reason; never a pass |
+| `motion_condition_invalid` | error | `expect_motion()` names no motion of the program, or a travel outside the limits of the motion |
+| `near_gap` | warning | two parts lie closer than 1 mm without touching, usually a slip of a sum; the message gives the gap, `where_mm` its place. A gap that is meant is stated with `expect_gap()`, which then checks it, or by a `joint()` of the two. A part standing between two opposite walls of the other with at most about 2 mm of play in all (a pin in its bore, a panel in its groove) is a fit and not asked, whichever operation made the walls; a part near one wall only (in the corner of an angle, at one side of a large cut-out) is; past the first 100 pairs one issue says more were left out |
+| `near_gap_unverified` | warning | the boxes of two parts lie that close or meet, but a part is not its box and the exact solids gave no distance; while the exact check is open, boxes that meet are left to its state and `collision_unverified` |
 | `import_unread` | warning | a bought part's STEP file is not read yet, so the part is a point: what it touches, where it collides and what it weighs are not checked; check or apply the program from its file |
 | `checks_unverified` | warning | the checks did not finish within the program worker's time, memory or size limit; the edit is still applied, and no collision, relation, joint or load was checked |
 | `report_truncated` | error or warning | the whole report did not fit one reply of the program worker, so it lists only its first issues (errors first) and relations; an error when an error was left out |
@@ -704,7 +730,10 @@ Declared minimum distances are measured even when bounds are far apart.
 The headless commands and window use these answers for collisions, contacts,
 joints, expectations and relations. `program action=validate expected=<stamp>`
 checks all program parts without editing; its summary distinguishes incomplete
-checks from passes. Standalone `ketchup-program` has no OCCT and reports that limit.
+checks from passes. In a program with `workshop()`, `validation.workshop_tools`
+names the parts its tools were not checked against, and the summary is then
+`incomplete`; without `workshop()` it lists `workshop_tools` in `not_assessed`.
+Standalone `ketchup-program` has no OCCT and reports that limit.
 
 Checks report; they never stop the program from being evaluated or built.
 

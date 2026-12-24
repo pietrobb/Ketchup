@@ -2,7 +2,29 @@
 
 use crate::*;
 
+/// The yaw, pitch and name of the standard view `command` turns the camera to.
+pub(crate) fn standard_view(command: AppCommand) -> Option<(f32, f32, &'static str)> {
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+    Some(match command {
+        AppCommand::ViewIso => (-FRAC_PI_4, -3.0_f32.recip().sqrt().acos(), "view-iso"),
+        AppCommand::ViewTop => (0.0, 0.0, "view-top"),
+        AppCommand::ViewBottom => (0.0, PI, "view-bottom"),
+        AppCommand::ViewFront => (0.0, -FRAC_PI_2, "view-front"),
+        AppCommand::ViewBack => (PI, -FRAC_PI_2, "view-back"),
+        AppCommand::ViewRight => (-FRAC_PI_2, -FRAC_PI_2, "view-right"),
+        AppCommand::ViewLeft => (FRAC_PI_2, -FRAC_PI_2, "view-left"),
+        _ => return None,
+    })
+}
+
 impl KetchupApp {
+    /// Turn the camera to the standard view of `command`; nothing for any other command.
+    pub(crate) fn look_standard(&mut self, command: AppCommand) {
+        if let Some((yaw, pitch, view_key)) = standard_view(command) {
+            self.look_from(yaw, pitch, view_key);
+        }
+    }
+
     #[must_use]
     pub const fn parameter_last_recomputed_nodes(&self) -> &BTreeSet<NodeId> {
         &self.parameter.last_recomputed_nodes
@@ -511,27 +533,13 @@ impl KetchupApp {
             }
             AppCommand::PreviousView => self.previous_view(),
             AppCommand::HomeView => self.home_view(),
-            AppCommand::ViewIso => self.look_isometric(),
-            AppCommand::ViewTop => self.look_from(0.0, 0.0, "view-top"),
-            AppCommand::ViewBottom => self.look_from(0.0, std::f32::consts::PI, "view-bottom"),
-            AppCommand::ViewFront => {
-                self.look_from(0.0, -std::f32::consts::FRAC_PI_2, "view-front");
-            }
-            AppCommand::ViewBack => self.look_from(
-                std::f32::consts::PI,
-                -std::f32::consts::FRAC_PI_2,
-                "view-back",
-            ),
-            AppCommand::ViewRight => self.look_from(
-                -std::f32::consts::FRAC_PI_2,
-                -std::f32::consts::FRAC_PI_2,
-                "view-right",
-            ),
-            AppCommand::ViewLeft => self.look_from(
-                std::f32::consts::FRAC_PI_2,
-                -std::f32::consts::FRAC_PI_2,
-                "view-left",
-            ),
+            AppCommand::ViewIso
+            | AppCommand::ViewTop
+            | AppCommand::ViewBottom
+            | AppCommand::ViewFront
+            | AppCommand::ViewBack
+            | AppCommand::ViewRight
+            | AppCommand::ViewLeft => self.look_standard(id),
             AppCommand::View(flag) => self.toggle_view(flag),
             AppCommand::ViewShaded => self.restore_shaded(),
             AppCommand::ViewProjection => self.toggle_projection_mode(),

@@ -14,7 +14,7 @@ pub(crate) mod btlx_settings;
 mod cad_program;
 mod cam_export;
 pub(crate) mod clipboard;
-mod commands;
+pub(crate) mod commands;
 pub(crate) mod connect_ai;
 pub(crate) mod dimension_style;
 pub(crate) mod dimensions_ui;

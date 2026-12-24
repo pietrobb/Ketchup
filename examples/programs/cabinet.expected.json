@@ -231,6 +231,12 @@
         ]
       }
     ],
+    "tools_unverified": [
+      "carcass/left",
+      "carcass/right",
+      "carcass/bottom",
+      "carcass/top"
+    ],
     "total_parts": 7
   },
   "errors": 0,

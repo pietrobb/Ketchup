@@ -66,6 +66,9 @@ fn send_request_version_mode(
             max_side_px: MIN_IMAGE_SIDE_PX,
             framing: ketchup_app::live_bridge::ImageFraming::Viewport,
             detail_target: None,
+            view: None,
+            look_from: None,
+            style: None,
         }),
     })
     .unwrap();
@@ -188,7 +191,7 @@ fn capture(h: &mut Harness<'_, KetchupApp>) -> serde_json::Value {
     );
     value
 }
-fn decode64(s: &str) -> Vec<u8> {
+pub(crate) fn decode64(s: &str) -> Vec<u8> {
     let table = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut bytes = Vec::new();
     let (mut bits, mut count) = (0u32, 0);

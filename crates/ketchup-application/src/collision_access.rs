@@ -34,8 +34,7 @@ fn envelope(
     scratch
         .apply_batch(&batch)
         .map_err(|error| json!({"reason": "invalid_tool_envelope", "cause": error.to_string()}))?;
-    let (mut bodies, unavailable) =
-        motion_program::bodies(&scratch.current(), &BTreeSet::new(), cancelled);
+    let (mut bodies, unavailable) = motion_program::bodies(&scratch.current(), cancelled);
     if !unavailable.is_empty() || bodies.len() != 1 {
         return Err(
             json!({"reason": "unavailable_tool_solid", "details": unavailable, "body_count": bodies.len()}),
@@ -89,6 +88,7 @@ fn check_access(
             from,
             to: access.end,
             tolerance_mm: snapshot.tolerance().linear_mm(),
+            clearance_mm: 0.0,
             allow_contact: false,
         };
         let mut result = exact_motion_pair_with_worker(
@@ -98,7 +98,7 @@ fn check_access(
             timeout.saturating_sub(started.elapsed()),
             Arc::clone(&cancelled),
         );
-        result["obstacle"] = motion_program::body_identity(snapshot, obstacle);
+        result["obstacle"] = motion_program::body_identity(obstacle);
         result["moving"] = json!({"auxiliary_envelope": access.envelope});
         pairs.push(result);
     }
@@ -138,7 +138,7 @@ pub fn verify_rule_program_tool_access(
         report["not_evaluated"] = json!([{"reason": "missing_or_excessive_tool_access_declarations", "limit": MAX_PROGRAM_DECLARATIONS}]);
         return report;
     }
-    let (obstacles, unavailable) = motion_program::bodies(snapshot, &BTreeSet::new(), &cancelled);
+    let (obstacles, unavailable) = motion_program::bodies(snapshot, &cancelled);
     let mut checks = Vec::new();
     for access in &model.tool_access {
         if started.elapsed() >= timeout || cancelled.load(Ordering::Acquire) {

@@ -114,6 +114,11 @@ pub const SURFACE_BLEND_CURVATURE_SHARE: f64 = 0.05;
 /// PRG-8).
 pub const CONTACT_FIT_MM: f64 = 0.01;
 
+/// Two parts nearer than this, in mm, but not touching ([`CONTACT_FIT_MM`]) are more
+/// likely a slip of a sum than a clearance: those of moving fronts and slides start
+/// at a millimetre. The program checks name such a gap unless the program states it.
+pub const NEAR_GAP_MM: f64 = 1.0;
+
 /// The widest gap, in mm, across which a declared joint still joins its parts: a
 /// support pin's reach (12 mm) with room for a shim. A joint's `max_gap` had no bound,
 /// so a screw with `max_gap=1000` held a part a metre away (R1202ac §4); parts

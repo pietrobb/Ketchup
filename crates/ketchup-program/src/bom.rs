@@ -86,6 +86,10 @@ pub struct Bom {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bar_schedule: Vec<BarRow>,
     pub machining: Vec<PartMachining>,
+    /// The made parts whose machining was not all checked against the tools of
+    /// `workshop()`, as one with a boolean: not verified, not wrong.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools_unverified: Vec<String>,
     pub total_parts: usize,
     /// The cut list's parts on the stock declared for their material (`stock()`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -298,6 +302,7 @@ pub fn bom(model: &ProgramModel) -> Bom {
         hardware: hardware.into_values().collect(),
         bar_schedule,
         machining,
+        tools_unverified: crate::workshop::unverified_parts(model),
         total_parts: model
             .parts
             .iter()

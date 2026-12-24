@@ -142,7 +142,8 @@ pub fn exact_check_past_deadline(
     .0
 }
 
-/// Automatic exact checks for non-box contacts and declared distances.
+/// Automatic exact checks for non-box contacts, declared distances and stated
+/// motion conditions.
 pub fn verify_rule_program_exact(
     snapshot: &Snapshot,
     model: &ProgramModel,
@@ -260,7 +261,7 @@ fn verify_candidates(
     candidates: BTreeSet<String>,
     baseline: Option<&ExactBaseline>,
 ) -> (Option<Value>, Option<ExactBaseline>) {
-    if candidates.is_empty() {
+    if candidates.is_empty() && model.motion_conditions.is_empty() {
         return (None, None);
     }
     let cancel = CancelToken::from(Arc::clone(&cancelled));
@@ -310,7 +311,7 @@ fn verify_candidates(
                 .and_then(|pair| pair.gap_mm())
                 .is_some()
     };
-    let distances: Vec<_> = ketchup_program::exact::measured_pairs(model)
+    let distances: Vec<_> = ketchup_program::exact::distance_pairs(model)
         .into_iter()
         .filter(|pair| !distance_kept(pair))
         .collect();
@@ -359,10 +360,10 @@ fn verify_candidates(
         scoped_exact_pairs_with_worker(
             snapshot,
             container,
-            worker_path,
+            worker_path.clone(),
             deadline.remaining(),
             &scope,
-            cancelled,
+            Arc::clone(&cancelled),
         )
     };
     let mut shapes = reused;
@@ -376,6 +377,16 @@ fn verify_candidates(
         apply_exact_pairs(report, model, shapes, &answer, deadline, &cancel);
     summary["measured_part_count"] = json!(checked.len());
     summary["kept_part_count"] = json!(kept.len());
+    if let Some(motions) = crate::collision::settle_motion_conditions(
+        snapshot,
+        model,
+        report,
+        worker_path,
+        deadline,
+        cancelled,
+    ) {
+        summary["motions"] = motions;
+    }
     let baseline = shapes.map(|shapes| ExactBaseline {
         document: revision(snapshot),
         parts: visible

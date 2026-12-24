@@ -119,6 +119,7 @@ fn validate(
         options.undo_steps,
         exact,
     );
+    program_changes::preview_relations(&mut result, &report);
     if options.assembly {
         let check = ketchup_application::verify_rule_program_assembly(
             &snapshot,

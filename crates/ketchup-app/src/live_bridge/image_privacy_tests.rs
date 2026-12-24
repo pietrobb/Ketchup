@@ -38,6 +38,9 @@ fn queue_with_options(
         max_side_px,
         framing,
         detail_target,
+        view: None,
+        look_from: None,
+        style: None,
     };
     bridge.request_image(
         app,
@@ -154,10 +157,8 @@ fn isolated_pixels_exclude_late_transformed_and_same_layer_sentinels() {
             .pending
             .as_ref()
             .unwrap()
-            .capture
-            .as_ref()
-            .unwrap()
-            .0
+            .capture[0]
+            .painted
             .pass;
         let rendered = h
             .render()
@@ -279,7 +280,13 @@ fn native_harness_with_size(ppp: f32, size: egui::Vec2) -> Harness<'static, Ketc
 fn readback_pixels(h: &Harness<'_, KetchupApp>, what: &str) -> target::Pixels {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        if let Some(pixels) = capture(h).1.take().expect("GPU readback") {
+        if let Some(pixels) = capture(h)
+            .readback
+            .as_ref()
+            .unwrap()
+            .take()
+            .expect("GPU readback")
+        {
             return pixels;
         }
         assert!(Instant::now() < deadline, "no {what}");
@@ -291,7 +298,7 @@ fn native_harness(ppp: f32) -> Harness<'static, KetchupApp> {
     native_harness_with_size(ppp, egui::vec2(1200.0, 800.0))
 }
 
-fn capture<'a>(h: &'a Harness<'_, KetchupApp>) -> &'a (Painted, target::Readback, bool) {
+fn capture<'a>(h: &'a Harness<'_, KetchupApp>) -> &'a Shot {
     h.state()
         .live
         .bridge
@@ -302,7 +309,7 @@ fn capture<'a>(h: &'a Harness<'_, KetchupApp>) -> &'a (Painted, target::Readback
         .as_ref()
         .unwrap()
         .capture
-        .as_ref()
+        .first()
         .expect("capture must be scheduled")
 }
 
@@ -320,20 +327,25 @@ fn native_pixel_proof(ppp: f32) -> Value {
     // below must deliver the matching thumbnail through finish_image.
     let oracle_rx = queue(&mut h, 1);
     h.step();
-    assert_eq!(capture(&h).0.callbacks, 1);
+    assert_eq!(capture(&h).painted.callbacks, 1);
     let outer = h
         .render()
         .expect("execute actual ScenePaintCallback and map_async");
     let pixels = (0..250)
         .find_map(|_| {
-            let result = capture(&h).1.take().expect("GPU readback must succeed");
+            let result = capture(&h)
+                .readback
+                .as_ref()
+                .unwrap()
+                .take()
+                .expect("GPU readback must succeed");
             if result.is_none() {
                 std::thread::sleep(Duration::from_millis(10));
             }
             result
         })
         .expect("real private GPU pixels must arrive");
-    let painted = &capture(&h).0;
+    let painted = &capture(&h).painted;
     assert_eq!(pixels.pass, painted.pass);
     assert_eq!(
         pixels.nonce,
@@ -417,7 +429,7 @@ fn native_pixel_proof(ppp: f32) -> Value {
 
     let rx = queue(&mut h, 2);
     h.step();
-    let pass = capture(&h).0.pass;
+    let pass = capture(&h).painted.pass;
     h.render()
         .expect("render normal response using native scene callback");
     let reply = response(&mut h, &rx);
@@ -543,10 +555,10 @@ fn z6_native_scene_callback_preserves_explicit_srgb_colors() {
     assert_eq!(colors, vec![Some([40, 128, 220]), Some([200, 90, 50])]);
     let rx = queue(&mut h, 51);
     h.step();
-    assert_eq!(capture(&h).0.callbacks, 1);
+    assert_eq!(capture(&h).painted.callbacks, 1);
     render_private_capture(&mut h, "explicit part colors");
     let pixels = readback_pixels(&h, "private color pixels");
-    let rect = capture(&h).0.rect;
+    let rect = capture(&h).painted.rect;
     for (point, rgb) in [
         (crate::Vec3::new(40., 40., 20.), [40u8, 128, 220]),
         (crate::Vec3::new(160., 40., 20.), [200u8, 90, 50]),
@@ -601,10 +613,10 @@ fn the_native_scene_paints_draft_analysis_colors() {
     assert!(h.state().render.plan.as_ref().unwrap().face_colored());
     let rx = queue(&mut h, 52);
     h.step();
-    assert_eq!(capture(&h).0.callbacks, 1);
+    assert_eq!(capture(&h).painted.callbacks, 1);
     render_private_capture(&mut h, "draft analysis colors");
     let pixels = readback_pixels(&h, "private draft pixels");
-    let rect = capture(&h).0.rect;
+    let rect = capture(&h).painted.rect;
     let screen = h
         .state()
         .project_to_screen(crate::Vec3::new(40., 40., 20.), rect);
@@ -667,7 +679,7 @@ fn selection_framing_crops_real_cad_pixels_without_mutating_view_or_selection() 
         );
     }
     h.step();
-    assert!(capture(&h).0.crop.width() < capture(&h).0.rect.width());
+    assert!(capture(&h).painted.crop.width() < capture(&h).painted.rect.width());
     h.render()
         .expect("render selection-framed private CAD viewport");
     let framed = response(&mut h, &selection_rx).result.unwrap();
@@ -860,7 +872,7 @@ fn host_topology_detail_framing_crops_real_pixels_without_gui_selection() {
         MAX_IMAGE_SIDE_PX,
     );
     h.step();
-    assert!(capture(&h).0.crop.width() < capture(&h).0.rect.width());
+    assert!(capture(&h).painted.crop.width() < capture(&h).painted.rect.width());
     render_private_capture(&mut h, "host-resolved edge detail");
     let framed = response(&mut h, &rx).result.unwrap();
 
@@ -980,11 +992,11 @@ fn pending_native_capture_rejects_exact_registry_replacement_without_document_mu
             .headless_install_exact_package(package("image-fixture-a"))
     );
     h.step();
-    let before = VisualState::read(h.state()).unwrap();
+    let before = VisualState::read(h.state());
     let rx = queue(&mut h, 1);
     h.step();
-    assert_eq!(capture(&h).0.callbacks, 1);
-    assert_eq!(capture(&h).0.state.exact, before.exact);
+    assert_eq!(capture(&h).painted.callbacks, 1);
+    assert_eq!(capture(&h).painted.state.exact, before.exact);
     h.render()
         .expect("submit native GPU capture before registry replacement");
     assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
@@ -994,7 +1006,7 @@ fn pending_native_capture_rejects_exact_registry_replacement_without_document_mu
         h.state_mut()
             .headless_install_exact_package(package("image-fixture-b"))
     );
-    let after = VisualState::read(h.state()).unwrap();
+    let after = VisualState::read(h.state());
     assert_eq!(before.stamp, after.stamp);
     assert_eq!(before.camera, after.camera);
     assert_eq!(before.exact_complete, after.exact_complete);
@@ -1073,10 +1085,14 @@ fn the_image_paints_an_underlay_fill_under_its_line_beside_the_model() {
     }
     let rx = queue(&mut h, 61);
     h.step();
-    assert_eq!(capture(&h).0.callbacks, 2, "the underlay and the scene");
+    assert_eq!(
+        capture(&h).painted.callbacks,
+        2,
+        "the underlay and the scene"
+    );
     render_private_capture(&mut h, "an underlay beside the model");
     let pixels = readback_pixels(&h, "private underlay pixels");
-    let rect = capture(&h).0.rect;
+    let rect = capture(&h).painted.rect;
     let at = |x: f64, y: f64, z: f64| {
         let screen = h.state().project_to_screen(crate::Vec3::new(x, y, z), rect);
         assert!(rect.shrink(4.).contains(screen), "{x},{y} outside the view");

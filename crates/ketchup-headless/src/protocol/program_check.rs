@@ -40,7 +40,7 @@ impl Server {
         deadline: CheckDeadline,
         unread: &[Value],
     ) -> Option<Value> {
-        if ketchup_program::exact_candidates(&evaluated.model).is_empty() {
+        if !ketchup_program::needs_exact_check(&evaluated.model) {
             return (!unread.is_empty()).then(|| json!({"state": "incomplete"}));
         }
         let mut read_only;

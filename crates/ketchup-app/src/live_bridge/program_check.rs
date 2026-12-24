@@ -7,6 +7,7 @@ pub(super) mod step_files;
 #[cfg(test)]
 #[path = "program_plan_tests.rs"]
 mod tests;
+use super::program_changes::{self, BASELINE_WAIT, Baseline, beside_report};
 use super::*;
 use crate::delivery::Deliver;
 use crate::program_edit::ProgramEdit;
@@ -14,7 +15,7 @@ use ketchup_application::program_imports::ImportFiles;
 use ketchup_application::program_isolation::{CheckDeadline, complete_pending_checks};
 use ketchup_application::{ExactBaseline, RuleProgramApplyError, RuleProgramPlan};
 use ketchup_model::document::RuleProgramSource;
-use ketchup_program::{ProgramModel, Report, exact_candidates};
+use ketchup_program::{ProgramModel, Report, needs_exact_check};
 use step_files::StepFiles;
 
 /// Plans the program and lists its report, both off the UI thread when queued.
@@ -45,7 +46,7 @@ fn plan_with_report(
         cancel,
     )?;
     refuse_given_overrides(&plan.evaluated.model, given)?;
-    let report = if exact_follows && !exact_candidates(&plan.evaluated.model).is_empty() {
+    let report = if exact_follows && needs_exact_check(&plan.evaluated.model) {
         plan.report_before_exact(deadline, cancel)
     } else {
         plan.report(deadline, cancel)
@@ -137,6 +138,7 @@ pub(super) struct AppliedProgram {
     stamp: Stamp,
     undo_steps: usize,
     source_diff: Value,
+    baseline: Option<Baseline>,
 }
 
 impl AppliedProgram {
@@ -151,11 +153,12 @@ impl AppliedProgram {
             exact,
         );
         result["source_diff"] = self.source_diff.clone();
+        program_changes::attach(&mut result, self.baseline.as_ref(), &self.report);
         result
     }
 
     fn needs_exact_check(&self) -> bool {
-        !exact_candidates(&self.model).is_empty()
+        needs_exact_check(&self.model)
     }
 }
 
@@ -252,8 +255,9 @@ pub(super) struct ProgramPlanJob {
     receiver: mpsc::Receiver<Result<PlannedProgram, RuleProgramApplyError>>,
 }
 
-/// A program's plan, its report, and the bytes of the STEP files it read.
-type PlannedProgram = (RuleProgramPlan, Report, Vec<Vec<u8>>);
+/// A program's plan, its report, the bytes of the STEP files it read, and the
+/// report of the state before it when none was at hand.
+type PlannedProgram = (RuleProgramPlan, Report, Vec<Vec<u8>>, Option<Report>);
 
 pub(super) struct ExactCheckJob {
     id: u64,
@@ -513,17 +517,21 @@ impl LiveBridge {
         let before = app.live_bridge_stamp();
         let mut files = self.step_files(app, folder, &source, Arc::new(AtomicBool::new(false)));
         // This path answers without an exact check.
-        let (plan, report) = plan_with_report(
-            &app.document,
-            &source,
-            &given,
-            program_request_deadline(),
-            false,
-            &ketchup_program::CancelToken::default(),
-            &mut files,
-        )
-        .map_err(program_failure)?;
-        let planned = (plan, report, files.into_sources());
+        let unreported = self.unreported(app, &before);
+        let ((plan, report), earlier) =
+            beside_report(unreported, program_request_deadline().remaining(), || {
+                plan_with_report(
+                    &app.document,
+                    &source,
+                    &given,
+                    program_request_deadline(),
+                    false,
+                    &ketchup_program::CancelToken::default(),
+                    &mut files,
+                )
+            })
+            .map_err(program_failure)?;
+        let planned = (plan, report, files.into_sources(), earlier);
         self.publish_program(app, source, replace, planned, &before, cancelled)
     }
 
@@ -551,7 +559,7 @@ impl LiveBridge {
         app: &mut KetchupApp,
         source: RuleProgramSource,
         replace: bool,
-        (plan, report, step_sources): (RuleProgramPlan, Report, Vec<Vec<u8>>),
+        (plan, report, step_sources, earlier): PlannedProgram,
         before_stamp: &Stamp,
         cancelled: &AtomicBool,
     ) -> Result<AppliedProgram, &'static str> {
@@ -589,6 +597,15 @@ impl LiveBridge {
             self.query.invalidate();
         }
         self.observed = Some(stamp.clone());
+        // A program that made a new document changed nothing of the old one's.
+        let baseline = (stamp.document_id == before_stamp.document_id)
+            .then(|| {
+                self.baseline(before_stamp)
+                    .or_else(|| Baseline::of(before_stamp, earlier.as_ref()?))
+            })
+            .flatten()
+            .map(|baseline| baseline.followed_by(&model));
+        self.program_baseline = baseline.clone().map(|baseline| (stamp.clone(), baseline));
         self.program_report = Some((stamp.clone(), report.clone(), "apply_report", None));
         Ok(AppliedProgram {
             edit,
@@ -599,6 +616,7 @@ impl LiveBridge {
             stamp,
             undo_steps: app.undo_step_count(),
             source_diff,
+            baseline,
         })
     }
 
@@ -639,6 +657,7 @@ impl LiveBridge {
         let mut files = self.step_files(app, folder, &source, Arc::clone(&cancelled));
         let document = app.document.fork_for_planning();
         let before = app.live_bridge_stamp();
+        let unreported = self.unreported(app, &before);
         let worker_source = source.clone();
         let cancel = ketchup_program::CancelToken::from(Arc::clone(&cancelled));
         let (sender, receiver) = mpsc::sync_channel(1);
@@ -646,16 +665,18 @@ impl LiveBridge {
         let spawn = std::thread::Builder::new()
             .name("ketchup-live-program-plan".into())
             .spawn(move || {
-                let result = plan_with_report(
-                    &document,
-                    &worker_source,
-                    &given,
-                    deadline,
-                    true,
-                    &cancel,
-                    &mut files,
-                )
-                .map(|(plan, report)| (plan, report, files.into_sources()));
+                let result = beside_report(unreported, BASELINE_WAIT, || {
+                    plan_with_report(
+                        &document,
+                        &worker_source,
+                        &given,
+                        deadline,
+                        true,
+                        &cancel,
+                        &mut files,
+                    )
+                })
+                .map(|((plan, report), earlier)| (plan, report, files.into_sources(), earlier));
                 sender.deliver(result);
                 repaint.request_repaint();
             });
