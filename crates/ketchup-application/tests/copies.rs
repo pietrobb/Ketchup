@@ -572,8 +572,7 @@ fn a_part_of_a_group_scaled_flat_is_refused_with_the_group() {
     );
     let picked = source(&document, of_part(OccurrenceId(4)));
     let refusal = plan_copies(&document.current(), &picked, &[shift(1.0, 0.0, 0.0)], None)
-        .err()
-        .expect("nothing can be placed in a flat group");
+        .expect_err("nothing can be placed in a flat group");
     assert!(refusal.reason_text().contains("\"Marks\""), "{refusal}");
 }
 
@@ -592,7 +591,7 @@ fn joints_between_copied_parts_are_counted_and_stay_with_the_original() {
                 AssemblyJointId(1),
                 OccurrenceId(2),
                 OccurrenceId(3),
-                hinge.clone(),
+                hinge,
             )),
             CanonicalCommand::CreateAssemblyJoint(AssemblyJoint::new(
                 AssemblyJointId(2),
