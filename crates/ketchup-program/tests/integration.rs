@@ -55,6 +55,7 @@ mod sweep_loft;
 mod takeoff_house;
 mod thermal;
 mod unverified_report;
+mod workshop;
 
 #[path = "../../ketchup-model/tests/support/integration_support.rs"]
 mod integration_support;

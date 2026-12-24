@@ -1731,6 +1731,7 @@ mod imported;
 mod joints;
 mod machining;
 mod params;
+mod workshop;
 pub use params::{WHOLE_ONLY, is_whole_override, number_text, range_text};
 mod support;
 
@@ -2621,6 +2622,24 @@ pub(crate) fn dialect() -> Dialect {
     }
 }
 
+/// The builtins the language guide must name.
+fn documented_builtins(builder: &mut GlobalsBuilder) {
+    builtins(builder);
+    params::builtins(builder);
+    machining::builtins(builder);
+    workshop::builtins(builder);
+    assemblies::builtins(builder);
+    conditions::builtins(builder);
+    bracing::builtins(builder);
+    pricing::builtins(builder);
+    continuity::builtins(builder);
+    joints::builtins(builder);
+    support::builtins(builder);
+    annotations::builtins(builder);
+    path_builtins(builder);
+    boolean_builtins(builder);
+}
+
 fn globals() -> Globals {
     GlobalsBuilder::extended_by(&[
         LibraryExtension::StructType,
@@ -2630,21 +2649,9 @@ fn globals() -> Globals {
         LibraryExtension::Filter,
         LibraryExtension::Partial,
     ])
-    .with(builtins)
-    .with(params::builtins)
+    .with(documented_builtins)
     .with(planar_builtins)
-    .with(machining::builtins)
-    .with(assemblies::builtins)
-    .with(conditions::builtins)
-    .with(bracing::builtins)
-    .with(pricing::builtins)
-    .with(continuity::builtins)
-    .with(joints::builtins)
-    .with(support::builtins)
-    .with(annotations::builtins)
     .with(imported::builtins)
-    .with(path_builtins)
-    .with(boolean_builtins)
     .with_namespace("math", math_functions)
     .build()
 }
@@ -3099,19 +3106,7 @@ mod tests {
 
     fn builtin_names() -> Vec<String> {
         GlobalsBuilder::new()
-            .with(builtins)
-            .with(params::builtins)
-            .with(machining::builtins)
-            .with(assemblies::builtins)
-            .with(conditions::builtins)
-            .with(bracing::builtins)
-            .with(pricing::builtins)
-            .with(continuity::builtins)
-            .with(joints::builtins)
-            .with(support::builtins)
-            .with(annotations::builtins)
-            .with(path_builtins)
-            .with(boolean_builtins)
+            .with(documented_builtins)
             .build()
             .names()
             .map(|name| name.as_str().to_owned())

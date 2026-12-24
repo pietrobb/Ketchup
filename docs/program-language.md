@@ -159,6 +159,7 @@ point and outward normal in the part's frame and in the world. An edge gives
 | `text(name, value, at=, height_mm=2.5, tags=)`, `dim(name, a, b, offset_mm=0, height_mm=2.5, tags=)`, `leader(name, value, point=, at=, height_mm=2.5, tags=)`, `polyline(name, points, closed=False, tags=)` | drawing annotations, no parts (never in the cut list, collisions, mass or takeoff): a text at a point, a dimension whose value Kečup measures between two points, an arrow from a point to a text, drawn lines; text height in mm on paper, the dimension offset in model mm; the library's `chain_dim(name, points, offset_mm=)` dimensions neighbouring points |
 | `timber_strength(material, strength_class=, service_class=, glulam=, fm_k=, fv_k=, fc0_k=, fc90_k=, e0_mean=, e0_05=, source=, rho_k=, product=)` | the EC5 characteristic values in N/mm² of one material, behind the library's `timber_design`; `product` (solid, glulam, lvl, plywood, osb2, osb3, osb4, particleboard_p5/p6/p7) picks its kmod, kdef and gamma_M; without it (and not `glulam`) the material's members are not verified |
 | `stock(material, lengths=None, sheets=None, kerf=0, trim=0, along=None)` | the stock lengths (bars) or sheets the made parts of a material are cut from, behind the library's `bar_stock` and `sheet_stock` and report section `cutting`. `along` declares which part attribute names the local axis (`"x"`, `"y"`) that runs along a sheet's length, e.g. the library's `"grain"`; for parts of that material only that attribute keeps the blank square to the axis, so name a direction attribute, never one such as `grid` |
+| `workshop(drills=None, cutters=None, depth_ratio=None, corner_radius=None, min_wall=None, materials=None)` | the tools the made parts are checked against, as `(diameter, reach)` or bare diameters with `depth_ratio`; `corner_radius` is the radius accepted in sharp inner corners, `min_wall` the least material beside and under machining, `materials` the materials these tools make. Without it no tool warning is given and report section `machining` says `tools.state = "not_verified"` |
 | `price(item, value, per, currency=None, source=None)` | the unit price of a material (per `m3`, `m2`, `m`, `piece`), a bought item (`piece`), a bar grade (`kg`, `m`, `piece`) or a machining operation (`operation`), behind the library's `price_list` and report section `quote` |
 
 A box's faces are `x-`, `x+`, `y-`, `y+`, `z-` and `z+` in the part's own
@@ -695,6 +696,11 @@ outside it.
 | `hole_breaks_through` | error | a blind hole is as deep as the part is thick; `through=True` explicitly declares intentional penetration |
 | `through_hole_too_shallow` | error | the requested through depth does not span the part; numeric geometry is retained, never silently deepened |
 | `hole_wall_too_thin` | warning | a blind hole leaves less than 3 mm of the part behind it |
+| `drill_missing` | warning | `workshop()` has no drill of the hole's diameter and no cutter narrow enough to mill it |
+| `tool_too_short` | warning | the declared tools that fit a hole, pocket or cut do not reach its depth; the message gives both |
+| `cutter_too_wide` | warning | a pocket, groove or enclosed cut is narrower than every declared cutter |
+| `inner_corner_too_tight` | warning | the narrowest cutter that reaches the floor leaves a larger radius than an inner corner has; `workshop(corner_radius=…)` accepts it |
+| `wall_too_thin` | warning | machining leaves less than `workshop(min_wall=…)` beside or under it, or between two holes from one side |
 | `joint_without_contact` | error | a joint connects parts that are further apart than its `max_gap` |
 | `param_out_of_range` | error | a parameter's default is outside its `min`/`max` (an override outside them stops the program at `param()`) |
 | `program_condition_failed` | error | `check(condition, message, parts=[...], hint=...)` found a library design problem; evaluation continues and the condition is returned |

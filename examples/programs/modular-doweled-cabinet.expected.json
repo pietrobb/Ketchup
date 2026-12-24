@@ -149,6 +149,9 @@
     "machining": {
       "count": 88
     },
+    "tools_unverified": {
+      "count": 88
+    },
     "total_parts": 88
   },
   "errors": 0,

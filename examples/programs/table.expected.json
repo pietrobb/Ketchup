@@ -279,6 +279,13 @@
         ]
       }
     ],
+    "tools_unverified": [
+      "table/top",
+      "table/leg-front-left",
+      "table/leg-front-right",
+      "table/leg-back-left",
+      "table/leg-back-right"
+    ],
     "total_parts": 5
   },
   "errors": 0,

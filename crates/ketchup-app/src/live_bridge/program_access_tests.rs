@@ -941,6 +941,45 @@ fn the_cutting_section_lists_every_piece_on_its_bar_and_what_fits_no_stock() {
     assert_eq!(rows[2]["unplaced"]["part"], "c");
 }
 
+/// The machining section says whether the parts' tools were checked; without
+/// workshop() they were not, which is no issue.
+#[test]
+fn the_machining_section_says_whether_the_tools_were_checked() {
+    let part = "p = box('plate', (200, 100, 18))\n\
+        hole(p, 'z+', at = (50, 50), diameter = 7, depth = 10, id = 'bore')\n";
+    for (tools, state) in [
+        ("", "not_verified"),
+        ("workshop(drills = [(8, 60)])\n", "checked"),
+    ] {
+        let (mut app, mut bridge) = setup();
+        bridge
+            .execute(&mut app, apply_source(&format!("{tools}{part}")), false)
+            .unwrap();
+        let expected = app.live_bridge_stamp();
+        let page = bridge
+            .execute(
+                &mut app,
+                Request::ProgramReport {
+                    expected,
+                    section: ReportSection::Machining,
+                    offset: 0,
+                    limit: 50,
+                },
+                false,
+            )
+            .unwrap();
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["tools"]["state"], state, "{page}");
+        let open = state == "not_verified";
+        assert_eq!(page["tools"]["parts"][0] == "plate", open, "{page}");
+        let issues = all_rows(&mut app, &mut bridge, ReportSection::Issues);
+        let missing: Vec<_> = (issues.iter())
+            .filter(|issue| issue["kind"] == "drill_missing")
+            .collect();
+        assert_eq!(missing.is_empty(), open, "{issues:?}");
+    }
+}
+
 /// The report's quote section pages the priced lines, the total, then what
 /// has no price: 3 m of 120 x 60 is 0.0216 m3, at 480 a m3 10.37.
 #[test]

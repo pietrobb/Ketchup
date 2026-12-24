@@ -108,10 +108,11 @@
   },
   "errors": 0,
   "issues": {
-    "count": 805,
+    "count": 807,
     "kinds": {
       "collision_unverified": 795,
-      "group_contact_unverified": 10
+      "group_contact_unverified": 10,
+      "near_gap_unverified": 2
     }
   },
   "joints": {
@@ -489,5 +490,5 @@
     }
   },
   "unused_overrides": [],
-  "warnings": 805
+  "warnings": 807
 }

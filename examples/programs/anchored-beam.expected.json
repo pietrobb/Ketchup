@@ -305,6 +305,12 @@
         ]
       }
     ],
+    "tools_unverified": [
+      "base plate",
+      "beam",
+      "fin plate -1",
+      "fin plate 1"
+    ],
     "total_parts": 31
   },
   "errors": 0,

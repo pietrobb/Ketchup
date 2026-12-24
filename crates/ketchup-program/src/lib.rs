@@ -56,6 +56,7 @@ pub mod takeoff;
 pub mod thermal;
 pub mod validate;
 mod wire_names;
+pub mod workshop;
 
 pub use bom::{Bom, bom};
 pub use changes::ReportChanges;

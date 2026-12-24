@@ -3773,6 +3773,26 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
     attribute along the sheet's length."""
     stock(material, sheets = sheets, kerf = kerf, trim = trim, along = "grain" if grain else None)
 
+#@topic workshop: The workshop's tools and what they can make
+#
+#   workshop(drills=None, cutters=None, depth_ratio=None, corner_radius=None, min_wall=None,
+#            materials=None)  (builtin)
+#     drills and cutters: [(diameter, reach), ...] in mm, or bare diameters that reach
+#     depth_ratio times themselves. Kečup knows no tools: without workshop() nothing is
+#     reported and report section "machining" says tools.state = "not_verified".
+#     materials: the materials these tools make; one workshop() without it makes the rest.
+#   Warnings, each with the part, the place, the measured value, the limit and what to do:
+#     drill_missing: no drill has the hole's diameter and no cutter is narrow enough.
+#     tool_too_short: the tools that fit do not reach the depth.
+#     cutter_too_wide: a pocket, groove or cut is narrower than every cutter.
+#     inner_corner_too_tight: the narrowest cutter that reaches the floor leaves a larger
+#       radius than the inner corner has; corner_radius= accepts one up to that size.
+#     wall_too_thin: less than min_wall is left beside or under machining (only with min_wall).
+#   Not checked: the part's own outline, subtracted bodies and the radius of free curves.
+#   Example:
+#     workshop(drills = [(5, 60), (8, 80), (35, 15)], cutters = [(8, 25), (12, 45)],
+#              corner_radius = 4, min_wall = 3)
+
 #@topic quote: Prices and the quote
 #
 #   price(item, value, per, currency=None, source=None)  (builtin)

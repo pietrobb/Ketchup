@@ -769,14 +769,19 @@ fn report_page(
     limit: usize,
     basis: &str,
 ) -> Result<Value, &'static str> {
-    page(
-        section,
-        &report_rows(report, section),
-        offset,
-        limit,
-        json!({"basis": basis, "total_parts": report.bom.total_parts,
-            "hint": "program_evaluation is not a new native geometry check; unverified is not wrong or passed."}),
-    )
+    let mut extra = json!({"basis": basis, "total_parts": report.bom.total_parts,
+        "hint": "program_evaluation is not a new native geometry check; unverified is not wrong or passed."});
+    if let ReportSection::Machining = section {
+        let open = &report.bom.tools_unverified;
+        extra["tools"] = if open.is_empty() {
+            json!({"state": "checked"})
+        } else {
+            json!({"state": "not_verified", "part_count": open.len(),
+                "parts": open.iter().take(8).collect::<Vec<_>>(),
+                "missing": "Declare the tools these parts are made with: workshop(drills=[(diameter, reach)], cutters=[(diameter, reach)]). A shelled, pushed or boolean part stays unverified."})
+        };
+    }
+    page(section, &report_rows(report, section), offset, limit, extra)
 }
 
 fn page(

@@ -2317,6 +2317,9 @@ pub struct ProgramModel {
     /// Stock the made parts of a material are cut from (`stock()`), by material name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stock: BTreeMap<String, crate::cutting::Stock>,
+    /// The tools that make the parts (`workshop()`), per material or for all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workshops: Vec<crate::workshop::Workshop>,
     /// Unit prices (`price()`) of materials, bought items, bar grades and
     /// machining operations, by their name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

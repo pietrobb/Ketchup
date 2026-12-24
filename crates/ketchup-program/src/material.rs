@@ -96,7 +96,7 @@ impl Part {
     /// so a part with thousands of holes is not walked through them for
     /// every point (review PRG-7). Without `voids`, cuts and pockets are
     /// left out too.
-    fn material_test(&self, voids: bool) -> Option<impl Fn([f64; 3]) -> bool + '_> {
+    pub(crate) fn material_test(&self, voids: bool) -> Option<impl Fn([f64; 3]) -> bool + '_> {
         let ProgramPartBody::Extrusion {
             segments,
             distance_mm,
@@ -175,7 +175,7 @@ impl Part {
 /// material there, not 0 mm in (review 2026-10-24 PG-23). A recess deeper
 /// than `recess`, or an opening, leaves the line 0 mm of material
 /// (review 2026-10-26 PG-43).
-fn leaves(
+pub(crate) fn leaves(
     material: &impl Fn([f64; 3]) -> bool,
     entry: [f64; 3],
     inward: [f64; 3],
