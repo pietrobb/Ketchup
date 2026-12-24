@@ -154,11 +154,20 @@ impl KetchupApp {
         let first = paths.first();
         let part = first.and_then(|path| live_bridge::program_pick::part_name(&snapshot, path));
         let occurrence = first.and_then(|path| snapshot.occurrence(path.root_occurrence()));
+        // One group or component goes by its name, whatever it holds.
+        let object = match (self.selection.single_group(), first) {
+            (Some(id), _) => Some(PickedObject::Group(id)),
+            (None, Some(path)) if paths.len() == 1 => Some(PickedObject::Occurrence(path.clone())),
+            _ => None,
+        };
         let name = if measures.parts > 1 {
-            self.catalog.format(
+            let parts = self.catalog.format(
                 "selection-measures-parts",
                 &BTreeMap::from([("count", measures.parts.to_string())]),
-            )
+            );
+            object.map_or(parts.clone(), |object| {
+                format!("{} · {parts}", self.object_name(&object))
+            })
         } else {
             part.clone()
                 .or_else(|| occurrence.map(|occurrence| occurrence.name().to_owned()))

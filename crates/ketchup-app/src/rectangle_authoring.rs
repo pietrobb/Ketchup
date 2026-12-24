@@ -3,6 +3,7 @@
 //! extrudes it the same way. Only inside an opened component, whose geometry
 //! has no placement of its own, an upright one is a sketch on a workplane.
 use super::*;
+use crate::transform_operation::resolved;
 use ketchup_geometry::sketch::{
     SketchConstraint, SketchConstraintId, SketchConstraintKind, SketchEntity, SketchEntityId,
     SketchPointKind, SketchPointRef, SketchSpec, WorkplaneSpec, WorkplaneSupport,
@@ -99,8 +100,8 @@ impl KetchupApp {
                 .checked_add(1)?,
         );
         let sketch = FeatureId(workplane.0.checked_add(1)?);
-        let resolved = snapshot.resolve_instance_path(instance_path).ok()?;
-        let inverse = resolved.world_transform.rigid_inverse()?;
+        let component = resolved(&snapshot, &instance_path.owner_occurrence())?;
+        let inverse = component.world_transform.rigid_inverse()?;
         let local_frame = WorkplaneFrame::from_axes(
             inverse.transform_point(frame.origin_mm),
             inverse.transform_vector(frame.x_axis),

@@ -7,7 +7,7 @@ impl KetchupApp {
     /// The root occurrences the Mirror tool copies, or `None` when nothing
     /// mirrorable is selected.
     pub(crate) fn mirror_sources(&self) -> Option<BTreeSet<OccurrenceId>> {
-        if self.selection.selected_group.is_some() {
+        if !self.selection.groups.is_empty() {
             return None;
         }
         self.selected_root_occurrence_ids()

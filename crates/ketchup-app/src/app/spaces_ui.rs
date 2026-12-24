@@ -51,7 +51,7 @@ impl KetchupApp {
     /// picked later takes over the outline.
     pub(crate) fn picked_space_row(&self) -> Option<(SpaceRow, Aabb)> {
         let (row, with) = self.picked_space.as_ref()?;
-        if *with != self.selected_instance_paths() || self.selection.selected_group.is_some() {
+        if *with != self.selected_instance_paths() || !self.selection.groups.is_empty() {
             return None;
         }
         let row = *row;

@@ -794,7 +794,9 @@ command-unavailable-open-outline = Most nem érhető el: a kijelölt körvonal n
 command-unavailable-spline-outline = Most nem érhető el: a kijelölt körvonal egyetlen spline-ként van tárolva, mint a régebbi fájlokban; rajzold meg újra a Spline eszközzel.
 command-unavailable-sketch-outline = Most nem érhető el: a kijelölt körvonal vázlatként van tárolva, mint a régebbi fájlokban; rajzold meg újra a rajzeszközökkel.
 command-unavailable-mixed-outline = Most nem érhető el: sokszög, kör, ellipszis, zárt görbe, valamint befelé nem forduló ívek és vonalak tolhatók el; a kijelölt körvonal másfajta.
-command-unavailable-open-group = Megnyitott csoportban nem érhető el: előbb lépj ki belőle az Esc billentyűvel.
+command-unavailable-open-component = Megnyitott komponensen belül nem érhető el: a részein az Áthelyezés, a Forgatás, a Törlés és a Szín működik, és minden másolatot módosít. Bármi máshoz lépj ki az Esc billentyűvel, és az egész komponenssel dolgozz.
+command-unavailable-whole-group = Egész csoportra nem érhető el: nyisd meg dupla kattintással, és jelöld ki a részeit.
+command-unavailable-group-parents = Most nem érhető el: a kijelölt objektumok különböző csoportokban vannak. Nyisd meg az őket tartalmazó csoportot, és ott jelöld ki őket, vagy előbb bontsd fel a csoportokat.
 menu-command = { $label }    { $shortcut }
 file-new = Új modell
 file-open = Megnyitás…
@@ -1881,8 +1883,16 @@ digest-selected-group = Kijelölted a(z) „{ $name }” csoportot · { $count -
         [one] { $count } tag
        *[other] { $count } tag
     }
+digest-group-has-no-visible-part = A(z) „{ $name }” csoportnak nincs látható része, ezért nem jelölhető ki; előbb jeleníts meg benne egy részt
 digest-entered-group-context = Csoport szerkesztése · a külső objektumok elkülönülnek
 digest-entered-component-context = Komponensdefiníció szerkesztése · a megosztott előfordulások követik
+digest-local-deleted = A komponens törölt részei: { $count } · módosult másolatok: { $copies } · 1 visszavonási lépés
+digest-local-colored = A komponens átszínezett részei: { $count } · módosult másolatok: { $copies } · 1 visszavonási lépés
+digest-local-colored-under-copy = A komponens átszínezett részei: { $count } · másolatok: { $copies }. Ennek a másolatnak saját színe van, amely elfedi; az egész komponens színének visszaállítása után látszik
+digest-local-copies-follow = a komponens módosult másolatai: { $copies }
+digest-local-delete-would-empty = Nincs törölve: egy komponensnek legalább egy rész kell. Lépj ki az Esc billentyűvel, és töröld az egész komponenst
+digest-open-part-does-not-move = Nem mozdult: ennek a résznek az alakja szerkesztésre van megnyitva. Lépj ki az Esc billentyűvel, és mozgasd az egész részt
+digest-local-placed-by-copy = Nem mozdult: a komponensnek ez a másolata a maga módján helyezi el a részt, ezért a változás itt nem látszana. Nyiss meg egy másik másolatot, és ott mozgasd a részt
 digest-exited-edit-context = Kiléptél egy szerkesztési környezetből
 digest-grouped = Csoportba foglaltál { $count ->
         [one] { $count } előfordulást mozgatás nélkül
@@ -2557,8 +2567,10 @@ model-unhide-all = Minden megjelenítése
 status-tool = Eszköz: { $tool }
 status-selected = { $count } kijelölve
 status-selected-hidden = közülük { $count } rejtett
-status-editing-group = { $id } csoport szerkesztése
-status-editing-component = { $id } komponens szerkesztése
+status-editing = szerkesztés: { $path }
+hover-group = „{ $name }” csoport
+hover-component = „{ $name }” komponens
+hover-object-choice = { $name } · { $index }/{ $count }
 status-snap-on = illesztés be
 status-snap-off = illesztés ki
 status-grid = rács { $step } mm

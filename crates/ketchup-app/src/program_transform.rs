@@ -170,7 +170,11 @@ impl KetchupApp {
                             _ => None,
                         })
                         .collect();
-                    let parts = program_part_names(&snapshot, &TransformTarget::Occurrences(moved));
+                    let moved = ObjectSet {
+                        groups: BTreeSet::new(),
+                        occurrences: moved,
+                    };
+                    let parts = program_part_names(&snapshot, &TransformTarget::Objects(moved));
                     world_motion(*translation_mm, rotation.as_ref())
                         .map_err(|error| failed("program.transform", error))
                         .and_then(|world_edit| {
@@ -356,14 +360,7 @@ fn program_part_names(snapshot: &Snapshot, target: &TransformTarget) -> Vec<Stri
     let mut names = Vec::new();
     for item in snapshot.scene_query() {
         let moved = match target {
-            TransformTarget::Occurrences(paths) => paths
-                .iter()
-                .any(|path| path.root_occurrence() == item.instance_path.root_occurrence()),
-            TransformTarget::Group(group_id) => KetchupApp::group_contains_occurrence(
-                snapshot,
-                *group_id,
-                item.instance_path.root_occurrence(),
-            ),
+            TransformTarget::Objects(objects) => objects.holds(snapshot, &item.instance_path),
             TransformTarget::Underlay(_) => false,
         };
         if moved

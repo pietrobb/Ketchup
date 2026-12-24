@@ -202,6 +202,7 @@ impl KetchupApp {
             picked_annotation: None,
             hover: app_state::HoverState {
                 target: None,
+                object: None,
                 drawn_profile: None,
                 pick: None,
                 snap: None,
@@ -211,6 +212,8 @@ impl KetchupApp {
                 pointer: None,
                 flat_face: RefCell::default(),
                 projection_cache: RefCell::new(None),
+                reach: RefCell::default(),
+                object_box: RefCell::default(),
                 answered_parts_only: std::cell::Cell::new(false),
                 background_snap_triangles: scene_snapping::BACKGROUND_SNAP_TRIANGLES,
                 snap_parts: scene_snapping::SnapPartStore::default(),
@@ -1530,16 +1533,11 @@ impl KetchupApp {
                     &BTreeMap::from([("count", hidden.to_string())]),
                 ));
             }
-            if let Some(edit_context) = self.selection.edit_context.last() {
-                let (key, id) = match edit_context {
-                    EditContext::Group(id) => ("status-editing-group", id.0),
-                    EditContext::Definition { definition_id, .. } => {
-                        ("status-editing-component", definition_id.0)
-                    }
-                };
+            if !self.selection.edit_context.is_empty() {
+                let names = self.edit_context_names().join(" > ");
                 context.push(
                     self.catalog
-                        .format(key, &BTreeMap::from([("id", id.to_string())])),
+                        .format("status-editing", &BTreeMap::from([("path", names)])),
                 );
             }
             context.push(self.digest.clone());

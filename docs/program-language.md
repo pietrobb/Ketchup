@@ -112,6 +112,12 @@ wall), `on_face` (what `on(part, target, face=...)` takes), and the picked
 point and outward normal in the part's frame and in the world. An edge gives
 `edge`: the two faces that meet there, as `fillet`/`chamfer` `edges=` take.
 
+A click in the window selects a whole group or component. `selected_context`
+then has `selected_group_ids`, `selected_group_names` and `selected_group_id`
+when it is one group, `open` with the names of the opened groups and
+components, and `clicked`: the `name` of the part under the pointer and its
+face in the same `program` terms, for "this face" of a closed group.
+
 ## Builtins (Rust, generic)
 
 | Builtin | Purpose |

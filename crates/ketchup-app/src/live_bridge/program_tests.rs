@@ -61,7 +61,8 @@ fn program_groups_are_visible_and_editable_through_the_live_bridge() {
         tree.iter()
             .map(|group| (group.name.as_str(), group.member_count))
             .collect::<BTreeMap<_, _>>(),
-        BTreeMap::from([("inner", 1), ("outer", 1)])
+        BTreeMap::from([("inner", 1), ("outer", 2)]),
+        "the parts of a subgroup count too"
     );
     let rows = app
         .outliner_query()

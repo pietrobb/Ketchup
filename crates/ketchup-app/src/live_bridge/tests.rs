@@ -2327,7 +2327,9 @@ fn raw_preview_sketch_parameter_editor_dialog_and_anchor_are_busy_and_retained()
                     crate::MoveDrag {
                         source_document_id: app.document.current().document_id(),
                         source_revision: stamp.revision,
-                        occurrence_paths: BTreeSet::from([InstancePath::root(OccurrenceId(1))]),
+                        objects: crate::ObjectSet::loose(BTreeSet::from([InstancePath::root(
+                            OccurrenceId(1),
+                        )])),
                         selection: SelectionId {
                             definition_id: DefinitionId(1),
                             instance_path: InstancePath::root(OccurrenceId(1)),
@@ -2336,7 +2338,6 @@ fn raw_preview_sketch_parameter_editor_dialog_and_anchor_are_busy_and_retained()
                                 side: crate::Side::Maximum,
                             },
                         },
-                        group_id: None,
                         profile_target: None,
                         pointer_start_world: crate::Vec3::new(0.0, 0.0, 0.0),
                         plane_z: 0.0,
@@ -2613,7 +2614,7 @@ fn root_scope_rejects_grouped_hidden_tag_hidden_mixed_and_explicit_selectors_ato
     app.selection.select_occurrence(OccurrenceId(2), true);
     assert_eq!(
         LiveBridge::selection(&app),
-        Err("unsupported_selection_scope")
+        Err(super::selection_view::SelectionRefusal::Scope)
     );
     assert_eq!(
         bridge.execute(&mut app, commit, false),
@@ -2635,7 +2636,7 @@ fn root_scope_rejects_grouped_hidden_tag_hidden_mixed_and_explicit_selectors_ato
     assert_eq!(LiveBridge::viewed_selection(&app), Ok(vec![2]));
     assert_eq!(
         LiveBridge::selection(&app),
-        Err("unsupported_selection_scope")
+        Err(super::selection_view::SelectionRefusal::Scope)
     );
 }
 

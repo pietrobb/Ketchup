@@ -546,7 +546,7 @@ impl KetchupApp {
         };
         !paths.is_empty()
             && (self.selection.primary.is_some()
-                || self.selection.selected_group.is_some()
+                || !self.selection.groups.is_empty()
                 || self.selection.occurrences != paths)
     }
 
@@ -556,7 +556,7 @@ impl KetchupApp {
         };
         if paths.is_empty()
             || (self.selection.primary.is_none()
-                && self.selection.selected_group.is_none()
+                && self.selection.groups.is_empty()
                 && self.selection.occurrences == paths)
         {
             return false;
@@ -586,7 +586,7 @@ impl KetchupApp {
             .collect::<BTreeSet<_>>();
         (!paths.is_empty()
             && (self.selection.primary.is_some()
-                || self.selection.selected_group.is_some()
+                || !self.selection.groups.is_empty()
                 || self.selection.occurrences != paths))
             .then_some(paths)
     }
@@ -624,7 +624,7 @@ impl KetchupApp {
             .collect::<BTreeSet<_>>();
         (!paths.is_empty()
             && (self.selection.primary.is_some()
-                || self.selection.selected_group.is_some()
+                || !self.selection.groups.is_empty()
                 || self.selection.occurrences != paths))
             .then_some(paths)
     }
@@ -1201,7 +1201,7 @@ impl KetchupApp {
             .collect();
         (!paths.is_empty()
             && (self.selection.primary.is_some()
-                || self.selection.selected_group.is_some()
+                || !self.selection.groups.is_empty()
                 || self.selection.occurrences != paths))
             .then_some((selected_tags.len(), paths))
     }
@@ -1296,7 +1296,7 @@ impl KetchupApp {
             occurrence_paths,
             occurrence_count,
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             source_tags,
             available_tags,

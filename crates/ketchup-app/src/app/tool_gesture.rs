@@ -106,8 +106,7 @@ impl ToolGesture for ScaleTool {
                 drag.source_document_id,
                 drag.source_revision,
                 &drag.selection,
-                &drag.occurrence_paths,
-                drag.group_id,
+                &drag.objects,
             )
         })
     }
@@ -136,8 +135,7 @@ impl ToolGesture for RotateTool {
                 drag.source_document_id,
                 drag.source_revision,
                 &drag.selection,
-                &drag.occurrence_paths,
-                drag.group_id,
+                &drag.objects,
             )
         })
     }

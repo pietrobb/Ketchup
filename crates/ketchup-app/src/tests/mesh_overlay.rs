@@ -229,8 +229,7 @@ fn rotate_s_copy_of_a_mesh_is_one_more_gpu_instance_not_projected_in_the_frame()
         centre_mm: app
             .rotation_centre_for(&|candidate| occurrence_paths.contains(candidate))
             .unwrap(),
-        occurrence_paths,
-        group_id: None,
+        objects: ObjectSet::loose(occurrence_paths),
         axis: Axis::Z,
         reference_mm: None,
         angle_degrees: 90.0,

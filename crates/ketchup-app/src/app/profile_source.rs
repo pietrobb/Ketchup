@@ -1,6 +1,7 @@
 //! What Offset and Revolve take: a drawn closed outline in its own plane, flat
 //! or upright, and why a selected one is not taken (review R1223og-PP-13).
 use super::profile_extrusion::placed_direction;
+use crate::app::object_pick::PickReach;
 use crate::*;
 
 /// Whether a definition is a sketch on its workplane and nothing more, as older
@@ -18,7 +19,7 @@ fn bare_sketch(snapshot: &Snapshot, definition_id: DefinitionId) -> bool {
 }
 
 /// The parts Push/Pull works on; `None` is every part.
-pub(crate) struct PushPullReach(Option<BTreeSet<InstancePath>>);
+pub(crate) struct PushPullReach(Option<PickReach>);
 
 impl PushPullReach {
     pub(crate) fn holds(&self, path: &InstancePath) -> bool {
@@ -115,21 +116,8 @@ impl KetchupApp {
     /// The parts a drawn outline is pushed into: all of them, those anywhere in the opened
     /// group, its subgroups and components included, or those of the opened component.
     pub(crate) fn push_pull_reach(&self, snapshot: &Snapshot) -> PushPullReach {
-        let items = match self.selection.edit_context.last() {
-            None => return PushPullReach(None),
-            Some(EditContext::Group(group)) => {
-                let mut items = snapshot.scene_query();
-                items.retain(|item| {
-                    let root = item.instance_path.root_occurrence();
-                    Self::group_contains_occurrence(snapshot, *group, root)
-                });
-                items
-            }
-            Some(EditContext::Definition { .. }) => self.active_scene_query_for_snapshot(snapshot),
-        };
-        PushPullReach(Some(
-            items.into_iter().map(|item| item.instance_path).collect(),
-        ))
+        let open = self.selection.edit_context.last();
+        PushPullReach(open.map(|_| self.pick_reach(snapshot)))
     }
 
     /// Refuses a selected part or outline Push/Pull cannot work on and says why: it is

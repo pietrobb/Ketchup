@@ -4,7 +4,7 @@ use crate::*;
 
 impl KetchupApp {
     pub(crate) fn linear_pattern_source_plan(&self) -> Option<LinearPatternSourcePlan> {
-        if self.selection.selected_group.is_some() {
+        if !self.selection.groups.is_empty() {
             return None;
         }
         let occurrence_paths = self.selected_instance_paths();
@@ -17,7 +17,7 @@ impl KetchupApp {
     }
 
     pub(crate) fn rectangular_pattern_source_plan(&self) -> Option<RectangularPatternSourcePlan> {
-        if self.selection.selected_group.is_some() {
+        if !self.selection.groups.is_empty() {
             return None;
         }
         let occurrence_paths = self.selected_instance_paths();
@@ -30,7 +30,7 @@ impl KetchupApp {
     }
 
     pub(crate) fn circular_pattern_source_plan(&self) -> Option<CircularPatternSourcePlan> {
-        if self.selection.selected_group.is_some() {
+        if !self.selection.groups.is_empty() {
             return None;
         }
         let occurrence_paths = self.selected_instance_paths();
@@ -198,10 +198,10 @@ impl KetchupApp {
                 .map(InstancePath::root),
         );
         self.record_transform_correction(
-            CorrectionSelection::Occurrences {
-                occurrence_ids: selected_copy_occurrence_ids,
-                primary_occurrence_id: Some(selected_copy_occurrence_id),
-            },
+            CorrectionSelection::loose(
+                selected_copy_occurrence_ids,
+                Some(selected_copy_occurrence_id),
+            ),
             CorrectionOperation::MoveCopy(MoveCopyCorrection {
                 array_mode: mode,
                 array_count: count,

@@ -37,6 +37,7 @@ impl KetchupApp {
                 AppCommand::Duplicate => self.duplicate_source_plan().is_some(),
                 AppCommand::Delete => {
                     self.delete_selection_source_plan().is_some()
+                        || self.has_local_parts_selected()
                         || self.picked_space_row().is_some()
                         || self.picked_dimension_id().is_some()
                         || self.picked_joint_id().is_some()
@@ -174,7 +175,7 @@ impl KetchupApp {
                 AppCommand::AssignTag => self.tag_assignment_source_plan().is_some(),
                 AppCommand::AlignOccurrences => {
                     self.occurrence_alignment_source_plan().is_some()
-                        || (self.selection.selected_group.is_none()
+                        || (self.selection.groups.is_empty()
                             && self.selected_instance_paths().len() == 2
                             && self.selected_root_occurrence_ids().is_err())
                 }
@@ -247,6 +248,7 @@ impl KetchupApp {
             }
             self.cancel_rectangle_sketch();
             self.active_tool = tool;
+            self.raise_face_pick_to_object();
             if tool == ActiveTool::PushPull {
                 // A profile just drawn is pushed next, even when the pointer still
                 // rests on the face it was drawn on.
@@ -728,7 +730,7 @@ impl KetchupApp {
             occurrences: self.selection.occurrences.clone(),
             primary: self.selection.primary.clone(),
             topological: self.selection.topological.clone(),
-            selected_group: self.selection.selected_group,
+            groups: self.selection.groups.clone(),
         }
     }
 
@@ -774,19 +776,31 @@ impl KetchupApp {
 
     /// Why a disabled command cannot run now, in the user's words.
     pub(crate) fn command_unavailable_reason(&self, id: AppCommand) -> String {
-        // An opened group or component edits its parts, not what it holds.
+        // What an open component holds is edited in its definition, and these commands
+        // work on the parts of the document.
         let changes_membership = match id {
             AppCommand::Paste => !self.clipboard.occurrences.is_empty(),
-            AppCommand::Cut
+            AppCommand::Copy
+            | AppCommand::Cut
             | AppCommand::Duplicate
             | AppCommand::Delete
+            | AppCommand::Group
             | AppCommand::Ungroup
             | AppCommand::MakeComponent
+            | AppCommand::AssignTag
+            | AppCommand::GroundOccurrence
+            | AppCommand::AlignOccurrences
+            | AppCommand::DistributeOccurrences
+            | AppCommand::Mirror
+            | AppCommand::LinearPattern
+            | AppCommand::RectangularPattern
+            | AppCommand::CircularPattern
+            | AppCommand::Hide
             | AppCommand::HideOthers => !self.selected_instance_paths().is_empty(),
             _ => false,
         };
-        if changes_membership && !self.selection.edit_context.is_empty() {
-            return self.catalog.text("command-unavailable-open-group");
+        if changes_membership && !self.component_is_closed() {
+            return self.catalog.text("command-unavailable-open-component");
         }
         let key = match id {
             AppCommand::Undo => "command-unavailable-nothing-to-undo",
@@ -810,6 +824,20 @@ impl KetchupApp {
             AppCommand::PlanarOffset | AppCommand::Revolve => self
                 .profile_unavailable_key(id)
                 .unwrap_or("command-unavailable-selection"),
+            AppCommand::Group => self.group_unavailable_key(),
+            AppCommand::Copy
+            | AppCommand::Cut
+            | AppCommand::Duplicate
+            | AppCommand::AlignOccurrences
+            | AppCommand::DistributeOccurrences
+            | AppCommand::Mirror
+            | AppCommand::LinearPattern
+            | AppCommand::RectangularPattern
+            | AppCommand::CircularPattern
+                if !self.selection.groups.is_empty() =>
+            {
+                "command-unavailable-whole-group"
+            }
             _ => "command-unavailable-selection",
         };
         self.catalog.text(key)

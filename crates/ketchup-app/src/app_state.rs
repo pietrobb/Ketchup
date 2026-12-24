@@ -173,6 +173,8 @@ pub(crate) struct CameraState {
 /// What the pointer is over and what it would snap to.
 pub(crate) struct HoverState {
     pub(crate) target: Option<SelectionId>,
+    /// The group or component a click takes instead of the part under the pointer.
+    pub(crate) object: Option<crate::app::object_pick::PickedObject>,
     /// The profile a drawing tool just created, with the revision it created;
     /// Push/Pull targets it next while that revision is current.
     pub(crate) drawn_profile: Option<(u64, SelectionId)>,
@@ -189,6 +191,11 @@ pub(crate) struct HoverState {
     /// The face under the pointer as the drawing tools last read it.
     pub(crate) flat_face: RefCell<crate::app::flat_face::FlatFaceMemo>,
     pub(crate) projection_cache: RefCell<Option<InteractionProjectionCache>>,
+    /// The parts below the open context, asked for by every pick and every painted frame.
+    pub(crate) reach: RefCell<Option<crate::app::object_pick::PickReachCache>>,
+    /// The world box of the group or component last hovered, with the revision and exact
+    /// results it was measured at.
+    pub(crate) object_box: RefCell<Option<crate::app::object_pick::ObjectBox>>,
     /// Set while the viewport's frame searches snaps: the searches take the
     /// parts the store's thread has answered and wait for none. A click
     /// waits for them before.

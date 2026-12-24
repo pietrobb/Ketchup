@@ -2,6 +2,9 @@
 
 use crate::*;
 
+/// How much further right each level of nested groups starts, in points.
+const OUTLINER_INDENT: f32 = 14.0;
+
 impl KetchupApp {
     pub(crate) fn show_outliner(&mut self, ui: &mut egui::Ui) {
         if self.window.panes.outliner_visible {
@@ -25,14 +28,17 @@ impl KetchupApp {
                                 ("count", group.member_count.to_string()),
                             ]),
                         );
-                        let response = ui.selectable_label(
-                            self.selection.selected_group == Some(group.id),
-                            label,
-                        );
-                        if response.double_clicked() {
+                        let object = PickedObject::Group(group.id);
+                        let selected = self.object_is_selected(&object);
+                        let row = ui.horizontal(|ui| {
+                            ui.add_space(f32::from(group.depth) * OUTLINER_INDENT);
+                            ui.selectable_label(selected, label)
+                        });
+                        if row.inner.double_clicked() {
                             self.enter_group_context(group.id);
-                        } else if response.clicked() {
-                            self.select_group(group.id);
+                        } else if row.inner.clicked() {
+                            let additive = ui.input(|input| input.modifiers.shift);
+                            self.select_object(object, additive);
                         }
                     }
                     if !entries.is_empty() {

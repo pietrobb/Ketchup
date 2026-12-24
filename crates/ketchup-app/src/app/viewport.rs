@@ -47,10 +47,8 @@ impl KetchupApp {
 
     #[must_use]
     pub fn hovered_overlap_choice(&self) -> Option<(usize, usize)> {
-        self.hover
-            .pick
-            .as_ref()
-            .map(|pick| (self.hover.overlap_index, pick.overlapping.len()))
+        let choices = self.overlap_choices(self.hover.pick.as_ref()?);
+        Some((self.overlap_rank(&choices), choices.len()))
     }
 
     #[doc(hidden)]
@@ -117,26 +115,22 @@ impl KetchupApp {
         });
         drop(cache);
         if rebuild {
-            let active_context_paths = self
-                .active_scene_query_for_snapshot(snapshot)
-                .into_iter()
-                .map(|occurrence| occurrence.instance_path)
-                .collect::<BTreeSet<_>>();
+            let reach = self.pick_reach(snapshot);
             let canonical = CanonicalInteractionProjection::from_snapshot(snapshot);
             let exact_results = self.interaction_exact_registry(snapshot);
             let exact =
                 ExactInteractionProjection::from_snapshot_where(snapshot, &exact_results, |path| {
-                    active_context_paths.contains(path)
+                    reach.contains(path)
                 })
                 .with_triangle_index(&self.hover.triangle_indices);
             let mesh = MeshInteractionProjection::from_snapshot_sharing(
                 snapshot,
-                |path| active_context_paths.contains(path) && !exact.contains_occurrence(path),
+                |path| reach.contains(path) && !exact.contains_occurrence(path),
                 &self.hover.mesh_share,
             );
             let boxes = canonical
                 .scene_where(|occurrence| {
-                    active_context_paths.contains(&occurrence.instance_path)
+                    reach.contains(&occurrence.instance_path)
                         && !exact.contains_occurrence(&occurrence.instance_path)
                         && !mesh.contains_occurrence(&occurrence.instance_path)
                         && !Self::definition_is_imported_exact_body(
@@ -148,8 +142,7 @@ impl KetchupApp {
                 .expect("canonical visible box projections are valid");
             let proxies = canonical
                 .scene_where(|occurrence| {
-                    active_context_paths.contains(&occurrence.instance_path)
-                        && occurrence.local_box.is_some()
+                    reach.contains(&occurrence.instance_path) && occurrence.local_box.is_some()
                 })
                 .expect("canonical visible proxy projections are valid");
             if let Ok(mut cache) = self.hover.projection_cache.try_borrow_mut() {
@@ -424,39 +417,10 @@ impl KetchupApp {
         self.project(point, rect)
     }
 
-    pub(crate) fn select_from_viewport(&mut self, target: Option<SelectionId>, additive: bool) {
-        let Some(target) = target else {
-            if !additive {
-                self.clear_selection();
-            }
-            return;
-        };
-        if let ElementId::Underlay { underlay, segment } = target.element {
-            self.pick_underlay_object(underlay, segment, additive);
-            return;
-        }
-        let occurrence_id = target.instance_path.root_occurrence();
-        if !self.occurrence_in_active_context(&target.instance_path) {
-            return;
-        }
-        self.end_transform_correction();
-        let snapshot = self.document.current();
-        if self.selection.edit_context.is_empty()
-            && target.instance_path.is_root()
-            && let Some(group_id) = snapshot
-                .occurrence(occurrence_id)
-                .and_then(|occurrence| occurrence.parent())
-        {
-            self.select_group(group_id);
-            return;
-        }
-        self.select_part_from_viewport(target, additive);
-    }
-
     /// Selects the clicked part itself even inside a group: a click on an exact
     /// face picks that part, so Shift on another face adds or removes that part.
     pub(crate) fn select_part_from_viewport(&mut self, target: SelectionId, additive: bool) {
-        if !self.occurrence_in_active_context(&target.instance_path) {
+        if !self.part_is_reached(&target.instance_path) {
             return;
         }
         self.end_transform_correction();
@@ -1060,7 +1024,7 @@ impl KetchupApp {
             {
                 let mut preview = item.clone();
                 preview.origin_mm += drag.delta_mm;
-                if drag.copy && drag.group_id.is_none() {
+                if drag.copy {
                     copies.push(preview);
                 } else {
                     *item = preview;
@@ -1674,7 +1638,13 @@ impl KetchupApp {
                 let topological = target.as_ref().and_then(|selection| {
                     self.topological_selection_at_screen(pointer, response.rect, selection)
                 });
+                let part = target.as_ref().is_some_and(|target| {
+                    let object = self.object_of(&target.instance_path);
+                    object.is_some_and(|object| object.is_part(&target.instance_path))
+                });
                 match (target, topological) {
+                    // A group or component, whether its exact faces are ready or not.
+                    (target, face) if !part => self.select_clicked(target, face, additive),
                     (Some(target), Some(topological))
                         if !additive
                             || self.selection.occurrences.is_empty()
@@ -1763,7 +1733,7 @@ impl KetchupApp {
                         ui.input(|input| input.modifiers.command),
                     ) == Some(TransformInputEvent::CopyRequested)
                     {
-                        anchor.copy = anchor.group_id.is_none();
+                        anchor.copy = anchor.objects.can_be_copied();
                         self.gesture.transform.move_copy = anchor.copy;
                     }
                     let shift = ui.input(|input| input.modifiers.shift);
@@ -1790,7 +1760,7 @@ impl KetchupApp {
                     ui.input(|input| input.modifiers.command),
                 ) == Some(TransformInputEvent::CopyRequested)
                 {
-                    anchor.copy = anchor.group_id.is_none();
+                    anchor.copy = anchor.objects.can_be_copied();
                     self.gesture.transform.rotate_copy = anchor.copy;
                 }
                 if !self.rotate_preview_is_current(&anchor) {
@@ -1886,9 +1856,13 @@ impl KetchupApp {
                 .hover
                 .presses
                 .iter()
-                .all(|press| press.as_ref() == Some(&target.instance_path))
+                .all(|press| {
+                    press.as_ref().is_some_and(|press| {
+                        self.object_of(press) == self.object_of(&target.instance_path)
+                    })
+                })
         {
-            self.enter_occurrence_context(target.instance_path);
+            self.enter_clicked(&target.instance_path);
         }
 
         if self.active_tool == ActiveTool::Move
@@ -2183,7 +2157,7 @@ impl KetchupApp {
                     ui.input(|input| input.modifiers.command),
                 ) == Some(TransformInputEvent::CopyRequested)
                 {
-                    drag.copy = drag.group_id.is_none();
+                    drag.copy = drag.objects.can_be_copied();
                     self.gesture.transform.move_copy = drag.copy;
                 }
                 if !self.move_preview_is_current(&drag) || length(drag.delta_mm) >= 0.01 {
@@ -2394,9 +2368,10 @@ impl KetchupApp {
         let mesh_copies = self.gpu_mesh_copies(&rotate_copies, use_wgpu_scene);
         // For a large selection the camera must not reproject every hole's edges.
         const CPU_SELECTION_LIMIT: usize = 32;
+        let reach = self.pick_reach(&snapshot);
+        let lit = self.lit_paths();
         let gpu_selection = use_wgpu_scene
-            && self.active_tool == ActiveTool::Select
-            && self.selection.occurrences.len() > CPU_SELECTION_LIMIT
+            && lit.len() > CPU_SELECTION_LIMIT
             && !self.view.contains(ViewFlag::DraftAnalysis);
         let scene_plan = if use_wgpu_scene {
             let plan = match self.render.plan.as_ref() {
@@ -2410,8 +2385,9 @@ impl KetchupApp {
                 }
                 _ => self.rebuild_render_plan(&snapshot),
             };
-            let highlighted = if gpu_selection {
-                self.selection.occurrences.clone()
+            // While turning, only the turned copy shows what is selected.
+            let highlighted = if gpu_selection && self.active_tool != ActiveTool::Rotate {
+                lit
             } else {
                 BTreeSet::new()
             };
@@ -2425,11 +2401,6 @@ impl KetchupApp {
             .as_ref()
             .expect("interaction cache was built")
             .exact;
-        let active_context_paths = self
-            .active_scene_query_for_snapshot(&snapshot)
-            .into_iter()
-            .map(|occurrence| occurrence.instance_path)
-            .collect::<BTreeSet<_>>();
         let occurrence_colors = snapshot
             .scene_query()
             .into_iter()
@@ -2470,7 +2441,7 @@ impl KetchupApp {
             rotate_copies: &rotate_copies,
             use_wgpu_scene,
             gpu_selection,
-            active_context_paths: &active_context_paths,
+            reach: &reach,
             occurrence_colors: &occurrence_colors,
         };
         self.project_viewport_boxes(
@@ -2528,7 +2499,7 @@ impl KetchupApp {
             move_transform_overrides,
             rotate_copies,
             use_wgpu_scene,
-            active_context_paths,
+            reach,
             occurrence_colors,
             ..
         } = *frame;
@@ -2540,7 +2511,7 @@ impl KetchupApp {
             let item = self.render_box(item);
             let proxy_preview = self.proxy_preview_is_active(&item);
             let occurrence_color = occurrence_colors.get(&item.instance_path).copied();
-            let out_of_context = !active_context_paths.contains(&item.instance_path);
+            let out_of_context = !reach.contains(&item.instance_path);
             let needs_cpu_overlay = !camera_dragging
                 && (self.selection.contains(&item.instance_path)
                     || self
@@ -2765,7 +2736,7 @@ impl KetchupApp {
             move_transform_overrides,
             rotate_copies,
             use_wgpu_scene,
-            active_context_paths,
+            reach,
             occurrence_colors,
             ..
         } = *frame;
@@ -2799,7 +2770,7 @@ impl KetchupApp {
             })
         {
             let occurrence_color = occurrence_colors.get(&occurrence.instance_path).copied();
-            let out_of_context = !active_context_paths.contains(&occurrence.instance_path);
+            let out_of_context = !reach.contains(&occurrence.instance_path);
             let needs_cpu_overlay = !camera_dragging
                 && ((!frame.gpu_selection && self.selection.contains(&occurrence.instance_path))
                     || self
@@ -2954,7 +2925,7 @@ impl KetchupApp {
             move_transform_overrides,
             rotate_copies,
             use_wgpu_scene,
-            active_context_paths,
+            reach,
             occurrence_colors,
             ..
         } = *frame;
@@ -2985,7 +2956,7 @@ impl KetchupApp {
             })
         {
             let occurrence_color = occurrence_colors.get(&occurrence.instance_path).copied();
-            let out_of_context = !active_context_paths.contains(&occurrence.instance_path);
+            let out_of_context = !reach.contains(&occurrence.instance_path);
             let needs_cpu_overlay = !camera_dragging
                 && (self.selection.contains(&occurrence.instance_path)
                     || self
@@ -3181,6 +3152,7 @@ impl KetchupApp {
 
         self.paint_annotations(painter, response.rect);
         self.paint_face_feedback(painter, faces.iter().chain(&feedback_faces));
+        self.paint_hovered_object(painter, response.rect);
         self.paint_projected_selection(painter, &edges);
         self.paint_selected_topological_edges(painter, response.rect);
         self.paint_picked_space(painter, response.rect);
@@ -3394,9 +3366,12 @@ impl KetchupApp {
         if self.right_click_picks(response)
             && !self.right_click_annotation(response)
             && let Some(target) = self.hover.target.clone()
-            && !self.selection.contains(&target.instance_path)
         {
-            self.select_from_viewport(Some(target), false);
+            if self.selection.contains(&target.instance_path) {
+                self.raise_face_pick_to_object();
+            } else {
+                self.select_from_viewport(Some(target), false);
+            }
         }
         if self.active_tool == ActiveTool::TrimUnderlayLine {
             if response.secondary_clicked() {
@@ -3429,11 +3404,7 @@ impl KetchupApp {
             );
             ui.separator();
             if ui.button(self.catalog.text("context-edit")).clicked() {
-                if let Some(group_id) = self.selected_group_id() {
-                    self.enter_group_context(group_id);
-                } else if let Some(target) = self.selection.primary.clone() {
-                    self.enter_occurrence_context(target.instance_path);
-                }
+                self.edit_selected_object();
                 ui.close();
             }
             self.menu_command(ui, AppCommand::Delete);
@@ -3915,6 +3886,7 @@ impl KetchupApp {
             .as_ref()
             .and_then(|pick| pick.overlap_choice(self.hover.overlap_index))
             .map(|hit| hit.reference.clone());
+        self.hover.object = self.hovered_object();
         if self.active_tool == ActiveTool::Select
             && self.face_workflow.snaps_enabled()
             && let (Some(pointer), Some(rect)) = (self.hover.pointer, self.camera.viewport_rect)
@@ -3937,22 +3909,22 @@ impl KetchupApp {
     }
 
     pub fn cycle_hover_overlap(&mut self) -> bool {
-        let Some(count) = self
-            .hover
-            .pick
-            .as_ref()
-            .map(|pick| pick.overlapping.len())
-            .filter(|count| *count > 1)
-        else {
-            return false;
+        let choices = match self.hover.pick.as_ref() {
+            Some(pick) => self.overlap_choices(pick),
+            None => return false,
         };
-        self.hover.overlap_index = (self.hover.overlap_index + 1) % count;
+        let count = choices.len();
+        if count < 2 {
+            return false;
+        }
+        let rank = (self.overlap_rank(&choices) + 1) % count;
+        self.hover.overlap_index = choices[rank];
         self.hover.kept_tie = false;
         self.refresh_hover_choice();
         self.digest = self.catalog.format(
             "digest-overlap-choice",
             &BTreeMap::from([
-                ("index", (self.hover.overlap_index + 1).to_string()),
+                ("index", (rank + 1).to_string()),
                 ("count", count.to_string()),
             ]),
         );
@@ -4327,7 +4299,7 @@ struct ViewportProjectionFrame<'a> {
     rotate_copies: &'a BTreeMap<InstancePath, Transform>,
     use_wgpu_scene: bool,
     gpu_selection: bool,
-    active_context_paths: &'a BTreeSet<InstancePath>,
+    reach: &'a BTreeSet<InstancePath>,
     occurrence_colors: &'a BTreeMap<InstancePath, Color32>,
 }
 

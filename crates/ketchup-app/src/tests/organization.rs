@@ -145,7 +145,7 @@ fn viewport_selection_keeps_group_commands_available() {
 
     assert_eq!(app.selection_count(), 2);
     assert!(app.selection.primary.is_none());
-    assert!(app.selected_group_id().is_some());
+    assert!(app.selection.single_group().is_some());
     assert!(app.command_enabled(AppCommand::Ungroup));
     assert!(app.command_enabled(AppCommand::MakeComponent));
 }
@@ -179,28 +179,15 @@ fn group_and_ungroup_fail_closed_for_exact_incomplete_and_stale_selection() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let group_id = app.selection.selected_group.unwrap();
-    app.selection.primary = Some(SelectionId {
-        definition_id: INITIAL_BOX_DEFINITION,
-        instance_path: InstancePath::root(OccurrenceId(1)),
-        element: ElementId::Face {
-            axis: Axis::Z,
-            side: Side::Maximum,
-        },
-    });
-    let face_revision = app.document_revision();
-    let face_digest = app.canonical_digest();
-    let face_undo_steps = app.document.visible_undo_steps();
-    assert!(!app.command_enabled(AppCommand::MakeComponent));
-    assert!(!app.make_component());
-    assert_eq!(app.document_revision(), face_revision);
-    assert_eq!(app.canonical_digest(), face_digest);
-    assert_eq!(app.document.visible_undo_steps(), face_undo_steps);
-
-    app.selection.primary = None;
-    app.selection
-        .occurrences
-        .remove(&InstancePath::root(OccurrenceId(2)));
+    let group_id = app.selection.single_group().unwrap();
+    assert!(app.command_enabled(AppCommand::Ungroup));
+    assert!(app.command_enabled(AppCommand::MakeComponent));
+    // Without one of its parts the group is no longer selected as a whole.
+    app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
+    assert_eq!(
+        app.selected_instance_paths(),
+        BTreeSet::from([InstancePath::root(OccurrenceId(1))])
+    );
     let incomplete_revision = app.document_revision();
     let incomplete_digest = app.canonical_digest();
     let incomplete_undo_steps = app.document.visible_undo_steps();
@@ -274,12 +261,11 @@ fn group_and_ungroup_plans_are_revision_bound_exact_and_clipboard_preserving() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let group_id = app.selection.selected_group.unwrap();
+    let group_id = app.selection.single_group().unwrap();
     let ungroup_plan = app.ungroup_selection_source_plan().unwrap();
     assert_eq!(ungroup_plan.source_revision, app.document_revision());
-    assert_eq!(ungroup_plan.group_id, group_id);
+    assert_eq!(ungroup_plan.group_ids, BTreeSet::from([group_id]));
     assert_eq!(ungroup_plan.occurrence_count, 2);
-    assert_eq!(ungroup_plan.item_count, 2);
 
     let mut tampered_ungroup_plan = ungroup_plan.clone();
     tampered_ungroup_plan.commands.pop();
@@ -314,7 +300,7 @@ fn moved_group_behaves_as_one_object_and_explodes_without_geometry_shift() {
     assert!(app.create_box());
     app.select_all();
     assert!(app.group_selected());
-    let group_id = app.selection.selected_group.unwrap();
+    let group_id = app.selection.single_group().unwrap();
     let ids = [OccurrenceId(1), OccurrenceId(2)];
     let before = ids.map(|id| {
         app.document
@@ -326,7 +312,7 @@ fn moved_group_behaves_as_one_object_and_explodes_without_geometry_shift() {
 
     assert!(app.move_selected(Vec3::new(40.0, -20.0, 15.0)));
     assert_eq!(app.document_revision(), revision_before_move + 1);
-    assert_eq!(app.selection.selected_group, Some(group_id));
+    assert_eq!(app.selection.single_group(), Some(group_id));
     let moved = ids.map(|id| {
         app.document
             .current()
@@ -494,7 +480,7 @@ fn group_and_ungroup_preserve_world_placement_as_atomic_batches() {
     let undo_steps = app.document.visible_undo_steps();
 
     assert!(app.group_selected());
-    let group_id = app.selection.selected_group.unwrap();
+    let group_id = app.selection.single_group().unwrap();
     let grouped = app.document.current();
     assert_eq!(app.document.visible_undo_steps(), undo_steps + 1);
     assert_eq!(grouped.groups().count(), 1);
@@ -545,11 +531,11 @@ fn ungroup_composes_parent_transform_into_occurrences_and_child_groups() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let parent_group = app.selection.selected_group.unwrap();
+    let parent_group = app.selection.single_group().unwrap();
     app.select_from_outliner(InstancePath::root(OccurrenceId(3)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(4)), true);
     assert!(app.group_selected());
-    let child_group = app.selection.selected_group.unwrap();
+    let child_group = app.selection.single_group().unwrap();
     let parent_transform = Transform::from_translation(40.0, -20.0, 15.0).unwrap();
     let child_transform = Transform::from_translation(-5.0, 12.0, 3.0).unwrap();
     app.document
@@ -609,7 +595,7 @@ fn make_component_converts_a_nested_group_subtree_in_one_undo_step() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let parent_group = app.selection.selected_group.unwrap();
+    let parent_group = app.selection.single_group().unwrap();
     let child_group = GroupId(10);
     app.document
         .apply_batch(&CommandBatch::new(vec![
@@ -676,7 +662,7 @@ fn make_component_plan_rejects_tampering_context_drift_and_staleness_without_sid
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let group_id = app.selection.selected_group.unwrap();
+    let group_id = app.selection.single_group().unwrap();
     let plan = app.make_component_source_plan().unwrap();
     assert_eq!(plan.source_revision, app.document_revision());
     assert_eq!(plan.group_id, group_id);
@@ -689,7 +675,7 @@ fn make_component_plan_rejects_tampering_context_drift_and_staleness_without_sid
         ])
     );
     assert_eq!(plan.primary, None);
-    assert_eq!(plan.selected_group, Some(group_id));
+    assert_eq!(plan.groups, BTreeSet::from([group_id]));
     assert!(plan.edit_context.is_empty());
     assert_eq!(plan.subtree_occurrence_count, 2);
     assert_eq!(plan.new_definition_id, DefinitionId(3));
@@ -742,11 +728,11 @@ fn make_component_rejects_a_nested_local_id_collision_without_mutation() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let parent_group = app.selection.selected_group.unwrap();
+    let parent_group = app.selection.single_group().unwrap();
     app.select_from_outliner(InstancePath::root(OccurrenceId(3)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(4)), true);
     assert!(app.group_selected());
-    let child_group = app.selection.selected_group.unwrap();
+    let child_group = app.selection.single_group().unwrap();
     app.document
         .apply_batch(&CommandBatch::new(vec![CanonicalCommand::SetGroupParent {
             id: child_group,
@@ -1185,12 +1171,12 @@ fn edit_context_blocks_selection_leakage_and_exits_one_level_at_a_time() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let group_id = app.selection.selected_group.unwrap();
+    let group_id = app.selection.single_group().unwrap();
 
     app.clear_selection();
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
-    assert_eq!(app.selection.selected_group, Some(group_id));
-    assert!(app.enter_occurrence_context(InstancePath::root(OccurrenceId(1))));
+    assert_eq!(app.selection.single_group(), None, "the row names the part");
+    assert!(app.enter_clicked(&InstancePath::root(OccurrenceId(1))));
     assert_eq!(
         app.selection.edit_context,
         vec![EditContext::Group(group_id)]
@@ -1354,7 +1340,7 @@ fn copy_plan_is_exact_document_preserving_and_stale_safe() {
     assert_eq!(app.undo_step_count(), undo_steps);
     assert_eq!(app.action_digest(), action_digest);
 
-    app.selection.selected_group = Some(GroupId(999));
+    app.selection.groups = BTreeSet::from([GroupId(999)]);
     assert!(app.copy_source_plan().is_none());
 }
 
@@ -1551,10 +1537,10 @@ fn duplicate_plan_is_exact_atomic_clipboard_preserving_and_stale_safe() {
     assert_eq!(app.action_digest(), stale_action_digest);
     assert_eq!(app.clipboard.occurrences, clipboard);
 
-    app.selection.selected_group = Some(GroupId(999));
+    app.selection.groups = BTreeSet::from([GroupId(999)]);
     assert!(app.duplicate_source_plan().is_none());
     assert!(!app.command_enabled(AppCommand::Duplicate));
-    app.selection.selected_group = None;
+    app.selection.groups.clear();
     app.selection
         .edit_context
         .push(EditContext::Group(GroupId(999)));
@@ -1678,7 +1664,7 @@ fn delete_plan_is_exact_atomic_clipboard_preserving_and_stale_safe() {
 fn deselect_plan_is_exact_clipboard_preserving_and_stale_safe() {
     let mut app = KetchupApp::new();
     app.selection.clear();
-    app.selection.selected_group = Some(GroupId(999));
+    app.selection.groups = BTreeSet::from([GroupId(999)]);
     app.selection
         .edit_context
         .push(EditContext::Group(GroupId(777)));
@@ -1693,7 +1679,7 @@ fn deselect_plan_is_exact_clipboard_preserving_and_stale_safe() {
     assert!(plan.occurrence_paths.is_empty());
     assert_eq!(plan.occurrence_count, 0);
     assert!(plan.primary.is_none());
-    assert_eq!(plan.selected_group, Some(GroupId(999)));
+    assert_eq!(plan.groups, BTreeSet::from([GroupId(999)]));
     assert_eq!(plan.edit_context, edit_context);
     assert!(app.command_enabled(AppCommand::Deselect));
 
@@ -1701,7 +1687,7 @@ fn deselect_plan_is_exact_clipboard_preserving_and_stale_safe() {
 
     assert!(app.selection.occurrences.is_empty());
     assert!(app.selection.primary.is_none());
-    assert!(app.selection.selected_group.is_none());
+    assert!(app.selection.groups.is_empty());
     assert_eq!(app.selection.edit_context, edit_context);
     assert_eq!(app.document_revision(), revision);
     assert_eq!(app.canonical_digest(), digest);
@@ -1738,7 +1724,7 @@ fn deselect_plan_is_exact_clipboard_preserving_and_stale_safe() {
     let stale_action_digest = stale_app.action_digest().to_owned();
     let stale_occurrences = stale_app.selection.occurrences.clone();
     let stale_primary = stale_app.selection.primary.clone();
-    let stale_selected_group = stale_app.selection.selected_group;
+    let stale_selected_group = stale_app.selection.groups.clone();
     let stale_edit_context = stale_app.selection.edit_context.clone();
     assert!(!stale_app.apply_deselect_source_plan(stale_revision_plan));
     assert_eq!(stale_app.document_revision(), stale_revision);
@@ -1747,7 +1733,7 @@ fn deselect_plan_is_exact_clipboard_preserving_and_stale_safe() {
     assert_eq!(stale_app.action_digest(), stale_action_digest);
     assert_eq!(stale_app.selection.occurrences, stale_occurrences);
     assert_eq!(stale_app.selection.primary, stale_primary);
-    assert_eq!(stale_app.selection.selected_group, stale_selected_group);
+    assert_eq!(stale_app.selection.groups, stale_selected_group);
     assert_eq!(stale_app.selection.edit_context, stale_edit_context);
 
     stale_app.selection.clear();
@@ -1800,15 +1786,12 @@ fn select_all_plan_is_exact_clipboard_preserving_and_stale_safe() {
     assert_eq!(plan.source_revision, app.document_revision());
     assert!(plan.source_occurrence_paths.is_empty());
     assert!(plan.source_primary.is_none());
-    assert!(plan.source_selected_group.is_none());
+    assert!(plan.source_groups.is_empty());
     assert!(plan.edit_context.is_empty());
     assert_eq!(plan.target_count, 2);
     assert_eq!(
-        plan.target_instance_paths,
-        BTreeSet::from([
-            InstancePath::root(OccurrenceId(1)),
-            InstancePath::root(OccurrenceId(2)),
-        ])
+        plan.target_objects,
+        BTreeSet::from([root_part(1), root_part(2)])
     );
     let revision = app.document_revision();
     let digest = app.canonical_digest();
@@ -1877,15 +1860,12 @@ fn select_all_plan_stays_inside_group_and_definition_contexts() {
     group_app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     group_app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(group_app.group_selected());
-    let group_id = group_app.selection.selected_group.unwrap();
+    let group_id = group_app.selection.single_group().unwrap();
     assert!(group_app.enter_group_context(group_id));
     let group_plan = group_app.select_all_source_plan().unwrap();
     assert_eq!(
-        group_plan.target_instance_paths,
-        BTreeSet::from([
-            InstancePath::root(OccurrenceId(1)),
-            InstancePath::root(OccurrenceId(2)),
-        ])
+        group_plan.target_objects,
+        BTreeSet::from([root_part(1), root_part(2)])
     );
     let group_revision = group_app.document_revision();
     let group_digest = group_app.canonical_digest();
@@ -1911,17 +1891,19 @@ fn select_all_plan_stays_inside_group_and_definition_contexts() {
         .clone();
     assert!(definition_app.enter_occurrence_context(component_path.clone()));
     let definition_plan = definition_app.select_all_source_plan().unwrap();
-    assert!(definition_plan.target_instance_paths.len() >= 2);
-    assert!(
-        definition_plan
-            .target_instance_paths
-            .iter()
-            .all(|path| path.root_occurrence() == component_path.root_occurrence())
-    );
+    assert!(definition_plan.target_objects.len() >= 2);
+    assert!(definition_plan.target_objects.iter().all(|object| {
+        matches!(object, PickedObject::Occurrence(path)
+            if *path != component_path && component_path.is_prefix_of(path))
+    }));
     assert!(definition_app.select_all());
     assert_eq!(
-        definition_app.selected_instance_paths(),
-        definition_plan.target_instance_paths
+        definition_app
+            .selected_instance_paths()
+            .into_iter()
+            .map(PickedObject::Occurrence)
+            .collect::<BTreeSet<_>>(),
+        definition_plan.target_objects
     );
     assert!(!definition_app.command_enabled(AppCommand::SelectAll));
 }
@@ -1935,7 +1917,7 @@ fn select_all_instances_stays_inside_the_active_group_context() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let group_id = app.selection.selected_group.unwrap();
+    let group_id = app.selection.single_group().unwrap();
     assert!(app.enter_group_context(group_id));
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     assert!(app.command_enabled(AppCommand::SelectAllInstances));
@@ -2021,7 +2003,7 @@ fn select_all_instances_plan_rejects_tampering_context_drift_and_staleness_witho
     );
     assert_eq!(plan.source_count, 1);
     assert_eq!(plan.source_primary, None);
-    assert_eq!(plan.source_selected_group, None);
+    assert!(plan.source_groups.is_empty());
     assert!(plan.edit_context.is_empty());
     assert_eq!(
         plan.target_instance_paths,
@@ -2089,7 +2071,7 @@ fn grounded_occurrence_plan_is_exact_and_rejects_tampering_context_drift_and_sta
     );
     assert_eq!(plan.occurrence_count, 1);
     assert_eq!(plan.source_primary, None);
-    assert_eq!(plan.source_selected_group, None);
+    assert!(plan.source_groups.is_empty());
     assert!(plan.edit_context.is_empty());
     assert_eq!(plan.occurrence_id, OccurrenceId(1));
     assert!(!plan.source_grounded);
@@ -2161,7 +2143,7 @@ fn selection_visibility_plan_is_exact_and_rejects_tampering_context_drift_and_st
     );
     assert_eq!(plan.occurrence_count, 1);
     assert_eq!(plan.source_primary, None);
-    assert_eq!(plan.source_selected_group, None);
+    assert!(plan.source_groups.is_empty());
     assert!(plan.edit_context.is_empty());
     assert_eq!(
         plan.source_visibility,
@@ -2797,7 +2779,7 @@ fn tag_assignment_plan_is_exact_and_rejects_tampering_context_drift_and_stalenes
     );
     assert_eq!(source.occurrence_count, 2);
     assert_eq!(source.source_primary, None);
-    assert_eq!(source.source_selected_group, None);
+    assert!(source.source_groups.is_empty());
     assert!(source.edit_context.is_empty());
     assert_eq!(
         source.source_tags,
@@ -2905,7 +2887,7 @@ fn component_replacement_plan_rejects_tampering_context_drift_and_staleness_with
     assert_eq!(source.occurrence_count, 1);
     assert_eq!(source.occurrence_id, OccurrenceId(2));
     assert_eq!(source.source_primary, None);
-    assert_eq!(source.source_selected_group, None);
+    assert!(source.source_groups.is_empty());
     assert!(source.edit_context.is_empty());
     assert_eq!(source.source_definition_id, DefinitionId(2));
     assert_eq!(source.candidate_count, 1);
@@ -3011,7 +2993,7 @@ fn make_unique_plan_rejects_tampering_context_drift_and_staleness_without_side_e
     );
     assert_eq!(plan.occurrence_id, OccurrenceId(2));
     assert_eq!(plan.source_primary, None);
-    assert_eq!(plan.source_selected_group, None);
+    assert!(plan.source_groups.is_empty());
     assert!(plan.edit_context.is_empty());
     assert_eq!(plan.source_definition_id, DefinitionId(1));
     assert_eq!(plan.visible_peer_count, 2);
@@ -3239,7 +3221,7 @@ fn organized_component_hierarchy_round_trips_with_stable_identity() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    let group_id = app.selection.selected_group.unwrap();
+    let group_id = app.selection.single_group().unwrap();
     assert!(app.enter_group_context(group_id));
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), false);
     assert!(app.make_unique());

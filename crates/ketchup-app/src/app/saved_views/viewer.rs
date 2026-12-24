@@ -2,7 +2,7 @@
 
 use super::*;
 use ketchup_manufacturing::viewer_export::DesktopCameraContext;
-use ketchup_model::document::{InstancePathStep, LocalOccurrenceKey};
+
 use ketchup_rejection::RejectionPhase;
 
 impl KetchupApp {

@@ -134,7 +134,7 @@ fn move_drag_keeps_the_existing_multi_selection_for_preview_and_commit() {
     let mut drag = app
         .take_move_session(Some(ToolSessionPhase::Gesture))
         .unwrap();
-    assert_eq!(drag.occurrence_paths.len(), 2);
+    assert_eq!(drag.objects.occurrences.len(), 2);
     drag.delta_mm = Vec3::new(20.0, 10.0, 5.0);
     app.set_move_session(ToolSessionPhase::Gesture, drag.clone());
     assert_eq!(app.move_preview_transform_overrides().len(), 2);
@@ -153,7 +153,7 @@ fn shift_deselecting_a_group_member_moves_only_the_parts_still_selected() {
     app.select_from_outliner(InstancePath::root(OccurrenceId(1)), false);
     app.select_from_outliner(InstancePath::root(OccurrenceId(2)), true);
     assert!(app.group_selected());
-    assert!(app.selection.selected_group.is_some());
+    assert!(app.selection.single_group().is_some());
     let first = SelectionId {
         definition_id: INITIAL_BOX_DEFINITION,
         instance_path: InstancePath::root(OccurrenceId(1)),
@@ -163,7 +163,7 @@ fn shift_deselecting_a_group_member_moves_only_the_parts_still_selected() {
         },
     };
     app.selection.select_exact(first, true);
-    assert_eq!(app.selection.selected_group, None);
+    assert!(app.selection.groups.is_empty());
     let before = app
         .active_boxes()
         .iter()
@@ -859,8 +859,7 @@ fn rotate_previews_commits_and_corrects_the_entire_multi_selection_atomically() 
             source_document_id: snapshot.document_id(),
             source_revision: snapshot.revision_id(),
             selection: selection.clone(),
-            occurrence_paths: occurrence_paths.clone(),
-            group_id: None,
+            objects: ObjectSet::loose(occurrence_paths.clone()),
             centre_mm,
             axis: Axis::Z,
             reference_mm: Some(Vec3::new(1.0, 0.0, 0.0)),
@@ -1255,7 +1254,7 @@ fn move_ctrl_is_a_persistent_copy_toggle_during_an_active_gesture() {
         MoveDrag {
             source_document_id: snapshot.document_id(),
             source_revision: snapshot.revision_id(),
-            occurrence_paths: BTreeSet::from([InstancePath::root(OccurrenceId(1))]),
+            objects: ObjectSet::loose(BTreeSet::from([InstancePath::root(OccurrenceId(1))])),
             selection: SelectionId {
                 definition_id: INITIAL_BOX_DEFINITION,
                 instance_path: InstancePath::root(OccurrenceId(1)),
@@ -1264,7 +1263,6 @@ fn move_ctrl_is_a_persistent_copy_toggle_during_an_active_gesture() {
                     side: Side::Maximum,
                 },
             },
-            group_id: None,
             profile_target: None,
             pointer_start_world: Vec3::ZERO,
             plane_z: 0.0,
@@ -1305,8 +1303,7 @@ fn rotate_ctrl_is_a_persistent_copy_toggle_during_an_active_gesture() {
                     side: Side::Maximum,
                 },
             },
-            occurrence_paths: BTreeSet::from([InstancePath::root(OccurrenceId(1))]),
-            group_id: None,
+            objects: ObjectSet::loose(BTreeSet::from([InstancePath::root(OccurrenceId(1))])),
             centre_mm: Vec3::new(50.0, 30.0, 20.0),
             axis: Axis::Z,
             reference_mm: Some(Vec3::new(25.0, 0.0, 0.0)),
@@ -1340,8 +1337,7 @@ fn transform_copy_toggle_ends_with_the_committed_gesture() {
         source_document_id: snapshot.document_id(),
         source_revision: snapshot.revision_id(),
         selection,
-        occurrence_paths,
-        group_id: None,
+        objects: ObjectSet::loose(occurrence_paths),
         profile_target: None,
         pointer_start_world: Vec3::ZERO,
         plane_z: 0.0,
@@ -1373,8 +1369,7 @@ fn transform_copy_toggle_ends_with_the_committed_gesture() {
         source_document_id: snapshot.document_id(),
         source_revision: snapshot.revision_id(),
         selection,
-        occurrence_paths,
-        group_id: None,
+        objects: ObjectSet::loose(occurrence_paths),
         centre_mm,
         axis: Axis::Z,
         reference_mm: Some(Vec3::new(25.0, 0.0, 0.0)),
@@ -1408,9 +1403,8 @@ fn escape_and_tool_change_clear_transform_constraints_without_mutation() {
         MoveDrag {
             source_document_id: snapshot.document_id(),
             source_revision: snapshot.revision_id(),
-            occurrence_paths: paths.clone(),
+            objects: ObjectSet::loose(paths.clone()),
             selection: selection.clone(),
-            group_id: None,
             profile_target: None,
             pointer_start_world: Vec3::ZERO,
             plane_z: 0.0,
@@ -1432,8 +1426,7 @@ fn escape_and_tool_change_clear_transform_constraints_without_mutation() {
             source_document_id: snapshot.document_id(),
             source_revision: snapshot.revision_id(),
             selection,
-            occurrence_paths: paths,
-            group_id: None,
+            objects: ObjectSet::loose(paths),
             centre_mm: Vec3::new(50.0, 30.0, 20.0),
             axis: Axis::Y,
             reference_mm: Some(Vec3::new(25.0, 0.0, 0.0)),
@@ -1462,9 +1455,8 @@ fn stale_numeric_transform_confirmation_ends_the_copy_toggle_without_mutation() 
         MoveDrag {
             source_document_id: snapshot.document_id(),
             source_revision: snapshot.revision_id(),
-            occurrence_paths: move_app.selected_instance_paths(),
+            objects: ObjectSet::loose(move_app.selected_instance_paths()),
             selection: move_app.selected_move_reference().unwrap(),
-            group_id: None,
             profile_target: None,
             pointer_start_world: Vec3::ZERO,
             plane_z: 0.0,
@@ -1499,8 +1491,7 @@ fn stale_numeric_transform_confirmation_ends_the_copy_toggle_without_mutation() 
             source_document_id: snapshot.document_id(),
             source_revision: snapshot.revision_id(),
             selection: rotate_app.selected_move_reference().unwrap(),
-            occurrence_paths: occurrence_paths.clone(),
-            group_id: None,
+            objects: ObjectSet::loose(occurrence_paths.clone()),
             centre_mm: rotate_app
                 .rotation_centre_for(&|path| occurrence_paths.contains(path))
                 .unwrap(),
@@ -1538,8 +1529,7 @@ fn transform_gestures_fail_closed_after_selection_drift() {
         source_document_id: snapshot.document_id(),
         source_revision: snapshot.revision_id(),
         selection: selection.clone(),
-        occurrence_paths: occurrence_paths.clone(),
-        group_id: None,
+        objects: ObjectSet::loose(occurrence_paths.clone()),
         profile_target: None,
         pointer_start_world: Vec3::ZERO,
         plane_z: 0.0,
@@ -1553,8 +1543,7 @@ fn transform_gestures_fail_closed_after_selection_drift() {
         source_document_id: snapshot.document_id(),
         source_revision: snapshot.revision_id(),
         selection,
-        occurrence_paths,
-        group_id: None,
+        objects: ObjectSet::loose(occurrence_paths),
         centre_mm,
         axis: Axis::Z,
         reference_mm: Some(Vec3::new(25.0, 0.0, 0.0)),

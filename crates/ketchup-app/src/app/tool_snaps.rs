@@ -83,13 +83,14 @@ impl KetchupApp {
             .map(|snap| snap.position_mm)
     }
 
-    /// The marked point a move grabbed by `drag` goes to. An underlay's lines share one path;
-    /// those of what moves are not offered as snaps at all (UI-63).
+    /// The marked point a move grabbed by `drag` goes to, none of the parts it moves or
+    /// copies. An underlay's lines share one path; those of what moves are not offered as
+    /// snaps at all (UI-63).
     pub(crate) fn move_target(&self, drag: &MoveDrag) -> Option<&SnapResult> {
         self.hover.snap.as_ref().filter(|snap| {
             snap.kind != SnapKind::Face
                 && (matches!(snap.reference.element, ElementId::Underlay { .. })
-                    || snap.reference.instance_path != drag.selection.instance_path)
+                    || !self.move_drag_applies_to_path(drag, &snap.reference.instance_path))
         })
     }
 

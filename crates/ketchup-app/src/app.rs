@@ -56,6 +56,7 @@ pub(crate) mod file_activity;
 mod file_menu;
 mod finish_commit;
 pub(crate) mod flat_face;
+mod grouping;
 #[cfg(test)]
 #[path = "app/hidden_selection_tests.rs"]
 mod hidden_selection_tests;
@@ -78,6 +79,7 @@ pub(crate) mod lineweights;
 #[cfg(test)]
 #[path = "app/lineweights_tests.rs"]
 mod lineweights_tests;
+mod local_edit;
 mod local_outliner;
 pub(crate) mod local_time;
 pub(crate) mod measure_axis;
@@ -88,6 +90,7 @@ mod model_dimension_tool;
 #[cfg(test)]
 #[path = "app/model_dimension_tool_tests.rs"]
 mod model_dimension_tool_tests;
+pub(crate) mod object_pick;
 pub(crate) mod occurrence_overlay;
 mod opening_view;
 pub(crate) mod ortho;
@@ -302,6 +305,8 @@ pub(crate) use commands::*;
 pub(crate) use document::SaveFailure;
 pub(crate) use drawing::*;
 pub(crate) use fea_review::FeaReviewDialog;
+pub(crate) use local_edit::LocalEdit;
+pub(crate) use object_pick::PickedObject;
 pub(crate) use overlay_edges::ProjectedEdge;
 pub(crate) use scale_grips::{ScaleInput, axis_drives};
 #[cfg(test)]

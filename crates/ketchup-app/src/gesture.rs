@@ -5,11 +5,10 @@
 //! Also the Move, Rotate and Scale sessions and the corrections a finished
 //! transform or push/pull leaves open to a typed value.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::{
-    Axis, BodyId, DefinitionId, DocumentId, ElementId, FeatureId, GroupId, InstancePath,
+    Axis, BodyId, DefinitionId, DocumentId, ElementId, FeatureId, InstancePath, ObjectSet,
     OccurrenceId, Pos2, PushPullSourcePlan, SelectionId, SnapshotBoundTopologicalSelection, Vec2,
     Vec3, planar_push_pull,
 };
@@ -234,8 +233,7 @@ pub(crate) struct MoveDrag {
     pub(crate) source_document_id: DocumentId,
     pub(crate) source_revision: u64,
     pub(crate) selection: SelectionId,
-    pub(crate) occurrence_paths: BTreeSet<InstancePath>,
-    pub(crate) group_id: Option<GroupId>,
+    pub(crate) objects: ObjectSet,
     pub(crate) profile_target: Option<MoveProfileTarget>,
     pub(crate) pointer_start_world: Vec3,
     pub(crate) plane_z: f64,
@@ -264,8 +262,7 @@ pub(crate) struct ScaleDrag {
     pub(crate) source_document_id: DocumentId,
     pub(crate) source_revision: u64,
     pub(crate) selection: SelectionId,
-    pub(crate) occurrence_paths: BTreeSet<InstancePath>,
-    pub(crate) group_id: Option<GroupId>,
+    pub(crate) objects: ObjectSet,
     pub(crate) centre_mm: Vec3,
     pub(crate) centre_screen: Pos2,
     pub(crate) reference_screen: Vec2,
@@ -285,8 +282,7 @@ pub(crate) struct RotateDrag {
     pub(crate) source_document_id: DocumentId,
     pub(crate) source_revision: u64,
     pub(crate) selection: SelectionId,
-    pub(crate) occurrence_paths: BTreeSet<InstancePath>,
-    pub(crate) group_id: Option<GroupId>,
+    pub(crate) objects: ObjectSet,
     pub(crate) centre_mm: Vec3,
     pub(crate) axis: Axis,
     /// The starting arm, measured from `centre_mm` inside the rotation plane.
@@ -382,13 +378,24 @@ pub(crate) struct RotationGuide {
     pub(crate) angle_degrees: f64,
 }
 
+/// What was selected after the edit a typed value corrects.
 #[derive(Clone, Eq, PartialEq)]
-pub(crate) enum CorrectionSelection {
-    Occurrences {
-        occurrence_ids: BTreeSet<OccurrenceId>,
+pub(crate) struct CorrectionSelection {
+    pub(crate) objects: ObjectSet,
+    pub(crate) primary_occurrence_id: Option<OccurrenceId>,
+}
+
+impl CorrectionSelection {
+    /// Parts and components no selected group holds.
+    pub(crate) fn loose(
+        occurrence_ids: impl IntoIterator<Item = OccurrenceId>,
         primary_occurrence_id: Option<OccurrenceId>,
-    },
-    Group(GroupId),
+    ) -> Self {
+        Self {
+            objects: ObjectSet::loose(occurrence_ids.into_iter().map(InstancePath::root).collect()),
+            primary_occurrence_id,
+        }
+    }
 }
 
 #[derive(Clone)]

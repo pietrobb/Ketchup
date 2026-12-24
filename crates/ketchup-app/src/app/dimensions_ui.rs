@@ -46,7 +46,7 @@ impl KetchupApp {
     /// picked with, no group is selected and the dimension still exists.
     pub(crate) fn picked_dimension_id(&self) -> Option<PersistentDimensionId> {
         let (id, with) = self.picked_dimension.as_ref()?;
-        if *with != self.selected_instance_paths() || self.selection.selected_group.is_some() {
+        if *with != self.selected_instance_paths() || !self.selection.groups.is_empty() {
             return None;
         }
         let snapshot = self.document.current();

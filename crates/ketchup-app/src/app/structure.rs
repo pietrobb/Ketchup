@@ -139,7 +139,7 @@ impl KetchupApp {
         moving_id: OccurrenceId,
         reference_id: OccurrenceId,
     ) -> Option<OccurrenceAlignmentSourcePlan> {
-        if self.selection.selected_group.is_some()
+        if !self.selection.groups.is_empty()
             || moving_id == reference_id
             || matches!(
                 self.selection.edit_context.last(),
@@ -170,7 +170,7 @@ impl KetchupApp {
             occurrence_paths,
             occurrence_count,
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             moving_id,
             moving_definition_id: moving.definition_id(),
@@ -203,7 +203,7 @@ impl KetchupApp {
         occurrence_ids: &BTreeSet<OccurrenceId>,
     ) -> Option<OccurrenceDistributionSourcePlan> {
         if occurrence_ids.len() < 3
-            || self.selection.selected_group.is_some()
+            || !self.selection.groups.is_empty()
             || matches!(
                 self.selection.edit_context.last(),
                 Some(EditContext::Definition { .. })
@@ -252,7 +252,7 @@ impl KetchupApp {
             occurrence_count: occurrence_paths.len(),
             occurrence_paths,
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             occurrences,
         })
@@ -288,7 +288,7 @@ impl KetchupApp {
                 occurrence_paths,
                 occurrence_count,
                 source_primary: self.selection.primary.clone(),
-                source_selected_group: self.selection.selected_group,
+                source_groups: self.selection.groups.clone(),
                 edit_context: self.selection.edit_context.clone(),
                 occurrence_id,
                 definition_id,
@@ -333,7 +333,7 @@ impl KetchupApp {
                 occurrence_paths,
                 occurrence_count,
                 source_primary: self.selection.primary.clone(),
-                source_selected_group: self.selection.selected_group,
+                source_groups: self.selection.groups.clone(),
                 edit_context: self.selection.edit_context.clone(),
                 occurrence_id,
                 definition_id,
@@ -378,7 +378,7 @@ impl KetchupApp {
                 occurrence_paths,
                 occurrence_count,
                 source_primary: self.selection.primary.clone(),
-                source_selected_group: self.selection.selected_group,
+                source_groups: self.selection.groups.clone(),
                 edit_context: self.selection.edit_context.clone(),
                 occurrence_id,
                 definition_id,
@@ -411,117 +411,17 @@ impl KetchupApp {
         (definitions.len() == 1).then(|| *definitions.first().expect("one definition exists"))
     }
 
-    pub(crate) fn occurrence_in_active_context(&self, instance_path: &InstancePath) -> bool {
-        self.active_scene_query()
-            .into_iter()
-            .any(|occurrence| occurrence.instance_path == *instance_path)
-    }
-
-    pub(crate) fn select_group(&mut self, group_id: GroupId) -> bool {
-        let snapshot = self.document.current();
-        let Some(group) = snapshot.group(group_id) else {
-            return false;
-        };
-        let ids = self
-            .active_scene_query()
-            .into_iter()
-            .filter(|occurrence| {
-                occurrence.instance_path.is_root() && occurrence.parent == Some(group_id)
-            })
-            .map(|occurrence| occurrence.instance_path)
-            .collect::<BTreeSet<_>>();
-        if ids.is_empty() {
-            return false;
-        }
-        let name = group.name().to_owned();
-        self.end_transform_correction();
-        self.selection.clear();
-        self.selection.occurrences = ids;
-        self.selection.selected_group = Some(group_id);
-        self.digest = self.catalog.format(
-            "digest-selected-group",
-            &BTreeMap::from([
-                ("name", name),
-                ("count", self.selection_count().to_string()),
-            ]),
-        );
-        true
-    }
-
-    pub(crate) fn enter_group_context(&mut self, group_id: GroupId) -> bool {
-        if self.document.current().group(group_id).is_none() {
-            return false;
-        }
-        self.cancel_transform_session();
-        self.end_transform_correction();
-        self.selection
-            .edit_context
-            .push(EditContext::Group(group_id));
-        self.invalidate_pending_import_reviews();
-        self.selection.clear();
-        self.digest = self.catalog.text("digest-entered-group-context");
-        true
-    }
-
-    /// The edit context entering `instance_path` from the active one opens,
-    /// None when it is not in the active context. Changes nothing.
-    pub(crate) fn context_entering(&self, instance_path: InstancePath) -> Option<EditContext> {
-        let snapshot = self.document.current();
-        let Ok(resolved) = snapshot.resolve_instance_path(&instance_path) else {
-            return None;
-        };
-        if !self.occurrence_in_active_context(&instance_path) {
-            return None;
-        }
-        let root = snapshot.occurrence(instance_path.root_occurrence());
-        let parent = root.and_then(|occurrence| occurrence.parent());
-        Some(match (self.selection.edit_context.last(), parent) {
-            (None, Some(parent)) if instance_path.is_root() => EditContext::Group(parent),
-            _ => EditContext::Definition {
-                definition_id: resolved.definition_id,
-                instance_path,
-            },
-        })
-    }
-
-    pub(crate) fn enter_occurrence_context(&mut self, instance_path: InstancePath) -> bool {
-        let Some(context) = self.context_entering(instance_path) else {
-            return false;
-        };
-        self.cancel_transform_session();
-        self.end_transform_correction();
-        self.selection.edit_context.push(context.clone());
-        self.invalidate_pending_import_reviews();
-        self.selection.clear();
-        self.digest = self.catalog.text(match context {
-            EditContext::Group(_) => "digest-entered-group-context",
-            EditContext::Definition { .. } => "digest-entered-component-context",
-        });
-        true
-    }
-
+    /// Selects the part or component of an Outliner row, exactly that one: the way to one
+    /// part of a closed group.
     pub(crate) fn select_from_outliner(&mut self, instance_path: InstancePath, additive: bool) {
         if !self.occurrence_in_active_context(&instance_path) {
             return;
         }
-        self.end_transform_correction();
         let snapshot = self.document.current();
-        let root_id = instance_path.root_occurrence();
-        if self.selection.edit_context.is_empty()
-            && instance_path.is_root()
-            && let Some(group_id) = snapshot
-                .occurrence(root_id)
-                .and_then(|occurrence| occurrence.parent())
-        {
-            self.select_group(group_id);
-            return;
-        }
-        self.selection.select_path(instance_path.clone(), additive);
-        if let Some(item) = snapshot
-            .scene_query()
-            .into_iter()
-            .find(|item| item.instance_path == instance_path)
-        {
+        let mut scene = snapshot.scene_query().into_iter();
+        let row = scene.find(|item| item.instance_path == instance_path);
+        self.select_object(PickedObject::Occurrence(instance_path), additive);
+        if let Some(item) = row {
             self.digest = self.catalog.format(
                 "digest-selected-outliner",
                 &BTreeMap::from([("name", item.occurrence_name)]),
@@ -585,19 +485,18 @@ impl KetchupApp {
             .map(|definition| {
                 let local_box = sizes.get(&definition.id()).copied().flatten();
                 let specification =
-                    Self::definition_bounds(&snapshot, exact, definition.id(), local_box)
-                        .map_or_else(
-                            || "—".to_owned(),
-                            |[minimum, maximum]| {
-                                let size = maximum - minimum;
-                                self.user_decimal(format!(
-                                    "{} × {} × {}",
-                                    format_height(size.x),
-                                    format_height(size.y),
-                                    format_height(size.z)
-                                ))
-                            },
-                        );
+                    Self::object_bounds(&snapshot, exact, definition.id(), local_box).map_or_else(
+                        || "—".to_owned(),
+                        |[minimum, maximum]| {
+                            let size = maximum - minimum;
+                            self.user_decimal(format!(
+                                "{} × {} × {}",
+                                format_height(size.x),
+                                format_height(size.y),
+                                format_height(size.z)
+                            ))
+                        },
+                    );
                 let occurrences = by_definition
                     .get(&definition.id())
                     .into_iter()
@@ -629,34 +528,42 @@ impl KetchupApp {
             .collect()
     }
 
+    /// The groups of the open context, each followed by the groups in it, with the count of
+    /// all parts below. An open component shows its own groups instead.
     pub(crate) fn outliner_groups(&self) -> Vec<OutlinerGroup> {
         let snapshot = self.document.current();
-        snapshot
-            .groups()
-            .map(|group| OutlinerGroup {
+        let open = match self.selection.edit_context.last() {
+            Some(EditContext::Definition { .. }) => return Vec::new(),
+            Some(EditContext::Group(id)) => Some(*id),
+            None => None,
+        };
+        let mut counts = BTreeMap::<GroupId, usize>::new();
+        for parent in snapshot.occurrences().filter_map(|part| part.parent()) {
+            for group in snapshot.group_lineage(parent) {
+                *counts.entry(group).or_default() += 1;
+            }
+        }
+        let mut children = BTreeMap::<Option<GroupId>, Vec<&Group>>::new();
+        for group in snapshot.groups() {
+            children.entry(group.parent()).or_default().push(group);
+        }
+        let mut rows = Vec::new();
+        let mut waiting: Vec<(u16, &Group)> = Vec::new();
+        let mut below = |parent, depth: u16, waiting: &mut Vec<(u16, _)>| {
+            let inside = children.remove(&parent).into_iter().flatten().rev();
+            waiting.extend(inside.map(|group| (depth, group)));
+        };
+        below(open, 0, &mut waiting);
+        while let Some((depth, group)) = waiting.pop() {
+            rows.push(OutlinerGroup {
                 id: group.id(),
                 name: group.name().to_owned(),
-                member_count: snapshot
-                    .occurrences()
-                    .filter(|occurrence| occurrence.parent() == Some(group.id()))
-                    .count(),
-            })
-            .collect()
-    }
-
-    pub(crate) fn selected_group_id(&self) -> Option<GroupId> {
-        if let Some(group_id) = self.selection.selected_group {
-            return Some(group_id);
+                depth,
+                member_count: counts.get(&group.id()).copied().unwrap_or(0),
+            });
+            below(Some(group.id()), depth.saturating_add(1), &mut waiting);
         }
-        let snapshot = self.document.current();
-        let mut ids = self.selected_occurrence_ids().into_iter();
-        let first = snapshot.occurrence(ids.next()?)?.parent()?;
-        ids.all(|id| {
-            snapshot
-                .occurrence(id)
-                .is_some_and(|occurrence| occurrence.parent() == Some(first))
-        })
-        .then_some(first)
+        rows
     }
 
     pub(crate) fn make_unique_source_plan(&self) -> Option<MakeUniqueSourcePlan> {
@@ -714,7 +621,7 @@ impl KetchupApp {
             occurrence_paths,
             occurrence_id,
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             source_definition_id,
             source_definition_name,
@@ -746,7 +653,7 @@ impl KetchupApp {
                 occurrence_paths,
                 occurrence_count,
                 source_primary: self.selection.primary.clone(),
-                source_selected_group: self.selection.selected_group,
+                source_groups: self.selection.groups.clone(),
                 edit_context: self.selection.edit_context.clone(),
                 occurrence_id,
                 original_name,
@@ -869,7 +776,7 @@ impl KetchupApp {
             occurrence_count: 1,
             occurrence_id,
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             source_definition_id,
             source_definition_name,
@@ -985,7 +892,7 @@ impl KetchupApp {
             instance_paths,
             instance_count,
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             definition_id,
             original_name,
@@ -1142,7 +1049,7 @@ impl KetchupApp {
         &self,
         target_grounded: bool,
     ) -> Option<GroundedOccurrenceSourcePlan> {
-        if self.selection.selected_group.is_some() || !self.selection.edit_context.is_empty() {
+        if !self.selection.groups.is_empty() || !self.component_is_closed() {
             return None;
         }
         let occurrence_paths = self.selected_instance_paths();
@@ -1162,7 +1069,7 @@ impl KetchupApp {
             occurrence_paths,
             occurrence_count,
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             occurrence_id,
             source_grounded,
@@ -1208,7 +1115,7 @@ impl KetchupApp {
     }
 
     pub(crate) fn hide_others_source_plan(&self) -> Option<HideOthersSourcePlan> {
-        self.selection.edit_context.is_empty().then_some(())?;
+        self.component_is_closed().then_some(())?;
         let selected_occurrence_ids = self.selected_occurrence_ids();
         let selected_paths = self.selected_instance_paths();
         if selected_occurrence_ids.is_empty()
@@ -1268,7 +1175,7 @@ impl KetchupApp {
     }
 
     pub(crate) fn unhide_all_source_plan(&self) -> Option<UnhideAllSourcePlan> {
-        self.selection.edit_context.is_empty().then_some(())?;
+        self.component_is_closed().then_some(())?;
         let snapshot = self.document.current();
         let hidden_occurrence_ids = snapshot
             .occurrences()
@@ -1332,205 +1239,8 @@ impl KetchupApp {
             .count()
     }
 
-    pub(crate) fn group_selection_source_plan(&self) -> Option<GroupSelectionSourcePlan> {
-        if self.selection.selected_group.is_some() {
-            return None;
-        }
-        let paths = self.selected_instance_paths();
-        if paths.len() < 2 || paths.iter().any(|path| !path.is_root()) {
-            return None;
-        }
-        let occurrence_ids = paths
-            .iter()
-            .map(InstancePath::root_occurrence)
-            .collect::<BTreeSet<_>>();
-        let snapshot = self.document.current();
-        let parents = occurrence_ids
-            .iter()
-            .map(|id| {
-                let occurrence = snapshot.occurrence(*id)?;
-                self.occurrence_in_active_context(&InstancePath::root(*id))
-                    .then_some(occurrence.parent())
-            })
-            .collect::<Option<BTreeSet<_>>>()?;
-        if parents.len() != 1 {
-            return None;
-        }
-        let parent = *parents.first()?;
-        let group_id = GroupId(
-            snapshot
-                .groups()
-                .map(|group| group.id().0)
-                .max()
-                .unwrap_or(0)
-                .checked_add(1)?,
-        );
-        let mut commands = vec![CanonicalCommand::CreateGroup {
-            id: group_id,
-            name: self.catalog.format(
-                "model-default-group",
-                &BTreeMap::from([("number", group_id.0.to_string())]),
-            ),
-            transform: Transform::identity(),
-            parent,
-        }];
-        commands.extend(occurrence_ids.iter().copied().map(|id| {
-            CanonicalCommand::SetOccurrenceParent {
-                id,
-                parent: Some(group_id),
-            }
-        }));
-        Some(GroupSelectionSourcePlan {
-            source_revision: snapshot.revision_id(),
-            group_id,
-            occurrence_count: occurrence_ids.len(),
-            occurrence_ids,
-            edit_context: self.selection.edit_context.clone(),
-            commands,
-        })
-    }
-
-    pub(crate) fn ungroup_selection_source_plan(&self) -> Option<UngroupSelectionSourcePlan> {
-        if !self.selection.edit_context.is_empty() || self.selection.primary.is_some() {
-            return None;
-        }
-        let group_id = self.selection.selected_group?;
-        let snapshot = self.document.current();
-        let group = snapshot.group(group_id)?;
-        let expected_selection = self
-            .active_scene_query()
-            .into_iter()
-            .filter(|occurrence| {
-                occurrence.instance_path.is_root() && occurrence.parent == Some(group_id)
-            })
-            .map(|occurrence| occurrence.instance_path)
-            .collect::<BTreeSet<_>>();
-        if expected_selection.is_empty() || self.selection.occurrences != expected_selection {
-            return None;
-        }
-        let occurrence_ids = expected_selection
-            .iter()
-            .map(InstancePath::root_occurrence)
-            .collect::<BTreeSet<_>>();
-        let occurrences = occurrence_ids
-            .iter()
-            .map(|id| Some((*id, snapshot.occurrence(*id)?.transform())))
-            .collect::<Option<Vec<_>>>()?;
-        let child_groups = snapshot
-            .groups()
-            .filter(|child| child.parent() == Some(group_id))
-            .map(|child| (child.id(), child.transform()))
-            .collect::<Vec<_>>();
-        let group_transform = group.transform();
-        let parent = group.parent();
-        let mut commands = Vec::new();
-        for (id, transform) in &occurrences {
-            commands.push(CanonicalCommand::SetOccurrenceTransform {
-                id: *id,
-                transform: group_transform.compose(*transform),
-            });
-            commands.push(CanonicalCommand::SetOccurrenceParent { id: *id, parent });
-        }
-        for (id, transform) in &child_groups {
-            commands.push(CanonicalCommand::SetGroupTransform {
-                id: *id,
-                transform: group_transform.compose(*transform),
-            });
-            commands.push(CanonicalCommand::SetGroupParent { id: *id, parent });
-        }
-        commands.push(CanonicalCommand::DeleteGroup { id: group_id });
-        Some(UngroupSelectionSourcePlan {
-            source_revision: snapshot.revision_id(),
-            group_id,
-            occurrence_count: occurrence_ids.len(),
-            occurrence_ids,
-            item_count: occurrences.len() + child_groups.len(),
-            edit_context: self.selection.edit_context.clone(),
-            commands,
-        })
-    }
-
-    pub(crate) fn apply_group_selection_source_plan(
-        &mut self,
-        plan: GroupSelectionSourcePlan,
-    ) -> bool {
-        if plan.source_revision != self.document_revision()
-            || plan.occurrence_count != plan.occurrence_ids.len()
-            || self.group_selection_source_plan().as_ref() != Some(&plan)
-        {
-            return false;
-        }
-        let GroupSelectionSourcePlan {
-            group_id,
-            occurrence_count,
-            commands,
-            ..
-        } = plan;
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
-            return false;
-        }
-        self.select_group(group_id);
-        self.digest = self.catalog.format(
-            "digest-grouped",
-            &BTreeMap::from([("count", occurrence_count.to_string())]),
-        );
-        true
-    }
-
-    pub fn group_selected(&mut self) -> bool {
-        let Some(plan) = self.group_selection_source_plan() else {
-            return false;
-        };
-        self.apply_group_selection_source_plan(plan)
-    }
-
-    pub(crate) fn apply_ungroup_selection_source_plan(
-        &mut self,
-        plan: UngroupSelectionSourcePlan,
-    ) -> bool {
-        if plan.source_revision != self.document_revision()
-            || plan.occurrence_count != plan.occurrence_ids.len()
-            || self.ungroup_selection_source_plan().as_ref() != Some(&plan)
-        {
-            return false;
-        }
-        let UngroupSelectionSourcePlan {
-            occurrence_ids,
-            item_count,
-            commands,
-            ..
-        } = plan;
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
-            return false;
-        }
-        self.selection.clear();
-        self.selection
-            .occurrences
-            .extend(occurrence_ids.into_iter().map(InstancePath::root));
-        self.digest = self.catalog.format(
-            "digest-ungrouped",
-            &BTreeMap::from([("count", item_count.to_string())]),
-        );
-        true
-    }
-
-    pub fn ungroup_selected(&mut self) -> bool {
-        let Some(plan) = self.ungroup_selection_source_plan() else {
-            return false;
-        };
-        self.apply_ungroup_selection_source_plan(plan)
-    }
-
     pub(crate) fn make_component_source_plan(&self) -> Option<MakeComponentSourcePlan> {
-        if !self.selection.edit_context.is_empty()
-            || (self.selection.selected_group.is_some() && self.selection.primary.is_some())
-        {
+        if !self.component_is_closed() {
             return None;
         }
         let snapshot = self.document.current();
@@ -1541,45 +1251,11 @@ impl KetchupApp {
             occurrence_count,
             subtree_occurrence_count,
             mut commands,
-        ) = if let Some(group_id) = self.selection.selected_group {
+        ) = if let Some(group_id) = self.selection.single_group() {
             let group = snapshot.group(group_id)?;
-            if group.parent().is_some() {
-                return None;
-            }
-            let expected_selection = self
-                .active_scene_query()
-                .into_iter()
-                .filter(|occurrence| {
-                    occurrence.instance_path.is_root() && occurrence.parent == Some(group_id)
-                })
-                .map(|occurrence| occurrence.instance_path)
-                .collect::<BTreeSet<_>>();
-            if expected_selection.is_empty() || self.selection.occurrences != expected_selection {
-                return None;
-            }
-            let mut local_ids = snapshot
-                .groups()
-                .filter(|candidate| candidate.id() != group_id)
-                .filter_map(|candidate| {
-                    let mut parent = candidate.parent();
-                    while let Some(id) = parent {
-                        if id == group_id {
-                            return Some(candidate.id().0);
-                        }
-                        parent = snapshot.group(id).and_then(|group| group.parent());
-                    }
-                    None
-                })
-                .collect::<BTreeSet<_>>();
-            let mut subtree_occurrence_count = 0;
-            for occurrence in snapshot.occurrences().filter(|occurrence| {
-                Self::group_contains_occurrence(&snapshot, group_id, occurrence.id())
-            }) {
-                if !local_ids.insert(occurrence.id().0) {
-                    return None;
-                }
-                subtree_occurrence_count += 1;
-            }
+            let expected_selection = self.selection.occurrences.clone();
+            let subtree_occurrence_count =
+                local_ids_after_conversion(&snapshot, &BTreeSet::from([group_id]), false)?;
             (
                 group_id,
                 group.name().to_owned(),
@@ -1590,20 +1266,10 @@ impl KetchupApp {
             )
         } else {
             let group_plan = self.group_selection_source_plan()?;
-            if group_plan.occurrence_ids.iter().any(|id| {
-                snapshot
-                    .occurrence(*id)
-                    .is_none_or(|occurrence| occurrence.parent().is_some())
-            }) {
-                return None;
-            }
-            let occurrence_paths = group_plan
-                .occurrence_ids
-                .iter()
-                .copied()
-                .map(InstancePath::root)
-                .collect::<BTreeSet<_>>();
+            let held = local_ids_after_conversion(&snapshot, &group_plan.child_groups, true)?;
+            let occurrence_paths = self.selection.occurrences.clone();
             let occurrence_count = occurrence_paths.len();
+            let subtree_occurrence_count = held + group_plan.occurrence_count;
             (
                 group_plan.group_id,
                 self.catalog.format(
@@ -1612,7 +1278,7 @@ impl KetchupApp {
                 ),
                 occurrence_paths,
                 occurrence_count,
-                occurrence_count,
+                subtree_occurrence_count,
                 group_plan.commands,
             )
         };
@@ -1654,7 +1320,7 @@ impl KetchupApp {
             occurrence_count,
             occurrence_paths,
             primary: self.selection.primary.clone(),
-            selected_group: self.selection.selected_group,
+            groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             component_name,
             subtree_occurrence_count,
@@ -1896,15 +1562,8 @@ impl KetchupApp {
             false,
         );
         self.selection.occurrences.extend(target_paths);
-        let target_ids = targets
-            .iter()
-            .map(|(target_id, _)| *target_id)
-            .collect::<BTreeSet<_>>();
         self.record_transform_correction(
-            CorrectionSelection::Occurrences {
-                occurrence_ids: target_ids,
-                primary_occurrence_id: None,
-            },
+            CorrectionSelection::loose(targets.iter().map(|(target_id, _)| *target_id), None),
             CorrectionOperation::Rotate(RotateCorrection {
                 copy_source_occurrence_ids: Some(source_ids),
                 centre_mm,
@@ -2045,14 +1704,10 @@ impl KetchupApp {
             false,
         );
         self.selection.occurrences.extend(target_paths);
-        let target_ids = targets
-            .iter()
-            .map(|(target_id, _)| *target_id)
-            .collect::<BTreeSet<_>>();
-        let correction_selection = CorrectionSelection::Occurrences {
-            occurrence_ids: target_ids,
-            primary_occurrence_id: Some(primary_target_id),
-        };
+        let correction_selection = CorrectionSelection::loose(
+            targets.iter().map(|(target_id, _)| *target_id),
+            Some(primary_target_id),
+        );
         let correction = CorrectionOperation::MoveCopy(MoveCopyCorrection {
             source_occurrence_ids: source_ids,
             first_copy_occurrence_id: targets[0].0,
@@ -2790,7 +2445,7 @@ impl KetchupApp {
     }
 
     pub(crate) fn duplicate_source_plan(&self) -> Option<DuplicateSourcePlan> {
-        if !self.selection.edit_context.is_empty() {
+        if !self.component_is_closed() {
             return None;
         }
         let CopySourcePlan {
@@ -2918,23 +2573,6 @@ impl KetchupApp {
             .map(|preview| preview.plan.source.target.definition_id)
     }
 
-    pub(crate) fn group_contains_occurrence(
-        snapshot: &Snapshot,
-        group_id: GroupId,
-        occurrence_id: OccurrenceId,
-    ) -> bool {
-        let mut parent = snapshot
-            .occurrence(occurrence_id)
-            .and_then(|occurrence| occurrence.parent());
-        while let Some(candidate) = parent {
-            if candidate == group_id {
-                return true;
-            }
-            parent = snapshot.group(candidate).and_then(|group| group.parent());
-        }
-        false
-    }
-
     /// The bounds of `definition_id` in its own space, taken from whatever
     /// geometry the viewport actually paints for it.
     ///
@@ -3027,6 +2665,48 @@ impl KetchupApp {
             }
         }
         local_box.map(|item| [item.origin_mm, item.origin_mm + item.size_mm])
+    }
+
+    /// The bounds of a part, or of a component as the box around its visible parts: it has
+    /// no shape of its own, so [`Self::definition_bounds`] has none for it.
+    fn object_bounds(
+        snapshot: &Snapshot,
+        results: Option<&ExactResultRegistry>,
+        definition_id: DefinitionId,
+        local_box: Option<ProjectedBox>,
+    ) -> Option<[Vec3; 2]> {
+        if let Some(own) = Self::definition_bounds(snapshot, results, definition_id, local_box) {
+            return Some(own);
+        }
+        let definition = snapshot.definition(definition_id)?;
+        let mut corners = Vec::new();
+        for local_id in definition.local_occurrence_ids() {
+            let part = snapshot.local_occurrence(LocalOccurrenceKey {
+                definition_id: definition.id(),
+                local_id: *local_id,
+            })?;
+            let bounds = Self::object_bounds(snapshot, results, part.definition_id(), None);
+            let (true, Some([minimum, maximum])) = (part.visible(), bounds) else {
+                continue;
+            };
+            let mut placement = part.transform();
+            let mut group = part.parent();
+            while let Some(local_id) = group {
+                let key = LocalGroupKey {
+                    definition_id: definition.id(),
+                    local_id,
+                };
+                let around = snapshot.local_group(key)?;
+                placement = around.transform().compose(placement);
+                group = around.parent();
+            }
+            let size = maximum - minimum;
+            corners.extend(
+                box_corners(size.x, size.y, size.z)
+                    .map(|corner| transform_model_point(placement, corner + minimum)),
+            );
+        }
+        bounds_of(corners.into_iter())
     }
 
     pub(crate) fn show_occurrence_rename_window(&mut self, context: &egui::Context) {
@@ -3386,4 +3066,31 @@ pub(crate) fn translated_in_parent_space(
     delta: Vec3,
 ) -> Option<Transform> {
     moved_in_parent_space(snapshot, parent, local, delta).ok()
+}
+
+/// How many parts Make component would take out of `groups`, which become groups of the
+/// component too when `kept`. `None` when a group and a part would get the same id there:
+/// a component numbers both together.
+fn local_ids_after_conversion(
+    snapshot: &Snapshot,
+    groups: &BTreeSet<GroupId>,
+    kept: bool,
+) -> Option<usize> {
+    let mut ids: BTreeSet<_> = snapshot
+        .groups()
+        .filter(|group| kept || !groups.contains(&group.id()))
+        .filter(|group| {
+            let lineage = snapshot.group_lineage(group.id());
+            lineage.iter().any(|id| groups.contains(id))
+        })
+        .map(|group| group.id().0)
+        .collect();
+    let mut parts = 0;
+    for part in object_pick::group_parts(snapshot, groups) {
+        if !ids.insert(part.id().0) {
+            return None;
+        }
+        parts += 1;
+    }
+    Some(parts)
 }

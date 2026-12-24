@@ -798,7 +798,9 @@ command-unavailable-open-outline = Indisponibil acum: conturul selectat este des
 command-unavailable-spline-outline = Indisponibil acum: conturul selectat este salvat ca un singur spline, ca în fișierele mai vechi; desenați-l din nou cu instrumentul Spline.
 command-unavailable-sketch-outline = Indisponibil acum: conturul selectat este salvat ca schiță, ca în fișierele mai vechi; desenați-l din nou cu instrumentele de desen.
 command-unavailable-mixed-outline = Indisponibil acum: se pot decala poligoane, cercuri, elipse, curbe închise și arce unite cu linii care nu se întorc spre interior; conturul selectat este de alt fel.
-command-unavailable-open-group = Indisponibil într-un grup deschis: ieșiți mai întâi din el cu Esc.
+command-unavailable-open-component = Indisponibil în interiorul unei componente deschise: pe piesele ei funcționează Mutare, Rotire, Ștergere și Culoare și schimbă fiecare copie. Pentru orice altceva, ieși cu Esc și lucrează cu toată componenta.
+command-unavailable-whole-group = Indisponibil pentru un grup întreg: deschide-l cu dublu clic și selectează piesele lui.
+command-unavailable-group-parents = Indisponibil acum: obiectele selectate se află în grupuri diferite. Deschide grupul care le conține și selectează-le acolo sau desfă mai întâi grupurile.
 menu-command = { $label }    { $shortcut }
 file-new = Model nou
 file-open = Deschide…
@@ -1897,8 +1899,16 @@ digest-selected-group = Grupul „{ $name }” selectat · { $count ->
         [few] { $count } membri
        *[other] { $count } de membri
     }
+digest-group-has-no-visible-part = Grupul „{ $name }” nu are nicio piesă vizibilă, așa că nu poate fi selectat; afișează mai întâi o piesă din el
 digest-entered-group-context = Editare grup · obiectele din exterior sunt izolate
 digest-entered-component-context = Editare definiție componentă · instanțele partajate urmează
+digest-local-deleted = Piese șterse din componentă: { $count } · copii ale ei schimbate: { $copies } · 1 pas de anulare
+digest-local-colored = Piese recolorate din componentă: { $count } · copii ale ei schimbate: { $copies } · 1 pas de anulare
+digest-local-colored-under-copy = Piese recolorate din componentă: { $count } · copii: { $copies }. Această copie are o culoare proprie care le acoperă; resetează culoarea întregii componente ca să le vezi
+digest-local-copies-follow = copii ale componentei schimbate: { $copies }
+digest-local-delete-would-empty = Nu s-a șters: o componentă are nevoie de cel puțin o piesă. Ieși cu Esc și șterge toată componenta
+digest-open-part-does-not-move = Nu s-a mutat: forma acestei piese este deschisă pentru editare. Ieși cu Esc și mută toată piesa
+digest-local-placed-by-copy = Nu s-a mutat: această copie a componentei așază piesa în felul ei, așa că schimbarea nu s-ar vedea aici. Deschide altă copie și mută piesa acolo
 digest-exited-edit-context = S-a ieșit dintr-un context de editare
 digest-grouped = { $count ->
         [one] { $count } instanță a fost grupată fără a fi mutată
@@ -2626,8 +2636,10 @@ model-unhide-all = Reafișează tot
 status-tool = Instrument: { $tool }
 status-selected = { $count } selectate
 status-selected-hidden = dintre care { $count } ascunse
-status-editing-group = editare grup { $id }
-status-editing-component = editare componentă { $id }
+status-editing = se editează { $path }
+hover-group = Grupul „{ $name }”
+hover-component = Componenta „{ $name }”
+hover-object-choice = { $name } · { $index }/{ $count }
 status-snap-on = atașare activă
 status-snap-off = atașare inactivă
 status-grid = grilă { $step } mm

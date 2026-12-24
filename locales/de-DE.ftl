@@ -794,7 +794,9 @@ command-unavailable-open-outline = Jetzt nicht verfügbar: Der ausgewählte Umri
 command-unavailable-spline-outline = Jetzt nicht verfügbar: Der ausgewählte Umriss ist wie in älteren Dateien als ein einziger Spline gespeichert; zeichnen Sie ihn mit dem Werkzeug Spline neu.
 command-unavailable-sketch-outline = Jetzt nicht verfügbar: Der ausgewählte Umriss ist wie in älteren Dateien als Skizze gespeichert; zeichnen Sie ihn mit den Zeichenwerkzeugen neu.
 command-unavailable-mixed-outline = Jetzt nicht verfügbar: Versetzen lassen sich Vielecke, Kreise, Ellipsen, geschlossene Kurven und Bögen mit Linien, die sich nicht nach innen wenden; der ausgewählte Umriss ist ein anderer.
-command-unavailable-open-group = In einer geöffneten Gruppe nicht verfügbar: Verlassen Sie sie zuerst mit Esc.
+command-unavailable-open-component = In einer geöffneten Komponente nicht verfügbar: Verschieben, Drehen, Löschen und Farbe wirken auf ihre Teile und ändern jede Kopie. Verlasse sie für alles andere mit Esc und arbeite mit der ganzen Komponente.
+command-unavailable-whole-group = Für eine ganze Gruppe nicht verfügbar: Öffne sie mit einem Doppelklick und wähle ihre Teile.
+command-unavailable-group-parents = Jetzt nicht verfügbar: Die ausgewählten Objekte liegen in verschiedenen Gruppen. Öffne die Gruppe, die sie enthält, und wähle sie dort, oder löse die Gruppen zuerst auf.
 menu-command = { $label }    { $shortcut }
 file-new = Neues Modell
 file-open = Öffnen…
@@ -1881,8 +1883,16 @@ digest-selected-group = Gruppe „{ $name }“ ausgewählt · { $count ->
         [one] { $count } Mitglied
        *[other] { $count } Mitglieder
     }
+digest-group-has-no-visible-part = Die Gruppe „{ $name }“ hat kein sichtbares Teil und lässt sich nicht auswählen; blende zuerst eines ihrer Teile ein
 digest-entered-group-context = Gruppe wird bearbeitet · äußere Objekte sind isoliert
 digest-entered-component-context = Komponentendefinition wird bearbeitet · gemeinsame Vorkommen folgen
+digest-local-deleted = Gelöschte Teile der Komponente: { $count } · geänderte Kopien: { $copies } · 1 Rückgängig-Schritt
+digest-local-colored = Umgefärbte Teile der Komponente: { $count } · geänderte Kopien: { $copies } · 1 Rückgängig-Schritt
+digest-local-colored-under-copy = Umgefärbte Teile der Komponente: { $count } · Kopien: { $copies }. Diese Kopie hat eine eigene Farbe, die sie überdeckt; setze die Farbe der ganzen Komponente zurück, um sie zu sehen
+digest-local-copies-follow = geänderte Kopien der Komponente: { $copies }
+digest-local-delete-would-empty = Nicht gelöscht: Eine Komponente braucht mindestens ein Teil. Verlasse sie mit Esc und lösche die ganze Komponente
+digest-open-part-does-not-move = Nicht bewegt: Die Form dieses Teils ist zum Bearbeiten geöffnet. Verlasse es mit Esc und bewege das ganze Teil
+digest-local-placed-by-copy = Nicht bewegt: Diese Kopie der Komponente platziert das Teil auf ihre eigene Weise, die Änderung wäre hier nicht zu sehen. Öffne eine andere Kopie und bewege das Teil dort
 digest-exited-edit-context = Einen Bearbeitungskontext verlassen
 digest-grouped = { $count ->
         [one] { $count } Vorkommen gruppiert, ohne es zu verschieben
@@ -2557,8 +2567,10 @@ model-unhide-all = Alle einblenden
 status-tool = Werkzeug: { $tool }
 status-selected = { $count } ausgewählt
 status-selected-hidden = davon { $count } ausgeblendet
-status-editing-group = Gruppe { $id } wird bearbeitet
-status-editing-component = Komponente { $id } wird bearbeitet
+status-editing = in Bearbeitung: { $path }
+hover-group = Gruppe „{ $name }“
+hover-component = Komponente „{ $name }“
+hover-object-choice = { $name } · { $index }/{ $count }
 status-snap-on = Fang an
 status-snap-off = Fang aus
 status-grid = Raster { $step } mm

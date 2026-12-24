@@ -5,21 +5,31 @@ const HOVER_FILL: Color32 = Color32::from_rgba_premultiplied(24, 94, 120, 120);
 const SELECTED_FILL: Color32 = Color32::from_rgba_premultiplied(128, 66, 18, 140);
 
 impl KetchupApp {
+    /// The names of the open groups and components, from the outermost in.
+    #[must_use]
+    pub fn edit_context_names(&self) -> Vec<String> {
+        let contexts = self.selection.edit_context.iter();
+        contexts
+            .map(|context| {
+                self.object_name(&match context {
+                    EditContext::Group(id) => PickedObject::Group(*id),
+                    EditContext::Definition { instance_path, .. } => {
+                        match instance_path.steps().last() {
+                            Some(InstancePathStep::Group(_)) => {
+                                PickedObject::LocalGroup(instance_path.clone())
+                            }
+                            _ => PickedObject::Occurrence(instance_path.clone()),
+                        }
+                    }
+                })
+            })
+            .collect()
+    }
+
     #[must_use]
     pub fn edit_context_readout(&self) -> String {
-        let snapshot = self.document.current();
         let mut path = vec![self.catalog.text("viewport-context-root")];
-        for context in &self.selection.edit_context {
-            let name = match context {
-                EditContext::Group(id) => snapshot.group(*id).map(|group| group.name()),
-                EditContext::Definition { definition_id, .. } => snapshot
-                    .definition(*definition_id)
-                    .map(|definition| definition.name()),
-            };
-            if let Some(name) = name {
-                path.push(name.to_owned());
-            }
-        }
+        path.extend(self.edit_context_names());
         if self.selection.edit_context.is_empty() {
             self.catalog.text("viewport-context-outside")
         } else {
@@ -198,11 +208,41 @@ impl KetchupApp {
     /// filling that face would only flicker from face to face while aiming.
     pub(crate) fn painted_hover_target(&self) -> Option<&SelectionId> {
         self.hover.target.as_ref().filter(|_| {
-            !matches!(
-                self.active_tool,
-                ActiveTool::Measure | ActiveTool::Orbit | ActiveTool::Pan | ActiveTool::ZoomWindow
-            )
+            self.hover.object.is_none()
+                && !matches!(
+                    self.active_tool,
+                    ActiveTool::Measure
+                        | ActiveTool::Orbit
+                        | ActiveTool::Pan
+                        | ActiveTool::ZoomWindow
+                )
         })
+    }
+
+    /// Outlines the group or component a click would take: filling the one face under the
+    /// pointer would promise that face.
+    pub(super) fn paint_hovered_object(&self, painter: &egui::Painter, rect: Rect) {
+        let Some(object) = self.hover.object.as_ref() else {
+            return;
+        };
+        if self.transform_tool.session.is_some() || self.object_is_selected(object) {
+            return;
+        }
+        let Some([minimum, maximum]) = self.hovered_object_bounds(object) else {
+            return;
+        };
+        let size = maximum - minimum;
+        let corners = box_corners(size.x, size.y, size.z).map(|corner| corner + minimum);
+        let stroke = Stroke::new(1.6_f32, Color32::from_rgb(76, 156, 216));
+        // Box corners differ in one coordinate along each of the 12 edges.
+        for from in 0..8_usize {
+            for bit in [1, 2, 4] {
+                if from & bit == 0 {
+                    let ends = [corners[from], corners[from | bit]];
+                    painter.line_segment(ends.map(|corner| self.project(corner, rect)), stroke);
+                }
+            }
+        }
     }
 
     pub(super) fn paint_face_feedback<'a>(

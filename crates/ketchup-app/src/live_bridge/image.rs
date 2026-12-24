@@ -75,7 +75,7 @@ struct VisualState {
     stamp: Stamp,
     camera: CameraViewState,
     distance: f64,
-    selection: Result<Vec<u64>, &'static str>,
+    selection: Result<Vec<u64>, selection_view::SelectionRefusal>,
     primary: Option<SelectionId>,
     exact: u64,
     topology: u64,

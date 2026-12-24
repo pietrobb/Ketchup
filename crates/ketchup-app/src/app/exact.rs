@@ -840,7 +840,7 @@ impl KetchupApp {
             source_revision: snapshot.revision_id(),
             source_digest: snapshot.canonical_digest(),
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             operation,
             keep_tool,

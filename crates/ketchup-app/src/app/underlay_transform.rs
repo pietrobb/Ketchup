@@ -17,7 +17,7 @@ impl KetchupApp {
         let id = self.selection.underlay()?;
         (self.selection.occurrences.is_empty()
             && self.selection.primary.is_none()
-            && self.selection.selected_group.is_none()
+            && self.selection.groups.is_empty()
             && self.document.current().underlay(id).is_some())
         .then_some(id)
     }
@@ -162,8 +162,7 @@ impl KetchupApp {
                 source_document_id: snapshot.document_id(),
                 source_revision: snapshot.revision_id(),
                 selection: underlay_reference(id, 0),
-                occurrence_paths: BTreeSet::new(),
-                group_id: None,
+                objects: ObjectSet::default(),
                 profile_target: None,
                 pointer_start_world: start,
                 plane_z: start.z,

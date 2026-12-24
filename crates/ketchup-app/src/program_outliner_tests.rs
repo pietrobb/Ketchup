@@ -347,6 +347,9 @@ fn nested_component_context_selects_only_leaves_of_the_chosen_inner_copy() {
     assert!(harness.state_mut().exit_edit_context());
     harness.run_steps(3);
     assert!(harness.query_by_label(&label).is_none());
+    assert_eq!(harness.state().edit_context_names(), ["outer", "pair"]);
+    assert!(harness.state_mut().exit_edit_context());
+    harness.run_steps(3);
     assert!(harness.query_by_label(&pair).is_some());
 }
 

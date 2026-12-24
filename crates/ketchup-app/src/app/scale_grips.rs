@@ -140,11 +140,8 @@ impl KetchupApp {
     /// The world box of everything a Scale now would stretch.
     pub(crate) fn scale_bounds(&self) -> Option<[Vec3; 2]> {
         let snapshot = self.document.current();
-        self.rotation_bounds_for(&scale_applies(
-            &snapshot,
-            self.selected_instance_paths(),
-            self.selection.selected_group,
-        ))
+        let objects = self.selected_objects();
+        self.rotation_bounds_for(&|path: &InstancePath| objects.holds(&snapshot, path))
     }
 
     /// The grip under `pointer`, within the reach of a drawing snap.

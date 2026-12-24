@@ -794,7 +794,9 @@ command-unavailable-open-outline = Not available now: the selected outline is op
 command-unavailable-spline-outline = Not available now: the selected outline is stored as one spline, as older files have it; draw it again with the Spline tool.
 command-unavailable-sketch-outline = Not available now: the selected outline is stored as a sketch, as older files have it; draw it again with the drawing tools.
 command-unavailable-mixed-outline = Not available now: Offset takes polygons, circles, ellipses, closed curves, and arcs joined with lines that do not turn inwards; the selected outline is another kind.
-command-unavailable-open-group = Not available inside an opened group: leave it with Esc first.
+command-unavailable-open-component = Not available inside an opened component: Move, Rotate, Delete and Colour work on its parts and change every copy. For anything else, leave it with Esc and work on the whole component.
+command-unavailable-whole-group = Not available for a whole group: open the group with a double-click and select its parts.
+command-unavailable-group-parents = Not available now: the selected objects lie in different groups. Open the group that holds them and select there, or ungroup first.
 menu-command = { $label }    { $shortcut }
 file-new = New model
 file-open = Open…
@@ -1881,8 +1883,16 @@ digest-selected-group = Selected group “{ $name }” · { $count ->
         [one] { $count } member
        *[other] { $count } members
     }
+digest-group-has-no-visible-part = Group “{ $name }” has no visible part, so it cannot be selected; show a part of it first
 digest-entered-group-context = Editing group · outside objects are isolated
 digest-entered-component-context = Editing component definition · shared occurrences follow
+digest-local-deleted = Deleted parts of the component: { $count } · copies of it that changed: { $copies } · 1 Undo step
+digest-local-colored = Coloured parts of the component: { $count } · copies of it that changed: { $copies } · 1 Undo step
+digest-local-colored-under-copy = Coloured parts of the component: { $count } · copies: { $copies }. This copy has a colour of its own that covers it; reset the colour of the whole component to see it
+digest-local-copies-follow = copies of the component that changed: { $copies }
+digest-local-delete-would-empty = Not deleted: a component needs at least one part. Leave it with Esc and delete the whole component
+digest-open-part-does-not-move = Not moved: the shape of this part is open for editing. Leave it with Esc and move the whole part
+digest-local-placed-by-copy = Not moved: this copy of the component places the part in its own way, so the change would not show here. Open another copy and move the part there
 digest-exited-edit-context = Exited one edit context
 digest-grouped = Grouped { $count ->
         [one] { $count } occurrence without moving it
@@ -2557,8 +2567,10 @@ model-unhide-all = Unhide all
 status-tool = Tool: { $tool }
 status-selected = { $count } selected
 status-selected-hidden = { $count } of them hidden
-status-editing-group = editing group { $id }
-status-editing-component = editing component { $id }
+status-editing = editing { $path }
+hover-group = Group “{ $name }”
+hover-component = Component “{ $name }”
+hover-object-choice = { $name } · { $index }/{ $count }
 status-snap-on = snap on
 status-snap-off = snap off
 status-grid = grid { $step } mm

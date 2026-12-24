@@ -927,17 +927,14 @@ fn directional_selection_window_contains_left_to_right_and_crosses_right_to_left
     let second = projected_box(&app, 2);
     assert!(!first.intersects(second));
 
-    let contained = app.selection_window_paths(
+    let contained = app.selection_window_objects(
         first.left_top() - Vec2::splat(2.0),
         first.right_bottom() + Vec2::splat(2.0),
         viewport,
     );
-    assert_eq!(
-        contained,
-        BTreeSet::from([InstancePath::root(OccurrenceId(1))])
-    );
+    assert_eq!(contained, BTreeSet::from([root_part(1)]));
 
-    let partial_left_to_right = app.selection_window_paths(
+    let partial_left_to_right = app.selection_window_objects(
         Pos2::new(first.center().x, first.top() - 2.0),
         first.right_bottom() + Vec2::splat(2.0),
         viewport,
@@ -946,12 +943,13 @@ fn directional_selection_window_contains_left_to_right_and_crosses_right_to_left
 
     let crossing_start = second.right_top() + Vec2::splat(2.0);
     let crossing_end = Pos2::new(second.center().x, second.bottom() + 2.0);
-    let crossing_right_to_left = app.selection_window_paths(crossing_start, crossing_end, viewport);
+    let crossing_right_to_left =
+        app.selection_window_objects(crossing_start, crossing_end, viewport);
     assert_eq!(
         crossing_right_to_left,
-        BTreeSet::from([InstancePath::root(OccurrenceId(2))]),
+        BTreeSet::from([root_part(2)]),
         "second={second:?}, start={crossing_start:?}, end={crossing_end:?}, all={:?}",
-        app.selection_window_paths(viewport.right_top(), viewport.left_bottom(), viewport)
+        app.selection_window_objects(viewport.right_top(), viewport.left_bottom(), viewport)
     );
 
     let revision = app.document_revision();
@@ -1045,13 +1043,13 @@ fn crossing_selection_uses_projected_geometry_instead_of_its_empty_bounds() {
         app.project(Vec3::new(375.0, 75.0, 0.0), viewport),
         app.project(Vec3::new(395.0, 95.0, 0.0), viewport),
     );
-    let empty_crossing = app.selection_window_paths(
+    let empty_crossing = app.selection_window_objects(
         empty_corner.right_top(),
         empty_corner.left_bottom(),
         viewport,
     );
     assert!(
-        !empty_crossing.contains(&InstancePath::root(OccurrenceId(100))),
+        !empty_crossing.contains(&root_part(100)),
         "the window lies inside the mesh bounds but does not touch its triangle"
     );
 
@@ -1060,8 +1058,8 @@ fn crossing_selection_uses_projected_geometry_instead_of_its_empty_bounds() {
         app.project(Vec3::new(355.0, 55.0, 0.0), viewport),
     );
     let touched_crossing =
-        app.selection_window_paths(touched.right_top(), touched.left_bottom(), viewport);
-    assert!(touched_crossing.contains(&InstancePath::root(OccurrenceId(100))));
+        app.selection_window_objects(touched.right_top(), touched.left_bottom(), viewport);
+    assert!(touched_crossing.contains(&root_part(100)));
 }
 
 #[test]

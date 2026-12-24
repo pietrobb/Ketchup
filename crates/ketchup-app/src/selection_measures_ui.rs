@@ -93,11 +93,9 @@ impl KetchupApp {
         let mut volume = Some(0.0);
         let mut scaled_placement = None;
         for occurrence in projection.occurrences().iter().filter(|occurrence| {
-            selected.iter().any(|path| {
-                *path == occurrence.instance_path
-                    || (path.steps().is_empty()
-                        && path.root_occurrence() == occurrence.instance_path.root_occurrence())
-            })
+            selected
+                .iter()
+                .any(|path| path.is_prefix_of(&occurrence.instance_path))
         }) {
             let definition_id = occurrence.body.definition_id;
             let Some([minimum, maximum]) =

@@ -36,7 +36,7 @@ impl KetchupApp {
     /// with, no group is selected and the joint still exists.
     pub(crate) fn picked_joint_id(&self) -> Option<JointId> {
         let (id, with) = self.picked_joint.as_ref()?;
-        if *with != self.selected_instance_paths() || self.selection.selected_group.is_some() {
+        if *with != self.selected_instance_paths() || !self.selection.groups.is_empty() {
             return None;
         }
         self.document.current().joint(*id).map(|joint| joint.id())

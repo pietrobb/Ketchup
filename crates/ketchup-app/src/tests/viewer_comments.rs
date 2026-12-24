@@ -277,7 +277,7 @@ fn a_part_out_of_reach_leaves_the_author_in_their_context() {
     assert!(app.enter_occurrence_context(package_part(&package)));
     assert_eq!(app.edit_context_depth(), 1);
     let unreachable = InstancePath::root(OccurrenceId(u64::from(u32::MAX)));
-    assert!(!app.open_contexts_to(&unreachable));
+    assert!(!app.select_exact_part(unreachable));
     assert_eq!(app.edit_context_depth(), 1);
 }
 
@@ -302,7 +302,7 @@ fn a_part_out_of_reach_keeps_an_open_import_review() {
     };
     assert_eq!(open(&app), Some(false), "{}", app.action_digest());
     let unreachable = InstancePath::root(OccurrenceId(u64::from(u32::MAX)));
-    assert!(!app.open_contexts_to(&unreachable));
+    assert!(!app.select_exact_part(unreachable));
     assert_eq!(open(&app), Some(false), "the review is still current");
 }
 

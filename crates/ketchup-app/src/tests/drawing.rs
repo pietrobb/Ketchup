@@ -460,9 +460,9 @@ fn the_preview_check_holds_frame_after_frame_and_drops_when_the_selection_moves_
         assert!(app.has_preview());
     }
 
-    app.selection.selected_group = Some(ketchup_model::document::GroupId(7));
+    app.selection.groups = BTreeSet::from([GroupId(7)]);
     assert!(!app.has_preview());
-    app.selection.selected_group = None;
+    app.selection.groups.clear();
     assert!(app.has_preview());
 }
 

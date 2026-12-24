@@ -234,8 +234,10 @@ impl Transfer {
 }
 
 impl KetchupApp {
+    /// The parts Copy, Cut and Duplicate take. Whole groups are refused here, in one place,
+    /// until those commands can make a group of the copies.
     pub(crate) fn copy_source_plan(&self) -> Option<CopySourcePlan> {
-        if self.selection.selected_group.is_some() {
+        if !self.selection.groups.is_empty() {
             return None;
         }
         let occurrence_ids = self.selected_occurrence_ids();
@@ -286,7 +288,7 @@ impl KetchupApp {
     }
 
     pub(crate) fn cut_source_plan(&self) -> Option<CutSourcePlan> {
-        if !self.selection.edit_context.is_empty() {
+        if !self.component_is_closed() {
             return None;
         }
         let CopySourcePlan {
@@ -682,7 +684,7 @@ impl KetchupApp {
     }
 
     fn clipboard_placement(&self, data: Transfer) -> Option<Placement> {
-        if !self.selection.edit_context.is_empty() || self.ephemeral_edit_active() {
+        if !self.component_is_closed() || self.ephemeral_edit_active() {
             return None;
         }
         let (anchor, edges) = data.preview()?;
@@ -977,7 +979,8 @@ impl KetchupApp {
             let id = OccurrenceId(occ);
             let profile = FeatureId(feature - 1);
             let original = transfer_step("part transform", Transform::from_matrix(part.matrix))?;
-            let transform = transfer_step("placement", translated_transform(original, delta))?;
+            let world = transfer_step("placement", translated_transform(original, delta))?;
+            let (parent, transform) = self.placed_in_open_group(world)?;
             let height = transfer_step(
                 "height",
                 Dimension::new(format_height(part.height), part.height),
@@ -1003,7 +1006,7 @@ impl KetchupApp {
                 definition_id,
                 name: part.name,
                 transform,
-                parent: None,
+                parent,
                 tags: Default::default(),
                 visible: true,
             });

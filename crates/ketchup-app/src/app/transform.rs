@@ -106,34 +106,26 @@ impl KetchupApp {
         world_edit: Transform,
     ) -> Option<TransformPlan> {
         let base = parent.snapshot();
-        let (target, primary_occurrence_id) = match selection {
-            CorrectionSelection::Occurrences {
-                occurrence_ids,
-                primary_occurrence_id,
-            } => (
-                TransformTarget::Occurrences(
-                    occurrence_ids
-                        .iter()
-                        .copied()
-                        .map(InstancePath::root)
-                        .collect(),
-                ),
-                (*primary_occurrence_id).or_else(|| occurrence_ids.iter().next().copied())?,
-            ),
-            CorrectionSelection::Group(group_id) => (
-                TransformTarget::Group(*group_id),
-                self.selection.occurrences.iter().next()?.root_occurrence(),
-            ),
+        let primary_path = match selection.primary_occurrence_id {
+            Some(id) => InstancePath::root(id),
+            None => {
+                let mut scene = base.scene_query().into_iter();
+                scene
+                    .find(|part| selection.objects.holds(base, &part.instance_path))?
+                    .instance_path
+            }
         };
-        let primary = base.occurrence(primary_occurrence_id)?;
         TransformPlan::prepare(
             base,
             TransformRequest {
                 source_document_id: base.document_id(),
                 source_revision: base.revision_id(),
-                primary_occurrence: primary_occurrence_id,
-                primary_definition: primary.definition_id(),
-                target,
+                primary_definition: base
+                    .resolve_instance_path(&primary_path)
+                    .ok()?
+                    .definition_id,
+                primary_path,
+                target: TransformTarget::Objects(selection.objects.clone()),
                 world_edit,
             },
         )
@@ -362,10 +354,13 @@ impl KetchupApp {
             return Some(primary.clone());
         }
         let instance_path = self.selection.occurrences.iter().next()?.clone();
-        let snapshot = self.document.current();
-        let occurrence = snapshot.occurrence(instance_path.root_occurrence())?;
+        let part = (self
+            .document
+            .current()
+            .resolve_instance_path(&instance_path))
+        .ok()?;
         Some(SelectionId {
-            definition_id: occurrence.definition_id(),
+            definition_id: part.definition_id,
             instance_path,
             element: ElementId::Face {
                 axis: Axis::Z,
@@ -441,7 +436,8 @@ impl KetchupApp {
             );
             true
         } else if drag.copy {
-            self.copy_occurrences(&drag.selection, &drag.occurrence_paths, drag.delta_mm)
+            let grabbed = self.grabbed_object(&drag.selection);
+            self.copy_occurrences(&grabbed, &drag.objects.occurrences, drag.delta_mm)
         } else {
             let Some(plan) = self.move_transform_plan(drag) else {
                 return false;
@@ -473,23 +469,8 @@ impl KetchupApp {
         let Some(target) = self.commit_transform_plan(plan) else {
             return false;
         };
-        let selection = match target {
-            TransformTarget::Occurrences(paths) => {
-                self.selection
-                    .select_exact(primary_selection.clone(), false);
-                self.selection.occurrences.extend(paths.iter().cloned());
-                Some(CorrectionSelection::Occurrences {
-                    occurrence_ids: paths.iter().map(InstancePath::root_occurrence).collect(),
-                    primary_occurrence_id: None,
-                })
-            }
-            TransformTarget::Group(group_id) => {
-                self.select_group(group_id);
-                Some(CorrectionSelection::Group(group_id))
-            }
-            // Stays selected; a typed value after it starts a new move.
-            TransformTarget::Underlay(_) => None,
-        };
+        // An underlay stays selected; a typed value after it starts a new move.
+        let selection = self.reselect_moved(target, primary_selection);
         match selection {
             Some(selection) => self.record_transform_correction(
                 selection,
@@ -506,6 +487,7 @@ impl KetchupApp {
             "digest-move-committed",
             &BTreeMap::from([("distance", format_height(distance_mm))]),
         );
+        self.note_changed_copies();
         true
     }
 
@@ -540,8 +522,8 @@ impl KetchupApp {
         }
         if drag.copy {
             return self.rotate_copy_occurrences(
-                &drag.selection,
-                &drag.occurrence_paths,
+                &self.grabbed_object(&drag.selection),
+                &drag.objects.occurrences,
                 drag.centre_mm,
                 drag.axis,
                 drag.angle_degrees,
@@ -579,22 +561,7 @@ impl KetchupApp {
         let Some(target) = self.commit_transform_plan(plan) else {
             return false;
         };
-        let selection = match target {
-            TransformTarget::Occurrences(paths) => {
-                self.selection
-                    .select_exact(primary_selection.clone(), false);
-                self.selection.occurrences = paths.clone();
-                Some(CorrectionSelection::Occurrences {
-                    occurrence_ids: paths.iter().map(InstancePath::root_occurrence).collect(),
-                    primary_occurrence_id: None,
-                })
-            }
-            TransformTarget::Group(group_id) => {
-                self.select_group(group_id);
-                Some(CorrectionSelection::Group(group_id))
-            }
-            TransformTarget::Underlay(_) => None,
-        };
+        let selection = self.reselect_moved(target, primary_selection);
         match selection {
             Some(selection) => self.record_transform_correction(
                 selection,
@@ -615,6 +582,7 @@ impl KetchupApp {
                 ("axis", self.catalog.text(axis_name_key(axis))),
             ]),
         );
+        self.note_changed_copies();
         true
     }
 
@@ -624,17 +592,8 @@ impl KetchupApp {
     /// typed angle and the headless shell reach it without synthesising a drag.
     pub fn rotate_selected(&mut self, angle_degrees: f64) -> bool {
         let snapshot = self.document.current();
-        let group_id = self.selection.selected_group;
-        let occurrence_paths = self.selected_instance_paths();
-        let applies: Box<dyn Fn(&InstancePath) -> bool> = match group_id {
-            Some(group_id) => Box::new(move |path: &InstancePath| {
-                Self::group_contains_occurrence(&snapshot, group_id, path.root_occurrence())
-            }),
-            None => {
-                let occurrence_paths = occurrence_paths.clone();
-                Box::new(move |path: &InstancePath| occurrence_paths.contains(path))
-            }
-        };
+        let objects = self.selected_objects();
+        let applies = |path: &InstancePath| objects.holds(&snapshot, path);
         let Some(centre_mm) = self.rotation_centre_for(&applies) else {
             return false;
         };
@@ -654,7 +613,10 @@ impl KetchupApp {
         let Some(selection) = self.selected_move_reference() else {
             return false;
         };
-        let occurrence_paths = self.selected_instance_paths();
+        if self.local_move_refused() {
+            return false;
+        }
+        let objects = self.selected_objects();
         let Ok(world_edit) = world_rotation_transform(centre_mm, axis, angle_degrees) else {
             return false;
         };
@@ -662,8 +624,7 @@ impl KetchupApp {
             snapshot.document_id(),
             snapshot.revision_id(),
             &selection,
-            &occurrence_paths,
-            self.selection.selected_group,
+            &objects,
             world_edit,
         ) else {
             return false;
@@ -709,13 +670,7 @@ impl KetchupApp {
             let Some(source_ids) = &previous.copy_source_occurrence_ids else {
                 return false;
             };
-            let CorrectionSelection::Occurrences {
-                occurrence_ids: target_ids,
-                ..
-            } = &selection
-            else {
-                return false;
-            };
+            let target_ids = &selection.objects.occurrences;
             if source_ids.is_empty() || source_ids.len() != target_ids.len() {
                 return false;
             }
@@ -734,7 +689,7 @@ impl KetchupApp {
             for (index, (source_id, target_id)) in source_ids
                 .iter()
                 .copied()
-                .zip(target_ids.iter().copied())
+                .zip(target_ids.iter().map(InstancePath::root_occurrence))
                 .enumerate()
             {
                 if expected_first_id
@@ -834,20 +789,7 @@ impl KetchupApp {
             return false;
         };
         let base = parent.snapshot();
-        let applies = match &selection {
-            CorrectionSelection::Occurrences { occurrence_ids, .. } => scale_applies(
-                base,
-                occurrence_ids
-                    .iter()
-                    .copied()
-                    .map(InstancePath::root)
-                    .collect(),
-                None,
-            ),
-            CorrectionSelection::Group(group_id) => {
-                scale_applies(base, BTreeSet::new(), Some(*group_id))
-            }
-        };
+        let applies = |path: &InstancePath| selection.objects.holds(base, path);
         let name = self.catalog.text("model-scale-feature");
         let batch = match scale_feature_batch(base, &applies, previous.centre_mm, factors, &name) {
             Ok(batch) => batch,
@@ -906,7 +848,10 @@ impl KetchupApp {
         let Some(selection) = self.selected_move_reference() else {
             return false;
         };
-        let occurrence_paths = self.selected_instance_paths();
+        if self.local_move_refused() {
+            return false;
+        }
+        let objects = self.selected_objects();
         let Ok(world_edit) = Transform::from_translation(delta_mm.x, delta_mm.y, delta_mm.z) else {
             return false;
         };
@@ -914,8 +859,7 @@ impl KetchupApp {
             snapshot.document_id(),
             snapshot.revision_id(),
             &selection,
-            &occurrence_paths,
-            self.selection.selected_group,
+            &objects,
             world_edit,
         ) else {
             return false;
@@ -950,7 +894,7 @@ impl KetchupApp {
     }
 
     fn paste_plan_at(&self, delta: Vec3) -> Option<PasteSourcePlan> {
-        if self.clipboard.occurrences.is_empty() || !self.selection.edit_context.is_empty() {
+        if self.clipboard.occurrences.is_empty() || !self.component_is_closed() {
             return None;
         }
         let source_occurrence_ids = self
@@ -1022,6 +966,19 @@ impl KetchupApp {
                         source.color(),
                     )
                 };
+            // Beside its source, or into the group that is open.
+            let (parent, source_transform) = match self.selection.edit_context.last() {
+                Some(_) => {
+                    let world = match parent {
+                        Some(group) => snapshot
+                            .world_transform_for_group(group)?
+                            .compose(source_transform),
+                        None => source_transform,
+                    };
+                    self.placed_in_open_group(world)?
+                }
+                None => (parent, source_transform),
+            };
             let definition = snapshot.definition(definition_id)?;
             let transform = translated_in_parent_space(&snapshot, parent, source_transform, delta)?;
             let existing = snapshot
@@ -1256,7 +1213,7 @@ impl KetchupApp {
                             source_revision: snapshot.revision_id(),
                             source_digest: snapshot.canonical_digest(),
                             source_primary: self.selection.primary.clone(),
-                            source_selected_group: self.selection.selected_group,
+                            source_groups: self.selection.groups.clone(),
                             edit_context: self.selection.edit_context.clone(),
                             planning: self.push_pull_planning_plan()?,
                             // The pushed face as it is selected now; the plan
@@ -1301,7 +1258,7 @@ impl KetchupApp {
             source_revision: snapshot.revision_id(),
             source_digest: snapshot.canonical_digest(),
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             planning: self.push_pull_planning_plan()?,
             target: target.clone(),
@@ -1532,18 +1489,7 @@ impl KetchupApp {
         selection: &CorrectionSelection,
         world_edit: Transform,
     ) -> bool {
-        let target = match selection {
-            CorrectionSelection::Occurrences { occurrence_ids, .. } => {
-                TransformTarget::Occurrences(
-                    occurrence_ids
-                        .iter()
-                        .copied()
-                        .map(InstancePath::root)
-                        .collect(),
-                )
-            }
-            CorrectionSelection::Group(group_id) => TransformTarget::Group(*group_id),
-        };
+        let target = TransformTarget::Objects(selection.objects.clone());
         if let Some(result) = self.program_transform(&target, world_edit, true) {
             return self.refused(result).is_some();
         }
@@ -1786,21 +1732,6 @@ impl KetchupApp {
             })
     }
 
-    /// Whether the live UI selection still belongs to this transform session.
-    /// Document freshness and target existence are owned by `TransformRequest`.
-    pub(crate) fn transform_selection_is_current(
-        &self,
-        occurrence_paths: &BTreeSet<InstancePath>,
-        group_id: Option<GroupId>,
-    ) -> bool {
-        if let Some(group_id) = group_id {
-            self.selection.selected_group == Some(group_id)
-        } else {
-            self.selection.selected_group.is_none()
-                && self.selected_instance_paths() == *occurrence_paths
-        }
-    }
-
     pub(crate) fn move_preview_is_current(&self, drag: &MoveDrag) -> bool {
         if !drag.copy && drag.profile_target.is_none() {
             return self.move_transform_plan(drag).is_some();
@@ -1809,8 +1740,7 @@ impl KetchupApp {
             drag.source_document_id,
             drag.source_revision,
             &drag.selection,
-            &drag.occurrence_paths,
-            drag.group_id,
+            &drag.objects,
         )
     }
 
@@ -1819,25 +1749,22 @@ impl KetchupApp {
         source_document_id: DocumentId,
         source_revision: u64,
         selection: &SelectionId,
-        occurrence_paths: &BTreeSet<InstancePath>,
-        group_id: Option<GroupId>,
+        objects: &ObjectSet,
         world_edit: Transform,
     ) -> Option<TransformRequest> {
-        self.transform_selection_is_current(occurrence_paths, group_id)
-            .then(|| TransformRequest {
+        (self.selected_objects() == *objects && self.objects_move_in_context(objects)).then(|| {
+            TransformRequest {
                 source_document_id,
                 source_revision,
-                primary_occurrence: selection.instance_path.root_occurrence(),
+                primary_path: selection.instance_path.clone(),
                 primary_definition: selection.definition_id,
-                target: match (&selection.element, group_id) {
-                    (ElementId::Underlay { underlay, .. }, _) => {
-                        TransformTarget::Underlay(*underlay)
-                    }
-                    (_, Some(group_id)) => TransformTarget::Group(group_id),
-                    (_, None) => TransformTarget::Occurrences(occurrence_paths.clone()),
+                target: match &selection.element {
+                    ElementId::Underlay { underlay, .. } => TransformTarget::Underlay(*underlay),
+                    _ => TransformTarget::Objects(objects.clone()),
                 },
                 world_edit,
-            })
+            }
+        })
     }
 
     pub(crate) fn transform_source_is_current(
@@ -1845,81 +1772,56 @@ impl KetchupApp {
         source_document_id: DocumentId,
         source_revision: u64,
         selection: &SelectionId,
-        occurrence_paths: &BTreeSet<InstancePath>,
-        group_id: Option<GroupId>,
+        objects: &ObjectSet,
     ) -> bool {
         self.transform_request(
             source_document_id,
             source_revision,
             selection,
-            occurrence_paths,
-            group_id,
+            objects,
             Transform::identity(),
         )
         .is_some_and(|request| request.matches_source(&self.document.current()))
     }
 
     pub(crate) fn move_transform_plan(&self, drag: &MoveDrag) -> Option<TransformPlan> {
-        if drag.copy
-            || drag.profile_target.is_some()
-            || (drag.group_id.is_none()
-                && matches!(
-                    self.selection.edit_context.last(),
-                    Some(EditContext::Definition { .. })
-                ))
-        {
+        if drag.copy || drag.profile_target.is_some() {
             return None;
         }
         let request = self.transform_request(
             drag.source_document_id,
             drag.source_revision,
             &drag.selection,
-            &drag.occurrence_paths,
-            drag.group_id,
+            &drag.objects,
             self.move_world_edit(drag)?,
         )?;
         TransformPlan::prepare(&self.document.current(), request)
     }
 
     pub(crate) fn rotate_transform_plan(&self, drag: &RotateDrag) -> Option<TransformPlan> {
-        if drag.copy
-            || (drag.group_id.is_none()
-                && matches!(
-                    self.selection.edit_context.last(),
-                    Some(EditContext::Definition { .. })
-                ))
-        {
+        if drag.copy {
             return None;
         }
         let request = self.transform_request(
             drag.source_document_id,
             drag.source_revision,
             &drag.selection,
-            &drag.occurrence_paths,
-            drag.group_id,
+            &drag.objects,
             self.rotate_world_edit(drag)?,
         )?;
         TransformPlan::prepare(&self.document.current(), request)
     }
 
     pub(crate) fn scale_transform_plan(&self, drag: &ScaleDrag) -> Option<TransformPlan> {
-        if drag.group_id.is_none()
-            && (matches!(
-                self.selection.edit_context.last(),
-                Some(EditContext::Definition { .. })
-            ) || drag
-                .occurrence_paths
-                .iter()
-                .any(|path| !self.occurrence_in_active_context(path)))
-        {
+        let mut parts = drag.objects.occurrences.iter();
+        if !parts.all(|path| self.occurrence_in_active_context(path)) {
             return None;
         }
         let request = self.transform_request(
             drag.source_document_id,
             drag.source_revision,
             &drag.selection,
-            &drag.occurrence_paths,
-            drag.group_id,
+            &drag.objects,
             world_scale_transform(drag.centre_mm, drag.factors).ok()?,
         )?;
         TransformPlan::prepare(&self.document.current(), request)
@@ -1932,9 +1834,11 @@ impl KetchupApp {
         pointer: Pos2,
         rect: Rect,
         copy: bool,
-        group_id: Option<GroupId>,
     ) -> Option<MoveProfileTarget> {
-        if copy || group_id.is_some() {
+        if copy
+            || !self.selection.groups.is_empty()
+            || !self.is_own_object(&selection.instance_path)
+        {
             return None;
         }
         let ray = self.view_ray(pointer, rect)?;
@@ -2075,8 +1979,7 @@ impl KetchupApp {
             drag.source_document_id,
             drag.source_revision,
             &drag.selection,
-            &drag.occurrence_paths,
-            drag.group_id,
+            &drag.objects,
         )
     }
 
@@ -2085,15 +1988,7 @@ impl KetchupApp {
         drag: &MoveDrag,
         instance_path: &InstancePath,
     ) -> bool {
-        if let Some(group_id) = drag.group_id {
-            Self::group_contains_occurrence(
-                &self.document.current(),
-                group_id,
-                instance_path.root_occurrence(),
-            )
-        } else {
-            drag.occurrence_paths.contains(instance_path)
-        }
+        drag.objects.holds(&self.document.current(), instance_path)
     }
 
     pub(crate) fn move_preview_transform_overrides(&self) -> BTreeMap<InstancePath, Transform> {
@@ -2227,7 +2122,8 @@ impl KetchupApp {
         let snapshot = self.document.current();
         let circular_profile = (!copy)
             .then(|| self.circular_cut_profile_target_at_screen(&snapshot, pointer, rect))
-            .flatten();
+            .flatten()
+            .filter(|(hole, ..)| self.is_own_object(&hole.instance_path));
         let Some(selection) = circular_profile
             .as_ref()
             .map(|(selection, _, _)| selection.clone())
@@ -2238,7 +2134,7 @@ impl KetchupApp {
                     .filter(|snap| snap.kind != SnapKind::Face)
                     .map(|snap| snap.reference.clone())
                     .or_else(|| self.hover.target.clone())
-                    .filter(|selection| self.occurrence_in_active_context(&selection.instance_path))
+                    .filter(|selection| self.part_is_reached(&selection.instance_path))
             })
         else {
             self.digest = self.catalog.text("digest-move-start-missed");
@@ -2284,13 +2180,10 @@ impl KetchupApp {
             return false;
         };
         self.value_box.input = "0".to_owned();
-        let group_id = self.selection.selected_group;
         let profile_target = circular_profile
             .as_ref()
             .map(|(_, target, _)| target.clone())
-            .or_else(|| {
-                self.move_profile_target_at(&snapshot, &selection, pointer, rect, copy, group_id)
-            });
+            .or_else(|| self.move_profile_target_at(&snapshot, &selection, pointer, rect, copy));
         // The press itself is where the travel starts. Waiting for the first
         // pointer sample instead would silently drop the opening slice of the
         // gesture, and the body would land short of where it was dragged.
@@ -2298,10 +2191,12 @@ impl KetchupApp {
             let ray = self.view_ray(pointer, rect)?;
             axis_travel_along(&ray, pointer_start_world, axis)
         });
-        let occurrence_paths = if profile_target.is_some() {
-            BTreeSet::from([selection.instance_path.clone()])
+        let objects = if profile_target.is_some() {
+            ObjectSet::loose(BTreeSet::from([selection.instance_path.clone()]))
+        } else if self.local_move_refused() {
+            return false;
         } else {
-            self.selected_instance_paths()
+            self.selected_objects()
         };
         self.set_move_session(
             ToolSessionPhase::Gesture,
@@ -2309,8 +2204,8 @@ impl KetchupApp {
                 source_document_id: snapshot.document_id(),
                 source_revision: snapshot.revision_id(),
                 selection,
-                occurrence_paths,
-                group_id,
+                copy: objects.can_be_copied() && copy,
+                objects,
                 profile_target,
                 pointer_start_world,
                 plane_z: pointer_start_world.z,
@@ -2318,7 +2213,6 @@ impl KetchupApp {
                 axis_reference,
                 pinned_way: None,
                 delta_mm: Vec3::ZERO,
-                copy: group_id.is_none() && copy,
             },
         );
         true
@@ -2389,12 +2283,12 @@ impl KetchupApp {
     ) {
         match (tool, event) {
             (ActiveTool::Move, TransformInputEvent::ToggleCopy) => {
-                let copy_allowed = self.selection.selected_group.is_none();
+                let copy_allowed = self.selection.groups.is_empty();
                 self.gesture.transform.move_copy =
                     copy_allowed && !self.gesture.transform.move_copy;
                 let copy_mode = self.gesture.transform.move_copy;
                 if let Some(drag) = self.move_session_mut() {
-                    drag.copy = drag.group_id.is_none() && copy_mode;
+                    drag.copy = drag.objects.can_be_copied() && copy_mode;
                 }
                 let delta_mm = self
                     .move_session()
@@ -2412,12 +2306,12 @@ impl KetchupApp {
                 );
             }
             (ActiveTool::Rotate, TransformInputEvent::ToggleCopy) => {
-                let copy_allowed = self.selection.selected_group.is_none();
+                let copy_allowed = self.selection.groups.is_empty();
                 self.gesture.transform.rotate_copy =
                     copy_allowed && !self.gesture.transform.rotate_copy;
                 let copy_mode = self.gesture.transform.rotate_copy;
                 if let Some(drag) = self.rotate_session_mut() {
-                    drag.copy = drag.group_id.is_none() && copy_mode;
+                    drag.copy = drag.objects.can_be_copied() && copy_mode;
                 }
                 let (angle, axis) = self
                     .rotate_session()
@@ -2562,9 +2456,8 @@ impl KetchupApp {
     /// or `None` after naming why no factor could commit one.
     fn new_scale_drag(&mut self, selection: SelectionId, drives: [bool; 3]) -> Option<ScaleDrag> {
         let snapshot = self.document.current();
-        let group_id = self.selection.selected_group;
-        let occurrence_paths = self.selected_instance_paths();
-        let applies = scale_applies(&snapshot, occurrence_paths.clone(), group_id);
+        let objects = self.selected_objects();
+        let applies = |path: &InstancePath| objects.holds(&snapshot, path);
         let probe = drives.map(|driven| if driven { 2.0 } else { 1.0 });
         let name = self.catalog.text("model-scale-feature");
         if let Err(key) = scale_feature_batch(&snapshot, &applies, Vec3::ZERO, probe, &name) {
@@ -2576,8 +2469,7 @@ impl KetchupApp {
             source_document_id: snapshot.document_id(),
             source_revision: snapshot.revision_id(),
             selection,
-            occurrence_paths,
-            group_id,
+            objects,
             centre_mm: (minimum + maximum) * 0.5,
             centre_screen: Pos2::ZERO,
             reference_screen: Vec2::ZERO,
@@ -2603,7 +2495,7 @@ impl KetchupApp {
             self.hover
                 .target
                 .clone()
-                .filter(|selection| self.occurrence_in_active_context(&selection.instance_path))
+                .filter(|selection| self.part_is_reached(&selection.instance_path))
         }) else {
             self.digest = self.catalog.text("digest-scale-start-missed");
             return false;
@@ -2660,7 +2552,7 @@ impl KetchupApp {
             return false;
         }
         let snapshot = self.document.current();
-        let applies = scale_applies(&snapshot, drag.occurrence_paths.clone(), drag.group_id);
+        let applies = |path: &InstancePath| drag.objects.holds(&snapshot, path);
         let name = self.catalog.text("model-scale-feature");
         let batch =
             match scale_feature_batch(&snapshot, &applies, drag.centre_mm, drag.factors, &name) {
@@ -2673,23 +2565,9 @@ impl KetchupApp {
         if self.apply_batch_with_work_recovery(&batch).is_err() {
             return false;
         }
-        let selection = match drag.group_id {
-            Some(group_id) => {
-                self.select_group(group_id);
-                CorrectionSelection::Group(group_id)
-            }
-            None => {
-                self.selection.select_exact(drag.selection.clone(), false);
-                self.selection.occurrences = drag.occurrence_paths.clone();
-                CorrectionSelection::Occurrences {
-                    occurrence_ids: drag
-                        .occurrence_paths
-                        .iter()
-                        .map(InstancePath::root_occurrence)
-                        .collect(),
-                    primary_occurrence_id: None,
-                }
-            }
+        let target = TransformTarget::Objects(drag.objects.clone());
+        let Some(selection) = self.reselect_moved(target, &drag.selection) else {
+            return false;
         };
         self.record_transform_correction(
             selection,
@@ -2758,15 +2636,7 @@ impl KetchupApp {
         drag: &RotateDrag,
         instance_path: &InstancePath,
     ) -> bool {
-        if let Some(group_id) = drag.group_id {
-            Self::group_contains_occurrence(
-                &self.document.current(),
-                group_id,
-                instance_path.root_occurrence(),
-            )
-        } else {
-            drag.occurrence_paths.contains(instance_path)
-        }
+        drag.objects.holds(&self.document.current(), instance_path)
     }
 
     pub(crate) fn rotate_preview_transform_overrides(&self) -> BTreeMap<InstancePath, Transform> {
@@ -2904,7 +2774,7 @@ impl KetchupApp {
                 .as_ref()
                 .map(|snap| snap.reference.clone())
                 .or_else(|| self.hover.target.clone())
-                .filter(|selection| self.occurrence_in_active_context(&selection.instance_path))
+                .filter(|selection| self.part_is_reached(&selection.instance_path))
         }) else {
             self.digest = self.catalog.text("digest-rotate-start-missed");
             return false;
@@ -2912,22 +2782,13 @@ impl KetchupApp {
         if selected.is_none() {
             self.select_from_viewport(Some(selection.clone()), false);
         }
+        if self.local_move_refused() {
+            return false;
+        }
         let snapshot = self.document.current();
-        let group_id = self.selection.selected_group;
-        let occurrence_paths = self.selected_instance_paths();
+        let objects = self.selected_objects();
         let axis = self.turning_axis();
-        let applies: Box<dyn Fn(&InstancePath) -> bool> = match group_id {
-            Some(group_id) => {
-                let snapshot = snapshot.clone();
-                Box::new(move |path: &InstancePath| {
-                    Self::group_contains_occurrence(&snapshot, group_id, path.root_occurrence())
-                })
-            }
-            None => {
-                let occurrence_paths = occurrence_paths.clone();
-                Box::new(move |path: &InstancePath| occurrence_paths.contains(path))
-            }
-        };
+        let applies = |path: &InstancePath| objects.holds(&snapshot, path);
         let centre_mm = self
             .scene_snap_at_screen(pointer, rect, 8.0, None)
             .map(|snap| snap.position_mm)
@@ -2960,13 +2821,12 @@ impl KetchupApp {
                 source_document_id: snapshot.document_id(),
                 source_revision: snapshot.revision_id(),
                 selection,
-                occurrence_paths,
-                group_id,
+                copy: objects.can_be_copied() && (copy || self.gesture.transform.rotate_copy),
+                objects,
                 centre_mm,
                 axis,
                 reference_mm,
                 angle_degrees: 0.0,
-                copy: group_id.is_none() && (copy || self.gesture.transform.rotate_copy),
             },
         );
         true
@@ -3032,15 +2892,9 @@ impl KetchupApp {
             });
         }
         let axis = self.shown_turning_axis();
-        let bounds = if let Some(group_id) = self.selection.selected_group {
-            let snapshot = self.document.current();
-            self.rotation_bounds_for(&|path: &InstancePath| {
-                Self::group_contains_occurrence(&snapshot, group_id, path.root_occurrence())
-            })?
-        } else {
-            let target = self.selected_move_reference()?.instance_path;
-            self.rotation_bounds_for(&|path: &InstancePath| *path == target)?
-        };
+        let (snapshot, objects) = (self.document.current(), self.selected_objects());
+        let bounds =
+            self.rotation_bounds_for(&|path: &InstancePath| objects.holds(&snapshot, path))?;
         Some(RotationGuide {
             centre_mm: (bounds[0] + bounds[1]) * 0.5,
             axis,
@@ -3282,24 +3136,6 @@ pub(crate) fn scale_feature_batch(
         return Err("digest-scale-start-missed");
     }
     Ok(CommandBatch::new(commands))
-}
-
-/// Whether a Scale of the selected `paths`, or of every part of `group_id`,
-/// reaches the part at `path`.
-pub(crate) fn scale_applies(
-    snapshot: &Snapshot,
-    paths: BTreeSet<InstancePath>,
-    group_id: Option<GroupId>,
-) -> Box<dyn Fn(&InstancePath) -> bool> {
-    match group_id {
-        Some(group_id) => {
-            let snapshot = snapshot.clone();
-            Box::new(move |path: &InstancePath| {
-                KetchupApp::group_contains_occurrence(&snapshot, group_id, path.root_occurrence())
-            })
-        }
-        None => Box::new(move |path: &InstancePath| paths.contains(path)),
-    }
 }
 
 /// A factor Scale accepts: positive and at most the drag's upper bound.

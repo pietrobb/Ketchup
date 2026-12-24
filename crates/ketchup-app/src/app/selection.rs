@@ -51,7 +51,7 @@ impl KetchupApp {
     }
 
     pub(crate) fn select_all_instances_source_plan(&self) -> Option<SelectAllInstancesSourcePlan> {
-        if self.selection.selected_group.is_some() {
+        if !self.selection.groups.is_empty() {
             return None;
         }
         let source_instance_paths = self.selected_instance_paths();
@@ -79,7 +79,7 @@ impl KetchupApp {
             source_instance_paths,
             source_count,
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             source_instance_path,
             definition_id,
@@ -94,24 +94,13 @@ impl KetchupApp {
     }
 
     pub(crate) fn correction_selection_is_current(&self, selection: &CorrectionSelection) -> bool {
-        match selection {
-            CorrectionSelection::Group(group_id) => {
-                self.selection.selected_group == Some(*group_id)
-            }
-            CorrectionSelection::Occurrences {
-                occurrence_ids,
-                primary_occurrence_id,
-            } => {
-                self.selection.selected_group.is_none()
-                    && self.selected_occurrence_ids().eq(occurrence_ids)
-                    && primary_occurrence_id.is_none_or(|expected| {
-                        self.selected_move_reference().is_some_and(|selection| {
-                            selection.instance_path.is_root()
-                                && selection.instance_path.root_occurrence() == expected
-                        })
-                    })
-            }
-        }
+        self.selected_objects() == selection.objects
+            && selection.primary_occurrence_id.is_none_or(|expected| {
+                self.selected_move_reference().is_some_and(|selection| {
+                    selection.instance_path.is_root()
+                        && selection.instance_path.root_occurrence() == expected
+                })
+            })
     }
 
     pub(crate) fn deselect_source_plan(&self) -> Option<DeselectSourcePlan> {
@@ -121,7 +110,7 @@ impl KetchupApp {
                 occurrence_paths: self.selection.occurrences.clone(),
                 occurrence_count: self.selection.occurrences.len(),
                 primary: self.selection.primary.clone(),
-                selected_group: self.selection.selected_group,
+                groups: self.selection.groups.clone(),
                 edit_context: self.selection.edit_context.clone(),
             }
         })
@@ -317,12 +306,14 @@ impl KetchupApp {
         Some((vertices, triangles))
     }
 
-    pub(crate) fn selection_window_paths(
+    /// The objects of the open context a window from `start` to `cursor` takes: drawn to
+    /// the right those with every visible part inside it, to the left those it touches.
+    pub(crate) fn selection_window_objects(
         &self,
         start: Pos2,
         cursor: Pos2,
         viewport: Rect,
-    ) -> BTreeSet<InstancePath> {
+    ) -> BTreeSet<PickedObject> {
         let window = Rect::from_two_pos(start, cursor).intersect(viewport);
         let crossing = cursor.x < start.x;
         let snapshot = self.document.current();
@@ -339,49 +330,70 @@ impl KetchupApp {
         };
         let exact = &projection.exact;
         let projector = self.screen_projector(viewport);
-        self.active_scene_query_for_snapshot(&snapshot)
-            .into_iter()
-            .filter_map(|occurrence| {
-                let packages = exact.render_packages(occurrence.definition_id);
-                // A partial overlap (or a box crossing the eye plane) still needs the mesh.
-                if let [package] = packages {
-                    let [min, max] = package.bounds_mm().map(Vec3::from);
-                    let size = max - min;
-                    let corners = box_corners(size.x, size.y, size.z)
-                        .map(|p| transform_model_point(occurrence.transform, min + p));
-                    if let Some(bounds) = projector.hull_bounds(&corners) {
-                        if !window.intersects(bounds) {
-                            return None;
-                        }
-                        if window.contains_rect(bounds) {
-                            return Some(occurrence.instance_path);
-                        }
+        let reach = self.pick_reach(&snapshot);
+        // `None` for a part with nothing to catch, such as the component around parts.
+        let caught = |occurrence: &SceneOccurrence| {
+            let packages = exact.render_packages(occurrence.definition_id);
+            // A partial overlap (or a box crossing the eye plane) still needs the mesh.
+            if let [package] = packages {
+                let [min, max] = package.bounds_mm().map(Vec3::from);
+                let size = max - min;
+                let corners = box_corners(size.x, size.y, size.z)
+                    .map(|p| transform_model_point(occurrence.transform, min + p));
+                if let Some(bounds) = projector.hull_bounds(&corners) {
+                    if !window.intersects(bounds) {
+                        return Some(false);
+                    }
+                    if window.contains_rect(bounds) {
+                        return Some(true);
                     }
                 }
-                let (projected, triangles) = self.selection_window_projected_mesh(
-                    &snapshot,
-                    occurrence.definition_id,
-                    occurrence.transform,
-                    packages,
-                    viewport,
-                )?;
-                if projected.is_empty()
-                    || !projected
-                        .iter()
-                        .all(|point| point.x.is_finite() && point.y.is_finite())
-                {
-                    return None;
-                }
-                let selected = if crossing {
-                    triangles.iter().any(|triangle| {
-                        let [first, second, third] = triangle.map(|index| projected[index]);
-                        triangle_intersects_rect([first, second, third], window)
-                    })
-                } else {
-                    projected.iter().all(|point| window.contains(*point))
-                };
-                selected.then_some(occurrence.instance_path)
+            }
+            let (projected, triangles) = self.selection_window_projected_mesh(
+                &snapshot,
+                occurrence.definition_id,
+                occurrence.transform,
+                packages,
+                viewport,
+            )?;
+            if projected.is_empty() {
+                return None;
+            }
+            if !projected
+                .iter()
+                .all(|point| point.x.is_finite() && point.y.is_finite())
+            {
+                return Some(false);
+            }
+            Some(if crossing {
+                triangles.iter().any(|triangle| {
+                    let [first, second, third] = triangle.map(|index| projected[index]);
+                    triangle_intersects_rect([first, second, third], window)
+                })
+            } else {
+                projected.iter().all(|point| window.contains(*point))
             })
+        };
+        // An object is decided by its first part outside a window drawn to the right, or
+        // the first one a window drawn to the left touches.
+        let mut taken = BTreeMap::<PickedObject, bool>::new();
+        for part in snapshot.scene_query() {
+            if !reach.contains(&part.instance_path) {
+                continue;
+            }
+            let Some(object) = self.object_of(&part.instance_path) else {
+                continue;
+            };
+            if taken.get(&object) == Some(&crossing) {
+                continue;
+            }
+            if let Some(caught) = caught(&part) {
+                taken.insert(object, caught);
+            }
+        }
+        taken
+            .into_iter()
+            .filter_map(|(object, taken)| taken.then_some(object))
             .collect()
     }
 
@@ -408,12 +420,8 @@ impl KetchupApp {
             self.pick_underlay_objects(underlay, &objects, drag.additive);
             return;
         }
-        let paths = self.selection_window_paths(drag.start, drag.cursor, viewport);
-        self.end_transform_correction();
-        if !drag.additive {
-            self.selection.clear();
-        }
-        self.selection.occurrences.extend(paths);
+        let objects = self.selection_window_objects(drag.start, drag.cursor, viewport);
+        self.select_objects(objects, drag.additive);
         self.digest = self.catalog.format(
             "digest-selected-all",
             &BTreeMap::from([("count", self.selection_count().to_string())]),
@@ -455,39 +463,32 @@ impl KetchupApp {
     }
 
     pub(crate) fn select_all_source_plan(&self) -> Option<SelectAllSourcePlan> {
-        let target_instance_paths = self
-            .active_scene_query()
-            .into_iter()
-            .map(|item| item.instance_path)
-            .collect::<BTreeSet<_>>();
-        let target_count = target_instance_paths.len();
+        let target_objects = self.context_objects();
+        let target_count = target_objects.len();
+        let selected = |object| self.object_is_selected(object);
         (target_count > 0
-            && (self.selection.primary.is_some()
-                || self.selection.selected_group.is_some()
-                || self.selection.occurrences != target_instance_paths))
-            .then_some(SelectAllSourcePlan {
-                source_revision: self.document_revision(),
-                source_occurrence_paths: self.selection.occurrences.clone(),
-                source_primary: self.selection.primary.clone(),
-                source_selected_group: self.selection.selected_group,
-                edit_context: self.selection.edit_context.clone(),
-                target_instance_paths,
-                target_count,
-            })
+            && (self.selection.primary.is_some() || !target_objects.iter().all(selected)))
+        .then_some(SelectAllSourcePlan {
+            source_revision: self.document_revision(),
+            source_occurrence_paths: self.selection.occurrences.clone(),
+            source_primary: self.selection.primary.clone(),
+            source_groups: self.selection.groups.clone(),
+            edit_context: self.selection.edit_context.clone(),
+            target_objects,
+            target_count,
+        })
     }
 
     pub(crate) fn apply_select_all_source_plan(&mut self, plan: SelectAllSourcePlan) -> bool {
-        if plan.target_count != plan.target_instance_paths.len()
+        if plan.target_count != plan.target_objects.len()
             || self.select_all_source_plan().as_ref() != Some(&plan)
         {
             return false;
         }
-        self.end_transform_correction();
-        self.selection.clear();
-        self.selection.occurrences = plan.target_instance_paths;
+        self.select_objects(plan.target_objects, false);
         self.digest = self.catalog.format(
             "digest-selected-all",
-            &BTreeMap::from([("count", plan.target_count.to_string())]),
+            &BTreeMap::from([("count", self.selection_count().to_string())]),
         );
         true
     }
@@ -500,29 +501,27 @@ impl KetchupApp {
     }
 
     pub(crate) fn invert_selection_source_plan(&self) -> Option<InvertSelectionSourcePlan> {
-        let active_instance_paths = self
-            .active_scene_query()
-            .into_iter()
-            .filter(|item| item.visible)
-            .map(|item| item.instance_path)
-            .collect::<BTreeSet<_>>();
-        if active_instance_paths.is_empty() {
+        let active_objects = self.context_objects();
+        if active_objects.is_empty() {
             return None;
         }
-        let selected_instance_paths = self.selected_instance_paths();
-        let target_instance_paths = active_instance_paths
-            .difference(&selected_instance_paths)
+        // A group with one part selected keeps its place: only untouched objects are taken.
+        let touched: BTreeSet<_> = (self.selected_instance_paths().iter())
+            .filter_map(|path| self.object_of(path))
+            .collect();
+        let target_objects = active_objects
+            .difference(&touched)
             .cloned()
             .collect::<BTreeSet<_>>();
-        let target_count = target_instance_paths.len();
+        let target_count = target_objects.len();
         Some(InvertSelectionSourcePlan {
             source_revision: self.document_revision(),
             source_occurrence_paths: self.selection.occurrences.clone(),
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
-            active_instance_paths,
-            target_instance_paths,
+            active_objects,
+            target_objects,
             target_count,
         })
     }
@@ -531,17 +530,15 @@ impl KetchupApp {
         &mut self,
         plan: InvertSelectionSourcePlan,
     ) -> bool {
-        if plan.target_count != plan.target_instance_paths.len()
+        if plan.target_count != plan.target_objects.len()
             || self.invert_selection_source_plan().as_ref() != Some(&plan)
         {
             return false;
         }
-        self.end_transform_correction();
-        self.selection.clear();
-        self.selection.occurrences = plan.target_instance_paths;
+        self.select_objects(plan.target_objects, false);
         self.digest = self.catalog.format(
             "digest-inverted-selection",
-            &BTreeMap::from([("count", plan.target_count.to_string())]),
+            &BTreeMap::from([("count", self.selection_count().to_string())]),
         );
         true
     }
@@ -577,7 +574,7 @@ impl KetchupApp {
                 source_revision: snapshot.revision_id(),
                 source_digest: snapshot.canonical_digest(),
                 source_primary: self.selection.primary.clone(),
-                source_selected_group: self.selection.selected_group,
+                source_groups: self.selection.groups.clone(),
                 edit_context: self.selection.edit_context.clone(),
                 definition_id: selection.definition_id,
                 profile_feature_id: item.profile_feature_id,
@@ -727,7 +724,7 @@ impl KetchupApp {
             occurrence_paths,
             occurrence_count,
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             source_visibility,
             changed_occurrence_ids,
@@ -780,7 +777,10 @@ impl KetchupApp {
         let selected = self.selected_instance_paths();
         self.active_boxes()
             .into_iter()
-            .filter(|item| selected.contains(&item.instance_path))
+            .filter(|item| {
+                selected.contains(&item.instance_path)
+                    || self.selection.contains(&item.instance_path)
+            })
             .collect()
     }
 
@@ -836,64 +836,28 @@ impl KetchupApp {
     }
 
     pub(crate) fn delete_selection_source_plan(&self) -> Option<DeleteSelectionSourcePlan> {
-        if !self.selection.edit_context.is_empty() {
+        let objects = self.selected_objects();
+        if !self.component_is_closed()
+            || objects
+                .occurrences
+                .iter()
+                .any(|path| !path.is_root() || !self.part_is_reached(path))
+        {
             return None;
         }
         let snapshot = self.document.current();
-        let (occurrence_ids, group_ids) = if let Some(group_id) = self.selection.selected_group {
-            if self.selection.primary.is_some() || snapshot.group(group_id).is_none() {
-                return None;
-            }
-            let expected_selection = self
-                .active_scene_query()
-                .into_iter()
-                .filter(|occurrence| {
-                    occurrence.instance_path.is_root() && occurrence.parent == Some(group_id)
-                })
-                .map(|occurrence| occurrence.instance_path)
-                .collect::<BTreeSet<_>>();
-            if expected_selection.is_empty() || self.selection.occurrences != expected_selection {
-                return None;
-            }
-
-            let mut group_ids = BTreeSet::from([group_id]);
-            loop {
-                let children = snapshot
-                    .groups()
-                    .filter(|group| {
-                        group
-                            .parent()
-                            .is_some_and(|parent| group_ids.contains(&parent))
-                            && !group_ids.contains(&group.id())
-                    })
-                    .map(|group| group.id())
-                    .collect::<BTreeSet<_>>();
-                if children.is_empty() {
-                    break;
-                }
-                group_ids.extend(children);
-            }
-            let occurrence_ids = snapshot
-                .occurrences()
-                .filter(|occurrence| {
-                    occurrence
-                        .parent()
-                        .is_some_and(|id| group_ids.contains(&id))
-                })
-                .map(|occurrence| occurrence.id())
-                .collect::<BTreeSet<_>>();
-            (occurrence_ids, group_ids)
-        } else {
-            let paths = self.selected_instance_paths();
-            if paths.is_empty() || paths.iter().any(|path| !path.is_root()) {
-                return None;
-            }
-            let occurrence_ids = paths
-                .into_iter()
-                .map(|path| path.root_occurrence())
-                .collect::<BTreeSet<_>>();
-            (occurrence_ids, BTreeSet::new())
-        };
+        let group_ids: BTreeSet<_> = snapshot
+            .groups()
+            .map(Group::id)
+            .filter(|id| {
+                let lineage = snapshot.group_lineage(*id);
+                lineage.iter().any(|id| objects.groups.contains(id))
+            })
+            .collect();
+        let occurrence_ids: BTreeSet<_> = object_pick::group_parts(&snapshot, &objects.groups)
+            .map(Occurrence::id)
+            .chain((objects.occurrences.iter()).map(InstancePath::root_occurrence))
+            .collect();
 
         if occurrence_ids.is_empty()
             || occurrence_ids.iter().any(|id| {
@@ -917,18 +881,8 @@ impl KetchupApp {
         let occurrence_count = occurrence_ids.len();
         let group_count = group_ids.len();
         let mut ordered_group_ids = group_ids.iter().copied().collect::<Vec<_>>();
-        ordered_group_ids.sort_by_key(|id| {
-            let mut depth = 0_usize;
-            let mut parent = snapshot.group(*id).and_then(|group| group.parent());
-            while let Some(parent_id) = parent {
-                if !group_ids.contains(&parent_id) {
-                    break;
-                }
-                depth += 1;
-                parent = snapshot.group(parent_id).and_then(|group| group.parent());
-            }
-            (std::cmp::Reverse(depth), *id)
-        });
+        ordered_group_ids
+            .sort_by_key(|id| (std::cmp::Reverse(snapshot.group_lineage(*id).len()), *id));
         let mut commands = occurrence_ids
             .iter()
             .copied()
@@ -1014,6 +968,9 @@ impl KetchupApp {
 
     pub fn delete_selected(&mut self) -> bool {
         let Some(plan) = self.delete_selection_source_plan() else {
+            if self.has_local_parts_selected() {
+                return self.apply_local_edit(LocalEdit::Delete);
+            }
             if let Some((row, _)) = self.picked_space_row() {
                 return self.delete_picked_space_row(row);
             }
@@ -1054,6 +1011,7 @@ impl KetchupApp {
         self.selected_instance_paths()
             .iter()
             .map(InstancePath::root_occurrence)
+            .chain(object_pick::group_parts(&snapshot, &self.selection.groups).map(Occurrence::id))
             .collect::<BTreeSet<_>>()
             .into_iter()
             .filter(|id| snapshot.occurrence_effectively_visible(*id) == Some(false))
@@ -1072,13 +1030,6 @@ impl KetchupApp {
         }) {
             self.selection.primary = None;
         }
-        if self
-            .selection
-            .selected_group
-            .is_some_and(|group_id| snapshot.group(group_id).is_none())
-        {
-            self.selection.selected_group = None;
-        }
         // An id picked in a drawing names the next object added once Undo takes its own
         // out: only objects still in the drawing stay picked (review 2026-10-29 UI-65).
         if let Some(id) = self.selection.underlay() {
@@ -1094,24 +1045,21 @@ impl KetchupApp {
                 })
             });
         }
-        while self
-            .selection
-            .edit_context
-            .last()
-            .is_some_and(|context| match context {
-                EditContext::Group(group_id) => snapshot.group(*group_id).is_none(),
-                EditContext::Definition {
-                    definition_id,
-                    instance_path,
-                } => snapshot
-                    .bind_scene_query(SceneQueryContext::Definition {
-                        definition_id: *definition_id,
-                        instance_path: instance_path.clone(),
-                    })
-                    .is_err(),
-            })
-        {
-            self.selection.edit_context.pop();
+        // A level the document no longer has closes with everything opened inside it.
+        let lost = |context: &EditContext| match context {
+            EditContext::Group(group_id) => snapshot.group(*group_id).is_none(),
+            EditContext::Definition {
+                definition_id,
+                instance_path,
+            } => snapshot
+                .bind_scene_query(SceneQueryContext::Definition {
+                    definition_id: *definition_id,
+                    instance_path: instance_path.clone(),
+                })
+                .is_err(),
+        };
+        if let Some(depth) = self.selection.edit_context.iter().position(lost) {
+            self.selection.edit_context.truncate(depth);
         }
         if !self.selection.edit_context.is_empty() {
             let allowed_paths = self
@@ -1131,6 +1079,7 @@ impl KetchupApp {
                 self.selection.primary = None;
             }
         }
+        self.refresh_selected_groups(&snapshot);
         if self.selection.primary.is_none()
             || self
                 .selection

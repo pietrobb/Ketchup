@@ -313,7 +313,7 @@ impl KetchupApp {
             source_revision: snapshot.revision_id(),
             source_digest: snapshot.canonical_digest(),
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             definition_id: selection.definition_id,
             profile_feature_id: item.profile_feature_id,
@@ -543,7 +543,7 @@ impl KetchupApp {
             source_revision: snapshot.revision_id(),
             source_digest: snapshot.canonical_digest(),
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             definition_id: selection.definition_id,
             profile_feature_id: *profile_feature_id,
@@ -709,7 +709,7 @@ impl KetchupApp {
             source_revision: snapshot.revision_id(),
             source_digest: snapshot.canonical_digest(),
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             definition_id: *definition_id,
             sections: sections.clone(),
@@ -873,7 +873,7 @@ impl KetchupApp {
             source_revision: snapshot.revision_id(),
             source_digest: snapshot.canonical_digest(),
             source_primary: self.selection.primary.clone(),
-            source_selected_group: self.selection.selected_group,
+            source_groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             definition_id,
             target_feature_id,
@@ -1855,7 +1855,7 @@ impl KetchupApp {
             planning,
             exact_results_stamps,
             primary,
-            selected_group,
+            groups,
             edit_context,
             topological,
             preview: key_preview,
@@ -1868,7 +1868,7 @@ impl KetchupApp {
                     self.exact.topology_results.contents_stamp(),
                 )
             && *primary == self.selection.primary
-            && *selected_group == self.selection.selected_group
+            && *groups == self.selection.groups
             && *edit_context == self.selection.edit_context
             && *topological == self.selection.topological
             && key_preview == preview
@@ -1891,7 +1891,7 @@ impl KetchupApp {
                 self.exact.topology_results.contents_stamp(),
             ),
             primary: self.selection.primary.clone(),
-            selected_group: self.selection.selected_group,
+            groups: self.selection.groups.clone(),
             edit_context: self.selection.edit_context.clone(),
             topological: self.selection.topological.clone(),
             preview: preview.clone(),
