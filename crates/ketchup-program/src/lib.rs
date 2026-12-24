@@ -39,6 +39,7 @@ mod material;
 pub mod member_check;
 pub mod model;
 pub mod motion;
+pub mod near_gap;
 mod near_pairs;
 mod nesting;
 mod opposing_holes;

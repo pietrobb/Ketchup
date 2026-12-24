@@ -235,7 +235,18 @@ pub fn measured_pairs(model: &ProgramModel) -> BTreeSet<(String, String)> {
         .collect()
 }
 
-/// Parts requiring native collision or explicitly requested distance checks.
+/// Every pair whose distance only the native solids give: the declared ones and
+/// those whose boxes almost touch.
+#[must_use]
+pub fn distance_pairs(model: &ProgramModel) -> BTreeSet<(String, String)> {
+    let mut pairs = measured_pairs(model);
+    if !model.parts.iter().all(box_is_solid) {
+        pairs.extend(crate::near_gap::pairs_to_measure(model));
+    }
+    pairs
+}
+
+/// Parts requiring native collision or distance checks.
 /// A part read from a file not read yet has no solid to measure: none is
 /// built for it (review 2026-11-24 R1124og-STEP-902).
 #[must_use]
@@ -246,7 +257,7 @@ pub fn exact_candidates(model: &ProgramModel) -> BTreeSet<String> {
             .part(name)
             .is_some_and(|part| part.unread_import().is_none())
     };
-    let mut names: BTreeSet<String> = measured_pairs(model)
+    let mut names: BTreeSet<String> = distance_pairs(model)
         .into_iter()
         .flat_map(|(a, b)| [a, b])
         .filter(read)

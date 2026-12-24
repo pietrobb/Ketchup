@@ -190,3 +190,30 @@ fn a_shallow_groove_reports_collision_instead_of_inheriting_the_deep_groove_clea
         );
     }
 }
+
+#[test]
+fn almost_touching_solids_are_measured_without_being_asked_and_only_the_near_ones_named() {
+    let _turn = crate::integration_support::file_turn();
+    // The drilled board keeps its face 0.4 mm from the post; only the box of the
+    // slanted one comes that near.
+    let (report, exact) = checked(
+        "post=box('post',(50,50,500),grounded=True)\n\
+         near=box('near',(100,50,20),at=(50.4,0,100))\nhole(near,'z+',at=(50,25),diameter=8,depth=10)\n\
+         far=extrude('far',profile=[(150,0),(150,100),(50.4,100)],distance=20,at=(0,0,300))\n"
+            .into(),
+    );
+    assert_eq!(exact["state"], "verified", "{exact}");
+    let named: Vec<_> = report
+        .issues
+        .iter()
+        .filter(|issue| issue.kind.starts_with("near_gap"))
+        .map(|issue| (issue.kind, issue.parts.clone()))
+        .collect();
+    assert_eq!(
+        named,
+        [("near_gap", vec!["post".to_owned(), "near".to_owned()])],
+        "{:?}",
+        report.issues
+    );
+    assert_eq!(exact["measurements_total"], 0, "{exact}");
+}

@@ -2585,7 +2585,9 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 # floating parts, joints and the relation map (relations lose "approx").
 #   expect_contact(part, target, face=None, tolerance=0.1)  touching, not
 #     apart or overlapping; with face, face to face against that target face
-#   expect_gap(part, target, mm, tolerance=0.1)  clearance of mm between them
+#   expect_gap(part, target, mm, tolerance=0.1)  clearance of mm between them;
+#     parts under 1 mm apart that do not touch are a near_gap warning until
+#     expect_gap or a joint of the two says that the gap is meant
 #   expect_flush(part, target, face, tolerance=0.1)  level with target's face
 #   expect_symmetric(a, b, about, axis="x", tolerance=0.1)  a and b mirror
 #     each other about the middle of `about` across its own axis

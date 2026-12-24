@@ -311,7 +311,7 @@ fn verify_candidates(
                 .and_then(|pair| pair.gap_mm())
                 .is_some()
     };
-    let distances: Vec<_> = ketchup_program::exact::measured_pairs(model)
+    let distances: Vec<_> = ketchup_program::exact::distance_pairs(model)
         .into_iter()
         .filter(|pair| !distance_kept(pair))
         .collect();

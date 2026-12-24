@@ -698,6 +698,8 @@ outside it.
 | `motion_blocked` | error | a motion stated by `expect_motion()` hits another part or comes nearer to it than its clearance; the message gives both parts, the position, the measured and the required value |
 | `motion_unverified` | warning | the exact solids did not settle a stated motion, with the reason; never a pass |
 | `motion_condition_invalid` | error | `expect_motion()` names no motion of the program, or a travel outside the limits of the motion |
+| `near_gap` | warning | two parts lie closer than 1 mm without touching, usually a slip of a sum; the message gives the gap, `where_mm` its place. A gap that is meant is stated with `expect_gap()`, which then checks it, or by a `joint()` of the two. Parts whose boxes overlap (a pin in its hole, a panel in its groove) are not asked; past the first 100 pairs one issue says more were left out |
+| `near_gap_unverified` | warning | the boxes of two parts lie that close, but a part is not its box and the exact solids were not measured |
 | `import_unread` | warning | a bought part's STEP file is not read yet, so the part is a point: what it touches, where it collides and what it weighs are not checked; check or apply the program from its file |
 | `checks_unverified` | warning | the checks did not finish within the program worker's time, memory or size limit; the edit is still applied, and no collision, relation, joint or load was checked |
 | `report_truncated` | error or warning | the whole report did not fit one reply of the program worker, so it lists only its first issues (errors first) and relations; an error when an error was left out |

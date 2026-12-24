@@ -1317,6 +1317,7 @@ pub(crate) fn validate_with_faces<'a>(
     production(model, &mut issues);
     crate::motion::issues(model, &mut issues);
     collisions(model, exact, &mut issues);
+    crate::near_gap::issues(model, exact, &mut issues);
     crate::clearance::issues(model, &mut issues);
     holes(model, &mut issues);
     joints(model, exact, &mut issues, faces);
