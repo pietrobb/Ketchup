@@ -6,7 +6,8 @@
 //! A hole is made by a drill of its diameter or milled by a cutter no wider
 //! than it. A cutter leaves its radius in every inner corner. A part changed by
 //! a boolean, a shell or a pushed face is listed as unverified; the outline of
-//! a part and the radius of free curves are not checked.
+//! a part, the radius of free curves and the wall between holes drilled at an
+//! angle to each other are not checked.
 
 use crate::eval::number_text;
 use crate::material::leaves;
@@ -14,7 +15,7 @@ use crate::model::{
     Hole, Part, ProgramCut, ProgramModel, ProgramOperation, ProgramPartBody, ProgramProfileSegment,
     smallest_enclosing_rectangle,
 };
-use crate::validate::{Issue, Severity};
+use crate::validate::{Issue, Severity, THIN_WALL_MM};
 use ketchup_geometry::linalg::{add, cross, dot, length, scale, sub};
 use ketchup_model::tolerance::{CONTACT_FIT_MM, ROUNDING};
 use serde::{Deserialize, Serialize};
@@ -28,7 +29,8 @@ pub const TOOL_TOO_SHORT: &str = "tool_too_short";
 pub const CUTTER_TOO_WIDE: &str = "cutter_too_wide";
 /// A cutter leaves a larger radius in an inner corner than the model has.
 pub const INNER_CORNER_TOO_TIGHT: &str = "inner_corner_too_tight";
-/// Less material than `min_wall` is left beside or under machining.
+/// Less material than `min_wall` is left beside machining or under a recess;
+/// `wall_kept` gives the limit for the material behind a hole.
 pub const WALL_TOO_THIN: &str = "wall_too_thin";
 
 /// How far beside a wall the material is probed.
@@ -103,6 +105,16 @@ fn shop_of<'a>(model: &'a ProgramModel, part: &Part) -> Option<&'a Workshop> {
             .iter()
             .find(|shop| shop.materials.is_empty())
     })
+}
+
+/// The least material kept behind a blind hole of `part` and between its holes
+/// from opposite sides: what its workshop declares, never less than
+/// `THIN_WALL_MM`. The hole checks of `validate` report those walls.
+pub(crate) fn wall_kept(model: &ProgramModel, part: &Part) -> f64 {
+    let declared = (part.made() && model.in_production(part))
+        .then(|| shop_of(model, part)?.min_wall_mm)
+        .flatten();
+    declared.map_or(THIN_WALL_MM, |least| least.max(THIN_WALL_MM))
 }
 
 fn machined(part: &Part) -> bool {

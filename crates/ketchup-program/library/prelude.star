@@ -3788,8 +3788,12 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #     cutter_too_wide: a pocket, groove or cut is narrower than every cutter.
 #     inner_corner_too_tight: the narrowest cutter that reaches the floor leaves a larger
 #       radius than the inner corner has; corner_radius= accepts one up to that size.
-#     wall_too_thin: less than min_wall is left beside or under machining (only with min_wall).
-#   Not checked: the part's own outline and the radius of free curves. A part changed by
+#     wall_too_thin: less than min_wall is left beside machining, under a pocket or cut, or
+#       between two holes from one side (only with min_wall).
+#     hole_wall_too_thin, opposing_holes_wall_too_thin: less than min_wall, and never less than
+#       3 mm, is left behind a blind hole or between holes from opposite sides.
+#   Not checked: the part's own outline, the radius of free curves and the wall between holes
+#     drilled at an angle to each other. A part changed by
 #     subtract(), intersect(), union(), shell() or push_pull() stays not_verified: make its
 #     recesses with hole(), pocket() or cut() to have them checked.
 #   Example:

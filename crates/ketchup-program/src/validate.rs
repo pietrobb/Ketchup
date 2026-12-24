@@ -686,7 +686,8 @@ fn collision(
 
 fn holes(model: &ProgramModel, issues: &mut Vec<Issue>) {
     for part in &model.parts {
-        crate::opposing_holes::issues(part, issues);
+        let least = crate::workshop::wall_kept(model, part);
+        crate::opposing_holes::issues(part, least, issues);
         // Only the faces' spans are read; trimming every hole out of every
         // face first made a part with n holes cost O(n²) polygon booleans.
         let faces = part.holes().next().map(|_| part.face_spans());
@@ -722,7 +723,7 @@ fn holes(model: &ProgramModel, issues: &mut Vec<Issue>) {
             let thickness = if hole.through {
                 span
             } else {
-                let limit = span.min(hole.depth_mm + THIN_WALL_MM + 1.0);
+                let limit = span.min(hole.depth_mm + least + 1.0);
                 let rim = if off_face { 0.0 } else { radius };
                 let material = part
                     .material_along(local_entry, local_inward, rim, hole.depth_mm, limit)
@@ -794,7 +795,7 @@ fn holes(model: &ProgramModel, issues: &mut Vec<Issue>) {
                         "Reduce depth or increase thickness; use through=True only for an intentional through hole."
                             .to_owned(),
                 });
-            } else if !hole.through && thickness - hole.depth_mm < THIN_WALL_MM - CONTACT_FIT_MM {
+            } else if !hole.through && thickness - hole.depth_mm < least - CONTACT_FIT_MM {
                 issues.push(Issue {
                     source_lines: Vec::new(),
                     severity: Severity::Warning,
@@ -807,7 +808,7 @@ fn holes(model: &ProgramModel, issues: &mut Vec<Issue>) {
                         round(thickness),
                         part.name,
                         round(thickness - hole.depth_mm),
-                        THIN_WALL_MM,
+                        round(least),
                     ),
                     where_mm: Some((entry.map(round), entry.map(round))),
                     hint: "Drill shallower (dowels() splits a dowel so a board's face keeps a third of its thickness) or use a thicker part."
@@ -819,7 +820,8 @@ fn holes(model: &ProgramModel, issues: &mut Vec<Issue>) {
 }
 
 /// The least material a blind hole must leave behind it before the far
-/// side shows or breaks out (a 13 mm hinge cup in a 16 mm door leaves 3 mm).
+/// side shows or breaks out (a 13 mm hinge cup in a 16 mm door leaves 3 mm),
+/// unless the part's workshop keeps more.
 pub(crate) const THIN_WALL_MM: f64 = 3.0;
 
 fn joints<'a>(

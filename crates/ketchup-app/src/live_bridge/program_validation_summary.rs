@@ -30,7 +30,7 @@ pub(super) fn workshop_tools(report: &Report) -> Value {
         (report.issues.iter()).any(|issue| issue.kind == ketchup_program::CHECKS_UNVERIFIED);
     if open.is_empty() && !stopped && !report.checks_pending() {
         return json!({"state": "checked",
-            "not_covered": "A part's own outline and the radius of free curves."});
+            "not_covered": "A part's own outline, the radius of free curves and the wall between holes drilled at an angle to each other."});
     }
     let missing = if open.is_empty() {
         "The checks of the program have not finished."

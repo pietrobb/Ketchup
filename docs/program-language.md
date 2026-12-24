@@ -698,12 +698,12 @@ outside it.
 | `hole_outside_face` | error | a hole does not fit on its face |
 | `hole_breaks_through` | error | a blind hole is as deep as the part is thick; `through=True` explicitly declares intentional penetration |
 | `through_hole_too_shallow` | error | the requested through depth does not span the part; numeric geometry is retained, never silently deepened |
-| `hole_wall_too_thin` | warning | a blind hole leaves less than 3 mm of the part behind it |
+| `hole_wall_too_thin` | warning | a blind hole leaves less than 3 mm of the part behind it, or less than a larger `workshop(min_wall=…)` |
 | `drill_missing` | warning | `workshop()` has no drill of the hole's diameter and no cutter narrow enough to mill it |
 | `tool_too_short` | warning | the declared tools that fit a hole, pocket or cut do not reach its depth; the message gives both |
 | `cutter_too_wide` | warning | a pocket, groove or enclosed cut is narrower than every declared cutter |
 | `inner_corner_too_tight` | warning | the narrowest cutter that reaches the floor leaves a larger radius than an inner corner has; `workshop(corner_radius=…)` accepts it |
-| `wall_too_thin` | warning | machining leaves less than `workshop(min_wall=…)` beside or under it, or between two holes from one side |
+| `wall_too_thin` | warning | machining leaves less than `workshop(min_wall=…)` beside it, under a pocket or cut, or between two holes from one side; the wall behind a blind hole is `hole_wall_too_thin`, the one between holes drilled at an angle to each other is not checked |
 | `joint_without_contact` | error | a joint connects parts that are further apart than its `max_gap` |
 | `param_out_of_range` | error | a parameter's default is outside its `min`/`max` (an override outside them stops the program at `param()`) |
 | `program_condition_failed` | error | `check(condition, message, parts=[...], hint=...)` found a library design problem; evaluation continues and the condition is returned |

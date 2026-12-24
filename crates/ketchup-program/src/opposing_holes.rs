@@ -1,11 +1,12 @@
 //! Clearance between parallel cylindrical bores entering from opposite sides.
 use crate::model::Part;
-use crate::validate::{Issue, Severity, THIN_WALL_MM};
+use crate::validate::{Issue, Severity};
 use ketchup_geometry::linalg::{dot, length};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
 use ketchup_model::tolerance::ROUNDING;
 
-pub(crate) fn issues(part: &Part, issues: &mut Vec<Issue>) {
+/// Holes of `part` that leave less than `least` mm between them.
+pub(crate) fn issues(part: &Part, least: f64, issues: &mut Vec<Issue>) {
     let holes: Vec<_> = part.finished_holes().collect();
     for (index, (a, (a_entry, axis))) in holes.iter().enumerate() {
         for (b, (b_entry, b_axis)) in &holes[index + 1..] {
@@ -24,7 +25,7 @@ pub(crate) fn issues(part: &Part, issues: &mut Vec<Issue>) {
             let radial_gap = (offset - a_radius - b_radius).max(0.);
             let axial_gap = (span - a.depth_mm - b.depth_mm).max(0.);
             let clearance = radial_gap.hypot(axial_gap);
-            if clearance >= THIN_WALL_MM - CONTACT_FIT_MM {
+            if clearance >= least - CONTACT_FIT_MM {
                 continue;
             }
             // Closest points on two cylinders = closest points on their axial
@@ -65,7 +66,7 @@ pub(crate) fn issues(part: &Part, issues: &mut Vec<Issue>) {
                 message: format!(
                     "opposing holes {} and {} in {} leave {} mm between their cylindrical bores{}; keep at least {} mm",
                     a.id, b.id, part.name, round(clearance),
-                    if meeting { " (they meet or intersect)" } else { "" }, THIN_WALL_MM,
+                    if meeting { " (they meet or intersect)" } else { "" }, round(least),
                 ),
                 where_mm: Some((
                     std::array::from_fn(|i| round(first[i].min(second[i]))),

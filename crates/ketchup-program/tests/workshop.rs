@@ -255,6 +255,69 @@ fn a_thin_wall_is_measured_beside_under_and_between() {
     );
 }
 
+/// Review run 1719: the material behind a blind hole and between holes from
+/// opposite sides was held to 3 mm only, whatever `min_wall` was declared.
+#[test]
+fn the_declared_wall_is_kept_behind_a_blind_hole_and_between_opposing_ones() {
+    let walls = |shop: &str, machining: &str| {
+        let source = format!("{shop}{PLATE}{machining}");
+        let report = run("workshop.star", &source, &BTreeMap::new()).unwrap().1;
+        assert_eq!(report.bom.tools_unverified, Vec::<String>::new());
+        (report.issues.into_iter())
+            .filter(|issue| issue.kind.contains("wall_too_thin"))
+            .collect::<Vec<_>>()
+    };
+    let shop = "workshop(drills=[(5,40)],cutters=[(8,20)],corner_radius=4,min_wall=6)\n";
+    let bore = |depth: f64| format!("hole(p,'z+',at=(50,50),diameter=5,depth={depth},id='bore')\n");
+    let facing = "hole(p,'z+',at=(50,50),diameter=5,depth=7,id='a')\nhole(p,'z-',at=(50,50),diameter=5,depth=7,id='b')\n";
+    for (machining, kind, words) in [
+        (
+            bore(14.0),
+            "hole_wall_too_thin",
+            ["bore", "leaving 4 mm", "at least 6 mm"],
+        ),
+        // Under 3 mm it is still one warning, with the declared limit.
+        (
+            bore(16.0),
+            "hole_wall_too_thin",
+            ["bore", "leaving 2 mm", "at least 6 mm"],
+        ),
+        // Down to a pocket in the back, not to the far face.
+        (
+            format!(
+                "pocket(p,'z-',rect=(30,30,70,70),depth=4,id='seat')\n{}",
+                bore(10.0)
+            ),
+            "hole_wall_too_thin",
+            ["bore", "leaving 4 mm", "at least 6 mm"],
+        ),
+        (
+            facing.to_owned(),
+            "opposing_holes_wall_too_thin",
+            ["a and b", "leave 4 mm", "at least 6 mm"],
+        ),
+    ] {
+        let found = walls(shop, &machining);
+        assert_eq!(found.len(), 1, "{machining}: {found:?}");
+        says(&found[0], kind, &words);
+        assert_eq!(found[0].severity, Severity::Warning);
+    }
+    assert_eq!(walls(shop, &bore(12.0)), []);
+    // Without a declared wall, or with a thinner one, 3 mm are kept.
+    for shop in [
+        "workshop(drills=[(5,40)])\n",
+        "workshop(drills=[(5,40)],min_wall=1)\n",
+    ] {
+        assert_eq!(walls(shop, &bore(14.0)), []);
+        assert_eq!(walls(shop, facing), []);
+        says(
+            &walls(shop, &bore(16.0))[0],
+            "hole_wall_too_thin",
+            &["leaving 2 mm", "at least 3 mm"],
+        );
+    }
+}
+
 #[test]
 fn tools_are_declared_completely_and_once() {
     for (source, words) in [
