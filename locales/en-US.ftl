@@ -2075,6 +2075,7 @@ digest-drawing-copy-failed = These drawing objects could not be copied.
 digest-drawing-paste-place = Click to place the copy. Press Esc to cancel.
 digest-clipboard-unsupported = Cannot transfer this selection. Check the object types, size and destination drawing.
 digest-clipboard-linetype = The drawing was not changed. Linetype { $name } is missing or has an incompatible definition.
+digest-clipboard-linetype-otherwise = The drawing was not changed. It now draws linetype { $name } in another pattern than the copied lines. Give the lines drawn in it another linetype, then paste again.
 digest-copied-to-clipboard = Copied { $count ->
         [one] { $count } occurrence
        *[other] { $count } occurrences

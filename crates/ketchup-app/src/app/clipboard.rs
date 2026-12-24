@@ -799,7 +799,10 @@ impl KetchupApp {
                 })
             }
             Err(UnderlayEditError::Plan(UnderlayObjectError::LinetypeDefinedOtherwise(name))) => {
-                self.refuse_clipboard_linetype(name);
+                self.digest = self.catalog.format(
+                    "digest-clipboard-linetype-otherwise",
+                    &BTreeMap::from([("name", name)]),
+                );
             }
             Err(error) => self.refuse_underlay_edit(error.to_string()),
             Ok(changes) => {
@@ -810,14 +813,6 @@ impl KetchupApp {
                 ) + &self.followed_note(&changes);
             }
         }
-    }
-
-    /// Refuses, in the status line, lines whose linetype the drawing lacks or draws otherwise.
-    fn refuse_clipboard_linetype(&mut self, name: String) {
-        self.digest = self.catalog.format(
-            "digest-clipboard-linetype",
-            &BTreeMap::from([("name", name)]),
-        );
     }
 
     fn plan_copied_paste(
@@ -933,7 +928,10 @@ impl KetchupApp {
             Err(UnderlayEditError::FindingRegions(batch)) => self
                 .await_followed_regions(batch, move |app| app.paste_styled_drawing(target, items)),
             Err(UnderlayEditError::Plan(UnderlayObjectError::InvalidLinetype(name))) => {
-                self.refuse_clipboard_linetype(name);
+                self.digest = self.catalog.format(
+                    "digest-clipboard-linetype",
+                    &BTreeMap::from([("name", name)]),
+                );
             }
             Err(error) => {
                 self.digest = self.catalog.format(

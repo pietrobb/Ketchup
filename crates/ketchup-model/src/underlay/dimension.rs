@@ -454,9 +454,6 @@ impl LinearDimension {
             }
             DimensionGrip::Text => moved.text_shift_mm += dot(shift, u),
         }
-        // A text written instead of the value goes once what it measures changes: the
-        // dimension shows its true length again (Peťo #16414 bod 9). One naming the
-        // value by `<>` follows it.
         let measures = matches!(
             grip,
             DimensionGrip::First
@@ -464,11 +461,9 @@ impl LinearDimension {
                 | DimensionGrip::FirstEnd
                 | DimensionGrip::SecondEnd
         );
-        if measures
-            && !self.text_override.contains("<>")
-            && (moved.measurement() - self.measurement()).abs() > NEGLIGIBLE
-        {
-            moved.text_override.clear();
+        if measures {
+            let measured = [self.measurement(), moved.measurement()];
+            drop_untrue(&mut moved.text_override, measured);
         }
         moved
     }
@@ -697,6 +692,15 @@ impl super::UnderlayLines {
                 agrees.then_some(read)
             }
         }
+    }
+}
+
+/// Takes away the text a dimension is given instead of its value once what it measures
+/// changes from `before` to `after`: it shows its true value again (Peťo #16414 bod 9). A
+/// text naming the value by `<>` follows it.
+pub(super) fn drop_untrue(text_override: &mut String, [before, after]: [f64; 2]) {
+    if !text_override.contains("<>") && (after - before).abs() > NEGLIGIBLE {
+        text_override.clear();
     }
 }
 

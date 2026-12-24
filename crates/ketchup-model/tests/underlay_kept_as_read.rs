@@ -10,6 +10,7 @@ use ketchup_model::document::{CommandBatch, DocumentStore};
 use ketchup_model::graph::sha256_bytes;
 use ketchup_model::import::{DxfImportOptions, read_dxf_underlay, write_edited_dxf};
 use ketchup_model::persistence;
+use ketchup_model::underlay::angular_dimension::{AngularDimension, AngularGrip};
 use ketchup_model::underlay::colors::{ObjectColor, plan_underlay_color};
 use ketchup_model::underlay::dimension::{
     DimensionGrip, DimensionMark, DimensionStyle, LinearDimension, plan_underlay_dimension_edit,
@@ -25,7 +26,7 @@ use ketchup_model::underlay::linetypes::{GivenLinetype, Linetype, plan_underlay_
 use ketchup_model::underlay::matching::plan_underlay_match;
 use ketchup_model::underlay::object_query::ObjectIndex;
 use ketchup_model::underlay::paste::{CopiedObjects, plan_underlay_object_paste};
-use ketchup_model::underlay::radial_dimension::RadialGrip;
+use ketchup_model::underlay::radial_dimension::{RadialDimension, RadialGrip, RadialKind};
 use ketchup_model::underlay::rehatch::{hatch_of, is_kept_as_read};
 use ketchup_model::underlay::snap::UnderlaySnapIndex;
 use ketchup_model::underlay::trim::plan_trim;
@@ -68,6 +69,13 @@ impl Read {
             document,
             id,
         }
+    }
+
+    /// The file `source`, which it was read from, written with its edits and read again.
+    fn written(&self, source: &str) -> Self {
+        let options = DxfImportOptions::new(None);
+        let written = write_edited_dxf(source.as_bytes(), options, &self.lines, &self.edits());
+        Self::of(std::str::from_utf8(&written.unwrap().dxf).unwrap())
     }
 
     fn edits(&self) -> UnderlayEdits {
@@ -400,6 +408,11 @@ fn a_dimension_writes_its_number_as_the_rest_of_its_drawing_does() {
         moved_reads(6, &[(3.0, "3", ""), (3.52, "3.52", "")], 3020.0),
         "3.02"
     );
+    // One rounded to a whole number tells that zeros are left out, not that it has none.
+    let whole = [(7.04, "7", ""), (4.4, "4,4", ""), (7.53, "7,5", "")];
+    assert_eq!(moved_reads(6, &whole, 5355.0), "5,4");
+    let whole = [(2.197, "2,2", ""), (4.731, "4,73", ""), (3.68, "3,68", "")];
+    assert_eq!(moved_reads(6, &whole, 5563.0), "5,56");
     // One rounded otherwise than the rest stays so.
     assert_eq!(
         moved_reads(6, &[(3.5278, "3,528", ""), (3.5278, "3,53", "")], 3600.0),
@@ -509,6 +522,29 @@ fn a_dimension_enlarged_in_kecup_stays_live() {
     assert_eq!(live(&read).unwrap().text(), "7,00");
 }
 
+/// Angles of 45° and, below it, another whose arm goes to `at`, each showing the text given
+/// first and given the one second (its group 1).
+fn angles(of: &[([f64; 2], &str, &str)]) -> Read {
+    let (mut blocks, mut entities) = (String::new(), String::new());
+    for (at, ([x, y], shown, given)) in (0_u32..).zip(of) {
+        blocks += &format!(
+            "0\nBLOCK\n8\n0\n2\n*D{at}\n70\n1\n10\n0\n20\n0\n3\n*D{at}\n\
+             0\nTEXT\n8\n0\n10\n80\n20\n30\n40\n2.5\n1\n{shown}\n0\nENDBLK\n8\n0\n"
+        );
+        entities += &format!(
+            "0\nDIMENSION\n5\n{:X}\n100\nAcDbEntity\n8\ndims\n100\nAcDbDimension\n2\n*D{at}\n\
+             10\n90\n20\n40\n11\n80\n21\n30\n70\n37\n{given}\
+             13\n100\n23\n0\n14\n{x}\n24\n{y}\n15\n0\n25\n0\n",
+            0x40 + at
+        );
+    }
+    Read::of(&drawing(4, &blocks, &entities))
+}
+
+fn angle(read: &Read) -> Option<AngularDimension> {
+    (read.lines).angular_dimension(&read.edits(), read.object(0x40))
+}
+
 /// R1223og-AN-5: an angle in minutes is none Kečup writes; in degrees it keeps its decimals.
 #[test]
 fn an_angle_kecup_would_write_otherwise_is_not_drawn_anew() {
@@ -518,18 +554,71 @@ fn an_angle_kecup_would_write_otherwise_is_not_drawn_anew() {
         ("45°0'", false),
         ("50g", false),
     ] {
-        let block = format!(
-            "0\nBLOCK\n8\n0\n2\n*D1\n70\n1\n10\n0\n20\n0\n3\n*D1\n\
-             0\nTEXT\n8\n0\n10\n80\n20\n30\n40\n2.5\n1\n{shown}\n0\nENDBLK\n8\n0\n"
-        );
-        let entity = "0\nDIMENSION\n5\n40\n100\nAcDbEntity\n8\ndims\n100\nAcDbDimension\n2\n*D1\n\
-             10\n90\n20\n40\n11\n80\n21\n30\n70\n37\n13\n100\n23\n0\n14\n100\n24\n100\n15\n0\n25\n0\n";
-        let read = Read::of(&drawing(4, &block, entity));
-        let angle = (read.lines).angular_dimension(&read.edits(), read.object(0x40));
+        let read = angles(&[([100.0, 100.0], shown, "")]);
         assert_eq!(
-            angle.map(|angle| angle.text()),
+            angle(&read).map(|angle| angle.text()),
             is_live.then(|| shown.to_owned())
         );
+    }
+}
+
+/// R1223og-AN-5: the drawing's other angles tell the decimals of one that shows none.
+#[test]
+fn an_angle_writes_its_number_as_the_rest_of_its_drawing_does() {
+    let read = angles(&[([100.0, 100.0], "45°", ""), ([80.0, 60.0], "36,87°", "")]);
+    let now = angle(&read).unwrap();
+    assert_eq!(now.text(), "45°");
+    let moved = now.with_grip_at(AngularGrip::Second, [100.0, 80.0]);
+    assert_eq!(moved.text(), "38,66°");
+    let back = moved.with_grip_at(AngularGrip::Second, [100.0, 100.0]);
+    assert_eq!(back.text(), "45°");
+}
+
+/// A number typed over a radius or an angle stayed when a grip changed what it measures.
+#[test]
+fn a_text_typed_over_a_radius_or_an_angle_goes_once_it_is_untrue() {
+    let read = angles(&[([100.0, 100.0], "50°", "1\n50%%d\n")]);
+    let now = angle(&read).unwrap();
+    let wider = now.with_grip_at(AngularGrip::Arc, [120.0, 50.0]);
+    assert_eq!(wider.text(), "50°", "it still measures the same");
+    let moved = now.with_grip_at(AngularGrip::Second, [0.0, 100.0]);
+    assert_eq!(moved.text(), "90°");
+
+    let radius = RadialDimension {
+        kind: RadialKind::Radius,
+        center_mm: [0.0, 0.0],
+        chord_mm: [50.0, 0.0],
+        text_beyond_mm: 10.0,
+        text_override: "R25".to_owned(),
+        style: DimensionStyle::default(),
+    };
+    let turned = radius.with_grip_at(RadialGrip::Text, [0.0, 70.0]);
+    assert_eq!(turned.text(), "R25");
+    let larger = radius.with_grip_at(RadialGrip::Chord, [80.0, 0.0]);
+    assert_eq!(larger.text(), "R80");
+}
+
+/// R1223og-AN-5: a dimension that shows no text, once it shows one, is in the drawing's unit.
+#[test]
+fn a_dimension_without_a_text_is_written_as_the_rest_of_its_drawing() {
+    let of = [(0.2, "HIDDEN", ""), (0.14, "0,14", ""), (0.1, "0,10", "")];
+    let (mut blocks, mut entities) = (String::new(), String::new());
+    for (at, (length, shown, _)) in (0_u32..).zip(of) {
+        let y = f64::from(at) * 100.0;
+        let points = [[0.0, y], [length, y], [length, y - 50.0]];
+        let (block, entity) = dimension(points, &format!("42\n{length}\n"), shown);
+        blocks += &(block.replace("*D1", &format!("*D{at}"))).replace("\nHIDDEN\n", "\n \n");
+        entities += &(entity.replace("*D1", &format!("*D{at}")))
+            .replace("5\n40\n", &format!("5\n{:X}\n", 0x40 + at));
+    }
+    let hidden = Read::of(&drawing(6, &blocks, &entities));
+    let text = blocks.find("0\nTEXT\n").unwrap();
+    let end = text + blocks[text..].find("0\nENDBLK\n").unwrap();
+    blocks.replace_range(text..end, "");
+    for read in [hidden, Read::of(&drawing(6, &blocks, &entities))] {
+        let now = live(&read).unwrap();
+        let moved = now.with_grip_at(DimensionGrip::Second, [161.0, now.second_mm[1]]);
+        assert_eq!(moved.text(), "0,16");
     }
 }
 
@@ -600,6 +689,16 @@ fn a_rotated_dimension_without_a_direction_is_level() {
     }
     let read = linear(4, points, "42\n2500\n1\nEQ\n", "EQ");
     assert_eq!(live(&read), None);
+    // One measured upright or aslant stays on the line it is drawn on.
+    let upright = [[0.0, 0.0], [0.0, 2000.0], [600.0, 2000.0]];
+    let now = live(&linear(4, upright, "42\n2000\n", "2000")).unwrap();
+    assert_eq!(now.grip(DimensionGrip::FirstEnd).map(rounded), [600.0, 0.0]);
+    let aslant = [[0.0, 0.0], [300.0, 400.0], [260.0, 430.0]];
+    let now = live(&linear(4, aslant, "42\n500\n", "500")).unwrap();
+    assert_eq!(
+        now.grip(DimensionGrip::FirstEnd).map(rounded),
+        [-40.0, 30.0]
+    );
 }
 
 /// R1223og-AN-5: a radius of a drawing in metres moved by its text stays in metres.
@@ -815,6 +914,28 @@ fn a_paste_brings_back_the_layer_of_what_was_copied() {
     );
 }
 
+/// R1223og-AN-5: a text with the signs an MTEXT gives a meaning is read back as it was given.
+#[test]
+fn a_dimension_given_a_backslash_or_braces_is_live_after_its_file_is_read_again() {
+    let points = [[0.0, 0.0], [3500.0, 0.0], [3500.0, -500.0]];
+    let (block, entity) = dimension(points, "42\n3500\n", "3500");
+    let source = drawing(4, &block, &entity);
+    for given in ["A\\B", "{x}", "<>+0,5\\-0,5"] {
+        let mut read = Read::of(&source);
+        let now = LinearDimension {
+            text_override: given.to_owned(),
+            ..live(&read).unwrap()
+        };
+        let text = now.text();
+        read.edit(|read, lines| {
+            let id = read.object(0x40);
+            plan_underlay_dimension_edit(&read.document.current(), read.id, lines, id, now)
+        });
+        let again = live(&read.written(&source)).unwrap_or_else(|| panic!("{given} is live"));
+        assert_eq!(again.text(), text);
+    }
+}
+
 /// R1223og-UL-2: a dimension moved by a grip is one object, whatever its block had placed;
 /// counted with them, what was copied beside it gave its color to an object drawn later.
 #[test]
@@ -822,7 +943,8 @@ fn what_is_copied_beside_a_moved_dimension_keeps_its_own_color() {
     let points = [[0.0, 0.0], [3500.0, 0.0], [3500.0, -500.0]];
     let (block, entity) = dimension(points, "42\n3500\n", "3500");
     let wall = line(0x50, "walls", [0.0, 0.0, 3500.0, 0.0]);
-    let mut read = Read::of(&drawing(4, &block, &(entity + &wall)));
+    let source = drawing(4, &block, &(entity + &wall));
+    let mut read = Read::of(&source);
     let [measured, wall] = [0x40, 0x50].map(|handle| read.object(handle));
     let longer = (live(&read).unwrap()).with_grip_at(DimensionGrip::Second, [3520.0, 0.0]);
     read.edit(|read, lines| {
@@ -853,6 +975,22 @@ fn what_is_copied_beside_a_moved_dimension_keeps_its_own_color() {
         "{:?}",
         edits.colored_objects
     );
+    // The file gives them to the same objects.
+    let level = |read: &Read| {
+        let objects = &read.lines.objects().objects;
+        (0..u32::try_from(objects.len()).unwrap())
+            .find(|id| read.runs(*id) == [[[0.0, 5000.0], [3500.0, 5000.0]]])
+    };
+    let file = read.written(&source);
+    let index = ObjectIndex::new(&file.lines);
+    let wall = level(&file).expect("the copied wall");
+    let style = drawn_style(&file.lines, &file.edits(), &index, wall, std::iter::empty());
+    assert_eq!(style.map(|style| style.color), Some(red));
+    read.edit(|read, lines| {
+        let current = read.document.current();
+        plan_underlay_object_removal(&current, read.id, lines, &[next + 1])
+    });
+    assert_eq!(level(&read.written(&source)), None);
 }
 
 /// R1223og-UL-2: a linetype undone since comes back with the line; one defined otherwise
@@ -900,6 +1038,64 @@ fn a_paste_brings_back_the_linetype_of_what_was_copied() {
         paste(&read).unwrap_err(),
         UnderlayObjectError::LinetypeDefinedOtherwise("MINE".to_owned())
     );
+    // Given another linetype, as the refusal says, the line no longer stands in the way.
+    read.edit(|read, lines| {
+        let current = read.document.current();
+        plan_underlay_linetype(&current, read.id, lines, &[1], &continuous())
+    });
+    read.edit(|read, _| paste(read));
+    assert_eq!(read.edits().linetypes["MINE"].pattern, [10.0, -5.0]);
+}
+
+fn continuous() -> GivenLinetype {
+    GivenLinetype {
+        name: Some("CONTINUOUS".to_owned()),
+        definition: None,
+        scale: None,
+    }
+}
+
+/// R1223og-UL-5: a circle read in a linetype of its file that another was given in another
+/// pattern is trimmed once nothing is drawn in that one.
+#[test]
+fn trim_gives_the_pieces_the_linetype_of_the_file_once_the_name_is_free() {
+    let circle = "0\nCIRCLE\n5\n10\n100\nAcDbEntity\n8\nwalls\n6\nMINE\n100\nAcDbCircle\n\
+         10\n500\n20\n0\n40\n100\n";
+    let walls = circle.to_owned()
+        + &line(0x11, "walls", [0.0, 900.0, 900.0, 900.0])
+        + &line(0x12, "walls", [500.0, -200.0, 500.0, 200.0]);
+    let file = drawing(4, "", &walls).replacen(
+        "0\nSECTION\n2\nBLOCKS\n",
+        "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLTYPE\n0\nLTYPE\n2\nMINE\n73\n2\n49\n4\n49\n-2\n\
+         0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nBLOCKS\n",
+        1,
+    );
+    let mut read = Read::of(&file);
+    let other = GivenLinetype {
+        name: Some("MINE".to_owned()),
+        definition: Some(Linetype {
+            description: String::new(),
+            pattern: vec![12.0, -6.0],
+        }),
+        scale: None,
+    };
+    let trim = |read: &Read, lines: &UnderlayLines| {
+        let current = read.document.current();
+        plan_trim(&current, read.id, lines, 0, [600.0, 0.0], &BTreeSet::new())
+    };
+    for given in [other, continuous()] {
+        read.edit(|read, lines| {
+            let current = read.document.current();
+            plan_underlay_linetype(&current, read.id, lines, &[1], &given)
+        });
+        let drawn = read.drawn();
+        assert_eq!(
+            trim(&read, &drawn).is_ok(),
+            given.name.as_deref() != Some("MINE")
+        );
+    }
+    read.edit(|read, lines| Ok(trim(read, lines).unwrap()));
+    assert_eq!(read.edits().linetypes["MINE"].pattern, [4.0, -2.0]);
 }
 
 /// A column hatched under the sparser hatch of the floor shows through it, and is picked.

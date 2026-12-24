@@ -2103,6 +2103,7 @@ digest-drawing-copy-failed = Aceste obiecte de desen nu au putut fi copiate.
 digest-drawing-paste-place = Fă clic pentru a plasa copia. Apasă Esc pentru a anula.
 digest-clipboard-unsupported = Această selecție nu poate fi transferată. Verifică tipurile de obiecte, dimensiunea și desenul de destinație.
 digest-clipboard-linetype = Desenul nu a fost modificat. Tipul de linie { $name } lipsește sau are o definiție incompatibilă.
+digest-clipboard-linetype-otherwise = Desenul nu a fost modificat. Tipul de linie { $name } are acum alt model decât liniile copiate. Dați alt tip de linie liniilor care îl folosesc, apoi lipiți din nou.
 digest-copied-to-clipboard = { $count ->
         [one] { $count } instanță copiată
         [few] { $count } instanțe copiate

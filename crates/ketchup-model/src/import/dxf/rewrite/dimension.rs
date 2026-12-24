@@ -181,7 +181,8 @@ impl Drawing<'_> {
         };
         self.push_pair(&mut out, 70, flags);
         if !text_override.is_empty() {
-            self.push_pair(&mut out, 1, &self.text(&text_override));
+            // Read as the letters of an MTEXT.
+            self.push_pair(&mut out, 1, &self.mtext(&text_override));
         }
         if let Some(style) = style.or_else(|| self.dimension_style()) {
             self.push_pair(&mut out, 3, &style);

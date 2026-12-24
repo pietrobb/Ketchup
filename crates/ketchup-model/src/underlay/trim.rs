@@ -534,13 +534,7 @@ pub fn plan_trim(
         && let Some(def) = lines.read_linetype_definition(name)
     {
         // Group 48 scales the file's LTYPE, not the standard pattern with the same name.
-        let existing = edits
-            .linetypes
-            .entry(name.clone())
-            .or_insert_with(|| def.clone());
-        if existing.pattern != def.pattern {
-            return Err(Error::LinetypeDefinedOtherwise(name.clone()));
-        }
+        edits.define_linetype(&u.edits, name, def)?;
         Some(read.clone())
     } else {
         Some(super::linetypes::ObjectLinetype {

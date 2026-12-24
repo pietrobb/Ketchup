@@ -2075,6 +2075,7 @@ digest-drawing-copy-failed = A rajzelemek másolása sikertelen.
 digest-drawing-paste-place = Kattintással helyezd el a másolatot. Megszakítás: Esc.
 digest-clipboard-unsupported = A kijelölés nem vihető át. Ellenőrizd az elemek típusát, méretét és a célrajzot.
 digest-clipboard-linetype = A rajz nem változott. A(z) { $name } vonaltípus hiányzik, vagy a definíciója nem kompatibilis.
+digest-clipboard-linetype-otherwise = A rajz nem változott. A(z) { $name } vonaltípus mintája most eltér a másolt vonalakétól. Adjon más vonaltípust az ezt használó vonalaknak, majd illessze be újra.
 digest-copied-to-clipboard = { $count ->
         [one] { $count } előfordulást
        *[other] { $count } előfordulást

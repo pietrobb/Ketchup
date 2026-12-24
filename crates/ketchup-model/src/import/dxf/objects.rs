@@ -6,6 +6,7 @@
 
 use super::style::UNCLAIMED;
 use super::*;
+use crate::tolerance::APPROXIMATION;
 use crate::underlay::dimension::apart;
 use crate::underlay::objects::{Affine, ObjectDetail, ObjectKind};
 use ketchup_geometry::linalg::{dot2, sub2};
@@ -398,8 +399,17 @@ fn dimension_detail(record: &[DxfPair<'_>], units: ImportUnitDecision) -> Object
         })
         .collect::<Vec<_>>();
     if dimension_type == 0 {
-        // One that does not say runs along X.
-        lay_across(&mut points_mm, number(50).unwrap_or(0.0));
+        // One that does not say runs along X, unless what it measures lies another way.
+        let [first, second] = [13, 14]
+            .map(|code| (points_mm.iter()).find_map(|(own, [x, _])| (*own == code).then_some(*x)));
+        let level = (measurement.filter(|value| *value > 0.0))
+            .zip(first.zip(second))
+            .is_none_or(|(value, (first, second))| {
+                ((second - first).abs() - value).abs() <= APPROXIMATION * value.max(1.0)
+            });
+        if let Some(angle_deg) = number(50).or(level.then_some(0.0)) {
+            lay_across(&mut points_mm, angle_deg);
+        }
     }
     ObjectDetail::Dimension {
         dimension_type,

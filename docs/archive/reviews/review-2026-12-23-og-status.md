@@ -77,11 +77,11 @@ Pri tom sa opravilo aj toto:
 | ID | Stav | Oprava |
 |---|---|---|
 | R1223og-AN-1 | opravené | Šrafa sa upravuje v mierke, uhle a čiarach, ktoré jej dal súbor. Vzor známeho mena s inými čiarami je vzor výkresu a na karte sa tak aj ukáže. Vzor, ktorý sa nezachoval, sa neprekresľuje, neplní sa plnou farbou. |
-| R1223og-AN-2 | opravené | Smer kóty je z jej skupiny 50, nech bod 10 leží na kótovacej čiare kdekoľvek. Zo smerov, ktoré body pripúšťajú, sa berie ten, ktorého dĺžka sedí s nameranou hodnotou. |
-| R1223og-AN-3, AN-4 | opravené | Čiary šrafy sa neponúkajú ako body ani na výber. Klik na obrys vyberie obrys, klik do vnútra vyberie šrafu podľa jej plochy. |
-| R1223og-AN-5 | opravené | Jednotka, počet desatinných miest, koncové nuly a čiarka sa berú z textu, ktorý výkres ukazuje, a z nameranej hodnoty, nie z `DIMLFAC` a `DIMDEC`: platí to aj pre programy, ktoré ich nepíšu. Kóta, ktorej text by Kečup napísal inak (tolerancie, palce, zaokrúhlenie, medzery v tisícoch), sa neprekresľuje a nemá úchopy. Formát 136. |
+| R1223og-AN-2 | opravené | Smer kóty je z jej skupiny 50, nech bod 10 leží na kótovacej čiare kdekoľvek; bez nej je kóta vodorovná, ak s tým sedí nameraná hodnota. Zo smerov, ktoré body pripúšťajú, sa berie ten, ktorého dĺžka sedí s nameranou hodnotou. |
+| R1223og-AN-3, AN-4 | opravené | Čiary šrafy sa neponúkajú ako body ani na výber. Klik na obrys vyberie obrys, klik do vnútra vyberie šrafu podľa jej plochy, z dvoch cez seba tú menšiu. |
+| R1223og-AN-5 | opravené | Jednotka, počet desatinných miest, koncové nuly a čiarka sa berú z textov, ktoré výkres ukazuje, a z nameraných hodnôt, nie z `DIMLFAC` a `DIMDEC`: platí to aj pre programy, ktoré ich nepíšu. Kde nestačí text jednej kóty, rozhodnú ostatné kóty výkresu. Číslo ručne napísané na kótu jej mierku neurčuje, zmizne, keď sa zmení to, čo kóta meria (aj pri polomere a uhle), a štetec číslo kóty nemení. Polovice sa zaokrúhľujú nahor. Kóta, ktorej text by Kečup napísal inak (tolerancie, palce, medzery v tisícoch), sa neprekresľuje a nemá úchopy. Formát 136. |
 | R1223og-UL-1 | opravené | Náhľad Trim pozerá len na čiary, ktorých obrys sa čiary dotýka, a každú číta raz. |
-| R1223og-UL-2 | opravené | Kópia si drží výkres, ako bol pri kopírovaní. Prilepí sa to, čo sa skopírovalo, aj keď sa originál medzitým zmenil alebo zmazal. |
+| R1223og-UL-2 | opravené | Kópia si drží výkres, ako bol pri kopírovaní. Prilepí sa to, čo sa skopírovalo, aj keď sa originál medzitým zmenil alebo zmazal. Aj uložené DXF dá farby, hrúbky a texty správnym kópiám. |
 | R1223og-UL-3 | opravené | Objekt, ktorý nič nekreslí, sa pri kopírovaní preskočí. Kopírujú sa aj výplne šípok. |
 | R1223og-UL-4 | opravené | Časti orezanej hrany sú ďalej hranami. Po Undo sa hranou nestane iná čiara, ktorá dostala to isté číslo. |
 | R1223og-UL-5 | opravené | Časti ručne kreslenej čiary majú farbu a hrúbku podľa vrstvy; vlastný štýl si nechajú. |
@@ -97,5 +97,6 @@ Pri tom sa opravilo aj toto:
 | R1223og-PP-18 (P3) | otvorené | V zväčšenej alebo zmenšenej skupine sa tvar do dielu nezareže: vznikne v ňom samostatný diel a okno hlási úspech. Bolo to tak aj predtým. |
 | R1223og-MV-16 (P3) | otvorené | V dokumente s programom ostane zrkadlená kópia dielu zo skupiny a diel vytiahnutý z tvaru v otvorenej skupine mimo tej skupiny. Stoja na správnom mieste. |
 | R1223og-PP-19 (P3) | otvorené | Tvar nakreslený cez dva diely sa zareže len do jedného z nich, do toho, na ktorom ho leží viac. |
+| R1223og-AN-13 (P3) | otvorené | Nová kóta nakreslená v Kečupe je v milimetroch aj vo výkrese kótovanom v metroch: vedľa „0,20“ napíše „200“. V jednotke výkresu je len kóta, ktorá pokračuje v inej. Bolo to tak aj predtým. |
 
 Ostatné nálezy z review (kroky 8 až 10) sú **otvorené**.

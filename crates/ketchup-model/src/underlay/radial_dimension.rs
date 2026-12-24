@@ -225,6 +225,10 @@ impl RadialDimension {
                 }
             }
         }
+        if grip != RadialGrip::Text {
+            let measured = [self.measurement(), moved.measurement()];
+            super::dimension::drop_untrue(&mut moved.text_override, measured);
+        }
         moved
     }
 

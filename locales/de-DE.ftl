@@ -2075,6 +2075,7 @@ digest-drawing-copy-failed = Diese Zeichnungsobjekte konnten nicht kopiert werde
 digest-drawing-paste-place = Klicke, um die Kopie zu platzieren. Esc bricht ab.
 digest-clipboard-unsupported = Diese Auswahl lässt sich nicht übertragen. Prüfe die Objekttypen, die Größe und die Zielzeichnung.
 digest-clipboard-linetype = Die Zeichnung wurde nicht geändert. Der Linientyp { $name } fehlt oder hat eine inkompatible Definition.
+digest-clipboard-linetype-otherwise = Die Zeichnung wurde nicht geändert. Der Linientyp { $name } hat in ihr jetzt ein anderes Muster als die kopierten Linien. Geben Sie den Linien, die ihn verwenden, einen anderen Linientyp und fügen Sie erneut ein.
 digest-copied-to-clipboard = { $count ->
         [one] { $count } Vorkommen
        *[other] { $count } Vorkommen

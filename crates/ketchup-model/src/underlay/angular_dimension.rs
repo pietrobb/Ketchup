@@ -231,7 +231,22 @@ impl AngularDimension {
             AngularGrip::Second => &mut moved.second_mm,
             AngularGrip::Arc => &mut moved.arc_mm,
         } = to;
+        if grip != AngularGrip::Arc {
+            let measured = [self.measurement(), moved.measurement()];
+            super::dimension::drop_untrue(&mut moved.text_override, measured);
+        }
         moved
+    }
+
+    /// What it, as read, measured in its drawing.
+    pub(super) fn read(&self) -> super::dimension_value::Read<'_> {
+        super::dimension_value::Read {
+            text_override: &self.text_override,
+            before: "",
+            after: "°",
+            value: self.measurement(),
+            angle: true,
+        }
     }
 
     /// The same mapped by `map`, a similarity: its points mapped, its sizes scaled.
@@ -458,14 +473,8 @@ impl UnderlayLines {
                 let (style, shown) = self.read_dimension_style(id);
                 let mut read =
                     AngularDimension::from_detail(&object.detail.with_plain_override(), style)?;
-                let written = super::dimension_value::Read {
-                    text_override: &read.text_override,
-                    before: "",
-                    after: "°",
-                    value: read.measurement(),
-                    angle: true,
-                };
-                read.style = written.style(read.style, &shown, self.dimension_numbers())?;
+                let numbers = self.dimension_numbers();
+                read.style = read.read().style(read.style, &shown, numbers)?;
                 Some(read)
             }
         }

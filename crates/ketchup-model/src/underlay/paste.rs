@@ -68,12 +68,7 @@ pub fn plan_underlay_object_paste(
         let Some(linetype) = from.linetypes.get(name) else {
             continue;
         };
-        let known = (edits.linetypes)
-            .entry(name.clone())
-            .or_insert_with(|| linetype.clone());
-        if known != linetype {
-            return Err(UnderlayObjectError::LinetypeDefinedOtherwise(name.clone()));
-        }
+        edits.define_linetype(&underlay.edits, name, linetype)?;
     }
     with_edits_on_layers(snapshot, underlay, edits, &layers)
 }

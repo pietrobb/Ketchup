@@ -129,7 +129,7 @@ mod point;
 mod polyline;
 mod rewrite;
 pub(crate) mod style;
-mod text;
+pub(crate) mod text;
 mod underlay;
 
 use arc::{parse_arc, parse_circle, validate_arc_sweep_envelope, whole_turn_arc};
@@ -145,7 +145,6 @@ use polyline::{PolylineVertex, build_polyline_profile, parse_lwpolyline, parse_p
 pub use rewrite::*;
 use style::EntityStyle;
 use text::OrderedText;
-pub(crate) use text::shown_text;
 pub use underlay::{DxfUnderlay, read_dxf_underlay, read_dxf_underlay_from};
 
 #[derive(Clone, Debug, PartialEq)]

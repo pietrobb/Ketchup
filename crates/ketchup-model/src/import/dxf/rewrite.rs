@@ -196,7 +196,8 @@ fn frame_of(
 }
 
 /// The id of the first object each edit of `edits.added` adds after the drawing's own
-/// `objects`, as read: a copy of an object takes as many ids as it is with all it placed.
+/// `objects`, as read: a copy of an object takes as many ids as it is with all it placed,
+/// one of a dimension drawn anew a single one.
 fn added_ids(objects: &[UnderlayObject], edits: &UnderlayEdits) -> Vec<u32> {
     let mut tree = vec![1_u32; objects.len()];
     for (index, object) in objects.iter().enumerate().rev() {
@@ -216,6 +217,7 @@ fn added_ids(objects: &[UnderlayObject], edits: &UnderlayEdits) -> Vec<u32> {
             let first = id;
             id = id.saturating_add(
                 edit.copy_of()
+                    .filter(|_| !matches!(edit, AddedObject::Redimensioned { .. }))
                     .and_then(|of| usize::try_from(of).ok())
                     .and_then(|of| tree.get(of).copied())
                     .unwrap_or(1),

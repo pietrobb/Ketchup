@@ -2062,6 +2062,7 @@ digest-drawing-copy-failed = Tieto objekty výkresu sa nepodarilo skopírovať.
 digest-drawing-paste-place = Kliknutím umiestnite kópiu. Esc zruší vkladanie.
 digest-clipboard-unsupported = Výber sa nedá preniesť. Skontrolujte typ a veľkosť objektov a cieľový výkres.
 digest-clipboard-linetype = Výkres sa nezmenil. Typ čiary { $name } chýba alebo má nekompatibilnú definíciu.
+digest-clipboard-linetype-otherwise = Výkres sa nezmenil. Typ čiary { $name } má teraz vo výkrese inú vzorku než skopírované čiary. Daj čiaram, ktoré ho používajú, iný typ čiary a prilep znova.
 digest-copied-to-clipboard = Do schránky skopírovaných výskytov: { $count }
 digest-cut-to-clipboard = Do schránky vystrihnutých výskytov: { $count } · 1 krok späť
 digest-pasted-from-clipboard = Prilepených zdieľaných výskytov: { $count } · 1 krok späť

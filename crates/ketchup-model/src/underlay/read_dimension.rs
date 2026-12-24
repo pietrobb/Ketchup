@@ -314,7 +314,7 @@ impl ObjectDetail {
     pub(super) fn with_plain_override(&self) -> Self {
         let mut plain = self.clone();
         if let Self::Dimension { text_override, .. } = &mut plain {
-            *text_override = crate::import::dxf::shown_text(text_override);
+            *text_override = crate::import::dxf::text::shown_text(text_override);
             if text_override == "<>" {
                 text_override.clear();
             }

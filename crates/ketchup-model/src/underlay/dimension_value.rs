@@ -5,6 +5,7 @@
 //! one whose text tells no such form is not drawn anew at all.
 
 use super::UnderlayLines;
+use super::angular_dimension::AngularDimension;
 use super::dimension::{DimensionStyle, LinearDimension};
 use super::objects::ObjectDetail;
 use super::radial_dimension::RadialDimension;
@@ -128,8 +129,10 @@ impl Seen {
     /// `digits` read as `value` by the first of `factors` that writes it so.
     fn of(value: f64, digits: &str, factors: &[(f64, u8)]) -> Option<Self> {
         let (whole, part) = digits.split_once([',', '.']).unwrap_or((digits, ""));
-        let decimals = u8::try_from(part.len()).ok()?;
-        let shown = format!("{whole}.{part}0").parse::<f64>().ok()?;
+        let decimals = (0..=u8::MAX).nth(part.len())?;
+        let shown = (whole.chars().chain(part.chars())).try_fold(0.0, |sum, digit| {
+            Some(sum * 10.0 + f64::from(digit.to_digit(10)?))
+        })? / 10_f64.powi(i32::from(decimals));
         let point = (!part.is_empty()).then(|| digits.contains('.'));
         let factor = factors.iter().position(|&(factor, _)| {
             let format = ValueFormat {
@@ -202,30 +205,38 @@ impl Form {
     }
 }
 
-/// How the dimensions of a drawing as read write their numbers, one [`Form`] for each
-/// factor they show.
+/// How the dimensions of a drawing as read write their numbers.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Numbers(Vec<Form>);
+pub(super) struct Numbers {
+    /// One [`Form`] for each factor the lengths show.
+    lengths: Vec<Form>,
+    /// One, or none when no angle tells it.
+    angles: Vec<Form>,
+}
+
+fn add(forms: &mut Vec<Form>, seen: &Seen) {
+    match forms.iter_mut().find(|form| form.factor == seen.factor) {
+        Some(form) => form.add(seen),
+        None => forms.push(Form::of(seen)),
+    }
+}
 
 impl Numbers {
-    fn add(&mut self, seen: &Seen) {
-        match self.0.iter_mut().find(|form| form.factor == seen.factor) {
-            Some(form) => form.add(seen),
-            None => self.0.push(Form::of(seen)),
-        }
+    fn of_kind(&self, angle: bool) -> &[Form] {
+        if angle { &self.angles } else { &self.lengths }
     }
 
-    /// The form most of them have.
-    fn main(&self) -> Option<&Form> {
-        (self.0.iter()).max_by_key(|form| (form.count, std::cmp::Reverse(form.factor)))
+    /// The form most of the lengths, or of the angles, have.
+    fn main(&self, angle: bool) -> Option<&Form> {
+        (self.of_kind(angle).iter()).max_by_key(|form| (form.count, std::cmp::Reverse(form.factor)))
     }
 
-    /// The forms the linear, radius and diameter dimensions of `lines`, as read, show:
-    /// of those that show their value, or of those given it as a text when none does and
-    /// most given a number are given the value in one unit.
+    /// The forms the dimensions of `lines`, as read, show: of those that show their value,
+    /// or of the lengths given it as a text when none does and most given a number are
+    /// given the value in one unit.
     pub(super) fn of(lines: &UnderlayLines) -> Self {
         let children = lines.children_index();
-        let (mut valued, mut typed) = (Self::default(), Self::default());
+        let (mut valued, mut typed) = (Self::default(), Vec::new());
         let mut typed_numbers = 0;
         for (id, object) in (0_u32..).zip(&lines.objects.objects) {
             if object.removed || !matches!(object.detail, ObjectDetail::Dimension { .. }) {
@@ -236,10 +247,12 @@ impl Numbers {
             let style = DimensionStyle::default();
             let linear = LinearDimension::from_detail(&detail, style);
             let radial = RadialDimension::from_detail(&detail, style);
-            let read = match (&linear, &radial) {
-                (Some(linear), _) => linear.read(1.0),
-                (None, Some(radial)) => radial.read(1.0),
-                (None, None) => continue,
+            let angular = AngularDimension::from_detail(&detail, style);
+            let read = match (&linear, &radial, &angular) {
+                (Some(linear), ..) => linear.read(1.0),
+                (_, Some(radial), _) => radial.read(1.0),
+                (.., Some(angular)) => angular.read(),
+                _ => continue,
             };
             let [shown] = &shown[..] else {
                 continue;
@@ -248,21 +261,26 @@ impl Numbers {
                 continue;
             };
             if read.is_valued() {
-                if let Some(seen) = Seen::of(read.value, &digits, &FACTORS) {
-                    valued.add(&seen);
+                if let Some(seen) = Seen::of(read.value, &digits, read.factors()) {
+                    let forms = if read.angle {
+                        &mut valued.angles
+                    } else {
+                        &mut valued.lengths
+                    };
+                    add(forms, &seen);
                 }
-            } else if digits.contains(|c: char| c.is_ascii_digit()) {
+            } else if !read.angle && digits.contains(|c: char| c.is_ascii_digit()) {
                 typed_numbers += 1;
                 if let Some(seen) = Seen::of(read.value, &digits, &FACTORS[..UNITS]) {
-                    typed.add(&seen);
+                    add(&mut typed, &seen);
                 }
             }
         }
-        if !valued.0.is_empty() {
-            return valued;
+        if valued.lengths.is_empty() {
+            typed.retain(|form| 2 * form.count > typed_numbers);
+            valued.lengths = typed;
         }
-        typed.0.retain(|form| 2 * form.count > typed_numbers);
-        typed
+        valued
     }
 }
 
@@ -283,10 +301,15 @@ impl Read<'_> {
         self.text_override.is_empty() || self.text_override.contains("<>")
     }
 
+    /// The factors it may show its value times: an angle is in degrees.
+    fn factors(&self) -> &'static [(f64, u8)] {
+        if self.angle { &FACTORS[..1] } else { &FACTORS }
+    }
+
     /// `style` writing the value as the texts `shown` do, all the drawing draws of the
     /// dimension, and otherwise as the other dimensions of the drawing, `numbers`; `None`
     /// when they show what no style writes: another value, a tolerance, a prefix, digits
-    /// set apart. With no text shown there is no number to keep.
+    /// set apart. With no text shown it is written as the others alone.
     pub(super) fn style(
         &self,
         style: DimensionStyle,
@@ -294,22 +317,22 @@ impl Read<'_> {
         numbers: &Numbers,
     ) -> Option<DimensionStyle> {
         let shown = match shown {
-            [] => return Some(style),
-            [shown] => shown.trim(),
+            [] => None,
+            [shown] => Some(shown.trim()).filter(|shown| !shown.is_empty()),
             _ => return None,
         };
-        let digits = self.digits(shown);
-        if !self.is_valued() {
-            if !same(self.text_override.trim(), shown) {
+        let digits = shown.and_then(|shown| self.digits(shown));
+        if shown.is_none() || !self.is_valued() {
+            if shown.is_some_and(|shown| !same(self.text_override.trim(), shown)) {
                 return None;
             }
             // What it is given is shown, whatever number it is: its value, once shown, is
             // written as the other dimensions of the drawing write theirs.
-            let Some(form) = numbers.main().filter(|_| !self.angle) else {
+            let Some(form) = numbers.main(self.angle) else {
                 return Some(style);
             };
             let own = digits
-                .and_then(|digits| Seen::of(self.value, &digits, &FACTORS))
+                .and_then(|digits| Seen::of(self.value, &digits, self.factors()))
                 .filter(|seen| seen.factor == form.factor);
             let seen = own.unwrap_or(Seen {
                 factor: form.factor,
@@ -321,25 +344,28 @@ impl Read<'_> {
             return Some(form.style(&seen, style));
         }
         let digits = digits?;
-        let factors = if self.angle {
-            &FACTORS[..1]
-        } else {
-            &FACTORS[..]
-        };
-        let seen = Seen::of(self.value, &digits, factors)?;
-        let shared = (numbers.0.iter()).find(|form| !self.angle && form.factor == seen.factor);
+        let seen = Seen::of(self.value, &digits, self.factors())?;
+        let shared = (numbers.of_kind(self.angle).iter()).find(|form| form.factor == seen.factor);
+        let written = shared.map(|form| form.style(&seen, style));
+        // One rounded to a number of fewer decimals may be the only one that shows zeros
+        // are left out (`7` for 7.04 beside `4,4`).
+        let trimmed =
+            (shared.zip(written).filter(|(form, _)| !form.keeps_zeros)).map(|(form, mut style)| {
+                style.decimals = form.most;
+                style.value.trims_zeros = true;
+                style
+            });
         // One written otherwise than the rest keeps its own form.
-        let own = Form::of(&seen);
-        [shared, Some(&own)].into_iter().flatten().find_map(|form| {
-            let read = form.style(&seen, style);
+        let own = Form::of(&seen).style(&seen, style);
+        ([written, trimmed, Some(own)].into_iter().flatten()).find(|read| {
             let value = self.value * read.value.factor;
-            (read.value.write(value, read.decimals) == digits && read.is_valid()).then_some(read)
+            read.value.write(value, read.decimals) == digits && read.is_valid()
         })
     }
 
     /// The number in the text `shown`, without the signs and the given text around it.
     fn digits(&self, shown: &str) -> Option<String> {
-        let (first, last) = self.text_override.split_once("<>").unwrap_or_default();
+        let (first, last) = self.text_override.split_once("<>").unwrap_or(("", ""));
         let [first, last, before, after] =
             [first.trim_start(), last.trim_end(), self.before, self.after].map(plain);
         plain(shown.trim())

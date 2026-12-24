@@ -10,7 +10,7 @@ use ketchup_geometry::linalg::dot2;
 
 use super::UnderlayLines;
 use super::fill::UnderlayFill;
-use super::objects::{ObjectDetail, ObjectPart, UnderlayObject, ring_contains};
+use super::objects::{ObjectDetail, UnderlayObject, ring_contains};
 use super::text::UnderlayText;
 
 mod window;

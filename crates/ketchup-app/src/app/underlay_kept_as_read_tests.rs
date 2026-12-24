@@ -14,6 +14,7 @@ use ketchup_model::underlay::colors::ObjectColor;
 use ketchup_model::underlay::dimension::{
     DimensionMark, DimensionStyle, LinearDimension, plan_underlay_dimension,
 };
+use ketchup_model::underlay::linetypes::{GivenLinetype, Linetype, plan_underlay_linetype};
 use ketchup_model::underlay::object_query::ObjectIndex;
 use ketchup_model::underlay::{Underlay, UnderlayLines};
 
@@ -343,4 +344,55 @@ fn a_dimension_dragged_by_its_grip_writes_as_its_drawing_does() {
         });
         assert_eq!(text, reads);
     }
+}
+
+/// A paste refused for its linetype says why and what to do, and done so it goes in.
+#[test]
+fn a_paste_refused_for_its_linetype_says_what_to_do() {
+    let both = line("edges", [100, 200, 180, 200]) + &line("edges", [100, 100, 180, 100]);
+    let mut h = shell_of(imported_alone_with(&both));
+    let id = drawn(&h, |underlay, _| underlay.id);
+    let give = |h: &mut Harness<'_, KetchupApp>, object: u32, name: &str, dash: f64| {
+        let given = GivenLinetype {
+            name: Some(name.to_owned()),
+            definition: Some(Linetype {
+                description: String::new(),
+                pattern: vec![dash, -5.],
+            }),
+            scale: None,
+        };
+        let lines = drawn(h, |_, lines| lines.clone());
+        let current = h.state().document.current();
+        let batch = plan_underlay_linetype(&current, id, &lines, &[object], &given).unwrap();
+        h.state_mut().document.apply_batch(&batch).unwrap();
+        h.step();
+    };
+    give(&mut h, 4, "MINE", 12.);
+    click(&mut h, Vec3::new(120., 200., 0.));
+    assert_eq!(picked(&h), 1);
+    let text = platform_copy(&mut h);
+    h.state_mut().undo();
+    give(&mut h, 5, "MINE", 3.);
+    let at = Vec3::new(60., 170., 0.);
+    let undo = h.state().undo_step_count();
+    platform_paste(&mut h, &text, at);
+    click(&mut h, at);
+    assert_eq!(h.state().undo_step_count(), undo);
+    let said = h.state().catalog.format(
+        "digest-clipboard-linetype-otherwise",
+        &BTreeMap::from([("name", "MINE".to_owned())]),
+    );
+    assert_eq!(h.state().digest, said);
+    give(&mut h, 5, "CONTINUOUS", 3.);
+    platform_paste(&mut h, &text, at);
+    click(&mut h, at);
+    assert_eq!(
+        h.state().undo_step_count(),
+        undo + 2,
+        "{}",
+        h.state().digest
+    );
+    drawn(&h, |underlay, _| {
+        assert_eq!(underlay.edits.linetypes["MINE"].pattern, [12., -5.]);
+    });
 }
