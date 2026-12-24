@@ -13,8 +13,15 @@ pub(crate) fn commands(
         return Ok(commands);
     }
     let direct = crate::rule_assembly_members::direct_model(reference);
-    for motion in reference.motions.iter().filter(|m| !m.instanced) {
-        let target = &motion.endpoints[1];
+    let moved = reference
+        .motions
+        .iter()
+        .filter(|motion| !motion.instanced)
+        .flat_map(|motion| {
+            let targets = crate::rule_assembly_members::moved(reference, &motion.endpoints[1]);
+            targets.into_iter().map(move |target| (motion, target))
+        });
+    for (motion, target) in moved {
         let delta = if posed {
             motion
                 .transform()
@@ -24,7 +31,7 @@ pub(crate) fn commands(
         };
         let base = if let Some(part) = reference.part(target) {
             crate::rule_components::transform(part.at_mm, part.rotation)?
-        } else if let Some(instance) = reference.instances.iter().find(|i| &i.name == target) {
+        } else if let Some(instance) = reference.instances.iter().find(|i| i.name == target) {
             crate::rule_components::transform(instance.at_mm, instance.rotation)?
         } else {
             Transform::identity()
