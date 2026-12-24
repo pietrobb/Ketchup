@@ -164,3 +164,86 @@ fn a_report_that_left_something_out_does_not_list_everything() {
     assert!(whole.lists_everything());
     assert!(!whole.first(0, 1).lists_everything());
 }
+
+/// 103 boxes in a row, each `step` mm after the one before, and two more
+/// declared last, 5 mm apart. `first` is where the row starts.
+fn row(step: f64, first: f64, last: f64) -> String {
+    format!(
+        "for i in range(103):
+    box(\"p%d\" % i, (20, 20, 20), at=({first} if i == 0 else i * {step}, 0, 0), grounded=True)
+box(\"x\", (20, 20, 20), at=(0, 500, 0), grounded=True)
+box(\"y\", (20, 20, 20), at=({last}, 500, 0), grounded=True)
+"
+    )
+}
+
+/// Past its limit a check lists only the first pairs: which those are moves
+/// with an edit elsewhere, so a pair new in the list is not one the edit made.
+#[test]
+fn a_pair_that_only_moved_into_a_cut_list_is_not_blamed_on_the_edit() {
+    let base = row(20.5, 0.0, 25.0);
+    let closed = between(&base, &row(20.5, 0.5, 25.0));
+    assert_eq!(closed.issues, [], "{:#?}", closed.issues);
+    assert_eq!(closed.incomplete, ["near_gap", "near_gap_unverified"]);
+    // The pair the edit closed is told by its relation.
+    let pair = of(&closed.relations, &["p0", "p1"]);
+    assert_eq!(pair.after.as_ref().unwrap()["kind"], "contact");
+    assert_eq!(closed.relations.len(), 1, "{:#?}", closed.relations);
+
+    // A new gap past the limit is in no list: the answer says so.
+    let opened = between(&base, &row(20.5, 0.0, 20.5));
+    assert_eq!(opened.issues, [], "{:#?}", opened.issues);
+    assert_eq!(opened.incomplete, ["near_gap", "near_gap_unverified"]);
+    let pair = of(&opened.relations, &["x", "y"]);
+    assert_eq!(pair.after.as_ref().unwrap()["gap_mm"], 0.5);
+}
+
+/// A list only one report cut still tells what the whole one proves.
+#[test]
+fn a_whole_list_after_a_cut_one_tells_what_was_put_right() {
+    let (cut, whole) = (row(20.5, 0.0, 25.0), row(30.0, 0.0, 20.5));
+    let changes = between(&cut, &whole);
+    assert_eq!(changes.incomplete, ["near_gap", "near_gap_unverified"]);
+    let gone = of(&changes.issues, &["p0", "p1"]);
+    assert_eq!(gone.change, ChangeKind::Removed);
+    assert!(
+        !changes
+            .issues
+            .iter()
+            .any(|change| change.parts == ["x", "y"]),
+        "the cut list may have left the pair out: {:#?}",
+        changes.issues
+    );
+
+    let back = between(&whole, &cut);
+    let new = of(&back.issues, &["p0", "p1"]);
+    assert_eq!(new.change, ChangeKind::Added);
+    assert!(!back.issues.iter().any(|change| change.parts == ["x", "y"]));
+}
+
+#[test]
+fn a_cut_list_of_collisions_is_told_and_other_kinds_are_still_compared() {
+    let base = row(15.0, 0.0, 25.0);
+    let changes = between(&base, &row(15.0, -5.0, 20.5));
+    assert!(
+        !changes
+            .issues
+            .iter()
+            .any(|change| change.about == "collision"),
+        "{:#?}",
+        changes.issues
+    );
+    assert_eq!(
+        changes.incomplete,
+        [
+            "collision",
+            "collision_unverified",
+            "purchased_assembly_contact"
+        ]
+    );
+    let gap = of(&changes.issues, &["x", "y"]);
+    assert_eq!(
+        (gap.about.as_str(), gap.change),
+        ("near_gap", ChangeKind::Added)
+    );
+}

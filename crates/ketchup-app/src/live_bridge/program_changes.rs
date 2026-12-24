@@ -138,6 +138,14 @@ fn counted(changes: &ReportChanges) -> Value {
         "statics": Counts::of(&changes.statics)})
 }
 
+/// Says which kinds of issues the comparison cannot tell whole, if any.
+fn admit_incomplete(told: &mut Value, changes: &ReportChanges) {
+    if !changes.incomplete.is_empty() {
+        told["incomplete"] = json!({"issues": changes.incomplete,
+            "reason": "The program has more issues of these kinds than a report lists, so some that came or went are not among the changes. The relations tell how each pair sat before and after."});
+    }
+}
+
 fn shown(change: &Change) -> Value {
     let mut row = json!(change);
     for side in ["before", "after"] {
@@ -188,6 +196,7 @@ pub(super) fn attach(result: &mut Value, baseline: Option<&Baseline>, report: &R
         "truncated": lists.iter().any(|list| list.len() > SHOWN_CHANGES),
         "details": ALL_CHANGES,
     });
+    admit_incomplete(&mut result["changes"], &changes);
 }
 
 /// What `section=changes` says of a state no edit through the bridge made.
@@ -200,8 +209,9 @@ pub(super) fn no_edit_reported() -> Value {
 pub(super) fn rows(baseline: Option<&Baseline>, report: &Report) -> (Vec<Value>, Value) {
     match compared(baseline, report) {
         Ok(changes) => {
-            let about = json!({"state": "compared", "counts": counted(&changes),
+            let mut about = json!({"state": "compared", "counts": counted(&changes),
                 "since": baseline.map(|baseline| &baseline.since)});
+            admit_incomplete(&mut about, &changes);
             let lists = [changes.issues, changes.relations, changes.statics];
             let rows = lists.iter().flatten().map(|change| json!(change)).collect();
             (rows, about)

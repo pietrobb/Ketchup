@@ -61,6 +61,9 @@ each list, clashes and lost contacts first; `counts` has the totals, `truncated`
 are left out, and `section=changes` pages them all. `state` is `compared`, `pending` while
 the checks run, or `unknown` with the reason (a new document, a report cut short): unknown
 never means unchanged. An answer without a comparison previews the first relations instead.
+`incomplete` names the kinds of issues a report lists only up to a limit (over 100 near gaps or
+collisions): their added or removed rows are given only where the lists prove them, while
+`relations` still tells how each of those pairs sat before and after.
 
 For a local edit, read `program action=read` (source only, no full part map), or
 `mode=selection` for selected part lines and pick context. Selection lines include

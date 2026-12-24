@@ -83,6 +83,7 @@ fn moving_one_part_answers_with_the_changed_relations_and_both_numbers() {
     assert_eq!(moved["changes"]["since"], json!(before));
     assert_eq!(moved["changes"]["truncated"], false);
     assert_eq!(moved["changes"], checked["changes"]);
+    assert!(moved["changes"].get("incomplete").is_none());
     // The preview of the model's first relations says nothing of the edit.
     assert!(moved["report"].get("relations").is_none());
     let after = app.live_bridge_stamp();
@@ -152,6 +153,37 @@ fn an_edit_of_many_parts_admits_what_its_answer_leaves_out_and_pages_it() {
             (&json!(5.0), &json!(7.0))
         );
     }
+}
+
+/// Past its limit the near-gap check lists only the first pairs: an edit that
+/// closes one of them moves another into the list.
+#[test]
+fn an_edit_names_the_issue_kinds_its_reports_list_only_in_part() {
+    let (mut app, mut bridge) = setup();
+    let row = |first: f64| {
+        format!(
+            "for i in range(103):\n    box(\"p%d\" % i, (20, 20, 20), at=({first} if i == 0 else i * 20.5, 0, 0), grounded=True)\n"
+        )
+    };
+    let created = bridge
+        .execute(&mut app, apply(&row(0.0), true), false)
+        .unwrap();
+    assert!(created["changes"].get("incomplete").is_none());
+    let closed = bridge
+        .execute(&mut app, apply(&row(0.5), false), false)
+        .unwrap();
+    let changes = &closed["changes"];
+    assert_eq!(changes["state"], "compared", "{changes:#}");
+    assert_eq!(changes["issues"], json!([]), "{changes:#}");
+    assert_eq!(
+        changes["incomplete"]["issues"],
+        json!(["near_gap", "near_gap_unverified"])
+    );
+    assert_eq!(changes["relations"][0]["parts"], json!(["p0", "p1"]));
+    assert_eq!(changes["relations"][0]["after"]["kind"], "contact");
+    let stamp = app.live_bridge_stamp();
+    let paged = bridge.execute(&mut app, page(stamp, 0), false).unwrap();
+    assert_eq!(paged["incomplete"], changes["incomplete"], "{paged:#}");
 }
 
 /// The exact check may end after the answer: the page then compares what it

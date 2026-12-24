@@ -4,8 +4,12 @@
 //! sees the effect of moving one part without comparing two whole reports.
 
 use crate::loads::Loads;
+use crate::near_gap::{NEAR_GAP, NEAR_GAP_UNVERIFIED};
 use crate::relations::{OverlapStatus, RELATIONS_TRUNCATED, Relation, RelationKind};
-use crate::validate::{CHECKS_UNVERIFIED, IMPORT_UNREAD, Issue, Severity};
+use crate::validate::{
+    CHECKS_UNVERIFIED, COLLISION_UNVERIFIED, IMPORT_UNREAD, Issue, PURCHASED_ASSEMBLY_CONTACT,
+    Severity,
+};
 use crate::{ProgramModel, Report};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -68,6 +72,10 @@ impl Counts {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct ReportChanges {
     pub issues: Vec<Change>,
+    /// The kinds of issues one of the reports lists only up to a limit, in name
+    /// order: `issues` leaves out what the cut list cannot prove, so none of
+    /// these kinds there does not mean none came or went.
+    pub incomplete: Vec<&'static str>,
     pub relations: Vec<Change>,
     /// What rests on what, and the checks of joints and members.
     pub statics: Vec<Change>,
@@ -91,7 +99,8 @@ pub fn renamed_by(mut renames: Renames, model: &ProgramModel) -> Renames {
 impl Report {
     /// Whether the report lists every issue and relation of its model, so what
     /// it does not list is not there: its checks ended, nothing was cut, and
-    /// every bought part was read.
+    /// every bought part was read. Only the kinds of issues a check lists up to
+    /// a limit may go on past it: [`ReportChanges::incomplete`] names them.
     #[must_use]
     pub fn lists_everything(&self) -> bool {
         !self.checks_pending()
@@ -99,6 +108,23 @@ impl Report {
             && !self.issues.iter().any(|issue| {
                 [CHECKS_UNVERIFIED, RELATIONS_TRUNCATED, IMPORT_UNREAD].contains(&issue.kind)
             })
+    }
+
+    /// The kinds of issues whose check stopped listing them at its limit, which
+    /// an issue without parts says. The search for collisions ends there, so
+    /// what else it finds is cut too.
+    fn cut_kinds(&self) -> BTreeSet<&'static str> {
+        const COLLISION: &str = "collision";
+        (self.issues.iter())
+            .filter(|issue| issue.parts.is_empty())
+            .flat_map(|issue| match issue.kind {
+                COLLISION => &[COLLISION, COLLISION_UNVERIFIED, PURCHASED_ASSEMBLY_CONTACT][..],
+                COLLISION_UNVERIFIED => &[COLLISION_UNVERIFIED],
+                NEAR_GAP => &[NEAR_GAP, NEAR_GAP_UNVERIFIED],
+                _ => &[],
+            })
+            .copied()
+            .collect()
     }
 }
 
@@ -108,8 +134,10 @@ impl ReportChanges {
     /// ([`Report::lists_everything`]): an entry one left out reads as gone.
     #[must_use]
     pub fn between(before: &Report, renames: &Renames, after: &Report) -> Self {
+        let cut = [before.cut_kinds(), after.cut_kinds()];
         Self {
-            issues: issue_changes(before, renames, after),
+            issues: issue_changes(before, renames, after, &cut),
+            incomplete: cut[0].union(&cut[1]).copied().collect(),
             relations: relation_changes(before, renames, after),
             statics: static_changes(before, renames, after),
         }
@@ -121,7 +149,14 @@ fn now<'a>(renames: &'a Renames, name: &'a str) -> &'a str {
 }
 
 /// Issues of one kind on the same parts are one entry whose message changed.
-fn issue_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Change> {
+/// `cut`: the kinds each report lists only in part. One missing from such a
+/// list may be there all the same, so it neither came nor went for certain.
+fn issue_changes(
+    before: &Report,
+    renames: &Renames,
+    after: &Report,
+    cut: &[BTreeSet<&'static str>; 2],
+) -> Vec<Change> {
     type Listed<'a> = BTreeMap<(&'a str, Vec<&'a str>), Vec<&'a Issue>>;
     fn listed<'a>(report: &'a Report, name: impl Fn(&'a str) -> &'a str) -> Listed<'a> {
         let mut by_key = Listed::new();
@@ -148,6 +183,11 @@ fn issue_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Chan
         for index in 0..was.len().max(is.len()) {
             let (was, is) = (was.get(index), is.get(index));
             let Some(issue) = is.or(was) else { continue };
+            if was.is_none() && cut[0].contains(issue.kind)
+                || is.is_none() && cut[1].contains(issue.kind)
+            {
+                continue;
+            }
             changes.push(Change {
                 change: kind_of(was.is_some(), is.is_some()),
                 about: issue.kind.to_owned(),
