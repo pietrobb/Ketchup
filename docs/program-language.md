@@ -730,7 +730,10 @@ Declared minimum distances are measured even when bounds are far apart.
 The headless commands and window use these answers for collisions, contacts,
 joints, expectations and relations. `program action=validate expected=<stamp>`
 checks all program parts without editing; its summary distinguishes incomplete
-checks from passes. Standalone `ketchup-program` has no OCCT and reports that limit.
+checks from passes. In a program with `workshop()`, `validation.workshop_tools`
+names the parts its tools were not checked against, and the summary is then
+`incomplete`; without `workshop()` it lists `workshop_tools` in `not_assessed`.
+Standalone `ketchup-program` has no OCCT and reports that limit.
 
 Checks report; they never stop the program from being evaluated or built.
 

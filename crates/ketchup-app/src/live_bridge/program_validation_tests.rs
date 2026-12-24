@@ -246,6 +246,44 @@ fn program_validation_reports_preexisting_box_collisions() {
     assert_eq!(result["report"]["ok"], false, "{result}");
 }
 
+/// With exact solids and all else verified, a recess the declared tools were
+/// not checked against still keeps the validation from passing.
+#[test]
+fn validation_names_the_part_the_declared_tools_were_not_checked_against() {
+    let _turn = integration_support::file_turn();
+    let (mut app, mut bridge) = setup();
+    app.new_document();
+    let head = "workshop(drills=[(5,40)],cutters=[(8,20)])\np=box('plate',(200,100,18))\n";
+    for (recess, state, tools) in [
+        (
+            "hole(p,'z+',at=(50,50),diameter=5,depth=10)",
+            "passed",
+            "checked",
+        ),
+        (
+            "subtract(p,box('t',(60,40,10),at=(50,30,9),tool=True))",
+            "incomplete",
+            "not_verified",
+        ),
+    ] {
+        let mut program = source(false);
+        program.source = format!("{head}{recess}\n");
+        app.apply_program_source(program, false).unwrap();
+        let result = bridge
+            .validate_program(&app, None, Arc::new(AtomicBool::new(false)), None, None)
+            .unwrap();
+        assert_eq!(
+            result["exact_collisions"]["state"], "verified",
+            "{result:#}"
+        );
+        let validation = &result["validation"];
+        assert_eq!(validation["state"], state, "{result:#}");
+        assert_eq!(validation["workshop_tools"]["state"], tools, "{result:#}");
+        let named = validation["workshop_tools"]["parts"][0] == "plate";
+        assert_eq!(named, tools == "not_verified", "{result:#}");
+    }
+}
+
 #[test]
 fn an_impossible_join_remains_editable_without_fabricated_holes_or_hardware() {
     let _turn = integration_support::file_turn();

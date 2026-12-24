@@ -22,6 +22,29 @@ pub(super) fn statics_summary(report: &Report) -> Value {
     })
 }
 
+/// Whether the tools of `workshop()` were checked against every made part. A
+/// check that did not run, or has not yet, is never `checked`.
+pub(super) fn workshop_tools(report: &Report) -> Value {
+    let open = &report.bom.tools_unverified;
+    let stopped =
+        (report.issues.iter()).any(|issue| issue.kind == ketchup_program::CHECKS_UNVERIFIED);
+    if open.is_empty() && !stopped && !report.checks_pending() {
+        return json!({"state": "checked",
+            "not_covered": "A part's own outline and the radius of free curves."});
+    }
+    let missing = if open.is_empty() {
+        "The checks of the program have not finished."
+    } else {
+        "Declare the tools these parts are made with: workshop(drills=[(diameter, reach)], cutters=[(diameter, reach)]). A part changed by subtract(), intersect(), union(), shell() or push_pull() stays unverified: make its recesses with hole(), pocket() or cut()."
+    };
+    json!({
+        "state": if report.checks_pending() { "pending" } else { "not_verified" },
+        "part_count": open.len(),
+        "parts": open.iter().take(8).collect::<Vec<_>>(),
+        "missing": missing,
+    })
+}
+
 pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Value>) -> Value {
     let has = |kind: &str| report.issues.iter().any(|issue| issue.kind == kind);
     let exact_complete = exact.is_some_and(|value| value["state"] == "verified");
@@ -66,6 +89,14 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         .map(|part| part.finished_holes().count())
         .sum::<usize>();
     let mut not_assessed = vec!["assembly_access", "machine_specific_export"];
+    // workshop() asks for the tool check: a part it does not cover is no pass.
+    let tools = if model.workshops.is_empty() {
+        not_assessed.push("workshop_tools");
+        Value::Null
+    } else {
+        workshop_tools(report)
+    };
+    let tools_open = !tools.is_null() && tools["state"] != "checked";
     let mut load_state = None;
     let load_capacity = if report.design.is_empty() {
         not_assessed.insert(0, "load_capacity");
@@ -110,6 +141,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
         || partial
         || unverified
         || distance_incomplete
+        || tools_open
         || load_state == Some("incomplete")
     {
         "incomplete"
@@ -143,6 +175,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "scope": "declared_joints_and_machining_only",
             "exact_manufacturing_verification": "not_evaluated"
         },
+        "workshop_tools": tools,
         "not_assessed": not_assessed
     })
 }
@@ -202,6 +235,56 @@ mod tests {
                 "{name}: {partial}"
             );
         }
+    }
+
+    /// A program that names its tools asks for the tool check: a part it does
+    /// not cover leaves the summary incomplete, and says which part.
+    #[test]
+    fn a_part_the_declared_tools_were_not_checked_for_is_no_pass() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |workshop: &str, recess: &str| {
+            let source = format!(
+                "{workshop}\np = box('plate', (200, 100, 18), at = (1000, 0, 0), material = 'MDF', grounded = True)\n{recess}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("tools.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            summary(&report, &evaluated.model, Some(&exact))
+        };
+        let tools = "workshop(drills = [(5, 40), (8, 12)], cutters = [(8, 20), (12, 40)])";
+        let seat =
+            "subtract(p, box('t', (60, 40, 10), at = (1050, 30, 9), tool = True), name = 'seat')";
+        let bored = "hole(p, 'z+', at = (50, 50), diameter = 5, depth = 10)";
+
+        let open = summarized(tools, seat);
+        assert_eq!(open["state"], "incomplete", "{open:#}");
+        assert_eq!(open["workshop_tools"]["state"], "not_verified");
+        assert_eq!(open["workshop_tools"]["part_count"], 1);
+        assert_eq!(open["workshop_tools"]["parts"], json!(["plate"]));
+
+        let checked = summarized(tools, bored);
+        assert_eq!(checked["state"], "passed", "{checked:#}");
+        assert_eq!(checked["workshop_tools"]["state"], "checked");
+
+        // A check that did not run found no part unverified, and none checked.
+        let source = format!("{tools}\np = box('plate', (200, 100, 18), grounded = True)\n{bored}");
+        let (evaluated, _) = ketchup_program::run("tools.star", &source, &BTreeMap::new()).unwrap();
+        let stopped = ketchup_program::ProgramError {
+            code: "check_deadline",
+            message: "out of time".to_owned(),
+            location: None,
+        };
+        let report = ketchup_program::Report::unfinished(&evaluated, &stopped);
+        let stopped = summary(&report, &evaluated.model, Some(&exact));
+        assert_eq!(stopped["workshop_tools"]["state"], "not_verified");
+        assert_eq!(stopped["workshop_tools"]["part_count"], 0);
+
+        // Without workshop() the check was not asked for: no verdict, but named.
+        let unasked = summarized("", bored);
+        assert_eq!(unasked["state"], "passed", "{unasked:#}");
+        assert_eq!(unasked["workshop_tools"], Value::Null);
+        let left = unasked["not_assessed"].as_array().unwrap();
+        assert!(left.contains(&json!("workshop_tools")), "{unasked:#}");
     }
 
     #[test]
