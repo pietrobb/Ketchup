@@ -35,6 +35,14 @@ pub(super) fn imported_alone_with(entities: &str) -> KetchupApp {
     )
 }
 
+/// A second drawing, the plan with `entities`, into the document of `app`.
+pub(super) fn imported_beside(app: KetchupApp, entities: &str) -> KetchupApp {
+    imported_dxf_into(
+        app,
+        &PLAN_DXF.replace("0\nENDSEC\n0\nEOF", &format!("{entities}0\nENDSEC\n0\nEOF")),
+    )
+}
+
 fn imported_dxf(dxf: &str) -> KetchupApp {
     imported_dxf_into(KetchupApp::new(), dxf)
 }
@@ -44,11 +52,12 @@ pub(super) fn imported_dxf_into(app: KetchupApp, dxf: &str) -> KetchupApp {
     let path = directory.path().join("plan.dxf");
     std::fs::write(&path, dxf).unwrap();
     let dialogs = dialogs::ScriptedFileDialogs::new().queue_import(ImportFormat::Dxf, &path);
+    let before = app.document.current().underlays().count();
     let mut app = app.with_dialogs(Box::new(dialogs));
     app.dispatch_file_command(AppCommand::ImportDrawingUnderlay);
     assert_eq!(
         app.document.current().underlays().count(),
-        1,
+        before + 1,
         "{}",
         app.action_digest()
     );

@@ -52,7 +52,7 @@ impl KetchupApp {
     /// surface there and for the others the point on the plane at `plane_z`, else the other
     /// one. With an axis locked while the Measure tool waits for its second point, that
     /// point is moved onto the axis through the first one; a face square to the axis
-    /// pointed at beside it counts as a snap, and without either the pointer slides along it.
+    /// pointed at beside it or where it meets the axis counts as a snap, and without either the pointer slides along it.
     pub fn measurement_point_at_screen(
         &self,
         pointer: Pos2,
@@ -70,12 +70,12 @@ impl KetchupApp {
         let surface = || self.face_hit_at_screen(pointer, rect);
         if let Some((start, axis)) = self.locked_axis() {
             let way = axis_direction(axis);
-            let beside = self.points_beside_axis(pointer, rect, (start, axis));
             let square = || {
-                (beside.then(surface).flatten())
+                surface()
                     .filter(|hit| {
                         dot(hit.normal, way).abs() >= 1.0 - APPROXIMATION
                             && dot(hit.point - start, way).abs() > limits::MIN_LENGTH_MM
+                            && self.gives_level(pointer, rect, (start, axis), hit.point)
                     })
                     .map(|hit| hit.point)
             };

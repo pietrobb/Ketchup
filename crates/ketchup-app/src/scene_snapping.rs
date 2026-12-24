@@ -1433,8 +1433,6 @@ impl KetchupApp {
                 .flatten()
         });
         let locked_axis = self.locked_axis();
-        let beside_axis =
-            locked_axis.is_none_or(|locked| self.points_beside_axis(pointer, rect, locked));
         let move_drag = self.move_session().map(|(drag, _)| drag);
         let mut candidates = Vec::new();
         let mut add = |reference: &SelectionId,
@@ -1459,10 +1457,9 @@ impl KetchupApp {
             let distance = projector.project(point).distance(pointer);
             let locked = retained.is_some_and(|s| s.reference == *reference && s.kind == kind);
             if distance <= tolerance_px * if locked { 1.5 } else { 1.0 }
-                && locked_axis.is_none_or(|locked| {
-                    let end = projector.project(Self::on_locked_axis(locked, point));
-                    Self::takes_level_edge(beside_axis, kind, end.distance(pointer))
-                })
+                && (kind != SnapKind::Edge
+                    || locked_axis
+                        .is_none_or(|locked| self.gives_level(pointer, rect, locked, point)))
                 && self.tool_takes_snap(reference, kind, point, drilled.as_ref())
             {
                 if underlay.is_none()

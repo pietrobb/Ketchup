@@ -389,9 +389,14 @@ fn a_line_of_the_plan_behind_a_part_does_not_take_its_dimension() {
 #[test]
 fn between_two_drawings_the_one_clicked_is_dimensioned() {
     const LINE: &str = "0\nLINE\n8\nwalls\n10\n200\n20\n160\n11\n290\n21\n160\n";
-    let mut app = super::underlay_snapping_tests::imported_with(LINE);
+    const OTHER: &str = "0\nLINE\n8\nwalls\n10\n200\n20\n-90\n11\n270\n21\n-90\n";
+    let app = super::underlay_snapping_tests::imported_with(LINE);
     let plan = app.document.current().underlays().next().unwrap().id;
-    app.add_blank_drawing().unwrap();
+    let mut app = super::underlay_snapping_tests::imported_beside(app, OTHER);
+    let other = (app.document.current().underlays())
+        .map(|drawing| drawing.id)
+        .find(|id| *id != plan)
+        .unwrap();
     app.selection.clear();
     crate::drawn_shape::tests::evaluate_exact(&mut app);
     assert_eq!(app.document.current().underlays().count(), 2);
@@ -409,6 +414,11 @@ fn between_two_drawings_the_one_clicked_is_dimensioned() {
             v(290.0, 160.0, 0.0),
             v(245.0, 130.0, 0.0),
         ],
+        [
+            v(200.0, -90.0, 0.0),
+            v(270.0, -90.0, 0.0),
+            v(245.0, -120.0, 0.0),
+        ],
     ] {
         for point in points {
             click(&mut harness, point);
@@ -418,7 +428,12 @@ fn between_two_drawings_the_one_clicked_is_dimensioned() {
     let snapshot = harness.state().document.current();
     assert_eq!(snapshot.annotations().len(), 1);
     let added = |id| snapshot.underlay(id).unwrap().edits.added.len();
-    assert_eq!(added(plan), 1, "{}", harness.state().digest);
+    assert_eq!(
+        (added(plan), added(other)),
+        (1, 1),
+        "{}",
+        harness.state().digest
+    );
 }
 
 /// With only an upright drawing the parts can still be dimensioned, and a click on nothing

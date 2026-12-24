@@ -365,6 +365,36 @@ fn measure_along_a_locked_axis_is_not_pulled_down_to_the_floor_behind_it() {
     assert!((distance - 90.0).abs() < 1.0, "{distance}");
 }
 
+/// Where the axis meets the floor, the floor gives the exact height, a few pixels off the
+/// axis too.
+#[test]
+fn measure_down_a_locked_axis_ends_exactly_on_the_floor_it_meets() {
+    for (x, y) in [(0.0, 0.0), (5.0, 3.0), (-6.0, 4.0), (10.0, 6.0)] {
+        let (mut shell, _) = scene(&[]);
+        let part = |name, size_mm, origin_mm| BoxPart {
+            name,
+            size_mm,
+            origin_mm,
+        };
+        let parts = [
+            part("Floor", [800.0, 800.0, 10.0], [-300.0, -300.0, -10.0]),
+            part("Shelf", [200.0, 100.0, 18.0], [100.0, 0.0, 60.0]),
+        ];
+        replace_scene_with_boxes(shell.app_mut(), &parts);
+        idle(&mut shell);
+        shell.press_key(Key::T);
+        click(&mut shell, v(100.0, 0.0, 60.0));
+        shell.press_key(Key::ArrowUp);
+        let foot = at(&shell, v(100.0, 0.0, 0.0)) + Vec2::new(x, y);
+        shell.move_pointer(foot);
+        shell.settle();
+        shell.click_at(foot);
+        idle(&mut shell);
+        let distance = shell.app().measured_distance_mm().unwrap();
+        assert!((distance - 60.0).abs() < 1e-6, "{x} {y}: {distance}");
+    }
+}
+
 /// Pointed at beside the axis, a level edge says its height.
 #[test]
 fn a_locked_line_goes_level_with_the_edge_pointed_at() {

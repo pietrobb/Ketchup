@@ -177,8 +177,12 @@ impl KetchupApp {
     /// Draws into the drawing being drawn into, or starts to, into the one clicked when it
     /// is known; false with the reason said.
     fn dimension_into_a_drawing(&mut self, clicked: Option<UnderlayId>) -> bool {
-        if self.underlay_draw_target().is_some() {
-            return true;
+        if let Some(target) = self.underlay_draw_target() {
+            // The user's own choice of a drawing stays, the tool's follows the clicks.
+            let other = clicked.is_some_and(|clicked| clicked != target.underlay);
+            if !(other && self.gesture.dimension_began_drawing) {
+                return true;
+            }
         }
         self.gesture.dimension_began_drawing = match clicked {
             Some(underlay) => self.start_drawing_into(underlay),

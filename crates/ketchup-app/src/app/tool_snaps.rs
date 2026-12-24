@@ -172,12 +172,7 @@ impl KetchupApp {
     }
 
     /// Whether the pointer is off the locked axis, so that it points at what is there.
-    pub(crate) fn points_beside_axis(
-        &self,
-        pointer: Pos2,
-        rect: Rect,
-        (start, axis): (Vec3, Axis),
-    ) -> bool {
+    fn points_beside_axis(&self, pointer: Pos2, rect: Rect, (start, axis): (Vec3, Axis)) -> bool {
         self.view_ray(pointer, rect)
             .and_then(|ray| axis_travel_along(&ray, start, axis))
             // None: the axis points into the view.
@@ -187,9 +182,17 @@ impl KetchupApp {
             })
     }
 
-    /// Whether an edge that puts the point `away` from the pointer, in points, may be taken.
-    pub(crate) fn takes_level_edge(beside_axis: bool, kind: SnapKind, away: f32) -> bool {
-        beside_axis || kind != SnapKind::Edge || away <= ALONG_AXIS_PIXELS
+    /// Whether an edge or a face at `point` says how far along the axis to go: pointed at
+    /// beside the axis, or where the axis meets its level.
+    pub(crate) fn gives_level(
+        &self,
+        pointer: Pos2,
+        rect: Rect,
+        locked: (Vec3, Axis),
+        point: Vec3,
+    ) -> bool {
+        let end = self.project(Self::on_locked_axis(locked, point), rect);
+        end.distance(pointer) <= ALONG_AXIS_PIXELS || self.points_beside_axis(pointer, rect, locked)
     }
 
     /// The arm of a turn about `centre` the pointer gives, in the plane square to `axis`,

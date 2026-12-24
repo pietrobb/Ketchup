@@ -232,7 +232,9 @@ impl KetchupApp {
     pub(super) fn underlay_draw_layer(&self, underlay: UnderlayId) -> Option<String> {
         let snapshot = self.document.current();
         let found = snapshot.underlay(underlay)?;
-        let picked = self.selection.underlay_objects().first().copied();
+        let picked = (self.selected_underlay() == Some(underlay))
+            .then(|| self.selection.underlay_objects().first().copied())
+            .flatten();
         let picked_layer = picked.and_then(|id| {
             let lines = self.cached_underlay_lines(found)?;
             let object = lines.objects().objects.get(usize::try_from(id).ok()?)?;
