@@ -502,7 +502,7 @@ fn report_pages_reconstruct_complete_model_bom_and_relations() {
                 .collect::<Vec<_>>()
         );
     }
-    assert!(report.relations.len() > MAX_REPORTED_RELATIONS);
+    assert!(report.relations.len() > crate::live_bridge::program_changes::SHOWN_CHANGES);
     assert_eq!(
         all_rows(&mut app, &mut bridge, ReportSection::Relations),
         report

@@ -63,7 +63,7 @@ fn selection<'a>(
     Ok((motion, moving, inverse))
 }
 
-/// Far bodies cost a motion no native query, so a whole house fits.
+/// Far bodies cost a motion no native query, so a large model fits.
 pub(super) fn bodies(snapshot: &Snapshot, cancelled: &AtomicBool) -> MotionScene {
     let mut bodies = Vec::new();
     let mut unavailable = Vec::new();

@@ -206,7 +206,7 @@ fn nearest(a: &Piece, b: &Piece) -> [f64; 3] {
             .iter()
             .copied()
             .min_by(|p, q| dot(*p, direction).total_cmp(&dot(*q, direction)))
-            .unwrap_or_default()
+            .unwrap_or([0.0; 3])
     };
     let start = [1.0, 0.0, 0.0];
     let mut point = between(lowest(a, start), lowest(b, start));

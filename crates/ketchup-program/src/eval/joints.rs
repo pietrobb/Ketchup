@@ -372,15 +372,13 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
                 "expect_motion({motion:?}): clearance must be zero or more mm, got {clearance_mm}"
             );
         }
-        let ignore = given(ignore)
-            .map(|value| {
-                items(value, heap, "expect_motion ignore")?
-                    .into_iter()
-                    .map(|part| part_name(part, heap))
-                    .collect::<anyhow::Result<BTreeSet<_>>>()
-            })
-            .transpose()?
-            .unwrap_or_default();
+        let ignore = match given(ignore) {
+            None => BTreeSet::new(),
+            Some(value) => items(value, heap, "expect_motion ignore")?
+                .into_iter()
+                .map(|part| part_name(part, heap))
+                .collect::<anyhow::Result<BTreeSet<_>>>()?,
+        };
         let condition = crate::motion::MotionCondition {
             name: text(name, "expect_motion name")?
                 .unwrap_or_else(|| format!("{motion} runs clear")),

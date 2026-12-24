@@ -1023,8 +1023,7 @@ fn program_edit_result(
         .collect::<Vec<_>>();
     let truncated = added.len() < added_total
         || removed.len() < removed_total
-        || report.issues.len() > MAX_REPORTED_ISSUES
-        || report.relations.len() > MAX_REPORTED_RELATIONS;
+        || report.issues.len() > MAX_REPORTED_ISSUES;
     let issues = report
         .issues
         .iter()
@@ -1067,7 +1066,6 @@ fn program_edit_result(
             "warnings": report.warnings,
             "issues": issues,
             "issues_total": report.truncated.map_or(report.issues.len(), |whole| whole.issues),
-            "relations": &report.relations[..report.relations.len().min(MAX_REPORTED_RELATIONS)],
             "relations_total": report.truncated.map_or(report.relations.len(), |whole| whole.relations),
             "bom": {"total_parts": report.bom.total_parts, "cut_list_groups": report.bom.cut_list.len(),
                 "hardware_items": report.bom.hardware.len(),
@@ -1097,7 +1095,6 @@ fn restore_error_details(details: Option<Value>) {
 }
 
 const MAX_REPORTED_ISSUES: usize = 12;
-const MAX_REPORTED_RELATIONS: usize = 8;
 const MAX_REPORTED_PARTS: usize = 100;
 const MAX_ISSUE_BYTES: usize = 1024;
 

@@ -51,7 +51,7 @@ pub struct MotionCondition {
     pub to: Option<f64>,
     /// Least distance to every other part; 0 allows contact, not collision.
     pub clearance_mm: f64,
-    /// Parts and groups that touch the moving parts by design (hinges, runners).
+    /// Parts and groups that touch the moving parts by design (pivots, runners).
     pub ignore: BTreeSet<String>,
     pub hint: String,
 }
@@ -210,7 +210,7 @@ impl ProgramModel {
                 .ignore
                 .iter()
                 .flat_map(|name| {
-                    // A copy ignores its own hinge, not the original's.
+                    // A copy ignores its own pivot, not the original's.
                     let copied = format!("{copy}{name}");
                     let names = self.member_names(&copied);
                     let known = names.len() > 1 || self.part(&copied).is_some();

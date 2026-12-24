@@ -115,7 +115,7 @@ pub const SURFACE_BLEND_CURVATURE_SHARE: f64 = 0.05;
 pub const CONTACT_FIT_MM: f64 = 0.01;
 
 /// Two parts nearer than this, in mm, but not touching ([`CONTACT_FIT_MM`]) are more
-/// likely a slip of a sum than a clearance: door reveals and drawer clearances start
+/// likely a slip of a sum than a clearance: those of moving fronts and slides start
 /// at a millimetre. The program checks name such a gap unless the program states it.
 pub const NEAR_GAP_MM: f64 = 1.0;
 

@@ -151,13 +151,23 @@ fn shown(change: &Change) -> Value {
     compact_issue(&row)
 }
 
-/// Adds `changes` to the answer of an edit. They replace the preview of the
-/// model's first relations, which says nothing of the edit.
+/// Adds the first relations of the model to an answer that compares nothing.
+pub(super) fn preview_relations(result: &mut Value, report: &Report) {
+    let first = report.relations.iter().take(SHOWN_CHANGES);
+    result["report"]["relations"] = first.map(|relation| json!(relation)).collect();
+    if report.relations.len() > SHOWN_CHANGES {
+        result["truncated"] = json!(true);
+    }
+}
+
+/// Adds `changes` to the answer of an edit, or without any to tell why, and
+/// the model's first relations.
 pub(super) fn attach(result: &mut Value, baseline: Option<&Baseline>, report: &Report) {
     let changes = match compared(baseline, report) {
         Ok(changes) => changes,
         Err(untold) => {
             result["changes"] = untold;
+            preview_relations(result, report);
             return;
         }
     };
@@ -178,9 +188,6 @@ pub(super) fn attach(result: &mut Value, baseline: Option<&Baseline>, report: &R
         "truncated": lists.iter().any(|list| list.len() > SHOWN_CHANGES),
         "details": ALL_CHANGES,
     });
-    if let Some(report) = result["report"].as_object_mut() {
-        report.remove("relations");
-    }
 }
 
 /// What `section=changes` says of a state no edit through the bridge made.

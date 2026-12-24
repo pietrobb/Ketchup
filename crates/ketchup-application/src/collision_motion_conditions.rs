@@ -96,7 +96,7 @@ fn check(
 }
 
 fn name(body: &Value) -> String {
-    body["name"].as_str().unwrap_or_default().to_owned()
+    body["name"].as_str().unwrap_or("").to_owned()
 }
 
 /// Three decimals, as the other measured values of a report.
@@ -167,7 +167,7 @@ fn unverified(covered: &CoveredMotion<'_>, result: &Value) -> Issue {
     let hint = if reason == "driven_parent_frame_not_supported" {
         "Check the motion with the motion that carries it at position 0."
     } else if parts.is_some() {
-        "If the two touch by design (a hinge, a runner), list the part in ignore=; otherwise leave them a clearance and validate again."
+        "If the two touch by design (a pivot, a runner), list the part in ignore=; otherwise leave them a clearance and validate again."
     } else {
         "Validate the program again; fewer or simpler parts near the motion take less work."
     };

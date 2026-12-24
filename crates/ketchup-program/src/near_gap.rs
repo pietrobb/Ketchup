@@ -25,7 +25,7 @@ pub const NEAR_GAP: &str = "near_gap";
 /// can say how far apart they are.
 pub const NEAR_GAP_UNVERIFIED: &str = "near_gap_unverified";
 
-/// Most pairs one report lists: boards a loop sets 0.5 mm apart are one slip.
+/// Most pairs one report lists: parts a loop sets 0.5 mm apart are one slip.
 const MAX_NEAR_GAPS: usize = 100;
 
 /// Two parts that may almost touch, and how far apart their boxes are

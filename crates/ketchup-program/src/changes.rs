@@ -137,8 +137,8 @@ fn issue_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<Chan
     let keys: BTreeSet<_> = old.keys().chain(new.keys()).cloned().collect();
     let mut changes = Vec::new();
     for key in keys {
-        let mut was = old.remove(&key).unwrap_or_default();
-        let mut is = new.remove(&key).unwrap_or_default();
+        let mut was = old.remove(&key).unwrap_or(Vec::new());
+        let mut is = new.remove(&key).unwrap_or(Vec::new());
         is.retain(|issue| {
             let same = was
                 .iter()
