@@ -299,95 +299,237 @@ pub(super) fn group_lineage(
     Err(CanonicalError::InvalidLocalGraph)
 }
 
+/// Where a part or a kept group of a converted group goes inside the component.
+#[derive(Clone, Copy)]
+struct LocalPlace {
+    parent: Option<LocalGroupId>,
+    transform: Transform,
+}
+
+/// How the content of a converted group is laid out in its component.
+///
+/// Parts keep their number. Hand-made groups and parts are numbered apart, while the local
+/// groups and parts of a definition share one row of numbers, so a group whose number a part
+/// has gets a new one. A logical subgroup, which only gathers parts to be found, has no
+/// counterpart in a definition: its members go to the group around it, where they stood.
+struct ConversionLayout {
+    kept: BTreeMap<GroupId, (LocalGroupId, LocalPlace)>,
+    dissolved: BTreeSet<GroupId>,
+    parts: BTreeMap<OccurrenceId, LocalPlace>,
+}
+
+impl ConversionLayout {
+    fn new(product: &ProductModel, root: GroupId) -> Result<Self, CanonicalError> {
+        let groups = descendant_groups(product, root)?
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        let members = product
+            .occurrences
+            .values()
+            .filter_map(|part| Some((part, part.parent.filter(|id| groups.contains(id))?)))
+            .collect::<Vec<_>>();
+        let taken = members
+            .iter()
+            .map(|(part, _)| part.id.0)
+            .collect::<BTreeSet<_>>();
+        let mut fresh = groups
+            .iter()
+            .map(|id| id.0)
+            .chain(taken.iter().copied())
+            .max()
+            .unwrap_or(0);
+        let mut local_ids = BTreeMap::new();
+        let mut dissolved = BTreeSet::new();
+        for id in groups.iter().filter(|id| **id != root) {
+            if product.groups[id].logical {
+                dissolved.insert(*id);
+            } else if taken.contains(&id.0) {
+                fresh = fresh.checked_add(1).ok_or(CanonicalError::IdExhausted)?;
+                local_ids.insert(*id, LocalGroupId(fresh));
+            } else {
+                local_ids.insert(*id, LocalGroupId(id.0));
+            }
+        }
+        // The nearest kept group around `parent` and the way from it down to `parent`.
+        let place = |parent: GroupId, own: Transform| -> Result<LocalPlace, CanonicalError> {
+            let mut place = LocalPlace {
+                parent: None,
+                transform: Transform::identity(),
+            };
+            for id in group_lineage(product, root, parent)?.iter().skip(1) {
+                place = match local_ids.get(id) {
+                    Some(local_id) => LocalPlace {
+                        parent: Some(*local_id),
+                        transform: Transform::identity(),
+                    },
+                    None => LocalPlace {
+                        transform: place.transform.compose(product.groups[id].transform),
+                        ..place
+                    },
+                };
+            }
+            // Not composed with an identity, which would rewrite the numbers of a part
+            // that stays in its group.
+            if place.transform != Transform::identity() {
+                place.transform = place.transform.compose(own);
+            } else {
+                place.transform = own;
+            }
+            Ok(place)
+        };
+        let mut kept = BTreeMap::new();
+        for (id, local_id) in &local_ids {
+            let group = &product.groups[id];
+            let parent = group.parent.ok_or(CanonicalError::InvalidLocalGraph)?;
+            kept.insert(*id, (*local_id, place(parent, group.transform)?));
+        }
+        let mut parts = BTreeMap::new();
+        for (part, parent) in members {
+            parts.insert(part.id, place(parent, part.transform)?);
+        }
+        Ok(Self {
+            kept,
+            dissolved,
+            parts,
+        })
+    }
+
+    /// The steps from the component to the local group `parent`.
+    fn steps_to(&self, parent: Option<LocalGroupId>) -> Vec<InstancePathStep> {
+        let mut steps = Vec::new();
+        let mut cursor = parent;
+        while let Some(id) = cursor {
+            steps.push(InstancePathStep::Group(id));
+            cursor = self
+                .kept
+                .values()
+                .find(|(local_id, _)| *local_id == id)
+                .and_then(|(_, place)| place.parent);
+        }
+        steps.reverse();
+        steps
+    }
+
+    fn resolution(&self, id: WorldEntityId, plan: &ConvertGroupPlan) -> MappingResolution {
+        let definition_id = plan.new_definition_id;
+        let resolved = |new_id, place: Option<&LocalPlace>, own: Option<InstancePathStep>| {
+            let mut new_path = InstancePath::root(plan.new_occurrence_id);
+            new_path.steps = self.steps_to(place.and_then(|place| place.parent));
+            new_path.steps.extend(own);
+            MappingResolution::Resolved { new_id, new_path }
+        };
+        match id {
+            WorldEntityId::Group(id) if id == plan.group_id => resolved(
+                ConvertedEntityId::ComponentOccurrence(plan.new_occurrence_id),
+                None,
+                None,
+            ),
+            WorldEntityId::Group(id) if self.dissolved.contains(&id) => {
+                MappingResolution::Unresolved {
+                    reason: UnresolvedMappingReason::LogicalGroupDissolved,
+                }
+            }
+            WorldEntityId::Group(id) => self
+                .kept
+                .get(&id)
+                .map(|(local_id, place)| {
+                    resolved(
+                        ConvertedEntityId::LocalGroup(LocalGroupKey {
+                            definition_id,
+                            local_id: *local_id,
+                        }),
+                        Some(place),
+                        Some(InstancePathStep::Group(*local_id)),
+                    )
+                })
+                .unwrap_or(NOT_CONVERTED),
+            WorldEntityId::Occurrence(id) => self
+                .parts
+                .get(&id)
+                .map(|place| {
+                    let local_id = LocalOccurrenceId(id.0);
+                    resolved(
+                        ConvertedEntityId::LocalOccurrence(LocalOccurrenceKey {
+                            definition_id,
+                            local_id,
+                        }),
+                        Some(place),
+                        Some(InstancePathStep::Occurrence(local_id)),
+                    )
+                })
+                .unwrap_or(NOT_CONVERTED),
+        }
+    }
+}
+
+const NOT_CONVERTED: MappingResolution = MappingResolution::Unresolved {
+    reason: UnresolvedMappingReason::NotInConvertedGroup,
+};
+
 pub(super) fn conversion_mappings(
     product: &ProductModel,
     plan: &ConvertGroupPlan,
 ) -> Result<Vec<ConversionMapping>, CanonicalError> {
-    let converted_groups = descendant_groups(product, plan.group_id)?;
-    let converted_group_set: BTreeSet<_> = converted_groups.iter().cloned().collect();
+    let layout = ConversionLayout::new(product, plan.group_id)?;
+    let mapping = |old_id, groups, occurrence| ConversionMapping {
+        old_id,
+        old_path: WorldEntityPath { groups, occurrence },
+        resolution: layout.resolution(old_id, plan),
+    };
     let mut mappings = Vec::new();
-    for id in product.groups.keys().cloned() {
-        let old_path = WorldEntityPath {
-            groups: world_group_lineage(product, id)?,
-            occurrence: None,
-        };
-        let resolution = if converted_group_set.contains(&id) {
-            let converted_lineage = group_lineage(product, plan.group_id, id)?;
-            let mut new_path = InstancePath::root(plan.new_occurrence_id);
-            new_path.steps.extend(
-                converted_lineage
-                    .iter()
-                    .skip(1)
-                    .map(|id| InstancePathStep::Group(LocalGroupId(id.0))),
-            );
-            MappingResolution::Resolved {
-                new_id: if id == plan.group_id {
-                    ConvertedEntityId::ComponentOccurrence(plan.new_occurrence_id)
-                } else {
-                    ConvertedEntityId::LocalGroup(LocalGroupKey {
-                        definition_id: plan.new_definition_id,
-                        local_id: LocalGroupId(id.0),
-                    })
-                },
-                new_path,
-            }
-        } else {
-            MappingResolution::Unresolved {
-                reason: UnresolvedMappingReason::NotInConvertedGroup,
-            }
-        };
-        mappings.push(ConversionMapping {
-            old_id: WorldEntityId::Group(id),
-            old_path,
-            resolution,
-        });
+    for id in product.groups.keys().copied() {
+        let groups = world_group_lineage(product, id)?;
+        mappings.push(mapping(WorldEntityId::Group(id), groups, None));
     }
     for occurrence in product.occurrences.values() {
-        let old_groups = occurrence.parent.map_or_else(
+        let groups = occurrence.parent.map_or_else(
             || Ok(Vec::new()),
             |parent| world_group_lineage(product, parent),
         )?;
-        let old_path = WorldEntityPath {
-            groups: old_groups,
-            occurrence: Some(occurrence.id),
-        };
-        let resolution = if let Some(parent) = occurrence
-            .parent
-            .filter(|parent| converted_group_set.contains(parent))
-        {
-            let converted_lineage = group_lineage(product, plan.group_id, parent)?;
-            let mut new_path = InstancePath::root(plan.new_occurrence_id);
-            new_path.steps.extend(
-                converted_lineage
-                    .iter()
-                    .skip(1)
-                    .map(|id| InstancePathStep::Group(LocalGroupId(id.0))),
-            );
-            new_path
-                .steps
-                .push(InstancePathStep::Occurrence(LocalOccurrenceId(
-                    occurrence.id.0,
-                )));
-            MappingResolution::Resolved {
-                new_id: ConvertedEntityId::LocalOccurrence(LocalOccurrenceKey {
-                    definition_id: plan.new_definition_id,
-                    local_id: LocalOccurrenceId(occurrence.id.0),
-                }),
-                new_path,
-            }
-        } else {
-            MappingResolution::Unresolved {
-                reason: UnresolvedMappingReason::NotInConvertedGroup,
-            }
-        };
-        mappings.push(ConversionMapping {
-            old_id: WorldEntityId::Occurrence(occurrence.id),
-            old_path,
-            resolution,
-        });
+        let id = WorldEntityId::Occurrence(occurrence.id);
+        mappings.push(mapping(id, groups, Some(occurrence.id)));
     }
     mappings.sort_by(|left, right| left.old_path.cmp(&right.old_path));
     Ok(mappings)
+}
+
+impl Snapshot {
+    /// Refuses a group that cannot become a component without losing what the document says
+    /// about its parts (a joint, a collection, a production code, …), and names the first
+    /// part and what holds it. `ConvertGroupToComponent` refuses the same.
+    pub fn check_group_conversion(&self, group_id: GroupId) -> Result<(), CanonicalError> {
+        let layout = ConversionLayout::new(&self.product, group_id)?;
+        check_conversion(&self.product, &layout).map(|_grounded| ())
+    }
+}
+
+/// Whether the component stands on the ground, as all of its parts did.
+fn check_conversion(
+    product: &ProductModel,
+    layout: &ConversionLayout,
+) -> Result<bool, CanonicalError> {
+    let grounded = |id: &OccurrenceId| {
+        product.grounded_occurrences.contains(id)
+            || product
+                .grounded_instances
+                .contains(&InstancePath::root(*id))
+    };
+    let grounded_parts = layout.parts.keys().filter(|id| grounded(id)).count();
+    let all_grounded = grounded_parts > 0 && grounded_parts == layout.parts.len();
+    let held = part_references::held_parts(product, &|path| {
+        layout.parts.contains_key(&path.root_occurrence())
+    })
+    .into_iter()
+    .find(|held| !(all_grounded && held.path.is_root() && held.holder == PartHolder::Grounding))
+    .or_else(|| {
+        let id = layout
+            .parts
+            .keys()
+            .find(|id| !all_grounded && grounded(id))?;
+        let path = InstancePath::root(*id);
+        Some(HeldPart::new(product, path, PartHolder::Grounding))
+    });
+    held.map_or(Ok(all_grounded), |held| Err(CanonicalError::PartHeld(held)))
 }
 
 pub(super) fn convert_group_to_component_model(
@@ -395,132 +537,89 @@ pub(super) fn convert_group_to_component_model(
     plan: &ConvertGroupPlan,
 ) -> Result<(), CanonicalError> {
     ensure_name(&plan.component_name)?;
-    if product.definitions.contains_key(&plan.new_definition_id) {
-        return Err(CanonicalError::DefinitionAlreadyExists(
-            plan.new_definition_id,
-        ));
+    let definition_id = plan.new_definition_id;
+    if product.definitions.contains_key(&definition_id) {
+        return Err(CanonicalError::DefinitionAlreadyExists(definition_id));
     }
     if product.occurrences.contains_key(&plan.new_occurrence_id) {
         return Err(CanonicalError::OccurrenceAlreadyExists(
             plan.new_occurrence_id,
         ));
     }
-    let root = product
-        .groups
-        .get(&plan.group_id)
-        .ok_or(CanonicalError::GroupNotFound(plan.group_id))?
-        .as_ref()
-        .clone();
-    let groups = descendant_groups(product, plan.group_id)?;
-    let group_set: BTreeSet<_> = groups.iter().cloned().collect();
-    let occurrence_ids: Vec<_> = product
-        .occurrences
-        .values()
-        .filter(|item| {
-            item.parent
-                .is_some_and(|parent| group_set.contains(&parent))
-        })
-        .map(|item| item.id)
-        .collect();
-    let local_group_ids = groups
-        .iter()
-        .cloned()
-        .filter(|id| *id != plan.group_id)
-        .map(|id| LocalGroupId(id.0))
-        .collect::<Vec<_>>();
-    let local_occurrence_ids = occurrence_ids
-        .iter()
-        .map(|id| LocalOccurrenceId(id.0))
-        .collect::<Vec<_>>();
-    let inherited_classifications = product
-        .classification_dimensions
-        .keys()
-        .filter_map(|dimension_id| {
-            let category_id = product
-                .classification_assignments
-                .get(&(*occurrence_ids.first()?, *dimension_id))
-                .copied()?;
-            occurrence_ids
-                .iter()
-                .all(|occurrence_id| {
-                    product
-                        .classification_assignments
-                        .get(&(*occurrence_id, *dimension_id))
-                        == Some(&category_id)
-                })
-                .then_some((*dimension_id, category_id))
-        })
-        .collect::<Vec<_>>();
+    let layout = ConversionLayout::new(product, plan.group_id)?;
+    let grounded = check_conversion(product, &layout)?;
+    let inherited_classifications = shared_classifications(product, &layout);
     product.definitions.insert(
-        plan.new_definition_id,
+        definition_id,
         Arc::new(Definition {
-            local_occurrence_ids: local_occurrence_ids.clone(),
-            local_group_ids: local_group_ids.clone(),
-            ..new_definition(plan.new_definition_id, plan.component_name.clone())
+            local_occurrence_ids: layout
+                .parts
+                .keys()
+                .map(|id| LocalOccurrenceId(id.0))
+                .collect(),
+            local_group_ids: layout.kept.values().map(|(id, _)| *id).collect(),
+            ..new_definition(definition_id, plan.component_name.clone())
         }),
     );
-    for id in groups.iter().cloned().filter(|id| *id != plan.group_id) {
-        let group = product.groups[&id].as_ref();
+    for (id, (local_id, place)) in &layout.kept {
         let key = LocalGroupKey {
-            definition_id: plan.new_definition_id,
-            local_id: LocalGroupId(id.0),
+            definition_id,
+            local_id: *local_id,
         };
-        product.local_groups.insert(
+        let group = LocalGroup {
             key,
-            Arc::new(LocalGroup {
-                key,
-                name: group.name.clone(),
-                transform: group.transform,
-                parent: group
-                    .parent
-                    .filter(|parent| *parent != plan.group_id)
-                    .map(|parent| LocalGroupId(parent.0)),
-            }),
-        );
+            name: product.groups[id].name.clone(),
+            transform: place.transform,
+            parent: place.parent,
+        };
+        product.local_groups.insert(key, Arc::new(group));
+        product.groups.remove(id);
     }
-    for id in &occurrence_ids {
-        let occurrence = product.occurrences[id].as_ref();
+    for id in &layout.dissolved {
+        product.groups.remove(id);
+    }
+    for (id, place) in &layout.parts {
         let key = LocalOccurrenceKey {
-            definition_id: plan.new_definition_id,
+            definition_id,
             local_id: LocalOccurrenceId(id.0),
         };
-        product.local_occurrences.insert(
+        let part = product
+            .occurrences
+            .remove(id)
+            .ok_or(CanonicalError::OccurrenceNotFound(*id))?;
+        product.grounded_occurrences.remove(id);
+        let part = LocalOccurrence {
             key,
-            Arc::new(LocalOccurrence {
-                key,
-                definition_id: occurrence.definition_id,
-                name: occurrence.name.clone(),
-                transform: occurrence.transform,
-                parent: occurrence
-                    .parent
-                    .filter(|parent| *parent != plan.group_id)
-                    .map(|parent| LocalGroupId(parent.0)),
-                tags: occurrence.tags.clone(),
-                visible: occurrence.visible,
-                color: occurrence.color,
-            }),
-        );
-    }
-    let converted_occurrence_ids = occurrence_ids.iter().copied().collect::<BTreeSet<_>>();
-    for id in occurrence_ids {
-        product.occurrences.remove(&id);
+            definition_id: part.definition_id,
+            name: part.name.clone(),
+            transform: place.transform,
+            parent: place.parent,
+            tags: part.tags.clone(),
+            visible: part.visible,
+            color: part.color,
+        };
+        product.local_occurrences.insert(key, Arc::new(part));
     }
     product
         .classification_assignments
-        .retain(|(occurrence_id, _), _| !converted_occurrence_ids.contains(occurrence_id));
+        .retain(|(id, _), _| !layout.parts.contains_key(id));
     for (dimension_id, category_id) in inherited_classifications {
         product
             .classification_assignments
             .insert((plan.new_occurrence_id, dimension_id), category_id);
     }
-    for id in groups {
-        product.groups.remove(&id);
+    let root = product
+        .groups
+        .remove(&plan.group_id)
+        .ok_or(CanonicalError::GroupNotFound(plan.group_id))?;
+    if grounded {
+        product.grounded_occurrences.insert(plan.new_occurrence_id);
     }
     product.occurrences.insert(
         plan.new_occurrence_id,
         Arc::new(Occurrence {
             id: plan.new_occurrence_id,
-            definition_id: plan.new_definition_id,
+            definition_id,
             name: plan.component_name.clone(),
             transform: root.transform,
             parent: root.parent,
@@ -530,6 +629,31 @@ pub(super) fn convert_group_to_component_model(
         }),
     );
     Ok(())
+}
+
+/// The classifications every part of the group has, which the component keeps.
+fn shared_classifications(
+    product: &ProductModel,
+    layout: &ConversionLayout,
+) -> Vec<(ClassificationDimensionId, ClassificationCategoryId)> {
+    let category = |part: &OccurrenceId, dimension: &ClassificationDimensionId| {
+        product
+            .classification_assignments
+            .get(&(*part, *dimension))
+            .copied()
+    };
+    product
+        .classification_dimensions
+        .keys()
+        .filter_map(|dimension| {
+            let shared = category(layout.parts.keys().next()?, dimension)?;
+            layout
+                .parts
+                .keys()
+                .all(|part| category(part, dimension) == Some(shared))
+                .then_some((*dimension, shared))
+        })
+        .collect()
 }
 
 pub(super) fn refresh_override_health(product: &mut ProductModel) {

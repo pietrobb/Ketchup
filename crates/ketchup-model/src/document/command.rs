@@ -959,6 +959,8 @@ pub struct WorldEntityPath {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UnresolvedMappingReason {
     NotInConvertedGroup,
+    /// A logical subgroup has no counterpart in a component; its members have.
+    LogicalGroupDissolved,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

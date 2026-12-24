@@ -1669,34 +1669,7 @@ fn nested_conversion_mapping_sharing_unique_history_and_schema_three_round_trip(
 }
 
 #[test]
-fn conversion_collision_and_local_ownership_cycle_fail_atomically() {
-    let mut collision = seed_product_document();
-    collision
-        .apply_batch(&CommandBatch::new(vec![
-            CanonicalCommand::CreateGroup {
-                id: GroupId(31),
-                name: "Nested".to_owned(),
-                transform: Transform::identity(),
-                parent: Some(GROUP),
-            },
-            CanonicalCommand::CreateOccurrence {
-                id: OccurrenceId(31),
-                definition_id: CABINET,
-                name: "Colliding local ID".to_owned(),
-                transform: Transform::identity(),
-                parent: Some(GroupId(31)),
-                tags: Default::default(),
-                visible: true,
-            },
-        ]))
-        .unwrap();
-    let before = collision.current().canonical_digest();
-    assert!(matches!(
-        collision.convert_group_to_component(GROUP, "Invalid"),
-        Err(CanonicalError::InvalidLocalGraph)
-    ));
-    assert_eq!(collision.current().canonical_digest(), before);
-
+fn a_local_ownership_cycle_in_a_file_is_refused() {
     let mut ownership = seed_product_document();
     ownership
         .convert_group_to_component(GROUP, "Owner")

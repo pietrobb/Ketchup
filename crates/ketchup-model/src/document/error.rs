@@ -1,5 +1,7 @@
 use super::*;
 
+pub use super::part_references::{HeldPart, PartHolder};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CanonicalError {
     EmptySourceToken,
@@ -83,6 +85,9 @@ pub enum CanonicalError {
     OccurrenceInAssemblyMate(OccurrenceId),
     OccurrenceInAssemblyJoint(OccurrenceId),
     OccurrenceInPinJoint(OccurrenceId),
+    /// Another entry of the document names the part by the place a change of the structure
+    /// would take from it, and would be lost.
+    PartHeld(HeldPart),
     PinJointNotFound(PinJointId),
     PinJoint(PinJointError),
     AssemblyRecipeNotFound,
@@ -311,6 +316,7 @@ impl CanonicalError {
             Self::OccurrenceInAssemblyMate(..) => "canonical.occurrence_in_assembly_mate",
             Self::OccurrenceInAssemblyJoint(..) => "canonical.occurrence_in_assembly_joint",
             Self::OccurrenceInPinJoint(..) => "canonical.occurrence_in_pin_joint",
+            Self::PartHeld(held) => held.holder.code(),
             Self::PinJointNotFound(..) => "canonical.pin_joint_not_found",
             Self::PinJoint(..) => "canonical.pin_joint",
             Self::AssemblyRecipeNotFound => "canonical.assembly_recipe_not_found",
@@ -689,6 +695,7 @@ impl fmt::Display for CanonicalError {
             Self::OccurrenceInPinJoint(id) => {
                 write!(formatter, "occurrence {} is still used by a pin joint", id.0)
             }
+            Self::PartHeld(held) => write!(formatter, "{held}"),
             Self::PinJointNotFound(id) => {
                 write!(formatter, "pin joint {} does not exist", id.0)
             }
