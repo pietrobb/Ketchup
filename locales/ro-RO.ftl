@@ -1936,6 +1936,16 @@ digest-window-left-parts = { $count ->
         [few] { $count } piese au fost lăsate deoparte
        *[other] { $count } de piese au fost lăsate deoparte
     }; pentru a selecta piese, opriți „Desenează în desen”
+digest-window-left-parts-group = { $count ->
+        [one] O piesă a fost lăsată deoparte
+        [few] { $count } piese au fost lăsate deoparte
+       *[other] { $count } de piese au fost lăsate deoparte
+    }; pentru a selecta piese, închideți cu Esc grupul deschis al desenului
+digest-window-left-parts-brush = { $count ->
+        [one] O piesă a fost lăsată deoparte
+        [few] { $count } piese au fost lăsate deoparte
+       *[other] { $count } de piese au fost lăsate deoparte
+    }; pentru a selecta piese, încheiați pensula cu Esc
 digest-window-left-other-kind = { $count ->
         [one] Un obiect a fost lăsat deoparte
         [few] { $count } obiecte au fost lăsate deoparte

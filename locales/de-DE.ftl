@@ -1920,6 +1920,14 @@ digest-window-left-parts = { $count ->
         [one] 1 Teil wurde ausgelassen; um es auszuwählen
        *[other] { $count } Teile wurden ausgelassen; um sie auszuwählen
     }, schalten Sie „In die Zeichnung zeichnen“ aus
+digest-window-left-parts-group = { $count ->
+        [one] 1 Teil wurde ausgelassen; um es auszuwählen
+       *[other] { $count } Teile wurden ausgelassen; um sie auszuwählen
+    }, schließen Sie die geöffnete Gruppe der Zeichnung mit Esc
+digest-window-left-parts-brush = { $count ->
+        [one] 1 Teil wurde ausgelassen; um es auszuwählen
+       *[other] { $count } Teile wurden ausgelassen; um sie auszuwählen
+    }, beenden Sie den Pinsel mit Esc
 digest-window-left-other-kind = { $count ->
         [one] 1 Objekt wurde ausgelassen
        *[other] { $count } Objekte wurden ausgelassen

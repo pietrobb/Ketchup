@@ -92,6 +92,32 @@ fn a_window_starts_on_a_solid_and_takes_the_parts_drawn_round() {
     }
 }
 
+/// A button held a while over a part, with the hand moving no more than in a click, picks
+/// that part and nothing behind it (review 2026-12-23).
+#[test]
+fn a_hand_that_moves_a_little_clicks_the_part_and_nothing_behind_it() {
+    for exact_faces in [false, true] {
+        let mut scene = on_a_floor(exact_faces);
+        let board = scene.top(&root(14));
+        for moved in [5.0, -5.0] {
+            let to = board + Vec2::new(moved, 1.0);
+            scene.set_primary_button(board, Modifiers::NONE, true);
+            let (pressed, status) = (scene.selected(), scene.app().action_digest().to_owned());
+            assert_eq!(pressed, paths([14]));
+            scene.hover(to);
+            scene.hover(to);
+            scene.set_primary_button(to, Modifiers::NONE, false);
+            scene.settle();
+            assert_eq!(scene.selected(), pressed, "moved by {moved}");
+            assert_eq!(scene.app().action_digest(), status, "moved by {moved}");
+            scene.press_key(Key::Escape);
+        }
+        // Further is a window, here one that touches the board and the floor under it.
+        scene.drag(board, board - Vec2::new(8.0, 8.0));
+        assert_eq!(scene.selected(), paths([14, 50]));
+    }
+}
+
 #[test]
 fn a_window_with_shift_adds_to_what_was_selected_before_its_press() {
     for exact_faces in [false, true] {

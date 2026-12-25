@@ -243,9 +243,10 @@ pub(crate) struct PressedSelection {
 }
 
 impl SelectionWindowDrag {
-    /// Shorter than this it is a click with a shaking hand.
+    /// Whether it is longer than the way a hand shakes during a click, as egui counts it: a
+    /// movement is a click or a window, never both.
     pub(crate) fn is_drawn(&self) -> bool {
-        self.start.distance(self.cursor) >= 4.0
+        self.start.distance(self.cursor) > eframe::egui::InputOptions::default().max_click_dist
     }
 }
 

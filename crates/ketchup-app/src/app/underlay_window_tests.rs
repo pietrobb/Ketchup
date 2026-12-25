@@ -209,4 +209,35 @@ fn a_window_takes_parts_before_the_drawing_they_stand_on() {
     drag(&mut harness, high, low, false);
     assert_eq!(picked(&harness), lines, "{}", harness.state().digest);
     left_out(&harness, "digest-window-left-parts", 1);
+    // An open group of the drawing and the brush keep the window in the drawing as well, and
+    // the status names what to end; then the part is taken (review 2026-12-23).
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::DrawIntoUnderlay);
+    harness.state_mut().dispatch_command(AppCommand::Select);
+    assert!(harness.state().gesture.underlay_draw.is_none());
+    for brush in [false, true] {
+        let app = harness.state_mut();
+        let on_screen = |world| app.viewport_position(world).unwrap();
+        let (drawing, objects) = app
+            .underlay_objects_in_window(on_screen(high), on_screen(low), rect)
+            .unwrap();
+        app.pick_underlay_objects(drawing, &objects, false);
+        let key = if brush {
+            app.dispatch_command(AppCommand::MatchProperties);
+            assert!(app.selection.underlay_brush().is_some());
+            "digest-window-left-parts-brush"
+        } else {
+            assert!(app.group_picked_underlay_objects(), "{}", app.digest);
+            let group = app.selection.underlay_objects().clone();
+            app.selection.set_open_underlay_group(Some(group));
+            "digest-window-left-parts-group"
+        };
+        drag(&mut harness, high, low, false);
+        left_out(&harness, key, 1);
+        harness.key_press(egui::Key::Escape);
+        harness.step();
+        drag(&mut harness, high, low, false);
+        assert_eq!(harness.state().selection.occurrences, part, "brush {brush}");
+    }
 }

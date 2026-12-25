@@ -415,13 +415,17 @@ impl KetchupApp {
         if !brush && additive && !self.selection.underlay_objects().is_empty() {
             return (true, "digest-window-left-other-kind");
         }
-        let in_drawing = brush
-            || self.gesture.underlay_draw.is_some()
-            || self.selection.open_underlay_group().is_some();
-        if lines > 0 && (in_drawing || parts == 0) {
-            (true, "digest-window-left-parts")
+        // What keeps the user in the drawing, and how to leave it.
+        let in_drawing = if brush {
+            Some("digest-window-left-parts-brush")
+        } else if self.selection.open_underlay_group().is_some() {
+            Some("digest-window-left-parts-group")
         } else {
-            (false, "digest-window-left-drawing")
+            (self.gesture.underlay_draw.is_some()).then_some("digest-window-left-parts")
+        };
+        match in_drawing {
+            Some(reason) if lines > 0 => (true, reason),
+            _ => (lines > 0 && parts == 0, "digest-window-left-drawing"),
         }
     }
 

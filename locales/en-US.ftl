@@ -1920,6 +1920,14 @@ digest-window-left-parts = { $count ->
         [one] { $count } part was left out
        *[other] { $count } parts were left out
     }; turn off Draw into drawing to select them
+digest-window-left-parts-group = { $count ->
+        [one] { $count } part was left out
+       *[other] { $count } parts were left out
+    }; close the open group of the drawing with Esc to select them
+digest-window-left-parts-brush = { $count ->
+        [one] { $count } part was left out
+       *[other] { $count } parts were left out
+    }; put the brush away with Esc to select them
 digest-window-left-other-kind = { $count ->
         [one] { $count } object was left out
        *[other] { $count } objects were left out

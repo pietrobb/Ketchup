@@ -1920,6 +1920,14 @@ digest-window-left-parts = { $count ->
         [one] 1 alkatrész kimaradt
        *[other] { $count } alkatrész kimaradt
     }; a kijelöléséhez kapcsold ki a „Rajzolás a rajzba” eszközt
+digest-window-left-parts-group = { $count ->
+        [one] 1 alkatrész kimaradt
+       *[other] { $count } alkatrész kimaradt
+    }; a kijelöléséhez zárd be Esc-kel a rajz megnyitott csoportját
+digest-window-left-parts-brush = { $count ->
+        [one] 1 alkatrész kimaradt
+       *[other] { $count } alkatrész kimaradt
+    }; a kijelöléséhez fejezd be az ecsetet Esc-kel
 digest-window-left-other-kind = { $count ->
         [one] 1 objektum kimaradt
        *[other] { $count } objektum kimaradt
