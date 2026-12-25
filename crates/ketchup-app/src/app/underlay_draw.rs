@@ -78,10 +78,7 @@ impl KetchupApp {
         let flat = (self.drawing_to_draw_into())
             .and_then(|underlay| snapshot.underlay(underlay))
             .is_some_and(Underlay::lies_flat);
-        let bodies = snapshot
-            .features()
-            .any(|feature| feature.kind().produces_body());
-        flat && !bodies && self.start_underlay_draw()
+        flat && !has_placed_body(&snapshot) && self.start_underlay_draw()
     }
 
     /// The drawing the drawing tools draw into when started: the selected one, else the
@@ -144,7 +141,7 @@ impl KetchupApp {
         self.digest = self.catalog.format(
             "digest-underlay-draw-on",
             &BTreeMap::from([("layer", layer.clone())]),
-        );
+        ) + &self.hidden_layer_note(underlay, &layer);
         self.gesture.underlay_draw = Some(UnderlayDrawTarget { underlay, layer });
         true
     }
@@ -229,7 +226,8 @@ impl KetchupApp {
         }
     }
 
-    /// The layer drawing into `underlay` starts on.
+    /// The layer drawing into `underlay` starts on: that of the object picked first, else a
+    /// shown one, layer "0" before any other, else a hidden one.
     pub(super) fn underlay_draw_layer(&self, underlay: UnderlayId) -> Option<String> {
         let snapshot = self.document.current();
         let found = snapshot.underlay(underlay)?;
@@ -241,15 +239,34 @@ impl KetchupApp {
             let object = lines.objects().objects.get(usize::try_from(id).ok()?)?;
             Some(lines.objects().layer_name(object).to_owned())
         });
-        picked_layer
-            .or_else(|| {
-                found
-                    .layers
-                    .iter()
-                    .find(|layer| layer.name == "0")
-                    .map(|layer| layer.name.clone())
-            })
-            .or_else(|| found.layers.first().map(|layer| layer.name.clone()))
+        picked_layer.or_else(|| {
+            (found.layers.iter().enumerate())
+                .min_by_key(|(index, layer)| {
+                    let hidden = !Self::underlay_layer_shown(&snapshot, found, *index);
+                    (hidden, layer.name != "0")
+                })
+                .map(|(_, layer)| layer.name.clone())
+        })
+    }
+
+    /// What the status line adds of a shape drawn on layer `layer` of `underlay` that is not
+    /// seen, as the tag of the layer or of the drawing is hidden; empty when it is seen
+    /// (R1223og-UL-13).
+    pub(super) fn hidden_layer_note(&self, underlay: UnderlayId, layer: &str) -> String {
+        let snapshot = self.document.current();
+        let hidden = snapshot.underlay(underlay).and_then(|found| {
+            let own = (found.layers.iter()).find(|own| own.name == layer)?.tag;
+            ([found.tag, own].into_iter())
+                .filter_map(|tag| snapshot.tag(tag))
+                .find(|tag| !tag.visible())
+        });
+        hidden.map_or_else(String::new, |tag| {
+            let note = self.catalog.format(
+                "digest-underlay-layer-hidden",
+                &BTreeMap::from([("tag", tag.name().to_owned())]),
+            );
+            format!(". {note}")
+        })
     }
 
     /// Where the drawing tools draw, while the drawing is still in the document and lies
@@ -470,10 +487,12 @@ impl KetchupApp {
                 ) {
                     self.rearm_sketch();
                 }
+                let note = self.hidden_layer_note(target.underlay, &target.layer);
                 self.digest = self.catalog.format(
                     "digest-underlay-drawn",
                     &BTreeMap::from([("kind", kind.to_owned()), ("layer", target.layer)]),
-                ) + &self.followed_note(&changes);
+                ) + &note
+                    + &self.followed_note(&changes);
                 true
             }
             Err(error) => {
@@ -485,6 +504,18 @@ impl KetchupApp {
             }
         }
     }
+}
+
+/// Whether a part in the model has a body: a definition no part is of any more, as after a
+/// deleted part, counts for nothing (R1223og-UL-14).
+fn has_placed_body(snapshot: &Snapshot) -> bool {
+    let placed: BTreeSet<_> = (snapshot.scene_query().into_iter())
+        .map(|occurrence| occurrence.definition_id)
+        .collect();
+    (placed.into_iter().filter_map(|id| snapshot.definition(id)))
+        .flat_map(|definition| definition.feature_ids())
+        .filter_map(|id| snapshot.feature(*id))
+        .any(|feature| feature.kind().produces_body())
 }
 
 /// The ARC from `start` through `through` to `end`, counterclockwise as a drawing keeps

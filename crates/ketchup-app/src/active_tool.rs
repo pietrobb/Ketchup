@@ -110,6 +110,39 @@ impl ActiveTool {
         }
     }
 
+    /// Whether the status `key` is a step this tool waits for, which its hint card then says
+    /// (R1223og-UL-11). A result, such as an undone change, is none, and neither is a step
+    /// left from another tool.
+    pub(crate) fn asks_for(self, key: &str) -> bool {
+        let steps: &[&str] = match self {
+            Self::Mirror => &["status-underlay-mirror-"],
+            Self::FitUnderlay => &["status-fit-underlay-"],
+            Self::TrimUnderlayLine => &["status-trim-boundaries", "status-underlay-trim"],
+            Self::ExtendUnderlayLine => &["status-underlay-extend"],
+            Self::OffsetUnderlayLine => &["status-underlay-offset-"],
+            Self::UnderlayText => &["status-underlay-text-"],
+            Self::UnderlayDimension
+            | Self::UnderlayAlignedDimension
+            | Self::UnderlayContinuedDimension
+            | Self::UnderlayBaselineDimension => &[
+                "status-underlay-dimension-",
+                "status-underlay-aligned-dimension-",
+            ],
+            Self::UnderlayAngularDimension => &["status-underlay-angular-"],
+            Self::UnderlayRadiusDimension | Self::UnderlayDiameterDimension => {
+                &["status-underlay-radial-"]
+            }
+            Self::UnderlayElevationMark => &["status-underlay-elevation-"],
+            Self::UnderlayQuickDimension => &["status-underlay-quick-dimension-"],
+            Self::UnderlayLeader => &["status-underlay-leader-"],
+            Self::UnderlayHatch => &["status-underlay-hatch"],
+            Self::ExtrudeUnderlayArea => &["status-underlay-extrude"],
+            Self::PrintWindow => &["status-print-window-"],
+            _ => &[],
+        };
+        steps.iter().any(|step| key.starts_with(step))
+    }
+
     pub(crate) const fn hint_key(self) -> &'static str {
         match self {
             Self::Select => "hint-select",

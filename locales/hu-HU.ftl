@@ -2243,6 +2243,7 @@ digest-underlay-edit-not-discarded = A szerkesztést nem vetettük el: { $reason
 digest-underlay-text-required = Előbb írd be a szöveget, majd kattints oda, ahol kezdődik
 digest-underlay-draw-off = A rajzeszközök újra a modellbe rajzolnak
 digest-underlay-drawn = { $kind } berajzolva a rajzba a(z) { $layer } rétegen
+digest-underlay-layer-hidden = A(z) „{ $tag }” címke el van rejtve: jelenítsd meg a Címkék között, hogy lásd, amit rajzolsz
 digest-underlay-line-required = Kattints egy rajz vonalára
 digest-underlay-offset-not-a-line = Eltolni csak egyetlen egyenes vonalat lehet: kattints a rajz egy vonalára, vagy rajzold meg a párhuzamost a Vonal eszközzel
 digest-underlay-line-trimmed = A rajz vonala megvágva

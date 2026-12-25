@@ -2243,6 +2243,7 @@ digest-underlay-edit-not-discarded = The edit was not discarded: { $reason }
 digest-underlay-text-required = Type the text first, then click where it starts
 digest-underlay-draw-off = The drawing tools draw into the model again
 digest-underlay-drawn = { $kind } drawn into the drawing on layer { $layer }
+digest-underlay-layer-hidden = The tag “{ $tag }” is hidden: show it in Tags to see what is drawn
 digest-underlay-line-required = Click on a line of a drawing
 digest-underlay-offset-not-a-line = Offset takes one straight line: click a line of the drawing, or draw the parallel one with Line
 digest-underlay-line-trimmed = The line of the drawing is trimmed

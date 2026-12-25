@@ -479,10 +479,12 @@ impl KetchupApp {
             }
             Ok(changes) => {
                 self.gesture.underlay_dimension_chain = self.chain_from(underlay, &dimension);
+                let note = self.hidden_layer_note(underlay, &layer);
                 self.digest = self.catalog.format(
                     "digest-underlay-dimension-drawn",
                     &BTreeMap::from([("value", value), ("layer", layer)]),
-                ) + &self.followed_note(&changes);
+                ) + &note
+                    + &self.followed_note(&changes);
                 true
             }
             Err(error) => {

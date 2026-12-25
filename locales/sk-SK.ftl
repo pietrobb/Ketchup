@@ -2212,6 +2212,7 @@ digest-underlay-edit-not-discarded = Úprava sa nezahodila: { $reason }
 digest-underlay-text-required = Najprv napíš text, potom klikni, kde začína
 digest-underlay-draw-off = Kresliace nástroje opäť kreslia do modelu
 digest-underlay-drawn = Do výkresu na vrstvu { $layer } nakreslený objekt { $kind }
+digest-underlay-layer-hidden = Tag „{ $tag }“ je skrytý: zobraz ho v Tagoch, aby bolo vidno, čo sa nakreslí
 digest-underlay-line-required = Klikni na čiaru výkresu
 digest-underlay-offset-not-a-line = Odsadiť sa dá len jedna rovná čiara: klikni na čiaru výkresu alebo rovnobežku nakresli nástrojom Čiara
 digest-underlay-line-trimmed = Čiara výkresu je orezaná

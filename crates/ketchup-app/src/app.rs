@@ -221,6 +221,9 @@ pub(crate) mod underlay_dimension_tool;
 #[path = "app/underlay_dimension_tool_tests.rs"]
 mod underlay_dimension_tool_tests;
 pub(crate) mod underlay_draw;
+#[cfg(test)]
+#[path = "app/underlay_draw_layer_tests.rs"]
+mod underlay_draw_layer_tests;
 pub(crate) mod underlay_edit;
 #[cfg(test)]
 #[path = "app/underlay_edit_tests.rs"]
@@ -271,6 +274,9 @@ mod underlay_preselect;
 #[cfg(test)]
 #[path = "app/underlay_preselect_tests.rs"]
 mod underlay_preselect_tests;
+#[cfg(test)]
+#[path = "app/underlay_prompts_tests.rs"]
+mod underlay_prompts_tests;
 mod underlay_properties;
 #[cfg(test)]
 #[path = "app/underlay_properties_tests.rs"]

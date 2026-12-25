@@ -113,10 +113,12 @@ impl KetchupApp {
                     .and_then(|last| self.chain_from(underlay, last));
                 self.gesture.underlay_quick_points = None;
                 self.dispatch_command(AppCommand::Select);
+                let note = self.hidden_layer_note(underlay, &layer);
                 self.digest = self.catalog.format(
                     "digest-underlay-quick-dimension-drawn",
                     &BTreeMap::from([("count", count), ("values", values), ("layer", layer)]),
-                ) + &self.followed_note(&changes);
+                ) + &note
+                    + &self.followed_note(&changes);
                 true
             }
             Err(error) => {

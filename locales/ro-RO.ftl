@@ -2282,6 +2282,7 @@ digest-underlay-edit-not-discarded = Nu s-a renunțat la editare: { $reason }
 digest-underlay-text-required = Tastați mai întâi textul, apoi faceți clic unde începe
 digest-underlay-draw-off = Instrumentele de desen desenează din nou în model
 digest-underlay-drawn = { $kind } desenat în desen pe stratul { $layer }
+digest-underlay-layer-hidden = Eticheta „{ $tag }” este ascunsă: afișați-o în Etichete ca să vedeți ce se desenează
 digest-underlay-line-required = Faceți clic pe o linie a unui desen
 digest-underlay-offset-not-a-line = Se decalează doar o singură linie dreaptă: faceți clic pe o linie a desenului sau trasați paralela cu Linie
 digest-underlay-line-trimmed = Linia desenului a fost tăiată

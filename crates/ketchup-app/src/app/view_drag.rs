@@ -20,11 +20,14 @@ impl KetchupApp {
             && (!level || on_a_quarter(self.camera.yaw))
     }
 
-    /// The Select card uses drawing terminology for flat views.
+    /// The step a tool of a drawing waits for, else how the tool works; the Select card uses
+    /// drawing terminology for flat views.
     #[must_use]
     pub fn tool_hint_key(&self) -> &'static str {
         if self.active_tool == ActiveTool::Select && self.looks_straight_along_an_axis() {
             "hint-select-flat"
+        } else if self.active_tool.asks_for(self.status_key) {
+            self.status_key
         } else {
             self.active_tool.hint_key()
         }

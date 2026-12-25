@@ -2243,6 +2243,7 @@ digest-underlay-edit-not-discarded = Die Bearbeitung wurde nicht verworfen: { $r
 digest-underlay-text-required = Geben Sie zuerst den Text ein, dann klicken Sie, wo er beginnt
 digest-underlay-draw-off = Die Zeichenwerkzeuge zeichnen wieder ins Modell
 digest-underlay-drawn = { $kind } in die Zeichnung auf Ebene { $layer } gezeichnet
+digest-underlay-layer-hidden = Der Tag „{ $tag }“ ist ausgeblendet: Blenden Sie ihn unter Tags ein, um das Gezeichnete zu sehen
 digest-underlay-line-required = Klicken Sie auf eine Linie einer Zeichnung
 digest-underlay-offset-not-a-line = Versetzt wird nur eine einzelne gerade Linie: Klicken Sie auf eine Linie der Zeichnung oder zeichnen Sie die Parallele mit Linie
 digest-underlay-line-trimmed = Die Linie der Zeichnung ist gestutzt

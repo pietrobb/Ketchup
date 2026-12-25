@@ -120,10 +120,12 @@ impl KetchupApp {
                 true
             }
             Ok(changes) => {
+                let note = self.hidden_layer_note(underlay, &layer);
                 self.digest = self.catalog.format(
                     "digest-underlay-leader-drawn",
                     &BTreeMap::from([("text", first_line), ("layer", layer)]),
-                ) + &self.followed_note(&changes);
+                ) + &note
+                    + &self.followed_note(&changes);
                 true
             }
             Err(error) => {
