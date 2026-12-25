@@ -11,6 +11,7 @@ use super::edits::{
 };
 use super::object_query::ObjectIndex;
 use super::objects::Affine;
+use super::weights::{carry_to_copies, copy_sizes};
 use super::{Underlay, UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
 
@@ -88,16 +89,13 @@ pub(super) fn plan_copies(
 ) -> Result<UnderlayEdits, UnderlayObjectError> {
     let mut edits = underlay.edits.clone();
     let mut next = u32::try_from(lines.objects().objects.len()).unwrap_or(u32::MAX);
-    let index = ObjectIndex::new(drawn);
-    let copied = ids.iter().map(|id| index.below(*id).len()).sum::<usize>();
-    let copied = u32::try_from(copied).unwrap_or(u32::MAX);
+    let copied = copy_sizes(from, &ObjectIndex::new(drawn), ids.iter().copied());
     let before = read.edited_size(&edits);
     for (at, map) in maps.iter().enumerate() {
         if !super::drawn::is_similarity(map) {
             return Err(UnderlayObjectError::InvalidMap);
         }
-        super::weights::carry_to_copies(from, drawn, ids, map, &mut edits, next);
-        next = next.saturating_add(copied);
+        next = carry_to_copies(from, drawn, &copied, map, &mut edits, next);
         for id in ids {
             let object = top_level(&drawn.objects().objects, *id)?;
             edits

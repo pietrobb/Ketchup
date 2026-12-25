@@ -996,7 +996,7 @@ pub fn plan_underlay_object_transform(
         }
     }
     // A hatch moved itself is where it goes already.
-    follow_boundaries(&mut edits, lines, &outlines, &unique, known);
+    follow_boundaries(&mut edits, lines, &outlines, &unique, known, Some(map));
     Ok(with_edits(underlay, edits))
 }
 

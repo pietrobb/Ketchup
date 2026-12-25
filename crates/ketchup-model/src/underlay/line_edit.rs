@@ -5,16 +5,20 @@
 
 use super::arc_edit::plan_arc_end;
 use super::drawn::{AddedObject, DrawnShape, stretch, then};
-use super::edits::{UnderlayEdits, UnderlayObjectError, current_read, top_level, with_edits};
+use super::edits::{
+    IDENTITY, UnderlayEdits, UnderlayObjectError, current_read, top_level, with_edits,
+};
 use super::hatch_pattern::HatchPattern;
 use super::object_query::ObjectIndex;
 use super::objects::{ObjectDetail, UnderlayObject};
 use super::rehatch::follow_boundaries;
 use super::trim::line_crossings;
+use super::weights::carry_to_copies;
 use super::{Underlay, UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
 use crate::tolerance::ROUNDING;
 use ketchup_geometry::linalg::{cross2 as cross, dot2, sub2 as sub};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 /// What becomes of a straight line of a drawing.
@@ -119,6 +123,13 @@ pub fn plan_underlay_line_edit(
         Some(added_by) => edits.added[super::index(added_by)] = now,
         None => edits.place_read(object_id, &now),
     };
+    // A copy of the line `now` beside it has the look, the layer and all else it was given.
+    let add_copy = |edits: &mut UnderlayEdits, now: AddedObject| {
+        let next = u32::try_from(objects.len()).unwrap_or(u32::MAX);
+        let copied = [(object_id, 1)];
+        carry_to_copies(&underlay.edits, lines, &copied, &IDENTITY, edits, next);
+        edits.added.push(now);
+    };
     let at = |t: f64| [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
     match edit {
         LineEdit::Trim { pick_mm } => {
@@ -147,7 +158,9 @@ pub fn plan_underlay_line_edit(
                 .ok_or(UnderlayObjectError::NoCrossing(object_id))?;
             let second = pieces.next().map(line).transpose()?;
             reshape(&mut edits, line(first)?);
-            edits.added.extend(second);
+            if let Some(second) = second {
+                add_copy(&mut edits, second);
+            }
         }
         LineEdit::Extend { pick_mm } => {
             let crossings = line_crossings(snapshot, underlay, lines, &index, object_id, [a, b]);
@@ -182,7 +195,7 @@ pub fn plan_underlay_line_edit(
             let sign = side.signum() * distance / length;
             let shift = [-(b[1] - a[1]) * sign, (b[0] - a[0]) * sign];
             let moved = |p: [f64; 2]| [p[0] + shift[0], p[1] + shift[1]];
-            edits.added.push(line([moved(a), moved(b)])?);
+            add_copy(&mut edits, line([moved(a), moved(b)])?);
         }
         LineEdit::MoveEnd { end_mm, to_mm } => {
             let distance = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
@@ -220,8 +233,12 @@ fn straight_line(
         Some(added_by) => edits.added.get(super::index(added_by))?.clone(),
         None => current_read(edits, id),
     };
-    (current.copy_of().is_none() || STRETCHED_KINDS.contains(&object.kind.name()))
-        .then_some(([*a, *b], current))
+    // Only a line: a dimension, mark or leader may draw a single one too.
+    let is_line = match &current {
+        AddedObject::Drawn { shape, .. } => matches!(shape, DrawnShape::Polyline { .. }),
+        _ => STRETCHED_KINDS.contains(&object.kind.name()),
+    };
+    is_line.then_some(([*a, *b], current))
 }
 
 /// Whether object `id` of `lines`, those of a drawing drawn with `edits`, is a straight line,
@@ -252,7 +269,7 @@ fn move_corners(
     move_points(&mut corners, closed, object_id, edit)?;
     if closed {
         let outline = (before, corners.clone());
-        follow_boundaries(&mut edits, lines, &[outline], &BTreeSet::new(), known);
+        follow_boundaries(&mut edits, lines, &[outline], &BTreeSet::new(), known, None);
     }
     let added = object
         .added_by
@@ -306,11 +323,24 @@ pub(super) fn corners_of(
         return None;
     }
     // Its corners are the points it draws, the first repeated at the end when it is closed.
-    let [run] = index.own_polylines(id)[..] else {
-        return None;
-    };
+    let run = joined(&index.own_polylines(id))?;
     let closed = run.len() >= 4 && run.first() == run.last();
     Some((run[..run.len() - usize::from(closed)].to_vec(), closed))
+}
+
+/// The points of the one line `runs` draw end to end: a polyline in a dashed linetype is
+/// drawn as a run for each side, as its pattern starts anew there. `None` where they part.
+pub(super) fn joined<'r>(runs: &[&'r [[f64; 2]]]) -> Option<Cow<'r, [[f64; 2]]>> {
+    let (first, rest) = runs.split_first()?;
+    let mut line = Cow::Borrowed(*first);
+    for run in rest {
+        let (start, on) = run.split_first()?;
+        if line.last() != Some(start) {
+            return None;
+        }
+        line.to_mut().extend_from_slice(on);
+    }
+    Some(line)
 }
 
 /// Moves the corner or side `edit` names of the polyline through `points_mm`, `closed`

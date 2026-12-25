@@ -7,9 +7,10 @@
 //! ([`super::by_layer`]), or keeps the one it was read with where the lines do not keep
 //! the layers' (a blob before version 11).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::edits::{UnderlayEdits, UnderlayObjectError, top_level, with_edits};
+use super::object_query::ObjectIndex;
 use super::objects::UnderlayObject;
 use super::style::LineStyle;
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError, index};
@@ -91,47 +92,40 @@ pub fn plan_underlay_lineweight(
     Ok(with_edits(underlay, edits))
 }
 
+/// How many objects a copy of each of the top-level objects `ids` of the lines of `index`,
+/// drawn with `edits`, is: it and all it placed.
+pub(super) fn copy_sizes(
+    edits: &UnderlayEdits,
+    index: &ObjectIndex<'_>,
+    ids: impl IntoIterator<Item = u32>,
+) -> Vec<(u32, u32)> {
+    (ids.into_iter())
+        .map(|id| {
+            // A dimension drawn anew is one object, whatever its block placed.
+            let size = if edits.redimensioned_objects.contains_key(&id) {
+                1
+            } else {
+                u32::try_from(index.below(id).len()).unwrap_or(u32::MAX)
+            };
+            (id, size)
+        })
+        .collect()
+}
+
 /// Gives in `edits` the copies about to be added of the top-level objects `copied` of
 /// `lines`, drawn with `from`, in that order and mapped by `map`, the lineweight, linetype,
 /// color, layer, text and hatch change given in `from` to what they copy: the copies take
-/// the ids from `next` on, each as many as its object is with all it placed.
+/// the ids from `next` on, each as many as [`copy_sizes`] says. Answers the id after them.
 pub(super) fn carry_to_copies(
     from: &UnderlayEdits,
     lines: &UnderlayLines,
-    copied: &BTreeSet<u32>,
+    copied: &[(u32, u32)],
     map: &super::objects::Affine,
     edits: &mut UnderlayEdits,
     mut next: u32,
-) {
+) -> u32 {
     let objects = &lines.objects().objects;
-    let attribute_edited = (from.retexted_objects.keys())
-        .filter_map(|id| objects.get(index(*id))?.parent)
-        .any(|parent| copied.contains(&parent));
-    if !attribute_edited
-        && !copied.iter().any(|id| {
-            from.weighted_objects.contains_key(id)
-                || from.linetyped_objects.contains_key(id)
-                || from.colored_objects.contains_key(id)
-                || from.layered_objects.contains_key(id)
-                || from.retexted_objects.contains_key(id)
-                || from.rehatched_objects.contains_key(id)
-        })
-    {
-        return;
-    }
-    let mut sizes = BTreeMap::<u32, u32>::new();
-    let mut tops = vec![u32::MAX; objects.len()];
-    for (at, object) in objects.iter().enumerate() {
-        let top = match object.parent {
-            Some(parent) => tops.get(index(parent)).copied().unwrap_or(u32::MAX),
-            None => u32::try_from(at).unwrap_or(u32::MAX),
-        };
-        tops[at] = top;
-        if copied.contains(&top) {
-            *sizes.entry(top).or_default() += 1;
-        }
-    }
-    for id in copied {
+    for (id, size) in copied {
         if let Some(&weight) = from.weighted_objects.get(id) {
             edits.weighted_objects.insert(next, weight);
         }
@@ -155,11 +149,9 @@ pub(super) fn carry_to_copies(
                 .retexted_objects
                 .insert(next.saturating_add(past), edit);
         }
-        // A dimension drawn anew is one object, whatever its block placed.
-        let anew = from.redimensioned_objects.contains_key(id);
-        let size = sizes.get(id).copied().filter(|_| !anew);
-        next = next.saturating_add(size.unwrap_or(1));
+        next = next.saturating_add(*size);
     }
+    next
 }
 
 impl UnderlayLines {

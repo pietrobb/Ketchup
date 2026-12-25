@@ -5,15 +5,20 @@
 use ketchup_model::document::DocumentStore;
 use ketchup_model::graph::sha256_bytes;
 use ketchup_model::import::{DxfImportOptions, read_dxf_underlay};
+use ketchup_model::underlay::colors::{ObjectColor, plan_underlay_color};
 use ketchup_model::underlay::dimension::DimensionStyle;
 use ketchup_model::underlay::drawn::DrawnShape;
 use ketchup_model::underlay::edits::{
-    ObjectTransform, UnderlayEdits, plan_underlay_drawing, plan_underlay_object_transform,
+    ObjectTransform, UnderlayEdits, plan_underlay_drawing, plan_underlay_object_copies,
+    plan_underlay_object_transform,
 };
 use ketchup_model::underlay::elevation_mark::{
     ElevationGrip, ElevationMark, plan_underlay_elevation_mark,
 };
 use ketchup_model::underlay::hatch_pattern::standard_patterns;
+use ketchup_model::underlay::layering::plan_underlay_layer;
+use ketchup_model::underlay::leader::{Leader, plan_underlay_leader};
+use ketchup_model::underlay::line_edit::{LineEdit, is_straight_line, plan_underlay_line_edit};
 use ketchup_model::underlay::object_query::ObjectIndex;
 use ketchup_model::underlay::objects::Affine;
 use ketchup_model::underlay::rehatch::hatch_of;
@@ -47,7 +52,11 @@ struct Moved {
 
 impl Moved {
     fn new() -> Self {
-        let read = read_dxf_underlay(DRAWING.as_bytes(), DxfImportOptions::new(None)).unwrap();
+        Self::of(DRAWING)
+    }
+
+    fn of(drawing: &str) -> Self {
+        let read = read_dxf_underlay(drawing.as_bytes(), DxfImportOptions::new(None)).unwrap();
         let mut document = DocumentStore::new();
         let (batch, id) = plan_underlay(
             &document.current(),
@@ -103,6 +112,12 @@ impl Moved {
         let current = self.document.current();
         let batch =
             plan_underlay_object_transform(&current, self.id, &self.lines(), ids, map, transform);
+        self.document.apply_batch(&batch.unwrap()).unwrap();
+    }
+
+    fn line_edit(&mut self, id: u32, edit: LineEdit) {
+        let current = self.document.current();
+        let batch = plan_underlay_line_edit(&current, self.id, &self.lines(), id, edit, &[]);
         self.document.apply_batch(&batch.unwrap()).unwrap();
     }
 
@@ -257,4 +272,244 @@ fn an_elevation_mark_moved_alone_marks_the_level_it_lies_on() {
     // Two marks moved without anything else are both counted anew.
     plan.transform(&[read, drawn], &by(0.0, -150.0), false);
     assert_eq!([read, drawn].map(|id| plan.mark(id).text()), ["+3,000"; 2]);
+}
+
+/// A read level moved alone is drawn anew as one object, without its block: what is copied
+/// with it keeps its look in every copy, not only in the first (R1223og-UL-G9).
+#[test]
+fn every_copy_keeps_its_looks_beside_a_dimension_drawn_anew() {
+    let mut plan = Moved::new();
+    let [square, hatch, mark, wall] = [0x10, 0x20, 0x30, 0x40].map(|handle| plan.object(handle));
+    plan.transform(&[mark], &by(0.0, 500.0), false);
+    // The hatch goes with its outline: it is an edited one then.
+    plan.transform(&[square], &by(0.0, 200.0), false);
+    let current = plan.document.current();
+    let red = ObjectColor::True([255, 0, 0]);
+    let batch = plan_underlay_color(&current, plan.id, &plan.lines(), &[wall], red).unwrap();
+    plan.document.apply_batch(&batch).unwrap();
+
+    let ring = plan.ring(hatch);
+    let lines = plan.lines();
+    let first = u32::try_from(lines.objects().objects.len()).unwrap();
+    let maps = [1.0, 2.0, 3.0].map(|at| by(0.0, at * 20_000.0));
+    let batch = plan_underlay_object_copies(
+        &plan.document.current(),
+        plan.id,
+        (&plan.read, &lines),
+        &[hatch, mark, wall].into(),
+        &maps,
+    );
+    plan.document.apply_batch(&batch.unwrap()).unwrap();
+    let edits = plan.edits();
+    for (at, map) in (0_u32..).zip(&maps) {
+        let [hatch, mark, wall] = [0, 1, 2].map(|of| first + at * 3 + of);
+        let moved = (ring.iter())
+            .map(|[x, y]| [*x, y + i64::from(at + 1) * 20_000])
+            .collect::<Vec<_>>();
+        assert_eq!(plan.ring(hatch), moved, "copy {at}");
+        assert_eq!(plan.mark(mark).text(), "+3,650");
+        assert_eq!(edits.colored_objects.get(&wall), Some(&red), "copy {at}");
+        assert_eq!(
+            plan.lines().objects().objects[wall as usize].kind.name(),
+            "LINE"
+        );
+        assert!(map[1][2] > 0.0);
+    }
+    assert_eq!(edits.colored_objects.len(), 4);
+    assert_eq!(edits.rehatched_objects.len(), 4);
+}
+
+/// The room 0..1000 with its hatch, cut into by a footing across its top side.
+fn room_with_a_footing(plan: &mut Moved) -> [u32; 3] {
+    let room = plan.draw(DrawnShape::Polyline {
+        points_mm: square([8000.0, 0.0], 1000.0),
+        closed: true,
+    });
+    let footing = plan.draw(DrawnShape::Polyline {
+        points_mm: square([8400.0, 900.0], 200.0),
+        closed: true,
+    });
+    let hatch = plan.draw(DrawnShape::Hatch {
+        rings_mm: vec![vec![
+            [8000.0, 0.0],
+            [9000.0, 0.0],
+            [9000.0, 1000.0],
+            [8600.0, 1000.0],
+            [8600.0, 900.0],
+            [8400.0, 900.0],
+            [8400.0, 1000.0],
+            [8000.0, 1000.0],
+        ]],
+    });
+    [room, footing, hatch]
+}
+
+/// The notch another outline cuts goes with the area, whether that outline goes along or
+/// not: the hatch keeps its shape.
+#[test]
+fn a_hatch_with_a_notch_moves_whole_with_its_room() {
+    let mut plan = Moved::new();
+    let [room, footing, hatch] = room_with_a_footing(&mut plan);
+    let was = plan.ring(hatch);
+    let moved = (was.iter())
+        .map(|[x, y]| [x + 3000, y - 500])
+        .collect::<Vec<_>>();
+    for ids in [vec![room, footing], vec![room]] {
+        plan.transform(&ids, &by(3000.0, -500.0), false);
+        assert_eq!(plan.ring(hatch), moved, "{ids:?}");
+        plan.document.undo().unwrap();
+        assert_eq!(plan.ring(hatch), was);
+    }
+    // The footing alone bounds only the notch.
+    plan.transform(&[footing], &by(100.0, 0.0), false);
+    assert_eq!(plan.ring(hatch), was);
+}
+
+/// A column flush with the side of a room, all its corners on the ring of the hatch: along
+/// the side the notch goes with it, and pulled off the side it would tear the hatch, which
+/// stays then.
+#[test]
+fn a_hatch_is_not_torn_by_a_column_taken_off_its_side() {
+    let mut plan = Moved::new();
+    plan.draw(DrawnShape::Polyline {
+        points_mm: square([8000.0, 0.0], 1000.0),
+        closed: true,
+    });
+    let column = plan.draw(DrawnShape::Polyline {
+        points_mm: square([8400.0, 0.0], 200.0),
+        closed: true,
+    });
+    let ring = |x: f64| {
+        vec![
+            [8000.0, 0.0],
+            [x, 0.0],
+            [x, 200.0],
+            [x + 200.0, 200.0],
+            [x + 200.0, 0.0],
+            [9000.0, 0.0],
+            [9000.0, 1000.0],
+            [8000.0, 1000.0],
+        ]
+    };
+    let hatch = plan.draw(DrawnShape::Hatch {
+        rings_mm: vec![ring(8400.0)],
+    });
+    plan.transform(&[column], &by(100.0, 0.0), false);
+    assert_eq!(plan.ring(hatch), whole(&ring(8500.0)));
+    plan.document.undo().unwrap();
+    plan.transform(&[column], &by(0.0, 300.0), false);
+    assert_eq!(plan.ring(hatch), whole(&ring(8400.0)));
+}
+
+/// A room moved off a column that stays has no hole of it left behind.
+#[test]
+fn a_hole_of_a_hatch_goes_with_its_area_when_that_leaves_it() {
+    let mut plan = Moved::new();
+    let room = plan.draw(DrawnShape::Polyline {
+        points_mm: square([8000.0, 0.0], 1000.0),
+        closed: true,
+    });
+    let hole = square([8400.0, 400.0], 200.0);
+    let hatch = plan.draw(DrawnShape::Hatch {
+        rings_mm: vec![square([8000.0, 0.0], 1000.0), hole.clone()],
+    });
+    let holes = |plan: &Moved| {
+        let hatch = hatch_of(&plan.lines(), &plan.edits(), hatch, &standard_patterns());
+        whole(&hatch.unwrap().rings_mm[1])
+    };
+    plan.transform(&[room], &by(100.0, 0.0), false);
+    assert_eq!(holes(&plan), whole(&hole));
+    plan.document.undo().unwrap();
+    plan.transform(&[room], &by(5000.0, 0.0), false);
+    assert_eq!(holes(&plan), whole(&square([13_400.0, 400.0], 200.0)));
+}
+
+/// An outline in a dashed linetype is read as one line for each side, and is one outline.
+#[test]
+fn the_hatch_of_a_dashed_outline_goes_with_it() {
+    let tables = concat!(
+        "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLTYPE\n70\n1\n0\nLTYPE\n2\nDASHED\n70\n0\n",
+        "3\nDashed\n72\n65\n73\n2\n40\n150.0\n49\n100.0\n74\n0\n49\n-50.0\n74\n0\n",
+        "0\nENDTAB\n0\nENDSEC\n0\nSECTION\n2\nBLOCKS\n",
+    );
+    let dashed = DRAWING.replace("0\nSECTION\n2\nBLOCKS\n", tables).replacen(
+        "100\nAcDbEntity\n8\nwalls\n",
+        "100\nAcDbEntity\n8\nwalls\n6\nDASHED\n",
+        1,
+    );
+    let mut plan = Moved::of(&dashed);
+    let [outline, hatch] = [0x10, 0x20].map(|handle| plan.object(handle));
+    let runs = ObjectIndex::new(&plan.lines()).own_polylines(outline).len();
+    assert_eq!(runs, 4);
+    plan.transform(&[outline], &by(1000.0, 0.0), false);
+    assert_eq!(plan.ring(hatch), whole(&square([1000.0, 0.0], 1000.0)));
+}
+
+/// A parallel of a line and the second piece of a trimmed one lie on the layer and have the
+/// color the line was given.
+#[test]
+fn a_parallel_and_a_trimmed_piece_keep_what_the_line_was_given() {
+    let mut plan = Moved::new();
+    let wall = plan.object(0x40);
+    let red = ObjectColor::True([255, 0, 0]);
+    let batch = plan_underlay_color(
+        &plan.document.current(),
+        plan.id,
+        &plan.lines(),
+        &[wall],
+        red,
+    );
+    plan.document.apply_batch(&batch.unwrap()).unwrap();
+    let batch = plan_underlay_layer(
+        &plan.document.current(),
+        plan.id,
+        &plan.lines(),
+        &[wall],
+        "0",
+    );
+    plan.document.apply_batch(&batch.unwrap()).unwrap();
+    let looks = |plan: &Moved, id: u32| {
+        let lines = plan.lines();
+        let object = &lines.objects().objects[usize::try_from(id).unwrap()];
+        (
+            lines.objects().layer_name(object).to_owned(),
+            plan.edits().colored_objects.get(&id).copied(),
+        )
+    };
+    let given = ("0".to_owned(), Some(red));
+    assert_eq!(looks(&plan, wall), given);
+    plan.line_edit(
+        wall,
+        LineEdit::Offset {
+            distance_mm: Some(150.0),
+            side_mm: [9000.0, 100.0],
+        },
+    );
+    assert_eq!(looks(&plan, plan.last()), given);
+    for y in [2000.0, 4000.0] {
+        plan.draw(DrawnShape::Polyline {
+            points_mm: vec![[4000.0, y], [6000.0, y]],
+            closed: false,
+        });
+    }
+    plan.line_edit(
+        wall,
+        LineEdit::Trim {
+            pick_mm: [5000.0, 3000.0],
+        },
+    );
+    assert_eq!(looks(&plan, plan.last()), given);
+}
+
+/// What a tool takes as a straight line its edit takes too: a leader of two points draws
+/// one line, and is none.
+#[test]
+fn a_leader_is_no_straight_line() {
+    let mut plan = Moved::new();
+    let leader = Leader::new(vec![[2000.0, 2000.0], [3000.0, 3000.0]], "n", 100.0, 125.0);
+    let batch = plan_underlay_leader(&plan.document.current(), plan.id, "walls", leader);
+    plan.document.apply_batch(&batch.unwrap()).unwrap();
+    let straight = |id| is_straight_line(&plan.lines(), &plan.edits(), id);
+    assert!(!straight(plan.last()));
+    assert!(straight(plan.object(0x40)));
 }

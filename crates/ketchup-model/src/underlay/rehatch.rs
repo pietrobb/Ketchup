@@ -11,10 +11,10 @@ use super::edits::{
     UnderlayEdits, UnderlayObjectError, drawable_layer, top_level, with_edits, with_edits_on,
 };
 use super::hatch_pattern::{HatchPattern, MAX_DRAWN_DASHES, PatternError, pattern_pieces, turned};
-use super::objects::{Affine, ObjectDetail, UnderlayObject, apply};
+use super::objects::{Affine, ObjectDetail, UnderlayObject, apply, ring_contains};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError, index};
 use crate::document::{CommandBatch, Snapshot};
-use crate::tolerance::{NEGLIGIBLE, same_coordinate_mm};
+use crate::tolerance::{DEFAULT_LINEAR_TOLERANCE_MM, NEGLIGIBLE, same_coordinate_mm};
 use ketchup_geometry::linalg::{cross2, dot2, sub2};
 
 /// The pattern name a drawing gives a solid fill.
@@ -312,7 +312,9 @@ fn followed((before, after): &MovedOutline, point: [f64; 2]) -> Option<[f64; 2]>
 /// `outlines` as it was, in any order, with those corners where they are after (Peťo
 /// 2026-12-11, bod 11: a hatch follows the polyline around it). Its other points on a side
 /// go along that side; those off the polylines, where another shape cuts into the area, stay
-/// (capability review run 1533: a footing crossing the side). A hatch whose pattern Kečup
+/// (capability review run 1533: a footing crossing the side). Outlines all moved whole by
+/// `whole` take what they hold of the area along, such a notch too, and leave a hatch it
+/// would tear as it is ([`moved_whole`]). A hatch whose pattern Kečup
 /// cannot draw anew ([`is_kept_as_read`]) stays as it is, and so do those of `but`. The
 /// outlines are changed together, so one that comes to lie where another was leaves the
 /// hatch of that one to it.
@@ -322,6 +324,7 @@ pub(super) fn follow_boundaries(
     outlines: &[MovedOutline],
     but: &BTreeSet<u32>,
     known: &[HatchPattern],
+    whole: Option<&Affine>,
 ) {
     if outlines.is_empty() {
         return;
@@ -334,6 +337,15 @@ pub(super) fn follow_boundaries(
             continue;
         };
         if is_kept_as_read(object, &hatch) {
+            continue;
+        }
+        if let Some(map) = whole {
+            if let Some(rings_mm) = moved_whole(&hatch.rings_mm, outlines, map) {
+                hatch.rings_mm = rings_mm;
+                if hatch.is_valid() {
+                    edits.rehatched_objects.insert(id, hatch);
+                }
+            }
             continue;
         }
         let mut follows = false;
@@ -354,6 +366,63 @@ pub(super) fn follow_boundaries(
             edits.rehatched_objects.insert(id, hatch);
         }
     }
+}
+
+/// `rings` of a hatch as the closed polylines `outlines` they run through are moved whole by
+/// `map`; `None` when none of them is, or when the hatch would be torn: a point that stays
+/// and one that goes would no longer lie along the side between them. A ring through all the
+/// corners of an outline goes with it, and so does what cuts into it there or bounds a hole
+/// in it, unless the hole lies in it still.
+fn moved_whole(
+    rings: &[Vec<[f64; 2]>],
+    outlines: &[MovedOutline],
+    map: &Affine,
+) -> Option<Vec<Vec<[f64; 2]>>> {
+    let within = |outline: &MovedOutline, point: [f64; 2]| {
+        followed(outline, point).is_some() || ring_contains(&outline.0, point)
+    };
+    let through = |ring: &[[f64; 2]], outline: &MovedOutline| {
+        (outline.0.iter()).all(|at| ring.iter().any(|point| same(*at, *point)))
+    };
+    let around = (outlines.iter())
+        .filter(|outline| rings.iter().any(|ring| through(ring, outline)))
+        .collect::<Vec<_>>();
+    if around.is_empty() {
+        return None;
+    }
+    let mut moved = Vec::with_capacity(rings.len());
+    for ring in rings {
+        let own = (outlines.iter()).any(|outline| through(ring, outline));
+        let goes = (ring.iter())
+            .map(|point| {
+                if own {
+                    (outlines.iter()).any(|outline| followed(outline, *point).is_some())
+                        || (around.iter()).any(|outline| within(outline, *point))
+                } else {
+                    // A hole of an area that goes stays while it is one.
+                    (around.iter()).any(|outline| {
+                        ring.iter().all(|point| within(outline, *point))
+                            && !ring.iter().all(|point| ring_contains(&outline.1, *point))
+                    })
+                }
+            })
+            .collect::<Vec<_>>();
+        let after = (ring.iter().zip(&goes))
+            .map(|(point, goes)| if *goes { apply(map, *point) } else { *point })
+            .collect::<Vec<_>>();
+        let torn = (0..ring.len()).any(|at| {
+            let next = (at + 1) % ring.len();
+            let side = |ring: &[[f64; 2]]| sub2(ring[next], ring[at]);
+            let (was, now) = (side(ring), side(&after));
+            let off = cross2(was, now).abs() > DEFAULT_LINEAR_TOLERANCE_MM * dot2(was, was).sqrt();
+            goes[at] != goes[next] && (off || dot2(was, now) < 0.0)
+        });
+        if torn {
+            return None;
+        }
+        moved.push(after);
+    }
+    Some(moved)
 }
 
 /// Whether every hatch change of `edits` is one a drawing can hold.

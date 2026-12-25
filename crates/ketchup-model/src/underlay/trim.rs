@@ -4,7 +4,7 @@ use super::drawn::{AddedObject, DrawnShape, stretch, then};
 use super::edits::{
     IDENTITY, UnderlayEdits, UnderlayObjectError as Error, current_read, top_level, with_edits,
 };
-use super::line_edit::uncutting;
+use super::line_edit::{joined, uncutting};
 use super::object_query::ObjectIndex;
 use super::{Underlay, UnderlayId, UnderlayLines};
 use crate::document::{CommandBatch, Snapshot};
@@ -185,23 +185,13 @@ impl Curve {
             return None;
         }
         let runs = index.own_polylines(id);
-        // Dashed LWPOLYLINEs restart the pattern at each vertex. Restore the shared
-        // vertex only once so the source bulge offsets still index the whole path.
-        let mut joined = Vec::new();
-        let points = match runs.as_slice() {
-            [points] => *points,
-            [first, rest @ ..] if o.kind.name() == "LWPOLYLINE" => {
-                joined.extend_from_slice(first);
-                for run in rest {
-                    if joined.last()? != run.first()? {
-                        return None;
-                    }
-                    joined.extend_from_slice(&run[1..]);
-                }
-                joined.as_slice()
-            }
-            _ => return None,
-        };
+        if runs.len() > 1 && o.kind.name() != "LWPOLYLINE" {
+            return None;
+        }
+        // The shared vertices of a dashed one are restored only once, so the source bulge
+        // offsets still index the whole path.
+        let joined = joined(&runs)?;
+        let points = &*joined;
         match o.kind.name() {
             "ARC" | "CIRCLE" => {
                 let closed = o.kind.name() == "CIRCLE";
@@ -573,7 +563,7 @@ pub fn plan_trim(
                 super::weights::carry_to_copies(
                     &u.edits,
                     lines,
-                    &BTreeSet::from([object]),
+                    &[(object, 1)],
                     &IDENTITY,
                     &mut edits,
                     u32::try_from(objects.objects.len()).unwrap_or(u32::MAX),
