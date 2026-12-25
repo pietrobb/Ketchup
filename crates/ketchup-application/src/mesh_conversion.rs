@@ -1,4 +1,4 @@
-use ketchup_geometry::linalg::{cross, dot};
+use ketchup_geometry::linalg::{cross, dot, point_triangle_distance};
 use std::{
     fmt,
     path::PathBuf,
@@ -1052,7 +1052,7 @@ impl TriangleNearestQuery<'_> {
                     self.budget.consume(1)?;
                     let [a, b, c] =
                         self.faces[*face_index].map(|index| self.vertices[index as usize]);
-                    let distance = point_triangle_distance(point, a, b, c);
+                    let distance = point_triangle_distance(point, [a, b, c]);
                     if distance.total_cmp(&nearest).is_lt() {
                         nearest = distance;
                     }
@@ -1120,52 +1120,6 @@ fn directed_mesh_sample_distance(
     Ok(maximum)
 }
 
-fn point_triangle_distance(point: [f64; 3], a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
-    let ab = subtract_3d(b, a);
-    let ac = subtract_3d(c, a);
-    let ap = subtract_3d(point, a);
-    let d1 = dot(ab, ap);
-    let d2 = dot(ac, ap);
-    if d1 <= 0.0 && d2 <= 0.0 {
-        return length_3d(ap);
-    }
-    let bp = subtract_3d(point, b);
-    let d3 = dot(ab, bp);
-    let d4 = dot(ac, bp);
-    if d3 >= 0.0 && d4 <= d3 {
-        return length_3d(bp);
-    }
-    let vc = d1 * d4 - d3 * d2;
-    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
-        let v = d1 / (d1 - d3);
-        return length_3d(subtract_3d(point, add_3d(a, scale_3d(ab, v))));
-    }
-    let cp = subtract_3d(point, c);
-    let d5 = dot(ab, cp);
-    let d6 = dot(ac, cp);
-    if d6 >= 0.0 && d5 <= d6 {
-        return length_3d(cp);
-    }
-    let vb = d5 * d2 - d1 * d6;
-    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
-        let w = d2 / (d2 - d6);
-        return length_3d(subtract_3d(point, add_3d(a, scale_3d(ac, w))));
-    }
-    let va = d3 * d6 - d5 * d4;
-    if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 {
-        let edge = subtract_3d(c, b);
-        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-        return length_3d(subtract_3d(point, add_3d(b, scale_3d(edge, w))));
-    }
-    let denominator = 1.0 / (va + vb + vc);
-    let v = vb * denominator;
-    let w = vc * denominator;
-    length_3d(subtract_3d(
-        point,
-        add_3d(a, add_3d(scale_3d(ab, v), scale_3d(ac, w))),
-    ))
-}
-
 fn exact_graph_error(error: ExactBRepGraphError) -> MeshConversionError {
     MeshConversionError::ExactGraph(error.to_string())
 }
@@ -1176,10 +1130,6 @@ fn midpoint(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
 
 fn add_3d(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
     [left[0] + right[0], left[1] + right[1], left[2] + right[2]]
-}
-
-fn subtract_3d(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
-    [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
 }
 
 fn scale_3d(value: [f64; 3], scale: f64) -> [f64; 3] {
