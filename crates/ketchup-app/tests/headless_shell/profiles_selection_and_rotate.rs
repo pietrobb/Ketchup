@@ -1836,13 +1836,19 @@ fn clicking_the_viewport_selects_the_occurrence() {
 #[test]
 fn viewport_snap_hysteresis_acquires_retains_and_releases_an_endpoint() {
     let mut shell = Shell::new();
+    // The snap points are gathered anew in the background when an exact body
+    // arrives, so none may arrive between two movements.
+    hold_exact_bodies_back(&mut shell);
     let endpoint = shell
         .app()
         .viewport_position(Vec3::new(0.0, 0.0, 20.0))
         .unwrap();
 
-    shell.move_pointer(endpoint + eframe::egui::Vec2::new(7.0, 0.0));
-    assert_eq!(shell.app().hovered_snap_kind(), Some(SnapKind::Endpoint));
+    let acquired = shell.wait_until(|shell| {
+        shell.move_pointer(endpoint + eframe::egui::Vec2::new(7.0, 0.0));
+        shell.app().hovered_snap_kind() == Some(SnapKind::Endpoint)
+    });
+    assert!(acquired, "the corner is found within the acquire radius");
     shell.move_pointer(endpoint + eframe::egui::Vec2::new(10.0, 0.0));
     assert_eq!(
         shell.app().hovered_snap_kind(),
