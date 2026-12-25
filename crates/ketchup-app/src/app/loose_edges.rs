@@ -7,7 +7,7 @@ use crate::drawing_plane::arc_geometry;
 use crate::drawn_shape::without_scale;
 use crate::line_geometry::{planar_points, plane_through};
 use crate::*;
-use ketchup_model::edge_chain::EdgeNet;
+use ketchup_model::edge_chain::{ChainStep, EdgeNet};
 use ketchup_model::profile_offset::{OutlineFault, closed_outline_fault};
 use ketchup_model::tolerance::PICK_MATCH_MM;
 
@@ -75,6 +75,7 @@ impl EdgeCurve {
         self.ends.into_iter().chain(self.middle)
     }
 
+    #[cfg(test)]
     fn reversed(self) -> Self {
         let [start, end] = self.ends;
         Self {
@@ -94,6 +95,16 @@ impl EdgeCurve {
                 (Some(own), Some(others)) => same(own, others),
                 _ => false,
             }
+    }
+
+    /// Whether it leads from one of `points` to the next, or back.
+    pub(crate) fn joins_next(&self, points: &[Vec3]) -> bool {
+        let same = |a: Vec3, b: Vec3| a.distance(b) <= limits::MIN_LENGTH_MM;
+        let [start, end] = self.ends;
+        points.windows(2).any(|pair| {
+            (same(pair[0], start) && same(pair[1], end))
+                || (same(pair[0], end) && same(pair[1], start))
+        })
     }
 
     /// How far it leaves the line through `from` in the direction `way`.
@@ -179,12 +190,18 @@ pub(crate) fn outline_of(
     Some((world, segments))
 }
 
-/// Finds the outline `new` closes with `edges`: over the fewest of them, in the plane it was
-/// drawn in before any other. Ends no farther apart than the shortest edge are one corner.
+/// How many ways round are tried before one that crosses itself is refused.
+const WAYS_TRIED: usize = 32;
+
+/// Finds the outline `new` closes with `edges`: over `own`, those of the chain it goes on
+/// from, by their place in the list, before any other; over the fewest of them, in the plane
+/// it was drawn in before any other. A way that makes no face gives way to a longer one. Ends
+/// no farther apart than the shortest edge are one corner.
 pub(crate) fn close_with(
     edges: &[EdgeCurve],
     new: &EdgeCurve,
     drawn_in: Option<ShapePlane>,
+    own: &[usize],
 ) -> Closing {
     let curves = [&[*new][..], edges].concat();
     let ends = curves.iter().map(|curve| curve.ends).collect::<Vec<_>>();
@@ -196,73 +213,170 @@ pub(crate) fn close_with(
     if start == end {
         return Closing::Open;
     }
-    let way_in = |plane: WorkplaneFrame| {
-        let lies_in = |edge: usize| {
-            (curves[edge].points()).all(|point| {
-                let off = point - Vec3::from(plane.origin_mm);
-                dot(off, Vec3::from(plane.normal)).abs() <= PICK_MATCH_MM
+    let mut refusal = None;
+    let own = own.iter().map(|edge| edge + 1).collect::<BTreeSet<_>>();
+    let search = Search::new(&net, &curves, drawn_in);
+    for chain in [true, false] {
+        match search.outline(|edge| edge != 0 && (!chain || own.contains(&edge))) {
+            Ok(outline) => return Closing::Outline(outline),
+            Err(why) => refusal = refusal.or(why),
+        }
+    }
+    if let Some(refusal) = refusal {
+        return Closing::NoFace(refusal);
+    }
+    let mut points = (any.iter()).flat_map(|step| curves[step.edge].points());
+    let line = new.ends[1] - new.ends[0];
+    let on_line = |point: Vec3| {
+        length(cross(line, point - new.ends[0])) <= limits::MIN_LENGTH_MM * length(line)
+    };
+    Closing::NoFace(if new.middle.is_none() && points.all(on_line) {
+        ShapeRefusal::NoArea
+    } else {
+        ShapeRefusal::NotFlat
+    })
+}
+
+/// The search for the outline that the first of `curves` closes.
+struct Search<'a> {
+    net: &'a EdgeNet,
+    curves: &'a [EdgeCurve],
+    drawn_in: Option<ShapePlane>,
+    /// The planes it can lie in and which of the curves lie in each, the plane it is drawn
+    /// in first.
+    planes: Vec<(WorkplaneFrame, Vec<bool>)>,
+}
+
+/// A way in one of the planes, from the end of the new edge to its start.
+struct WayRound {
+    plane: usize,
+    steps: Vec<ChainStep>,
+    /// The edges it was not to use.
+    without: BTreeSet<usize>,
+}
+
+impl<'a> Search<'a> {
+    fn new(net: &'a EdgeNet, curves: &'a [EdgeCurve], drawn_in: Option<ShapePlane>) -> Self {
+        let through_new = drawn_in.map(|plane| WorkplaneFrame {
+            origin_mm: curves[0].ends[0].to_array(),
+            ..plane.frame
+        });
+        let planes = (through_new.into_iter().chain(planes_with(net, curves)))
+            .map(|plane| {
+                let lies_in = |point| height_over(&plane, point).abs() <= PICK_MATCH_MM;
+                let lying = (curves.iter())
+                    .map(|curve| curve.points().all(lies_in))
+                    .collect::<Vec<_>>();
+                (plane, lying)
             })
-        };
-        (lies_in(0))
-            .then(|| net.shortest_way(end, start, |edge| edge != 0 && lies_in(edge)))
-            .flatten()
-    };
-    let through_new = drawn_in.map(|plane| WorkplaneFrame {
-        origin_mm: new.ends[0].to_array(),
-        ..plane.frame
-    });
-    let way = through_new.and_then(way_in).or_else(|| {
-        (planes_with(&net, &curves).into_iter())
-            .filter_map(way_in)
-            .min_by_key(Vec::len)
-    });
-    let Some(way) = way else {
-        let mut points = (any.iter()).flat_map(|step| curves[step.edge].points());
-        let line = new.ends[1] - new.ends[0];
-        let on_line = |point: Vec3| {
-            length(cross(line, point - new.ends[0])) <= limits::MIN_LENGTH_MM * length(line)
-        };
-        return Closing::NoFace(if new.middle.is_none() && points.all(on_line) {
-            ShapeRefusal::NoArea
-        } else {
-            ShapeRefusal::NotFlat
-        });
-    };
-    if way.len() >= limits::PLANAR_PROFILE_SEGMENTS {
-        return Closing::Open;
+            .filter(|(_, lying)| lying[0])
+            .collect();
+        Self {
+            net,
+            curves,
+            drawn_in,
+            planes,
+        }
     }
-    // Every corner is one point, the same for both edges that meet there. The outline begins
-    // where the new edge ends, which for a chain is its first point.
-    let mut run = Vec::with_capacity(way.len() + 1);
-    let mut corner = end;
-    for step in &way {
-        let curve = curves[step.edge];
-        let curve = if step.reversed {
-            curve.reversed()
-        } else {
-            curve
-        };
-        let [first, second] = net.ends_of(step.edge);
-        let next = if step.reversed { first } else { second };
+
+    fn way(
+        &self,
+        plane: usize,
+        without: BTreeSet<usize>,
+        usable: &impl Fn(usize) -> bool,
+    ) -> Option<WayRound> {
+        let [start, end] = self.net.ends_of(0);
+        let lying = &self.planes[plane].1;
+        let steps = self.net.shortest_way(end, start, |edge| {
+            usable(edge) && lying[edge] && !without.contains(&edge)
+        })?;
+        Some(WayRound {
+            plane,
+            steps,
+            without,
+        })
+    }
+
+    /// The outline over the edges `usable` accepts; else why the first way round makes none,
+    /// `None` when there is none in one plane.
+    fn outline(
+        &self,
+        usable: impl Fn(usize) -> bool,
+    ) -> Result<ClosedOutline, Option<ShapeRefusal>> {
+        let mut ways = (0..self.planes.len())
+            .filter_map(|plane| self.way(plane, BTreeSet::new(), &usable))
+            .collect::<Vec<_>>();
+        let mut refusal = None;
+        for _ in 0..WAYS_TRIED {
+            let drawn_in = |way: &WayRound| self.drawn_in.is_some() && way.plane == 0;
+            let next = (ways.iter().enumerate())
+                .min_by_key(|(_, way)| (!drawn_in(way), way.steps.len()))
+                .map(|(index, _)| index);
+            let Some(next) = next else {
+                break;
+            };
+            let way = ways.swap_remove(next);
+            match self.outline_over(&way) {
+                Ok(outline) => return Ok(outline),
+                Err(why) => refusal = refusal.or(Some(why)),
+            }
+            for step in &way.steps {
+                let mut without = way.without.clone();
+                without.insert(step.edge);
+                let other = self.way(way.plane, without, &usable);
+                ways.extend(other.filter(|other| {
+                    (ways.iter())
+                        .all(|known| known.plane != other.plane || known.steps != other.steps)
+                }));
+            }
+        }
+        Err(refusal)
+    }
+
+    fn outline_over(&self, way: &WayRound) -> Result<ClosedOutline, ShapeRefusal> {
+        if way.steps.len() >= limits::PLANAR_PROFILE_SEGMENTS {
+            return Err(ShapeRefusal::TooManyEdges);
+        }
+        let plane = &self.planes[way.plane].0;
+        let flat = |point: Vec3| point - Vec3::from(plane.normal) * height_over(plane, point);
+        // Every corner is one point, the same for both edges that meet there. The outline
+        // begins where the new edge ends, which for a chain is its first point.
+        let mut run = Vec::with_capacity(way.steps.len() + 1);
+        let mut corner = self.net.ends_of(0)[1];
+        for step in &way.steps {
+            let curve = self.curves[step.edge];
+            let [first, second] = self.net.ends_of(step.edge);
+            let next = if step.reversed { first } else { second };
+            run.push(EdgeCurve {
+                ends: [corner, next].map(|joint| flat(self.net.point(joint))),
+                middle: curve.middle.map(flat),
+            });
+            corner = next;
+        }
+        let new = &self.curves[0];
         run.push(EdgeCurve {
-            ends: [net.point(corner), net.point(next)],
-            ..curve
+            ends: new.ends.map(flat),
+            middle: new.middle.map(flat),
         });
-        corner = next;
+        let (world, segments) = outline_of(&run, self.drawn_in).ok_or(ShapeRefusal::NotFlat)?;
+        match closed_outline_fault(&segments) {
+            Some(OutlineFault::Crosses) => Err(ShapeRefusal::Crosses),
+            Some(OutlineFault::NoArea) => Err(ShapeRefusal::NoArea),
+            None => Ok(ClosedOutline {
+                world,
+                segments,
+                used: way.steps.iter().map(|step| step.edge - 1).collect(),
+            }),
+        }
     }
-    run.push(*new);
-    let Some((world, segments)) = outline_of(&run, drawn_in) else {
-        return Closing::NoFace(ShapeRefusal::NotFlat);
-    };
-    match closed_outline_fault(&segments) {
-        Some(OutlineFault::Crosses) => Closing::NoFace(ShapeRefusal::Crosses),
-        Some(OutlineFault::NoArea) => Closing::NoFace(ShapeRefusal::NoArea),
-        None => Closing::Outline(ClosedOutline {
-            world,
-            segments,
-            used: way.iter().map(|step| step.edge - 1).collect(),
-        }),
-    }
+}
+
+/// How far `point` lies over `plane`.
+fn height_over(plane: &WorkplaneFrame, point: Vec3) -> f64 {
+    dot(
+        point - Vec3::from(plane.origin_mm),
+        Vec3::from(plane.normal),
+    )
 }
 
 /// The planes an outline over the first of `curves` can lie in. An arc has one. An outline

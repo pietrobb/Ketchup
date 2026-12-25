@@ -2009,6 +2009,7 @@ digest-line-closed = Uzavretý obrys s { $count ->
     } — pripravený na Tlačiť/ťahať · 1 krok späť
 digest-edge-loop-crosses = { $edge } — plocha nevznikla: hrany, ktoré uzatvára, sa medzi koncami križujú alebo dotýkajú. Nakreslite ich tak, aby sa stretávali iba v koncoch
 digest-edge-loop-not-flat = { $edge } — plocha nevznikla: hrany, ktoré uzatvára, neležia v jednej rovine. Plocha vznikne, keď ich nakreslíte v jednej rovine
+digest-edge-loop-too-many = { $edge } — plocha nevznikla: uzatvára sa tu viac ako { $count } hrán. Nakreslite obrys s menším počtom
 digest-exact-circle = Presný kruh R { $radius } mm — potom použite Tlačiť/ťahať · 1 krok späť
 digest-exact-arc = Presný oblúk so vzopätím { $bulge } mm — plochu z neho spraví čiara medzi jeho koncami · 1 krok späť
 digest-exact-polygon = Presný { $sides }-uholník R { $radius } mm — potom použite Tlačiť/ťahať · 1 krok späť
@@ -2025,6 +2026,7 @@ digest-shape-no-area = Nič sa nenakreslilo: všetky body ležia na jednej priam
 digest-shape-crosses = Obrys sa nedá uzavrieť: križoval by sám seba. Stlačte Esc a nakreslite ho znova bez kríženia
 digest-shape-not-flat = Obrys sa nedá uzavrieť: jeho body neležia v jednej rovine. Stlačte Esc a nakreslite ho znova so všetkými bodmi v jednej rovine
 digest-shape-too-few-points = Uzavretý tvar potrebuje aspoň toľkoto bodov: { $count }. Pred uzavretím kliknite ďalšie body
+digest-shape-too-many-edges = Obrys sa nedá uzavrieť: má viac ako { $count } hrán. Stlačte Esc a nakreslite ho s menším počtom
 digest-rectangle-invalid-size = Napíšte šírku a hĺbku ako dve dĺžky väčšie ako nula, napríklad 80;60 alebo 8 cm x 6 cm
 digest-exact-ellipse = Presná elipsa s poloosami { $radius_x } × { $radius_y } mm — potom použite Tlačiť/ťahať · 1 krok späť
 digest-exact-spline = Presný uzavretý spline cez { $count ->

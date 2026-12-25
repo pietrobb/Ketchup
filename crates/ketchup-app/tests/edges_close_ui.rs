@@ -7,7 +7,7 @@ use crate::solids_by_hand::{
     program_owns_the_document, solids, typed, v,
 };
 use crate::typed_values_ui::lines;
-use eframe::egui::Key;
+use eframe::egui::{self, Key, accesskit::Role};
 use ketchup_app::AppCommand;
 use ketchup_app::dialogs::ScriptedFileDialogs;
 use ketchup_model::document::{
@@ -355,6 +355,86 @@ fn pushed(shell: &mut Shell, depth: &str) -> f64 {
         panic!("{}", shell.app().action_digest())
     };
     volume
+}
+
+/// An older arc between the ends of a chain, bowing across it, is a shorter way round than
+/// the chain itself.
+#[test]
+fn a_chain_clicked_shut_closes_over_its_own_lines() {
+    let mut shell = above_the_box();
+    draw(
+        &mut shell,
+        Key::A,
+        &[[20.0, 30.0], [80.0, 30.0], [50.0, 5.0]],
+    );
+    let corners = [[80.0, 30.0], [80.0, 10.0], [20.0, 10.0], [20.0, 30.0]];
+    draw(&mut shell, Key::L, &corners);
+    assert_no_face(&shell, 3, "the arc crosses the third line");
+    click(&mut shell, v(80.0, 30.0, 20.0));
+    assert_face(&shell, 1200.0, 0, "the rectangle");
+    assert_eq!(shell.app().open_profile_edges().len(), 1, "the arc stays");
+}
+
+/// The switch of the snap points is about points; an edge is there to be picked.
+#[test]
+fn a_loose_line_and_a_loose_arc_are_picked_with_the_snap_points_off() {
+    let mut shell = above_the_box();
+    chain(&mut shell, &[[20.0, 10.0], [70.0, 50.0]]);
+    draw(
+        &mut shell,
+        Key::A,
+        &[[30.0, 50.0], [60.0, 50.0], [45.0, 40.0]],
+    );
+    let [title, snaps] =
+        ["face-workflow-title", "face-workflow-snaps"].map(|key| shell.catalog().text(key));
+    shell.click_role_and_label(Role::Button, &title);
+    shell.click_role_and_label(Role::CheckBox, &snaps);
+    assert!(!shell.app().face_workflow_snaps_enabled());
+    shell.press_key(Key::Space);
+    let picked = |shell: &Shell| {
+        let selected = shell.app().selected_reference();
+        selected.map(|selected| selected.instance_path.root_occurrence().0)
+    };
+    for (point, part) in [
+        ([30.0, 18.0], 2),
+        ([45.0, 40.0], 3),
+        // Between the ends of the arc lies the box.
+        ([45.0, 50.0], 1),
+        ([60.0, 42.0], 2),
+        ([80.0, 20.0], 1),
+    ] {
+        click(&mut shell, v(point[0], point[1], 20.0));
+        assert_eq!(picked(&shell), Some(part), "{point:?}");
+    }
+}
+
+/// An arc taken along by Move is seen where it would stand.
+#[test]
+fn a_moved_arc_is_seen_at_the_pointer() {
+    let mut shell = above_the_box();
+    draw(
+        &mut shell,
+        Key::A,
+        &[[20.0, 20.0], [40.0, 20.0], [30.0, 30.0]],
+    );
+    shell.press_key(Key::M);
+    click(&mut shell, v(20.0, 20.0, 20.0));
+    point_at(&mut shell, v(60.0, 40.0, 20.0));
+    let painted = |shell: &Shell, point: [f64; 2]| {
+        let at = shell.app().viewport_position(v(point[0], point[1], 20.0));
+        let near = |points: &[egui::Pos2]| points.iter().any(|p| p.distance(at.unwrap()) < 3.0);
+        (shell.output_shapes().iter()).any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::LineSegment { points, .. } if near(points))
+        })
+    };
+    assert!(painted(&shell, [70.0, 50.0]), "where it would stand");
+    assert!(!painted(&shell, [30.0, 30.0]), "where it stood");
+    click(&mut shell, v(60.0, 40.0, 20.0));
+    let edges = shell.app().open_profile_edges();
+    let [(_, points)] = &edges[..] else {
+        panic!("one arc")
+    };
+    assert!(points[points.len() / 2].distance(v(70.0, 50.0, 20.0)) < 1e-2);
 }
 
 const BOX: f64 = 100.0 * 60.0 * 20.0;

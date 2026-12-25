@@ -132,15 +132,18 @@ impl KetchupApp {
 
     /// Whether `snap` is a point of a drawing with a part in front of it.
     fn hidden_behind_a_part(&self, snap: &SnapResult, pointer: Pos2, rect: Rect) -> bool {
-        let (_, _, forward) = self.camera_basis();
         underlay_of(&snap.reference).is_some()
-            && self
-                .surface_hit_at_screen(pointer, rect)
-                .is_some_and(|hit| {
-                    dot(snap.position_mm - hit.point, forward) > DEFAULT_LINEAR_TOLERANCE_MM
-                        && dot(snap.position_mm - hit.point, hit.normal)
-                            < -DEFAULT_LINEAR_TOLERANCE_MM
-                })
+            && self.behind_a_part(snap.position_mm, pointer, rect)
+    }
+
+    /// Whether the face of a part under `pointer` is in front of `point`.
+    pub(crate) fn behind_a_part(&self, point: Vec3, pointer: Pos2, rect: Rect) -> bool {
+        let (_, _, forward) = self.camera_basis();
+        self.surface_hit_at_screen(pointer, rect)
+            .is_some_and(|hit| {
+                dot(point - hit.point, forward) > DEFAULT_LINEAR_TOLERANCE_MM
+                    && dot(point - hit.point, hit.normal) < -DEFAULT_LINEAR_TOLERANCE_MM
+            })
     }
 
     /// The face under the pointer, for the Hole tool.

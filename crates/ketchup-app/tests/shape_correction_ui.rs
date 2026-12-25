@@ -5,8 +5,8 @@ use crate::group_shapes_ui::{drawn_outlines, grouped, moved, open_groups, placed
 use crate::harness::{Shell, ctrl, translate_occurrence};
 use crate::rectangle_context_ui::{self, assert_corner, local_corners, transform};
 use crate::solids_by_hand::{
-    Bounds, assert_close, at, boxed_with, click, idle, point_at, program_document,
-    program_owns_the_document, solids, typed, v,
+    Bounds, assert_close, at, boxed_with, click, empty, idle, point_at, program_document,
+    program_owns_the_document, solids, typed, upright, v,
 };
 use crate::typed_values_ui::lines;
 use eframe::egui::Key;
@@ -604,5 +604,33 @@ fn a_dropped_length_ends_the_chain_and_leaves_the_line() {
         assert_lines(&shell, &[[10.0, 10.0, 40.0, 10.0]], "dropped");
         shell.key(Key::Z, ctrl());
         assert_lines(&shell, &[], "undone");
+    }
+}
+
+/// The plane pinned after the first point is the one the shape is drawn in; the one pinned
+/// when it is corrected is for the next shape.
+#[test]
+fn a_shape_is_corrected_in_the_plane_it_was_drawn_in() {
+    let circles = |shell: &Shell| drawn_outlines(shell).len();
+    for (key, across) in [(Key::ArrowRight, 0), (Key::ArrowLeft, 1)] {
+        let mut shell = empty();
+        shell.press_key(Key::C);
+        click(&mut shell, v(0.0, 0.0, 0.0));
+        shell.press_key(key);
+        click(&mut shell, upright(key, 20.0, 0.0));
+        assert_eq!(circles(&shell), 1, "{}", shell.app().action_digest());
+        let undo = shell.app().undo_step_count();
+        for (other, size) in [(Key::ArrowDown, "50"), (Key::ArrowUp, "30")] {
+            shell.press_key(other);
+            typed(&mut shell, size);
+            let (bounds, _) = outline(&shell);
+            assert!(
+                bounds[1][across].abs() < 1e-6,
+                "{key:?} {other:?}: {bounds:?}"
+            );
+            let radius: f64 = size.parse().unwrap();
+            assert!((bounds[1][2] - radius).abs() < 0.1, "{key:?}: {bounds:?}");
+            assert_eq!(shell.app().undo_step_count(), undo, "{key:?}");
+        }
     }
 }

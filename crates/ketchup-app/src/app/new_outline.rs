@@ -15,6 +15,8 @@ pub(crate) enum ShapeRefusal {
     TooFewPoints {
         needed: usize,
     },
+    /// More than [`limits::PLANAR_PROFILE_SEGMENTS`].
+    TooManyEdges,
 }
 
 impl ShapeRefusal {
@@ -30,6 +32,9 @@ impl ShapeRefusal {
                     &BTreeMap::from([("count", needed.to_string())]),
                 );
             }
+            Self::TooManyEdges => {
+                return catalog.format("digest-shape-too-many-edges", &most_edges());
+            }
         };
         catalog.text(key)
     }
@@ -40,10 +45,18 @@ impl ShapeRefusal {
         let key = match self {
             Self::Crosses => "digest-edge-loop-crosses",
             Self::NotFlat => "digest-edge-loop-not-flat",
+            Self::TooManyEdges => "digest-edge-loop-too-many",
             Self::NoArea | Self::TooSmall | Self::TooFewPoints { .. } => return edge,
         };
-        catalog.format(key, &BTreeMap::from([("edge", edge)]))
+        let mut words = most_edges();
+        words.insert("edge", edge);
+        catalog.format(key, &words)
     }
+}
+
+/// What a text about too many edges names.
+fn most_edges() -> BTreeMap<&'static str, String> {
+    BTreeMap::from([("count", limits::PLANAR_PROFILE_SEGMENTS.to_string())])
 }
 
 /// Whether no point of the outline lies beside the line from its first point to the one

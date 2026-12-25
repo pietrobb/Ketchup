@@ -56,7 +56,11 @@ impl KetchupApp {
             .partition(|edge| edge.curve.runs_as(&curve));
         let curves = others.iter().map(|edge| edge.curve).collect::<Vec<_>>();
         let sketch = &self.gesture.sketch;
-        let closing = close_with(&curves, &curve, drawn_in.or(sketch.plane));
+        let own = (curves.iter().enumerate())
+            .filter(|(_, edge)| edge.joins_next(&sketch.chain_points))
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let closing = close_with(&curves, &curve, drawn_in.or(sketch.plane), &own);
         let closes_chain = (sketch.chain_origin)
             .is_some_and(|origin| origin.distance(curve.ends[1]) <= limits::MIN_LENGTH_MM);
         let mut used = same

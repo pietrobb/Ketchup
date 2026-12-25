@@ -2035,6 +2035,7 @@ digest-line-closed = Closed outline with { $count ->
     } — ready for Push/Pull · 1 undo step
 digest-edge-loop-crosses = { $edge } — no face: the edges it closes cross or touch between their ends. Draw them so that they meet only at their ends
 digest-edge-loop-not-flat = { $edge } — no face: the edges it closes do not lie in one plane. Draw them in one plane to get a face
+digest-edge-loop-too-many = { $edge } — no face: more than { $count } edges close here. Draw the outline with fewer
 digest-exact-circle = Exact circle R { $radius } mm — Push/Pull it next · 1 undo step
 digest-exact-arc = Exact arc with { $bulge } mm bulge — a line between its ends makes a face · 1 undo step
 digest-exact-polygon = Exact { $sides }-sided polygon R { $radius } mm — Push/Pull it next · 1 undo step
@@ -2047,6 +2048,7 @@ digest-shape-no-area = Nothing drawn: all points lie on one line, so the shape h
 digest-shape-crosses = The outline cannot be closed: it would cross itself. Press Esc and draw it again without a crossing
 digest-shape-not-flat = The outline cannot be closed: its points do not lie in one plane. Press Esc and draw it again with all points in one plane
 digest-shape-too-few-points = A closed shape needs at least { $count } points. Click more points before you close it
+digest-shape-too-many-edges = The outline cannot be closed: it has more than { $count } edges. Press Esc and draw it with fewer
 digest-rectangle-invalid-size = Type the width and depth as two lengths greater than zero, such as 80;60 or 8 cm x 6 cm
 digest-exact-ellipse = Exact ellipse { $radius_x } × { $radius_y } mm half-axes — Push/Pull it next · 1 undo step
 digest-exact-spline = Exact closed spline through { $count ->

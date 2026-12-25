@@ -133,69 +133,169 @@ impl OverlayEdgeJob {
     }
 }
 
+/// An edge drawn on its own: a line, arc or curve of an open profile.
+pub(crate) struct OpenEdge {
+    pub(crate) selection: SelectionId,
+    transform: Transform,
+    /// The points it runs through, in its part.
+    points_mm: Vec<Vec3>,
+}
+
+impl OpenEdge {
+    fn placed(&self, transform: Transform) -> impl ExactSizeIterator<Item = Vec3> {
+        (self.points_mm.iter()).map(move |point| transform_model_point(transform, *point))
+    }
+}
+
+/// The edges of the visible open profiles of `snapshot`.
+pub(crate) fn open_edges(snapshot: &Snapshot) -> Vec<OpenEdge> {
+    let mut edges = Vec::new();
+    for occurrence in snapshot.scene_query() {
+        let definition =
+            (snapshot.definition(occurrence.definition_id)).filter(|_| occurrence.visible);
+        let features = definition.map_or(&[][..], |definition| definition.feature_ids());
+        for feature in features.iter().filter_map(|id| snapshot.feature(*id)) {
+            let FeatureKind::Profile {
+                segments,
+                closed: false,
+            } = feature.kind()
+            else {
+                continue;
+            };
+            edges.extend((0..).zip(segments).filter_map(|(index, segment)| {
+                let points = profile_segment_polyline(segment, PROFILE_CURVE_STEPS)?;
+                Some(OpenEdge {
+                    selection: SelectionId {
+                        definition_id: occurrence.definition_id,
+                        instance_path: occurrence.instance_path.clone(),
+                        element: ElementId::Edge(index),
+                    },
+                    transform: occurrence.transform,
+                    points_mm: (points.into_iter())
+                        .map(|[x, y]| Vec3::new(x, y, 0.0))
+                        .collect(),
+                })
+            }));
+        }
+    }
+    edges
+}
+
+/// The shortest piece of a curve that is painted on its own, in points of the screen.
+const CURVE_PIECE_PIXELS: f32 = 4.0;
+
+/// `points` with where each is on the screen: none when all lie beside `rect` on one side,
+/// else without those of a curve too near the one before them to be told from it.
+fn seen_points(points: impl Iterator<Item = (Vec3, Pos2)>, rect: Rect) -> Vec<(Vec3, Pos2)> {
+    let mut points = points.collect::<Vec<_>>();
+    let all = |beside: &dyn Fn(Pos2) -> bool| points.iter().all(|(_, at)| beside(*at));
+    if all(&|at| at.x < rect.left())
+        || all(&|at| at.x > rect.right())
+        || all(&|at| at.y < rect.top())
+        || all(&|at| at.y > rect.bottom())
+    {
+        return Vec::new();
+    }
+    let last = points.pop();
+    let mut before: Option<Pos2> = None;
+    points.retain(|(_, at)| {
+        let kept = before.is_none_or(|before| before.distance(*at) >= CURVE_PIECE_PIXELS);
+        if kept {
+            before = Some(*at);
+        }
+        kept
+    });
+    points.extend(last);
+    points
+}
+
 impl KetchupApp {
     /// Visible canonical open profiles in world space, each line, arc and curve as the
     /// points it runs through.
     #[must_use]
     pub fn open_profile_edges(&self) -> Vec<(SelectionId, Vec<Vec3>)> {
-        let snapshot = self.document.current();
-        let mut edges = Vec::new();
-        for occurrence in snapshot.scene_query() {
-            let definition =
-                (snapshot.definition(occurrence.definition_id)).filter(|_| occurrence.visible);
-            let features = definition.map_or(&[][..], |definition| definition.feature_ids());
-            for feature in features.iter().filter_map(|id| snapshot.feature(*id)) {
-                let FeatureKind::Profile {
-                    segments,
-                    closed: false,
-                } = feature.kind()
-                else {
-                    continue;
-                };
-                for (index, segment) in (0..).zip(segments) {
-                    let Some(points) = profile_segment_polyline(segment, PROFILE_CURVE_STEPS)
-                    else {
+        open_edges(&self.document.current())
+            .into_iter()
+            .map(|edge| {
+                let points = edge.placed(edge.transform).collect();
+                (edge.selection, points)
+            })
+            .collect()
+    }
+
+    /// `open_edges` as they are painted in `rect`, those of a part being moved where `moved`
+    /// has it and those of a copy being made once more; the pieces of a curve are one edge.
+    pub(crate) fn projected_open_edges(
+        &self,
+        open_edges: &[OpenEdge],
+        (rect, forward): (Rect, Vec3),
+        moved: &BTreeMap<InstancePath, Transform>,
+        copies: &BTreeMap<InstancePath, Transform>,
+    ) -> Vec<ProjectedEdge> {
+        let projector = self.screen_projector(rect);
+        let mut projected = Vec::new();
+        for edge in open_edges {
+            let path = &edge.selection.instance_path;
+            let own = moved.get(path).unwrap_or(&edge.transform);
+            for transform in [Some(own), copies.get(path)].into_iter().flatten() {
+                let points = edge.placed(*transform);
+                let straight = points.len() == 2;
+                let points = points.map(|point| (point, projector.project(point)));
+                for ends in seen_points(points, rect).windows(2) {
+                    let whole = [ends[0].0, ends[1].0];
+                    let Some(points_mm) = self.section_edge(whole) else {
                         continue;
                     };
-                    let world = |[x, y]: [f64; 2]| {
-                        transform_model_point(occurrence.transform, Vec3::new(x, y, 0.0))
-                    };
-                    edges.push((
-                        SelectionId {
-                            definition_id: occurrence.definition_id,
-                            instance_path: occurrence.instance_path.clone(),
-                            element: ElementId::Edge(index),
-                        },
-                        points.into_iter().map(world).collect(),
-                    ));
+                    projected.push(ProjectedEdge {
+                        selection: edge.selection.clone(),
+                        points: points_mm.map(|point| projector.project(point)),
+                        depth: (points_mm.map(|point| point_depth(point, forward)).iter())
+                            .sum::<f64>()
+                            / 2.0,
+                        dominant_axis: straight.then(|| dominant_edge_axis(points_mm)).flatten(),
+                    });
                 }
             }
         }
-        edges
+        projected
     }
 
-    /// Those edges as they are painted; the pieces of a curve are one edge.
-    pub(crate) fn projected_open_profiles(&self, rect: Rect, forward: Vec3) -> Vec<ProjectedEdge> {
-        let mut projected = Vec::new();
-        for (selection, points) in self.open_profile_edges() {
-            let straight = points.len() == 2;
-            for ends in points.windows(2) {
-                let Some(points_mm) = self.section_edge([ends[0], ends[1]]) else {
-                    continue;
-                };
-                projected.push(ProjectedEdge {
-                    selection: selection.clone(),
-                    points: points_mm.map(|point| self.project(point, rect)),
-                    depth: points_mm
-                        .map(|point| point_depth(point, forward))
-                        .iter()
-                        .sum::<f64>()
-                        / 2.0,
-                    dominant_axis: straight.then(|| dominant_edge_axis(points_mm)).flatten(),
-                });
+    /// The edge drawn on its own that the pointer is at, in what is open and with no part in
+    /// front of it there. It has no surface to be pointed at, whatever the snap points are.
+    pub(crate) fn open_edge_at_screen(&self, pointer: Pos2, rect: Rect) -> Option<SelectionId> {
+        let snapshot = self.document.current();
+        self.refresh_interaction_projection_cache(&snapshot);
+        let cache = self.hover.projection_cache.borrow();
+        let open_edges = &cache.as_ref()?.open_edges;
+        if open_edges.is_empty() {
+            return None;
+        }
+        let reach = self.pick_reach(&snapshot);
+        let projector = self.screen_projector(rect);
+        let near = Rect::from_center_size(
+            pointer,
+            Vec2::splat(2.0 * drawing_plane::DRAWING_SNAP_PIXELS),
+        );
+        let mut nearest: Option<(f32, &SelectionId, Vec3)> = None;
+        for edge in (open_edges.iter()).filter(|edge| reach.contains(&edge.selection.instance_path))
+        {
+            let points = (edge.placed(edge.transform)).map(|at| (at, projector.project(at)));
+            for ends in seen_points(points, near).windows(2) {
+                let [(from, start), (to, end)] = [ends[0], ends[1]];
+                let along = end - start;
+                let share = ((pointer - start).dot(along) / along.length_sq().max(f32::EPSILON))
+                    .clamp(0.0, 1.0);
+                let distance = pointer.distance(start + along * share);
+                let point = from + (to - from) * f64::from(share);
+                if distance <= nearest.as_ref().map_or(near.width() / 2.0, |found| found.0)
+                    && self.section_keeps(point)
+                {
+                    nearest = Some((distance, &edge.selection, point));
+                }
             }
         }
-        projected
+        let (_, selection, point) = nearest?;
+        (!self.behind_a_part(point, projector.project(point), rect)).then(|| selection.clone())
     }
 }
 
@@ -399,3 +499,7 @@ impl ProjectedOverlayEdges {
         let_through(&mut self.held);
     }
 }
+
+#[cfg(test)]
+#[path = "overlay_edges_tests.rs"]
+mod tests;

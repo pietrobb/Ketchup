@@ -2035,6 +2035,7 @@ digest-line-closed = Geschlossener Umriss mit { $count ->
     } — bereit für Drücken/Ziehen · 1 Rückgängig-Schritt
 digest-edge-loop-crosses = { $edge } — keine Fläche: Die Kanten, die sie schließt, kreuzen oder berühren sich zwischen ihren Enden. Zeichnen Sie sie so, dass sie sich nur an den Enden treffen
 digest-edge-loop-not-flat = { $edge } — keine Fläche: Die Kanten, die sie schließt, liegen nicht in einer Ebene. Zeichnen Sie sie in einer Ebene, dann entsteht eine Fläche
+digest-edge-loop-too-many = { $edge } — keine Fläche: Hier schließen sich mehr als { $count } Kanten. Zeichnen Sie den Umriss mit weniger
 digest-exact-circle = Exakter Kreis R { $radius } mm — als Nächstes Drücken/Ziehen · 1 Rückgängig-Schritt
 digest-exact-arc = Exakter Bogen mit { $bulge } mm Wölbung — eine Linie zwischen seinen Enden macht daraus eine Fläche · 1 Rückgängig-Schritt
 digest-exact-polygon = Exaktes { $sides }-seitiges Polygon R { $radius } mm — als Nächstes Drücken/Ziehen · 1 Rückgängig-Schritt
@@ -2047,6 +2048,7 @@ digest-shape-no-area = Nichts gezeichnet: Alle Punkte liegen auf einer Geraden, 
 digest-shape-crosses = Der Umriss lässt sich nicht schließen: Er würde sich selbst kreuzen. Drücken Sie Esc und zeichnen Sie ihn noch einmal ohne Kreuzung
 digest-shape-not-flat = Der Umriss lässt sich nicht schließen: Seine Punkte liegen nicht in einer Ebene. Drücken Sie Esc und zeichnen Sie ihn noch einmal mit allen Punkten in einer Ebene
 digest-shape-too-few-points = Eine geschlossene Form braucht mindestens { $count } Punkte. Klicken Sie weitere Punkte, bevor Sie sie schließen
+digest-shape-too-many-edges = Der Umriss lässt sich nicht schließen: Er hat mehr als { $count } Kanten. Drücken Sie Esc und zeichnen Sie ihn mit weniger
 digest-rectangle-invalid-size = Geben Sie Breite und Tiefe als zwei Längen größer null ein, etwa 80;60 oder 8 cm x 6 cm
 digest-exact-ellipse = Exakte Ellipse mit Halbachsen { $radius_x } × { $radius_y } mm — als Nächstes Drücken/Ziehen · 1 Rückgängig-Schritt
 digest-exact-spline = Exakter geschlossener Spline durch { $count ->

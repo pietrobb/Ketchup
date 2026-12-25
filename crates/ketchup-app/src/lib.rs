@@ -1099,6 +1099,8 @@ struct InteractionProjectionCache {
     mesh: MeshInteractionProjection,
     boxes: ketchup_interaction::InteractionScene,
     proxies: ketchup_interaction::InteractionScene,
+    /// The edges drawn on their own.
+    open_edges: Vec<app::overlay_edges::OpenEdge>,
     render_boxes: std::cell::OnceCell<Vec<RenderBox>>,
     frame: app::frame_bounds::FrameCache,
     snap_geometry: scene_snapping::SnapGeometrySlot,

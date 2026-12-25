@@ -36,7 +36,7 @@ fn sloped(curve: EdgeCurve) -> EdgeCurve {
 /// The area of the outline `new` closes with `edges`, and how many of them it takes.
 #[track_caller]
 fn closed(edges: &[EdgeCurve], new: EdgeCurve) -> (f64, usize) {
-    match close_with(edges, &new, None) {
+    match close_with(edges, &new, None, &[]) {
         Closing::Outline(outline) => {
             assert_eq!(outline.segments.len(), outline.used.len() + 1);
             for (index, segment) in outline.segments.iter().enumerate() {
@@ -66,7 +66,7 @@ fn area(segments: &[ProfileSegment]) -> f64 {
 
 #[track_caller]
 fn refused(edges: &[EdgeCurve], new: EdgeCurve) -> ShapeRefusal {
-    match close_with(edges, &new, None) {
+    match close_with(edges, &new, None, &[]) {
         Closing::NoFace(refusal) => refusal,
         Closing::Open => panic!("stays open"),
         Closing::Outline(_) => panic!("closes"),
@@ -161,7 +161,7 @@ fn of_two_faces_the_one_in_the_plane_drawn_in_is_made() {
             frame: WorkplaneFrame::principal(plane),
             on_face: false,
         };
-        let Closing::Outline(outline) = close_with(&edges, &line(a, b), Some(plane)) else {
+        let Closing::Outline(outline) = close_with(&edges, &line(a, b), Some(plane), &[]) else {
             panic!("closes")
         };
         assert!((area(&outline.segments) - area_there).abs() < 1.0e-9);
@@ -196,7 +196,7 @@ fn edges_on_one_line_and_edges_that_lead_nowhere_close_nothing() {
         ShapeRefusal::NoArea
     );
     let open = |edges: &[EdgeCurve], new| {
-        assert!(matches!(close_with(edges, &new, None), Closing::Open));
+        assert!(matches!(close_with(edges, &new, None, &[]), Closing::Open));
     };
     open(&[], line(a, b));
     open(&[line(a, b)], line(b, at(10.0, 10.0)));
@@ -215,4 +215,89 @@ fn an_edge_runs_as_another_with_the_same_ends_and_the_same_bulge() {
     assert!(!bulging(3.0).runs_as(&bulging(-3.0)));
     assert!(!bulging(3.0).runs_as(&line(a, b)));
     assert!(!line(a, b).runs_as(&line(a, at(10.0, 1.0))));
+}
+
+/// What a new edge closes with the edges `own` of its chain and the older ones.
+fn closed_in_chain(edges: &[EdgeCurve], new: EdgeCurve, own: &[usize]) -> Vec<usize> {
+    match close_with(edges, &new, None, own) {
+        Closing::Outline(outline) => outline.used,
+        Closing::Open => panic!("stays open"),
+        Closing::NoFace(refusal) => panic!("{refusal:?}"),
+    }
+}
+
+#[test]
+fn a_chain_closes_over_its_own_edges_before_a_shorter_way_over_older_ones() {
+    let [a, b, c, d] = [
+        at(0.0, 0.0),
+        at(100.0, 0.0),
+        at(100.0, -80.0),
+        at(0.0, -80.0),
+    ];
+    let peak = at(50.0, 30.0);
+    let older = [line(a, peak), line(peak, b)];
+    let edges = [older[0], older[1], line(b, c), line(c, d), line(d, a)];
+    let mut used = closed_in_chain(&edges, line(a, b), &[2, 3, 4]);
+    used.sort_unstable();
+    assert_eq!(used, [2, 3, 4]);
+    // Without a chain of its own the fewest edges do.
+    assert_eq!(closed(&edges, line(a, b)).1, 2);
+}
+
+#[test]
+fn a_way_that_would_cross_gives_way_to_a_longer_one() {
+    let [a, b, c, d] = [at(0.0, 0.0), at(40.0, 0.0), at(40.0, 30.0), at(0.0, 30.0)];
+    // Three edges lead from `b` back to `a` through the new one, and four about a face.
+    let [below, above, left] = [at(20.0, -10.0), at(20.0, 10.0), at(-5.0, 15.0)];
+    let through = [line(b, below), line(below, above), line(above, a)];
+    let about = [line(b, c), line(c, d), line(d, left), line(left, a)];
+    let edges = [&through[..], &about].concat();
+    let (area, used) = closed(&edges, line(a, b));
+    assert_eq!(used, 4);
+    assert!((area - 1275.0).abs() < 1.0e-6, "{area}");
+    assert_eq!(refused(&through, line(a, b)), ShapeRefusal::Crosses);
+}
+
+/// Points of an imported part are a hair off the plane they are meant to lie in.
+#[test]
+fn points_a_hair_off_the_plane_close_a_flat_face() {
+    let [a, b, c, d] = [at(0.0, 0.0), at(40.0, 0.0), at(40.0, 30.0), at(0.0, 30.0)];
+    let lifted = |point: Vec3, by: f64| point + Vec3::new(0.0, 0.0, by);
+    let [b, c] = [lifted(b, 2.0e-5), lifted(c, -4.0e-5)];
+    let bow = arc(c, at(20.0, 40.0), d);
+    let ground = ShapePlane {
+        frame: WorkplaneFrame::principal(PrincipalPlane::Xy),
+        on_face: false,
+    };
+    for third in [line(c, d), bow] {
+        for place in [|curve| curve, sloped] {
+            let edges = [line(a, b), line(b, c), third].map(place);
+            assert_eq!(closed(&edges, place(line(d, a))).1, 3);
+        }
+        let edges = [line(a, b), line(b, c), third];
+        let Closing::Outline(outline) = close_with(&edges, &line(d, a), Some(ground), &[]) else {
+            panic!("closes")
+        };
+        assert_eq!(outline.world.matrix()[8..11].to_vec(), [0.0, 0.0, 1.0]);
+    }
+}
+
+#[test]
+fn a_loop_of_too_many_edges_says_so() {
+    let most = limits::PLANAR_PROFILE_SEGMENTS;
+    for count in [most, most + 1] {
+        let corner = |index: usize| {
+            let (y, x) = (index as f64 / count as f64 * 2.0 * PI).sin_cos();
+            at(x * 1_000.0, y * 1_000.0)
+        };
+        let mut edges = (0..count)
+            .map(|index| line(corner(index), corner((index + 1) % count)))
+            .collect::<Vec<_>>();
+        let new = edges.pop().unwrap();
+        if count == most {
+            assert_eq!(closed(&edges, new).1, most - 1);
+        } else {
+            assert_eq!(refused(&edges, new), ShapeRefusal::TooManyEdges);
+        }
+    }
 }

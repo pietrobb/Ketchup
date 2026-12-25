@@ -2035,6 +2035,7 @@ digest-line-closed = Zárt körvonal { $count ->
     } — kész a tolásra/húzásra · 1 visszavonási lépés
 digest-edge-loop-crosses = { $edge } — nem lett felület: a bezárt élek a végpontjaik között keresztezik vagy érintik egymást. Rajzold őket úgy, hogy csak a végpontjaikban találkozzanak
 digest-edge-loop-not-flat = { $edge } — nem lett felület: a bezárt élek nem egy síkban vannak. Rajzold őket egy síkban, hogy felület legyen belőlük
+digest-edge-loop-too-many = { $edge } — nem lett felület: több mint { $count } él zárul be itt. Rajzold meg a körvonalat kevesebbel
 digest-exact-circle = Pontos kör: R { $radius } mm — ezután told/húzd · 1 visszavonási lépés
 digest-exact-arc = Pontos ív { $bulge } mm kidomborodással — a végpontjai közé húzott vonal felületet csinál belőle · 1 visszavonási lépés
 digest-exact-polygon = Pontos { $sides } oldalú sokszög: R { $radius } mm — ezután told/húzd · 1 visszavonási lépés
@@ -2047,6 +2048,7 @@ digest-shape-no-area = Semmi sem készült: minden pont egy egyenesen van, így 
 digest-shape-crosses = A körvonal nem zárható be: keresztezné önmagát. Nyomd meg az Esc billentyűt, és rajzold meg újra keresztezés nélkül
 digest-shape-not-flat = A körvonal nem zárható be: a pontjai nem egy síkban vannak. Nyomd meg az Esc billentyűt, és rajzold meg újra úgy, hogy minden pontja egy síkban legyen
 digest-shape-too-few-points = Egy zárt alakzathoz legalább { $count } pont kell. Kattints további pontokra, mielőtt bezárod
+digest-shape-too-many-edges = A körvonal nem zárható be: több mint { $count } éle van. Nyomd meg az Esc billentyűt, és rajzold meg kevesebbel
 digest-rectangle-invalid-size = Add meg a szélességet és a mélységet két nullánál nagyobb hosszként, például 80;60 vagy 8 cm x 6 cm
 digest-exact-ellipse = Pontos ellipszis: { $radius_x } × { $radius_y } mm féltengelyekkel — ezután told/húzd · 1 visszavonási lépés
 digest-exact-spline = Pontos zárt spline { $count ->

@@ -2062,6 +2062,7 @@ digest-line-closed = Contur închis cu { $count ->
     } — gata pentru Împinge/Trage · 1 pas de anulare
 digest-edge-loop-crosses = { $edge } — nu s-a creat nicio față: muchiile pe care le închide se intersectează sau se ating între capete. Desenați-le astfel încât să se întâlnească doar la capete
 digest-edge-loop-not-flat = { $edge } — nu s-a creat nicio față: muchiile pe care le închide nu sunt într-un singur plan. Desenați-le într-un singur plan ca să obțineți o față
+digest-edge-loop-too-many = { $edge } — nu s-a creat nicio față: aici se închid mai mult de { $count } de muchii. Desenați conturul cu mai puține
 digest-exact-circle = Cerc exact R { $radius } mm — urmează Împinge/Trage · 1 pas de anulare
 digest-exact-arc = Arc exact cu bombare de { $bulge } mm — o linie între capetele lui creează o față · 1 pas de anulare
 digest-exact-polygon = Poligon exact cu { $sides } laturi R { $radius } mm — urmează Împinge/Trage · 1 pas de anulare
@@ -2074,6 +2075,7 @@ digest-shape-no-area = Nu s-a desenat nimic: toate punctele sunt pe o singură d
 digest-shape-crosses = Conturul nu poate fi închis: s-ar intersecta cu el însuși. Apăsați Esc și desenați-l din nou fără intersecție
 digest-shape-not-flat = Conturul nu poate fi închis: punctele lui nu sunt într-un singur plan. Apăsați Esc și desenați-l din nou cu toate punctele într-un singur plan
 digest-shape-too-few-points = O formă închisă are nevoie de cel puțin { $count } puncte. Faceți clic pe mai multe puncte înainte de a o închide
+digest-shape-too-many-edges = Conturul nu poate fi închis: are mai mult de { $count } de muchii. Apăsați Esc și desenați-l cu mai puține
 digest-rectangle-invalid-size = Tastați lățimea și adâncimea ca două lungimi mai mari decât zero, de ex. 80;60 sau 8 cm x 6 cm
 digest-exact-ellipse = Elipsă exactă cu semiaxele { $radius_x } × { $radius_y } mm — urmează Împinge/Trage · 1 pas de anulare
 digest-exact-spline = Spline închis exact prin { $count ->

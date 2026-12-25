@@ -4,6 +4,7 @@
 //! that one only when its last point was clicked and the pointer has not left the place; else
 //! it is the next one.
 
+use crate::app::flat_face::ShapePlane;
 use crate::gesture::{ShapeCorrection, SketchGesture};
 use crate::*;
 
@@ -19,6 +20,13 @@ impl KetchupApp {
         let mut drawn = self.gesture.sketch.clone();
         drawn.cursor = last.or(drawn.cursor);
         drawn.replaces_last = false;
+        if self.uses_drawing_plane() && drawn.start.is_some() {
+            // Corrected in the plane it is drawn in, whichever is pinned by then.
+            drawn.plane = Some(ShapePlane {
+                frame: self.drawing_frame(drawn.start),
+                on_face: drawn.plane.is_some_and(|plane| plane.on_face),
+            });
+        }
         let revision = self.document_revision();
         if !complete(self) {
             return false;

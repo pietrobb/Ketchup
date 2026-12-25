@@ -133,6 +133,7 @@ impl KetchupApp {
             let is_open = |occurrence: &ketchup_interaction::projection::ProjectedOccurrence| {
                 (occurrence.body.profile_feature_id).is_some_and(|id| is_open_profile(snapshot, id))
             };
+            let open_edges = overlay_edges::open_edges(snapshot);
             let boxes = canonical
                 .scene_where(|occurrence| {
                     reach.contains(&occurrence.instance_path)
@@ -166,6 +167,7 @@ impl KetchupApp {
                     mesh,
                     boxes,
                     proxies,
+                    open_edges,
                     render_boxes: std::cell::OnceCell::new(),
                     frame: app::frame_bounds::FrameCache::default(),
                     selection_measures: Default::default(),
@@ -2096,7 +2098,10 @@ impl KetchupApp {
             .collect::<BTreeMap<_, _>>();
         let mut faces = Vec::new();
         let mut feedback_faces = Vec::new();
-        let mut edges = self.projected_open_profiles(rect, forward);
+        let mut edges = (interaction_projection_cache.as_ref()).map_or_else(Vec::new, |cache| {
+            let view = (rect, forward);
+            self.projected_open_edges(&cache.open_edges, view, &move_transform_overrides, &copies)
+        });
         let viewport_boxes = self.viewport_boxes(&snapshot, exact_projection);
         let frame = ViewportProjectionFrame {
             rect,
@@ -3405,7 +3410,7 @@ impl KetchupApp {
                             instance_path: selection.instance_path.clone(),
                             producer_feature_id,
                             kind: TopologicalElementKind::Edge,
-                            ordinal: u32::from(ordinal),
+                            ordinal,
                         },
                     )
                     .ok()
@@ -3475,6 +3480,13 @@ impl KetchupApp {
             .as_ref()
             .and_then(|pick| pick.overlap_choice(self.hover.overlap_index))
             .map(|hit| hit.reference.clone());
+        if self.hover.overlap_index == 0
+            && self.tool_takes_objects()
+            && let Some((pointer, rect)) = self.hover.pointer.zip(self.camera.viewport_rect)
+            && let Some(edge) = self.open_edge_at_screen(pointer, rect)
+        {
+            self.hover.target = Some(edge);
+        }
         self.hover.object = self.hovered_object();
         if self.active_tool == ActiveTool::Select
             && self.face_workflow.snaps_enabled()

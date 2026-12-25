@@ -174,12 +174,7 @@ impl KetchupApp {
                     axis: Axis::Z,
                     side: Side::Maximum,
                 }),
-            TopologicalElementKind::Edge => {
-                let Ok(ordinal) = u8::try_from(locator.ordinal) else {
-                    return false;
-                };
-                ElementId::Edge(ordinal)
-            }
+            TopologicalElementKind::Edge => ElementId::Edge(locator.ordinal),
             TopologicalElementKind::Vertex => {
                 let Ok(ordinal) = u8::try_from(locator.ordinal) else {
                     return false;
