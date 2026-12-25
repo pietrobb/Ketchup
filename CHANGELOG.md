@@ -18,16 +18,18 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 **Drawing and solids**
 
-- **Fillet**, **Chamfer** and **Shell** are built exactly before they are applied. A value that does not fit is refused with the reason and, for a fillet or chamfer, the largest size that fits; the part used to disappear. **Push/Pull** of a drawn shape, **Offset** and **Revolve** are checked in the same way.
+- **Fillet**, **Chamfer** and **Shell** are built exactly before they are applied. A value that does not fit is refused with the reason and, for a fillet or chamfer, the largest size that fits; the part used to disappear. **Push/Pull** of a drawn shape and **Revolve** are checked in the same way. A cut of one solid by another that takes nothing away is refused.
 - The drawing tools draw on the flat face under the pointer, also a turned or sloped one: a side of a board, a rafter, a roof. A small square at the pointer shows the plane; the arrow keys still pin one. In the Front, Back, Left and Right views shapes, **Move** and **Rotate** work in the plane of the view.
-- A rectangle drawn on the side of a part can be pushed in to make a slot, or pulled out. **Push/Pull** of an upright shape gives exactly the typed length, to either side. In an opened component an upright rectangle still cannot be cut into the part.
+- A drawing tool stays chosen after Esc, and Ctrl+Z takes back the points clicked for a shape or a measurement before it undoes an edit. A shape that cannot be drawn says why: too small, on one line, crossing itself or not flat.
+- A rectangle drawn on the side of a part can be pushed in to make a slot, or pulled out. **Push/Pull** of an upright shape gives exactly the typed length, to either side. In an opened component an upright rectangle still cannot be cut into the part. **Push/Pull** says why it does nothing, shows how far a face goes, and names the parts a shape lies on but does not cut.
 - A drawn closed spline can be pushed and pulled. One saved by an older version has to be drawn again for that; Push/Pull says so.
-- **Offset** works on circles, ellipses, splines and upright outlines, and **Revolve** on upright outlines.
+- **Offset** draws a new outline and leaves the selected one; the new one can be pushed and pulled, and a program stays in charge of its document. It takes circles, ellipses, splines, lines with arcs and upright outlines, and says why a distance gives no outline. **Revolve** takes upright outlines too.
 - A shape drawn on a part of a moved, turned, mirrored, scaled or nested group is cut where it is drawn; it could land elsewhere or nowhere. A shape drawn in an opened group belongs to it, and only parts of that group are cut. Hidden parts are no longer cut.
 - **Hole** and **Draft** on a part of a closed component say to open it; they changed every copy without a word.
 - With an axis locked, **Line**, **Move** and **Measure** stop level with a marked corner beside it, so a post can be as tall as another one. **Rotate** turns exactly to a marked point, **Hole** drills at a marked end or centre, and **Measure** takes the face pointed at. Shift in **Move** keeps to one axis also at a snap point.
+- **Move** started at a corner the selected parts share with another part moves the selected ones. A grip of **Scale** stays under the pointer in perspective. The value box shows degrees, a factor or millimetres as the tool needs, and a typed 22.25 degrees is no longer reported as 22.3.
 - A dimension picked on the model can be deleted. **Dimension** places its line where the third click goes in a side view, and measures a part when its first point is on one. A document with a dimension placed in a side view opens only in this version or newer.
-- A greyed-out menu command shows its reason when pointed at.
+- A greyed-out menu command shows its reason when pointed at. The arrows in the hints are drawn; they were empty boxes.
 
 **DXF and DWG drawings**
 
