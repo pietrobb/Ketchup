@@ -111,14 +111,10 @@ impl KetchupApp {
         }
         let changes = if redo { &places.undone } else { &places.done };
         let revision = self.document.current().revision_id();
-        if changes.iter().all(|change| change.revision != revision) {
-            return None;
-        }
-        let kept = self.stored_sheet_settings().ok()?.view_places;
         changes.iter().rposition(|change| {
             let left = if redo { change.before } else { change.after };
-            let now = kept.iter().find(|kept| kept.view == change.view);
-            change.revision == revision && now == left.as_ref()
+            change.revision == revision
+                && (self.kept_view_place(change.view)).is_ok_and(|kept| kept == left)
         })
     }
 

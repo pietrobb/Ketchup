@@ -31,10 +31,10 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 **DXF and DWG drawings**
 
-- A hatch keeps the scale, angle and lines it was read with, moves with its outline, and its lines no longer catch the pointer. A click inside picks the smaller of two hatches.
+- A hatch keeps the scale, angle and lines it was read with, moves with its outline without being torn, and its lines no longer catch the pointer. A click inside picks the smaller of two hatches.
 - A dimension moved by a grip keeps its direction, unit and decimals. One with a text Ketchup would write differently is shown as it is and not offered for editing. **Match properties** no longer changes its number.
-- A new dimension in a scaled drawing shows the size of the model in the unit and decimals of the drawing. Type how far its line goes from the points. **Baseline dimension into drawing** measures from one point on lines a step apart. A document with a dimension in another unit than whole millimetres opens only in this version or newer.
-- What was copied from a drawing pastes as it was copied, also after the original was changed or deleted. After **Move** with Ctrl, `3x`, `/3` or another distance makes the copies again.
+- A new dimension in a scaled drawing shows the size of the model in the unit and decimals of the drawing, also after pasting. In older documents such dimensions change to the size of the model on opening, and Ketchup says how many. Type how far its line goes from the points. **Baseline dimension into drawing** measures from one point on lines a step apart. A document with a dimension in a scaled drawing or in another unit than whole millimetres opens only in this version or newer.
+- Ctrl+A, Ctrl+X and Ctrl+D work on the objects of a drawing. What was copied from a drawing pastes as it was copied, also after the original was changed or deleted. After **Move** with Ctrl, `3x`, `/3` or another distance makes the copies again.
 - **Trim** shows its preview at once in large drawings, and **Trim** and **Extend** stop exactly at arcs, circles and lines in blocks. Arcs have grips for the ends, the radius and the centre.
 - An elevation mark moved alone shows its new level. After a grip is dragged the status line says what was done, and with Ortho the grip goes where the preview shows it.
 - What is drawn goes on a layer that is shown, and the tools say at each step what to click next.

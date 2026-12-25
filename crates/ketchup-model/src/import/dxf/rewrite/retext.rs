@@ -191,7 +191,7 @@ fn value_of<T: std::str::FromStr>(entity: &[u8], record: &[Pair], code: i32) -> 
 }
 
 /// The value of the first group `code` of `record`, a finite number.
-fn number_of(entity: &[u8], record: &[Pair], code: i32) -> Option<f64> {
+pub(super) fn number_of(entity: &[u8], record: &[Pair], code: i32) -> Option<f64> {
     value_of::<f64>(entity, record, code).filter(|value| value.is_finite())
 }
 

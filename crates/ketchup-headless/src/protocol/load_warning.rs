@@ -85,7 +85,10 @@ pub(super) fn of(
                 "the unsaved-work checkpoint beside this file could not be used \
                  ({reason}) and could not be moved aside ({}); the document \
                  cannot be edited until that checkpoint is moved or removed",
-                moved.and_then(std::result::Result::err).map(ToString::to_string).unwrap_or_default()
+                moved.and_then(std::result::Result::err).map_or_else(
+                    || "nothing tried to".to_owned(),
+                    ToString::to_string
+                )
             ),
         }),
     }

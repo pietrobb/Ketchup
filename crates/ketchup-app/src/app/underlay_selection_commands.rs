@@ -48,7 +48,10 @@ impl KetchupApp {
             let shown = |layer| Self::underlay_layer_shown(&snapshot, underlay, layer);
             Some(index.on_shown_layers(shown))
         });
-        self.pick_underlay_objects(id, &all.unwrap_or_default(), false);
+        match all {
+            Some(all) => self.pick_underlay_objects(id, &all, false),
+            None => self.refuse_underlay_edit(UnderlayEditError::NoLines.to_string()),
+        }
     }
 
     /// Cut of the objects picked in a drawing: to the clipboard, and only then out of the

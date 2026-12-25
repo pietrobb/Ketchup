@@ -36,8 +36,7 @@ crates/ketchup-app/src/app/tags.rs or_default 2
 crates/ketchup-app/src/app/tool_gesture.rs dropped_error 1
 crates/ketchup-app/src/app/transform.rs dropped_error 13
 crates/ketchup-app/src/app/transform.rs let_else_error 7
-crates/ketchup-app/src/app/transform.rs or_default 4
-crates/ketchup-app/src/app/transform.rs str_result 1
+crates/ketchup-app/src/app/transform.rs or_default 3
 crates/ketchup-app/src/app/underlay_draw.rs dropped_error 1
 crates/ketchup-app/src/app/underlay_edit.rs dropped_error 2
 crates/ketchup-app/src/app/underlay_extrude.rs dropped_error 3
@@ -204,7 +203,6 @@ crates/ketchup-geometry/src/sketch/solver.rs unreachable 4
 crates/ketchup-geometry/src/thread_profile.rs dropped_error 1
 crates/ketchup-headless/src/protocol.rs debug_formatted 1
 crates/ketchup-headless/src/protocol.rs dropped_variant 5
-crates/ketchup-headless/src/protocol.rs or_default 1
 crates/ketchup-headless/src/protocol.rs stringified_variant 2
 crates/ketchup-headless/src/protocol.rs unreachable 2
 crates/ketchup-headless/src/protocol/cam_input.rs dropped_variant 4

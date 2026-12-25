@@ -6,7 +6,7 @@
 //! length of the model in a drawing placed with a scale (R1223og-AN-6).
 
 use super::linetypes::TableRecords;
-use super::retext::style_of;
+use super::retext::{number_of, style_of};
 use super::{Drawing, Frame, number, take_handle};
 use crate::underlay::dimension::{DimensionMark, DimensionStyle, DimensionTextPlace};
 use crate::underlay::drawn::AddedObject;
@@ -133,9 +133,8 @@ impl Drawing<'_> {
             let at = (start..end).find(|&index| self.pairs[index].code == code)?;
             Some(self.value(at).trim_ascii())
         };
-        let number = |record, code| {
-            let text = std::str::from_utf8(value(record, code)?).ok()?;
-            text.parse::<f64>().ok()
+        let number = |(start, end): (usize, usize), code| {
+            number_of(self.source, &self.pairs[start..end], code)
         };
         let is = |record, name: &[u8]| {
             value(record, 2).is_some_and(|own| own.eq_ignore_ascii_case(name.trim_ascii()))
