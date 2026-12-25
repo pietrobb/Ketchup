@@ -12,6 +12,7 @@ use ketchup_model::underlay::dimension::{
     DimensionGrip, DimensionStyle, LinearDimension, plan_underlay_dimension,
 };
 use ketchup_model::underlay::drawn::DrawnShape;
+use ketchup_model::underlay::edits::UnderlayObjectError;
 
 pub(super) fn drag(harness: &mut Harness<'_, KetchupApp>, from: Vec3, to: Vec3) {
     let start = point(harness, from);
@@ -150,7 +151,10 @@ fn the_grips_of_a_picked_polyline_move_a_corner_or_a_side() {
         Vec3::new(240.0, 120.0, 0.0),
         Vec3::new(350.0, 160.0, 0.0),
     );
-    assert_eq!(harness.state().undo_step_count(), undo + 1);
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1);
+    let reason = UnderlayObjectError::InvalidDistance.to_string();
+    assert_eq!(app.digest, edit_failed(app, &reason), "R1223og-AN-10");
     assert_eq!(
         corners_and_sides(&harness)[0],
         vec![
@@ -170,10 +174,19 @@ fn the_grips_of_a_picked_polyline_move_a_corner_or_a_side() {
     );
     let app = harness.state();
     assert_eq!(app.undo_step_count(), undo + 2, "{}", app.digest);
+    assert_eq!(app.digest, app.catalog.text("digest-underlay-side-moved"));
     assert_eq!(
         corners_and_sides(&harness)[0],
         vec![[200.0, 20.0], [240.0, 120.0], [270.0, 230.0], [280.0, 20.0]]
     );
+}
+
+/// The status line of an edit of the drawing refused for `reason`.
+fn edit_failed(app: &KetchupApp, reason: &str) -> String {
+    app.catalog.format(
+        "digest-underlay-edit-failed",
+        &BTreeMap::from([("reason", reason.to_owned())]),
+    )
 }
 
 /// A rectangle read from the drawing, an LWPOLYLINE, has the grips of one drawn in Kečup,
@@ -335,10 +348,21 @@ fn the_grips_of_a_picked_line_move_its_end_or_the_whole_line() {
     );
     let app = harness.state();
     assert_eq!(app.undo_step_count(), undo + 1, "{}", app.digest);
-    assert_eq!(
-        grips(&harness),
-        (vec![[60.0, 150.0], [240.0, 20.0]], Some([150.0, 85.0]))
+    let moved = app.catalog.text("digest-underlay-line-end-moved");
+    assert_eq!(app.digest, moved, "R1223og-AN-10");
+    let ends = (vec![[60.0, 150.0], [240.0, 20.0]], Some([150.0, 85.0]));
+    assert_eq!(grips(&harness), ends);
+    // That end onto the other one leaves no line: refused with the reason, still picked.
+    drag(
+        &mut harness,
+        Vec3::new(60.0, 150.0, 0.0),
+        Vec3::new(240.0, 20.0, 0.0),
     );
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 1);
+    let reason = UnderlayObjectError::InvalidDistance.to_string();
+    assert_eq!(app.digest, edit_failed(app, &reason));
+    assert_eq!(grips(&harness), ends);
 
     // Its middle onto the middle of the upper axis: the whole line moves by as much.
     drag(

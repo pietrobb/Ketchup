@@ -489,15 +489,13 @@ impl KetchupApp {
         match drag.grip {
             UnderlayGrip::End(end_mm) => {
                 let to_mm = found.to_local(point);
-                if self.apply_underlay_line_edit(
+                self.apply_underlay_line_edit(
                     drag.underlay,
                     drag.object,
                     LineEdit::MoveEnd { end_mm, to_mm },
                     "digest-underlay-line-end-moved",
-                ) {
-                    self.select_underlay(drag.underlay);
-                    self.selection.pick_underlay_object(drag.object, true);
-                }
+                );
+                self.keep_object_picked(drag.underlay, drag.object);
             }
             UnderlayGrip::Middle(at) => {
                 let from = found.to_document(at);
@@ -531,10 +529,8 @@ impl KetchupApp {
                         "digest-underlay-side-moved",
                     ),
                 };
-                // Refused, it stays picked as well, with the reason in the status line.
                 self.apply_underlay_line_edit(drag.underlay, drag.object, edit, done);
-                self.select_underlay(drag.underlay);
-                self.selection.pick_underlay_object(drag.object, true);
+                self.keep_object_picked(drag.underlay, drag.object);
             }
             UnderlayGrip::Dimension { .. }
             | UnderlayGrip::Angular { .. }
@@ -543,11 +539,7 @@ impl KetchupApp {
             | UnderlayGrip::Leader { .. } => {
                 let to_mm = found.to_local(point);
                 self.apply_dimension_grip(drag.underlay, drag.object, drag.grip, to_mm);
-                // It stays picked; the status line keeps the new value or the reason.
-                let digest = std::mem::take(&mut self.digest);
-                self.select_underlay(drag.underlay);
-                self.selection.pick_underlay_object(drag.object, true);
-                self.digest = digest;
+                self.keep_object_picked(drag.underlay, drag.object);
             }
             UnderlayGrip::HatchCorner { ring, index, at } => {
                 let to = found.to_local(point);
@@ -588,9 +580,16 @@ impl KetchupApp {
             }
             self.rehatch_underlay_object(drag.underlay, drag.object, hatch);
         }
+        self.keep_object_picked(drag.underlay, drag.object);
+    }
+
+    /// The object `object` of the drawing of `underlay` stays picked after one of its grips
+    /// was taken somewhere; the status line keeps what was done or why it was refused
+    /// (R1223og-AN-10).
+    fn keep_object_picked(&mut self, underlay: UnderlayId, object: u32) {
         let digest = std::mem::take(&mut self.digest);
-        self.select_underlay(drag.underlay);
-        self.selection.pick_underlay_object(drag.object, true);
+        self.select_underlay(underlay);
+        self.selection.pick_underlay_object(object, true);
         self.digest = digest;
     }
 
