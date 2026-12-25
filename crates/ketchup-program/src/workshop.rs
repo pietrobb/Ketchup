@@ -249,7 +249,7 @@ pub(crate) fn issues(
             let recesses = recesses(part);
             if !shop.cutters.is_empty() {
                 for recess in &recesses {
-                    milled(shop, recess, &material, &mut found);
+                    milled(part, shop, recess, &material, &mut found);
                 }
             }
             if let Some(least) = shop.min_wall_mm {
@@ -690,26 +690,48 @@ impl Recess<'_> {
             .any(|(at, out)| material(add(self.deep(*at, 0.9), scale(*out, PROBE_MM))))
     }
 
-    /// The width that a cutter must pass and the place, when a cut is narrower
-    /// inside than the rectangle around it: between two sides that stand, or,
-    /// closed all round, by the largest disc in it.
-    fn narrowest(&self, material: &impl Fn([f64; 3]) -> bool) -> Option<(f64, [[f64; 3]; 2])> {
+    /// The narrowest place of a cut that a cutter must pass: between two sides
+    /// that stand, or, closed all round, by the largest disc in it.
+    fn narrowest(
+        &self,
+        part: &Part,
+        material: &impl Fn([f64; 3]) -> bool,
+    ) -> Option<width::Passage> {
+        let ProgramPartBody::Extrusion { segments, .. } = &part.body else {
+            return None;
+        };
         if self.pieces.is_empty() {
             return None;
         }
-        let [top, floor] = if self.down[2] < 0.0 {
+        let body: Vec<[f64; 2]> = (profile_outline(segments).into_iter())
+            .map(|at| {
+                part.bounds_after(0, ([at[0], at[1], 0.0], [at[0], at[1], 0.0]))
+                    .0
+            })
+            .map(|at| [at[0], at[1]])
+            .collect();
+        let deep = self.deep([0.0, 0.0, self.ends()[0]], 0.9)[2];
+        let outline = || width::Outline::new(&self.outline, &self.pieces);
+        let passage = (outline().standing(&body, |at| material([at[0], at[1], deep]))).narrowest();
+        if passage.is_some() || !self.enclosed(material) {
+            return passage;
+        }
+        let [from, to] = self.bounds.map(|at| [at[0], at[1]]);
+        Some(width::Passage {
+            width: outline().widest(),
+            from,
+            to,
+            end: false,
+        })
+    }
+
+    /// The heights of its top and floor.
+    fn ends(&self) -> [f64; 2] {
+        if self.down[2] < 0.0 {
             [self.z[1], self.z[0]]
         } else {
             self.z
-        };
-        let deep = top + (floor - top) * 0.9;
-        let (passage, widest) = width::Outline::new(&self.outline, &self.pieces)
-            .narrowest(self.width_mm, |at| material([at[0], at[1], deep]));
-        if let Some((width, from, to)) = passage {
-            return Some((width, [[from[0], from[1], top], [to[0], to[1], floor]]));
         }
-        (widest < self.width_mm - CONTACT_FIT_MM && self.enclosed(material))
-            .then_some((widest, self.bounds))
     }
 }
 
@@ -717,6 +739,7 @@ impl Recess<'_> {
 /// corners as they are modelled. When none gets in or reaches, the corners are
 /// judged by the one that accepting this takes for granted (review run 1731).
 fn milled(
+    part: &Part,
     shop: &Workshop,
     recess: &Recess<'_>,
     material: &impl Fn([f64; 3]) -> bool,
@@ -730,9 +753,19 @@ fn milled(
                 && pair.iter().all(|wall| recess.stands(wall, material))
                 && wall_distance(pair) <= recess.width_mm + CONTACT_FIT_MM
         });
-    let narrowest = recess.narrowest(material);
+    let narrowest = recess.narrowest(part, material);
     let binding = narrowest.is_some() || grooved || recess.enclosed(material);
-    let (width, place) = narrowest.unwrap_or((recess.width_mm, recess.bounds));
+    let [top, floor] = recess.ends();
+    // The chords of a curve read a little off the width all along.
+    let (width, place, end) = narrowest.map_or((recess.width_mm, recess.bounds, false), |found| {
+        let place = [
+            [found.from[0], found.from[1], top],
+            [found.to[0], found.to[1], floor],
+        ];
+        let like = (found.width - recess.width_mm).abs() <= CONTACT_FIT_MM;
+        let width = if like { recess.width_mm } else { found.width };
+        (width, place, found.end)
+    });
     let drilled = |radius: f64| {
         shop.drills.iter().any(|drill| {
             (drill.diameter_mm - 2.0 * radius).abs() <= CONTACT_FIT_MM
@@ -786,12 +819,14 @@ fn milled(
             CUTTER_TOO_WIDE,
             [width, least],
             format!(
-                "{} mm wide{}, narrower than the workshop's cutters ({})",
+                "{} mm {}, narrower than the workshop's cutters ({})",
                 text(width),
-                if narrowest.is_some() {
-                    " at its narrowest"
+                if end {
+                    "across is the widest cutter that reaches the end of a notch in it"
+                } else if width < recess.width_mm {
+                    "wide at its narrowest"
                 } else {
-                    ""
+                    "wide"
                 },
                 sizes(&shop.cutters)
             ),

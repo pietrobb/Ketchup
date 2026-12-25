@@ -292,6 +292,83 @@ fn a_cut_is_as_wide_as_its_narrowest_passage() {
     }
 }
 
+/// Review run 1744: a straight groove made with `cut()` was silent as soon as it
+/// ran out at the part's edge, though `pocket()` told the same one.
+#[test]
+fn a_groove_cut_out_at_the_edge_is_as_narrow_as_a_closed_one() {
+    let source = |cut: &str| {
+        format!("workshop(cutters=[(8,20)],corner_radius=4,min_wall=4)\n{PLATE}{cut}\n")
+    };
+    let cut = |profile: &str| source(&format!("cut(p,profile={profile},depth=9,name='win')"));
+    let across = "[(-1,30),(201,30),(201,36),(-1,36)]";
+    let short = "[(50,-900),(56,-900),(56,4),(50,4)]";
+    for (profile, words) in [
+        (across, "6 mm wide, narrower"),
+        ("[(50,-5),(56,-5),(56,40),(50,40)]", "6 mm wide, narrower"),
+        // The other way round, a side in two pieces, a rounded end, turned.
+        ("[(50,40),(56,40),(56,-5),(50,-5)]", "6 mm wide, narrower"),
+        (
+            "[(50,-5),(56,-5),(56,20),(56,40),(50,40)]",
+            "6 mm wide, narrower",
+        ),
+        (
+            "[['a',(50,-5),(56,-5)],['b',(56,-5),(56,40)],\
+             ['c',(56,40),(50,40),{'center':(53,40),'clockwise':False}],['d',(50,40),(50,-5)]]",
+            "6 mm wide, narrower",
+        ),
+        (
+            "[(52.4,-12),(57.2,-15.6),(87.2,24.4),(82.4,28)]",
+            "6 mm wide, narrower",
+        ),
+        // Shorter in the part than it is wide, drawn far past the edge; a
+        // half round; a mouth narrower than the inside.
+        (short, "6 mm wide, narrower"),
+        ("[(50,-1),(56,-1),(56,3),(50,3)]", "6 mm wide, narrower"),
+        (
+            "[(97,0),(97,-1),(103,-1),(103,0),(110,12),(90,12)]",
+            "6 mm wide at its narrowest",
+        ),
+        // So shallow that a cutter a little wider still reaches its end.
+        (
+            "[(50,-1),(56,-1),(56,2),(50,2)]",
+            "6.5 mm across is the widest cutter that reaches the end",
+        ),
+    ] {
+        says(&only(&cut(profile)), "cutter_too_wide", &["win", words]);
+    }
+    // The place is in the part, where the sides stand, and is mirrored with it.
+    for (mirror, y) in [("", [0., 4.]), ("\nmirror(p,axis='y')", [96., 100.])] {
+        let issue = only(&format!("{}{mirror}\n", cut(short).trim_end()));
+        let (low, high) = issue.where_mm.unwrap();
+        assert_eq!([low[0], high[0], low[2], high[2]], [1050., 1056., 9., 18.]);
+        assert!(y[0] <= low[1] && high[1] <= y[1], "{low:?} {high:?}");
+    }
+    // Into a pocket as deep as it is, it is told; inside that pocket it is air.
+    let seat = "pocket(p,'z+',rect=(60,20,120,80),depth=9,id='seat')\n";
+    let groove = |from: i32| {
+        source(&format!(
+            "{seat}cut(p,profile=[({from},40),(80,40),(80,46),({from},46)],depth=9,name='win')"
+        ))
+    };
+    says(&only(&groove(-1)), "cutter_too_wide", &["win", "6 mm wide"]);
+    assert_eq!(report(&groove(70)).0, []);
+    // Wide enough; a rebate, a notch off a corner, one that the cutter's round
+    // reaches the end of, and a half round of the cutter's own radius.
+    for profile in [
+        "[(-1,30),(201,30),(201,38),(-1,38)]",
+        "[(50,-5),(58,-5),(58,40),(50,40)]",
+        "[(50,-1),(58,-1),(58,4),(50,4)]",
+        "[(-1,-1),(201,-1),(201,6),(-1,6)]",
+        "[(-1,-1),(6,-1),(6,6),(-1,6)]",
+        "[(50,-1),(56,-1),(56,1),(50,1)]",
+        "[(50,-1),(110,-1),(110,3),(50,3)]",
+        "[['a',(96,-1),(104,-1)],['b',(104,-1),(104,0)],\
+         ['c',(104,0),(96,0),{'center':(100,0),'clockwise':False}],['d',(96,0),(96,-1)]]",
+    ] {
+        assert_eq!(report(&cut(profile)).0, [], "{profile}");
+    }
+}
+
 #[test]
 fn a_thin_wall_is_measured_beside_under_and_between() {
     let shop = "workshop(min_wall=4)\n";

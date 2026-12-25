@@ -1,6 +1,12 @@
 //! The narrowest passage of a cut, measured on its outline. The rectangle around
 //! a bent cut says nothing of it: an L of 6 mm grooves was as wide as its whole
-//! reach (review run 1743).
+//! reach (review run 1743). Nor do the sides drawn past the part's edge: only
+//! those with material behind them hold a cutter (review run 1744).
+//!
+//! The Shaper report's `narrowest_opening` (`ketchup-manufacturing`, which this
+//! crate does not build on) measures straight across from side to side. It takes
+//! every side as standing and a sharp corner as narrow, so it cannot tell what
+//! cannot be made.
 
 use super::PROBE_MM;
 use ketchup_geometry::linalg::{cross2, dot2, sub2};
@@ -29,6 +35,8 @@ struct Side {
     /// straight line.
     segment: usize,
     straight: bool,
+    /// Whether material is behind it.
+    stands: bool,
 }
 
 impl Side {
@@ -54,8 +62,16 @@ struct Disc {
     facing: bool,
 }
 
-/// The narrowest place found: its width and the two places it lies between.
-pub(super) type Passage = (f64, Point, Point);
+/// The narrowest place found.
+pub(super) struct Passage {
+    pub width: f64,
+    /// The two places it lies between.
+    pub from: Point,
+    pub to: Point,
+    /// It is the end of a notch narrower than `width`, the widest cutter that
+    /// still reaches it.
+    pub end: bool,
+}
 
 fn moved(from: Point, along: Point, by: f64) -> Point {
     [from[0] + along[0] * by, from[1] + along[1] * by]
@@ -86,6 +102,7 @@ impl Outline {
                     length,
                     segment: segments[i],
                     straight: segments.iter().filter(|s| **s == segments[i]).count() == 1,
+                    stands: true,
                 }
             })
             .filter(|side| side.length > ROUNDING)
@@ -94,6 +111,73 @@ impl Outline {
             sides.reverse();
         }
         Self { sides }
+    }
+
+    /// The same outline with its sides parted where the material behind them
+    /// begins and ends: at the outline `body` of the part, or at another recess.
+    pub fn standing(self, body: &[Point], material: impl Fn(Point) -> bool) -> Self {
+        let mut sides = Vec::new();
+        for side in self.sides {
+            let stands = |t: f64| material(moved(side.at(t), side.inner(), -PROBE_MM));
+            let looks = if side.straight { PLACES } else { 1 };
+            let mut ends: Vec<f64> = (0..=looks)
+                .map(|place| f64::from(place) / f64::from(looks))
+                .collect();
+            for (index, from) in body.iter().enumerate() {
+                let edge = sub2(body[(index + 1) % body.len()], *from);
+                let lean = cross2(side.along, edge);
+                if lean.abs() > ROUNDING {
+                    let t = cross2(sub2(*from, side.start), edge) / lean / side.length;
+                    ends.extend((0.0..=1.0).contains(&t).then_some(t));
+                }
+            }
+            ends.sort_by(f64::total_cmp);
+            let read: Vec<(f64, bool)> = (ends.windows(2))
+                .map(|pair| (pair[0] + pair[1]) / 2.0)
+                .map(|t| (t, stands(t)))
+                .collect();
+            let mut from = 0.0;
+            let mut part = |to: f64, stands: bool| {
+                let length = side.length * (to - from);
+                if length > ROUNDING {
+                    sides.push(Side {
+                        start: side.at(from),
+                        length,
+                        stands,
+                        ..side
+                    });
+                }
+                from = to;
+            };
+            for (pair, edge) in read.windows(2).zip(&ends[1..]) {
+                let ((mut low, before), (mut high, after)) = (pair[0], pair[1]);
+                if before == after {
+                    continue;
+                }
+                for _ in 0..HALVINGS {
+                    let middle = (low + high) / 2.0;
+                    if stands(middle) == before {
+                        low = middle;
+                    } else {
+                        high = middle;
+                    }
+                }
+                // Looked for a little behind the side, where a slanted edge of the
+                // part ends elsewhere.
+                let near = side.length * (high - edge).abs() <= 4.0 * PROBE_MM;
+                part(if near { *edge } else { high }, before);
+            }
+            part(1.0, read.last().is_some_and(|(_, stands)| *stands));
+        }
+        Self { sides }
+    }
+
+    fn next(&self, side: usize) -> usize {
+        (side + 1) % self.sides.len()
+    }
+
+    fn before(&self, side: usize) -> usize {
+        (side + self.sides.len() - 1) % self.sides.len()
     }
 
     /// The largest disc that touches the outline at `from` with its middle
@@ -106,6 +190,9 @@ impl Outline {
             }
         };
         for (index, side) in self.sides.iter().enumerate() {
+            if !side.stands {
+                continue;
+            }
             let into = side.inner();
             let off = dot2(sub2(from, side.start), into);
             let closing = 1.0 - dot2(into, inward);
@@ -117,10 +204,13 @@ impl Outline {
                     take(radius, foot, index);
                 }
             }
-            let aside = sub2(side.start, from);
-            let ahead = dot2(aside, inward);
-            if ahead > ROUNDING {
-                take(dot2(aside, aside) / (2.0 * ahead), side.start, index);
+            let end = (!self.sides[self.next(index)].stands).then(|| side.at(1.0));
+            for corner in std::iter::once(side.start).chain(end) {
+                let aside = sub2(corner, from);
+                let ahead = dot2(aside, inward);
+                if ahead > ROUNDING {
+                    take(dot2(aside, aside) / (2.0 * ahead), corner, index);
+                }
             }
         }
         best.map(|(radius, to, side)| {
@@ -173,12 +263,29 @@ impl Outline {
         })
     }
 
-    /// The discs at places all along the outline, and the diameter of the
-    /// largest one.
-    fn discs(&self) -> (Vec<Disc>, f64) {
+    /// Whether `side` is the end of a notch, between two sides that face each
+    /// other: a cutter wider than the notch may still reach it, if it is shallow.
+    fn ends_notch(&self, side: usize) -> bool {
+        let [before, after] = [self.before(side), self.next(side)].map(|at| &self.sides[at]);
+        let along = self.sides[side].along;
+        self.sides[side].straight
+            && before.stands
+            && after.stands
+            && cross2(before.along, along) > super::CORNER_SINE
+            && cross2(along, after.along) > super::CORNER_SINE
+            && dot2(before.along, after.along) <= 1.0 - 2.0 * FACING * FACING
+    }
+
+    /// The discs at places all along the outline, those that reach the end of a
+    /// notch by its side, and the diameter of the largest one.
+    fn discs(&self) -> (Vec<Disc>, Vec<(f64, usize)>, f64) {
         let mut passing = Vec::new();
+        let mut reaching = Vec::new();
         let mut widest = 0.0_f64;
         for (index, side) in self.sides.iter().enumerate() {
+            if !side.stands {
+                continue;
+            }
             let places: Vec<f64> = if side.straight {
                 (0..PLACES)
                     .map(|place| (f64::from(place) + 0.5) / f64::from(PLACES))
@@ -186,46 +293,50 @@ impl Outline {
             } else {
                 vec![0.5]
             };
-            let read: Vec<(f64, Disc)> = (places.iter())
-                .filter_map(|t| Some((*t, self.on(index, *t)?)))
-                .collect();
+            let read: Vec<(f64, Option<Disc>)> =
+                (places.iter()).map(|t| (*t, self.on(index, *t))).collect();
+            let faces = |disc: Option<Disc>| disc.is_some_and(|disc| disc.facing);
             let mut keep = |t: f64, disc: Disc| {
                 if disc.facing && !self.wedge(index, t, &disc) {
                     passing.push(disc);
                 }
             };
             for (t, disc) in &read {
-                keep(*t, *disc);
+                disc.iter().for_each(|disc| keep(*t, *disc));
             }
             // Where a passage narrows up to its end, it is narrowest there.
             for pair in read.windows(2) {
-                if pair[0].1.facing == pair[1].1.facing {
+                if faces(pair[0].1) == faces(pair[1].1) {
                     continue;
                 }
-                let (mut across, mut other) = if pair[0].1.facing {
+                let (mut across, mut other) = if faces(pair[0].1) {
                     (pair[0], pair[1].0)
                 } else {
                     (pair[1], pair[0].0)
                 };
                 for _ in 0..HALVINGS {
                     let middle = (across.0 + other) / 2.0;
-                    match self.on(index, middle) {
-                        Some(disc) if disc.facing => across = (middle, disc),
-                        _ => other = middle,
+                    let disc = self.on(index, middle);
+                    if faces(disc) {
+                        across = (middle, disc);
+                    } else {
+                        other = middle;
                     }
                 }
-                keep(across.0, across.1);
+                across.1.iter().for_each(|disc| keep(across.0, *disc));
             }
+            // Nothing in its way: no limit to a disc there.
+            let size = |disc: Option<Disc>| disc.map_or(f64::INFINITY, |disc| disc.diameter);
             let Some(best) =
-                (0..read.len()).max_by(|a, b| read[*a].1.diameter.total_cmp(&read[*b].1.diameter))
+                (0..read.len()).max_by(|a, b| size(read[*a].1).total_cmp(&size(read[*b].1)))
             else {
                 continue;
             };
-            widest = widest.max(read[best].1.diameter);
+            let mut largest = size(read[best].1);
             if side.straight {
                 let mut low = if best == 0 { 0.0 } else { read[best - 1].0 };
                 let mut high = read.get(best + 1).map_or(1.0, |next| next.0);
-                let size = |t: f64| self.on(index, t).map_or(0.0, |disc| disc.diameter);
+                let size = |t: f64| size(self.on(index, t));
                 for _ in 0..HALVINGS {
                     let third = (high - low) / 3.0;
                     if size(low + third) < size(high - third) {
@@ -234,7 +345,11 @@ impl Outline {
                         high -= third;
                     }
                 }
-                widest = widest.max(size((low + high) / 2.0));
+                largest = largest.max(size((low + high) / 2.0));
+            }
+            widest = widest.max(largest);
+            if self.ends_notch(index) {
+                reaching.push((largest, index));
             }
         }
         for (disc, passes) in self.corner_discs() {
@@ -243,31 +358,45 @@ impl Outline {
                 passing.push(disc);
             }
         }
-        (passing, widest)
+        (passing, reaching, widest)
+    }
+
+    /// The corners of the material that stand into the cut, each between the
+    /// directions square to its two sides. Where the material ends along a side,
+    /// the second one leads on along that side.
+    fn standing_corners(&self) -> Vec<(Point, Point, Point)> {
+        let mut corners = Vec::new();
+        for (index, side) in self.sides.iter().enumerate() {
+            let before = &self.sides[self.before(index)];
+            if side.stands && before.stands {
+                if cross2(before.along, side.along) < -super::CORNER_SINE {
+                    corners.push((side.start, before.inner(), side.inner()));
+                }
+            } else if side.stands {
+                let back = [-side.along[0], -side.along[1]];
+                corners.push((side.start, back, side.inner()));
+            } else if before.stands {
+                corners.push((side.start, before.inner(), before.along));
+            }
+        }
+        corners
     }
 
     /// The discs at the corners that stand into the cut, each with whether it
     /// is square to what it touches next.
     fn corner_discs(&self) -> Vec<(Disc, bool)> {
-        let count = self.sides.len();
-        let standing: Vec<usize> = (0..count)
-            .filter(|i| {
-                let before = &self.sides[(i + count - 1) % count];
-                cross2(before.along, self.sides[*i].along) < -super::CORNER_SINE
-            })
-            .collect();
+        let standing = self.standing_corners();
         let mut discs = Vec::new();
-        for corner in &standing {
-            let before = self.sides[(corner + count - 1) % count].inner();
-            let after = self.sides[*corner].inner();
-            let at = self.sides[*corner].start;
-            let sides = (self.sides.iter()).filter_map(|side| {
-                let t = dot2(sub2(at, side.start), side.along);
-                let into = side.inner();
-                ((0.0..=side.length).contains(&t)).then_some([-into[0], -into[1]])
-            });
-            let corners = (standing.iter()).filter_map(|other| {
-                let across = sub2(self.sides[*other].start, at);
+        for (at, before, after) in standing.iter().copied() {
+            let sides = (self.sides.iter())
+                .filter(|side| side.stands)
+                .filter_map(|side| {
+                    let t = dot2(sub2(at, side.start), side.along);
+                    let into = side.inner();
+                    ((0.0..=side.length).contains(&t)).then_some([-into[0], -into[1]])
+                });
+            let corners = (standing.iter()).filter_map(|(other, ..)| {
+                let across = sub2(*other, at);
                 let size = across[0].hypot(across[1]);
                 (size > ROUNDING).then(|| across.map(|value| value / size))
             });
@@ -288,33 +417,44 @@ impl Outline {
         discs
     }
 
-    /// The narrowest passage under `width` between two sides that both stand,
-    /// and the diameter of the largest disc in the outline.
-    pub fn narrowest(&self, width: f64, stands: impl Fn(Point) -> bool) -> (Option<Passage>, f64) {
-        let (mut discs, widest) = self.discs();
-        discs.retain(|disc| disc.diameter < width - CONTACT_FIT_MM);
+    /// The diameter of the largest disc in the outline.
+    pub fn widest(&self) -> f64 {
+        self.discs().2
+    }
+
+    /// The narrowest passage between two sides that both stand.
+    pub fn narrowest(&self) -> Option<Passage> {
+        let (mut discs, reaching, _) = self.discs();
         discs.sort_by(|a, b| a.diameter.total_cmp(&b.diameter));
-        let mut found: Option<(f64, Disc)> = None;
-        for disc in discs {
-            // Of like readings the one straight across: the chords of a curve
-            // read a little off.
-            if found.is_some_and(|(least, _)| disc.diameter > least + CONTACT_FIT_MM / 2.0) {
-                break;
-            }
-            if found.is_some_and(|(_, best)| disc.square <= best.square + ROUNDING) {
-                continue;
-            }
-            let across = sub2(disc.to, disc.from);
-            let size = across[0].hypot(across[1]).max(ROUNDING);
-            let along = across.map(|value| value / size);
-            if stands(moved(disc.from, along, -PROBE_MM)) && stands(moved(disc.to, along, PROBE_MM))
-            {
-                found = Some((found.map_or(disc.diameter, |(least, _)| least), disc));
-            }
+        // Of like readings the one straight across: the chords of a curve read a
+        // little off.
+        let like = (discs.iter())
+            .take_while(|disc| disc.diameter <= discs[0].diameter + CONTACT_FIT_MM / 2.0)
+            .reduce(|best, disc| {
+                if disc.square > best.square + ROUNDING {
+                    disc
+                } else {
+                    best
+                }
+            });
+        let across = like.map(|disc| Passage {
+            width: disc.diameter,
+            from: disc.from,
+            to: disc.to,
+            end: false,
+        });
+        let end = (reaching.into_iter())
+            .filter(|(width, _)| width.is_finite())
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(width, side)| Passage {
+                width,
+                from: self.sides[side].start,
+                to: self.sides[side].at(1.0),
+                end: width > self.sides[side].length + CONTACT_FIT_MM,
+            });
+        match (across, end) {
+            (Some(across), Some(end)) if end.width >= across.width - CONTACT_FIT_MM => Some(across),
+            (across, end) => end.or(across),
         }
-        (
-            found.map(|(_, disc)| (disc.diameter, disc.from, disc.to)),
-            widest,
-        )
     }
 }
