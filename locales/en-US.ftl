@@ -2590,6 +2590,7 @@ axis-name-free = free (blue Z)
 axis-name-plane = free (ground plane)
 axis-name-uniform = uniform
 axis-name-per-axis = per axis
+way-plane = along the face
 value-label-thickness = THICKNESS (MM)
 value-label-radius-distance = RADIUS / DISTANCE (MM)
 value-label-distance = DISTANCE (MM)

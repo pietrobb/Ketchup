@@ -25,6 +25,7 @@ pub(crate) struct Gesture {
     pub(crate) sketch: SketchGesture,
     pub(crate) measure: MeasureGesture,
     pub(crate) transform: TransformModifiers,
+    pub(crate) directions: crate::app::directions::Directions,
     /// The face plane under the pointer while the Mirror tool is active.
     pub(crate) mirror: Option<MirrorPlane>,
     /// While the Offset tool is active: the pointer's distance from the selected

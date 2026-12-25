@@ -2521,6 +2521,7 @@ axis-name-free = voľná (modrá Z)
 axis-name-plane = voľná (podložka)
 axis-name-uniform = rovnomerne
 axis-name-per-axis = po osiach
+way-plane = pozdĺž plochy
 value-label-thickness = HRÚBKA (MM)
 value-label-radius-distance = POLOMER / VZDIALENOSŤ (MM)
 value-label-distance = VZDIALENOSŤ (MM)

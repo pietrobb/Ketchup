@@ -1,12 +1,15 @@
 //! The line being drawn, measured or moved along, in the colour of the axis it runs exactly
 //! along, with the name of the axis and its length.
-use super::directions::Way;
+use super::directions::{Way, WayName};
 use super::measure_axis::axis_color;
 use crate::*;
 
 /// The dashes of the guide from a point to where it falls on the way, in points.
 const GUIDE_DASH: f32 = 5.0;
 const GUIDE_GAP: f32 = 4.0;
+
+/// The colour of what runs along an edge or a sloped face, not along an axis.
+const WAY_COLOR: Color32 = Color32::from_rgb(190, 130, 255);
 
 /// The colour of a line that runs along an axis or another way, and what it runs along.
 pub(crate) struct LineLook {
@@ -23,10 +26,16 @@ impl KetchupApp {
         }
         let axis = [Axis::X, Axis::Y, Axis::Z]
             .into_iter()
-            .find(|axis| Way::along(start, *axis).runs_through(end))?;
+            .find(|axis| Way::along(start, *axis).runs_through(end))
+            .map(WayName::Axis);
+        let name = axis.or_else(|| Some(self.way_of_line(start, end)?.name))?;
+        let (color, key) = match name {
+            WayName::Axis(axis) => (axis_color(axis), axis_name_key(axis)),
+            WayName::Plane => (WAY_COLOR, "way-plane"),
+        };
         Some(LineLook {
-            color: axis_color(axis),
-            name: self.catalog.text(axis_name_key(axis)),
+            color,
+            name: self.catalog.text(key),
         })
     }
 
@@ -55,6 +64,19 @@ impl KetchupApp {
             Color32::WHITE,
         );
         color
+    }
+
+    /// The way between the ends of the arc being drawn; until the second one is placed, as
+    /// the line there when it runs along something.
+    pub(crate) fn paint_chord(&self, painter: &egui::Painter, rect: Rect, from: Vec3, to: Vec3) {
+        let color = Color32::from_rgb(160, 160, 170);
+        let end = self.gesture.sketch.end;
+        if end.is_none() && self.line_look(from, to).is_some() {
+            self.paint_named_line(painter, rect, [from, to], color);
+            return;
+        }
+        let ends = [from, end.unwrap_or(to)].map(|point| self.project(point, rect));
+        painter.line_segment(ends, Stroke::new(1.0_f32, color));
     }
 
     /// Beside a locked way with a point marked, the dashed line from the point to where it

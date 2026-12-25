@@ -122,8 +122,8 @@ impl KetchupApp {
         self.spline_first_point_at_screen(pointer, rect)
             .or_else(|| self.drawing_origin_snap(pointer, rect))
             .or_else(|| {
-                self.drawing_snap_at_screen(pointer, rect)
-                    .map(|snap| snap.position_mm)
+                let snap = self.drawing_snap_at_screen(pointer, rect);
+                self.snapped_or_on_way(snap, pointer, rect)
             })
             .or_else(|| {
                 self.seen_datum_snap_at_screen(pointer, rect, self.snapping_frame())

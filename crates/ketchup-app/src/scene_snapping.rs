@@ -1,3 +1,4 @@
+use super::app::directions::is_on_edge;
 use super::*;
 use ketchup_model::tolerance::{
     ACCUMULATED_ROUNDING, APPROXIMATION, DEFAULT_LINEAR_TOLERANCE_MM, ROUNDING,
@@ -1655,6 +1656,43 @@ impl KetchupApp {
             }
         }
         Some(candidates)
+    }
+
+    /// The straight edge of its part, from end to end, that the marked `snap` lies on;
+    /// `None` on a curved one and at a point of no edge.
+    pub(super) fn segment_at(&self, snap: &SnapResult, rect: Rect) -> Option<[Vec3; 2]> {
+        if !matches!(snap.kind, SnapKind::Edge | SnapKind::Midpoint) {
+            return None;
+        }
+        if matches!(snap.reference.element, ElementId::Underlay { .. }) {
+            return self.segment_of_drawing(&snap.reference);
+        }
+        let snapshot = self.document.current();
+        self.refresh_interaction_projection_cache(&snapshot);
+        let cache = self.hover.projection_cache.borrow();
+        let layers = self.scene_snap_layers(cache.as_ref()?, &snapshot)?;
+        let projector = self.screen_projector(rect);
+        let at = projector.project(snap.position_mm);
+        let edges = layers.iter().flat_map(|layer| {
+            let moved = projector.moved(layer.offset);
+            let hull_bounds = |corners: &[Vec3]| moved.hull_bounds(corners);
+            members_near(hull_bounds, &layer.geometry.edge_groups, at, 1.0)
+                .into_iter()
+                .filter_map(|[edge, _, _]| {
+                    let (reference, points) = &layer.geometry.edges[edge];
+                    if reference.instance_path != snap.reference.instance_path {
+                        return None;
+                    }
+                    let ends = [layer.at(*points.first()?), layer.at(*points.last()?)];
+                    let on_edge = |point: Vec3| is_on_edge(ends, point);
+                    (on_edge(snap.position_mm)
+                        && points.iter().all(|point| on_edge(layer.at(*point))))
+                    .then_some((*reference == snap.reference, ends))
+                })
+        });
+        edges
+            .max_by_key(|(marked, _)| *marked)
+            .map(|(_, ends)| ends)
     }
 
     /// The whole visible edge nearest the pointer within `tolerance_px`, as a

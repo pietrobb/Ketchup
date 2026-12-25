@@ -971,22 +971,6 @@ impl KetchupApp {
         )))
     }
 
-    pub(crate) fn sketch_point_at_screen_unsquared(
-        &self,
-        pointer: Pos2,
-        rect: Rect,
-    ) -> Option<Vec3> {
-        if self.active_tool == ActiveTool::Line
-            && let Some(way) = self.locked_way()
-        {
-            return self
-                .scene_snap_at_screen(pointer, rect, 8.0, None)
-                .map(|snap| way.foot(snap.position_mm))
-                .or_else(|| way.under(&self.view_ray(pointer, rect)?));
-        }
-        self.drawing_input_point(pointer, rect)
-    }
-
     fn navigation_anchor(&self, pointer: Pos2, rect: Rect) -> Option<Vec3> {
         // Navigation needs surface depth, not a nearby snap or a wait for its index.
         if let Some(hit) = self.pick_result_with_scene_snap(pointer, rect, 0.0, || None) {
@@ -1346,7 +1330,9 @@ impl KetchupApp {
         let click = response.hovered() && (primary_press.is_some() || primary_release);
         // A click waits for snaps still being built; a hover never does.
         self.start_snap_frame(click && !camera_dragging && !preserve_hover);
+        self.hold_way(ui);
         if camera_dragging {
+            self.gesture.directions.hide();
             self.hover.pick = None;
             self.hover.target = None;
             self.hover.snap = None;
@@ -2813,11 +2799,7 @@ impl KetchupApp {
                 let color = Color32::from_rgb(255, 199, 68);
                 self.paint_named_line(painter, response.rect, [start, cursor], color);
             } else if self.active_tool == ActiveTool::Arc {
-                let chord = [start, self.gesture.sketch.end.unwrap_or(cursor)];
-                painter.line_segment(
-                    chord.map(|point| self.project(point, response.rect)),
-                    Stroke::new(1.0_f32, Color32::from_rgb(160, 160, 170)),
-                );
+                self.paint_chord(painter, response.rect, start, cursor);
                 if let Some(end) = self.gesture.sketch.end
                     && let Some(arc) = self.drawing_arc(start, end, cursor)
                 {
@@ -3421,6 +3403,7 @@ impl KetchupApp {
         self.hover.snap = self.snap_for_tool(rect);
         let moved = pointer_moved || on_before != self.hovered_references();
         self.update_underlay_preselection(pointer, rect, moved);
+        self.infer_way(pointer, rect);
     }
 
     pub(crate) fn refresh_hover_choice(&mut self) {

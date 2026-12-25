@@ -2584,6 +2584,7 @@ axis-name-free = frei (blau Z)
 axis-name-plane = frei (Grundebene)
 axis-name-uniform = gleichmäßig
 axis-name-per-axis = pro Achse
+way-plane = entlang der Fläche
 value-label-thickness = STÄRKE (MM)
 value-label-radius-distance = RADIUS / ABSTAND (MM)
 value-label-distance = ABSTAND (MM)

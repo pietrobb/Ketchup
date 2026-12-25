@@ -2572,6 +2572,7 @@ axis-name-free = szabad (kék Z)
 axis-name-plane = szabad (alapsík)
 axis-name-uniform = egységes
 axis-name-per-axis = tengelyenként
+way-plane = a felület mentén
 value-label-thickness = VASTAGSÁG (MM)
 value-label-radius-distance = SUGÁR / TÁVOLSÁG (MM)
 value-label-distance = TÁVOLSÁG (MM)

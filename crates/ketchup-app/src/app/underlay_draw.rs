@@ -297,9 +297,9 @@ impl KetchupApp {
             .underlay(target.underlay)?
             .plan_height()?;
         let frame = WorkplaneFrame::principal(PrincipalPlane::Xy).offset(height);
+        let snap = self.scene_snap_at_screen(pointer, rect, DRAWING_SNAP_PIXELS, Some(frame));
         Some(
-            self.scene_snap_at_screen(pointer, rect, DRAWING_SNAP_PIXELS, Some(frame))
-                .map(|snap| snap.position_mm)
+            self.snapped_or_on_way(snap, pointer, rect)
                 .or_else(|| {
                     self.datum_snap_at_screen(pointer, rect, Some(frame))
                         .map(|(point, _)| point)

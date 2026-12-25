@@ -188,23 +188,32 @@ impl KetchupApp {
     }
 
     /// Whether a value still corrects the line or arc just clicked: the pointer is where it
-    /// was after the click. Once it goes farther than it catches a point, the value is the
-    /// next one, also when it comes back.
+    /// was after the click.
+    pub(crate) fn rests_at_drawn_edge(&self, pointer: Pos2) -> bool {
+        self.shape_on_offer().is_some_and(|line| {
+            (line.resting)
+                .is_none_or(|at| at.distance(pointer) <= drawing_plane::DRAWING_SNAP_PIXELS)
+        })
+    }
+
+    /// [`Self::rests_at_drawn_edge`]; once the pointer goes farther than it catches a point,
+    /// the value is the next one, also when it comes back.
     fn pointer_rests_at_drawn_edge(&mut self, pointer: Pos2) -> bool {
         if self.shape_on_offer().is_none() {
+            return false;
+        }
+        if !self.rests_at_drawn_edge(pointer) {
+            self.end_transform_correction();
             return false;
         }
         if let Some(CorrectionSession {
             operation: CorrectionOperation::Shape(line),
             ..
         }) = self.transform_tool.correction.as_mut()
-            && line.resting.get_or_insert(pointer).distance(pointer)
-                <= drawing_plane::DRAWING_SNAP_PIXELS
         {
-            return true;
+            line.resting.get_or_insert(pointer);
         }
-        self.end_transform_correction();
-        false
+        true
     }
 
     /// The size of the shape begun at `start` with the pointer at `cursor`, as it is typed.

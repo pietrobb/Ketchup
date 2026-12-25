@@ -2643,6 +2643,7 @@ axis-name-free = liber (Z albastru)
 axis-name-plane = liber (planul solului)
 axis-name-uniform = uniform
 axis-name-per-axis = pe axă
+way-plane = de-a lungul feței
 value-label-thickness = GROSIME (MM)
 value-label-radius-distance = RAZĂ / DISTANȚĂ (MM)
 value-label-distance = DISTANȚĂ (MM)
