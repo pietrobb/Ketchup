@@ -4,6 +4,7 @@
 
 use crate::*;
 use ketchup_model::document::{SavedCamera, SavedView, SavedViewId};
+use std::f32::consts::{PI, TAU};
 
 mod viewer;
 
@@ -246,7 +247,14 @@ impl KetchupApp {
             ProjectionMode::Perspective
         };
         self.camera.yaw = camera.yaw_rad as f32;
-        self.camera.pitch = camera.pitch_rad as f32;
+        // Orbit keeps the angle between -PI, the view from below, and 0, the one from above;
+        // older scenes can hold the same view a turn further.
+        let pitch = camera.pitch_rad as f32;
+        self.camera.pitch = if (-PI..PI).contains(&pitch) {
+            pitch
+        } else {
+            (pitch + PI).rem_euclid(TAU) - PI
+        };
         self.camera.target_z = camera.target_z_mm;
         self.camera.zoom = camera.zoom as f32;
         self.camera.pan = Vec2::new(camera.pan[0] as f32, camera.pan[1] as f32);

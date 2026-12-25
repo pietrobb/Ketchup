@@ -5,6 +5,7 @@ use super::screen_projector::mesh_index;
 use super::viewport_paint::facing;
 pub(crate) use super::viewport_paint::paint_dashed_segment;
 use crate::*;
+use std::f32::consts::PI;
 
 impl KetchupApp {
     pub fn current_sheet_metal_manufacturing_projection(
@@ -1006,7 +1007,7 @@ impl KetchupApp {
 
     pub(crate) fn orbit(&mut self, pointer_delta: Vec2) {
         self.camera.yaw += pointer_delta.x * 0.006;
-        self.camera.pitch += pointer_delta.y * 0.006;
+        self.camera.pitch = (self.camera.pitch + pointer_delta.y * 0.006).clamp(-PI, 0.0);
     }
 
     /// The first measured point while a measurement is being taken.

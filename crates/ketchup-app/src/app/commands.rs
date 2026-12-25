@@ -510,7 +510,7 @@ impl KetchupApp {
             AppCommand::HomeView => self.home_view(),
             AppCommand::ViewIso => self.look_isometric(),
             AppCommand::ViewTop => self.look_from(0.0, 0.0, "view-top"),
-            AppCommand::ViewBottom => self.look_from(0.0, std::f32::consts::PI, "view-bottom"),
+            AppCommand::ViewBottom => self.look_from(0.0, -std::f32::consts::PI, "view-bottom"),
             AppCommand::ViewFront => {
                 self.look_from(0.0, -std::f32::consts::FRAC_PI_2, "view-front");
             }

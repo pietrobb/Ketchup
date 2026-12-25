@@ -187,14 +187,40 @@ fn distant_part_wheel_and_middle_double_click_keep_a_surface_in_view() {
 }
 
 #[test]
-fn orbit_passes_both_poles_without_a_pitch_limit() {
+fn orbit_stops_at_the_views_from_above_and_from_below() {
     let mut app = KetchupApp::new();
+    for (drag, looks) in [(4000.0, -1.0), (-4000.0, 1.0), (4000.0, -1.0)] {
+        for _ in 0..40 {
+            app.orbit(Vec2::new(3.0, drag / 40.0));
+            // Never upside down: up in the model never points down on the screen.
+            assert!(app.camera_basis().1.z > -1.0e-6, "{}", app.camera.pitch);
+        }
+        assert!((app.camera_basis().2.z - looks).abs() < 1.0e-6);
+    }
+}
 
-    app.orbit(Vec2::new(0.0, 400.0));
-    assert!(app.camera.pitch > 1.2);
-
-    app.orbit(Vec2::new(0.0, -800.0));
-    assert!(app.camera.pitch < -1.2);
+#[test]
+fn a_view_from_below_turns_by_what_is_dragged() {
+    let turned = |app: &mut KetchupApp| {
+        let before = app.camera_basis().2;
+        assert!((before.z - 1.0).abs() < 1.0e-6, "{before:?}");
+        app.orbit(Vec2::new(0.0, 10.0));
+        let after = app.camera_basis().2;
+        let cosine = before.x * after.x + before.y * after.y + before.z * after.z;
+        assert!((cosine.acos() - 0.06).abs() < 1.0e-3, "{after:?}");
+    };
+    let mut app = KetchupApp::new();
+    app.dispatch_command(AppCommand::ViewBottom);
+    let saved = app.saved_camera();
+    turned(&mut app);
+    // A scene of an older file looks from below at the other end of the turn.
+    for pitch in [-std::f32::consts::PI, std::f32::consts::PI] {
+        app.set_saved_camera(&ketchup_model::document::SavedCamera {
+            pitch_rad: f64::from(pitch),
+            ..saved
+        });
+        turned(&mut app);
+    }
 }
 
 #[test]

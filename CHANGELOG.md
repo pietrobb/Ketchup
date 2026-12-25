@@ -38,6 +38,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - Every menu scrolls on a low screen, so its last item can be reached. What the view shows is switched under **View > Display**, also in the right-click menu, and the switches that are on are marked.
 - The command search (Ctrl+K) also finds commands by the words other programs use, such as extrude, erase, tape or ungroup, in every language. **View > Cut the model open** opens and closes the section.
 - A greyed-out command, tool or button says what to select or do first, such as which faces, edges or drawing it needs.
+- Orbit stops at the view from above and the view from below, so the model no longer turns upside down.
 
 **DXF and DWG drawings**
 
