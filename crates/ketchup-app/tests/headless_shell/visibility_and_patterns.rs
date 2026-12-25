@@ -1371,7 +1371,7 @@ fn occurrence_align_is_localized_previewed_and_one_undo_step() {
             .expect("the reference occurrence exists");
         let reference_row = shell.catalog().format(
             "outliner-instance",
-            &BTreeMap::from([("visibility", "◉".to_owned()), ("name", reference_name)]),
+            &BTreeMap::from([("name", reference_name)]),
         );
         shell.click_row(&reference_row);
         shell.settle();

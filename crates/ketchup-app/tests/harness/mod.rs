@@ -929,6 +929,16 @@ impl Shell {
         self.run_idle();
     }
 
+    /// Where the outliner row or button whose accessible name is `label` is painted.
+    pub fn row_rect(&mut self, label: &str) -> Rect {
+        assert!(
+            self.reveal_role_and_label(Role::Button, label),
+            "no row {label}"
+        );
+        let row = self.harness.get_by_role_and_label(Role::Button, label);
+        row.rect()
+    }
+
     /// Double-click the outliner row whose accessible name is `label`.
     pub fn double_click_row(&mut self, label: &str) {
         self.reveal_role_and_label(Role::Button, label);

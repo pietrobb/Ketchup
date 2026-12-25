@@ -295,6 +295,12 @@ impl KetchupApp {
     /// Whether the part at `path` is one a command of the open context can take by itself:
     /// a visible part or component of the document, or of the open component.
     pub(crate) fn occurrence_in_active_context(&self, path: &InstancePath) -> bool {
+        self.is_direct_member(&self.document.current(), path) && self.part_is_reached(path)
+    }
+
+    /// Whether the part at `path` of `snapshot`, seen or hidden, is a part or component of
+    /// the open context and not one inside a component of it.
+    pub(crate) fn is_direct_member(&self, snapshot: &Snapshot, path: &InstancePath) -> bool {
         let direct = match self.selection.edit_context.last() {
             Some(EditContext::Definition { instance_path, .. }) => {
                 let steps = path.steps().iter().skip(instance_path.steps().len());
@@ -305,7 +311,7 @@ impl KetchupApp {
             }
             _ => path.is_root(),
         };
-        direct && self.part_is_reached(path)
+        direct && self.lies_in_open(snapshot, path)
     }
 
     /// Whether the part at `path` lies in the open context, in whatever object of it.

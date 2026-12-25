@@ -712,6 +712,7 @@ selection-source-hint = Show these lines in the program
 selection-size-w = W
 selection-size-d = D
 selection-size-h = H
+selection-card-empty = Nothing is selected. Click a part in the view or in the list.
 selection-measures-title = Selection
 selection-measures-parts = Selected parts: { $count }
 selection-measures-size = Size X × Y × Z: { $size } mm
@@ -2485,11 +2486,14 @@ outliner-group = ▸ { $name }    { $count ->
         [one] { $count } member
        *[other] { $count } members
     }
-outliner-object = { $visibility }  { $name }    { $dimensions } mm
-outliner-object-grouped = { $visibility }  { $name }    { $dimensions } mm    · Group { $group }
+outliner-object = { $name }    { $dimensions } mm
+outliner-object-grouped = { $name }    { $dimensions } mm    · Group { $group }
 outliner-component = { $name }    { $count }×    { $dimensions } mm
-outliner-instance = { $visibility }  { $name }
-outliner-instance-grouped = { $visibility }  { $name }    · Group { $group }
+outliner-instance = { $name }
+outliner-instance-grouped = { $name }    · Group { $group }
+outliner-hide-part = Hide { $name }
+outliner-show-part = Show { $name }
+digest-part-hidden-by-layer = { $name } is still hidden because layer “{ $layer }” is off; turn the layer on to see it
 visibility-shown = shown
 visibility-hidden = hidden
 tags-visibility = { $hidden } hidden of { $total ->

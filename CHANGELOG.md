@@ -29,6 +29,13 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - A dimension picked on the model can be deleted. **Dimension** places its line where the third click goes in a side view, and measures a part when its first point is on one. A document with a dimension placed in a side view opens only in this version or newer.
 - A greyed-out menu command shows its reason when pointed at.
 
+**Window**
+
+- Esc closes the open menu or dialog first and keeps the selection; letters typed into a dialog no longer start a tool. Name fields are ready to type in, and Enter confirms.
+- A selection window can start on a part, such as a floor. Drawn over a drawing and parts, it takes the parts; the status says how many drawing objects were left out. With **Draw into drawing** on it takes the drawing. It no longer takes parts the section hides.
+- The eye of an Outliner row shows or hides that part, and a hidden part can be selected there. If its layer is off, the status names the layer.
+- What is selected shows in a panel of fixed height below the list, so a double-click in the Outliner no longer lands on another row.
+
 **DXF and DWG drawings**
 
 - A hatch keeps the scale, angle and lines it was read with, moves with its outline, and its lines no longer catch the pointer. A click inside picks the smaller of two hatches.

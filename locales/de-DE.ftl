@@ -712,6 +712,7 @@ selection-source-hint = Diese Zeilen im Programm anzeigen
 selection-size-w = B
 selection-size-d = T
 selection-size-h = H
+selection-card-empty = Nichts ausgewählt. Klicken Sie in der Ansicht oder in der Liste auf ein Teil.
 selection-measures-title = Auswahl
 selection-measures-parts = Ausgewählte Teile: { $count }
 selection-measures-size = Größe X × Y × Z: { $size } mm
@@ -2485,11 +2486,14 @@ outliner-group = ▸ { $name }    { $count ->
         [one] { $count } Mitglied
        *[other] { $count } Mitglieder
     }
-outliner-object = { $visibility }  { $name }    { $dimensions } mm
-outliner-object-grouped = { $visibility }  { $name }    { $dimensions } mm    · Gruppe { $group }
+outliner-object = { $name }    { $dimensions } mm
+outliner-object-grouped = { $name }    { $dimensions } mm    · Gruppe { $group }
 outliner-component = { $name }    { $count }×    { $dimensions } mm
-outliner-instance = { $visibility }  { $name }
-outliner-instance-grouped = { $visibility }  { $name }    · Gruppe { $group }
+outliner-instance = { $name }
+outliner-instance-grouped = { $name }    · Gruppe { $group }
+outliner-hide-part = { $name } ausblenden
+outliner-show-part = { $name } einblenden
+digest-part-hidden-by-layer = { $name } bleibt ausgeblendet, weil die Ebene „{ $layer }“ ausgeschaltet ist; schalten Sie die Ebene ein
 visibility-shown = eingeblendet
 visibility-hidden = ausgeblendet
 tags-visibility = { $hidden } ausgeblendet von { $total ->

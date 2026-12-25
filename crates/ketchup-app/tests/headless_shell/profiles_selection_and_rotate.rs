@@ -2484,7 +2484,6 @@ fn move_rejects_an_outliner_selection_change_during_the_gesture() {
         &BTreeMap::from([
             ("name", second_name),
             ("dimensions", "100 × 60 × 20".to_owned()),
-            ("visibility", "◉".to_owned()),
         ]),
     );
     assert!(shell.app().transform_gesture_active());
@@ -2553,7 +2552,6 @@ fn rotate_rejects_an_outliner_selection_change_during_the_gesture() {
         &BTreeMap::from([
             ("name", second_name),
             ("dimensions", "100 × 60 × 20".to_owned()),
-            ("visibility", "◉".to_owned()),
         ]),
     );
     shell.click_row(&second_row);

@@ -5,6 +5,21 @@ use crate::*;
 /// How much further right each level of nested groups starts, in points.
 const OUTLINER_INDENT: f32 = 14.0;
 
+impl OutlinerOccurrence {
+    pub(crate) fn of(item: &SceneOccurrence) -> Self {
+        #[cfg(test)]
+        let matrix = item.transform.matrix();
+        Self {
+            instance_path: item.instance_path.clone(),
+            name: item.occurrence_name.clone(),
+            #[cfg(test)]
+            position: format!("{},{}", format_height(matrix[3]), format_height(matrix[7])),
+            visible: item.visible,
+            parent: item.parent,
+        }
+    }
+}
+
 impl KetchupApp {
     pub(crate) fn show_outliner(&mut self, ui: &mut egui::Ui) {
         if self.window.panes.outliner_visible {
@@ -53,33 +68,12 @@ impl KetchupApp {
                             } else {
                                 occurrence.name.clone()
                             };
-                            let mut arguments = BTreeMap::from([
-                                ("name", name),
-                                ("dimensions", definition.specification),
-                                (
-                                    "visibility",
-                                    if occurrence.visible { "◉" } else { "○" }.to_owned(),
-                                ),
-                            ]);
-                            let key = if let Some(group_id) = occurrence.parent {
-                                arguments.insert(
-                                    "group",
-                                    self.object_name(&PickedObject::Group(group_id)),
-                                );
-                                "outliner-object-grouped"
-                            } else {
-                                "outliner-object"
-                            };
-                            let response = ui.selectable_label(
-                                self.selection.contains(&occurrence.instance_path),
-                                self.catalog.format(key, &arguments),
+                            self.show_part_row(
+                                ui,
+                                &occurrence,
+                                name,
+                                Some(definition.specification),
                             );
-                            if response.double_clicked() {
-                                self.enter_occurrence_context(occurrence.instance_path.clone());
-                            } else if response.clicked() {
-                                let additive = ui.input(|input| input.modifiers.shift);
-                                self.select_from_outliner(occurrence.instance_path, additive);
-                            }
                         } else {
                             let count = definition.occurrences.len();
                             let heading = self.catalog.format(
@@ -95,38 +89,8 @@ impl KetchupApp {
                                 .id_salt(definition_id.0)
                                 .show(ui, |ui| {
                                     for occurrence in definition.occurrences {
-                                        let mut arguments = BTreeMap::from([
-                                            ("name", occurrence.name),
-                                            (
-                                                "visibility",
-                                                if occurrence.visible { "◉" } else { "○" }
-                                                    .to_owned(),
-                                            ),
-                                        ]);
-                                        let key = if let Some(group_id) = occurrence.parent {
-                                            arguments.insert(
-                                                "group",
-                                                self.object_name(&PickedObject::Group(group_id)),
-                                            );
-                                            "outliner-instance-grouped"
-                                        } else {
-                                            "outliner-instance"
-                                        };
-                                        let row = ui.selectable_label(
-                                            self.selection.contains(&occurrence.instance_path),
-                                            self.catalog.format(key, &arguments),
-                                        );
-                                        if row.double_clicked() {
-                                            self.enter_occurrence_context(
-                                                occurrence.instance_path.clone(),
-                                            );
-                                        } else if row.clicked() {
-                                            let additive = ui.input(|input| input.modifiers.shift);
-                                            self.select_from_outliner(
-                                                occurrence.instance_path,
-                                                additive,
-                                            );
-                                        }
+                                        let name = occurrence.name.clone();
+                                        self.show_part_row(ui, &occurrence, name, None);
                                     }
                                 });
                             if response.header_response.clicked() {
@@ -143,6 +107,107 @@ impl KetchupApp {
         }
         self.show_pocket_properties(ui);
         self.show_classification_dimensions(ui);
+    }
+
+    /// The row of one part or component: its eye, then `name`, its size when it is the only
+    /// one of its kind, and its group. A click selects it, a double click opens it.
+    pub(crate) fn show_part_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        part: &OutlinerOccurrence,
+        name: String,
+        dimensions: Option<String>,
+    ) {
+        let key = match (&dimensions, part.parent) {
+            (Some(_), Some(_)) => "outliner-object-grouped",
+            (Some(_), None) => "outliner-object",
+            (None, Some(_)) => "outliner-instance-grouped",
+            (None, None) => "outliner-instance",
+        };
+        let named = BTreeMap::from([("name", name)]);
+        let mut arguments = named.clone();
+        arguments.extend(dimensions.map(|dimensions| ("dimensions", dimensions)));
+        let group = part.parent.map(PickedObject::Group);
+        arguments.extend(group.map(|group| ("group", self.object_name(&group))));
+        let path = &part.instance_path;
+        let row = ui.horizontal(|ui| {
+            // A part inside a component is hidden with the whole component.
+            if path.is_root() {
+                let (glyph, action) = if part.visible {
+                    ("👁", "outliner-hide-part")
+                } else {
+                    ("○", "outliner-show-part")
+                };
+                if icon_button(ui, true, glyph, &self.catalog.format(action, &named)).clicked() {
+                    self.set_part_visibility(path.root_occurrence(), !part.visible);
+                }
+            }
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            ui.selectable_label(
+                self.selection.contains(path),
+                self.catalog.format(key, &arguments),
+            )
+        });
+        if row.inner.double_clicked() {
+            self.enter_occurrence_context(path.clone());
+        } else if row.inner.clicked() {
+            let additive = ui.input(|input| input.modifiers.shift);
+            self.select_from_outliner(path.clone(), additive);
+        }
+    }
+
+    /// The eye of a row: shows or hides one part as one step, whatever is selected. A layer
+    /// that is off hides the part still, and the status names it.
+    fn set_part_visibility(&mut self, id: OccurrenceId, visible: bool) {
+        let snapshot = self.document.current();
+        let Some(part) = snapshot.occurrence(id) else {
+            return;
+        };
+        let command = CanonicalCommand::SetOccurrenceVisibility { id, visible };
+        if part.visible() != visible && !self.commit_batch(&CommandBatch::new(vec![command])) {
+            return;
+        }
+        let layers_off = (part.tags().iter())
+            .filter_map(|tag| snapshot.tag(*tag))
+            .filter(|tag| !tag.visible())
+            .map(|tag| tag.name().to_owned())
+            .collect::<Vec<_>>();
+        self.digest = if visible && !layers_off.is_empty() {
+            self.catalog.format(
+                "digest-part-hidden-by-layer",
+                &BTreeMap::from([
+                    ("name", part.name().to_owned()),
+                    ("layer", layers_off.join(", ")),
+                ]),
+            )
+        } else {
+            self.catalog.format(
+                if visible {
+                    "digest-unhidden"
+                } else {
+                    "digest-hidden"
+                },
+                &BTreeMap::from([("count", "1".to_owned())]),
+            )
+        };
+    }
+
+    /// Selects the part or component of an Outliner row, exactly that one: the way to one
+    /// part of a closed group and to a hidden part.
+    pub(crate) fn select_from_outliner(&mut self, instance_path: InstancePath, additive: bool) {
+        let snapshot = self.document.current();
+        if !self.is_direct_member(&snapshot, &instance_path) {
+            return;
+        }
+        let mut scene = snapshot.scene_query().into_iter();
+        let row = scene.find(|item| item.instance_path == instance_path);
+        self.select_object(PickedObject::Occurrence(instance_path), additive);
+        if let Some(item) = row {
+            self.digest = self.catalog.format(
+                "digest-selected-outliner",
+                &BTreeMap::from([("name", item.occurrence_name)]),
+            );
+        }
     }
 
     /// The layers, with what each holds and its visibility.

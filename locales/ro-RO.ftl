@@ -715,6 +715,7 @@ selection-source-hint = Arată aceste linii în program
 selection-size-w = L
 selection-size-d = A
 selection-size-h = Î
+selection-card-empty = Nu este selectat nimic. Faceți clic pe o piesă în vedere sau în listă.
 selection-measures-title = Selecție
 selection-measures-parts = Piese selectate: { $count }
 selection-measures-size = Dimensiune X × Y × Z: { $size } mm
@@ -2539,11 +2540,14 @@ outliner-group = ▸ { $name }    { $count ->
         [few] { $count } membri
        *[other] { $count } de membri
     }
-outliner-object = { $visibility }  { $name }    { $dimensions } mm
-outliner-object-grouped = { $visibility }  { $name }    { $dimensions } mm    · Grupul { $group }
+outliner-object = { $name }    { $dimensions } mm
+outliner-object-grouped = { $name }    { $dimensions } mm    · Grupul { $group }
 outliner-component = { $name }    { $count }×    { $dimensions } mm
-outliner-instance = { $visibility }  { $name }
-outliner-instance-grouped = { $visibility }  { $name }    · Grupul { $group }
+outliner-instance = { $name }
+outliner-instance-grouped = { $name }    · Grupul { $group }
+outliner-hide-part = Ascunde { $name }
+outliner-show-part = Afișează { $name }
+digest-part-hidden-by-layer = { $name } rămâne ascuns, deoarece stratul „{ $layer }” este oprit; porniți stratul
 visibility-shown = afișat
 visibility-hidden = ascuns
 tags-visibility = { $hidden } ascunse din { $total ->

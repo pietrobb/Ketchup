@@ -712,6 +712,7 @@ selection-source-hint = Sorok megjelenítése a programban
 selection-size-w = Sz
 selection-size-d = Mé
 selection-size-h = Ma
+selection-card-empty = Nincs kijelölve semmi. Kattints egy alkatrészre a nézetben vagy a listában.
 selection-measures-title = Kijelölés
 selection-measures-parts = Kijelölt alkatrészek: { $count }
 selection-measures-size = Méret X × Y × Z: { $size } mm
@@ -2485,11 +2486,14 @@ outliner-group = ▸ { $name }    { $count ->
         [one] { $count } elem
        *[other] { $count } elem
     }
-outliner-object = { $visibility }  { $name }    { $dimensions } mm
-outliner-object-grouped = { $visibility }  { $name }    { $dimensions } mm    · Csoport: { $group }
+outliner-object = { $name }    { $dimensions } mm
+outliner-object-grouped = { $name }    { $dimensions } mm    · Csoport: { $group }
 outliner-component = { $name }    { $count }×    { $dimensions } mm
-outliner-instance = { $visibility }  { $name }
-outliner-instance-grouped = { $visibility }  { $name }    · Csoport: { $group }
+outliner-instance = { $name }
+outliner-instance-grouped = { $name }    · Csoport: { $group }
+outliner-hide-part = { $name } elrejtése
+outliner-show-part = { $name } megjelenítése
+digest-part-hidden-by-layer = { $name } továbbra is rejtett, mert a(z) „{ $layer }” réteg ki van kapcsolva; kapcsold be a réteget
 visibility-shown = látható
 visibility-hidden = rejtett
 tags-visibility = { $total ->

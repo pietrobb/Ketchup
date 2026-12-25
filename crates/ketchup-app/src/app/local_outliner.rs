@@ -74,23 +74,8 @@ impl KetchupApp {
                     Some(InstancePathStep::Occurrence(_))
                 )
         }) {
-            let label = self.catalog.format(
-                "outliner-instance",
-                &BTreeMap::from([
-                    ("name", item.occurrence_name.clone()),
-                    (
-                        "visibility",
-                        if item.visible { "◉" } else { "○" }.to_owned(),
-                    ),
-                ]),
-            );
-            let response = ui.selectable_label(self.selection.contains(&item.instance_path), label);
-            if response.double_clicked() {
-                self.enter_occurrence_context(item.instance_path.clone());
-            } else if response.clicked() {
-                let additive = ui.input(|input| input.modifiers.shift);
-                self.select_from_outliner(item.instance_path.clone(), additive);
-            }
+            let part = OutlinerOccurrence::of(item);
+            self.show_part_row(ui, &part, part.name.clone(), None);
         }
     }
 

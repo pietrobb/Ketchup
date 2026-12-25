@@ -148,24 +148,6 @@ impl KetchupApp {
         (definitions.len() == 1).then(|| *definitions.first().expect("one definition exists"))
     }
 
-    /// Selects the part or component of an Outliner row, exactly that one: the way to one
-    /// part of a closed group.
-    pub(crate) fn select_from_outliner(&mut self, instance_path: InstancePath, additive: bool) {
-        if !self.occurrence_in_active_context(&instance_path) {
-            return;
-        }
-        let snapshot = self.document.current();
-        let mut scene = snapshot.scene_query().into_iter();
-        let row = scene.find(|item| item.instance_path == instance_path);
-        self.select_object(PickedObject::Occurrence(instance_path), additive);
-        if let Some(item) = row {
-            self.digest = self.catalog.format(
-                "digest-selected-outliner",
-                &BTreeMap::from([("name", item.occurrence_name)]),
-            );
-        }
-    }
-
     pub(crate) fn select_definition(&mut self, definition_id: DefinitionId, additive: bool) {
         let snapshot = self.document.current();
         let Some(definition) = snapshot.definition(definition_id) else {
@@ -193,11 +175,8 @@ impl KetchupApp {
         let snapshot = self.document.current();
         let projection = CanonicalInteractionProjection::from_snapshot(&snapshot);
         let scoped = !self.selection.edit_context.is_empty();
-        let scene = if scoped {
-            self.active_scene_query()
-        } else {
-            snapshot.scene_query()
-        };
+        let mut scene = snapshot.scene_query();
+        scene.retain(|item| !scoped || self.is_direct_member(&snapshot, &item.instance_path));
         // One pass each instead of a scan per definition: a program model has
         // hundreds of single-use definitions and this runs every frame.
         let mut sizes = BTreeMap::new();
@@ -238,22 +217,7 @@ impl KetchupApp {
                     .get(&definition.id())
                     .into_iter()
                     .flatten()
-                    .map(|item| {
-                        #[cfg(test)]
-                        let matrix = item.transform.matrix();
-                        OutlinerOccurrence {
-                            instance_path: item.instance_path.clone(),
-                            name: item.occurrence_name.clone(),
-                            #[cfg(test)]
-                            position: format!(
-                                "{},{}",
-                                format_height(matrix[3]),
-                                format_height(matrix[7])
-                            ),
-                            visible: item.visible,
-                            parent: item.parent,
-                        }
-                    })
+                    .map(|item| OutlinerOccurrence::of(item))
                     .collect();
                 OutlinerDefinition {
                     id: definition.id(),

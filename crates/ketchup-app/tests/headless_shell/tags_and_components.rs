@@ -498,10 +498,9 @@ fn select_all_instances_is_localized_context_bound_and_document_preserving() {
         );
         shell.click_row(&component_heading);
         let peer_name = shell.app().occurrence_name(OccurrenceId(2)).unwrap();
-        let peer_row = shell.catalog().format(
-            "outliner-instance",
-            &BTreeMap::from([("visibility", "◉".to_owned()), ("name", peer_name)]),
-        );
+        let peer_row = shell
+            .catalog()
+            .format("outliner-instance", &BTreeMap::from([("name", peer_name)]));
         shell.click_row(&peer_row);
         shell.settle();
         assert!(
