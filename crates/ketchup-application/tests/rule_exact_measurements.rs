@@ -397,6 +397,50 @@ fn hiding_a_layer_changes_neither_the_collisions_nor_the_measured_gaps() {
     }
 }
 
+/// Review run 1756: a joint without `max_gap` says how far apart the solids are,
+/// and so does the relation of its parts, also when the bounds of the solids
+/// alone prove that they do not touch: an `intersect()`, a gap within the fit.
+#[test]
+fn a_joint_that_does_not_touch_says_by_how_much() {
+    let _turn = crate::integration_support::file_turn();
+    let wedge = "a = extrude('a', profile = [(0, 0), (100, 0), (0, 100)], distance = 50, grounded = True)\n";
+    let disc = "a = extrude('a', profile = [['front', (150, 0), (-150, 0), {'center': (0, 0)}], ['back', (-150, 0), (150, 0), {'center': (0, 0)}]], distance = 50, grounded = True)\n";
+    let trimmed = "a = box('a', (60, 60, 800), grounded = True)\ntrim(a, (0, 0, 700), (0, 0, 1))\n";
+    let common = "a = box('a', (60, 60, 800), grounded = True)\nintersect(a, box('t', (60, 60, 700), tool = True))\n";
+    let pocketed = "a = box('a', (60, 60, 800), grounded = True)\npocket(a, 'z+', rect = (0, 0, 60, 60), depth = 100)\n";
+    let turned = "a = revolve('a', profile = [(0, 0), (30, 0), (30, 800), (0, 800)], axis = [(0, 0), (0, 1)], grounded = True)\nplace(a, origin = (0, 0, 0), z = (0, -1, 0), x = (1, 0, 0))\ntrim(a, (0, 0, 700), (0, 0, 1))\n";
+    for (a, at, gap) in [
+        (wedge, "(90, 90, 0)", 80.0 / 2.0_f64.sqrt()),
+        (wedge, "(90, 90, 50)", 80.0 / 2.0_f64.sqrt()),
+        (disc, "(120, 120, 0)", 120.0 * 2.0_f64.sqrt() - 150.0),
+        (trimmed, "(0, 0, 800)", 100.0),
+        (trimmed, "(0, 0, 800.009)", 100.009),
+        (common, "(0, 0, 800)", 100.0),
+        (pocketed, "(0, 0, 800)", 100.0),
+        (turned, "(-25, -25, 800)", 100.0),
+    ] {
+        for all in [false, true] {
+            let (report, exact) = checked_by(
+                format!(
+                    "{a}b = box('b', (50, 50, 50), at = {at}, grounded = True)\njoint(a, b, kind = 'glue')\n"
+                ),
+                all,
+            );
+            let at = format!("{a}{at} all {all}: {:?} {exact:?}", report.issues);
+            assert_eq!(exact.unwrap()["state"], "verified", "{at}");
+            let joint: Vec<_> = (report.issues.iter())
+                .filter(|issue| issue.kind.starts_with("joint_"))
+                .collect();
+            assert_eq!(joint.len(), 1, "{at}");
+            assert_eq!(joint[0].kind, "joint_without_contact", "{at}");
+            let said = format!("{} mm apart", (gap * 1000.0).round() / 1000.0);
+            assert!(joint[0].message.contains(&said), "{at}");
+            let related = (report.relations.iter()).find_map(|relation| relation.gap_mm);
+            assert!(related.is_some_and(|mm| (mm - gap).abs() < 0.06), "{at}");
+        }
+    }
+}
+
 /// Review run 1752: a check stopped by its time limit gave the overlap of the
 /// boxes as the measured distance of solids 0.5 mm apart.
 #[test]
@@ -549,7 +593,8 @@ fn a_reach_condition_ends_a_cut_part_where_its_solid_ends() {
 }
 
 /// Review run 1755: a joint with `max_gap` between shaped parts passed when the
-/// exact check proved the solids apart without measuring how far.
+/// exact check proved the solids apart without measuring how far; without
+/// `max_gap` it failed, but did not say by how much (run 1756).
 #[test]
 fn a_joint_across_a_gap_is_judged_on_the_finished_solids() {
     let _turn = crate::integration_support::file_turn();
@@ -559,19 +604,22 @@ fn a_joint_across_a_gap_is_judged_on_the_finished_solids() {
     let drilled = post(800.0) + "hole(post, 'z+', at = (30, 30), diameter = 8, depth = 20)\n";
     // The beam above the post, and what the joint has to say: `None` when it
     // holds the parts together.
-    for (name, post, z, apart) in [
-        ("trimmed", &trimmed, 802.0, Some("102 mm apart")),
-        ("boxes overlap", &trimmed, 790.0, Some("90 mm apart")),
-        ("whole", &post(800.0), 802.0, None),
-        ("short", &post(700.0), 802.0, Some("102 mm apart")),
-        ("within", &trimmed, 702.0, None),
-        ("slanted within", &slanted, 802.0, None),
-        ("drilled within", &drilled, 802.0, None),
-        ("drilled", &drilled, 804.0, Some("4 mm apart")),
+    for (name, post, z, max_gap, apart) in [
+        ("touching boxes", &trimmed, 800.0, 0, Some("100 mm apart")),
+        ("touching", &trimmed, 700.0, 0, None),
+        ("drilled in fit", &drilled, 800.009, 0, None),
+        ("trimmed", &trimmed, 802.0, 3, Some("102 mm apart")),
+        ("boxes overlap", &trimmed, 790.0, 3, Some("90 mm apart")),
+        ("whole", &post(800.0), 802.0, 3, None),
+        ("short", &post(700.0), 802.0, 3, Some("102 mm apart")),
+        ("within", &trimmed, 702.0, 3, None),
+        ("slanted within", &slanted, 802.0, 3, None),
+        ("drilled within", &drilled, 802.0, 3, None),
+        ("drilled", &drilled, 804.0, 3, Some("4 mm apart")),
     ] {
         let source = format!(
             "{post}beam = box('beam', (60, 60, 60), at = (0, 0, {z}))\n\
-             joint(post, beam, kind = 'fixed', max_gap = 3)\n"
+             joint(post, beam, kind = 'fixed', max_gap = {max_gap})\n"
         );
         for all in [false, true] {
             let (report, exact) = checked_by(source.clone(), all);
@@ -586,6 +634,8 @@ fn a_joint_across_a_gap_is_judged_on_the_finished_solids() {
             if let Some(apart) = apart {
                 assert_eq!(joint[0].kind, "joint_without_contact", "{at}");
                 assert!(joint[0].message.contains(apart), "{at}");
+                let allowed = format!("allowed gap {max_gap} mm");
+                assert!(joint[0].message.contains(&allowed), "{at}");
             }
             // A beam the joint does not reach is not held up by it either.
             let floats = (report.issues.iter()).any(|issue| issue.kind == "floating_part");

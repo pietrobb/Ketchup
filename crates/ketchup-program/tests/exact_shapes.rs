@@ -130,7 +130,7 @@ fn a_joint_the_boxes_do_not_settle_is_unverified_until_it_is_measured() {
         assert_eq!(joint_kinds(&report), said, "{at}");
         // Only what the boxes leave open is asked of the exact solids.
         let asked = ketchup_program::exact::distance_pairs(&evaluated.model);
-        let open = max_gap > 0.0 && said == ["joint_unverified"];
+        let open = said == ["joint_unverified"];
         assert_eq!(!asked.is_empty(), open, "{asked:?} {at}");
     }
     let (evaluated, unmeasured) = joined(&trimmed, 802.0, 3.0);

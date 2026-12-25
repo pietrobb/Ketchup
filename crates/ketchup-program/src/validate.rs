@@ -955,6 +955,7 @@ fn joints<'a>(
         };
         let why = match apart {
             Some(Some(gap)) => Some(format!("they are {} mm apart", round(gap))),
+            Some(None) if boxes_settle(a, b) => continue,
             Some(None) if joint.max_gap_mm <= CONTACT_FIT_MM => {
                 Some("their solids do not touch".to_owned())
             }
@@ -965,7 +966,7 @@ fn joints<'a>(
             }
             // The boxes are within the gap, the solids perhaps not (review run
             // 1755: a post trimmed 100 mm short of its mate passed as joined).
-            Some(None) if !boxes_settle(a, b) => None,
+            Some(None) => None,
             None if answer.is_none()
                 && !boxes_settle(a, b)
                 && !(only_drilled(a) && only_drilled(b) && faces.contact(a, b).is_some()) =>
@@ -1142,7 +1143,7 @@ fn support<'a>(
         // those settle it: a drilled door across its reveal.
         let reaches = |pair: crate::exact::ExactPair| match pair.gap_mm() {
             Some(gap) => gap <= reach,
-            None => joint.max_gap_mm > CONTACT_FIT_MM && boxes_settle(part, other),
+            None => boxes_settle(part, other),
         };
         if gap(part, other) <= reach && exact.decides(part, other).is_none_or(reaches) {
             join(&mut groups, left, right);
