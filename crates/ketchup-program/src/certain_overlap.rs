@@ -13,10 +13,14 @@
 use crate::frame::{self, Obb};
 use crate::model::{Part, ProgramBooleanKind};
 use crate::validate;
+use ketchup_model::tolerance::CONTACT_FIT_MM;
 use std::f64::consts::PI;
 
 /// Shared volume below this is left to the exact solids.
 const MIN_CERTAIN_MM3: f64 = 1.0;
+
+/// Facing area below this is left to the exact solids.
+const MIN_FACING_MM2: f64 = 1.0;
 
 /// Axis-aligned bounds `(min, max)` in one part's frame.
 type Bounds = ([f64; 3], [f64; 3]);
@@ -33,6 +37,39 @@ pub(crate) fn certain_overlap_mm3(a: &Part, b: &Part) -> Option<f64> {
     let region = Obb::new(a.at_mm, &a.rotation, shared.0, shared.1);
     let left = volume(shared) - removable_mm3(a, region)? - removable_mm3(b, region)?;
     (left > MIN_CERTAIN_MM3).then_some(left)
+}
+
+/// The least area over which the solids of `a` and `b` face each other across
+/// the gap between their boxes, or touch: both are plain boxes of one
+/// orientation whose holes, pockets and subtracted tools cannot remove all of
+/// the layers just under the facing sides. Such solids are as far apart as
+/// their boxes. `None` when only the exact solids can tell.
+pub(crate) fn facing_mm2(a: &Part, b: &Part) -> Option<f64> {
+    if !validate::is_box(a) || !validate::is_box(b) {
+        return None;
+    }
+    let (in_a, in_b) = (a.local_bounds(), validate::in_frame_of(a, b)?);
+    let gap = |axis: usize| (in_b.0[axis] - in_a.1[axis]).max(in_a.0[axis] - in_b.1[axis]);
+    let axis = (0..3).max_by(|i, j| gap(*i).total_cmp(&gap(*j)))?;
+    if gap(axis) < -CONTACT_FIT_MM {
+        return None;
+    }
+    let layer = |own: Bounds, other: Bounds| {
+        let (mut min, mut max) = clipped(own, other);
+        if own.0[axis] + own.1[axis] < other.0[axis] + other.1[axis] {
+            (min[axis], max[axis]) = (own.1[axis] - CONTACT_FIT_MM, own.1[axis]);
+        } else {
+            (min[axis], max[axis]) = (own.0[axis], own.0[axis] + CONTACT_FIT_MM);
+        }
+        (min, max)
+    };
+    let removed = |part: &Part, (min, max): Bounds| {
+        removable_mm3(part, Obb::new(a.at_mm, &a.rotation, min, max))
+    };
+    let (layer_a, layer_b) = (layer(in_a, in_b), layer(in_b, in_a));
+    let left = volume(layer_a) - removed(a, layer_a)? - removed(b, layer_b)?;
+    let area = left / CONTACT_FIT_MM;
+    (area > MIN_FACING_MM2).then_some(area)
 }
 
 /// The most volume the holes, pockets and subtracted tools of `part` can

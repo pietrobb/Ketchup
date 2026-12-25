@@ -712,11 +712,11 @@ outside it.
 | `floating_part` | warning | a part touches nothing that rests on z = 0 |
 | `production_tag_unused` | error / warning | no part carries a tag of `production(tags=…)`; an error when therefore nothing is made, a warning when another tag still makes parts |
 | `production_leaves_out_ordered_parts` | warning | bought parts (`designation`) or bars (`cut_length_mm`) carry none of the `production()` tags, so they reach no hardware list or bar schedule; `tag()` them to order them |
-| `expectation_failed` | error | a stated condition (`expect*`) does not hold; the message gives the measured and the required value |
+| `expectation_failed` | error | a stated condition (`expect*`) does not hold; the message gives the measured and the required value, for shaped solids that overlap the volume they share |
 | `collision_unverified` | warning | the boxes of two parts overlap, a part is not its box, and the exact solids were not measured; two boxes of one orientation that share more than their holes, pockets and subtracted tools can remove are a `collision` instead; past the first 2 000 such pairs one issue says more were left unlisted, and the search for collisions goes on past them |
 | `relations_truncated` | warning | more than 20 000 pairs of parts overlap; `relations` lists the first 20 000 and leaves the rest out |
 | `purchased_assembly_contact` | warning | the solids of two different parts of one STEP assembly file overlap where that file places them (both `part=` of the same file, placed from the same frame): the maker assembled them so, and it is no collision |
-| `expectation_unverified` | warning | a condition needs the distance of two solids that are apart, but that distance was not measured |
+| `expectation_unverified` | warning | a condition needs the distance or contact area of two solids of which one is not its box, they were not measured, and the boxes do not settle it (solids are no nearer than their boxes, but may be further apart); neither met nor failed: apply or validate in the window measures it, no part needs to move |
 | `motion_blocked` | error | a motion stated by `expect_motion()` hits another part or comes nearer to it than its clearance; the message gives both parts, `(hidden)` after one that is not shown, the position, the measured and the required value |
 | `motion_unverified` | warning | the exact solids did not settle a stated motion, with the reason; never a pass |
 | `motion_condition_invalid` | error | `expect_motion()` names no motion of the program, or a travel outside the limits of the motion |

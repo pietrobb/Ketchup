@@ -27,7 +27,13 @@ fn kinds(report: &Report) -> Vec<&str> {
 #[test]
 fn boxes_alone_take_a_leg_under_the_corner_of_a_round_seat_as_support() {
     let (evaluated, report) = checked(&seat_on_leg(120.0));
-    assert!(kinds(&report).is_empty(), "{:#?}", report.issues);
+    // Support is taken from the boxes; a stated contact is not met by them.
+    assert_eq!(
+        kinds(&report),
+        ["expectation_unverified"],
+        "{:#?}",
+        report.issues
+    );
     assert_eq!(
         exact_candidates(&evaluated.model)
             .into_iter()
@@ -185,6 +191,114 @@ fn apart_by_an_unmeasured_distance_leaves_the_expectation_unverified() {
         "{:#?}",
         report.issues
     );
+}
+
+/// Two triangles 0.5 mm apart along their slanted faces, in boxes that overlap
+/// by 50 mm.
+fn slanted(condition: &str) -> String {
+    let corner = std::f64::consts::FRAC_1_SQRT_2;
+    format!(
+        "a = extrude(\"a\", distance = 50, profile = [(0, 0), (100, 0), (0, 100)])\n\
+         b = extrude(\"b\", distance = 50, profile = [(100, 100), ({corner}, 100), (100, {corner})])\n\
+         {condition}\n"
+    )
+}
+
+/// Review run 1752: without an exact answer the overlap of the boxes was given
+/// as the measured distance, with the advice to move a part by it.
+#[test]
+fn boxes_are_never_given_as_the_measured_distance_of_shaped_solids() {
+    for condition in [
+        "expect_gap(a, b, 0.5)",
+        "expect_contact(a, b)",
+        "expect(\"apart\", terms = [(-1, (\"distance\", a, b))], op = \"<=\", value = -0.5)",
+        "expect(\"area\", terms = [(1, (\"contact_area\", a, b))], op = \">\", value = 0)",
+    ] {
+        let (_, report) = checked(&slanted(condition));
+        let stated: Vec<_> = (report.issues.iter())
+            .filter(|issue| issue.kind.starts_with("expectation"))
+            .collect();
+        assert_eq!(stated.len(), 1, "{condition}: {:#?}", report.issues);
+        assert_eq!(stated[0].kind, "expectation_unverified", "{condition}");
+        assert!(stated[0].message.contains("not measured"), "{stated:?}");
+        assert!(stated[0].hint.contains("Do not move"), "{stated:?}");
+        assert_eq!(report.exit_code(), 0, "{:#?}", report.issues);
+    }
+}
+
+#[test]
+fn boxes_settle_a_stated_distance_only_where_they_prove_it() {
+    let stated = |other: &str, condition: &str| {
+        let source = format!(
+            "p = box(\"p\", (100, 100, 18))\n\
+             hole(p, \"z+\", at = (50, 50), diameter = 20, depth = 12)\n\
+             q = box(\"q\", {other})\n{condition}\n"
+        );
+        let (_, report) = checked(&source);
+        (report.issues.into_iter())
+            .filter(|issue| issue.kind.starts_with("expectation"))
+            .map(|issue| (issue.kind, issue.message))
+            .collect::<Vec<_>>()
+    };
+    let at_least = "expect(\"free\", terms = [(1, (\"distance\", p, q))], op = \">=\", value = 30)";
+    let contact = "expect_contact(p, q, face = \"z-\")";
+    // A peg over the hole: no nearer than the boxes, but perhaps further.
+    let peg = |gap: f64| format!("(4, 4, 4), at = (48, 48, {})", 18.0 + gap);
+    assert_eq!(stated(&peg(40.0), at_least), []);
+    for (gap, condition, count) in [
+        (20.0, at_least, 1),
+        (40.0, "expect_gap(p, q, 40)", 1),
+        (0.0, contact, 2),
+    ] {
+        let open = stated(&peg(gap), condition);
+        assert_eq!(open.len(), count, "{condition}: {open:?}");
+        assert!(
+            open.iter().all(|issue| issue.0 == "expectation_unverified"),
+            "{condition}: {open:?}"
+        );
+    }
+    let far = stated(&peg(40.0), "expect_gap(p, q, 30)");
+    assert_eq!(far[0].0, "expectation_failed");
+    assert!(far[0].1.contains("at least 40 mm"), "{far:?}");
+    assert_eq!(stated(&peg(40.0), contact)[0].0, "expectation_failed");
+    // A board over it: one hole cannot remove the whole facing side.
+    let board = |gap: f64| format!("(100, 100, 18), at = (0, 0, {})", 18.0 + gap);
+    assert_eq!(stated(&board(40.0), "expect_gap(p, q, 40)"), []);
+    assert_eq!(stated(&board(0.0), contact), []);
+    let short = stated(&board(20.0), at_least);
+    assert_eq!(short[0].0, "expectation_failed");
+    assert!(short[0].1.contains("measured 20 mm"), "{short:?}");
+    // Nor what these boxes share.
+    let deep = stated(&board(-10.0), "expect_gap(p, q, 1)");
+    assert_eq!(deep[0].0, "expectation_failed");
+    assert!(deep[0].1.contains("overlap by at least"), "{deep:?}");
+    assert!(!deep[0].1.contains("measured"), "{deep:?}");
+}
+
+/// The depth to which the boxes overlap is not that of the solids.
+#[test]
+fn a_measured_overlap_of_shaped_solids_fails_by_its_volume() {
+    let (evaluated, mut report) = checked(&slanted("expect_gap(a, b, 0.5)"));
+    let mut exact = ExactShapes::default();
+    exact.insert(
+        "a",
+        "b",
+        ExactPair {
+            common_volume_mm3: 9900.0,
+            common_thickness_mm: 1.4,
+            distance_mm: Some(0.0),
+            ..ExactPair::default()
+        },
+    );
+    report.apply_refined(ketchup_program::refine(&evaluated.model, &exact));
+    let failed = (report.issues.iter())
+        .find(|issue| issue.kind == "expectation_failed")
+        .unwrap_or_else(|| panic!("{:#?}", report.issues));
+    assert!(
+        failed.message.contains("overlap by 9900 mm\u{b3}"),
+        "{failed:?}"
+    );
+    assert!(!failed.message.contains("measured"), "{failed:?}");
 }
 
 fn board(push: &str) -> String {

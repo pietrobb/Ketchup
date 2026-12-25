@@ -2588,6 +2588,8 @@ def slot_profile(name, designation, length, section = None, section_source = Non
 # of a pair from the exact solids when a part of it is not its box (profile
 # body, push_pull, subtract/intersect); the same holds for collisions,
 # floating parts, joints and the relation map (relations lose "approx").
+# Until they are measured such a condition is an `expectation_unverified`
+# warning, unless the boxes settle it: validate, do not move parts for it.
 #   expect_contact(part, target, face=None, tolerance=0.1)  touching, not
 #     apart or overlapping; with face, face to face against that target face
 #   expect_gap(part, target, mm, tolerance=0.1)  clearance of mm between them;

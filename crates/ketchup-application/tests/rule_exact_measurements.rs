@@ -386,3 +386,61 @@ fn hiding_a_layer_changes_neither_the_collisions_nor_the_measured_gaps() {
         }
     }
 }
+
+/// Review run 1752: a check stopped by its time limit gave the overlap of the
+/// boxes as the measured distance of solids 0.5 mm apart.
+#[test]
+fn a_check_out_of_time_leaves_a_stated_gap_unverified_not_failed() {
+    let _turn = crate::integration_support::file_turn();
+    let corner = std::f64::consts::FRAC_1_SQRT_2;
+    let long =
+        ketchup_application::program_isolation::CheckDeadline::after(Duration::from_secs(600));
+    let mut session = DocumentSession::new(SessionSettings::default());
+    let applied = session
+        .apply_rule_program_by(
+            RuleProgramSource {
+                variants: Default::default(),
+                file_name: "late.star".into(),
+                source: format!(
+                    "a=extrude('a',profile=[(0,0),(100,0),(0,100)],distance=50,grounded=True)\n\
+                     b=extrude('b',profile=[(100,100),({corner},100),(100,{corner})],distance=50,grounded=True)\n\
+                     expect_gap(a,b,0.5)\n"
+                ),
+                overrides: Default::default(),
+            },
+            false,
+            long,
+        )
+        .unwrap();
+    let check = |deadline| {
+        let mut report = applied.report.clone();
+        let exact = verify_rule_program_exact(
+            &applied.snapshot,
+            &applied.model,
+            &mut report,
+            &ContainerData::default(),
+            None,
+            deadline,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        let stated: Vec<_> = (report.issues.into_iter())
+            .filter(|issue| issue.kind.starts_with("expectation"))
+            .map(|issue| (issue.kind, issue.message, issue.hint))
+            .collect();
+        (stated, exact)
+    };
+    let none = ketchup_application::program_isolation::CheckDeadline::after(Duration::ZERO);
+    let (stated, exact) = check(none);
+    assert_eq!(exact["not_evaluated"][0]["reason"], "time_limit", "{exact}");
+    assert_eq!(
+        exact["measurements"][0]["state"], "not_evaluated",
+        "{exact}"
+    );
+    assert_eq!(stated.len(), 1, "{stated:?}");
+    assert_eq!(stated[0].0, "expectation_unverified", "{stated:?}");
+    assert!(stated[0].2.contains("time_limit"), "{stated:?}");
+    let (stated, exact) = check(long);
+    assert_eq!(exact["state"], "verified", "{exact}");
+    assert_eq!(stated, [], "{exact}");
+}
