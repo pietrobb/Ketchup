@@ -210,8 +210,9 @@ fn saved_groups_reopen_with_source_and_editable_membership() {
     assert_eq!(layout(&edited)["b"].as_deref(), Some("assembly"));
 }
 
-/// A shape drawn in an opened group belongs to it. A program that then drops or renames the
-/// group was refused because the group was not empty; the shape stays where it is instead.
+/// A shape drawn in an opened group belongs to it. A program that then drops the group was
+/// refused because the group was not empty; the shape stays where it is instead. A group
+/// with the same members under a new name is the same group, with the shape in it.
 #[test]
 fn a_group_the_program_drops_leaves_what_the_user_drew_in_it_in_place() {
     let grouped = source("group(\"assembly\", [a,b])");
@@ -255,7 +256,11 @@ fn a_group_the_program_drops_leaves_what_the_user_drew_in_it_in_place() {
         .unwrap();
     document.bind_rule_program(grouped).unwrap();
     let before = document.current();
-    for after in ["", "group(\"renamed\", [a,b])"] {
+    for (after, kept) in [
+        ("", None),
+        ("group(\"other\", [a])", None),
+        ("group(\"renamed\", [a,b])", Some(assembly)),
+    ] {
         let plan = plan_rule_program(&document, &source(after)).unwrap();
         let RuleProgramChange::Incremental(batch) = plan.change else {
             panic!("{after}: the document is updated in place");
@@ -263,13 +268,14 @@ fn a_group_the_program_drops_leaves_what_the_user_drew_in_it_in_place() {
         let mut updated = DocumentStore::from_snapshot(&before).unwrap();
         updated.apply_batch(&batch).unwrap();
         let snapshot = updated.current();
-        assert!(snapshot.group(assembly).is_none(), "{after}");
-        assert_eq!(snapshot.occurrence(circle).unwrap().parent(), None);
+        let name = snapshot.group(assembly).map(|group| group.name());
+        assert_eq!(name, kept.map(|_| "renamed"), "{after}");
+        assert_eq!(snapshot.occurrence(circle).unwrap().parent(), kept);
         assert_eq!(
             snapshot.occurrence(nested).unwrap().parent(),
             Some(own_group)
         );
-        assert_eq!(snapshot.group(own_group).unwrap().parent(), None);
+        assert_eq!(snapshot.group(own_group).unwrap().parent(), kept);
         for id in before.occurrences().map(|occurrence| occurrence.id()) {
             assert_eq!(
                 snapshot.world_transform_for_occurrence(id),
