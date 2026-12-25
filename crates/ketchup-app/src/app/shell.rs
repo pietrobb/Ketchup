@@ -750,6 +750,7 @@ impl KetchupApp {
             {
                 "value-label-distance"
             }
+            _ if self.places_dimension_line() => "value-label-distance",
             _ => "value-label-dimensions",
         }
     }
@@ -1278,6 +1279,7 @@ impl KetchupApp {
                 self.menu_command(ui, AppCommand::DimensionIntoUnderlay);
                 self.menu_command(ui, AppCommand::AlignedDimensionIntoUnderlay);
                 self.menu_command(ui, AppCommand::ContinuedDimensionIntoUnderlay);
+                self.menu_command(ui, AppCommand::BaselineDimensionIntoUnderlay);
                 self.menu_command(ui, AppCommand::AngularDimensionIntoUnderlay);
                 self.menu_command(ui, AppCommand::RadiusDimensionIntoUnderlay);
                 self.menu_command(ui, AppCommand::DiameterDimensionIntoUnderlay);

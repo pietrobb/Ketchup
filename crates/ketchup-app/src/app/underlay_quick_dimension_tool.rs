@@ -66,7 +66,7 @@ impl KetchupApp {
 
     /// The chain the points measured give with its line through `point`, in the drawing
     /// drawn into; none when they are of another drawing or give no dimension.
-    fn underlay_quick_chain_through(
+    pub(crate) fn underlay_quick_chain_through(
         &self,
         point: Vec3,
     ) -> Option<(UnderlayDrawTarget, Vec<LinearDimension>)> {

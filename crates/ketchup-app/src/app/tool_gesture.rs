@@ -865,7 +865,7 @@ impl KetchupApp {
         true
     }
 
-    /// A typed value for a tool without a gesture: Hole and Draft.
+    /// A typed value for a tool without a gesture: Hole, Draft and the Dimension tools.
     fn apply_typed_without_gesture(&mut self) -> bool {
         match self.active_tool {
             ActiveTool::Hole => {
@@ -878,6 +878,7 @@ impl KetchupApp {
                 self.digest = self.catalog.text("status-draft-neutral");
                 false
             }
+            _ if self.places_dimension_line() => self.apply_typed_dimension_line(),
             _ => {
                 self.digest = self.catalog.text("digest-nothing-to-apply");
                 false

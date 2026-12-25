@@ -138,6 +138,14 @@ impl KetchupApp {
         self.screen_to_workplane(pointer, rect, frame)
     }
 
+    /// The ways along and across the line of a dimension of the model from `first` to
+    /// `second`.
+    pub(crate) fn model_dimension_axes(&self, first: Vec3, second: Vec3) -> [Vec3; 2] {
+        let (from, to) = (world(first), world(second));
+        let layout = DimensionLayout::new(from, to, 0.0, self.dimension_set_off(from, to));
+        [layout.along, layout.across].map(Vec3::from)
+    }
+
     /// The dimension of the two points clicked with its line through `point`; none before
     /// both are clicked or when they lie on one spot.
     fn model_dimension_through(&self, point: Vec3) -> Option<Annotation> {

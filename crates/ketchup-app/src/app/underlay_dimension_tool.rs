@@ -5,7 +5,8 @@
 //! Aligned dimension tool measures the true distance along the two points, as DIMALIGNED.
 //! The Continued dimension tool goes on from the dimension picked or last drawn, as
 //! DIMCONTINUE: each click draws the next one of the chain, from where the last one ended
-//! on its line, one Undo step each. All draw in the style of the Dimension style window
+//! on its line, one Undo step each. The Baseline dimension tool, as DIMBASELINE, draws each
+//! from the first point of the last one, a step farther out. All draw in the style of the Dimension style window
 //! ([`super::dimension_style`]); a continued one keeps that of the one it goes on from.
 //! The Angular, Radius, Diameter and Quick dimension and Elevation mark tools have modules
 //! of their own.
@@ -13,6 +14,7 @@
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::app::underlay_snapping::underlay_of;
 use crate::*;
+use ketchup_model::tolerance::MIN_DIMENSION_MM;
 use ketchup_model::underlay::UnderlayId;
 use ketchup_model::underlay::dimension::{
     DimensionDrawing, DimensionStyle, LinearDimension, plan_underlay_dimension,
@@ -37,6 +39,7 @@ impl ActiveTool {
             Self::UnderlayDimension
                 | Self::UnderlayAlignedDimension
                 | Self::UnderlayContinuedDimension
+                | Self::UnderlayBaselineDimension
                 | Self::UnderlayAngularDimension
                 | Self::UnderlayRadiusDimension
                 | Self::UnderlayDiameterDimension
@@ -45,6 +48,43 @@ impl ActiveTool {
                 | Self::UnderlayLeader
         )
     }
+
+    /// Whether each of its clicks draws the next dimension of a chain.
+    const fn continues_dimension(self) -> bool {
+        matches!(
+            self,
+            Self::UnderlayContinuedDimension | Self::UnderlayBaselineDimension
+        )
+    }
+}
+
+/// The point the line of a dimension of `points`, along `along` and set off across it, goes
+/// through to lie `distance_mm` from the nearest of them, on the side of them `toward` is
+/// on; a negative distance puts it on the other side.
+fn line_set_off(
+    points: &[Vec3],
+    [along, across]: [Vec3; 2],
+    toward: Vec3,
+    distance_mm: f64,
+) -> Option<Vec3> {
+    let first = *points.first()?;
+    let span = |axis: Vec3| {
+        points
+            .iter()
+            .map(|point| dot(*point - first, axis))
+            .fold((0.0_f64, 0.0_f64), |(low, high), at| {
+                (low.min(at), high.max(at))
+            })
+    };
+    let ((start, end), (low, high)) = (span(along), span(across));
+    let beyond = dot(toward - first, across) >= (low + high) / 2.0;
+    let line = if beyond == (distance_mm > 0.0) {
+        high + distance_mm.abs()
+    } else {
+        low - distance_mm.abs()
+    };
+    // In the middle along it, where it stays the horizontal or vertical one it is.
+    Some(first + along * ((start + end) / 2.0) + across * line)
 }
 
 /// The dimension the next one of a chain goes on from.
@@ -138,7 +178,7 @@ impl KetchupApp {
             self.begin_underlay_quick_dimension();
             return;
         }
-        let continued = self.active_tool == ActiveTool::UnderlayContinuedDimension;
+        let continued = self.active_tool.continues_dimension();
         let base = if continued {
             self.underlay_dimension_to_continue()
         } else {
@@ -218,7 +258,7 @@ impl KetchupApp {
         true
     }
 
-    /// The dimension the Continued dimension tool goes on from: the one picked alone in the
+    /// The dimension the Continued and Baseline dimension tools go on from: the one picked alone in the
     /// selected drawing, else the last one drawn.
     pub(crate) fn underlay_dimension_to_continue(&self) -> Option<DimensionChain> {
         let picked = self.picked_underlay_objects().and_then(|(id, picked)| {
@@ -258,9 +298,9 @@ impl KetchupApp {
 
     /// One click of the Dimension tool at `point` of the document: the first two give the
     /// points measured, the third where the dimension line goes and draws it. With the
-    /// Continued dimension tool each click draws the next dimension of the chain.
+    /// Continued or Baseline dimension tool each click draws the next dimension of the chain.
     pub(crate) fn click_underlay_dimension(&mut self, point: Vec3) -> bool {
-        if self.active_tool == ActiveTool::UnderlayContinuedDimension {
+        if self.active_tool.continues_dimension() {
             let Some((target, dimension)) = self.underlay_dimension_continued_to(point) else {
                 self.digest = self.catalog.text("digest-underlay-dimension-points-apart");
                 return false;
@@ -289,6 +329,75 @@ impl KetchupApp {
         self.gesture.underlay_dimension.clear();
         self.status_key = "status-underlay-dimension-first";
         self.draw_underlay_dimension(target.underlay, target.layer, dimension)
+    }
+
+    /// Whether the points measured are chosen and the next click only places the dimension
+    /// line, whose distance from them can be typed instead (R1223og-AN-G4).
+    pub(crate) fn places_dimension_line(&self) -> bool {
+        match self.active_tool {
+            ActiveTool::UnderlayDimension | ActiveTool::UnderlayAlignedDimension => {
+                self.gesture.underlay_dimension.len() >= 2
+            }
+            ActiveTool::UnderlayQuickDimension => self.gesture.underlay_quick_points.is_some(),
+            _ => false,
+        }
+    }
+
+    /// A distance typed instead of the click that places the dimension line: the line of
+    /// the dimension shown goes that far from the nearest point measured, in millimetres of
+    /// the document, to the side the pointer is on; a negative one to the other side.
+    pub(crate) fn apply_typed_dimension_line(&mut self) -> bool {
+        let typed = parse_distance_mm(&self.value_box.input, self.window.decimal);
+        let Some(distance_mm) = typed.filter(|typed| typed.abs() >= MIN_DIMENSION_MM) else {
+            self.digest = self.catalog.text("digest-underlay-dimension-line-distance");
+            return false;
+        };
+        let Some(point) = self.typed_dimension_line_point(distance_mm) else {
+            self.digest = self.catalog.text("digest-underlay-dimension-line-side");
+            return false;
+        };
+        if self.active_tool == ActiveTool::UnderlayQuickDimension {
+            self.click_underlay_quick_dimension_at(point)
+        } else {
+            self.click_underlay_dimension(point)
+        }
+    }
+
+    fn typed_dimension_line_point(&self, distance_mm: f64) -> Option<Vec3> {
+        let (pointer, rect) = (self.hover.pointer?, self.camera.viewport_rect?);
+        let clicked = &self.gesture.underlay_dimension;
+        if self.dimensions_the_model() {
+            let points = clicked.get(..2)?;
+            let toward = self.dimension_line_point_at_screen(pointer, rect)?;
+            let axes = self.model_dimension_axes(points[0], points[1]);
+            return line_set_off(points, axes, toward, distance_mm);
+        }
+        let toward = self.viewport_point_at_screen(pointer, rect, 0.0)?;
+        let snapshot = self.document.current();
+        let underlay = snapshot.underlay(self.underlay_draw_target()?.underlay)?;
+        let in_document = |point: [f64; 2]| {
+            let [x, y] = underlay.to_document(point);
+            Vec3::new(x, y, 0.0)
+        };
+        let (points, angle_deg) = if self.active_tool == ActiveTool::UnderlayQuickDimension {
+            let (_, points) = self.gesture.underlay_quick_points.as_ref()?;
+            let (_, chain) = self.underlay_quick_chain_through(toward)?;
+            let points = points.iter().copied().map(in_document).collect();
+            (points, chain.first()?.angle_deg)
+        } else {
+            let (_, dimension) = self.underlay_dimension_through(toward)?;
+            let level = |point: &Vec3| Vec3::new(point.x, point.y, 0.0);
+            (
+                clicked.iter().map(level).collect::<Vec<_>>(),
+                dimension.angle_deg,
+            )
+        };
+        let (sin, cos) = angle_deg.to_radians().sin_cos();
+        let axes = [[cos, sin], [-sin, cos]].map(|way| {
+            let way = in_document(way) - in_document([0.0, 0.0]);
+            way * (1.0 / length(way))
+        });
+        line_set_off(&points, axes, toward, distance_mm)
     }
 
     /// The dimension of the two points clicked with its line through `point`, in the
@@ -338,7 +447,12 @@ impl KetchupApp {
         }
         let snapshot = self.document.current();
         let underlay = snapshot.underlay(target.underlay)?;
-        let mut next = (chain.last).continued(underlay.to_local([point.x, point.y]));
+        let to = underlay.to_local([point.x, point.y]);
+        let mut next = if self.active_tool == ActiveTool::UnderlayBaselineDimension {
+            chain.last.from_base(to)
+        } else {
+            chain.last.continued(to)
+        };
         next.style.value = next.style.value.scaled(underlay.scale() / chain.scale);
         next.is_valid().then_some((target, next))
     }
@@ -412,7 +526,7 @@ impl KetchupApp {
         }
         let painter = painter.with_clip_rect(rect);
         let stroke = Stroke::new(1.5_f32, Color32::from_rgb(40, 190, 70));
-        let next = if self.active_tool == ActiveTool::UnderlayContinuedDimension {
+        let next = if self.active_tool.continues_dimension() {
             self.viewport_point_at_screen(pointer, rect, 0.0)
                 .and_then(|cursor| self.underlay_dimension_continued_to(cursor))
         } else {

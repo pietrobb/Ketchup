@@ -117,6 +117,7 @@ use slot::Slot;
 use tool_preview::ToolPreview;
 pub use view_settings::{ViewFlag, ViewSettings};
 mod active_tool;
+use active_tool::ActiveTool;
 mod axis_frame;
 pub(crate) use axis_frame::{axis_direction, axis_plane_frame};
 mod app;
@@ -899,59 +900,6 @@ pub type LoftPreviewParameters = (Vec<(FeatureId, f64)>, [[f64; 3]; 2]);
 /// Straight pieces that draw one curve of a drawing-tool preview.
 const PREVIEW_CURVE_SEGMENTS: usize = 64;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ActiveTool {
-    Select,
-    Line,
-    Rectangle,
-    Circle,
-    Arc,
-    Polygon,
-    Ellipse,
-    Spline,
-    Mirror,
-    SolidSubtract,
-    SolidTrim,
-    SolidUnion,
-    SolidIntersect,
-    SolidSplit,
-    PlanarOffset,
-    Helix,
-    Sweep,
-    Loft,
-    Revolve,
-    Shell,
-    Fillet,
-    Chamfer,
-    Hole,
-    Draft,
-    PushPull,
-    Move,
-    Rotate,
-    Scale,
-    Measure,
-    FitUnderlay,
-    TrimUnderlayLine,
-    ExtendUnderlayLine,
-    OffsetUnderlayLine,
-    UnderlayText,
-    UnderlayDimension,
-    UnderlayAlignedDimension,
-    UnderlayContinuedDimension,
-    UnderlayAngularDimension,
-    UnderlayRadiusDimension,
-    UnderlayDiameterDimension,
-    UnderlayElevationMark,
-    UnderlayQuickDimension,
-    UnderlayLeader,
-    UnderlayHatch,
-    ExtrudeUnderlayArea,
-    Orbit,
-    Pan,
-    ZoomWindow,
-    PrintWindow,
-}
-
 /// Every command the designed shell can dispatch. The variant is a command's stable
 /// identity and its label a localization key resolved at paint time: tests address
 /// widgets by variant, so no translation or icon can break them.
@@ -1028,6 +976,7 @@ pub enum AppCommand {
     DimensionIntoUnderlay,
     AlignedDimensionIntoUnderlay,
     ContinuedDimensionIntoUnderlay,
+    BaselineDimensionIntoUnderlay,
     AngularDimensionIntoUnderlay,
     RadiusDimensionIntoUnderlay,
     DiameterDimensionIntoUnderlay,

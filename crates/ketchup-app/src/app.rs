@@ -207,6 +207,9 @@ pub(crate) mod underlay_dimension_card;
 #[path = "app/underlay_dimension_card_tests.rs"]
 mod underlay_dimension_card_tests;
 #[cfg(test)]
+#[path = "app/underlay_dimension_line_tests.rs"]
+mod underlay_dimension_line_tests;
+#[cfg(test)]
 #[path = "app/underlay_dimension_scale_tests.rs"]
 mod underlay_dimension_scale_tests;
 pub(crate) mod underlay_dimension_tool;

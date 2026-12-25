@@ -124,6 +124,10 @@ impl Default for DimensionStyle {
     }
 }
 
+/// How far apart the lines of dimensions measured from one base lie, in heights of their
+/// text.
+const BASELINE_STEP: f64 = 3.0;
+
 /// A linear dimension: the distance of two points along a direction.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LinearDimension {
@@ -289,6 +293,23 @@ impl LinearDimension {
             self.second_mm,
             next_mm,
             self.line_mm,
+            self.angle_deg,
+            self.style,
+        )
+    }
+
+    /// The next dimension measured from the same base as this one, as AutoCAD's
+    /// DIMBASELINE: from its first point to `next_mm`, in its direction and style, its line
+    /// [`BASELINE_STEP`] text heights farther from that point.
+    #[must_use]
+    pub fn from_base(&self, next_mm: [f64; 2]) -> Self {
+        let (_, n) = self.axes();
+        let step = BASELINE_STEP * self.style.text_height_mm;
+        let away = dot(sub(self.line_mm, self.first_mm), n) >= 0.0;
+        Self::new(
+            self.first_mm,
+            next_mm,
+            add(self.line_mm, scaled(n, if away { step } else { -step })),
             self.angle_deg,
             self.style,
         )

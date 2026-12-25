@@ -74,7 +74,8 @@ impl KetchupApp {
                 {
                     true
                 }
-                AppCommand::ContinuedDimensionIntoUnderlay => {
+                AppCommand::ContinuedDimensionIntoUnderlay
+                | AppCommand::BaselineDimensionIntoUnderlay => {
                     self.underlay_dimension_to_continue().is_some()
                 }
                 AppCommand::QuickDimensionIntoUnderlay => self.quick_dimension_points().is_some(),
@@ -598,6 +599,7 @@ impl KetchupApp {
             | AppCommand::DimensionIntoUnderlay
             | AppCommand::AlignedDimensionIntoUnderlay
             | AppCommand::ContinuedDimensionIntoUnderlay
+            | AppCommand::BaselineDimensionIntoUnderlay
             | AppCommand::AngularDimensionIntoUnderlay
             | AppCommand::RadiusDimensionIntoUnderlay
             | AppCommand::DiameterDimensionIntoUnderlay
