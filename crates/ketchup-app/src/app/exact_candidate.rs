@@ -28,30 +28,21 @@ enum Unfinished {
 
 /// The exact evaluation of the one definition a candidate edit changes.
 pub(crate) struct ExactCandidate {
+    definition_id: DefinitionId,
     pub(crate) source: ExactSource,
     pub(crate) document: DocumentStore,
     pub(crate) task: Option<ExactEvaluationTask>,
     pub(crate) render: ExactResultRegistry,
     pub(crate) topology: ExactResultRegistry,
     pub(crate) ready: bool,
-    /// Why the exact evaluation did not finish.
+    /// Why the exact evaluation did not finish, in the words of the worker; the user reads
+    /// [`KetchupApp::exact_refusal`].
     pub(crate) failure: Option<Rejection>,
     unfinished: Unfinished,
 }
 
-pub(crate) fn candidate_rejection(reason: &str) -> Rejection {
+fn candidate_rejection(reason: &str) -> Rejection {
     Rejection::new("exact_candidate.evaluation", RejectionPhase::Evaluation).reason(reason)
-}
-
-/// The reason of a failed evaluation followed by its causes.
-pub(crate) fn candidate_failure_text(failure: &Rejection) -> String {
-    let mut said = vec![failure.reason_text().to_owned()];
-    for cause in failure.causes() {
-        if !said.contains(&cause) {
-            said.push(cause);
-        }
-    }
-    said.join(": ")
 }
 
 /// The words of the kernel about the shape in the worker's `reason`, which also
@@ -64,18 +55,39 @@ fn kernel_diagnostic(reason: &str) -> Option<&str> {
     )
 }
 
-/// What to change about the outline, axis or distance of feature `id` when the kernel
-/// cannot build it; its own words do not say (AGENTS.md section 2).
-fn kernel_refusal_hint(snapshot: &Snapshot, id: FeatureId) -> Option<&'static str> {
-    match snapshot.feature(id)?.kind() {
-        FeatureKind::Pad(_) => Some("hint-exact-outline"),
-        FeatureKind::Revolve { .. } => Some("hint-exact-revolve"),
-        FeatureKind::PlanarOffset { .. } => Some("hint-exact-offset"),
-        // A pocket or boss: the outline of the tool it cuts or joins.
-        FeatureKind::Boolean { tool: body, .. }
-        | FeatureKind::RigidTransform { target: body, .. } => kernel_refusal_hint(snapshot, *body),
+/// The catalog message for a feature the kernel cannot build: what does not work and what to
+/// change. `None` for one that builds nothing by itself.
+fn kernel_refusal_key(kind: &FeatureKind) -> Option<&'static str> {
+    match kind {
+        FeatureKind::Pad(_) => Some("error-exact-outline"),
+        FeatureKind::Revolve { .. } => Some("error-exact-revolve"),
+        FeatureKind::PlanarOffset { .. } => Some("error-exact-offset"),
+        FeatureKind::EdgeFinish {
+            kind: EdgeFinishKind::Fillet,
+            ..
+        } => Some("error-exact-round"),
+        FeatureKind::EdgeFinish {
+            kind: EdgeFinishKind::Chamfer,
+            ..
+        } => Some("error-exact-chamfer"),
+        FeatureKind::Shell { .. } => Some("error-exact-shell"),
+        FeatureKind::FaceOffset { .. } => Some("error-exact-face"),
         _ => None,
     }
+}
+
+/// The largest radius or distance the kernel found to fit, with its catalog message; it names
+/// one in its words about an edge finish (`largest_fit_hint` in native_finish.cc).
+fn largest_fit(diagnostic: &str) -> Option<(&'static str, f64)> {
+    let (_, said) = diagnostic.split_once("; the largest ")?;
+    let (what, value) = said.split_once(" found to fit is ")?;
+    let key = match what {
+        "radius" => "error-exact-round-largest",
+        "distance" => "error-exact-chamfer-largest",
+        _ => return None,
+    };
+    let (value, _) = value.split_once(" mm")?;
+    Some((key, value.parse().ok()?))
 }
 
 /// What the worker answered about a body it could not build.
@@ -128,6 +140,7 @@ impl ExactCandidate {
             || {},
         );
         Ok(Some(Self {
+            definition_id,
             source,
             document,
             task: Some(task),
@@ -249,20 +262,47 @@ impl KetchupApp {
         };
         match candidate.unfinished {
             Unfinished::NotAsked => Ok(None),
-            Unfinished::NoResult => Err(failure),
-            Unfinished::OutOfTime => Err(self.catalog.refusal("error-exact-out-of-time")),
-            Unfinished::Kernel => {
-                let snapshot = candidate.document.current();
-                let hint = snapshot
-                    .definition(definition_id)
-                    .and_then(|definition| definition.feature_ids().last())
-                    .and_then(|id| kernel_refusal_hint(&snapshot, *id));
-                Err(match hint {
-                    Some(hint) => failure.fix_hint(self.catalog.text(hint)),
-                    None => failure,
-                })
-            }
+            _ => Err(self.exact_refusal(&candidate, failure)),
         }
+    }
+
+    /// `failure` of `candidate` in the user's language: what cannot be built and what to
+    /// change. The words of the worker stay as its cause.
+    pub(crate) fn exact_refusal(
+        &self,
+        candidate: &ExactCandidate,
+        failure: Rejection,
+    ) -> Rejection {
+        let refusal = match candidate.unfinished {
+            Unfinished::NotAsked | Unfinished::NoResult => {
+                self.catalog.refusal("error-exact-no-result")
+            }
+            Unfinished::OutOfTime => self.catalog.refusal("error-exact-out-of-time"),
+            Unfinished::Kernel => match largest_fit(failure.reason_text()) {
+                Some((key, largest)) => self.catalog.refusal_with(
+                    key,
+                    &BTreeMap::from([("largest", self.user_decimal(format_decimals(largest, 6)))]),
+                ),
+                None => self.catalog.refusal(self.refused_feature_key(candidate)),
+            },
+        };
+        refusal.caused_by(failure)
+    }
+
+    /// The message for the first feature the edit of `candidate` added or changed.
+    fn refused_feature_key(&self, candidate: &ExactCandidate) -> &'static str {
+        let (before, after) = (self.document.current(), candidate.document.current());
+        after
+            .definition(candidate.definition_id)
+            .into_iter()
+            .flat_map(|definition| definition.feature_ids())
+            .filter_map(|id| {
+                let kind = after.feature(*id)?.kind();
+                let same = (before.feature(*id)).is_some_and(|feature| feature.kind() == kind);
+                (!same).then(|| kernel_refusal_key(kind)).flatten()
+            })
+            .next()
+            .unwrap_or("error-exact-other")
     }
 
     /// Gives up on an exact result sooner than a user would wait for it.
@@ -329,12 +369,9 @@ impl KetchupApp {
     /// Shows why the exact worker refused an edit that was not committed, and
     /// what to change. The tool keeps its preview, so another value can be typed.
     pub(crate) fn report_exact_refusal(&mut self, refusal: &Rejection) {
+        ketchup_rejection::log!("exact edit refused: {}", refusal.causes().join(": "));
         self.status_key = "digest-exact-refused";
-        let mut reason = candidate_failure_text(refusal);
-        let hint = refusal.fix_hint_text();
-        if !hint.is_empty() {
-            reason = format!("{reason}. {hint}");
-        }
+        let reason = refusal.reason_text().to_owned();
         self.digest = self
             .catalog
             .format(self.status_key, &BTreeMap::from([("reason", reason)]));

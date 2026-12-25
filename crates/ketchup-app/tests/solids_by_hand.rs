@@ -43,7 +43,10 @@ pub(crate) fn idle(shell: &mut Shell) {
 
 /// The window as shipped, holding the default 100 x 60 x 20 box.
 pub(crate) fn boxed_with(dialogs: ScriptedFileDialogs) -> Shell {
-    let mut shell = Shell::with_dialogs(dialogs.always_discard());
+    boxed_in(Shell::with_dialogs(dialogs.always_discard()))
+}
+
+fn boxed_in(mut shell: Shell) -> Shell {
     shell.app_mut().set_manual_cad_tools_visible(false);
     shell.app_mut().connect_exact_worker(worker()).unwrap();
     let ready = shell.wait_until(|shell| {
@@ -58,11 +61,33 @@ fn boxed() -> Shell {
     boxed_with(ScriptedFileDialogs::new())
 }
 
+/// The default box in the Slovak window.
+fn slovak_box() -> Shell {
+    boxed_in(Shell::with_catalog_and_dialogs(
+        ketchup_interaction::LocaleCatalog::slovak(),
+        ScriptedFileDialogs::new().always_discard(),
+    ))
+}
+
 fn empty() -> Shell {
-    let mut shell = boxed();
+    emptied(boxed())
+}
+
+fn emptied(mut shell: Shell) -> Shell {
     shell.click_menu_command("menu-file", AppCommand::New);
     idle(&mut shell);
     shell
+}
+
+/// The status line of a solid that was not made: the message `key` of the window's language and
+/// nothing else, so no words of the kernel. Review 2026-12-23 og, SE-16.
+fn refused(shell: &Shell, key: &str, largest: Option<&str>) -> String {
+    let largest = largest.map(|value| ("largest", value.to_owned()));
+    let reason = shell.catalog().format(key, &largest.into_iter().collect());
+    shell.catalog().format(
+        "digest-exact-refused",
+        &std::collections::BTreeMap::from([("reason", reason)]),
+    )
 }
 
 /// The default box, made by a program that owns the document.
@@ -599,13 +624,14 @@ fn finish(shell: &mut Shell, command: AppCommand, value: &str) {
 /// PP-1: a radius that does not fit was reported as done and the part vanished.
 #[test]
 fn a_finish_the_exact_worker_refuses_commits_nothing_and_says_why() {
-    for (program, command, value, reason) in [
-        (false, AppCommand::Fillet, "30", Some("19.9")),
-        (false, AppCommand::Chamfer, "30", None),
-        (false, AppCommand::Shell, "40", None),
-        (true, AppCommand::Fillet, "30", Some("19.9")),
+    let (round, chamfer) = ("error-exact-round-largest", "error-exact-chamfer-largest");
+    for (program, command, value, key, largest) in [
+        (false, AppCommand::Fillet, "30", round, Some("19.9")),
+        (false, AppCommand::Chamfer, "30", chamfer, Some("19.9")),
+        (false, AppCommand::Shell, "40", "error-exact-shell", None),
+        (true, AppCommand::Fillet, "30", round, Some("19.9")),
     ] {
-        let mut shell = if program { program_box() } else { boxed() };
+        let mut shell = if program { program_box() } else { slovak_box() };
         let before = shell.app().canonical_digest();
         let undo = shell.app().undo_step_count();
         finish(&mut shell, command, value);
@@ -617,19 +643,27 @@ fn a_finish_the_exact_worker_refuses_commits_nothing_and_says_why() {
         assert_eq!(shell.app().value_input(), value, "{what}: the value stays");
         assert!(program_owns_the_document(&shell), "{what}");
         assert!(hint_card_shows(&shell, &status), "{what}: shown");
-        if let Some(reason) = reason {
-            assert!(status.contains(reason), "{what}");
+        if program {
+            // The program refuses its own line first and names the value that fits.
+            assert!(status.contains("less than 19.99 mm"), "{what}");
+        } else {
+            assert_eq!(status, refused(&shell, key, largest), "{what}");
         }
 
-        // The tool is still open on the same edge: a value that fits is applied.
-        if command == AppCommand::Fillet {
-            typed(&mut shell, "5");
-            let what = format!("then 5: {}", shell.app().action_digest());
+        // The tool is still open on the same edge: the value it names is applied.
+        if let Some(largest) = largest {
+            typed(&mut shell, largest);
+            let what = format!("then {largest}: {}", shell.app().action_digest());
             assert_eq!(shell.app().undo_step_count(), undo + 1, "{what}");
             let [(volume, _)] = solids(&shell).unwrap()[..] else {
                 panic!("{what}")
             };
-            let removed = (25.0 - PI * 25.0 / 4.0) * 100.0;
+            let corner = if command == AppCommand::Fillet {
+                1.0 - PI / 4.0
+            } else {
+                0.5
+            };
+            let removed = 19.9 * 19.9 * corner * 100.0;
             assert_close(volume, 120_000.0 - removed, 1e-5, &what);
         }
     }
@@ -791,8 +825,8 @@ fn a_shape_the_exact_worker_cannot_cut_leaves_the_part_and_says_why() {
     ] {
         let mut shell = match (on_part, program) {
             (true, true) => program_box(),
-            (true, false) => boxed(),
-            (false, _) => empty(),
+            (true, false) => slovak_box(),
+            (false, _) => emptied(slovak_box()),
         };
         let z = if on_part { 20.0 } else { 0.0 };
         draw_spline(
@@ -811,10 +845,7 @@ fn a_shape_the_exact_worker_cannot_cut_leaves_the_part_and_says_why() {
             "{status}"
         );
         assert_eq!(shell.app().value_input(), distance, "{status}");
-        assert!(
-            status.contains(&shell.catalog().text("hint-exact-outline")),
-            "{status}"
-        );
+        assert_eq!(status, refused(&shell, "error-exact-outline", None));
         assert!(hint_card_shows(&shell, &status), "{status}");
     }
 }
@@ -1044,11 +1075,11 @@ fn offset_and_revolve_name_an_outline_stored_as_a_sketch() {
 /// A refusal of the kernel names what to change, not only what failed inside.
 #[test]
 fn a_refused_outline_offset_or_revolve_says_what_to_change() {
-    for (command, hint) in [
-        (AppCommand::Revolve, "hint-exact-revolve"),
-        (AppCommand::PlanarOffset, "hint-exact-offset"),
+    for (command, key) in [
+        (AppCommand::Revolve, "error-exact-revolve"),
+        (AppCommand::PlanarOffset, "error-exact-offset"),
     ] {
-        let mut shell = empty();
+        let mut shell = emptied(slovak_box());
         shell.press_key(Key::L);
         for [x, y] in [
             [0.0, 0.0],
@@ -1074,7 +1105,7 @@ fn a_refused_outline_offset_or_revolve_says_what_to_change() {
         }
         let status = shell.app().action_digest().to_owned();
         assert_eq!(shell.app().undo_step_count(), undo, "{status}");
-        assert!(status.contains(&shell.catalog().text(hint)), "{status}");
+        assert_eq!(status, refused(&shell, key, None));
         assert!(hint_card_shows(&shell, &status), "{status}");
     }
 }

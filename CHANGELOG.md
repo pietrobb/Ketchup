@@ -40,6 +40,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - A greyed-out command, tool or button says what to select or do first, such as which faces, edges or drawing it needs.
 - Orbit stops at the view from above and the view from below, so the model no longer turns upside down.
 - A scene, the view a file opens in and the Viewer show the whole frame that was saved, also in a window of another size; the model used to move off the screen. A file with such a scene needs this version of Kečup; scenes of older files show as before until you save them again.
+- When a rounding, a chamfer, walls or another solid cannot be built, the status line says in your language what to change and which largest radius or chamfer fits, instead of the English words of the geometry kernel.
 
 **DXF and DWG drawings**
 

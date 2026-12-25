@@ -1,5 +1,4 @@
 use super::*;
-use crate::app::exact_candidate::candidate_failure_text;
 use ketchup_application::evaluation::publish_exact_products;
 
 pub(crate) const TEST_PRISM_DEFINITION: DefinitionId = DefinitionId(17);
@@ -1068,26 +1067,47 @@ fn failed_cancelled_or_stale_face_offset_never_changes_document() {
     }
     // The digest names why, in the window's language, instead of a fixed
     // English sentence.
-    let failure = candidate_failure_text(
-        app.push_pull
-            .face_offset_evaluation
-            .as_ref()
-            .unwrap()
-            .failure
-            .as_ref()
-            .expect("a missing worker fails the evaluation"),
-    );
-    assert_eq!(
-        app.digest,
-        app.catalog.format(
-            "digest-push-pull-exact-failed",
-            &BTreeMap::from([("reason", failure.clone())]),
-        )
-    );
-    assert!(app.digest.contains(&failure), "{}", app.digest);
+    assert_eq!(app.digest, push_pull_refused(&app, "error-exact-no-result"));
     assert!(!app.confirm_preview());
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), steps);
+}
+
+/// The status line of a Push/Pull not made for the reason `key`, in the window's language.
+fn push_pull_refused(app: &KetchupApp, key: &str) -> String {
+    app.catalog.format(
+        "digest-push-pull-exact-failed",
+        &BTreeMap::from([("reason", app.catalog.text(key))]),
+    )
+}
+
+/// Review 2026-12-23 og, SE-16: a face the kernel cannot move says so in the window's
+/// language; the kernel's own words stay the cause for the log.
+#[test]
+fn a_face_moved_too_far_is_refused_in_the_language_of_the_window() {
+    let mut app = prism(
+        &[[0.0, 0.0], [40.0, 0.0], [8.0, 30.0]],
+        Transform::identity(),
+    );
+    app.catalog = LocaleCatalog::slovak();
+    let digest = app.canonical_digest();
+    select(&mut app, 0);
+    app.set_push_pull_distance_input("-60");
+    assert!(app.start_preview(), "{}", app.digest);
+    assert!(!app.confirm_preview());
+    assert_eq!(app.digest, push_pull_refused(&app, "error-exact-face"));
+    assert_eq!(app.canonical_digest(), digest);
+
+    let snapshot = (app.push_pull.smart_proposal.as_ref())
+        .and_then(|proposal| proposal.preview(&app.document))
+        .expect("the preview stays open");
+    let refusal = app
+        .evaluate_candidate(snapshot, TEST_PRISM_DEFINITION)
+        .err()
+        .expect("the kernel refuses it again");
+    assert_eq!(refusal.reason_text(), app.catalog.text("error-exact-face"));
+    let causes = refusal.causes().join(" ");
+    assert!(causes.contains("Bnd_Box is void"), "{causes}");
 }
 
 /// The preview of a typed Push/Pull whose exact offset timed out, stored as
@@ -1163,22 +1183,7 @@ fn enter_after_a_timed_out_face_offset_preview_that_fails_again_says_why() {
     let steps = app.undo_step_count();
     app.headless_force_exact_worker_path("missing-exact-worker.exe");
     assert!(!app.apply_value_input(), "{}", app.digest);
-    let failure = candidate_failure_text(
-        app.push_pull
-            .face_offset_evaluation
-            .as_ref()
-            .unwrap()
-            .failure
-            .as_ref()
-            .expect("a missing worker fails the evaluation again"),
-    );
-    assert_eq!(
-        app.digest,
-        app.catalog.format(
-            "digest-push-pull-exact-failed",
-            &BTreeMap::from([("reason", failure)]),
-        )
-    );
+    assert_eq!(app.digest, push_pull_refused(&app, "error-exact-no-result"));
     assert_eq!(app.canonical_digest(), digest);
     assert_eq!(app.undo_step_count(), steps);
 }
