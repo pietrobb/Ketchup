@@ -57,6 +57,12 @@ pub fn plan_underlay_object_paste(
     let from = &copied.underlay.edits;
     let source = (from, copied.lines.as_ref());
     let mut edits = plan_copies(underlay, read, lines, source, &copied.objects, &[*map])?;
+    // They are as large in the model as when they were copied, however large the drawing is
+    // placed now, and so are their numbers.
+    let ratio = underlay.scale() / copied.underlay.scale();
+    for added in &mut edits.added[underlay.edits.added.len()..] {
+        added.count_times(ratio);
+    }
     let mut layers = BTreeSet::new();
     for object in &copied.objects {
         let layer = (copied.lines.objects())

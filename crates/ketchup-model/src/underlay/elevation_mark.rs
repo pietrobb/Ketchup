@@ -98,6 +98,14 @@ impl ElevationMark {
         self.datum_level_m + self.rise_mm() * self.style.value.factor / 1000.0
     }
 
+    /// The same level with a millimetre of the lines counted for `scale` once it moves.
+    fn counted(mut self, scale: f64) -> Self {
+        let level_m = self.level_m();
+        self.style.value.factor = scale;
+        self.datum_level_m = level_m - self.rise_mm() * scale / 1000.0;
+        self
+    }
+
     /// Whether its numbers are finite and its style sound.
     #[must_use]
     pub fn is_valid(&self) -> bool {
@@ -301,7 +309,10 @@ pub fn plan_underlay_elevation_mark_edit(
         return Err(UnderlayObjectError::InvalidDimension);
     }
     let found = top_level(&lines.objects().objects, object)?;
-    if lines.elevation_mark(&underlay.edits, object).is_none() {
+    if lines
+        .elevation_mark(&underlay.edits, object, underlay.scale())
+        .is_none()
+    {
         return Err(UnderlayObjectError::NotADimension(object));
     }
     let mut edits = underlay.edits.clone();
@@ -343,22 +354,31 @@ impl UnderlayEdits {
 }
 
 impl UnderlayLines {
-    /// Object `id` of these lines, drawn now with `edits`, as an elevation mark: as it was
-    /// drawn or edited in Kečup, or as the drawing records it ([`ElevationMark::from_detail`])
-    /// in the style its block draws in; `None` for any other object.
+    /// Object `id` of these lines, drawn now with `edits` and placed `scale` times larger, as
+    /// an elevation mark: as it was drawn or edited in Kečup, or as the drawing records it
+    /// ([`ElevationMark::from_detail`]) in the style its block draws in; `None` for any other
+    /// object. One of the drawing keeps the level it shows, and moved it counts the lines as
+    /// the levels of the drawing do where they tell, else as the drawing is placed.
     #[must_use]
-    pub fn elevation_mark(&self, edits: &UnderlayEdits, id: u32) -> Option<ElevationMark> {
+    pub fn elevation_mark(
+        &self,
+        edits: &UnderlayEdits,
+        id: u32,
+        scale: f64,
+    ) -> Option<ElevationMark> {
         let object = self.objects.objects.get(super::index(id))?;
         if object.removed {
             return None;
         }
+        let counted =
+            |mark: ElevationMark| mark.counted(self.dimension_numbers().levels.unwrap_or(scale));
         if let Some(added_by) = object.added_by {
             return match edits.added.get(super::index(added_by))? {
-                AddedObject::Elevation { mark, .. }
-                | AddedObject::Redimensioned {
+                AddedObject::Elevation { mark, .. } => Some(mark.clone()),
+                AddedObject::Redimensioned {
                     dimension: ReadDimension::Elevation(mark),
                     ..
-                } => Some(mark.clone()),
+                } => Some(counted(mark.clone())),
                 _ => None,
             };
         }
@@ -367,5 +387,6 @@ impl UnderlayLines {
             Some(_) => None,
             None => ElevationMark::from_detail(&object.detail, self.read_dimension_style(id).0),
         }
+        .map(counted)
     }
 }

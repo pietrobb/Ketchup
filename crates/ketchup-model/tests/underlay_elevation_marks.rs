@@ -205,11 +205,11 @@ fn an_elevation_mark_is_kept_as_format_130_edited_by_its_grips_and_written_as_an
     assert_eq!((kind, rise), (6, 3150.0));
     let object = u32::try_from(index).unwrap();
     assert_eq!(
-        lines.elevation_mark(&underlay.edits, object),
+        lines.elevation_mark(&underlay.edits, object, 1.0),
         Some(mark.clone())
     );
     // The line is no elevation mark.
-    assert_eq!(lines.elevation_mark(&underlay.edits, 0), None);
+    assert_eq!(lines.elevation_mark(&underlay.edits, 0, 1.0), None);
 
     // Its tip dragged up to +6,300: one step, the mark changed in place.
     let raised = mark.with_grip_at(ElevationGrip::Point, [500.0, 6300.0]);

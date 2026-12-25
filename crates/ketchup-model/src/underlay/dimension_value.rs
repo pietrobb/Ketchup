@@ -7,6 +7,7 @@
 use super::UnderlayLines;
 use super::angular_dimension::AngularDimension;
 use super::dimension::{DimensionStyle, LinearDimension};
+use super::elevation_mark::ElevationMark;
 use super::objects::ObjectDetail;
 use super::radial_dimension::RadialDimension;
 use crate::tolerance::APPROXIMATION;
@@ -35,8 +36,9 @@ impl Default for ValueFormat {
 }
 
 /// The factors a drawing's dimensions are read with, millimetres first, each with the
-/// decimals that write a whole millimetre exactly: units of ten and the scales of details.
-const FACTORS: [(f64, u8); 13] = [
+/// decimals that write a whole millimetre exactly: units of ten, the scales of details and
+/// those a sheet is plotted at, in millimetres and metres.
+const FACTORS: [(f64, u8); 25] = [
     (1.0, 0),
     (0.1, 1),
     (0.01, 2),
@@ -50,10 +52,50 @@ const FACTORS: [(f64, u8); 13] = [
     (2.0, 0),
     (5.0, 0),
     (10.0, 0),
+    (20.0, 0),
+    (25.0, 0),
+    (50.0, 0),
+    (100.0, 0),
+    (200.0, 0),
+    (250.0, 0),
+    (500.0, 0),
+    (1000.0, 0),
+    (0.025, 3),
+    (0.25, 2),
+    (2.5, 1),
+    (2000.0, 0),
 ];
 
 /// How many of [`FACTORS`], from the first, are units a drawing is dimensioned in.
 const UNITS: usize = 4;
+
+/// How far a drawing placed by two picked points may be off the scale it was plotted at, as
+/// a share of it.
+const PLACED_OFF: f64 = 0.01;
+
+/// The unit, of the first [`UNITS`] of [`FACTORS`] with its decimals, in which numbers that
+/// count a millimetre of the lines for `factor` name true lengths in a drawing placed
+/// `placed` times larger: metres for 0.1 in one plotted at 1 : 100.
+fn true_unit(factor: f64, placed: f64) -> Option<(f64, u8)> {
+    (FACTORS[..UNITS].iter().copied())
+        .find(|(unit, _)| (factor / placed / unit - 1.0).abs() <= PLACED_OFF)
+}
+
+/// How many times larger than the lines the levels `marks` name are, each a rise over its
+/// datum in millimetres and the level it shows in metres: 50 for a rise of 63 mm marked
+/// 3,150. Only two rises of one such scale tell it, as one alone may start from a datum
+/// that is not zero.
+fn scale_of_levels(marks: &[[f64; 2]]) -> Option<f64> {
+    let written = |metres: f64| ValueFormat::default().write(metres, 3);
+    let raised = || marks.iter().filter(|[rise, _]| *rise != 0.0);
+    let first = raised().next()?;
+    if raised().all(|[rise, _]| (rise - first[0]).abs() <= APPROXIMATION * rise.abs().max(1.0)) {
+        return None;
+    }
+    (FACTORS.iter().map(|(factor, _)| *factor)).find(|factor| {
+        raised().all(|[rise, level]| written(rise * factor / 1000.0) == written(*level))
+    })
+}
 
 impl ValueFormat {
     pub(super) fn is_default(&self) -> bool {
@@ -197,6 +239,12 @@ impl Form {
 
     /// `style` writing numbers in this form, as most that have it do.
     fn style_of_most(&self, style: DimensionStyle) -> DimensionStyle {
+        self.new_style(FACTORS[self.factor], style)
+    }
+
+    /// The same for a new dimension that counts a millimetre for `factor` and writes a
+    /// whole one with `whole_mm` decimals.
+    fn new_style(&self, (factor, whole_mm): (f64, u8), style: DimensionStyle) -> DimensionStyle {
         let seen = Seen {
             factor: self.factor,
             decimals: self.most,
@@ -204,12 +252,20 @@ impl Form {
             ends_in_zero: false,
             point: None,
         };
-        self.style(&seen, style)
+        self.written(&seen, (factor, whole_mm), style)
     }
 
     /// `style` writing numbers in this form, as one that shows `seen` does.
     fn style(&self, seen: &Seen, style: DimensionStyle) -> DimensionStyle {
-        let (factor, whole_mm) = FACTORS[self.factor];
+        self.written(seen, FACTORS[self.factor], style)
+    }
+
+    fn written(
+        &self,
+        seen: &Seen,
+        (factor, whole_mm): (f64, u8),
+        style: DimensionStyle,
+    ) -> DimensionStyle {
         let fewer = |decimals: u8| self.least.is_some_and(|least| least < decimals);
         let (decimals, trims_zeros) = if self.keeps_zeros {
             // One of fewer decimals beside them leaves its zeros out itself.
@@ -242,6 +298,9 @@ pub(super) struct Numbers {
     lengths: Vec<Form>,
     /// One, or none when no angle tells it.
     angles: Vec<Form>,
+    /// What the levels of its elevation marks count a millimetre of the lines for, where
+    /// they tell ([`scale_of_levels`]).
+    pub(super) levels: Option<f64>,
 }
 
 fn add(forms: &mut Vec<Form>, seen: &Seen) {
@@ -261,13 +320,49 @@ impl Numbers {
         (self.of_kind(angle).iter()).max_by_key(|form| (form.count, std::cmp::Reverse(form.factor)))
     }
 
-    /// `style` writing lengths, or angles, as most of the drawing's do in one of the units a
-    /// drawing is dimensioned in, a detail's scale never taken over; as it is when none does.
-    pub(super) fn new_style(&self, angle: bool, style: DimensionStyle) -> DimensionStyle {
-        (self.of_kind(angle).iter())
-            .filter(|form| form.factor < UNITS)
-            .max_by_key(|form| (form.count, std::cmp::Reverse(form.factor)))
-            .map_or(style, |form| form.style_of_most(style))
+    /// The form of the lengths most of the drawing's have that are in one of the units a
+    /// drawing is dimensioned in, and that unit where they are true lengths in the drawing
+    /// placed `placed` times larger: one plotted to scale, or read without its unit.
+    fn main_unit(&self, placed: f64) -> Option<(&Form, Option<(f64, u8)>)> {
+        (self.lengths.iter())
+            .map(|form| (form, true_unit(FACTORS[form.factor].0, placed)))
+            .filter(|(form, unit)| unit.is_some() || form.factor < UNITS)
+            .max_by_key(|(form, unit)| {
+                let first = std::cmp::Reverse(form.factor);
+                (form.count, unit.is_some(), first)
+            })
+    }
+
+    /// Whether the lengths most of the drawing's dimensions show are those of the model once
+    /// it is placed `placed` times larger, not those of its lines.
+    pub(super) fn are_true_at(&self, placed: f64) -> bool {
+        self.main_unit(placed)
+            .is_some_and(|(_, unit)| unit.is_some())
+    }
+
+    /// `style` writing angles as most of the drawing's do, or lengths of the model, of which
+    /// a millimetre of the lines spans `placed`, in the unit and form most of the drawing's
+    /// have, a detail's scale never taken over; in its own form when none tells.
+    pub(super) fn new_style(
+        &self,
+        angle: bool,
+        placed: f64,
+        style: DimensionStyle,
+    ) -> DimensionStyle {
+        let form = if angle {
+            self.angles.first().map(|form| form.style_of_most(style))
+        } else {
+            self.main_unit(placed).map(|(form, unit)| {
+                let (unit, whole_mm) = unit.unwrap_or(FACTORS[form.factor]);
+                form.new_style((unit, whole_mm), style)
+            })
+        };
+        let mut new = form.unwrap_or(style);
+        // Degrees are the same however large the drawing is placed.
+        if !angle {
+            new.value = new.value.scaled(placed);
+        }
+        new
     }
 
     /// The forms the dimensions of `lines`, as read, show: of those that show their value,
@@ -277,13 +372,18 @@ impl Numbers {
         let children = lines.children_index();
         let (mut valued, mut typed) = (Self::default(), Vec::new());
         let mut typed_numbers = 0;
+        let mut levels = Vec::new();
         for (id, object) in (0_u32..).zip(&lines.objects.objects) {
             if object.removed || !matches!(object.detail, ObjectDetail::Dimension { .. }) {
                 continue;
             }
+            let style = DimensionStyle::default();
+            if let Some(mark) = ElevationMark::from_detail(&object.detail, style) {
+                levels.push([mark.rise_mm(), mark.level_m()]);
+                continue;
+            }
             let shown = lines.dimension_texts(id, &children).0;
             let detail = object.detail.with_plain_override();
-            let style = DimensionStyle::default();
             let linear = LinearDimension::from_detail(&detail, style);
             let radial = RadialDimension::from_detail(&detail, style);
             let angular = AngularDimension::from_detail(&detail, style);
@@ -319,6 +419,7 @@ impl Numbers {
             typed.retain(|form| 2 * form.count > typed_numbers);
             valued.lengths = typed;
         }
+        valued.levels = scale_of_levels(&levels);
         valued
     }
 }

@@ -964,7 +964,7 @@ pub fn plan_underlay_object_transform(
         ObjectTransform::Move { known } => known,
     };
     let mut edits = underlay.edits.clone();
-    let mark = |id: u32| lines.elevation_mark(&underlay.edits, id);
+    let mark = |id: u32| lines.elevation_mark(&underlay.edits, id, underlay.scale());
     let levels = unique.iter().all(|id| mark(*id).is_some());
     let index = ObjectIndex::new(lines);
     let mut outlines = Vec::new();

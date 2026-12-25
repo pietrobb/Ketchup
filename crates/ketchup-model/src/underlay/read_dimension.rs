@@ -303,22 +303,25 @@ impl UnderlayLines {
     }
 
     /// The `style` of a new dimension of the drawing, of an angle or a length, with its
-    /// number written as most of the drawing's own write theirs (R1223og-AN-13): in the unit
-    /// they are in, times what `style` counts a millimetre of a line for.
+    /// number written as most of the drawing's own write theirs (R1223og-AN-13): the length
+    /// of the model in the unit theirs is in, `style` counting a millimetre of a line for as
+    /// many as it spans in the drawing as placed.
     #[must_use]
     pub fn new_dimension_style(&self, angle: bool, style: DimensionStyle) -> DimensionStyle {
-        let placed = style.value.factor;
         let value = ValueFormat {
             factor: 1.0,
             ..style.value
         };
-        let mut written =
-            (self.dimension_numbers()).new_style(angle, DimensionStyle { value, ..style });
-        // Degrees are the same however large the drawing is placed.
-        if !angle {
-            written.value = written.value.scaled(placed);
-        }
-        written
+        let plain = DimensionStyle { value, ..style };
+        (self.dimension_numbers()).new_style(angle, style.value.factor, plain)
+    }
+
+    /// Whether the drawing's own dimensions show the lengths of the model once it is placed
+    /// `scale` times larger, as those of a plan plotted at 1 : 100 do at 100: one that goes
+    /// on from them counts as they do then.
+    #[must_use]
+    pub fn numbers_are_true_at(&self, scale: f64) -> bool {
+        self.dimension_numbers().are_true_at(scale)
     }
 
     /// How the dimensions of the drawing as read write their numbers.

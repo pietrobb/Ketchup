@@ -5,8 +5,10 @@ use super::underlay_snapping_tests::{imported_alone_with, imported_dxf_into};
 use super::underlay_transform_tests::{click, shell_of};
 use crate::*;
 use egui_kittest::Harness;
+use ketchup_model::underlay::dimension::DimensionStyle;
 use ketchup_model::underlay::dimension_value::ValueFormat;
 use ketchup_model::underlay::drawn::AddedObject;
+use ketchup_model::underlay::elevation_mark::{ElevationMark, plan_underlay_elevation_mark};
 use ketchup_model::underlay::{Underlay, UnderlayId};
 
 /// A circle of radius 40 about (400, 70), object 4 after the wall, its arc and two axes.
@@ -35,6 +37,11 @@ fn shown(app: &KetchupApp) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+fn object_count(app: &KetchupApp) -> usize {
+    let lines = app.cached_underlay_lines(&underlay(app)).unwrap();
+    lines.objects().objects.len()
 }
 
 /// The dimension of `first` to `second` with its line through `line`, drawn by the tool on;
@@ -244,5 +251,95 @@ fn a_dimension_continued_from_one_read_counts_as_that_one_does() {
             app.digest
         );
         assert_eq!(shown(&app), [reads]);
+    }
+}
+
+/// The numbers of a drawing plotted to scale, or read in the wrong unit, are the true ones
+/// once it is placed at its size: a new dimension is written beside them in their unit.
+#[test]
+fn a_new_dimension_of_a_drawing_placed_at_its_size_reads_as_those_of_the_drawing() {
+    for (read, scale, length, new) in [
+        // A plan at 1 : 100 in metres, and one whose points were picked a little off.
+        (&[(24., "2,40"), (35., "3,50")][..], 100., 2400., "2,40"),
+        (&[(24., "2,40"), (35., "3,50")], 99.97, 2400., "2,40"),
+        // At 1 : 50, in metres and in millimetres.
+        (&[(48., "2,40"), (70., "3,50")], 50., 2400., "2,40"),
+        (&[(48., "2400"), (70., "3500")], 50., 1500., "1500"),
+        // In metres without a unit, read as millimetres; every zero left out in the last.
+        (&[(2.4, "2.40"), (3.5, "3.50")], 1000., 2400., "2.40"),
+        (&[(2.4, "2.4"), (3.5, "3.5")], 1000., 2345., "2.345"),
+        // A site plan at 1 : 1000 in metres.
+        (&[(24., "24,00"), (35.5, "35,50")], 1000., 24_000., "24,00"),
+    ] {
+        let mut app = dimensioned(read);
+        let id = underlay(&app).id;
+        fit(&mut app, id, scale);
+        let at = |x: f64, y: f64| Vec3::new(x, y, 0.);
+        let y = -9_000. * scale;
+        let drawn = dimension(&mut app, at(0., y), at(length, y), at(0., y - 500.));
+        assert_eq!(drawn, new, "{read:?} at {scale}");
+
+        // One that goes on from a dimension of the drawing reads as that one does, with as
+        // many decimals.
+        app.dispatch_command(AppCommand::Select);
+        app.pick_underlay_object_id(id, 1, false);
+        app.dispatch_command(AppCommand::ContinuedDimensionIntoUnderlay);
+        let from = read[0].0 * scale;
+        assert!(app.click_underlay_dimension(at(from + length, 0.)));
+        let as_read = if new == "2.345" { "2.3" } else { new };
+        assert_eq!(shown(&app)[1..], [as_read], "{read:?} at {scale}");
+    }
+}
+
+/// What is copied keeps its size in the model, and so its number, whatever the drawing is
+/// scaled to before it is pasted.
+#[test]
+fn a_dimension_pasted_after_a_scale_reads_what_the_copied_one_did() {
+    let picked = |app: &mut KetchupApp, id, ids: &[u32]| {
+        app.dispatch_command(AppCommand::Select);
+        app.select_underlay(id);
+        app.selection.pick_underlay_objects(ids, false);
+    };
+    for undone in [false, true] {
+        let mut h = shell_of(imported_alone_with(ROUND));
+        let app = h.state_mut();
+        let id = underlay(app).id;
+        let first = u32::try_from(object_count(app)).unwrap();
+        if undone {
+            fit(app, id, 50.);
+        }
+        let at = |x: f64, y: f64| Vec3::new(x, y, 0.);
+        assert_eq!(
+            dimension(app, at(0., 0.), at(1000., 0.), at(0., 300.)),
+            "1000"
+        );
+        let scale = underlay(app).scale();
+        let mut style = DimensionStyle::default();
+        style.value = style.value.scaled(scale);
+        let mark = ElevationMark::beside([0., 3000. / scale], [0., 0.], 0., style);
+        let batch = plan_underlay_elevation_mark(&app.document.current(), id, "walls", mark);
+        app.document.apply_batch(&batch.unwrap()).unwrap();
+        assert_eq!(shown(app), ["1000", "+3,000"]);
+        picked(app, id, &[first, first + 1]);
+        app.dispatch_command(AppCommand::Copy);
+        if undone {
+            // Undone up to before the scale.
+            for _ in 0..3 {
+                app.undo();
+            }
+            assert_eq!(underlay(app).scale(), 1.0);
+        } else {
+            fit(app, id, 50.);
+            assert_eq!(shown(app), ["50000", "+150,000"]);
+        }
+        let was = shown(app).len();
+        app.dispatch_command(AppCommand::Paste);
+        click_apart(&mut h, at(300., 60.));
+        assert_eq!(
+            shown(h.state())[was..],
+            ["1000", "+3,000"],
+            "{}",
+            h.state().digest
+        );
     }
 }

@@ -21,6 +21,7 @@ use ketchup_model::underlay::leader::{Leader, plan_underlay_leader};
 use ketchup_model::underlay::line_edit::{LineEdit, is_straight_line, plan_underlay_line_edit};
 use ketchup_model::underlay::object_query::ObjectIndex;
 use ketchup_model::underlay::objects::Affine;
+use ketchup_model::underlay::placement::plan_underlay_fit;
 use ketchup_model::underlay::rehatch::hatch_of;
 use ketchup_model::underlay::{UnderlayId, UnderlayLines, plan_underlay};
 
@@ -115,6 +116,15 @@ impl Moved {
         self.document.apply_batch(&batch.unwrap()).unwrap();
     }
 
+    /// Places the drawing `scale` times larger.
+    fn fit(&mut self, scale: f64) {
+        let current = self.document.current();
+        let to = [[0.0, 0.0], [1000.0 * scale, 0.0]];
+        let (batch, _) =
+            plan_underlay_fit(&current, self.id, [[0.0, 0.0], [1000.0, 0.0]], to, true).unwrap();
+        self.document.apply_batch(&batch).unwrap();
+    }
+
     fn line_edit(&mut self, id: u32, edit: LineEdit) {
         let current = self.document.current();
         let batch = plan_underlay_line_edit(&current, self.id, &self.lines(), id, edit, &[]);
@@ -144,7 +154,10 @@ impl Moved {
     }
 
     fn mark(&self, id: u32) -> ElevationMark {
-        self.lines().elevation_mark(&self.edits(), id).unwrap()
+        let scale = self.document.current().underlay(self.id).unwrap().scale();
+        self.lines()
+            .elevation_mark(&self.edits(), id, scale)
+            .unwrap()
     }
 }
 
@@ -443,6 +456,54 @@ fn the_hatch_of_a_dashed_outline_goes_with_it() {
     assert_eq!(runs, 4);
     plan.transform(&[outline], &by(1000.0, 0.0), false);
     assert_eq!(plan.ring(hatch), whole(&square([1000.0, 0.0], 1000.0)));
+}
+
+/// A section plotted at 1 : 50, its level read from the text: the mark counts the lines as
+/// its own text does, or as the drawing is placed where the text tells no scale.
+#[test]
+fn a_read_level_of_a_drawing_plotted_to_scale_moves_by_the_size_of_the_model() {
+    let plotted = DRAWING.replace("42\n3150\n", "42\n63\n").replace(
+        "23\n3150\n14\n5500\n24\n3400\n",
+        "23\n63\n14\n5500\n24\n68\n",
+    );
+    // From a datum of 1,000 the text tells no scale.
+    let offset = plotted.replace("+3,150", "+4,150");
+    // Beside another level, 30 up and marked +1,500, the two tell it.
+    let another = concat!(
+        "0\nDIMENSION\n5\n50\n100\nAcDbEntity\n8\nwalls\n100\nAcDbDimension\n2\n*D1\n",
+        "10\n0\n20\n0\n11\n5500\n21\n36\n70\n166\n1\n+1,500\n42\n30\n",
+        "100\nAcDbOrdinateDimension\n13\n5000\n23\n30\n14\n5500\n24\n35\n",
+        "0\nLINE\n5\n40\n",
+    );
+    let two = plotted.replace("0\nLINE\n5\n40\n", another);
+    for (drawing, scale, [first, moved, dragged]) in [
+        (&plotted, 50.0, ["+3,150", "+3,650", "+3,750"]),
+        (&offset, 50.0, ["+4,150", "+4,650", "+4,750"]),
+        // Not placed to scale, it counts as its own text does.
+        (&two, 1.0, ["+3,150", "+3,650", "+3,750"]),
+    ] {
+        let mut plan = Moved::of(drawing);
+        plan.fit(scale);
+        let mark = plan.object(0x30);
+        assert_eq!(plan.mark(mark).text(), first);
+        plan.transform(&[mark], &by(0.0, 10.0), false);
+        assert_eq!(plan.mark(mark).text(), moved, "{scale}");
+        let raise = |plan: &Moved, by: f64| {
+            let now = plan.mark(mark);
+            let [x, y] = now.point_mm;
+            now.with_grip_at(ElevationGrip::Point, [x, y + by]).text()
+        };
+        assert_eq!(raise(&plan, 2.0), dragged, "{scale}");
+    }
+    // Placed twice as large later, the text stays and the next move counts the model anew.
+    let mut plan = Moved::of(&offset);
+    plan.fit(50.0);
+    let mark = plan.object(0x30);
+    plan.transform(&[mark], &by(0.0, 10.0), false);
+    plan.fit(2.0);
+    assert_eq!(plan.mark(mark).text(), "+4,650");
+    plan.transform(&[mark], &by(0.0, 10.0), false);
+    assert_eq!(plan.mark(mark).text(), "+5,650");
 }
 
 /// A parallel of a line and the second piece of a trimmed one lie on the layer and have the

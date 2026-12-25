@@ -115,13 +115,9 @@ impl Underlay {
         };
         let ratio = placed.scale() / self.scale();
         for added in &mut placed.edits.added {
-            let style = match added {
-                AddedObject::Dimension { dimension, .. } => &mut dimension.style,
-                AddedObject::Radial { dimension, .. } => &mut dimension.style,
-                AddedObject::Elevation { mark, .. } => &mut mark.style,
-                _ => continue,
-            };
-            style.value = style.value.scaled(ratio);
+            if !matches!(added, AddedObject::Redimensioned { .. }) {
+                added.count_times(ratio);
+            }
         }
         placed
     }

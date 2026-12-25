@@ -257,7 +257,7 @@ impl KetchupApp {
                 });
                 return Some((id, object, grips.to_vec()));
             }
-            if let Some(mark) = lines.elevation_mark(&underlay.edits, object) {
+            if let Some(mark) = lines.elevation_mark(&underlay.edits, object, underlay.scale()) {
                 let grips = ElevationGrip::ALL.map(|grip| UnderlayGrip::Elevation {
                     at: mark.grip(grip),
                     grip,
@@ -637,10 +637,9 @@ impl KetchupApp {
         let mut value = String::new();
         let edited =
             self.edit_underlay_drawing(underlay, FindRegions::OffUiThread, |snapshot, lines| {
-                let edits = &snapshot
-                    .underlay(underlay)
-                    .ok_or(UnderlayObjectError::NotADimension(object))?
-                    .edits;
+                let found = (snapshot.underlay(underlay))
+                    .ok_or(UnderlayObjectError::NotADimension(object))?;
+                let edits = &found.edits;
                 let not_one = || UnderlayObjectError::NotADimension(object);
                 match grip {
                     UnderlayGrip::Angular { grip, .. } => {
@@ -662,7 +661,7 @@ impl KetchupApp {
                         )
                     }
                     UnderlayGrip::Elevation { grip, .. } => {
-                        let mark = (lines.elevation_mark(edits, object))
+                        let mark = (lines.elevation_mark(edits, object, found.scale()))
                             .ok_or_else(not_one)?
                             .with_grip_at(grip, to_mm);
                         value = mark.text();

@@ -276,6 +276,8 @@ impl KetchupApp {
                 last: lines.linear_dimension(&underlay.edits, object)?,
                 scale: match drawn {
                     Some(AddedObject::Dimension { .. }) => underlay.scale(),
+                    // Those of a drawing plotted to scale are true lengths at that scale.
+                    _ if lines.numbers_are_true_at(underlay.scale()) => underlay.scale(),
                     _ => 1.0,
                 },
             })

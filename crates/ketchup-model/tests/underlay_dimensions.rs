@@ -13,6 +13,9 @@ use ketchup_model::underlay::dimension::{
 };
 use ketchup_model::underlay::drawn::AddedObject;
 use ketchup_model::underlay::edits::{UnderlayEdits, UnderlayObjectError};
+use ketchup_model::underlay::elevation_mark::{
+    ElevationGrip, ElevationMark, plan_underlay_elevation_mark,
+};
 use ketchup_model::underlay::objects::ObjectDetail;
 use ketchup_model::underlay::read_dimension::ReadDimension as Redrawn;
 use ketchup_model::underlay::retext::TextFont;
@@ -805,6 +808,66 @@ fn a_dimension_of_a_drawing_placed_with_a_scale_is_written_with_its_factor() {
             "{metres} x {factor}"
         );
         assert_eq!(texts_under(&again, u32::try_from(last).unwrap()), ["1000"]);
+    }
+}
+
+/// A dimension drawn in a drawing placed to the scale it was plotted at is one of its live
+/// dimensions again once written and read, with its number, grips and scale; so are the
+/// levels beside it.
+#[test]
+fn what_is_drawn_to_the_scale_of_a_sheet_is_live_once_written_and_read() {
+    for (scale, unit) in [
+        (20.0, 1.0),
+        (25.0, 0.001),
+        (50.0, 1.0),
+        (50.0, 0.001),
+        (100.0, 1.0),
+        (100.0, 0.1),
+        (500.0, 1.0),
+        (1000.0, 1.0),
+    ] {
+        let (read, layers, _) = read_dimension_of(DIMENSIONED_2000);
+        let (mut document, id) = document_of(&read, &layers);
+        let mut style = DimensionStyle::for_scale(1.0);
+        style.value = style.value.scaled(scale * unit);
+        style.decimals = if unit == 1.0 { 0 } else { 3 };
+        let length = 1230.0 / scale;
+        let new = LinearDimension::new([0.0, 0.0], [length, 0.0], [0.0, -10.0], 0.0, style);
+        let shown = new.text();
+        let batch = plan_underlay_dimension(&document.current(), id, "dims", new).unwrap();
+        document.apply_batch(&batch).unwrap();
+        style.value = style.value.scaled(1.0 / unit);
+        for level in [1500.0, 3150.0] {
+            let mark = ElevationMark::beside([0.0, level / scale], [0.0; 2], 0.0, style);
+            let batch = plan_underlay_elevation_mark(&document.current(), id, "dims", mark);
+            document.apply_batch(&batch.unwrap()).unwrap();
+        }
+        let edits = document.current().underlay(id).unwrap().edits.clone();
+        let options = || DxfImportOptions::new(None);
+        let written = write_edited_dxf(DIMENSIONED_2000.as_bytes(), options(), &read, &edits)
+            .unwrap()
+            .dxf;
+        let again = read_dxf_underlay(&written, options()).unwrap().lines;
+        let [.., line, _, high] = (0_u32..)
+            .zip(&again.objects().objects)
+            .filter(|(_, object)| object.parent.is_none() && object.kind.name() == "DIMENSION")
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("three dimensions");
+        };
+        let none = UnderlayEdits::default();
+        let live = again.linear_dimension(&none, line);
+        let live = live.unwrap_or_else(|| panic!("{shown} at {scale}"));
+        assert_eq!(live.text(), shown);
+        let longer = live.with_grip_at(DimensionGrip::Second, [2.0 * length, 0.0]);
+        assert_eq!(longer.measurement(), 2.0 * live.measurement());
+        assert!((longer.style.value.factor / (scale * unit) - 1.0).abs() < 1e-9);
+        // Placed as large as its lines, a level goes on in the scale of its text.
+        let high = again.elevation_mark(&none, high, 1.0).unwrap();
+        assert_eq!(high.text(), "+3,150");
+        let raised = high.with_grip_at(ElevationGrip::Point, [0.0, 3650.0 / scale]);
+        assert_eq!(raised.text(), "+3,650", "{scale}");
     }
 }
 
