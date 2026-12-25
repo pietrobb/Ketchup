@@ -1,6 +1,8 @@
 //! Clearance expectations use the machined solids, including separated pairs.
-use ketchup_application::{DocumentSession, SessionSettings, verify_rule_program_exact};
-use ketchup_model::document::RuleProgramSource;
+use ketchup_application::{
+    DocumentSession, SessionSettings, verify_rule_program_all, verify_rule_program_exact,
+};
+use ketchup_model::document::{CanonicalCommand, CommandBatch, RuleProgramSource};
 use ketchup_model::persistence::ContainerData;
 use std::sync::{Arc, atomic::AtomicBool};
 use std::time::Duration;
@@ -291,5 +293,96 @@ fn a_slip_inside_the_box_of_an_angle_is_named_and_the_clearance_of_a_fit_is_not(
                 .all(|issue| issue.kind == "near_gap" && issue.message.contains("0.3 mm apart")),
             "{near:?}"
         );
+    }
+}
+
+/// Review run 1751: with a layer hidden, a measured collision of shaped parts
+/// on it became `collision_unverified`, a stated gap stayed unmeasured, and the
+/// advice to validate again could not help.
+#[test]
+fn hiding_a_layer_changes_neither_the_collisions_nor_the_measured_gaps() {
+    let _turn = crate::integration_support::file_turn();
+    // Triangles whose slanted faces overlap by a sliver, or stay 0.5 mm apart,
+    // while their boxes meet: only the exact solids tell the two cases.
+    let apart = std::f64::consts::FRAC_1_SQRT_2;
+    let mut source = String::new();
+    for (index, (name, corner)) in [("hit", -2.0), ("stated", apart), ("near", apart)]
+        .into_iter()
+        .enumerate()
+    {
+        let x = index * 1000;
+        source += &format!(
+            "{name}=extrude('{name}',profile=[(0,0),(100,0),(0,100)],distance=50,at=({x},0,0),grounded=True)\n\
+             {name}_site=extrude('{name} site',profile=[(100,100),({corner},100),(100,{corner})],distance=50,at=({x},0,0),grounded=True,tags=['site'])\n"
+        );
+    }
+    source += "expect_gap(stated,stated_site,0.5)\n";
+    let deadline =
+        ketchup_application::program_isolation::CheckDeadline::after(Duration::from_secs(600));
+    let mut session = DocumentSession::new(SessionSettings::default());
+    let applied = session
+        .apply_rule_program_by(
+            RuleProgramSource {
+                variants: Default::default(),
+                file_name: "hidden.star".into(),
+                source,
+                overrides: Default::default(),
+            },
+            false,
+            deadline,
+        )
+        .unwrap();
+    let site = (applied.snapshot.tags())
+        .find(|tag| tag.name() == "site")
+        .unwrap()
+        .id();
+    let mut shown = None;
+    for visible in [true, false, false, true] {
+        let batch = CommandBatch::new(vec![CanonicalCommand::SetTagVisibility {
+            id: site,
+            visible,
+        }]);
+        let proposal = session.plan_commands(batch).unwrap();
+        session.apply_proposal(&proposal).unwrap();
+        for verify in [verify_rule_program_exact, verify_rule_program_all] {
+            let mut report = applied.report.clone();
+            let exact = verify(
+                &session.snapshot(),
+                &applied.model,
+                &mut report,
+                &ContainerData::default(),
+                None,
+                deadline,
+                Arc::new(AtomicBool::new(false)),
+            )
+            .unwrap();
+            let at = format!("site shown {visible}: {:?} {exact}", report.issues);
+            let found: Vec<_> = (report.issues.iter())
+                .map(|issue| (issue.kind, issue.parts.join("+")))
+                .collect();
+            assert_eq!(
+                found,
+                [
+                    ("collision", "hit site+hit".to_owned()),
+                    ("near_gap", "near+near site".to_owned())
+                ],
+                "{at}"
+            );
+            assert!(report.issues[0].message.contains("mm\u{b3}"), "{at}");
+            assert_eq!(exact["state"], "verified", "{at}");
+            assert_eq!(exact["not_evaluated"], serde_json::json!([]), "{at}");
+            let gap = exact["measurements"][0]["distance_mm"].as_f64();
+            assert!(gap.is_some_and(|gap| (gap - 0.5).abs() < 0.001), "{at}");
+            // What is hidden counts, and the answer says which parts are.
+            let hidden: &[&str] = if visible {
+                &[]
+            } else {
+                &["hit site", "near site", "stated site"]
+            };
+            assert_eq!(exact["hidden_parts"], serde_json::json!(hidden), "{at}");
+            assert_eq!(exact["hidden_parts_total"], hidden.len(), "{at}");
+            let answer = serde_json::to_value((&report.issues, &report.relations)).unwrap();
+            assert_eq!(shown.get_or_insert_with(|| answer.clone()), &answer, "{at}");
+        }
     }
 }

@@ -113,9 +113,13 @@ impl CollisionScope {
     /// each other only: a hidden floor of the production scope counts, a shown
     /// part outside it (the concept) does not.
     fn among(snapshot: &Snapshot, parts: BTreeSet<InstancePath>) -> Self {
-        let mut scope = Self::bind(snapshot, parts.iter().map(InstancePath::root_occurrence));
-        scope.population = Some(parts);
-        scope
+        Self::bind(snapshot, parts.iter().map(InstancePath::root_occurrence)).against(parts)
+    }
+
+    /// Checks the scope against `parts` only, shown or hidden.
+    pub(crate) fn against(mut self, parts: BTreeSet<InstancePath>) -> Self {
+        self.population = Some(parts);
+        self
     }
 
     /// The visible parts of `after` that `before` did not show the same way

@@ -177,7 +177,7 @@ fn validate(
     }
     result["validation_only"] = json!(true);
     result["canonical_mutation"] = json!(false);
-    result["validation_scope"] = json!("all_visible_program_parts");
+    result["validation_scope"] = json!("all_program_parts");
     Ok((result, report))
 }
 
