@@ -665,3 +665,109 @@ fn a_program_part_outside_the_opened_group_or_hidden_is_not_cut() {
     let made = assert_solids(&shell, &[], "hidden");
     assert_eq!(made, 3, "{}", shell.app().action_digest());
 }
+
+/// A placement that makes what it places `x`, `y` and `z` times as large.
+fn scaled(x: f64, y: f64, z: f64) -> Transform {
+    Transform::from_matrix([
+        x, 0.0, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, 0.0, z, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ])
+    .unwrap()
+}
+
+/// R1223og-PP-18: the shape is cut where and as large as it is drawn, whatever the scale
+/// of the group. A part of its own appeared inside the board instead.
+#[test]
+fn a_shape_on_a_part_of_a_scaled_group_is_cut_as_large_as_it_is_drawn() {
+    let placements = [
+        ("twice", scaled(2.0, 2.0, 2.0), Transform::identity(), 2.0),
+        ("half", scaled(0.5, 0.5, 0.5), Transform::identity(), 0.5),
+        (
+            "turned and mirrored",
+            turn(30.0).compose(mirror_x()),
+            scaled(1.5, 1.5, 1.5),
+            1.5,
+        ),
+    ];
+    for (case, inner, outer, scale) in placements {
+        let scale: f64 = scale;
+        for (tool, open) in [(Key::R, false), (Key::C, false), (Key::C, true)] {
+            let what = format!("{case} {tool:?} in an open group: {open}");
+            let (_directory, mut shell, world) = grouped(inner, outer);
+            if open {
+                open_groups(&mut shell, placed(world, 70.0, 45.0, 20.0), 2);
+            }
+            draw(&mut shell, tool, placed(world, 50.0, 30.0, 20.0));
+            let (_, outline, _) = drawn_outline(&shell);
+            // The world area: the drawing itself may be scaled.
+            let side = if tool == Key::R { 20.0 } else { 16.0 };
+            let area = if tool == Key::R {
+                side * side
+            } else {
+                std::f64::consts::PI * side * side / 4.0
+            };
+            shell.press_key(Key::P);
+            typed(&mut shell, "-5");
+            let solids = placed_solids(&shell.app().document_snapshot()).unwrap();
+            let digest = shell.app().action_digest().to_owned();
+            assert_eq!(solids.len(), 2, "{what}: {digest}");
+            for solid in &solids {
+                let expected = BOX_MM3 - area * 5.0 / scale.powi(3);
+                assert_close(solid.volume_mm3, expected, 1e-4, &what);
+            }
+            let floor_z = outline[0][2] - 5.0;
+            let under = outline.map(|[x, y, _]| [x, y, floor_z]);
+            let floor = solids.iter().find_map(|solid| {
+                let inside = |point: &&[f64; 3]| {
+                    (point[2] - floor_z).abs() < 1e-6
+                        && (0..2).all(|axis| {
+                            point[axis] > under[0][axis] - 0.1 && point[axis] < under[1][axis] + 0.1
+                        })
+                };
+                let floor: Vec<_> = solid.points.iter().filter(inside).copied().collect();
+                bounds_of(&floor)
+            });
+            let floor = floor.unwrap_or_else(|| panic!("{what}: no pocket floor"));
+            assert_same_bounds(floor, under, 0.1, &what);
+        }
+    }
+}
+
+#[test]
+fn a_shape_on_a_part_of_an_unevenly_stretched_group_is_refused_by_name() {
+    let (_directory, mut shell, world) = grouped(scaled(2.0, 1.0, 1.0), Transform::identity());
+    draw(&mut shell, Key::R, placed(world, 40.0, 25.0, 20.0));
+    let before = shell.app().canonical_digest();
+    shell.press_key(Key::P);
+    typed(&mut shell, "-5");
+    assert_eq!(shell.app().canonical_digest(), before);
+    let part = shell.app().action_digest().contains("Board 1");
+    assert!(part, "{}", shell.app().action_digest());
+}
+
+/// R1223og-MV-16: the part pulled from a shape drawn in an open group of a program is
+/// written into that group.
+#[test]
+fn a_solid_pulled_in_an_open_group_of_a_program_belongs_to_the_group() {
+    let source = "a = box(\"a\", (100, 60, 20))\nb = box(\"b\", (100, 60, 20), at=(150, 0, 0))\n\
+        group(\"G\", [a, b])\n";
+    let mut shell = program_document(source, 2);
+    open_groups(&mut shell, v(70.0, 45.0, 20.0), 1);
+    let steps = shell.app().undo_step_count();
+    draw(&mut shell, Key::R, v(50.0, 110.0, 0.0));
+    shell.press_key(Key::P);
+    typed(&mut shell, "12");
+    let snapshot = shell.app().document_snapshot();
+    assert_eq!(
+        snapshot.occurrences().count(),
+        3,
+        "{}",
+        shell.app().action_digest()
+    );
+    let group = snapshot.groups().next().unwrap();
+    assert_eq!(group.name(), "G");
+    for part in snapshot.occurrences() {
+        assert_eq!(part.parent(), Some(group.id()), "{}", part.name());
+    }
+    assert!(program_owns_the_document(&shell));
+    assert!(shell.app().undo_step_count() <= steps + 2);
+}

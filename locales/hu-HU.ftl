@@ -260,6 +260,7 @@ error-drawn-shape-tool-length = Nem készíthető { $length } hosszú szerszám
 error-drawn-shape-not-buildable = A rajzolt alakzat még nem vágható bele a(z) { $part } alkatrészbe
 error-drawn-shape-program-fails = A program nem értékelhető ki: { $reason }
 error-drawn-shape-part-outside-context = Az alakzat a(z) { $part } alkatrészen fekszik, amely a megnyitott csoporton kívül van. Lépj ki a csoportból az Esc billentyűvel, majd nyomd be az alakzatot
+error-drawn-shape-part-stretched = A(z) { $part } alkatrész olyan csoportban van, amely az egyik tengely mentén jobban nyújtott, mint a másikon, ezért az alakzat nem vágható bele. Előbb adj a csoportnak minden tengely mentén azonos léptéket
 part-authoring-title = PARAMETRIKUS ALKATRÉSZKÉSZÍTÉS
 part-authoring-plate-dimensions = Lemez hossza, szélessége, magassága (mm)
 part-authoring-pocket-dimensions = Zseb szélessége, mélysége (mm)

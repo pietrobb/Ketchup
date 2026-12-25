@@ -260,6 +260,7 @@ error-drawn-shape-tool-length = Nu se poate crea o unealtă lungă de { $length 
 error-drawn-shape-not-buildable = Forma desenată nu poate fi încă tăiată în piesa { $part }
 error-drawn-shape-program-fails = Programul nu poate fi evaluat: { $reason }
 error-drawn-shape-part-outside-context = Forma se află pe piesa { $part }, care este în afara grupului deschis. Ieșiți din grup cu Esc, apoi împingeți forma
+error-drawn-shape-part-stretched = Piesa { $part } se află într-un grup întins mai mult de-a lungul unei axe decât al alteia, așa că forma nu poate fi tăiată în ea. Dați mai întâi grupului aceeași scară pe toate axele
 part-authoring-title = CREARE PARAMETRICĂ DE PIESE
 part-authoring-plate-dimensions = Lungimea, lățimea, înălțimea plăcii (mm)
 part-authoring-pocket-dimensions = Lățimea, adâncimea buzunarului (mm)

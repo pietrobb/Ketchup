@@ -29,14 +29,16 @@ impl FlatShape {
         })
     }
 
-    /// The area this shape, placed by `to_part`, shares with the faces of the part `package`
-    /// lying in its plane: those looking along the shape's normal and those looking
-    /// against it. Faces it only touches count as nothing.
-    pub(super) fn shared_with(&self, package: &ExactBodyPackage, to_part: Transform) -> [f64; 2] {
-        let m = *to_part.matrix();
-        let origin = [m[3], m[7], m[11]];
-        let axes = [[m[0], m[4], m[8]], [m[1], m[5], m[9]], [m[2], m[6], m[10]]];
-        let local = |p: [f64; 3]| axes.map(|axis| dot(sub(p, origin), axis));
+    /// The area this shape shares with the faces of the part `package` lying in its plane:
+    /// those looking along the shape's normal and those looking against it. `to_shape`
+    /// takes the part to the coordinates the shape is drawn in; it may scale the part.
+    /// Faces the shape only touches count as nothing.
+    pub(super) fn shared_with(&self, package: &ExactBodyPackage, to_shape: Transform) -> [f64; 2] {
+        let local = |p: [f64; 3]| to_shape.transform_point(p);
+        // A mirrored part turns its triangles inside out.
+        let [x, y, z] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+            .map(|axis| to_shape.transform_vector(axis));
+        let turned = dot(cross(x, y), z) < 0.0;
         // Every face the triangles below give lies in the part's bounds, so a part whose
         // bounds miss the shape is done without walking its triangles.
         let [min, max] = package.bounds_mm();
@@ -61,14 +63,15 @@ impl FlatShape {
             if corners.iter().any(|p| p[2].abs() > self.plane_mm) || self.misses(corners) {
                 continue;
             }
+            let [a, b, c] = corners;
             let normal = cross(sub(b, a), sub(c, a));
             let length = dot(normal, normal).sqrt();
             if length < ROUNDING {
                 continue;
             }
-            let cosine = dot(normal, axes[2]) / length;
+            let cosine = normal[2] / length;
             if cosine.abs() >= 1.0 - APPROXIMATION {
-                shared[usize::from(cosine < 0.0)] +=
+                shared[usize::from((cosine < 0.0) != turned)] +=
                     shared_area(&self.polygon, &corners.map(|p| [p[0], p[1]]));
             }
         }

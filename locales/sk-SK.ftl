@@ -260,6 +260,7 @@ error-drawn-shape-tool-length = Nástroj s dĺžkou { $length } nemožno vytvori
 error-drawn-shape-not-buildable = Nakreslený tvar zatiaľ nemožno vyrezať do dielu { $part }
 error-drawn-shape-program-fails = Program sa nedá vyhodnotiť: { $reason }
 error-drawn-shape-part-outside-context = Tvar leží na diele { $part }, ktorý je mimo otvorenej skupiny. Opustite skupinu klávesom Esc a potom tvar zatlačte
+error-drawn-shape-part-stretched = Diel { $part } je v skupine, ktorá je v jednom smere natiahnutá viac ako v inom, preto sa doň tvar nedá zarezať. Najprv dajte skupine rovnakú mierku vo všetkých smeroch
 part-authoring-title = PARAMETRICKÉ TVORENIE SÚČIASTOK
 part-authoring-plate-dimensions = Dĺžka, šírka a výška platne (mm)
 part-authoring-pocket-dimensions = Šírka a hĺbka kapsy (mm)

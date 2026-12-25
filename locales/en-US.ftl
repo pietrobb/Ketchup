@@ -260,6 +260,7 @@ error-drawn-shape-tool-length = Cannot make a tool { $length } long
 error-drawn-shape-not-buildable = The drawn shape cannot be cut into part { $part } yet
 error-drawn-shape-program-fails = The program does not evaluate: { $reason }
 error-drawn-shape-part-outside-context = The shape lies on part { $part }, which is outside the opened group. Leave the group with Esc, then push the shape
+error-drawn-shape-part-stretched = Part { $part } stands in a group that is stretched more along one axis than along another, so the shape cannot be cut into it. Give the group the same scale along every axis first
 part-authoring-title = PARAMETRIC PART AUTHORING
 part-authoring-plate-dimensions = Plate length, width, height (mm)
 part-authoring-pocket-dimensions = Pocket width, depth (mm)

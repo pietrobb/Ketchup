@@ -260,6 +260,7 @@ error-drawn-shape-tool-length = Ein Werkzeug der Länge { $length } kann nicht e
 error-drawn-shape-not-buildable = Die gezeichnete Form kann noch nicht in Teil { $part } geschnitten werden
 error-drawn-shape-program-fails = Das Programm lässt sich nicht auswerten: { $reason }
 error-drawn-shape-part-outside-context = Die Form liegt auf dem Teil { $part }, das außerhalb der geöffneten Gruppe liegt. Verlassen Sie die Gruppe mit Esc und drücken Sie dann die Form
+error-drawn-shape-part-stretched = Teil { $part } steht in einer Gruppe, die entlang einer Achse stärker gestreckt ist als entlang einer anderen, deshalb lässt sich die Form nicht hineinschneiden. Geben Sie der Gruppe zuerst entlang aller Achsen denselben Maßstab
 part-authoring-title = PARAMETRISCHE TEILEERSTELLUNG
 part-authoring-plate-dimensions = Plattenlänge, -breite, -höhe (mm)
 part-authoring-pocket-dimensions = Taschenbreite, -tiefe (mm)

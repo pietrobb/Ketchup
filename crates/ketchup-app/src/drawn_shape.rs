@@ -8,7 +8,7 @@
 //! The drawn shape is used up in the same Undo step.
 use super::*;
 use crate::program_evaluation::Lookup;
-use ketchup_geometry::linalg::{dot, dot2, sub};
+use ketchup_geometry::linalg::{dot, dot2};
 use ketchup_model::document::{Occurrence, RuleProgramSource};
 use ketchup_model::exact_product::ExactBodyPackage;
 use ketchup_model::tolerance::{APPROXIMATION, ROUNDING};
@@ -244,6 +244,68 @@ fn drawn_loop(snapshot: &Snapshot, definition_id: DefinitionId) -> Option<Vec<Pr
     }
 }
 
+/// The inverse of a placement, which may scale or skew what it places.
+fn inverse_of(placement: Transform) -> Option<Transform> {
+    placement.rigid_inverse().or_else(|| placement.inverse())
+}
+
+/// `placement` without its scale, and the scale it had in every direction; `None` when it
+/// scales the axes unevenly or skews them.
+fn without_scale(placement: Transform) -> Option<(Transform, f64)> {
+    if placement.is_rigid() {
+        return Some((placement, 1.0));
+    }
+    let [x, y, z] = placement.transform_vector([1.0, 0.0, 0.0]);
+    let scale = length(Vec3::new(x, y, z));
+    let mut matrix = *placement.matrix();
+    for row in 0..3 {
+        for column in 0..3 {
+            matrix[row * 4 + column] /= scale;
+        }
+    }
+    let rigid = Transform::from_matrix(matrix).ok()?;
+    rigid.is_rigid().then_some((rigid, scale))
+}
+
+/// The drawn loop `scale` times as large.
+fn scaled_segments(segments: &[ProfileSegment], scale: f64) -> Vec<ProfileSegment> {
+    let scaled = |point: &[f64; 2]| point.map(|value| value * scale);
+    segments
+        .iter()
+        .map(|segment| match segment {
+            ProfileSegment::Line { start_mm, end_mm } => ProfileSegment::Line {
+                start_mm: scaled(start_mm),
+                end_mm: scaled(end_mm),
+            },
+            ProfileSegment::CircularArc {
+                start_mm,
+                end_mm,
+                center_mm,
+                clockwise,
+            } => ProfileSegment::CircularArc {
+                start_mm: scaled(start_mm),
+                end_mm: scaled(end_mm),
+                center_mm: scaled(center_mm),
+                clockwise: *clockwise,
+            },
+            ProfileSegment::CubicBezier {
+                start_mm,
+                control_1_mm,
+                control_2_mm,
+                end_mm,
+            } => ProfileSegment::CubicBezier {
+                start_mm: scaled(start_mm),
+                control_1_mm: scaled(control_1_mm),
+                control_2_mm: scaled(control_2_mm),
+                end_mm: scaled(end_mm),
+            },
+            ProfileSegment::Spline { points_mm } => ProfileSegment::Spline {
+                points_mm: points_mm.iter().map(scaled).collect(),
+            },
+        })
+        .collect()
+}
+
 /// Commands that remove the drawn shape once it is used.
 fn consumed(snapshot: &Snapshot, drawn: &Occurrence) -> Vec<CanonicalCommand> {
     let mut commands = vec![CanonicalCommand::DeleteOccurrence { id: drawn.id() }];
@@ -458,6 +520,21 @@ fn free_shape_program_edit(
         triple(x),
     );
     append_lines(&mut program.source, &line);
+    // Drawn in a group of the program, the part belongs to that group (R1223og-MV-16).
+    let group = (drawn.parent())
+        .and_then(|id| snapshot.group(id))
+        .filter(|group| {
+            let made = &evaluated.model.groups;
+            made.iter().any(|made| made.name == group.name())
+        });
+    if let Some(group) = group {
+        let line = format!(
+            "add_to_group({}, [{}])\n",
+            quote(group.name()),
+            quote(&name)
+        );
+        append_lines(&mut program.source, &line);
+    }
     Ok(DrawnShapeEdit {
         change: DrawnShapeChange::Program {
             source: program,
@@ -486,6 +563,8 @@ pub(crate) enum DrawnShapeRefusal {
     ProgramFails(String),
     /// The shape lies only on a part outside the opened group.
     PartOutsideContext { part: String },
+    /// The part is placed with a different scale along different axes, or skewed.
+    PartStretched { part: String },
 }
 
 impl DrawnShapeRefusal {
@@ -509,6 +588,10 @@ impl DrawnShapeRefusal {
             ),
             Self::PartOutsideContext { part } => catalog.refusal_with(
                 "error-drawn-shape-part-outside-context",
+                &BTreeMap::from([("part", part.clone())]),
+            ),
+            Self::PartStretched { part } => catalog.refusal_with(
+                "error-drawn-shape-part-stretched",
                 &BTreeMap::from([("part", part.clone())]),
             ),
         }
@@ -656,8 +739,8 @@ impl KetchupApp {
                 *own_faces.get_or_init(|| {
                     let item = placed?;
                     let package = rendered.get(&item.definition_id)?;
-                    let to_part = item.transform.rigid_inverse()?.compose(transform);
-                    Some(shape.shared_with(package, to_part))
+                    let to_shape = inverse_of(transform)?.compose(item.transform);
+                    Some(shape.shared_with(package, to_shape))
                 })
             };
             for (face, normal_axis, u_axis, v_axis) in [
@@ -795,6 +878,10 @@ impl KetchupApp {
         let rendered = self.exact.topology_results.render_by_definition(snapshot);
         let rendered_current = self.exact.topology_results.render_by_definition(&current);
         let drawn_world = snapshot.world_transform_for_occurrence(drawn.id())?;
+        let to_drawing = inverse_of(drawn_world)?;
+        // The push measured in the drawing, which a scaled group scales.
+        let [x, y, z] = drawn_world.transform_vector([0.0, 0.0, 1.0]);
+        let drawn_distance = distance_mm / length(Vec3::new(x, y, z));
         // Parts of groups and components stand where these put them, so the
         // placements compared are those in the model (review R1223og-PP-3).
         for host in snapshot.scene_query() {
@@ -823,32 +910,22 @@ impl KetchupApp {
                 pending |= self.exact.task.is_some();
                 continue;
             };
-            let Some(to_host) = host
-                .transform
-                .rigid_inverse()
-                .map(|inverse| inverse.compose(drawn_world))
-            else {
-                continue;
-            };
-            let area_mm2 = shape.shared_with(package, to_host)[usize::from(facing < 0.0)];
+            let to_shape = to_drawing.compose(host.transform);
+            let area_mm2 = shape.shared_with(package, to_shape)[usize::from(facing < 0.0)];
             if area_mm2 <= 0.0 {
                 continue;
             }
-            let m = *to_host.matrix();
-            let origin = [m[3], m[7], m[11]];
-            let axes = [[m[0], m[4], m[8]], [m[1], m[5], m[9]], [m[2], m[6], m[10]]];
             // A shape around the whole part pushed through all of it would
             // mill the part away: it was drawn around the part, not on it.
-            let depth = [distance_mm.min(0.0), distance_mm.max(0.0)];
+            let depth = [drawn_distance.min(0.0), drawn_distance.max(0.0)];
             let milled_away = package.vertices().iter().all(|vertex| {
-                let p = sub(vertex.position_mm, origin);
-                let along = dot(p, axes[2]);
+                let [x, y, along] = to_shape.transform_point(vertex.position_mm);
                 along >= depth[0] - plane_mm
                     && along <= depth[1] + plane_mm
-                    && within_loop(&shape.polygon, [dot(p, axes[0]), dot(p, axes[1])], plane_mm)
+                    && within_loop(&shape.polygon, [x, y], plane_mm)
             });
             if !milled_away {
-                hosts.push((host, to_host, area_mm2, package.producer_feature_id()));
+                hosts.push((host, area_mm2, package.producer_feature_id()));
             }
         }
         // Pushing into a part mills it. Pulled out of a plain part the shape
@@ -858,7 +935,7 @@ impl KetchupApp {
         let (inside, outside): (Vec<_>, Vec<_>) = hosts
             .into_iter()
             .partition(|(host, ..)| reach.holds(&host.instance_path));
-        let Some((host, to_host, _, target)) = most_covered(inside, |(_, _, area, _)| *area) else {
+        let Some((host, _, target)) = most_covered(inside, |(_, area, _)| *area) else {
             return match outside.first() {
                 _ if pending => Some(Err(DrawnShapeRefusal::ExactPending)),
                 Some((host, ..)) => Some(Err(DrawnShapeRefusal::PartOutsideContext {
@@ -867,10 +944,18 @@ impl KetchupApp {
                 None => None,
             };
         };
+        let Some((to_host, scale)) = inverse_of(host.transform)
+            .and_then(|inverse| without_scale(inverse.compose(drawn_world)))
+        else {
+            return Some(Err(DrawnShapeRefusal::PartStretched {
+                part: host.occurrence_name.clone(),
+            }));
+        };
         let amount_mm = distance_mm.abs();
         // The tool covers [start, start + length] along the face's outward
-        // normal: into the part and a millimetre out of it.
-        let (start, length) = (-amount_mm, amount_mm + 1.0);
+        // normal: into the part and a millimetre out of it, at the part's own scale.
+        let depth_mm = drawn_distance.abs() * scale;
+        let (start, length) = (-depth_mm, depth_mm + 1.0);
         let offset = if facing > 0.0 {
             start
         } else {
@@ -922,7 +1007,7 @@ impl KetchupApp {
                 profile,
                 tool_name.clone(),
                 FeatureKind::Profile {
-                    segments: segments.to_vec(),
+                    segments: scaled_segments(segments, scale),
                     closed: true,
                 },
             ),

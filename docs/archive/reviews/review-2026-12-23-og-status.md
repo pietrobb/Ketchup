@@ -94,8 +94,8 @@ Pri tom sa opravilo aj toto:
 | R1223og-PP-17 (P3) | otvorené | Kým presný výpočet pri potvrdení beží, okno stojí, najviac 60 s. Face Push/Pull to tak mal už predtým, teraz to platí aj pre ostatné nástroje. Na veľkom dome sa to nemeralo. |
 | R1223og-SE-16 (P3) | otvorené | Vlastné slová kernelu v odmietnutí sú po anglicky v každom jazyku; veta, čo zmeniť, je preložená. |
 | R1223og-TST-1 (P3) | otvorené | `exact_assemblies::internal_motion_override_…` a `live_component_exact_reports_…` padajú, keď na štyroch jadrách bežia súbežne s ostatnými: odpoveď príde ako `exact_check_running` a test na výsledok nečaká. Rovnako padajú na `4eb9aaf9` pred opravami; po jednom prejdú. |
-| R1223og-PP-18 (P3) | otvorené | V zväčšenej alebo zmenšenej skupine sa tvar do dielu nezareže: vznikne v ňom samostatný diel a okno hlási úspech. Bolo to tak aj predtým. |
-| R1223og-MV-16 (P3) | otvorené | V dokumente s programom ostane zrkadlená kópia dielu zo skupiny a diel vytiahnutý z tvaru v otvorenej skupine mimo tej skupiny. Stoja na správnom mieste. |
+| R1223og-PP-18 (P3) | opravené | V zväčšenej alebo zmenšenej skupine sa tvar zareže do dielu tam a taký veľký, ako je nakreslený. V skupine natiahnutej v jednom smere viac ako v inom to okno odmietne a povie prečo; samostatný diel tam už nevznikne. |
+| R1223og-MV-16 (P3) | opravené | V dokumente s programom patrí zrkadlená kópia dielu zo skupiny aj diel vytiahnutý z tvaru v otvorenej skupine do tej skupiny (riadok `add_to_group`). |
 | R1223og-PP-19 (P3) | otvorené | Tvar nakreslený cez dva diely sa zareže len do jedného z nich, do toho, na ktorom ho leží viac. |
 | R1223og-AN-13 (P3) | otvorené | Nová kóta nakreslená v Kečupe je v milimetroch aj vo výkrese kótovanom v metroch: vedľa „0,20“ napíše „200“. V jednotke výkresu je len kóta, ktorá pokračuje v inej. Bolo to tak aj predtým. |
 
