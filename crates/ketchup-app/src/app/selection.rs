@@ -1106,6 +1106,10 @@ impl KetchupApp {
     }
 
     pub(crate) fn cancel_or_deselect(&mut self, typing_value: bool) {
+        if self.drawings.preview.cancel_drag() {
+            self.digest = self.catalog.text("digest-cancelled");
+            return;
+        }
         if self.clipboard.pending.take().is_some() {
             self.status_key = "status-ready";
             self.digest.clear();

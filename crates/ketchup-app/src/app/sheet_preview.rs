@@ -53,6 +53,8 @@ pub(crate) struct SheetPreviewState {
     pub(crate) page_rect: Option<Rect>,
     /// The view of the shown sheet being dragged to a place of its own.
     dragging: Option<ViewDrag>,
+    /// A view's place changed since the set was made: it is made again.
+    pub(crate) outdated: bool,
     /// A texture per orthophoto of the set, by the image it shows.
     textures: Vec<(Arc<SheetImage>, egui::TextureHandle)>,
     error: Option<String>,
@@ -319,12 +321,20 @@ fn even_odd_mesh(loops: &[Vec<Pos2>], color: Color32) -> egui::Mesh {
     mesh
 }
 
+impl SheetPreviewState {
+    /// Drops the view being dragged, which stays where it lay; false when none is.
+    pub(crate) fn cancel_drag(&mut self) -> bool {
+        self.dragging.take().is_some()
+    }
+}
+
 impl KetchupApp {
     /// Opens the preview and makes the set again on a thread; a preview still being
     /// made is stopped.
     pub(crate) fn start_sheet_preview(&mut self, context: &egui::Context) {
         self.drawings.preview.task = None;
         self.drawings.preview.open = true;
+        self.drawings.preview.outdated = false;
         self.drawings.preview.error = None;
         let job = match self.project_drawings_job() {
             Ok(job) => job,
@@ -425,7 +435,7 @@ impl KetchupApp {
         }
         let mut open = true;
         let mut again = false;
-        let mut dropped = None;
+        let mut placed = None;
         egui::Window::new(self.catalog.text("window-sheet-preview"))
             .open(&mut open)
             .default_size([720.0, 540.0])
@@ -461,7 +471,7 @@ impl KetchupApp {
                 if let Some(error) = &self.drawings.preview.error {
                     ui.colored_label(ui.visuals().warn_fg_color, error);
                 }
-                self.show_view_places(ui);
+                placed = self.show_view_places(ui).map(|view| (view, None));
                 let Some(size_mm) = self
                     .drawings
                     .preview
@@ -482,30 +492,32 @@ impl KetchupApp {
                     painter.with_clip_rect(clip).add(shape);
                 }
                 self.drawings.preview.page_rect = Some(response.rect);
-                dropped = self.drag_sheet_view(ui, &response, &painter, fit);
+                if let Some(place) = self.drag_sheet_view(ui, &response, &painter, fit) {
+                    placed = Some((place.view, Some(place)));
+                }
             });
         if !open {
             self.drawings.preview = SheetPreviewState::default();
-        } else if let Some(place) = dropped {
-            match self.place_sheet_view(place) {
-                Ok(()) => self.start_sheet_preview(context),
-                Err(error) => self.drawings.preview.error = Some(error.to_string()),
-            }
-        } else if again {
+            return;
+        }
+        if let Some((view, place)) = placed
+            && let Err(error) = self.place_sheet_view(view, place)
+        {
+            self.drawings.preview.error = Some(error.to_string());
+        }
+        if again || self.drawings.preview.outdated {
             self.start_sheet_preview(context);
         }
     }
 
     /// Says why a view of the shown sheet does not lie where it was placed, under the
-    /// hint that views are placed by dragging them.
-    fn show_view_places(&self, ui: &mut egui::Ui) {
+    /// hint that views are placed by dragging them, and offers to have each view with a
+    /// place of its own laid out with the others again: the view this was clicked for.
+    fn show_view_places(&self, ui: &mut egui::Ui) -> Option<ViewId> {
         let preview = &self.drawings.preview;
-        let Some(sheet) = preview
-            .set
-            .as_ref()
-            .and_then(|set| set.sheets.get(preview.shown))
-        else {
-            return;
+        let sheet = preview.set.as_ref()?.sheets.get(preview.shown)?;
+        let named = |key: &str, view: &str| {
+            (self.catalog).format(key, &BTreeMap::from([("view", view.to_owned())]))
         };
         if sheet.views.iter().any(|view| view.id.is_some()) {
             ui.label(self.catalog.text("drawings-preview-drag-hint"));
@@ -516,11 +528,20 @@ impl KetchupApp {
                 Some(Placement::OverlapsView) => "drawings-preview-place-overlaps",
                 _ => continue,
             };
-            let text = self
-                .catalog
-                .format(key, &BTreeMap::from([("view", view.title.clone())]));
-            ui.colored_label(ui.visuals().warn_fg_color, text);
+            ui.colored_label(ui.visuals().warn_fg_color, named(key, &view.title));
         }
+        let own_places = (sheet.views.iter())
+            .filter(|view| (view.place).is_some_and(|place| place.how != Placement::Rows));
+        ui.horizontal_wrapped(|ui| {
+            own_places
+                .filter(|view| {
+                    let text = named("drawings-preview-place-automatically", &view.title);
+                    ui.button(text).clicked()
+                })
+                .last()
+                .and_then(|view| view.id)
+        })
+        .inner
     }
 
     /// Follows a view of the shown sheet, painted in `response` at `per_mm` points to the
@@ -581,17 +602,6 @@ impl KetchupApp {
         let view = drag.view;
         *dragging = None;
         ViewPlace::rounded(view, at_mm)
-    }
-
-    /// Keeps `place` in the document's sheet settings in place of any kept for its view,
-    /// so that every later export lays the view out there; kept settings that do not read
-    /// are left as they are, and the error answered.
-    pub(crate) fn place_sheet_view(&mut self, place: ViewPlace) -> Result<(), serde_json::Error> {
-        let mut settings = self.stored_sheet_settings()?;
-        settings.view_places.retain(|kept| kept.view != place.view);
-        settings.view_places.push(place);
-        self.store_sheet_settings(settings);
-        Ok(())
     }
 }
 

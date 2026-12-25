@@ -2666,7 +2666,9 @@ impl LiveBridge {
         let undo = command == AppCommand::Undo;
         Self::guard(app, expected)?;
         Self::available(app, ui_busy)?;
-        if !app.command_enabled(command) {
+        // A view the user placed on a sheet, which the window's Undo takes back too, is no
+        // step of the document.
+        if !(if undo { app.can_undo() } else { app.can_redo() }) {
             return Err(if undo {
                 "undo_unavailable"
             } else {

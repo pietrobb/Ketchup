@@ -301,6 +301,7 @@ mod underlay_weights_tests;
 mod underlay_window_tests;
 mod view_context_menu;
 mod view_drag;
+pub(crate) mod view_place_history;
 mod viewer_export;
 mod viewer_export_activity;
 pub(crate) mod viewer_settings;

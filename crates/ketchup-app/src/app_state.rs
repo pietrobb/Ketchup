@@ -473,6 +473,8 @@ pub(crate) struct DrawingsState {
         std::cell::RefCell<Option<(ExactCacheKey, crate::app::project_drawings::FoundZero)>>,
     /// The set previewed beside the window.
     pub(crate) preview: crate::app::sheet_preview::SheetPreviewState,
+    /// The views placed on their sheets, which Undo takes back.
+    pub(crate) view_places: crate::app::view_place_history::ViewPlaceHistory,
 }
 
 /// Viewer sharing preparation kept as project companion data, not CAD.

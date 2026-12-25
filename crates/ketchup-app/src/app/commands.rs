@@ -25,8 +25,14 @@ impl KetchupApp {
         let snapshot = self.document.current();
         spec.implemented
             && match id {
-                AppCommand::Undo => self.can_undo() || self.ephemeral_edit_active(),
-                AppCommand::Redo => self.can_redo() || self.ephemeral_edit_active(),
+                AppCommand::Undo => {
+                    self.can_undo()
+                        || self.ephemeral_edit_active()
+                        || self.view_place_is_next(false)
+                }
+                AppCommand::Redo => {
+                    self.can_redo() || self.ephemeral_edit_active() || self.view_place_is_next(true)
+                }
                 AppCommand::Copy => {
                     self.picked_underlay_objects().is_some() || self.selected_copy_source().is_ok()
                 }
@@ -405,6 +411,9 @@ impl KetchupApp {
             }
             AppCommand::OpenViewerComments => self.open_viewer_comments(),
             AppCommand::ExportPresentationImage => self.open_presentation_dialog(),
+            AppCommand::Undo | AppCommand::Redo
+                if !self.ephemeral_edit_active()
+                    && self.take_back_view_place(id == AppCommand::Redo) => {}
             AppCommand::Undo => {
                 if self.undo() {
                     self.digest = self.catalog.text("digest-undo");
