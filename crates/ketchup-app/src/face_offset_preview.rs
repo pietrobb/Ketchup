@@ -57,11 +57,11 @@ impl KetchupApp {
     }
 
     /// [`ExactCandidate::finish`] of the preview's evaluation, if one runs.
-    fn finish_face_offset_evaluation(&mut self, wait: Option<Duration>) -> bool {
+    fn finish_face_offset_evaluation(&mut self) -> bool {
         self.push_pull
             .face_offset_evaluation
             .as_mut()
-            .is_some_and(|evaluation| evaluation.finish(wait))
+            .is_some_and(|evaluation| evaluation.finish(None))
     }
 
     /// Whether the exact offset of the preview could not be evaluated; its
@@ -98,7 +98,7 @@ impl KetchupApp {
         if !running {
             return;
         }
-        if !self.finish_face_offset_evaluation(None) {
+        if !self.finish_face_offset_evaluation() {
             context.request_repaint_after(Duration::from_millis(16));
         } else if !self.face_offset_evaluation_is_current() {
             context.request_repaint();
@@ -116,6 +116,7 @@ impl KetchupApp {
 
     fn report_face_offset_failure(&mut self, refusal: &Rejection) {
         ketchup_rejection::log!("Push/Pull refused: {}", refusal.causes().join(": "));
+        self.status_key = "status-preview";
         self.digest = self.catalog.format(
             "digest-push-pull-exact-failed",
             &BTreeMap::from([("reason", refusal.reason_text().to_owned())]),
@@ -178,50 +179,43 @@ impl KetchupApp {
             .cloned()
     }
 
-    /// Confirms an exact-face Push/Pull now. An offset still being evaluated
-    /// is waited for here, so Enter either commits or puts its reason on the
-    /// status line in this frame; a confirmation left to land later was lost
-    /// when the user moved on first. A preview whose evaluation failed (a
-    /// worker that timed out on a loaded machine) or went stale is evaluated
-    /// again once.
+    /// Confirms an exact-face Push/Pull with its exact offset; one that is still being
+    /// evaluated is confirmed by the frame that finds it done. A preview whose
+    /// evaluation failed (a worker that timed out on a loaded machine) is evaluated
+    /// again.
     pub(super) fn confirm_face_offset_preview(&mut self) -> bool {
         if !self.has_preview() {
             return false;
         }
-        for _ in 0..2 {
-            // A stale finished evaluation is replaced by `begin`; a failed one
-            // of the same preview has to be dropped first.
-            if self.face_offset_failed() {
-                self.push_pull.face_offset_evaluation = None;
-            }
-            self.begin_face_offset_evaluation();
-            self.finish_face_offset_evaluation(Some(self.exact.confirmation_wait));
-            if self.face_offset_evaluation_is_current() {
-                break;
-            }
-        }
-        let Some(evaluation) = self.push_pull.face_offset_evaluation.as_ref() else {
+        let planned = self.push_pull.smart_proposal.as_ref().and_then(|proposal| {
+            let preview = self.tool_preview.get::<EphemeralBoxPreview>()?.clone();
+            Some((proposal.preview(&self.document)?, preview))
+        });
+        let Some((snapshot, preview)) = planned else {
             self.status_key = "error-preview-stale";
             return false;
         };
-        if !evaluation.ready || !self.face_offset_evaluation_is_current() {
-            let refusal = self
-                .face_offset_refusal()
-                .unwrap_or_else(|| self.catalog.refusal("error-preview-stale"));
+        let definition_id = preview.plan.source.target.definition_id;
+        let evaluation = match self.calculated_candidate(snapshot.clone(), definition_id) {
+            Ok(Some(evaluation)) => evaluation,
+            Ok(None) => {
+                self.status_key = "error-preview-stale";
+                return false;
+            }
+            Err(refusal) => {
+                if !self.report_calculating(&refusal) {
+                    self.report_face_offset_failure(&refusal);
+                }
+                return false;
+            }
+        };
+        if let Some(failure) = evaluation.failure.clone() {
+            let refusal = self.exact_refusal(&evaluation, failure);
+            self.push_pull.face_offset_evaluation = Some(evaluation);
             self.report_face_offset_failure(&refusal);
             return false;
         }
-        let Some(proposal) = self.push_pull.smart_proposal.as_ref() else {
-            return false;
-        };
-        let Some(snapshot) = proposal.preview(&self.document) else {
-            return false;
-        };
-        let Some(preview) = self.tool_preview.get::<EphemeralBoxPreview>() else {
-            return false;
-        };
         let target = preview.plan.source.target.clone();
-        let definition_id = target.definition_id;
         let distance_mm = f64::from_bits(preview.plan.distance_mm_bits);
         let face = self
             .selected_planar_face(&target)
@@ -236,9 +230,8 @@ impl KetchupApp {
         let Some(proposal) = self.push_pull.smart_proposal.take() else {
             return false;
         };
-        let evaluation = self.push_pull.face_offset_evaluation.take();
         if self
-            .commit_candidate(&snapshot, evaluation.as_ref(), move |document| {
+            .commit_candidate(&snapshot, Some(&evaluation), move |document| {
                 proposal
                     .commit(document)
                     .map_err(|error| failed("face_offset.commit", error))?;

@@ -257,6 +257,7 @@ impl KetchupApp {
             value_box: app_state::ValueBox {
                 input: String::new(),
                 focus: false,
+                refusal: None,
             },
             clipboard: app_state::Clipboard::default(),
             modal: None,
@@ -283,6 +284,10 @@ impl KetchupApp {
                 worker_path: None,
                 worker_attempted: false,
                 confirmation_wait: exact_candidate::CONFIRMATION_WAIT,
+                confirming: None,
+                confirmed_answer: None,
+                confirmed_plan: None,
+                waiting: Default::default(),
                 task: None,
                 task_started: None,
                 producers_requested: 0,
@@ -717,8 +722,6 @@ impl KetchupApp {
             .close::<super::underlay_grips::UnderlayGripDrag>();
         self.clear_clicked_points();
         self.gesture.underlay_text = None;
-        self.gesture.underlay_elevation_datum = None;
-        self.gesture.underlay_quick_points = None;
         self.gesture.mirror = None;
         self.gesture.planar_offset_mm = None;
     }
@@ -1613,11 +1616,13 @@ impl KetchupApp {
                     )
                     .halign(egui::Align::LEFT),
                 );
+                // The buttons stay put when a chip gets longer or shorter: one that moved
+                // between the press and the release was not clicked.
+                self.ortho_button(ui);
+                self.lineweights_button(ui);
                 for text in chips.into_iter().rev() {
                     status_chip(ui, palette, &text);
                 }
-                self.ortho_button(ui);
-                self.lineweights_button(ui);
             });
         });
     }
@@ -1654,6 +1659,8 @@ impl KetchupApp {
             // The next frame starts the exact evaluation of what it changed.
             context.request_repaint();
         }
+        self.poll_confirmation(context);
+        self.poll_waiting_input(context);
         // A picture decoded or a large mesh built since on its own thread needs a
         // new plan to be shown. `|`, not `||`: both are received.
         if self.render.cache.receive_pictures()

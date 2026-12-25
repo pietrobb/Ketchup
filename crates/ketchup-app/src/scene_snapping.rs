@@ -695,16 +695,18 @@ impl SceneSnapGeometry {
             let ordinal = matches.next().filter(|_| matches.next().is_none());
             boundaries.entry(ordinal).or_default().push(edge);
         }
+        let circles: BTreeSet<u32> = evidence
+            .iter()
+            .filter(|e| {
+                e.closed
+                    && e.circle_radius_mm.is_some()
+                    && e.axis_origin_mm.is_some()
+                    && e.unit_axis_direction.is_some()
+            })
+            .map(|e| e.edge_ordinal)
+            .collect();
         for (ordinal, edges) in boundaries {
-            if ordinal.is_some_and(|ordinal| {
-                evidence.iter().any(|e| {
-                    e.edge_ordinal == ordinal
-                        && e.closed
-                        && e.circle_radius_mm.is_some()
-                        && e.axis_origin_mm.is_some()
-                        && e.unit_axis_direction.is_some()
-                })
-            }) {
+            if ordinal.is_some_and(|ordinal| circles.contains(&ordinal)) {
                 continue;
             }
             for path in boundary_paths(&edges, positions, ordinal.is_none()) {

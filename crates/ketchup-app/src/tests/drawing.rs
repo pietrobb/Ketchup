@@ -549,6 +549,9 @@ fn rectangle_drag_preview_preserves_signed_bounds_until_release() {
         modifiers: egui::Modifiers::NONE,
     });
     harness.step();
+    while harness.state().confirmation_running() {
+        harness.step();
+    }
     let committed = harness.state().active_boxes()[0].clone();
     assert_eq!(committed.origin_mm, preview.origin_mm);
     assert_eq!(committed.size_mm, preview.size_mm);

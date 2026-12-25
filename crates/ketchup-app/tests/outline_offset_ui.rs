@@ -163,7 +163,6 @@ fn an_offset_that_leaves_no_outline_says_why() {
     ];
     for (distance, key) in [
         ("0", "digest-planar-offset-zero"),
-        ("-3", "digest-planar-offset-splits"),
         ("-10", "digest-planar-offset-collapses"),
     ] {
         let mut shell = empty();
@@ -182,6 +181,65 @@ fn an_offset_that_leaves_no_outline_says_why() {
         let area = 880.0 - 192.0 + 8.0 - PI;
         assert_close(drawn[1].0, area, 1e-6, distance);
     }
+}
+
+/// An outline that falls apart is drawn as its pieces, one whose mouth closes as the outline
+/// round it and the hole inside, each a part that is pulled on its own; one Undo step.
+#[test]
+fn an_offset_of_several_outlines_draws_every_one() {
+    let ring = [
+        [0.0, 0.0],
+        [60.0, 0.0],
+        [60.0, 60.0],
+        [32.0, 60.0],
+        [32.0, 40.0],
+        [45.0, 40.0],
+        [45.0, 15.0],
+        [15.0, 15.0],
+        [15.0, 40.0],
+        [28.0, 40.0],
+        [28.0, 60.0],
+        [0.0, 60.0],
+    ];
+    // Where the mouth was 4 wide, the corners' circles leave a round dip at either end.
+    let dip = 8.0 - 2.0 * PI;
+    let expected = [4080.0 + 4.0 * PI - dip, 546.0 + dip];
+    let mut shell = empty();
+    assert!((shell.app_mut()).create_closed_polyline(ring.to_vec()));
+    shell.settle();
+    let undo = shell.app().undo_step_count();
+    shell.press_key(Key::F);
+    typed(&mut shell, "2");
+    let what = shell.app().action_digest().to_owned();
+    assert_eq!(shell.app().undo_step_count(), undo + 1, "{what}");
+    let drawn = drawn_outlines(&shell);
+    assert_eq!(drawn.len(), 3, "{what}");
+    for (outline, expected) in drawn[1..].iter().zip(expected) {
+        assert_close(outline.0, expected, 1e-6, &what);
+    }
+    // The outline round it is selected and pulled; the hole is pushed through it.
+    assert_close(pulled(&mut shell, "10"), expected[0] * 10.0, 1e-5, "outer");
+    let inner = drawn[2].2;
+    point_at(&mut shell, v(80.0, -40.0, 0.0));
+    assert!(shell.app_mut().headless_select_occurrence(inner));
+    let left = pulled(&mut shell, "10");
+    assert_close(left, (expected[0] - expected[1]) * 10.0, 1e-5, "ring");
+}
+
+/// An ellipse 20 x 10 bends as tightly as 5 at its ends; shrunk by more it was refused.
+#[test]
+fn an_ellipse_shrunk_past_its_tightest_bend_is_pulled() {
+    let mut shell = empty();
+    draw_upright(&mut shell, Key::E, Key::ArrowLeft);
+    let before = drawn_outlines(&shell)[0].0;
+    shell.press_key(Key::F);
+    typed(&mut shell, "-7");
+    let what = shell.app().action_digest().to_owned();
+    let drawn = drawn_outlines(&shell);
+    assert_eq!(drawn.len(), 2, "{what}");
+    assert!(drawn[1].0 > 0.0 && drawn[1].0 < before / 4.0, "{what}");
+    let volume = pulled(&mut shell, "20");
+    assert_close(volume, drawn[1].0 * 20.0, 1e-5, &what);
 }
 
 /// A file from before, with the offset kept as a feature of its outline, opens and shows

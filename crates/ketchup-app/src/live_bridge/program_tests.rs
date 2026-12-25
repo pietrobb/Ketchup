@@ -1519,7 +1519,8 @@ fn a_fillet_on_a_picked_box_edge_is_written_into_the_program() {
         ketchup_application::topology::GeneralFinishKind::Fillet,
         5.0
     ));
-    assert!(app.confirm_general_finish(), "{}", app.digest);
+    assert!(!app.confirm_general_finish());
+    assert!(app.wait_for_confirmation(), "{}", app.digest);
     // Naming every picked edge and the fillet's two faces reused the
     // evaluation the apply made; none ran again on the UI thread.
     assert_eq!(app.program_evaluations.on_ui_thread(), 0);
@@ -1581,6 +1582,7 @@ fn a_fillet_on_a_picked_box_edge_is_written_into_the_program() {
     crate::tests::run_frame(&context, egui::RawInput::default(), |context| {
         app.ui(context)
     });
+    app.wait_for_confirmation();
     let program = app.document.current_rule_program().unwrap().source.clone();
     assert!(
         program[BLOCK.len()..]

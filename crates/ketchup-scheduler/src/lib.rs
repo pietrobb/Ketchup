@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 pub mod background;
+mod body_evidence_wire;
+pub use body_evidence_wire::{WorkerExactBRepGraphEdgeEvidence, WorkerExactBRepGraphFaceEvidence};
 mod cam_simulation_wire;
 pub use cam_simulation_wire::{
     CamSimulationWireCollision, CamSimulationWireEvidence, CamSimulationWireFixture,
@@ -47,8 +49,8 @@ use ketchup_model::document::{
 };
 use ketchup_model::exact_brep_graph::{ExactBRepGraph, ExactBRepGraphError, ExactBRepOperation};
 use ketchup_model::exact_product::{
-    ExactBRepGraphEdgeEvidence, ExactBRepGraphFaceEvidence, ExactBRepGraphPackage,
-    ExactBRepGraphWorkerEvidence, ExactBodyPackage, ExactConeFaceEvidence, ExactProductError,
+    ExactBRepGraphPackage, ExactBRepGraphWorkerEvidence, ExactBodyPackage, ExactProductError,
+    ImportedBodyMesh,
 };
 use ketchup_model::graph::sha256_hex;
 use ketchup_model::import::{
@@ -74,34 +76,6 @@ use std::time::{Duration, Instant};
 use std::{fmt, fs};
 #[cfg(windows)]
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct WorkerExactBRepGraphFaceEvidence {
-    pub semantic_role: String,
-    pub source_element_id: String,
-    pub face_ordinal: u32,
-    pub surface_kind: String,
-    pub geometric_fingerprint: String,
-    pub centroid_mm: [f64; 3],
-    pub unit_normal: [f64; 3],
-    pub axis_origin_mm: Option<[f64; 3]>,
-    pub unit_axis_direction: Option<[f64; 3]>,
-    pub cone: Option<ExactConeFaceEvidence>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct WorkerExactBRepGraphEdgeEvidence {
-    pub edge_ordinal: u32,
-    pub curve_kind: String,
-    pub length_mm: f64,
-    pub centroid_mm: [f64; 3],
-    pub bounds_mm: [[f64; 3]; 2],
-    pub closed: bool,
-    pub circle_radius_mm: Option<f64>,
-    pub axis_origin_mm: Option<[f64; 3]>,
-    pub unit_axis_direction: Option<[f64; 3]>,
-    pub adjacent_face_ordinals: Vec<u32>,
-}
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct WorkerExactBRepGraphResult {
@@ -1078,7 +1052,7 @@ impl ExactWorkerSupervisor {
         output_path: &Path,
         part_index: u32,
         cancelled: &AtomicBool,
-    ) -> Result<StepImportMesh, WorkerError> {
+    ) -> Result<ImportedBodyMesh, WorkerError> {
         self.client.ensure_not_cancelled(cancelled)?;
         match self.client.tessellate_iges_part_request_with_cancellation(
             path,
@@ -1116,7 +1090,7 @@ impl ExactWorkerSupervisor {
         result_fingerprint: &str,
         output_path: &Path,
         cancelled: &AtomicBool,
-    ) -> Result<StepImportMesh, WorkerError> {
+    ) -> Result<ImportedBodyMesh, WorkerError> {
         self.client.ensure_not_cancelled(cancelled)?;
         match self.client.tessellate_iges_part_request_with_cancellation(
             path,
@@ -1194,7 +1168,7 @@ impl ExactWorkerSupervisor {
         output_path: &Path,
         part_index: u32,
         cancelled: &AtomicBool,
-    ) -> Result<StepImportMesh, WorkerError> {
+    ) -> Result<ImportedBodyMesh, WorkerError> {
         self.client.ensure_not_cancelled(cancelled)?;
         match self.client.tessellate_step_part_request_with_cancellation(
             path,
@@ -1234,7 +1208,7 @@ impl ExactWorkerSupervisor {
         result_fingerprint: &str,
         output_path: &Path,
         cancelled: &AtomicBool,
-    ) -> Result<StepImportMesh, WorkerError> {
+    ) -> Result<ImportedBodyMesh, WorkerError> {
         self.client.ensure_not_cancelled(cancelled)?;
         match self.client.tessellate_step_part_request_with_cancellation(
             path,
@@ -1807,38 +1781,8 @@ impl ExactWorkerSupervisor {
                 ],
                 backend: result.backend,
                 tolerance: result.tolerance,
-                faces: result
-                    .faces
-                    .into_iter()
-                    .map(|face| ExactBRepGraphFaceEvidence {
-                        semantic_role: face.semantic_role,
-                        source_element_id: face.source_element_id,
-                        face_ordinal: face.face_ordinal,
-                        surface_kind: face.surface_kind,
-                        corroborating_geometry_fingerprint: face.geometric_fingerprint,
-                        centroid_mm: face.centroid_mm,
-                        unit_normal: face.unit_normal,
-                        axis_origin_mm: face.axis_origin_mm,
-                        unit_axis_direction: face.unit_axis_direction,
-                        cone: face.cone,
-                    })
-                    .collect(),
-                edges: result
-                    .edges
-                    .into_iter()
-                    .map(|edge| ExactBRepGraphEdgeEvidence {
-                        edge_ordinal: edge.edge_ordinal,
-                        curve_kind: edge.curve_kind,
-                        length_mm: edge.length_mm,
-                        centroid_mm: edge.centroid_mm,
-                        bounds_mm: edge.bounds_mm,
-                        closed: edge.closed,
-                        circle_radius_mm: edge.circle_radius_mm,
-                        axis_origin_mm: edge.axis_origin_mm,
-                        unit_axis_direction: edge.unit_axis_direction,
-                        adjacent_face_ordinals: edge.adjacent_face_ordinals,
-                    })
-                    .collect(),
+                faces: result.faces.into_iter().map(Into::into).collect(),
+                edges: result.edges.into_iter().map(Into::into).collect(),
             },
             &mesh,
         )

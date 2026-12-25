@@ -530,6 +530,42 @@ impl UnderlayLines {
         self.dimension_numbers().are_true_at(scale)
     }
 
+    /// The scale of the drawing of `underlay` at which its linear dimension `object`,
+    /// `dimension` now, shows the length of the model: as placed for one drawn in Kečup, 1
+    /// for one read, which shows the number of its drawing, unless that is plotted to
+    /// scale. A read one that was edited and pasted counts as many times more than the one
+    /// it copies as the drawing grew between the copy and the paste. These are the lines
+    /// of the drawing now, `read` those it was read with.
+    #[must_use]
+    pub fn counts_the_model_at(
+        &self,
+        read: &Self,
+        underlay: &Underlay,
+        object: u32,
+        dimension: &LinearDimension,
+    ) -> f64 {
+        let (placed, edits) = (underlay.scale(), &underlay.edits);
+        let as_read = if self.numbers_are_true_at(placed) {
+            placed
+        } else {
+            1.0
+        };
+        let own = self.objects.objects.get(super::index(object));
+        let added = (own.and_then(|own| own.added_by))
+            .and_then(|added_by| edits.added.get(super::index(added_by)));
+        match added {
+            Some(AddedObject::Dimension { .. }) => placed,
+            Some(AddedObject::Redimensioned { of, .. }) => {
+                let original = (self.linear_dimension(edits, *of))
+                    .or_else(|| read.linear_dimension(&UnderlayEdits::default(), *of));
+                original.map_or(as_read, |original| {
+                    as_read * dimension.style.value.factor / original.style.value.factor
+                })
+            }
+            _ => as_read,
+        }
+    }
+
     /// How the dimensions of the drawing as read write their numbers.
     pub(super) fn dimension_numbers(&self) -> &Numbers {
         self.dimension_numbers.get_or_init(|| Numbers::of(self))

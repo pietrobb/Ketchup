@@ -17,8 +17,10 @@ pub(crate) struct PositionDraft {
 }
 
 impl PositionDraft {
+    /// Whether it holds another number than was there; emptied, it holds none.
     pub(crate) fn changed(&self) -> bool {
-        self.text.trim() != self.shown
+        let text = self.text.trim();
+        !text.is_empty() && text != self.shown
     }
 }
 
@@ -38,6 +40,8 @@ impl KetchupApp {
             self.dock.position_draft = None;
         }
         let mut typed = None;
+        // Kept until every field was asked: one further on may be left in the same frame.
+        let mut typing = None;
         ui.columns(3, |columns| {
             for (axis, column) in columns.iter_mut().enumerate() {
                 let shown = self.user_decimal(format_height(measures.world_min_mm[axis]));
@@ -60,7 +64,7 @@ impl KetchupApp {
                 });
                 if field.has_focus() {
                     let shown = draft.map_or(shown, |draft| draft.shown.clone());
-                    self.dock.position_draft = Some(PositionDraft {
+                    typing = Some(PositionDraft {
                         axis,
                         text,
                         shown,
@@ -77,6 +81,9 @@ impl KetchupApp {
             }
         });
         ui.add_space(4.0);
+        if typing.is_some() {
+            self.dock.position_draft = typing;
+        }
         if let Some(draft) = typed {
             self.move_lowest_corner(draft.axis, &draft.text, measures);
         }

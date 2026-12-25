@@ -100,6 +100,7 @@ fn read_underlay(
     let mut arcs = BTreeMap::new();
     let mut circles = BTreeMap::new();
     let mut bulges = BTreeMap::new();
+    let mut dimension_factors = BTreeMap::new();
     let mut read_entity = |entity: &mut PairBuffer, diagnostics: &mut DiagnosticCounts| {
         let mut parsed = ParsedEntities::default();
         parse_entities(
@@ -144,6 +145,8 @@ fn read_underlay(
         }
         for object in parsed.objects.drain(..) {
             let parent = object.parent.map(|parent| object_index(first, parent));
+            let id = object_index(builder.object_count(), 0);
+            dimension_factors.extend(object.dimension_factor.map(|factor| (id, factor)));
             builder.add_object(
                 object.kind,
                 object.handle,
@@ -302,6 +305,7 @@ fn read_underlay(
                     || (o.kind.name() == "LWPOLYLINE" && o.parent.is_none())
             })
     });
+    lines.set_dimension_factors(dimension_factors);
     lines.read_linetypes.set_named_lines(line_types);
     lines.read_linetypes.definitions = styles.simple_linetypes();
     let offset_mm = moved.offset_mm;

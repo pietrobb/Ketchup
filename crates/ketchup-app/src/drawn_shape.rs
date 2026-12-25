@@ -9,6 +9,7 @@
 use super::*;
 use crate::app::new_outline::ShapeRefusal;
 use crate::program_evaluation::Lookup;
+use crate::program_transform::PlannedProgramEdit;
 use ketchup_geometry::linalg::{dot, dot2};
 use ketchup_model::document::{Occurrence, RuleProgramSource, TipReplacementProposalError};
 use ketchup_model::exact_product::ExactBodyPackage;
@@ -1158,15 +1159,21 @@ impl KetchupApp {
     ) -> Result<Result<(), Rejection>, Rejection> {
         match &edit.change {
             DrawnShapeChange::Program { source, consumed } => {
-                let plan = match ketchup_application::plan_rule_program(&self.document, source) {
-                    Ok(plan) => plan,
-                    Err(error) => return Ok(Err(self.program_refusal(error.rejection()))),
+                let calculated =
+                    (self.exact.confirmed_plan.take()).filter(|planned| planned.source == *source);
+                let planned = match calculated {
+                    Some(planned) => planned,
+                    None => match ketchup_application::plan_rule_program(&self.document, source) {
+                        Ok(plan) => PlannedProgramEdit {
+                            changes: Vec::new(),
+                            source: source.clone(),
+                            plan,
+                        },
+                        Err(error) => return Ok(Err(self.program_refusal(error.rejection()))),
+                    },
                 };
-                self.check_program_part(&plan, &edit.part)?;
-                Ok(self
-                    .publish_program_plan(source.clone(), false, consumed.clone(), plan)
-                    .map(|_| ())
-                    .map_err(|error| self.program_refusal(error.rejection())))
+                let planned = self.check_program_part(planned, &edit.part)?;
+                Ok(self.publish_planned(planned, consumed.clone()))
             }
             DrawnShapeChange::Definition {
                 definition_id,

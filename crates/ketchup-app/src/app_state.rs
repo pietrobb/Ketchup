@@ -141,6 +141,8 @@ impl TransformToolState {
 pub(crate) struct ValueBox {
     pub(crate) input: String,
     pub(crate) focus: bool,
+    /// What the status line said of the last value refused.
+    pub(crate) refusal: Option<String>,
 }
 
 /// The parameter editor and the provenance of the last recompute.
@@ -403,6 +405,14 @@ pub(crate) struct ExactState {
     pub(crate) worker_attempted: bool,
     /// How long a confirmation waits for the exact result of its edit.
     pub(crate) confirmation_wait: Duration,
+    /// The confirmed edit whose exact solid is being calculated.
+    pub(crate) confirming: Option<crate::app::exact_confirmation::ConfirmingEdit>,
+    /// Its finished evaluation, while the edit is confirmed again with it.
+    pub(crate) confirmed_answer: Option<crate::app::exact_candidate::ExactCandidate>,
+    /// The program edit planned when it was confirmed first.
+    pub(crate) confirmed_plan: Option<crate::program_transform::PlannedProgramEdit>,
+    /// What was asked for while an edit was calculated, in order.
+    pub(crate) waiting: crate::app::waiting_input::WaitingInput,
     pub(crate) task: Option<ExactEvaluationTask>,
     /// When the running evaluation started; progress is shown only for long ones.
     pub(crate) task_started: Option<Instant>,

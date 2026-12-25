@@ -83,9 +83,10 @@ fn has_no_area(segments: &[ProfileSegment]) -> bool {
         .all(|[x, y]| (farthest[0] * y - farthest[1] * x).abs() <= limits::MIN_LENGTH_MM * reach)
 }
 
-/// A part of one outline to add: its geometry, where it stands and what it is called.
-pub(crate) struct NewOutline<'a> {
-    pub(crate) segments: Vec<ProfileSegment>,
+/// Parts of one outline each to add: their geometry, where they stand and what they are
+/// called.
+pub(crate) struct NewOutlines<'a> {
+    pub(crate) outlines: Vec<Vec<ProfileSegment>>,
     pub(crate) closed: bool,
     pub(crate) transform: Transform,
     pub(crate) parent: Option<GroupId>,
@@ -100,60 +101,66 @@ impl KetchupApp {
         false
     }
 
-    /// Adds `outline` as a part of its own and takes `replaced` away with it, as one Undo
-    /// step, and selects it.
-    pub(crate) fn add_outline(
+    /// Adds each of the outlines as a part of its own and takes `replaced` away with it, as
+    /// one Undo step, and selects the first.
+    pub(crate) fn add_outlines(
         &mut self,
-        outline: NewOutline<'_>,
+        new: NewOutlines<'_>,
         replaced: Vec<CanonicalCommand>,
     ) -> bool {
-        if outline.closed && has_no_area(&outline.segments) {
+        if new.closed && new.outlines.iter().any(|outline| has_no_area(outline)) {
             return self.refuse_shape(ShapeRefusal::NoArea);
         }
         let snapshot = self.drawing_base();
         // An id space used up is refused by the document as an id already taken.
         let next = |last: Option<u64>| last.unwrap_or(0).saturating_add(1);
-        let definition_id = DefinitionId(next(snapshot.definitions().map(|d| d.id().0).max()));
-        let profile_id = FeatureId(next(snapshot.features().map(|f| f.id().0).max()));
-        let occurrence_id = OccurrenceId(next(snapshot.occurrences().map(|o| o.id().0).max()));
-        let name = self.catalog.format(
-            outline.default_name_key,
-            &BTreeMap::from([("number", definition_id.0.to_string())]),
-        );
-        let occurrence_name = self.catalog.format(
-            "model-default-occurrence",
-            &BTreeMap::from([("name", name.clone())]),
-        );
+        let mut definition_id = next(snapshot.definitions().map(|d| d.id().0).max());
+        let mut profile_id = next(snapshot.features().map(|f| f.id().0).max());
+        let mut occurrence_id = next(snapshot.occurrences().map(|o| o.id().0).max());
+        let first = (DefinitionId(definition_id), OccurrenceId(occurrence_id));
         let mut commands = replaced;
-        commands.extend([
-            CanonicalCommand::CreateDefinition {
-                id: definition_id,
-                name,
-            },
-            CanonicalCommand::CreateFeature {
-                id: profile_id,
-                definition_id,
-                name: self.catalog.text(outline.profile_name_key),
-                kind: FeatureKind::Profile {
-                    segments: outline.segments,
-                    closed: outline.closed,
+        for segments in new.outlines {
+            let name = self.catalog.format(
+                new.default_name_key,
+                &BTreeMap::from([("number", definition_id.to_string())]),
+            );
+            let occurrence_name = self.catalog.format(
+                "model-default-occurrence",
+                &BTreeMap::from([("name", name.clone())]),
+            );
+            commands.extend([
+                CanonicalCommand::CreateDefinition {
+                    id: DefinitionId(definition_id),
+                    name,
                 },
-            },
-            CanonicalCommand::CreateOccurrence {
-                id: occurrence_id,
-                definition_id,
-                name: occurrence_name,
-                transform: outline.transform,
-                parent: outline.parent,
-                tags: Default::default(),
-                visible: true,
-            },
-        ]);
+                CanonicalCommand::CreateFeature {
+                    id: FeatureId(profile_id),
+                    definition_id: DefinitionId(definition_id),
+                    name: self.catalog.text(new.profile_name_key),
+                    kind: FeatureKind::Profile {
+                        segments,
+                        closed: new.closed,
+                    },
+                },
+                CanonicalCommand::CreateOccurrence {
+                    id: OccurrenceId(occurrence_id),
+                    definition_id: DefinitionId(definition_id),
+                    name: occurrence_name,
+                    transform: new.transform,
+                    parent: new.parent,
+                    tags: Default::default(),
+                    visible: true,
+                },
+            ]);
+            for id in [&mut definition_id, &mut profile_id, &mut occurrence_id] {
+                *id = next(Some(*id));
+            }
+        }
         if !self.apply_drawing_batch(&CommandBatch::new(commands), true) {
             return false;
         }
         self.clear_ephemeral_edit_state();
-        self.select_drawn_profile(definition_id, occurrence_id);
+        self.select_drawn_profile(first.0, first.1);
         true
     }
 
@@ -174,9 +181,9 @@ impl KetchupApp {
             self.digest = self.catalog.text("error-preview-stale");
             return false;
         };
-        let created = self.add_outline(
-            NewOutline {
-                segments,
+        let created = self.add_outlines(
+            NewOutlines {
+                outlines: vec![segments],
                 closed,
                 transform,
                 parent,

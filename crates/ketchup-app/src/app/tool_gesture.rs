@@ -8,9 +8,10 @@
 
 use super::copy_selection::{Copied, CopyArray};
 use super::underlay_grips::UnderlayGripDrag;
+use crate::app::hole::hole_spec;
 use crate::app::outline_offset::PlanarOffsetPreview;
 use crate::gesture::DrawingCopyCorrection;
-use crate::length_input::{DecimalSeparator, is_point, parse_point};
+use crate::length_input::{DecimalSeparator, is_point, parse_angle_degrees, parse_point};
 use crate::*;
 
 /// A tool that can have a gesture in progress and takes typed values.
@@ -276,6 +277,12 @@ impl ToolGesture for RevolveTool {
     }
 
     fn apply_typed(&self, app: &mut KetchupApp) -> bool {
+        let axis = app.solid_tools.revolve.as_ref();
+        if axis.is_some_and(|tool| tool.axis_start_mm.is_none() || tool.axis_end_mm.is_none()) {
+            // The axis is clicked first.
+            app.digest = app.catalog.text(app.status_key);
+            return false;
+        }
         app.refresh_revolve_preview() && app.confirm_revolve_preview()
     }
 }
@@ -423,6 +430,10 @@ impl ToolGesture for PointsTool {
             || !clicked.underlay_dimension.is_empty()
             || !clicked.underlay_angle_lines.is_empty()
             || !clicked.underlay_leader.is_empty()
+            || clicked.underlay_quick_points.is_some()
+            // Once a mark is drawn from it, Undo takes the mark back.
+            || (clicked.underlay_elevation_datum)
+                .is_some_and(|datum| app.undo_step_count() <= datum.undo_steps)
             || clicked.underlay_circle.is_some()
             || clicked.underlay_offset.is_some()
             || clicked.underlay_mirror_from.is_some()
@@ -489,6 +500,8 @@ impl KetchupApp {
         self.gesture.underlay_angle_lines.clear();
         self.gesture.underlay_circle = None;
         self.gesture.underlay_leader.clear();
+        self.gesture.underlay_elevation_datum = None;
+        self.gesture.underlay_quick_points = None;
         self.gesture.print_window_from = None;
     }
 
@@ -549,6 +562,39 @@ impl KetchupApp {
     /// never lands on another part or along a way nobody showed. Confirming
     /// it again applies it to what is selected now.
     pub(crate) fn apply_value_input(&mut self) -> bool {
+        let before = std::mem::take(&mut self.digest);
+        let refused_before = self.value_box.refusal.take().as_ref() == Some(&before);
+        let applied = self.apply_value_box();
+        self.confirming_typed_value();
+        // What was said of the value before is no answer to this one.
+        if self.digest.is_empty() {
+            if !applied {
+                self.digest = self.catalog.text("digest-nothing-to-apply");
+            } else if refused_before {
+                self.say_active_tool();
+            } else {
+                self.digest = before;
+            }
+        }
+        self.value_box.refusal = (!applied).then(|| self.digest.clone());
+        applied
+    }
+
+    /// Once a tool goes on, the status line no longer says why a value before was refused.
+    pub(crate) fn forget_refused_value(&mut self) {
+        if self.value_box.refusal.take().as_ref() == Some(&self.digest) {
+            self.say_active_tool();
+        }
+    }
+
+    pub(crate) fn say_active_tool(&mut self) {
+        self.digest = self.catalog.format(
+            "digest-tool-active",
+            &BTreeMap::from([("tool", self.catalog.text(self.active_tool.label_key()))]),
+        );
+    }
+
+    fn apply_value_box(&mut self) -> bool {
         if self.drop_stale_gestures() {
             self.digest = self.catalog.text("error-preview-stale");
             return false;
@@ -976,9 +1022,10 @@ impl KetchupApp {
     }
 
     /// Says that the typed `value` was applied; of a drawing whose followed areas are found
-    /// first, the status line keeps saying that.
-    fn move_applied(&mut self, value: String) -> bool {
-        if self.solid_tools.drawing_edit_awaits_regions.is_some() {
+    /// first, the status line keeps saying that until they are.
+    pub(super) fn move_applied(&mut self, value: String) -> bool {
+        if let Some(awaited) = &mut self.solid_tools.drawing_edit_awaits_regions {
+            awaited.typed = Some(value);
             return true;
         }
         self.digest = self.catalog.format(
@@ -993,12 +1040,24 @@ impl KetchupApp {
         match self.active_tool {
             ActiveTool::Hole => {
                 // The size is typed first; the hole lands where the face is clicked.
-                self.digest = self.catalog.text("status-hole-face");
+                let read = hole_spec(&self.value_box.input, self.window.decimal);
+                let says = read.map_or("digest-hole-invalid-size", |_| "status-hole-face");
+                self.digest = self.catalog.text(says);
                 false
             }
             ActiveTool::Draft => {
                 // The angle is typed first; the draft is sent when the neutral face is clicked.
-                self.digest = self.catalog.text("status-draft-neutral");
+                let read = parse_angle_degrees(&self.value_box.input, self.window.decimal);
+                let says = read.map_or("digest-draft-invalid-angle", |_| "status-draft-neutral");
+                self.digest = self.catalog.text(says);
+                false
+            }
+            ActiveTool::OffsetUnderlayLine if self.gesture.underlay_offset.is_some() => {
+                // The distance is typed first; the side is clicked.
+                let read = parse_distance_mm(&self.value_box.input, self.window.decimal)
+                    .filter(|distance| *distance > 0.0);
+                let says = read.map_or("digest-sketch-invalid-length", |_| self.status_key);
+                self.digest = self.catalog.text(says);
                 false
             }
             _ if self.places_dimension_line() => self.apply_typed_dimension_line(),

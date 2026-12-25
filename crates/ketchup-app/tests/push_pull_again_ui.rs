@@ -114,3 +114,53 @@ fn a_double_click_repeats_in_a_program_and_keeps_it() {
     assert_close(volume, 100.0 * 60.0 * 70.0, 1e-6, "volume");
     assert!(program_owns_the_document(&shell));
 }
+
+/// The value typed once more leaves the part as it is; it was answered with "duplicate
+/// exact result for definition ..." when the exact solid of the part was there already.
+#[test]
+fn the_same_value_typed_again_changes_nothing_and_is_not_refused() {
+    enum Case {
+        ExactFace,
+        Outline,
+        Pocket,
+    }
+    for (case, value, expected) in [
+        (Case::ExactFace, "10", None),
+        (Case::Outline, "10", Some(20.0 * 20.0 * 10.0)),
+        (Case::Pocket, "-5", Some(120_000.0 - 20.0 * 20.0 * 5.0)),
+    ] {
+        let mut shell = match case {
+            Case::Outline => crate::solids_by_hand::empty(),
+            _ => boxed(),
+        };
+        let z = if matches!(case, Case::Outline) {
+            0.0
+        } else {
+            20.0
+        };
+        let face = v(50.0, 40.0, z);
+        if matches!(case, Case::ExactFace) {
+            click(&mut shell, v(50.0, 0.0, 20.0));
+            shell.click_menu_command("menu-model", ketchup_app::AppCommand::Fillet);
+            typed(&mut shell, "5");
+        } else {
+            shell.press_key(Key::R);
+            click(&mut shell, v(40.0, 30.0, z));
+            click(&mut shell, v(60.0, 50.0, z));
+        }
+        shell.press_key(Key::Space);
+        shell.press_key(Key::P);
+        click(&mut shell, face);
+        typed(&mut shell, value);
+        let (volume, top) = volume_and_top(&shell);
+        if let Some(expected) = expected {
+            assert_close(volume, expected, 1e-6, shell.app().action_digest());
+        }
+        let undo = shell.app().undo_step_count();
+        typed(&mut shell, value);
+        let said = shell.app().action_digest().to_owned();
+        assert!(!said.contains("duplicate"), "{said}");
+        assert_eq!(volume_and_top(&shell), (volume, top), "{said}");
+        assert_eq!(shell.app().undo_step_count(), undo, "{said}");
+    }
+}

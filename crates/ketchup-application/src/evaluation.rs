@@ -989,7 +989,7 @@ fn evaluate_imported(
         _ => unreachable!("receipt format was validated above"),
     }
     .map_err(ExactProducerError::Worker)?;
-    ImportedExactPackage::from_snapshot(snapshot, definition_id, source, &mesh)
+    ImportedExactPackage::from_snapshot(snapshot, definition_id, source, mesh)
         .map(ExactBodyPackage::Imported)
         .map_err(ExactProducerError::Package)
 }

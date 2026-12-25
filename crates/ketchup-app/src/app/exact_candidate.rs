@@ -3,16 +3,18 @@
 //! too large for its edge used to be committed, and the part disappeared behind
 //! a status line that reported success (review R1223og-PP-1, R1223og-PP-2). The
 //! face Push/Pull evaluates its preview in the background; the other tools ask
-//! on Enter. Both commit the solids they were shown.
+//! on Enter. Both commit the solids they were shown. None of them stops the
+//! window for it: see `exact_confirmation`.
 use crate::bounds::body_volume_mm3;
+use crate::program_transform::PlannedProgramEdit;
 use crate::*;
 use ketchup_application::evaluation::{
     EvaluationReport, EvidenceStatus, ExactEvaluationError, ProducerKey, publish_exact_products,
     start_exact_evaluation_scoped,
 };
 
-/// Longest a confirmation waits for the exact result of its edit, starting the
-/// worker included. The worker has as long for one request alone, so this wait
+/// Longest a confirmed edit waits for its exact result, starting the worker
+/// included. The worker has as long for one request alone, so this wait
 /// ends first, and the edit is then refused as not finished in time.
 pub(crate) const CONFIRMATION_WAIT: Duration = Duration::from_secs(60);
 
@@ -243,6 +245,10 @@ impl ExactCandidate {
         ];
         for (registry, evaluated) in merged.iter_mut().zip([&self.render, &self.topology]) {
             for package in evaluated.values() {
+                // An edit that leaves the solid as it was carried its result along.
+                if registry.get_result(&package.result_key()).is_some() {
+                    continue;
+                }
                 registry
                     .insert_current(snapshot, Arc::clone(package))
                     .map_err(|error| failed("exact_candidate.result", error))?;
@@ -253,22 +259,22 @@ impl ExactCandidate {
 }
 
 impl KetchupApp {
-    /// Waits for the exact solid `definition_id` has in `snapshot`, a preview
-    /// about to be committed. A body the worker cannot build is an error with
-    /// its reason, and so is one it does not finish; `None` when no worker is
-    /// connected or none starts, and the edit is then committed unchecked.
+    /// The exact solid `definition_id` has in `snapshot`, a preview about to be
+    /// committed. A body the worker cannot build is an error with its reason,
+    /// and so is one it does not finish or is still building; `None` when no
+    /// worker is connected or none starts, and the edit is then committed
+    /// unchecked.
     pub(crate) fn evaluate_candidate(
-        &self,
+        &mut self,
         snapshot: Snapshot,
         definition_id: DefinitionId,
     ) -> Result<Option<ExactCandidate>, Rejection> {
         if self.exact.worker_path.is_none() {
             return Ok(None);
         }
-        let Some(mut candidate) = ExactCandidate::start(self, snapshot, definition_id)? else {
+        let Some(mut candidate) = self.calculated_candidate(snapshot, definition_id)? else {
             return Ok(None);
         };
-        candidate.finish(Some(self.exact.confirmation_wait));
         let Some(failure) = candidate.failure.take() else {
             return Ok(Some(candidate));
         };
@@ -323,15 +329,16 @@ impl KetchupApp {
         self.exact.confirmation_wait = wait;
     }
 
-    /// Refuses a program edit whose `part` the exact worker cannot build, while
+    /// The program edit `planned` back once the exact worker has built its `part`, while
     /// the document's program is still the old one.
     pub(crate) fn check_program_part(
-        &self,
-        plan: &ketchup_application::RuleProgramPlan,
+        &mut self,
+        planned: PlannedProgramEdit,
         part: &str,
-    ) -> Result<(), Rejection> {
-        let ketchup_application::RuleProgramChange::Incremental(batch) = &plan.change else {
-            return Ok(());
+    ) -> Result<PlannedProgramEdit, Rejection> {
+        let ketchup_application::RuleProgramChange::Incremental(batch) = &planned.plan.change
+        else {
+            return Ok(planned);
         };
         let snapshot = self
             .document
@@ -341,10 +348,13 @@ impl KetchupApp {
             .occurrences()
             .find(|occurrence| occurrence.name() == part)
             .map(|occurrence| occurrence.definition_id());
-        match definition_id {
-            Some(definition_id) => self.evaluate_candidate(snapshot, definition_id).map(drop),
-            None => Ok(()),
+        if let Some(definition_id) = definition_id
+            && let Err(refusal) = self.evaluate_candidate(snapshot, definition_id)
+        {
+            self.confirming_plan(planned);
+            return Err(refusal);
         }
+        Ok(planned)
     }
 
     /// Commits, as one Undo step, the edit `snapshot` previews, with the exact
@@ -381,6 +391,9 @@ impl KetchupApp {
     /// Shows why the exact worker refused an edit that was not committed, and
     /// what to change. The tool keeps its preview, so another value can be typed.
     pub(crate) fn report_exact_refusal(&mut self, refusal: &Rejection) {
+        if self.report_calculating(refusal) {
+            return;
+        }
         ketchup_rejection::log!("exact edit refused: {}", refusal.causes().join(": "));
         self.status_key = "digest-exact-refused";
         let reason = refusal.reason_text().to_owned();
@@ -390,10 +403,12 @@ impl KetchupApp {
     }
 
     /// The text of the hint card: how the tool works, or why the exact worker
-    /// refused its last value. The status line cuts such a reason off before
-    /// the value that would fit.
+    /// refused its last value or that it still builds it. The status line cuts
+    /// such a reason off before the value that would fit.
     pub(crate) fn tool_hint(&self) -> String {
-        if self.status_key == "digest-exact-refused" && self.tool_preview.is_some() {
+        if self.confirmation_running() {
+            self.catalog.text("status-exact-calculating")
+        } else if self.status_key == "digest-exact-refused" && self.tool_preview.is_some() {
             self.digest.clone()
         } else {
             self.catalog.text(self.tool_hint_key())

@@ -3,7 +3,7 @@
 
 use super::flat_face::ShapePlane;
 use super::loose_edges::{Closing, EdgeCurve, LooseEdge, close_with, loose_edges, outline_of};
-use super::new_outline::{NewOutline, ShapeRefusal};
+use super::new_outline::{NewOutlines, ShapeRefusal};
 use crate::drawn_shape::consumed;
 use crate::gesture::SketchGesture;
 use crate::line_geometry::{plane_through, square_to};
@@ -91,9 +91,9 @@ impl KetchupApp {
             return false;
         };
         let count = segments.len();
-        if !self.add_outline(
-            NewOutline {
-                segments,
+        if !self.add_outlines(
+            NewOutlines {
+                outlines: vec![segments],
                 closed,
                 transform,
                 parent,

@@ -169,9 +169,10 @@ fn two_boards() -> Shell {
 /// The lowest corner of the part made as number `part`.
 fn corner(shell: &Shell, part: usize) -> Vec3 {
     let snapshot = shell.app().document_snapshot();
-    let id = snapshot.occurrences().nth(part).unwrap().id().0;
-    let (corner, _) = shell.app().occurrence_box_geometry(id).unwrap();
-    corner
+    let id = snapshot.occurrences().nth(part).unwrap().id();
+    let placed = snapshot.world_transform_for_occurrence(id).unwrap();
+    let [x, y, z] = placed.transform_point([0.0; 3]);
+    Vec3::new(x, y, z)
 }
 
 /// R1223og-MV-G5: a corner taken goes to the point typed, wherever the pointer is.
@@ -196,8 +197,7 @@ fn a_taken_corner_goes_to_a_typed_point() {
 #[test]
 fn the_lowest_corner_goes_to_a_typed_point_with_nothing_taken() {
     let mut shell = two_boards();
-    let inside = Vec3::new(60.0, 50.0, 50.0);
-    shell.click_at(shell.app().viewport_position(inside).unwrap());
+    click(&mut shell, Vec3::new(60.0, 50.0, 50.0));
     shell.click_command(AppCommand::Move);
     let undo = shell.app().undo_step_count();
     for (step, (value, end)) in [
@@ -250,11 +250,104 @@ fn a_coordinate_typed_over_moves_the_whole_selection() {
     retype(&mut shell, "7");
     shell.press_key(Key::Escape);
     assert_eq!(shell.app().selected_occurrence_count(), 2);
+    // An emptied field is no coordinate either way: the number is back.
+    shell.focus_text_input(&label);
+    shell.key(Key::A, harness::ctrl());
+    shell.press_key(Key::Delete);
+    let before = shell.app().action_digest().to_owned();
+    shell.press_key(Key::Enter);
+    assert_eq!(shell.app().action_digest(), before);
     retype(&mut shell, "7;8");
     shell.press_key(Key::Enter);
     assert!(shell.app().action_digest().contains("7;8"));
     assert_eq!(shell.app().undo_step_count(), undo + 1);
     assert_point(corner(&shell, 0), Vec3::new(10.0, 20.0, 1030.0));
+}
+
+/// Going back to an earlier field took the coordinate just typed away without a word.
+#[test]
+fn a_coordinate_typed_over_is_taken_whichever_field_is_next() {
+    for backwards in ["click", "tab"] {
+        let mut shell = two_boards();
+        shell.key(Key::A, harness::ctrl());
+        let field = |axis: &str| {
+            let axis = std::collections::BTreeMap::from([("axis", axis.to_owned())]);
+            ketchup_interaction::LocaleCatalog::english().format("selection-position-axis", &axis)
+        };
+        shell.focus_text_input(&field("Z"));
+        shell.key(Key::A, harness::ctrl());
+        shell.type_text("2800");
+        if backwards == "click" {
+            shell.click_text_input(&field("X"));
+        } else {
+            shell.key(Key::Tab, harness::shift());
+        }
+        assert_point(corner(&shell, 0), Vec3::new(10.0, 20.0, 2800.0));
+        // The field gone to is being typed over now.
+        shell.key(Key::A, harness::ctrl());
+        shell.type_text("300");
+        shell.press_key(Key::Enter);
+        let expected = if backwards == "click" {
+            Vec3::new(300.0, 20.0, 2800.0)
+        } else {
+            Vec3::new(10.0, 300.0, 2800.0)
+        };
+        assert_point(corner(&shell, 0), expected);
+    }
+}
+
+/// Enter with a value the tool cannot take says so at once, not after the click it asked for.
+#[test]
+fn a_value_no_tool_can_take_is_told_on_enter() {
+    let mut shell = crate::solids_by_hand::boxed();
+    let said = |shell: &mut Shell, value: &str| {
+        crate::solids_by_hand::typed(shell, value);
+        shell.app().action_digest().to_owned()
+    };
+    let text = |shell: &Shell, key: &str| shell.catalog().text(key);
+    shell.click_menu_command("menu-model", AppCommand::Hole);
+    for (value, says) in [
+        ("0", "digest-hole-invalid-size"),
+        ("M8", "digest-hole-invalid-size"),
+        ("8 10", "status-hole-face"),
+    ] {
+        assert_eq!(said(&mut shell, value), text(&shell, says), "{value}");
+    }
+    // One refused by the part says why, without the code programs get.
+    said(&mut shell, "200");
+    click(&mut shell, Vec3::new(30.0, 30.0, 20.0));
+    crate::solids_by_hand::idle(&mut shell);
+    let digest = shell.app().action_digest();
+    assert!(digest.starts_with("Not applied: Hole 1:"), "{digest}");
+    // An angle typed before the axis is clicked.
+    let mut shell = crate::solids_by_hand::empty();
+    shell.press_key(Key::R);
+    click(&mut shell, Vec3::new(20.0, 0.0, 0.0));
+    point_at(&mut shell, Vec3::new(50.0, 20.0, 0.0));
+    crate::solids_by_hand::typed(&mut shell, "30;20");
+    shell.click_menu_command("menu-model", AppCommand::Revolve);
+    let axis = text(&shell, "status-revolve-axis-start");
+    assert_eq!(said(&mut shell, "90"), axis);
+}
+
+/// Why a value was refused stayed in the status line after the tool had gone on.
+#[test]
+fn a_refusal_goes_once_the_tool_goes_on() {
+    let mut shell = crate::solids_by_hand::empty();
+    shell.click_command(AppCommand::Spline);
+    let active = shell.app().action_digest().to_owned();
+    let refused = shell.catalog().text("digest-offset-invalid");
+    click(&mut shell, Vec3::new(0.0, 0.0, 0.0));
+    for clicked in [false, true] {
+        enter(&mut shell, "0");
+        assert_eq!(shell.app().action_digest(), refused);
+        if clicked {
+            click(&mut shell, Vec3::new(60.0, 0.0, 0.0));
+        } else {
+            enter(&mut shell, "30;40");
+        }
+        assert_eq!(shell.app().action_digest(), active, "clicked {clicked}");
+    }
 }
 
 /// A part of a program moved this way stays built by its program.

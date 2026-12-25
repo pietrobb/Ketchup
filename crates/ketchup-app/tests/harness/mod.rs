@@ -348,6 +348,10 @@ impl Shell {
                 last_error = "a typed or dragged value still waits for evaluation".to_owned();
                 false
             }
+            Ok(_) if shell.app().confirmation_running() => {
+                last_error = "a confirmed edit still waits for its exact solid".to_owned();
+                false
+            }
             Ok(_) if shell.app().feature_history_exact_running() => {
                 last_error = format!(
                     "a history change is still being evaluated: {}",
@@ -546,6 +550,14 @@ impl Shell {
             .get_by_role_and_label(Role::TextInput, label)
             .focus();
         self.run_idle();
+    }
+
+    /// Click a text field with the pointer.
+    pub fn click_text_input(&mut self, label: &str) {
+        self.reveal_role_and_label(Role::TextInput, label);
+        let field = (self.harness).get_by_role_and_label(Role::TextInput, label);
+        let position = field.rect().center();
+        self.click_at(position);
     }
 
     pub fn focus_text_input_once(&mut self, label: &str) {
@@ -747,6 +759,31 @@ impl Shell {
             .get_by_role_and_label(Role::Button, label)
             .click_accesskit();
         self.run_idle();
+    }
+
+    /// The title bar's X: one frame with the close request. Whether the window lets
+    /// itself be closed.
+    pub fn close_window(&mut self) -> bool {
+        (self.harness.input_mut().viewports)
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        self.harness.step();
+        // No native window takes the event away here.
+        (self.harness.input_mut().viewports)
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .clear();
+        !self.sends(&egui::ViewportCommand::CancelClose)
+    }
+
+    /// Whether the last frame sent `command` to the native window.
+    pub fn sends(&self, command: &egui::ViewportCommand) -> bool {
+        self.harness.output().viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(command)
     }
 
     /// Click a button and run the one frame that handles the click, so a test
@@ -1157,6 +1194,11 @@ impl Shell {
             self.step();
             observe(self.app());
         }
+        assert!(self.wait_until(|shell| {
+            shell.step();
+            observe(shell.app());
+            !shell.app().confirmation_running()
+        }));
     }
 
     /// Orbit the camera by holding the middle button and moving the pointer.
@@ -1211,6 +1253,12 @@ impl Shell {
 
     /// Send a key press and release with the given modifiers held.
     pub fn key(&mut self, key: Key, modifiers: Modifiers) {
+        self.key_once(key, modifiers);
+        self.finish_confirmation();
+    }
+
+    /// As [`Self::key`], even while a confirmed edit is calculated.
+    pub fn key_once(&mut self, key: Key, modifiers: Modifiers) {
         self.harness.input_mut().modifiers = modifiers;
         for pressed in [true, false] {
             self.event(egui::Event::Key {
@@ -1278,14 +1326,32 @@ impl Shell {
 
     /// Ctrl+V while the system clipboard holds `text`.
     pub fn native_paste_text(&mut self, text: &str) {
-        self.event(egui::Event::Paste(text.to_owned()));
+        self.paste_once(text);
         self.run_idle();
+    }
+
+    /// The one frame that receives Ctrl+V of `text`.
+    pub fn paste_once(&mut self, text: &str) {
+        self.event(egui::Event::Paste(text.to_owned()));
     }
 
     /// Send a key press and release with no modifiers.
     pub fn press_key(&mut self, key: Key) {
+        self.press_key_once(key);
+        self.finish_confirmation();
+    }
+
+    /// Press a key and run one frame, even while a confirmed edit is calculated.
+    pub fn press_key_once(&mut self, key: Key) {
         self.harness.key_press(key);
         self.harness.step();
+    }
+
+    /// Frames until an edit just confirmed has its exact solid and is made or refused.
+    pub fn finish_confirmation(&mut self) {
+        if self.app().confirmation_running() {
+            self.run_idle();
+        }
     }
 
     /// Type text into whatever widget currently has keyboard focus.

@@ -1111,6 +1111,9 @@ impl KetchupApp {
             self.digest = self.catalog.text("digest-cancelled");
             return;
         }
+        if self.cancel_confirmation() {
+            return;
+        }
         // Esc in a coordinate of the selection puts it back; the selection stays.
         if self.dock.position_draft.take().is_some() {
             return;

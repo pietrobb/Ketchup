@@ -297,6 +297,7 @@ impl AngularDimension {
             after: "°",
             value: self.measurement(),
             angle: true,
+            own_factor: None,
         }
     }
 

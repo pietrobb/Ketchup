@@ -72,7 +72,7 @@ impl KetchupApp {
         // k44487: drawn on layer 0 of a drawing that had none).
         self.gesture.underlay_draw = None;
         // Nor does a dimension go on from one of its drawing.
-        self.gesture.underlay_dimension_chain = None;
+        self.gesture.underlay_dimension_chain.clear();
         self.gesture.underlay_dimension.clear();
         self.gesture.underlay_quick_points = None;
         // Another document's program is detached with its own warning
@@ -1751,22 +1751,11 @@ impl KetchupApp {
     }
 
     pub fn undo(&mut self) -> bool {
-        if self.cancel_ephemeral_edit_for_history() {
+        if self.cancel_ephemeral_edit_for_history()
+            || !self.step_through_history(DocumentStore::undo)
+        {
             return false;
         }
-        let before = self.document.current();
-        if !self.mutate_history_with_work_recovery(DocumentStore::undo) {
-            return false;
-        }
-        self.invalidate_pending_import_reviews();
-        self.clear_ephemeral_edit_state();
-        self.end_transform_correction();
-        self.cancel_rectangle_sketch();
-        self.parameter.editor_node = None;
-        self.parameter.provenance = None;
-        self.parameter.last_recomputed_nodes.clear();
-        self.reconcile_selection();
-        self.select_as_before(&before);
         self.status_key = "status-undo";
         // An Undo that gives the program back (the notice's "Undo the edit"
         // among them) warns again when an edit detaches it next.
@@ -1777,13 +1766,30 @@ impl KetchupApp {
     }
 
     pub fn redo(&mut self) -> bool {
+        // The ±0,000 level clicked is no edit Redo would have to give up.
+        let datum = self.gesture.underlay_elevation_datum.take();
         if self.cancel_ephemeral_edit_for_history() {
             return false;
         }
-        let before = self.document.current();
-        if !self.mutate_history_with_work_recovery(DocumentStore::redo) {
+        self.gesture.underlay_elevation_datum = datum;
+        if !self.step_through_history(DocumentStore::redo) {
             return false;
         }
+        self.status_key = "status-redo";
+        true
+    }
+
+    /// One Undo or Redo step, after which nothing begun before it goes on; only the
+    /// ±0,000 level clicked in the same drawing stays for the marks to come.
+    fn step_through_history(
+        &mut self,
+        step: impl FnOnce(&mut DocumentStore) -> Option<Snapshot>,
+    ) -> bool {
+        let before = self.document.current();
+        if !self.mutate_history_with_work_recovery(step) {
+            return false;
+        }
+        let datum = self.gesture.underlay_elevation_datum;
         self.invalidate_pending_import_reviews();
         self.clear_ephemeral_edit_state();
         self.end_transform_correction();
@@ -1793,7 +1799,10 @@ impl KetchupApp {
         self.parameter.last_recomputed_nodes.clear();
         self.reconcile_selection();
         self.select_as_before(&before);
-        self.status_key = "status-redo";
+        let target = self.underlay_draw_target().map(|target| target.underlay);
+        self.gesture.underlay_elevation_datum = datum.filter(|datum| {
+            self.active_tool == ActiveTool::UnderlayElevationMark && target == Some(datum.underlay)
+        });
         true
     }
 }

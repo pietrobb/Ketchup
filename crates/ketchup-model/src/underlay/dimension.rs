@@ -424,6 +424,7 @@ impl LinearDimension {
             after: "",
             value: self.measurement() / scale,
             angle: false,
+            own_factor: None,
         }
     }
 
@@ -705,7 +706,8 @@ impl super::UnderlayLines {
         let (style, shown) = self.read_dimension_style(id, children);
         let mut read = LinearDimension::from_detail(&detail, style)?;
         let numbers = self.dimension_numbers();
-        read.style = read.read(scale).style(read.style, &shown, numbers)?;
+        let own = read.read(scale).with_own(self.own_factor(edits, id));
+        read.style = own.style(read.style, &shown, numbers)?;
         // A text given instead of the value does not show that the points were
         // understood; what the drawing says it measures does.
         let agrees = read.read(scale).is_valued()

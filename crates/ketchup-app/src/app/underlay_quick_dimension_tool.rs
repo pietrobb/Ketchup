@@ -108,9 +108,9 @@ impl KetchupApp {
             }
             Ok(changes) => {
                 let count = chain.len().to_string();
-                self.gesture.underlay_dimension_chain = chain
-                    .last()
-                    .and_then(|last| self.chain_from(underlay, last));
+                if let Some(last) = chain.last() {
+                    self.go_on_from_dimension(underlay, last);
+                }
                 self.gesture.underlay_quick_points = None;
                 self.dispatch_command(AppCommand::Select);
                 let note = self.hidden_layer_note(underlay, &layer);

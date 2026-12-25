@@ -674,11 +674,13 @@ struct GroupMap<'a> {
 }
 
 /// What mapped dimensions add besides their own entity: their drawn blocks, and the
-/// records of those blocks.
+/// records of those blocks; with the handles of the text styles written for them.
 struct NewBlocks {
     blocks: Vec<u8>,
     records: Vec<u8>,
     next_dimension: u64,
+    /// By their names.
+    text_styles: BTreeMap<&'static str, u64>,
 }
 
 /// The entities the edits add: those drawn under the drawing's own, with their handles, and
@@ -1195,10 +1197,15 @@ impl<'a> Drawing<'a> {
             }
         }
         let mut handles = self.next_handle;
+        let (styles, text_styles) = match self.text_styles_written(edits, &mut handles) {
+            Some((edit, written)) => (Some(edit), written),
+            None => (None, BTreeMap::new()),
+        };
         let mut blocks = NewBlocks {
             blocks: Vec::new(),
             records: Vec::new(),
             next_dimension: self.next_dimension_block,
+            text_styles,
         };
         let moved = edits
             .moved_objects
@@ -1283,7 +1290,6 @@ impl<'a> Drawing<'a> {
             .collect::<Vec<_>>();
         self.groups_written(&groups, &mut handles, &mut objects_edits);
         let linetypes = self.linetypes_written(edits, &mut handles);
-        let styles = self.text_styles_written(edits, &mut handles);
         let application = self.application_written(edits, &mut handles);
         objects_edits.extend(self.tables_written([linetypes, styles, application]));
         Ok(self.spliced(handles, objects_edits, &removed, replaced, added, blocks))

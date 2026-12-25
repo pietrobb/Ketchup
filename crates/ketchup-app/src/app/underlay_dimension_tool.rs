@@ -13,13 +13,13 @@
 
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
 use crate::app::underlay_snapping::underlay_of;
+use crate::gesture::DimensionLink;
 use crate::*;
 use ketchup_model::tolerance::MIN_DIMENSION_MM;
 use ketchup_model::underlay::UnderlayId;
 use ketchup_model::underlay::dimension::{
     DimensionDrawing, DimensionStyle, LinearDimension, plan_underlay_dimension,
 };
-use ketchup_model::underlay::drawn::AddedObject;
 
 impl ActiveTool {
     /// Whether it is the Text, Hatch or a Dimension tool, which write into a drawing, or
@@ -168,12 +168,7 @@ impl KetchupApp {
     /// The Dimension tool taken up: it draws into the drawing being drawn into, or starts
     /// drawing into the selected one, or into an empty one made for it.
     pub(crate) fn begin_underlay_dimension(&mut self) {
-        self.gesture.underlay_dimension.clear();
-        self.gesture.underlay_angle_lines.clear();
-        self.gesture.underlay_circle = None;
-        self.gesture.underlay_elevation_datum = None;
-        self.gesture.underlay_quick_points = None;
-        self.gesture.underlay_leader.clear();
+        self.clear_clicked_points();
         if self.active_tool == ActiveTool::UnderlayQuickDimension {
             self.begin_underlay_quick_dimension();
             return;
@@ -209,20 +204,26 @@ impl KetchupApp {
             // The parts can still be dimensioned.
             self.digest = said;
         }
-        if continued {
-            self.gesture.underlay_dimension_chain = base;
-            self.status_key = "status-underlay-dimension-next";
-        } else if self.active_tool == ActiveTool::UnderlayAngularDimension {
-            self.status_key = "status-underlay-angular-first";
-        } else if self.active_tool.radial_kind().is_some() {
-            self.status_key = "status-underlay-radial-circle";
-        } else if self.active_tool == ActiveTool::UnderlayElevationMark {
-            self.status_key = "status-underlay-elevation-datum";
-        } else if self.active_tool == ActiveTool::UnderlayLeader {
-            self.status_key = "status-underlay-leader-tip";
-        } else {
-            self.status_key = "status-underlay-dimension-first";
+        if let Some(base) = base {
+            self.add_dimension_link(base);
         }
+        self.ask_for_the_first_click();
+    }
+
+    /// Says what the first click of the active dimension tool, or of Elevation mark or
+    /// Leader, is for.
+    pub(crate) fn ask_for_the_first_click(&mut self) {
+        self.status_key = match self.active_tool {
+            tool if tool.continues_dimension() => "status-underlay-dimension-next",
+            tool if tool.radial_kind().is_some() => "status-underlay-radial-circle",
+            ActiveTool::UnderlayAngularDimension => "status-underlay-angular-first",
+            ActiveTool::UnderlayElevationMark => "status-underlay-elevation-datum",
+            ActiveTool::UnderlayLeader => "status-underlay-leader-tip",
+            ActiveTool::UnderlayDimension | ActiveTool::UnderlayAlignedDimension => {
+                "status-underlay-dimension-first"
+            }
+            _ => return,
+        };
     }
 
     /// Draws into the drawing being drawn into, or starts to, into the one clicked when it
@@ -268,34 +269,54 @@ impl KetchupApp {
             let snapshot = self.document.current();
             let underlay = snapshot.underlay(id)?;
             let lines = self.cached_underlay_lines(underlay)?;
-            let index = |id: u32| usize::try_from(id).unwrap_or(usize::MAX);
-            let own = lines.objects().objects.get(index(object))?;
-            let drawn = (own.added_by).and_then(|at| underlay.edits.added.get(index(at)));
+            let read = self.cached_decoded_underlay_lines(underlay)?;
+            let last = lines.linear_dimension(&underlay.edits, object)?;
+            let scale = lines.counts_the_model_at(&read, underlay, object, &last);
             Some(DimensionChain {
                 underlay: id,
-                last: lines.linear_dimension(&underlay.edits, object)?,
-                scale: match drawn {
-                    Some(AddedObject::Dimension { .. }) => underlay.scale(),
-                    // Those of a drawing plotted to scale are true lengths at that scale.
-                    _ if lines.numbers_are_true_at(underlay.scale()) => underlay.scale(),
-                    _ => 1.0,
-                },
+                last,
+                scale,
             })
         });
-        picked.or_else(|| self.gesture.underlay_dimension_chain.clone())
+        picked.or_else(|| self.last_dimension_link().cloned())
     }
 
-    /// The chain that goes on from `last`, just drawn into the drawing of `underlay`.
-    pub(crate) fn chain_from(
-        &self,
-        underlay: UnderlayId,
-        last: &LinearDimension,
-    ) -> Option<DimensionChain> {
-        Some(DimensionChain {
-            underlay,
-            last: last.clone(),
-            scale: self.document.current().underlay(underlay)?.scale(),
-        })
+    /// The last dimension drawn that is still there: one taken back by Undo is not.
+    fn last_dimension_link(&self) -> Option<&DimensionChain> {
+        let steps = self.document.visible_undo_steps() + 1;
+        let links = &self.gesture.underlay_dimension_chain;
+        links
+            .iter()
+            .rev()
+            .map(|link| (link.revision, &link.chain))
+            .find_map(|(drew, chain)| {
+                let mut kept = self.document.revision_history().take(steps);
+                kept.any(|revision| revision.id() == drew).then_some(chain)
+            })
+    }
+
+    fn add_dimension_link(&mut self, chain: DimensionChain) {
+        let revision = self.document_revision();
+        let links = &mut self.gesture.underlay_dimension_chain;
+        // Those that not even Redo brings back.
+        let known: BTreeSet<u64> = (self.document.revision_history())
+            .map(|revision| revision.id())
+            .collect();
+        links.retain(|link| known.contains(&link.revision));
+        links.push(DimensionLink { revision, chain });
+    }
+
+    /// The next dimension of a chain goes on from `last`, just drawn into the drawing of
+    /// `underlay`.
+    pub(crate) fn go_on_from_dimension(&mut self, underlay: UnderlayId, last: &LinearDimension) {
+        let scale = (self.document.current().underlay(underlay)).map(|drawing| drawing.scale());
+        if let Some(scale) = scale {
+            self.add_dimension_link(DimensionChain {
+                underlay,
+                last: last.clone(),
+                scale,
+            });
+        }
     }
 
     /// One click of the Dimension tool at `point` of the document: the first two give the
@@ -304,7 +325,11 @@ impl KetchupApp {
     pub(crate) fn click_underlay_dimension(&mut self, point: Vec3) -> bool {
         if self.active_tool.continues_dimension() {
             let Some((target, dimension)) = self.underlay_dimension_continued_to(point) else {
-                self.digest = self.catalog.text("digest-underlay-dimension-points-apart");
+                self.digest = self.catalog.text(if self.last_dimension_link().is_some() {
+                    "digest-underlay-dimension-points-apart"
+                } else {
+                    "digest-underlay-dimension-none-to-continue"
+                });
                 return false;
             };
             return self.draw_underlay_dimension(target.underlay, target.layer, dimension);
@@ -443,7 +468,7 @@ impl KetchupApp {
         LinearDimension,
     )> {
         let target = self.underlay_draw_target()?;
-        let chain = self.gesture.underlay_dimension_chain.as_ref()?;
+        let chain = self.last_dimension_link()?;
         if chain.underlay != target.underlay {
             return None;
         }
@@ -480,7 +505,7 @@ impl KetchupApp {
                 true
             }
             Ok(changes) => {
-                self.gesture.underlay_dimension_chain = self.chain_from(underlay, &dimension);
+                self.go_on_from_dimension(underlay, &dimension);
                 let note = self.hidden_layer_note(underlay, &layer);
                 self.digest = self.catalog.format(
                     "digest-underlay-dimension-drawn",

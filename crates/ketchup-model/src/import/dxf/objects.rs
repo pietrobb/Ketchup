@@ -20,6 +20,8 @@ pub(super) struct SourceObject {
     /// An object read before it with it.
     pub(super) parent: Option<u32>,
     pub(super) detail: ObjectDetail,
+    /// Of a dimension that names one, what a millimetre it measures counts for.
+    pub(super) dimension_factor: Option<f64>,
 }
 
 /// Where an insert places the points of its block, as [`super::place_point`] does: from
@@ -86,6 +88,7 @@ pub(super) fn claim_unread(output: &mut ParsedEntities, kind: &str, record: &[Dx
         layer: parse_layer(record).unwrap_or_else(|_| "0".to_owned()),
         parent: None,
         detail: ObjectDetail::None,
+        dimension_factor: None,
     });
 }
 
@@ -181,6 +184,9 @@ pub(super) fn claim(
             layer: parse_layer(record)?,
             parent: None,
             detail,
+            dimension_factor: (kind == "DIMENSION")
+                .then(|| dimension_factor(record, units))
+                .flatten(),
         });
         let children = own + 1;
         if let (true, Some(map), Some(block)) = (places, map, block) {
@@ -255,6 +261,7 @@ fn claim_attributes(
                 },
                 parent: Some(own),
                 detail: ObjectDetail::None,
+                dimension_factor: None,
             });
         }
         rest = after;
@@ -420,4 +427,25 @@ fn dimension_detail(record: &[DxfPair<'_>], units: ImportUnitDecision) -> Object
             .unwrap_or_default(),
         points_mm,
     }
+}
+
+/// What a millimetre a DIMENSION `record` measures counts for by the DIMLFAC of its own
+/// override (`DSTYLE` in the extended data of ACAD), if it has one.
+fn dimension_factor(record: &[DxfPair<'_>], units: ImportUnitDecision) -> Option<f64> {
+    let style = record
+        .iter()
+        .position(|pair| pair.code == 1000 && pair.value.trim() == "DSTYLE")?;
+    // Each variable is its number, then its value; the braces are of code 1002.
+    let mut variables = (record[style..].iter())
+        .skip_while(|pair| pair.code != 1070)
+        .take_while(|pair| pair.code != 1002);
+    while let (Some(variable), Some(value)) = (variables.next(), variables.next()) {
+        if variable.value.trim() == "144" && value.code == 1040 {
+            // One it cannot read is left out, as the other values here are.
+            return parse_number(value.value.trim())
+                .ok()
+                .map(|factor| factor / units.millimetres_per_unit());
+        }
+    }
+    None
 }

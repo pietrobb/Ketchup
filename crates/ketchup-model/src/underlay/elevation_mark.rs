@@ -362,6 +362,7 @@ impl UnderlayLines {
                 ElevationMark::from_detail(detail, self.read_dimension_style(id, children).0)?
             }
         };
-        Some(mark.counted(self.dimension_numbers().levels.unwrap_or(scale)))
+        let told = (self.dimension_numbers().levels).or_else(|| self.own_factor(edits, id));
+        Some(mark.counted(told.unwrap_or(scale)))
     }
 }

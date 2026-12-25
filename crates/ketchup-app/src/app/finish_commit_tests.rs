@@ -13,7 +13,7 @@ fn app_with_worker() -> KetchupApp {
 /// window says why in the user's words and the preview waits.
 fn assert_refused(app: &mut KetchupApp, confirm: fn(&mut KetchupApp) -> bool, said: &str) {
     let before = (app.canonical_digest(), app.undo_step_count());
-    assert!(!confirm(app));
+    assert!(!confirm(app) && !app.wait_for_confirmation());
     assert_eq!((app.canonical_digest(), app.undo_step_count()), before);
     assert!(app.digest.contains(said), "{}", app.digest);
 }
@@ -70,7 +70,8 @@ fn a_sweep_around_a_bend_too_tight_commits_nothing_and_says_why() {
     assert!(tight.sweep_preview_is_current());
 
     let mut wide = bent_sweep(20.0);
-    assert!(wide.confirm_sweep_preview(), "{}", wide.digest);
+    let committed = wide.confirm_sweep_preview() || wide.wait_for_confirmation();
+    assert!(committed, "{}", wide.digest);
     assert!(wide.latest_sweep_parameters().is_some());
     assert!(!wide.sweep_preview_is_current());
 }
@@ -104,7 +105,8 @@ fn a_loft_that_makes_no_solid_commits_nothing_and_says_why() {
     assert!(crossed.loft_preview_is_current());
 
     let mut straight = loft(channel);
-    assert!(straight.confirm_loft_preview(), "{}", straight.digest);
+    let committed = straight.confirm_loft_preview() || straight.wait_for_confirmation();
+    assert!(committed, "{}", straight.digest);
     assert!(straight.latest_loft_parameters().is_some());
     assert!(!straight.loft_preview_is_current());
 }

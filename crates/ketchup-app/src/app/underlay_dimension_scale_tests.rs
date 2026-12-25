@@ -5,7 +5,7 @@ use super::underlay_snapping_tests::{imported_alone_with, imported_dxf_into};
 use super::underlay_transform_tests::{click, shell_of};
 use crate::*;
 use egui_kittest::Harness;
-use ketchup_model::underlay::dimension::DimensionStyle;
+use ketchup_model::underlay::dimension::{DimensionStyle, plan_underlay_dimension_edit};
 use ketchup_model::underlay::dimension_value::ValueFormat;
 use ketchup_model::underlay::drawn::AddedObject;
 use ketchup_model::underlay::elevation_mark::{ElevationMark, plan_underlay_elevation_mark};
@@ -145,8 +145,8 @@ fn a_turned_drawing_keeps_plain_numbers_and_a_later_scale_changes_them() {
     app.undo();
     app.undo();
     assert_eq!(shown(&app), ["200"]);
-    // From where the one undone ended, 260 along the wall.
-    assert_eq!(onward(&mut app, 550.), "290");
+    // From the wall's end, 200 along it: the one undone is gone on from no more.
+    assert_eq!(onward(&mut app, 550.), "350");
 }
 
 /// A drawing of `dimensions`, each the length it measures and the text it shows, one above
@@ -341,6 +341,45 @@ fn a_dimension_pasted_after_a_scale_reads_what_the_copied_one_did() {
             "{}",
             h.state().digest
         );
+    }
+}
+
+/// The scale was counted twice: 2000 for 1000 of the model.
+#[test]
+fn a_dimension_goes_on_from_a_pasted_one_edited_before_the_scale() {
+    for original_removed in [false, true] {
+        let mut h = shell_of(dimensioned(&[(1000., "1000"), (1200., "1200")]));
+        let app = h.state_mut();
+        let id = underlay(app).id;
+        // One of its grips dragged: its line lies elsewhere.
+        let placed = underlay(app);
+        let lines = app.cached_underlay_lines(&placed).unwrap();
+        let mut read = lines.linear_dimension(&placed.edits, 1).unwrap();
+        read.line_mm = [0., -200.];
+        let snapshot = app.document.current();
+        let batch = plan_underlay_dimension_edit(&snapshot, id, &lines, 1, read);
+        app.document.apply_batch(&batch.unwrap()).unwrap();
+        app.pick_underlay_object_id(id, 1, false);
+        app.dispatch_command(AppCommand::Copy);
+        if original_removed {
+            app.dispatch_command(AppCommand::Delete);
+        }
+        fit(app, id, 2.);
+        let pasted = u32::try_from(object_count(app)).unwrap();
+        app.dispatch_command(AppCommand::Paste);
+        let at = |x: f64, y: f64| Vec3::new(x, y, 0.);
+        click_apart(&mut h, at(300., -1500.));
+        let app = h.state_mut();
+        let placed = underlay(app);
+        let lines = app.cached_underlay_lines(&placed).unwrap();
+        let copy = lines.linear_dimension(&placed.edits, pasted).unwrap();
+        assert_eq!(copy.text(), "1000", "{}", app.digest);
+        app.dispatch_command(AppCommand::Select);
+        app.pick_underlay_object_id(id, pasted, false);
+        app.dispatch_command(AppCommand::ContinuedDimensionIntoUnderlay);
+        let [x, y] = placed.to_document(copy.second_mm);
+        assert!(app.click_underlay_dimension(at(x + 1000., y)));
+        assert_eq!(shown(app), ["1000"], "removed {original_removed}");
     }
 }
 

@@ -860,6 +860,10 @@ fn what_is_drawn_to_the_scale_of_a_sheet_is_live_once_written_and_read() {
         (100.0, 0.1),
         (500.0, 1.0),
         (1000.0, 1.0),
+        // Placed by two points picked a little off, or plotted to a scale of its own.
+        (49.87, 1.0),
+        (49.87, 0.001),
+        (75.0, 1.0),
     ] {
         let (read, layers, _) = read_dimension_of(DIMENSIONED_2000);
         let (mut document, id) = document_of(&read, &layers);
@@ -883,6 +887,7 @@ fn what_is_drawn_to_the_scale_of_a_sheet_is_live_once_written_and_read() {
             .unwrap()
             .dxf;
         let again = read_dxf_underlay(&written, options()).unwrap().lines;
+        let again = UnderlayLines::decode(&again.encode(), again.layers().len()).unwrap();
         let [.., line, _, high] = (0_u32..)
             .zip(&again.objects().objects)
             .filter(|(_, object)| object.parent.is_none() && object.kind.name() == "DIMENSION")
@@ -1045,6 +1050,11 @@ fn a_dimension_given_a_text_and_a_font_is_written_so_and_a_grip_brings_back_its_
         text.contains("2\nKECUP_ISO3098\n"),
         "its text style: {text}"
     );
+    // Its override names that style, written beside it for the first time.
+    let (_, record) = text.split_once("0\nSTYLE\n5\n").unwrap();
+    assert!(record.contains("2\nKECUP_ISO3098\n"), "{text}");
+    let handle = record.lines().next().unwrap();
+    assert_eq!(overrides_of(&text)[0]["340"], handle);
     let again = read_dxf_underlay(&written, options()).unwrap().lines;
     let found = (again.objects().objects.iter())
         .position(|object| object.parent.is_none() && object.handle == 0x40)

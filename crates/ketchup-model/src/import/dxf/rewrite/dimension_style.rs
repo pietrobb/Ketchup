@@ -5,6 +5,8 @@
 //! style (R1223og-AN-12). Its factor (DIMLFAC) makes the measured length of the line the
 //! length of the model in a drawing placed with a scale (R1223og-AN-6).
 
+use std::collections::BTreeMap;
+
 use super::linetypes::TableRecords;
 use super::retext::{number_of, style_of};
 use super::{Drawing, Frame, number, take_handle};
@@ -32,12 +34,13 @@ enum Variable {
 
 impl Drawing<'_> {
     /// The extended data that has a dimension drawn in `style`, one of an angle or a length,
-    /// read as Kečup draws it, at the end of its entity `out` of the dimension style `named`.
+    /// read as Kečup draws it, at the end of its entity `out` of the dimension style `named`;
+    /// `new_styles` are the text styles written beside it, by name.
     pub(super) fn dimension_override(
         &self,
         out: &mut Vec<u8>,
         style: &DimensionStyle,
-        named: Option<&[u8]>,
+        (named, new_styles): (Option<&[u8]>, &BTreeMap<&'static str, u64>),
         angle: bool,
         frame: &Frame,
     ) {
@@ -97,7 +100,7 @@ impl Drawing<'_> {
             // DIMSD1 and DIMSD2: the dimension line whole.
             variables.extend([281, 282].map(|half| (half, Whole(0))));
             // DIMTXSTY: a text style of a fixed height would set its own in place of DIMTXT.
-            if let Some(handle) = self.text_style_of(style, named) {
+            if let Some(handle) = self.text_style_of(style, named, new_styles) {
                 variables.push((340, Handle(handle)));
             }
             // DIMBLK, DIMBLK1 and DIMBLK2: the arrow drawn here, not a block the drawing's
@@ -124,10 +127,18 @@ impl Drawing<'_> {
     /// `style`, is to be written in: that of the font given it, or where the text style
     /// `named` has fixes a height, STANDARD or the first of the drawing that fixes none;
     /// `None` where the one of `named` will do.
-    fn text_style_of(&self, style: &DimensionStyle, named: Option<&[u8]>) -> Option<Vec<u8>> {
+    fn text_style_of(
+        &self,
+        style: &DimensionStyle,
+        named: Option<&[u8]>,
+        new_styles: &BTreeMap<&'static str, u64>,
+    ) -> Option<Vec<u8>> {
         let mut text = UnderlayText::new(String::new(), [0.0; 2], style.text_height_mm);
         text.face = style.face();
         let given = style_of(&TextEdit::of(&text)).map(|(name, _)| name);
+        if let Some(handle) = given.and_then(|given| new_styles.get(given)) {
+            return Some(format!("{handle:X}").into_bytes());
+        }
         let tables = 0..self.body_start.unwrap_or(self.pairs.len());
         let value = |(start, end): (usize, usize), code: i32| {
             let at = (start..end).find(|&index| self.pairs[index].code == code)?;

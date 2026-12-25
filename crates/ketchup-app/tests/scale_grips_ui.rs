@@ -392,8 +392,11 @@ fn the_grip_stays_under_the_pointer_in_a_strong_perspective() {
             let what = format!("{side:?} {away}: {factors:?}");
             let bounds = stretched_about(origin, size, pivot, factors);
             let [low, high] = bounds.map(Vec3::from);
+            // In the view of the drag: the eye steps back once the larger part is there.
             let grip = screen(&shell, box_point(low, high - low, side));
             assert!(grip.distance(to) < 1.0, "{what}: {grip:?} not at {to:?}");
+            shell.set_primary_button(to, Modifiers::NONE, false);
+            shell.settle();
             assert!((factors[0] - away).abs() < 0.01, "{what}");
             // The eye steps back from the larger part once it is there.
             shell.set_primary_button(to, Modifiers::NONE, false);

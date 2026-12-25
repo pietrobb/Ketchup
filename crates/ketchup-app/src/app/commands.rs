@@ -221,8 +221,13 @@ impl KetchupApp {
             }
     }
 
+    /// Whether the command is kept for later, or used up by what still runs.
+    fn command_waits(&mut self, id: AppCommand) -> bool {
+        self.command_waits_for_edit(id) || self.defer_file_activity(id)
+    }
+
     pub(crate) fn dispatch_command(&mut self, id: AppCommand) {
-        if !self.command_enabled(id) || self.defer_file_activity(id) {
+        if !self.command_enabled(id) || self.command_waits(id) {
             return;
         }
         let spec = CommandRegistry::spec(id);
@@ -356,10 +361,7 @@ impl KetchupApp {
                 self.selection.clear();
                 self.status_key = "status-solid-tool-target";
             }
-            self.digest = self.catalog.format(
-                "digest-tool-active",
-                &BTreeMap::from([("tool", self.catalog.text(tool.label_key()))]),
-            );
+            self.say_active_tool();
             return;
         }
         let camera_before = matches!(
@@ -630,13 +632,18 @@ impl KetchupApp {
         if !self.ephemeral_edit_active() {
             return false;
         }
-        let helix = self.active_tool == ActiveTool::Helix;
         self.clear_ephemeral_edit_state();
         self.cancel_rectangle_sketch();
-        if helix {
-            self.active_tool = ActiveTool::Select;
-        }
         self.digest = self.catalog.text("digest-cancelled");
+        // Neither has anything to go on with.
+        if matches!(
+            self.active_tool,
+            ActiveTool::Helix | ActiveTool::UnderlayQuickDimension
+        ) {
+            self.active_tool = ActiveTool::Select;
+            self.status_key = "status-ready";
+        }
+        self.ask_for_the_first_click();
         true
     }
 

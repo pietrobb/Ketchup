@@ -170,9 +170,9 @@ fn a_value_typed_while_the_followed_areas_are_found_says_what_becomes_of_it() {
     waited(&mut harness);
     let app = harness.state_mut();
     assert_eq!(copies(app), [[0.0, -217.0]], "{}", app.digest);
-    let once = BTreeMap::from([("count", "1".to_owned())]);
-    let made = app.catalog.format("digest-copy-array-multiplied", &once);
-    assert_eq!(app.digest, made);
+    let typed = BTreeMap::from([("value", "+217 mm".to_owned())]);
+    let applied = app.catalog.format("digest-exact-move-applied", &typed);
+    assert_eq!(app.digest, applied);
 
     // Nothing is picked any more when the areas are found: nothing is made, and it is said.
     type_now(app, "0;-231;0");
