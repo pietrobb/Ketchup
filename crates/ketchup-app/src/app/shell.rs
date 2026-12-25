@@ -784,6 +784,9 @@ impl KetchupApp {
         if self.value_box_separates_one_length() {
             return Some(self.catalog.text("value-x-separates"));
         }
+        if let Some(offset) = self.offset_preview() {
+            return Some(offset);
+        }
         let value = self
             .value_box_takes_one_length()
             .then(|| {
@@ -891,6 +894,28 @@ impl KetchupApp {
                 }
                 self.preview_number(distance_mm)
             }
+        };
+        Some(
+            self.catalog
+                .format("value-length-preview", &BTreeMap::from([("value", value)])),
+        )
+    }
+
+    /// An offset or a length at an angle typed for the next point of a line or a grip,
+    /// written as how far it goes along each axis.
+    fn offset_preview(&self) -> Option<String> {
+        use crate::length_input::{TypedOffset, parse_offset};
+        if self.value_label_key() != "value-label-distance" {
+            return None;
+        }
+        let along = |values: &[f64]| {
+            let values = values.iter().map(|value| self.preview_number(value + 0.0));
+            values.collect::<Vec<_>>().join("; ")
+        };
+        let value = match parse_offset(&self.value_box.input, self.window.decimal)? {
+            TypedOffset::InPlane(values) => along(&values),
+            TypedOffset::InSpace(values) => along(&values),
+            TypedOffset::Distance(_) => return None,
         };
         Some(
             self.catalog

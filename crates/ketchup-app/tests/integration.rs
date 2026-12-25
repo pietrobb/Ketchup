@@ -65,6 +65,7 @@ mod solids_by_hand;
 mod timber_frame_house;
 mod transform_tool_contract_ui;
 mod turned_group_ui;
+mod typed_values_ui;
 mod undo_selection_ui;
 mod validation_context;
 mod validator_panel_ui;

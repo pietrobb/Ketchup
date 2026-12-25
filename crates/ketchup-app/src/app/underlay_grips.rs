@@ -14,7 +14,9 @@
 //! one Undo step; the point let go on snaps as a click does.
 
 use super::underlay_arc_grips::{along_circle, arc_grips, on_circle};
+use crate::app::new_outline::ShapeRefusal;
 use crate::app::underlay_edit::{FindRegions, UnderlayEditError};
+use crate::length_input::{TypedOffset, parse_offset};
 use crate::*;
 use ketchup_geometry::linalg::circumcenter;
 use ketchup_model::underlay::angular_dimension::{
@@ -111,6 +113,11 @@ pub(crate) enum UnderlayGrip {
 }
 
 impl UnderlayGrip {
+    /// It is a point of a circle, which only a distance can place.
+    const fn follows_circle(self) -> bool {
+        matches!(self, Self::Radius { .. } | Self::ArcEnd { .. })
+    }
+
     pub(crate) const fn at(self) -> [f64; 2] {
         match self {
             Self::End(at)
@@ -472,17 +479,30 @@ impl KetchupApp {
             .unwrap_or(drag.cursor)
     }
 
-    /// A distance typed while a grip is dragged: the grip goes that far from where it was,
-    /// the way the pointer has taken it; a point on a circle gives the circle that radius.
-    /// One Undo step, as a drag let go.
+    /// A value typed while a grip is dragged: a distance takes the grip that far from where
+    /// it was, the way the pointer has taken it, an offset by that much along the document's
+    /// axes; a point on a circle takes only a distance, the circle's new radius or how far
+    /// round it. One Undo step, as a drag let go.
     pub(crate) fn apply_typed_underlay_grip(&mut self) -> bool {
         let Some(drag) = self.gesture.drag.get::<UnderlayGripDrag>().copied() else {
             return false;
         };
-        let Some(distance_mm) = parse_distance_mm(&self.value_box.input, self.window.decimal)
-        else {
-            self.digest = self.catalog.text("digest-nothing-to-apply");
-            return false;
+        let round = drag.grip.follows_circle();
+        let typed = parse_offset(&self.value_box.input, self.window.decimal)
+            .filter(|typed| !round || matches!(typed, TypedOffset::Distance(_)));
+        let distance_mm = match typed {
+            Some(TypedOffset::Distance(distance_mm)) => distance_mm,
+            Some(TypedOffset::InPlane([x, y]) | TypedOffset::InSpace([x, y, 0.0])) => {
+                return self.offset_underlay_grip(drag, [x, y]);
+            }
+            Some(TypedOffset::InSpace(_)) | None => {
+                self.digest = self.catalog.text(if round {
+                    "digest-sketch-invalid-length"
+                } else {
+                    "digest-offset-invalid"
+                });
+                return false;
+            }
         };
         let target = self
             .camera
@@ -511,6 +531,21 @@ impl KetchupApp {
             point = found.to_document(end);
         }
         self.gesture.drag.remove::<UnderlayGripDrag>();
+        self.apply_underlay_grip(drag, &found, point);
+        true
+    }
+
+    /// Takes the grip of `drag` by `offset` along the document's axes from where it was.
+    fn offset_underlay_grip(&mut self, drag: UnderlayGripDrag, offset: [f64; 2]) -> bool {
+        let Some(found) = self.document.current().underlay(drag.underlay).cloned() else {
+            return false;
+        };
+        if offset[0].hypot(offset[1]) <= limits::MIN_LENGTH_MM {
+            return self.refuse_shape(ShapeRefusal::TooSmall);
+        }
+        let from = found.to_document(grip_origin(drag.grip));
+        self.gesture.drag.remove::<UnderlayGripDrag>();
+        let point = [from[0] + offset[0], from[1] + offset[1]];
         self.apply_underlay_grip(drag, &found, point);
         true
     }

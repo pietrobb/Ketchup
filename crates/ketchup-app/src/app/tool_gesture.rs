@@ -617,7 +617,7 @@ impl KetchupApp {
             return applied;
         }
         let Some(angle_degrees) =
-            super::commands::parse_angle_degrees(&self.value_box.input, self.window.decimal)
+            crate::length_input::parse_angle_degrees(&self.value_box.input, self.window.decimal)
                 .filter(|angle| angle.abs() <= 360.0)
         else {
             self.digest = self.catalog.text("digest-rotate-invalid-angle");

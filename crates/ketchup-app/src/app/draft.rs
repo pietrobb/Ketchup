@@ -4,8 +4,8 @@
 //! judged by the same analysis as `query kind=faces`; faces it cannot judge
 //! exactly keep their usual color.
 
-use super::commands::parse_angle_degrees;
 use super::hole::ClickedFace;
+use crate::length_input::parse_angle_degrees;
 use crate::*;
 use ketchup_application::draft_analysis::{DraftClass, DraftQuery};
 

@@ -174,7 +174,7 @@ impl KetchupApp {
             return false;
         };
         let Some(angle_degrees) =
-            super::commands::parse_angle_degrees(&self.value_box.input, self.window.decimal)
+            crate::length_input::parse_angle_degrees(&self.value_box.input, self.window.decimal)
                 .filter(|angle| *angle > 0.0 && *angle <= 360.0)
         else {
             self.digest = self.catalog.text("digest-revolve-invalid-angle");
@@ -210,7 +210,7 @@ impl KetchupApp {
         tool.source == preview.plan.source
             && tool.axis_start_mm == Some(preview.plan.axis_start_mm)
             && tool.axis_end_mm == Some(preview.plan.axis_end_mm)
-            && super::commands::parse_angle_degrees(&self.value_box.input, self.window.decimal)
+            && crate::length_input::parse_angle_degrees(&self.value_box.input, self.window.decimal)
                 .map(f64::to_bits)
                 == Some(preview.plan.angle_degrees_bits)
             && self

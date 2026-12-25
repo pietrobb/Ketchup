@@ -496,6 +496,45 @@ fn a_distance_typed_while_a_grip_is_dragged_moves_it_that_far() {
     );
 }
 
+/// R1223og-UL-G4: a grip taken up goes by a typed step along the axes, or a length and an
+/// angle, wherever the pointer is.
+#[test]
+fn a_grip_goes_by_a_typed_step_or_a_length_at_an_angle() {
+    let mut harness = shell_of(imported_alone_with(""));
+    click(&mut harness, Vec3::new(140.0, 20.0, 0.0));
+    settle(&mut harness);
+    let undo = harness.state().undo_step_count();
+    let steps = [
+        ("200;0", vec![[40.0, 20.0], [440.0, 20.0]]),
+        ("100<90", vec![[40.0, 20.0], [440.0, 120.0]]),
+    ];
+    for (index, (value, ends)) in steps.into_iter().enumerate() {
+        let from = grips(&harness).0[1];
+        click(&mut harness, Vec3::new(from[0], from[1], 0.0));
+        settle(&mut harness);
+        assert!(harness.state().underlay_grip_taken(), "{value}");
+        type_value(&mut harness, value);
+        let app = harness.state();
+        assert_eq!(app.undo_step_count(), undo + index + 1, "{}", app.digest);
+        assert_eq!(grips(&harness).0, ends, "{value}");
+    }
+    let from = grips(&harness).0[1];
+    click(&mut harness, Vec3::new(from[0], from[1], 0.0));
+    settle(&mut harness);
+    type_value(&mut harness, "1;2;3");
+    let app = harness.state();
+    assert_eq!(app.undo_step_count(), undo + 2);
+    assert_eq!(app.digest, app.catalog.text("digest-offset-invalid"));
+}
+
+fn type_value(harness: &mut Harness<'_, KetchupApp>, value: &str) {
+    let events = &mut harness.input_mut().events;
+    events.push(egui::Event::Text(value.to_owned()));
+    harness.step();
+    press(harness, egui::Key::Enter);
+    settle(harness);
+}
+
 /// The six grips of the picked dimension, by grip, rounded to 1e-6 mm.
 fn dimension_grips(harness: &Harness<'_, KetchupApp>) -> Vec<(DimensionGrip, [f64; 2])> {
     let Some((_, _, grips)) = harness.state().underlay_grips() else {
