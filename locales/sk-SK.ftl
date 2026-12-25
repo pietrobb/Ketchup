@@ -2026,6 +2026,7 @@ digest-solid-tool-target-selected = Cieľ vybraný — kliknite na nástrojové 
 digest-solid-split-target-selected = Cieľ vybraný — kliknite na deliace teleso prechádzajúce hranicou; zostane zachované
 digest-solid-tool-distinct = Cieľ a nástroj musia byť rozdielne telesá
 digest-solid-tool-invalid = Tieto telesá nevytvárajú podporovaný presný výsledok Solid Tool
+digest-solid-tool-removes-nothing = Telesá sa neprekrývajú, takže by sa nič nezmenilo. Posuňte nástrojové teleso do cieľového a skúste to znova
 digest-solid-tool-live = Náhľad { $operation } — { $tool } · Enter potvrdí 1 krok späť
 digest-solid-subtract-committed = Odčítanie potvrdené · nástroj spotrebovaný · 1 krok späť
 digest-solid-subtract-kept-committed = Odčítanie potvrdené · nástroj zachovaný · 1 krok späť

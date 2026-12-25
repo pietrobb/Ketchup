@@ -58,6 +58,7 @@ mod scene_snapping_ui;
 mod shape_refusal_ui;
 mod sketch_tool_contract_ui;
 mod snap_points_ui;
+mod solid_tool_cut_ui;
 mod solids_by_hand;
 mod timber_frame_house;
 mod transform_tool_contract_ui;

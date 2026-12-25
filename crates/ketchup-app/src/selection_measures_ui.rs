@@ -112,10 +112,7 @@ impl KetchupApp {
             }));
             let part_volume = exact
                 .and_then(|results| results.get_render(&snapshot, definition_id))
-                .map(|package| match package.as_ref() {
-                    ExactBodyPackage::Graph(graph) => graph.volume_mm3,
-                    ExactBodyPackage::Imported(imported) => imported.volume_mm3,
-                });
+                .map(|package| super::bounds::body_volume_mm3(package));
             volume = volume.zip(part_volume).map(|(sum, part)| sum + part);
             if let Err(scaled) = ScaledPlacement::check(
                 occurrence.instance_path.root_occurrence(),

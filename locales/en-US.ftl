@@ -2036,6 +2036,7 @@ digest-solid-tool-target-selected = Target selected — click the tool solid; ho
 digest-solid-split-target-selected = Target selected — click the boundary-crossing splitter; it will be preserved
 digest-solid-tool-distinct = Target and tool must be different solids
 digest-solid-tool-invalid = These solids do not form a supported exact Solid Tool result
+digest-solid-tool-removes-nothing = The two bodies do not overlap, so nothing changes. Move the tool body into the target and try again
 digest-solid-tool-live = { $operation } preview — { $tool } · Enter commits 1 undo step
 digest-solid-subtract-committed = Subtract committed · tool consumed · 1 undo step
 digest-solid-subtract-kept-committed = Subtract committed · tool kept · 1 undo step

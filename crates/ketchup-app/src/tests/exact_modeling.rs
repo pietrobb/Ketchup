@@ -1104,14 +1104,14 @@ fn contained_circle_subtract_intersect_split_and_containing_union_round_trip_ato
     assert!(subtract.redo());
     assert_eq!(subtract.canonical_digest(), subtract_digest);
 
-    for (center, radius) in [([10.0, 30.0], 10.0), ([120.0, 30.0], 5.0)] {
-        let mut rejected = app_with_circle_tool(center, radius);
-        rejected.active_tool = ActiveTool::SolidSubtract;
-        let digest = rejected.canonical_digest();
-        rejected.solid_tools.target = Some(target());
-        assert!(rejected.prepare_solid_tool_preview(tool(), false));
-        assert_eq!(rejected.canonical_digest(), digest);
-        assert!(rejected.has_occurrence_operation_preview());
+    for (center, radius, cuts) in [([10.0, 30.0], 10.0, true), ([120.0, 30.0], 5.0, false)] {
+        let mut app = app_with_circle_tool(center, radius);
+        app.active_tool = ActiveTool::SolidSubtract;
+        let digest = app.canonical_digest();
+        app.solid_tools.target = Some(target());
+        assert_eq!(app.prepare_solid_tool_preview(tool(), false), cuts);
+        assert_eq!(app.canonical_digest(), digest);
+        assert_eq!(app.has_occurrence_operation_preview(), cuts);
     }
 
     let mut union = app_with_circle_tool([50.0, 30.0], 70.0);

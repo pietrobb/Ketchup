@@ -4,6 +4,7 @@
 //! a status line that reported success (review R1223og-PP-1, R1223og-PP-2). The
 //! face Push/Pull evaluates its preview in the background; the other tools ask
 //! on Enter. Both commit the solids they were shown.
+use crate::bounds::body_volume_mm3;
 use crate::*;
 use ketchup_application::evaluation::{
     EvaluationReport, EvidenceStatus, ExactEvaluationError, ProducerKey, publish_exact_products,
@@ -204,6 +205,13 @@ impl ExactCandidate {
         self.ready = report.is_ok();
         self.failure = report.err();
         true
+    }
+
+    /// The volume of the solid evaluated for `definition_id`.
+    pub(crate) fn volume_mm3(&self, definition_id: DefinitionId) -> Option<f64> {
+        let snapshot = self.document.current();
+        let package = self.render.get_render(&snapshot, definition_id)?;
+        Some(body_volume_mm3(package))
     }
 
     /// The results of `app` that still hold for `snapshot`, with these added.

@@ -2059,6 +2059,7 @@ digest-solid-tool-target-selected = Țintă selectată — faceți clic pe solid
 digest-solid-split-target-selected = Țintă selectată — faceți clic pe divizorul care traversează limita; va fi păstrat
 digest-solid-tool-distinct = Ținta și unealta trebuie să fie solide diferite
 digest-solid-tool-invalid = Aceste solide nu formează un rezultat exact suportat de Unelte solide
+digest-solid-tool-removes-nothing = Cele două solide nu se suprapun, deci nu s-ar schimba nimic. Mutați solidul unealtă în solidul țintă și încercați din nou
 digest-solid-tool-live = Previzualizare { $operation } — { $tool } · Enter confirmă 1 pas de anulare
 digest-solid-subtract-committed = Scăderea a fost confirmată · unealtă consumată · 1 pas de anulare
 digest-solid-subtract-kept-committed = Scăderea a fost confirmată · unealtă păstrată · 1 pas de anulare

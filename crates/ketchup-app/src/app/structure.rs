@@ -996,8 +996,8 @@ impl KetchupApp {
             self.status_key = "error-preview-stale";
             return false;
         }
-        if let Some(arranged) = self.confirm_arrange_preview() {
-            return arranged;
+        if let Some(done) = (self.confirm_arrange_preview()).or_else(|| self.confirm_solid_tool()) {
+            return done;
         }
         let operation = self
             .tool_preview

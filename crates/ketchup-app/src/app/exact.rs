@@ -917,67 +917,17 @@ impl KetchupApp {
             preview_box.profile_feature_id = *source.result_feature_ids.last()?;
             preview_box.extrusion_feature_id = None;
         }
-        if source.operation == BooleanOperation::Union {
-            let minimum = Vec3::new(
-                source
-                    .target_box
-                    .origin_mm
-                    .x
-                    .min(source.tool_box.origin_mm.x),
-                source
-                    .target_box
-                    .origin_mm
-                    .y
-                    .min(source.tool_box.origin_mm.y),
-                source
-                    .target_box
-                    .origin_mm
-                    .z
-                    .min(source.tool_box.origin_mm.z),
-            );
-            let target_maximum = source.target_box.origin_mm + source.target_box.size_mm;
-            let tool_maximum = source.tool_box.origin_mm + source.tool_box.size_mm;
-            let maximum = Vec3::new(
-                target_maximum.x.max(tool_maximum.x),
-                target_maximum.y.max(tool_maximum.y),
-                target_maximum.z.max(tool_maximum.z),
-            );
-            preview_box.origin_mm = minimum;
-            preview_box.size_mm = maximum - minimum;
-        } else if matches!(
-            source.operation,
-            BooleanOperation::Intersect | BooleanOperation::Split
-        ) {
-            let minimum = Vec3::new(
-                source
-                    .target_box
-                    .origin_mm
-                    .x
-                    .max(source.tool_box.origin_mm.x),
-                source
-                    .target_box
-                    .origin_mm
-                    .y
-                    .max(source.tool_box.origin_mm.y),
-                source
-                    .target_box
-                    .origin_mm
-                    .z
-                    .max(source.tool_box.origin_mm.z),
-            );
-            let target_maximum = source.target_box.origin_mm + source.target_box.size_mm;
-            let tool_maximum = source.tool_box.origin_mm + source.tool_box.size_mm;
-            let maximum = Vec3::new(
-                target_maximum.x.min(tool_maximum.x),
-                target_maximum.y.min(tool_maximum.y),
-                target_maximum.z.min(tool_maximum.z),
-            );
-            if maximum.x <= minimum.x || maximum.y <= minimum.y || maximum.z <= minimum.z {
-                return None;
+        let common = common_box(&source.target_box, &source.tool_box);
+        match source.operation {
+            BooleanOperation::Union => {
+                let ends = [&source.target_box, &source.tool_box]
+                    .map(|item| [item.origin_mm, item.origin_mm + item.size_mm]);
+                let [minimum, maximum] = bounds_of(ends.into_iter().flatten())?;
+                (preview_box.origin_mm, preview_box.size_mm) = (minimum, maximum - minimum);
             }
-            if source.operation == BooleanOperation::Intersect {
-                preview_box.origin_mm = minimum;
-                preview_box.size_mm = maximum - minimum;
+            BooleanOperation::Intersect => (preview_box.origin_mm, preview_box.size_mm) = common?,
+            BooleanOperation::Cut | BooleanOperation::Split => {
+                common?;
             }
         }
         let tool_occurrence_id = source.tool_selection.instance_path.root_occurrence();
@@ -1026,6 +976,12 @@ impl KetchupApp {
             self.digest = self.catalog.text("digest-solid-tool-invalid");
             return false;
         };
+        if source.operation != BooleanOperation::Union
+            && common_box(&source.target_box, &source.tool_box).is_none()
+        {
+            self.digest = self.catalog.text("digest-solid-tool-removes-nothing");
+            return false;
+        }
         let Some(plan) = self.solid_tool_preview_plan(&source) else {
             self.digest = self.catalog.text("digest-solid-tool-invalid");
             return false;
@@ -1284,6 +1240,18 @@ impl KetchupApp {
             start + frame_x * width * x_direction + frame_y * depth * y_direction,
         )
     }
+}
+
+/// Origin and size of what two boxes share, which is nothing when they only touch.
+fn common_box(a: &RenderBox, b: &RenderBox) -> Option<(Vec3, Vec3)> {
+    let [a, b] = [a, b].map(|item| {
+        let end = item.origin_mm + item.size_mm;
+        [item.origin_mm, end].map(|point| [point.x, point.y, point.z])
+    });
+    let low: [f64; 3] = std::array::from_fn(|axis| a[0][axis].max(b[0][axis]));
+    let high: [f64; 3] = std::array::from_fn(|axis| a[1][axis].min(b[1][axis]));
+    let size = Vec3::from(high) - Vec3::from(low);
+    (size.x.min(size.y).min(size.z) > 0.0).then_some((low.into(), size))
 }
 
 /// The one refusal for a missing exact worker executable.

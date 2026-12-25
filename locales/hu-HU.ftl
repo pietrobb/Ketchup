@@ -2036,6 +2036,7 @@ digest-solid-tool-target-selected = Cél kijelölve — kattints az eszköztestr
 digest-solid-split-target-selected = Cél kijelölve — kattints a határt keresztező vágótestre; megmarad
 digest-solid-tool-distinct = A célnak és az eszköznek különböző testnek kell lennie
 digest-solid-tool-invalid = Ezek a testek nem adnak támogatott, pontos testműveleti eredményt
+digest-solid-tool-removes-nothing = A két test nem metszi egymást, ezért semmi sem változna. Told az eszköztestet a céltestbe, és próbáld újra
 digest-solid-tool-live = { $operation } előnézete — { $tool } · Enterrel rögzíted, 1 visszavonási lépés
 digest-solid-subtract-committed = Kivonás rögzítve · az eszköz felhasználva · 1 visszavonási lépés
 digest-solid-subtract-kept-committed = Kivonás rögzítve · az eszköz megmaradt · 1 visszavonási lépés

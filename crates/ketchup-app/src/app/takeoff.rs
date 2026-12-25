@@ -4,6 +4,7 @@
 //! so turning off the concept layer counts only the construction.
 
 use crate::app_state::{TakeoffCache, TakeoffError};
+use crate::bounds::body_volume_mm3;
 use crate::*;
 use ketchup_program::ProgramModel;
 use ketchup_program::bom::{bar_schedule_table, bom, hardware_table};
@@ -60,12 +61,8 @@ impl KetchupApp {
             .filter_map(|part| {
                 let name =
                     ketchup_application::rule_program_part_name(snapshot, &part.instance_path)?;
-                let volume = exact
-                    .get(&part.definition_id)
-                    .map(|package| match package.as_ref() {
-                        ExactBodyPackage::Graph(graph) => graph.volume_mm3,
-                        ExactBodyPackage::Imported(imported) => imported.volume_mm3,
-                    });
+                let volume =
+                    (exact.get(&part.definition_id)).map(|package| body_volume_mm3(package));
                 Some((name, volume))
             })
             .collect()

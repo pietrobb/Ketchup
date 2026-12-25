@@ -2036,6 +2036,7 @@ digest-solid-tool-target-selected = Ziel ausgewählt — klicken Sie auf den Wer
 digest-solid-split-target-selected = Ziel ausgewählt — klicken Sie auf den grenzüberschreitenden Trennkörper; er bleibt erhalten
 digest-solid-tool-distinct = Ziel und Werkzeug müssen verschiedene Körper sein
 digest-solid-tool-invalid = Diese Körper ergeben kein unterstütztes exaktes Ergebnis der Körperwerkzeuge
+digest-solid-tool-removes-nothing = Die beiden Körper überschneiden sich nicht, es würde sich nichts ändern. Verschieben Sie den Werkzeugkörper in den Zielkörper und versuchen Sie es noch einmal
 digest-solid-tool-live = Vorschau { $operation } — { $tool } · Enter übernimmt 1 Rückgängig-Schritt
 digest-solid-subtract-committed = Abziehen übernommen · Werkzeug verbraucht · 1 Rückgängig-Schritt
 digest-solid-subtract-kept-committed = Abziehen übernommen · Werkzeug behalten · 1 Rückgängig-Schritt
