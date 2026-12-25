@@ -33,7 +33,7 @@ pub(crate) trait ToolGesture: Sync {
 }
 
 /// Every tool with a gesture, in the order a typed value is offered to them.
-pub(crate) static GESTURES: [&dyn ToolGesture; 13] = [
+pub(crate) static GESTURES: [&dyn ToolGesture; 14] = [
     &UnderlayGripTool,
     &DrawTool,
     &ScaleTool,
@@ -47,6 +47,7 @@ pub(crate) static GESTURES: [&dyn ToolGesture; 13] = [
     &SweepTool,
     &LoftTool,
     &HelixTool,
+    &PointsTool,
 ];
 
 struct DrawTool;
@@ -62,6 +63,9 @@ struct FinishTool;
 struct SweepTool;
 struct LoftTool;
 struct HelixTool;
+/// The points clicked for something not in the document yet: a measurement, a dimension,
+/// a leader, a line to offset, mirror or fit by, a window to print.
+struct PointsTool;
 /// A grip of a picked object of a drawing, dragged by Select (Peťo 2026-12-08, bod 5).
 struct UnderlayGripTool;
 
@@ -82,13 +86,16 @@ impl ToolGesture for DrawTool {
         app.cancel_rectangle_sketch();
     }
 
-    /// A line chain's Undo takes back its last committed segment and ends the chain.
+    /// Each line of a chain is a step already, in the model as in a drawing: Undo takes
+    /// back the last one and ends the chain.
     fn holds_undo(&self, app: &KetchupApp) -> bool {
-        self.is_current(app) && app.gesture.sketch.chain_items.is_empty()
+        let drew_lines =
+            app.active_tool == ActiveTool::Line && app.gesture.sketch.chain_points.len() > 1;
+        self.is_current(app) && !drew_lines
     }
 
     fn takes_typed(&self, app: &KetchupApp) -> bool {
-        app.gesture.sketch.armed
+        app.draws_shape()
             && (app.gesture.sketch.start.is_some() || app.active_tool == ActiveTool::Polygon)
     }
 
@@ -404,6 +411,39 @@ impl ToolGesture for HelixTool {
     }
 }
 
+impl ToolGesture for PointsTool {
+    fn is_open(&self, app: &KetchupApp) -> bool {
+        let clicked = &app.gesture;
+        // A finished measurement is only a reading.
+        app.measure_anchor().is_some()
+            || !clicked.underlay_dimension.is_empty()
+            || !clicked.underlay_angle_lines.is_empty()
+            || !clicked.underlay_leader.is_empty()
+            || clicked.underlay_circle.is_some()
+            || clicked.underlay_offset.is_some()
+            || clicked.underlay_mirror_from.is_some()
+            || clicked.underlay_fit.from.is_some()
+            || clicked.print_window_from.is_some()
+    }
+
+    /// The lines picked to fit a drawing by may be gone after another edit.
+    fn is_current(&self, app: &KetchupApp) -> bool {
+        (app.gesture.underlay_fit).is_current(app.document_revision())
+    }
+
+    fn cancel(&self, app: &mut KetchupApp) {
+        app.clear_clicked_points();
+    }
+
+    fn takes_typed(&self, _app: &KetchupApp) -> bool {
+        false
+    }
+
+    fn apply_typed(&self, _app: &mut KetchupApp) -> bool {
+        false
+    }
+}
+
 impl ToolGesture for UnderlayGripTool {
     fn is_open(&self, app: &KetchupApp) -> bool {
         app.gesture.drag.get::<UnderlayGripDrag>().is_some()
@@ -435,6 +475,43 @@ impl ToolGesture for UnderlayGripTool {
 }
 
 impl KetchupApp {
+    /// Forgets every point clicked for something not in the document yet.
+    pub(crate) fn clear_clicked_points(&mut self) {
+        self.clear_measurement();
+        self.gesture.underlay_fit.clear_points();
+        self.gesture.underlay_offset = None;
+        self.gesture.underlay_mirror_from = None;
+        self.gesture.underlay_dimension.clear();
+        self.gesture.underlay_angle_lines.clear();
+        self.gesture.underlay_circle = None;
+        self.gesture.underlay_leader.clear();
+        self.gesture.print_window_from = None;
+    }
+
+    /// Confirms what the tool shows, as Enter does with nothing typed.
+    pub(crate) fn confirm_shown_preview(&mut self) -> bool {
+        if self.active_tool == ActiveTool::TrimUnderlayLine {
+            self.confirm_trim();
+            true
+        } else if self.active_tool == ActiveTool::Spline {
+            self.complete_spline()
+        } else if self.has_preview() || self.has_drawn_shape_preview() {
+            self.confirm_preview()
+        } else if self.has_occurrence_operation_preview() {
+            self.confirm_push_pull_preview()
+        } else if self.tool_preview.get::<SweepPreview>().is_some() {
+            self.confirm_sweep_preview()
+        } else if self.tool_preview.get::<LoftPreview>().is_some() {
+            self.confirm_loft_preview()
+        } else {
+            // The value these offer is what a typed one replaces (R1223og-PP-8).
+            let offered = self.tool_preview.get::<GeneralFinishPreview>().is_some()
+                || self.tool_preview.get::<PlanarOffsetPreview>().is_some()
+                || self.tool_preview.get::<RevolvePreview>().is_some();
+            offered && self.apply_value_input()
+        }
+    }
+
     /// A gesture is in progress in any tool, current or not.
     pub(crate) fn gesture_open(&self) -> bool {
         GESTURES.iter().any(|tool| tool.is_open(self))

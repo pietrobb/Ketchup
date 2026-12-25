@@ -133,7 +133,6 @@ impl KetchupApp {
         self.reset_transform_interaction();
         self.end_transform_correction();
         self.clipboard = Default::default();
-        self.gesture.sketch.armed = false;
         self.gesture.sketch.start = None;
         self.gesture.sketch.end = None;
         self.gesture.sketch.cursor = None;

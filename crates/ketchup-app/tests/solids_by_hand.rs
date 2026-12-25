@@ -1078,3 +1078,97 @@ fn a_refused_outline_offset_or_revolve_says_what_to_change() {
         assert!(hint_card_shows(&shell, &status), "{status}");
     }
 }
+
+/// R1223og-PP-4: beside a shape just drawn the pointer rests on the face under it, and
+/// Push/Pull still takes the shape.
+#[test]
+fn push_pull_takes_the_shape_just_drawn_with_the_pointer_beside_it() {
+    let mut shell = boxed();
+    shell.click_command(AppCommand::Polygon);
+    click(&mut shell, v(50.0, 30.0, 20.0));
+    point_at(&mut shell, v(56.0, 30.0, 20.0));
+    typed(&mut shell, "6");
+    let beside = at(&shell, v(56.0, 30.0, 20.0)) + eframe::egui::Vec2::new(10.0, 0.0);
+    shell.move_pointer(beside);
+    shell.settle();
+    shell.press_key(Key::P);
+    typed(&mut shell, "-5");
+    let what = shell.app().action_digest().to_owned();
+    let [(volume, bounds)] = solids(&shell).unwrap()[..] else {
+        panic!("{what}")
+    };
+    assert_span(bounds, 2, [0.0, 20.0], &what);
+    let hexagon = 1.5 * 3.0_f64.sqrt() * 36.0;
+    assert_close(volume, 120_000.0 - hexagon * 5.0, 1e-5, &what);
+}
+
+/// R1223og-PP-8: Enter confirms the value a solid tool offers, as it confirms every
+/// other preview.
+#[test]
+fn enter_confirms_the_value_a_solid_tool_offers() {
+    for (command, expected) in [
+        (AppCommand::Fillet, 120_000.0 - (1.0 - PI / 4.0) * 100.0),
+        (AppCommand::Chamfer, 120_000.0 - 0.5 * 100.0),
+        // Open at the top, 2 mm of wall.
+        (AppCommand::Shell, 120_000.0 - 96.0 * 56.0 * 18.0),
+    ] {
+        let mut shell = boxed();
+        let picked = if command == AppCommand::Shell {
+            v(50.0, 30.0, 20.0)
+        } else {
+            v(50.0, 0.0, 20.0)
+        };
+        click(&mut shell, picked);
+        shell.click_menu_command("menu-model", command);
+        let undo = shell.app().undo_step_count();
+        shell.press_key(Key::Enter);
+        idle(&mut shell);
+        let what = format!("{command:?}: {}", shell.app().action_digest());
+        assert_eq!(shell.app().undo_step_count(), undo + 1, "{what}");
+        let [(volume, _)] = solids(&shell).unwrap()[..] else {
+            panic!("{what}")
+        };
+        assert_close(volume, expected, 1e-5, &what);
+        shell.key(Key::Z, harness::ctrl());
+        idle(&mut shell);
+        let [(volume, _)] = solids(&shell).unwrap()[..] else {
+            panic!("{what}")
+        };
+        assert_close(volume, 120_000.0, 1e-9, &what);
+    }
+}
+
+#[test]
+fn enter_confirms_the_revolve_and_the_offset_shown() {
+    let mut shell = empty();
+    shell.press_key(Key::R);
+    shell.press_key(Key::ArrowLeft);
+    click(&mut shell, v(10.0, 0.0, 0.0));
+    point_at(&mut shell, v(20.0, 0.0, 20.0));
+    typed(&mut shell, "10;30");
+    let undo = shell.app().undo_step_count();
+    shell.click_menu_command("menu-model", AppCommand::Revolve);
+    click(&mut shell, v(0.0, 0.0, 0.0));
+    click(&mut shell, v(0.0, 0.0, 30.0));
+    shell.press_key(Key::Enter);
+    idle(&mut shell);
+    let what = format!("Revolve: {}", shell.app().action_digest());
+    assert_eq!(shell.app().undo_step_count(), undo + 1, "{what}");
+    let [(volume, _)] = solids(&shell).unwrap()[..] else {
+        panic!("{what}")
+    };
+    assert_close(volume, PI * 300.0 * 30.0, 2e-2, &what);
+
+    let mut shell = empty();
+    shell.press_key(Key::R);
+    click(&mut shell, v(0.0, 0.0, 0.0));
+    point_at(&mut shell, v(30.0, 20.0, 0.0));
+    typed(&mut shell, "40;30");
+    let undo = shell.app().undo_step_count();
+    shell.press_key(Key::F);
+    point_at(&mut shell, v(50.0, 15.0, 0.0));
+    shell.press_key(Key::Enter);
+    idle(&mut shell);
+    let what = format!("Offset: {}", shell.app().action_digest());
+    assert_eq!(shell.app().undo_step_count(), undo + 1, "{what}");
+}

@@ -88,7 +88,7 @@ pub(super) fn planar_points(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{FeatureKind, KetchupApp, ProfileSegment};
+    use crate::{AppCommand, FeatureKind, KetchupApp, ProfileSegment};
 
     fn selected_line_points(app: &KetchupApp) -> Vec<Vec3> {
         let selected = app.selected_reference().unwrap();
@@ -136,11 +136,13 @@ mod tests {
             Vec3::new(-8.0, 12.0, -24.0),
         ] {
             let mut app = KetchupApp::new();
+            app.dispatch_command(AppCommand::Line);
             let start = Vec3::new(13.0, -7.0, 11.0);
             let end = start + delta;
             let before = app.canonical_digest();
             let undo = app.undo_step_count();
-            assert!(app.complete_line_sketch(start, end));
+            app.place_sketch_point(start);
+            app.place_sketch_point(end);
             let after = app.canonical_digest();
             let points = selected_line_points(&app);
             assert_point(points[0], start);

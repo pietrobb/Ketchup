@@ -628,7 +628,7 @@ fn turning_the_camera_or_focusing_a_field_does_not_throw_away_a_window_edit() {
     // of: it is refused with that reason and nothing changes.
     let stamp = app.live_bridge_stamp();
     assert!(app.drill_hole_at_screen(click, rect), "{}", app.digest);
-    app.gesture.sketch.armed = true;
+    app.gesture.sketch.start = Some(crate::Vec3::ZERO);
     app.finish_window_edit();
     assert!(
         app.digest

@@ -106,7 +106,7 @@ pub(super) fn blockers(app: &KetchupApp, ui_busy: bool) -> Vec<Blocker> {
         (app.transform_gesture_active(), "tool", "transform", "A transform gesture or anchor is retained."),
         (app.camera.drag_active, "pointer", "camera_drag", "A camera drag is active."),
         (app.camera.wheel_active, "pointer", "camera_wheel", "A camera wheel interaction is active."),
-        (sketch.armed || sketch.start.is_some() || sketch.end.is_some() || sketch.cursor.is_some() || sketch.chain_origin.is_some() || !sketch.chain_points.is_empty() || !sketch.chain_items.is_empty(), "tool", "sketch", "An unfinished drawing gesture or line chain is retained."),
+        (sketch.start.is_some() || sketch.end.is_some() || sketch.cursor.is_some() || sketch.chain_origin.is_some() || !sketch.chain_points.is_empty() || !sketch.chain_items.is_empty(), "tool", "sketch", "An unfinished drawing gesture or line chain is retained."),
         (app.value_box.focus, "editor", "value_box", "The tool value input is focused."),
         (measure.start.is_some() || measure.cursor.is_some() || measure.end.is_some(), "tool", "measurement", "A measurement session is retained."),
         (app.modal.is_some(), "dialog", "modal", "A modal dialog is open."),

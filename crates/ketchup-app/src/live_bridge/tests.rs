@@ -2299,7 +2299,6 @@ fn raw_preview_sketch_parameter_editor_dialog_and_anchor_are_busy_and_retained()
                 assert!(!app.has_preview());
             }
             1 => {
-                app.gesture.sketch.armed = true;
                 app.gesture
                     .sketch
                     .chain_points
@@ -2384,7 +2383,6 @@ fn raw_preview_sketch_parameter_editor_dialog_and_anchor_are_busy_and_retained()
         match state {
             0 => assert!(app.tool_preview.is_some()),
             1 => {
-                assert!(app.gesture.sketch.armed);
                 assert_eq!(
                     app.gesture.sketch.chain_points,
                     vec![crate::Vec3::new(1.0, 2.0, 3.0)]

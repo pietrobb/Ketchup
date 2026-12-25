@@ -438,10 +438,10 @@ fn command_registry_exposes_only_complete_modeling_tools() {
 
     app.dispatch_command(AppCommand::Rectangle);
     assert_eq!(app.active_tool, ActiveTool::Rectangle);
-    assert!(app.gesture.sketch.armed);
+    assert!(app.draws_shape());
     app.dispatch_command(AppCommand::PushPull);
     assert_eq!(app.active_tool, ActiveTool::PushPull);
-    assert!(!app.gesture.sketch.armed);
+    assert!(!app.draws_shape());
 }
 
 #[test]

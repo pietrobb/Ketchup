@@ -347,7 +347,6 @@ impl KetchupApp {
         } else {
             let sketch = &mut self.gesture.sketch;
             sketch.chain_points.push(end);
-            sketch.armed = true;
             sketch.start = Some(end);
             sketch.cursor = Some(end);
             self.mark_sketch_source();
@@ -360,14 +359,6 @@ impl KetchupApp {
     /// The drawing tool ready for the first point of the next shape.
     fn rearm_sketch(&mut self) {
         self.cancel_rectangle_sketch();
-        self.gesture.sketch.armed = true;
-        self.status_key = match self.active_tool {
-            ActiveTool::Line => "status-line-start",
-            ActiveTool::Circle => "status-circle-center",
-            ActiveTool::Arc => "status-arc-start",
-            ActiveTool::Polygon => "status-polygon-center",
-            _ => "status-sketch-first-point",
-        };
         self.value_box.input.clear();
     }
 

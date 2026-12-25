@@ -63,7 +63,6 @@ impl KetchupApp {
             ),
         };
         if created {
-            self.gesture.sketch.armed = self.uses_drawing_plane();
             self.gesture.sketch.start = None;
             self.gesture.sketch.cursor = None;
             self.value_box.input.clear();

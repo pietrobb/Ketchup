@@ -413,7 +413,7 @@ impl KetchupApp {
     /// one point.
     fn plane_still_free(&self) -> bool {
         let sketch = &self.gesture.sketch;
-        sketch.armed
+        self.draws_shape()
             && sketch.start.is_some()
             && sketch.end.is_none()
             && sketch.chain_points.len() <= 1
@@ -505,7 +505,7 @@ impl KetchupApp {
         let Some(pointer) = pointer.filter(|pointer| rect.contains(*pointer)) else {
             return;
         };
-        if !self.gesture.sketch.armed || self.gesture.sketch.start.is_some() {
+        if !self.draws_shape() || self.gesture.sketch.start.is_some() {
             return;
         }
         let frame = self.plane_to_draw_in(pointer, rect).frame;

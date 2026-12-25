@@ -224,7 +224,6 @@ fn a_value_typed_for_a_shape_the_document_left_is_refused() {
     let mut app = KetchupApp::new();
     app.dispatch_command(AppCommand::Line);
     let snapshot = app.document.current();
-    app.gesture.sketch.armed = true;
     app.gesture.sketch.start = Some(Vec3::new(0.0, 0.0, 20.0));
     app.gesture.sketch.source = Some((snapshot.document_id(), snapshot.revision_id()));
     assert!(app.create_box());

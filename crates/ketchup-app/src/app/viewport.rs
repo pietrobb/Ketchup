@@ -1495,7 +1495,7 @@ impl KetchupApp {
                 start: pointer,
                 cursor: pointer,
             });
-        } else if self.gesture.sketch.armed {
+        } else if self.draws_shape() {
             if self.gesture.sketch.start.is_none() {
                 self.begin_shape_plane(pointer, response.rect);
             }
@@ -1952,7 +1952,7 @@ impl KetchupApp {
                 }
             } else if self.active_tool == ActiveTool::Pan {
                 self.camera.pan += pointer_delta;
-            } else if self.gesture.sketch.armed {
+            } else if self.draws_shape() {
                 if self.gesture.sketch.start.is_some()
                     && let Some(pointer) = response.interact_pointer_pos()
                 {
@@ -2051,7 +2051,7 @@ impl KetchupApp {
             let placed_first_point = std::mem::take(&mut self.gesture.sketch.dragging_first_point);
             if dragged
                 && placed_first_point
-                && self.gesture.sketch.armed
+                && self.draws_shape()
                 && let (Some(start), Some(cursor)) =
                     (self.gesture.sketch.start, self.gesture.sketch.cursor)
                 && length(cursor - start) > limits::MIN_LENGTH_MM
@@ -2102,7 +2102,7 @@ impl KetchupApp {
                 self.finish_push_pull_drag(drag);
             }
         }
-        if self.gesture.sketch.armed
+        if self.draws_shape()
             && self.gesture.sketch.start.is_some()
             && response.hovered()
             && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())

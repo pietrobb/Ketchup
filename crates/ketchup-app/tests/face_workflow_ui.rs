@@ -883,6 +883,9 @@ fn undo_and_redo_cancel_an_active_two_segment_line_chain() {
         "Undo must cancel the active chain, so the next click starts a new one without mutating"
     );
 
+    // The new line's first point is what goes first.
+    shell.click_menu_command("menu-edit", AppCommand::Redo);
+    assert_eq!(shell.app().canonical_digest(), after_undo.1);
     shell.click_menu_command("menu-edit", AppCommand::Redo);
     assert_eq!(shell.app().canonical_digest(), two_segment_digest);
     assert_eq!(shell.app().undo_step_count(), two_segment_undo_steps);

@@ -93,8 +93,6 @@ pub(crate) struct MirrorPlane {
 /// A line, rectangle, circle, arc, polygon or ellipse being drawn.
 #[derive(Default)]
 pub(crate) struct SketchGesture {
-    /// The drawing tool waits for points.
-    pub(crate) armed: bool,
     pub(crate) start: Option<Vec3>,
     /// The plane the shape begun at `start` is drawn in; the pinned one or the ground
     /// without it. Left over from the last shape while there is no `start`.

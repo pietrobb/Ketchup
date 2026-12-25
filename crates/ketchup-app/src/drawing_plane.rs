@@ -41,6 +41,11 @@ impl KetchupApp {
         )
     }
 
+    /// The tool chosen draws a shape from the points clicked, as long as it is chosen.
+    pub(crate) fn draws_shape(&self) -> bool {
+        self.uses_drawing_plane() || self.active_tool == ActiveTool::Line
+    }
+
     /// The plane the shape in progress is drawn in, or the pinned one, through `point`.
     pub(crate) fn drawing_frame(&self, point: Option<Vec3>) -> WorkplaneFrame {
         let sketch = &self.gesture.sketch;

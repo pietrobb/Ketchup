@@ -157,7 +157,7 @@ impl KetchupApp {
         rect: Rect,
     ) {
         let Some(pointer) = pointer else { return };
-        if !self.gesture.sketch.armed {
+        if !self.draws_shape() {
             return;
         }
         let plane_z = self
@@ -820,7 +820,6 @@ mod tests {
     fn locked_vertical_line_preview_is_blue_and_keeps_its_spatial_length() {
         let mut app = KetchupApp::new();
         app.active_tool = ActiveTool::Line;
-        app.gesture.sketch.armed = true;
         app.gesture.sketch.start = Some(Vec3::new(0.0, 0.0, 20.0));
         app.gesture.sketch.cursor = Some(Vec3::new(0.0, 0.0, 55.0));
         app.gesture.sketch.axis_lock = Some(Axis::Z);

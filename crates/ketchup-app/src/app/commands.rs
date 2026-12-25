@@ -298,16 +298,7 @@ impl KetchupApp {
                 let thickness = if tool == ActiveTool::Shell { "2" } else { "1" };
                 self.value_box.input = thickness.to_owned();
                 self.refresh_general_finish_preview();
-            } else if matches!(
-                tool,
-                ActiveTool::Line
-                    | ActiveTool::Rectangle
-                    | ActiveTool::Circle
-                    | ActiveTool::Arc
-                    | ActiveTool::Polygon
-                    | ActiveTool::Ellipse
-                    | ActiveTool::Spline
-            ) {
+            } else if self.draws_shape() {
                 if self.arm_sketch_tool(tool) {
                     return;
                 }
@@ -638,6 +629,7 @@ impl KetchupApp {
         if helix {
             self.active_tool = ActiveTool::Select;
         }
+        self.digest = self.catalog.text("digest-cancelled");
         true
     }
 

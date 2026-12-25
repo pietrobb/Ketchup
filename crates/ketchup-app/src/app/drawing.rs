@@ -2114,7 +2114,6 @@ impl KetchupApp {
     }
 
     pub(crate) fn cancel_rectangle_sketch(&mut self) {
-        self.gesture.sketch.armed = false;
         self.gesture.sketch.start = None;
         self.gesture.sketch.end = None;
         self.gesture.sketch.cursor = None;
@@ -2122,7 +2121,7 @@ impl KetchupApp {
         self.gesture.sketch.chain_points.clear();
         self.gesture.sketch.chain_items.clear();
         self.gesture.sketch.axis_lock = None;
-        self.status_key = "status-ready";
+        self.status_key = self.first_point_status();
     }
 
     /// Records the current document as the one the shape in progress is drawn on.
@@ -2190,7 +2189,6 @@ impl KetchupApp {
                 ));
             }
             self.gesture.sketch.chain_points.push(end);
-            self.gesture.sketch.armed = true;
             self.gesture.sketch.start = Some(end);
             self.mark_sketch_source();
             self.gesture.sketch.cursor = Some(end);
@@ -2339,7 +2337,6 @@ impl KetchupApp {
         }
         let segment_count = self.gesture.sketch.chain_points.len();
         self.clear_ephemeral_edit_state();
-        self.gesture.sketch.armed = false;
         self.gesture.sketch.start = None;
         self.gesture.sketch.cursor = None;
         self.gesture.sketch.chain_origin = None;
@@ -2408,7 +2405,6 @@ impl KetchupApp {
             "model-circle-profile",
         );
         if created {
-            self.gesture.sketch.armed = self.uses_drawing_plane();
             self.gesture.sketch.start = None;
             self.gesture.sketch.cursor = None;
             self.value_box.input = format_height(radius_mm);
@@ -2549,7 +2545,6 @@ impl KetchupApp {
             "model-spline-curve",
         );
         if created {
-            self.gesture.sketch.armed = self.uses_drawing_plane();
             self.gesture.sketch.start = None;
             self.gesture.sketch.cursor = None;
             self.gesture.sketch.chain_points.clear();
@@ -2614,7 +2609,6 @@ impl KetchupApp {
             "model-ellipse-profile",
         );
         if created {
-            self.gesture.sketch.armed = self.uses_drawing_plane();
             self.gesture.sketch.start = None;
             self.gesture.sketch.end = None;
             self.gesture.sketch.cursor = None;
@@ -2688,7 +2682,6 @@ impl KetchupApp {
         );
         if created {
             let bulge_mm = self.drawing_bulge(start, end, bulge_point).abs();
-            self.gesture.sketch.armed = self.uses_drawing_plane();
             self.gesture.sketch.start = None;
             self.gesture.sketch.end = None;
             self.gesture.sketch.cursor = None;
@@ -3020,18 +3013,8 @@ impl KetchupApp {
         } else if cycle_overlap {
             self.cycle_hover_overlap();
             self.hover.alt_choice = cycle_with_alt;
-        } else if confirm && self.active_tool == ActiveTool::TrimUnderlayLine {
-            self.confirm_trim();
-        } else if confirm && self.active_tool == ActiveTool::Spline {
-            self.complete_spline();
-        } else if confirm && (self.has_preview() || self.has_drawn_shape_preview()) {
-            self.confirm_preview();
-        } else if confirm && self.has_occurrence_operation_preview() {
-            self.confirm_push_pull_preview();
-        } else if confirm && self.tool_preview.get::<SweepPreview>().is_some() {
-            self.confirm_sweep_preview();
-        } else if confirm && self.tool_preview.get::<LoftPreview>().is_some() {
-            self.confirm_loft_preview();
+        } else if confirm {
+            self.confirm_shown_preview();
         }
         // A menu copy of the previous frame is written here as well.
         self.announce_clipboard(context);

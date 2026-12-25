@@ -1186,7 +1186,6 @@ impl KetchupApp {
             || self.has_occurrence_operation_preview()
             || self.solid_tools.target.is_some()
             || self.gesture_open()
-            || self.gesture.sketch.armed
         {
             self.clear_ephemeral_edit_state();
             self.cancel_rectangle_sketch();

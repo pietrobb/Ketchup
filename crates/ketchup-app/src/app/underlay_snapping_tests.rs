@@ -384,8 +384,9 @@ fn the_fit_underlay_tool_drops_its_picks_when_the_document_changes_under_it() {
     click(&mut app, Vec3::new(40.0, 0.0, 0.0));
     click(&mut app, Vec3::new(240.0, 0.0, 0.0));
     assert!(app.gesture.underlay_fit.from.is_some());
-    assert!(app.undo());
+    assert!(!app.undo(), "the picks go first");
     assert!(app.gesture.underlay_fit.from.is_none(), "kept after Undo");
+    assert!(app.undo(), "then the first fit");
 
     // An MCP fit while two underlay points are picked: the next click starts over.
     app.dispatch_command(AppCommand::FitUnderlay);
