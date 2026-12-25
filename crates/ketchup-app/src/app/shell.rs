@@ -1651,11 +1651,13 @@ impl KetchupApp {
                     )
                     .halign(egui::Align::LEFT),
                 );
+                // The buttons stay put when a chip gets longer or shorter: one that moved
+                // between the press and the release was not clicked.
+                self.ortho_button(ui);
+                self.lineweights_button(ui);
                 for text in chips.into_iter().rev() {
                     status_chip(ui, palette, &text);
                 }
-                self.ortho_button(ui);
-                self.lineweights_button(ui);
             });
         });
     }
