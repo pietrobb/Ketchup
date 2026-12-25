@@ -359,10 +359,7 @@ impl KetchupApp {
                 self.selection.clear();
                 self.status_key = "status-solid-tool-target";
             }
-            self.digest = self.catalog.format(
-                "digest-tool-active",
-                &BTreeMap::from([("tool", self.catalog.text(tool.label_key()))]),
-            );
+            self.say_active_tool();
             return;
         }
         let camera_before = matches!(

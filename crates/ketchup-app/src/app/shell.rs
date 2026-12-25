@@ -254,6 +254,7 @@ impl KetchupApp {
             value_box: app_state::ValueBox {
                 input: String::new(),
                 focus: false,
+                refusal: None,
             },
             clipboard: app_state::Clipboard::default(),
             modal: None,

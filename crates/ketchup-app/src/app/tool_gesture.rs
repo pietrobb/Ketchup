@@ -559,7 +559,26 @@ impl KetchupApp {
     pub(crate) fn apply_value_input(&mut self) -> bool {
         let applied = self.apply_value_box();
         self.confirming_typed_value();
+        if applied {
+            self.forget_refused_value();
+        } else {
+            self.value_box.refusal = Some(self.digest.clone());
+        }
         applied
+    }
+
+    /// Once a tool goes on, the status line no longer says why a value before was refused.
+    pub(crate) fn forget_refused_value(&mut self) {
+        if self.value_box.refusal.take().as_ref() == Some(&self.digest) {
+            self.say_active_tool();
+        }
+    }
+
+    pub(crate) fn say_active_tool(&mut self) {
+        self.digest = self.catalog.format(
+            "digest-tool-active",
+            &BTreeMap::from([("tool", self.catalog.text(self.active_tool.label_key()))]),
+        );
     }
 
     fn apply_value_box(&mut self) -> bool {

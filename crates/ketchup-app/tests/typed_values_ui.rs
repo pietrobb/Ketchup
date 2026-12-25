@@ -326,6 +326,26 @@ fn a_value_no_tool_can_take_is_told_on_enter() {
     assert_eq!(said(&mut shell, "90"), axis);
 }
 
+/// Why a value was refused stayed in the status line after the tool had gone on.
+#[test]
+fn a_refusal_goes_once_the_tool_goes_on() {
+    let mut shell = crate::solids_by_hand::empty();
+    shell.click_command(AppCommand::Spline);
+    let active = shell.app().action_digest().to_owned();
+    let refused = shell.catalog().text("digest-offset-invalid");
+    click(&mut shell, Vec3::new(0.0, 0.0, 0.0));
+    for clicked in [false, true] {
+        enter(&mut shell, "0");
+        assert_eq!(shell.app().action_digest(), refused);
+        if clicked {
+            click(&mut shell, Vec3::new(60.0, 0.0, 0.0));
+        } else {
+            enter(&mut shell, "30;40");
+        }
+        assert_eq!(shell.app().action_digest(), active, "clicked {clicked}");
+    }
+}
+
 /// A part of a program moved this way stays built by its program.
 #[test]
 fn a_typed_position_keeps_the_program() {

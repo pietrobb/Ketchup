@@ -1979,6 +1979,7 @@ impl KetchupApp {
         } else {
             "status-spline-next"
         };
+        self.forget_refused_value();
         true
     }
 

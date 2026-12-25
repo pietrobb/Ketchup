@@ -141,6 +141,8 @@ impl TransformToolState {
 pub(crate) struct ValueBox {
     pub(crate) input: String,
     pub(crate) focus: bool,
+    /// What the status line said of the last value refused.
+    pub(crate) refusal: Option<String>,
 }
 
 /// The parameter editor and the provenance of the last recompute.
