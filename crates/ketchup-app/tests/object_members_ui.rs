@@ -347,3 +347,29 @@ fn a_click_tells_what_it_added_took_away_and_left_selected() {
     scene.click(&root(14), Modifiers::NONE);
     assert!(said(&scene).starts_with("Selected occurrence of “Board”"));
 }
+
+/// A member that a layer brings into sight is selected with its group, as the click after it
+/// would have it.
+#[test]
+fn a_member_a_layer_shows_joins_its_selected_group() {
+    let mut scene = hardware_hidden(11, Vec::new());
+    scene.click(&root(10), Modifiers::NONE);
+    assert_eq!(scene.selected(), paths([10, 12]));
+    assert!(scene.app_mut().set_tag_visibility(HARDWARE, true));
+    assert_eq!(scene.selected(), paths([10, 11, 12]));
+    assert_eq!(scene.groups(), [OUTER]);
+}
+
+/// Make Unique would not help, so the reason does not send the user there.
+#[test]
+fn scale_of_a_component_with_copies_says_to_ungroup_it() {
+    let mut scene = Scene::new(true);
+    scene.click(&side(20), Modifiers::NONE);
+    scene.click_menu_command("menu-tools", AppCommand::Scale);
+    scene.type_text("2");
+    scene.press_key(Key::Enter);
+    assert_eq!(
+        scene.app().action_digest(),
+        scene.catalog().text("digest-scale-refused-component")
+    );
+}

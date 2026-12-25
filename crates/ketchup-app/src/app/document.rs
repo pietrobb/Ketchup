@@ -1599,10 +1599,14 @@ impl KetchupApp {
             .map(|_| ())
     }
 
-    /// Applies `batch` as one undo step. The document's refusal is in the status line.
+    /// Applies `batch` as one undo step and takes the selection as the document has it then.
+    /// The document's refusal is in the status line.
     pub(crate) fn commit_batch(&mut self, batch: &CommandBatch) -> bool {
         match self.apply_batch_with_work_recovery(batch) {
-            Ok(()) => true,
+            Ok(()) => {
+                self.reconcile_selection();
+                true
+            }
             // The window already says that the recovery copy could not be written.
             Err(WorkRecoveryMutationError::Recovery(_)) => false,
             Err(refused) => {

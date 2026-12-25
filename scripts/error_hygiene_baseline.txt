@@ -34,7 +34,7 @@ crates/ketchup-app/src/app/startup_arguments.rs dropped_arm 1
 crates/ketchup-app/src/app/structure.rs dropped_error 1
 crates/ketchup-app/src/app/tags.rs or_default 2
 crates/ketchup-app/src/app/tool_gesture.rs dropped_error 1
-crates/ketchup-app/src/app/transform.rs dropped_error 14
+crates/ketchup-app/src/app/transform.rs dropped_error 13
 crates/ketchup-app/src/app/transform.rs let_else_error 7
 crates/ketchup-app/src/app/transform.rs or_default 4
 crates/ketchup-app/src/app/transform.rs str_result 1

@@ -1183,7 +1183,7 @@ impl KetchupApp {
         let (target, batch) = plan.into_commit();
         match self.program_transform(&target, world_edit, false) {
             Some(result) => self.refused(result)?,
-            None => self.apply_batch_with_work_recovery(&batch).ok()?,
+            None => self.commit_batch(&batch).then_some(())?,
         }
         Some(target)
     }
@@ -2710,7 +2710,7 @@ fn world_scale_transform(centre_mm: Vec3, factors: [f64; 3]) -> Result<Transform
 /// `centre_mm` by the world `factors`, one per axis. Each part stretches
 /// its own definition along that definition's axes, so its placement still
 /// only moves and turns it. Refuses, naming why by catalog key, a part whose
-/// definition other copies share, an assembly, a part without an exact solid,
+/// definition other copies share, a component, a part without an exact solid,
 /// a tapped thread, a stretch the part's axes cannot carry (a shear), and a
 /// placement that already scales.
 pub(crate) fn scale_feature_batch(
@@ -2751,11 +2751,11 @@ pub(crate) fn scale_feature_batch(
         let definition = snapshot
             .definition(part.definition_id)
             .ok_or("digest-scale-start-missed")?;
+        if !definition.local_occurrence_ids().is_empty() {
+            return Err("digest-scale-refused-component");
+        }
         if part.shared_occurrence_count > 1 {
             return Err("digest-scale-refused-shared");
-        }
-        if !definition.local_occurrence_ids().is_empty() {
-            return Err("digest-scale-refused-assembly");
         }
         // A modelled bolt's thread is cut before the Scale, which would stretch it too.
         let threaded = |id: FeatureId| {
