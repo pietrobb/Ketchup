@@ -1,7 +1,7 @@
 # Review 2026-12-23 (og): stav opráv
 
 Review (`docs/archive/reviews/review-2026-12-23-og.md`) bol robený na `7cdbf6d6` (0.6.7).
-Opravené sú kroky 1 až 7 z jeho §8. Opravy sú na vetve spolu s review a na `main` ešte nie sú.
+Opravené sú kroky 1 až 8 z jeho §8. Opravy sú na vetve spolu s review a na `main` ešte nie sú.
 Každá má test; čo sa bez opravy pred ňou nevidelo zlyhať, je v riadku napísané.
 
 Stavy: **opravené**, **čiastočne** (v riadku je, čo ostáva), **otvorené** (nezačaté).
@@ -86,11 +86,25 @@ Pri tom sa opravilo aj toto:
 | R1223og-UL-4 | opravené | Časti orezanej hrany sú ďalej hranami. Po Undo sa hranou nestane iná čiara, ktorá dostala to isté číslo. |
 | R1223og-UL-5 | opravené | Časti ručne kreslenej čiary majú farbu a hrúbku podľa vrstvy; vlastný štýl si nechajú. |
 
+## Krok 8
+
+Vlastník rozhodol, že klik vyberie všade celú skupinu, najvonkajšiu; dvojklik do nej vojde a Esc z nej vyjde.
+
+| ID | Stav | Oprava |
+|---|---|---|
+| R1223og-SE-1 | opravené | Komponent sa kreslí ako ostatné diely, klik ho vyberie celý, dvojklik ho otvorí. V otvorenom komponente sa diely posúvajú, otáčajú, farbia a mažú, naraz vo všetkých kópiách, a okno povie v koľkých. Ungroup (Ctrl+Shift+G) z neho spraví skupinu. |
+| R1223og-SE-9, MV-7 | opravené | Ctrl+Move, Ctrl+Rotate, Duplicate, schránka, Mirror a polia kopírujú celé skupiny a komponenty: vznikne nová skupina so všetkým, čo v pôvodnej bolo, aj so skrytými dielmi. Všetky kópie robí jeden plánovač (`copies.rs`), aj pre AI klienta. |
+| R1223og-MV-12 | opravené | Klik, Shift, výberové okno, Move, Rotate a Scale berú skupinu ako jeden objekt, aj keď sú hotové presné plochy. Skupiny sa vnárajú. Riadok v Outlineri ďalej vyberie jeden diel zatvorenej skupiny. |
+| Návrhy 5 a 6 | hotové | Kopírovanie celých skupín; klik na skupinu, dvojklik dnu, vnáranie. |
+| SE-G9, SE-G10 | hotové | Úprava zdieľaného tvaru povie, koľko kópií sa zmenilo. Skupina, komponent aj diel sa premenujú klávesom F2. |
+
+Vedome ostáva: v programe ručná kópia iná než Mirror odpojí program (s oznámením), rovnako zmazanie skupiny, ktorú program nevie vynechať samu. Skupinu so skrytými dielmi Delete odmietne, kým sa neukážu. Kópie nedostanú spoje originálu a okno to povie.
+
 ## Nové, nájdené pri opravách
 
 | ID | Stav | Nález |
 |---|---|---|
-| R1223og-MV-15 (P2) | otvorené | Edit > Paste vie vložiť iný diel: skopírovať najnovší kváder, zmazať ho a nakresliť iný, ktorý dostane to isté vnútorné číslo. Paste potom vloží ten nový. Chyba je staršia než tieto opravy. |
+| R1223og-MV-15 (P2) | opravené | Edit > Paste vloží to, čo sa skopírovalo, aj keď sa originál medzitým zmazal a jeho vnútorné číslo dostal iný diel. |
 | R1223og-PP-17 (P3) | otvorené | Kým presný výpočet pri potvrdení beží, okno stojí, najviac 60 s. Face Push/Pull to tak mal už predtým, teraz to platí aj pre ostatné nástroje. Na veľkom dome sa to nemeralo. |
 | R1223og-SE-16 (P3) | otvorené | Vlastné slová kernelu v odmietnutí sú po anglicky v každom jazyku; veta, čo zmeniť, je preložená. |
 | R1223og-TST-1 (P3) | otvorené | `exact_assemblies::internal_motion_override_…` a `live_component_exact_reports_…` padajú, keď na štyroch jadrách bežia súbežne s ostatnými: odpoveď príde ako `exact_check_running` a test na výsledok nečaká. Rovnako padajú na `4eb9aaf9` pred opravami; po jednom prejdú. |
@@ -99,4 +113,4 @@ Pri tom sa opravilo aj toto:
 | R1223og-PP-19 (P3) | otvorené | Tvar nakreslený cez dva diely sa zareže len do jedného z nich, do toho, na ktorom ho leží viac. |
 | R1223og-AN-13 (P3) | otvorené | Nová kóta nakreslená v Kečupe je v milimetroch aj vo výkrese kótovanom v metroch: vedľa „0,20“ napíše „200“. V jednotke výkresu je len kóta, ktorá pokračuje v inej. Bolo to tak aj predtým. |
 
-Ostatné nálezy z review (kroky 8 až 10) sú **otvorené**.
+Ostatné nálezy z review (kroky 9 až 10) sú **otvorené**.
