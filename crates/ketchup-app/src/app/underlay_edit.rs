@@ -472,23 +472,30 @@ impl KetchupApp {
         let Some((underlay, ids)) = self.picked_underlay_objects() else {
             return false;
         };
-        self.delete_underlay_objects_in_window(underlay, ids)
+        self.delete_underlay_objects_in_window(underlay, ids, "digest-underlay-objects-removed")
     }
 
-    fn delete_underlay_objects_in_window(&mut self, underlay: UnderlayId, ids: Vec<u32>) -> bool {
+    /// Takes the objects `ids` out of the drawing of `underlay` once the areas that follow
+    /// it are found; the text `done` says how many.
+    pub(super) fn delete_underlay_objects_in_window(
+        &mut self,
+        underlay: UnderlayId,
+        ids: Vec<u32>,
+        done: &'static str,
+    ) -> bool {
         match self.remove_underlay_objects(underlay, &ids, FindRegions::OffUiThread) {
             Err(UnderlayEditError::FindingRegions(batch)) => {
                 self.await_followed_regions(batch, move |app| {
-                    app.delete_underlay_objects_in_window(underlay, ids);
+                    app.delete_underlay_objects_in_window(underlay, ids, done);
                 });
                 true
             }
             Ok(changes) => {
                 self.select_underlay(underlay);
-                self.digest = self.catalog.format(
-                    "digest-underlay-objects-removed",
-                    &BTreeMap::from([("count", ids.len().to_string())]),
-                ) + &self.followed_note(&changes);
+                self.digest = self
+                    .catalog
+                    .format(done, &BTreeMap::from([("count", ids.len().to_string())]))
+                    + &self.followed_note(&changes);
                 true
             }
             Err(error) => {

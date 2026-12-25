@@ -36,11 +36,14 @@ impl KetchupApp {
                 AppCommand::Copy => {
                     self.picked_underlay_objects().is_some() || self.selected_copy_source().is_ok()
                 }
-                AppCommand::Cut => self.cut_source().is_ok(),
+                AppCommand::Cut => {
+                    self.picked_underlay_objects().is_some() || self.cut_source().is_ok()
+                }
                 AppCommand::Paste => {
                     self.clipboard.drawing.is_some()
                         || (self.clipboard.local.is_some() && self.component_is_closed())
                 }
+                AppCommand::Duplicate if self.picked_underlay_objects().is_some() => true,
                 AppCommand::Duplicate
                 | AppCommand::LinearPattern
                 | AppCommand::RectangularPattern
@@ -105,7 +108,10 @@ impl KetchupApp {
                 }
                 AppCommand::PrintWindowToPdf => snapshot.underlays().next().is_some(),
                 AppCommand::Deselect => self.deselect_source_plan().is_some(),
-                AppCommand::SelectAll => self.select_all_source_plan().is_some(),
+                AppCommand::SelectAll => {
+                    self.underlay_to_select_all().is_some()
+                        || self.select_all_source_plan().is_some()
+                }
                 AppCommand::InvertSelection => self.invert_selection_source_plan().is_some(),
                 AppCommand::PlanarOffset => self.selected_planar_offset_profile().is_some(),
                 AppCommand::Sweep => self.sweep_preview_candidate().is_some(),
@@ -420,13 +426,19 @@ impl KetchupApp {
                 self.clipboard.announce = true;
             }
             AppCommand::Cut => {
-                self.clipboard.announce |= self.cut_selection_to_clipboard();
+                self.clipboard.announce |= match self.picked_underlay_objects() {
+                    Some((id, objects)) => self.cut_drawing_objects(id, objects),
+                    None => self.cut_selection_to_clipboard(),
+                };
             }
             AppCommand::Paste => {
                 self.paste_clipboard();
             }
             AppCommand::Duplicate => {
-                self.duplicate_selection();
+                match self.picked_underlay_objects() {
+                    Some((id, objects)) => self.duplicate_drawing_objects(id, objects),
+                    None => self.duplicate_selection(),
+                };
             }
             AppCommand::Delete => {
                 self.delete_selected();
@@ -434,9 +446,12 @@ impl KetchupApp {
             AppCommand::Deselect => {
                 self.clear_selection();
             }
-            AppCommand::SelectAll => {
-                self.select_all();
-            }
+            AppCommand::SelectAll => match self.underlay_to_select_all() {
+                Some(id) => self.select_all_underlay_objects(id),
+                None => {
+                    self.select_all();
+                }
+            },
             AppCommand::InvertSelection => {
                 self.invert_selection();
             }

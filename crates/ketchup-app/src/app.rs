@@ -292,6 +292,10 @@ mod underlay_radial_dimension_tool;
 #[cfg(test)]
 #[path = "app/underlay_radial_dimension_tool_tests.rs"]
 mod underlay_radial_dimension_tool_tests;
+mod underlay_selection_commands;
+#[cfg(test)]
+#[path = "app/underlay_selection_commands_tests.rs"]
+mod underlay_selection_commands_tests;
 pub(crate) mod underlay_snapping;
 #[cfg(test)]
 #[path = "app/underlay_snapping_tests.rs"]

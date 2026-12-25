@@ -2209,6 +2209,14 @@ digest-style-library-not-kept = The linetype is in the style library of this win
 digest-underlay-group-opened = Editing a group of { $count } objects: a click picks one of them, the rest of the drawing is faded; Esc or a double-click outside it closes it
 digest-underlay-group-closed = The group is closed: a click picks all of it again
 digest-underlay-objects-removed = { $count } objects taken out of the drawing
+digest-underlay-objects-cut = Cut { $count ->
+        [one] { $count } object
+       *[other] { $count } objects
+    } of the drawing to the clipboard · 1 undo step
+digest-underlay-objects-duplicated = Duplicated { $count ->
+        [one] { $count } object
+       *[other] { $count } objects
+    } of the drawing · 1 undo step
 digest-underlay-area-followed = { $name } follows the drawing and changed: { $now } (was { $was })
 digest-areas-unlinked = The pulled areas keep their outlines and no longer follow the drawing
 menu-unlink-pulled-areas = Unlink pulled areas from the drawing
