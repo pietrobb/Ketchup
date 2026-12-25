@@ -461,43 +461,6 @@ impl KetchupApp {
         self.hidden_ghost_corners(&snapshot, &projection).len()
     }
 
-    pub(crate) fn camera_view_state(&self) -> CameraViewState {
-        CameraViewState {
-            projection_mode: self.camera.projection_mode,
-            yaw: self.camera.yaw,
-            pitch: self.camera.pitch,
-            target_z: self.camera.target_z,
-            zoom: self.camera.zoom,
-            pan: self.camera.pan,
-            view: self.view,
-        }
-    }
-
-    pub(crate) fn remember_camera_change(&mut self, before: CameraViewState) -> bool {
-        if self.camera_view_state() == before {
-            return false;
-        }
-        self.camera.previous_view = Some(before);
-        true
-    }
-
-    pub fn previous_view(&mut self) {
-        let Some(previous) = self.camera.previous_view.take() else {
-            return;
-        };
-        let current = self.camera_view_state();
-        self.camera.projection_mode = previous.projection_mode;
-        self.camera.yaw = previous.yaw;
-        self.camera.pitch = previous.pitch;
-        self.camera.target_z = previous.target_z;
-        self.camera.zoom = previous.zoom;
-        self.camera.pan = previous.pan;
-        self.view = previous.view;
-        self.refresh_camera_distance();
-        self.camera.previous_view = Some(current);
-        self.digest = self.catalog.text("digest-previous-view");
-    }
-
     /// Flip a viewport presentation switch; the document and what can be
     /// picked stay as they are.
     pub fn toggle_view(&mut self, flag: ViewFlag) {
@@ -1427,6 +1390,24 @@ impl KetchupApp {
             (palette.viewport_inner, palette.viewport_outer)
         };
         theme::paint_vignette(&painter, response.rect, viewport_inner, viewport_outer);
+        let camera_dragging = self.viewport_pointer_in_order(ui, &response, preserve_hover);
+        let scene = self.project_viewport_scene(response.rect, camera_dragging);
+        self.repaint_for_pending_overlays(ui.ctx());
+        self.repaint_while_mesh_indexing(ui.ctx());
+        self.paint_viewport_scene(ui, &response, &painter, scene);
+        self.paint_clipboard(&response, &painter);
+        self.end_snap_frame(ui.ctx());
+    }
+
+    /// What the pointer does over the viewport this frame: hover, clicks, the drags of the
+    /// tools and of the camera. A primary click that is `held` changes nothing.
+    pub(crate) fn viewport_pointer(
+        &mut self,
+        ui: &mut egui::Ui,
+        response: &egui::Response,
+        preserve_hover: bool,
+        held: bool,
+    ) -> bool {
         let camera_dragging = response.dragged_by(egui::PointerButton::Secondary)
             || response.dragged_by(egui::PointerButton::Middle)
             || (response.dragged_by(egui::PointerButton::Primary)
@@ -1454,23 +1435,22 @@ impl KetchupApp {
         }
 
         let placing = self.clipboard.pending.is_some();
-        // A click changes nothing while the confirmed edit is calculated.
-        let held = placing || self.confirmation_running();
+        let held = placing || held;
         if !held
             && response.hovered()
             && let Some(pointer) = primary_press
         {
-            self.viewport_primary_press(ui, &response, pointer);
+            self.viewport_primary_press(ui, response, pointer);
         }
         if !held {
-            self.viewport_tool_drags(ui, &response);
+            self.viewport_tool_drags(ui, response);
         }
         let camera_before = self.camera_view_state();
-        self.viewport_camera_drag(ui, &response, camera_dragging);
+        self.viewport_camera_drag(ui, response, camera_dragging);
         if placing && response.clicked() {
-            self.place_clipboard(&response);
+            self.place_clipboard(response);
         } else {
-            self.viewport_release_and_hover(ui, &response, primary_release && !held);
+            self.viewport_release_and_hover(ui, response, primary_release && !held);
         }
         if self.camera_view_state() != camera_before {
             // The hover above was picked with the old camera; without another
@@ -1478,12 +1458,7 @@ impl KetchupApp {
             // longer under the pointer.
             ui.ctx().request_repaint();
         }
-        let scene = self.project_viewport_scene(response.rect, camera_dragging);
-        self.repaint_for_pending_overlays(ui.ctx());
-        self.repaint_while_mesh_indexing(ui.ctx());
-        self.paint_viewport_scene(ui, &response, &painter, scene);
-        self.paint_clipboard(&response, &painter);
-        self.end_snap_frame(ui.ctx());
+        camera_dragging
     }
 
     /// A primary press in the viewport: starts a zoom window, places a sketch

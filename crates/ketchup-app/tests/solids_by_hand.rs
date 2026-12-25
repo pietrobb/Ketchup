@@ -665,6 +665,24 @@ pub(crate) fn hanging_worker(directory: &std::path::Path) -> std::path::PathBuf 
     path
 }
 
+/// A worker that starts once the file `go` is in `directory`.
+#[cfg(unix)]
+pub(crate) fn gated_worker(directory: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let path = directory.join("gated-worker");
+    std::fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\nwhile [ ! -e '{}' ]; do sleep 0.02; done\nexec '{}'\n",
+            directory.join("go").display(),
+            worker().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
 /// PP-1: a solid the worker did not finish in time was committed as done, and
 /// the part disappeared.
 #[cfg(unix)]

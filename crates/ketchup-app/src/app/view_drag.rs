@@ -4,6 +4,47 @@ use crate::*;
 use ketchup_model::tolerance::STRAIGHT_VIEW_ANGLE_RAD;
 
 impl KetchupApp {
+    pub(crate) fn camera_view_state(&self) -> CameraViewState {
+        CameraViewState {
+            projection_mode: self.camera.projection_mode,
+            yaw: self.camera.yaw,
+            pitch: self.camera.pitch,
+            target_z: self.camera.target_z,
+            zoom: self.camera.zoom,
+            pan: self.camera.pan,
+            view: self.view,
+        }
+    }
+
+    pub(crate) fn set_camera_view_state(&mut self, state: CameraViewState) {
+        self.camera.projection_mode = state.projection_mode;
+        self.camera.yaw = state.yaw;
+        self.camera.pitch = state.pitch;
+        self.camera.target_z = state.target_z;
+        self.camera.zoom = state.zoom;
+        self.camera.pan = state.pan;
+        self.view = state.view;
+        self.refresh_camera_distance();
+    }
+
+    pub(crate) fn remember_camera_change(&mut self, before: CameraViewState) -> bool {
+        if self.camera_view_state() == before {
+            return false;
+        }
+        self.camera.previous_view = Some(before);
+        true
+    }
+
+    pub fn previous_view(&mut self) {
+        let Some(previous) = self.camera.previous_view.take() else {
+            return;
+        };
+        let current = self.camera_view_state();
+        self.set_camera_view_state(previous);
+        self.camera.previous_view = Some(current);
+        self.digest = self.catalog.text("digest-previous-view");
+    }
+
     /// Whether the view is a parallel plan, elevation or side view: it looks
     /// straight down or up, or level along an axis.
     #[must_use]

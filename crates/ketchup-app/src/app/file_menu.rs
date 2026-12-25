@@ -274,7 +274,16 @@ impl KetchupApp {
                 return;
             }
         }
-        if !self.defer_open_of(path) && self.confirm_discard_if_dirty() {
+        self.open_found_document(path);
+    }
+
+    /// Opens `path` in place of the document, after the question about unsaved changes and
+    /// after an edit still being calculated.
+    pub(crate) fn open_found_document(&mut self, path: &Path) {
+        if !self.wait_with(super::waiting_input::Waiting::Open(path.to_owned()))
+            && !self.defer_open_of(path)
+            && self.confirm_discard_if_dirty()
+        {
             self.open_document_with_discard(path, true);
         }
     }

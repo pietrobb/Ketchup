@@ -404,6 +404,8 @@ pub(crate) struct ExactState {
     pub(crate) confirmed_answer: Option<crate::app::exact_candidate::ExactCandidate>,
     /// The program edit planned when it was confirmed first.
     pub(crate) confirmed_plan: Option<crate::program_transform::PlannedProgramEdit>,
+    /// What was asked for while an edit was calculated, in order.
+    pub(crate) waiting: crate::app::waiting_input::WaitingInput,
     pub(crate) task: Option<ExactEvaluationTask>,
     /// When the running evaluation started; progress is shown only for long ones.
     pub(crate) task_started: Option<Instant>,

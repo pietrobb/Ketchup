@@ -1,8 +1,8 @@
 //! A confirmed edit whose exact solid is still being calculated: the window goes on, and
 //! the frame that finds the solid done confirms the edit again, this time with the answer
 //! (R1223og-PP-17). The tool keeps its preview meanwhile. Esc and Undo stop the
-//! calculation, another value or selection replaces it, a click in the model waits its
-//! turn and a command given meanwhile runs after the edit.
+//! calculation and another value or selection replaces it; what else is asked for meanwhile
+//! is done after it, see `waiting_input`.
 use super::exact_candidate::{ExactCandidate, candidate_rejection};
 use crate::program_transform::PlannedProgramEdit;
 use crate::*;
@@ -23,8 +23,6 @@ pub(crate) struct ConfirmingEdit {
     typed: bool,
     /// The planned edit of the program, when a program owns the document.
     plan: Option<PlannedProgramEdit>,
-    /// The command given meanwhile.
-    then: Option<AppCommand>,
 }
 
 impl KetchupApp {
@@ -75,7 +73,6 @@ impl KetchupApp {
             confirmed: self.awaited_value(),
             typed: false,
             plan: None,
-            then: None,
         });
         Err(calculating(self))
     }
@@ -102,13 +99,12 @@ impl KetchupApp {
         };
         // Leaving the tool or ending its gesture ends the edit as well.
         if self.tool_preview.is_none() {
+            self.drop_waiting_for_the_edit();
             return false;
         }
         if edit.confirmed != self.awaited_value() {
-            self.digest = self.catalog.format(
-                "digest-awaited-value-dropped",
-                &BTreeMap::from([("value", edit.confirmed.input)]),
-            );
+            self.digest = self.dropped_edit(&edit.confirmed);
+            self.drop_waiting_for_the_edit();
             return false;
         }
         if !edit.candidate.finish(None) {
@@ -130,12 +126,29 @@ impl KetchupApp {
         // Unused when the preview was refused before its solid was asked for.
         self.exact.confirmed_answer = None;
         self.exact.confirmed_plan = None;
-        if let Some(command) = edit.then.filter(|_| confirmed) {
-            self.dispatch_command(command);
+        if !confirmed && self.exact.confirming.is_none() {
+            self.drop_waiting_for_the_edit();
         }
         // The next frame shows what the edit changed.
         context.request_repaint();
         confirmed
+    }
+
+    /// Says that the edit confirmed for `given` was given up, by its value or, when it has
+    /// none, by its tool.
+    fn dropped_edit(&self, given: &AwaitedValue) -> String {
+        if !given.input.trim().is_empty() {
+            return self.catalog.format(
+                "digest-awaited-value-dropped",
+                &BTreeMap::from([("value", given.input.clone())]),
+            );
+        }
+        let tool = (CommandRegistry::COMMANDS.iter()).find(|spec| spec.tool == Some(given.tool));
+        let name = tool.map_or_else(String::new, |spec| self.catalog.text(spec.label_key));
+        self.catalog.format(
+            "digest-awaited-edit-dropped",
+            &BTreeMap::from([("tool", name)]),
+        )
     }
 
     /// Whether a confirmed edit still waits for its exact solid.
@@ -150,44 +163,9 @@ impl KetchupApp {
         if cancelled {
             self.status_key = "status-preview";
             self.digest = self.catalog.text("digest-exact-calculation-cancelled");
+            self.drop_waiting_for_the_edit();
         }
         cancelled
-    }
-
-    /// Takes a command given while a confirmed edit is calculated: Esc and Undo stop the
-    /// edit, any other waits for it, so that it finds the edit in the document. Looking
-    /// around does not wait.
-    pub(crate) fn confirmation_takes_command(&mut self, command: AppCommand) -> bool {
-        use AppCommand as C;
-        match command {
-            _ if self.exact.confirming.is_none() => false,
-            C::Undo | C::Deselect => self.cancel_confirmation(),
-            C::View(_)
-            | C::ViewIso
-            | C::ViewTop
-            | C::ViewBottom
-            | C::ViewFront
-            | C::ViewBack
-            | C::ViewRight
-            | C::ViewLeft
-            | C::ViewShaded
-            | C::ViewProjection
-            | C::HomeView
-            | C::PreviousView
-            | C::ZoomFit
-            | C::ZoomSelection
-            | C::CenterSelection
-            | C::ZoomIn
-            | C::ZoomOut
-            | C::Shortcuts
-            | C::About => false,
-            command => {
-                if let Some(edit) = self.exact.confirming.as_mut() {
-                    edit.then = Some(command);
-                }
-                true
-            }
-        }
     }
 
     /// Shows that an edit is being calculated; false when `refusal` is a real one.

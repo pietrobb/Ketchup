@@ -634,6 +634,9 @@ impl KetchupApp {
     }
 
     pub(super) fn receive_clipboard(&mut self, text: &str) {
+        if self.wait_with(super::waiting_input::Waiting::Paste(text.to_owned())) {
+            return;
+        }
         self.clipboard.pending = None;
         let own = text == self.clipboard.text;
         if !own {

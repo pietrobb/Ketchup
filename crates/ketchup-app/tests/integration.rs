@@ -14,6 +14,7 @@ mod clipboard_ui;
 mod command_line;
 mod component_pose_ui;
 mod confirm_in_background_ui;
+mod confirm_queue_ui;
 mod connect_ai_e2e;
 mod copy_again_ui;
 mod drawing_planes_ui;

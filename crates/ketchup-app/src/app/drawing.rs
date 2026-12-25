@@ -2195,6 +2195,7 @@ impl KetchupApp {
     }
 
     pub(crate) fn handle_shortcuts(&mut self, context: &egui::Context) {
+        self.typed_in_order(context);
         // Escape in a scene name field keeps the old name; the field, drawn
         // later in this frame, would otherwise save what was typed.
         if self.saved_views_ui.renaming.is_some()
@@ -2253,13 +2254,8 @@ impl KetchupApp {
             })
         });
         // A value begun this frame takes every key typed with it: on a slow
-        // frame "1m" arrives at once, and its "m" must not pick Move. No plain
-        // key binds a digit, a decimal separator, a sign or an opening bracket,
-        // so "(1+2)*10" and "+5" begin a value as "10" does. In the Hole tool
-        // a typed "M" starts a thread size ("M8 12") the same way.
-        let hole = self.active_tool == ActiveTool::Hole;
-        // The Text into drawing and Leader tools take any text typed.
-        let text = self.active_tool.takes_text();
+        // frame "1m" arrives at once, and its "m" must not pick Move.
+        let tool = self.active_tool;
         let starts_value = !typing
             && context.input(|input| {
                 input
@@ -2269,12 +2265,7 @@ impl KetchupApp {
                         egui::Event::Text(text) => text.chars().next(),
                         _ => None,
                     })
-                    .is_some_and(|first| {
-                        first.is_ascii_digit()
-                            || matches!(first, '.' | ',' | '-' | '+' | '(' | '[')
-                            || (hole && matches!(first, 'M' | 'm'))
-                            || (text && !first.is_whitespace())
-                    })
+                    .is_some_and(|first| super::waiting_input::begins_value(tool, first))
             });
         // The keys from that first character on are the value's, in the
         // order typed, as if the field had them already (review 2026-10-19

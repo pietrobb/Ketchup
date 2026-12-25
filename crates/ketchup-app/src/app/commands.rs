@@ -223,7 +223,7 @@ impl KetchupApp {
 
     /// Whether the command is kept for later, or used up by what still runs.
     fn command_waits(&mut self, id: AppCommand) -> bool {
-        self.confirmation_takes_command(id) || self.defer_file_activity(id)
+        self.command_waits_for_edit(id) || self.defer_file_activity(id)
     }
 
     pub(crate) fn dispatch_command(&mut self, id: AppCommand) {

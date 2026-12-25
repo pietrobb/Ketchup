@@ -283,6 +283,7 @@ impl KetchupApp {
                 confirming: None,
                 confirmed_answer: None,
                 confirmed_plan: None,
+                waiting: Default::default(),
                 task: None,
                 task_started: None,
                 producers_requested: 0,
@@ -1695,6 +1696,7 @@ impl KetchupApp {
             context.request_repaint();
         }
         self.poll_confirmation(context);
+        self.poll_waiting_input(context);
         // A picture decoded or a large mesh built since on its own thread needs a
         // new plan to be shown. `|`, not `||`: both are received.
         if self.render.cache.receive_pictures()

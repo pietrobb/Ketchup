@@ -741,6 +741,31 @@ impl Shell {
         self.run_idle();
     }
 
+    /// The title bar's X: one frame with the close request. Whether the window lets
+    /// itself be closed.
+    pub fn close_window(&mut self) -> bool {
+        (self.harness.input_mut().viewports)
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        self.harness.step();
+        // No native window takes the event away here.
+        (self.harness.input_mut().viewports)
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .clear();
+        !self.sends(&egui::ViewportCommand::CancelClose)
+    }
+
+    /// Whether the last frame sent `command` to the native window.
+    pub fn sends(&self, command: &egui::ViewportCommand) -> bool {
+        self.harness.output().viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(command)
+    }
+
     /// Click a button and run the one frame that handles the click, so a test
     /// sees the background work it starts before that work can finish.
     pub fn click_button_label_once(&mut self, label: &str) {
@@ -1158,6 +1183,12 @@ impl Shell {
 
     /// Send a key press and release with the given modifiers held.
     pub fn key(&mut self, key: Key, modifiers: Modifiers) {
+        self.key_once(key, modifiers);
+        self.finish_confirmation();
+    }
+
+    /// As [`Self::key`], even while a confirmed edit is calculated.
+    pub fn key_once(&mut self, key: Key, modifiers: Modifiers) {
         self.harness.input_mut().modifiers = modifiers;
         for pressed in [true, false] {
             self.event(egui::Event::Key {
@@ -1171,7 +1202,6 @@ impl Shell {
         self.harness.step();
         self.harness.input_mut().modifiers = Modifiers::NONE;
         self.harness.step();
-        self.finish_confirmation();
     }
 
     /// Hold or release keyboard modifiers for one rendered interaction state.
@@ -1226,8 +1256,13 @@ impl Shell {
 
     /// Ctrl+V while the system clipboard holds `text`.
     pub fn native_paste_text(&mut self, text: &str) {
-        self.event(egui::Event::Paste(text.to_owned()));
+        self.paste_once(text);
         self.run_idle();
+    }
+
+    /// The one frame that receives Ctrl+V of `text`.
+    pub fn paste_once(&mut self, text: &str) {
+        self.event(egui::Event::Paste(text.to_owned()));
     }
 
     /// Send a key press and release with no modifiers.

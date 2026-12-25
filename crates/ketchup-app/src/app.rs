@@ -343,6 +343,7 @@ mod viewer_settings_tests;
 mod viewer_workflow_tests;
 mod viewport;
 mod viewport_paint;
+pub(crate) mod waiting_input;
 pub(crate) mod work_recovery_activity;
 mod workshop_export;
 pub(crate) mod written_drawings;
