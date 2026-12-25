@@ -13,6 +13,7 @@ use std::ops::Range;
 
 mod compare;
 mod dimension;
+mod dimension_style;
 mod draw_order;
 mod drawn;
 mod encode;
@@ -615,6 +616,10 @@ struct Drawing<'a> {
     /// The names of those with an oblique angle (50), upper case.
     slanted_text_styles: BTreeSet<String>,
     text_style_table: Option<(usize, Option<Vec<u8>>)>,
+    /// Whether the APPID table names ACAD, and the pair `ENDTAB` closing that table, with
+    /// its handle.
+    names_acad: bool,
+    application_table: Option<(usize, Option<Vec<u8>>)>,
     /// The pair `ENDSEC` closing the TABLES section.
     tables_end: Option<usize>,
     /// The pair `SECTION` of the BLOCKS or ENTITIES section, whichever comes first.
@@ -742,6 +747,8 @@ impl<'a> Drawing<'a> {
             text_styles: BTreeSet::new(),
             slanted_text_styles: BTreeSet::new(),
             text_style_table: None,
+            names_acad: false,
+            application_table: None,
             tables_end: None,
             body_start: None,
         };
@@ -798,6 +805,9 @@ impl<'a> Drawing<'a> {
                         }
                         ("TABLES", "ENDTAB") if table.0 == "STYLE" => {
                             drawing.text_style_table = Some((index, table.1.take()));
+                        }
+                        ("TABLES", "ENDTAB") if table.0 == "APPID" => {
+                            drawing.application_table = Some((index, table.1.take()));
                         }
                         ("TABLES", "ENDSEC") => drawing.tables_end = Some(index),
                         _ => {}
@@ -859,6 +869,9 @@ impl<'a> Drawing<'a> {
                     if angle.is_some_and(|angle| angle != 0.0) {
                         drawing.slanted_text_styles.insert(text_style.clone());
                     }
+                }
+                2 if section == "TABLES" && record == "APPID" => {
+                    drawing.names_acad |= name(pair).as_bytes() == dimension_style::ACAD;
                 }
                 2 if section == "TABLES" && record == "LAYER" => {
                     if let Some(name) = decode(value(pair)) {
@@ -1271,7 +1284,8 @@ impl<'a> Drawing<'a> {
         self.groups_written(&groups, &mut handles, &mut objects_edits);
         let linetypes = self.linetypes_written(edits, &mut handles);
         let styles = self.text_styles_written(edits, &mut handles);
-        objects_edits.extend(self.tables_written([linetypes, styles]));
+        let application = self.application_written(edits, &mut handles);
+        objects_edits.extend(self.tables_written([linetypes, styles, application]));
         Ok(self.spliced(handles, objects_edits, &removed, replaced, added, blocks))
     }
 

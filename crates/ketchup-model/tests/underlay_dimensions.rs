@@ -1,6 +1,8 @@
 //! Linear dimensions of a drawing as live objects (Peťo 2026-12-08, bod 9): value, what
 //! they draw, the six grips and the limit of the dimension line.
 
+use std::collections::BTreeMap;
+
 use ketchup_model::document::DocumentStore;
 use ketchup_model::graph::sha256_bytes;
 use ketchup_model::import::{DxfImportOptions, read_dxf_underlay, write_edited_dxf};
@@ -724,6 +726,88 @@ fn trimmed(written: &[u8]) -> String {
         .collect()
 }
 
+/// What each dimension or leader of the DXF `text` has otherwise than its dimension style:
+/// the values by the codes of the variables.
+fn overrides_of(text: &str) -> Vec<BTreeMap<String, String>> {
+    let (mut found, mut lines) = (Vec::new(), text.lines());
+    while let Some(line) = lines.next() {
+        if line != "DSTYLE" {
+            continue;
+        }
+        assert_eq!((lines.next(), lines.next()), (Some("1002"), Some("{")));
+        let mut variables = BTreeMap::new();
+        while lines.next() == Some("1070") {
+            let variable = lines.next().unwrap().to_owned();
+            let _kind = lines.next();
+            variables.insert(variable, lines.next().unwrap().to_owned());
+        }
+        assert_eq!(lines.next(), Some("}"));
+        found.push(variables);
+    }
+    found
+}
+
+/// A dimension of a drawing in metres placed fifty times larger shows the length of the
+/// model; written, its measured length times its factor is the number it shows, so another
+/// program shows the same (R1223og-AN-6), and read again it shows it too.
+#[test]
+fn a_dimension_of_a_drawing_placed_with_a_scale_is_written_with_its_factor() {
+    // An APPID table without ACAD takes it once, one that has it is left alone.
+    let table = |application: &str| {
+        DIMENSIONED_2000
+            .replace("$INSUNITS\n70\n4\n", "$INSUNITS\n70\n6\n")
+            .replacen(
+                "0\nTABLE\n2\nDIMSTYLE\n",
+                &format!(
+                    "0\nTABLE\n2\nAPPID\n5\n9\n70\n1\n0\nAPPID\n5\n8\n330\n9\n\
+                 100\nAcDbSymbolTableRecord\n100\nAcDbRegAppTableRecord\n2\n{application}\n70\n0\n\
+                 0\nENDTAB\n0\nTABLE\n2\nDIMSTYLE\n"
+                ),
+                1,
+            )
+    };
+    for (source, applications) in [(table("MYAPP"), 2), (table("ACAD"), 1)] {
+        let (read, layers, _) = read_dimension_of(&source);
+        let (mut document, id) = document_of(&read, &layers);
+        let mut style = DimensionStyle::default();
+        style.value = style.value.scaled(50.0);
+        let new = LinearDimension::new([0.0, 0.0], [20.0, 0.0], [0.0, -10.0], 0.0, style);
+        assert_eq!(new.text(), "1000");
+        let batch = plan_underlay_dimension(&document.current(), id, "dims", new).unwrap();
+        document.apply_batch(&batch).unwrap();
+        let edits = document.current().underlay(id).unwrap().edits.clone();
+        let options = || DxfImportOptions::new(None);
+        let written = write_edited_dxf(source.as_bytes(), options(), &read, &edits)
+            .unwrap()
+            .dxf;
+        let text = trimmed(&written);
+        assert_eq!(
+            text.matches("0\nAPPID\n5\n").count(),
+            applications,
+            "{text}"
+        );
+        assert_eq!(text.matches("AcDbRegAppTableRecord\n2\nACAD\n").count(), 1);
+        // Of the two written the last is the new one: 0,02 m long, shown in millimetres.
+        let factor = overrides_of(&text).pop().unwrap()["144"]
+            .parse::<f64>()
+            .unwrap();
+        let again = read_dxf_underlay(&written, options()).unwrap().lines;
+        let last = (again.objects().objects.iter())
+            .rposition(|object| object.parent.is_none() && object.kind.name() == "DIMENSION")
+            .unwrap();
+        let ObjectDetail::Dimension { measurement, .. } = &again.objects().objects[last].detail
+        else {
+            panic!("a dimension");
+        };
+        let metres = measurement.unwrap() / 1000.0;
+        assert!(
+            (metres * factor - 1000.0).abs() < 1e-6,
+            "{metres} x {factor}"
+        );
+        assert_eq!(texts_under(&again, u32::try_from(last).unwrap()), ["1000"]);
+    }
+}
+
 /// Checks the dimension 40 made 4200 long and the new one of 2600 as read again.
 fn assert_dimensions_read_again(lines: &UnderlayLines, new: &LinearDimension) {
     let dimensions = dimensions_of(lines);
@@ -824,6 +908,17 @@ fn a_dimension_edited_by_a_grip_and_one_drawn_are_written_to_a_dxf_12_and_read_a
         "{text}"
     );
     assert!(text.contains("2\n*D3\n"));
+    // Their style without the variables DXF 12 does not know.
+    for written in overrides_of(&text) {
+        assert_eq!(written["40"], "1");
+        assert!(written["140"].parse::<f64>().unwrap() > 100.0);
+        assert!(
+            ["271", "277", "278"]
+                .iter()
+                .all(|newer| !written.contains_key(*newer))
+        );
+    }
+    assert_eq!(text.matches("2\nACAD\n70\n0\n").count(), 1);
     assert!(!text.contains("AcDb") && !text.contains("HATCH"));
     assert_eq!(text.matches("0\nSOLID\n").count(), 2, "two arrows");
     // Without a handle seed the new one has none; it comes last.
@@ -846,7 +941,38 @@ fn a_dimension_edited_and_one_drawn_are_written_to_a_dxf_2000_with_their_blocks_
         ),
         "{text}"
     );
-    assert!(!text.contains("DSTYLE"));
+    // In their place is the style each is drawn in, so another program draws it anew the
+    // same (R1223og-AN-12).
+    let overrides = overrides_of(&text);
+    assert_eq!(overrides.len(), 2);
+    let edited = lines.linear_dimension(&UnderlayEdits::default(), {
+        let found = (lines.objects().objects.iter()).position(|object| object.handle == 0x40);
+        u32::try_from(found.unwrap()).unwrap()
+    });
+    for (written, style) in overrides.iter().zip([&edited.unwrap().style, &new.style]) {
+        let real = |variable: &str| written[variable].parse::<f64>().unwrap();
+        assert!((real("140") - style.text_height_mm).abs() < 1e-9);
+        assert!((real("41") - style.mark_size_mm).abs() < 1e-9);
+        assert!((real("42") - style.extension_gap_mm).abs() < 1e-9);
+        assert!((real("44") - style.extension_beyond_mm).abs() < 1e-9);
+        assert!((real("147") - style.text_gap_mm).abs() < 1e-9);
+        assert_eq!((real("40"), real("144")), (1.0, 1.0));
+        let stroke = match style.mark {
+            // Its two ends lie 45° off, half its length each way.
+            DimensionMark::Tick => style.mark_size_mm / 8.0_f64.sqrt(),
+            DimensionMark::Arrow => 0.0,
+        };
+        assert!((real("142") - stroke).abs() < 1e-9);
+        assert_eq!(
+            [&written["77"], &written["271"], &written["278"]],
+            ["1", "0", "44"]
+        );
+    }
+    assert_eq!(
+        text.matches("0\nAPPID\n").count(),
+        1,
+        "the drawing named no application"
+    );
     assert_eq!(
         text.matches("3\nStandard\n").count(),
         2,

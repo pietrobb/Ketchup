@@ -5,7 +5,8 @@
 //! and colour. An angular one is written as one by three points (type 5) with its vertex
 //! (15) and its value in radians, a radius (type 4) or diameter (type 3) one with the
 //! point of its circle (15) and its leader length (40), an elevation mark as a Y ordinate
-//! one (type 6) from its datum (10) to its tip (13) with its level as its text.
+//! one (type 6) from its datum (10) to its tip (13) with its level as its text. Each carries
+//! the style it is drawn in ([`super::dimension_style`]).
 
 use std::collections::BTreeSet;
 
@@ -227,6 +228,13 @@ impl Drawing<'_> {
                 point(&mut out, 14, mark.grip(ElevationGrip::Text));
             }
         }
+        let (style, angle) = match dimension {
+            Measured::Linear(dimension) => (&dimension.style, false),
+            Measured::Angular(dimension) => (&dimension.style, true),
+            Measured::Radial(dimension) => (&dimension.style, false),
+            Measured::Elevation(mark) => (&mark.style, false),
+        };
+        self.dimension_override(&mut out, style, angle, frame);
         Ok(out)
     }
 

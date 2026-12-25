@@ -250,6 +250,16 @@ fn a_leader_is_kept_as_format_132_moved_by_its_grips_in_one_step_and_written_as_
         "{text}"
     );
     assert!(text.contains("10\n900\n20\n200\n"), "{text}");
+    // The sizes of its arrow and text, whatever the drawing's dimension style has
+    // (R1223og-AN-12).
+    assert!(
+        text.contains(
+            "1001\nACAD\n1000\nDSTYLE\n1002\n{\n1070\n40\n1040\n1\n1070\n41\n1040\n100\n\
+             1070\n140\n1040\n50\n1002\n}\n"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("2\nACAD\n70\n0\n"), "{text}");
     assert!(text.contains("0\nMTEXT\n"), "{text}");
     assert!(
         text.contains("10\n925\n20\n200\n30\n0\n40\n50\n71\n4\n"),
