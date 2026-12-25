@@ -3,7 +3,8 @@
 use crate::group_shapes_ui::{drawn_outlines, grouped, moved, open_groups, placed};
 use crate::harness::{Shell, ctrl};
 use crate::solids_by_hand::{
-    Bounds, assert_close, click, program_document_of, program_owns_the_document, solids, typed, v,
+    Bounds, assert_close, boxed_with, click, empty, point_at, program_document_of,
+    program_owns_the_document, solids, typed, v,
 };
 use crate::typed_values_ui::lines;
 use eframe::egui::Key;
@@ -333,4 +334,218 @@ fn lines_of_the_program_are_left_to_it_and_drawn_ones_close_in_its_document() {
         panic!("{}", shell.app().action_digest())
     };
     assert_close(volume, 120_000.0 - 3750.0, 1e-6, "cut by the program");
+}
+
+/// The area between a chord `width` long and the arc `height` over it.
+fn segment_area(width: f64, height: f64) -> f64 {
+    let radius = (width * width / 4.0 + height * height) / (2.0 * height);
+    let apothem = radius - height;
+    radius * radius * (apothem / radius).acos() - apothem * width / 2.0
+}
+
+/// The exact solids the box has after a push of the drawn face by `depth`.
+#[track_caller]
+fn pushed(shell: &mut Shell, depth: &str) -> f64 {
+    shell.press_key(Key::P);
+    typed(shell, depth);
+    let [(volume, _)] = solids(shell).unwrap()[..] else {
+        panic!("{}", shell.app().action_digest())
+    };
+    volume
+}
+
+const BOX: f64 = 100.0 * 60.0 * 20.0;
+
+#[test]
+fn an_arc_is_an_edge_and_the_line_between_its_ends_makes_a_face() {
+    let mut shell = from_above(boxed_with(ScriptedFileDialogs::new()));
+    let undo = shell.app().undo_step_count();
+    draw(&mut shell, Key::A, &[[20.0, 20.0], [60.0, 20.0]]);
+    let label = |shell: &Shell, key: &str| shell.paints_text(&shell.catalog().text(key));
+    assert!(label(&shell, "value-label-bulge"));
+    click(&mut shell, v(40.0, 35.0, 20.0));
+    assert_no_face(&shell, 0, "an arc");
+    let edges = shell.app().open_profile_edges();
+    let [(edge, points)] = &edges[..] else {
+        panic!("one arc")
+    };
+    assert!(points.len() > 16, "painted as it bends");
+    let part = |shell: &Shell| {
+        let selected = shell.app().selected_reference();
+        selected.map(|selected| selected.definition_id)
+    };
+    assert_eq!(part(&shell), Some(edge.definition_id), "selected");
+    // The next click begins another arc, whose end has a distance.
+    click(&mut shell, v(80.0, 50.0, 20.0));
+    assert!(label(&shell, "value-label-distance"));
+
+    // It is pointed at and selected where it bends, not along its chord.
+    shell.press_key(Key::Space);
+    // The square about it is still the box.
+    click(&mut shell, v(57.0, 32.0, 20.0));
+    assert_ne!(part(&shell), Some(edge.definition_id));
+    click(&mut shell, v(40.0, 35.0, 20.0));
+    assert_eq!(part(&shell), Some(edge.definition_id));
+
+    draw(&mut shell, Key::L, &[[60.0, 20.0], [20.0, 20.0]]);
+    let area = segment_area(40.0, 15.0);
+    assert_face(&shell, area, 0, "closed");
+    assert_eq!(shell.app().open_profile_edges().len(), 0);
+    assert_eq!(shell.app().undo_step_count(), undo + 2);
+    let volume = pushed(&mut shell, "-5");
+    assert_close(volume, BOX - area * 5.0, 1e-5, "the pocket");
+}
+
+/// The rectangle about a slanting line, open and seen from above, does not hide the face
+/// it is drawn on.
+#[test]
+fn an_open_line_hides_nothing_beside_it() {
+    let mut shell = above_the_box();
+    let id = |shell: &Shell| {
+        let selected = shell.app().selected_reference();
+        selected.map(|selected| selected.instance_path.root_occurrence().0)
+    };
+    chain(&mut shell, &[[20.0, 10.0], [70.0, 50.0]]);
+    shell.press_key(Key::Space);
+    for (point, part) in [([30.0, 40.0], 1), ([45.0, 30.0], 2), ([60.0, 20.0], 1)] {
+        click(&mut shell, v(point[0], point[1], 20.0));
+        assert_eq!(id(&shell), Some(part), "{point:?}");
+    }
+}
+
+/// The arc that closes a face is corrected by its bulge like one drawn alone.
+#[test]
+fn two_arcs_make_a_face_and_the_bulge_of_the_last_is_corrected() {
+    let mut shell = above_the_box();
+    draw(
+        &mut shell,
+        Key::A,
+        &[[20.0, 30.0], [60.0, 30.0], [40.0, 45.0]],
+    );
+    typed(&mut shell, "20");
+    for point in [[60.0, 30.0], [20.0, 30.0], [40.0, 20.0]] {
+        click(&mut shell, v(point[0], point[1], 20.0));
+    }
+    let half_disc = std::f64::consts::PI * 200.0;
+    assert_face(&shell, half_disc + segment_area(40.0, 10.0), 0, "a lens");
+    let undo = shell.app().undo_step_count();
+    typed(&mut shell, "15");
+    assert_face(&shell, half_disc + segment_area(40.0, 15.0), 0, "corrected");
+    assert_eq!(shell.app().undo_step_count(), undo);
+    for (left, edges) in [(1, 1), (0, 0)] {
+        shell.key(Key::Z, ctrl());
+        assert_no_face(&shell, 0, "undone");
+        assert_eq!(shell.app().open_profile_edges().len(), edges, "{left} left");
+    }
+}
+
+/// Lines and arcs in one go, the keys L and A in between, in a document of a program.
+#[test]
+fn a_chain_goes_on_with_the_other_tool_and_closes_as_one_outline() {
+    let source = "box(\"part\", (100, 60, 20))\n";
+    let mut shell = from_above(program_document_of(source, 1, 1));
+    let undo = shell.app().undo_step_count();
+    let top = |shell: &mut Shell, points: &[[f64; 2]]| {
+        for [x, y] in points {
+            click(shell, v(*x, *y, 20.0));
+        }
+    };
+    shell.press_key(Key::L);
+    top(&mut shell, &[[20.0, 10.0], [60.0, 10.0]]);
+    shell.press_key(Key::A);
+    top(&mut shell, &[[60.0, 40.0], [75.0, 25.0]]);
+    // An arc follows an arc, too; Ctrl+Z drops the one whose end is placed.
+    let drawn = shell.app().canonical_digest();
+    top(&mut shell, &[[30.0, 40.0]]);
+    shell.key(Key::Z, ctrl());
+    assert_eq!(shell.app().canonical_digest(), drawn, "the arc in progress");
+    assert_eq!(shell.app().open_profile_edges().len(), 2);
+    shell.press_key(Key::L);
+    top(&mut shell, &[[60.0, 40.0], [20.0, 40.0]]);
+    assert_eq!(shell.app().undo_step_count(), undo + 3);
+    shell.press_key(Key::A);
+    top(&mut shell, &[[20.0, 10.0]]);
+    top(&mut shell, &[[5.0, 25.0]]);
+    let area = 1200.0 + std::f64::consts::PI * 225.0;
+    assert_face(&shell, area, 0, "a stadium");
+    assert_eq!(shell.app().undo_step_count(), undo + 4, "a step per edge");
+    let volume = pushed(&mut shell, "-5");
+    assert_close(volume, BOX - area * 5.0, 1e-5, "the pocket");
+    assert!(program_owns_the_document(&shell));
+}
+
+/// Beside the box an arc begun anew lies on the ground; one that goes on from a chain stays
+/// in its plane.
+#[test]
+fn an_arc_stays_in_the_plane_of_its_chain() {
+    let mut shell = above_the_box();
+    shell.click_menu_command("menu-view", AppCommand::ZoomOut);
+    shell.close_menu("menu-view");
+    draw(&mut shell, Key::L, &[[20.0, 50.0], [80.0, 50.0]]);
+    shell.press_key(Key::A);
+    click(&mut shell, v(80.0, 80.0, 20.0));
+    click(&mut shell, v(95.0, 65.0, 20.0));
+    let edges = shell.app().open_profile_edges();
+    let (_, arc) = edges.last().unwrap();
+    assert!(arc.len() > 2);
+    assert!(arc.iter().all(|point| (point.z - 20.0).abs() < 1e-6));
+
+    // Chosen again, the tool begins anew: this is only a first point.
+    shell.press_key(Key::A);
+    let before = shell.app().canonical_digest();
+    click(&mut shell, v(20.0, 80.0, 0.0));
+    click(&mut shell, v(20.0, 70.0, 0.0));
+    assert_eq!(shell.app().canonical_digest(), before);
+    click(&mut shell, v(25.0, 75.0, 0.0));
+    let edges = shell.app().open_profile_edges();
+    let (_, arc) = edges.last().unwrap();
+    assert!(arc.iter().all(|point| point.z.abs() < 1e-6), "the ground");
+}
+
+/// The end of an arc takes a distance, an offset or a length and an angle, as a line does,
+/// also in an upright plane.
+#[test]
+fn the_end_and_the_bulge_of_an_arc_are_typed() {
+    for (view, across, up) in [
+        (AppCommand::ViewTop, v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0)),
+        (AppCommand::ViewFront, v(1.0, 0.0, 0.0), v(0.0, 0.0, 1.0)),
+    ] {
+        for (value, [x, y]) in [
+            ("50", [50.0, 0.0]),
+            ("30;40", [30.0, 40.0]),
+            ("20<90", [0.0, 20.0]),
+        ] {
+            let mut shell = empty();
+            shell.click_menu_command("menu-view", view);
+            shell.close_menu("menu-view");
+            shell.press_key(Key::A);
+            let start = across * 10.0 + up * 5.0;
+            click(&mut shell, start);
+            point_at(&mut shell, start + across * 20.0);
+            typed(&mut shell, "0;0;7");
+            let flat = view == AppCommand::ViewFront;
+            let said = shell.catalog().text("digest-shape-not-flat");
+            assert_eq!(shell.app().action_digest() == said, !flat, "off the plane");
+            if flat {
+                // Upwards is in this plane; start again.
+                shell.press_key(Key::Escape);
+                shell.press_key(Key::A);
+                click(&mut shell, start);
+                point_at(&mut shell, start + across * 20.0);
+            }
+            typed(&mut shell, value);
+            typed(&mut shell, "4");
+            let what = format!("{value}: {}", shell.app().action_digest());
+            let end = start + across * x + up * y;
+            let edges = shell.app().open_profile_edges();
+            let [(_, points)] = &edges[..] else {
+                panic!("{what}: one arc")
+            };
+            assert!(points[0].distance(start) < 1e-3, "{what}");
+            assert!((points[0] - points[points.len() - 1]).distance(start - end) < 1e-6);
+            let middle = points[points.len() / 2];
+            let half = points[0] * 0.5 + points[points.len() - 1] * 0.5;
+            assert!((middle.distance(half) - 4.0).abs() < 1e-6, "{what}");
+        }
+    }
 }

@@ -47,6 +47,14 @@ impl EdgeCurve {
         Self { ends, middle: None }
     }
 
+    /// The arc between `ends` with `middle` halfway along it.
+    pub(crate) const fn arc(ends: [Vec3; 2], middle: Vec3) -> Self {
+        Self {
+            ends,
+            middle: Some(middle),
+        }
+    }
+
     /// The stored `segment` where `world` places it; `None` for a curve that is no arc.
     fn placed(segment: &ProfileSegment, world: Transform) -> Option<Self> {
         let at = |[x, y]: [f64; 2]| transform_model_point(world, Vec3::new(x, y, 0.0));
@@ -57,10 +65,7 @@ impl EdgeCurve {
                 // An arc stretched one way is none any more.
                 without_scale(world)?;
                 let middle = profile_segment_polyline(segment, 2)?.get(1).copied()?;
-                Some(Self {
-                    ends,
-                    middle: Some(at(middle)),
-                })
+                Some(Self::arc(ends, at(middle)))
             }
             ProfileSegment::CubicBezier { .. } | ProfileSegment::Spline { .. } => None,
         }

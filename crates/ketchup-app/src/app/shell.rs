@@ -733,6 +733,7 @@ impl KetchupApp {
             ActiveTool::Ellipse if self.sketch_for_value().end.is_none() => "value-label-radius",
             ActiveTool::Ellipse => "value-label-second-radius",
             ActiveTool::Spline => "value-label-distance",
+            ActiveTool::Arc if self.sketch_for_value().end.is_none() => "value-label-distance",
             ActiveTool::Arc => "value-label-bulge",
             ActiveTool::Revolve => "value-label-angle",
             ActiveTool::Shell => "value-label-thickness",

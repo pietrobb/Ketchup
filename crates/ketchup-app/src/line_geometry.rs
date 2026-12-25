@@ -26,17 +26,11 @@ pub(super) fn plane_through(
         frame.origin_mm = origin.to_array();
         return Some(frame);
     }
-    // The widest triangle tells the plane best.
-    let widest = |of: &dyn Fn(Vec3) -> Vec3| {
-        (points.iter().map(|point| of(*point - origin)))
-            .max_by(|a, b| length(*a).total_cmp(&length(*b)))
-    };
-    let far = widest(&|way| way)?;
-    let square = widest(&|way| cross(far, way))?;
-    let normal = if length(square) > DEFAULT_LINEAR_TOLERANCE_MM * length(far) {
+    let normal = if let Some(square) = square_to(points) {
         square
     } else {
         // All on one line, which lies in many planes.
+        let far = farthest(points.iter().map(|point| *point - origin))?;
         let reference = if far.x.abs() < 0.9 * length(far) {
             Vec3::X
         } else {
@@ -66,6 +60,19 @@ pub(super) fn plane_through(
         y_axis: cross(normal, x).to_array(),
         normal: normal.to_array(),
     })
+}
+
+fn farthest(ways: impl Iterator<Item = Vec3>) -> Option<Vec3> {
+    ways.max_by(|a, b| length(*a).total_cmp(&length(*b)))
+}
+
+/// The way square to the widest triangle `points` make with the first of them, which tells
+/// their plane best; `None` when all are on one line.
+pub(super) fn square_to(points: &[Vec3]) -> Option<Vec3> {
+    let origin = *points.first()?;
+    let far = farthest(points.iter().map(|point| *point - origin))?;
+    let square = farthest(points.iter().map(|point| cross(far, *point - origin)))?;
+    (length(square) > DEFAULT_LINEAR_TOLERANCE_MM * length(far)).then_some(square)
 }
 
 /// Represent coplanar world points in a rigid local XY frame, without flattening them: in

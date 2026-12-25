@@ -1772,10 +1772,7 @@ fn d_profile_solid_intersect_preserves_review_lifecycle_exact_mesh_and_arc_linea
     let start = Vec3::new(120.0, 20.0, 0.0);
     let end = Vec3::new(140.0, 20.0, 0.0);
     let bulge = Vec3::new(130.0, 30.0, 0.0);
-    shell.click_command(AppCommand::Arc);
-    shell.click_at(shell.app().viewport_position(start).unwrap());
-    shell.click_at(shell.app().viewport_position(end).unwrap());
-    shell.click_at(shell.app().viewport_position(bulge).unwrap());
+    shell.draw_closed_arc(start, end, bulge);
     shell.click_command(AppCommand::PushPull);
     push_pull_typed_depth(&mut shell, "20");
     assert!(shell.app_mut().move_selected(Vec3::new(-100.0, 0.0, 0.0)));
@@ -1801,7 +1798,7 @@ fn d_profile_solid_intersect_preserves_review_lifecycle_exact_mesh_and_arc_linea
         shell.move_pointer(tool);
         for _ in 0..4 {
             if shell.app().hovered_selection().is_some_and(|selection| {
-                selection.instance_path == InstancePath::root(OccurrenceId(2))
+                selection.instance_path == InstancePath::root(OccurrenceId(3))
             }) {
                 break;
             }
@@ -1812,7 +1809,7 @@ fn d_profile_solid_intersect_preserves_review_lifecycle_exact_mesh_and_arc_linea
                 .app()
                 .hovered_selection()
                 .map(|selection| selection.instance_path.clone()),
-            Some(InstancePath::root(OccurrenceId(2)))
+            Some(InstancePath::root(OccurrenceId(3)))
         );
         shell.click_at(tool);
         assert!(
@@ -1962,10 +1959,7 @@ fn d_profile_solid_union_preserves_review_lifecycle_exact_mesh_and_arc_lineage()
     let start = Vec3::new(-10.0, -20.0, 0.0);
     let end = Vec3::new(-10.0, 80.0, 0.0);
     let bulge = Vec3::new(120.0, 30.0, 0.0);
-    shell.click_command(AppCommand::Arc);
-    shell.click_at(shell.app().viewport_position(start).unwrap());
-    shell.click_at(shell.app().viewport_position(end).unwrap());
-    shell.click_at(shell.app().viewport_position(bulge).unwrap());
+    shell.draw_closed_arc(start, end, bulge);
     shell.click_command(AppCommand::PushPull);
     push_pull_typed_depth(&mut shell, "20");
     assert_eq!(shell.app().active_box_count(), 2);
@@ -2005,7 +1999,7 @@ fn d_profile_solid_union_preserves_review_lifecycle_exact_mesh_and_arc_lineage()
         shell.move_pointer(tool);
         for _ in 0..4 {
             if shell.app().hovered_selection().is_some_and(|selection| {
-                selection.instance_path == InstancePath::root(OccurrenceId(2))
+                selection.instance_path == InstancePath::root(OccurrenceId(3))
             }) {
                 break;
             }
@@ -2016,7 +2010,7 @@ fn d_profile_solid_union_preserves_review_lifecycle_exact_mesh_and_arc_lineage()
                 .app()
                 .hovered_selection()
                 .map(|selection| selection.instance_path.clone()),
-            Some(InstancePath::root(OccurrenceId(2)))
+            Some(InstancePath::root(OccurrenceId(3)))
         );
         shell.click_at(tool);
         assert!(
@@ -2155,10 +2149,7 @@ fn d_profile_solid_split_preserves_review_lifecycle_partition_mesh_and_arc_linea
     let start = Vec3::new(120.0, 20.0, 0.0);
     let end = Vec3::new(140.0, 20.0, 0.0);
     let bulge = Vec3::new(130.0, 30.0, 0.0);
-    shell.click_command(AppCommand::Arc);
-    shell.click_at(shell.app().viewport_position(start).unwrap());
-    shell.click_at(shell.app().viewport_position(end).unwrap());
-    shell.click_at(shell.app().viewport_position(bulge).unwrap());
+    shell.draw_closed_arc(start, end, bulge);
     shell.click_command(AppCommand::PushPull);
     push_pull_typed_depth(&mut shell, "20");
     assert!(shell.app_mut().move_selected(Vec3::new(-100.0, 0.0, 0.0)));
@@ -2181,7 +2172,7 @@ fn d_profile_solid_split_preserves_review_lifecycle_partition_mesh_and_arc_linea
         shell.move_pointer(tool);
         for _ in 0..4 {
             if shell.app().hovered_selection().is_some_and(|selection| {
-                selection.instance_path == InstancePath::root(OccurrenceId(2))
+                selection.instance_path == InstancePath::root(OccurrenceId(3))
             }) {
                 break;
             }

@@ -1,9 +1,12 @@
 //! Lines and arcs are edges: each one drawn is a part of its own, until one more of them
 //! leads back to where it began; then all of them become one outline with a face.
 
+use super::flat_face::ShapePlane;
 use super::loose_edges::{Closing, EdgeCurve, LooseEdge, close_with, loose_edges, outline_of};
 use super::new_outline::{NewOutline, ShapeRefusal};
 use crate::drawn_shape::consumed;
+use crate::gesture::SketchGesture;
+use crate::line_geometry::{plane_through, square_to};
 use crate::program_evaluation::Lookup;
 use crate::*;
 use ketchup_program::source_edit::quote;
@@ -42,7 +45,7 @@ impl KetchupApp {
     pub(crate) fn draw_edge(
         &mut self,
         curve: EdgeCurve,
-        drawn_in: Option<flat_face::ShapePlane>,
+        drawn_in: Option<ShapePlane>,
         words: EdgeWords,
     ) -> bool {
         if self.sketch_source_is_stale() {
@@ -113,13 +116,80 @@ impl KetchupApp {
         true
     }
 
-    /// The next edge of the chain begins at `end`.
+    /// The next edge of the chain begins at `end`. An arc that began no chain is done.
     fn go_on_from(&mut self, end: Vec3) {
+        if self.gesture.sketch.chain_origin.is_none() {
+            self.cancel_rectangle_sketch();
+            self.status_key = "status-arc-created";
+            return;
+        }
         let sketch = &mut self.gesture.sketch;
         sketch.chain_points.push(end);
         sketch.start = Some(end);
+        sketch.end = None;
         sketch.cursor = Some(end);
         self.mark_sketch_source();
-        self.status_key = "status-line-end";
+        self.ask_for_next_edge();
+    }
+
+    /// The end of the next edge of the chain is asked for, an arc in the plane it lies in.
+    fn ask_for_next_edge(&mut self) {
+        if self.active_tool == ActiveTool::Arc {
+            if let Some(start) = self.gesture.sketch.start {
+                self.gesture.sketch.plane = self.plane_of_next_arc(start);
+            }
+            self.status_key = "status-arc-end";
+        } else {
+            self.status_key = "status-line-end";
+        }
+    }
+
+    /// The chain being drawn, for `tool` to go on with: a line and an arc go on from each
+    /// other; any other tool, and the same one chosen again, begins anew.
+    pub(crate) fn chain_to_carry(&self, tool: ActiveTool) -> Option<SketchGesture> {
+        let changes = matches!(
+            (self.active_tool, tool),
+            (ActiveTool::Line, ActiveTool::Arc) | (ActiveTool::Arc, ActiveTool::Line)
+        );
+        let sketch = &self.gesture.sketch;
+        (changes && self.gesture.underlay_draw.is_none() && sketch.chain_points.len() > 1).then(
+            || SketchGesture {
+                end: None,
+                cursor: sketch.start,
+                axis_lock: None,
+                shown_reading: None,
+                ..sketch.clone()
+            },
+        )
+    }
+
+    pub(crate) fn carry_on_chain(&mut self, chain: Option<SketchGesture>) {
+        if let Some(chain) = chain {
+            self.gesture.sketch = chain;
+            self.ask_for_next_edge();
+        }
+    }
+
+    /// The plane of the shape in progress, or of the arc that goes on from a chain at
+    /// `start`: a pinned one, that of the chain, or as for a shape begun there.
+    pub(crate) fn plane_of_next_arc(&self, start: Vec3) -> Option<ShapePlane> {
+        let sketch = &self.gesture.sketch;
+        let points = &sketch.chain_points;
+        if self.active_tool == ActiveTool::Arc
+            && self.pinned_drawing_plane().is_none()
+            && let Some(frame) = plane_through(points, sketch.plane)
+        {
+            let along = |plane: &ShapePlane| plane.frame.normal == frame.normal;
+            if let Some(drawn_in) = sketch.plane.filter(along) {
+                return Some(drawn_in);
+            }
+            if square_to(points).is_some() {
+                return Some(ShapePlane {
+                    frame,
+                    on_face: false,
+                });
+            }
+        }
+        self.automatic_plane_through(start)
     }
 }

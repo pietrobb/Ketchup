@@ -129,9 +129,14 @@ impl KetchupApp {
                 |path| reach.contains(path) && !exact.contains_occurrence(path),
                 &self.hover.mesh_share,
             );
+            // Edges drawn on their own have no surface; they are pointed at as edges.
+            let is_open = |occurrence: &ketchup_interaction::projection::ProjectedOccurrence| {
+                (occurrence.body.profile_feature_id).is_some_and(|id| is_open_profile(snapshot, id))
+            };
             let boxes = canonical
                 .scene_where(|occurrence| {
                     reach.contains(&occurrence.instance_path)
+                        && !is_open(occurrence)
                         && !exact.contains_occurrence(&occurrence.instance_path)
                         && !mesh.contains_occurrence(&occurrence.instance_path)
                         && !Self::definition_is_imported_exact_body(
@@ -143,7 +148,9 @@ impl KetchupApp {
                 .expect("canonical visible box projections are valid");
             let proxies = canonical
                 .scene_where(|occurrence| {
-                    reach.contains(&occurrence.instance_path) && occurrence.local_box.is_some()
+                    reach.contains(&occurrence.instance_path)
+                        && occurrence.local_box.is_some()
+                        && !is_open(occurrence)
                 })
                 .expect("canonical visible proxy projections are valid");
             if let Ok(mut cache) = self.hover.projection_cache.try_borrow_mut() {
@@ -988,11 +995,7 @@ impl KetchupApp {
         }
         boxes.retain(|item| {
             if item.extrusion_feature_id.is_none()
-                && snapshot
-                    .feature(item.profile_feature_id)
-                    .is_some_and(|feature| {
-                        matches!(feature.kind(), FeatureKind::Profile { closed: false, .. })
-                    })
+                && is_open_profile(snapshot, item.profile_feature_id)
             {
                 return false;
             }
@@ -2167,23 +2170,7 @@ impl KetchupApp {
             .collect::<BTreeMap<_, _>>();
         let mut faces = Vec::new();
         let mut feedback_faces = Vec::new();
-        let mut edges = self
-            .open_profile_line_segments()
-            .into_iter()
-            .filter_map(|(selection, points_mm)| {
-                let points_mm = self.section_edge(points_mm)?;
-                Some(ProjectedEdge {
-                    selection,
-                    points: points_mm.map(|point| self.project(point, rect)),
-                    depth: points_mm
-                        .into_iter()
-                        .map(|point| point_depth(point, forward))
-                        .sum::<f64>()
-                        / 2.0,
-                    dominant_axis: dominant_edge_axis(points_mm),
-                })
-            })
-            .collect::<Vec<_>>();
+        let mut edges = self.projected_open_profiles(rect, forward);
         let viewport_boxes = self.viewport_boxes(&snapshot, exact_projection);
         let frame = ViewportProjectionFrame {
             rect,
@@ -2945,6 +2932,11 @@ impl KetchupApp {
                     Color32::WHITE,
                 );
             } else if self.active_tool == ActiveTool::Arc {
+                let chord = [start, self.gesture.sketch.end.unwrap_or(cursor)];
+                painter.line_segment(
+                    chord.map(|point| self.project(point, response.rect)),
+                    Stroke::new(1.0_f32, Color32::from_rgb(160, 160, 170)),
+                );
                 if let Some(end) = self.gesture.sketch.end
                     && let Some(arc) = self.drawing_arc(start, end, cursor)
                 {
@@ -2956,13 +2948,6 @@ impl KetchupApp {
                         })
                         .collect();
                     painter.add(egui::Shape::line(points, stroke));
-                    painter.line_segment(
-                        [
-                            self.project(start, response.rect),
-                            self.project(end, response.rect),
-                        ],
-                        Stroke::new(1.0_f32, Color32::from_rgb(160, 160, 170)),
-                    );
                     painter.text(
                         self.project(cursor, response.rect),
                         egui::Align2::CENTER_CENTER,
@@ -3938,7 +3923,12 @@ fn projected_bounds(points: &[Vec3], project: impl Fn(Vec3) -> Pos2) -> Rect {
         .unwrap_or(Rect::ZERO)
 }
 
-fn arc_polyline(arc: ArcGeometry, segments: usize) -> Vec<Vec3> {
+fn is_open_profile(snapshot: &Snapshot, id: FeatureId) -> bool {
+    (snapshot.feature(id))
+        .is_some_and(|it| matches!(it.kind(), FeatureKind::Profile { closed: false, .. }))
+}
+
+pub(crate) fn arc_polyline(arc: ArcGeometry, segments: usize) -> Vec<Vec3> {
     let radius = length(arc.start - arc.center);
     let start_angle = (arc.start.y - arc.center.y).atan2(arc.start.x - arc.center.x);
     let end_angle = (arc.end.y - arc.center.y).atan2(arc.end.x - arc.center.x);

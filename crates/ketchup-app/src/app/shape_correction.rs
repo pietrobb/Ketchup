@@ -1,8 +1,8 @@
 //! Correcting the size of the shape just drawn: a value typed right after it draws the same
 //! shape again from what it was before its last point, in place of the step that drew it.
-//! A chain of lines goes on from the end of the last one, so there a value corrects the line
-//! only when its end was clicked and the pointer has not left that place; else it is the
-//! next line.
+//! A chain of lines and arcs goes on from the end of the last one, so there a value corrects
+//! that one only when its last point was clicked and the pointer has not left the place; else
+//! it is the next one.
 
 use crate::gesture::{ShapeCorrection, SketchGesture};
 use crate::*;
@@ -24,21 +24,20 @@ impl KetchupApp {
             return false;
         }
         if self.document_revision() == revision {
-            // The shape takes one more point.
+            // The shape takes one more point, and the one before it is done.
+            self.end_transform_correction();
             return true;
         }
-        let line = self.active_tool == ActiveTool::Line;
+        let chained = self.gesture.sketch.start.is_some();
+        let clicked_in_chain = chained && last.is_some();
         let corrects = self.gesture.underlay_draw.is_none()
             && match self.active_tool {
                 // A line that closed its outline ended the chain.
-                ActiveTool::Line => last.is_some() && self.gesture.sketch.start.is_some(),
+                ActiveTool::Line => clicked_in_chain,
                 ActiveTool::Spline => false,
-                _ => self.draws_shape(),
+                _ => self.draws_shape() && (!chained || clicked_in_chain),
             };
         if corrects {
-            if let (true, Some(start), Some(end)) = (line, drawn.start, last) {
-                self.value_box.input = format_height(length(end - start));
-            }
             let selection = CorrectionSelection {
                 objects: self.selected_objects(),
                 primary_occurrence_id: None,
@@ -52,6 +51,10 @@ impl KetchupApp {
             );
         } else {
             self.end_transform_correction();
+            if matches!(self.active_tool, ActiveTool::Line | ActiveTool::Arc) {
+                // It asks for the next edge now.
+                self.value_box.input.clear();
+            }
         }
         true
     }
@@ -159,7 +162,7 @@ impl KetchupApp {
         // text would otherwise be overwritten by the hovered dimensions.
         if ui.ctx().wants_keyboard_input()
             || self.value_box.focus
-            || self.pointer_rests_at_drawn_line(pointer)
+            || self.pointer_rests_at_drawn_edge(pointer)
         {
             return;
         }
@@ -176,10 +179,10 @@ impl KetchupApp {
         }
     }
 
-    /// Whether a value still corrects the line just clicked: the pointer is where it was
-    /// after the click. Once it goes farther than it catches a point, the value is the next
-    /// line, also when it comes back.
-    fn pointer_rests_at_drawn_line(&mut self, pointer: Pos2) -> bool {
+    /// Whether a value still corrects the line or arc just clicked: the pointer is where it
+    /// was after the click. Once it goes farther than it catches a point, the value is the
+    /// next one, also when it comes back.
+    fn pointer_rests_at_drawn_edge(&mut self, pointer: Pos2) -> bool {
         if self.shape_on_offer().is_none() {
             return false;
         }

@@ -87,12 +87,15 @@ impl ToolGesture for DrawTool {
         app.cancel_rectangle_sketch();
     }
 
-    /// Each line of a chain is a step already, in the model as in a drawing: Undo takes
-    /// back the last one and ends the chain.
+    /// Each line and arc of a chain is a step already, in the model as in a drawing: Undo
+    /// takes back the last one and ends the chain. An arc whose end is placed is dropped
+    /// first.
     fn holds_undo(&self, app: &KetchupApp) -> bool {
-        let drew_lines =
-            app.active_tool == ActiveTool::Line && app.gesture.sketch.chain_points.len() > 1;
-        self.is_current(app) && !drew_lines
+        let sketch = &app.gesture.sketch;
+        let drew_edges = matches!(app.active_tool, ActiveTool::Line | ActiveTool::Arc)
+            && sketch.chain_points.len() > 1
+            && sketch.end.is_none();
+        self.is_current(app) && !drew_edges
     }
 
     fn takes_typed(&self, app: &KetchupApp) -> bool {

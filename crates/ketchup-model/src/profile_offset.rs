@@ -238,6 +238,15 @@ pub fn offset_profile(
     Ok(run(&offset).iter().map(Side::profile_segment).collect())
 }
 
+/// The box a line or an arc of a profile fits in; `None` for any other curve.
+#[must_use]
+pub fn segment_bounds(segment: &ProfileSegment) -> Option<[Point; 2]> {
+    match Side::of(segment)? {
+        Side::Exact(segment) => Some(segment.bounds()),
+        Side::Cubic(_) => None,
+    }
+}
+
 /// Why lines and arcs that lead back to where they began make no outline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OutlineFault {

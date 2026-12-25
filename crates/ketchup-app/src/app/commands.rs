@@ -237,6 +237,7 @@ impl KetchupApp {
                 .then_some(self.gesture.transform.rotate_axis_lock);
             let retained_scale_axis = (tool == ActiveTool::Scale && self.active_tool == tool)
                 .then_some(self.gesture.transform.scale_axis_lock);
+            let chain = self.chain_to_carry(tool);
             self.clear_ephemeral_edit_state();
             if tool_changed || self.draws_shape() {
                 self.end_transform_correction();
@@ -311,6 +312,7 @@ impl KetchupApp {
                 if self.arm_sketch_tool(tool) {
                     return;
                 }
+                self.carry_on_chain(chain);
             } else if tool == ActiveTool::Mirror {
                 self.gesture.underlay_mirror_from = None;
                 self.status_key = if self.picked_underlay_objects().is_some() {

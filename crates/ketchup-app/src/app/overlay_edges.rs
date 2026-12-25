@@ -133,6 +133,72 @@ impl OverlayEdgeJob {
     }
 }
 
+impl KetchupApp {
+    /// Visible canonical open profiles in world space, each line, arc and curve as the
+    /// points it runs through.
+    #[must_use]
+    pub fn open_profile_edges(&self) -> Vec<(SelectionId, Vec<Vec3>)> {
+        let snapshot = self.document.current();
+        let mut edges = Vec::new();
+        for occurrence in snapshot.scene_query() {
+            let definition =
+                (snapshot.definition(occurrence.definition_id)).filter(|_| occurrence.visible);
+            let features = definition.map_or(&[][..], |definition| definition.feature_ids());
+            for feature in features.iter().filter_map(|id| snapshot.feature(*id)) {
+                let FeatureKind::Profile {
+                    segments,
+                    closed: false,
+                } = feature.kind()
+                else {
+                    continue;
+                };
+                for (index, segment) in (0..).zip(segments) {
+                    let Some(points) = profile_segment_polyline(segment, PROFILE_CURVE_STEPS)
+                    else {
+                        continue;
+                    };
+                    let world = |[x, y]: [f64; 2]| {
+                        transform_model_point(occurrence.transform, Vec3::new(x, y, 0.0))
+                    };
+                    edges.push((
+                        SelectionId {
+                            definition_id: occurrence.definition_id,
+                            instance_path: occurrence.instance_path.clone(),
+                            element: ElementId::Edge(index),
+                        },
+                        points.into_iter().map(world).collect(),
+                    ));
+                }
+            }
+        }
+        edges
+    }
+
+    /// Those edges as they are painted; the pieces of a curve are one edge.
+    pub(crate) fn projected_open_profiles(&self, rect: Rect, forward: Vec3) -> Vec<ProjectedEdge> {
+        let mut projected = Vec::new();
+        for (selection, points) in self.open_profile_edges() {
+            let straight = points.len() == 2;
+            for ends in points.windows(2) {
+                let Some(points_mm) = self.section_edge([ends[0], ends[1]]) else {
+                    continue;
+                };
+                projected.push(ProjectedEdge {
+                    selection: selection.clone(),
+                    points: points_mm.map(|point| self.project(point, rect)),
+                    depth: points_mm
+                        .map(|point| point_depth(point, forward))
+                        .iter()
+                        .sum::<f64>()
+                        / 2.0,
+                    dominant_axis: straight.then(|| dominant_edge_axis(points_mm)).flatten(),
+                });
+            }
+        }
+        projected
+    }
+}
+
 /// `feature_edges`, one per edge and face element using it (`element` of a
 /// triangle), from `vertices` placed and projected by `projector`, clipped by
 /// `section` and with depths along `forward`.

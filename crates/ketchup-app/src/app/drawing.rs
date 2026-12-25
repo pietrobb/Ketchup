@@ -1,6 +1,7 @@
 //! Drawing tools and profiles, previews of feature tools (revolve, sweep, loft, offset, finish, cut).
 
 use super::edge_drawing::EdgeWords;
+use super::flat_face::ShapePlane;
 use super::loose_edges::EdgeCurve;
 use super::new_outline::ShapeRefusal;
 use crate::*;
@@ -925,22 +926,22 @@ impl KetchupApp {
             })
     }
 
-    /// Number of canonical closed Arc-plus-chord profiles in the document.
+    /// Number of arcs in the document, drawn alone or closed by the line between their ends.
     #[must_use]
     pub fn arc_profile_count(&self) -> usize {
         self.document
             .current()
             .features()
             .filter(|feature| {
-                let FeatureKind::Profile { segments, closed } = feature.kind() else {
+                let FeatureKind::Profile { segments, .. } = feature.kind() else {
                     return false;
                 };
-                exact_arc_profile_geometry(segments, *closed).is_some()
+                exact_arc_profile_geometry(segments).is_some()
             })
             .count()
     }
 
-    /// World-space geometry of the newest canonical Arc-plus-chord profile.
+    /// World-space geometry of the newest of them.
     #[must_use]
     pub fn latest_arc_geometry(&self) -> Option<(Vec3, Vec3, Vec3, bool)> {
         let snapshot = self.document.current();
@@ -950,12 +951,12 @@ impl KetchupApp {
                 let definition = snapshot.definition(occurrence.definition_id())?;
                 let (start, end, center, clockwise) =
                     definition.feature_ids().iter().find_map(|feature_id| {
-                        let FeatureKind::Profile { segments, closed } =
+                        let FeatureKind::Profile { segments, .. } =
                             snapshot.feature(*feature_id)?.kind()
                         else {
                             return None;
                         };
-                        exact_arc_profile_geometry(segments, *closed)
+                        exact_arc_profile_geometry(segments)
                     })?;
                 let transform = snapshot.world_transform_for_occurrence(occurrence.id())?;
                 let world = |point: [f64; 2]| {
@@ -1676,58 +1677,6 @@ impl KetchupApp {
         ))
     }
 
-    /// Visible open line-profile segments in world space.
-    #[must_use]
-    pub fn open_profile_line_segments(&self) -> Vec<(SelectionId, [Vec3; 2])> {
-        let snapshot = self.document.current();
-        snapshot
-            .scene_query()
-            .into_iter()
-            .filter(|occurrence| occurrence.visible)
-            .flat_map(|occurrence| {
-                let Some(definition) = snapshot.definition(occurrence.definition_id) else {
-                    return Vec::new();
-                };
-                definition
-                    .feature_ids()
-                    .iter()
-                    .filter_map(|feature_id| snapshot.feature(*feature_id))
-                    .filter_map(|feature| match feature.kind() {
-                        FeatureKind::Profile {
-                            segments,
-                            closed: false,
-                        } => Some(segments),
-                        _ => None,
-                    })
-                    .flat_map(|segments| {
-                        segments.iter().enumerate().filter_map(|(index, segment)| {
-                            let ProfileSegment::Line { start_mm, end_mm } = segment else {
-                                return None;
-                            };
-                            Some((
-                                SelectionId {
-                                    definition_id: occurrence.definition_id,
-                                    instance_path: occurrence.instance_path.clone(),
-                                    element: ElementId::Edge(index.try_into().ok()?),
-                                },
-                                [
-                                    transform_model_point(
-                                        occurrence.transform,
-                                        Vec3::new(start_mm[0], start_mm[1], 0.0),
-                                    ),
-                                    transform_model_point(
-                                        occurrence.transform,
-                                        Vec3::new(end_mm[0], end_mm[1], 0.0),
-                                    ),
-                                ],
-                            ))
-                        })
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    }
-
     /// Whether the value box currently owns the keyboard, either because it
     /// already has focus or because a keystroke this frame asked for it.
     pub(crate) fn value_box_is_being_typed_into(&self, context: &egui::Context) -> bool {
@@ -1781,7 +1730,7 @@ impl KetchupApp {
             "digest-exact-line",
             &BTreeMap::from([("length", format_height(length_mm))]),
         );
-        self.draw_edge(
+        let drawn = self.draw_edge(
             EdgeCurve::line([start, end]),
             None,
             EdgeWords {
@@ -1789,7 +1738,11 @@ impl KetchupApp {
                 profile_name_key: "model-line-profile",
                 digest,
             },
-        )
+        );
+        if drawn {
+            self.value_box.input = format_height(length_mm);
+        }
+        drawn
     }
 
     pub(crate) fn complete_circle_sketch(&mut self, center: Vec3, radial_point: Vec3) -> bool {
@@ -2096,38 +2049,27 @@ impl KetchupApp {
         let Some(arc) = arc.filter(|_| bulge_mm > limits::MIN_LENGTH_MM) else {
             return self.refuse_shape(ShapeRefusal::NoArea);
         };
-        let local_end = [arc.end.x, arc.end.y];
-        let local_center = [arc.center.x, arc.center.y];
-        let created = self.create_segment_profile_at(
-            self.drawing_transform(start),
-            vec![
-                ProfileSegment::CircularArc {
-                    start_mm: [0.0, 0.0],
-                    end_mm: local_end,
-                    center_mm: local_center,
-                    clockwise: arc.clockwise,
-                },
-                ProfileSegment::Line {
-                    start_mm: local_end,
-                    end_mm: [0.0, 0.0],
-                },
-            ],
-            true,
-            "model-default-arc",
-            "model-arc-profile",
+        let middle = super::viewport::arc_polyline(arc, 2)[1];
+        let height = format_height(bulge_mm);
+        let drawn = self.draw_edge(
+            EdgeCurve::arc([start, end], self.drawing_world_delta(start, middle)),
+            Some(ShapePlane {
+                frame: self.drawing_frame(Some(start)),
+                on_face: false,
+            }),
+            EdgeWords {
+                default_name_key: "model-default-arc",
+                profile_name_key: "model-arc-profile",
+                digest: (self.catalog).format(
+                    "digest-exact-arc",
+                    &BTreeMap::from([("bulge", height.clone())]),
+                ),
+            },
         );
-        if created {
-            self.gesture.sketch.start = None;
-            self.gesture.sketch.end = None;
-            self.gesture.sketch.cursor = None;
-            self.value_box.input = format_height(bulge_mm);
-            self.status_key = "status-arc-created";
-            self.digest = self.catalog.format(
-                "digest-exact-arc",
-                &BTreeMap::from([("bulge", format_height(bulge_mm))]),
-            );
+        if drawn {
+            self.value_box.input = height;
         }
-        created
+        drawn
     }
 
     /// The height of the upward face under the pointer, a box's top or a
@@ -2595,44 +2537,22 @@ pub(crate) fn parse_rectangle_dimensions(
     Some([side(sides[0])?, side(sides[1])?])
 }
 
-fn exact_arc_profile_geometry(
-    segments: &[ProfileSegment],
-    closed: bool,
-) -> Option<ExactArcProfileGeometry> {
-    if !closed {
+/// The arc of a profile that is one arc, or an arc and the line between its ends.
+fn exact_arc_profile_geometry(segments: &[ProfileSegment]) -> Option<ExactArcProfileGeometry> {
+    let arc = match segments {
+        [arc] | [arc, ProfileSegment::Line { .. }] | [ProfileSegment::Line { .. }, arc] => arc,
+        _ => return None,
+    };
+    let ProfileSegment::CircularArc {
+        start_mm,
+        end_mm,
+        center_mm,
+        clockwise,
+    } = arc
+    else {
         return None;
-    }
-    match segments {
-        [
-            ProfileSegment::CircularArc {
-                start_mm,
-                end_mm,
-                center_mm,
-                clockwise,
-            },
-            ProfileSegment::Line {
-                start_mm: line_start,
-                end_mm: line_end,
-            },
-        ] if end_mm == line_start && start_mm == line_end => {
-            Some((*start_mm, *end_mm, *center_mm, *clockwise))
-        }
-        [
-            ProfileSegment::Line {
-                start_mm: line_start,
-                end_mm: line_end,
-            },
-            ProfileSegment::CircularArc {
-                start_mm,
-                end_mm,
-                center_mm,
-                clockwise,
-            },
-        ] if line_end == start_mm && line_start == end_mm => {
-            Some((*start_mm, *end_mm, *center_mm, *clockwise))
-        }
-        _ => None,
-    }
+    };
+    Some((*start_mm, *end_mm, *center_mm, *clockwise))
 }
 
 pub(crate) fn exact_circle_geometry(
