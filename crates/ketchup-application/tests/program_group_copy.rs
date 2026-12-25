@@ -273,3 +273,23 @@ fn a_mirrored_copy_follows_the_parameter_of_its_original() {
     let model = session.apply_rule_program(wider, false).unwrap().model;
     assert_x(&model, "a mirrored", [-400.0, -200.0]);
 }
+
+/// The mirror of an inner group joins the outer one after that was declared.
+#[test]
+fn a_group_is_mirrored_after_a_group_in_it_was() {
+    let text = "a = box(\"a\", (10, 10, 10), at=(100, 0, 0))\n\
+                b = box(\"b\", (10, 10, 10), at=(200, 0, 0))\n\
+                group(\"front\", [a])\n\
+                group(\"cabinet\", [b, \"front\"])\n";
+    let (lines, ..) = written(text, &[], &["front"]);
+    let twice = format!("{text}{lines}");
+    let (_, after, model) = written(&twice, &[], &["cabinet"]);
+    assert_eq!(model.parts.len(), 6);
+    assert_x(&model, "a mirrored mirrored", [100.0, 110.0]);
+    let copy = after
+        .groups()
+        .find(|group| group.name() == "cabinet mirrored");
+    let copy = copy.unwrap().id();
+    let inside = after.groups().filter(|group| group.parent() == Some(copy));
+    assert_eq!(inside.count(), 2);
+}

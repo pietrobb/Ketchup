@@ -36,10 +36,14 @@ impl KetchupApp {
         let new_occurrence_id = OccurrenceId(following(
             snapshot.occurrences().map(|occurrence| occurrence.id().0),
         )?);
-        let component_name = self.catalog.format(
-            "model-component-name",
-            &BTreeMap::from([("number", source.group_id.0.to_string())]),
-        );
+        // The name the user gave the group stays, one with a number only is made anew.
+        let number = BTreeMap::from([("number", source.group_id.0.to_string())]);
+        let component_name =
+            if source.group_name == self.catalog.format("model-default-group", &number) {
+                self.catalog.format("model-component-name", &number)
+            } else {
+                source.group_name.clone()
+            };
         let mut commands = source.grouping;
         commands.push(CanonicalCommand::ConvertGroupToComponent(
             ConvertGroupPlan::new(
@@ -220,7 +224,7 @@ impl KetchupApp {
             PartHolder::DrawingSheet(name) => ("component-held-sheet", name.clone()),
             PartHolder::ProductionCode(code) => ("component-held-code", code.clone()),
             PartHolder::Grounding => ("component-held-grounded", String::new()),
-            PartHolder::PoseOverride => ("component-held-pose", String::new()),
+            PartHolder::Category(name) => ("component-held-category", name.clone()),
         };
         let arguments = BTreeMap::from([("part", held.name.clone()), ("holder", holder)]);
         self.catalog.format(key, &arguments)

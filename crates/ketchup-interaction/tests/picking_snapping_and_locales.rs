@@ -7,6 +7,7 @@ use ketchup_model::document::{
     CanonicalCommand, CommandBatch, DefinitionId, Dimension, DocumentStore, FeatureId, FeatureKind,
     InstancePath, OccurrenceId, Transform,
 };
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy)]
 struct BoxDefinition {
@@ -364,6 +365,45 @@ fn real_and_pseudo_locales_match_the_complete_english_key_set() {
     assert_ne!(hungarian.text("menu-file"), english.text("menu-file"));
     assert_eq!(romanian.text("menu-file"), "Fișier");
     assert_eq!(german.text("menu-file"), "Datei");
+}
+
+/// The `$arguments` each message of `locale` names.
+fn arguments(locale: &str) -> BTreeMap<&str, BTreeSet<&str>> {
+    let mut messages = BTreeMap::<_, BTreeSet<_>>::new();
+    let mut key = "";
+    for line in locale.lines().filter(|line| !line.starts_with('#')) {
+        if let Some((head, _)) = line.split_once(" = ").filter(|_| !line.starts_with(' ')) {
+            key = head;
+        }
+        let named = line.split('$').skip(1);
+        let named = named.map(|rest| {
+            rest.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .next()
+                .unwrap()
+        });
+        messages.entry(key).or_default().extend(named);
+    }
+    messages
+}
+
+/// An argument the code does not give is shown as it is written: every part drawn in the
+/// Slovak window was named "Kváder-1 č. { $number }".
+#[test]
+fn a_translation_names_no_argument_the_english_message_does_not() {
+    let english = arguments(include_str!("../../../locales/en-US.ftl"));
+    for (language, locale) in [
+        ("sk", include_str!("../../../locales/sk-SK.ftl")),
+        ("hu", include_str!("../../../locales/hu-HU.ftl")),
+        ("ro", include_str!("../../../locales/ro-RO.ftl")),
+        ("de", include_str!("../../../locales/de-DE.ftl")),
+    ] {
+        let mut messages = arguments(locale);
+        // Each language writes its own form of the date, all of which the code gives.
+        messages.remove("drawings-sheet-date");
+        for (key, named) in messages {
+            assert!(named.is_subset(&english[key]), "{language}: {key}");
+        }
+    }
 }
 
 /// The Czech sheet texts cover every key a sheet is titled with, and no other.

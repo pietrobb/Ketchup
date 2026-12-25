@@ -1821,6 +1821,14 @@ impl KetchupApp {
         }
     }
 
+    /// The part of the marked point, or the one under the pointer when that point is of a
+    /// part outside the open group: the edge of a vase on the table that is moved.
+    fn reached_at_pointer(&self, snap: Option<&SnapResult>) -> Option<SelectionId> {
+        let marked = snap.map(|snap| snap.reference.clone());
+        (marked.into_iter().chain(self.hover.target.clone()))
+            .find(|selection| self.part_is_reached(&selection.instance_path))
+    }
+
     pub(crate) fn begin_move_drag_at(&mut self, pointer: Pos2, rect: Rect, copy: bool) -> bool {
         if let Some(id) = self.selected_underlay() {
             return self.begin_underlay_move(id, pointer, rect, copy);
@@ -1830,18 +1838,11 @@ impl KetchupApp {
             .then(|| self.circular_cut_profile_target_at_screen(&snapshot, pointer, rect))
             .flatten()
             .filter(|(hole, ..)| self.is_own_object(&hole.instance_path));
+        let snap = (self.hover.snap.clone()).filter(|snap| snap.kind != SnapKind::Face);
         let Some(selection) = circular_profile
             .as_ref()
             .map(|(selection, _, _)| selection.clone())
-            .or_else(|| {
-                self.hover
-                    .snap
-                    .as_ref()
-                    .filter(|snap| snap.kind != SnapKind::Face)
-                    .map(|snap| snap.reference.clone())
-                    .or_else(|| self.hover.target.clone())
-                    .filter(|selection| self.part_is_reached(&selection.instance_path))
-            })
+            .or_else(|| self.reached_at_pointer(snap.as_ref()))
         else {
             self.digest = self.catalog.text("digest-move-start-missed");
             return false;
@@ -1871,13 +1872,7 @@ impl KetchupApp {
             .as_ref()
             .map(|(_, _, position)| *position)
             .or_else(|| {
-                self.hover
-                    .snap
-                    .as_ref()
-                    .filter(|snap| {
-                        snap.kind != SnapKind::Face
-                            && snap.reference.instance_path == selection.instance_path
-                    })
+                snap.as_ref()
                     .map(|snap| snap.position_mm)
                     .or_else(|| self.screen_to_plane(pointer, rect, plane_z))
                     .or(picked)
@@ -2453,14 +2448,8 @@ impl KetchupApp {
         let selected = underlay
             .map(|id| underlay_reference(id, 0))
             .or_else(|| self.selected_move_reference());
-        let Some(selection) = selected.clone().or_else(|| {
-            self.hover
-                .snap
-                .as_ref()
-                .map(|snap| snap.reference.clone())
-                .or_else(|| self.hover.target.clone())
-                .filter(|selection| self.part_is_reached(&selection.instance_path))
-        }) else {
+        let at_pointer = || self.reached_at_pointer(self.hover.snap.as_ref());
+        let Some(selection) = selected.clone().or_else(at_pointer) else {
             self.digest = self.catalog.text("digest-rotate-start-missed");
             return false;
         };

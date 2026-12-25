@@ -54,17 +54,11 @@ pub(super) fn apply(
                 );
             }
             for (path, transform) in instance_transforms {
-                validate_transform(*transform)?;
-                if path.is_root()
-                    || !matches!(path.steps().last(), Some(InstancePathStep::Occurrence(_)))
-                    || resolve_product_instance_path(&edit.product, path).is_none()
-                {
-                    return Err(CanonicalError::InvalidInstancePath);
-                }
-                edit.product
-                    .instance_transform_overrides
-                    .insert(path.clone(), *transform);
+                set_instance_pose(&mut edit.product, path, *transform)?;
             }
+        }
+        CanonicalCommand::SetInstancePose { path, transform } => {
+            set_instance_pose(&mut edit.product, path, *transform)?;
         }
         CanonicalCommand::CreateAssemblyMate(mate) => {
             ensure_product_id(mate.id().0)?;
@@ -430,5 +424,23 @@ fn apply_mechanism_element(
         }
         _ => return Err(CanonicalError::CommandOutsideFamily("mechanism element")),
     }
+    Ok(())
+}
+
+fn set_instance_pose(
+    product: &mut ProductModel,
+    path: &InstancePath,
+    transform: Transform,
+) -> Result<(), CanonicalError> {
+    validate_transform(transform)?;
+    if path.is_root()
+        || !matches!(path.steps().last(), Some(InstancePathStep::Occurrence(_)))
+        || resolve_product_instance_path(product, path).is_none()
+    {
+        return Err(CanonicalError::InvalidInstancePath);
+    }
+    product
+        .instance_transform_overrides
+        .insert(path.clone(), transform);
     Ok(())
 }

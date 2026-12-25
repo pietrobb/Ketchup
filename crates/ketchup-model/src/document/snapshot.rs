@@ -581,6 +581,18 @@ impl Snapshot {
             .map(|((_, dimension_id), category_id)| (*dimension_id, *category_id))
     }
 
+    /// The parts in component `id` that have a placement of their own in this copy of it.
+    pub fn instance_poses(
+        &self,
+        id: OccurrenceId,
+    ) -> impl Iterator<Item = (&InstancePath, Transform)> + '_ {
+        self.product
+            .instance_transform_overrides
+            .range(InstancePath::root(id)..)
+            .take_while(move |(path, _)| path.root_occurrence() == id)
+            .map(|(path, transform)| (path, *transform))
+    }
+
     #[must_use]
     pub fn collection(&self, id: CollectionId) -> Option<&Collection> {
         self.product.collections.get(&id).map(Arc::as_ref)

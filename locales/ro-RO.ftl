@@ -1954,7 +1954,7 @@ component-held-clearance = Volumul liber { $holder } ține de „{ $part }” ș
 component-held-sheet = Planșa „{ $holder }” arată „{ $part }” și nu ar mai găsi-o. Ștergeți mai întâi planșa și desenați-o din nou apoi
 component-held-code = „{ $part }” are codul de producție { $holder }, care s-ar pierde. Ștergeți mai întâi codul și atribuiți-l din nou apoi
 component-held-grounded = „{ $part }” este fixată, iar celelalte piese nu. Fixați-le pe toate sau pe niciuna și încercați din nou
-component-held-pose = „{ $part }” a fost mutată doar în această copie a componentei, iar acel loc s-ar pierde. Inserați o copie nouă a componentei și folosiți-o pe aceea
+component-held-category = „{ $part }” are categoria { $holder }, iar celelalte piese nu, așa că s-ar pierde. Dați tuturor aceeași categorie sau ștergeți-o și încercați din nou
 digest-made-unique = Făcut unic — definiție nouă, celelalte instanțe neatinse · 1 pas de anulare
 digest-undo = Anulare — un lot de comenzi a fost revocat
 digest-redo = Refacere
@@ -2165,6 +2165,10 @@ digest-cut-to-clipboard = { $count ->
         [few] { $count } instanțe decupate
        *[other] { $count } de instanțe decupate
     } în clipboard · 1 pas de anulare
+cut-lost = Lipirea nu readuce: { $what }
+cut-lost-joints = îmbinări ({ $count })
+cut-lost-grounding = fixări ({ $count })
+cut-lost-categories = categorii ({ $count })
 digest-pasted-from-clipboard = { $count ->
         [one] { $count } instanță partajată lipită
         [few] { $count } instanțe partajate lipite

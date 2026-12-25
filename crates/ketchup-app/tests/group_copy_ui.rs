@@ -897,3 +897,210 @@ fn copying_a_group_of_a_program_detaches_it_and_mirroring_keeps_it() {
     shell.app_mut().undo();
     assert_eq!(written(&mut shell).as_deref(), Some(source));
 }
+
+/// The document of [`scene`] with a contact joint in the Frame, one of its boards on the
+/// ground, and names of the user's own.
+fn jointed() -> (tempfile::TempDir, Shell) {
+    let mut store = document();
+    let joint = ketchup_model::document::ContactJoint {
+        name: "dowel".to_owned(),
+        parts: [1, 4].map(|id| ketchup_model::document::InstancePath::root(OccurrenceId(id))),
+        max_gap_mm: 0.5,
+        fastens: true,
+    };
+    let batch = CommandBatch::new(vec![
+        CanonicalCommand::SetContactJoints {
+            joints: vec![joint],
+        },
+        CanonicalCommand::SetOccurrenceGrounded {
+            id: OccurrenceId(1),
+            grounded: true,
+        },
+        CanonicalCommand::RenameEntity {
+            id: OccurrenceId(4),
+            name: "Left door".to_owned(),
+        },
+    ]);
+    store.apply_batch(&batch).unwrap();
+    opened(&store.current())
+}
+
+/// What a cut takes away for good is said when it is cut, and the names
+/// of the parts come back.
+#[test]
+fn a_cut_names_what_paste_will_not_bring_back_and_paste_keeps_the_names() {
+    let (_directory, mut shell) = jointed();
+    let before = Before::of(&shell);
+    pick(&mut shell, 1);
+    let _text = shell.native_cut();
+    assert_eq!(shell.app().document_snapshot().contact_joints().len(), 0);
+    let said = shell.app().action_digest().to_owned();
+    let count = |key: &str| {
+        let count = [("count", "1".to_owned())].into();
+        shell.catalog().format(key, &count)
+    };
+    for key in ["cut-lost-joints", "cut-lost-grounding"] {
+        assert!(said.contains(&count(key)), "{said}");
+    }
+    assert!(!said.contains(&count("cut-lost-categories")), "{said}");
+    shell.click_menu_command("menu-edit", AppCommand::Paste);
+    let names = |snapshot: &Snapshot| {
+        (snapshot.occurrences())
+            .map(|part| part.name().to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(
+        names(&shell.app().document_snapshot()),
+        names(&before.snapshot)
+    );
+
+    // Nothing is lost with the loose board, and nothing is said.
+    pick(&mut shell, 6);
+    let _text = shell.native_cut();
+    let said = shell.app().action_digest();
+    let lost = shell
+        .catalog()
+        .format("cut-lost", &[("what", String::new())].into());
+    assert!(!said.contains(lost.trim()), "{said}");
+}
+
+/// Into another document too.
+#[test]
+fn another_document_gets_the_names_the_user_gave() {
+    let (_directory, mut shell) = jointed();
+    pick(&mut shell, 1);
+    let text = shell.native_copy();
+    let mut other = Shell::new();
+    for _ in 0..2 {
+        other.native_paste_text(&text);
+        other.click_at(other.top_face_centre(1));
+    }
+    let after = other.app().document_snapshot();
+    let names: BTreeSet<_> = after.occurrences().map(|part| part.name()).collect();
+    assert!(
+        names.contains("Left door") && names.contains("Left door 2"),
+        "{names:?}"
+    );
+    assert_eq!(names.len(), after.occurrences().count());
+}
+
+/// A hidden part of a clipboard text from outside is held to the same limits.
+#[test]
+fn a_hidden_part_too_far_away_is_not_pasted() {
+    let (_directory, mut shell) = scene();
+    pick(&mut shell, 1);
+    let text = shell.native_copy();
+    let (prefix, json) = text.split_at(text.find('{').unwrap());
+    let mut far: serde_json::Value = serde_json::from_str(json).unwrap();
+    let hidden = far["Parts"].as_array_mut().unwrap().iter_mut();
+    for part in hidden.filter(|part| part["hidden"] == true) {
+        part["matrix"][3] = 1.0e15.into();
+    }
+    let mut other = Shell::new();
+    let digest = other.app().canonical_digest();
+    other.native_paste_text(&format!("{prefix}{far}"));
+    let said = other.catalog().text("digest-clipboard-unsupported");
+    assert_eq!(other.app().action_digest(), said);
+    other.click_at(other.top_face_centre(1));
+    assert_eq!(other.app().canonical_digest(), digest);
+}
+
+/// The point clicked is marked on an edge of a board outside the open group, which lies on
+/// the board that is moved. The tool used to say that it must start on a part.
+#[test]
+fn a_board_of_an_open_group_is_taken_beside_the_edge_of_what_lies_on_it() {
+    let mut store = document();
+    let on_top = CanonicalCommand::CreateOccurrence {
+        id: OccurrenceId(7),
+        definition_id: DefinitionId(1),
+        name: "On top".to_owned(),
+        transform: turn(30.0).compose(moved(0.0, 32.0, 40.0)),
+        parent: None,
+        tags: BTreeSet::new(),
+        visible: true,
+    };
+    store.apply_batch(&CommandBatch::new(vec![on_top])).unwrap();
+    for tool in [AppCommand::Move, AppCommand::Rotate] {
+        let (_directory, mut shell) = opened(&store.current());
+        let on_board = |shell: &Shell, y: f64| {
+            let [x, y, z] = turn(30.0).transform_point([10.0, y, 40.0]);
+            shell.app().viewport_position(Vec3::new(x, y, z)).unwrap()
+        };
+        let free = on_board(&shell, 10.0);
+        shell.double_click_at(free);
+        assert_eq!(shell.app().edit_context_depth(), 1);
+        shell.click_at(free);
+        let board = ketchup_model::document::InstancePath::root(OccurrenceId(1));
+        assert_eq!(shell.app().selected_paths(), BTreeSet::from([board]));
+        shell.click_command(tool);
+        let edge = on_board(&shell, 31.5);
+        shell.click_at(edge);
+        tap_ctrl(&mut shell);
+        assert!(
+            shell.app().move_copy_mode_active() || shell.app().rotate_copy_mode_active(),
+            "{tool:?}: {}",
+            shell.app().action_digest()
+        );
+        enter(
+            &mut shell,
+            if tool == AppCommand::Move {
+                "0;0;300"
+            } else {
+                "90"
+            },
+        );
+        let after = shell.app().document_snapshot();
+        assert_eq!(after.occurrences().count(), 8);
+        let copy = after.occurrences().last().unwrap();
+        assert_eq!(copy.parent(), Some(GroupId(11)), "{tool:?}");
+    }
+}
+
+/// The layer that hides a board does not go to another document, so the board is hidden there
+/// itself instead of turning up.
+#[test]
+fn a_board_hidden_by_its_layer_stays_hidden_in_another_document() {
+    let mut store = document();
+    let off = CanonicalCommand::SetTagVisibility {
+        id: TagId(1),
+        visible: false,
+    };
+    store.apply_batch(&CommandBatch::new(vec![off])).unwrap();
+    let (_directory, mut shell) = opened(&store.current());
+    pick(&mut shell, 1);
+    let text = shell.native_copy();
+    let mut other = Shell::new();
+    other.native_paste_text(&text);
+    other.click_at(other.top_face_centre(1));
+    let after = other.app().document_snapshot();
+    let hidden = |name: &str| {
+        let part = after.occurrences().find(|part| part.name() == name);
+        !part.unwrap().visible()
+    };
+    let boards = ["Board 1", "Board 2", "Board 3", "Board 4"].map(hidden);
+    assert_eq!(boards, [false, false, true, true]);
+}
+
+/// Whatever keeps a part from being cut is said in the words of the window.
+#[test]
+fn a_cut_a_production_code_stands_in_the_way_of_names_the_part_and_the_code() {
+    let mut store = document();
+    let coded = CanonicalCommand::SetProductionCode {
+        instance_path: ketchup_model::document::InstancePath::root(OccurrenceId(4)),
+        code: Some("P-17".to_owned()),
+    };
+    store.apply_batch(&CommandBatch::new(vec![coded])).unwrap();
+    let (_directory, mut shell) = opened(&store.current());
+    let digest = shell.app().canonical_digest();
+    pick(&mut shell, 1);
+    shell.click_menu_command("menu-edit", AppCommand::Cut);
+    assert_eq!(shell.app().canonical_digest(), digest);
+    let holder = [
+        ("part", "Board 4".to_owned()),
+        ("holder", "P-17".to_owned()),
+    ];
+    let said = shell
+        .catalog()
+        .format("component-held-code", &holder.into());
+    assert_eq!(shell.app().action_digest(), said);
+}

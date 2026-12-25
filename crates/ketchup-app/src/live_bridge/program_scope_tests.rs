@@ -87,7 +87,7 @@ fn a_group_is_named_from_the_context_it_lies_in() {
         app.selection.edit_context = open.map(EditContext::Group).into_iter().collect();
         for requester in [window, client] {
             assert_eq!(
-                LiveBridge::program_scope(&app, &roots(&[], &[group]), requester),
+                LiveBridge::scoped_program(&app, roots(&[], &[group]), requester).map(drop),
                 expected,
                 "{group:?} with {open:?} open"
             );
@@ -95,7 +95,7 @@ fn a_group_is_named_from_the_context_it_lies_in() {
     }
     // The parts beside the groups keep their own rules.
     app.selection.edit_context.clear();
-    let scope = |program, requester| LiveBridge::program_scope(&app, &program, requester);
+    let scope = |program, requester| LiveBridge::scoped_program(&app, program, requester).map(drop);
     assert_eq!(scope(roots(&[1], &[CABINET]), client), Ok(()));
     assert_eq!(scope(roots(&[2], &[CABINET]), client), outside);
     assert_eq!(
@@ -145,4 +145,96 @@ fn a_client_copies_a_whole_group_in_one_undo_step() {
     assert_eq!(app.undo_step_count(), steps + 1);
     assert!(app.undo());
     assert_eq!(app.document.current().occurrences().count(), 4);
+}
+
+/// "The current selection" copied part by part into the group it lay in, and
+/// without the hidden parts.
+#[test]
+fn a_copy_of_the_current_selection_takes_a_selected_group_whole() {
+    let selection = || AssistantCadEntitySelector::CurrentSelection {};
+    let mirror = AssistantCadEditProgram {
+        operations: vec![AssistantCadEditOperation::Mirror {
+            selector: selection(),
+            plane_origin_mm: [-5_000.0, 0.0, 0.0],
+            plane_normal: [1.0, 0.0, 0.0],
+        }],
+    };
+    for program in [copy(selection()), mirror] {
+        let mut app = app();
+        app.select_group(CABINET);
+        assert_eq!(app.selected_groups(), [CABINET].into());
+        commit(&mut app, program);
+        let after = app.document.current();
+        assert_eq!(after.occurrences().count(), 7);
+        assert_eq!(after.groups().count(), 8);
+        let copy = after.groups().find(|group| group.name() == "Cabinet 2");
+        let inside = copy.map(|group| [group.id()].into()).unwrap_or_default();
+        let hidden = crate::app::object_pick::group_parts(&after, &inside);
+        assert_eq!(hidden.filter(|part| !part.visible()).count(), 1);
+    }
+}
+
+/// The hidden part of a selected group moves with it.
+#[test]
+fn a_client_moves_the_selected_group_whole() {
+    let mut app = app();
+    app.select_group(CABINET);
+    let before = app.document.current();
+    let program = AssistantCadEditProgram {
+        operations: vec![AssistantCadEditOperation::Transform {
+            selector: AssistantCadEntitySelector::CurrentSelection {},
+            translation_mm: [9_000.0, 0.0, 0.0],
+            rotation: None,
+        }],
+    };
+    commit(&mut app, program);
+    let after = app.document.current();
+    for id in [2, 3, 4].map(OccurrenceId) {
+        let x = |snapshot: &Snapshot| {
+            let world = snapshot.world_transform_for_occurrence(id).unwrap();
+            world.matrix()[3]
+        };
+        assert_eq!(x(&after), x(&before) + 9_000.0, "{id:?}");
+    }
+}
+
+/// Proposes and commits `program` as a client that names no selection.
+fn commit(app: &mut KetchupApp, program: AssistantCadEditProgram) {
+    let mut bridge = transport::start(egui::Context::default()).unwrap();
+    let stamp = app.live_bridge_stamp();
+    let propose = Request::Propose {
+        expected: Some(stamp.clone()),
+        selection: None,
+        program,
+    };
+    let proposed = bridge.execute(app, propose, false).unwrap();
+    let commit = Request::Commit {
+        expected: Some(stamp),
+        proposal_id: proposed["proposal_id"].as_u64().unwrap(),
+    };
+    bridge.execute(app, commit, false).unwrap();
+}
+
+/// What the copy commands take is kept between frames, never past an edit or
+/// another selection.
+#[test]
+fn what_would_be_copied_follows_the_document_and_the_selection() {
+    let mut app = app();
+    app.select_group(CABINET);
+    let parts = |app: &KetchupApp| app.selected_copy_source().unwrap().part_count();
+    assert_eq!((parts(&app), parts(&app)), (3, 3));
+    app.document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::SetOccurrenceParent {
+                id: OccurrenceId(1),
+                parent: Some(DRAWER),
+            },
+        ]))
+        .unwrap();
+    assert_eq!(parts(&app), 4);
+    app.document.undo().unwrap();
+    assert_eq!(parts(&app), 3);
+    app.selection.edit_context = vec![EditContext::Group(CABINET)];
+    app.select_group(HANDLES);
+    assert_eq!(parts(&app), 1);
 }

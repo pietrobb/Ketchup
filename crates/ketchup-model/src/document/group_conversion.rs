@@ -527,8 +527,36 @@ fn check_parts(
                 let id = parts.iter().find(|id| !all_grounded && grounded(id))?;
                 let path = InstancePath::root(*id);
                 Some(HeldPart::new(product, path, PartHolder::Grounding))
-            });
+            })
+            .or_else(|| part_with_own_category(product, parts));
     held.map_or(Ok(all_grounded), |held| Err(CanonicalError::PartHeld(held)))
+}
+
+/// The first of `parts` with a category the others do not all have: a component has one
+/// category in each classification, so this one would be lost.
+fn part_with_own_category(
+    product: &ProductModel,
+    parts: &BTreeSet<OccurrenceId>,
+) -> Option<HeldPart> {
+    product
+        .classification_dimensions
+        .iter()
+        .find_map(|(dimension_id, dimension)| {
+            let category = |part: &OccurrenceId| {
+                let assignments = &product.classification_assignments;
+                assignments.get(&(*part, *dimension_id)).copied()
+            };
+            let (part, own) = parts
+                .iter()
+                .find_map(|part| Some((*part, category(part)?)))?;
+            if parts.iter().all(|part| category(part) == Some(own)) {
+                return None;
+            }
+            let category = dimension.category(own).map_or("", |item| item.name());
+            let name = format!("{}: {category}", dimension.name());
+            let holder = PartHolder::Category(name);
+            Some(HeldPart::new(product, InstancePath::root(part), holder))
+        })
 }
 
 pub(super) fn convert_group_to_component_model(
@@ -547,7 +575,18 @@ pub(super) fn convert_group_to_component_model(
     }
     let layout = ConversionLayout::new(product, plan.group_id)?;
     let grounded = check_parts(product, &layout.parts.keys().copied().collect())?;
-    let inherited_classifications = shared_classifications(product, &layout);
+    // All parts have the same, or `check_parts` refused them.
+    let inherited_classifications = (layout.parts.keys().next())
+        .into_iter()
+        .flat_map(|first| {
+            let (low, high) = (
+                ClassificationDimensionId(0),
+                ClassificationDimensionId(u64::MAX),
+            );
+            (product.classification_assignments).range((*first, low)..=(*first, high))
+        })
+        .map(|((_, dimension_id), category_id)| (*dimension_id, *category_id))
+        .collect::<Vec<_>>();
     product.definitions.insert(
         definition_id,
         Arc::new(Definition {
@@ -614,6 +653,22 @@ pub(super) fn convert_group_to_component_model(
     if grounded {
         product.grounded_occurrences.insert(plan.new_occurrence_id);
     }
+    // A part moved within its copy of a component stays where it was moved to.
+    let poses = std::mem::take(&mut product.instance_transform_overrides);
+    product.instance_transform_overrides = poses
+        .into_iter()
+        .map(|(mut path, transform)| {
+            let id = path.root_occurrence();
+            if let Some(place) = layout.parts.get(&id) {
+                let mut steps = layout.steps_to(place.parent);
+                steps.push(InstancePathStep::Occurrence(LocalOccurrenceId(id.0)));
+                steps.append(&mut path.steps);
+                path = InstancePath::root(plan.new_occurrence_id);
+                path.steps = steps;
+            }
+            (path, transform)
+        })
+        .collect();
     product.occurrences.insert(
         plan.new_occurrence_id,
         Arc::new(Occurrence {
@@ -628,31 +683,6 @@ pub(super) fn convert_group_to_component_model(
         }),
     );
     Ok(())
-}
-
-/// The classifications every part of the group has, which the component keeps.
-fn shared_classifications(
-    product: &ProductModel,
-    layout: &ConversionLayout,
-) -> Vec<(ClassificationDimensionId, ClassificationCategoryId)> {
-    let category = |part: &OccurrenceId, dimension: &ClassificationDimensionId| {
-        product
-            .classification_assignments
-            .get(&(*part, *dimension))
-            .copied()
-    };
-    product
-        .classification_dimensions
-        .keys()
-        .filter_map(|dimension| {
-            let shared = category(layout.parts.keys().next()?, dimension)?;
-            layout
-                .parts
-                .keys()
-                .all(|part| category(part, dimension) == Some(shared))
-                .then_some((*dimension, shared))
-        })
-        .collect()
 }
 
 pub(super) fn refresh_override_health(product: &mut ProductModel) {

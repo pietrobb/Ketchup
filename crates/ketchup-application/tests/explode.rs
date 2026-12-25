@@ -409,7 +409,6 @@ fn a_drawn_component_keeps_its_definition_and_purge_takes_an_unused_one_with_its
 #[test]
 fn an_explosion_that_would_lose_something_is_refused_and_says_what_to_do() {
     const LOOSE: OccurrenceId = OccurrenceId(70);
-    const HOLDER: OccurrenceId = OccurrenceId(81);
     type Setup = fn(OccurrenceId, InstancePath) -> Vec<CanonicalCommand>;
     let cases: Vec<(&str, &str, Setup)> = vec![
         ("canonical.part_in_collection", "Order 7", |component, _| {
@@ -484,7 +483,7 @@ fn an_explosion_that_would_lose_something_is_refused_and_says_what_to_do() {
         refused(&document, component, code, named);
     }
 
-    let (mut document, component, definition) = with_component();
+    let (mut document, _, _) = with_component();
     apply(&mut document, vec![part(LOOSE, PLATE, "Loose", 0.0)]);
     refused(&document, LOOSE, "explode.not_a_component", "Loose");
     refused(
@@ -493,7 +492,13 @@ fn an_explosion_that_would_lose_something_is_refused_and_says_what_to_do() {
         "explode.occurrence_not_found",
         "999",
     );
-    // A posed part two components deep: its place belongs to this copy of the outer one.
+}
+
+/// A posed part two components deep: its place goes to the component that is left.
+#[test]
+fn a_part_moved_in_a_nested_component_stays_there() {
+    const HOLDER: OccurrenceId = OccurrenceId(81);
+    let (mut document, _, definition) = with_component();
     apply(
         &mut document,
         vec![
@@ -518,8 +523,9 @@ fn an_explosion_that_would_lose_something_is_refused_and_says_what_to_do() {
     );
     let front = front_of(&document.current(), HOLDER);
     pose(&mut document, front, at(0.0, 50.0, 0.0));
-    refused(&document, HOLDER, "canonical.part_pose_override", "Front");
-    assert!(plan_explode(&document.current(), component, None, None).is_ok());
+    let before = seen(&document.current());
+    explode(&mut document, HOLDER);
+    assert_eq!(seen(&document.current()), before);
 }
 
 /// Every copy at once: the definition they share goes with the last, and no two new parts

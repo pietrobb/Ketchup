@@ -1935,7 +1935,7 @@ component-held-clearance = Freiraum { $holder } gehört zu „{ $part }“ und g
 component-held-sheet = Zeichnungsblatt „{ $holder }“ zeigt „{ $part }“ und fände es nicht mehr. Löschen Sie das Blatt zuerst und zeichnen Sie es danach neu
 component-held-code = „{ $part }“ hat den Fertigungscode { $holder }, der verloren ginge. Entfernen Sie zuerst den Code und weisen Sie ihn danach wieder zu
 component-held-grounded = „{ $part }“ ist fixiert, die anderen Teile sind es nicht. Fixieren Sie alle oder keines und versuchen Sie es erneut
-component-held-pose = „{ $part }“ wurde nur in dieser Kopie der Komponente verschoben, und dieser Platz ginge verloren. Fügen Sie eine neue Kopie der Komponente ein und verwenden Sie diese
+component-held-category = „{ $part }“ hat die Kategorie { $holder }, die anderen Teile nicht, sie ginge also verloren. Geben Sie allen dieselbe Kategorie oder entfernen Sie sie und versuchen Sie es erneut
 digest-made-unique = Eindeutig gemacht — neue Definition, andere Vorkommen unberührt · 1 Rückgängig-Schritt
 digest-undo = Rückgängig — ein Befehlsstapel zurückgenommen
 digest-redo = Wiederholen
@@ -2135,6 +2135,10 @@ digest-cut-to-clipboard = { $count ->
         [one] { $count } Vorkommen
        *[other] { $count } Vorkommen
     } in die Zwischenablage ausgeschnitten · 1 Rückgängig-Schritt
+cut-lost = Einfügen bringt nicht zurück: { $what }
+cut-lost-joints = Verbindungen ({ $count })
+cut-lost-grounding = Fixierungen ({ $count })
+cut-lost-categories = Kategorien ({ $count })
 digest-pasted-from-clipboard = { $count ->
         [one] { $count } gemeinsames Vorkommen
        *[other] { $count } gemeinsame Vorkommen

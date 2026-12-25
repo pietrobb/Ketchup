@@ -4,7 +4,7 @@ use super::selection::delete_commands;
 use super::underlay_draw::UnderlayDrawTarget;
 use super::underlay_edit::{FindRegions, FollowedChange, UnderlayEditError};
 use crate::*;
-use ketchup_application::copies::{CopyRoots, CopySource, NewIds, numbered_group_name};
+use ketchup_application::copies::{CopyRoots, CopySource, FreeNames, NewIds};
 use ketchup_model::document::PartHolder;
 use ketchup_model::underlay::colors::ObjectColor;
 use ketchup_model::underlay::drawn::{AddedObject, DrawnShape, inverse, then};
@@ -67,6 +67,9 @@ impl DrawingStyle {
 #[derive(Serialize, Deserialize)]
 struct Part {
     name: String,
+    /// The name of the shape, when the part has another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shape: Option<String>,
     outline: Vec<[f64; 2]>,
     height: f64,
     matrix: [f64; 16],
@@ -122,6 +125,8 @@ impl Transfer {
 
     fn preview(&self) -> Option<(Vec3, Vec<[Vec3; 2]>)> {
         let mut edges = Vec::new();
+        // Drawn by no preview, but pasted with the rest and held to the same limits.
+        let mut hidden_edges = Vec::new();
         match self {
             Self::Local | Self::Nothing => return None,
             Self::Drawing(shapes) => {
@@ -224,6 +229,7 @@ impl Transfer {
                     let transform =
                         transfer_step("part transform", Transform::from_matrix(part.matrix))?;
                     if !named(&part.name)
+                        || !part.shape.as_deref().is_none_or(named)
                         || part.groups.len() > limits::CLIPBOARD_GROUP_DEPTH
                         || !part.groups.iter().all(|group| named(&group.name))
                         || part.outline.len() < 3
@@ -233,9 +239,11 @@ impl Transfer {
                     {
                         return None;
                     }
-                    if part.hidden && !all_hidden {
-                        continue;
-                    }
+                    let edges = if part.hidden && !all_hidden {
+                        &mut hidden_edges
+                    } else {
+                        &mut edges
+                    };
                     let corner =
                         |p: [f64; 2], z| transform_model_point(transform, Vec3::new(p[0], p[1], z));
                     for (i, p) in part.outline.iter().enumerate() {
@@ -245,12 +253,14 @@ impl Transfer {
                         }
                         edges.push([corner(*p, 0.), corner(*p, part.height)]);
                     }
+                    if edges.len() > limits::CLIPBOARD_EDGES {
+                        return None;
+                    }
                 }
             }
         }
-        if edges.len() > limits::CLIPBOARD_EDGES
-            || edges
-                .iter()
+        if edges.len() + hidden_edges.len() > limits::CLIPBOARD_EDGES
+            || (edges.iter().chain(&hidden_edges))
                 .flatten()
                 .any(|p| ![p.x, p.y, p.z].iter().all(|n| n.abs() <= 1e10))
         {
@@ -286,25 +296,34 @@ impl KetchupApp {
     /// parts and not the joints that hold them (MD-62).
     pub(crate) fn cut_source(&self) -> Result<CopySource, Rejection> {
         let source = self.selected_copy_source()?;
-        let members: BTreeSet<_> = source.members().collect();
-        let held = source
-            .snapshot()
-            .held_parts(|path| members.contains(&path.root_occurrence()));
-        let kept_from = held.iter().find(|held| {
+        let refusal = self.cut_held_by(&source, |holder| {
             matches!(
-                held.holder,
+                holder,
                 PartHolder::Collection(_)
                     | PartHolder::AssemblyMate(_)
                     | PartHolder::AssemblyJoint(_)
                     | PartHolder::PinJoint(_)
             )
         });
-        match kept_from {
-            Some(held) => Err(Rejection::new("cut.part_held", RejectionPhase::Planning)
+        refusal.map_or(Ok(source), Err)
+    }
+
+    /// Why the parts of `source` stay: the first of the things that `keeps` one of them.
+    fn cut_held_by(
+        &self,
+        source: &CopySource,
+        keeps: impl Fn(&PartHolder) -> bool,
+    ) -> Option<Rejection> {
+        let members: BTreeSet<_> = source.members().collect();
+        let held = source
+            .snapshot()
+            .held_parts(|path| members.contains(&path.root_occurrence()));
+        let held = held.iter().find(|held| keeps(&held.holder))?;
+        Some(
+            Rejection::new("cut.part_held", RejectionPhase::Planning)
                 .target(format!("occurrence:{}", held.path.root_occurrence().0))
-                .reason(self.held_part_text(held))),
-            None => Ok(source),
-        }
+                .reason(self.held_part_text(held)),
+        )
     }
 
     pub(crate) fn cut_selection_to_clipboard(&mut self) -> bool {
@@ -316,7 +335,16 @@ impl KetchupApp {
                 let commands =
                     delete_commands(source.snapshot(), source.members(), source.groups());
                 self.apply_batch_with_work_recovery(&CommandBatch::new(commands))
-                    .map_err(|error| failed("cut.commit", error))?;
+                    .map_err(|error| {
+                        // What the document drops with a part was not in the way.
+                        let keeps = |holder: &PartHolder| {
+                            !matches!(holder, PartHolder::Grounding | PartHolder::ContactJoint(_))
+                        };
+                        match self.cut_held_by(&source, keeps) {
+                            Some(refusal) => refusal.caused_by(error),
+                            None => failed("cut.commit", error),
+                        }
+                    })?;
                 Ok((text, source))
             });
         let Some((text, source)) = self.refused(cut) else {
@@ -328,11 +356,33 @@ impl KetchupApp {
         self.digest = self.catalog.format(
             "digest-cut-to-clipboard",
             &BTreeMap::from([("count", source.part_count().to_string())]),
-        );
+        ) + &self.lost_in_cut_note(&source);
         self.clipboard.text = text;
         self.clipboard.drawing = None;
         self.clipboard.local = Some(source);
         true
+    }
+
+    /// What was said about the cut parts and no paste brings back, or nothing.
+    fn lost_in_cut_note(&self, source: &CopySource) -> String {
+        let lost = source.lost_with_original();
+        let named = [
+            ("cut-lost-joints", lost.joints),
+            ("cut-lost-grounding", lost.grounded),
+            ("cut-lost-categories", lost.categories),
+        ];
+        let what = (named.into_iter())
+            .filter(|(_, count)| *count > 0)
+            .map(|(key, count)| {
+                let count = BTreeMap::from([("count", count.to_string())]);
+                self.catalog.format(key, &count)
+            })
+            .collect::<Vec<_>>();
+        if what.is_empty() {
+            return String::new();
+        }
+        let what = BTreeMap::from([("what", what.join(", "))]);
+        format!(" · {}", self.catalog.format("cut-lost", &what))
     }
 
     /// Edit > Paste, which has no pointer to follow: a copied drawing waits for its place,
@@ -912,10 +962,8 @@ impl KetchupApp {
         let snapshot = self.document.current();
         let exhausted = || failed("paste.numbers", CanonicalError::IdExhausted);
         let mut ids = NewIds::new(&[&snapshot], parts.len())?;
-        let mut taken: BTreeSet<_> = snapshot
-            .groups()
-            .map(|group| group.name().to_owned())
-            .collect();
+        let mut group_names = FreeNames::beside(snapshot.groups().map(Group::name));
+        let mut part_names = FreeNames::beside(snapshot.occurrences().map(Occurrence::name));
         let mut def = snapshot.definitions().map(|d| d.id().0).max().unwrap_or(0);
         let mut feature = snapshot.features().map(|f| f.id().0).max().unwrap_or(0);
         let mut commands = Vec::new();
@@ -946,7 +994,7 @@ impl KetchupApp {
                 let id = ids.group()?;
                 commands.push(CanonicalCommand::CreateGroup {
                     id,
-                    name: numbered_group_name(&mut taken, &group.name),
+                    name: group_names.take(&group.name, None),
                     transform: Transform::identity(),
                     parent,
                 });
@@ -964,9 +1012,10 @@ impl KetchupApp {
             }
             let height = Dimension::new(format_height(part.height), part.height)
                 .map_err(|error| failed("paste.height", error))?;
+            let name = part_names.take(&part.name, part.shape.as_deref());
             commands.push(CanonicalCommand::CreateDefinition {
                 id: definition_id,
-                name: part.name.clone(),
+                name: part.shape.unwrap_or(part.name),
             });
             commands.push(CanonicalCommand::CreateFeature {
                 id: profile,
@@ -983,7 +1032,7 @@ impl KetchupApp {
             commands.push(CanonicalCommand::CreateOccurrence {
                 id,
                 definition_id,
-                name: part.name,
+                name,
                 transform,
                 parent,
                 tags: Default::default(),
@@ -1055,13 +1104,15 @@ fn portable_parts(source: &CopySource) -> Option<String> {
             .collect::<Vec<_>>();
         groups.reverse();
         parts.push(Part {
-            name: def.name().to_owned(),
+            name: occ.name().to_owned(),
+            shape: (def.name() != occ.name()).then(|| def.name().to_owned()),
             outline,
             height: height.millimetres(),
             matrix: *snapshot.world_transform_for_occurrence(id)?.matrix(),
             color: occ.color(),
             groups,
-            hidden: !occ.visible(),
+            // The tag that hides a part does not go along.
+            hidden: snapshot.occurrence_effectively_visible(id) != Some(true),
         });
     }
     let data = Transfer::Parts(parts);

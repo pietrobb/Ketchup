@@ -195,6 +195,13 @@ pub(crate) struct HoverState {
     pub(crate) reach: RefCell<Option<crate::app::object_pick::PickReachCache>>,
     /// The parts the selection takes, asked for by the status line and the tool rail.
     pub(crate) selected_parts: RefCell<Option<crate::app::object_pick::SelectedPartsCache>>,
+    /// What the copy commands would copy, asked for in every painted frame.
+    pub(crate) copy_source: RefCell<
+        Option<(
+            crate::app::copy_selection::SelectedCopy,
+            ketchup_application::copies::CopySource,
+        )>,
+    >,
     /// Set while the viewport's frame searches snaps: the searches take the
     /// parts the store's thread has answered and wait for none. A click
     /// waits for them before.

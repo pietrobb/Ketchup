@@ -86,4 +86,15 @@ impl AssistantCadEditOperation {
             _ => None,
         }
     }
+
+    /// [`Self::copied`], to name what "the current selection" is.
+    pub const fn copied_mut(&mut self) -> Option<&mut AssistantCadEntitySelector> {
+        match self {
+            Self::Copy { selector, .. }
+            | Self::LinearPattern { selector, .. }
+            | Self::CircularPattern { selector, .. }
+            | Self::Mirror { selector, .. } => Some(selector),
+            _ => None,
+        }
+    }
 }

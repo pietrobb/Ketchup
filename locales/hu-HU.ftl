@@ -1935,7 +1935,7 @@ component-held-clearance = A(z) „{ $part }” alkatrészhez a(z) { $holder } s
 component-held-sheet = A(z) „{ $part }” a(z) „{ $holder }” rajzlapon szerepel, és a lap többé nem találná. Előbb töröld a rajzlapot, utána rajzold meg újra
 component-held-code = A(z) „{ $part }” gyártási kódja { $holder }, és az elveszne. Előbb töröld a kódot, utána oszd ki újra
 component-held-grounded = A(z) „{ $part }” rögzítve van, a többi alkatrész nincs. Rögzítsd mindet vagy egyiket se, és próbáld újra
-component-held-pose = A(z) „{ $part }” csak a komponensnek ebben a példányában van elmozdítva, és ez a hely elveszne. Illeszd be a komponens új példányát, és azt használd
+component-held-category = A(z) „{ $part }” kategóriája { $holder }, a többi alkatrészé nem az, ezért elveszne. Add mindegyiknek ugyanazt a kategóriát, vagy töröld, és próbáld újra
 digest-made-unique = Egyedivé tetted — új definíció, a többi előfordulás érintetlen · 1 visszavonási lépés
 digest-undo = Visszavonás — egy parancsköteg visszavonva
 digest-redo = Újra
@@ -2135,6 +2135,10 @@ digest-cut-to-clipboard = { $count ->
         [one] { $count } előfordulást
        *[other] { $count } előfordulást
     } vágtál ki a vágólapra · 1 visszavonási lépés
+cut-lost = A beillesztés nem hozza vissza: { $what }
+cut-lost-joints = kapcsolatok ({ $count })
+cut-lost-grounding = rögzítések ({ $count })
+cut-lost-categories = kategóriák ({ $count })
 digest-pasted-from-clipboard = { $count ->
         [one] { $count } megosztott előfordulást
        *[other] { $count } megosztott előfordulást

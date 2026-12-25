@@ -105,6 +105,29 @@ fn a_component_made_by_hand_explodes_and_the_group_frees_its_parts() {
     assert_eq!(scene.app().canonical_digest(), made);
 }
 
+/// The user named the group; as a component and as a group again it has that name.
+#[test]
+fn a_group_made_a_component_and_exploded_keeps_its_name() {
+    let mut scene = Scene::new(true);
+    let before = places(&scene.snapshot());
+    let name = |scene: &Scene| {
+        let group = *scene.groups().first()?;
+        Some(scene.snapshot().group(group)?.name().to_owned())
+    };
+    scene.click(&root(10), Modifiers::NONE);
+    let named = name(&scene);
+    assert_eq!(named.as_deref(), Some("Outer"));
+    scene.click_menu_command("menu-model", AppCommand::MakeComponent);
+    let made = scene.selected().first().unwrap().root_occurrence();
+    let snapshot = scene.snapshot();
+    let made = snapshot.occurrence(made).unwrap();
+    let shape = snapshot.definition(made.definition_id()).unwrap();
+    assert_eq!([made.name(), shape.name()], ["Outer"; 2]);
+    scene.key(Key::G, ctrl_shift());
+    assert_eq!(name(&scene), named);
+    assert_eq!(places(&scene.snapshot()), before);
+}
+
 /// Two copies, a group and a loose part selected together: one Undo step, and what can be
 /// taken apart is.
 #[test]

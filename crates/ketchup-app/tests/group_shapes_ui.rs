@@ -771,3 +771,32 @@ fn a_solid_pulled_in_an_open_group_of_a_program_belongs_to_the_group() {
     assert!(program_owns_the_document(&shell));
     assert!(shell.app().undo_step_count() <= steps + 2);
 }
+
+/// Grouping parts of a program by hand takes the document over from the program,
+/// so a part pulled in the new group is made there and not written at the top level.
+#[test]
+fn a_solid_pulled_in_a_hand_made_group_in_a_program_group_stays_in_it() {
+    let source = "a = box(\"a\", (100, 60, 20))\nb = box(\"b\", (100, 60, 20), at=(150, 0, 0))\n\
+        c = box(\"c\", (100, 60, 20), at=(0, 200, 0))\ngroup(\"G\", [a, b, c])\n";
+    let mut shell = program_document(source, 3);
+    open_groups(&mut shell, v(70.0, 45.0, 20.0), 1);
+    let at = |shell: &Shell, x| shell.app().viewport_position(v(x, 45.0, 20.0)).unwrap();
+    let (a, b) = (at(&shell, 70.0), at(&shell, 220.0));
+    shell.click_at(a);
+    shell.click_at_with(b, harness::shift());
+    shell.key(Key::G, harness::ctrl());
+    assert!(!program_owns_the_document(&shell));
+    shell.double_click_at(a);
+    assert_eq!(shell.app().edit_context_depth(), 2);
+    draw(&mut shell, Key::R, v(50.0, 110.0, 0.0));
+    shell.press_key(Key::P);
+    typed(&mut shell, "12");
+    let snapshot = shell.app().document_snapshot();
+    let said = shell.app().action_digest();
+    assert_eq!(snapshot.occurrences().count(), 4, "{said}");
+    let inner = (snapshot.groups())
+        .find(|group| group.parent().is_some())
+        .unwrap();
+    let inside = (snapshot.occurrences()).filter(|part| part.parent() == Some(inner.id()));
+    assert_eq!(inside.count(), 3, "{said}");
+}

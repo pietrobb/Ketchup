@@ -4,10 +4,11 @@
 //!
 //! Only what the caller names (the roots) is placed anew. Everything below a
 //! copied group keeps its placement in it, so turned and scaled groups need no
-//! case of their own. Joints, mates, grounding, classification, production codes
-//! and drawings stay with the original.
+//! case of their own, and a part moved within a component stands so in its copies.
+//! Joints, mates, grounding, classification, production codes and drawings stay
+//! with the original.
 use ketchup_model::document::{
-    CanonicalCommand, DefinitionId, FeatureId, GroupId, InstancePath, LocalGroupKey,
+    CanonicalCommand, DefinitionId, FeatureId, Group, GroupId, InstancePath, LocalGroupKey,
     LocalOccurrenceKey, Occurrence, OccurrenceId, Snapshot, TagId, Transform,
 };
 use ketchup_rejection::{Rejection, RejectionPhase};
@@ -31,6 +32,17 @@ pub struct CopySource {
     groups: Vec<GroupId>,
     /// Every part copied, hidden ones too.
     parts: Vec<OccurrenceId>,
+}
+
+/// What a cut takes away that no paste brings back.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct LostWithOriginal {
+    /// The contact joints of the parts. A part another joint holds is not cut.
+    pub joints: usize,
+    /// The parts that stood on the ground.
+    pub grounded: usize,
+    /// The parts with a category in some classification.
+    pub categories: usize,
 }
 
 /// The commands that make the copies.
@@ -170,6 +182,25 @@ impl CopySource {
         self.groups.iter().copied()
     }
 
+    /// What deleting the copied parts takes out of the model besides them.
+    #[must_use]
+    pub fn lost_with_original(&self) -> LostWithOriginal {
+        let members = self.members().collect::<BTreeSet<_>>();
+        let copied = |path: &InstancePath| members.contains(&path.root_occurrence());
+        let snapshot = &self.snapshot;
+        LostWithOriginal {
+            joints: (snapshot.contact_joints().iter())
+                .filter(|joint| joint.parts.iter().any(copied))
+                .count(),
+            grounded: (self.members())
+                .filter(|id| snapshot.instance_is_grounded(&InstancePath::root(*id)))
+                .count(),
+            categories: (self.members())
+                .filter(|id| snapshot.occurrence_classifications(*id).next().is_some())
+                .count(),
+        }
+    }
+
     /// How many joints, mates and springs hold two of the copied parts together.
     /// The copies do not get them, which the user has to be told.
     #[must_use]
@@ -247,7 +278,8 @@ pub(crate) fn plan_copies_keeping_ids(
         into,
         source,
         open_group,
-        names: CopyNames::new(into),
+        part_names: FreeNames::beside(into.occurrences().map(Occurrence::name)),
+        group_names: FreeNames::beside(into.groups().map(Group::name)),
         ids: NewIds::new(&[kept, into], source.parts.len() * maps.len())?,
         commands: Vec::new(),
     };
@@ -425,40 +457,42 @@ impl NewIds {
     }
 }
 
-/// Names of new copies: the shape's or the group's name and the next number not
-/// yet used, "Leg 2", "Leg 3", so no copy has the name of a part in the model.
-/// A program finds its groups by name, so theirs are unique too; a group cut and
-/// pasted back keeps its name.
-struct CopyNames {
+/// Names for new parts or groups beside those in the model: the name itself when it is
+/// free, as after a cut, or else its next free number, "Leg 2", "Leg 3". A program finds
+/// its groups by name, so no two get one name.
+#[derive(Default)]
+pub struct FreeNames {
     taken: BTreeSet<String>,
-    numbers: BTreeMap<DefinitionId, usize>,
-    taken_groups: BTreeSet<String>,
+    /// The last number given to each name.
+    numbers: BTreeMap<String, usize>,
 }
 
-impl CopyNames {
-    fn new(snapshot: &Snapshot) -> Self {
-        let mut taken = BTreeSet::new();
-        let mut numbers = BTreeMap::new();
-        for occurrence in snapshot.occurrences() {
-            taken.insert(occurrence.name().to_owned());
-            *numbers.entry(occurrence.definition_id()).or_insert(0) += 1;
-        }
-        let taken_groups = snapshot
-            .groups()
-            .map(|group| group.name().to_owned())
-            .collect();
+impl FreeNames {
+    /// Names beside `taken`.
+    pub fn beside<'a>(taken: impl Iterator<Item = &'a str>) -> Self {
         Self {
-            taken,
-            numbers,
-            taken_groups,
+            taken: taken.map(str::to_owned).collect(),
+            numbers: BTreeMap::new(),
         }
     }
 
-    fn part(&mut self, snapshot: &Snapshot, definition_id: DefinitionId) -> String {
-        let base = snapshot
-            .definition(definition_id)
-            .map_or("", |definition| definition.name());
-        let number = self.numbers.entry(definition_id).or_insert(0);
+    /// The name of a copy of `name`, which is taken from now on. `shape` is the name of the
+    /// shape a part is made from: the copy of "Leg 3" or "Leg #1" made from "Leg" is
+    /// "Leg 4", or the next number that is free.
+    pub fn take(&mut self, name: &str, shape: Option<&str>) -> String {
+        if self.taken.insert(name.to_owned()) {
+            return name.to_owned();
+        }
+        // A copy of "Frame 2" beside "Frame" is "Frame 3"; "Wall 40"
+        // alone is a name of its own and its copy "Wall 40 2".
+        let numbered = |(base, number): &(&str, &str)| {
+            number.bytes().all(|byte| byte.is_ascii_digit()) && self.taken.contains(*base)
+        };
+        let base = shape
+            .filter(|shape| is_shape_with_number(name, shape))
+            .or_else(|| Some(name.rsplit_once(' ').filter(numbered)?.0))
+            .unwrap_or(name);
+        let number = self.numbers.entry(base.to_owned()).or_insert(1);
         loop {
             *number += 1;
             let name = format!("{base} {number}");
@@ -467,40 +501,24 @@ impl CopyNames {
             }
         }
     }
-
-    fn group(&mut self, name: &str) -> String {
-        numbered_group_name(&mut self.taken_groups, name)
-    }
 }
 
-/// `name`, or with the next free number when it is in `taken` already, which it joins.
-pub fn numbered_group_name(taken: &mut BTreeSet<String>, name: &str) -> String {
-    if taken.insert(name.to_owned()) {
-        return name.to_owned();
-    }
-    // A copy of "Frame 2" beside "Frame" is "Frame 3"; "Wall 40"
-    // alone is a name of its own and its copy "Wall 40 2".
-    let base = name
-        .rsplit_once(' ')
-        .filter(|(base, number)| {
-            number.bytes().all(|byte| byte.is_ascii_digit()) && taken.contains(*base)
-        })
-        .map_or(name, |(base, _)| base);
-    let mut number = 1_usize;
-    loop {
-        number += 1;
-        let name = format!("{base} {number}");
-        if taken.insert(name.clone()) {
-            return name;
-        }
-    }
+/// Whether `name` is that of `shape` and a number, alone or after a sign: "Leg 3", "Leg #1",
+/// "Leg no. 1", but not "Leg left 3", which the user gave.
+fn is_shape_with_number(name: &str, shape: &str) -> bool {
+    let after = name.strip_prefix(shape).and_then(|n| n.strip_prefix(' '));
+    after.is_some_and(|after| {
+        let sign = after.trim_end_matches(|c: char| c.is_ascii_digit());
+        sign.len() < after.len() && !sign.trim_end().ends_with(char::is_alphanumeric)
+    })
 }
 
 struct Copier<'a> {
     into: &'a Snapshot,
     source: &'a CopySource,
     open_group: Option<GroupId>,
-    names: CopyNames,
+    part_names: FreeNames,
+    group_names: FreeNames,
     ids: NewIds,
     commands: Vec<CanonicalCommand>,
 }
@@ -541,7 +559,7 @@ impl Copier<'_> {
             let new_id = self.ids.group()?;
             self.commands.push(CanonicalCommand::CreateGroup {
                 id: new_id,
-                name: self.names.group(group.name()),
+                name: self.group_names.take(group.name(), None),
                 transform,
                 parent: parent.id,
             });
@@ -588,13 +606,15 @@ impl Copier<'_> {
         parent: Option<GroupId>,
         transform: Transform,
     ) {
+        let shape = self.into.definition(part.definition_id());
+        let shape = shape.map(|definition| definition.name());
         let tags = (part.tags().iter().copied())
             .filter(|tag| self.still_has_tag(*tag))
             .collect();
         self.commands.push(CanonicalCommand::CreateOccurrence {
             id,
             definition_id: part.definition_id(),
-            name: self.names.part(self.into, part.definition_id()),
+            name: self.part_names.take(part.name(), shape),
             transform,
             parent,
             tags,
@@ -606,6 +626,15 @@ impl Copier<'_> {
                 color: part.color(),
             });
         }
+        // A part moved within the copied component, an open door, stands so in the copy.
+        let poses = self.source.snapshot.instance_poses(part.id());
+        self.commands.extend(poses.map(|(path, transform)| {
+            let steps = path.steps().iter();
+            CanonicalCommand::SetInstancePose {
+                path: steps.fold(InstancePath::root(id), |path, step| path.with_step(*step)),
+                transform,
+            }
+        }));
     }
 
     /// A tag deleted since the source was copied is left off; its ID may be

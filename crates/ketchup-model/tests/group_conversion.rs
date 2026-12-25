@@ -332,3 +332,81 @@ fn what_the_document_says_about_a_part_refuses_the_conversion_and_is_kept() {
         assert_eq!(document.current().canonical_digest(), before);
     }
 }
+
+/// A component has one category in each classification, so the one of a single part would be
+/// lost.
+#[test]
+fn a_category_only_some_parts_have_refuses_the_conversion_by_name() {
+    let mut document = kitchen();
+    let material = ClassificationDimensionId(1);
+    let (oak, pine) = (ClassificationCategoryId(1), ClassificationCategoryId(2));
+    let set = |id, category| CanonicalCommand::SetOccurrenceClassification {
+        occurrence_id: id,
+        dimension_id: material,
+        category_id: Some(category),
+    };
+    apply(
+        &mut document,
+        vec![
+            CanonicalCommand::UpsertClassificationDimension {
+                id: material,
+                name: "Material".into(),
+                categories: vec![(oak, "Oak".into()), (pine, "Pine".into())],
+            },
+            set(SIDE, oak),
+            set(FRONT, oak),
+            set(SCREW, pine),
+        ],
+    );
+    let refused = document
+        .convert_group_to_component(CABINET, "Cabinet")
+        .err()
+        .unwrap();
+    assert_eq!(refused.code(), "canonical.part_category_alone");
+    let said = refused.to_string();
+    assert!(
+        said.contains("\"Side\"") && said.contains("\"Material: Oak\""),
+        "{said}"
+    );
+
+    apply(&mut document, vec![set(SCREW, oak)]);
+    let converted = document
+        .convert_group_to_component(CABINET, "Cabinet")
+        .unwrap();
+    let kept = document
+        .current()
+        .occurrence_classification(converted.component_occurrence_id, material);
+    assert_eq!(kept, Some(oak));
+}
+
+/// A part moved within its copy of a component stands there when that copy goes into another
+/// component.
+#[test]
+fn a_nested_component_keeps_the_places_of_its_parts_in_this_copy() {
+    let mut document = kitchen();
+    let drawer = document
+        .convert_group_to_component(DRAWER, "Drawer")
+        .unwrap()
+        .component_occurrence_id;
+    let snapshot = document.current();
+    let front = snapshot
+        .scene_query()
+        .into_iter()
+        .find(|part| part.occurrence_name == "Front")
+        .unwrap();
+    assert_eq!(front.instance_path.root_occurrence(), drawer);
+    apply(
+        &mut document,
+        vec![CanonicalCommand::ApplyAssemblySolve {
+            source_revision: snapshot.revision_id(),
+            source_digest: snapshot.canonical_digest(),
+            transforms: Vec::new(),
+            instance_transforms: vec![(front.instance_path, at(6.0, -300.0, 0.0))],
+        }],
+    );
+    let before = parts(&document.current());
+    document
+        .convert_group_to_component(CABINET, "Cabinet")
+        .unwrap();
+    assert_eq!(parts(&document.current()), before);
+}

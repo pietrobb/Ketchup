@@ -1935,7 +1935,7 @@ component-held-clearance = Clearance volume { $holder } belongs to “{ $part }�
 component-held-sheet = Drawing sheet “{ $holder }” shows “{ $part }” and would no longer find it. Delete the sheet first and draw it again afterwards
 component-held-code = “{ $part }” has the production code { $holder }, which would be lost. Clear the code first and assign it again afterwards
 component-held-grounded = “{ $part }” is grounded and the other parts are not. Ground all of them, or none, and try again
-component-held-pose = “{ $part }” has been moved in this copy of its component only, and that place would be lost. Insert a new copy of the component and use that one
+component-held-category = “{ $part }” has the category { $holder } and the other parts do not, so it would be lost. Give all of them the same category, or clear it, and try again
 digest-made-unique = Made unique — new definition, other occurrences untouched · 1 undo step
 digest-undo = Undo — one command batch reverted
 digest-redo = Redo
@@ -2135,6 +2135,10 @@ digest-cut-to-clipboard = Cut { $count ->
         [one] { $count } occurrence
        *[other] { $count } occurrences
     } to the clipboard · 1 undo step
+cut-lost = Paste will not bring back: { $what }
+cut-lost-joints = joints ({ $count })
+cut-lost-grounding = grounding ({ $count })
+cut-lost-categories = categories ({ $count })
 digest-pasted-from-clipboard = Pasted { $count ->
         [one] { $count } shared occurrence
        *[other] { $count } shared occurrences

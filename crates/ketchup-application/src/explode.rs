@@ -214,14 +214,10 @@ fn exploded_parts<'a>(
 }
 
 /// Deleting the component prunes or refuses whatever names it or a part below it, so each of
-/// these is named first. What the plan carries over is not lost: the grounding of the whole
-/// component, and a place of its own that a direct part has in this copy.
+/// these is named first. The plan carries over the grounding of the whole component.
 fn check_nothing_is_lost(snapshot: &Snapshot, component: &Occurrence) -> Result<(), Rejection> {
-    let carried = |held: &HeldPart| match held.holder {
-        PartHolder::Grounding => held.path.is_root(),
-        PartHolder::PoseOverride => parts_deep(&held.path) == 1,
-        _ => false,
-    };
+    let carried =
+        |held: &HeldPart| matches!(held.holder, PartHolder::Grounding) && held.path.is_root();
     let lost = snapshot
         .held_parts(|path| path.root_occurrence() == component.id())
         .into_iter()
@@ -238,12 +234,6 @@ fn check_nothing_is_lost(snapshot: &Snapshot, component: &Occurrence) -> Result<
         ))
         .fix_hint(held.holder.fix_hint())
         .caused_by(CanonicalError::PartHeld(held)))
-}
-
-/// How many parts `path` goes through below its root.
-fn parts_deep(path: &InstancePath) -> usize {
-    let is_part = |step: &&InstancePathStep| matches!(step, InstancePathStep::Occurrence(_));
-    path.steps().iter().filter(is_part).count()
 }
 
 /// Makes a group of every group in the component, the outer ones first.
@@ -313,6 +303,16 @@ fn create_part(
         tags: part.tags().union(component.tags()).copied().collect(),
         visible: part.visible() && component.visible(),
     });
+    // The places parts deeper in it have in this copy only.
+    let poses = snapshot.instance_poses(component.id());
+    let deeper = poses.filter(|(pose, _)| path.is_prefix_of(pose) && **pose != path);
+    commands.extend(deeper.map(|(pose, transform)| {
+        let steps = pose.steps().iter().skip(path.steps().len());
+        CanonicalCommand::SetInstancePose {
+            path: steps.fold(InstancePath::root(id), |path, step| path.with_step(*step)),
+            transform,
+        }
+    }));
     if let Some(color) = component.color().or(part.color()) {
         commands.push(CanonicalCommand::SetOccurrenceColor {
             id,

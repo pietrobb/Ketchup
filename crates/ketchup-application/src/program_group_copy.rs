@@ -233,10 +233,12 @@ impl ProgramCopy {
             .filter(|name| owned.members.contains(name))
             .collect::<Vec<_>>();
         parts.iter().for_each(|name| name_copy(name));
-        // A program declares a group after its members.
-        let groups = (model.groups.iter())
+        // A program declares a group after its members, while add_to_group() puts one into
+        // a group declared before: a group with fewer members comes first.
+        let mut groups = (model.groups.iter())
             .filter(|group| owned.members.contains(&group.name))
             .collect::<Vec<_>>();
+        groups.sort_by_key(|group| model.member_names(&group.name).len());
         groups.iter().for_each(|group| name_copy(&group.name));
         let groups = groups
             .into_iter()

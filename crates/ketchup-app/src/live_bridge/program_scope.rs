@@ -6,11 +6,13 @@ use crate::EditContext;
 use ketchup_model::document::GroupId;
 
 impl LiveBridge {
-    pub(super) fn program_scope(
+    /// `program` as it is planned: refused when it names what it may not, and with the
+    /// groups the user selected as whole objects where it copies the selection.
+    pub(super) fn scoped_program(
         app: &KetchupApp,
-        program: &AssistantCadEditProgram,
+        program: AssistantCadEditProgram,
         requester: busy::Requester,
-    ) -> Result<(), &'static str> {
+    ) -> Result<AssistantCadEditProgram, &'static str> {
         for operation in &program.operations {
             let selector = match operation {
                 AssistantCadEditOperation::Delete { selector, .. }
@@ -86,7 +88,7 @@ impl LiveBridge {
                 }
             }
         }
-        Ok(())
+        Ok(app.with_selected_groups_copied(program))
     }
 
     /// Whether a group lies directly in the open context, or there in groups that

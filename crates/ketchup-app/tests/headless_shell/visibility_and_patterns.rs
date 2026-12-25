@@ -2037,11 +2037,19 @@ fn linear_pattern_is_localized_previewed_shared_and_one_undo_step() {
             );
         }
         // The planner's one copy name rule, the same as for an MCP pattern.
+        // "Box-1 #1" is a number of the shape; the pseudo locale puts it in brackets, which
+        // makes it a name of its own.
         let definition_name = shell.app().definition_name(DefinitionId(1)).unwrap();
+        let original = shell.app().occurrence_name(OccurrenceId(1)).unwrap();
+        let base = if original.starts_with(&definition_name) {
+            definition_name
+        } else {
+            original
+        };
         for occurrence_id in 2..=4 {
             assert_eq!(
                 shell.app().occurrence_name(OccurrenceId(occurrence_id)),
-                Some(format!("{definition_name} {occurrence_id}"))
+                Some(format!("{base} {occurrence_id}"))
             );
             assert_eq!(
                 shell.app().occurrence_box_geometry(occurrence_id),

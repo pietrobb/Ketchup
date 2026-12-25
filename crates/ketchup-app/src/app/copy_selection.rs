@@ -16,6 +16,14 @@ pub(crate) struct Copied {
     grabbed: SelectionId,
 }
 
+/// The selection a [`CopySource`] was read from.
+#[derive(PartialEq)]
+pub(crate) struct SelectedCopy {
+    epoch: u64,
+    contexts: Vec<EditContext>,
+    objects: ObjectSet,
+}
+
 impl MoveCopyCorrection {
     /// The way of each copy from the original.
     fn maps(&self) -> Result<Vec<Transform>, CanonicalError> {
@@ -44,8 +52,21 @@ impl KetchupApp {
     }
 
     /// What the copy commands take: the only place that reads the selection for a copy.
+    /// The tool rail asks in every frame, so the last answer is kept until the document,
+    /// the selection or the open context changes.
     pub(crate) fn selected_copy_source(&self) -> Result<CopySource, Rejection> {
-        self.copy_source_of(&self.selected_objects())
+        let of = SelectedCopy {
+            epoch: self.document.mutation_epoch(),
+            contexts: self.selection.edit_context.clone(),
+            objects: self.selected_objects(),
+        };
+        let kept = &self.hover.copy_source;
+        if let Some((_, source)) = kept.borrow().as_ref().filter(|(kept, _)| *kept == of) {
+            return Ok(source.clone());
+        }
+        let source = self.copy_source_of(&of.objects)?;
+        kept.replace(Some((of, source.clone())));
+        Ok(source)
     }
 
     pub(crate) fn copy_source_of(&self, objects: &ObjectSet) -> Result<CopySource, Rejection> {

@@ -531,11 +531,11 @@ fn a_shape_gone_or_changed_since_the_copy_is_refused() {
             name: "Plank".into(),
         }],
     );
-    // A new name is no new shape; the copy is named by it.
+    // A new name of the shape is no new shape; the copy is named after the part.
     let plan = plan_copies(&document.current(), &picked, &map, None).unwrap();
     let renamed = with(&document.current(), &plan);
     let name = renamed.occurrence(made_parts(&plan)[0]).unwrap().name();
-    assert!(name.starts_with("Plank "), "{name}");
+    assert!(name.starts_with("Board "), "{name}");
 
     let target =
         FeatureParameterTarget::new(feature, "extent.distance", ParameterValueType::Length)
@@ -811,4 +811,96 @@ fn a_copy_after_a_delete_takes_no_id_the_program_still_names() {
             .is_none()
     );
     assert!(document.current().occurrence(OccurrenceId(5)).is_some());
+}
+
+/// The name the user gave a part goes with it; the shape's name and a number took its place.
+#[test]
+fn a_copy_is_named_after_its_part_and_keeps_the_name_after_a_cut() {
+    let mut document = cabinet();
+    let renamed = |id, name: &str| CanonicalCommand::RenameEntity {
+        id: OccurrenceId(id),
+        name: name.into(),
+    };
+    // The second is a number of the shape as well, as the window writes it.
+    let given = ["Left door", "Board č. 1", "Board 7"];
+    let commands = (2_u64..).zip(given).map(|(id, name)| renamed(id, name));
+    apply(&mut document, commands.collect());
+    let picked = source(&document, of_group(CABINET));
+    let names = |snapshot: &Snapshot, plan: &CopiesPlan| {
+        (made_parts(plan).into_iter())
+            .map(|id| snapshot.occurrence(id).unwrap().name().to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    let set = |names: [&str; 3]| names.map(str::to_owned).into();
+    let map = [shift(0.0, 0.0, 500.0)];
+    let plan = plan_copies(&document.current(), &picked, &map, None).unwrap();
+    let copied = names(&with(&document.current(), &plan), &plan);
+    assert_eq!(copied, set(["Left door 2", "Board 2", "Board 3"]));
+
+    let gone = picked
+        .members()
+        .map(|id| CanonicalCommand::DeleteOccurrence { id });
+    apply(&mut document, gone.collect());
+    let plan = plan_copies(&document.current(), &picked, &map, None).unwrap();
+    let pasted = names(&with(&document.current(), &plan), &plan);
+    assert_eq!(pasted, set(given));
+}
+
+/// A door swung open in one copy of a component stands open in what is copied from that copy.
+#[test]
+fn a_part_moved_within_a_component_stands_so_in_its_copies() {
+    let mut document = cabinet();
+    let made = document
+        .convert_group_to_component(CABINET, "Cabinet")
+        .unwrap();
+    let id = made.component_occurrence_id;
+    let snapshot = document.current();
+    let drawer_board = |snapshot: &Snapshot, id: OccurrenceId| {
+        let mut parts = snapshot.scene_query().into_iter();
+        let part = parts.find(|part| {
+            part.instance_path.root_occurrence() == id && part.occurrence_name == "Board 3"
+        });
+        part.unwrap()
+    };
+    let path = drawer_board(&snapshot, id).instance_path;
+    apply(
+        &mut document,
+        vec![CanonicalCommand::ApplyAssemblySolve {
+            source_revision: snapshot.revision_id(),
+            source_digest: snapshot.canonical_digest(),
+            transforms: Vec::new(),
+            instance_transforms: vec![(path, shift(0.0, 400.0, 5.0))],
+        }],
+    );
+    let opened = drawer_board(&document.current(), id).transform;
+    let picked = source(&document, of_part(id));
+    let maps = [shift(0.0, 0.0, 900.0), turn([0.0, 0.0, 1.0], 90.0)];
+    let plan = copy(&mut document, &picked, &maps);
+    for (copy, map) in made_parts(&plan).into_iter().zip(maps) {
+        let stands = drawer_board(&document.current(), copy).transform;
+        assert_placed(stands, map.compose(opened));
+    }
+
+    // Cut and pasted, and by a typed edit after another operation of the same program.
+    apply(
+        &mut document,
+        vec![CanonicalCommand::DeleteOccurrence { id }],
+    );
+    let plan = copy(&mut document, &picked, &maps[..1]);
+    let pasted = made_parts(&plan)[0];
+    let stands = drawer_board(&document.current(), pasted).transform;
+    assert_placed(stands, maps[0].compose(opened));
+    let by = |z| AssistantCadEditOperation::Copy {
+        selector: roots(&[pasted.0], &[]),
+        translation_mm: [0.0, 0.0, z],
+    };
+    let batch = edit(&document, vec![by(1000.0), by(2000.0)]);
+    let before = document.current().occurrences().count();
+    document.apply_batch(&batch).unwrap();
+    let after = document.current();
+    assert_eq!(after.occurrences().count(), before + 2);
+    for (copy, z) in after.occurrences().skip(before).zip([1000.0, 2000.0]) {
+        let moved = shift(0.0, 0.0, z).compose(stands);
+        assert_placed(drawer_board(&after, copy.id()).transform, moved);
+    }
 }

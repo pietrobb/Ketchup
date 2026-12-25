@@ -1,6 +1,7 @@
 //! Typed CAD edit programs and validation context shared by the MCP bridge
 //! and the window's own tools.
 
+use super::object_pick::group_parts;
 use crate::*;
 
 impl KetchupApp {
@@ -39,13 +40,43 @@ impl KetchupApp {
         )
     }
 
+    /// `program` with every selected group named as one where it copies the current
+    /// selection, so that the copy is a group with the hidden parts too, as the window
+    /// makes it.
+    pub(crate) fn with_selected_groups_copied(
+        &self,
+        mut program: AssistantCadEditProgram,
+    ) -> AssistantCadEditProgram {
+        let objects = self.selected_objects();
+        if objects.groups.is_empty() {
+            return program;
+        }
+        let copied = (program.operations.iter_mut())
+            .filter_map(AssistantCadEditOperation::copied_mut)
+            .filter(|selector| matches!(selector, AssistantCadEntitySelector::CurrentSelection {}));
+        let parts = (objects.occurrences.iter()).map(|path| path.root_occurrence().0);
+        let parts = parts.collect::<BTreeSet<_>>();
+        for selector in copied {
+            *selector = AssistantCadEntitySelector::Roots {
+                occurrence_ids: parts.iter().copied().collect(),
+                group_ids: objects.groups.iter().map(|id| id.0).collect(),
+            };
+        }
+        program
+    }
+
     pub fn plan_assistant_cad_edit_program(
         &self,
         program: &AssistantCadEditProgram,
     ) -> Result<CommandBatch, Box<AssistantRejectionDiagnostic>> {
+        // A selected group is all its parts, the hidden ones too: moved without them it
+        // would fall apart.
+        let snapshot = self.document.current();
+        let mut selected = self.selected_occurrence_ids();
+        selected.extend(group_parts(&snapshot, &self.selection.groups).map(Occurrence::id));
         ketchup_application::plan_assistant_cad_edit_program(
             &self.document,
-            &self.selected_occurrence_ids(),
+            &selected,
             &self.exact.topology_results,
             program,
         )

@@ -374,6 +374,9 @@ pub(super) fn authoritative_writes(
                     }),
                 );
             }
+            CanonicalCommand::SetInstancePose { path, .. } => {
+                writes.insert(AuthoritativeDependency::Occurrence(path.root_occurrence()));
+            }
             CanonicalCommand::SetOccurrenceGrounded { id, .. } => {
                 writes.insert(AuthoritativeDependency::GroundedOccurrence(*id));
             }
@@ -1128,16 +1131,10 @@ pub(super) fn authoritative_dependencies(
                 instance_transforms,
                 ..
             } => {
-                dependencies.extend(
-                    transforms
-                        .iter()
-                        .map(|(id, _)| AuthoritativeDependency::Occurrence(*id)),
-                );
-                dependencies.extend(
-                    instance_transforms.iter().map(|(path, _)| {
-                        AuthoritativeDependency::Occurrence(path.root_occurrence())
-                    }),
-                );
+                let instances = instance_transforms.iter();
+                let moved = (transforms.iter().map(|(id, _)| *id))
+                    .chain(instances.map(|(path, _)| path.root_occurrence()));
+                dependencies.extend(moved.map(AuthoritativeDependency::Occurrence));
                 dependencies.extend(
                     snapshot
                         .grounded_occurrences()
@@ -1169,6 +1166,9 @@ pub(super) fn authoritative_dependencies(
                 dependencies.extend(snapshot.assembly_motion_couplings().map(|coupling| {
                     AuthoritativeDependency::AssemblyMotionCoupling(coupling.id())
                 }));
+            }
+            CanonicalCommand::SetInstancePose { path, .. } => {
+                dependencies.insert(AuthoritativeDependency::Occurrence(path.root_occurrence()));
             }
             CanonicalCommand::SetOccurrenceGrounded { id, .. } => {
                 support::add_grounding_dependencies(*id, &mut dependencies);

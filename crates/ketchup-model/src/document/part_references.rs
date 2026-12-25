@@ -173,7 +173,8 @@ pub enum PartHolder {
     DrawingSheet(String),
     ProductionCode(String),
     Grounding,
-    PoseOverride,
+    /// A category the other parts do not have, after the name of its classification.
+    Category(String),
 }
 
 impl PartHolder {
@@ -194,7 +195,7 @@ impl PartHolder {
             Self::DrawingSheet(_) => "canonical.part_in_drawing_sheet",
             Self::ProductionCode(_) => "canonical.part_has_production_code",
             Self::Grounding => "canonical.part_grounded_alone",
-            Self::PoseOverride => "canonical.part_pose_override",
+            Self::Category(_) => "canonical.part_category_alone",
         }
     }
 
@@ -226,8 +227,8 @@ impl PartHolder {
                 "Clear the production code first and assign it again afterwards."
             }
             Self::Grounding => "Ground all parts of the whole or none of them, then try again.",
-            Self::PoseOverride => {
-                "Place a new copy of the component and use that one: a new copy has every part in its component's own place."
+            Self::Category(_) => {
+                "Give all parts of the whole the same category, or clear it, then try again."
             }
         }
     }
@@ -298,9 +299,10 @@ impl fmt::Display for PartHolder {
             Self::DrawingSheet(name) => write!(formatter, "drawing sheet {name:?} shows it"),
             Self::ProductionCode(code) => write!(formatter, "it has the production code {code}"),
             Self::Grounding => formatter.write_str("it is grounded on its own"),
-            Self::PoseOverride => {
-                formatter.write_str("it has a place of its own in this copy of its component")
-            }
+            Self::Category(name) => write!(
+                formatter,
+                "it has the category {name:?} and the other parts do not"
+            ),
         }
     }
 }
@@ -402,9 +404,6 @@ pub(super) fn held_parts(
     }
     for path in &product.grounded_instances {
         hold(path, PartHolder::Grounding);
-    }
-    for path in product.instance_transform_overrides.keys() {
-        hold(path, PartHolder::PoseOverride);
     }
     held
 }

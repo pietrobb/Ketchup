@@ -152,6 +152,7 @@ impl BatchEdit {
             | CanonicalCommand::ApplySolidTool(..) => occurrences::apply(self, command)?,
             CanonicalCommand::GuardAssemblyRecompute { .. }
             | CanonicalCommand::ApplyAssemblySolve { .. }
+            | CanonicalCommand::SetInstancePose { .. }
             | CanonicalCommand::CreateAssemblyMate(..)
             | CanonicalCommand::RebindAssemblyMate(..)
             | CanonicalCommand::SetAssemblyMateKind { .. }
