@@ -23,9 +23,20 @@ type Point = [f64; 2];
 /// its length in, past the wedge a slanted edge leaves there.
 // not a tolerance: a sampling place.
 const OPEN_END: f64 = 0.02;
+/// Where a hole meets a recess, how far a wall beside the place may lean along
+/// the recess's side and still be a wall: more, and the gap only opens out.
+// not a tolerance: about 6 degrees.
+const LEAN: f64 = 0.1;
+/// The cosine of the greatest turn over which a side carries that opening on.
+// not a tolerance: about 45 degrees, more than between the pieces of an arc.
+const CARRIES_ON: f64 = 0.7;
 
 /// A wall's thickness and the two places it stands between.
 pub(super) type Gap = (f64, [f64; 3], [f64; 3]);
+
+/// The walls from a hole to each side of an outline, in its order, each with
+/// whether it lies past the hole's end.
+type Sides = Vec<Vec<(Gap, bool)>>;
 
 /// A recess inside the part: its outline across z, filled on the left of every
 /// edge, and the heights it spans.
@@ -99,9 +110,13 @@ fn levels(span: [f64; 2], shapes: &[&Shape<'_>]) -> Vec<f64> {
         .collect()
 }
 
-/// Whether material fills the wall all the way; along the part's edge or on
-/// its face it is read just inside.
-fn stands(material: &impl Fn([f64; 3]) -> bool, (wall, from, to): &Gap) -> bool {
+/// The lengths of material from one place of the wall towards the other, up to
+/// `limit`; along the part's edge or on its face it is read just inside.
+fn fills(
+    material: &impl Fn([f64; 3]) -> bool,
+    (wall, from, to): &Gap,
+    limit: f64,
+) -> impl Iterator<Item = f64> {
     let along = scale(sub(*to, *from), 1.0 / wall);
     let flat = along[0].hypot(along[1]);
     let sideways = if flat > ROUNDING {
@@ -109,14 +124,81 @@ fn stands(material: &impl Fn([f64; 3]) -> bool, (wall, from, to): &Gap) -> bool 
     } else {
         vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
     };
-    let limit = wall - CONTACT_FIT_MM;
     std::iter::once([0.0; 3])
         .chain(
             sideways
-                .iter()
-                .flat_map(|axis| [scale(*axis, PROBE_MM), scale(*axis, -PROBE_MM)]),
+                .into_iter()
+                .flat_map(|axis| [scale(axis, PROBE_MM), scale(axis, -PROBE_MM)]),
         )
-        .any(|shift| leaves(material, add(*from, shift), along, 0.0, limit) > wall - PROBE_MM)
+        .map(move |shift| leaves(material, add(*from, shift), along, 0.0, limit))
+}
+
+/// Whether material fills the wall all the way.
+fn stands(material: &impl Fn([f64; 3]) -> bool, gap: &Gap) -> bool {
+    fills(material, gap, gap.0 - CONTACT_FIT_MM).any(|filled| filled > gap.0 - PROBE_MM)
+}
+
+/// Whether material fills the wall and ends with it.
+fn closed(material: &impl Fn([f64; 3]) -> bool, gap: &Gap) -> bool {
+    fills(material, gap, gap.0 + 1.0).any(|filled| (filled - gap.0).abs() <= PROBE_MM)
+}
+
+/// The walls from a hole to the sides of `outline`, one list for each, that are
+/// left where the two meet: not those to a side the hole runs into, nor to one
+/// the gap only opens out along from there. The rest of the outline can still
+/// come near the hole (review run 1735).
+fn past_contact(outline: &Rings, sides: Sides) -> Vec<(Gap, bool)> {
+    let nearest: Vec<Option<Gap>> = (sides.iter())
+        .map(|walls| {
+            (walls.iter())
+                .map(|(gap, _)| *gap)
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+        })
+        .collect();
+    let runs: Vec<Point> = edges(outline)
+        .map(|(start, end)| {
+            let step = sub2(end, start);
+            step.map(|value| value / step[0].hypot(step[1]))
+        })
+        .collect();
+    // How far the line across each gap leans along the side.
+    let leans: Vec<f64> = (nearest.iter().zip(&runs))
+        .map(|(gap, run)| {
+            gap.map_or(f64::INFINITY, |(wall, from, to)| {
+                let across = sub(to, from);
+                dot2([across[0], across[1]], *run).abs() / wall.max(ROUNDING)
+            })
+        })
+        .collect();
+    let mut apart = vec![false; sides.len()];
+    let mut first = 0;
+    for ring in outline {
+        let count = ring.len();
+        for index in 0..count {
+            let side = first + index;
+            let Some((wall, ..)) = nearest[side].filter(|gap| gap.0 > PROBE_MM) else {
+                continue;
+            };
+            let next = [index + count - 1, index + 1]
+                .map(|next| first + next % count)
+                .map(|next| (dot2(runs[next], runs[side]) > CARRIES_ON).then_some(next));
+            let opens = |next: Option<usize>| {
+                next.and_then(|next| nearest[next])
+                    .is_some_and(|gap| gap.0 < wall)
+            };
+            // On a rounded corner the wall is where the side runs level.
+            let levels =
+                |next: Option<usize>| next.is_some_and(|next| leans[next] < leans[side] - ROUNDING);
+            apart[side] = ![(next[0], next[1]), (next[1], next[0])]
+                .into_iter()
+                .any(|(back, on)| opens(back) && (leans[side] > LEAN || levels(on)));
+        }
+        first += count;
+    }
+    (sides.into_iter().zip(apart))
+        .filter(|(_, apart)| *apart)
+        .flat_map(|(walls, _)| walls)
+        .collect()
 }
 
 pub(super) fn first_standing(
@@ -270,18 +352,32 @@ impl Bore {
         boxes_apart(around, bounds(&shape.outline)) < least
     }
 
-    /// The walls to `shape`, each with whether it lies past the hole's end;
-    /// `None` when the two meet and are one shape.
-    fn walls(&self, shape: &Shape<'_>, others: &[&Shape<'_>]) -> Option<Vec<(Gap, bool)>> {
-        if self.inward[2].abs() > 0.5 {
+    /// The walls to `shape`, each with whether it lies past the hole's end.
+    /// Where the two meet they are one shape, and only what stands closed
+    /// between the hole and another side of the recess is a wall.
+    fn walls(
+        &self,
+        shape: &Shape<'_>,
+        others: &[&Shape<'_>],
+        material: &impl Fn([f64; 3]) -> bool,
+    ) -> Vec<(Gap, bool)> {
+        let (sides, inside) = if self.inward[2].abs() > 0.5 {
             self.walls_along(shape, others)
         } else {
             self.walls_across(shape)
+        };
+        let mut all = sides.iter().flatten().chain(&inside);
+        if all.all(|((wall, ..), _)| *wall > PROBE_MM) {
+            return sides.into_iter().flatten().chain(inside).collect();
         }
+        let mut walls = past_contact(&shape.outline, sides);
+        walls.retain(|(gap, _)| closed(material, gap));
+        walls
     }
 
-    /// Of a hole along z, which is a prism as the recess is.
-    fn walls_along(&self, shape: &Shape<'_>, others: &[&Shape<'_>]) -> Option<Vec<(Gap, bool)>> {
+    /// Of a hole along z, which is a prism as the recess is: to each side of
+    /// the recess, and to its floor when the hole is over it.
+    fn walls_along(&self, shape: &Shape<'_>, others: &[&Shape<'_>]) -> (Sides, Vec<(Gap, bool)>) {
         let centre = [self.entry[0], self.entry[1]];
         let ends = [self.entry[2], self.end()[2]];
         let z = [ends[0].min(ends[1]), ends[0].max(ends[1])];
@@ -294,63 +390,70 @@ impl Bore {
                 .map(|z| [z, z])
                 .collect()
         };
-        let inside = contains(&shape.outline, centre).then_some(centre);
-        let mut walls = Vec::new();
-        for q in
-            (edges(&shape.outline).map(|(start, end)| nearest(centre, start, end))).chain(inside)
-        {
+        let wall_to = |q: Point| {
             let away = sub2(q, centre);
             let distance = away[0].hypot(away[1]);
             let wall = (distance - self.radius).max(0.0).hypot(lift);
-            if wall <= PROBE_MM {
-                return None;
-            }
             let share = (self.radius / distance.max(ROUNDING)).min(1.0);
             let p = [centre[0] + away[0] * share, centre[1] + away[1] * share];
-            walls.extend(
-                (heights.iter()).map(|z| ((wall, at(p, z[0]), at(q, z[1])), lift > PROBE_MM)),
-            );
-        }
-        Some(walls)
+            (heights.iter())
+                .map(|z| ((wall, at(p, z[0]), at(q, z[1])), lift > PROBE_MM))
+                .collect::<Vec<_>>()
+        };
+        let sides = edges(&shape.outline)
+            .map(|(start, end)| wall_to(nearest(centre, start, end)))
+            .collect();
+        let inside = contains(&shape.outline, centre).then_some(centre);
+        (sides, inside.into_iter().flat_map(wall_to).collect())
     }
 
-    fn walls_across(&self, shape: &Shape<'_>) -> Option<Vec<(Gap, bool)>> {
-        let middle = scale(self.inward, self.depth / 2.0);
-        let middle = add(self.entry, middle);
-        let inside = contains(&shape.outline, [middle[0], middle[1]]);
-        let inside = inside.then_some([self.depth / 2.0, 0.0]);
-        self.walls_across_to(&shape.outline, shape.z, inside, -ROUNDING)
+    fn walls_across(&self, shape: &Shape<'_>) -> (Sides, Vec<(Gap, bool)>) {
+        let middle = add(self.entry, scale(self.inward, self.depth / 2.0));
+        let sides = self.walls_across_to(&shape.outline, shape.z, -ROUNDING);
+        let inside = contains(&shape.outline, [middle[0], middle[1]])
+            .then(|| self.wall_across(shape.z, [self.depth / 2.0, 0.0]));
+        (sides, inside.into_iter().collect())
     }
 
-    /// Of a hole across z to `outline` over the heights `z`, `from` a depth of
-    /// the hole on: it is nearest at a corner, beside the hole's axis, where it
-    /// comes past the hole's rim or end, or square to the rim of the end.
-    fn walls_across_to(
-        &self,
-        outline: &Rings,
-        z: [f64; 2],
-        inside: Option<Point>,
-        from: f64,
-    ) -> Option<Vec<(Gap, bool)>> {
+    /// Of a hole across z to the place `a` along it and `b` beside its axis,
+    /// at the nearest of the heights `z`.
+    fn wall_across(&self, z: [f64; 2], [a, b]: Point) -> (Gap, bool) {
+        let along = [self.inward[0], self.inward[1]];
+        let side = [-along[1], along[0]];
+        let height = self.entry[2];
+        let level = height.clamp(z[0], z[1]);
+        let place = |a: f64, b: f64| -> Point {
+            std::array::from_fn(|i| self.entry[i] + a * along[i] + b * side[i])
+        };
+        let radial = b.hypot(level - height);
+        let ahead = (a - self.depth).max(0.0);
+        let wall = (radial - self.radius).max(0.0).hypot(ahead);
+        let share = (self.radius / radial.max(ROUNDING)).min(1.0);
+        let from = at(
+            place(a.min(self.depth), b * share),
+            height + (level - height) * share,
+        );
+        ((wall, from, at(place(a, b), level)), ahead > PROBE_MM)
+    }
+
+    /// Of a hole across z to each side of `outline` over the heights `z`, `from`
+    /// a depth of the hole on: it is nearest at a corner, beside the hole's
+    /// axis, where it comes past the hole's rim or end, or square to the rim of
+    /// the end.
+    fn walls_across_to(&self, outline: &Rings, z: [f64; 2], from: f64) -> Sides {
         let along = [self.inward[0], self.inward[1]];
         let side = [-along[1], along[0]];
         let entry = [self.entry[0], self.entry[1]];
-        let height = self.entry[2];
-        let level = height.clamp(z[0], z[1]);
-        let off = (level - height).abs();
+        let off = self.entry[2].clamp(z[0], z[1]) - self.entry[2];
         let rim = (self.radius * self.radius - off * off).max(0.0).sqrt();
-        let place = |a: f64, b: f64| -> Point {
-            std::array::from_fn(|i| entry[i] + a * along[i] + b * side[i])
-        };
-        let mut places: Vec<Point> = inside.into_iter().collect();
-        for (start, end) in edges(outline) {
-            let [p, q] = [start, end]
-                .map(|point| sub2(point, entry))
-                .map(|from| [dot2(from, along), dot2(from, side)]);
-            let step = sub2(q, p);
-            let crossing = |axis: usize, value: f64| (value - p[axis]) / step[axis];
-            let foot = |b: f64| dot2(sub2([self.depth, b], p), step) / dot2(step, step);
-            places.extend(
+        edges(outline)
+            .map(|(start, end)| {
+                let [p, q] = [start, end]
+                    .map(|point| sub2(point, entry))
+                    .map(|from| [dot2(from, along), dot2(from, side)]);
+                let step = sub2(q, p);
+                let crossing = |axis: usize, value: f64| (value - p[axis]) / step[axis];
+                let foot = |b: f64| dot2(sub2([self.depth, b], p), step) / dot2(step, step);
                 [
                     0.0,
                     1.0,
@@ -364,25 +467,12 @@ impl Bore {
                 ]
                 .into_iter()
                 .filter(|t| (0.0..=1.0).contains(t))
-                .map(|t| [p[0] + t * step[0], p[1] + t * step[1]]),
-            );
-        }
-        let mut walls = Vec::new();
-        for [a, b] in places.into_iter().filter(|place| place[0] >= from) {
-            let radial = b.hypot(off);
-            let ahead = (a - self.depth).max(0.0);
-            let wall = (radial - self.radius).max(0.0).hypot(ahead);
-            if wall <= PROBE_MM {
-                return None;
-            }
-            let share = (self.radius / radial.max(ROUNDING)).min(1.0);
-            let from = at(
-                place(a.min(self.depth), b * share),
-                height + (level - height) * share,
-            );
-            walls.push(((wall, from, at(place(a, b), level)), ahead > PROBE_MM));
-        }
-        Some(walls)
+                .map(|t| [p[0] + t * step[0], p[1] + t * step[1]])
+                .filter(|place| place[0] >= from)
+                .map(|place| self.wall_across(z, place))
+                .collect()
+            })
+            .collect()
     }
 
     /// Whether `validate` reports the wall straight behind the hole, when it is
@@ -420,7 +510,8 @@ impl Bore {
         if hole.through || self.inward[2].abs() > 0.5 {
             return None;
         }
-        let mut walls = self.walls_across_to(outline, *z, None, self.depth + PROBE_MM)?;
+        let sides = self.walls_across_to(outline, *z, self.depth + PROBE_MM);
+        let mut walls: Vec<_> = sides.into_iter().flatten().collect();
         walls.retain(|((wall, ..), _)| *wall < least - CONTACT_FIT_MM);
         if walls.is_empty() {
             return None;
@@ -585,9 +676,7 @@ pub(super) fn find(
                 .filter(|other| !std::ptr::eq(**other, *shape))
                 .copied()
                 .collect();
-            let Some(walls) = bore.walls(shape, &others) else {
-                continue;
-            };
+            let walls = bore.walls(shape, &others, material);
             let gaps = bore.untold(walls, reported && !crosses, least);
             if let Some((wall, from, to)) = first_standing(material, gaps) {
                 let names = [hole.id.as_str(), shape.name];

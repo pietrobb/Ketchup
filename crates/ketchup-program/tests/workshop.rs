@@ -1128,6 +1128,85 @@ fn a_wall_past_a_slot_the_hole_crosses_is_told_once() {
     }
 }
 
+/// A hole that runs into one leg of a cut can still leave a thin wall to
+/// another leg of it, past its end or beside it: the contact ended the
+/// measuring of the whole cut (review run 1735).
+#[test]
+fn a_wall_to_another_leg_of_a_cut_the_hole_meets_is_told() {
+    let check = |hole: &str, profile: &str| {
+        let source = format!(
+            "workshop(drills=[(5,40)],cutters=[(8,20)],corner_radius=4,min_wall=4)\n\
+             p=box('plate',(200,100,18),grounded=True)\n\
+             hole(p,{hole},diameter=5,id='bore')\n\
+             cut(p,profile={profile},through=True,name='win')\n"
+        );
+        let report = run("workshop.star", &source, &BTreeMap::new()).unwrap().1;
+        let missed = report.bom.limits_missed.clone();
+        let found = (report.issues.into_iter())
+            .filter(|issue| issue.severity == Severity::Warning && issue.kind != "floating_part")
+            .collect::<Vec<_>>();
+        (found, missed)
+    };
+    let across = "'x-',at=(50,9),depth=30";
+    let down = "'z+',at=(22,50),depth=18,through=True";
+    for (hole, profile) in [
+        // Past the hole's end.
+        (
+            across,
+            "[(10,40),(20,40),(20,70),(32,70),(32,40),(60,40),(60,80),(10,80)]",
+        ),
+        // Beside the hole, past the leg it crosses.
+        (
+            across,
+            "[(10,40),(20,40),(20,54.5),(60,54.5),(60,70),(10,70)]",
+        ),
+        // The same with the corner between them rounded.
+        (
+            across,
+            "round_corners([(10,40),(20,40),(20,54.5),(60,54.5),(60,70),(10,70)],1.5)",
+        ),
+        // Beside a hole along the cut, on the edge of its first leg.
+        (
+            down,
+            "[(10,40),(20,40),(20,70),(26.5,70),(26.5,40),(60,40),(60,80),(10,80)]",
+        ),
+    ] {
+        let (found, missed) = check(hole, profile);
+        assert!(
+            (found.iter()).any(|issue| issue.kind == "wall_too_thin"
+                && issue.message.contains("bore")
+                && issue.message.contains("2 mm")),
+            "{profile}: {found:?}"
+        );
+        assert_eq!(missed["wall_too_thin"], ["plate"]);
+    }
+    // The hole and the cut are one shape where they meet, and no wall.
+    for (hole, profile) in [
+        // It ends inside the cut, whole or by a part of its width.
+        (across, "[(20,30),(60,30),(60,70),(20,70)]"),
+        (across, "[(20,51),(31,51),(31,70),(20,70)]"),
+        // It crosses a slot that ends just aside of it, square or slanted.
+        (across, "[(10,40),(20,40),(20,53),(10,53)]"),
+        (across, "[(8,30),(18,30),(24,70),(14,70)]"),
+        (down, "[(10,40),(21,40),(21,53),(10,53)]"),
+        // It runs through the side of a round opening.
+        (
+            across,
+            "[['a',(12,60),(29,60),{'through':(20.5,51.5)}],['b',(29,60),(12,60),{'through':(20.5,68.5)}]]",
+        ),
+        (
+            down,
+            "[['a',(23,50),(40,50),{'through':(31.5,41.5)}],['b',(40,50),(23,50),{'through':(31.5,58.5)}]]",
+        ),
+    ] {
+        let (found, _) = check(hole, profile);
+        assert!(
+            !(found.iter()).any(|issue| issue.kind == "wall_too_thin"),
+            "{profile}: {found:?}"
+        );
+    }
+}
+
 /// An instance is its component's part once more, and cannot be edited apart.
 #[test]
 fn an_accepted_limit_holds_in_every_instance_and_no_copy() {
