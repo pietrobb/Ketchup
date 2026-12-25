@@ -465,8 +465,8 @@ struct Recess<'a> {
     /// Unit direction from its top to its floor, and the depth in the part.
     down: [f64; 3],
     depth_mm: f64,
-    /// The short side of the rectangle around it, and the walls that must both
-    /// stand for it to bind. A cut can be narrower inside (`narrowest`).
+    /// The short side of the rectangle around it as it is drawn. What a cutter
+    /// must pass is `narrowest`.
     width_mm: f64,
     walls: Vec<Wall>,
     corners: Vec<Corner>,
@@ -476,10 +476,50 @@ struct Recess<'a> {
     /// The curve of the profile each side of the outline is a piece of; none
     /// for a straight side.
     curves: Vec<Option<usize>>,
-    /// The side of a cut's profile each side of the outline is a piece of;
-    /// empty for a pocket, whose outline need not show its width.
-    pieces: Vec<usize>,
     z: [f64; 2],
+    opening: Opening,
+}
+
+/// The outline of a recess where a cutter goes in, in its own plane: that of a
+/// pocket in a side face does not lie across the part's z.
+struct Opening {
+    origin: [f64; 3],
+    axes: [[f64; 3]; 2],
+    points: Vec<[f64; 2]>,
+    /// The side of the profile each side of `points` is a piece of.
+    pieces: Vec<usize>,
+}
+
+impl Opening {
+    fn at(&self, point: [f64; 2]) -> [f64; 3] {
+        let [a, b] = self.axes;
+        add(self.origin, add(scale(a, point[0]), scale(b, point[1])))
+    }
+
+    /// The lines the flat faces of `part`'s body draw in this plane, taken
+    /// `by` further: for each its normal and how far along it the line lies.
+    fn body_lines(&self, part: &Part, by: [f64; 3]) -> Vec<([f64; 2], f64)> {
+        let ProgramPartBody::Extrusion { distance_mm, .. } = part.body else {
+            return Vec::new();
+        };
+        let origin = add(self.origin, by);
+        let corners = outline_corners(part);
+        let sides = (0..corners.len()).filter_map(|index| {
+            let along = sub(corners[(index + 1) % corners.len()], corners[index]);
+            let normal = crate::frame::normalized([along[1], -along[0], 0.0])?;
+            Some((normal, corners[index]))
+        });
+        let ends = [0.0, distance_mm].map(|z| {
+            let at = [0.0, 0.0, z];
+            ([0.0, 0.0, 1.0], part.bounds_after(0, (at, at)).0)
+        });
+        (sides.chain(ends))
+            .map(|(normal, at)| {
+                let across = self.axes.map(|axis| dot(normal, axis));
+                (across, dot(normal, sub(at, origin)))
+            })
+            .collect()
+    }
 }
 
 fn recesses(part: &Part) -> Vec<Recess<'_>> {
@@ -529,11 +569,19 @@ fn recesses(part: &Part) -> Vec<Recess<'_>> {
                 bounds: [corners[0], corners[7]],
                 outline: footprint(&corners),
                 curves: vec![None; 4],
-                pieces: Vec::new(),
                 z: [
                     corners[0][2].min(corners[7][2]),
                     corners[0][2].max(corners[7][2]),
                 ],
+                opening: Opening {
+                    origin: corners[0],
+                    axes: [u, v],
+                    points: {
+                        let [across, along] = [length(sides[0]), length(sides[1])];
+                        vec![[0.0, 0.0], [across, 0.0], [across, along], [0.0, along]]
+                    },
+                    pieces: (0..4).collect(),
+                },
             })
         })
         .collect();
@@ -625,6 +673,10 @@ fn cut_recess<'a>(part: &Part, index: usize, cut: &'a ProgramCut, z: [f64; 2]) -
     let (_, widths) = smallest_enclosing_rectangle(segments);
     let (min, max) = crate::model::profile_bounds(segments);
     let ends = [z[1] - depth_mm, z[1]].map(|z| point([min[0], min[1], z])[2]);
+    let outline: Vec<[f64; 2]> = (profile_outline(segments).into_iter())
+        .map(|at| point(lift(at)))
+        .map(|at| [at[0], at[1]])
+        .collect();
     Recess {
         name: &cut.name,
         down: turned(lift(min), [0.0, 0.0, -1.0]),
@@ -636,11 +688,7 @@ fn cut_recess<'a>(part: &Part, index: usize, cut: &'a ProgramCut, z: [f64; 2]) -
             point([min[0], min[1], z[1] - depth_mm]),
             point([max[0], max[1], z[1]]),
         ],
-        outline: profile_outline(segments)
-            .into_iter()
-            .map(|at| point(lift(at)))
-            .map(|at| [at[0], at[1]])
-            .collect(),
+        outline: outline.clone(),
         curves: (segments.iter().enumerate())
             .flat_map(|(index, segment)| {
                 let curved = segment.arc.is_some() || segment.bezier.is_some();
@@ -648,13 +696,18 @@ fn cut_recess<'a>(part: &Part, index: usize, cut: &'a ProgramCut, z: [f64; 2]) -
                 std::iter::repeat_n(curved.then_some(index), pieces)
             })
             .collect(),
-        pieces: (segments.iter().enumerate())
-            .flat_map(|(index, segment)| {
-                let pieces = profile_outline(std::slice::from_ref(segment)).len();
-                std::iter::repeat_n(index, pieces)
-            })
-            .collect(),
         z: [ends[0].min(ends[1]), ends[0].max(ends[1])],
+        opening: Opening {
+            origin: [0.0, 0.0, ends[1]],
+            axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            points: outline,
+            pieces: (segments.iter().enumerate())
+                .flat_map(|(index, segment)| {
+                    let pieces = profile_outline(std::slice::from_ref(segment)).len();
+                    std::iter::repeat_n(index, pieces)
+                })
+                .collect(),
+        },
     }
 }
 
@@ -690,49 +743,38 @@ impl Recess<'_> {
             .any(|(at, out)| material(add(self.deep(*at, 0.9), scale(*out, PROBE_MM))))
     }
 
-    /// The narrowest place of a cut that a cutter must pass: between two sides
-    /// that stand, or, closed all round, by the largest disc in it.
-    fn narrowest(
-        &self,
-        part: &Part,
-        material: &impl Fn([f64; 3]) -> bool,
-    ) -> Option<width::Passage> {
-        let ProgramPartBody::Extrusion { segments, .. } = &part.body else {
-            return None;
-        };
-        if self.pieces.is_empty() {
-            return None;
+    /// The narrowest place a cutter must pass: between two sides that stand,
+    /// or, closed all round, the largest disc in it. None when a cutter of any
+    /// width comes in from the side.
+    fn narrowest(&self, part: &Part, material: &impl Fn([f64; 3]) -> bool) -> Option<Narrowest> {
+        let opening = &self.opening;
+        let outline = || width::Outline::new(&opening.points, &opening.pieces);
+        let lines = opening.body_lines(part, scale(self.down, self.depth_mm * 0.9));
+        let passage = outline()
+            .standing(&lines, |at| material(self.deep(opening.at(at), 0.9)))
+            .narrowest();
+        if let Some(found) = passage {
+            return Some(Narrowest {
+                width: found.width,
+                place: [opening.at(found.from), self.deep(opening.at(found.to), 1.0)],
+                end: found.end,
+            });
         }
-        let body: Vec<[f64; 2]> = (profile_outline(segments).into_iter())
-            .map(|at| {
-                part.bounds_after(0, ([at[0], at[1], 0.0], [at[0], at[1], 0.0]))
-                    .0
-            })
-            .map(|at| [at[0], at[1]])
-            .collect();
-        let deep = self.deep([0.0, 0.0, self.ends()[0]], 0.9)[2];
-        let outline = || width::Outline::new(&self.outline, &self.pieces);
-        let passage = (outline().standing(&body, |at| material([at[0], at[1], deep]))).narrowest();
-        if passage.is_some() || !self.enclosed(material) {
-            return passage;
-        }
-        let [from, to] = self.bounds.map(|at| [at[0], at[1]]);
-        Some(width::Passage {
+        self.enclosed(material).then(|| Narrowest {
             width: outline().widest(),
-            from,
-            to,
+            place: self.bounds,
             end: false,
         })
     }
+}
 
-    /// The heights of its top and floor.
-    fn ends(&self) -> [f64; 2] {
-        if self.down[2] < 0.0 {
-            [self.z[1], self.z[0]]
-        } else {
-            self.z
-        }
-    }
+/// The narrowest place of a recess on the finished part.
+struct Narrowest {
+    width: f64,
+    /// Across it, from the top to the floor.
+    place: [[f64; 3]; 2],
+    /// See `width::Passage::end`.
+    end: bool,
 }
 
 /// Whether a cutter gets into `recess`, reaches its floor and leaves its inner
@@ -746,25 +788,13 @@ fn milled(
     found: &mut Vec<Finding>,
 ) {
     let depth = recess.depth_mm;
-    // A groove open at its ends is as narrow as one closed all round.
-    let grooved = recess.walls.len() == 4
-        && recess.walls.chunks(2).any(|pair| {
-            dot(pair[0].places[0].1, pair[1].places[0].1) < ROUNDING - 1.0
-                && pair.iter().all(|wall| recess.stands(wall, material))
-                && wall_distance(pair) <= recess.width_mm + CONTACT_FIT_MM
-        });
     let narrowest = recess.narrowest(part, material);
-    let binding = narrowest.is_some() || grooved || recess.enclosed(material);
-    let [top, floor] = recess.ends();
+    let binding = narrowest.is_some();
     // The chords of a curve read a little off the width all along.
     let (width, place, end) = narrowest.map_or((recess.width_mm, recess.bounds, false), |found| {
-        let place = [
-            [found.from[0], found.from[1], top],
-            [found.to[0], found.to[1], floor],
-        ];
         let like = (found.width - recess.width_mm).abs() <= CONTACT_FIT_MM;
         let width = if like { recess.width_mm } else { found.width };
-        (width, place, found.end)
+        (width, found.place, found.end)
     });
     let drilled = |radius: f64| {
         shop.drills.iter().any(|drill| {
@@ -894,12 +924,6 @@ fn milled(
             corners.follows = taken.is_some();
         }
     }
-}
-
-/// How far apart two facing walls are.
-fn wall_distance(pair: &[Wall]) -> f64 {
-    let ((a, out), (b, _)) = (pair[0].places[0], pair[1].places[0]);
-    dot(sub(b, a), out).abs()
 }
 
 /// A thin wall beside or under one operation, or between two (no `side`).

@@ -474,6 +474,8 @@ mod tests {
         let bent = "cut(p, profile = [(40, 20), (120, 20), (120, 26), (46, 26), (46, 80), (40, 80)], depth = 5, name = 'bent')\n";
         // Out at both edges of the plate (review run 1744).
         let across = "cut(p, profile = [(-1, 30), (201, 30), (201, 36), (-1, 36)], depth = 5, name = 'across')\n";
+        // Shorter in the plate than it is wide (review run 1745).
+        let notch = "pocket(p, 'z+', rect = (50, -1, 56, 3), depth = 5)\n";
         for (least, machining, kind) in [
             (4.0, bore("50, 4.5", 5, 10.0), "wall_too_thin"),
             (4.0, bore("50, 50", 7, 10.0), "drill_missing"),
@@ -481,6 +483,7 @@ mod tests {
             (4.0, pocket(6, 5), "cutter_too_wide"),
             (4.0, bent.to_owned(), "cutter_too_wide"),
             (4.0, across.to_owned(), "cutter_too_wide"),
+            (4.0, notch.to_owned(), "cutter_too_wide"),
             (4.0, pocket(40, 5), "inner_corner_too_tight"),
             (7.0, bore("50, 50", 5, 12.0), "hole_wall_too_thin"),
             (4.0, facing.to_owned(), "opposing_holes_wall_too_thin"),

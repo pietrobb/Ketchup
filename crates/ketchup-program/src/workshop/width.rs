@@ -1,7 +1,8 @@
-//! The narrowest passage of a cut, measured on its outline. The rectangle around
-//! a bent cut says nothing of it: an L of 6 mm grooves was as wide as its whole
-//! reach (review run 1743). Nor do the sides drawn past the part's edge: only
-//! those with material behind them hold a cutter (review run 1744).
+//! The narrowest passage of a pocket or cut, measured on its outline. The
+//! rectangle around a bent cut says nothing of it: an L of 6 mm grooves was as
+//! wide as its whole reach (review run 1743). Nor do the sides drawn past the
+//! part's edge: only those with material behind them hold a cutter (review runs
+//! 1744 and 1745).
 //!
 //! The Shaper report's `narrowest_opening` (`ketchup-manufacturing`, which this
 //! crate does not build on) measures straight across from side to side. It takes
@@ -114,8 +115,9 @@ impl Outline {
     }
 
     /// The same outline with its sides parted where the material behind them
-    /// begins and ends: at the outline `body` of the part, or at another recess.
-    pub fn standing(self, body: &[Point], material: impl Fn(Point) -> bool) -> Self {
+    /// begins and ends: at a face of the part's body, each a line of `body` by
+    /// its normal and how far along it lies, or at another recess.
+    pub fn standing(self, body: &[(Point, f64)], material: impl Fn(Point) -> bool) -> Self {
         let mut sides = Vec::new();
         for side in self.sides {
             let stands = |t: f64| material(moved(side.at(t), side.inner(), -PROBE_MM));
@@ -123,11 +125,10 @@ impl Outline {
             let mut ends: Vec<f64> = (0..=looks)
                 .map(|place| f64::from(place) / f64::from(looks))
                 .collect();
-            for (index, from) in body.iter().enumerate() {
-                let edge = sub2(body[(index + 1) % body.len()], *from);
-                let lean = cross2(side.along, edge);
+            for (normal, far) in body {
+                let lean = dot2(side.along, *normal);
                 if lean.abs() > ROUNDING {
-                    let t = cross2(sub2(*from, side.start), edge) / lean / side.length;
+                    let t = (far - dot2(side.start, *normal)) / lean / side.length;
                     ends.extend((0.0..=1.0).contains(&t).then_some(t));
                 }
             }
@@ -363,23 +364,35 @@ impl Outline {
 
     /// The corners of the material that stand into the cut, each between the
     /// directions square to its two sides. Where the material ends along a side,
-    /// the second one leads on along that side.
-    fn standing_corners(&self) -> Vec<(Point, Point, Point)> {
+    /// the second one leads on along that side, which is named too.
+    fn standing_corners(&self) -> Vec<(Point, Point, Point, Option<usize>)> {
         let mut corners = Vec::new();
         for (index, side) in self.sides.iter().enumerate() {
             let before = &self.sides[self.before(index)];
             if side.stands && before.stands {
                 if cross2(before.along, side.along) < -super::CORNER_SINE {
-                    corners.push((side.start, before.inner(), side.inner()));
+                    corners.push((side.start, before.inner(), side.inner(), None));
                 }
             } else if side.stands {
                 let back = [-side.along[0], -side.along[1]];
-                corners.push((side.start, back, side.inner()));
+                corners.push((side.start, back, side.inner(), Some(index)));
             } else if before.stands {
-                corners.push((side.start, before.inner(), before.along));
+                let ended = Some(self.before(index));
+                corners.push((side.start, before.inner(), before.along, ended));
             }
         }
         corners
+    }
+
+    /// Whether `disc` lies in a gap of one wall, where another recess runs into
+    /// this one: nothing of this one is behind it, so no cutter must pass it.
+    fn in_gap(&self, disc: &Disc, ended: usize) -> bool {
+        let sides = [ended, disc.side].map(|side| &self.sides[side]);
+        let across = sub2(disc.to, disc.from);
+        let size = across[0].hypot(across[1]);
+        sides[0].segment == sides[1].segment
+            || (sides.iter())
+                .all(|side| cross2(side.along, across).abs() <= super::CORNER_SINE * size)
     }
 
     /// The discs at the corners that stand into the cut, each with whether it
@@ -387,7 +400,7 @@ impl Outline {
     fn corner_discs(&self) -> Vec<(Disc, bool)> {
         let standing = self.standing_corners();
         let mut discs = Vec::new();
-        for (at, before, after) in standing.iter().copied() {
+        for (at, before, after, ended) in standing.iter().copied() {
             let sides = (self.sides.iter())
                 .filter(|side| side.stands)
                 .filter_map(|side| {
@@ -410,9 +423,11 @@ impl Outline {
                 let size = u[0].hypot(u[1]);
                 (size > ROUNDING).then(|| (u.map(|value| value / size), false))
             });
-            discs.extend(
-                (square.chain(fan)).filter_map(|(u, passes)| Some((self.disc(at, u)?, passes))),
-            );
+            discs.extend((square.chain(fan)).filter_map(|(u, passes)| {
+                let disc = self.disc(at, u)?;
+                let gap = ended.is_some_and(|side| self.in_gap(&disc, side));
+                Some((disc, passes && !gap))
+            }));
         }
         discs
     }

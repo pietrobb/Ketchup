@@ -352,6 +352,18 @@ fn a_groove_cut_out_at_the_edge_is_as_narrow_as_a_closed_one() {
     };
     says(&only(&groove(-1)), "cutter_too_wide", &["win", "6 mm wide"]);
     assert_eq!(report(&groove(70)).0, []);
+    // The gap it leaves in the wall of a wide recess makes that one no narrower.
+    for seat in [
+        "[(60,20),(120,20),(120,80),(60,80)]",
+        "[(60,20),(120,20),(120,80),(60,80),(60,46),(60,40)]",
+        "[['a',(120,50),(80,50),{'center':(100,50),'clockwise':False}],\
+          ['b',(80,50),(120,50),{'center':(100,50),'clockwise':False}]]",
+    ] {
+        let issue = only(&source(&format!(
+            "cut(p,profile={seat},depth=9,name='seat')\npocket(p,'z+',rect=(-1,40,85,46),depth=9,id='win')"
+        )));
+        says(&issue, "cutter_too_wide", &["win in plate", "6 mm wide"]);
+    }
     // Wide enough; a rebate, a notch off a corner, one that the cutter's round
     // reaches the end of, and a half round of the cutter's own radius.
     for profile in [
@@ -366,6 +378,90 @@ fn a_groove_cut_out_at_the_edge_is_as_narrow_as_a_closed_one() {
          ['c',(104,0),(96,0),{'center':(100,0),'clockwise':False}],['d',(96,0),(96,-1)]]",
     ] {
         assert_eq!(report(&cut(profile)).0, [], "{profile}");
+    }
+}
+
+/// Review run 1745: a pocket's notch at the edge, shorter in the part than it is
+/// wide, was silent, or told by how far past the edge its rectangle was drawn.
+#[test]
+fn a_notch_pocketed_at_the_edge_is_as_narrow_as_the_same_one_cut_out() {
+    let pocket = |face: &str, rect: &str| {
+        format!(
+            "workshop(cutters=[(8,20)],corner_radius=4,min_wall=4)\n{PLATE}pocket(p,'{face}',rect={rect},depth=9,id='win')\n"
+        )
+    };
+    let wide = "6 mm wide, narrower";
+    for (face, rect, words) in [
+        ("z+", "(50,-1,56,3)", wide),
+        ("z+", "(50,-5,56,3)", wide),
+        ("z+", "(50,0,56,4)", wide),
+        ("z-", "(50,-1,56,3)", wide),
+        ("z+", "(-1,50,3,56)", wide),
+        ("z+", "(197,50,201,56)", wide),
+        // In a side face, out at its long edge, and across all of it.
+        ("y-", "(50,-1,56,3)", wide),
+        ("y+", "(50,15,56,19)", wide),
+        ("x-", "(50,-1,56,3)", wide),
+        ("x+", "(50,-1,56,19)", wide),
+        ("y-", "(-1,6,201,12)", wide),
+        // Closed all round, and one that a wider cutter reaches the end of.
+        ("y-", "(50,6,90,12)", wide),
+        (
+            "z+",
+            "(50,-1,56,2)",
+            "6.5 mm across is the widest cutter that reaches the end",
+        ),
+        (
+            "y-",
+            "(50,-1,56,2)",
+            "6.5 mm across is the widest cutter that reaches the end",
+        ),
+    ] {
+        let source = pocket(face, rect);
+        let (found, _) = report(&source);
+        let told: Vec<_> = (found.iter())
+            .filter(|issue| issue.kind == "cutter_too_wide")
+            .collect();
+        assert_eq!(told.len(), 1, "{face} {rect}: {found:?}");
+        says(told[0], "cutter_too_wide", &["win", words]);
+        let mirrored = report(&format!("{source}mirror(p,axis='y')\nmirror(p,axis='z')\n")).0;
+        assert_eq!(mirrored.len(), found.len(), "{face} {rect}: {mirrored:?}");
+        let again = mirrored.iter().find(|issue| issue.kind == told[0].kind);
+        assert_eq!(again.map(|issue| &issue.message), Some(&told[0].message));
+    }
+    // In a slanted side of an extruded part.
+    for (rect, told) in [("(50,-1,56,3)", true), ("(50,-1,58,4)", false)] {
+        let (found, _) = report(&format!(
+            "workshop(cutters=[(8,20)],corner_radius=4)\np=extrude('plate',profile=[(0,0),(200,0),(150,100),(0,100)],distance=18)\npocket(p,'segment1',rect={rect},depth=9,id='win')\n"
+        ));
+        assert_eq!(found.len(), usize::from(told), "{rect}: {found:?}");
+        (found.iter()).for_each(|issue| says(issue, "cutter_too_wide", &["win", wide]));
+    }
+    // The place is in the part, between the sides that stand.
+    for (face, rect, low, high) in [
+        ("z+", "(50,-900,56,4)", [1050., 0., 9.], [1056., 4., 18.]),
+        ("y-", "(50,-900,56,4)", [1050., 0., 0.], [1056., 9., 4.]),
+    ] {
+        let (from, to) = only(&pocket(face, rect)).where_mm.unwrap();
+        assert_eq!((from[0], to[0]), (low[0], high[0]));
+        assert!(
+            (0..3).all(|axis| low[axis] <= from[axis] && to[axis] <= high[axis]),
+            "{face}: {from:?} {to:?}"
+        );
+    }
+    // Wide enough, a rebate, a notch off a corner, one too shallow to matter.
+    for (face, rect) in [
+        ("z+", "(50,-1,58,4)"),
+        ("z+", "(-1,-1,201,6)"),
+        ("z+", "(-1,-1,6,6)"),
+        ("z+", "(50,-1,56,1)"),
+        ("z+", "(50,-1,110,3)"),
+        ("y-", "(50,-1,58,4)"),
+        ("y-", "(-1,-1,201,6)"),
+        ("y-", "(50,-1,56,1)"),
+        ("y-", "(50,-1,58,19)"),
+    ] {
+        assert_eq!(report(&pocket(face, rect)).0, [], "{face} {rect}");
     }
 }
 
