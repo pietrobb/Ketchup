@@ -1,5 +1,7 @@
 //! Drawing tools and profiles, previews of feature tools (revolve, sweep, loft, offset, finish, cut).
 
+use super::edge_drawing::EdgeWords;
+use super::loose_edges::EdgeCurve;
 use super::new_outline::ShapeRefusal;
 use crate::*;
 
@@ -1738,7 +1740,6 @@ impl KetchupApp {
         self.gesture.sketch.cursor = None;
         self.gesture.sketch.chain_origin = None;
         self.gesture.sketch.chain_points.clear();
-        self.gesture.sketch.chain_items.clear();
         self.gesture.sketch.axis_lock = None;
         self.status_key = self.first_point_status();
     }
@@ -1772,51 +1773,23 @@ impl KetchupApp {
         if let Some(drawn) = self.finish_into_underlay(|app| app.draw_underlay_line(start, end)) {
             return drawn;
         }
-        if let Some(origin) = self.gesture.sketch.chain_origin {
-            let close_distance = length(Vec3::new(
-                end.x - origin.x,
-                end.y - origin.y,
-                end.z - origin.z,
-            ));
-            if close_distance.is_finite() && close_distance <= 0.1 {
-                return self.close_line_chain();
-            }
-        }
-
         let length_mm = length(end - start);
-        let line = line_geometry::planar_points(&[start, end], None);
-        let Some((transform, points)) = line.filter(|_| length_mm > limits::MIN_LENGTH_MM) else {
+        if !length_mm.is_finite() || length_mm <= limits::MIN_LENGTH_MM {
             return self.refuse_shape(ShapeRefusal::TooSmall);
-        };
-        let created = self.create_segment_profile_at(
-            transform,
-            vec![ProfileSegment::Line {
-                start_mm: [0.0, 0.0],
-                end_mm: [points[1].x, points[1].y],
-            }],
-            false,
-            "model-default-line",
-            "model-line-profile",
-        );
-        if created {
-            if let Some(selection) = self.selection.primary.as_ref() {
-                self.gesture.sketch.chain_items.push((
-                    selection.definition_id,
-                    selection.instance_path.root_occurrence(),
-                ));
-            }
-            self.gesture.sketch.chain_points.push(end);
-            self.gesture.sketch.start = Some(end);
-            self.mark_sketch_source();
-            self.gesture.sketch.cursor = Some(end);
-            self.value_box.input.clear();
-            self.status_key = "status-line-end";
-            self.digest = self.catalog.format(
-                "digest-exact-line",
-                &BTreeMap::from([("length", format_height(length_mm))]),
-            );
         }
-        created
+        let digest = self.catalog.format(
+            "digest-exact-line",
+            &BTreeMap::from([("length", format_height(length_mm))]),
+        );
+        self.draw_edge(
+            EdgeCurve::line([start, end]),
+            None,
+            EdgeWords {
+                default_name_key: "model-default-line",
+                profile_name_key: "model-line-profile",
+                digest,
+            },
+        )
     }
 
     pub(crate) fn complete_circle_sketch(&mut self, center: Vec3, radial_point: Vec3) -> bool {
@@ -1901,7 +1874,6 @@ impl KetchupApp {
             if matches!(self.active_tool, ActiveTool::Line | ActiveTool::Spline) {
                 self.gesture.sketch.chain_points.clear();
                 self.gesture.sketch.chain_points.push(point);
-                self.gesture.sketch.chain_items.clear();
             }
             self.value_box.input.clear();
             self.status_key = match self.active_tool {

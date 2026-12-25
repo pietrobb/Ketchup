@@ -210,7 +210,7 @@ status-sketch-created = Rectangle solid created
 status-line-start = Click the line start point
 status-line-end = Click the line end point or type the exact length
 status-line-created = Exact open line created
-status-line-closed = Closed line profile created
+status-line-closed = Outline closed
 status-circle-center = Click the circle centre
 status-circle-radius = Click a radius point or type the exact radius
 status-circle-created = Exact circle profile created
@@ -1793,7 +1793,7 @@ context-close-context = Close group / component
 tooltip-delete = Delete selection
 hint-select = Click to select an object. Drag left-to-right to select only whole objects inside the blue window; drag right-to-left and the green window also selects touched objects. Shift adds to the selection. Right-drag to pan, middle-drag to orbit, wheel to zoom.
 hint-select-flat = Click to select an object. Drag left-to-right to select only whole objects inside the blue window; drag right-to-left and the green window also selects touched objects. Shift adds to the selection. Right-drag to move the drawing, middle-drag to orbit, wheel to zoom.
-hint-line = Click the start and end points. Arrow keys lock the direction: → red X, ← green Y, ↑ blue Z, ↓ releases it. Type the exact length, a step such as 300;400, or a length and an angle such as 1000<45, and press Enter; close a coplanar chain by clicking its first point. Typed before the pointer moves away, a length corrects the line just clicked.
+hint-line = Click the start and end points. Arrow keys lock the direction: → red X, ← green Y, ↑ blue Z, ↓ releases it. Type the exact length, a step such as 300;400, or a length and an angle such as 1000<45, and press Enter. A line that closes a loop with lines and arcs already drawn, in one plane, makes a face. Typed before the pointer moves away, a length corrects the line just clicked.
 hint-rectangle = Click the first corner, then the opposite one. Or type “3000;2000” + Enter for an exact rectangle. Typed right after drawing, a size corrects the shape.
 hint-circle = Click the centre, then a radius point. Endpoints and existing circle centres snap; type a radius + Enter for an exact circle. Typed right after drawing, a size corrects the shape.
 hint-arc = Click start, end, then a bulge point. Endpoints, midpoints, circle centres and tangent points snap; type the exact bulge + Enter. Typed right after drawing, a size corrects the shape.
@@ -2022,10 +2022,12 @@ digest-purged-unused = Purged { $count ->
 digest-cancelled = Cancelled
 digest-exact-rectangle = Exact rectangle { $width } × { $depth } mm — Push/Pull it next
 digest-exact-line = Exact open line { $length } mm · 1 undo step
-digest-line-closed = Closed line profile with { $count ->
-        [one] { $count } segment
-       *[other] { $count } segments
+digest-line-closed = Closed outline with { $count ->
+        [one] { $count } edge
+       *[other] { $count } edges
     } — ready for Push/Pull · 1 undo step
+digest-edge-loop-crosses = { $edge } — no face: the edges it closes cross or touch between their ends. Draw them so that they meet only at their ends
+digest-edge-loop-not-flat = { $edge } — no face: the edges it closes do not lie in one plane. Draw them in one plane to get a face
 digest-exact-circle = Exact circle R { $radius } mm — Push/Pull it next · 1 undo step
 digest-exact-arc = Exact arc with { $bulge } mm bulge — Push/Pull it next · 1 undo step
 digest-exact-polygon = Exact { $sides }-sided polygon R { $radius } mm — Push/Pull it next · 1 undo step

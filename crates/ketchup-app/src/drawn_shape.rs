@@ -275,7 +275,7 @@ fn inverse_of(placement: Transform) -> Option<Transform> {
 
 /// `placement` without its scale, and the scale it had in every direction; `None` when it
 /// scales the axes unevenly or skews them.
-fn without_scale(placement: Transform) -> Option<(Transform, f64)> {
+pub(crate) fn without_scale(placement: Transform) -> Option<(Transform, f64)> {
     if placement.is_rigid() {
         return Some((placement, 1.0));
     }
@@ -331,18 +331,32 @@ fn scaled_segments(segments: &[ProfileSegment], scale: f64) -> Vec<ProfileSegmen
         .collect()
 }
 
-/// Commands that remove the drawn shape once it is used.
-fn consumed(snapshot: &Snapshot, drawn: &Occurrence) -> Vec<CanonicalCommand> {
-    let mut commands = vec![CanonicalCommand::DeleteOccurrence { id: drawn.id() }];
-    if snapshot
+/// Commands that remove the drawn shapes `used`, with the definitions nothing else shows.
+pub(crate) fn consumed(
+    snapshot: &Snapshot,
+    used: &BTreeSet<OccurrenceId>,
+) -> Vec<CanonicalCommand> {
+    let placed = snapshot
         .occurrences()
-        .all(|other| other.id() == drawn.id() || other.definition_id() != drawn.definition_id())
+        .filter(|part| used.contains(&part.id()));
+    let mut definitions = placed
+        .map(Occurrence::definition_id)
+        .collect::<BTreeSet<_>>();
+    for kept in snapshot
+        .occurrences()
+        .filter(|part| !used.contains(&part.id()))
     {
-        commands.push(CanonicalCommand::DeleteDefinition {
-            id: drawn.definition_id(),
-        });
+        definitions.remove(&kept.definition_id());
     }
-    commands
+    for kept in snapshot.local_occurrences() {
+        definitions.remove(&kept.definition_id());
+    }
+    let parts = used
+        .iter()
+        .map(|id| CanonicalCommand::DeleteOccurrence { id: *id });
+    parts
+        .chain((definitions.into_iter()).map(|id| CanonicalCommand::DeleteDefinition { id }))
+        .collect()
 }
 
 /// The drawn loop as a polygon in its own plane, fine enough to tell which
@@ -564,7 +578,7 @@ fn free_shape_program_edit(
     Ok(DrawnShapeEdit {
         change: DrawnShapeChange::Program {
             source: program,
-            consumed: consumed(snapshot, drawn),
+            consumed: consumed(snapshot, &BTreeSet::from([drawn.id()])),
         },
         part: name,
         kind: DrawnShapeKind::Part,
@@ -892,7 +906,7 @@ impl KetchupApp {
         Some(Ok(DrawnShapeEdit {
             change: DrawnShapeChange::Program {
                 source: rewritten,
-                consumed: consumed(snapshot, occurrence),
+                consumed: consumed(snapshot, &BTreeSet::from([occurrence.id()])),
             },
             part,
             kind,
@@ -1094,7 +1108,7 @@ impl KetchupApp {
                 by_feature_id: boolean,
             },
         ];
-        commands.extend(consumed(snapshot, drawn));
+        commands.extend(consumed(snapshot, &BTreeSet::from([drawn.id()])));
         let batch = CommandBatch::new(commands);
         // The result must be one the exact evaluator can build.
         let buildable = self

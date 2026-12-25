@@ -19,6 +19,7 @@ mod dialog_keys_ui;
 mod drawing_planes_ui;
 mod drawing_tool_stays_ready_ui;
 mod drawing_tools_ui;
+mod edges_close_ui;
 mod exact_house_xray;
 mod explode_ui;
 mod face_workflow_ui;

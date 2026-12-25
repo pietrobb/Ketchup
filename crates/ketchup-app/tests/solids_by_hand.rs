@@ -98,6 +98,11 @@ fn program_box() -> Shell {
 
 /// The document of the program `source`, which makes `parts` parts of different sizes.
 pub(crate) fn program_document(source: &str, parts: usize) -> Shell {
+    program_document_of(source, parts, parts)
+}
+
+/// The same where only `solids` of the `parts` are solid.
+pub(crate) fn program_document_of(source: &str, parts: usize, solids: usize) -> Shell {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("program.ketchup");
     let mut session = ketchup_application::DocumentSession::new(Default::default());
@@ -121,7 +126,7 @@ pub(crate) fn program_document(source: &str, parts: usize) -> Shell {
         shell.settle();
         shell.app().document_snapshot().occurrences().count() == parts
             && !shell.app().exact_evaluation_running()
-            && shell.app().exact_render_body_count() == parts
+            && shell.app().exact_render_body_count() == solids
     });
     assert!(ready, "the program's parts have exact solids");
     shell

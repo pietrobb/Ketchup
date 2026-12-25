@@ -55,6 +55,7 @@ pub(crate) mod dwg_import;
 #[cfg(test)]
 #[path = "app/dwg_import_tests.rs"]
 mod dwg_import_tests;
+mod edge_drawing;
 mod exact;
 pub(crate) mod exact_candidate;
 pub(crate) mod exact_import_activity;
@@ -95,6 +96,7 @@ mod lineweights_tests;
 mod local_edit;
 mod local_outliner;
 pub(crate) mod local_time;
+pub(crate) mod loose_edges;
 pub(crate) mod measure_axis;
 pub(crate) mod mesh_export_activity;
 pub(crate) mod mesh_overlay;

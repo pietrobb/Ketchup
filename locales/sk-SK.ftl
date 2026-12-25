@@ -210,7 +210,7 @@ status-sketch-created = Obdĺžnikové teleso bolo vytvorené
 status-line-start = Kliknite na začiatočný bod čiary
 status-line-end = Kliknite na koncový bod čiary alebo zadajte presnú dĺžku
 status-line-created = Vytvorená presná otvorená čiara
-status-line-closed = Vytvorený uzavretý čiarový profil
+status-line-closed = Obrys uzavretý
 status-circle-center = Kliknite na stred kruhu
 status-circle-radius = Kliknite na bod polomeru alebo zadajte presný polomer
 status-circle-created = Vytvorený presný kruhový profil
@@ -1795,7 +1795,7 @@ context-close-context = Zavrieť skupinu / komponent
 tooltip-delete = Odstrániť výber
 hint-select = Kliknutím vyberte objekt. Potiahnutie zľava doprava vyberie iba celé objekty v modrom rámiku; sprava doľava zelený rámik vyberie aj dotknuté objekty. Shift pridáva k výberu. Pravé tlačidlo posúva pohľad, stredné ho otáča, koliesko približuje.
 hint-select-flat = Kliknutím vyberte objekt. Potiahnutie zľava doprava vyberie iba celé objekty v modrom rámiku; sprava doľava zelený rámik vyberie aj dotknuté objekty. Shift pridáva k výberu. Pravé tlačidlo posúva výkres, stredné otáča pohľad, koliesko približuje.
-hint-line = Kliknite na začiatočný a koncový bod. Šípky zamknú smer: → červená X, ← zelená Y, ↑ modrá Z, ↓ zámok uvoľní. Zadajte presnú dĺžku, posun 300;400 alebo dĺžku a uhol 1000<45 a stlačte Enter; koplanárny reťazec uzavrite kliknutím na prvý bod. Dĺžka zadaná skôr, než pohnete kurzorom, opraví práve nakreslenú čiaru.
+hint-line = Kliknite na začiatočný a koncový bod. Šípky zamknú smer: → červená X, ← zelená Y, ↑ modrá Z, ↓ zámok uvoľní. Zadajte presnú dĺžku, posun 300;400 alebo dĺžku a uhol 1000<45 a stlačte Enter. Keď čiara uzavrie obrys s čiarami a oblúkmi, ktoré už sú nakreslené v tej istej rovine, vznikne plocha. Dĺžka zadaná skôr, než pohnete kurzorom, opraví práve nakreslenú čiaru.
 hint-rectangle = Kliknite na prvý a potom protiľahlý roh. Alebo zadajte „3000;2000“ + Enter pre presný obdĺžnik. Rozmer zadaný hneď po nakreslení tvar opraví.
 hint-circle = Kliknite na stred a potom na bod polomeru. Koncové body a stredy kruhov sa prichytávajú; pre presný kruh zadajte polomer + Enter. Rozmer zadaný hneď po nakreslení tvar opraví.
 hint-arc = Kliknite na začiatok, koniec a bod vzopätia. Prichytávajú sa koncové, stredové, kruhové stredy aj dotyčnicové body; presné vzopätie potvrďte Enterom. Rozmer zadaný hneď po nakreslení tvar opraví.
@@ -1995,7 +1995,13 @@ digest-purged-unused = Vyčistených nepoužitých definícií: { $count } · 1 
 digest-cancelled = Zrušené
 digest-exact-rectangle = Presný obdĺžnik { $width } × { $depth } mm — potom použite Tlačiť/ťahať
 digest-exact-line = Presná otvorená čiara { $length } mm · 1 krok späť
-digest-line-closed = Uzavretý čiarový profil s { $count } segmentmi — pripravený na Tlačiť/ťahať · 1 krok späť
+digest-line-closed = Uzavretý obrys s { $count ->
+        [one] { $count } hranou
+        [few] { $count } hranami
+       *[other] { $count } hranami
+    } — pripravený na Tlačiť/ťahať · 1 krok späť
+digest-edge-loop-crosses = { $edge } — plocha nevznikla: hrany, ktoré uzatvára, sa medzi koncami križujú alebo dotýkajú. Nakreslite ich tak, aby sa stretávali iba v koncoch
+digest-edge-loop-not-flat = { $edge } — plocha nevznikla: hrany, ktoré uzatvára, neležia v jednej rovine. Plocha vznikne, keď ich nakreslíte v jednej rovine
 digest-exact-circle = Presný kruh R { $radius } mm — potom použite Tlačiť/ťahať · 1 krok späť
 digest-exact-arc = Presný oblúk so vzopätím { $bulge } mm — potom použite Tlačiť/ťahať · 1 krok späť
 digest-exact-polygon = Presný { $sides }-uholník R { $radius } mm — potom použite Tlačiť/ťahať · 1 krok späť

@@ -210,7 +210,7 @@ status-sketch-created = Solid dreptunghiular creat
 status-line-start = Faceți clic pe punctul de început al liniei
 status-line-end = Faceți clic pe punctul final al liniei sau tastați lungimea exactă
 status-line-created = Linie deschisă exactă creată
-status-line-closed = Profil de linie închis creat
+status-line-closed = Contur închis
 status-circle-center = Faceți clic pe centrul cercului
 status-circle-radius = Faceți clic pe un punct al razei sau tastați raza exactă
 status-circle-created = Profil de cerc exact creat
@@ -1804,7 +1804,7 @@ context-close-context = Închide grupul / componenta
 tooltip-delete = Șterge selecția
 hint-select = Faceți clic pentru a selecta un obiect. Trageți de la stânga la dreapta pentru a selecta doar obiectele întregi din fereastra albastră; trageți de la dreapta la stânga și fereastra verde selectează și obiectele atinse. Shift adaugă la selecție. Trageți cu butonul drept pentru a muta vederea, cu cel din mijloc pentru orbitare, rotița pentru zoom.
 hint-select-flat = Faceți clic pentru a selecta un obiect. Trageți de la stânga la dreapta pentru a selecta doar obiectele întregi din fereastra albastră; trageți de la dreapta la stânga și fereastra verde selectează și obiectele atinse. Shift adaugă la selecție. Trageți cu butonul drept pentru a muta desenul, cu cel din mijloc pentru orbitare, rotița pentru zoom.
-hint-line = Faceți clic pe punctele de început și de sfârșit. Tastele săgeți blochează direcția: → X roșu, ← Y verde, ↑ Z albastru, ↓ o eliberează. Tastați lungimea exactă, un pas ca 300;400 sau o lungime și un unghi ca 1000<45 și apăsați Enter; închideți un lanț coplanar făcând clic pe primul său punct. Tastată înainte de a muta cursorul, o lungime corectează linia abia trasată.
+hint-line = Faceți clic pe punctele de început și de sfârșit. Tastele săgeți blochează direcția: → X roșu, ← Y verde, ↑ Z albastru, ↓ o eliberează. Tastați lungimea exactă, un pas ca 300;400 sau o lungime și un unghi ca 1000<45 și apăsați Enter. O linie care închide un contur cu linii și arce deja desenate în același plan creează o față. Tastată înainte de a muta cursorul, o lungime corectează linia abia trasată.
 hint-rectangle = Faceți clic pe primul colț, apoi pe cel opus. Sau tastați „3000;2000” + Enter pentru un dreptunghi exact. Tastată imediat după desenare, o dimensiune corectează forma.
 hint-circle = Faceți clic pe centru, apoi pe un punct al razei. Capetele și centrele cercurilor existente atrag cursorul; tastați o rază + Enter pentru un cerc exact. Tastată imediat după desenare, o dimensiune corectează forma.
 hint-arc = Faceți clic pe început, sfârșit, apoi pe un punct de bombare. Capetele, mijloacele, centrele cercurilor și punctele de tangență atrag cursorul; tastați bombarea exactă + Enter. Tastată imediat după desenare, o dimensiune corectează forma.
@@ -2048,11 +2048,13 @@ digest-purged-unused = { $count ->
 digest-cancelled = Anulat
 digest-exact-rectangle = Dreptunghi exact { $width } × { $depth } mm — urmează Împinge/Trage
 digest-exact-line = Linie deschisă exactă { $length } mm · 1 pas de anulare
-digest-line-closed = Profil de linie închis cu { $count ->
-        [one] { $count } segment
-        [few] { $count } segmente
-       *[other] { $count } de segmente
+digest-line-closed = Contur închis cu { $count ->
+        [one] { $count } muchie
+        [few] { $count } muchii
+       *[other] { $count } de muchii
     } — gata pentru Împinge/Trage · 1 pas de anulare
+digest-edge-loop-crosses = { $edge } — nu s-a creat nicio față: muchiile pe care le închide se intersectează sau se ating între capete. Desenați-le astfel încât să se întâlnească doar la capete
+digest-edge-loop-not-flat = { $edge } — nu s-a creat nicio față: muchiile pe care le închide nu sunt într-un singur plan. Desenați-le într-un singur plan ca să obțineți o față
 digest-exact-circle = Cerc exact R { $radius } mm — urmează Împinge/Trage · 1 pas de anulare
 digest-exact-arc = Arc exact cu bombare de { $bulge } mm — urmează Împinge/Trage · 1 pas de anulare
 digest-exact-polygon = Poligon exact cu { $sides } laturi R { $radius } mm — urmează Împinge/Trage · 1 pas de anulare

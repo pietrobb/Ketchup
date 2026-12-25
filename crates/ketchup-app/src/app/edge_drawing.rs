@@ -1,0 +1,125 @@
+//! Lines and arcs are edges: each one drawn is a part of its own, until one more of them
+//! leads back to where it began; then all of them become one outline with a face.
+
+use super::loose_edges::{Closing, EdgeCurve, LooseEdge, close_with, loose_edges, outline_of};
+use super::new_outline::{NewOutline, ShapeRefusal};
+use crate::drawn_shape::consumed;
+use crate::program_evaluation::Lookup;
+use crate::*;
+use ketchup_program::source_edit::quote;
+
+/// How an edge is named in the model and what is said once it is drawn.
+pub(crate) struct EdgeWords {
+    pub(crate) default_name_key: &'static str,
+    pub(crate) profile_name_key: &'static str,
+    pub(crate) digest: String,
+}
+
+impl KetchupApp {
+    /// The edges one drawn now can close an outline with: the loose ones of the opened group.
+    fn edges_to_close_with(&self, snapshot: &Snapshot) -> Vec<LooseEdge> {
+        let parent = match self.selection.edit_context.last() {
+            Some(EditContext::Group(group)) => Some(*group),
+            _ => None,
+        };
+        let program = self.document.current_rule_program();
+        let evaluated =
+            program.and_then(|program| match self.program_evaluations.try_get(program) {
+                Lookup::Ready(Ok(evaluated)) => Some(evaluated),
+                // Until the program has run, its text tells what it names.
+                Lookup::Ready(Err(_)) | Lookup::Pending => None,
+            });
+        loose_edges(snapshot, parent, |name| match (&evaluated, program) {
+            (Some(evaluated), _) => evaluated.part_sources.contains_key(name),
+            (None, Some(program)) => program.source.contains(&quote(name)),
+            (None, None) => false,
+        })
+    }
+
+    /// Draws `curve` as an edge, or as the outline it closes with the loose edges, in place of
+    /// one that runs the same; a chain goes on from its end. An edge that closes no face is
+    /// drawn all the same, except back to the first point of its own chain.
+    pub(crate) fn draw_edge(
+        &mut self,
+        curve: EdgeCurve,
+        drawn_in: Option<flat_face::ShapePlane>,
+        words: EdgeWords,
+    ) -> bool {
+        if self.sketch_source_is_stale() {
+            return false;
+        }
+        let snapshot = self.drawing_base();
+        let (same, others): (Vec<_>, Vec<_>) = (self.edges_to_close_with(&snapshot).into_iter())
+            .partition(|edge| edge.curve.runs_as(&curve));
+        let curves = others.iter().map(|edge| edge.curve).collect::<Vec<_>>();
+        let sketch = &self.gesture.sketch;
+        let closing = close_with(&curves, &curve, drawn_in.or(sketch.plane));
+        let closes_chain = (sketch.chain_origin)
+            .is_some_and(|origin| origin.distance(curve.ends[1]) <= limits::MIN_LENGTH_MM);
+        let mut used = same
+            .iter()
+            .map(|edge| edge.occurrence)
+            .collect::<BTreeSet<_>>();
+        let mut digest = words.digest;
+        let (shape, closed) = match closing {
+            Closing::Outline(outline) => {
+                used.extend(outline.used.iter().map(|index| others[*index].occurrence));
+                (Some((outline.world, outline.segments)), true)
+            }
+            Closing::NoFace(refusal) if closes_chain => return self.refuse_shape(refusal),
+            Closing::Open if closes_chain && sketch.chain_points.len() < 3 => {
+                return self.refuse_shape(ShapeRefusal::TooFewPoints { needed: 3 });
+            }
+            Closing::NoFace(refusal) => {
+                digest = refusal.beside_edge(&self.catalog, digest);
+                (outline_of(&[curve], drawn_in), false)
+            }
+            Closing::Open => (outline_of(&[curve], drawn_in), false),
+        };
+        let Some((world, segments)) = shape else {
+            return self.refuse_shape(ShapeRefusal::TooSmall);
+        };
+        let Some((parent, transform)) = self.placed_in_open_group(world) else {
+            self.digest = self.catalog.text("error-preview-stale");
+            return false;
+        };
+        let count = segments.len();
+        if !self.add_outline(
+            NewOutline {
+                segments,
+                closed,
+                transform,
+                parent,
+                default_name_key: words.default_name_key,
+                profile_name_key: words.profile_name_key,
+            },
+            consumed(&snapshot, &used),
+        ) {
+            return false;
+        }
+        self.push_pull.distance_input.clear();
+        self.value_box.input.clear();
+        if closed {
+            self.cancel_rectangle_sketch();
+            self.status_key = "status-line-closed";
+            self.digest = self.catalog.format(
+                "digest-line-closed",
+                &BTreeMap::from([("count", count.to_string())]),
+            );
+        } else {
+            self.go_on_from(curve.ends[1]);
+            self.digest = digest;
+        }
+        true
+    }
+
+    /// The next edge of the chain begins at `end`.
+    fn go_on_from(&mut self, end: Vec3) {
+        let sketch = &mut self.gesture.sketch;
+        sketch.chain_points.push(end);
+        sketch.start = Some(end);
+        sketch.cursor = Some(end);
+        self.mark_sketch_source();
+        self.status_key = "status-line-end";
+    }
+}

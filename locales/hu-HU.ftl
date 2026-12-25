@@ -210,7 +210,7 @@ status-sketch-created = Téglalaptest létrehozva
 status-line-start = Kattints a vonal kezdőpontjára
 status-line-end = Kattints a vonal végpontjára, vagy írd be a pontos hosszt
 status-line-created = Pontos nyitott vonal létrehozva
-status-line-closed = Zárt vonalprofil létrehozva
+status-line-closed = Körvonal bezárva
 status-circle-center = Kattints a kör középpontjára
 status-circle-radius = Kattints egy sugárpontra, vagy írd be a pontos sugarat
 status-circle-created = Pontos körprofil létrehozva
@@ -1793,7 +1793,7 @@ context-close-context = Csoport / komponens bezárása
 tooltip-delete = Kijelölés törlése
 hint-select = Kattints egy objektum kijelöléséhez. Balról jobbra húzva csak a kék ablakba teljesen beleeső objektumok jelölődnek ki; jobbról balra húzva a zöld ablak az érintett objektumokat is kijelöli. A Shift hozzáad a kijelöléshez. Jobb gombbal húzva mozgathatod a nézetet, középső gombbal húzva körbeforgathatsz, a görgővel nagyíthatsz.
 hint-select-flat = Kattints egy objektum kijelöléséhez. Balról jobbra húzva csak a kék ablakba teljesen beleeső objektumok jelölődnek ki; jobbról balra húzva a zöld ablak az érintett objektumokat is kijelöli. A Shift hozzáad a kijelöléshez. Jobb gombbal húzva mozgathatod a rajzot, középső gombbal húzva körbeforgathatsz, a görgővel nagyíthatsz.
-hint-line = Kattints a kezdő- és a végpontra. A nyílbillentyűk rögzítik az irányt: → piros X, ← zöld Y, ↑ kék Z, ↓ feloldja. Írd be a pontos hosszt, egy eltolást, például 300;400, vagy egy hosszt és szöget, például 1000<45, és nyomj Entert; egy síkbeli láncot az első pontjára kattintva zárhatsz le. Ha a mutató elmozdítása előtt írod be, a hossz az imént kattintott vonalat javítja.
+hint-line = Kattints a kezdő- és a végpontra. A nyílbillentyűk rögzítik az irányt: → piros X, ← zöld Y, ↑ kék Z, ↓ feloldja. Írd be a pontos hosszt, egy eltolást, például 300;400, vagy egy hosszt és szöget, például 1000<45, és nyomj Entert. Ha egy vonal a már megrajzolt vonalakkal és ívekkel egy síkban körvonalat zár be, felület lesz belőle. Ha a mutató elmozdítása előtt írod be, a hossz az imént kattintott vonalat javítja.
 hint-rectangle = Kattints az első sarokra, majd a szemközti sarokra. Vagy írd be: „3000;2000” + Enter a pontos téglalaphoz. A közvetlenül a rajzolás után beírt méret az alakzatot javítja.
 hint-circle = Kattints a középpontra, majd egy sugárpontra. A végpontok és a meglévő körközéppontok illeszkednek; pontos körhöz írj be egy sugarat + Enter. A közvetlenül a rajzolás után beírt méret az alakzatot javítja.
 hint-arc = Kattints a kezdőpontra, a végpontra, majd egy kidomborodási pontra. A végpontok, felezőpontok, körközéppontok és érintőpontok illeszkednek; írd be a pontos kidomborodást + Enter. A közvetlenül a rajzolás után beírt méret az alakzatot javítja.
@@ -2022,10 +2022,12 @@ digest-purged-unused = Eltávolítottál { $count ->
 digest-cancelled = Mégse
 digest-exact-rectangle = Pontos téglalap: { $width } × { $depth } mm — ezután told/húzd
 digest-exact-line = Pontos nyitott vonal: { $length } mm · 1 visszavonási lépés
-digest-line-closed = Zárt vonalprofil { $count ->
-        [one] { $count } szakasszal
-       *[other] { $count } szakasszal
+digest-line-closed = Zárt körvonal { $count ->
+        [one] { $count } éllel
+       *[other] { $count } éllel
     } — kész a tolásra/húzásra · 1 visszavonási lépés
+digest-edge-loop-crosses = { $edge } — nem lett felület: a bezárt élek a végpontjaik között keresztezik vagy érintik egymást. Rajzold őket úgy, hogy csak a végpontjaikban találkozzanak
+digest-edge-loop-not-flat = { $edge } — nem lett felület: a bezárt élek nem egy síkban vannak. Rajzold őket egy síkban, hogy felület legyen belőlük
 digest-exact-circle = Pontos kör: R { $radius } mm — ezután told/húzd · 1 visszavonási lépés
 digest-exact-arc = Pontos ív { $bulge } mm kitüremkedéssel — ezután told/húzd · 1 visszavonási lépés
 digest-exact-polygon = Pontos { $sides } oldalú sokszög: R { $radius } mm — ezután told/húzd · 1 visszavonási lépés

@@ -107,7 +107,6 @@ pub(crate) struct SketchGesture {
     pub(crate) cursor: Option<Vec3>,
     pub(crate) chain_origin: Option<Vec3>,
     pub(crate) chain_points: Vec<Vec3>,
-    pub(crate) chain_items: Vec<(DefinitionId, OccurrenceId)>,
     pub(crate) axis_lock: Option<Axis>,
     /// Corners of the next polygon, typed before its centre is placed; kept
     /// between polygons like the rest of the tool's settings.

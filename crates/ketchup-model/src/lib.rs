@@ -18,6 +18,7 @@ pub mod drawing;
 pub mod drawing_export;
 pub mod drawing_hatches;
 pub mod drawing_pens;
+pub mod edge_chain;
 pub mod exact_brep_graph;
 pub mod exact_product;
 pub mod exact_validation;

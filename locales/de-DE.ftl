@@ -210,7 +210,7 @@ status-sketch-created = Rechteckkörper erstellt
 status-line-start = Klicken Sie auf den Startpunkt der Linie
 status-line-end = Klicken Sie auf den Endpunkt der Linie oder geben Sie die genaue Länge ein
 status-line-created = Exakte offene Linie erstellt
-status-line-closed = Geschlossenes Linienprofil erstellt
+status-line-closed = Umriss geschlossen
 status-circle-center = Klicken Sie auf den Kreismittelpunkt
 status-circle-radius = Klicken Sie auf einen Radiuspunkt oder geben Sie den genauen Radius ein
 status-circle-created = Exaktes Kreisprofil erstellt
@@ -1793,7 +1793,7 @@ context-close-context = Gruppe / Komponente schließen
 tooltip-delete = Auswahl löschen
 hint-select = Klicken Sie, um ein Objekt auszuwählen. Ziehen Sie von links nach rechts, um nur ganze Objekte im blauen Fenster auszuwählen; ziehen Sie von rechts nach links, und das grüne Fenster wählt auch berührte Objekte aus. Umschalt fügt zur Auswahl hinzu. Mit rechter Maustaste ziehen verschiebt die Ansicht, mit mittlerer Maustaste ziehen zum Orbiten, Mausrad zum Zoomen.
 hint-select-flat = Klicken Sie, um ein Objekt auszuwählen. Ziehen Sie von links nach rechts, um nur ganze Objekte im blauen Fenster auszuwählen; ziehen Sie von rechts nach links, und das grüne Fenster wählt auch berührte Objekte aus. Umschalt fügt zur Auswahl hinzu. Mit rechter Maustaste ziehen verschiebt die Zeichnung, mit mittlerer Maustaste ziehen zum Orbiten, Mausrad zum Zoomen.
-hint-line = Klicken Sie auf Start- und Endpunkt. Pfeiltasten sperren die Richtung: → rot X, ← grün Y, ↑ blau Z, ↓ hebt sie auf. Geben Sie die genaue Länge, einen Versatz wie 300;400 oder eine Länge mit Winkel wie 1000<45 ein und drücken Sie Enter; schließen Sie eine koplanare Kette mit einem Klick auf ihren ersten Punkt. Eingegeben, bevor der Zeiger sich wegbewegt, korrigiert eine Länge die gerade geklickte Linie.
+hint-line = Klicken Sie auf Start- und Endpunkt. Pfeiltasten sperren die Richtung: → rot X, ← grün Y, ↑ blau Z, ↓ hebt sie auf. Geben Sie die genaue Länge, einen Versatz wie 300;400 oder eine Länge mit Winkel wie 1000<45 ein und drücken Sie Enter. Schließt eine Linie mit bereits gezeichneten Linien und Bögen einen Umriss in einer Ebene, entsteht eine Fläche. Eingegeben, bevor der Zeiger sich wegbewegt, korrigiert eine Länge die gerade geklickte Linie.
 hint-rectangle = Klicken Sie auf die erste Ecke, dann auf die gegenüberliegende. Oder geben Sie „3000;2000“ + Enter für ein exaktes Rechteck ein. Direkt nach dem Zeichnen eingegeben, korrigiert ein Maß die Form.
 hint-circle = Klicken Sie auf den Mittelpunkt, dann auf einen Radiuspunkt. Endpunkte und vorhandene Kreismittelpunkte rasten ein; geben Sie einen Radius + Enter für einen exakten Kreis ein. Direkt nach dem Zeichnen eingegeben, korrigiert ein Maß die Form.
 hint-arc = Klicken Sie auf Start, Ende, dann auf einen Wölbungspunkt. Endpunkte, Mittelpunkte, Kreismittelpunkte und Tangentenpunkte rasten ein; geben Sie die genaue Wölbung + Enter ein. Direkt nach dem Zeichnen eingegeben, korrigiert ein Maß die Form.
@@ -2022,10 +2022,12 @@ digest-purged-unused = { $count ->
 digest-cancelled = Abgebrochen
 digest-exact-rectangle = Exaktes Rechteck { $width } × { $depth } mm — als Nächstes Drücken/Ziehen
 digest-exact-line = Exakte offene Linie { $length } mm · 1 Rückgängig-Schritt
-digest-line-closed = Geschlossenes Linienprofil mit { $count ->
-        [one] { $count } Segment
-       *[other] { $count } Segmenten
+digest-line-closed = Geschlossener Umriss mit { $count ->
+        [one] { $count } Kante
+       *[other] { $count } Kanten
     } — bereit für Drücken/Ziehen · 1 Rückgängig-Schritt
+digest-edge-loop-crosses = { $edge } — keine Fläche: Die Kanten, die sie schließt, kreuzen oder berühren sich zwischen ihren Enden. Zeichnen Sie sie so, dass sie sich nur an den Enden treffen
+digest-edge-loop-not-flat = { $edge } — keine Fläche: Die Kanten, die sie schließt, liegen nicht in einer Ebene. Zeichnen Sie sie in einer Ebene, dann entsteht eine Fläche
 digest-exact-circle = Exakter Kreis R { $radius } mm — als Nächstes Drücken/Ziehen · 1 Rückgängig-Schritt
 digest-exact-arc = Exakter Bogen mit { $bulge } mm Wölbung — als Nächstes Drücken/Ziehen · 1 Rückgängig-Schritt
 digest-exact-polygon = Exaktes { $sides }-seitiges Polygon R { $radius } mm — als Nächstes Drücken/Ziehen · 1 Rückgängig-Schritt

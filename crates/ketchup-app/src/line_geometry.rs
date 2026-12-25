@@ -1,87 +1,92 @@
-use super::{Transform, Vec3, cross, dot, length};
+use super::{PrincipalPlane, Transform, Vec3, WorkplaneFrame, cross, dot, length, limits};
 use crate::app::flat_face::ShapePlane;
 use ketchup_model::tolerance::DEFAULT_LINEAR_TOLERANCE_MM;
 
-/// Represent coplanar world points in a rigid local XY frame, without flattening them: with
-/// the directions of `drawn_in`, the plane they were drawn in, when they lie in it.
-pub(super) fn planar_points(
+/// The plane coplanar world points lie in, by its directions and through the first of them:
+/// with the directions of `drawn_in`, the plane they were drawn in, when they lie in it.
+pub(super) fn plane_through(
     points: &[Vec3],
     drawn_in: Option<ShapePlane>,
-) -> Option<(Transform, Vec<Vec3>)> {
+) -> Option<WorkplaneFrame> {
     let origin = *points.first()?;
-    if points.len() < 2
-        || points
-            .iter()
-            .any(|point| !point.x.is_finite() || !point.y.is_finite() || !point.z.is_finite())
-    {
+    if points.len() < 2 || !points.iter().all(|point| point.is_finite()) {
         return None;
     }
-    let drawn_in = drawn_in.map(|plane| plane.frame).filter(|frame| {
-        let normal = Vec3::from(frame.normal);
+    let in_plane = |normal: Vec3| {
         let off_plane = |point: &Vec3| dot(*point - origin, normal).abs();
         points
             .iter()
             .all(|point| off_plane(point) <= DEFAULT_LINEAR_TOLERANCE_MM)
-    });
-    let (x, y, normal) = if let Some(frame) = drawn_in {
-        (
-            Vec3::from(frame.x_axis),
-            Vec3::from(frame.y_axis),
-            Vec3::from(frame.normal),
-        )
-    } else if points
-        .iter()
-        .all(|point| (point.z - origin.z).abs() <= DEFAULT_LINEAR_TOLERANCE_MM)
-    {
-        (
-            Vec3::new(1.0, 0.0, 0.0),
-            Vec3::new(0.0, 1.0, 0.0),
-            Vec3::new(0.0, 0.0, 1.0),
-        )
-    } else {
-        let direction = points
-            .iter()
-            .map(|point| *point - origin)
-            .find(|direction| length(*direction) > 0.01)?;
-        let x = direction * (1.0 / length(direction));
-        let normal = points
-            .iter()
-            .map(|point| cross(x, *point - origin))
-            .find(|normal| length(*normal) > DEFAULT_LINEAR_TOLERANCE_MM)
-            .unwrap_or_else(|| {
-                let reference = if x.x.abs() < 0.9 {
-                    Vec3::new(1.0, 0.0, 0.0)
-                } else {
-                    Vec3::new(0.0, 1.0, 0.0)
-                };
-                cross(x, reference)
-            });
-        let normal = normal * (1.0 / length(normal));
-        // The same side is out whichever way round the lines were drawn, the
-        // one the other shapes have on the drawing planes: up, else -y or +x.
-        let lean = if normal.z.abs() > DEFAULT_LINEAR_TOLERANCE_MM {
-            normal.z
-        } else {
-            normal.x - normal.y
-        };
-        let normal = if lean < 0.0 { normal * -1.0 } else { normal };
-        (x, cross(normal, x), normal)
     };
+    let known = (drawn_in.map(|plane| plane.frame))
+        .into_iter()
+        .chain([WorkplaneFrame::principal(PrincipalPlane::Xy)])
+        .find(|frame| in_plane(Vec3::from(frame.normal)));
+    if let Some(mut frame) = known {
+        frame.origin_mm = origin.to_array();
+        return Some(frame);
+    }
+    // The widest triangle tells the plane best.
+    let widest = |of: &dyn Fn(Vec3) -> Vec3| {
+        (points.iter().map(|point| of(*point - origin)))
+            .max_by(|a, b| length(*a).total_cmp(&length(*b)))
+    };
+    let far = widest(&|way| way)?;
+    let square = widest(&|way| cross(far, way))?;
+    let normal = if length(square) > DEFAULT_LINEAR_TOLERANCE_MM * length(far) {
+        square
+    } else {
+        // All on one line, which lies in many planes.
+        let reference = if far.x.abs() < 0.9 * length(far) {
+            Vec3::X
+        } else {
+            Vec3::Y
+        };
+        cross(far, reference)
+    }
+    .normalized()?;
+    // The same side is out whichever way round the lines were drawn, the one the other
+    // shapes have on the drawing planes: up, else -y or +x.
+    let lean = if normal.z.abs() > DEFAULT_LINEAR_TOLERANCE_MM {
+        normal.z
+    } else {
+        normal.x - normal.y
+    };
+    let normal = if lean < 0.0 { normal * -1.0 } else { normal };
+    if !in_plane(normal) {
+        return None;
+    }
+    // Along the first edge.
+    let first = (points.iter().map(|point| *point - origin))
+        .find(|way| length(*way) > limits::MIN_LENGTH_MM)?;
+    let x = (first - normal * dot(first, normal)).normalized()?;
+    Some(WorkplaneFrame {
+        origin_mm: origin.to_array(),
+        x_axis: x.to_array(),
+        y_axis: cross(normal, x).to_array(),
+        normal: normal.to_array(),
+    })
+}
+
+/// Represent coplanar world points in a rigid local XY frame, without flattening them: in
+/// the plane [`plane_through`] finds.
+pub(super) fn planar_points(
+    points: &[Vec3],
+    drawn_in: Option<ShapePlane>,
+) -> Option<(Transform, Vec<Vec3>)> {
+    let frame = plane_through(points, drawn_in)?;
+    let [o, x, y, n] = [frame.origin_mm, frame.x_axis, frame.y_axis, frame.normal];
     let transform = Transform::from_matrix([
-        x.x, y.x, normal.x, origin.x, x.y, y.y, normal.y, origin.y, x.z, y.z, normal.z, origin.z,
-        0.0, 0.0, 0.0, 1.0,
+        x[0], y[0], n[0], o[0], x[1], y[1], n[1], o[1], x[2], y[2], n[2], o[2], 0.0, 0.0, 0.0, 1.0,
     ])
     .ok()?;
     transform.rigid_inverse()?;
-    let local = points
-        .iter()
+    let local = (points.iter())
         .map(|point| {
-            let delta = *point - origin;
-            let distance = dot(delta, normal);
-            (distance.is_finite() && distance.abs() <= DEFAULT_LINEAR_TOLERANCE_MM)
-                .then(|| Vec3::new(dot(delta, x), dot(delta, y), 0.0))
+            let delta = *point - Vec3::from(o);
+            Vec3::new(dot(delta, Vec3::from(x)), dot(delta, Vec3::from(y)), 0.0)
         })
-        .collect::<Option<Vec<_>>>()?;
+        .collect();
     Some((transform, local))
 }
 
@@ -221,7 +226,7 @@ mod tests {
             assert!(app.complete_line_sketch(pair[0], pair[1]));
         }
         let before = (app.canonical_digest(), app.undo_step_count());
-        assert!(!app.close_line_chain());
+        assert!(!app.complete_line_sketch(points[3], points[0]));
         assert_eq!((app.canonical_digest(), app.undo_step_count()), before);
     }
 }
