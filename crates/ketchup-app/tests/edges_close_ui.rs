@@ -226,8 +226,11 @@ fn only_the_lines_of_the_opened_group_close_and_the_face_is_in_it() {
     assert_eq!(snapshot.occurrence(id).unwrap().parent(), Some(GroupId(2)));
 }
 
-/// A document with the lines `placed`, each along `points` moved by its shift, and `more`.
-fn stored(lines: &[([[f64; 2]; 2], &[[f64; 2]])], more: Vec<CanonicalCommand>) -> Shell {
+/// The ends of a line and the shifts of the parts that show it.
+type LineAndPlaces = ([[f64; 2]; 2], &'static [[f64; 2]]);
+
+/// A document with `lines` and what `more` adds.
+fn stored(lines: &[LineAndPlaces], more: Vec<CanonicalCommand>) -> Shell {
     let mut commands = Vec::new();
     let mut occurrence = 0;
     for (id, ([start_mm, end_mm], shifts)) in (1..).zip(lines) {
@@ -277,11 +280,11 @@ fn stored(lines: &[([[f64; 2]; 2], &[[f64; 2]])], more: Vec<CanonicalCommand>) -
 /// stays too.
 #[test]
 fn a_copy_of_a_line_used_in_a_face_stays_and_a_line_in_a_collection_is_not_used() {
-    const HERE: [[f64; 2]; 1] = [[0.0, 0.0]];
-    let sides: [([[f64; 2]; 2], &[[f64; 2]]); 3] = [
+    const HERE: &[[f64; 2]] = &[[0.0, 0.0]];
+    let sides: [LineAndPlaces; 3] = [
         ([[0.0, 0.0], [50.0, 0.0]], &[[0.0, 0.0], [0.0, 45.0]]),
-        ([[50.0, 0.0], [50.0, 30.0]], &HERE),
-        ([[50.0, 30.0], [0.0, 30.0]], &HERE),
+        ([[50.0, 0.0], [50.0, 30.0]], HERE),
+        ([[50.0, 30.0], [0.0, 30.0]], HERE),
     ];
     let close = |shell: &mut Shell| {
         shell.press_key(Key::L);
@@ -548,4 +551,25 @@ fn the_end_and_the_bulge_of_an_arc_are_typed() {
             assert!((middle.distance(half) - 4.0).abs() < 1e-6, "{what}");
         }
     }
+}
+
+/// An arc that leaves a line smoothly comes to a point with it: a face like any other.
+#[test]
+fn an_arc_tangent_to_a_side_closes_a_pointed_face_that_can_be_pushed() {
+    let mut shell = from_above(boxed_with(ScriptedFileDialogs::new()));
+    draw(
+        &mut shell,
+        Key::L,
+        &[[20.0, 10.0], [60.0, 10.0], [60.0, 40.0]],
+    );
+    shell.press_key(Key::A);
+    click(&mut shell, v(20.0, 10.0, 20.0));
+    point_at(&mut shell, v(45.0, 18.0, 20.0));
+    typed(&mut shell, "25/3");
+    let radius: f64 = 125.0 / 3.0;
+    let under = 20.0 * (35.0 / 3.0) + radius * radius / 2.0 * (40.0 / radius).asin();
+    let area = 40.0 * radius - under;
+    assert_face(&shell, area, 0, "a spandrel");
+    let volume = pushed(&mut shell, "-5");
+    assert_close(volume, BOX - area * 5.0, 1e-5, "the pocket");
 }

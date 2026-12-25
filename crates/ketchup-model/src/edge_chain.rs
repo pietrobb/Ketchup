@@ -49,8 +49,10 @@ impl EdgeNet {
             joint_of[end] = Some(joints.len());
             joints.push(*point);
         }
+        // Every end has its joint by now.
+        let joint_of = joint_of.into_iter().flatten().collect::<Vec<_>>();
         let ends = (joint_of.chunks_exact(2))
-            .map(|pair| [pair[0].unwrap_or_default(), pair[1].unwrap_or_default()])
+            .map(|pair| [pair[0], pair[1]])
             .collect::<Vec<_>>();
         let mut at = vec![Vec::new(); joints.len()];
         for (edge, [first, second]) in ends.iter().enumerate() {

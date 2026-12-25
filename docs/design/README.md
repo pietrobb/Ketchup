@@ -139,8 +139,8 @@ Click → select the object under the pointer: the outermost group of the open l
 ### Rectangle
 Click corner 1 → live preview with live `W,D` mirrored into the value box → click corner 2 commits. Drawing plane = the hovered top face's plane if the first click is on one, otherwise Z=0. Typing `3000;2000` + Enter at any time creates the exact rectangle from corner 1, keeping the direction signs of the current drag. Typed right after corner 2, a size draws the same rectangle again in place of the last step; circles, polygons, ellipses and arcs do the same. A rectangle creates a **new definition with h = 0** plus one occurrence positioned at the profile's min corner.
 
-### Line
-Click points; clicking within `1.2 × gridStep` of the first point after ≥3 points closes the profile and creates a definition (polygon is normalised to CCW; occurrence position = bbox min). Typing a length + Enter extends along the current cursor direction exactly. Esc cancels.
+### Line and Arc
+Click points; the chain goes on from the last one until Esc. L and A change between a line and an arc within the chain; an arc then lies in the plane of the chain. An arc takes its two ends and a bulge point. Each edge is a part of its own and one Undo step, until one of them leads back to where it began over other lines and arcs, drawn now or before, in any order and direction: then all of them become **one outline with a face**. Only the loose edges of the opened group count, never those a program makes or something else holds. Edges that cross or do not lie in one plane stay edges, and the digest says why; back at the first point of its own chain such an edge is refused. Typing a length + Enter extends along the current cursor direction exactly. Esc ends the chain.
 
 ### Push / Pull (the flagship gesture)
 Hover a face, press and drag. Screen-space delta is projected onto the screen direction of the face normal, then rounded to `gridStep` when snapping is on.
@@ -201,7 +201,8 @@ All of these are placeholders for localization resource keys (ADR 0001: no hard-
 
 ### Hint bar (bottom-left, one per active tool)
 - **Select** — "Click a face to select its occurrence. Middle-drag or right-drag to orbit, wheel to zoom."
-- **Line** — "Click points on the ground or on a face. Click the first point to close the profile. Type a length + Enter for exact segments."
+- **Line** — "Click points on the ground or on a face. A line that closes a loop with lines and arcs already drawn, in one plane, makes a face. Type a length + Enter for exact segments."
+- **Arc** — "Click start, end, then a bulge point. An arc is an edge: close it with lines and other arcs in its plane to get a face. Type the distance of the ends or the bulge + Enter."
 - **Rectangle** — "Click the first corner, then the opposite one. Or type “3000;2000” + Enter for an exact rectangle."
 - **Push / Pull** — "Hover a face and drag. Top face edits the definition height — every occurrence follows. Side face edits the profile edge. Type an exact distance + Enter."
 - **Move** — "Drag a solid on its base plane. Hold Ctrl to make a copy — copies stay occurrences of the same definition, and a copied group is a new group."
