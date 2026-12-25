@@ -1132,7 +1132,8 @@ fn a_wall_past_a_slot_the_hole_crosses_is_told_once() {
 /// another leg of it, past its end or beside it: the contact ended the
 /// measuring of the whole cut (review run 1735). So it did to a leg that leans
 /// away behind a rounded corner (review run 1736), and that then bends to run
-/// flatter (review run 1737).
+/// flatter (review run 1737), or that follows a slanted side the hole runs
+/// into at a sharp corner (review run 1741).
 #[test]
 fn a_wall_to_another_leg_of_a_cut_the_hole_meets_is_told() {
     let check = |hole: &str, profile: &str| {
@@ -1233,6 +1234,40 @@ fn a_wall_to_another_leg_of_a_cut_the_hole_meets_is_told() {
               ['e',(60,57),(60,70)],['f',(60,70),(10,70)],['g',(10,70),(10,40)]]",
             "1.95 mm",
         ),
+        // The hole runs into a slanted side, which turns less sharply onto the
+        // leg: on both sides, rounded, onto an arc, past the hole's end, and
+        // beside a hole along the cut.
+        (
+            across,
+            "[(10,40),(12,40),(20,54.5),(28,57),(60,57),(60,70),(10,70)]",
+            "2 mm",
+        ),
+        (
+            across,
+            "[(10,60),(12,60),(20,45.5),(28,43),(60,43),(60,30),(10,30)]",
+            "2 mm",
+        ),
+        (
+            across,
+            "round_corners([(10,40),(12,40),(20,54.5),(28,57),(60,57),(60,70),(10,70)],0.5)",
+            "2.06 mm",
+        ),
+        (
+            across,
+            "[['a',(10,40),(12,40)],['b',(12,40),(20,54.5)],['c',(20,54.5),(40,58),{'through':(29.8,57.05)}],\
+              ['d',(40,58),(60,58)],['e',(60,58),(60,70)],['f',(60,70),(10,70)],['g',(10,70),(10,40)]]",
+            "2 mm",
+        ),
+        (
+            across,
+            "[(24,30),(24,42),(32,51.4),(34.5,59.3),(34.5,70),(60,70),(60,30)]",
+            "2 mm",
+        ),
+        (
+            down,
+            "[(10,40),(14,40),(22,54.5),(30,57),(60,57),(60,70),(10,70)]",
+            "2 mm",
+        ),
         // Beside a hole along the cut, on the edge of its first leg.
         (
             down,
@@ -1267,6 +1302,11 @@ fn a_wall_to_another_leg_of_a_cut_the_hole_meets_is_told() {
         (
             across,
             "round_corners([(10,40),(20,40),(20,54.5),(40,94),(10,94)],1.5)",
+        ),
+        // Past the corner it opens out faster than on the side the hole meets.
+        (
+            across,
+            "[(10,40),(10,50.5),(20,54.5),(40,66),(40,70),(10,70)]",
         ),
         // It runs through the side of a round opening.
         (

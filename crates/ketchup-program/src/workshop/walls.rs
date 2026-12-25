@@ -165,22 +165,23 @@ fn past_contact(shape: &Shape<'_>, sides: Sides) -> Vec<(Gap, bool)> {
             step.map(|value| value / step[0].hypot(step[1]))
         })
         .collect();
-    // How far the line across each gap leans along the side.
-    let leans: Vec<f64> = (nearest.iter().zip(&runs))
-        .map(|(gap, run)| {
-            gap.map_or(f64::INFINITY, |(wall, from, to)| {
-                let across = sub(to, from);
-                dot2([across[0], across[1]], *run).abs() / wall.max(ROUNDING)
-            })
+    // How far the line across the gap to one side leans along another, or itself.
+    let lean = |gap: usize, side: usize| {
+        nearest[gap].map_or(f64::INFINITY, |(wall, from, to)| {
+            let across = sub(to, from);
+            dot2([across[0], across[1]], runs[side]).abs() / wall.max(ROUNDING)
         })
-        .collect();
+    };
     let wall = |side: usize| nearest[side].map_or(0.0, |(wall, ..)| wall);
-    let carries_on = |a: usize, b: usize| dot2(runs[a], runs[b]) > CARRIES_ON;
-    let steeper = |a: usize, b: usize| leans[a] > leans[b] + ROUNDING;
+    let turn_cos = |a: usize, b: usize| dot2(runs[a], runs[b]);
+    let carries_on = |a: usize, b: usize| turn_cos(a, b) > CARRIES_ON;
     let mut apart: Vec<bool> = (0..sides.len()).map(|side| wall(side) > PROBE_MM).collect();
     let met: Vec<bool> = (nearest.iter())
         .map(|gap| gap.is_some_and(|(wall, ..)| wall <= PROBE_MM))
         .collect();
+    // A side the hole runs into has no gap of its own: it leans as the gap does
+    // where the next side leaves it (review run 1741).
+    let steeper = |a: usize, b: usize| lean(if met[a] { b } else { a }, a) > lean(b, b) + ROUNDING;
     let mut first = 0;
     for ring in &shape.outline {
         let count = ring.len();
@@ -190,7 +191,8 @@ fn past_contact(shape: &Shape<'_>, sides: Sides) -> Vec<(Gap, bool)> {
                 continue;
             }
             let place = |step: usize| first + (contact + step * turn) % count;
-            // The curve that rounds the corner there: the first one on the way.
+            // The curve that rounds the corner there: the first one on the way
+            // that a side runs smoothly into. Past a sharp turn it is a leg.
             let mut corner = shape.curves[place(0)];
             for step in 1..count {
                 let [back, side, on] = [step - 1, step, step + 1].map(place);
@@ -198,7 +200,11 @@ fn past_contact(shape: &Shape<'_>, sides: Sides) -> Vec<(Gap, bool)> {
                     break;
                 }
                 let curve = shape.curves[side];
-                corner = corner.or(curve);
+                if curve != shape.curves[back]
+                    && turn_cos(back, side) >= turn_cos(side, on) - ROUNDING
+                {
+                    corner = corner.or(curve);
+                }
                 // Along that curve the gap opens ever slower, up to its end. The
                 // wall is there, on the side that runs on from it, as at a sharp
                 // corner (review runs 1736 and 1737). Out of a round opening
@@ -210,7 +216,7 @@ fn past_contact(shape: &Shape<'_>, sides: Sides) -> Vec<(Gap, bool)> {
                 } else {
                     LEAN
                 };
-                if rounds || leans[side] > most {
+                if rounds || lean(side, side) > most {
                     apart[side] = false;
                 }
             }
