@@ -124,7 +124,7 @@ impl AddedObject {
     }
 
     /// What a dimension of a length or an elevation mark drawn in Kečup shows.
-    pub(super) fn number(&self) -> Option<String> {
+    pub(crate) fn number(&self) -> Option<String> {
         match self {
             Self::Dimension { dimension, .. } => Some(dimension.text()),
             Self::Radial { dimension, .. } => Some(dimension.text()),

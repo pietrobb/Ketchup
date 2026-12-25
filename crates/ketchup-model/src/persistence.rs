@@ -2558,6 +2558,9 @@ fn load_history_snapshot(
                 }
             }
             snapshot_encoding::Encoding::Equivalent => {}
+            // One whose underlays the load put right is to be encoded again.
+            snapshot_encoding::Encoding::Different
+                if source_digest != snapshot.canonical_digest() => {}
             snapshot_encoding::Encoding::Different => {
                 return Err(PersistenceError::InvalidRevisionHistory);
             }
