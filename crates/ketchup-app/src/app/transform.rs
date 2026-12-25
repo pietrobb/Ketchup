@@ -2173,7 +2173,7 @@ impl KetchupApp {
             .scene_snap_at_screen(pointer, rect, 8.0, None)
             .map(|snap| snap.position_mm)
             .or_else(|| {
-                self.datum_snap_at_screen(pointer, rect, None)
+                self.seen_datum_snap_at_screen(pointer, rect, None)
                     .map(|(point, _)| point)
             })
             .or_else(|| self.surface_point_at_screen(pointer, rect))

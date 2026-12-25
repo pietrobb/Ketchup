@@ -1669,6 +1669,7 @@ impl KetchupApp {
             context.request_repaint_after(std::time::Duration::from_millis(30));
         }
         let palette = self.palette();
+        super::ui_fonts::install_ui_fonts(context);
         apply_shell_style(context, palette);
         self.drop_covered_annotation_pick();
         self.handle_shortcuts(context);

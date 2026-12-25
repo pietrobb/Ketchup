@@ -196,6 +196,7 @@ pub(crate) mod tool_gesture;
 mod tool_rail;
 mod tool_snaps;
 mod transform;
+mod ui_fonts;
 pub(crate) mod underlay;
 mod underlay_angular_dimension_tool;
 #[cfg(test)]

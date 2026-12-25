@@ -405,6 +405,54 @@ fn an_axis_behind_the_face_pointed_at_takes_no_point() {
     }
 }
 
+/// Where the one part stands before and after Rotate is clicked at `at` and 90 typed.
+fn turned_about(shell: &mut Shell, at: Vec3) -> [Transform; 2] {
+    let part = |shell: &Shell| {
+        let snapshot = shell.app().document_snapshot();
+        let occurrence = snapshot.occurrences().next().unwrap().id();
+        (
+            occurrence,
+            snapshot.world_transform_for_occurrence(occurrence),
+        )
+    };
+    let (occurrence, before) = part(shell);
+    assert!(shell.app_mut().headless_select_occurrence(occurrence));
+    shell.press_key(Key::Q);
+    click(shell, at);
+    typed(shell, "90");
+    [before.unwrap(), part(shell).1.unwrap()]
+}
+
+/// R1223og-DR-4: Rotate too turned about a point of an axis hidden behind the face clicked.
+#[test]
+fn a_part_is_turned_about_the_point_clicked_not_about_an_axis_behind_it() {
+    for [x, z] in [[32.0, 7.0], [46.0, 10.0], [60.0, 13.0]] {
+        let mut shell = seen_from(AppCommand::ViewFront, false);
+        let at = v(x, 0.0, z);
+        let [before, world] = turned_about(&mut shell, at);
+        assert_eq!(before, Transform::identity());
+        assert_ne!(world, before);
+        assert_near(
+            world.transform_point(at.into()).into(),
+            at,
+            0.8,
+            "the centre",
+        );
+    }
+}
+
+/// An axis lying on the face clicked is still taken.
+#[test]
+fn a_part_is_turned_about_an_axis_that_lies_on_its_face() {
+    let mut shell = program_document("box(\"slab\", (100, 60, 20), at=(-50, -30, -20))\n", 1);
+    let [[ax, ay, _], [bx, by, _]] =
+        turned_about(&mut shell, v(30.0, 0.2, 0.0)).map(|world| world.transform_point([0.0; 3]));
+    // The point in place while a quarter turn takes a to b.
+    let centre = [(ax + bx + ay - by) / 2.0, (ay + by + bx - ax) / 2.0];
+    assert!((centre[0] - 30.0).abs() < 0.8, "{centre:?}");
+    assert!(centre[1].abs() < 1e-9, "{centre:?}");
+}
+
 /// DR-7: an upright shape begun on the ground stands where it was clicked.
 #[test]
 fn an_upright_shape_begun_beside_the_axes_stands_on_the_point_clicked() {
