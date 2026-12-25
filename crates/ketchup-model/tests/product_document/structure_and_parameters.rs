@@ -453,13 +453,13 @@ fn general_revolve_is_canonical_atomic_cloneable_and_losslessly_persistent() {
             },
             CanonicalCommand::CreateFeature {
                 id: PROFILE,
-                definition_id: CABINET,
+                definition_id: DEFINITION,
                 name: "Closed profile".to_owned(),
                 kind: FeatureKind::polygon(&profile),
             },
             CanonicalCommand::CreateFeature {
                 id: REVOLVE,
-                definition_id: CABINET,
+                definition_id: DEFINITION,
                 name: "225 degree revolve".to_owned(),
                 kind: FeatureKind::Revolve {
                     profile: PROFILE,
@@ -470,7 +470,7 @@ fn general_revolve_is_canonical_atomic_cloneable_and_losslessly_persistent() {
             },
             CanonicalCommand::CreateOccurrence {
                 id: OCCURRENCE,
-                definition_id: CABINET,
+                definition_id: DEFINITION,
                 name: "Revolved body".to_owned(),
                 transform: Transform::identity(),
                 parent: None,
@@ -497,7 +497,7 @@ fn general_revolve_is_canonical_atomic_cloneable_and_losslessly_persistent() {
         let error = document
             .apply_batch(&CommandBatch::new(vec![CanonicalCommand::CreateFeature {
                 id: FeatureId(99),
-                definition_id: CABINET,
+                definition_id: DEFINITION,
                 name: "Invalid revolve".to_owned(),
                 kind: FeatureKind::Revolve {
                     profile: PROFILE,
@@ -553,13 +553,13 @@ fn general_revolve_is_canonical_atomic_cloneable_and_losslessly_persistent() {
                 },
                 CanonicalCommand::CreateFeature {
                     id: PROFILE,
-                    definition_id: CABINET,
+                    definition_id: DEFINITION,
                     name: "Closed profile".to_owned(),
                     kind: FeatureKind::polygon(&profile),
                 },
                 CanonicalCommand::CreateFeature {
                     id: REVOLVE,
-                    definition_id: CABINET,
+                    definition_id: DEFINITION,
                     name: "225 degree revolve".to_owned(),
                     kind: FeatureKind::Revolve {
                         profile: PROFILE,
