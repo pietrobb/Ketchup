@@ -155,6 +155,7 @@ impl RadialDimension {
             after: "",
             value: self.measurement() / scale,
             angle: false,
+            own_factor: None,
         }
     }
 
@@ -442,8 +443,10 @@ impl UnderlayLines {
                 let mut read =
                     RadialDimension::from_detail(&object.detail.with_plain_override(), style)?;
                 let numbers = self.dimension_numbers();
-                read.style =
-                    (read.read(edits.moved_scale(id))).style(read.style, &shown, numbers)?;
+                let own = read
+                    .read(edits.moved_scale(id))
+                    .with_own(self.own_factor(id));
+                read.style = own.style(read.style, &shown, numbers)?;
                 Some(read)
             }
         }

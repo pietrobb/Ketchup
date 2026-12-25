@@ -370,8 +370,18 @@ impl UnderlayLines {
         if object.removed {
             return None;
         }
-        let counted =
-            |mark: ElevationMark| mark.counted(self.dimension_numbers().levels.unwrap_or(scale));
+        let counted = |mark: ElevationMark| {
+            let of = match object.added_by {
+                Some(added_by) => edits
+                    .added
+                    .get(super::index(added_by))
+                    .and_then(AddedObject::copy_of),
+                None => Some(id),
+            };
+            let told =
+                (self.dimension_numbers().levels).or_else(|| of.and_then(|of| self.own_factor(of)));
+            mark.counted(told.unwrap_or(scale))
+        };
         if let Some(added_by) = object.added_by {
             return match edits.added.get(super::index(added_by))? {
                 AddedObject::Elevation { mark, .. } => Some(mark.clone()),

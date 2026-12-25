@@ -69,6 +69,44 @@ const FACTORS: [(f64, u8); 25] = [
 /// How many of [`FACTORS`], from the first, are units a drawing is dimensioned in.
 const UNITS: usize = 4;
 
+/// What a millimetre counts for in a number a dimension shows: one of [`FACTORS`], or one
+/// its drawing names for it ([`super::dimension_factor`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Factor {
+    /// The index of it in [`FACTORS`], after all of them one a drawing names.
+    rank: usize,
+    of: f64,
+    /// The decimals that write a whole millimetre.
+    whole_mm: u8,
+}
+
+impl Factor {
+    /// `factor` a drawing names, where it can be one and none of [`FACTORS`] is it.
+    pub(super) fn own(factor: f64) -> Option<Self> {
+        let apart = |usual: f64| (factor / usual).ln().abs();
+        let (usual, whole_mm) = (FACTORS.iter().copied())
+            .min_by(|(a, _), (b, _)| apart(*a).total_cmp(&apart(*b)))
+            .filter(|_| factor.is_normal() && factor > 0.0)?;
+        (apart(usual) > APPROXIMATION).then_some(Self {
+            rank: FACTORS.len(),
+            of: factor,
+            whole_mm,
+        })
+    }
+
+    /// The first `count` of [`FACTORS`].
+    fn usual(count: usize) -> impl Iterator<Item = Self> {
+        (0..)
+            .zip(FACTORS)
+            .take(count)
+            .map(|(rank, (of, whole_mm))| Self { rank, of, whole_mm })
+    }
+
+    fn unit(self) -> (f64, u8) {
+        (self.of, self.whole_mm)
+    }
+}
+
 /// How far a drawing placed by two picked points may be off the scale it was plotted at, as
 /// a share of it.
 const PLACED_OFF: f64 = 0.01;
@@ -157,8 +195,7 @@ impl DimensionStyle {
 /// How the dimensions of a drawing that show one factor write their numbers.
 #[derive(Clone, Copy, Debug)]
 struct Form {
-    /// The index of it in [`FACTORS`].
-    factor: usize,
+    factor: Factor,
     count: usize,
     /// The most decimals shown.
     most: u8,
@@ -175,8 +212,8 @@ struct Form {
 
 /// One number a dimension shows, read as the value it measures.
 #[derive(Clone, Copy, Debug)]
-struct Seen {
-    factor: usize,
+pub(super) struct Seen {
+    pub(super) factor: Factor,
     decimals: u8,
     /// It is the value, not the value rounded.
     exact: bool,
@@ -187,25 +224,29 @@ struct Seen {
 
 impl Seen {
     /// `digits` read as `value` by the first of `factors` that writes it so.
-    fn of(value: f64, digits: &str, factors: &[(f64, u8)]) -> Option<Self> {
+    pub(super) fn of(
+        value: f64,
+        digits: &str,
+        mut factors: impl Iterator<Item = Factor>,
+    ) -> Option<Self> {
         let (whole, part) = digits.split_once([',', '.']).unwrap_or((digits, ""));
         let decimals = (0..=u8::MAX).nth(part.len())?;
         let shown = (whole.chars().chain(part.chars())).try_fold(0.0, |sum, digit| {
             Some(sum * 10.0 + f64::from(digit.to_digit(10)?))
         })? / 10_f64.powi(i32::from(decimals));
         let point = (!part.is_empty()).then(|| digits.contains('.'));
-        let factor = factors.iter().position(|&(factor, _)| {
+        let factor = factors.find(|factor| {
             let format = ValueFormat {
-                factor,
+                factor: factor.of,
                 trims_zeros: false,
                 point: point.unwrap_or(false),
             };
-            shown > 0.0 && format.write(value * factor, decimals) == digits
+            shown > 0.0 && format.write(value * factor.of, decimals) == digits
         })?;
         Some(Self {
             factor,
             decimals,
-            exact: (value * factors[factor].0 - shown).abs() <= APPROXIMATION * shown.max(1.0),
+            exact: (value * factor.of - shown).abs() <= APPROXIMATION * shown.max(1.0),
             ends_in_zero: part.ends_with('0'),
             point,
         })
@@ -239,7 +280,7 @@ impl Form {
 
     /// `style` writing numbers in this form, as most that have it do.
     fn style_of_most(&self, style: DimensionStyle) -> DimensionStyle {
-        self.new_style(FACTORS[self.factor], style)
+        self.new_style(self.factor.unit(), style)
     }
 
     /// The same for a new dimension that counts a millimetre for `factor` and writes a
@@ -257,7 +298,7 @@ impl Form {
 
     /// `style` writing numbers in this form, as one that shows `seen` does.
     fn style(&self, seen: &Seen, style: DimensionStyle) -> DimensionStyle {
-        self.written(seen, FACTORS[self.factor], style)
+        self.written(seen, self.factor.unit(), style)
     }
 
     fn written(
@@ -317,7 +358,8 @@ impl Numbers {
 
     /// The form most of the lengths, or of the angles, have.
     fn main(&self, angle: bool) -> Option<&Form> {
-        (self.of_kind(angle).iter()).max_by_key(|form| (form.count, std::cmp::Reverse(form.factor)))
+        (self.of_kind(angle).iter())
+            .max_by_key(|form| (form.count, std::cmp::Reverse(form.factor.rank)))
     }
 
     /// The form of the lengths most of the drawing's have that are in one of the units a
@@ -325,10 +367,10 @@ impl Numbers {
     /// placed `placed` times larger: one plotted to scale, or read without its unit.
     fn main_unit(&self, placed: f64) -> Option<(&Form, Option<(f64, u8)>)> {
         (self.lengths.iter())
-            .map(|form| (form, true_unit(FACTORS[form.factor].0, placed)))
-            .filter(|(form, unit)| unit.is_some() || form.factor < UNITS)
+            .map(|form| (form, true_unit(form.factor.of, placed)))
+            .filter(|(form, unit)| unit.is_some() || form.factor.rank < UNITS)
             .max_by_key(|(form, unit)| {
-                let first = std::cmp::Reverse(form.factor);
+                let first = std::cmp::Reverse(form.factor.rank);
                 (form.count, unit.is_some(), first)
             })
     }
@@ -353,7 +395,7 @@ impl Numbers {
             self.angles.first().map(|form| form.style_of_most(style))
         } else {
             self.main_unit(placed).map(|(form, unit)| {
-                let (unit, whole_mm) = unit.unwrap_or(FACTORS[form.factor]);
+                let (unit, whole_mm) = unit.unwrap_or(form.factor.unit());
                 form.new_style((unit, whole_mm), style)
             })
         };
@@ -392,7 +434,8 @@ impl Numbers {
                 (_, Some(radial), _) => radial.read(1.0),
                 (.., Some(angular)) => angular.read(),
                 _ => continue,
-            };
+            }
+            .with_own(lines.own_factor(id));
             let [shown] = &shown[..] else {
                 continue;
             };
@@ -410,7 +453,7 @@ impl Numbers {
                 }
             } else if !read.angle && digits.contains(|c: char| c.is_ascii_digit()) {
                 typed_numbers += 1;
-                if let Some(seen) = Seen::of(read.value, &digits, &FACTORS[..UNITS]) {
+                if let Some(seen) = Seen::of(read.value, &digits, Factor::usual(UNITS)) {
                     add(&mut typed, &seen);
                 }
             }
@@ -433,17 +476,28 @@ pub(super) struct Read<'a> {
     /// In millimetres, or degrees.
     pub(super) value: f64,
     pub(super) angle: bool,
+    /// The factor its drawing names for it, where that is unusual.
+    pub(super) own_factor: Option<f64>,
 }
 
 impl Read<'_> {
+    pub(super) fn with_own(self, own_factor: Option<f64>) -> Self {
+        Self { own_factor, ..self }
+    }
+
     /// Whether it shows its value, not a text given instead.
     pub(super) fn is_valued(&self) -> bool {
         self.text_override.is_empty() || self.text_override.contains("<>")
     }
 
-    /// The factors it may show its value times: an angle is in degrees.
-    fn factors(&self) -> &'static [(f64, u8)] {
-        if self.angle { &FACTORS[..1] } else { &FACTORS }
+    /// The factors it may show its value times, the one its drawing names first: an angle is
+    /// in degrees.
+    pub(super) fn factors(&self) -> impl Iterator<Item = Factor> + use<> {
+        let own = self.own_factor.filter(|_| !self.angle);
+        let usual = if self.angle { 1 } else { FACTORS.len() };
+        own.and_then(Factor::own)
+            .into_iter()
+            .chain(Factor::usual(usual))
     }
 
     /// `style` writing the value as the texts `shown` do, all the drawing draws of the
@@ -500,7 +554,7 @@ impl Read<'_> {
     }
 
     /// The number in the text `shown`, without the signs and the given text around it.
-    fn digits(&self, shown: &str) -> Option<String> {
+    pub(super) fn digits(&self, shown: &str) -> Option<String> {
         let (first, last) = self.text_override.split_once("<>").unwrap_or(("", ""));
         let [first, last, before, after] =
             [first.trim_start(), last.trim_end(), self.before, self.after].map(plain);

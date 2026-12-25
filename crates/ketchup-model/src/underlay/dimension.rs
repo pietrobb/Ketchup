@@ -422,6 +422,7 @@ impl LinearDimension {
             after: "",
             value: self.measurement() / scale,
             angle: false,
+            own_factor: None,
         }
     }
 
@@ -701,7 +702,8 @@ impl super::UnderlayLines {
                 }
                 let mut read = LinearDimension::from_detail(&detail, style)?;
                 let numbers = self.dimension_numbers();
-                read.style = read.read(scale).style(read.style, &shown, numbers)?;
+                let own = read.read(scale).with_own(self.own_factor(id));
+                read.style = own.style(read.style, &shown, numbers)?;
                 let ObjectDetail::Dimension { measurement, .. } = &detail else {
                     return None;
                 };
