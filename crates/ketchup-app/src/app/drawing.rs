@@ -1888,6 +1888,7 @@ impl KetchupApp {
     /// it, later points finish it or fix one more of its dimensions.
     pub(crate) fn place_sketch_point(&mut self, point: Vec3) {
         let Some(start) = self.gesture.sketch.start else {
+            self.end_transform_correction();
             self.gesture.sketch.start = Some(point);
             self.gesture.sketch.cursor = Some(point);
             // A new shape has shown nothing yet, even when an earlier one on
@@ -1914,43 +1915,31 @@ impl KetchupApp {
             };
             return;
         };
-        match (self.active_tool, self.gesture.sketch.end) {
-            (ActiveTool::Line, _) => {
-                self.complete_line_sketch(start, point);
-            }
-            (ActiveTool::Circle, _) => {
-                self.complete_circle_sketch(start, point);
-            }
-            (ActiveTool::Polygon, _) => {
-                self.complete_polygon_sketch(start, point);
-            }
-            (ActiveTool::Spline, _) => {
-                self.add_spline_point(point);
-            }
-            (ActiveTool::Arc, Some(end)) => {
-                self.complete_arc_sketch(start, end, point);
-            }
-            (ActiveTool::Ellipse, Some(end)) => {
-                self.complete_ellipse_sketch(start, end, point);
-            }
-            (ActiveTool::Arc | ActiveTool::Ellipse, None) => {
-                if length(point - start) > limits::MIN_LENGTH_MM {
-                    self.gesture.sketch.end = Some(point);
-                    self.gesture.sketch.cursor = Some(point);
-                    self.value_box.input.clear();
-                    self.status_key = if self.active_tool == ActiveTool::Arc {
+        self.finish_shape(Some(point), |app| {
+            match (app.active_tool, app.gesture.sketch.end) {
+                (ActiveTool::Line, _) => app.complete_line_sketch(start, point),
+                (ActiveTool::Circle, _) => app.complete_circle_sketch(start, point),
+                (ActiveTool::Polygon, _) => app.complete_polygon_sketch(start, point),
+                (ActiveTool::Spline, _) => app.add_spline_point(point),
+                (ActiveTool::Arc, Some(end)) => app.complete_arc_sketch(start, end, point),
+                (ActiveTool::Ellipse, Some(end)) => app.complete_ellipse_sketch(start, end, point),
+                (ActiveTool::Arc | ActiveTool::Ellipse, None) => {
+                    if length(point - start) <= limits::MIN_LENGTH_MM {
+                        return app.refuse_shape(ShapeRefusal::TooSmall);
+                    }
+                    app.gesture.sketch.end = Some(point);
+                    app.gesture.sketch.cursor = Some(point);
+                    app.value_box.input.clear();
+                    app.status_key = if app.active_tool == ActiveTool::Arc {
                         "status-arc-bulge"
                     } else {
                         "status-ellipse-minor"
                     };
-                } else {
-                    self.refuse_shape(ShapeRefusal::TooSmall);
+                    true
                 }
+                _ => app.complete_rectangle_sketch(start, point),
             }
-            _ => {
-                self.complete_rectangle_sketch(start, point);
-            }
-        }
+        });
     }
 
     /// Adds the next point the spline being drawn passes through; its first

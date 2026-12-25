@@ -2011,75 +2011,7 @@ impl KetchupApp {
                 self.finish_push_pull_drag(drag);
             }
         }
-        if self.draws_shape()
-            && self.gesture.sketch.start.is_some()
-            && response.hovered()
-            && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())
-        {
-            self.gesture.sketch.cursor = self.sketch_point_at_screen(pointer, response.rect);
-            // Once the user starts typing, the value box owns the value: the
-            // focus request only takes effect next frame, so the freshly typed
-            // text would otherwise be overwritten by the hovered dimensions.
-            if !ui.ctx().wants_keyboard_input()
-                && !self.value_box.focus
-                && let (Some(start), Some(cursor)) =
-                    (self.gesture.sketch.start, self.gesture.sketch.cursor)
-            {
-                let reading = match self.active_tool {
-                    ActiveTool::Line => format_height(length(Vec3::new(
-                        cursor.x - start.x,
-                        cursor.y - start.y,
-                        cursor.z - start.z,
-                    ))),
-                    ActiveTool::Spline => self
-                        .gesture
-                        .sketch
-                        .chain_points
-                        .last()
-                        .map_or_else(String::new, |last| format_height(length(cursor - *last))),
-                    ActiveTool::Ellipse => self.gesture.sketch.end.map_or_else(
-                        || format_height(length(cursor - start)),
-                        |end| {
-                            self.ellipse_axes(start, end, cursor)
-                                .map_or_else(String::new, |(_, radius_y, _)| {
-                                    format_height(radius_y)
-                                })
-                        },
-                    ),
-                    ActiveTool::Circle | ActiveTool::Polygon => format_height(length(Vec3::new(
-                        cursor.x - start.x,
-                        cursor.y - start.y,
-                        cursor.z - start.z,
-                    ))),
-                    ActiveTool::Arc => self.gesture.sketch.end.map_or_else(
-                        || format_height(length(cursor - start)),
-                        |end| format_height(self.drawing_bulge(start, end, cursor).abs()),
-                    ),
-                    ActiveTool::Rectangle => {
-                        let frame = self.drawing_frame(Some(start));
-                        let frame_x = Vec3::new(frame.x_axis[0], frame.x_axis[1], frame.x_axis[2]);
-                        let frame_y = Vec3::new(frame.y_axis[0], frame.y_axis[1], frame.y_axis[2]);
-                        format!(
-                            "{};{}",
-                            format_height(dot(cursor - start, frame_x).abs()),
-                            format_height(dot(cursor - start, frame_y).abs())
-                        )
-                    }
-                    _ => format!(
-                        "{};{}",
-                        format_height((cursor.x - start.x).abs()),
-                        format_height((cursor.y - start.y).abs())
-                    ),
-                };
-                // As with Move and Rotate, a still pointer has nothing new to
-                // show, so a refused typed value stays until the pointer moves.
-                let shown = (start, reading);
-                if self.gesture.sketch.shown_reading.as_ref() != Some(&shown) {
-                    self.value_box.input.clone_from(&shown.1);
-                    self.gesture.sketch.shown_reading = Some(shown);
-                }
-            }
-        }
+        self.follow_drawing_pointer(ui, response);
         if self.active_tool == ActiveTool::Mirror
             && response.hovered()
             && let Some(pointer) = ui.input(|input| input.pointer.hover_pos())

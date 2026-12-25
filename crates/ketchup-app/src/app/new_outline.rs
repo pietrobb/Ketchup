@@ -87,7 +87,7 @@ impl KetchupApp {
         if outline.closed && has_no_area(&outline.segments) {
             return self.refuse_shape(ShapeRefusal::NoArea);
         }
-        let snapshot = self.document.current();
+        let snapshot = self.drawing_base();
         // An id space used up is refused by the document as an id already taken.
         let next = |last: Option<u64>| last.unwrap_or(0).saturating_add(1);
         let definition_id = DefinitionId(next(snapshot.definitions().map(|d| d.id().0).max()));
@@ -126,7 +126,7 @@ impl KetchupApp {
                 visible: true,
             },
         ]);
-        if !self.apply_drawing_batch(&CommandBatch::new(commands)) {
+        if !self.apply_drawing_batch(&CommandBatch::new(commands), true) {
             return false;
         }
         self.clear_ephemeral_edit_state();
@@ -182,7 +182,7 @@ impl KetchupApp {
         else {
             return self.refuse_shape(ShapeRefusal::NotFlat);
         };
-        let snapshot = self.document.current();
+        let snapshot = self.drawing_base();
         let lines = sketch.chain_items.clone();
         let lines_are_there = lines.iter().all(|(definition_id, occurrence_id)| {
             snapshot

@@ -81,7 +81,7 @@ impl KetchupApp {
         if created {
             self.gesture.sketch.start = None;
             self.gesture.sketch.cursor = None;
-            self.value_box.input = sides.to_string();
+            self.value_box.input = format_height(radius_mm);
             self.status_key = "status-polygon-created";
             self.digest = self.catalog.format(
                 "digest-exact-polygon",

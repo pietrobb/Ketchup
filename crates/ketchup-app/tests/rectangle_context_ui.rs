@@ -28,7 +28,7 @@ fn tool(shell: &mut Shell, plane: PrincipalPlane) {
     );
 }
 
-fn transform(t: Transform, p: Vec3) -> Vec3 {
+pub(crate) fn transform(t: Transform, p: Vec3) -> Vec3 {
     let m = t.matrix();
     Vec3::new(
         m[0] * p.x + m[1] * p.y + m[2] * p.z + m[3],
@@ -37,7 +37,7 @@ fn transform(t: Transform, p: Vec3) -> Vec3 {
     )
 }
 
-fn local_corners(shell: &Shell) -> (DefinitionId, Vec<Vec3>) {
+pub(crate) fn local_corners(shell: &Shell) -> (DefinitionId, Vec<Vec3>) {
     let snapshot = shell.app().document_snapshot();
     let feature = snapshot.features().last().unwrap();
     // A rectangle of its own is a placed profile; one drawn into an opened
@@ -70,7 +70,7 @@ fn local_corners(shell: &Shell) -> (DefinitionId, Vec<Vec3>) {
     (feature.definition_id(), points)
 }
 
-fn assert_corner(points: &[Vec3], expected: Vec3) {
+pub(crate) fn assert_corner(points: &[Vec3], expected: Vec3) {
     assert!(
         points.iter().any(|p| {
             let d = *p - expected;
@@ -80,7 +80,7 @@ fn assert_corner(points: &[Vec3], expected: Vec3) {
     );
 }
 
-fn draw(shell: &mut Shell, plane: PrincipalPlane) -> [Vec3; 4] {
+pub(crate) fn draw(shell: &mut Shell, plane: PrincipalPlane) -> [Vec3; 4] {
     tool(shell, plane);
     let start = Vec3::ZERO;
     let end = match plane {
@@ -170,7 +170,7 @@ fn empty_document_datum_rectangle_has_exact_corners_and_one_persisted_undo() {
     }
 }
 
-fn fixture(path: &std::path::Path) -> Transform {
+pub(crate) fn fixture(path: &std::path::Path) -> Transform {
     let mut document = DocumentStore::new();
     let outer = Transform::from_translation(30.0, -40.0, 20.0)
         .unwrap()

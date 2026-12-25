@@ -238,7 +238,7 @@ impl KetchupApp {
             let retained_scale_axis = (tool == ActiveTool::Scale && self.active_tool == tool)
                 .then_some(self.gesture.transform.scale_axis_lock);
             self.clear_ephemeral_edit_state();
-            if tool_changed {
+            if tool_changed || self.draws_shape() {
                 self.end_transform_correction();
             }
             if let Some(axis) = retained_move_axis {

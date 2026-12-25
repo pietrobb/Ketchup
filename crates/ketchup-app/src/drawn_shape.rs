@@ -10,7 +10,7 @@ use super::*;
 use crate::app::new_outline::ShapeRefusal;
 use crate::program_evaluation::Lookup;
 use ketchup_geometry::linalg::{dot, dot2};
-use ketchup_model::document::{Occurrence, RuleProgramSource};
+use ketchup_model::document::{Occurrence, RuleProgramSource, TipReplacementProposalError};
 use ketchup_model::exact_product::ExactBodyPackage;
 use ketchup_model::tolerance::{APPROXIMATION, ROUNDING};
 use ketchup_program::source_edit::{
@@ -626,25 +626,37 @@ impl DrawnShapeRefusal {
 }
 
 impl KetchupApp {
-    /// Commits a batch that only adds a drawn shape. A program that owns the
+    /// Commits a batch that only adds a drawn shape, in place of the last step while a typed
+    /// size corrects the shape that step drew. With `keeps_program` a program that owns the
     /// document keeps owning it: the shape is construction, not a part, and
     /// is used up by the Push/Pull that writes it into the program.
-    pub(super) fn apply_drawing_batch(&mut self, batch: &CommandBatch) -> bool {
-        let program = self.document.current_rule_program().cloned();
+    pub(super) fn apply_drawing_batch(
+        &mut self,
+        batch: &CommandBatch,
+        keeps_program: bool,
+    ) -> bool {
+        let replaces_last = self.gesture.sketch.replaces_last;
         let applied = self.complete_mutation_with_work_recovery(|document| {
-            document.apply_batch(batch)?;
-            if let Some(program) = program {
-                document.bind_rule_program(program)?;
+            if replaces_last {
+                document.tip_replacement_parent()?;
+                document.undo();
             }
-            Ok::<(), CanonicalError>(())
+            let program = document.current_rule_program().filter(|_| keeps_program);
+            let program = program.cloned();
+            (document.apply_batch(batch)).map_err(TipReplacementProposalError::Canonical)?;
+            if let Some(program) = program {
+                (document.bind_rule_program(program))
+                    .map_err(TipReplacementProposalError::Canonical)?;
+            }
+            Ok(())
         });
         match applied {
             Ok(()) => true,
             // The window already says that the recovery copy could not be written.
             Err(WorkRecoveryMutationError::Recovery(_)) => false,
-            Err(WorkRecoveryMutationError::Mutation(CanonicalError::InvalidProfile)) => {
-                self.refuse_shape(ShapeRefusal::Crosses)
-            }
+            Err(WorkRecoveryMutationError::Mutation(TipReplacementProposalError::Canonical(
+                CanonicalError::InvalidProfile,
+            ))) => self.refuse_shape(ShapeRefusal::Crosses),
             Err(refused) => {
                 self.digest = failed("drawing.shape", refused).reason_text().to_owned();
                 false
