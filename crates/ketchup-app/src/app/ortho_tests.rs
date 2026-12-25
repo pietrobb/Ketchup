@@ -69,7 +69,8 @@ fn with_ortho_a_line_drawn_into_the_drawing_goes_along_an_axis() {
     assert!((end[0] - 200.0).abs() < 5.0, "{end:?}");
 }
 
-/// The end of the wall dragged toward the top of the axis across it goes straight up.
+/// The end of the wall dragged to the top of the axis across it goes straight up, exactly
+/// as far as that end (R1223og-UL-6).
 #[test]
 fn with_ortho_a_grip_goes_along_an_axis() {
     let mut harness = shell_of(imported_alone_with(""));
@@ -82,7 +83,8 @@ fn with_ortho_a_grip_goes_along_an_axis() {
     let end = harness
         .state()
         .viewport_position(Vec3::new(60.0, 150.0, 0.0))
-        .unwrap();
+        .unwrap()
+        + Vec2::new(3.0, 2.0);
     let button = |pos, pressed| egui::Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,
@@ -99,6 +101,15 @@ fn with_ortho_a_grip_goes_along_an_axis() {
             .push(egui::Event::PointerMoved(at));
         harness.step();
     }
+    // It is shown going where it is let go, not where the pointer is.
+    let app = harness.state();
+    let drag = app
+        .gesture
+        .drag
+        .get::<super::underlay_grips::UnderlayGripDrag>();
+    let shown = app.underlay_grip_goes_to(drag.unwrap(), app.camera.viewport_rect.unwrap());
+    let top = (app.viewport_position(Vec3::new(40.0, 150.0, 0.0))).unwrap();
+    assert!(shown.distance(top) < 0.5, "{shown:?} is not {top:?}");
     harness.input_mut().events.push(button(end, false));
     harness.step();
     settle(&mut harness);
@@ -118,7 +129,7 @@ fn with_ortho_a_grip_goes_along_an_axis() {
         .find(|at| (at[0] - 240.0).abs() > 1e-6)
         .expect("the moved end");
     assert!((moved[0] - 40.0).abs() < 1e-6, "straight up: {ends:?}");
-    assert!(moved[1] > 140.0, "{ends:?}");
+    assert!((moved[1] - 150.0).abs() < 1e-6, "{ends:?}");
 }
 
 /// A drawing moved toward a point far across and a little up moves only across.

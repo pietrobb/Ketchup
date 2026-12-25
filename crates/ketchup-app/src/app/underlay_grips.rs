@@ -399,12 +399,7 @@ impl KetchupApp {
         if let Some(drag) = self.gesture.drag.get_mut::<SelectionWindowDrag>() {
             drag.cursor = pointer;
         } else if let Some(drag) = self.gesture.drag.get_mut::<UnderlayGripDrag>() {
-            // With Ortho on the grip is shown going straight from where it was taken.
-            drag.cursor = if self.window.ortho {
-                drag.start + super::ortho::square_on_screen(pointer - drag.start)
-            } else {
-                pointer
-            };
+            drag.cursor = pointer;
         }
     }
 
@@ -447,6 +442,16 @@ impl KetchupApp {
         let point = self.measurement_point_at_screen(drag.cursor, rect, height_mm)?;
         let point = self.ortho_grip_point(found.to_document(drag.grip.at()), [point.x, point.y]);
         Some((found, point))
+    }
+
+    /// Where on the screen the grip of `drag` would be let go: at the point it snaps to, with
+    /// Ortho on straight from where it was (R1223og-UL-6).
+    pub(crate) fn underlay_grip_goes_to(&self, drag: &UnderlayGripDrag, rect: Rect) -> Pos2 {
+        self.underlay_grip_target(drag, rect)
+            .and_then(|(found, point)| {
+                self.underlay_point_on_screen(drag.underlay, found.to_local(point), rect)
+            })
+            .unwrap_or(drag.cursor)
     }
 
     /// A distance typed while a grip is dragged: the grip goes that far from where it was,
@@ -687,7 +692,7 @@ impl KetchupApp {
         painter: &egui::Painter,
         rect: Rect,
         (underlay, object): (UnderlayId, u32),
-        drag: &UnderlayGripDrag,
+        shift: Vec2,
         stroke: Stroke,
     ) {
         let snapshot = self.document.current();
@@ -702,7 +707,6 @@ impl KetchupApp {
             4.0_f32,
             Color32::from_rgba_unmultiplied(backdrop.r(), backdrop.g(), backdrop.b(), 170),
         );
-        let shift = drag.cursor - drag.start;
         for polyline in ObjectIndex::new(&lines).own_polylines(object) {
             let on_screen = (polyline.iter())
                 .filter_map(|at| self.underlay_point_on_screen(underlay, *at, rect))
@@ -723,8 +727,12 @@ impl KetchupApp {
         let green = Color32::from_rgb(40, 190, 70);
         if let Some(drag) = self.gesture.drag.get::<UnderlayGripDrag>() {
             let stroke = Stroke::new(1.5_f32, green);
+            let goes_to = self.underlay_grip_goes_to(drag, rect);
+            let shift = self
+                .underlay_point_on_screen(underlay, drag.grip.at(), rect)
+                .map_or(goes_to - drag.start, |from| goes_to - from);
             if matches!(drag.grip, UnderlayGrip::Middle(_)) {
-                self.paint_moved_object_ghost(&painter, rect, (underlay, object), drag, stroke);
+                self.paint_moved_object_ghost(&painter, rect, (underlay, object), shift, stroke);
             }
             match drag.grip {
                 UnderlayGrip::End(end) => {
@@ -733,7 +741,7 @@ impl KetchupApp {
                         _ => None,
                     }) {
                         if let Some(from) = self.underlay_point_on_screen(underlay, other, rect) {
-                            painter.line_segment([from, drag.cursor], stroke);
+                            painter.line_segment([from, goes_to], stroke);
                         }
                     }
                 }
@@ -744,12 +752,12 @@ impl KetchupApp {
                 | UnderlayGrip::Elevation { at, .. }
                 | UnderlayGrip::Leader { at, .. } => {
                     if let Some(from) = self.underlay_point_on_screen(underlay, at, rect) {
-                        painter.line_segment([from, drag.cursor], stroke);
+                        painter.line_segment([from, goes_to], stroke);
                     }
                 }
                 UnderlayGrip::Radius { center, .. } => {
                     if let Some(center) = self.underlay_point_on_screen(underlay, center, rect) {
-                        painter.circle_stroke(center, center.distance(drag.cursor), stroke);
+                        painter.circle_stroke(center, center.distance(goes_to), stroke);
                     }
                 }
                 UnderlayGrip::Corner { index, .. } | UnderlayGrip::Side { index, .. } => {
@@ -770,12 +778,10 @@ impl KetchupApp {
                         .filter(|grip| matches!(grip, UnderlayGrip::Side { .. }))
                         .count();
                     let moved = match drag.grip {
-                        UnderlayGrip::Corner { .. } => vec![(index, drag.cursor - drag.start)],
-                        _ => [index, (index + 1) % count.max(1)]
-                            .map(|corner| (corner, drag.cursor - drag.start))
-                            .to_vec(),
+                        UnderlayGrip::Corner { .. } => vec![index],
+                        _ => vec![index, (index + 1) % count.max(1)],
                     };
-                    for (corner, shift) in moved {
+                    for corner in moved {
                         if let Some(point) = corners.get_mut(corner) {
                             *point += shift;
                         }
@@ -807,7 +813,7 @@ impl KetchupApp {
                     };
                     for corner in moved {
                         if let Some(point) = corners.get_mut(corner) {
-                            *point += drag.cursor - drag.start;
+                            *point += shift;
                         }
                     }
                     if let Some(&first) = corners.first() {

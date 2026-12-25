@@ -19,15 +19,6 @@ pub(crate) fn square(delta: Vec3) -> Vec3 {
     }
 }
 
-/// A screen offset kept only across or only up the screen, whichever is longer.
-pub(crate) fn square_on_screen(delta: Vec2) -> Vec2 {
-    if delta.x.abs() >= delta.y.abs() {
-        Vec2::new(delta.x, 0.0)
-    } else {
-        Vec2::new(0.0, delta.y)
-    }
-}
-
 impl KetchupApp {
     /// Whether Ortho is on.
     #[must_use]
@@ -141,6 +132,5 @@ mod tests {
             Vec3::new(0.0, -12.0, 0.0)
         );
         assert_eq!(square(Vec3::new(3.0, 2.0, -9.0)), Vec3::new(0.0, 0.0, -9.0));
-        assert_eq!(square_on_screen(Vec2::new(-4.0, 9.0)), Vec2::new(0.0, 9.0));
     }
 }
