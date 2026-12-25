@@ -627,6 +627,8 @@ fn a_finish_the_exact_worker_refuses_commits_nothing_and_says_why() {
     let (round, chamfer) = ("error-exact-round-largest", "error-exact-chamfer-largest");
     for (program, command, value, key, largest) in [
         (false, AppCommand::Fillet, "30", round, Some("19.9")),
+        (false, AppCommand::Fillet, "1000", round, Some("19.9")),
+        (false, AppCommand::Chamfer, "2000", chamfer, Some("19.9")),
         (false, AppCommand::Chamfer, "30", chamfer, Some("19.9")),
         (false, AppCommand::Shell, "40", "error-exact-shell", None),
         (true, AppCommand::Fillet, "30", round, Some("19.9")),
