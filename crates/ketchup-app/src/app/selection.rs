@@ -1,6 +1,7 @@
 //! Selecting, deselecting and inverting, selection windows, topological selection and deleting the selection.
 
 use crate::*;
+use ketchup_model::document::{HeldPart, PartHolder};
 
 impl KetchupApp {
     #[cfg(feature = "testing")]
@@ -89,8 +90,11 @@ impl KetchupApp {
         })
     }
 
+    /// How many parts are selected, in the selected groups the hidden ones too.
     pub(crate) fn selection_count(&self) -> usize {
-        self.selected_instance_paths().len()
+        // Inside a component the parts are no parts of the document.
+        let shown = self.selected_instance_paths().len();
+        shown.max(self.selected_parts().ids.len())
     }
 
     pub(crate) fn correction_selection_is_current(&self, selection: &CorrectionSelection) -> bool {
@@ -699,7 +703,7 @@ impl KetchupApp {
         let occurrence_paths = self.selected_instance_paths();
         let occurrence_count = occurrence_paths.len();
         let occurrence_ids = self.selected_occurrence_ids();
-        if occurrence_count == 0 || occurrence_ids.len() != occurrence_count {
+        if occurrence_ids.is_empty() {
             return None;
         }
         let snapshot = self.document.current();
@@ -748,10 +752,7 @@ impl KetchupApp {
             return false;
         }
         let count = plan.changed_occurrence_ids.len();
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(plan.commands))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(plan.commands)) {
             return false;
         }
         self.digest = self.catalog.format(
@@ -828,67 +829,56 @@ impl KetchupApp {
         self.hover.drawn_profile = Some((self.document.current().revision_id(), selection));
     }
 
-    pub(crate) fn delete_selection_source_plan(&self) -> Option<DeleteSelectionSourcePlan> {
-        let objects = self.selected_objects();
-        if !self.component_is_closed()
-            || objects
-                .occurrences
-                .iter()
-                .any(|path| !path.is_root() || !self.part_is_reached(path))
-        {
-            return None;
+    /// The parts Delete takes, with the selected groups whole, or why it takes none of them.
+    pub(crate) fn delete_source(&self) -> Result<Arc<object_pick::SelectedParts>, Rejection> {
+        let parts = self.selected_parts();
+        if !self.component_is_closed() {
+            return Err(self.catalog.refusal("command-unavailable-open-component"));
+        }
+        // Nobody deletes what they cannot see.
+        if parts.hidden > 0 {
+            return Err(self.catalog.refusal_with(
+                "digest-delete-hidden-selected",
+                &BTreeMap::from([("count", parts.hidden.to_string())]),
+            ));
         }
         let snapshot = self.document.current();
-        let group_ids: BTreeSet<_> = snapshot
-            .groups()
-            .map(Group::id)
-            .filter(|id| {
-                let lineage = snapshot.group_lineage(*id);
-                lineage.iter().any(|id| objects.groups.contains(id))
-            })
-            .collect();
-        let occurrence_ids: BTreeSet<_> = object_pick::group_parts(&snapshot, &objects.groups)
-            .map(Occurrence::id)
-            .chain((objects.occurrences.iter()).map(InstancePath::root_occurrence))
-            .collect();
-
-        if occurrence_ids.is_empty()
-            || occurrence_ids.iter().any(|id| {
-                snapshot.occurrence_effectively_visible(*id) != Some(true)
-                    || snapshot
-                        .collections()
-                        .any(|collection| collection.occurrence_ids().any(|member| member == *id))
-                    || snapshot.assembly_mates().any(|mate| {
-                        mate.endpoint_a().occurrence_id() == *id
-                            || mate.endpoint_b().occurrence_id() == *id
-                    })
-            })
-        {
-            return None;
+        let reached = |id: &OccurrenceId| {
+            snapshot
+                .occurrence(*id)
+                .is_some_and(|part| self.lies_in_open(&snapshot, &InstancePath::root(part.id())))
+        };
+        if parts.ids.is_empty() || !parts.ids.iter().all(reached) {
+            return Err(self.catalog.refusal("command-unavailable-selection"));
         }
-        // The joints go with the parts through the planner, which deletes no groups.
-        if !group_ids.is_empty() && self.held_by_joints(&occurrence_ids) {
-            return None;
+        // A collection and a mate are taken apart by hand first; joints go with the parts.
+        let kept = snapshot.collections().any(|collection| {
+            collection
+                .occurrence_ids()
+                .any(|id| parts.ids.contains(&id))
+        }) || snapshot.assembly_mates().any(|mate| {
+            [mate.endpoint_a(), mate.endpoint_b()]
+                .iter()
+                .any(|end| parts.ids.contains(&end.occurrence_id()))
+        });
+        if kept {
+            let held = snapshot.held_parts(|path| parts.ids.contains(&path.root_occurrence()));
+            let holds = |held: &&HeldPart| {
+                matches!(
+                    held.holder,
+                    PartHolder::Collection(_) | PartHolder::AssemblyMate(_)
+                )
+            };
+            if let Some(held) = held.iter().find(holds) {
+                return Err(Rejection::new("delete.part_held", RejectionPhase::Planning)
+                    .target(format!("occurrence:{}", held.path.root_occurrence().0))
+                    .reason(self.held_part_text(held)));
+            }
         }
-
-        let occurrence_count = occurrence_ids.len();
-        let group_count = group_ids.len();
-        let commands = delete_commands(
-            &snapshot,
-            occurrence_ids.iter().copied(),
-            group_ids.iter().copied(),
-        );
-        Some(DeleteSelectionSourcePlan {
-            source_revision: snapshot.revision_id(),
-            occurrence_ids,
-            occurrence_count,
-            group_ids,
-            group_count,
-            commands,
-        })
+        Ok(parts)
     }
 
-    /// Whether a pin joint or an assembly joint holds one of the parts `occurrence_ids`,
+    /// Whether a pin joint, an assembly joint or a spring holds one of the parts `occurrence_ids`,
     /// so their delete is planned with the joints that hold them, as the assistant's
     /// remove_references plans it (review 2026-10-29 MD-62).
     pub(crate) fn held_by_joints(&self, occurrence_ids: &BTreeSet<OccurrenceId>) -> bool {
@@ -900,39 +890,48 @@ impl KetchupApp {
         }) || snapshot.assembly_joints().any(|joint| {
             occurrence_ids.contains(&joint.parent_occurrence_id())
                 || occurrence_ids.contains(&joint.child_occurrence_id())
+        }) || snapshot.assembly_springs().any(|spring| {
+            [spring.end_a(), spring.end_b()]
+                .iter()
+                .any(|end| occurrence_ids.contains(&end.instance_path().root_occurrence()))
         })
     }
 
-    pub(crate) fn apply_delete_selection_source_plan(
-        &mut self,
-        plan: DeleteSelectionSourcePlan,
-    ) -> bool {
-        if plan.source_revision != self.document.current().revision_id()
-            || plan.occurrence_count != plan.occurrence_ids.len()
-            || plan.group_count != plan.group_ids.len()
-            || plan.commands.len() != plan.occurrence_count + plan.group_count
-            || self.delete_selection_source_plan().as_ref() != Some(&plan)
-        {
-            return false;
+    /// Deletes `parts` with the selected groups and every joint and spring that holds one of
+    /// them, as one undo step; a refusal is in the status line.
+    fn delete_parts(&mut self, parts: &BTreeSet<OccurrenceId>) -> bool {
+        let snapshot = self.document.current();
+        let selected = &self.selection.groups;
+        let groups = snapshot
+            .groups()
+            .map(Group::id)
+            .filter(|id| object_pick::lies_in(&snapshot, selected, Some(*id)));
+        if !self.held_by_joints(parts) {
+            let commands = delete_commands(&snapshot, parts.iter().copied(), groups);
+            return self.commit_part_batch(CommandBatch::new(commands));
         }
-        let DeleteSelectionSourcePlan {
-            occurrence_ids,
-            occurrence_count,
-            commands,
-            ..
-        } = plan;
-        let deleted = if self.held_by_joints(&occurrence_ids) {
-            self.commit_dock_operation(AssistantCadEditOperation::Delete {
-                selector: AssistantCadEntitySelector::Occurrences {
-                    occurrence_ids: occurrence_ids.iter().map(|id| id.0).collect(),
-                },
-                dependency_policy:
-                    ketchup_assistant::sidecar::AssistantCadDeletePolicy::RemoveReferences,
-            })
-        } else {
-            self.commit_part_batch(CommandBatch::new(commands))
+        let delete = AssistantCadEditOperation::Delete {
+            selector: AssistantCadEntitySelector::Occurrences {
+                occurrence_ids: parts.iter().map(|id| id.0).collect(),
+            },
+            dependency_policy:
+                ketchup_assistant::sidecar::AssistantCadDeletePolicy::RemoveReferences,
         };
-        if !deleted {
+        let planned = self
+            .plan_assistant_cad_edit_program(&AssistantCadEditProgram {
+                operations: vec![delete],
+            })
+            .map_err(|diagnostic| Rejection::from(*diagnostic));
+        let commands = planned.map(|batch| {
+            let emptied = delete_commands(&snapshot, std::iter::empty(), groups);
+            batch.commands().iter().cloned().chain(emptied).collect()
+        });
+        self.refused(commands)
+            .is_some_and(|commands| self.commit_batch(&CommandBatch::new(commands)))
+    }
+
+    fn delete_selected_parts(&mut self, parts: &BTreeSet<OccurrenceId>) -> bool {
+        if !self.delete_parts(parts) {
             return false;
         }
         self.selection.clear();
@@ -946,41 +945,38 @@ impl KetchupApp {
         self.status_key = "status-object-deleted";
         self.digest = self.catalog.format(
             "digest-deleted",
-            &BTreeMap::from([("count", occurrence_count.to_string())]),
+            &BTreeMap::from([("count", parts.len().to_string())]),
         );
         true
     }
 
     pub fn delete_selected(&mut self) -> bool {
-        let Some(plan) = self.delete_selection_source_plan() else {
-            if self.has_local_parts_selected() {
-                return self.apply_local_edit(LocalEdit::Delete);
-            }
-            if let Some((row, _)) = self.picked_space_row() {
-                return self.delete_picked_space_row(row);
-            }
-            if let Some(id) = self.picked_dimension_id() {
-                return self.delete_picked_dimension(id);
-            }
-            if let Some(id) = self.picked_joint_id() {
-                return self.delete_picked_joint(id);
-            }
-            if self.picked_underlay_objects().is_some() {
-                return self.delete_picked_underlay_objects();
-            }
-            if let Some(name) = self.picked_annotation_name().map(str::to_owned) {
-                return self.delete_picked_annotation(&name);
-            }
-            let hidden = self.hidden_selected_count();
-            if hidden > 0 {
-                self.digest = self.catalog.format(
-                    "digest-delete-hidden-selected",
-                    &BTreeMap::from([("count", hidden.to_string())]),
-                );
-            }
-            return false;
+        let refusal = match self.delete_source() {
+            Ok(parts) => return self.delete_selected_parts(&parts.ids),
+            Err(refusal) => refusal,
         };
-        self.apply_delete_selection_source_plan(plan)
+        if self.has_local_parts_selected() {
+            return self.apply_local_edit(LocalEdit::Delete);
+        }
+        if let Some((row, _)) = self.picked_space_row() {
+            return self.delete_picked_space_row(row);
+        }
+        if let Some(id) = self.picked_dimension_id() {
+            return self.delete_picked_dimension(id);
+        }
+        if let Some(id) = self.picked_joint_id() {
+            return self.delete_picked_joint(id);
+        }
+        if self.picked_underlay_objects().is_some() {
+            return self.delete_picked_underlay_objects();
+        }
+        if let Some(name) = self.picked_annotation_name().map(str::to_owned) {
+            return self.delete_picked_annotation(&name);
+        }
+        if !self.selected_instance_paths().is_empty() {
+            self.digest = refusal.reason_text().to_owned();
+        }
+        false
     }
 
     #[must_use]
@@ -992,15 +988,7 @@ impl KetchupApp {
     /// scene, Hide). They stay selected so Unhide and Show selection reach them,
     /// but Delete and Cut refuse: nobody removes parts they cannot see.
     pub(crate) fn hidden_selected_count(&self) -> usize {
-        let snapshot = self.document.current();
-        self.selected_instance_paths()
-            .iter()
-            .map(InstancePath::root_occurrence)
-            .chain(object_pick::group_parts(&snapshot, &self.selection.groups).map(Occurrence::id))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .filter(|id| snapshot.occurrence_effectively_visible(*id) == Some(false))
-            .count()
+        self.selected_parts().hidden
     }
 
     pub(crate) fn reconcile_selection(&mut self) {
@@ -1046,23 +1034,13 @@ impl KetchupApp {
         if let Some(depth) = self.selection.edit_context.iter().position(lost) {
             self.selection.edit_context.truncate(depth);
         }
-        if !self.selection.edit_context.is_empty() {
-            let allowed_paths = self
-                .active_scene_query()
-                .into_iter()
-                .map(|occurrence| occurrence.instance_path)
-                .collect::<BTreeSet<_>>();
-            self.selection
-                .occurrences
-                .retain(|path| allowed_paths.contains(path));
-            if self
-                .selection
-                .primary
-                .as_ref()
-                .is_some_and(|selection| !allowed_paths.contains(&selection.instance_path))
-            {
-                self.selection.primary = None;
-            }
+        let mut selected = std::mem::take(&mut self.selection.occurrences);
+        selected.retain(|path| self.lies_in_open(&snapshot, path));
+        self.selection.occurrences = selected;
+        if (self.selection.primary.as_ref())
+            .is_some_and(|part| !self.lies_in_open(&snapshot, &part.instance_path))
+        {
+            self.selection.primary = None;
         }
         self.refresh_selected_groups(&snapshot);
         if self.selection.primary.is_none()
@@ -1121,15 +1099,12 @@ impl KetchupApp {
         let Ok(dimension) = Dimension::new(format_height(depth_mm), depth_mm) else {
             return false;
         };
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(vec![
-                CanonicalCommand::SetFeatureDimension {
-                    id: feature_id,
-                    dimension,
-                },
-            ]))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(vec![
+            CanonicalCommand::SetFeatureDimension {
+                id: feature_id,
+                dimension,
+            },
+        ])) {
             self.digest = self.catalog.text("digest-pocket-invalid-depth");
             return false;
         }

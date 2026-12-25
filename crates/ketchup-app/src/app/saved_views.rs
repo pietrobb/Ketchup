@@ -100,12 +100,9 @@ impl KetchupApp {
 
     fn commit_saved_view(&mut self, view: SavedView, digest_key: &str) -> bool {
         let name = view.name().to_owned();
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(vec![
-                CanonicalCommand::UpsertSavedView(view),
-            ]))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(vec![CanonicalCommand::UpsertSavedView(
+            view,
+        )])) {
             return false;
         }
         self.digest = self
@@ -191,12 +188,9 @@ impl KetchupApp {
         else {
             return false;
         };
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(vec![
-                CanonicalCommand::DeleteSavedView { id },
-            ]))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(vec![
+            CanonicalCommand::DeleteSavedView { id },
+        ])) {
             return false;
         }
         if self.saved_views_ui.active == Some(id) {
@@ -227,11 +221,7 @@ impl KetchupApp {
             })
             .collect::<Vec<_>>();
         drop(snapshot);
-        if !commands.is_empty()
-            && self
-                .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-                .is_err()
-        {
+        if !commands.is_empty() && !self.commit_batch(&CommandBatch::new(commands)) {
             return false;
         }
         let before = self.camera_view_state();

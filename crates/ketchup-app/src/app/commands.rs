@@ -40,7 +40,7 @@ impl KetchupApp {
                 | AppCommand::RectangularPattern
                 | AppCommand::CircularPattern => self.selected_copy_source().is_ok(),
                 AppCommand::Delete => {
-                    self.delete_selection_source_plan().is_some()
+                    self.delete_source().is_ok()
                         || self.has_local_parts_selected()
                         || self.picked_space_row().is_some()
                         || self.picked_dimension_id().is_some()
@@ -813,8 +813,9 @@ impl KetchupApp {
             AppCommand::PlanarOffset | AppCommand::Revolve => self
                 .profile_unavailable_key(id)
                 .unwrap_or("command-unavailable-selection"),
-            AppCommand::Group => self.group_unavailable_key(),
+            AppCommand::Group => return reason(Some(self.group_refusal())),
             AppCommand::Cut => return reason(self.cut_source().err()),
+            AppCommand::Delete => return reason(self.delete_source().err()),
             AppCommand::Ungroup => "command-unavailable-explode",
             AppCommand::AlignOccurrences => "command-unavailable-align",
             AppCommand::DistributeOccurrences => "command-unavailable-distribute",

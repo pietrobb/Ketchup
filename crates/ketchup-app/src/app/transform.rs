@@ -812,15 +812,12 @@ impl KetchupApp {
         let Ok(transform) = rotate_transform_90(occurrence.transform(), local_box) else {
             return false;
         };
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(vec![
-                CanonicalCommand::SetOccurrenceTransform {
-                    id: occurrence_id,
-                    transform,
-                },
-            ]))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(vec![
+            CanonicalCommand::SetOccurrenceTransform {
+                id: occurrence_id,
+                transform,
+            },
+        ])) {
             return false;
         }
         self.status_key = "status-object-rotated";
@@ -1151,8 +1148,10 @@ impl KetchupApp {
     #[must_use]
     pub fn push_pull_preview_render_depth_mm(&self) -> Option<f64> {
         let preview = self.tool_preview.get::<EphemeralBoxPreview>()?;
-        let mesh = self
-            .canonical_profile_viewport_mesh(&self.document.current(), &preview.plan.preview_box)?;
+        let item = &preview.plan.preview_box;
+        let proxy_preview = self.drawn_preview().is_proxy(item);
+        let mesh =
+            self.canonical_profile_viewport_mesh(&self.document.current(), item, proxy_preview)?;
         let (minimum, maximum) = mesh.0.iter().map(|position| position[2]).fold(
             (f64::INFINITY, f64::NEG_INFINITY),
             |(minimum, maximum), z| (minimum.min(z), maximum.max(z)),
@@ -2275,7 +2274,7 @@ impl KetchupApp {
                     return false;
                 }
             };
-        if self.apply_batch_with_work_recovery(&batch).is_err() {
+        if !self.commit_batch(&batch) {
             return false;
         }
         let target = TransformTarget::Objects(drag.objects.clone());

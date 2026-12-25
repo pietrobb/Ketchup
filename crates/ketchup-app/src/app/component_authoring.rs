@@ -122,7 +122,7 @@ impl KetchupApp {
             return refused("component-refused-one-part");
         }
         let Some(plan) = self.group_selection_source_plan() else {
-            return refused(self.group_unavailable_key());
+            return Err(self.group_refusal());
         };
         let mut parts = plan.occurrence_ids;
         parts.extend(object_pick::group_parts(snapshot, &plan.child_groups).map(|part| part.id()));

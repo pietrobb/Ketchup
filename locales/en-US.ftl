@@ -796,6 +796,7 @@ command-unavailable-sketch-outline = Not available now: the selected outline is 
 command-unavailable-mixed-outline = Not available now: Offset takes polygons, circles, ellipses, closed curves, and arcs joined with lines that do not turn inwards; the selected outline is another kind.
 command-unavailable-open-component = Not available inside an opened component: Move, Rotate, Delete and Colour work on its parts and change every copy. For anything else, leave it with Esc and work on the whole component.
 command-unavailable-group-parents = Not available now: the selected objects lie in different groups. Open the group that holds them and select there, or ungroup first.
+command-unavailable-group-logical = Not available now: “{ $part }” lies in the group “{ $group }”, which clicks in the view see through, and the other selected objects do not. Select only what lies in “{ $group }”, or select that group in the list “Groups and components” and ungroup it first.
 command-unavailable-explode = Not available now: select a group or a component. A single part has nothing to be exploded into.
 command-unavailable-distribute = Select at least three groups, components or parts.
 command-unavailable-align = Select exactly two groups, components or parts.

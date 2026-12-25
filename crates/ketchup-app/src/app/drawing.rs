@@ -656,7 +656,7 @@ impl KetchupApp {
         let Some(preview) = self.tool_preview.remove::<SweepPreview>() else {
             return false;
         };
-        if self.apply_batch_with_work_recovery(&preview.batch).is_err() {
+        if !self.commit_batch(&preview.batch) {
             self.status_key = "error-preview-stale";
             return false;
         }
@@ -831,7 +831,7 @@ impl KetchupApp {
         let Some(preview) = self.tool_preview.remove::<LoftPreview>() else {
             return false;
         };
-        if self.apply_batch_with_work_recovery(&preview.batch).is_err() {
+        if !self.commit_batch(&preview.batch) {
             self.status_key = "error-preview-stale";
             return false;
         }
@@ -1312,7 +1312,7 @@ impl KetchupApp {
                 visible: true,
             },
         ]);
-        if self.apply_batch_with_work_recovery(&batch).is_err() {
+        if !self.commit_batch(&batch) {
             return false;
         }
         self.clear_ephemeral_edit_state();
@@ -1416,7 +1416,7 @@ impl KetchupApp {
                 visible: true,
             },
         ]);
-        if self.apply_batch_with_work_recovery(&batch).is_err() {
+        if !self.commit_batch(&batch) {
             return false;
         }
         self.clear_ephemeral_edit_state();
@@ -1505,10 +1505,7 @@ impl KetchupApp {
             tags: Default::default(),
             visible: true,
         });
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(commands)) {
             return false;
         }
         self.clear_ephemeral_edit_state();
@@ -1678,22 +1675,19 @@ impl KetchupApp {
             "model-default-occurrence",
             &BTreeMap::from([("name", name.clone())]),
         );
-        if self
-            .apply_batch_with_work_recovery(&create_box_batch(
-                definition_id,
-                [profile_id, extrusion_id],
-                occurrence_id,
-                [
-                    &name,
-                    &self.catalog.text("model-default-profile"),
-                    &self.catalog.text("model-default-extrusion"),
-                    &occurrence_name,
-                ],
-                origin_mm,
-                size_mm,
-            ))
-            .is_err()
-        {
+        if !self.commit_batch(&create_box_batch(
+            definition_id,
+            [profile_id, extrusion_id],
+            occurrence_id,
+            [
+                &name,
+                &self.catalog.text("model-default-profile"),
+                &self.catalog.text("model-default-extrusion"),
+                &occurrence_name,
+            ],
+            origin_mm,
+            size_mm,
+        )) {
             return false;
         }
         self.tool_preview.close::<EphemeralBoxPreview>();
@@ -2117,31 +2111,6 @@ impl KetchupApp {
     /// already has focus or because a keystroke this frame asked for it.
     pub(crate) fn value_box_is_being_typed_into(&self, context: &egui::Context) -> bool {
         self.value_box.focus || context.wants_keyboard_input()
-    }
-
-    pub(crate) fn proxy_preview_is_active(&self, item: &RenderBox) -> bool {
-        let push_pull_preview = self.has_preview()
-            && self.push_pull.face_offset_evaluation.is_none()
-            && self
-                .tool_preview
-                .get::<EphemeralBoxPreview>()
-                .is_some_and(|preview| preview.plan.source.topological_reference.is_none())
-            && self.push_pull_preview_definition() == Some(item.definition_id);
-        // Asked for every box of the scene: the cheap path test first, so the
-        // transform plan is only prepared for the boxes being moved.
-        let move_preview = self.move_session().is_some_and(|(drag, _)| {
-            !drag.copy
-                && drag.profile_target.is_none()
-                && self.move_drag_applies_to_path(drag, &item.instance_path)
-                && self.move_preview_is_current(drag)
-        });
-
-        let occurrence_preview = self.has_occurrence_operation_preview()
-            && self
-                .tool_preview
-                .get::<OccurrenceOperationPreview>()
-                .is_some_and(|preview| preview.boxes.contains_key(&item.instance_path));
-        push_pull_preview || move_preview || occurrence_preview
     }
 
     pub(crate) fn cancel_rectangle_sketch(&mut self) {

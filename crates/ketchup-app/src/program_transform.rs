@@ -26,7 +26,7 @@ impl KetchupApp {
     /// is. A refusal is shown in the digest.
     pub(crate) fn commit_part_batch(&mut self, batch: CommandBatch) -> bool {
         self.commit_program_part_batch(batch.commands())
-            .unwrap_or_else(|| self.apply_batch_with_work_recovery(&batch).is_ok())
+            .unwrap_or_else(|| self.commit_batch(&batch))
     }
 
     /// Writes `commands` into the program and publishes it; a refusal is

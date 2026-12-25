@@ -796,6 +796,7 @@ command-unavailable-sketch-outline = Jetzt nicht verfügbar: Der ausgewählte Um
 command-unavailable-mixed-outline = Jetzt nicht verfügbar: Versetzen lassen sich Vielecke, Kreise, Ellipsen, geschlossene Kurven und Bögen mit Linien, die sich nicht nach innen wenden; der ausgewählte Umriss ist ein anderer.
 command-unavailable-open-component = In einer geöffneten Komponente nicht verfügbar: Verschieben, Drehen, Löschen und Farbe wirken auf ihre Teile und ändern jede Kopie. Verlasse sie für alles andere mit Esc und arbeite mit der ganzen Komponente.
 command-unavailable-group-parents = Jetzt nicht verfügbar: Die ausgewählten Objekte liegen in verschiedenen Gruppen. Öffne die Gruppe, die sie enthält, und wähle sie dort, oder löse die Gruppen zuerst auf.
+command-unavailable-group-logical = Jetzt nicht verfügbar: „{ $part }“ liegt in der Gruppe „{ $group }“, durch die Klicks in der Ansicht hindurchgehen, die anderen ausgewählten Objekte nicht. Wähle nur, was in „{ $group }“ liegt, oder wähle diese Gruppe in der Liste „Gruppen und Komponenten“ und löse sie zuerst auf.
 command-unavailable-explode = Jetzt nicht verfügbar: Wähle eine Gruppe oder eine Komponente. Ein einzelnes Teil lässt sich nicht weiter auflösen.
 command-unavailable-distribute = Wählen Sie mindestens drei Gruppen, Komponenten oder Teile aus.
 command-unavailable-align = Wählen Sie genau zwei Gruppen, Komponenten oder Teile aus.

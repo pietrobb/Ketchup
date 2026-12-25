@@ -213,7 +213,7 @@ impl KetchupApp {
                 flat_face: RefCell::default(),
                 projection_cache: RefCell::new(None),
                 reach: RefCell::default(),
-                object_box: RefCell::default(),
+                selected_parts: RefCell::default(),
                 answered_parts_only: std::cell::Cell::new(false),
                 background_snap_triangles: scene_snapping::BACKGROUND_SNAP_TRIANGLES,
                 snap_parts: scene_snapping::SnapPartStore::default(),

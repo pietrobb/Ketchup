@@ -120,14 +120,13 @@ impl KetchupApp {
         )
     }
 
+    /// The parts of the document a command takes with the selection: of the selected groups
+    /// every member, the hidden ones too.
     pub(crate) fn selected_occurrence_ids(&self) -> BTreeSet<OccurrenceId> {
-        if matches!(
-            self.selection.edit_context.last(),
-            Some(EditContext::Definition { .. })
-        ) {
+        if !self.component_is_closed() {
             return BTreeSet::new();
         }
-        self.selected_root_occurrence_ids().unwrap_or_default()
+        self.selected_parts().ids.clone()
     }
 
     pub(crate) fn selected_definition_id(&self) -> Option<DefinitionId> {
@@ -487,10 +486,7 @@ impl KetchupApp {
             target_definition_name,
             command,
         } = plan;
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(vec![command]))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(vec![command])) {
             return false;
         }
         if let Some(primary) = self.selection.primary.as_mut()
@@ -571,9 +567,7 @@ impl KetchupApp {
             name: plan.target_name.clone(),
         };
         if self.definition_rename_plan(&pending).as_ref() != Some(&plan)
-            || self
-                .apply_batch_with_work_recovery(&CommandBatch::new(vec![plan.command]))
-                .is_err()
+            || !self.commit_batch(&CommandBatch::new(vec![plan.command]))
         {
             return false;
         }
@@ -634,14 +628,12 @@ impl KetchupApp {
     pub(crate) fn apply_purge_unused_source_plan(&mut self, plan: PurgeUnusedSourcePlan) -> bool {
         if plan.definition_count != plan.definition_ids.len()
             || self.purge_unused_source_plan().as_ref() != Some(&plan)
-            || self
-                .apply_batch_with_work_recovery(&CommandBatch::new(
-                    plan.definition_ids
-                        .into_iter()
-                        .map(|id| CanonicalCommand::DeleteDefinition { id })
-                        .collect(),
-                ))
-                .is_err()
+            || !self.commit_batch(&CommandBatch::new(
+                plan.definition_ids
+                    .into_iter()
+                    .map(|id| CanonicalCommand::DeleteDefinition { id })
+                    .collect(),
+            ))
         {
             return false;
         }
@@ -707,9 +699,7 @@ impl KetchupApp {
                 .grounded_occurrence_source_plan(plan.target_grounded)
                 .as_ref()
                 != Some(&plan)
-            || self
-                .apply_batch_with_work_recovery(&CommandBatch::new(vec![plan.command]))
-                .is_err()
+            || !self.commit_batch(&CommandBatch::new(vec![plan.command]))
         {
             return false;
         }
@@ -732,11 +722,7 @@ impl KetchupApp {
     pub(crate) fn hide_others_source_plan(&self) -> Option<HideOthersSourcePlan> {
         self.component_is_closed().then_some(())?;
         let selected_occurrence_ids = self.selected_occurrence_ids();
-        let selected_paths = self.selected_instance_paths();
-        if selected_occurrence_ids.is_empty()
-            || selected_occurrence_ids.len() != selected_paths.len()
-            || selected_paths.iter().any(|path| !path.is_root())
-        {
+        if selected_occurrence_ids.is_empty() {
             return None;
         }
         let snapshot = self.document.current();
@@ -768,9 +754,7 @@ impl KetchupApp {
         if plan.occurrence_count != plan.hidden_occurrence_ids.len()
             || plan.occurrence_count != plan.commands.len()
             || self.hide_others_source_plan().as_ref() != Some(&plan)
-            || self
-                .apply_batch_with_work_recovery(&CommandBatch::new(plan.commands))
-                .is_err()
+            || !self.commit_batch(&CommandBatch::new(plan.commands))
         {
             return false;
         }
@@ -817,9 +801,7 @@ impl KetchupApp {
         if plan.occurrence_count != plan.hidden_occurrence_ids.len()
             || plan.occurrence_count != plan.commands.len()
             || self.unhide_all_source_plan().as_ref() != Some(&plan)
-            || self
-                .apply_batch_with_work_recovery(&CommandBatch::new(plan.commands))
-                .is_err()
+            || !self.commit_batch(&CommandBatch::new(plan.commands))
         {
             return false;
         }
@@ -866,15 +848,15 @@ impl KetchupApp {
             command,
             ..
         } = plan;
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(vec![
-                CanonicalCommand::CloneDefinitionAndRepoint(command),
-            ]))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(vec![
+            CanonicalCommand::CloneDefinitionAndRepoint(command),
+        ])) {
             return false;
         }
-        self.selection.select_occurrence(occurrence_id, false);
+        // A group that holds nothing but this component stays the selected object.
+        if self.selection.groups.is_empty() {
+            self.selection.select_occurrence(occurrence_id, false);
+        }
         self.digest = self.catalog.text("digest-made-unique");
         true
     }
@@ -959,9 +941,16 @@ impl KetchupApp {
 
     #[must_use]
     pub fn has_occurrence_operation_preview(&self) -> bool {
+        self.operation_preview().is_some()
+    }
+
+    /// The solid tool or pattern shown, while it is still what the selection and the
+    /// document make of it. It compares whole selections and digests the batch: a frame
+    /// asks once and passes the answer to its loops.
+    pub(crate) fn operation_preview(&self) -> Option<&OccurrenceOperationPreview> {
         self.tool_preview
             .get::<OccurrenceOperationPreview>()
-            .is_some_and(|preview| {
+            .filter(|preview| {
                 let authority_count = [
                     preview.canonical_plan.is_some(),
                     preview.solid_tool_plan.is_some(),
@@ -1028,7 +1017,7 @@ impl KetchupApp {
             self.queue_window_edit(operation, preview.committed_digest_key, None);
             return true;
         }
-        if self.apply_batch_with_work_recovery(&preview.batch).is_err() {
+        if !self.commit_batch(&preview.batch) {
             self.status_key = "error-preview-stale";
             return false;
         }
@@ -1039,13 +1028,6 @@ impl KetchupApp {
         self.status_key = "status-ready";
         self.digest = self.catalog.text(preview.committed_digest_key);
         true
-    }
-
-    /// The definition a push/pull preview is reshaping.
-    pub(crate) fn push_pull_preview_definition(&self) -> Option<DefinitionId> {
-        self.tool_preview
-            .get::<EphemeralBoxPreview>()
-            .map(|preview| preview.plan.source.target.definition_id)
     }
 
     /// The bounds of `definition_id` in its own space, taken from whatever

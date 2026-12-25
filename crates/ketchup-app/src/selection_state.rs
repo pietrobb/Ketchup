@@ -19,6 +19,9 @@ pub(crate) struct SelectionState {
     /// The part and face the click that selected its group or component landed on.
     pub(crate) clicked: Option<(SelectionId, Option<SnapshotBoundTopologicalSelection>)>,
     pub(crate) edit_context: Vec<EditContext>,
+    /// What was selected as an object of the open context before the last change of the
+    /// document, with the revision the change made ([`KetchupApp::selected_whole`]).
+    pub(crate) whole: Option<(u64, BTreeSet<PickedObject>)>,
     /// An underlay, selected alone, and the objects picked in its drawing.
     pub(crate) underlay: Option<UnderlaySelection>,
 }
@@ -70,6 +73,11 @@ impl SelectionState {
         alone.then(|| self.groups.first().copied()).flatten()
     }
 
+    /// The selected parts that are there because their group is selected.
+    pub(crate) fn group_parts(&self) -> &BTreeSet<InstancePath> {
+        &self.group_parts
+    }
+
     /// The selected paths no selected group holds.
     pub(crate) fn loose(&self) -> BTreeSet<InstancePath> {
         self.occurrences
@@ -89,8 +97,8 @@ impl SelectionState {
     }
 
     /// Takes the selected groups and their parts from a changed document: `groups` are
-    /// those it still has, with `parts` in them. The parts of a group it no longer has
-    /// stay selected on their own, as they do after the Undo of Group.
+    /// those selected in it, with `parts` in them. The parts of a group it no longer has
+    /// stay selected on their own.
     pub(crate) fn refresh_groups(
         &mut self,
         groups: BTreeSet<GroupId>,
@@ -98,6 +106,9 @@ impl SelectionState {
     ) {
         if groups == self.groups {
             self.occurrences = self.loose();
+        }
+        if (self.primary.as_ref()).is_some_and(|part| parts.contains(&part.instance_path)) {
+            self.clear_faces();
         }
         self.occurrences.extend(parts.iter().cloned());
         self.groups = groups;
@@ -278,9 +289,10 @@ impl SelectionState {
             {
                 self.topological.remove(index);
                 if self.topological.is_empty() {
-                    self.occurrences.clear();
-                    self.primary = None;
-                    self.exact_references.clear();
+                    // Its part goes with it, not what was added beside them.
+                    self.occurrences.remove(&selection.instance_path);
+                    self.exact_references.remove(&selection.instance_path);
+                    self.primary = self.exact_references.values().next().cloned();
                 } else {
                     self.primary = Some(self.topological[0].0.clone());
                 }

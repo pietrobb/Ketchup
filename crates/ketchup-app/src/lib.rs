@@ -1173,6 +1173,8 @@ struct InteractionProjectionCache {
     canonical_digest: String,
     edit_context: Vec<EditContext>,
     exact_results_stamp: (u64, u64),
+    /// The world box of the group or component last hovered.
+    object_box: RefCell<Option<app::object_pick::ObjectBox>>,
     canonical: ketchup_interaction::projection::InteractionProjection,
     exact: ExactInteractionProjection,
     mesh: MeshInteractionProjection,
@@ -1285,16 +1287,6 @@ fn assistant_proposal_prepare_rejection(
             false,
         ),
     }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct DeleteSelectionSourcePlan {
-    source_revision: u64,
-    occurrence_ids: BTreeSet<OccurrenceId>,
-    occurrence_count: usize,
-    group_ids: BTreeSet<GroupId>,
-    group_count: usize,
-    commands: Vec<CanonicalCommand>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

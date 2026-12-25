@@ -22,8 +22,6 @@ crates/ketchup-app/src/app/hole.rs dropped_error 3
 crates/ketchup-app/src/app/import.rs or_default 1
 crates/ketchup-app/src/app/joints_ui.rs or_default 1
 crates/ketchup-app/src/app/local_outliner.rs let_else_error 1
-crates/ketchup-app/src/app/patterns.rs dropped_error 10
-crates/ketchup-app/src/app/patterns.rs let_else_error 2
 crates/ketchup-app/src/app/project_drawings.rs dropped_error 3
 crates/ketchup-app/src/app/project_drawings.rs let_else_error 3
 crates/ketchup-app/src/app/project_drawings.rs or_default 5
@@ -34,12 +32,10 @@ crates/ketchup-app/src/app/selection.rs let_else_error 3
 crates/ketchup-app/src/app/shell.rs or_default 1
 crates/ketchup-app/src/app/startup_arguments.rs dropped_arm 1
 crates/ketchup-app/src/app/structure.rs dropped_error 1
-crates/ketchup-app/src/app/structure.rs let_else_error 1
-crates/ketchup-app/src/app/structure.rs or_default 1
 crates/ketchup-app/src/app/tags.rs or_default 2
 crates/ketchup-app/src/app/tool_gesture.rs dropped_error 1
 crates/ketchup-app/src/app/transform.rs dropped_error 14
-crates/ketchup-app/src/app/transform.rs let_else_error 10
+crates/ketchup-app/src/app/transform.rs let_else_error 7
 crates/ketchup-app/src/app/transform.rs or_default 4
 crates/ketchup-app/src/app/transform.rs str_result 1
 crates/ketchup-app/src/app/underlay_draw.rs dropped_error 1
@@ -165,7 +161,6 @@ crates/ketchup-application/src/model_query.rs unreachable 6
 crates/ketchup-application/src/part_role.rs or_default 1
 crates/ketchup-application/src/planner.rs debug_formatted 1
 crates/ketchup-application/src/planner.rs dropped_error 2
-crates/ketchup-application/src/planner.rs or_default 1
 crates/ketchup-application/src/planner.rs unreachable 1
 crates/ketchup-application/src/product_change.rs debug_formatted 2
 crates/ketchup-application/src/program_isolation.rs formatted_cause 6

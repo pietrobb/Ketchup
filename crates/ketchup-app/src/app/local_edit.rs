@@ -98,11 +98,7 @@ impl KetchupApp {
             }
         };
         let count = commands.len();
-        if count == 0
-            || self
-                .apply_batch_with_work_recovery(&CommandBatch::new(commands))
-                .is_err()
-        {
+        if count == 0 || !self.commit_batch(&CommandBatch::new(commands)) {
             return false;
         }
         let snapshot = self.document.current();

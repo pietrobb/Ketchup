@@ -44,6 +44,7 @@ pub(crate) mod drawing_sheet_export;
 #[cfg(test)]
 #[path = "app/drawing_sheet_export_tests.rs"]
 mod drawing_sheet_export_tests;
+pub(crate) mod drawn_preview;
 pub(crate) mod dwg_import;
 #[cfg(test)]
 #[path = "app/dwg_import_tests.rs"]
@@ -97,6 +98,9 @@ mod model_dimension_tool;
 #[path = "app/model_dimension_tool_tests.rs"]
 mod model_dimension_tool_tests;
 pub(crate) mod object_pick;
+#[cfg(test)]
+#[path = "app/object_pick_tests.rs"]
+mod object_pick_tests;
 pub(crate) mod occurrence_overlay;
 mod opening_view;
 pub(crate) mod ortho;

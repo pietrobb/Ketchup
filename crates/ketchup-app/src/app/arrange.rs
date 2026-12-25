@@ -244,7 +244,7 @@ impl KetchupApp {
     }
 
     /// The name an object is told by: that of the part itself, not of its shape.
-    fn arranged_name(&self, object: &PickedObject) -> String {
+    pub(crate) fn arranged_name(&self, object: &PickedObject) -> String {
         let snapshot = self.document.current();
         let name = match object {
             PickedObject::Occurrence(path) if path.is_root() => {
@@ -440,7 +440,7 @@ impl KetchupApp {
             .collect();
         let committed = match self.program_moves(&moves) {
             Some(result) => self.refused(result).is_some(),
-            None => self.apply_batch_with_work_recovery(&plan.batch).is_ok(),
+            None => self.commit_batch(&plan.batch),
         };
         if committed {
             self.status_key = "status-ready";

@@ -122,8 +122,7 @@ impl KetchupApp {
             id,
             name: name.to_owned(),
         };
-        self.apply_batch_with_work_recovery(&CommandBatch::new(vec![command]))
-            .is_ok()
+        self.commit_batch(&CommandBatch::new(vec![command]))
     }
 
     pub(crate) fn show_occurrence_rename_window(&mut self, context: &egui::Context) {

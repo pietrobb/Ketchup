@@ -4,12 +4,14 @@
 use crate::*;
 
 /// Why Group cannot take the selection.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 enum GroupRefusal {
     /// Fewer than two objects, or parts of an open component.
     Selection,
     /// The objects lie in different groups, so no one group can hold them where they are.
     Parents,
+    /// The object lies in the logical group, which clicks see through, and others do not.
+    Logical(PickedObject, GroupId),
 }
 
 /// What Ungroup makes of the selection.
@@ -82,33 +84,53 @@ impl KetchupApp {
             return Err(GroupRefusal::Selection);
         }
         let snapshot = self.document.current();
-        let groups = objects
-            .groups
+        let groups = (objects.groups.iter())
+            .map(|id| Some((PickedObject::Group(*id), snapshot.group(*id)?.parent())));
+        let members: Option<Vec<_>> = parts
             .iter()
-            .map(|id| snapshot.group(*id)?.parent());
-        let parents: BTreeSet<_> = parts
-            .iter()
-            .map(|path| snapshot.occurrence(path.root_occurrence())?.parent())
+            .map(|path| {
+                let part = snapshot.occurrence(path.root_occurrence())?;
+                Some((PickedObject::Occurrence(path.clone()), part.parent()))
+            })
             .chain(groups)
             .collect();
-        match (parents.first(), parents.len()) {
-            (Some(parent), 1) => Ok((objects, *parent)),
-            _ => Err(GroupRefusal::Parents),
+        let members = members.ok_or(GroupRefusal::Selection)?;
+        let parent = members.first().and_then(|(_, parent)| *parent);
+        if members.iter().all(|(_, other)| *other == parent) {
+            return Ok((objects, parent));
         }
+        let logical = members.into_iter().find_map(|(object, parent)| {
+            let parent = snapshot.group(parent?)?;
+            parent.logical().then(|| (object, parent.id()))
+        });
+        Err(logical.map_or(GroupRefusal::Parents, |(object, group)| {
+            GroupRefusal::Logical(object, group)
+        }))
     }
 
     /// Why Group is not offered for the selection.
-    pub(crate) fn group_unavailable_key(&self) -> &'static str {
+    pub(crate) fn group_refusal(&self) -> Rejection {
         match self.group_sources() {
-            Err(GroupRefusal::Parents) => "command-unavailable-group-parents",
-            _ => "command-unavailable-selection",
+            Err(GroupRefusal::Parents) => self.catalog.refusal("command-unavailable-group-parents"),
+            Err(GroupRefusal::Logical(object, group)) => self.catalog.refusal_with(
+                "command-unavailable-group-logical",
+                &BTreeMap::from([
+                    ("part", self.arranged_name(&object)),
+                    ("group", self.object_name(&PickedObject::Group(group))),
+                ]),
+            ),
+            Ok(_) | Err(GroupRefusal::Selection) => {
+                self.catalog.refusal("command-unavailable-selection")
+            }
         }
     }
 
     pub(crate) fn group_selection_source_plan(&self) -> Option<GroupSelectionSourcePlan> {
         let (objects, parent) = match self.group_sources() {
             Ok(sources) => sources,
-            Err(GroupRefusal::Selection | GroupRefusal::Parents) => return None,
+            Err(GroupRefusal::Selection | GroupRefusal::Parents | GroupRefusal::Logical(..)) => {
+                return None;
+            }
         };
         let snapshot = self.document.current();
         let group_id = GroupId(
@@ -162,10 +184,7 @@ impl KetchupApp {
         {
             return false;
         }
-        if self
-            .apply_batch_with_work_recovery(&CommandBatch::new(plan.commands))
-            .is_err()
-        {
+        if !self.commit_batch(&CommandBatch::new(plan.commands)) {
             return false;
         }
         self.select_group(plan.group_id);

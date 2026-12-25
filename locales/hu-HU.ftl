@@ -796,6 +796,7 @@ command-unavailable-sketch-outline = Most nem érhető el: a kijelölt körvonal
 command-unavailable-mixed-outline = Most nem érhető el: sokszög, kör, ellipszis, zárt görbe, valamint befelé nem forduló ívek és vonalak tolhatók el; a kijelölt körvonal másfajta.
 command-unavailable-open-component = Megnyitott komponensen belül nem érhető el: a részein az Áthelyezés, a Forgatás, a Törlés és a Szín működik, és minden másolatot módosít. Bármi máshoz lépj ki az Esc billentyűvel, és az egész komponenssel dolgozz.
 command-unavailable-group-parents = Most nem érhető el: a kijelölt objektumok különböző csoportokban vannak. Nyisd meg az őket tartalmazó csoportot, és ott jelöld ki őket, vagy előbb bontsd fel a csoportokat.
+command-unavailable-group-logical = Most nem érhető el: „{ $part }” a(z) „{ $group }” csoportban van, amelyen a nézetben a kattintás átmegy, a többi kijelölt objektum pedig nincs benne. Csak azt jelöld ki, ami a(z) „{ $group }” csoportban van, vagy jelöld ki ezt a csoportot a „Csoportok és komponensek” listában, és előbb bontsd fel.
 command-unavailable-explode = Most nem érhető el: jelölj ki egy csoportot vagy egy komponenst. Egyetlen alkatrészt nincs mire szétbontani.
 command-unavailable-distribute = Jelölj ki legalább három csoportot, komponenst vagy alkatrészt.
 command-unavailable-align = Jelölj ki pontosan két csoportot, komponenst vagy alkatrészt.

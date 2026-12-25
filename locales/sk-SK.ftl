@@ -796,6 +796,7 @@ command-unavailable-sketch-outline = Teraz nedostupné: vybraný obrys je ulože
 command-unavailable-mixed-outline = Teraz nedostupné: odsadiť sa dá mnohouholník, kruh, elipsa, uzavretá krivka a oblúky s úsečkami, ktoré sa nestáčajú dovnútra; vybraný obrys je iný.
 command-unavailable-open-component = Vnútri otvoreného komponentu nedostupné: s jeho dielmi fungujú Posun, Otočenie, Zmazanie a Farba a menia každú kópiu. Na čokoľvek iné ho opusti klávesom Esc a pracuj s celým komponentom.
 command-unavailable-group-parents = Teraz nedostupné: vybrané objekty ležia v rôznych skupinách. Otvor skupinu, ktorá ich obsahuje, a vyber ich tam, alebo skupiny najprv rozlož.
+command-unavailable-group-logical = Teraz nedostupné: „{ $part }“ leží v skupine „{ $group }“, cez ktorú kliknutie v pohľade prechádza, a ostatné vybrané objekty v nej neležia. Vyber len to, čo leží v skupine „{ $group }“, alebo túto skupinu vyber v zozname „Skupiny a komponenty“ a najprv ju rozlož.
 command-unavailable-explode = Teraz nedostupné: vyber skupinu alebo komponent. Jediný diel sa nemá na čo rozložiť.
 command-unavailable-distribute = Vyberte aspoň tri skupiny, komponenty alebo diely.
 command-unavailable-align = Vyberte presne dve skupiny, komponenty alebo diely.

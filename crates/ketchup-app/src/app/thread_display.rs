@@ -89,7 +89,7 @@ impl KetchupApp {
             evaluated.as_deref().map(|evaluated| &evaluated.model),
             modeled,
         );
-        if self.apply_batch_with_work_recovery(&batch).is_err() {
+        if !self.commit_batch(&batch) {
             return false;
         }
         self.digest = self.catalog.text(if modeled {

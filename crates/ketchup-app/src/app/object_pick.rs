@@ -34,8 +34,34 @@ pub(crate) struct PickReachCache {
     reach: PickReach,
 }
 
-/// An object, the revision and exact results its world box was measured at, and the box.
-pub(crate) type ObjectBox = (PickedObject, (u64, (u64, u64)), Option<[Vec3; 2]>);
+/// An object and its world box, measured in the projection that keeps it.
+pub(crate) type ObjectBox = (PickedObject, Option<[Vec3; 2]>);
+
+/// The parts of the document a command takes with the selection: the loose ones and all of
+/// the selected groups, those a layer or Hide keeps out of sight too.
+pub(crate) struct SelectedParts {
+    /// Empty when a part inside a component is selected.
+    pub(crate) ids: BTreeSet<OccurrenceId>,
+    /// How many of the selected parts the document does not show.
+    pub(crate) hidden: usize,
+}
+
+/// The [`SelectedParts`] last asked for and what they were read from.
+pub(crate) struct SelectedPartsCache {
+    document_id: DocumentId,
+    revision_id: u64,
+    canonical_digest: String,
+    groups: BTreeSet<GroupId>,
+    paths: BTreeSet<InstancePath>,
+    parts: Arc<SelectedParts>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread went through the parts of the document for the selection.
+    pub(crate) static SELECTED_PARTS_READ: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
 
 /// The object of the innermost of `contexts` that holds the part at `leaf`; `None` when
 /// the part is outside it. Groups that are only logical are seen through.
@@ -59,18 +85,48 @@ pub(crate) fn object_at(
     }
     let root = snapshot.occurrence(leaf.root_occurrence())?;
     let lineage = (root.parent()).map_or_else(Vec::new, |parent| snapshot.group_lineage(parent));
+    Some(outermost_closed(snapshot, contexts, &lineage)?.map_or_else(
+        || PickedObject::Occurrence(InstancePath::root(root.id())),
+        PickedObject::Group,
+    ))
+}
+
+/// The outermost group of `lineage`, named from the innermost out, that lies in the open
+/// group and is more than logical; `None` outside when the open group is not in it.
+fn outermost_closed(
+    snapshot: &Snapshot,
+    contexts: &[EditContext],
+    lineage: &[GroupId],
+) -> Option<Option<GroupId>> {
     let below = match contexts.last() {
         Some(EditContext::Group(open)) => &lineage[..lineage.iter().position(|id| id == open)?],
-        _ => &lineage[..],
+        _ => lineage,
     };
-    let outermost = below
-        .iter()
-        .rev()
-        .find(|id| snapshot.group(**id).is_some_and(|group| !group.logical()));
-    Some(outermost.map_or_else(
-        || PickedObject::Occurrence(InstancePath::root(root.id())),
-        |id| PickedObject::Group(*id),
-    ))
+    let closed = |id: &&GroupId| snapshot.group(**id).is_some_and(|group| !group.logical());
+    Some(below.iter().rev().find(closed).copied())
+}
+
+/// The object of the innermost of `contexts` that holds the group `id`, which is itself
+/// when nothing closed lies around it.
+fn object_of_group(
+    snapshot: &Snapshot,
+    contexts: &[EditContext],
+    id: GroupId,
+) -> Option<PickedObject> {
+    let lineage = snapshot.group_lineage(id);
+    let closed = outermost_closed(snapshot, contexts, &lineage)?;
+    Some(PickedObject::Group(closed.unwrap_or(id)))
+}
+
+/// Whether one of `groups` holds what lies right in the group `parent`.
+pub(crate) fn lies_in(
+    snapshot: &Snapshot,
+    groups: &BTreeSet<GroupId>,
+    parent: Option<GroupId>,
+) -> bool {
+    !groups.is_empty()
+        && std::iter::successors(parent, |id| snapshot.group(*id)?.parent())
+            .any(|id| groups.contains(&id))
 }
 
 /// The context opening `object` adds.
@@ -113,15 +169,11 @@ pub(crate) fn contexts_to_part(
 
 /// The groups of `groups` no other of them holds.
 fn outermost(snapshot: &Snapshot, groups: &BTreeSet<GroupId>) -> BTreeSet<GroupId> {
-    let held = |id: &GroupId| {
-        let lineage = snapshot.group_lineage(*id);
-        lineage[1..].iter().any(|outer| groups.contains(outer))
+    let free = |id: &&GroupId| {
+        let group = snapshot.group(**id);
+        group.is_some_and(|group| !lies_in(snapshot, groups, group.parent()))
     };
-    groups
-        .iter()
-        .filter(|id| snapshot.group(**id).is_some() && !held(id))
-        .copied()
-        .collect()
+    groups.iter().filter(free).copied().collect()
 }
 
 /// The parts of the document `groups` hold, at any depth.
@@ -129,11 +181,9 @@ pub(crate) fn group_parts<'a>(
     snapshot: &'a Snapshot,
     groups: &'a BTreeSet<GroupId>,
 ) -> impl Iterator<Item = &'a Occurrence> {
-    snapshot.occurrences().filter(|part| {
-        groups
-            .iter()
-            .any(|group| snapshot.group_holds(*group, part.id()))
-    })
+    snapshot
+        .occurrences()
+        .filter(|part| lies_in(snapshot, groups, part.parent()))
 }
 
 impl KetchupApp {
@@ -177,18 +227,11 @@ impl KetchupApp {
         }) {
             return cache.reach.clone();
         }
-        let inside = |part: &SceneOccurrence| match contexts.last() {
-            None => true,
-            Some(EditContext::Group(id)) => snapshot.group_holds(*id, part.occurrence_id),
-            Some(EditContext::Definition { instance_path, .. }) => {
-                instance_path.is_prefix_of(&part.instance_path)
-            }
-        };
         let reach: PickReach = Arc::new(
             snapshot
                 .scene_query()
                 .into_iter()
-                .filter(|part| part.visible && inside(part))
+                .filter(|part| part.visible && self.lies_in_open(snapshot, &part.instance_path))
                 .map(|part| part.instance_path)
                 .collect(),
         );
@@ -200,6 +243,53 @@ impl KetchupApp {
             reach: reach.clone(),
         }));
         reach
+    }
+
+    /// Whether the part at `path` of `snapshot` lies in the open group or component, seen or
+    /// hidden.
+    pub(crate) fn lies_in_open(&self, snapshot: &Snapshot, path: &InstancePath) -> bool {
+        match self.selection.edit_context.last() {
+            None => true,
+            Some(EditContext::Group(id)) => snapshot.group_holds(*id, path.root_occurrence()),
+            Some(EditContext::Definition { instance_path, .. }) => instance_path.is_prefix_of(path),
+        }
+    }
+
+    /// The [`SelectedParts`], read again only after the document or the selection changed:
+    /// the status line and the tool rail ask every frame.
+    pub(crate) fn selected_parts(&self) -> Arc<SelectedParts> {
+        let snapshot = self.document.current();
+        let canonical_digest = snapshot.canonical_digest();
+        let paths = self.selected_instance_paths();
+        if let Some(cache) = self.hover.selected_parts.borrow().as_ref().filter(|cache| {
+            cache.document_id == snapshot.document_id()
+                && cache.revision_id == snapshot.revision_id()
+                && cache.canonical_digest == canonical_digest
+                && cache.groups == self.selection.groups
+                && cache.paths == paths
+        }) {
+            return cache.parts.clone();
+        }
+        #[cfg(test)]
+        SELECTED_PARTS_READ.with(|read| read.set(read.get() + 1));
+        let mut ids: BTreeSet<_> = paths.iter().map(InstancePath::root_occurrence).collect();
+        ids.extend(group_parts(&snapshot, &self.selection.groups).map(Occurrence::id));
+        let is_hidden =
+            |id: &&OccurrenceId| snapshot.occurrence_effectively_visible(**id) == Some(false);
+        let hidden = ids.iter().filter(is_hidden).count();
+        if !paths.iter().all(InstancePath::is_root) {
+            ids.clear();
+        }
+        let parts = Arc::new(SelectedParts { ids, hidden });
+        self.hover.selected_parts.replace(Some(SelectedPartsCache {
+            document_id: snapshot.document_id(),
+            revision_id: snapshot.revision_id(),
+            canonical_digest,
+            groups: self.selection.groups.clone(),
+            paths,
+            parts: parts.clone(),
+        }));
+        parts
     }
 
     /// Whether the part at `path` is one a command of the open context can take by itself:
@@ -361,6 +451,61 @@ impl KetchupApp {
         self.selection.set_groups(groups, parts);
     }
 
+    /// Which selected groups and loose parts are objects of the open context as it is now.
+    /// Others were picked on their own inside a closed group, from the Outliner or by a tool
+    /// that takes faces.
+    pub(crate) fn selected_whole(&self) -> BTreeSet<PickedObject> {
+        let snapshot = self.document.current();
+        let contexts = &self.selection.edit_context;
+        let groups = self.selection.groups.iter().copied();
+        let groups = groups
+            .filter(|id| {
+                object_of_group(&snapshot, contexts, *id) == Some(PickedObject::Group(*id))
+            })
+            .map(PickedObject::Group);
+        let loose = self.selection.loose().into_iter();
+        let loose = loose
+            .filter(|path| {
+                object_at(&snapshot, contexts, path).is_some_and(|object| object.is_part(path))
+            })
+            .map(PickedObject::Occurrence);
+        groups.chain(loose).collect()
+    }
+
+    /// The groups that are selected in `snapshot`, after an edit or Undo. What was an object
+    /// of the open context and now lies in a closed group is that group, as a click has it:
+    /// Undo of Ungroup brings the group back, that of Group leaves the groups that were
+    /// inside. A part picked on its own in a closed group stays so.
+    fn groups_after_change(&mut self, snapshot: &Snapshot) -> BTreeSet<GroupId> {
+        let contexts = &self.selection.edit_context;
+        let gone = |id: &GroupId| snapshot.group(*id).is_none();
+        let mut raised: Vec<_> = match self.selection.whole.take() {
+            Some((revision, whole)) if revision == snapshot.revision_id() => whole
+                .iter()
+                .filter_map(|object| match object {
+                    PickedObject::Group(id) if !gone(id) => {
+                        object_of_group(snapshot, contexts, *id)
+                    }
+                    PickedObject::Occurrence(path) if self.selection.occurrences.contains(path) => {
+                        object_at(snapshot, contexts, path)
+                    }
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        if self.selection.groups.iter().any(gone) {
+            let freed = self.selection.group_parts().iter();
+            raised.extend(freed.filter_map(|path| object_at(snapshot, contexts, path)));
+        }
+        let mut groups = self.selection.groups.clone();
+        groups.extend(raised.into_iter().filter_map(|object| match object {
+            PickedObject::Group(id) => Some(id),
+            PickedObject::Occurrence(_) | PickedObject::LocalGroup(_) => None,
+        }));
+        outermost(snapshot, &groups)
+    }
+
     /// Takes the selected groups as `snapshot` has them after an edit or Undo: those it no
     /// longer has are dropped, and parts that came into the others are selected with them.
     /// A part hidden while its group is selected stays selected, so Unhide reaches it.
@@ -375,10 +520,10 @@ impl KetchupApp {
                 *face = None;
             }
         }
-        if self.selection.groups.is_empty() {
+        let mut groups = self.groups_after_change(snapshot);
+        if groups.is_empty() && self.selection.groups.is_empty() {
             return;
         }
-        let mut groups = outermost(snapshot, &self.selection.groups);
         let kept: BTreeSet<_> = group_parts(snapshot, &groups)
             .filter(|part| {
                 snapshot.occurrence_effectively_visible(part.id()) == Some(true)
@@ -483,7 +628,7 @@ impl KetchupApp {
         } else {
             self.select_objects([object.clone()], additive);
         }
-        self.digest = self.selected_object_digest(&object);
+        self.say_selected(&object);
         true
     }
 
@@ -501,10 +646,16 @@ impl KetchupApp {
         name.into_iter().collect()
     }
 
-    fn selected_object_digest(&self, object: &PickedObject) -> String {
+    /// Tells what a click on `object` left selected: the object, or how many parts when it
+    /// was taken away.
+    pub(crate) fn say_selected(&mut self, object: &PickedObject) {
+        let snapshot = self.document.current();
         let (key, count) = match object {
+            _ if self.selection_count() == 0 => ("digest-selection-cleared", 0),
+            _ if !self.object_is_selected(object) => {
+                ("digest-selected-all", self.selection_count())
+            }
             PickedObject::Occurrence(path) => {
-                let snapshot = self.document.current();
                 let definition = snapshot
                     .resolve_instance_path(path)
                     .map(|part| part.definition_id);
@@ -515,15 +666,21 @@ impl KetchupApp {
                     .count();
                 ("digest-selected-viewport", count)
             }
-            _ => ("digest-selected-group", self.selection_count()),
+            PickedObject::Group(id) => {
+                let count = group_parts(&snapshot, &BTreeSet::from([*id])).count();
+                ("digest-selected-group", count)
+            }
+            PickedObject::LocalGroup(path) => {
+                ("digest-selected-group", self.local_group_parts(path).len())
+            }
         };
-        self.catalog.format(
+        self.digest = self.catalog.format(
             key,
             &BTreeMap::from([
                 ("name", self.object_name(object)),
                 ("count", count.to_string()),
             ]),
-        )
+        );
     }
 
     /// Selects the group `id` alone.
@@ -740,14 +897,10 @@ impl KetchupApp {
     pub(crate) fn hovered_object_bounds(&self, object: &PickedObject) -> Option<[Vec3; 2]> {
         let snapshot = self.document.current();
         self.refresh_interaction_projection_cache(&snapshot);
-        let stamp = {
-            let cache = self.hover.projection_cache.borrow();
-            let cache = cache.as_ref()?;
-            (cache.revision_id, cache.exact_results_stamp)
-        };
-        if let Some((of, at, bounds)) = self.hover.object_box.borrow().as_ref()
+        let cache = self.hover.projection_cache.borrow();
+        let kept = &cache.as_ref()?.object_box;
+        if let Some((of, bounds)) = kept.borrow().as_ref()
             && of == object
-            && *at == stamp
         {
             return *bounds;
         }
@@ -762,9 +915,7 @@ impl KetchupApp {
         };
         let bounds =
             self.rotation_bounds_for(&|path: &InstancePath| objects.holds(&snapshot, path));
-        self.hover
-            .object_box
-            .replace(Some((object.clone(), stamp, bounds)));
+        kept.replace(Some((object.clone(), bounds)));
         bounds
     }
 }

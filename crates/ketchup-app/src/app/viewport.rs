@@ -153,6 +153,7 @@ impl KetchupApp {
                     canonical_digest: snapshot.canonical_digest(),
                     edit_context: self.selection.edit_context.clone(),
                     exact_results_stamp,
+                    object_box: RefCell::default(),
                     canonical,
                     exact,
                     mesh,
@@ -425,23 +426,10 @@ impl KetchupApp {
             return;
         }
         self.end_transform_correction();
-        let snapshot = self.document.current();
         self.exact.clicked_box_face =
             (!additive && matches!(target.element, ElementId::Face { .. })).then(|| target.clone());
         self.selection.select_exact(target.clone(), additive);
-        if let Some(item) = snapshot
-            .scene_query()
-            .into_iter()
-            .find(|item| item.instance_path == target.instance_path)
-        {
-            self.digest = self.catalog.format(
-                "digest-selected-viewport",
-                &BTreeMap::from([
-                    ("name", item.definition_name),
-                    ("count", item.shared_occurrence_count.to_string()),
-                ]),
-            );
-        }
+        self.say_selected(&PickedObject::Occurrence(target.instance_path));
     }
 
     /// Current camera magnification, as changed by zoom commands and the wheel.
@@ -726,44 +714,6 @@ impl KetchupApp {
         Some(self.direction_on_screen(center, normal, rect))
     }
 
-    pub(crate) fn render_box(&self, item: RenderBox) -> RenderBox {
-        if self.has_occurrence_operation_preview()
-            && let Some(preview) = self
-                .tool_preview
-                .get::<OccurrenceOperationPreview>()
-                .and_then(|operation| operation.boxes.get(&item.instance_path))
-        {
-            return preview.clone();
-        }
-        if !self.has_preview() {
-            return item;
-        }
-        let Some(ephemeral) = self.tool_preview.get::<EphemeralBoxPreview>() else {
-            return item;
-        };
-        let preview = &ephemeral.plan.preview_box;
-        let selection = &ephemeral.plan.source.target;
-        if preview.definition_id != item.definition_id {
-            return item;
-        }
-        if item.instance_path == selection.instance_path {
-            return preview.clone();
-        }
-        let preview_element = match &selection.element {
-            ElementId::Face {
-                axis,
-                side: Side::Minimum,
-            } if item.instance_path != selection.instance_path => ElementId::Face {
-                axis: *axis,
-                side: Side::Maximum,
-            },
-            element => element.clone(),
-        };
-        face_extent(preview, Some(&selection.element))
-            .and_then(|extent| resize_box_from_face(&item, &preview_element, extent))
-            .unwrap_or(item)
-    }
-
     pub(crate) fn circular_cut_profile_target_at_screen(
         &self,
         snapshot: &Snapshot,
@@ -949,10 +899,11 @@ impl KetchupApp {
         &self,
         snapshot: &Snapshot,
         item: &RenderBox,
+        proxy_preview: bool,
     ) -> Option<renderer::PlanarProfileMesh> {
         let mesh = renderer::canonical_profile_feature_mesh(snapshot, item.profile_feature_id)
             .or_else(|| {
-                if self.proxy_preview_is_active(item) {
+                if proxy_preview {
                     return None;
                 }
                 let points_mm = snapshot
@@ -1013,22 +964,14 @@ impl KetchupApp {
         exact_projection: &ExactInteractionProjection,
     ) -> Vec<RenderBox> {
         let mut boxes = self.active_boxes_for_snapshot(snapshot);
-        if let Some((drag, _)) = self.move_session()
-            && self.move_preview_is_current(drag)
-            && !drag.copy
-            && drag.profile_target.is_none()
-        {
-            for item in boxes
-                .iter_mut()
-                .filter(|item| self.move_drag_applies_to_path(drag, &item.instance_path))
-            {
+        let drawn = self.drawn_preview();
+        if let Some((drag, _)) = self.move_session() {
+            for item in (boxes.iter_mut()).filter(|item| drawn.moves(&item.instance_path)) {
                 item.origin_mm += drag.delta_mm;
             }
         }
         self.shift_arranged_boxes(&mut boxes);
-        if self.has_occurrence_operation_preview()
-            && let Some(operation) = self.tool_preview.get::<OccurrenceOperationPreview>()
-        {
+        if let Some(operation) = drawn.operation {
             let shown: BTreeSet<_> = boxes
                 .iter()
                 .map(|item| item.instance_path.clone())
@@ -1053,7 +996,7 @@ impl KetchupApp {
             {
                 return false;
             }
-            let proxy_preview = self.proxy_preview_is_active(item);
+            let proxy_preview = drawn.is_proxy(item);
             (!Self::definition_is_imported_exact_body(snapshot, item.definition_id)
                 || proxy_preview)
                 && (!exact_projection.contains_occurrence(&item.instance_path) || proxy_preview)
@@ -1647,11 +1590,12 @@ impl KetchupApp {
                                 current.definition_id == target.definition_id
                                     && current.instance_path == target.instance_path
                             });
-                        if !self
+                        if self
                             .selection
                             .select_topological(target.clone(), topological, additive)
-                            && !same_topological_scope
                         {
+                            self.say_selected(&PickedObject::Occurrence(target.instance_path));
+                        } else if !same_topological_scope {
                             self.select_part_from_viewport(target, additive);
                         }
                     }
@@ -2405,6 +2349,7 @@ impl KetchupApp {
             camera_dragging,
             forward,
             snapshot: &snapshot,
+            drawn: &self.drawn_preview(),
             interaction_projection_cache: &interaction_projection_cache,
             exact_projection,
             move_transform_overrides: &move_transform_overrides,
@@ -2466,6 +2411,7 @@ impl KetchupApp {
             camera_dragging,
             forward,
             snapshot,
+            drawn,
             interaction_projection_cache,
             move_transform_overrides,
             copies,
@@ -2479,8 +2425,8 @@ impl KetchupApp {
             std::iter::once((item.clone(), None))
                 .chain(copy.map(|transform| (item, Some(transform))))
         }) {
-            let item = self.render_box(item);
-            let proxy_preview = self.proxy_preview_is_active(&item);
+            let item = drawn.render_box(item);
+            let proxy_preview = drawn.is_proxy(&item);
             let occurrence_color = occurrence_colors.get(&item.instance_path).copied();
             let out_of_context = !reach.contains(&item.instance_path);
             let needs_cpu_overlay = !camera_dragging
@@ -2494,7 +2440,7 @@ impl KetchupApp {
             if use_wgpu_scene && !needs_cpu_overlay && !needs_cpu_fill {
                 continue;
             }
-            let profile_mesh = self.canonical_profile_viewport_mesh(snapshot, &item);
+            let profile_mesh = self.canonical_profile_viewport_mesh(snapshot, &item, proxy_preview);
             if let Some((local_positions, triangles)) = profile_mesh {
                 let Some(occurrence) = interaction_projection_cache
                     .as_ref()
@@ -2666,8 +2612,7 @@ impl KetchupApp {
                         color: self
                             .section_face_color(front, occurrence_color.unwrap_or(face.color)),
                         depth,
-                        previewed: (self.has_preview()
-                            && self.push_pull_preview_definition() == Some(item.definition_id)
+                        previewed: (drawn.stretches(item.definition_id)
                             && matches!(
                                 face.element,
                                 ElementId::Face {
@@ -2675,13 +2620,7 @@ impl KetchupApp {
                                     side: Side::Maximum,
                                 }
                             ))
-                            || (self.has_occurrence_operation_preview()
-                                && self
-                                    .tool_preview
-                                    .get::<OccurrenceOperationPreview>()
-                                    .is_some_and(|preview| {
-                                        preview.boxes.contains_key(&item.instance_path)
-                                    })),
+                            || drawn.replaces(&item.instance_path),
                         out_of_context,
                     });
                 }
@@ -2704,6 +2643,7 @@ impl KetchupApp {
             interaction_projection_cache,
             exact_projection,
             move_transform_overrides,
+            drawn,
             copies,
             use_wgpu_scene,
             reach,
@@ -2719,16 +2659,12 @@ impl KetchupApp {
             .filter(|occurrence| {
                 occurrence.visible
                     && exact_projection.contains_occurrence(&occurrence.instance_path)
-                    && !(self.has_occurrence_operation_preview()
-                        && occurrence.instance_path.is_root()
-                        && self
-                            .tool_preview
-                            .get::<OccurrenceOperationPreview>()
-                            .is_some_and(|preview| {
-                                let occurrence_id = occurrence.instance_path.root_occurrence();
-                                preview.boxes.contains_key(&occurrence.instance_path)
-                                    || preview.hidden_occurrences.contains(&occurrence_id)
-                            }))
+                    && !(occurrence.instance_path.is_root()
+                        && drawn.operation.is_some_and(|preview| {
+                            let occurrence_id = occurrence.instance_path.root_occurrence();
+                            preview.boxes.contains_key(&occurrence.instance_path)
+                                || preview.hidden_occurrences.contains(&occurrence_id)
+                        }))
             })
             .flat_map(|occurrence| {
                 std::iter::once((occurrence, None)).chain(
@@ -4263,6 +4199,7 @@ struct ViewportProjectionFrame<'a> {
     camera_dragging: bool,
     forward: Vec3,
     snapshot: &'a Snapshot,
+    drawn: &'a crate::app::drawn_preview::DrawnPreview<'a>,
     interaction_projection_cache: &'a Option<InteractionProjectionCache>,
     exact_projection: &'a ExactInteractionProjection,
     move_transform_overrides: &'a BTreeMap<InstancePath, Transform>,

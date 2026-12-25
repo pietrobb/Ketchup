@@ -1476,6 +1476,7 @@ impl KetchupApp {
         let mut next_work_recovery_identity = work_recovery_identity;
         let mut publication_error = None;
         let mut on_thread = false;
+        let whole = self.selected_whole();
         let result = self.document.try_canonical_transaction(
             |document| mutate(document).map_err(WorkRecoveryMutationError::Mutation),
             |document| {
@@ -1542,6 +1543,9 @@ impl KetchupApp {
         {
             self.file.work_recovery_lock = None;
         }
+        if result.is_ok() {
+            self.selection.whole = Some((self.document.current().revision_id(), whole));
+        }
         match result {
             Ok(value) if checkpoint_pending => Ok((value, None)),
             Ok(value) => {
@@ -1593,6 +1597,19 @@ impl KetchupApp {
     ) -> Result<(), WorkRecoveryMutationError<CanonicalError>> {
         self.apply_drawing_batch_with_work_recovery(batch)
             .map(|_| ())
+    }
+
+    /// Applies `batch` as one undo step. The document's refusal is in the status line.
+    pub(crate) fn commit_batch(&mut self, batch: &CommandBatch) -> bool {
+        match self.apply_batch_with_work_recovery(batch) {
+            Ok(()) => true,
+            // The window already says that the recovery copy could not be written.
+            Err(WorkRecoveryMutationError::Recovery(_)) => false,
+            Err(refused) => {
+                self.digest = failed("edit.commit", refused).reason_text().to_owned();
+                false
+            }
+        }
     }
 
     /// [`Self::apply_batch_with_work_recovery`], with what the batch changed of the program

@@ -46,8 +46,7 @@ impl KetchupApp {
                     frame,
                     [[a.x, a.y], [c.x, c.y]],
                 );
-                let created =
-                    batch.is_some_and(|batch| self.apply_batch_with_work_recovery(&batch).is_ok());
+                let created = batch.is_some_and(|batch| self.commit_batch(&batch));
                 if created {
                     self.clear_ephemeral_edit_state();
                 } else {

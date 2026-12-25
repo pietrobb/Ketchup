@@ -371,6 +371,12 @@ impl PatternForm {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread compared a whole selection with the source of a pattern.
+    pub(crate) static SOURCES_COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl KetchupApp {
     /// The selected parts, components and groups as a pattern repeats them.
     pub(crate) fn pattern_source(&self) -> Result<PatternSource, Rejection> {
@@ -390,9 +396,10 @@ impl KetchupApp {
         }
     }
 
-    /// Whether the document and the selection are still those `source` was read in. Asked
-    /// for every box drawn, so it compares and plans nothing.
+    /// Whether the document and the selection are still those `source` was read in.
     pub(crate) fn pattern_source_is_current(&self, source: &PatternSource) -> bool {
+        #[cfg(test)]
+        SOURCES_COMPARED.with(|compared| compared.set(compared.get() + 1));
         let snapshot = self.document.current();
         source.revision == snapshot.revision_id()
             && source.primary == self.selection.primary

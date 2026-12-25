@@ -1386,7 +1386,7 @@ fn paste_and_duplicate_make_one_undo_step_and_select_the_copies() {
 }
 
 #[test]
-fn delete_plan_is_exact_atomic_clipboard_preserving_and_stale_safe() {
+fn delete_takes_exactly_the_selection_in_one_step_and_keeps_the_clipboard() {
     let mut app = KetchupApp::new();
     assert!(app.create_box());
     assert!(app.create_box());
@@ -1401,21 +1401,11 @@ fn delete_plan_is_exact_atomic_clipboard_preserving_and_stale_safe() {
         InstancePath::root(OccurrenceId(2)),
         InstancePath::root(OccurrenceId(1)),
     ]);
-    let plan = app.delete_selection_source_plan().unwrap();
-    assert_eq!(plan.source_revision, app.document_revision());
-    assert_eq!(
-        plan.occurrence_ids,
-        BTreeSet::from([OccurrenceId(1), OccurrenceId(2)])
-    );
-    assert_eq!(plan.occurrence_count, 2);
-    assert!(plan.group_ids.is_empty());
-    assert_eq!(plan.group_count, 0);
-    assert_eq!(plan.commands.len(), 2);
     let before_delete = app.canonical_digest();
     let revision = app.document_revision();
     let undo_steps = app.undo_step_count();
 
-    assert!(app.apply_delete_selection_source_plan(plan));
+    assert!(app.delete_selected());
 
     assert_eq!(app.occurrence_count(), 1);
     assert_eq!(app.document_revision(), revision + 1);
@@ -1438,29 +1428,11 @@ fn delete_plan_is_exact_atomic_clipboard_preserving_and_stale_safe() {
 
     assert!(app.undo());
     app.selection.clear();
-    app.selection.occurrences.extend([
-        InstancePath::root(OccurrenceId(1)),
-        InstancePath::root(OccurrenceId(2)),
-    ]);
-    let stale_plan = app.delete_selection_source_plan().unwrap();
-    assert!(app.create_box());
-    let stale_revision = app.document_revision();
-    let stale_digest = app.canonical_digest();
-    let stale_undo_steps = app.undo_step_count();
-    let stale_action_digest = app.action_digest().to_owned();
-    assert!(!app.apply_delete_selection_source_plan(stale_plan));
-    assert_eq!(app.document_revision(), stale_revision);
-    assert_eq!(app.canonical_digest(), stale_digest);
-    assert_eq!(app.undo_step_count(), stale_undo_steps);
-    assert_eq!(app.action_digest(), stale_action_digest);
-    assert_eq!(app.clipboard.copied_parts(), clipboard);
-
-    app.selection.clear();
     app.selection
         .occurrences
         .insert(InstancePath::root(OccurrenceId(999)));
-    assert!(app.delete_selection_source_plan().is_none());
     assert!(!app.command_enabled(AppCommand::Delete));
+    assert!(!app.delete_selected());
     app.selection.clear();
     app.selection
         .occurrences
@@ -1468,7 +1440,7 @@ fn delete_plan_is_exact_atomic_clipboard_preserving_and_stale_safe() {
     app.selection
         .edit_context
         .push(EditContext::Group(GroupId(999)));
-    assert!(app.delete_selection_source_plan().is_none());
+    assert!(!app.command_enabled(AppCommand::Delete));
     assert!(!app.delete_selected());
 
     let mut group_app = KetchupApp::new();
@@ -1479,12 +1451,7 @@ fn delete_plan_is_exact_atomic_clipboard_preserving_and_stale_safe() {
         InstancePath::root(OccurrenceId(1)),
     ]);
     assert!(group_app.group_selected());
-    let group_plan = group_app.delete_selection_source_plan().unwrap();
-    assert_eq!(group_plan.source_revision, group_app.document_revision());
-    assert_eq!(group_plan.occurrence_count, 2);
-    assert_eq!(group_plan.group_count, 1);
-    assert_eq!(group_plan.commands.len(), 3);
-    assert!(group_app.apply_delete_selection_source_plan(group_plan));
+    assert!(group_app.delete_selected());
     assert_eq!(group_app.occurrence_count(), 0);
     assert_eq!(group_app.group_count(), 0);
     assert!(group_app.undo());
@@ -2945,15 +2912,12 @@ fn delete_selection_rejects_missing_and_collection_protected_occurrences() {
     let stale_revision = stale.document_revision();
     let stale_digest = stale.canonical_digest();
     let stale_undo_steps = stale.undo_step_count();
-    let stale_action_digest = stale.action_digest().to_owned();
 
-    assert!(stale.delete_selection_source_plan().is_none());
     assert!(!stale.command_enabled(AppCommand::Delete));
     assert!(!stale.delete_selected());
     assert_eq!(stale.document_revision(), stale_revision);
     assert_eq!(stale.canonical_digest(), stale_digest);
     assert_eq!(stale.undo_step_count(), stale_undo_steps);
-    assert_eq!(stale.action_digest(), stale_action_digest);
 
     let mut protected = KetchupApp::new();
     assert!(
@@ -2975,15 +2939,13 @@ fn delete_selection_rejects_missing_and_collection_protected_occurrences() {
     let protected_revision = protected.document_revision();
     let protected_digest = protected.canonical_digest();
     let protected_undo_steps = protected.undo_step_count();
-    let protected_action_digest = protected.action_digest().to_owned();
 
-    assert!(protected.delete_selection_source_plan().is_none());
     assert!(!protected.command_enabled(AppCommand::Delete));
     assert!(!protected.delete_selected());
     assert_eq!(protected.document_revision(), protected_revision);
     assert_eq!(protected.canonical_digest(), protected_digest);
     assert_eq!(protected.undo_step_count(), protected_undo_steps);
-    assert_eq!(protected.action_digest(), protected_action_digest);
+    assert!(protected.action_digest().contains("“Protected”"));
     assert!(
         protected
             .document

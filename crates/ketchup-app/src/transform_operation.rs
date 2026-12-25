@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::app::object_pick::lies_in;
 use ketchup_application::transforms::{rotation_in_parent_space, world_edit_in_parent_space};
 use ketchup_model::document::{
     CanonicalCommand, CommandBatch, DefinitionId, DocumentId, GroupId, InstancePath,
@@ -33,10 +34,8 @@ impl ObjectSet {
     pub(crate) fn holds(&self, snapshot: &Snapshot, path: &InstancePath) -> bool {
         self.occurrences.contains(path)
             || (!path.is_root() && path.prefixes().any(|path| self.occurrences.contains(&path)))
-            || self
-                .groups
-                .iter()
-                .any(|group| snapshot.group_holds(*group, path.root_occurrence()))
+            || (snapshot.occurrence(path.root_occurrence()))
+                .is_some_and(|part| lies_in(snapshot, &self.groups, part.parent()))
     }
 }
 
@@ -181,8 +180,16 @@ pub(crate) fn moved(
     Some((commands, parts))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread prepared a [`TransformPlan`], which reads the whole scene.
+    pub(crate) static PLANS_PREPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl TransformPlan {
     pub(crate) fn prepare(snapshot: &Snapshot, request: TransformRequest) -> Option<Self> {
+        #[cfg(test)]
+        PLANS_PREPARED.with(|plans| plans.set(plans.get() + 1));
         if !request.matches_source(snapshot) {
             return None;
         }

@@ -193,9 +193,8 @@ pub(crate) struct HoverState {
     pub(crate) projection_cache: RefCell<Option<InteractionProjectionCache>>,
     /// The parts below the open context, asked for by every pick and every painted frame.
     pub(crate) reach: RefCell<Option<crate::app::object_pick::PickReachCache>>,
-    /// The world box of the group or component last hovered, with the revision and exact
-    /// results it was measured at.
-    pub(crate) object_box: RefCell<Option<crate::app::object_pick::ObjectBox>>,
+    /// The parts the selection takes, asked for by the status line and the tool rail.
+    pub(crate) selected_parts: RefCell<Option<crate::app::object_pick::SelectedPartsCache>>,
     /// Set while the viewport's frame searches snaps: the searches take the
     /// parts the store's thread has answered and wait for none. A click
     /// waits for them before.

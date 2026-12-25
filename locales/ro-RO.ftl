@@ -800,6 +800,7 @@ command-unavailable-sketch-outline = Indisponibil acum: conturul selectat este s
 command-unavailable-mixed-outline = Indisponibil acum: se pot decala poligoane, cercuri, elipse, curbe închise și arce unite cu linii care nu se întorc spre interior; conturul selectat este de alt fel.
 command-unavailable-open-component = Indisponibil în interiorul unei componente deschise: pe piesele ei funcționează Mutare, Rotire, Ștergere și Culoare și schimbă fiecare copie. Pentru orice altceva, ieși cu Esc și lucrează cu toată componenta.
 command-unavailable-group-parents = Indisponibil acum: obiectele selectate se află în grupuri diferite. Deschide grupul care le conține și selectează-le acolo sau desfă mai întâi grupurile.
+command-unavailable-group-logical = Indisponibil acum: „{ $part }” se află în grupul „{ $group }”, prin care clicurile din vedere trec, iar celelalte obiecte selectate nu. Selectează doar ce se află în „{ $group }” sau selectează acest grup în lista „Grupuri și componente” și desfă-l mai întâi.
 command-unavailable-explode = Indisponibil acum: selectează un grup sau o componentă. O singură piesă nu are în ce să fie descompusă.
 command-unavailable-distribute = Selectați cel puțin trei grupuri, componente sau piese.
 command-unavailable-align = Selectați exact două grupuri, componente sau piese.
