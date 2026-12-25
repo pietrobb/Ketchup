@@ -140,7 +140,8 @@ pub fn plan_underlay_line_edit(
             after: &now,
             closed: false,
         };
-        follow_dimensions(edits, underlay, (lines, &index), &moved)
+        let ids = BTreeSet::from([object_id]);
+        follow_dimensions(edits, underlay, (lines, &index), &ids, &moved)
     };
     match edit {
         LineEdit::Trim { pick_mm } => {
@@ -291,7 +292,8 @@ fn move_corners(
         after: &corners,
         closed,
     };
-    follow_dimensions(&mut edits, underlay, (lines, index), &moved)?;
+    let ids = BTreeSet::from([object_id]);
+    follow_dimensions(&mut edits, underlay, (lines, index), &ids, &moved)?;
     let added = object
         .added_by
         .and_then(|added_by| edits.added.get_mut(super::index(added_by)));

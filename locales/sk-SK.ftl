@@ -2274,10 +2274,15 @@ digest-underlay-dimensions-followed = { $count ->
         [few] { $count } kóty sa posunuli spolu s objektmi
        *[other] { $count } kót sa posunulo spolu s objektmi
     }
+digest-underlay-leaders-followed = { $count ->
+        [one] { $count } odkaz posunul svoj hrot spolu s objektmi
+        [few] { $count } odkazy posunuli svoj hrot spolu s objektmi
+       *[other] { $count } odkazov posunulo svoj hrot spolu s objektmi
+    }
 digest-underlay-dimensions-kept-as-read = { $count ->
-        [one] { $count } kóta zo súboru sa posunúť nedala: ostáva taká, aká je v súbore; krúžok ukazuje, kde už nič nemeria
-        [few] { $count } kóty zo súboru sa posunúť nedali: ostávajú také, aké sú v súbore; krúžky ukazujú, kde už nič nemerajú
-       *[other] { $count } kót zo súboru sa posunúť nedalo: ostávajú také, aké sú v súbore; krúžky ukazujú, kde už nič nemerajú
+        [one] { $count } kóta zo súboru sa posunúť nedala: ostáva taká, aká je v súbore, skontroluj jej číslo
+        [few] { $count } kóty zo súboru sa posunúť nedali: ostávajú také, aké sú v súbore, skontroluj ich čísla
+       *[other] { $count } kót zo súboru sa posunúť nedalo: ostávajú také, aké sú v súbore, skontroluj ich čísla
     }
 digest-underlay-dimensions-loose = { $count ->
         [one] To, čo merala { $count } kóta, už vo výkrese nie je: krúžok ukazuje kde

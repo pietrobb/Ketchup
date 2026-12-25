@@ -3,7 +3,9 @@
 //! (R1223og-AN-G1).
 use super::underlay_edit::FindRegions;
 use super::underlay_grips_tests::drag;
-use super::underlay_snapping_tests::{imported_alone_with, imported_beside, imported_with};
+use super::underlay_snapping_tests::{
+    imported_alone_with, imported_beside, imported_dxf_into, imported_with,
+};
 use super::underlay_transform_tests::{click, point, press, shell_of};
 use crate::*;
 use egui_kittest::Harness;
@@ -212,4 +214,72 @@ fn a_hidden_layer_holds_a_dimension_and_shows_no_ring_of_its_own() {
         .unwrap();
     assert_eq!(app.loose_dimension_ends().len(), 2);
     assert_eq!(rings(&app), 0);
+}
+
+/// A line of 100 with a dimension of the file 30 above it, its block drawing the number, and
+/// a post beside them.
+const DIMENSIONED_DXF: &str = concat!(
+    "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n",
+    "0\nSECTION\n2\nBLOCKS\n",
+    "0\nBLOCK\n8\n0\n2\n*D1\n70\n1\n10\n0\n20\n0\n3\n*D1\n",
+    "0\nLINE\n8\naxes\n10\n40\n20\n50\n11\n140\n21\n50\n",
+    "0\nTEXT\n8\naxes\n10\n80\n20\n53\n40\n5\n1\n100\n0\nENDBLK\n8\n0\n0\nENDSEC\n",
+    "0\nSECTION\n2\nENTITIES\n",
+    "0\nLINE\n8\naxes\n10\n40\n20\n20\n11\n140\n21\n20\n",
+    "0\nDIMENSION\n8\naxes\n2\n*D1\n10\n40\n20\n50\n11\n90\n21\n55\n70\n32\n",
+    "13\n40\n23\n20\n14\n140\n24\n20\n42\n100\n",
+    "0\nLINE\n8\naxes\n10\n200\n20\n0\n11\n200\n21\n120\n",
+    "0\nENDSEC\n0\nEOF\n",
+);
+
+#[test]
+fn a_copied_dimension_of_the_file_goes_along_and_stays_picked_when_drawn_anew() {
+    let app = KetchupApp::with_catalog_and_initial_box(LocaleCatalog::english(), false);
+    let mut app = imported_dxf_into(app, DIMENSIONED_DXF);
+    let underlay = drawing(&app);
+    let up = [[1.0, 0.0, 0.0], [0.0, 1.0, 100.0]];
+    let count = app.underlay_object_count(underlay);
+    let read = (0..count)
+        .filter(|id| {
+            let snapshot = app.document.current();
+            let lines = app.cached_underlay_lines(snapshot.underlay(underlay).unwrap());
+            let at = usize::try_from(*id).unwrap();
+            lines.unwrap().objects().objects[at].parent.is_none()
+        })
+        .collect::<Vec<_>>();
+    let [line, dimension, _] = read[..] else {
+        panic!("{read:?}")
+    };
+    let pair = [line, dimension];
+    app.pick_underlay_objects(underlay, &pair, false);
+    assert!(app.commit_underlay_objects_map(underlay, &pair, Some(up), Some(None)));
+    let [line_copy, copy] = [count, count + 1];
+    assert_eq!(text_of(&app, copy), "100");
+    let mut harness = shell_of(app);
+    settle(&mut harness);
+    (harness.state_mut()).pick_underlay_objects(underlay, &[line_copy], false);
+    drag(&mut harness, at([140.0, 120.0]), at([200.0, 120.0]));
+    let app = harness.state();
+    assert!(
+        app.digest.ends_with(". 1 dimension went along"),
+        "{}",
+        app.digest
+    );
+    let anew = last(app);
+    assert!(!app.has_underlay_object(underlay, copy));
+    assert_eq!([dimension, anew].map(|id| text_of(app, id)), ["100", "160"]);
+    let app = harness.state_mut();
+    app.dispatch_command(AppCommand::Undo);
+    assert_eq!(text_of(app, copy), "100");
+
+    // Its own grip draws it anew too, and it stays picked.
+    app.pick_underlay_objects(underlay, &[copy], false);
+    drag(&mut harness, at([140.0, 120.0]), at([200.0, 120.0]));
+    let app = harness.state();
+    assert_eq!(
+        app.selection.underlay_objects(),
+        &BTreeSet::from([last(app)])
+    );
+    assert_eq!(text_of(app, last(app)), "160", "{}", app.digest);
+    assert!(app.has_underlay_object(underlay, line));
 }

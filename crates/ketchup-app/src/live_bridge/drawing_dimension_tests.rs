@@ -378,13 +378,13 @@ fn an_edit_answers_how_many_dimensions_went_along_and_how_many_measure_nothing_n
     );
     assert_eq!(
         moved["dimensions"],
-        json!({"followed": 1, "kept_as_read": 0, "loose": 0}),
+        json!({"followed": 1, "leaders": 0, "kept_as_read": 0, "loose": 0}),
         "{moved}"
     );
     let gone = send(&mut app, "drawing_remove", json!({"object_ids": [line]}));
     assert_eq!(
         gone["dimensions"],
-        json!({"followed": 0, "kept_as_read": 0, "loose": 1}),
+        json!({"followed": 0, "leaders": 0, "kept_as_read": 0, "loose": 1}),
         "{gone}"
     );
 }

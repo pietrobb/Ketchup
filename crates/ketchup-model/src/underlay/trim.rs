@@ -91,6 +91,30 @@ impl Arc {
             },
         })
     }
+    /// Where it begins and ends; nowhere for a whole circle.
+    pub(super) fn ends(self) -> Vec<Point> {
+        if self.is_whole() {
+            return Vec::new();
+        }
+        vec![self.point(0.), self.point(1.)]
+    }
+
+    fn is_whole(self) -> bool {
+        self.span.abs() >= TAU - EPS
+    }
+
+    /// Whether `p`, a point of its circle, lies between its ends.
+    pub(super) fn reaches(self, p: Point) -> bool {
+        self.is_whole() || self.param(p) <= 1.
+    }
+
+    /// Whether `p` lies on it, not at an end of it.
+    pub(super) fn passes(self, p: Point) -> bool {
+        (norm(sub(p, self.c)) - self.r).abs() <= EPS * self.r.max(1.)
+            && self.reaches(p)
+            && !self.ends().iter().any(|end| super::rehatch::same(*end, p))
+    }
+
     fn param(self, p: Point) -> f64 {
         let t = ((angle(sub(p, self.c)) - self.start) * self.span.signum()).rem_euclid(TAU);
         if t > TAU - EPS {
@@ -332,14 +356,13 @@ impl Curve {
     }
 }
 
-/// The circles that the arcs object `id` of `lines`, drawn with `edits`, draws itself lie on:
-/// the centre and radius of each.
-pub(super) fn circles_of(
+/// The arcs and circles object `id` of `lines`, drawn with `edits`, draws itself.
+pub(super) fn arcs_of(
     index: &ObjectIndex<'_>,
     lines: &UnderlayLines,
     edits: &UnderlayEdits,
     id: u32,
-) -> Vec<(Point, f64)> {
+) -> Vec<Arc> {
     let may = index.object(id).is_some_and(|o| match o.kind.name() {
         "ARC" | "CIRCLE" => true,
         "LWPOLYLINE" | "POLYLINE" => !lines.read_bulges.is_empty(),
@@ -348,7 +371,7 @@ pub(super) fn circles_of(
     let curve = may.then(|| Curve::from(index, lines, edits, id)).flatten();
     (curve.into_iter().flat_map(|curve| curve.pieces))
         .filter_map(|piece| match piece {
-            Piece::Round(arc) => Some((arc.c, arc.r)),
+            Piece::Round(arc) => Some(arc),
             Piece::Line(..) => None,
         })
         .collect()
@@ -596,7 +619,8 @@ pub fn plan_trim(
                 after,
                 closed: false,
             };
-            follow_dimensions(edits, u, (lines, &index), &moved)
+            let ids = BTreeSet::from([object]);
+            follow_dimensions(edits, u, (lines, &index), &ids, &moved)
         }
         None => Ok(()),
     };

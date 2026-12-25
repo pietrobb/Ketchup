@@ -6,6 +6,8 @@
 //! drawn in Kečup. One a grip moved is kept as a
 //! [`ReadDimension`] ([`super::edits::UnderlayEdits::redimensioned_objects`]).
 
+use std::cell::OnceCell;
+
 use ketchup_geometry::linalg::sub2 as sub;
 
 use super::angular_dimension::AngularDimension;
@@ -14,13 +16,14 @@ use super::dimension::{
 };
 use super::dimension_value::{Numbers, ValueFormat};
 use super::drawn::AddedObject;
-use super::edits::{UnderlayEdits, UnderlayObjectError, top_level, with_edits};
+use super::edits::{IDENTITY, UnderlayEdits, UnderlayObjectError, top_level, with_edits};
 use super::elevation_mark::ElevationMark;
 use super::leader::Leader;
 use super::objects::{Affine, ObjectDetail, ObjectKind};
 use super::radial_dimension::{RadialDimension, RadialKind};
 use super::retext::TextFont;
-use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
+use super::weights::carry_to_copies;
+use super::{Underlay, UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
 
 /// A dimension of the drawing as read with one of its grips moved: drawn anew as this,
@@ -37,6 +40,19 @@ pub enum ReadDimension {
     Elevation(ElevationMark),
     /// A LEADER with the MTEXT it carries (capability review 1477).
     Leader(Leader),
+}
+
+/// The children of every object of a drawing, once they are asked for.
+pub(super) type Children = OnceCell<Vec<Vec<u32>>>;
+
+/// How a dimension, elevation mark or leader of a drawing is kept.
+pub(super) enum KeptDimension<'e> {
+    /// As it was drawn in Kečup.
+    Drawn(&'e AddedObject),
+    /// One of the drawing, or a copy of one, as it was drawn anew.
+    Redimensioned(&'e ReadDimension),
+    /// One of the drawing, or a copy of one, as it was read, `scale` times larger.
+    AsRead { scale: f64 },
 }
 
 impl ReadDimension {
@@ -143,24 +159,27 @@ pub(super) fn plan_redimension(
             _ => UnderlayObjectError::InvalidDimension,
         });
     }
-    let found = top_level(&lines.objects().objects, object)?;
+    top_level(&lines.objects().objects, object)?;
     let now = lines.redrawn(&underlay.edits, object, underlay.scale());
     if !now.is_some_and(|now| now.is_like(&dimension)) {
         return Err(dimension.not_one(object));
     }
     let mut edits = underlay.edits.clone();
-    redimension(&mut edits, found.added_by, object, dimension)?;
+    redimension(&mut edits, underlay, lines, object, dimension)?;
     Ok(with_edits(underlay, edits))
 }
 
-/// Makes the dimension, elevation mark or leader `object`, added by `added_by` of `edits` or
-/// read, `dimension` in `edits`, one of its kind.
+/// Makes the dimension, elevation mark or leader `object` of `underlay`, its lines `lines`,
+/// `dimension` in `edits`, one of its kind. A copy of one of the drawing places all its block
+/// does, so it is taken out and drawn anew as the last object, with all it was given.
 pub(super) fn redimension(
     edits: &mut UnderlayEdits,
-    added_by: Option<u32>,
+    underlay: &Underlay,
+    lines: &UnderlayLines,
     object: u32,
     dimension: ReadDimension,
 ) -> Result<(), UnderlayObjectError> {
+    let added_by = top_level(&lines.objects().objects, object)?.added_by;
     let Some(added_by) = added_by else {
         edits.place_read(
             object,
@@ -171,6 +190,30 @@ pub(super) fn redimension(
         );
         return Ok(());
     };
+    if let Some(AddedObject::Copy { of, .. }) = edits.added.get(super::index(added_by)) {
+        let of = *of;
+        // What the edit added so far is one object each.
+        let added = edits.added.len() - underlay.edits.added.len();
+        let next = u32::try_from(lines.objects().objects.len() + added).unwrap_or(u32::MAX);
+        carry_to_copies(
+            &underlay.edits,
+            lines,
+            &[(object, 1)],
+            &IDENTITY,
+            edits,
+            next,
+        );
+        for group in &mut edits.groups {
+            if group.contains(&object) {
+                group.insert(next);
+            }
+        }
+        edits.removed_objects.insert(object);
+        edits
+            .added
+            .push(AddedObject::Redimensioned { of, dimension });
+        return Ok(());
+    }
     match (edits.added.get_mut(super::index(added_by)), dimension) {
         (Some(AddedObject::Dimension { dimension: own, .. }), ReadDimension::Linear(now)) => {
             *own = now;
@@ -344,13 +387,32 @@ impl UnderlayLines {
     /// and for one it cannot draw anew as the drawing shows it.
     #[must_use]
     pub fn redrawn(&self, edits: &UnderlayEdits, id: u32, scale: f64) -> Option<ReadDimension> {
+        self.redrawn_with(edits, id, scale, &OnceCell::new())
+    }
+
+    /// [`Self::redrawn`] of many objects, whose `children` ([`Self::children_index`]) are
+    /// found once.
+    pub(super) fn redrawn_with(
+        &self,
+        edits: &UnderlayEdits,
+        id: u32,
+        scale: f64,
+        children: &Children,
+    ) -> Option<ReadDimension> {
         let object = self.objects.objects.get(super::index(id))?;
-        let mark = || (self.elevation_mark(edits, id, scale)).map(ReadDimension::Elevation);
+        let mark =
+            || (self.elevation_mark_with(edits, id, scale, children)).map(ReadDimension::Elevation);
         match &object.detail {
             ObjectDetail::Dimension { dimension_type, .. } => match dimension_type {
-                0 | 1 => (self.linear_dimension(edits, id)).map(ReadDimension::Linear),
-                2 | 5 => (self.angular_dimension(edits, id)).map(ReadDimension::Angular),
-                3 | 4 => (self.radial_dimension(edits, id)).map(ReadDimension::Radial),
+                0 | 1 => {
+                    (self.linear_dimension_with(edits, id, children)).map(ReadDimension::Linear)
+                }
+                2 | 5 => {
+                    (self.angular_dimension_with(edits, id, children)).map(ReadDimension::Angular)
+                }
+                3 | 4 => {
+                    (self.radial_dimension_with(edits, id, children)).map(ReadDimension::Radial)
+                }
                 6 => mark(),
                 _ => None,
             },
@@ -361,12 +423,47 @@ impl UnderlayLines {
         }
     }
 
+    /// How the dimension, elevation mark or leader `id` of these lines, drawn now with `edits`,
+    /// is kept; `None` for one taken out and for any other object drawn in Kečup.
+    pub(super) fn kept_dimension<'e>(
+        &self,
+        edits: &'e UnderlayEdits,
+        id: u32,
+    ) -> Option<KeptDimension<'e>> {
+        let object = self.objects.objects.get(super::index(id))?;
+        if object.removed {
+            return None;
+        }
+        let Some(added_by) = object.added_by else {
+            return Some(match edits.redimensioned_objects.get(&id) {
+                Some(dimension) => KeptDimension::Redimensioned(dimension),
+                None => KeptDimension::AsRead {
+                    scale: edits.moved_scale(id),
+                },
+            });
+        };
+        match edits.added.get(super::index(added_by))? {
+            AddedObject::Redimensioned { dimension, .. } => {
+                Some(KeptDimension::Redimensioned(dimension))
+            }
+            AddedObject::Copy { map, .. } => Some(KeptDimension::AsRead {
+                scale: super::drawn::scale_of(map),
+            }),
+            drawn => Some(KeptDimension::Drawn(drawn)),
+        }
+    }
+
     /// The style a dimension of the drawing as read, object `id`, is drawn in: taken from
     /// what its block draws (the height and font of its text; arrows when it fills any, else
     /// ticks) with the other sizes in Peťo's proportions to that height; and every text it
     /// draws.
-    pub(super) fn read_dimension_style(&self, id: u32) -> (DimensionStyle, Vec<String>) {
-        let (shown, text, fills) = self.dimension_texts(id, &self.children_index());
+    pub(super) fn read_dimension_style(
+        &self,
+        id: u32,
+        children: &Children,
+    ) -> (DimensionStyle, Vec<String>) {
+        let children = children.get_or_init(|| self.children_index());
+        let (shown, text, fills) = self.dimension_texts(id, children);
         // Peťo's style is 2.5 mm text at 1 : 50; the drawing's text gives its scale.
         let mut style = DimensionStyle::for_scale(text.map_or(50.0, |(height, _)| height / 2.5));
         // A text its block sets in a font Kečup draws stays in it, drawn anew.

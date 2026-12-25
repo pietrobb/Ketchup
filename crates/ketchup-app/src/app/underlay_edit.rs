@@ -460,7 +460,9 @@ impl KetchupApp {
         let before = self.dimensions_before(underlay, lines);
         let areas = (self.apply_drawing_batch_with_work_recovery(&batch))
             .map_err(UnderlayEditError::Commit)?;
-        Ok(self.dimensions_edited(&before, areas, moved))
+        let edited = self.dimensions_edited(&before, areas, moved);
+        self.pick_objects_drawn_anew(underlay, &edited);
+        Ok(edited)
     }
 
     /// Delete on objects picked in a drawing: takes them out, one Undo step, and keeps the

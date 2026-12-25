@@ -5,7 +5,8 @@
 //! the arc, its two marks and the text of its value in degrees) is made from these and its
 //! [`DimensionStyle`], so the value follows its points.
 
-use std::f64::consts::{SQRT_2, TAU};
+use std::cell::OnceCell;
+use std::f64::consts::{PI, SQRT_2, TAU};
 
 use ketchup_geometry::linalg::{dot2, sub2 as sub};
 
@@ -14,9 +15,9 @@ use super::dimension::{
     readable_angle,
 };
 use super::drawn::AddedObject;
-use super::edits::{UnderlayObjectError, drawable_layer, with_edits_on};
+use super::edits::{UnderlayEdits, UnderlayObjectError, drawable_layer, with_edits_on};
 use super::objects::{Affine, ObjectDetail, apply};
-use super::read_dimension::{ReadDimension, plan_redimension};
+use super::read_dimension::{Children, KeptDimension, ReadDimension, plan_redimension};
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
@@ -236,14 +237,27 @@ impl AngularDimension {
             AngularGrip::Arc => &mut moved.arc_mm,
         } = to;
         if grip != AngularGrip::Arc {
-            let measured = [self.measurement(), moved.measurement()];
-            super::dimension::drop_untrue(&mut moved.text_override, measured);
+            let same = self.measures_as(&moved);
+            super::dimension::drop_untrue(&mut moved.text_override, same);
         }
         moved
     }
 
+    /// Whether `other` measures the same angle, but for the rounding of its points, which
+    /// turns a short arm more than a long one.
+    fn measures_as(&self, other: &Self) -> bool {
+        let points = [self, other].map(|own| [own.vertex_mm, own.first_mm, own.second_mm]);
+        let arm = (points.iter())
+            .flat_map(|[vertex, first, second]| [sub(*first, *vertex), sub(*second, *vertex)])
+            .fold(f64::INFINITY, |least, [x, y]| least.min(x.hypot(y)));
+        let turned = (self.sweep().1 - other.sweep().1).abs();
+        super::dimension::same_length([turned * arm, 0.0], points.as_flattened())
+    }
+
     /// The same with its vertex and arms there instead, measuring the angle on the same side
-    /// of them, its arc as far from the vertex as before.
+    /// of them, its arc as far from the vertex as before. One of less than half a turn stays
+    /// so where an arm passes over the other, as the angle of two lines is, and one of more
+    /// stays more.
     #[must_use]
     pub(super) fn measuring(&self, [vertex, first, second]: [[f64; 2]; 3]) -> Self {
         let mut moved = Self {
@@ -262,11 +276,16 @@ impl AngularDimension {
         } else {
             (second, first)
         };
-        let start = angle(vertex, from);
-        let span = (angle(vertex, to) - start).rem_euclid(TAU);
+        let mut start = angle(vertex, from);
+        let mut span = (angle(vertex, to) - start).rem_euclid(TAU);
+        let wide = |span: f64| span > PI * (1.0 + ROUNDING);
+        if wide(span) != wide(self.sweep().1) {
+            start = angle(vertex, to);
+            span = TAU - span;
+        }
         moved.arc_mm = add(vertex, scaled(direction(start + span / 2.0), self.radius()));
-        let measured = [self.measurement(), moved.measurement()];
-        super::dimension::drop_untrue(&mut moved.text_override, measured);
+        let same = self.measures_as(&moved);
+        super::dimension::drop_untrue(&mut moved.text_override, same);
         moved
     }
 
@@ -455,32 +474,35 @@ impl UnderlayLines {
     /// ([`AngularDimension::from_detail`]) in the style its block draws in; `None` for any
     /// other object.
     #[must_use]
-    pub fn angular_dimension(
+    pub fn angular_dimension(&self, edits: &UnderlayEdits, id: u32) -> Option<AngularDimension> {
+        self.angular_dimension_with(edits, id, &OnceCell::new())
+    }
+
+    pub(super) fn angular_dimension_with(
         &self,
-        edits: &super::edits::UnderlayEdits,
+        edits: &UnderlayEdits,
         id: u32,
+        children: &Children,
     ) -> Option<AngularDimension> {
-        let object = self.objects.objects.get(super::index(id))?;
-        if object.removed {
-            return None;
-        }
-        if let Some(added_by) = object.added_by {
-            return match edits.added.get(super::index(added_by))? {
-                AddedObject::Angular { dimension, .. }
-                | AddedObject::Redimensioned {
-                    dimension: ReadDimension::Angular(dimension),
-                    ..
-                } => Some(dimension.clone()),
-                _ => None,
-            };
-        }
-        match edits.redimensioned_objects.get(&id) {
-            Some(ReadDimension::Angular(dimension)) => Some(dimension.clone()),
-            Some(_) => None,
-            None => {
-                let (style, shown) = self.read_dimension_style(id);
-                let mut read =
-                    AngularDimension::from_detail(&object.detail.with_plain_override(), style)?;
+        match self.kept_dimension(edits, id)? {
+            KeptDimension::Drawn(AddedObject::Angular { dimension, .. })
+            | KeptDimension::Redimensioned(ReadDimension::Angular(dimension)) => {
+                Some(dimension.clone())
+            }
+            KeptDimension::Drawn(_) | KeptDimension::Redimensioned(_) => None,
+            KeptDimension::AsRead { .. } => {
+                let detail = &self.objects.objects.get(super::index(id))?.detail;
+                if !matches!(
+                    detail,
+                    ObjectDetail::Dimension {
+                        dimension_type: 2 | 5,
+                        ..
+                    }
+                ) {
+                    return None;
+                }
+                let (style, shown) = self.read_dimension_style(id, children);
+                let mut read = AngularDimension::from_detail(&detail.with_plain_override(), style)?;
                 let numbers = self.dimension_numbers();
                 read.style = read.read().style(read.style, &shown, numbers)?;
                 Some(read)

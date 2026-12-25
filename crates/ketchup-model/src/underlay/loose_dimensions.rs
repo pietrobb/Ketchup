@@ -4,9 +4,11 @@
 //! Kečup; of those only read, a point is loose only when it lay on something in the drawing
 //! as read, since files hold many a little off their lines. A leader measures nothing.
 
+use std::cell::OnceCell;
 use std::sync::Arc;
 
-use super::dimension_places::{across_vertex, beside_vertex, lie_on};
+use super::dimension_places::{Place, across_vertex, beside_vertex, lie_on};
+use super::drawn::AddedObject;
 use super::follow_dimensions::measured_points;
 use super::object_query::{ObjectIndex, ObjectTree};
 use super::objects::ObjectDetail;
@@ -23,6 +25,12 @@ pub struct ShownDrawing<'a> {
     pub read: Arc<UnderlayLines>,
 }
 
+impl ShownDrawing<'_> {
+    pub(super) fn index(&self) -> ObjectIndex<'_> {
+        ObjectIndex::with_tree(&self.lines, Arc::clone(&self.tree))
+    }
+}
+
 /// A point that a dimension or elevation mark of a drawing measures.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeasuredEnd {
@@ -34,15 +42,30 @@ pub struct MeasuredEnd {
     pub point_mm: [f64; 2],
     /// The points of which one on a line is enough: itself, and for an arm of an angle those
     /// along it and across its vertex.
-    places_mm: Vec<[f64; 2]>,
+    places: Vec<Place>,
     /// Where it lay in the drawing as read, for a point not changed in Kečup itself.
-    as_read_mm: Option<[f64; 2]>,
+    as_read: Option<Place>,
+}
+
+/// The places that a DIMENSION of type `kind` of the drawing measures; those of a radius or
+/// a diameter lie on their circle, whether an arc of it reaches there or not.
+fn measured_places(kind: u8, points_mm: &[(u8, [f64; 2])]) -> Vec<Place> {
+    let points = measured_points(kind, points_mm);
+    let about_mm = match (kind, points.as_slice()) {
+        (4, [center, _]) => Some(*center),
+        (3, [start, end]) => Some([0, 1].map(|axis| f64::midpoint(start[axis], end[axis]))),
+        _ => None,
+    };
+    (points.into_iter())
+        .map(|at_mm| Place { at_mm, about_mm })
+        .collect()
 }
 
 /// The points that the dimensions and elevation marks of `drawing` measure.
 #[must_use]
 pub fn measured_ends(drawing: &ShownDrawing<'_>) -> Vec<MeasuredEnd> {
     let underlay = drawing.underlay;
+    let children = OnceCell::new();
     let mut ends = Vec::new();
     for (object, id) in drawing.lines.objects().objects.iter().zip(0_u32..) {
         let ObjectDetail::Dimension {
@@ -56,53 +79,67 @@ pub fn measured_ends(drawing: &ShownDrawing<'_>) -> Vec<MeasuredEnd> {
         if object.removed || object.parent.is_some() {
             continue;
         }
-        let as_read = (object.added_by.is_none())
-            .then(|| drawing.read.objects().objects.get(super::index(id)))
-            .flatten()
+        // A copy of one of the drawing is as that was read.
+        let added = (object.added_by).and_then(|own| underlay.edits.added.get(super::index(own)));
+        let of = match added {
+            Some(AddedObject::Copy { of, .. }) => Some(*of),
+            Some(_) => None,
+            None => Some(id),
+        };
+        let as_read = of
+            .and_then(|of| drawing.read.objects().objects.get(super::index(of)))
             .map_or_else(Vec::new, |read| match &read.detail {
                 ObjectDetail::Dimension { points_mm, .. } => {
-                    measured_points(*dimension_type, points_mm)
+                    measured_places(*dimension_type, points_mm)
                 }
                 _ => Vec::new(),
             });
-        let mut add = |end, point_mm, places_mm: Vec<[f64; 2]>, as_read_mm| {
+        let mut add = |end, point_mm, places: Vec<Place>, as_read| {
             ends.push(MeasuredEnd {
                 underlay: underlay.id,
                 object: id,
                 end,
                 point_mm,
-                places_mm,
-                as_read_mm,
+                places,
+                as_read,
             });
         };
         let changed = underlay.edits.redimensioned_objects.contains_key(&id);
-        if object.added_by.is_none() && !changed {
-            let now = measured_points(*dimension_type, points_mm);
-            for (end, (point, read)) in now.into_iter().zip(as_read).enumerate() {
-                add(end, point, vec![point], Some(read));
+        if of.is_some() && !changed {
+            let now = measured_places(*dimension_type, points_mm);
+            for (end, (place, read)) in now.into_iter().zip(as_read).enumerate() {
+                add(end, place.at_mm, vec![place], Some(read));
             }
             continue;
         }
         // A point of one changed that is where it was read counts as read still.
-        let mut add = |end, point: [f64; 2], places_mm| {
-            let as_read_mm = as_read.iter().copied().find(|read| same(*read, point));
-            add(end, point, places_mm, as_read_mm);
+        let mut add = |end, point: [f64; 2], places: Vec<Place>| {
+            let as_read = as_read.iter().copied().find(|read| same(read.at_mm, point));
+            add(end, point, places, as_read);
         };
-        match (drawing.lines).redrawn(&underlay.edits, id, underlay.scale()) {
+        match (drawing.lines).redrawn_with(&underlay.edits, id, underlay.scale(), &children) {
             Some(ReadDimension::Linear(own)) => {
                 for (end, point) in [own.first_mm, own.second_mm].into_iter().enumerate() {
-                    add(end, point, vec![point]);
+                    add(end, point, vec![Place::new(point)]);
                 }
             }
             Some(ReadDimension::Angular(own)) => {
                 for (end, arm) in [own.first_mm, own.second_mm].into_iter().enumerate() {
-                    let mut places = vec![arm, across_vertex(own.vertex_mm, arm)];
-                    places.extend(beside_vertex(own.vertex_mm, arm));
-                    add(end, arm, places);
+                    let across = across_vertex(own.vertex_mm, arm);
+                    let [near, past] = beside_vertex(own.vertex_mm, arm);
+                    add(end, arm, [arm, across, near, past].map(Place::new).to_vec());
                 }
             }
-            Some(ReadDimension::Radial(own)) => add(0, own.chord_mm, vec![own.chord_mm]),
-            Some(ReadDimension::Elevation(own)) => add(0, own.point_mm, vec![own.point_mm]),
+            Some(ReadDimension::Radial(own)) => {
+                let place = Place {
+                    at_mm: own.chord_mm,
+                    about_mm: Some(own.center_mm),
+                };
+                add(0, own.chord_mm, vec![place]);
+            }
+            Some(ReadDimension::Elevation(own)) => {
+                add(0, own.point_mm, vec![Place::new(own.point_mm)]);
+            }
             Some(ReadDimension::Leader(_)) | None => {}
         }
     }
@@ -113,8 +150,8 @@ pub fn measured_ends(drawing: &ShownDrawing<'_>) -> Vec<MeasuredEnd> {
 /// nothing in any of them. A drawing standing as a view is asked alone.
 #[must_use]
 pub fn loose_ends(drawings: &[ShownDrawing<'_>]) -> Vec<MeasuredEnd> {
-    let index = |drawing: &ShownDrawing<'_>, points: &[[f64; 2]]| {
-        let index = ObjectIndex::with_tree(&drawing.lines, Arc::clone(&drawing.tree));
+    let index = |drawing: &ShownDrawing<'_>, points: &[Place]| {
+        let index = drawing.index();
         lie_on(points, &index, &drawing.lines, &drawing.underlay.edits)
     };
     let mut loose = Vec::new();
@@ -125,11 +162,11 @@ pub fn loose_ends(drawings: &[ShownDrawing<'_>]) -> Vec<MeasuredEnd> {
         }
         let mut ends = measured_ends(drawing);
         ends = still_loose(ends, |points| index(drawing, points));
-        let as_read = |end: &MeasuredEnd| end.as_read_mm.is_some();
+        let as_read = |end: &MeasuredEnd| end.as_read.is_some();
         if ends.iter().any(as_read) {
             let held = lie_on(
                 &(ends.iter())
-                    .map(|end| end.as_read_mm.unwrap_or(end.point_mm))
+                    .map(|end| end.as_read.unwrap_or(Place::new(end.point_mm)))
                     .collect::<Vec<_>>(),
                 &ObjectIndex::new(&drawing.read),
                 &drawing.read,
@@ -144,10 +181,15 @@ pub fn loose_ends(drawings: &[ShownDrawing<'_>]) -> Vec<MeasuredEnd> {
             {
                 ends = still_loose(ends, |points| {
                     let there = (points.iter())
-                        .map(|point| {
-                            other
-                                .underlay
-                                .to_local(drawing.underlay.to_document(*point))
+                        .map(|place| {
+                            let there = |point| {
+                                let shown = drawing.underlay.to_document(point);
+                                other.underlay.to_local(shown)
+                            };
+                            Place {
+                                at_mm: there(place.at_mm),
+                                about_mm: place.about_mm.map(there),
+                            }
                         })
                         .collect::<Vec<_>>();
                     index(other, &there)
@@ -162,9 +204,9 @@ pub fn loose_ends(drawings: &[ShownDrawing<'_>]) -> Vec<MeasuredEnd> {
 /// Those of `ends` none of whose places `held` holds.
 fn still_loose(
     mut ends: Vec<MeasuredEnd>,
-    held: impl Fn(&[[f64; 2]]) -> Vec<bool>,
+    held: impl Fn(&[Place]) -> Vec<bool>,
 ) -> Vec<MeasuredEnd> {
-    let places = (ends.iter().flat_map(|end| &end.places_mm))
+    let places = (ends.iter().flat_map(|end| &end.places))
         .copied()
         .collect::<Vec<_>>();
     if places.is_empty() {
@@ -172,7 +214,7 @@ fn still_loose(
     }
     let mut held = held(&places).into_iter();
     ends.retain(|end| {
-        let held = held.by_ref().take(end.places_mm.len()).collect::<Vec<_>>();
+        let held = held.by_ref().take(end.places.len()).collect::<Vec<_>>();
         !held.contains(&true)
     });
     ends

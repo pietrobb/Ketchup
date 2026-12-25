@@ -2321,9 +2321,13 @@ digest-underlay-dimensions-followed = { $count ->
         [one] { $count } dimension went along
        *[other] { $count } dimensions went along
     }
+digest-underlay-leaders-followed = { $count ->
+        [one] The tip of { $count } leader went along
+       *[other] The tips of { $count } leaders went along
+    }
 digest-underlay-dimensions-kept-as-read = { $count ->
-        [one] { $count } dimension of the file could not go along: it stays as the file has it, a ring marks where it measures nothing
-       *[other] { $count } dimensions of the file could not go along: they stay as the file has them, rings mark where they measure nothing
+        [one] { $count } dimension of the file could not go along: it stays as the file has it, so check its number
+       *[other] { $count } dimensions of the file could not go along: they stay as the file has them, so check their numbers
     }
 digest-underlay-dimensions-loose = { $count ->
         [one] What { $count } dimension measured is gone: a ring marks where

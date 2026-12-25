@@ -2359,10 +2359,15 @@ digest-underlay-dimensions-followed = { $count ->
         [few] { $count } cote s-au mutat odată cu obiectele
        *[other] { $count } de cote s-au mutat odată cu obiectele
     }
+digest-underlay-leaders-followed = { $count ->
+        [one] { $count } linie de indicație și-a mutat vârful odată cu obiectele
+        [few] { $count } linii de indicație și-au mutat vârful odată cu obiectele
+       *[other] { $count } de linii de indicație și-au mutat vârful odată cu obiectele
+    }
 digest-underlay-dimensions-kept-as-read = { $count ->
-        [one] { $count } cotă din fișier nu s-a putut muta: rămâne așa cum este în fișier; un inel arată unde nu mai măsoară nimic
-        [few] { $count } cote din fișier nu s-au putut muta: rămân așa cum sunt în fișier; inelele arată unde nu mai măsoară nimic
-       *[other] { $count } de cote din fișier nu s-au putut muta: rămân așa cum sunt în fișier; inelele arată unde nu mai măsoară nimic
+        [one] { $count } cotă din fișier nu s-a putut muta: rămâne așa cum este în fișier; verificați-i valoarea
+        [few] { $count } cote din fișier nu s-au putut muta: rămân așa cum sunt în fișier; verificați-le valorile
+       *[other] { $count } de cote din fișier nu s-au putut muta: rămân așa cum sunt în fișier; verificați-le valorile
     }
 digest-underlay-dimensions-loose = { $count ->
         [one] Ce măsura { $count } cotă nu mai există: un inel arată unde

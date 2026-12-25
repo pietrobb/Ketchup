@@ -294,7 +294,8 @@ impl KetchupApp {
                 true
             }
             Ok(changes) => {
-                self.keep_objects_picked(underlay, ids);
+                let now = ids.iter().map(|id| changes.now(*id)).collect::<Vec<_>>();
+                self.keep_objects_picked(underlay, &now);
                 if let Some(Some(delta_mm)) = copy {
                     self.transform_tool.drawing_copy = Some(DrawingCopyCorrection {
                         revision: self.document_revision(),

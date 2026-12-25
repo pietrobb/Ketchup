@@ -19,7 +19,7 @@ use ketchup_model::underlay::edits::{
     plan_underlay_object_removal, plan_underlay_object_transform,
 };
 use ketchup_model::underlay::elevation_mark::{ElevationMark, plan_underlay_elevation_mark};
-use ketchup_model::underlay::follow_dimensions::followed_dimensions;
+use ketchup_model::underlay::follow_dimensions::{followed_dimensions, kept_as_read};
 use ketchup_model::underlay::leader::{Leader, plan_underlay_leader};
 use ketchup_model::underlay::line_edit::{LineEdit, plan_underlay_line_edit};
 use ketchup_model::underlay::loose_dimensions::{
@@ -192,6 +192,15 @@ impl Plan {
     fn texts<const N: usize>(&self, objects: [u32; N]) -> [String; N] {
         objects.map(|object| self.linear(object).text())
     }
+}
+
+/// The dimensions that stayed as the file has them in the edits since `before`, though what
+/// they measure moved with the objects `moved`.
+fn kept(plan: &Plan, before: &Snapshot, moved: &[u32]) -> Vec<u32> {
+    let after = plan.document.current();
+    let [before, after] = [plan.shown(before), plan.shown(&after)];
+    let moved = moved.iter().copied().collect();
+    (kept_as_read(&before[0], &after[0], &moved).into_iter()).collect()
 }
 
 fn style() -> DimensionStyle {
@@ -469,8 +478,11 @@ fn a_level_and_the_tip_of_a_note_go_with_their_lines() {
         other => panic!("{other:?}"),
     };
     assert_eq!(level(&plan), "+2,600");
+    let (lines, before) = (plan.lines(), plan.edits());
     plan.transform(&[ceiling], &by(0.0, 150.0));
     assert_eq!(level(&plan), "+2,750");
+    let went = followed_dimensions(&lines, &before, &plan.edits(), &BTreeSet::from([ceiling]));
+    assert_eq!([went.dimensions, went.leaders], [1, 1]);
     let ReadDimension::Leader(moved) = plan.now(note) else {
         panic!("a leader")
     };
@@ -532,6 +544,7 @@ fn a_dimension_of_the_file_follows_into_the_written_dxf_and_one_kept_as_read_sta
     let mut plan = Plan::new();
     let [line, read, ordinate] = [0x10, 0x20, 0x30].map(|handle| plan.object(handle));
     assert!(plan.lines().redrawn(&plan.edits(), ordinate, 1.0).is_none());
+    let whole = plan.document.current();
     let (lines, before) = (plan.lines(), plan.edits());
     plan.line_edit(
         line,
@@ -542,9 +555,11 @@ fn a_dimension_of_the_file_follows_into_the_written_dxf_and_one_kept_as_read_sta
     );
     let followed = |except: &[u32]| {
         let except = except.iter().copied().collect();
-        followed_dimensions(&lines, &before, &plan.edits(), &except)
+        followed_dimensions(&lines, &before, &plan.edits(), &except).dimensions
     };
     assert_eq!([followed(&[line]), followed(&[line, read])], [1, 0]);
+    // The ordinate measured the end that went, though the line still runs there.
+    assert_eq!(kept(&plan, &whole, &[line]), [ordinate]);
 
     let options = DxfImportOptions::new(None);
     let written = write_edited_dxf(DRAWING.as_bytes(), options, &plan.read, &plan.edits()).unwrap();
@@ -658,4 +673,236 @@ fn a_turned_end_of_an_arc_takes_the_dimension_of_that_end() {
     let now = plan.linear(wide);
     assert_eq!(now.text(), "1000");
     assert!(close(now.second_mm, [8500.0, 9000.0]), "{now:?}");
+}
+
+/// Draws the angle between `lines`, its arc through `arc`, with their ends as its arms.
+fn angle_of(plan: &mut Plan, [first, second]: [[[f64; 2]; 2]; 2], arc: [f64; 2]) -> u32 {
+    let own = AngularDimension::of_lines(first, second, arc, style()).unwrap();
+    plan.apply(|snapshot, id, _| plan_underlay_angular_dimension(snapshot, id, "walls", own))
+}
+
+fn angular(plan: &Plan, object: u32) -> AngularDimension {
+    match plan.now(object) {
+        ReadDimension::Angular(own) => own,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_angle_stays_while_its_two_lines_do() {
+    let mut plan = Plan::new();
+    let [top, left, right] = [[0.0, 23_000.0], [-3000.0, 20_000.0], [3000.0, 20_000.0]];
+    let rafters = [[top, left], [top, right]];
+    for rafter in rafters {
+        plan.polyline(&rafter, false);
+    }
+    let beam = plan.polyline(&[left, right], false);
+    let post = plan.polyline(
+        &[top, [100.0, 23_000.0], [100.0, 25_000.0], [0.0, 25_000.0]],
+        true,
+    );
+    let angle = angle_of(&mut plan, rafters, [0.0, 22_000.0]);
+    let was = angular(&plan, angle);
+    assert_eq!(was.text(), "90°");
+    plan.transform(&[beam], &by(0.0, -500.0));
+    assert_eq!(angular(&plan, angle), was);
+    let end_mm = [3000.0, 19_500.0];
+    let to_mm = [3000.0, 18_000.0];
+    plan.line_edit(beam, LineEdit::MoveEnd { end_mm, to_mm });
+    assert_eq!(angular(&plan, angle), was);
+    plan.transform(&[post], &by(700.0, 0.0));
+    assert_eq!(angular(&plan, angle), was);
+    // Leaning on one rafter, with a side along it.
+    let shelf = plan.polyline(&[top, left, [-3000.0, 20_100.0]], true);
+    plan.transform(&[shelf], &by(0.0, -900.0));
+    assert_eq!(angular(&plan, angle), was);
+}
+
+#[test]
+fn an_angle_stays_less_than_half_a_turn_where_its_lines_pass_over_each_other() {
+    let mut plan = Plan::new();
+    let origin = [20_000.0, 0.0];
+    let floor = [origin, [24_000.0, 0.0]];
+    let ramp = [origin, [24_000.0, 350.0]];
+    plan.polyline(&floor, false);
+    let line = plan.polyline(&ramp, false);
+    let angle = angle_of(&mut plan, [floor, ramp], [23_000.0, 100.0]);
+    let radius = angular(&plan, angle).radius();
+    assert_eq!(angular(&plan, angle).text(), "5°");
+    let (end_mm, to_mm) = (ramp[1], [24_000.0, -350.0]);
+    plan.line_edit(line, LineEdit::MoveEnd { end_mm, to_mm });
+    assert_eq!(angular(&plan, angle).text(), "5°");
+    assert!(angular(&plan, angle).arc_mm[1] < 0.0);
+    assert!((angular(&plan, angle).radius() - radius).abs() < 1e-6);
+}
+
+/// The dimension 0x20 and the line it measures copied by `map`, those copies.
+fn copied(plan: &mut Plan, map: Affine) -> [u32; 2] {
+    let (line, read) = (plan.object(0x10), plan.object(0x20));
+    let first = u32::try_from(plan.lines().objects().objects.len()).unwrap();
+    let source = plan.read.clone();
+    plan.apply(|snapshot, id, lines| {
+        let how = ObjectTransform::Copy { read: &source };
+        plan_underlay_object_transform(snapshot, id, lines, &[line, read], &map, how)
+    });
+    [first, first + 1]
+}
+
+#[test]
+fn a_copied_dimension_of_the_file_goes_along_with_the_copied_line() {
+    let mut plan = Plan::new();
+    let [line, copy] = copied(&mut plan, by(0.0, 9000.0));
+    // One drawn after it keeps its place in the list of objects.
+    let after = plan.polyline(&[[0.0, 15_000.0], [10.0, 15_000.0]], false);
+    assert_eq!(plan.texts([copy]), ["1000"]);
+    plan.line_edit(
+        line,
+        LineEdit::MoveEnd {
+            end_mm: [1000.0, 9000.0],
+            to_mm: [1500.0, 9000.0],
+        },
+    );
+    let lines = plan.lines();
+    let shown = (lines.objects().objects.iter().zip(0_u32..))
+        .filter(|(object, _)| object.parent.is_none() && !object.removed)
+        .filter(|(object, _)| matches!(object.detail, ObjectDetail::Dimension { .. }))
+        .map(|(_, id)| id)
+        .collect::<Vec<_>>();
+    let [read, _, anew] = shown[..] else {
+        panic!("{shown:?}")
+    };
+    assert_eq!(plan.texts([read, anew]), ["1000", "1500"]);
+    assert!(close(plan.linear(anew).ends()[0], [0.0, 9300.0]));
+    let still = &lines.objects().objects[usize::try_from(after).unwrap()];
+    assert!(!still.removed && still.added_by.is_some());
+    assert_eq!(plan.loose(), []);
+    plan.document.undo().unwrap();
+    assert_eq!(plan.texts([copy]), ["1000"]);
+}
+
+#[test]
+fn a_copied_dimension_of_the_file_whose_line_is_gone_is_loose() {
+    let mut plan = Plan::new();
+    let [line, copy] = copied(&mut plan, by(0.0, 9000.0));
+    assert_eq!(plan.loose(), []);
+    let before = plan.document.current();
+    plan.remove(&[line]);
+    assert_eq!(plan.loose(), [(copy, 0), (copy, 1)]);
+    let ends = plan.loose_ends();
+    assert_eq!(newly_loose(&[], &ends, &plan.shown(&before)).len(), 2);
+}
+
+#[test]
+fn a_text_given_stays_while_the_length_does_however_long_it_is() {
+    let ends = [[3990.0, 4029.0], [6570.0, 12_471.0]];
+    let angle = 8442.0_f64.atan2(2580.0).to_degrees();
+    let turn = |degrees: f64| {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        [[cos, -sin, 2000.0], [sin, cos, -700.0]]
+    };
+    let maps = [
+        by(2251.0, 203.0),
+        turn(15.0),
+        turn(30.0),
+        turn(45.0),
+        turn(60.0),
+    ];
+    for map in maps {
+        let mut plan = Plan::new();
+        let slope = plan.polyline(&ends, false);
+        let mut own = LinearDimension::new(ends[0], ends[1], [3700.0, 4100.0], angle, style());
+        own.text_override = "8830 clear".to_owned();
+        let dimension =
+            plan.apply(|snapshot, id, _| plan_underlay_dimension(snapshot, id, "walls", own));
+        plan.transform(&[slope], &map);
+        assert_eq!(plan.texts([dimension]), ["8830 clear"], "{map:?}");
+        assert!(close(plan.linear(dimension).first_mm, {
+            let [x, y] = ends[0];
+            map.map(|[a, b, c]| a * x + b * y + c)
+        }));
+    }
+}
+
+#[test]
+fn a_place_past_the_ends_of_an_arc_is_none_of_its() {
+    let mut plan = Plan::new();
+    // The swing of a door, and the pier as wide on the other side of its hinge.
+    let hinge = [9000.0, 9000.0];
+    let swing = plan.draw(DrawnShape::Arc {
+        center_mm: hinge,
+        radius_mm: 900.0,
+        start_deg: 0.0,
+        end_deg: 90.0,
+    });
+    let pier = [[8100.0, 9000.0], [8100.0, 8000.0]];
+    let pier = (plan.polyline(&pier, false), pier[0]);
+    let wide = plan.dimension([[0.0, 9000.0], pier.1], [0.0, 9900.0], 0.0);
+    let was = plan.linear(wide);
+    plan.transform(&[swing], &by(100.0, 0.0));
+    assert_eq!(plan.linear(wide), was);
+    plan.document.undo().unwrap();
+    // A radius of the arc may stand there.
+    let radius = RadialDimension::new(RadialKind::Radius, hinge, pier.1, pier.1, style());
+    let radius =
+        plan.apply(|snapshot, id, _| plan_underlay_radial_dimension(snapshot, id, "walls", radius));
+    plan.remove(&[pier.0]);
+    assert_eq!(plan.loose(), [(wide, 0), (wide, 1)]);
+    plan.transform(&[swing], &by(100.0, 0.0));
+    let ReadDimension::Radial(radius) = plan.now(radius) else {
+        panic!("a radius")
+    };
+    assert!(close(radius.center_mm, [9100.0, 9000.0]), "{radius:?}");
+    assert_eq!(plan.linear(wide), was);
+}
+
+#[test]
+fn furniture_moved_off_a_wall_leaves_the_dimensions_of_the_wall() {
+    let mut plan = Plan::new();
+    let [outline, wide, high] = rectangle(&mut plan);
+    let [a, _, _, d] = RECTANGLE;
+    let wardrobe = [a, [600.0, 5000.0], [600.0, 5500.0], [0.0, 5500.0]];
+    let wardrobe = plan.polyline(&wardrobe, true);
+    let sill = ElevationMark::beside([4000.0, 5000.0], a, 0.0, style());
+    let level =
+        plan.apply(|snapshot, id, _| plan_underlay_elevation_mark(snapshot, id, "walls", sill));
+    // From the wall to the wardrobe it goes with that.
+    let gap = plan.dimension([[600.0, 5000.0], RECTANGLE[1]], [0.0, 4000.0], 0.0);
+    let was = [wide, high].map(|id| plan.linear(id));
+    let mark = plan.now(level);
+    plan.transform(&[wardrobe], &by(300.0, 200.0));
+    assert_eq!([wide, high].map(|id| plan.linear(id)), was);
+    assert_eq!(plan.now(level), mark);
+    assert_eq!(plan.texts([gap]), ["2100"]);
+    plan.line_edit(
+        outline,
+        LineEdit::MoveCorner {
+            corner_mm: d,
+            to_mm: [0.0, 7500.0],
+        },
+    );
+    assert_eq!(plan.texts([wide, high]), ["3000", "2500"]);
+}
+
+#[test]
+fn a_dimension_kept_as_read_is_named_only_when_what_it_measures_goes() {
+    let mut plan = Plan::new();
+    let [line, ordinate, column] = [0x10, 0x30, 0x40].map(|own| plan.object(own));
+    let next = plan.polyline(&[[1000.0, 0.0], [1000.0, -700.0]], false);
+    let before = plan.document.current();
+    plan.transform(&[column], &by(10.0, 0.0));
+    assert!(kept(&plan, &before, &[column]).is_empty());
+    // Longer at its other end the line still ends where the ordinate measures.
+    let before = plan.document.current();
+    plan.line_edit(
+        line,
+        LineEdit::MoveEnd {
+            end_mm: [0.0, 0.0],
+            to_mm: [-300.0, 0.0],
+        },
+    );
+    assert_eq!(kept(&plan, &before, &[line]), [ordinate], "its origin");
+    let before = plan.document.current();
+    plan.transform(&[next], &by(50.0, 0.0));
+    // The line that stays runs from the origin to the place.
+    assert!(kept(&plan, &before, &[next]).is_empty());
 }

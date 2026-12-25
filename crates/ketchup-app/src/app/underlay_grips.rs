@@ -617,7 +617,6 @@ impl KetchupApp {
             | UnderlayGrip::Leader { .. } => {
                 let to_mm = found.to_local(point);
                 self.apply_dimension_grip(drag.underlay, drag.object, drag.grip, to_mm);
-                self.keep_object_picked(drag.underlay, drag.object);
             }
             UnderlayGrip::HatchCorner { ring, index, at } => {
                 let to = found.to_local(point);
@@ -673,7 +672,7 @@ impl KetchupApp {
 
     /// The dimension `object` of the drawing of `underlay` drawn anew with `grip` taken to
     /// `to_mm`, of its lines, as far as that grip may go: one Undo step, its new value in
-    /// the status line.
+    /// the status line. It stays picked.
     fn apply_dimension_grip(
         &mut self,
         underlay: UnderlayId,
@@ -682,6 +681,7 @@ impl KetchupApp {
         to_mm: [f64; 2],
     ) {
         let mut value = String::new();
+        let mut now = object;
         let edited =
             self.edit_underlay_drawing(underlay, FindRegions::OffUiThread, |snapshot, lines| {
                 let found = (snapshot.underlay(underlay))
@@ -738,6 +738,7 @@ impl KetchupApp {
                 });
             }
             Ok(changes) => {
+                now = changes.now(object);
                 let done = if matches!(grip, UnderlayGrip::Leader { .. }) {
                     "digest-underlay-leader-edited"
                 } else {
@@ -755,6 +756,7 @@ impl KetchupApp {
                 );
             }
         }
+        self.keep_object_picked(underlay, now);
     }
 
     /// While the whole object is moved by its middle grip (Peťo #16414 bod 5): where it was,

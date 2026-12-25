@@ -4,11 +4,11 @@
 
 use super::underlay_edit::FollowedChange;
 use crate::*;
-use ketchup_model::underlay::follow_dimensions::followed_dimensions;
+use ketchup_model::underlay::follow_dimensions::{followed_dimensions, kept_as_read};
 use ketchup_model::underlay::loose_dimensions::{
     MeasuredEnd, ShownDrawing, loose_ends, newly_loose,
 };
-use ketchup_model::underlay::objects::ObjectDetail;
+use ketchup_model::underlay::objects::{ObjectDetail, UnderlayObject};
 use ketchup_model::underlay::{Underlay, UnderlayId, UnderlayLines};
 
 /// The radius of the ring around a loose end of a dimension, in points of the screen.
@@ -21,10 +21,22 @@ pub(crate) struct DrawingEdited {
     pub(crate) areas: Vec<FollowedChange>,
     /// How many dimensions and elevation marks went along with the lines they measure.
     pub(crate) dimensions_followed: usize,
+    /// How many leaders did, whose tips lie on them.
+    pub(crate) leaders_followed: usize,
     /// How many could not, because Kečup cannot redraw them as the file has them.
     pub(crate) dimensions_kept_as_read: usize,
     /// How many others measure nothing any more.
     pub(crate) dimensions_loose: usize,
+    /// The copies of dimensions of the file that were drawn anew, as new objects, by what
+    /// they were.
+    drawn_anew: BTreeMap<u32, u32>,
+}
+
+impl DrawingEdited {
+    /// The object that `object` of the drawing is since the edit.
+    pub(super) fn now(&self, object: u32) -> u32 {
+        self.drawn_anew.get(&object).copied().unwrap_or(object)
+    }
 }
 
 /// The dimensions of a document before an edit of the drawing `underlay`.
@@ -55,6 +67,7 @@ impl KetchupApp {
                 "digest-underlay-dimensions-followed",
                 edited.dimensions_followed,
             ),
+            ("digest-underlay-leaders-followed", edited.leaders_followed),
             (
                 "digest-underlay-dimensions-kept-as-read",
                 edited.dimensions_kept_as_read,
@@ -100,35 +113,50 @@ impl KetchupApp {
             ..DrawingEdited::default()
         };
         let snapshot = self.document.current();
-        let drawings = [&before.snapshot, &snapshot]
-            .map(|snapshot| snapshot.underlay(before.underlay).map(|own| &own.edits));
-        if let (Some(moved), [Some(was), Some(now)]) = (moved, drawings) {
-            let except = moved.iter().copied().collect();
-            edited.dimensions_followed = followed_dimensions(&before.lines, was, now, &except);
-        }
-        let loose = self.loose_dimension_ends();
-        let new = newly_loose(
-            &before.loose,
-            &loose,
-            &self.shown_drawings(&before.snapshot),
-        );
-        let new = (new.into_iter())
-            .map(|end| (end.underlay, end.object))
-            .collect::<BTreeSet<_>>();
-        for (underlay, object) in new {
-            let kept_as_read = moved.is_some()
-                && snapshot.underlay(underlay).is_some_and(|found| {
-                    self.cached_underlay_lines(found).is_some_and(|lines| {
-                        (lines.redrawn(&found.edits, object, found.scale())).is_none()
-                    })
-                });
-            if kept_as_read {
-                edited.dimensions_kept_as_read += 1;
-            } else {
-                edited.dimensions_loose += 1;
+        let was = self.shown_drawings(&before.snapshot);
+        let mut kept = BTreeSet::new();
+        if let Some(moved) = moved {
+            let now = self.shown_drawings(&snapshot);
+            let [was, now] = [&was, &now]
+                .map(|drawings| (drawings.iter()).find(|own| own.underlay.id == before.underlay));
+            if let (Some(was), Some(now)) = (was, now) {
+                let moved = moved.iter().copied().collect();
+                let edits = [was, now].map(|drawing| &drawing.underlay.edits);
+                let followed = followed_dimensions(&before.lines, edits[0], edits[1], &moved);
+                edited.dimensions_followed = followed.dimensions;
+                edited.leaders_followed = followed.leaders;
+                kept = kept_as_read(was, now, &moved);
             }
         }
+        edited.dimensions_kept_as_read = kept.len();
+        if let Some(lines) = (snapshot.underlay(before.underlay))
+            .and_then(|underlay| self.cached_underlay_lines(underlay))
+        {
+            edited.drawn_anew = drawn_anew(&before.lines, &lines, moved.unwrap_or(&[]));
+        }
+        edited.dimensions_loose = newly_loose(&before.loose, &self.loose_dimension_ends(), &was)
+            .into_iter()
+            .map(|end| (end.underlay, end.object))
+            .filter(|(underlay, object)| *underlay != before.underlay || !kept.contains(object))
+            .collect::<BTreeSet<_>>()
+            .len();
         edited
+    }
+
+    /// Picks the objects of `underlay` that `edited` drew anew in place of the picked ones
+    /// they were.
+    pub(super) fn pick_objects_drawn_anew(&mut self, underlay: UnderlayId, edited: &DrawingEdited) {
+        let Some((picked_in, picked)) = self.picked_underlay_objects() else {
+            return;
+        };
+        if picked_in == underlay && picked.iter().any(|id| edited.now(*id) != *id) {
+            let digest = std::mem::take(&mut self.digest);
+            self.select_underlay(underlay);
+            for id in picked {
+                self.selection.pick_underlay_object(edited.now(id), true);
+            }
+            self.digest = digest;
+        }
     }
 
     /// The drawings of `snapshot` whose lines can be read.
@@ -257,4 +285,24 @@ impl KetchupApp {
         };
         ui.colored_label(self.palette().warning, self.catalog.text(key));
     }
+}
+
+/// The dimensions of the drawing that an edit from `before` to `after` took out and drew
+/// anew at its end, with the objects they are now: first those of `moved`, which it moved
+/// itself, then those that went along.
+fn drawn_anew(before: &UnderlayLines, after: &UnderlayLines, moved: &[u32]) -> BTreeMap<u32, u32> {
+    let (before, after) = (&before.objects().objects, &after.objects().objects);
+    let is_dimension = |object: &UnderlayObject| {
+        matches!(object.detail, ObjectDetail::Dimension { .. }) && object.parent.is_none()
+    };
+    let mut gone = (0_u32..)
+        .zip(before.iter().zip(after))
+        .filter(|(_, (was, now))| is_dimension(was) && !was.removed && now.removed)
+        .map(|(id, _)| id)
+        .collect::<Vec<_>>();
+    gone.sort_by_key(|id| (!moved.contains(id), *id));
+    let anew = ((0_u32..).zip(after).skip(before.len()))
+        .filter(|(_, object)| is_dimension(object))
+        .map(|(id, _)| id);
+    gone.into_iter().zip(anew).collect()
 }

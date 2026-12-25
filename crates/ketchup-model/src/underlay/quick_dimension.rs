@@ -9,7 +9,7 @@ use super::drawn::{AddedObject, DrawnShape};
 use super::edits::{UnderlayEdits, UnderlayObjectError, drawable_layer, with_edits_on};
 use super::object_query::ObjectIndex;
 use super::objects::ObjectDetail;
-use super::trim::circles_of;
+use super::trim::arcs_of;
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
 
@@ -33,8 +33,8 @@ pub fn dimensioned_points(
     let kind = object.kind.name();
     if kind == "CIRCLE" {
         // Its own centre: the middle of its bounds is that of the chords it is drawn by.
-        return (circles_of(index, lines, edits, id).into_iter())
-            .map(|(center, _)| center)
+        return (arcs_of(index, lines, edits, id).into_iter())
+            .map(|arc| arc.c)
             .collect();
     }
     if !matches!(

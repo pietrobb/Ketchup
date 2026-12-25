@@ -1,6 +1,8 @@
 //! An arc of an underlay's drawing as its grips take it (R1223og-UL-12): its centre, radius
 //! and ends, read back from the chords a drawing keeps it by or as it was drawn in Kečup.
 
+use std::collections::BTreeSet;
+
 use super::drawn::{AddedObject, DrawnShape, whole_turn};
 use super::edits::{IDENTITY, UnderlayEdits, UnderlayObjectError, with_edits};
 use super::follow_dimensions::{Moved, follow_dimensions};
@@ -154,6 +156,7 @@ pub(super) fn plan_arc_end(
         before: ends(arc),
         after: ends(&turned),
     };
-    follow_dimensions(&mut edits, underlay, (lines, index), &moved)?;
+    let ids = BTreeSet::from([object_id]);
+    follow_dimensions(&mut edits, underlay, (lines, index), &ids, &moved)?;
     Ok(with_edits(underlay, edits))
 }

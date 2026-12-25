@@ -6,6 +6,7 @@
 //! the value. What it draws is made from these and its [`DimensionStyle`], so the value
 //! follows its points.
 
+use std::cell::OnceCell;
 use std::f64::consts::SQRT_2;
 
 use ketchup_geometry::linalg::{dot2, sub2 as sub};
@@ -15,9 +16,9 @@ use super::dimension::{
     n_readable, readable_angle,
 };
 use super::drawn::AddedObject;
-use super::edits::{UnderlayObjectError, drawable_layer, with_edits_on};
+use super::edits::{UnderlayEdits, UnderlayObjectError, drawable_layer, with_edits_on};
 use super::objects::{Affine, ObjectDetail, apply};
-use super::read_dimension::{ReadDimension, plan_redimension};
+use super::read_dimension::{Children, KeptDimension, ReadDimension, plan_redimension};
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
@@ -226,8 +227,15 @@ impl RadialDimension {
             }
         }
         if grip != RadialGrip::Text {
+            let points = [
+                self.center_mm,
+                self.chord_mm,
+                moved.center_mm,
+                moved.chord_mm,
+            ];
             let measured = [self.measurement(), moved.measurement()];
-            super::dimension::drop_untrue(&mut moved.text_override, measured);
+            let same = super::dimension::same_length(measured, &points);
+            super::dimension::drop_untrue(&mut moved.text_override, same);
         }
         moved
     }
@@ -391,35 +399,37 @@ impl UnderlayLines {
     /// drawn or edited in Kečup, or as the drawing records it ([`RadialDimension::from_detail`])
     /// in the style its block draws in; `None` for any other object.
     #[must_use]
-    pub fn radial_dimension(
+    pub fn radial_dimension(&self, edits: &UnderlayEdits, id: u32) -> Option<RadialDimension> {
+        self.radial_dimension_with(edits, id, &OnceCell::new())
+    }
+
+    pub(super) fn radial_dimension_with(
         &self,
-        edits: &super::edits::UnderlayEdits,
+        edits: &UnderlayEdits,
         id: u32,
+        children: &Children,
     ) -> Option<RadialDimension> {
-        let object = self.objects.objects.get(super::index(id))?;
-        if object.removed {
-            return None;
-        }
-        if let Some(added_by) = object.added_by {
-            return match edits.added.get(super::index(added_by))? {
-                AddedObject::Radial { dimension, .. }
-                | AddedObject::Redimensioned {
-                    dimension: ReadDimension::Radial(dimension),
-                    ..
-                } => Some(dimension.clone()),
-                _ => None,
-            };
-        }
-        match edits.redimensioned_objects.get(&id) {
-            Some(ReadDimension::Radial(dimension)) => Some(dimension.clone()),
-            Some(_) => None,
-            None => {
-                let (style, shown) = self.read_dimension_style(id);
-                let mut read =
-                    RadialDimension::from_detail(&object.detail.with_plain_override(), style)?;
+        match self.kept_dimension(edits, id)? {
+            KeptDimension::Drawn(AddedObject::Radial { dimension, .. })
+            | KeptDimension::Redimensioned(ReadDimension::Radial(dimension)) => {
+                Some(dimension.clone())
+            }
+            KeptDimension::Drawn(_) | KeptDimension::Redimensioned(_) => None,
+            KeptDimension::AsRead { scale } => {
+                let detail = &self.objects.objects.get(super::index(id))?.detail;
+                if !matches!(
+                    detail,
+                    ObjectDetail::Dimension {
+                        dimension_type: 3 | 4,
+                        ..
+                    }
+                ) {
+                    return None;
+                }
+                let (style, shown) = self.read_dimension_style(id, children);
+                let mut read = RadialDimension::from_detail(&detail.with_plain_override(), style)?;
                 let numbers = self.dimension_numbers();
-                read.style =
-                    (read.read(edits.moved_scale(id))).style(read.style, &shown, numbers)?;
+                read.style = (read.read(scale)).style(read.style, &shown, numbers)?;
                 Some(read)
             }
         }

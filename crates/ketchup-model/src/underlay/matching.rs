@@ -126,7 +126,7 @@ pub fn plan_underlay_match(
             };
             if matched != dimension && matched.is_valid() {
                 let matched = ReadDimension::Linear(matched);
-                redimension(&mut edits, object.added_by, target, matched)?;
+                redimension(&mut edits, underlay, lines, target, matched)?;
             }
         }
         if !(styled && takes_style(object)) {

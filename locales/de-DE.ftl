@@ -2315,9 +2315,13 @@ digest-underlay-dimensions-followed = { $count ->
         [one] { $count } Maß ist mitgegangen
        *[other] { $count } Maße sind mitgegangen
     }
+digest-underlay-leaders-followed = { $count ->
+        [one] Die Spitze von { $count } Hinweislinie ist mitgegangen
+       *[other] Die Spitzen von { $count } Hinweislinien sind mitgegangen
+    }
 digest-underlay-dimensions-kept-as-read = { $count ->
-        [one] { $count } Maß aus der Datei konnte nicht mitgehen: Es bleibt, wie es in der Datei steht; ein Ring zeigt, wo es nichts mehr misst
-       *[other] { $count } Maße aus der Datei konnten nicht mitgehen: Sie bleiben, wie sie in der Datei stehen; Ringe zeigen, wo sie nichts mehr messen
+        [one] { $count } Maß aus der Datei konnte nicht mitgehen: Es bleibt, wie es in der Datei steht; prüfen Sie seine Zahl
+       *[other] { $count } Maße aus der Datei konnten nicht mitgehen: Sie bleiben, wie sie in der Datei stehen; prüfen Sie ihre Zahlen
     }
 digest-underlay-dimensions-loose = { $count ->
         [one] Was { $count } Maß gemessen hat, ist weg: Ein Ring zeigt, wo

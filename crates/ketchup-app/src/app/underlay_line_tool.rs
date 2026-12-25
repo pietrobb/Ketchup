@@ -158,6 +158,16 @@ impl KetchupApp {
             })
     }
 
+    /// Whether the drawing of `id` has `object`, not taken out.
+    pub(super) fn has_underlay_object(&self, id: UnderlayId, object: u32) -> bool {
+        (self.document.current().underlay(id))
+            .and_then(|underlay| self.cached_underlay_lines(underlay))
+            .zip(usize::try_from(object).ok())
+            .is_some_and(|(lines, at)| {
+                (lines.objects().objects.get(at)).is_some_and(|object| !object.removed)
+            })
+    }
+
     /// The pieces a trim left of `object`, the objects from number `before` on, cut the next
     /// lines where `object` was picked to cut, and only there (R1223og-UL-4). `object` stays
     /// picked: Undo brings it back.

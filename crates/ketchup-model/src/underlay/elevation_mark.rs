@@ -6,14 +6,16 @@
 //! it takes its datum along and keeps its level.
 //! It is written as an ordinate dimension measuring Y from the datum (DXF type 6).
 
+use std::cell::OnceCell;
+
 use super::dimension::{
-    DimensionDrawing, DimensionMark, DimensionStyle, drop_untrue, estimated_width,
+    DimensionDrawing, DimensionMark, DimensionStyle, drop_untrue, estimated_width, same_length,
 };
 use super::dimension_value::ValueFormat;
 use super::drawn::AddedObject;
 use super::edits::{UnderlayEdits, UnderlayObjectError, drawable_layer, with_edits_on};
 use super::objects::{Affine, ObjectDetail, apply};
-use super::read_dimension::{ReadDimension, plan_redimension};
+use super::read_dimension::{Children, KeptDimension, ReadDimension, plan_redimension};
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
@@ -189,8 +191,9 @@ impl ElevationMark {
             datum_mm,
             ..self.clone()
         };
-        let measured = [self.rise_mm(), moved.rise_mm()];
-        drop_untrue(&mut moved.text_override, measured);
+        let points = [self.point_mm, self.datum_mm, point_mm, datum_mm];
+        let same = same_length([self.rise_mm(), moved.rise_mm()], &points);
+        drop_untrue(&mut moved.text_override, same);
         moved
     }
 
@@ -331,27 +334,34 @@ impl UnderlayLines {
         id: u32,
         scale: f64,
     ) -> Option<ElevationMark> {
-        let object = self.objects.objects.get(super::index(id))?;
-        if object.removed {
-            return None;
-        }
-        let counted =
-            |mark: ElevationMark| mark.counted(self.dimension_numbers().levels.unwrap_or(scale));
-        if let Some(added_by) = object.added_by {
-            return match edits.added.get(super::index(added_by))? {
-                AddedObject::Elevation { mark, .. } => Some(mark.clone()),
-                AddedObject::Redimensioned {
-                    dimension: ReadDimension::Elevation(mark),
-                    ..
-                } => Some(counted(mark.clone())),
-                _ => None,
-            };
-        }
-        match edits.redimensioned_objects.get(&id) {
-            Some(ReadDimension::Elevation(mark)) => Some(mark.clone()),
-            Some(_) => None,
-            None => ElevationMark::from_detail(&object.detail, self.read_dimension_style(id).0),
-        }
-        .map(counted)
+        self.elevation_mark_with(edits, id, scale, &OnceCell::new())
+    }
+
+    pub(super) fn elevation_mark_with(
+        &self,
+        edits: &UnderlayEdits,
+        id: u32,
+        scale: f64,
+        children: &Children,
+    ) -> Option<ElevationMark> {
+        let mark = match self.kept_dimension(edits, id)? {
+            KeptDimension::Drawn(AddedObject::Elevation { mark, .. }) => return Some(mark.clone()),
+            KeptDimension::Redimensioned(ReadDimension::Elevation(mark)) => mark.clone(),
+            KeptDimension::Drawn(_) | KeptDimension::Redimensioned(_) => return None,
+            KeptDimension::AsRead { .. } => {
+                let detail = &self.objects.objects.get(super::index(id))?.detail;
+                if !matches!(
+                    detail,
+                    ObjectDetail::Dimension {
+                        dimension_type: 6,
+                        ..
+                    }
+                ) {
+                    return None;
+                }
+                ElevationMark::from_detail(detail, self.read_dimension_style(id, children).0)?
+            }
+        };
+        Some(mark.counted(self.dimension_numbers().levels.unwrap_or(scale)))
     }
 }

@@ -979,7 +979,7 @@ pub fn plan_underlay_object_transform(
         let raised = (mark(object_id).filter(|_| levels)).and_then(|mark| mark.moved_alone(map));
         if let Some(raised) = raised {
             let raised = ReadDimension::Elevation(raised);
-            redimension(&mut edits, object.added_by, object_id, raised)?;
+            redimension(&mut edits, underlay, lines, object_id, raised)?;
             continue;
         }
         let mapped = current_object(&edits, object, object_id)?.transformed(map);
@@ -1000,8 +1000,8 @@ pub fn plan_underlay_object_transform(
     }
     // A hatch moved itself is where it goes already.
     follow_boundaries(&mut edits, lines, &outlines, &unique, known, Some(map));
-    let moved = Moved::Whole { map, ids: &unique };
-    follow_dimensions(&mut edits, underlay, (lines, &index), &moved)?;
+    let moved = Moved::Whole(map);
+    follow_dimensions(&mut edits, underlay, (lines, &index), &unique, &moved)?;
     Ok(with_edits(underlay, edits))
 }
 
