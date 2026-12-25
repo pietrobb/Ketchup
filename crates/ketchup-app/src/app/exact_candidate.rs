@@ -87,7 +87,9 @@ fn largest_fit(diagnostic: &str) -> Option<(&'static str, f64)> {
         _ => return None,
     };
     let (value, _) = value.split_once(" mm")?;
-    Some((key, value.parse().ok()?))
+    let largest =
+        crate::length_input::parse_number(value, crate::length_input::DecimalSeparator::Point)?;
+    Some((key, largest))
 }
 
 /// What the worker answered about a body it could not build.
