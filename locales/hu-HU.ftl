@@ -2523,6 +2523,7 @@ viewport-context-unique = Egyedi komponens · { $count ->
 viewport-context-up = Egy szinttel feljebb
 viewport-next-target = Következő cél
 viewport-snap-origin = Origó [0, 0, 0]
+hover-edge = { $name } · él
 hover-face = { $name } · { $face } lap
 hover-inference = { $name } · { $face } lap · { $snap } · választás: { $index }/{ $count }
 face-workflow-title = LAPMUNKA

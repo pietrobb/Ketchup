@@ -2472,6 +2472,7 @@ viewport-context-unique = Jedinečný komponent · { $count ->
 viewport-context-up = O úroveň vyššie
 viewport-next-target = Ďalší cieľ
 viewport-snap-origin = Počiatok [0, 0, 0]
+hover-edge = { $name } · hrana
 hover-face = { $name } · plocha { $face }
 hover-inference = { $name } · plocha { $face } · { $snap } · voľba { $index }/{ $count }
 face-workflow-title = PRACOVNÝ POSTUP PLOCHY

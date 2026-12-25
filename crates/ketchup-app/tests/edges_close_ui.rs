@@ -1,5 +1,6 @@
 //! Lines and arcs are edges; edges that close make a face (R1223og-DR-G3, R1223og-DR-G4).
 
+use crate::group_copy_ui::tap_ctrl;
 use crate::group_shapes_ui::{drawn_outlines, grouped, moved, open_groups, placed};
 use crate::harness::{Shell, ctrl};
 use crate::solids_by_hand::{
@@ -429,6 +430,13 @@ fn a_moved_arc_is_seen_at_the_pointer() {
     };
     assert!(painted(&shell, [70.0, 50.0]), "where it would stand");
     assert!(!painted(&shell, [30.0, 30.0]), "where it stood");
+    // Ctrl makes a copy of it.
+    for copying in [true, false] {
+        tap_ctrl(&mut shell);
+        shell.settle();
+        assert!(painted(&shell, [70.0, 50.0]), "{copying}");
+        assert_eq!(painted(&shell, [30.0, 30.0]), copying);
+    }
     click(&mut shell, v(60.0, 40.0, 20.0));
     let edges = shell.app().open_profile_edges();
     let [(_, points)] = &edges[..] else {

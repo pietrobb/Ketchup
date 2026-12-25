@@ -147,6 +147,11 @@ impl OpenEdge {
     }
 }
 
+pub(crate) fn is_open_profile(snapshot: &Snapshot, id: FeatureId) -> bool {
+    (snapshot.feature(id))
+        .is_some_and(|it| matches!(it.kind(), FeatureKind::Profile { closed: false, .. }))
+}
+
 /// The edges of the visible open profiles of `snapshot`.
 pub(crate) fn open_edges(snapshot: &Snapshot) -> Vec<OpenEdge> {
     let mut edges = Vec::new();
@@ -224,7 +229,8 @@ impl KetchupApp {
     }
 
     /// `open_edges` as they are painted in `rect`, those of a part being moved where `moved`
-    /// has it and those of a copy being made once more; the pieces of a curve are one edge.
+    /// has it and those of a copy or pattern being made once more for each; the pieces of a
+    /// curve are one edge.
     pub(crate) fn projected_open_edges(
         &self,
         open_edges: &[OpenEdge],
@@ -234,11 +240,18 @@ impl KetchupApp {
     ) -> Vec<ProjectedEdge> {
         let projector = self.screen_projector(rect);
         let mut projected = Vec::new();
+        let pattern = (!open_edges.is_empty())
+            .then(|| self.previewed_pattern())
+            .flatten();
         for edge in open_edges {
             let path = &edge.selection.instance_path;
             let own = moved.get(path).unwrap_or(&edge.transform);
-            for transform in [Some(own), copies.get(path)].into_iter().flatten() {
-                let points = edge.placed(*transform);
+            let repeated = (pattern.iter())
+                .filter(|(parts, _)| parts.contains(&path.root_occurrence()))
+                .flat_map(|(_, motions)| motions)
+                .map(|motion| motion.compose(edge.transform));
+            for transform in ([own].into_iter().chain(copies.get(path)).copied()).chain(repeated) {
+                let points = edge.placed(transform);
                 let straight = points.len() == 2;
                 let points = points.map(|point| (point, projector.project(point)));
                 for ends in seen_points(points, rect).windows(2) {
@@ -260,9 +273,19 @@ impl KetchupApp {
         projected
     }
 
+    /// The edge drawn on its own that a click takes for the tools that take objects, while no
+    /// part behind another is chosen.
+    pub(crate) fn hovered_open_edge(&self) -> Option<SelectionId> {
+        if self.hover.overlap_index != 0 || !self.tool_takes_objects() {
+            return None;
+        }
+        let (pointer, rect) = self.hover.pointer.zip(self.camera.viewport_rect)?;
+        self.open_edge_at_screen(pointer, rect)
+    }
+
     /// The edge drawn on its own that the pointer is at, in what is open and with no part in
     /// front of it there. It has no surface to be pointed at, whatever the snap points are.
-    pub(crate) fn open_edge_at_screen(&self, pointer: Pos2, rect: Rect) -> Option<SelectionId> {
+    fn open_edge_at_screen(&self, pointer: Pos2, rect: Rect) -> Option<SelectionId> {
         let snapshot = self.document.current();
         self.refresh_interaction_projection_cache(&snapshot);
         let cache = self.hover.projection_cache.borrow();

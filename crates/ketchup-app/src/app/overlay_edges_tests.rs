@@ -68,3 +68,16 @@ fn a_curve_is_painted_in_as_many_pieces_as_can_be_told_apart() {
         assert!(at.distance(app.project(Vec3::new(end, 0.0, 0.0), rect)) < 0.01);
     }
 }
+
+#[test]
+fn a_pattern_in_preview_shows_the_edges_of_every_copy() {
+    let mut app = drawn(vec![arc([0.0, 0.0], 20.0)]);
+    let one = painted(&app).len();
+    let part = app.document.current().occurrences().next().unwrap().id();
+    assert!(app.preview_linear_pattern(part, Axis::X, 50.0, 3));
+    let edges = painted(&app);
+    assert_eq!(edges.len(), 3 * one);
+    let (rect, _) = view();
+    let last = app.project(Vec3::new(100.0 - 20.0, 0.0, 0.0), rect);
+    assert!(edges[edges.len() - 1].points[1].distance(last) < 0.01);
+}

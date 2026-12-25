@@ -1104,12 +1104,7 @@ struct InteractionProjectionCache {
     render_boxes: std::cell::OnceCell<Vec<RenderBox>>,
     frame: app::frame_bounds::FrameCache,
     snap_geometry: scene_snapping::SnapGeometrySlot,
-    selection_measures: RefCell<
-        Option<(
-            BTreeSet<InstancePath>,
-            selection_measures_ui::SelectionMeasures,
-        )>,
-    >,
+    selection_measures: RefCell<Option<selection_measures_ui::MeasuredParts>>,
 }
 
 /// A value typed while the program or an exact solid was still being

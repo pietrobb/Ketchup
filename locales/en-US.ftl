@@ -2541,6 +2541,7 @@ viewport-context-unique = Unique component · { $count ->
 viewport-context-up = Up one level
 viewport-next-target = Next target
 viewport-snap-origin = Origin [0, 0, 0]
+hover-edge = { $name } · edge
 hover-face = { $name } · { $face } face
 hover-inference = { $name } · { $face } face · { $snap } · choice { $index }/{ $count }
 face-workflow-title = FACE WORKFLOW

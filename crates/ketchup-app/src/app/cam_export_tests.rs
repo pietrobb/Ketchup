@@ -338,8 +338,12 @@ fn escape_over_the_model_leaves_the_cam_review_and_its_job() {
         .dispatch_command(AppCommand::ReviewCamExport);
     harness.run_steps(2);
     click(&mut harness, "cam-review-preview");
-    let dialog = harness.state().reviews.cam_export_dialog.as_ref().unwrap();
-    let cancelled = std::sync::Arc::clone(&dialog.running.as_ref().unwrap().cancelled);
+    let dialog = harness.state_mut().reviews.cam_export_dialog.as_mut();
+    let running = dialog.unwrap().running.as_mut().unwrap();
+    let cancelled = std::sync::Arc::clone(&running.cancelled);
+    // It runs on for as long as the test does; one done is dropped like one cancelled.
+    let (_running, never) = std::sync::mpsc::channel();
+    running.receiver = never;
 
     let view = harness.state().camera.viewport_rect.unwrap();
     for (at, open) in [

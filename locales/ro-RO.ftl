@@ -2594,6 +2594,7 @@ viewport-context-unique = Componentă unică · { $count ->
 viewport-context-up = Un nivel mai sus
 viewport-next-target = Ținta următoare
 viewport-snap-origin = Origine [0, 0, 0]
+hover-edge = { $name } · muchie
 hover-face = { $name } · fața { $face }
 hover-inference = { $name } · fața { $face } · { $snap } · alegerea { $index }/{ $count }
 face-workflow-title = FLUX PE FEȚE

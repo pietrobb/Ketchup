@@ -2535,6 +2535,7 @@ viewport-context-unique = Eindeutige Komponente · { $count ->
 viewport-context-up = Eine Ebene höher
 viewport-next-target = Nächstes Ziel
 viewport-snap-origin = Ursprung [0, 0, 0]
+hover-edge = { $name } · Kante
 hover-face = { $name } · Fläche { $face }
 hover-inference = { $name } · Fläche { $face } · { $snap } · Wahl { $index }/{ $count }
 face-workflow-title = FLÄCHEN-ARBEITSABLAUF

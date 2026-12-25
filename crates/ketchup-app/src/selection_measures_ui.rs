@@ -5,6 +5,9 @@ use super::*;
 use ketchup_application::mass_properties::{WithoutSolid, without_solid};
 use ketchup_model::document::ScaledPlacement;
 
+/// The parts last measured, and what they measured.
+pub(crate) type MeasuredParts = (BTreeSet<InstancePath>, SelectionMeasures);
+
 /// What the dock reports about the selected parts.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SelectionMeasures {

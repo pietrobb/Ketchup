@@ -70,7 +70,7 @@ OVERSIZED = {}
 # Modules AGENTS.md §6 forbids to grow, with their size: new code goes into new
 # modules, and an entry is lowered whenever its module shrinks (review UI-7).
 FROZEN_MODULES = {
-    "crates/ketchup-app/src/lib.rs": 1770,
+    "crates/ketchup-app/src/lib.rs": 1767,
     "crates/ketchup-model/src/document.rs": 314,
     # They kept growing past 3 000 lines (review 2026-11-07 P3).
     "crates/ketchup-manufacturing/src/fabrication.rs": 4131,
@@ -80,7 +80,7 @@ FROZEN_MODULES = {
     "crates/ketchup-app/src/app/drawing.rs": 2648,
     "crates/ketchup-app/src/app/structure.rs": 1237,
     "crates/ketchup-app/src/app/transform.rs": 2664,
-    "crates/ketchup-app/src/app/viewport.rs": 3911,
+    "crates/ketchup-app/src/app/viewport.rs": 3910,
     "crates/ketchup-app/src/assembly_ui.rs": 3166,
     "crates/ketchup-app/src/feature_history_ui.rs": 3257,
     "crates/ketchup-app/src/live_bridge.rs": 3113,
@@ -521,7 +521,7 @@ CASTS_AND_ALLOWS = {
     "ketchup-geometry allows": 1,
     "ketchup-geometry casts": 5,
     "ketchup-headless casts": 4,
-    "ketchup-interaction casts": 20,
+    "ketchup-interaction casts": 19,
     # Objective-C callback for Finder open-file events (application:openURLs:).
     "ketchup-macos-open allows": 1,
     "ketchup-manufacturing allows": 9,

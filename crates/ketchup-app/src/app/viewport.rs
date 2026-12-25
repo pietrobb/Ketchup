@@ -1,6 +1,7 @@
 //! The 3D viewport: drawing, picking at screen positions, projection, inference and measurement.
 
 use super::copy_selection::moved_box;
+use super::overlay_edges::{is_open_profile, open_edges};
 use super::screen_projector::mesh_index;
 use super::viewport_paint::facing;
 pub(crate) use super::viewport_paint::paint_dashed_segment;
@@ -133,7 +134,6 @@ impl KetchupApp {
             let is_open = |occurrence: &ketchup_interaction::projection::ProjectedOccurrence| {
                 (occurrence.body.profile_feature_id).is_some_and(|id| is_open_profile(snapshot, id))
             };
-            let open_edges = overlay_edges::open_edges(snapshot);
             let boxes = canonical
                 .scene_where(|occurrence| {
                     reach.contains(&occurrence.instance_path)
@@ -167,7 +167,7 @@ impl KetchupApp {
                     mesh,
                     boxes,
                     proxies,
-                    open_edges,
+                    open_edges: open_edges(snapshot),
                     render_boxes: std::cell::OnceCell::new(),
                     frame: app::frame_bounds::FrameCache::default(),
                     selection_measures: Default::default(),
@@ -2816,6 +2816,7 @@ impl KetchupApp {
         self.paint_annotations(painter, response.rect);
         self.paint_face_feedback(painter, faces.iter().chain(&feedback_faces));
         self.paint_hovered_object(painter, response.rect);
+        self.paint_hovered_edge(painter, &edges);
         self.paint_projected_selection(painter, &edges);
         self.paint_selected_topological_edges(painter, response.rect);
         self.paint_picked_space(painter, response.rect);
@@ -3474,19 +3475,10 @@ impl KetchupApp {
     }
 
     pub(crate) fn refresh_hover_choice(&mut self) {
-        self.hover.target = self
-            .hover
-            .pick
-            .as_ref()
-            .and_then(|pick| pick.overlap_choice(self.hover.overlap_index))
-            .map(|hit| hit.reference.clone());
-        if self.hover.overlap_index == 0
-            && self.tool_takes_objects()
-            && let Some((pointer, rect)) = self.hover.pointer.zip(self.camera.viewport_rect)
-            && let Some(edge) = self.open_edge_at_screen(pointer, rect)
-        {
-            self.hover.target = Some(edge);
-        }
+        let choice = (self.hover.pick.as_ref())
+            .and_then(|pick| pick.overlap_choice(self.hover.overlap_index));
+        self.hover.target =
+            (self.hovered_open_edge()).or_else(|| choice.map(|hit| hit.reference.clone()));
         self.hover.object = self.hovered_object();
         if self.active_tool == ActiveTool::Select
             && self.face_workflow.snaps_enabled()
@@ -3859,11 +3851,6 @@ fn projected_bounds(points: &[Vec3], project: impl Fn(Vec3) -> Pos2) -> Rect {
         .map(|point| Rect::from_min_max(project(*point), project(*point)))
         .reduce(|left, right| left.union(right))
         .unwrap_or(Rect::ZERO)
-}
-
-fn is_open_profile(snapshot: &Snapshot, id: FeatureId) -> bool {
-    (snapshot.feature(id))
-        .is_some_and(|it| matches!(it.kind(), FeatureKind::Profile { closed: false, .. }))
 }
 
 pub(crate) fn arc_polyline(arc: ArcGeometry, segments: usize) -> Vec<Vec3> {
