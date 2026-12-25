@@ -951,8 +951,8 @@ fn the_machining_section_says_whether_the_tools_were_checked() {
     let shop = "workshop(drills = [(8, 60)])\n";
     for (tools, recess, state) in [
         ("", "", "not_verified"),
-        (shop, "", "checked"),
-        (shop, recess, "not_verified"),
+        (shop, "", "failed"),
+        (shop, recess, "failed"),
     ] {
         let (mut app, mut bridge) = setup();
         bridge
@@ -977,7 +977,7 @@ fn the_machining_section_says_whether_the_tools_were_checked() {
             .unwrap();
         assert_eq!(page["total"], 1);
         assert_eq!(page["tools"]["state"], state, "{page}");
-        let open = state == "not_verified";
+        let open = tools.is_empty() || !recess.is_empty();
         assert_eq!(page["tools"]["parts"][0] == "plate", open, "{page}");
         // The shop gives no min_wall, so the walls beside the bore are open.
         let walls = &page["tools"]["walls"];

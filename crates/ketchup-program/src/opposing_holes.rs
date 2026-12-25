@@ -5,6 +5,9 @@ use ketchup_geometry::linalg::{dot, length};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
 use ketchup_model::tolerance::ROUNDING;
 
+/// Less than the kept wall is left between two of them.
+pub(crate) const WALL_TOO_THIN: &str = "opposing_holes_wall_too_thin";
+
 /// Holes of `part` that leave less than `least` mm between them.
 pub(crate) fn issues(part: &Part, least: f64, issues: &mut Vec<Issue>) {
     let holes: Vec<_> = part.finished_holes().collect();
@@ -61,7 +64,7 @@ pub(crate) fn issues(part: &Part, least: f64, issues: &mut Vec<Issue>) {
             issues.push(Issue {
                 source_lines: Vec::new(),
                 severity: if meeting { Severity::Error } else { Severity::Warning },
-                kind: if meeting { "opposing_holes_intersect" } else { "opposing_holes_wall_too_thin" },
+                kind: if meeting { "opposing_holes_intersect" } else { WALL_TOO_THIN },
                 parts: vec![part.name.clone()],
                 message: format!(
                     "opposing holes {} and {} in {} leave {} mm between their cylindrical bores{}; keep at least {} mm",

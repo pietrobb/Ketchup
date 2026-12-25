@@ -686,135 +686,140 @@ fn collision(
 
 fn holes(model: &ProgramModel, issues: &mut Vec<Issue>) {
     for part in &model.parts {
-        let least = crate::workshop::wall_kept(model, part);
-        crate::opposing_holes::issues(part, least, issues);
-        // Only the faces' spans are read; trimming every hole out of every
-        // face first made a part with n holes cost O(n²) polygon booleans.
-        let faces = part.holes().next().map(|_| part.face_spans());
-        for (hole, (local_entry, local_inward)) in part.finished_holes() {
-            let radius = hole.diameter_mm / 2.0;
-            let entry = part.to_world(local_entry);
-            let inward = frame::apply(&part.rotation, local_inward);
-            let span = part.reach(inward) - dot(entry, inward);
-            // The hole's circle, in face coordinates, must lie on the face.
-            let fit = faces
-                .as_ref()
-                .and_then(|faces| faces.iter().find(|face| face.name == hole.face))
-                .map(|face| {
-                    let at = face.coordinates(local_entry);
-                    let reach = match face.kind {
-                        FaceKind::Planar => [radius, radius],
-                        FaceKind::Cylindrical { radius_mm } => {
-                            [(radius / radius_mm).to_degrees(), radius]
-                        }
-                    };
-                    let inside = (0..2).all(|i| {
-                        at[i] - reach[i] >= face.min[i] - CONTACT_FIT_MM
-                            && at[i] + reach[i] <= face.max[i] + CONTACT_FIT_MM
-                    });
-                    (inside, at, face)
+        part_holes(part, crate::workshop::wall_kept(model, part), issues);
+    }
+}
+
+/// The hole checks of `part`, keeping `least` mm behind a blind hole and
+/// between holes from opposite sides.
+pub(crate) fn part_holes(part: &Part, least: f64, issues: &mut Vec<Issue>) {
+    crate::opposing_holes::issues(part, least, issues);
+    // Only the faces' spans are read; trimming every hole out of every
+    // face first made a part with n holes cost O(n²) polygon booleans.
+    let faces = part.holes().next().map(|_| part.face_spans());
+    for (hole, (local_entry, local_inward)) in part.finished_holes() {
+        let radius = hole.diameter_mm / 2.0;
+        let entry = part.to_world(local_entry);
+        let inward = frame::apply(&part.rotation, local_inward);
+        let span = part.reach(inward) - dot(entry, inward);
+        // The hole's circle, in face coordinates, must lie on the face.
+        let fit = faces
+            .as_ref()
+            .and_then(|faces| faces.iter().find(|face| face.name == hole.face))
+            .map(|face| {
+                let at = face.coordinates(local_entry);
+                let reach = match face.kind {
+                    FaceKind::Planar => [radius, radius],
+                    FaceKind::Cylindrical { radius_mm } => {
+                        [(radius / radius_mm).to_degrees(), radius]
+                    }
+                };
+                let inside = (0..2).all(|i| {
+                    at[i] - reach[i] >= face.min[i] - CONTACT_FIT_MM
+                        && at[i] + reach[i] <= face.max[i] + CONTACT_FIT_MM
                 });
-            let off_face = matches!(fit, Some((false, ..)));
-            // A blind hole ends in the material on its axis and rim, which a
-            // cut or pocket behind it can cut short (reviews PG-4, PG-11).
-            // Only up to a wall past the hole's end matters to the checks
-            // below. A rim already off the face is reported as such, not
-            // again as missing material.
-            let thickness = if hole.through {
-                span
+                (inside, at, face)
+            });
+        let off_face = matches!(fit, Some((false, ..)));
+        // A blind hole ends in the material on its axis and rim, which a
+        // cut or pocket behind it can cut short (reviews PG-4, PG-11).
+        // Only up to a wall past the hole's end matters to the checks
+        // below. A rim already off the face is reported as such, not
+        // again as missing material.
+        let thickness = if hole.through {
+            span
+        } else {
+            let limit = span.min(hole.depth_mm + least + 1.0);
+            let rim = if off_face { 0.0 } else { radius };
+            let material = part
+                .material_along(local_entry, local_inward, rim, hole.depth_mm, limit)
+                .unwrap_or(span);
+            // A hole that drills material and then runs into a pocket or
+            // cut-out of the same part ends there, inside the part: only
+            // leaving its outer surface breaks through (owner 2026-11-23,
+            // a fitting's pin hole into the pocket of its support unit).
+            if material > CONTACT_FIT_MM && hole.depth_mm >= material - CONTACT_FIT_MM {
+                part.stock_along(local_entry, local_inward, rim, limit)
+                    .unwrap_or(material)
             } else {
-                let limit = span.min(hole.depth_mm + least + 1.0);
-                let rim = if off_face { 0.0 } else { radius };
-                let material = part
-                    .material_along(local_entry, local_inward, rim, hole.depth_mm, limit)
-                    .unwrap_or(span);
-                // A hole that drills material and then runs into a pocket or
-                // cut-out of the same part ends there, inside the part: only
-                // leaving its outer surface breaks through (owner 2026-11-23,
-                // a fitting's pin hole into the pocket of its support unit).
-                if material > CONTACT_FIT_MM && hole.depth_mm >= material - CONTACT_FIT_MM {
-                    part.stock_along(local_entry, local_inward, rim, limit)
-                        .unwrap_or(material)
-                } else {
-                    material
-                }
-            };
-            if let Some((false, at, face)) = fit {
-                issues.push(Issue {
-                    source_lines: Vec::new(),
-                    severity: Severity::Error,
-                    kind: "hole_outside_face",
-                    parts: vec![part.name.clone()],
-                    message: format!(
-                        "hole {} (d{}) at ({}, {}) on face {} of {} does not fit on the face, which spans {} x {}",
-                        hole.id,
-                        hole.diameter_mm,
-                        round(at[0]),
-                        round(at[1]),
-                        hole.face,
-                        part.name,
-                        round(face.max[0] - face.min[0]),
-                        round(face.max[1] - face.min[1]),
-                    ),
-                    where_mm: Some((entry.map(round), entry.map(round))),
-                    hint: "Move the hole inside the face or enlarge the part.".to_owned(),
-                });
+                material
             }
-            if hole.through && hole.depth_mm < thickness - CONTACT_FIT_MM {
-                issues.push(Issue {
-                    source_lines: Vec::new(),
-                    severity: Severity::Error,
-                    kind: "through_hole_too_shallow",
-                    parts: vec![part.name.clone()],
-                    message: format!(
-                        "through hole {} is {} mm deep but {} spans {} mm along the drilling direction",
-                        hole.id,
-                        round(hole.depth_mm),
-                        part.name,
-                        round(thickness),
-                    ),
-                    where_mm: Some((entry.map(round), entry.map(round))),
-                    hint: "Increase depth to cross the part, or use through=False for a blind hole."
+        };
+        if let Some((false, at, face)) = fit {
+            issues.push(Issue {
+                source_lines: Vec::new(),
+                severity: Severity::Error,
+                kind: "hole_outside_face",
+                parts: vec![part.name.clone()],
+                message: format!(
+                    "hole {} (d{}) at ({}, {}) on face {} of {} does not fit on the face, which spans {} x {}",
+                    hole.id,
+                    hole.diameter_mm,
+                    round(at[0]),
+                    round(at[1]),
+                    hole.face,
+                    part.name,
+                    round(face.max[0] - face.min[0]),
+                    round(face.max[1] - face.min[1]),
+                ),
+                where_mm: Some((entry.map(round), entry.map(round))),
+                hint: "Move the hole inside the face or enlarge the part.".to_owned(),
+            });
+        }
+        if hole.through && hole.depth_mm < thickness - CONTACT_FIT_MM {
+            issues.push(Issue {
+                source_lines: Vec::new(),
+                severity: Severity::Error,
+                kind: "through_hole_too_shallow",
+                parts: vec![part.name.clone()],
+                message: format!(
+                    "through hole {} is {} mm deep but {} spans {} mm along the drilling direction",
+                    hole.id,
+                    round(hole.depth_mm),
+                    part.name,
+                    round(thickness),
+                ),
+                where_mm: Some((entry.map(round), entry.map(round))),
+                hint: "Increase depth to cross the part, or use through=False for a blind hole."
+                    .to_owned(),
+            });
+        } else if !hole.through && hole.depth_mm >= thickness - CONTACT_FIT_MM {
+            issues.push(Issue {
+                source_lines: Vec::new(),
+                severity: Severity::Error,
+                kind: "hole_breaks_through",
+                parts: vec![part.name.clone()],
+                message: format!(
+                    "hole {} is {} mm deep but {} is only {} mm thick there",
+                    hole.id,
+                    round(hole.depth_mm),
+                    part.name,
+                    round(thickness),
+                ),
+                where_mm: Some((entry.map(round), entry.map(round))),
+                hint:
+                    "Reduce depth or increase thickness; use through=True only for an intentional through hole."
                         .to_owned(),
-                });
-            } else if !hole.through && hole.depth_mm >= thickness - CONTACT_FIT_MM {
-                issues.push(Issue {
-                    source_lines: Vec::new(),
-                    severity: Severity::Error,
-                    kind: "hole_breaks_through",
-                    parts: vec![part.name.clone()],
-                    message: format!(
-                        "hole {} is {} mm deep but {} is only {} mm thick there",
-                        hole.id,
-                        round(hole.depth_mm),
-                        part.name,
-                        round(thickness),
-                    ),
-                    where_mm: Some((entry.map(round), entry.map(round))),
-                    hint:
-                        "Reduce depth or increase thickness; use through=True only for an intentional through hole."
-                            .to_owned(),
-                });
-            } else if !hole.through && thickness - hole.depth_mm < least - CONTACT_FIT_MM {
-                issues.push(Issue {
-                    source_lines: Vec::new(),
-                    severity: Severity::Warning,
-                    kind: "hole_wall_too_thin",
-                    parts: vec![part.name.clone()],
-                    message: format!(
-                        "hole {} is {} mm deep in {} mm of {}, leaving {} mm; keep at least {} mm",
-                        hole.id,
-                        round(hole.depth_mm),
-                        round(thickness),
-                        part.name,
-                        round(thickness - hole.depth_mm),
-                        round(least),
-                    ),
-                    where_mm: Some((entry.map(round), entry.map(round))),
-                    hint: "Drill shallower (dowels() splits a dowel so a board's face keeps a third of its thickness) or use a thicker part."
-                        .to_owned(),
-                });
-            }
+            });
+        } else if !hole.through && thickness - hole.depth_mm < least - CONTACT_FIT_MM {
+            issues.push(Issue {
+                source_lines: Vec::new(),
+                severity: Severity::Warning,
+                kind: HOLE_WALL_TOO_THIN,
+                parts: vec![part.name.clone()],
+                message: format!(
+                    "hole {} is {} mm deep in {} mm of {}, leaving {} mm; keep at least {} mm",
+                    hole.id,
+                    round(hole.depth_mm),
+                    round(thickness),
+                    part.name,
+                    round(thickness - hole.depth_mm),
+                    round(least),
+                ),
+                where_mm: Some((entry.map(round), entry.map(round))),
+                hint: "Drill shallower (dowels() splits a dowel so a board's face keeps a third of its thickness) or use a thicker part."
+                    .to_owned(),
+            });
         }
     }
 }
@@ -823,6 +828,8 @@ fn holes(model: &ProgramModel, issues: &mut Vec<Issue>) {
 /// side shows or breaks out (a 13 mm hinge cup in a 16 mm door leaves 3 mm),
 /// unless the part's workshop keeps more.
 pub(crate) const THIN_WALL_MM: f64 = 3.0;
+/// Less than that is left behind a blind hole.
+pub(crate) const HOLE_WALL_TOO_THIN: &str = "hole_wall_too_thin";
 
 fn joints<'a>(
     model: &'a ProgramModel,

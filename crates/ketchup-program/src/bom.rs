@@ -98,6 +98,10 @@ pub struct Bom {
     /// machining were not measured to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub finishes_unverified: Vec<String>,
+    /// What the machining does not keep to of `workshop()`: by issue kind the
+    /// parts, one entry per issue.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub limits_missed: BTreeMap<String, Vec<String>>,
     pub total_parts: usize,
     /// The cut list's parts on the stock declared for their material (`stock()`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -313,6 +317,7 @@ pub fn bom(model: &ProgramModel) -> Bom {
         tools_unverified: crate::workshop::unverified_parts(model),
         walls_unverified: crate::workshop::walls_unverified(model),
         finishes_unverified: crate::workshop::finishes_unverified(model),
+        limits_missed: crate::workshop::limits_missed(model),
         total_parts: model
             .parts
             .iter()

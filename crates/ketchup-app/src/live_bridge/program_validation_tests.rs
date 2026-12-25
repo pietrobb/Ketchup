@@ -247,7 +247,8 @@ fn program_validation_reports_preexisting_box_collisions() {
 }
 
 /// With exact solids and all else verified, a recess the declared tools were
-/// not checked against still keeps the validation from passing.
+/// not checked against still keeps the validation from passing, and one that
+/// does not keep to what `workshop()` declares fails it (run 1726).
 #[test]
 fn validation_names_the_part_the_declared_tools_were_not_checked_against() {
     let _turn = integration_support::file_turn();
@@ -260,6 +261,11 @@ fn validation_names_the_part_the_declared_tools_were_not_checked_against() {
             "hole(p,'z+',at=(50,50),diameter=5,depth=10)",
             "passed",
             "checked",
+        ),
+        (
+            "hole(p,'z+',at=(50,4.5),diameter=5,depth=10)",
+            "failed",
+            "failed",
         ),
         (
             "subtract(p,box('t',(60,40,10),at=(50,30,9),tool=True))",

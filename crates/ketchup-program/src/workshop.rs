@@ -18,11 +18,11 @@ use crate::model::{
     Hole, Part, ProgramCut, ProgramModel, ProgramOperation, ProgramPartBody, ProgramProfileSegment,
     smallest_enclosing_rectangle,
 };
-use crate::validate::{Issue, Severity, THIN_WALL_MM};
+use crate::validate::{HOLE_WALL_TOO_THIN, Issue, Severity, THIN_WALL_MM};
 use ketchup_geometry::linalg::{add, cross, dot, length, scale, sub};
 use ketchup_model::tolerance::{CONTACT_FIT_MM, ROUNDING};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod finishes;
 mod walls;
@@ -120,10 +120,14 @@ fn shop_of<'a>(model: &'a ProgramModel, part: &Part) -> Option<&'a Workshop> {
 /// from opposite sides: what its workshop declares, never less than
 /// `THIN_WALL_MM`. The hole checks of `validate` report those walls.
 pub(crate) fn wall_kept(model: &ProgramModel, part: &Part) -> f64 {
-    let declared = (part.made() && model.in_production(part))
+    wall_declared(model, part).map_or(THIN_WALL_MM, |least| least.max(THIN_WALL_MM))
+}
+
+/// The `min_wall` of the workshop that makes `part`.
+fn wall_declared(model: &ProgramModel, part: &Part) -> Option<f64> {
+    (part.made() && model.in_production(part))
         .then(|| shop_of(model, part)?.min_wall_mm)
-        .flatten();
-    declared.map_or(THIN_WALL_MM, |least| least.max(THIN_WALL_MM))
+        .flatten()
 }
 
 fn machined(part: &Part) -> bool {
@@ -243,6 +247,30 @@ pub(crate) fn issues(model: &ProgramModel, issues: &mut Vec<Issue>) {
         }
         report(part, found, issues);
     }
+}
+
+/// What the machining does not keep to of the declared workshops: by issue
+/// kind the parts, one entry per issue. The walls at holes count only against a
+/// declared `min_wall`, not against the `THIN_WALL_MM` kept without one.
+#[must_use]
+pub fn limits_missed(model: &ProgramModel) -> BTreeMap<String, Vec<String>> {
+    let mut found = Vec::new();
+    issues(model, &mut found);
+    for part in &model.parts {
+        if let Some(least) = wall_declared(model, part) {
+            let mut holes = Vec::new();
+            crate::validate::part_holes(part, least, &mut holes);
+            found.extend(holes.into_iter().filter(|issue| {
+                [HOLE_WALL_TOO_THIN, crate::opposing_holes::WALL_TOO_THIN].contains(&issue.kind)
+            }));
+        }
+    }
+    let mut missed = BTreeMap::<String, Vec<String>>::new();
+    for issue in found {
+        let parts = missed.entry(issue.kind.to_owned()).or_default();
+        parts.extend(issue.parts);
+    }
+    missed
 }
 
 /// One issue for the like findings of a part, at the worst of them.

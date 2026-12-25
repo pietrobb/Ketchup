@@ -3802,6 +3802,8 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #       slant below 30 degrees: walls.finishes.
 #     hole_wall_too_thin, opposing_holes_wall_too_thin: less than min_wall, and never less than
 #       3 mm, is left behind a blind hole or between holes from opposite sides.
+#   They block no edit, but the validation is then failed, with the issues counted by kind in
+#     workshop_tools.limits_missed (of the last two only those under the min_wall given).
 #   Not checked: the part's own outline, the radius of free curves and the wall between holes
 #     drilled at an angle to each other. A part changed by
 #     subtract(), intersect(), union(), shell() or push_pull() stays not_verified: make its

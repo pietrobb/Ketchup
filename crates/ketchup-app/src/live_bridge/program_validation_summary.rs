@@ -1,6 +1,7 @@
 //! Separate accepted edits, declared intent and exact evidence; absence is not a pass.
 use ketchup_program::{ProgramModel, Report};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Member check counts and bearing joints by status; null for a program without them.
 pub(super) fn statics_summary(report: &Report) -> Value {
@@ -25,9 +26,24 @@ pub(super) fn statics_summary(report: &Report) -> Value {
 /// Whether the tools of `workshop()` were checked against every made part, and
 /// under `walls` the parts whose walls no `min_wall` was given for and the edge
 /// finishes the walls were not measured to. A check that did not run, or has
-/// not yet, is never `checked`.
+/// not yet, is never `checked`. Machining known not to keep to the workshop is
+/// `failed`, whatever else is open.
 pub(super) fn workshop_tools(report: &Report) -> Value {
     let mut tools = tools_state(report);
+    let missed = &report.bom.limits_missed;
+    if !missed.is_empty() {
+        let parts = missed.values().flatten().collect::<BTreeSet<_>>();
+        let counts = (missed.iter())
+            .map(|(kind, parts)| (kind, parts.len()))
+            .collect::<BTreeMap<_, _>>();
+        tools["state"] = json!("failed");
+        tools["limits_missed"] = json!({
+            "issues": counts,
+            "part_count": parts.len(),
+            "parts": parts.iter().take(8).collect::<Vec<_>>(),
+            "details": "program action=report section=issues: the place, the measured value and the limit of each",
+        });
+    }
     let open = &report.bom.walls_unverified;
     let finishes = &report.bom.finishes_unverified;
     if open.is_empty() && finishes.is_empty() {
@@ -162,8 +178,9 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "unassigned_loads": unassigned
         })
     };
-    // A requested load check is part of the verdict: an overloaded member fails it.
-    let state = if report.errors > 0 || load_state == Some("failed") {
+    // A requested load or tool check is part of the verdict: an overloaded
+    // member or a missed workshop limit fails it.
+    let state = if report.errors > 0 || load_state == Some("failed") || tools["state"] == "failed" {
         "failed"
     } else if !exact_complete
         || partial
@@ -211,7 +228,6 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
 
     #[test]
     fn accepted_program_is_not_exact_validation_and_incomplete_distance_is_not_pass() {
@@ -361,6 +377,7 @@ mod tests {
         assert_eq!(thin.len(), 1, "{thin:?}");
         assert!(thin[0].contains("0.5 mm") && thin[0].contains("at least 4 mm"));
         assert_eq!(given["workshop_tools"]["walls"], Value::Null);
+        assert_eq!(given["state"], "failed", "{given:#}");
         // A part without machining has no wall to ask about.
         let (plain, _) = summarized(&shop(""), "");
         assert_eq!(plain["state"], "passed", "{plain:#}");
@@ -391,6 +408,7 @@ mod tests {
         assert_eq!(thin.len(), 1, "{thin:?}");
         assert!(thin[0].contains("seat and bevel") && thin[0].contains("0.707 mm"));
         assert_eq!(measured["workshop_tools"]["walls"], Value::Null);
+        assert_eq!(measured["state"], "failed", "{measured:#}");
         assert_eq!(
             summarized(&format!("{plate}{seat}")).1,
             Vec::<String>::new()
@@ -408,7 +426,8 @@ mod tests {
                 "hole(p, 'end', at = (192.5, 50), diameter = 5, depth = 9, id = 'h')",
                 &format!("pocket(p, 'end', rect = ({start}, 45, 195, 55), depth = 9, id = 'h')"),
             );
-            let (_, thin) = summarized(&groove);
+            let (failed, thin) = summarized(&groove);
+            assert_eq!(failed["state"], "failed", "{failed:#}");
             assert_eq!(thin.len(), 1, "{thin:?}");
             assert!(thin[0].contains("h and ease in plate: 2 mm"), "{thin:?}");
         }
@@ -421,6 +440,72 @@ mod tests {
         assert_eq!(walls["state"], "not_verified", "{open:#}");
         assert_eq!(walls["finishes"], json!(["ease in plate"]));
         assert_eq!(walls["parts"], Value::Null);
+    }
+
+    /// Review run 1726: 2 mm left where the workshop keeps 4 gave a warning,
+    /// `checked` tools and a passed summary.
+    #[test]
+    fn a_missed_workshop_limit_fails_the_summary() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let evaluate = |least: f64, machining: &str| {
+            let source = format!(
+                "workshop(drills = [(5, 12), (6, 40)], cutters = [(8, 6)], corner_radius = 1, min_wall = {least})\np = box('plate', (200, 100, 18), grounded = True)\n{machining}"
+            );
+            ketchup_program::run("missed.star", &source, &BTreeMap::new()).unwrap()
+        };
+        let bore = |at: &str, d: u32, depth: f64| {
+            format!("hole(p, 'z+', at = ({at}), diameter = {d}, depth = {depth})\n")
+        };
+        let pocket = |width: u32, depth: u32| {
+            format!(
+                "pocket(p, 'z+', rect = (50, 30, 90, {}), depth = {depth})\n",
+                30 + width
+            )
+        };
+        let facing = "hole(p, 'z+', at = (50, 50), diameter = 5, depth = 7.5)\nhole(p, 'z-', at = (50, 50), diameter = 5, depth = 7.5)\n";
+        for (least, machining, kind) in [
+            (4.0, bore("50, 4.5", 5, 10.0), "wall_too_thin"),
+            (4.0, bore("50, 50", 7, 10.0), "drill_missing"),
+            (4.0, bore("50, 50", 5, 13.0), "tool_too_short"),
+            (4.0, pocket(6, 5), "cutter_too_wide"),
+            (4.0, pocket(40, 5), "inner_corner_too_tight"),
+            (7.0, bore("50, 50", 5, 12.0), "hole_wall_too_thin"),
+            (4.0, facing.to_owned(), "opposing_holes_wall_too_thin"),
+        ] {
+            let (evaluated, report) = evaluate(least, &machining);
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let failed = summary(&report, &evaluated.model, Some(&exact));
+            assert_eq!(failed["state"], "failed", "{kind}: {failed:#}");
+            let tools = &failed["workshop_tools"];
+            assert_eq!(tools["state"], "failed", "{kind}: {failed:#}");
+            assert_eq!(tools["limits_missed"]["issues"], json!({kind: 1}));
+            assert_eq!(tools["limits_missed"]["parts"], json!(["plate"]));
+            // A list cut short does not hide it.
+            let short = summary(&report.first(0, 0), &evaluated.model, Some(&exact));
+            assert_eq!(short["state"], "failed", "{kind}: {short:#}");
+        }
+        // 2.5 mm behind the hole is under the 3 mm kept without a workshop,
+        // but not under what this one declares; 1.5 mm is.
+        for (depth, state) in [(15.5, "passed"), (16.5, "failed")] {
+            let (evaluated, report) = evaluate(2.0, &bore("50, 50", 6, depth));
+            assert!(
+                (report.issues.iter()).any(|issue| issue.kind == "hole_wall_too_thin"),
+                "{:?}",
+                report.issues
+            );
+            let summary = summary(&report, &evaluated.model, Some(&exact));
+            assert_eq!(summary["state"], state, "{summary:#}");
+        }
+        // What is known to be wrong stands beside what is not known.
+        let seat = "subtract(p, box('t', (60, 40, 10), at = (120, 30, 9), tool = True))\n";
+        let (evaluated, report) = evaluate(4.0, &format!("{}{seat}", bore("50, 50", 7, 10.0)));
+        let mixed = summary(&report, &evaluated.model, Some(&exact));
+        assert_eq!(mixed["state"], "failed", "{mixed:#}");
+        assert_eq!(mixed["workshop_tools"]["parts"], json!(["plate"]));
+        assert_eq!(
+            mixed["workshop_tools"]["limits_missed"]["issues"],
+            json!({"drill_missing": 1})
+        );
     }
 
     #[test]

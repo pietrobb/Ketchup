@@ -736,7 +736,11 @@ with holes, pockets or cuts whose workshop gives no `min_wall`, and as
 `finishes` the chamfers and fillets the walls were not measured to (an upright
 edge beside a curved side, an edge that ends at an earlier finish and runs on
 round it, or one that machining runs out over at a slant below 30 degrees);
-each leaves the summary `incomplete`. Without `workshop()` it lists `workshop_tools` in `not_assessed`.
+each leaves the summary `incomplete`. Machining that does not keep to what
+`workshop()` declares (`drill_missing` to `wall_too_thin` above, and a wall at
+a hole under `min_wall`) makes `workshop_tools` and the summary `failed`; its
+`limits_missed` counts the issues by kind and names the parts. The issues stay
+warnings and block no edit. Without `workshop()` it lists `workshop_tools` in `not_assessed`.
 Standalone `ketchup-program` has no OCCT and reports that limit.
 
 Checks report; they never stop the program from being evaluated or built.
