@@ -1048,6 +1048,40 @@ fn a_thin_wall_aside_of_a_holes_end_is_told() {
     assert_eq!(check(40.0, &accept(1.0)), []);
 }
 
+/// One recess both straight behind a hole's end and nearer to it aside: the
+/// wall straight behind stood for the thinner one (review run 1732).
+#[test]
+fn a_recess_behind_a_hole_and_nearer_aside_is_told_twice() {
+    let check = |face: f64, accept: &str| {
+        let source = format!(
+            "workshop(drills=[(5,40)],cutters=[(8,20)],corner_radius=4,min_wall=4)\n\
+             p=box('plate',(200,100,18),grounded=True)\n\
+             hole(p,'x-',at=(50,9),diameter=5,depth=30,id='bore')\n\
+             cut(p,profile=[({face},30),(60,30),(60,60),(31,60),(31,53.5),({face},53.5)],through=True,name='win')\n{accept}"
+        );
+        let report = run("workshop.star", &source, &BTreeMap::new()).unwrap().1;
+        (report.issues.into_iter())
+            .filter(|issue| issue.severity == Severity::Warning && issue.kind != "floating_part")
+            .collect::<Vec<_>>()
+    };
+    let straight = "accept_limit(p,'bore',kind='hole_wall_too_thin',value=3,reason='x')\n";
+    // The leg's corner is 1 mm past the hole's end and 1 mm aside of its rim.
+    for (face, accept, count) in [(40.0, "", 1), (33.0, "", 2), (33.0, straight, 1)] {
+        let found = check(face, accept);
+        assert_eq!(found.len(), count, "{face} {accept}: {found:?}");
+        let aside = (found.iter()).find(|issue| issue.kind == "wall_too_thin");
+        says(
+            aside.unwrap(),
+            "wall_too_thin",
+            &["bore", "win", "1.414 mm"],
+        );
+    }
+    let both = format!(
+        "{straight}accept_limit(p,['bore','win'],kind='wall_too_thin',value=1.414,reason='x')\n"
+    );
+    assert_eq!(check(33.0, &both), []);
+}
+
 /// An instance is its component's part once more, and cannot be edited apart.
 #[test]
 fn an_accepted_limit_holds_in_every_instance_and_no_copy() {
@@ -1101,4 +1135,47 @@ fn an_accepted_limit_names_what_it_accepts() {
         let message = refused(accept);
         assert!(message.contains(word), "{accept}: {message}");
     }
+}
+
+/// So were the walls past a hole's end to the part's own outline, to a hole
+/// that starts from a step there, and square to a slanted face.
+#[test]
+fn a_wall_past_a_holes_end_is_told_whatever_it_stands_to() {
+    let check = |profile: &str, more: &str| {
+        let source = format!(
+            "workshop(drills=[(5,60)],cutters=[(8,20)],corner_radius=4,min_wall=4)\n\
+             p=extrude('plate',profile={profile},distance=18,grounded=True)\n\
+             hole(p,'segment6',at=(50,9),diameter=5,depth=30,id='bore')\n{more}"
+        );
+        let report = run("workshop.star", &source, &BTreeMap::new()).unwrap().1;
+        assert_eq!(report.errors, 0, "{:?}", report.issues);
+        (report.issues.into_iter())
+            .filter(|issue| issue.severity == Severity::Warning && issue.kind != "floating_part")
+            .collect::<Vec<_>>()
+    };
+    let notched = "[(0,0),(200,0),(200,53.5),(31,53.5),(31,100),(0,100)]";
+    let found = check(notched, "");
+    assert_eq!(found.len(), 1, "{found:?}");
+    says(&found[0], "wall_too_thin", &["bore", "1.414 mm", "beside"]);
+    let accept =
+        "accept_limit(p,'bore',kind='wall_too_thin',side='beside',value=1.414,reason='x')\n";
+    assert_eq!(check(notched, accept), []);
+
+    // The step is 1 mm past the hole's end, the hole in it 2 mm aside.
+    let stepped = "[(0,0),(200,0),(200,100),(31,100),(31,54.5),(0,54.5)]";
+    let next = "hole(p,'segment4',at=(2.5,9),diameter=5,depth=50,id='next')\n";
+    let accept = "accept_limit(p,'bore',kind='wall_too_thin',side='beside',value=2,reason='x')\n";
+    let found = check(stepped, &format!("{next}{accept}"));
+    assert_eq!(found.len(), 1, "{found:?}");
+    says(
+        &found[0],
+        "wall_too_thin",
+        &["bore and next", "2.236 mm", "between"],
+    );
+
+    // 4.5 mm straight behind the rim, 3.182 mm square to the face.
+    let slanted = "[(0,0),(87,0),(27,60),(27,100),(10,100),(0,100)]";
+    let found = check(slanted, "");
+    assert_eq!(found.len(), 1, "{found:?}");
+    says(&found[0], "wall_too_thin", &["bore", "3.182 mm", "beside"]);
 }

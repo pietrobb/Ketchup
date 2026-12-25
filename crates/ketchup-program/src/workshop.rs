@@ -887,6 +887,7 @@ fn hole_walls(
         return;
     };
     let corners = outline_corners(part);
+    let body = walls::body(part);
     for (index, (hole, (entry, inward))) in holes.iter().enumerate() {
         let radius = hole.diameter_mm / 2.0;
         let world = crate::frame::apply(&part.rotation, *inward);
@@ -919,15 +920,14 @@ fn hole_walls(
                 (add(add(*entry, down), scale(out, radius)), out)
             })
         });
-        if let Some((wall, from, out)) = thinnest(material, &stock, rim, least) {
-            let place = [from, add(from, scale(out, wall))];
-            found.push(thin(
-                Some(WallSide::Beside),
-                &[&hole.id],
-                wall,
-                least,
-                place,
-            ));
+        let beside = thinnest(material, &stock, rim, least)
+            .map(|(wall, from, out)| (wall, from, add(from, scale(out, wall))));
+        let past = (body.as_ref())
+            .and_then(|body| bores[index].past_end(part, hole, body, material, least));
+        let least_wall = (beside.into_iter().chain(past)).min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((wall, from, to)) = least_wall {
+            let side = Some(WallSide::Beside);
+            found.push(thin(side, &[&hole.id], wall, least, [from, to]));
         }
         // opposing_holes checks the holes from opposite sides.
         for (next, (other, (other_entry, other_inward))) in holes.iter().enumerate().skip(index + 1)
@@ -945,12 +945,20 @@ fn hole_walls(
             }
             let delta = sub(*other_entry, *entry);
             let along = dot(delta, *inward);
-            if along >= depth || along + other.depth_mm <= 0.0 {
-                continue;
-            }
             let aside = sub(delta, scale(*inward, along));
             let offset = length(aside);
             let wall = offset - radius - other.diameter_mm / 2.0;
+            // One starts past the end of the other, as from a step of the part;
+            // `validate` sees the wall when it is straight behind.
+            if along >= depth || along + other.depth_mm <= 0.0 {
+                if wall > PROBE_MM {
+                    let gap = bores::between(&bores[index], &bores[next], material, least);
+                    if let Some((wall, from, to)) = gap {
+                        found.push(thin(None, &names, wall, least, [from, to]));
+                    }
+                }
+                continue;
+            }
             // Bores that run into each other are one shape: a counterbore, a slot.
             if wall <= PROBE_MM || wall >= least - CONTACT_FIT_MM {
                 continue;

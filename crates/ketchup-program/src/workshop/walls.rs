@@ -314,26 +314,42 @@ impl Bore {
         Some(walls)
     }
 
-    /// Of a hole across z: the recess is nearest it at a corner, beside the
-    /// hole's axis, or where it comes past the hole's rim or end.
     fn walls_across(&self, shape: &Shape<'_>) -> Option<Vec<(Gap, bool)>> {
+        let middle = scale(self.inward, self.depth / 2.0);
+        let middle = add(self.entry, middle);
+        let inside = contains(&shape.outline, [middle[0], middle[1]]);
+        let inside = inside.then_some([self.depth / 2.0, 0.0]);
+        self.walls_across_to(&shape.outline, shape.z, inside, -ROUNDING)
+    }
+
+    /// Of a hole across z to `outline` over the heights `z`, `from` a depth of
+    /// the hole on: it is nearest at a corner, beside the hole's axis, where it
+    /// comes past the hole's rim or end, or square to the rim of the end.
+    fn walls_across_to(
+        &self,
+        outline: &Rings,
+        z: [f64; 2],
+        inside: Option<Point>,
+        from: f64,
+    ) -> Option<Vec<(Gap, bool)>> {
         let along = [self.inward[0], self.inward[1]];
         let side = [-along[1], along[0]];
         let entry = [self.entry[0], self.entry[1]];
         let height = self.entry[2];
-        let level = height.clamp(shape.z[0], shape.z[1]);
+        let level = height.clamp(z[0], z[1]);
         let off = (level - height).abs();
         let rim = (self.radius * self.radius - off * off).max(0.0).sqrt();
         let place = |a: f64, b: f64| -> Point {
             std::array::from_fn(|i| entry[i] + a * along[i] + b * side[i])
         };
-        let mut places: Vec<Point> = Vec::new();
-        for (start, end) in edges(&shape.outline) {
+        let mut places: Vec<Point> = inside.into_iter().collect();
+        for (start, end) in edges(outline) {
             let [p, q] = [start, end]
                 .map(|point| sub2(point, entry))
                 .map(|from| [dot2(from, along), dot2(from, side)]);
             let step = sub2(q, p);
             let crossing = |axis: usize, value: f64| (value - p[axis]) / step[axis];
+            let foot = |b: f64| dot2(sub2([self.depth, b], p), step) / dot2(step, step);
             places.extend(
                 [
                     0.0,
@@ -343,17 +359,16 @@ impl Bore {
                     crossing(1, 0.0),
                     crossing(1, rim),
                     crossing(1, -rim),
+                    foot(rim),
+                    foot(-rim),
                 ]
                 .into_iter()
                 .filter(|t| (0.0..=1.0).contains(t))
                 .map(|t| [p[0] + t * step[0], p[1] + t * step[1]]),
             );
         }
-        if contains(&shape.outline, place(self.depth / 2.0, 0.0)) {
-            places.push([self.depth / 2.0, 0.0]);
-        }
         let mut walls = Vec::new();
-        for [a, b] in places.into_iter().filter(|place| place[0] >= -ROUNDING) {
+        for [a, b] in places.into_iter().filter(|place| place[0] >= from) {
             let radial = b.hypot(off);
             let ahead = (a - self.depth).max(0.0);
             let wall = (radial - self.radius).max(0.0).hypot(ahead);
@@ -368,6 +383,59 @@ impl Bore {
             walls.push(((wall, from, at(place(a, b), level)), ahead > PROBE_MM));
         }
         Some(walls)
+    }
+
+    /// The least of the wall straight behind the hole, when it is blind and
+    /// `validate` reports that wall as thinner than `least`.
+    fn reported(&self, part: &Part, hole: &Hole, least: f64) -> Option<f64> {
+        let limit = self.depth + least + 1.0;
+        (!hole.through)
+            .then(|| {
+                part.material_along(self.entry, self.inward, self.radius, hole.depth_mm, limit)
+            })
+            .flatten()
+            .map(|reach| reach - hole.depth_mm)
+            .filter(|wall| *wall < least - CONTACT_FIT_MM)
+    }
+
+    /// The thinnest wall past the end of the hole to the outline of the part,
+    /// as to an inner corner aside of it, when `validate` does not report one
+    /// as thin straight behind the hole.
+    pub fn past_end(
+        &self,
+        part: &Part,
+        hole: &Hole,
+        (outline, z): &(Rings, [f64; 2]),
+        material: &impl Fn([f64; 3]) -> bool,
+        least: f64,
+    ) -> Option<Gap> {
+        if hole.through || self.inward[2].abs() > 0.5 {
+            return None;
+        }
+        let mut walls = self.walls_across_to(outline, *z, None, self.depth + PROBE_MM)?;
+        walls.retain(|((wall, ..), _)| *wall < least - CONTACT_FIT_MM);
+        if walls.is_empty() {
+            return None;
+        }
+        let reported = self.reported(part, hole, least);
+        first_standing(material, self.untold(walls, reported, least))
+    }
+
+    /// Of the walls to one thing, those thinner than `least` that the wall
+    /// `reported` straight behind the hole does not stand for: past the end of
+    /// the hole only one thinner than what is left straight behind it counts.
+    fn untold(&self, walls: Vec<(Gap, bool)>, reported: Option<f64>, least: f64) -> Vec<Gap> {
+        let straight = (walls.iter())
+            .filter(|((wall, from, to), past)| {
+                *past && dot(sub(*to, *from), self.inward) > wall - PROBE_MM
+            })
+            .map(|((wall, ..), _)| *wall)
+            .fold(least, f64::min);
+        let told = reported.map_or(least, |_| straight);
+        (walls.into_iter())
+            .filter(|((wall, ..), past)| *wall < if *past { told } else { least } - CONTACT_FIT_MM)
+            .map(|(gap, _)| gap)
+            .collect()
     }
 }
 
@@ -385,7 +453,7 @@ fn shapes<'a>(recesses: &[Recess<'a>], body: &Rings, body_z: [f64; 2]) -> Vec<Sh
 }
 
 /// The outline of an extruded part across its z, and the heights it spans.
-fn body(part: &Part) -> Option<(Rings, [f64; 2])> {
+pub(super) fn body(part: &Part) -> Option<(Rings, [f64; 2])> {
     let ProgramPartBody::Extrusion { distance_mm, .. } = &part.body else {
         return None;
     };
@@ -503,12 +571,7 @@ pub(super) fn find(
         if close.is_empty() {
             continue;
         }
-        // `validate` reports what it sees straight behind a blind hole.
-        let limit = bore.depth + least + 1.0;
-        let reported = !hole.through
-            && part
-                .material_along(placed.0, placed.1, bore.radius, hole.depth_mm, limit)
-                .is_some_and(|reach| reach - hole.depth_mm < least - CONTACT_FIT_MM);
+        let reported = bore.reported(part, hole, least);
         for shape in &close {
             let others: Vec<&Shape<'_>> = (close.iter())
                 .filter(|other| !std::ptr::eq(**other, *shape))
@@ -517,14 +580,7 @@ pub(super) fn find(
             let Some(walls) = bore.walls(shape, &others) else {
                 continue;
             };
-            let behind = walls.iter().any(|((wall, from, to), past)| {
-                *past && dot(sub(*to, *from), bore.inward) > wall - PROBE_MM
-            });
-            let told = reported && behind;
-            let gaps = (walls.into_iter())
-                .filter(|((wall, ..), past)| *wall < least - CONTACT_FIT_MM && !(*past && told))
-                .map(|(gap, _)| gap)
-                .collect();
+            let gaps = bore.untold(walls, reported, least);
             if let Some((wall, from, to)) = first_standing(material, gaps) {
                 let names = [hole.id.as_str(), shape.name];
                 found.push(thin(None, &names, wall, least, [from, to]));
