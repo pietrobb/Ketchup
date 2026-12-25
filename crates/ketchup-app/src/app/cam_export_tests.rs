@@ -324,3 +324,43 @@ fn the_window_paints_while_its_cam_review_runs_and_cancel_stops_it() {
     harness.run_steps(2);
     assert!(!output.exists());
 }
+
+/// Esc over the model deselects the face taken by mistake. The window with its choices and
+/// the review it runs stay; under the pointer Esc closes it as Cancel does.
+#[test]
+fn escape_over_the_model_leaves_the_cam_review_and_its_job() {
+    let mut app = plate_with_a_pocket(&ScriptedFileDialogs::new());
+    let floor = face_up_at(&app, 6.0);
+    select_face(&mut app, floor);
+    let mut harness = shell(app);
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::ReviewCamExport);
+    harness.run_steps(2);
+    click(&mut harness, "cam-review-preview");
+    let dialog = harness.state().reviews.cam_export_dialog.as_ref().unwrap();
+    let cancelled = std::sync::Arc::clone(&dialog.running.as_ref().unwrap().cancelled);
+
+    let view = harness.state().camera.viewport_rect.unwrap();
+    for (at, open) in [
+        (view.left_bottom() + Vec2::new(60.0, -60.0), true),
+        (
+            harness
+                .get_by_label(&harness.state().catalog.text("cam-review-title"))
+                .rect()
+                .center(),
+            false,
+        ),
+    ] {
+        harness
+            .input_mut()
+            .events
+            .push(egui::Event::PointerMoved(at));
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        assert!(harness.state().selection.is_empty());
+        assert_eq!(harness.state().reviews.cam_export_dialog.is_some(), open);
+        assert_eq!(cancelled.load(Ordering::Acquire), !open);
+    }
+}

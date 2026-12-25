@@ -464,7 +464,7 @@ impl KetchupApp {
         let mut confirm = false;
         let mut cancel = false;
         egui::Window::new(self.catalog.text("cam-review-title"))
-            .id(egui::Id::new("cam-review-export"))
+            .id(egui::Id::new(crate::app::dialog_keys::CAM))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)

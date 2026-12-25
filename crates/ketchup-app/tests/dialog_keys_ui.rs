@@ -216,3 +216,127 @@ fn escape_without_a_dialog_ends_the_tool_then_the_selection_then_the_group() {
     scene.press_key(Key::Escape);
     assert_eq!(scene.open_path(), "");
 }
+
+const REVIEWS: [(&str, &str, AppCommand, &str); 4] = [
+    (
+        "menu-tools",
+        "menu-tools-analysis",
+        AppCommand::ReviewStaticFea,
+        "fea-review-title",
+    ),
+    (
+        "menu-tools",
+        "menu-tools-analysis",
+        AppCommand::ReviewSteadyThermal,
+        "thermal-review-title",
+    ),
+    (
+        "menu-tools",
+        "menu-tools-analysis",
+        AppCommand::ReviewLocalPdm,
+        "pdm-review-title",
+    ),
+    (
+        "menu-file",
+        "menu-file-export",
+        AppCommand::ExportPresentationImage,
+        "presentation-title",
+    ),
+];
+
+/// The windows a person works in beside the model leave Esc over the model to it, and what
+/// was typed into them stays; under the pointer Esc closes them.
+#[test]
+fn escape_over_the_model_leaves_a_review_open() {
+    let mut shell = Shell::new();
+    for (menu, submenu, command, title) in REVIEWS {
+        shell.key(Key::A, ctrl());
+        shell.click_submenu_command(menu, submenu, command);
+        shell.step();
+        let shown = dialog(title);
+        assert!(
+            shown(&mut shell),
+            "{title}: {}",
+            shell.app().action_digest()
+        );
+        let over_the_model = shell.viewport_rect().left_bottom() + egui::vec2(60.0, -60.0);
+        shell.hover(over_the_model);
+        shell.press_key(Key::Escape);
+        shell.step();
+        assert_eq!(shell.app().selected_occurrence_count(), 0, "{title}");
+        assert!(shown(&mut shell), "{title}");
+
+        shell.key(Key::A, ctrl());
+        let heading = shell.catalog().text(title);
+        let heading = shell.label_rect(&heading);
+        shell.hover(heading.center());
+        shell.press_key(Key::Escape);
+        shell.step();
+        assert!(!shown(&mut shell), "{title}");
+        assert!(shell.app().selected_occurrence_count() > 0, "{title}");
+        shell.press_key(Key::Escape);
+    }
+}
+
+/// With the pointer over the model the keys are the model's although a review is open, and
+/// over the review or in one of its fields they are not.
+#[test]
+fn a_review_beside_the_model_takes_the_keys_only_where_it_is_used() {
+    let mut shell = Shell::new();
+    for (menu, submenu, command, title) in REVIEWS {
+        shell.key(Key::A, ctrl());
+        shell.click_submenu_command(menu, submenu, command);
+        shell.step();
+        let over_the_model = shell.viewport_rect().left_bottom() + egui::vec2(60.0, -60.0);
+        let select = shell.app().tool_hint_key();
+        shell.hover(over_the_model);
+        shell.press_key(Key::O);
+        assert_ne!(shell.app().tool_hint_key(), select, "{title}");
+        shell.press_key(Key::Space);
+        assert_eq!(shell.app().tool_hint_key(), select, "{title}");
+
+        let heading = shell.catalog().text(title);
+        let heading = shell.label_rect(&heading);
+        shell.hover(heading.center());
+        shell.press_key(Key::O);
+        assert_eq!(shell.app().tool_hint_key(), select, "{title}");
+        shell.press_key(Key::Escape);
+        assert!(!dialog(title)(&mut shell), "{title}");
+        shell.press_key(Key::Escape);
+    }
+
+    // Esc in a field of the review leaves the field and touches neither it nor the selection.
+    shell.key(Key::A, ctrl());
+    let (menu, submenu, command, title) = REVIEWS[1];
+    shell.click_submenu_command(menu, submenu, command);
+    let field = shell.catalog().text("thermal-review-ambient");
+    shell.focus_text_input(&field);
+    let over_the_model = shell.viewport_rect().left_bottom() + egui::vec2(60.0, -60.0);
+    shell.hover(over_the_model);
+    let select = shell.app().tool_hint_key();
+    shell.press_key(Key::O);
+    assert_eq!(shell.app().tool_hint_key(), select);
+    shell.press_key(Key::Escape);
+    assert!(dialog(title)(&mut shell));
+    assert!(shell.app().selected_occurrence_count() > 0);
+    shell.press_key(Key::O);
+    assert_ne!(shell.app().tool_hint_key(), select);
+}
+
+/// Behind an open menu no letter starts a tool.
+#[test]
+fn letters_stay_with_an_open_menu() {
+    let mut shell = Shell::new();
+    shell.key(Key::A, ctrl());
+    let (hint, parts) = (shell.app().tool_hint_key(), shell.app().occurrence_count());
+    shell.open_menu("menu-view");
+    for key in [Key::L, Key::Delete, Key::Backspace] {
+        shell.press_key(key);
+        assert_eq!(shell.app().tool_hint_key(), hint);
+        assert_eq!(shell.app().occurrence_count(), parts);
+        assert!(egui::Popup::is_any_open(shell.context()));
+    }
+    shell.press_key(Key::Escape);
+    shell.press_key(Key::L);
+    assert_ne!(shell.app().tool_hint_key(), hint);
+}

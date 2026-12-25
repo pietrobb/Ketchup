@@ -2727,7 +2727,7 @@ impl KetchupApp {
 
     pub(crate) fn handle_shortcuts(&mut self, context: &egui::Context) {
         self.escape_scene_name(context);
-        let typing = context.wants_keyboard_input() || self.dialog_takes_keys();
+        let typing = context.wants_keyboard_input() || self.dialog_takes_keys(context);
         let command_modifier = context.input(|input| input.modifiers.command);
         let command_chord = context.input(|input| {
             input.events.iter().any(|event| {

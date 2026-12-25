@@ -233,7 +233,7 @@ impl KetchupApp {
             };
             let mut cancel = false;
             egui::Window::new(self.catalog.text("dialog-mesh-conversion-title"))
-                .id(egui::Id::new("mesh-conversion-progress"))
+                .id(egui::Id::new(crate::app::dialog_keys::MESH_PROGRESS))
                 .collapsible(false)
                 .resizable(false)
                 .show(context, |ui| {
@@ -289,7 +289,7 @@ impl KetchupApp {
         let mut confirm = false;
         let mut cancel = false;
         egui::Window::new(self.catalog.text("dialog-mesh-conversion-title"))
-            .id(egui::Id::new("mesh-conversion-review"))
+            .id(egui::Id::new(crate::app::dialog_keys::MESH_REVIEW))
             .collapsible(false)
             .resizable(false)
             .show(context, |ui| {

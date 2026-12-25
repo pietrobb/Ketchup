@@ -294,3 +294,26 @@ fn escape_cancels_close_and_repeated_native_close_keeps_prompting() {
     assert!(harness.state().close_guard.approved.is_none());
     assert!(harness.state().is_dirty());
 }
+
+/// Enter and Delete meant for the question do nothing to the model behind it.
+#[test]
+fn keys_do_not_reach_the_model_behind_the_close_question() {
+    let mut harness = shell(ScriptedFileDialogs::new(), true);
+    let app = harness.state_mut();
+    app.dispatch_command(crate::AppCommand::SelectAll);
+    let before = app.document.history_digest();
+    close_event(&mut harness);
+    harness.run();
+    for key in [
+        egui::Key::Delete,
+        egui::Key::Backspace,
+        egui::Key::Enter,
+        egui::Key::L,
+    ] {
+        harness.key_press(key);
+        harness.run();
+        assert_eq!(harness.state().document.history_digest(), before, "{key:?}");
+        assert!(harness.state().close_guard.pending);
+        assert_eq!(harness.state().active_tool, crate::ActiveTool::Select);
+    }
+}

@@ -184,7 +184,7 @@ impl KetchupApp {
         let mut create = false;
         let mut cancel = false;
         egui::Window::new(self.catalog.text("pdm-review-title"))
-            .id(egui::Id::new("local-pdm-review"))
+            .id(egui::Id::new(crate::app::dialog_keys::PDM))
             .open(&mut open)
             .collapsible(false)
             .resizable(true)

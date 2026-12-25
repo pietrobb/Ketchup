@@ -27,7 +27,7 @@ mod component_authoring;
 pub(crate) mod component_authoring_tests;
 pub(crate) mod connect_ai;
 pub(crate) mod copy_selection;
-mod dialog_keys;
+pub(crate) mod dialog_keys;
 pub(crate) mod dimension_style;
 pub(crate) mod dimensions_ui;
 #[cfg(test)]
