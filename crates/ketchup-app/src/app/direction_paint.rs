@@ -98,25 +98,26 @@ impl KetchupApp {
         }
     }
 
-    /// Beside a locked way with a point marked, the dashed line from the point to where it
-    /// falls on the way.
+    /// The dashed line from a corner beside it to the point it says the place of, and that
+    /// point while nothing is drawn from it yet.
     pub(crate) fn paint_level_guide(&self, painter: &egui::Painter, rect: Rect) {
-        let (Some(way), Some(point)) = (self.locked_way(), self.marked_point()) else {
+        let Some([corner, point]) = self.corner_and_point() else {
             return;
         };
-        let foot = way.foot(point);
-        let ends = [point, foot].map(|end| self.project(end, rect));
+        let ends = [corner, point].map(|end| self.project(end, rect));
         if ends[0].distance(ends[1]) < 1.0 {
             return;
         }
-        let color = self
-            .line_look(way.start, foot)
-            .map_or(Color32::WHITE, |look| look.color);
+        let start = self.way_start().unwrap_or(corner);
+        let color = (self.line_look(start, point)).map_or(WAY_COLOR, |look| look.color);
         painter.extend(egui::Shape::dashed_line(
             &ends,
             Stroke::new(1.0_f32, color),
             GUIDE_DASH,
             GUIDE_GAP,
         ));
+        if self.way_start().or(self.gesture.sketch.start).is_none() {
+            painter.circle_filled(ends[1], 3.5, color);
+        }
     }
 }

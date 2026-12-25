@@ -539,3 +539,85 @@ fn a_second_click_beside_the_end_on_a_way_draws_nothing() {
     click_there(&mut shell, near + Vec2::new(1.0, 1.0));
     assert_eq!(all_line_ends(&shell).len(), 1);
 }
+
+/// Whether a dashed line starts at the corner.
+fn dashed_from(shell: &Shell, corner: Vec3) -> bool {
+    let corner = shell.app().viewport_position(corner).unwrap();
+    shell.output_shapes().iter().any(|clipped| {
+        matches!(&clipped.shape, Shape::LineSegment { points, stroke }
+            if points[0].distance(corner) < 0.5
+                && stroke.width == 1.0
+                && (3.0..12.0).contains(&points[0].distance(points[1])))
+    })
+}
+
+/// Along red the line stops level with the corner pointed at before.
+#[test]
+fn a_line_along_an_axis_stops_level_with_the_corner_pointed_at() {
+    let (mut shell, _) = scene(&[([80.0, -60.0, 0.0], 20.0)]);
+    let corner = v(80.0, -60.0, 0.0);
+    let start = v(20.0, -90.0, 0.0);
+    shell.press_key(Key::L);
+    click(&mut shell, start);
+    point_at(&mut shell, corner);
+    let foot = v(80.0, -90.0, 0.0);
+    let near = beside(&shell, start, foot, 4.0) + Vec2::new(3.0, 0.0);
+    aim(&mut shell, near);
+    assert!(dashed_from(&shell, corner));
+    click_there(&mut shell, near);
+    let [from, to] = line_ends(&shell);
+    assert_near(to, v(80.0, from.y, 0.0), "level with the corner");
+}
+
+/// Held to an axis by Shift, a corner pointed at gives the length.
+#[test]
+fn a_corner_gives_the_length_along_the_axis_shift_holds() {
+    let (mut shell, _) = scene(&[([80.0, -60.0, 0.0], 20.0)]);
+    let start = v(20.0, -90.0, 0.0);
+    shell.press_key(Key::L);
+    click(&mut shell, start);
+    let near = beside(&shell, start, start + Vec3::X * 40.0, 3.0);
+    aim(&mut shell, near);
+    shift(&mut shell, true);
+    let corner = at(&shell, v(80.0, -60.0, 0.0));
+    shell.click_at_with(corner, harness::shift());
+    let [from, to] = line_ends(&shell);
+    assert_near(to, v(80.0, from.y, 0.0), "level with the corner");
+}
+
+/// The first point of a shape and the second corner of a rectangle line up with a corner too.
+#[test]
+fn a_rectangle_lines_up_with_the_corner_pointed_at() {
+    let (mut shell, _) = scene(&[([80.0, -60.0, 0.0], 20.0)]);
+    let corner = v(80.0, -60.0, 0.0);
+    shell.press_key(Key::R);
+    point_at(&mut shell, corner);
+    let first = at(&shell, v(30.0, -60.0, 0.0)) + Vec2::new(2.0, 3.0);
+    aim(&mut shell, first);
+    assert!(dashed_from(&shell, corner));
+    click_there(&mut shell, first);
+    let second = at(&shell, v(80.0, -100.0, 0.0)) + Vec2::new(3.0, -2.0);
+    aim(&mut shell, second);
+    assert!(dashed_from(&shell, corner));
+    click_there(&mut shell, second);
+    idle(&mut shell);
+    let (_, outline, _) = crate::group_shapes_ui::drawn_outline(&shell);
+    assert!((outline[1][1] + 60.0).abs() < 1e-6, "{outline:?}");
+    assert!((outline[1][0] - 80.0).abs() < 1e-6, "{outline:?}");
+}
+
+/// Esc forgets the corner: nothing lines up with it any more.
+#[test]
+fn escape_forgets_the_corner() {
+    let (mut shell, _) = scene(&[([80.0, -60.0, 0.0], 20.0)]);
+    let corner = v(80.0, -60.0, 0.0);
+    shell.press_key(Key::L);
+    click(&mut shell, v(20.0, -90.0, 0.0));
+    point_at(&mut shell, corner);
+    let level = at(&shell, v(30.0, -60.0, 0.0)) + Vec2::new(2.0, 3.0);
+    aim(&mut shell, level);
+    assert!(dashed_from(&shell, corner));
+    shell.press_key(Key::Escape);
+    aim(&mut shell, level);
+    assert!(!dashed_from(&shell, corner));
+}

@@ -1,7 +1,8 @@
 //! A way is a direction through the point a line, the ends of an arc, a move or a measurement
 //! start from: an axis, or parallel or square to the edge pointed at last. Near a way the
-//! next point lies exactly on it (R1223og-SN-G1, MV-G4). Shift holds the way shown, an arrow
-//! key pins an axis.
+//! next point lies exactly on it (R1223og-SN-G1, MV-G4), and stops level with the corner
+//! pointed at last. Shift holds the way shown, an arrow key pins an axis. With no way a point
+//! drawn stops level with that corner along the plane.
 //!
 //! The way is found once in a frame, before a press is handled, so a click takes the point
 //! that was shown.
@@ -64,8 +65,12 @@ pub(crate) struct Directions {
     shown: Option<Shown>,
     held: Option<Held>,
     edge: Option<KnownEdge>,
-    /// Where `edge` was pointed at: with which tool and in which document. It counts there
-    /// until the line, the move or the measurement ends.
+    /// The corner, middle or centre pointed at last.
+    corner: Option<Vec3>,
+    /// Where the point is level with `corner`, for the pointer there.
+    level: Option<(Pos2, Vec3)>,
+    /// Where `edge` and `corner` were pointed at: with which tool and in which document. They
+    /// count there until the shape, the move or the measurement ends.
     seen: Option<(ActiveTool, (DocumentId, u64))>,
     started: bool,
     /// Where the pointer was when a click ended a line on a way, and that end.
@@ -97,6 +102,7 @@ impl Directions {
     /// Nothing is found while the view turns.
     pub(crate) fn hide(&mut self) {
         self.shown = None;
+        self.level = None;
     }
 
     /// The chain goes on from the end of `edge`, whose ways count until another edge is
@@ -272,10 +278,11 @@ impl KetchupApp {
             self.active_tool,
             (snapshot.document_id(), snapshot.revision_id()),
         );
-        let started = self.way_start().is_some();
+        let started = self.way_start().or(self.gesture.sketch.start).is_some();
         let directions = &mut self.gesture.directions;
         if directions.seen != Some(seen) || (directions.started && !started) {
             directions.edge = None;
+            directions.corner = None;
         }
         directions.seen = Some(seen);
         directions.started = started;
@@ -313,22 +320,41 @@ impl KetchupApp {
     /// Finds the way the pointer is near; the last thing the hover of a frame does.
     pub(crate) fn infer_way(&mut self, pointer: Option<Pos2>, rect: Rect) {
         let last = self.gesture.directions.shown.take();
+        self.gesture.directions.level = None;
         let takes_ways = matches!(
             self.active_tool,
             ActiveTool::Line | ActiveTool::Arc | ActiveTool::Move | ActiveTool::Measure
         );
-        let Some(aim) = (pointer.filter(|_| takes_ways && self.face_workflow.snaps_enabled()))
-            .and_then(|pointer| self.aim(pointer, rect))
+        let used = (takes_ways || self.draws_shape()) && self.face_workflow.snaps_enabled();
+        let Some(aim) = (pointer.filter(|_| used)).and_then(|pointer| self.aim(pointer, rect))
         else {
             return;
         };
+        if let Some(snap) = &self.hover.snap
+            && matches!(
+                snap.kind,
+                SnapKind::Endpoint | SnapKind::Intersection | SnapKind::Midpoint | SnapKind::Center
+            )
+        {
+            self.gesture.directions.corner = Some(snap.position_mm);
+        }
+        if takes_ways {
+            self.take_way(&aim, last);
+        }
+        if self.draws_shape() {
+            let level = self.level_with_corner(&aim);
+            self.gesture.directions.level = level.map(|point| (aim.pointer, point));
+        }
+    }
+
+    fn take_way(&mut self, aim: &Aim, last: Option<Shown>) {
         let last = last.map(|shown| shown.way);
-        let mut shown = self.way_at(&aim, last);
+        let mut shown = self.way_at(aim, last);
         // Going along or square to one edge, another one crossed there does not count.
         let by_edge = shown.is_some_and(|shown| shown.way.name.edge().is_some());
         if !by_edge && aim.known.is_some() && aim.known != self.gesture.directions.edge {
             self.gesture.directions.edge = aim.known;
-            shown = self.way_at(&aim, last);
+            shown = self.way_at(aim, last);
         }
         self.gesture.directions.shown = shown;
         // The mark of an edge shows the point taken: where the way crosses the edge, or none.
@@ -508,11 +534,28 @@ impl KetchupApp {
             })
     }
 
-    /// Where the pointer puts the point on `way`: where the way crosses the marked edge or
-    /// the face pointed at, else `on_way`, `away` from the pointer. `None` nearer to an edge
+    /// Where the pointer puts the point on `way`: level with the corner pointed at last, where
+    /// the way crosses the marked edge or the face pointed at, else `on_way`, `away` from the pointer. `None` nearer to an edge
     /// the way does not meet, and in front of a face, which is what is pointed at.
     fn way_point(&self, way: &Way, on_way: Vec3, away: f32, aim: &Aim) -> Option<Vec3> {
         let near = |point: &Vec3| self.project(*point, aim.rect).distance(aim.pointer) <= REACH;
+        let on_face = |point: Vec3| match aim.face {
+            None => true,
+            Some(FacePointedAt::Curved) => false,
+            Some(FacePointedAt::Flat { point: at, normal }) => {
+                dot(point - at, normal).abs() <= DEFAULT_LINEAR_TOLERANCE_MM
+            }
+        };
+        if let Some(foot) = (self
+            .gesture
+            .directions
+            .corner
+            .map(|corner| way.foot(corner)))
+        .filter(|foot| way.travel(*foot).abs() > limits::MIN_LENGTH_MM)
+        .filter(|foot| near(foot) && on_face(*foot))
+        {
+            return Some(foot);
+        }
         if let Some(edge) = &aim.edge {
             if let Some(point) = way.meets(edge.ends).filter(near) {
                 return Some(point);
@@ -541,6 +584,83 @@ impl KetchupApp {
         (directions.shown.map(|shown| shown.way))
             .or_else(|| directions.held?.way)
             .filter(|way| way.start == start && way.runs_through(end))
+    }
+
+    /// Where a point drawn is level with the corner pointed at last, along an axis of the
+    /// plane it is drawn in; `None` where something else gives the point.
+    fn level_with_corner(&self, aim: &Aim) -> Option<Vec3> {
+        let corner = self.gesture.directions.corner?;
+        let start = self.gesture.sketch.start;
+        let marked = (self.hover.snap.as_ref()).is_some_and(|snap| snap.kind != SnapKind::Face);
+        if marked
+            || self.gesture.directions.shown.is_some()
+            || self.locked_way().is_some()
+            || self.goes_straight()
+            || (self.window.ortho && self.active_tool == ActiveTool::Line && start.is_some())
+            || self.rests_at_drawn_edge(aim.pointer)
+        {
+            return None;
+        }
+        let frame = match self.underlay_draw_target() {
+            Some(_) => WorkplaneFrame::principal(PrincipalPlane::Xy).offset(corner.z),
+            None => self.drawing_input_frame(aim.pointer, aim.rect),
+        };
+        if !drawing_plane::point_in_frame(corner, frame)
+            || (self.seen_datum_snap_at_screen(aim.pointer, aim.rect, self.snapping_frame()))
+                .is_some()
+        {
+            return None;
+        }
+        [frame.x_axis, frame.y_axis]
+            .into_iter()
+            .map(|unit| Way {
+                start: corner,
+                unit: unit.into(),
+                name: WayName::Plane,
+            })
+            // Level with its own first point a shape has no width.
+            .filter(|line| start.is_none_or(|start| !line.runs_through(start)))
+            .filter_map(|line| {
+                let point = line.under(&aim.ray)?;
+                let away = self.project(point, aim.rect).distance(aim.pointer);
+                (away <= REACH).then_some((away, point))
+            })
+            .min_by(|(a, _), (b, _)| a.total_cmp(b))
+            .map(|(_, point)| point)
+    }
+
+    /// The point level with the corner pointed at last, shown at `pointer`.
+    pub(crate) fn level_point(&self, pointer: Pos2) -> Option<Vec3> {
+        (self.gesture.directions.level)
+            .filter(|(shown_at, _)| shown_at.distance(pointer) < RESTS)
+            .map(|(_, point)| point)
+    }
+
+    /// The corner that says where the point being placed is, and that point.
+    pub(crate) fn corner_and_point(&self) -> Option<[Vec3; 2]> {
+        if let Some(ends) = (self.locked_way())
+            .zip(self.marked_point())
+            .map(|(way, marked)| [marked, way.foot(marked)])
+        {
+            return Some(ends);
+        }
+        let directions = &self.gesture.directions;
+        let corner = directions.corner?;
+        let sketch = &self.gesture.sketch;
+        if let Some((_, point)) = directions.level
+            && (sketch.start.is_none() || sketch.cursor == Some(point))
+        {
+            return Some([corner, point]);
+        }
+        let point = match self.active_tool {
+            ActiveTool::Measure => self.gesture.measure.cursor,
+            ActiveTool::Move => {
+                (self.move_session()).map(|(drag, _)| drag.pointer_start_world + drag.delta_mm)
+            }
+            _ => sketch.cursor,
+        }?;
+        let foot = self.way_of_line(self.way_start()?, point)?.foot(corner);
+        (length(foot - point) <= DEFAULT_LINEAR_TOLERANCE_MM).then_some([corner, point])
     }
 
     /// The point the way shown from `start` gives at `pointer`.
@@ -588,7 +708,8 @@ impl KetchupApp {
         }
     }
 
-    /// The point on the locked way: level with `marked`, else under the pointer.
+    /// The point on the locked way: level with `marked`, on a way Shift holds also with the
+    /// corner pointed at last, else under the pointer.
     pub(crate) fn on_locked_way(
         &self,
         way: Way,
@@ -596,7 +717,22 @@ impl KetchupApp {
         pointer: Pos2,
         rect: Rect,
     ) -> Option<Vec3> {
-        (marked.map(|point| way.foot(point))).or_else(|| way.under(&self.view_ray(pointer, rect)?))
+        if let Some(marked) = marked {
+            return Some(way.foot(marked));
+        }
+        let point = way.under(&self.view_ray(pointer, rect)?)?;
+        let held = self.gesture.directions.held_from(way.start);
+        let level = held
+            .and(self.gesture.directions.corner)
+            .map(|corner| way.foot(corner));
+        let near = |foot: &Vec3| {
+            way.travel(*foot).abs() > limits::MIN_LENGTH_MM
+                && self
+                    .project(*foot, rect)
+                    .distance(self.project(point, rect))
+                    <= REACH
+        };
+        Some(level.filter(near).unwrap_or(point))
     }
 
     /// Re-reads a move with no axis pinned: along the way Shift holds, to a marked point,

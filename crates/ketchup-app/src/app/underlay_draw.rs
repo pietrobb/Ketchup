@@ -304,6 +304,7 @@ impl KetchupApp {
                     self.datum_snap_at_screen(pointer, rect, Some(frame))
                         .map(|(point, _)| point)
                 })
+                .or_else(|| self.level_point(pointer))
                 .or_else(|| self.screen_to_plane(pointer, rect, height)),
         )
     }

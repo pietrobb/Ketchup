@@ -82,7 +82,7 @@ impl KetchupApp {
     }
 
     /// The plane later points of the shape in progress snap in; a line goes anywhere.
-    fn snapping_frame(&self) -> Option<WorkplaneFrame> {
+    pub(crate) fn snapping_frame(&self) -> Option<WorkplaneFrame> {
         let start = self
             .gesture
             .sketch
@@ -129,6 +129,7 @@ impl KetchupApp {
                 self.seen_datum_snap_at_screen(pointer, rect, self.snapping_frame())
                     .map(|(point, _)| point)
             })
+            .or_else(|| self.level_point(pointer))
             .or_else(|| self.screen_to_workplane(pointer, rect, frame))
     }
 
