@@ -16,6 +16,7 @@ use crate::model::{
 use crate::validate;
 use ketchup_geometry::linalg::{add, dot, dot2, scale, sub};
 use ketchup_model::tolerance::CONTACT_FIT_MM;
+use std::collections::BTreeSet;
 
 type Point = [f64; 3];
 
@@ -62,6 +63,53 @@ pub(crate) fn finished_reach(part: &Part, direction: Point) -> (f64, f64) {
     if !changed(part) && !import_across(part, direction) {
         return (body, body);
     }
+    let (mut least, mut most) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for (mut piece, first) in pieces(part, direction) {
+        let left = piece.less(taken(part, first));
+        let along = |point: &Point| dot(*point, direction);
+        most = piece.corners.iter().map(along).fold(most, f64::max);
+        let mut points = piece.points();
+        points.sort_by(|a, b| along(b).total_cmp(&along(a)));
+        if let Some(point) = points
+            .iter()
+            .find(|point| left.iter().all(|(_, t)| t.spares(**point)))
+        {
+            least = least.max(along(point));
+        }
+    }
+    let most = most.min(body);
+    if most - least <= CONTACT_FIT_MM {
+        (most, most)
+    } else {
+        (least, most)
+    }
+}
+
+/// The operations of `part`, by index, that take off all of it beyond one
+/// plane, as a trim does: what they remove is no recess in the part.
+pub(crate) fn ended_by(part: &Part) -> BTreeSet<usize> {
+    let mut ends: BTreeSet<usize> = (part.operations.iter().enumerate())
+        .filter(|(_, operation)| match operation {
+            ProgramOperation::Cut(_) | ProgramOperation::Pocket(_) => true,
+            ProgramOperation::Boolean(boolean) => boolean.kind == ProgramBooleanKind::Subtract,
+            _ => false,
+        })
+        .map(|(index, _)| index)
+        .collect();
+    if ends.is_empty() {
+        return ends;
+    }
+    for (mut piece, first) in pieces(part, [0.0, 0.0, 1.0]) {
+        for (index, _) in piece.less(taken(part, first)) {
+            ends.remove(&index);
+        }
+    }
+    ends
+}
+
+/// The body of `part` and those joined into it, each with the index of the
+/// first operation after it was; `direction` is one they are looked along.
+fn pieces(part: &Part, direction: Point) -> Vec<(Piece, usize)> {
     let own = piece(part, direction_before(part, 0, local(part, direction)));
     let mut pieces = vec![(own, 0)];
     for (index, operation) in part.operations.iter().enumerate() {
@@ -84,26 +132,7 @@ pub(crate) fn finished_reach(part: &Part, direction: Point) -> (f64, f64) {
             pieces.push((joined, after));
         }
     }
-    let (mut least, mut most) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for (mut piece, first) in pieces {
-        let left = piece.less(taken(part, first));
-        let along = |point: &Point| dot(*point, direction);
-        most = piece.corners.iter().map(along).fold(most, f64::max);
-        let mut points = piece.points();
-        points.sort_by(|a, b| along(b).total_cmp(&along(a)));
-        if let Some(point) = points
-            .iter()
-            .find(|point| left.iter().all(|t| t.spares(**point)))
-        {
-            least = least.max(along(point));
-        }
-    }
-    let most = most.min(body);
-    if most - least <= CONTACT_FIT_MM {
-        (most, most)
-    } else {
-        (least, most)
-    }
+    pieces
 }
 
 fn local(part: &Part, direction: Point) -> Point {
@@ -134,7 +163,7 @@ fn tool_changed(tool: &Part) -> bool {
 
 /// Whether the body's bounds follow a push or pull of `face` exactly: a cap
 /// or a side of a straight-sided extrusion.
-fn follows(part: &Part, face: &str) -> bool {
+pub(crate) fn follows(part: &Part, face: &str) -> bool {
     matches!(&part.body, ProgramPartBody::Extrusion { segments, caps, .. }
         if caps.iter().any(|cap| cap == face)
             || (segments.iter().all(ProgramProfileSegment::is_line)
@@ -290,14 +319,14 @@ fn side_points(
         .chain(ends.into_iter().flatten().flatten())
 }
 
-/// What the operations of `part` from `first` on take off it.
-fn taken(part: &Part, first: usize) -> Vec<Taken> {
+/// What the operations of `part` from `first` on take off it, by their index.
+fn taken(part: &Part, first: usize) -> Vec<(usize, Taken)> {
     let (min, max) = part.body_bounds();
     let mut z = [min[2], max[2]];
     let placed = |(min, max): Bounds| Obb::new(part.at_mm, &part.rotation, min, max);
     let (low, high) = part.local_bounds();
     let across: f64 = (0..3).map(|i| high[i] - low[i]).sum();
-    let mut all = Vec::new();
+    let mut all: Vec<(usize, Taken)> = Vec::new();
     for (index, operation) in part.operations.iter().enumerate() {
         if let ProgramOperation::Mirror(mirror) = operation
             && mirror.axis == 2
@@ -307,6 +336,8 @@ fn taken(part: &Part, first: usize) -> Vec<Taken> {
         if index < first {
             continue;
         }
+        let taken_off = !all.is_empty();
+        let mut take = |taken| all.push((index, taken));
         match operation {
             ProgramOperation::Mirror(_) => {}
             ProgramOperation::Hole(hole) => {
@@ -317,7 +348,7 @@ fn taken(part: &Part, first: usize) -> Vec<Taken> {
                 } else {
                     hole.depth_mm + hole.diameter_mm
                 };
-                all.push(hole_bounds(hole.diameter_mm / 2.0, entry, length).map_or(
+                take(hole_bounds(hole.diameter_mm / 2.0, entry, length).map_or(
                     Taken::Unknown,
                     |bounds| Taken::Inside {
                         region: placed(bounds),
@@ -333,7 +364,7 @@ fn taken(part: &Part, first: usize) -> Vec<Taken> {
                 let [du, dv] = pocket.extent_mm();
                 let size: f64 = (0..3).map(|i| bounds.1[i] - bounds.0[i]).product();
                 let volume = (du * dv * pocket.depth_mm).abs();
-                all.push(Taken::Inside {
+                take(Taken::Inside {
                     region: placed(bounds),
                     whole: (size - volume).abs() <= ROUNDING_MM * size,
                 });
@@ -353,7 +384,7 @@ fn taken(part: &Part, first: usize) -> Vec<Taken> {
                     .map_or([-THROUGH_MM, THROUGH_MM], |depth| [z[1] - depth, z[1]]);
                 let size = (x[1] - x[0]) * (y[1] - y[0]);
                 let area = ProgramProfileSegment::doubled_signed_area(&cut.segments).abs() / 2.0;
-                all.push(Taken::Inside {
+                take(Taken::Inside {
                     region: placed(
                         part.bounds_after(index + 1, ([x[0], y[0], bottom], [x[1], y[1], top])),
                     ),
@@ -367,24 +398,24 @@ fn taken(part: &Part, first: usize) -> Vec<Taken> {
                     validate::is_box(&boolean.tool) && boolean.tool.booleans().next().is_none();
                 match boolean.kind {
                     ProgramBooleanKind::Union => {}
-                    ProgramBooleanKind::Subtract => all.push(Taken::Inside { region, whole }),
-                    ProgramBooleanKind::Intersect => all.push(Taken::Outside { region, whole }),
+                    ProgramBooleanKind::Subtract => take(Taken::Inside { region, whole }),
+                    ProgramBooleanKind::Intersect => take(Taken::Outside { region, whole }),
                 }
             }
             ProgramOperation::Finish(finish) => {
                 for edge in &finish.edges {
-                    all.push(edge_strip(part, edge, finish.radius_mm));
+                    take(edge_strip(part, edge, finish.radius_mm));
                 }
             }
             ProgramOperation::FaceOffset(offset) => {
                 // Moved after something was taken off, a face may no longer be
                 // where the body's bounds put it.
-                if !all.is_empty() || !follows(part, &offset.face) {
-                    all.push(Taken::Unknown);
+                if taken_off || !follows(part, &offset.face) {
+                    take(Taken::Unknown);
                 }
             }
             // Where a trim crosses the hollow there is nothing left.
-            ProgramOperation::Shell(_) => all.push(Taken::Unknown),
+            ProgramOperation::Shell(_) => take(Taken::Unknown),
         }
     }
     all
@@ -443,9 +474,9 @@ impl Piece {
     }
 
     /// Takes off what ends the piece at a plane; gives back the rest.
-    fn less(&mut self, taken: Vec<Taken>) -> Vec<Taken> {
+    fn less(&mut self, taken: Vec<(usize, Taken)>) -> Vec<(usize, Taken)> {
         let mut open = Vec::new();
-        for item in taken {
+        for (index, item) in taken {
             if let Taken::Outside { region, whole } = &item {
                 for (normal, offset) in planes(region) {
                     self.keep(scale(normal, -1.0), -offset);
@@ -454,12 +485,12 @@ impl Piece {
                     continue;
                 }
             }
-            open.push(item);
+            open.push((index, item));
         }
         // A box that did not span the piece may, once another one cut it.
         loop {
             let before = open.len();
-            open.retain(|item| {
+            open.retain(|(_, item)| {
                 let Taken::Inside {
                     region,
                     whole: true,

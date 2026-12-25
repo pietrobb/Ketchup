@@ -158,8 +158,9 @@ pub(super) fn builtins(builder: &mut GlobalsBuilder) {
     }
 
     /// How many mm of the part's material lie along a world `direction` from
-    /// world `point` on it, its cuts and pockets taken out; None where only
-    /// `reach` can tell (not an extrusion; a shell, boolean or push_pull).
+    /// world `point` on it, its cuts, pockets and booleans taken out; None
+    /// where it meets what is not followed (a shell, a push_pull of a curved
+    /// or cut face, a swept, lofted, partly revolved or imported body or tool).
     /// With `radius`, the least of that on the axis and the rim of a drill
     /// of that radius.
     fn material_along<'v>(

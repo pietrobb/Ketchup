@@ -373,7 +373,7 @@ fn drilled(
     }
     let world = crate::frame::apply(&part.rotation, inward);
     let span = part.reach(world) - dot(part.to_world(entry), world);
-    let depth = if hole.through {
+    let mut depth = if hole.through {
         hole.depth_mm.min(span)
     } else {
         hole.depth_mm
@@ -386,6 +386,15 @@ fn drilled(
         )
         .collect();
     let reach = fitting.iter().map(|tool| tool.reach_mm).fold(0.0, f64::max);
+    // The tool need only reach through what is left of the part on its line.
+    if hole.through && reach < depth - CONTACT_FIT_MM {
+        match part.last_material(entry, inward, hole.diameter_mm / 2.0, 0.0, depth) {
+            Some(crossed) => depth = crossed,
+            // Not known: `unverified_parts` lists the part.
+            None if unjudged(part) && !fitting.is_empty() => return,
+            None => {}
+        }
+    }
     let place = [entry, add(entry, scale(inward, depth))];
     let miss = |kind, measured_mm, limit_mm, assumes| Miss {
         kind,

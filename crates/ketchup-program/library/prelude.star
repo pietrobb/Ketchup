@@ -373,7 +373,7 @@ def _member_across(direction, length):
 #   face_normal(part, face)  -> world outward normal of a face
 #   reach(part, direction)  -> how far the part reaches along a world direction
 #   material_along(part, point, direction, radius=0)  -> mm of material from a point
-#     along a world direction, cuts and pockets taken out; with radius, the least
+#     along a world direction, cuts, pockets and booleans taken out; with radius, the least
 #     on the axis and rim of a drill that wide; 0 where the line meets none (an
 #     opening); None if unknown
 #   distance(a, b)  -> struct(distance, overlap, touching, direction)
@@ -1325,9 +1325,9 @@ def fmt_mm(value, decimals = 1):
 
 def _drill_room(part, face, rest, points, radius):
     """(thickness behind `face`, deepest hole leaving `rest` of it) of a part:
-    the least material behind holes of `radius` at the centres `points`, cuts
-    and pockets taken out (reviews PG-4, PG-11), else how far the part reaches
-    across the face."""
+    the least material behind holes of `radius` at the centres `points`, cuts,
+    pockets and booleans taken out (reviews PG-4, PG-11, run 1754), else how
+    far the part reaches across the face."""
     n = face_normal(part, face)
     thickness = reach(part, n) + reach(part, vec_scale(n, -1))
     behind = [material_along(part, p, vec_scale(n, -1), radius = radius) for p in points]
@@ -3812,7 +3812,8 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #       earlier finish it runs on round), or machining runs out over the finished edge at a
 #       slant below 30 degrees: walls.finishes.
 #     hole_wall_too_thin, opposing_holes_wall_too_thin: less than min_wall, and never less than
-#       3 mm, is left behind a blind hole or between holes from opposite sides.
+#       3 mm, is left behind a blind hole or between holes from opposite sides. hole_unverified
+#       (no limit of the workshop): how thick the part is there is not known; never a pass.
 #   They block no edit, but the validation is then failed, with the issues counted by kind in
 #     workshop_tools.limits_missed (of the last two only those under the min_wall given).
 #   accept_limit(part, operations, kind=, value=, reason=, side=None)  (builtin)

@@ -221,7 +221,7 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
             "scope": "program_parts_and_requested_exact_pairs"
         },
         "joints_and_holes": {
-            "state": if report.checks_pending() { "pending" } else { "checked" },
+            "state": if report.checks_pending() { "pending" } else if has(ketchup_program::HOLE_UNVERIFIED) { "incomplete" } else { "checked" },
             "method": "declared_geometry_rules",
             "joints": model.joints.len(), "holes": holes,
             "scope": "declared_joints_and_machining_only",
@@ -235,6 +235,28 @@ pub(super) fn summary(report: &Report, model: &ProgramModel, exact: Option<&Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review run 1754: a hole through what a trim left failed no check, and
+    /// one in a part whose shape is not followed read as checked.
+    #[test]
+    fn a_hole_is_judged_on_the_finished_part_or_not_called_checked() {
+        let judged = |shaped: &str, depth: f64| {
+            let source = format!(
+                "p=box('p',(200,100,30),grounded=True)\n{shaped}\nhole(p,'z+',at=(100,50),diameter=8,depth={depth})\n"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("hole.star", &source, &BTreeMap::new()).unwrap();
+            let exact = json!({"state":"verified"});
+            let said = summary(&report, &evaluated.model, Some(&exact));
+            [&said["state"], &said["joints_and_holes"]["state"]]
+                .map(|v| v.as_str().unwrap().to_owned())
+        };
+        let trim = "trim(p,(0,0,12),(0,0,-1))";
+        assert_eq!(judged(trim, 20.0), ["failed", "checked"]);
+        assert_eq!(judged(trim, 12.0), ["passed", "checked"]);
+        let shell = "shell(p,thickness=5,open=['z-'])";
+        assert_eq!(judged(shell, 12.0), ["incomplete", "incomplete"]);
+    }
 
     #[test]
     fn accepted_program_is_not_exact_validation_and_incomplete_distance_is_not_pass() {

@@ -704,6 +704,7 @@ pub(crate) fn part_holes(
     // Only the faces' spans are read; trimming every hole out of every
     // face first made a part with n holes cost O(n²) polygon booleans.
     let faces = part.holes().next().map(|_| part.face_spans());
+    let mut unverified: Vec<(&str, [f64; 3])> = Vec::new();
     for (hole, (local_entry, local_inward)) in part.finished_holes() {
         let radius = hole.diameter_mm / 2.0;
         let entry = part.to_world(local_entry);
@@ -728,18 +729,30 @@ pub(crate) fn part_holes(
                 (inside, at, face)
             });
         let off_face = matches!(fit, Some((false, ..)));
-        // A blind hole ends in the material on its axis and rim, which a
-        // cut or pocket behind it can cut short (reviews PG-4, PG-11).
-        // Only up to a wall past the hole's end matters to the checks
-        // below. A rim already off the face is reported as such, not
-        // again as missing material.
-        let thickness = if hole.through {
-            span
+        // The hole ends in the material on its axis and rim, which a cut,
+        // pocket or boolean behind it can cut short (reviews PG-4, PG-11, run
+        // 1754). Only up to a wall past a blind hole's end matters to the
+        // checks below. A rim already off the face is reported as such, not
+        // again as missing material; one that a round face falls away from
+        // past the hole's end meets none.
+        let falls_away = matches!(fit, Some((_, _, face)) if matches!(
+            face.kind,
+            FaceKind::Cylindrical { radius_mm } if radius < radius_mm
+                && radius_mm - (radius_mm * radius_mm - radius * radius).sqrt() >= hole.depth_mm
+        ));
+        let rim = if off_face || falls_away { 0.0 } else { radius };
+        let depth = hole.depth_mm;
+        // What is not followed has at most the body's thickness, which can
+        // settle a hole on its own.
+        let thickness = if !hole.through {
+            let limit = span.min(depth + least + 1.0);
+            part.behind_blind(local_entry, local_inward, rim, depth, limit)
+                .map(|(material, _)| material)
+                .or_else(|| (span - depth < least - CONTACT_FIT_MM).then_some(span))
+        } else if depth >= span - CONTACT_FIT_MM {
+            Some(span)
         } else {
-            let limit = span.min(hole.depth_mm + least + 1.0);
-            let rim = if off_face { 0.0 } else { radius };
-            part.behind_blind(local_entry, local_inward, rim, hole.depth_mm, limit)
-                .map_or(span, |(material, _)| material)
+            part.last_material(local_entry, local_inward, rim, depth, span)
         };
         if let Some((false, at, face)) = fit {
             issues.push(Issue {
@@ -762,6 +775,10 @@ pub(crate) fn part_holes(
                 hint: "Move the hole inside the face or enlarge the part.".to_owned(),
             });
         }
+        let Some(thickness) = thickness else {
+            unverified.push((&hole.id, entry));
+            continue;
+        };
         if hole.through && hole.depth_mm < thickness - CONTACT_FIT_MM {
             issues.push(Issue {
                 source_lines: Vec::new(),
@@ -830,12 +847,43 @@ pub(crate) fn part_holes(
             });
         }
     }
+    if let Some((_, first)) = unverified.first() {
+        issues.push(Issue {
+            source_lines: Vec::new(),
+            severity: Severity::Warning,
+            kind: HOLE_UNVERIFIED,
+            parts: vec![part.name.clone()],
+            message: format!(
+                "how thick {} is at {} is not known, so neither whether a blind hole breaks through or leaves {} mm, nor whether a through hole crosses it",
+                part.name,
+                first_named(unverified.iter().map(|(id, _)| *id)),
+                round(least),
+            ),
+            where_mm: Some((first.map(round), first.map(round))),
+            hint: "No finding against the holes: do not move or redrill them for this. Not followed are shell(), a push_pull() of a curved or already cut face, and swept, lofted, partly revolved and imported bodies and tools; trim(), split(), cut(), pocket() and booleans with boxes, extrusions and full revolves are."
+                .to_owned(),
+        });
+    }
+}
+
+/// `names` as a list that ends after the first eight.
+fn first_named<'a>(names: impl ExactSizeIterator<Item = &'a str>) -> String {
+    const MOST: usize = 8;
+    let more = names.len().saturating_sub(MOST);
+    let named = names.take(MOST).collect::<Vec<_>>().join(", ");
+    if more == 0 {
+        named
+    } else {
+        format!("{named} and {more} more")
+    }
 }
 
 /// The least material a blind hole must leave behind it before the far
 /// side shows or breaks out (a 13 mm hinge cup in a 16 mm door leaves 3 mm),
 /// unless the part's workshop keeps more.
 pub(crate) const THIN_WALL_MM: f64 = 3.0;
+/// How thick a part is at a hole is not known.
+pub const HOLE_UNVERIFIED: &str = "hole_unverified";
 /// Less than that is left behind a blind hole.
 pub(crate) const HOLE_WALL_TOO_THIN: &str = "hole_wall_too_thin";
 

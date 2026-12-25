@@ -18,6 +18,7 @@ mod declared_bracing_bypasses;
 mod declared_bracing_doubts;
 mod deep_values;
 mod document;
+mod drill_finished;
 mod drill_material;
 mod edge_finish_fit;
 mod exact_shapes;
