@@ -997,9 +997,10 @@ impl KetchupApp {
     }
 
     /// Says that the typed `value` was applied; of a drawing whose followed areas are found
-    /// first, the status line keeps saying that.
-    fn move_applied(&mut self, value: String) -> bool {
-        if self.solid_tools.drawing_edit_awaits_regions.is_some() {
+    /// first, the status line keeps saying that until they are.
+    pub(super) fn move_applied(&mut self, value: String) -> bool {
+        if let Some(awaited) = &mut self.solid_tools.drawing_edit_awaits_regions {
+            awaited.typed = Some(value);
             return true;
         }
         self.digest = self.catalog.format(

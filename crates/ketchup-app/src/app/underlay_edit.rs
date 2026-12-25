@@ -64,6 +64,8 @@ pub(crate) struct AwaitedDrawingEdit {
     batch: CommandBatch,
     /// Makes the edit again, as the window made it.
     redo: Box<dyn FnOnce(&mut KetchupApp)>,
+    /// The value typed for it, which the status line names once it is made.
+    pub(crate) typed: Option<String>,
 }
 
 impl KetchupApp {
@@ -98,6 +100,7 @@ impl KetchupApp {
         self.solid_tools.drawing_edit_awaits_regions = Some(AwaitedDrawingEdit {
             batch,
             redo: Box::new(redo),
+            typed: None,
         });
     }
 
@@ -128,7 +131,13 @@ impl KetchupApp {
             return true;
         }
         if let Some(awaited) = self.solid_tools.drawing_edit_awaits_regions.take() {
+            let before = self.document_revision();
             (awaited.redo)(self);
+            let made = self.document_revision() != before;
+            let waits_again = self.solid_tools.drawing_edit_awaits_regions.is_some();
+            if let Some(typed) = awaited.typed.filter(|_| made || waits_again) {
+                self.move_applied(typed);
+            }
         }
         self.solid_tools.drawing_edit_awaits_regions.is_some()
     }

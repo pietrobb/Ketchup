@@ -235,7 +235,9 @@ impl Drawing<'_> {
             Measured::Radial(dimension) => (&dimension.style, false),
             Measured::Elevation(mark) => (&mark.style, false),
         };
-        self.dimension_override(&mut out, style, named.as_deref(), angle, frame);
+        let named = named.as_deref();
+        let handles = &blocks.text_styles;
+        self.dimension_override(&mut out, style, (named, handles), angle, frame);
         Ok(out)
     }
 

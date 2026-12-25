@@ -8,7 +8,7 @@
 //! its own, ISO 3098 as AutoCAD's `isocp.shx`, bold `isoct.shx`. An italic text in ISO 3098
 //! or in the font its drawing gives it leans 15° (51 of a TEXT, `\Q15;` of an MTEXT).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use super::super::code_page::CodePage;
@@ -520,12 +520,12 @@ impl Drawing<'_> {
 
     /// The STYLE records of the fonts the texts of `edits` still there, and of its leaders
     /// and dimensions, are given that the drawing has no style of ([`style_of`]), each in its TrueType or
-    /// shape file.
+    /// shape file, with their handles by name.
     pub(super) fn text_styles_written(
         &self,
         edits: &UnderlayEdits,
         handles: &mut Option<u64>,
-    ) -> Option<TableRecords> {
+    ) -> Option<(TableRecords, BTreeMap<&'static str, u64>)> {
         let read_leaders = (edits.redimensioned_objects.iter())
             .filter(|(id, _)| !edits.removed_objects.contains(id))
             .map(|(_, now)| now);
@@ -571,21 +571,25 @@ impl Drawing<'_> {
             return None;
         }
         let table = self.text_style_table.as_ref();
-        self.table_records(
+        let mut own = BTreeMap::new();
+        let records = self.table_records(
             b"STYLE",
             table,
             styles.len(),
             handles,
             |out, owner, handles| {
                 for (name, file) in styles {
-                    self.text_style_record(out, name, file, owner, handles);
+                    let handle = self.text_style_record(out, name, file, owner, handles);
+                    own.extend(handle.map(|handle| (name, handle)));
                 }
             },
-        )
+        )?;
+        Some((records, own))
     }
 
     /// Writes the STYLE record named `name` of font file `file` to `out`, owned by the table
     /// of handle `owner`: of no fixed height, its letters as wide as the font draws them.
+    /// Its handle.
     fn text_style_record(
         &self,
         out: &mut Vec<u8>,
@@ -593,9 +597,10 @@ impl Drawing<'_> {
         file: &str,
         owner: Option<&[u8]>,
         handles: &mut Option<u64>,
-    ) {
+    ) -> Option<u64> {
         self.push_pair(out, 0, b"STYLE");
-        if let Some(handle) = take_handle(handles) {
+        let handle = take_handle(handles);
+        if let Some(handle) = handle {
             self.push_pair(out, 5, format!("{handle:X}").as_bytes());
         }
         if self.subclassed {
@@ -612,6 +617,7 @@ impl Drawing<'_> {
         self.push_pair(out, 42, b"2.5");
         self.push_pair(out, 3, file.as_bytes());
         self.push_pair(out, 4, b"");
+        handle
     }
 
     /// With every text in `font` (Peťo k44420), each text style of the drawing set in its

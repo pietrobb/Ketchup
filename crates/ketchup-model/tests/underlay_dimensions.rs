@@ -1045,6 +1045,11 @@ fn a_dimension_given_a_text_and_a_font_is_written_so_and_a_grip_brings_back_its_
         text.contains("2\nKECUP_ISO3098\n"),
         "its text style: {text}"
     );
+    // Its override names that style, written beside it for the first time.
+    let (_, record) = text.split_once("0\nSTYLE\n5\n").unwrap();
+    assert!(record.contains("2\nKECUP_ISO3098\n"), "{text}");
+    let handle = record.lines().next().unwrap();
+    assert_eq!(overrides_of(&text)[0]["340"], handle);
     let again = read_dxf_underlay(&written, options()).unwrap().lines;
     let found = (again.objects().objects.iter())
         .position(|object| object.parent.is_none() && object.handle == 0x40)
