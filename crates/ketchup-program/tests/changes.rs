@@ -133,6 +133,48 @@ c = box(\"c\", (20, 20, 20), at=(70, 70, 0), grounded=True)
     );
 }
 
+/// Review run 1759: relations read off the boxes in both reports hid what an
+/// edit did to the solids, or gave the gap of the boxes as theirs.
+#[test]
+fn a_pair_neither_report_measured_is_told_with_the_least_gap_of_its_boxes() {
+    let source = |top: u32, z: u32| {
+        format!(
+            "post = box(\"post\", (60, 60, 800), grounded=True)
+trim(post, (0, 0, {top}), (0, 0, 1))
+beam = box(\"beam\", (60, 60, 60), at=(0, 0, {z}), grounded=True)
+other = box(\"other\", (60, 60, 60), at=(500, 0, 0), grounded=True)
+"
+        )
+    };
+    let base = source(700, 805);
+    let least = |mm: f64| json!({"kind": "gap", "gap_mm": mm, "approx": true});
+
+    let moved = between(&base, &source(700, 810));
+    let pair = of(&moved.relations, &["beam", "post"]);
+    assert_eq!(pair.change, ChangeKind::Changed);
+    assert_eq!(pair.before, Some(least(5.0)));
+    assert_eq!(pair.after, Some(least(10.0)));
+
+    let trimmed = between(&base, &source(600, 805));
+    let pair = of(&trimmed.relations, &["beam", "post"]);
+    assert_eq!(pair.change, ChangeKind::NotComparable);
+    for side in [&pair.before, &pair.after] {
+        let side = side.as_ref().unwrap();
+        assert_eq!(
+            (&side["gap_mm"], &side["approx"]),
+            (&json!(5.0), &json!(true))
+        );
+    }
+
+    // An edit elsewhere leaves the pair alone, and so does a new name.
+    let elsewhere = between(&base, &base.replace("(500, 0, 0)", "(600, 0, 0)"));
+    assert_eq!(elsewhere.relations, [], "{:#?}", elsewhere.relations);
+    let renamed = base.replace("\"post\"", "\"leg\"");
+    let renames = Renames::from([("post".to_owned(), "leg".to_owned())]);
+    let changes = ReportChanges::between(&report(&base), &renames, &report(&renamed));
+    assert_eq!(changes.relations, [], "{:#?}", changes.relations);
+}
+
 const BEAM: &str = "load_path(only=[\"f\"])
 self_weight([\"f\"])
 timber_design({\"C24\": \"C24\"})

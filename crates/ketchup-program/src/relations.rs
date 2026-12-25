@@ -376,6 +376,47 @@ fn exact_relation(a: &Part, b: &Part, mut relation: Relation, pair: ExactPair) -
     relation
 }
 
+/// Most pairs [`gaps_to_measure`] asks for: the largest example has some 330;
+/// past them a relation keeps the gap of the boxes and says so.
+const MAX_MEASURED_GAPS: usize = 1_000;
+
+/// The pairs related by a gap that their boxes do not settle: only the exact
+/// solids tell how far apart they are, and whether an edit changed it (review
+/// run 1759). An intersect() can leave a gap inside boxes that meet.
+pub(crate) fn gaps_to_measure(model: &ProgramModel) -> Vec<(&Part, &Part)> {
+    let parts = &model.parts;
+    let bounds: Vec<_> = parts.iter().map(Part::world_bounds).collect();
+    let boxes: Vec<_> = parts.iter().map(Part::obb).collect();
+    let boxed: Vec<bool> = parts.iter().map(crate::exact::box_is_solid).collect();
+    let intersected: Vec<bool> = (parts.iter())
+        .map(|part| (part.booleans()).any(|boolean| boolean.kind == ProgramBooleanKind::Intersect))
+        .collect();
+    let solids = (0..parts.len())
+        .filter(|index| parts[*index].is_solid() && parts[*index].unread_import().is_none())
+        .collect();
+    let mut found = Vec::new();
+    near_pairs(&bounds, solids, GAP_LIMIT_MM, |left, right| {
+        if boxed[left] && boxed[right] {
+            return ControlFlow::Continue(());
+        }
+        let apart = boxes[left].separation(&boxes[right]);
+        let open = if apart > CONTACT_FIT_MM {
+            apart <= GAP_LIMIT_MM && boxes[left].distance(&boxes[right]) <= GAP_LIMIT_MM
+        } else {
+            intersected[left] || intersected[right]
+        };
+        if open && !validate::boxes_settle(&parts[left], &parts[right]) {
+            found.push((&parts[left], &parts[right]));
+        }
+        if found.len() == MAX_MEASURED_GAPS {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    });
+    found
+}
+
 /// Every pair of parts that touch, overlap or lie within [`GAP_LIMIT_MM`],
 /// plus every jointed pair; in model order, the first part first.
 #[must_use]

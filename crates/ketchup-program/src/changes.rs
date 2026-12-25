@@ -21,8 +21,9 @@ pub enum ChangeKind {
     Added,
     Removed,
     Changed,
-    /// One report measured the pair on the exact solids and the other only on
-    /// their boxes: the difference says nothing of the edit.
+    /// A report has the pair only from the boxes of its parts: one of the two,
+    /// so that their difference says nothing of the edit, or both alike while
+    /// the edit changed a part, whose solid may sit otherwise now.
     NotComparable,
 }
 
@@ -222,6 +223,26 @@ fn on_boxes(relation: &Relation) -> bool {
         )
 }
 
+/// Whether how the two parts sit was not measured on their solids, which may
+/// sit otherwise than the relation says.
+fn unmeasured(relation: &Relation) -> bool {
+    match relation.kind {
+        RelationKind::Overlap => matches!(
+            relation.status,
+            Some(OverlapStatus::Unverified | OverlapStatus::Unchecked)
+        ),
+        RelationKind::Gap => relation.approx || relation.gap_mm.is_none(),
+        RelationKind::Contact | RelationKind::Touch => relation.approx,
+    }
+}
+
+/// Whether the numbers of the two relations come from the same measurement.
+fn comparable(a: &Relation, b: &Relation) -> bool {
+    let gaps = [a, b].map(|relation| (relation.kind == RelationKind::Gap, relation.gap_mm));
+    let one_gap_unknown = matches!(gaps, [(true, a), (true, b)] if a.is_some() != b.is_some());
+    on_boxes(a) == on_boxes(b) && !one_gap_unknown
+}
+
 /// The relation with its parts in name order, called as they are now.
 fn ordered(relation: &Relation, renames: &Renames) -> Relation {
     let mut relation = relation.clone();
@@ -248,15 +269,25 @@ fn relation_changes(before: &Report, renames: &Renames, after: &Report) -> Vec<C
             .collect()
     };
     let (old, new) = (by_parts(before, renames), by_parts(after, &none));
+    let prints: BTreeMap<&str, u64> = (before.part_prints.iter())
+        .map(|(name, print)| (now(renames, name), *print))
+        .collect();
+    let edited = |name: &String| prints.get(name.as_str()) != after.part_prints.get(name);
     let pairs: BTreeSet<_> = old.keys().chain(new.keys()).collect();
     let mut changes = Vec::new();
     for parts in pairs {
         let (was, is) = (old.get(parts), new.get(parts));
-        if was == is {
+        let same = was == is;
+        if same && !(is.is_some_and(unmeasured) && parts.iter().any(edited)) {
             continue;
         }
-        let comparable = !matches!((was, is), (Some(a), Some(b)) if on_boxes(a) != on_boxes(b));
-        let (before, after) = differing(was.map(relation_state), is.map(relation_state));
+        let comparable = !same && was.zip(is).is_none_or(|(was, is)| comparable(was, is));
+        let (before, after) = (was.map(relation_state), is.map(relation_state));
+        let (before, after) = if same {
+            (before.map(Value::Object), after.map(Value::Object))
+        } else {
+            differing(before, after)
+        };
         changes.push((
             relation_rank(was, is, comparable),
             Change {
@@ -324,7 +355,8 @@ fn object(value: Value) -> Map<String, Value> {
     }
 }
 
-/// Both states without what they share, the kind of a relation aside.
+/// Both states without what they share, the kind of a relation aside and that
+/// it was read off the boxes: a number without `approx` is one of the solids.
 fn differing(
     mut before: Option<Map<String, Value>>,
     mut after: Option<Map<String, Value>>,
@@ -332,7 +364,9 @@ fn differing(
     if let (Some(before), Some(after)) = (&mut before, &mut after) {
         let shared: Vec<String> = before
             .iter()
-            .filter(|(key, value)| *key != "kind" && after.get(*key) == Some(*value))
+            .filter(|(key, value)| {
+                !["kind", "approx"].contains(&key.as_str()) && after.get(*key) == Some(*value)
+            })
             .map(|(key, _)| key.clone())
             .collect();
         for key in shared {

@@ -55,9 +55,12 @@ program evaluation, not a native geometry check. Unverified is neither wrong nor
 `issues`, `relations` (contact, gap, overlap or joint of a pair) and `statics` (`carries`:
 the first part rests on the second; the checks of `joint` and `member`). Each row says
 `added`, `removed` or `changed` and holds what differs in `before` and `after`; `null` means
-no such entry (parts over 20 mm apart have no relation). `not_comparable` marks a pair only
-one of the two reports measured on the exact solids. The answer shows the first 8 rows of
-each list, clashes and lost contacts first; `counts` has the totals, `truncated` says rows
+no such entry (parts over 20 mm apart have no relation). A gap is that of the exact solids
+once their check ended; `approx: true` marks a number read off the boxes of parts that are
+not their boxes (a trim, a profile), and such a gap is the least one. `not_comparable` marks
+a pair only one of the two reports measured on the exact solids, or neither did while the
+edit changed one of its parts: how it sits now is unverified, even where both sides read the
+same. The answer shows the first 8 rows of each list, clashes and lost contacts first; `counts` has the totals, `truncated` says rows
 are left out, and `section=changes` pages them all. `state` is `compared`, `pending` while
 the checks run, or `unknown` with the reason (a new document, a report cut short): unknown
 never means unchanged. An answer without a comparison previews the first relations instead.

@@ -218,3 +218,74 @@ fn the_page_of_changes_follows_the_exact_solids() {
     assert_eq!(row["before"]["gap_mm"], 28.3, "{paged:#}");
     assert_eq!(row["after"]["gap_mm"], 14.1, "{paged:#}");
 }
+
+/// Review run 1759: a trim leaves the box of its part, so the gap of the boxes
+/// hid that an edit changed the gap of the solids, or was given in its place.
+#[test]
+fn the_changes_of_a_trimmed_part_are_those_of_its_solid() {
+    const TRIM: &str = "trim(post, (0, 0, TOP), (0, 0, 1))\n";
+    const COMMON: &str = "intersect(post, box(\"t\", (60, 60, TOP), tool=True))\n";
+    const STATED: &str = "expect_gap(post, beam, 105)\n";
+    let source = |cut: &str, (top, z): (u32, u32), stated: &str| {
+        format!(
+            "post = box(\"post\", (60, 60, 800), grounded=True)\n{}beam = box(\"beam\", (60, 60, 60), at=(0, 0, {z}), grounded=True)\n{stated}",
+            cut.replace("TOP", &top.to_string())
+        )
+    };
+    let mut wire = Wire::new();
+    let mut found = Vec::new();
+    for (name, from, to, cut, stated) in [
+        ("deeper trim", (700, 805), (600, 805), TRIM, ""),
+        ("beam moved", (700, 805), (700, 810), TRIM, ""),
+        ("boxes overlap", (700, 790), (600, 790), TRIM, ""),
+        ("intersected", (700, 805), (600, 805), COMMON, ""),
+        (
+            "intersected, boxes overlap",
+            (700, 790),
+            (600, 790),
+            COMMON,
+            "",
+        ),
+        ("stated", (700, 805), (600, 805), TRIM, STATED),
+    ] {
+        for (state, new) in [(from, true), (to, false)] {
+            let applied = wire
+                .call_within(
+                    apply(&source(cut, state, stated), new),
+                    Duration::from_secs(60),
+                )
+                .result
+                .unwrap();
+            if !applied["exact_collisions"].is_null() {
+                settled_exact_check(&mut wire, &applied);
+            }
+        }
+        let request = page(wire.app.live_bridge_stamp(), 0);
+        let paged = wire
+            .answer_within(request, Duration::from_secs(60))
+            .result
+            .unwrap();
+        assert_eq!(paged["state"], "compared", "{name}: {paged:#}");
+        let row = (paged["rows"].as_array().unwrap().iter())
+            .find(|row| row["about"] == "relation")
+            .cloned();
+        found.push((name, row));
+    }
+    let gaps = |before: f64, after: f64| {
+        Some(
+            json!({"change": "changed", "about": "relation", "parts": ["beam", "post"],
+            "before": {"kind": "gap", "gap_mm": before}, "after": {"kind": "gap", "gap_mm": after}}),
+        )
+    };
+    assert_eq!(
+        found,
+        [
+            ("deeper trim", gaps(105.0, 205.0)),
+            ("beam moved", gaps(105.0, 110.0)),
+            ("boxes overlap", gaps(90.0, 190.0)),
+            ("intersected", gaps(105.0, 205.0)),
+            ("intersected, boxes overlap", gaps(90.0, 190.0)),
+            ("stated", gaps(105.0, 205.0)),
+        ]
+    );
+}

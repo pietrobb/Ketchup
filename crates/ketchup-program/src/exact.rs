@@ -249,13 +249,16 @@ fn jointed_pairs(model: &ProgramModel) -> impl Iterator<Item = (String, String)>
 }
 
 /// Every pair whose distance only the native solids give: the declared ones,
-/// the joined ones and those whose boxes almost touch.
+/// the joined ones, those whose boxes almost touch and those a relation gives
+/// the gap of.
 #[must_use]
 pub fn distance_pairs(model: &ProgramModel) -> BTreeSet<(String, String)> {
     let mut pairs = measured_pairs(model);
     if !model.parts.iter().all(box_is_solid) {
         pairs.extend(jointed_pairs(model));
         pairs.extend(crate::near_gap::pairs_to_measure(model));
+        let gaps = crate::relations::gaps_to_measure(model);
+        pairs.extend(gaps.into_iter().map(|(a, b)| key(&a.name, &b.name)));
     }
     pairs
 }

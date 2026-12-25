@@ -153,6 +153,9 @@ pub struct Report {
     /// The program lines of every part, to name the lines of later issues.
     #[serde(skip)]
     part_sources: BTreeMap<String, Vec<SourceLines>>,
+    /// The print of every part, to tell which parts an edit changed.
+    #[serde(skip)]
+    part_prints: BTreeMap<String, u64>,
     /// Made by [`report_before_exact`]: only the collisions are listed yet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     checks_pending: bool,
@@ -249,10 +252,11 @@ impl Report {
     }
 
     /// A report read back from the program worker names the program lines of
-    /// its parts again from the evaluation it describes.
+    /// its parts again from the evaluation it describes, and knows their shapes.
     #[must_use]
     pub fn with_part_sources(mut self, evaluated: &Evaluated) -> Self {
         self.part_sources.clone_from(&evaluated.part_sources);
+        self.part_prints = part_prints(&evaluated.model);
         self
     }
 
@@ -278,6 +282,7 @@ impl Report {
             unused_overrides: evaluated.unused_overrides.clone(),
             truncated: None,
             part_sources: evaluated.part_sources.clone(),
+            part_prints: part_prints(&evaluated.model),
             checks_pending: false,
         };
         report.set_issues(vec![Issue {
@@ -525,6 +530,7 @@ pub fn report(evaluated: &Evaluated) -> Report {
         unused_overrides: evaluated.unused_overrides.clone(),
         truncated: None,
         part_sources: evaluated.part_sources.clone(),
+        part_prints: part_prints(&evaluated.model),
         checks_pending: false,
     }
 }
@@ -553,6 +559,7 @@ pub fn report_before_exact(evaluated: &Evaluated) -> Report {
         unused_overrides: evaluated.unused_overrides.clone(),
         truncated: None,
         part_sources: evaluated.part_sources.clone(),
+        part_prints: part_prints(&evaluated.model),
         checks_pending: true,
     };
     let mut issues = validate::collisions_only(&evaluated.model);
@@ -561,6 +568,33 @@ pub fn report_before_exact(evaluated: &Evaluated) -> Report {
     issues.extend(cutting::issues(&report.bom.cutting));
     report.set_issues(issues);
     report
+}
+
+/// A number for the shape and place of each part, its name and those of its
+/// tools aside: an edit that leaves the number leaves the solid.
+fn part_prints(model: &ProgramModel) -> BTreeMap<String, u64> {
+    use model::{Part, ProgramOperation};
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    fn add(part: &Part, hasher: &mut DefaultHasher) {
+        let placed = (part.size_mm, part.at_mm, &part.rotation);
+        format!("{:?}", (placed, &part.body)).hash(hasher);
+        for operation in &part.operations {
+            if let ProgramOperation::Boolean(boolean) = operation {
+                format!("{:?}", boolean.kind).hash(hasher);
+                add(&boolean.tool, hasher);
+            } else {
+                format!("{operation:?}").hash(hasher);
+            }
+        }
+    }
+    let print = |part: &Part| {
+        let mut hasher = DefaultHasher::new();
+        add(part, &mut hasher);
+        hasher.finish()
+    };
+    (model.parts.iter())
+        .map(|part| (part.name.clone(), print(part)))
+        .collect()
 }
 
 /// Names on every issue the program lines that define its parts, in order and
