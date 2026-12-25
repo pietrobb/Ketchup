@@ -735,8 +735,8 @@ impl KetchupApp {
             .unwrap_or(0)
     }
 
-    /// The world box of `object`, kept while the pointer stays on it: a group of a large
-    /// house has hundreds of parts.
+    /// The world box of `object`, kept while the pointer stays on it: a group of a big
+    /// model has hundreds of parts.
     pub(crate) fn hovered_object_bounds(&self, object: &PickedObject) -> Option<[Vec3; 2]> {
         let snapshot = self.document.current();
         self.refresh_interaction_projection_cache(&snapshot);
