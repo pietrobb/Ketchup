@@ -16,7 +16,7 @@ fn enter(shell: &mut Shell, value: &str) {
 }
 
 /// Every open line of the model from its start to its end, in the order drawn.
-fn lines(shell: &Shell) -> Vec<[Vec3; 2]> {
+pub(crate) fn lines(shell: &Shell) -> Vec<[Vec3; 2]> {
     let snapshot = shell.app().document_snapshot();
     (snapshot.occurrences())
         .filter_map(|occurrence| {

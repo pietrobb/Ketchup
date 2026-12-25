@@ -1,5 +1,8 @@
 //! Correcting the size of the shape just drawn: a value typed right after it draws the same
 //! shape again from what it was before its last point, in place of the step that drew it.
+//! A chain of lines goes on from the end of the last one, so there a value corrects the line
+//! only when its end was clicked and the pointer has not left that place; else it is the
+//! next line.
 
 use crate::gesture::{ShapeCorrection, SketchGesture};
 use crate::*;
@@ -24,19 +27,28 @@ impl KetchupApp {
             // The shape takes one more point.
             return true;
         }
+        let line = self.active_tool == ActiveTool::Line;
         let corrects = self.gesture.underlay_draw.is_none()
             && match self.active_tool {
-                ActiveTool::Line | ActiveTool::Spline => false,
+                // A line that closed its outline ended the chain.
+                ActiveTool::Line => last.is_some() && self.gesture.sketch.start.is_some(),
+                ActiveTool::Spline => false,
                 _ => self.draws_shape(),
             };
         if corrects {
+            if let (true, Some(start), Some(end)) = (line, drawn.start, last) {
+                self.value_box.input = format_height(length(end - start));
+            }
             let selection = CorrectionSelection {
                 objects: self.selected_objects(),
                 primary_occurrence_id: None,
             };
             self.record_transform_correction(
                 selection,
-                CorrectionOperation::Shape(Box::new(ShapeCorrection { drawn })),
+                CorrectionOperation::Shape(Box::new(ShapeCorrection {
+                    drawn,
+                    resting: None,
+                })),
             );
         } else {
             self.end_transform_correction();
@@ -145,7 +157,10 @@ impl KetchupApp {
         // Once the user starts typing, the value box owns the value: the
         // focus request only takes effect next frame, so the freshly typed
         // text would otherwise be overwritten by the hovered dimensions.
-        if ui.ctx().wants_keyboard_input() || self.value_box.focus {
+        if ui.ctx().wants_keyboard_input()
+            || self.value_box.focus
+            || self.pointer_rests_at_drawn_line(pointer)
+        {
             return;
         }
         let (Some(start), Some(cursor)) = (self.gesture.sketch.start, self.gesture.sketch.cursor)
@@ -159,6 +174,26 @@ impl KetchupApp {
             self.value_box.input.clone_from(&shown.1);
             self.gesture.sketch.shown_reading = Some(shown);
         }
+    }
+
+    /// Whether a value still corrects the line just clicked: the pointer is where it was
+    /// after the click. Once it goes farther than it catches a point, the value is the next
+    /// line, also when it comes back.
+    fn pointer_rests_at_drawn_line(&mut self, pointer: Pos2) -> bool {
+        if self.shape_on_offer().is_none() {
+            return false;
+        }
+        if let Some(CorrectionSession {
+            operation: CorrectionOperation::Shape(line),
+            ..
+        }) = self.transform_tool.correction.as_mut()
+            && line.resting.get_or_insert(pointer).distance(pointer)
+                <= drawing_plane::DRAWING_SNAP_PIXELS
+        {
+            return true;
+        }
+        self.end_transform_correction();
+        false
     }
 
     /// The size of the shape begun at `start` with the pointer at `cursor`, as it is typed.

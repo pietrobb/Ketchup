@@ -8,6 +8,7 @@ use crate::solids_by_hand::{
     Bounds, assert_close, at, boxed_with, click, idle, point_at, program_document,
     program_owns_the_document, solids, typed, v,
 };
+use crate::typed_values_ui::lines;
 use eframe::egui::Key;
 use ketchup_app::AppCommand;
 use ketchup_app::dialogs::ScriptedFileDialogs;
@@ -414,4 +415,194 @@ fn a_corrected_shape_leaves_the_program_in_charge() {
         panic!("{}", shell.app().action_digest())
     };
     assert_close(volume, 120_000.0 - 3000.0, 1e-6, "cut by the program");
+}
+
+/// The ends of every loose line on the top of the box, across it.
+fn line_ends(shell: &Shell) -> Vec<[f64; 4]> {
+    (lines(shell).iter())
+        .map(|[from, to]| [from.x, from.y, to.x, to.y])
+        .collect()
+}
+
+#[track_caller]
+fn assert_lines(shell: &Shell, expected: &[[f64; 4]], what: &str) {
+    let ends = line_ends(shell);
+    let near = |(a, b): (&f64, &f64)| (a - b).abs() < 1e-2;
+    assert!(
+        ends.len() == expected.len()
+            && ends
+                .iter()
+                .flatten()
+                .zip(expected.iter().flatten())
+                .all(near),
+        "{what}: {ends:?} instead of {expected:?}: {}",
+        shell.app().action_digest()
+    );
+}
+
+/// The end was clicked and the pointer is still there: the line gets the length typed, and
+/// the chain goes on from its new end.
+#[test]
+fn a_length_typed_with_the_pointer_at_the_clicked_end_corrects_the_line() {
+    for (value, end) in [
+        ("50", [60.0, 10.0]),
+        ("30;40", [40.0, 50.0]),
+        ("20<90", [10.0, 30.0]),
+    ] {
+        let mut shell = above_the_box();
+        let undo = shell.app().undo_step_count();
+        draw(&mut shell, Key::L, &[[10.0, 10.0], [40.0, 10.0]]);
+        assert_close(
+            shell.app().value_input().parse().unwrap(),
+            30.0,
+            1e-2,
+            "its length",
+        );
+        enter(&mut shell, value);
+        let first = [10.0, 10.0, end[0], end[1]];
+        assert_lines(&shell, &[first], value);
+        assert_eq!(shell.app().undo_step_count(), undo + 1, "{value}");
+        click(&mut shell, v(80.0, 45.0, 20.0));
+        assert_lines(&shell, &[first, [end[0], end[1], 80.0, 45.0]], value);
+        for left in [1, 0] {
+            shell.key(Key::Z, ctrl());
+            assert_eq!(line_ends(&shell).len(), left, "{value}");
+        }
+    }
+}
+
+/// Corrected once, or the pointer moved away, or a direction chosen: it is the next line.
+#[test]
+fn the_next_value_of_a_chain_draws_the_next_line() {
+    let first = [10.0, 10.0, 40.0, 10.0];
+    let drawn = || {
+        let mut shell = above_the_box();
+        draw(&mut shell, Key::L, &[[10.0, 10.0], [40.0, 10.0]]);
+        shell
+    };
+    let mut shell = drawn();
+    enter(&mut shell, "50");
+    enter(&mut shell, "0;30");
+    assert_lines(
+        &shell,
+        &[[10.0, 10.0, 60.0, 10.0], [60.0, 10.0, 60.0, 40.0]],
+        "after a correction",
+    );
+
+    let mut shell = drawn();
+    point_at(&mut shell, v(40.0, 30.0, 20.0));
+    enter(&mut shell, "35");
+    assert_lines(&shell, &[first, [40.0, 10.0, 40.0, 45.0]], "moved away");
+
+    // Also when the pointer comes back to the end.
+    let mut shell = drawn();
+    point_at(&mut shell, v(40.0, 30.0, 20.0));
+    point_at(&mut shell, v(40.0, 10.0, 20.0));
+    enter(&mut shell, "0;35");
+    assert_lines(&shell, &[first, [40.0, 10.0, 40.0, 45.0]], "back again");
+
+    let mut shell = drawn();
+    shell.press_key(Key::ArrowLeft);
+    enter(&mut shell, "35");
+    assert_lines(&shell, &[first, [40.0, 10.0, 40.0, 45.0]], "along green");
+}
+
+/// What is typed is for what the pointer was at when the typing began.
+#[test]
+fn the_pointer_nudged_while_a_length_is_typed_still_corrects_the_line() {
+    let mut shell = above_the_box();
+    draw(&mut shell, Key::L, &[[10.0, 10.0], [40.0, 10.0]]);
+    shell.type_text("5");
+    point_at(&mut shell, v(70.0, 40.0, 20.0));
+    shell.type_text("0");
+    shell.press_key(Key::Enter);
+    assert_lines(&shell, &[[10.0, 10.0, 60.0, 10.0]], "nudged");
+}
+
+#[test]
+fn a_length_that_cannot_be_applied_leaves_the_line_and_the_chain() {
+    let mut shell = above_the_box();
+    draw(&mut shell, Key::L, &[[10.0, 10.0], [40.0, 10.0]]);
+    let drawn = shell.app().canonical_digest();
+    enter(&mut shell, "0");
+    assert_eq!(shell.app().canonical_digest(), drawn);
+    enter(&mut shell, "50");
+    assert_lines(&shell, &[[10.0, 10.0, 60.0, 10.0]], "after a refusal");
+    click(&mut shell, v(60.0, 40.0, 20.0));
+    assert_eq!(line_ends(&shell).len(), 2);
+}
+
+/// A corrected line that ends where the chain began closes the outline as a click there
+/// does, in the step of the line it corrects.
+#[test]
+fn a_corrected_line_closes_the_outline() {
+    let mut shell = above_the_box();
+    draw(&mut shell, Key::L, &[[10.0, 10.0]]);
+    let undo = shell.app().undo_step_count();
+    for step in ["30;0", "0;40"] {
+        enter(&mut shell, step);
+    }
+    click(&mut shell, v(20.0, 45.0, 20.0));
+    // From 40, 50 back to 10, 10.
+    enter(&mut shell, "-30;-40");
+    assert_eq!(
+        line_ends(&shell).len(),
+        0,
+        "{}",
+        shell.app().action_digest()
+    );
+    let [(area, ..)] = drawn_outlines(&shell)[..] else {
+        panic!("{}", shell.app().action_digest())
+    };
+    assert_close(area, 600.0, 1e-3, "a right triangle");
+    assert_eq!(shell.app().undo_step_count(), undo + 3);
+    let closed = shell.app().canonical_digest();
+    enter(&mut shell, "50");
+    assert_eq!(shell.app().canonical_digest(), closed, "nothing to correct");
+    shell.press_key(Key::Escape);
+    shell.key(Key::Z, ctrl());
+    assert_eq!(line_ends(&shell).len(), 2, "the two lines before it");
+}
+
+/// A correction that would cross the chain it closes is refused; the chain stays.
+#[test]
+fn a_corrected_line_that_would_cross_its_outline_is_refused() {
+    let mut shell = above_the_box();
+    draw(
+        &mut shell,
+        Key::L,
+        &[
+            [20.0, 10.0],
+            [60.0, 50.0],
+            [60.0, 10.0],
+            [20.0, 50.0],
+            [30.0, 55.0],
+        ],
+    );
+    let drawn = shell.app().canonical_digest();
+    enter(&mut shell, "0;-40");
+    assert_eq!(shell.app().canonical_digest(), drawn);
+    let said = shell.catalog().text("digest-shape-crosses");
+    assert_eq!(shell.app().action_digest(), said);
+    enter(&mut shell, "0;5");
+    assert_eq!(line_ends(&shell).len(), 4);
+    assert_close(line_ends(&shell)[3][3], 55.0, 1e-2, "corrected after it");
+}
+
+/// Esc and Ctrl+Z in a length being typed end the chain; the line stays as clicked.
+#[test]
+fn a_dropped_length_ends_the_chain_and_leaves_the_line() {
+    for drops_with_esc in [true, false] {
+        let mut shell = above_the_box();
+        draw(&mut shell, Key::L, &[[10.0, 10.0], [40.0, 10.0]]);
+        shell.type_text("5");
+        if drops_with_esc {
+            shell.press_key(Key::Escape);
+        } else {
+            shell.key(Key::Z, ctrl());
+        }
+        assert_lines(&shell, &[[10.0, 10.0, 40.0, 10.0]], "dropped");
+        shell.key(Key::Z, ctrl());
+        assert_lines(&shell, &[], "undone");
+    }
 }

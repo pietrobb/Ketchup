@@ -455,6 +455,8 @@ pub(crate) struct ShapeCorrection {
     /// The shape as it was just before the click or the value that finished it, with the
     /// pointer at the point clicked.
     pub(crate) drawn: SketchGesture,
+    /// Of a line of a chain: where the pointer rested after the click, once it was seen.
+    pub(crate) resting: Option<Pos2>,
 }
 
 #[derive(Clone)]

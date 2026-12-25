@@ -1071,8 +1071,9 @@ impl KetchupApp {
                 let shown = (self.gesture.sketch.cursor)
                     .map(|cursor| cursor - from)
                     .filter(|way| length(*way) > limits::MIN_LENGTH_MM)
-                    .unwrap_or_else(|| {
-                        self.drawing_world_delta(from, Vec3::new(1.0, 0.0, 0.0)) - from
+                    .unwrap_or_else(|| match self.gesture.sketch.axis_lock {
+                        Some(axis) => axis_direction(axis),
+                        None => self.drawing_world_delta(from, Vec3::new(1.0, 0.0, 0.0)) - from,
                     });
                 from + shown * (distance_mm / length(shown))
             }
