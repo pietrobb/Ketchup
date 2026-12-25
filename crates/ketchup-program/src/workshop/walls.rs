@@ -119,7 +119,10 @@ fn stands(material: &impl Fn([f64; 3]) -> bool, (wall, from, to): &Gap) -> bool 
         .any(|shift| leaves(material, add(*from, shift), along, 0.0, limit) > wall - PROBE_MM)
 }
 
-fn first_standing(material: &impl Fn([f64; 3]) -> bool, mut gaps: Vec<Gap>) -> Option<Gap> {
+pub(super) fn first_standing(
+    material: &impl Fn([f64; 3]) -> bool,
+    mut gaps: Vec<Gap>,
+) -> Option<Gap> {
     gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
     gaps.into_iter().find(|gap| stands(material, gap))
 }
@@ -213,15 +216,15 @@ fn between(
 }
 
 /// A hole on the finished part.
-struct Bore {
-    entry: [f64; 3],
-    inward: [f64; 3],
-    radius: f64,
-    depth: f64,
+pub(super) struct Bore {
+    pub entry: [f64; 3],
+    pub inward: [f64; 3],
+    pub radius: f64,
+    pub depth: f64,
 }
 
 impl Bore {
-    fn new(part: &Part, hole: &Hole, (entry, inward): ([f64; 3], [f64; 3])) -> Self {
+    pub fn new(part: &Part, hole: &Hole, (entry, inward): ([f64; 3], [f64; 3])) -> Self {
         let inward = scale(inward, 1.0 / length(inward));
         let world = crate::frame::apply(&part.rotation, inward);
         let span = part.reach(world) - dot(part.to_world(entry), world);
@@ -233,11 +236,11 @@ impl Bore {
         }
     }
 
-    fn end(&self) -> [f64; 3] {
+    pub fn end(&self) -> [f64; 3] {
         add(self.entry, scale(self.inward, self.depth))
     }
 
-    fn prism(&self) -> Prism {
+    pub fn prism(&self) -> Prism {
         let axis = if self.inward[0].abs() < 0.9 {
             [1.0, 0.0, 0.0]
         } else {

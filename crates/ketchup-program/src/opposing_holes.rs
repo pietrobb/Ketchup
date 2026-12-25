@@ -8,12 +8,17 @@ use ketchup_model::tolerance::ROUNDING;
 /// Less than the kept wall is left between two of them.
 pub(crate) const WALL_TOO_THIN: &str = "opposing_holes_wall_too_thin";
 
+/// Whether two holes are drilled straight towards each other, or away.
+pub(crate) fn opposed(axis: [f64; 3], other: [f64; 3]) -> bool {
+    (0..3).all(|i| (axis[i] + other[i]).abs() <= ROUNDING)
+}
+
 /// Holes of `part` that leave less than `least` mm between them.
 pub(crate) fn issues(part: &Part, least: f64, issues: &mut Vec<Issue>) {
     let holes: Vec<_> = part.finished_holes().collect();
     for (index, (a, (a_entry, axis))) in holes.iter().enumerate() {
         for (b, (b_entry, b_axis)) in &holes[index + 1..] {
-            if (0..3).any(|i| (axis[i] + b_axis[i]).abs() > ROUNDING) {
+            if !opposed(*axis, *b_axis) {
                 continue;
             }
             let delta = std::array::from_fn(|i| b_entry[i] - a_entry[i]);

@@ -3794,8 +3794,8 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #       radius than the inner corner has; corner_radius= accepts one up to that size.
 #     wall_too_thin: less than min_wall is left beside machining, under a pocket or cut,
 #       between two pockets or cuts, between one and a hole (where they come nearest),
-#       between two holes from one side, or between any of them and a chamfered or rounded
-#       edge. Without min_wall no such wall is judged: the validation then names the machined
+#       between two holes from one side or at an angle, or between any of them and a chamfered
+#       or rounded edge. Without min_wall no such wall is judged: the validation then names the machined
 #       parts in workshop_tools.walls and does not pass. Nor does it when a finish is on an
 #       edge the wall is not measured to (beside a curved side along z, or ending at an
 #       earlier finish it runs on round), or machining runs out over the finished edge at a
@@ -3804,8 +3804,7 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #       3 mm, is left behind a blind hole or between holes from opposite sides.
 #   They block no edit, but the validation is then failed, with the issues counted by kind in
 #     workshop_tools.limits_missed (of the last two only those under the min_wall given).
-#   Not checked: the part's own outline, the radius of free curves and the wall between holes
-#     drilled at an angle to each other. A part changed by
+#   Not checked: the part's own outline and the radius of free curves. A part changed by
 #     subtract(), intersect(), union(), shell() or push_pull() stays not_verified: make its
 #     recesses with hole(), pocket() or cut() to have them checked.
 #   Example:

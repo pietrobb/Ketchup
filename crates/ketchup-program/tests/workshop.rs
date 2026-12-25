@@ -452,6 +452,82 @@ fn the_wall_between_two_recesses_is_measured_wherever_they_come_near() {
     assert_eq!(report(&format!("{shop}{PLATE}{gone}")).0, []);
 }
 
+/// Review run 1728: the wall between a face bore and an edge dowel was measured
+/// by no check, and nothing said so.
+#[test]
+fn the_wall_between_holes_at_an_angle_is_measured_where_they_come_nearest() {
+    let shop = "workshop(drills=[(5,40),(8,120)],cutters=[(4,20)],corner_radius=4,min_wall=4)\n";
+    let bore = |depth: f64| format!("hole(p,'z+',at=(50,50),diameter=5,depth={depth},id='bore')\n");
+    let dowel = |across: f64, depth: f64| {
+        format!("hole(p,'x-',at=({across},9),diameter=8,depth={depth},id='dowel')\n")
+    };
+    let thin = |machining: &str, wall: &str| {
+        for turned in ["", "mirror(p,axis='z')\n", "mirror(p,axis='x')\n"] {
+            let issue = only(&format!("{shop}{PLATE}{machining}{turned}"));
+            let words = format!("in plate: {wall} mm of material is left between them");
+            says(&issue, "wall_too_thin", &["bore", "dowel", &words]);
+        }
+    };
+    // Side by side, whichever is written first.
+    thin(&(bore(10.0) + &dowel(57.5, 60.0)), "1");
+    thin(&(dowel(57.5, 60.0) + &bore(10.0)), "1");
+    let place = only(&format!("{shop}{PLATE}{}{}", bore(10.0), dowel(57.5, 60.0)));
+    assert_eq!(place.where_mm, Some(([1050., 52.5, 9.], [1050., 53.5, 9.])));
+    // The dowel under the floor of the bore, and ending before its side.
+    thin(&(bore(3.0) + &dowel(50.0, 60.0)), "2");
+    thin(&(bore(14.0) + &dowel(50.0, 45.0)), "2.5");
+    // Rim to rim: 1.5 mm along and, from 13 to 15, 2 mm up.
+    thin(&(bore(3.0) + &dowel(50.0, 46.0)), "2.5");
+    // They meet, or keep the wall.
+    for machining in [
+        bore(14.0) + &dowel(50.0, 60.0),
+        bore(14.0) + &dowel(55.0, 60.0),
+        bore(10.0) + &dowel(60.5, 60.0),
+        bore(14.0) + &dowel(50.0, 43.5),
+        bore(1.0) + &dowel(50.0, 60.0),
+    ] {
+        assert_eq!(
+            report(&format!("{shop}{PLATE}{machining}")).0,
+            [],
+            "{machining}"
+        );
+    }
+    // A groove takes the thinnest place away; the wall under it is left.
+    let groove = "pocket(p,'z+',rect=(20,49,80,54),depth=9,id='groove')\n";
+    let opened = report(&format!(
+        "{shop}{PLATE}{groove}{}{}",
+        bore(16.0),
+        dowel(57.5, 60.0)
+    ))
+    .0;
+    assert_eq!(opened.len(), 1, "{opened:?}");
+    let wall = opened[0].message.strip_prefix("bore and dowel in plate: ");
+    let wall: f64 = wall.unwrap().split(' ').next().unwrap().parse().unwrap();
+    assert!((1.0..1.2).contains(&wall), "{opened:?}");
+    assert!(opened[0].where_mm.unwrap().1[2] <= 9.0, "{opened:?}");
+    // Through the two arms of an angle, passing each other in its opening: past
+    // the arms there is no wall, whether they would meet there or not.
+    let angle = |a: &str, b: &str| {
+        let source = format!(
+            "{shop}p=extrude('plate',profile=[(0,0),(100,0),(100,40),(40,40),(40,100),(0,100)],\
+             distance=40)\n\
+             hole(p,'segment6',world=(0,{a}),diameter=8,depth=100,through=True,id='a')\n\
+             hole(p,'segment1',world=({b}),diameter=8,depth=100,through=True,id='b')\n"
+        );
+        report(&source).0
+    };
+    assert_eq!(angle("60,10", "70,0,21"), []);
+    assert_eq!(angle("60,20", "70,0,20"), []);
+    // Round the inner corner of the angle a thin web is left between them.
+    let web = angle("45,20", "45,0,20");
+    assert_eq!(web.len(), 1, "{web:?}");
+    says(
+        &web[0],
+        "wall_too_thin",
+        &["a and b in plate", "between them"],
+    );
+}
+
 /// Review run 1722: without `min_wall` the thin floor of a pocket went unsaid.
 #[test]
 fn machined_parts_without_a_declared_wall_are_listed() {

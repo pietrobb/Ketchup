@@ -74,7 +74,7 @@ fn tools_state(report: &Report) -> Value {
         (report.issues.iter()).any(|issue| issue.kind == ketchup_program::CHECKS_UNVERIFIED);
     if open.is_empty() && !stopped && !report.checks_pending() {
         return json!({"state": "checked",
-            "not_covered": "A part's own outline, the radius of free curves and the wall between holes drilled at an angle to each other."});
+            "not_covered": "A part's own outline and the radius of free curves."});
     }
     let missing = if open.is_empty() {
         "The checks of the program have not finished."
@@ -505,6 +505,37 @@ mod tests {
         assert_eq!(
             mixed["workshop_tools"]["limits_missed"]["issues"],
             json!({"drill_missing": 1})
+        );
+    }
+
+    /// Review run 1728: 1 mm left between a face bore and an edge dowel gave no
+    /// warning and a passed summary.
+    #[test]
+    fn a_thin_wall_between_holes_at_an_angle_fails_the_summary() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |across: f64| {
+            let source = format!(
+                "workshop(drills = [(5, 40), (8, 80)], cutters = [(8, 20)], corner_radius = 4, min_wall = 4)\np = box('plate', (200, 100, 18), grounded = True)\nhole(p, 'z+', at = (50, 50), diameter = 5, depth = 10, id = 'bore')\nhole(p, 'x-', at = ({across}, 9), diameter = 8, depth = 60, id = 'dowel')"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("angle.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            let thin = (report.issues.iter())
+                .filter(|issue| issue.kind == ketchup_program::workshop::WALL_TOO_THIN)
+                .map(|issue| issue.message.clone())
+                .collect::<Vec<_>>();
+            (summary(&report, &evaluated.model, Some(&exact)), thin)
+        };
+        let (control, thin) = summarized(65.0);
+        assert_eq!(thin, Vec::<String>::new());
+        assert_eq!(control["state"], "passed", "{control:#}");
+        let (failed, thin) = summarized(57.5);
+        assert_eq!(failed["state"], "failed", "{thin:?} {failed:#}");
+        assert_eq!(failed["workshop_tools"]["state"], "failed", "{failed:#}");
+        assert_eq!(thin.len(), 1, "{thin:?}");
+        assert!(
+            thin[0].contains("bore and dowel in plate: 1 mm") && thin[0].contains("at least 4 mm"),
+            "{thin:?}"
         );
     }
 

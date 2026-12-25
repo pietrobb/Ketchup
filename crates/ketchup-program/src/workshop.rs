@@ -6,10 +6,9 @@
 //! A hole is made by a drill of its diameter or milled by a cutter no wider
 //! than it. A cutter leaves its radius in every inner corner. A part changed by
 //! a boolean, a shell or a pushed face is listed as unverified; the outline of
-//! a part, the radius of free curves and the wall between holes drilled at an
-//! angle to each other are not checked. Without `min_wall` the walls are not
-//! measured against a limit, and the machined parts are listed for that; so are
-//! the edge finishes the walls are not measured to.
+//! a part and the radius of free curves are not checked. Without `min_wall` the
+//! walls are not measured against a limit, and the machined parts are listed
+//! for that; so are the edge finishes the walls are not measured to.
 
 use crate::eval::number_text;
 use crate::faces::profile_outline;
@@ -24,6 +23,7 @@ use ketchup_model::tolerance::{CONTACT_FIT_MM, ROUNDING};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod bores;
 mod finishes;
 mod walls;
 
@@ -783,6 +783,9 @@ fn hole_walls(
     found: &mut Vec<Finding>,
 ) {
     let holes: Vec<_> = part.finished_holes().collect();
+    let bores: Vec<_> = (holes.iter())
+        .map(|(hole, placed)| walls::Bore::new(part, hole, *placed))
+        .collect();
     // The wall to a recess is `walls::find`'s.
     let Some(stock) = part.material_test(false) else {
         return;
@@ -824,9 +827,18 @@ fn hole_walls(
             let place = [from, add(from, scale(out, wall))];
             found.push(thin("beside it", hole.id.clone(), wall, least, place));
         }
-        // Holes from the same side; opposing_holes checks those that face.
-        for (other, (other_entry, other_inward)) in &holes[index + 1..] {
+        // opposing_holes checks the holes from opposite sides.
+        for (next, (other, (other_entry, other_inward))) in holes.iter().enumerate().skip(index + 1)
+        {
+            if crate::opposing_holes::opposed(*inward, *other_inward) {
+                continue;
+            }
+            let name = || format!("{} and {}", hole.id, other.id);
             if dot(*inward, *other_inward) < 1.0 - ROUNDING {
+                let gap = bores::between(&bores[index], &bores[next], material, least);
+                if let Some((wall, from, to)) = gap {
+                    found.push(thin("between them", name(), wall, least, [from, to]));
+                }
                 continue;
             }
             let delta = sub(*other_entry, *entry);
@@ -846,9 +858,8 @@ fn hole_walls(
                 add(*entry, scale(*inward, along.max(0.0))),
                 scale(out, radius),
             );
-            let name = format!("{} and {}", hole.id, other.id);
             let place = [from, add(from, scale(out, wall))];
-            found.push(thin("between them", name, wall, least, place));
+            found.push(thin("between them", name(), wall, least, place));
         }
     }
 }
