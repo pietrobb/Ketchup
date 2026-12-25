@@ -1067,7 +1067,7 @@ fn general_revolve_selects_an_axis_previews_exact_angle_and_commits_once() {
 }
 
 #[test]
-fn planar_offset_previews_signed_exact_bounds_and_commits_from_localized_headless_shell() {
+fn planar_offset_previews_a_signed_distance_and_commits_from_localized_headless_shell() {
     let mut shell = Shell::with_catalog(LocaleCatalog::slovak());
     assert!(shell.app_mut().create_closed_polyline(vec![
         [120.0, 0.0],
@@ -1089,35 +1089,34 @@ fn planar_offset_previews_signed_exact_bounds_and_commits_from_localized_headles
     assert_eq!(shell.app().canonical_digest(), before_digest);
 
     shell.type_text("-31");
-    assert!(shell.app().planar_offset_preview_parameters().is_none());
+    assert!(shell.app().planar_offset_preview_mm().is_none());
+    assert_eq!(
+        shell.app().action_digest(),
+        shell.catalog().text("digest-planar-offset-collapses")
+    );
     assert_eq!(shell.app().document_revision(), before_revision);
     assert_eq!(shell.app().canonical_digest(), before_digest);
 
     shell.key(Key::A, ctrl());
     shell.type_text("-7.5");
-    let preview = shell.app().planar_offset_preview_parameters().unwrap();
-    assert_eq!(preview.1, -7.5);
-    assert_eq!(preview.2, [[127.5, 7.5, 0.0], [212.5, 52.5, 0.0]]);
+    assert_eq!(shell.app().planar_offset_preview_mm(), Some(-7.5));
     assert_eq!(shell.app().document_revision(), before_revision);
     assert_eq!(shell.app().canonical_digest(), before_digest);
 
     shell.press_key(Key::Enter);
     let committed_digest = shell.app().canonical_digest();
-    let committed = shell.app().latest_planar_offset_parameters().unwrap();
     assert_eq!(shell.app().document_revision(), before_revision + 1);
-    assert_eq!(committed.1, preview.0);
-    assert_eq!(committed.2, -7.5);
+    let drawn = crate::group_shapes_ui::drawn_outlines(&shell);
+    assert_eq!(drawn.len(), 2, "the drawn outline stays");
+    assert_eq!(drawn[0].0, 6000.0);
+    assert_eq!(drawn[1].0, 85.0 * 45.0);
+    assert_eq!(drawn[1].1, [[127.5, 7.5, 0.0], [212.5, 52.5, 0.0]]);
     assert_ne!(committed_digest, before_digest);
 
     shell.key(Key::Z, ctrl());
     assert_eq!(shell.app().canonical_digest(), before_digest);
-    assert!(shell.app().latest_planar_offset_parameters().is_none());
     shell.key(Key::Y, ctrl());
     assert_eq!(shell.app().canonical_digest(), committed_digest);
-    assert_eq!(
-        shell.app().latest_planar_offset_parameters(),
-        Some(committed)
-    );
 }
 
 #[test]

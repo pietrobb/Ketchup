@@ -113,7 +113,7 @@ impl KetchupApp {
                         || self.select_all_source_plan().is_some()
                 }
                 AppCommand::InvertSelection => self.invert_selection_source_plan().is_some(),
-                AppCommand::PlanarOffset => self.selected_planar_offset_profile().is_some(),
+                AppCommand::PlanarOffset => self.planar_offset_source().is_some(),
                 AppCommand::Sweep => self.sweep_preview_candidate().is_some(),
                 AppCommand::Loft => self.loft_preview_candidate().is_some(),
                 AppCommand::Revolve => self.selected_revolve_profile().is_some(),
@@ -279,7 +279,12 @@ impl KetchupApp {
                 let target = drawn
                     .or_else(|| self.hover.target.clone())
                     .filter(is_face)
-                    .or_else(|| selected.filter(is_face));
+                    .or_else(|| selected.filter(is_face))
+                    // An outline selected as a part, in the outliner.
+                    .or_else(|| match self.selection.primary {
+                        Some(_) => None,
+                        None => self.selected_outline_face(),
+                    });
                 if let Some(target) = target {
                     self.select_push_pull_reference(target);
                 }
@@ -826,7 +831,7 @@ impl KetchupApp {
             | AppCommand::SolidIntersect
             | AppCommand::SolidSplit => "command-unavailable-two-solids",
             AppCommand::PlanarOffset | AppCommand::Revolve => self
-                .profile_unavailable_key(id)
+                .profile_unavailable_key()
                 .unwrap_or("command-unavailable-selection"),
             AppCommand::Group => return reason(Some(self.group_refusal())),
             AppCommand::Cut => return reason(self.cut_source().err()),

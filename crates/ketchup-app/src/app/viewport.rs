@@ -1733,13 +1733,7 @@ impl KetchupApp {
         } else if self.active_tool == ActiveTool::Draft {
             self.draft_at_screen(pointer, response.rect);
         } else if self.active_tool == ActiveTool::PlanarOffset {
-            if self.value_box.input.trim().is_empty() {
-                self.gesture.planar_offset_mm =
-                    self.planar_offset_distance_at_screen(pointer, response.rect);
-            }
-            if self.refresh_planar_offset_preview() {
-                self.confirm_planar_offset_preview();
-            }
+            self.click_planar_offset(pointer, response.rect);
         } else if self.active_tool == ActiveTool::Measure {
             let plane_z = self.measure_anchor().map_or_else(
                 || self.rectangle_plane_z(pointer, response.rect),
@@ -3221,6 +3215,7 @@ impl KetchupApp {
         self.paint_rotation_guide(painter, response.rect);
         self.paint_scale_grips(painter, response.rect, response.hover_pos());
         self.paint_mirror_preview(painter, response.rect);
+        self.paint_planar_offset_preview(painter, response.rect);
         self.paint_received_comment(painter, response.rect);
 
         self.paint_measure_span(painter, response.rect);

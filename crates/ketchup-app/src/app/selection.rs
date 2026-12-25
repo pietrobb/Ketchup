@@ -566,7 +566,7 @@ impl KetchupApp {
         }
         let snapshot = self.document.current();
         let profile = snapshot.feature(item.profile_feature_id)?;
-        if self.profile_unavailable_key(AppCommand::Revolve).is_some()
+        if self.profile_unavailable_key().is_some()
             || profile.definition_id() != selection.definition_id
         {
             return None;
@@ -589,11 +589,6 @@ impl KetchupApp {
             axis_start_mm: None,
             axis_end_mm: None,
         })
-    }
-
-    pub(crate) fn selected_planar_offset_profile(&self) -> Option<(DefinitionId, FeatureId)> {
-        self.planar_offset_source_plan()
-            .map(|source| (source.definition_id, source.profile_feature_id))
     }
 
     pub(crate) fn selected_general_finish_target(

@@ -113,7 +113,7 @@ impl KetchupApp {
         // A selected outline that Offset does not take says why.
         let unavailable = Some(id)
             .filter(|id| *id == AppCommand::PlanarOffset)
-            .and_then(|id| self.profile_unavailable_key(id))
+            .and_then(|_| self.profile_unavailable_key())
             .map_or_else(
                 || self.catalog.format("tool-tooltip-unavailable", &arguments),
                 |key| self.catalog.text(key),

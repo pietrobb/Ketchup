@@ -45,6 +45,7 @@ mod object_measures_ui;
 mod object_members_ui;
 mod object_selection_ui;
 mod occurrence_color_ui;
+mod outline_offset_ui;
 mod performance_ai_house;
 mod production_performance;
 mod program_delete_ui;

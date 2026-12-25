@@ -108,6 +108,7 @@ pub(crate) mod ortho;
 #[cfg(test)]
 #[path = "app/ortho_tests.rs"]
 mod ortho_tests;
+pub(crate) mod outline_offset;
 mod outliner;
 pub(crate) mod overlay_edges;
 pub(crate) mod patterns;

@@ -3,6 +3,7 @@
 //! document by the exact worker, so its volume and bounds count, not what the
 //! status line says (review 2026-12-23 og, steps 2 and 3).
 
+use crate::group_shapes_ui::drawn_outlines;
 use crate::harness;
 
 use eframe::egui::{Key, Pos2};
@@ -58,7 +59,7 @@ fn boxed() -> Shell {
     boxed_with(ScriptedFileDialogs::new())
 }
 
-fn empty() -> Shell {
+pub(crate) fn empty() -> Shell {
     let mut shell = boxed();
     shell.click_menu_command("menu-file", AppCommand::New);
     idle(&mut shell);
@@ -240,7 +241,7 @@ fn occurrences(shell: &Shell) -> usize {
 }
 
 /// The point `across` and `up` from the origin in the upright plane of `key`.
-fn upright(key: Key, across: f64, up: f64) -> Vec3 {
+pub(crate) fn upright(key: Key, across: f64, up: f64) -> Vec3 {
     if key == Key::ArrowLeft {
         v(across, 0.0, up)
     } else {
@@ -250,7 +251,7 @@ fn upright(key: Key, across: f64, up: f64) -> Vec3 {
 
 /// Draws one closed shape of `tool` in the upright plane of `key` on the empty
 /// ground and answers its area.
-fn draw_upright(shell: &mut Shell, tool: Key, key: Key) -> f64 {
+pub(crate) fn draw_upright(shell: &mut Shell, tool: Key, key: Key) -> f64 {
     shell.press_key(tool);
     shell.press_key(key);
     click(shell, upright(key, 0.0, 0.0));
@@ -864,74 +865,6 @@ fn an_old_spline_profile_opens_and_push_pull_names_it() {
     assert_eq!(shell.app().undo_step_count(), 0);
 }
 
-/// PP-13: Offset took neither a circle nor an ellipse nor an upright rectangle.
-#[test]
-fn offset_takes_circles_ellipses_and_upright_profiles() {
-    for (tool, plane, expected, precision) in [
-        (Key::C, None, PI * 400.0, 1e-3),
-        (Key::C, Some(Key::ArrowLeft), PI * 400.0, 1e-3),
-        // The rectangle grows with rounded corners.
-        (
-            Key::R,
-            Some(Key::ArrowRight),
-            30.0 * 24.0 + 108.0 * 5.0 + PI * 25.0,
-            0.05,
-        ),
-        // Perimeter of a 20 x 10 ellipse is 96.884.
-        (
-            Key::E,
-            Some(Key::ArrowLeft),
-            PI * 200.0 + 96.884 * 5.0 + PI * 25.0,
-            2e-3,
-        ),
-    ] {
-        let what = format!("{tool:?} {plane:?}");
-        let mut shell = empty();
-        if let Some(plane) = plane {
-            draw_upright(&mut shell, tool, plane);
-        } else {
-            shell.press_key(tool);
-            click(&mut shell, v(0.0, 0.0, 0.0));
-            point_at(&mut shell, v(15.0, 4.0, 0.0));
-            typed(&mut shell, "15");
-        }
-        let undo = shell.app().undo_step_count();
-        shell.press_key(Key::F);
-        typed(&mut shell, "5");
-        let what = format!("{what}: {}", shell.app().action_digest());
-        assert_eq!(shell.app().undo_step_count(), undo + 1, "{what}");
-        assert_close(offset_area(&shell), expected, precision, &what);
-    }
-}
-
-/// The area of the one exact surface in the document.
-fn offset_area(shell: &Shell) -> f64 {
-    let snapshot = shell.app().document_snapshot();
-    let mut document = DocumentStore::from_snapshot(&snapshot).unwrap();
-    let (mut render, mut topology) = (
-        ExactResultRegistry::default(),
-        ExactResultRegistry::default(),
-    );
-    let task = start_exact_evaluation(
-        snapshot,
-        &ContainerData::default(),
-        &render,
-        &topology,
-        Some(worker()),
-        || {},
-    );
-    let products = task.wait(harness::WAIT_DEADLINE).unwrap();
-    publish_exact_products(&mut document, &mut render, &mut topology, &task, products).unwrap();
-    let packages = render.values().collect::<Vec<_>>();
-    let [package] = packages[..] else {
-        panic!("{} surfaces", packages.len())
-    };
-    let ExactBodyPackage::Graph(graph) = package.as_ref() else {
-        panic!("a graph result")
-    };
-    graph.area_mm2
-}
-
 /// PP-13: Revolve refused every upright profile, so nothing could be turned
 /// about a standing axis.
 #[test]
@@ -1017,7 +950,7 @@ fn offset_and_revolve_take_an_outline_selected_as_a_part() {
             assert_close(volume, PI * 300.0 * 30.0, 2e-2, &what);
         } else {
             let grown = 300.0 + 80.0 * 5.0 + PI * 25.0;
-            assert_close(offset_area(&shell), grown, 0.05, &what);
+            assert_close(drawn_outlines(&shell)[1].0, grown, 1e-6, &what);
         }
     }
 }
@@ -1043,40 +976,32 @@ fn offset_and_revolve_name_an_outline_stored_as_a_sketch() {
 
 /// A refusal of the kernel names what to change, not only what failed inside.
 #[test]
-fn a_refused_outline_offset_or_revolve_says_what_to_change() {
-    for (command, hint) in [
-        (AppCommand::Revolve, "hint-exact-revolve"),
-        (AppCommand::PlanarOffset, "hint-exact-offset"),
+fn a_refused_revolve_says_what_to_change() {
+    let mut shell = empty();
+    shell.press_key(Key::L);
+    for [x, y] in [
+        [0.0, 0.0],
+        [40.0, 0.0],
+        [40.0, 10.0],
+        [10.0, 10.0],
+        [10.0, 40.0],
+        [0.0, 40.0],
+        [0.0, 0.0],
     ] {
-        let mut shell = empty();
-        shell.press_key(Key::L);
-        for [x, y] in [
-            [0.0, 0.0],
-            [40.0, 0.0],
-            [40.0, 10.0],
-            [10.0, 10.0],
-            [10.0, 40.0],
-            [0.0, 40.0],
-            [0.0, 0.0],
-        ] {
-            click(&mut shell, v(x, y, 0.0));
-        }
-        idle(&mut shell);
-        let undo = shell.app().undo_step_count();
-        shell.click_menu_command("menu-model", command);
-        if command == AppCommand::Revolve {
-            // The axis runs through the outline.
-            click(&mut shell, v(5.0, 0.0, 0.0));
-            click(&mut shell, v(5.0, 40.0, 0.0));
-            typed(&mut shell, "360");
-        } else {
-            typed(&mut shell, "-12");
-        }
-        let status = shell.app().action_digest().to_owned();
-        assert_eq!(shell.app().undo_step_count(), undo, "{status}");
-        assert!(status.contains(&shell.catalog().text(hint)), "{status}");
-        assert!(hint_card_shows(&shell, &status), "{status}");
+        click(&mut shell, v(x, y, 0.0));
     }
+    idle(&mut shell);
+    let undo = shell.app().undo_step_count();
+    shell.click_menu_command("menu-model", AppCommand::Revolve);
+    // The axis runs through the outline.
+    click(&mut shell, v(5.0, 0.0, 0.0));
+    click(&mut shell, v(5.0, 40.0, 0.0));
+    typed(&mut shell, "360");
+    let status = shell.app().action_digest().to_owned();
+    assert_eq!(shell.app().undo_step_count(), undo, "{status}");
+    let hint = shell.catalog().text("hint-exact-revolve");
+    assert!(status.contains(&hint), "{status}");
+    assert!(hint_card_shows(&shell, &status), "{status}");
 }
 
 /// R1223og-PP-4: beside a shape just drawn the pointer rests on the face under it, and

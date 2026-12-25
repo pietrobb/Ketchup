@@ -700,36 +700,6 @@ struct RevolvePreview {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct PlanarOffsetSourcePlan {
-    source_document_id: DocumentId,
-    source_revision: u64,
-    source_digest: String,
-    source_primary: Option<SelectionId>,
-    source_groups: BTreeSet<GroupId>,
-    edit_context: Vec<EditContext>,
-    definition_id: DefinitionId,
-    profile_feature_id: FeatureId,
-    profile_kind: FeatureKind,
-    world_transform: Transform,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct PlanarOffsetPreviewPlan {
-    source: PlanarOffsetSourcePlan,
-    generated_feature_id: FeatureId,
-    distance_expression: String,
-    distance_mm_bits: u64,
-    command: CanonicalCommand,
-    exact_graph: ExactBRepGraph,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct PlanarOffsetPreview {
-    plan: PlanarOffsetPreviewPlan,
-    batch: CommandBatch,
-}
-
-#[derive(Clone, Debug, PartialEq)]
 struct SweepSourcePlan {
     source_document_id: DocumentId,
     source_revision: u64,

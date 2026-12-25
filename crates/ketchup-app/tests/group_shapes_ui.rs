@@ -11,6 +11,7 @@ use crate::turned_group_ui::{mirror_x, turn};
 use eframe::egui::{Key, Modifiers};
 use harness::Shell;
 use ketchup_app::{AppCommand, dialogs::ScriptedFileDialogs};
+use ketchup_geometry::linalg::CubicBezier;
 use ketchup_interaction::Vec3;
 use ketchup_model::document::{
     CanonicalCommand, CommandBatch, DefinitionId, Dimension, DocumentStore, FeatureId, FeatureKind,
@@ -142,9 +143,20 @@ pub(crate) fn draw(shell: &mut Shell, tool: Key, middle: Vec3) {
     }
 }
 
-/// Points along a line or an arc of a drawn outline, its end left out.
+/// Points along a side of a drawn outline, its end left out.
 fn along(segment: &ProfileSegment) -> Vec<[f64; 2]> {
     const STEPS: u32 = 1024;
+    if let ProfileSegment::CubicBezier {
+        start_mm,
+        control_1_mm,
+        control_2_mm,
+        end_mm,
+    } = segment
+    {
+        let curve = CubicBezier::new([*start_mm, *control_1_mm, *control_2_mm, *end_mm]);
+        let at = |step| curve.eval(f64::from(step) / f64::from(STEPS));
+        return (0..STEPS).map(at).collect();
+    }
     let ProfileSegment::CircularArc {
         start_mm,
         end_mm,
@@ -172,8 +184,17 @@ fn along(segment: &ProfileSegment) -> Vec<[f64; 2]> {
 
 /// Area and world bounds of the one drawn outline that is no solid yet.
 pub(crate) fn drawn_outline(shell: &Shell) -> (f64, Bounds, OccurrenceId) {
+    let [outline] = drawn_outlines(shell)[..] else {
+        panic!("one drawn outline")
+    };
+    outline
+}
+
+/// The area, the bounds in the model and the part of every drawn outline, in the order
+/// they were drawn.
+pub(crate) fn drawn_outlines(shell: &Shell) -> Vec<(f64, Bounds, OccurrenceId)> {
     let snapshot = shell.app().document_snapshot();
-    let mut outlines = snapshot.occurrences().filter_map(|occurrence| {
+    let outlines = snapshot.occurrences().filter_map(|occurrence| {
         let [feature] = snapshot
             .definition(occurrence.definition_id())?
             .feature_ids()
@@ -197,9 +218,7 @@ pub(crate) fn drawn_outline(shell: &Shell) -> (f64, Bounds, OccurrenceId) {
             .collect::<Vec<_>>();
         Some((area.abs(), bounds_of(&points)?, occurrence.id()))
     });
-    let outline = outlines.next().expect("a drawn outline");
-    assert!(outlines.next().is_none(), "one drawn outline");
-    outline
+    outlines.collect()
 }
 
 #[track_caller]

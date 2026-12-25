@@ -28,7 +28,7 @@ impl PushPullReach {
 }
 
 /// The segments of a definition that is one drawn outline, and whether it is closed.
-fn drawn_outline(
+pub(crate) fn drawn_outline(
     snapshot: &Snapshot,
     definition_id: DefinitionId,
 ) -> Option<(&[ProfileSegment], bool)> {
@@ -148,7 +148,7 @@ impl KetchupApp {
     /// Why Offset or Revolve does not take the selection, which is not one
     /// closed outline or a kind of outline it cannot work on; `None` when
     /// nothing is selected or the outline is fine.
-    pub(crate) fn profile_unavailable_key(&self, command: AppCommand) -> Option<&'static str> {
+    pub(crate) fn profile_unavailable_key(&self) -> Option<&'static str> {
         let snapshot = self.document.current();
         let definition_id = self.selected_definition()?;
         let Some((segments, closed)) = drawn_outline(&snapshot, definition_id) else {
@@ -161,21 +161,7 @@ impl KetchupApp {
         if !closed {
             return Some("command-unavailable-open-outline");
         }
-        if holds_spline(segments) {
-            return Some("command-unavailable-spline-outline");
-        }
-        let straight = segments
-            .iter()
-            .any(|segment| matches!(segment, ProfileSegment::Line { .. }));
-        let offset_fits = !straight
-            || ketchup_model::exact_product::exact_planar_offset_profile(
-                segments,
-                closed,
-                snapshot.tolerance(),
-            )
-            .is_some();
-        (command == AppCommand::PlanarOffset && !offset_fits)
-            .then_some("command-unavailable-mixed-outline")
+        holds_spline(segments).then_some("command-unavailable-spline-outline")
     }
 
     /// The point of the revolved outline's plane a click means: a snap, brought

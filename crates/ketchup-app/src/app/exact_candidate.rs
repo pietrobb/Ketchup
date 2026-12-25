@@ -71,7 +71,6 @@ fn kernel_refusal_hint(snapshot: &Snapshot, id: FeatureId) -> Option<&'static st
     match snapshot.feature(id)?.kind() {
         FeatureKind::Pad(_) => Some("hint-exact-outline"),
         FeatureKind::Revolve { .. } => Some("hint-exact-revolve"),
-        FeatureKind::PlanarOffset { .. } => Some("hint-exact-offset"),
         // A pocket or boss: the outline of the tool it cuts or joins.
         FeatureKind::Boolean { tool: body, .. }
         | FeatureKind::RigidTransform { target: body, .. } => kernel_refusal_hint(snapshot, *body),

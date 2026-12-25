@@ -31,6 +31,7 @@ pub mod mesh_recognition;
 mod mesh_topology;
 pub mod persistence;
 pub mod pin_joint;
+pub mod profile_offset;
 pub mod r12_text;
 pub mod room_names;
 pub mod shared_change;

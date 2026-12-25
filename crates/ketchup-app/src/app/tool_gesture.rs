@@ -8,6 +8,7 @@
 
 use super::copy_selection::{Copied, CopyArray};
 use super::underlay_grips::UnderlayGripDrag;
+use crate::app::outline_offset::PlanarOffsetPreview;
 use crate::gesture::DrawingCopyCorrection;
 use crate::length_input::DecimalSeparator;
 use crate::*;
@@ -274,7 +275,7 @@ impl ToolGesture for RevolveTool {
     }
 }
 
-/// The exact preview of the face offset by the typed distance.
+/// The outline at the typed distance from the selected one.
 impl ToolGesture for PlanarOffsetTool {
     fn is_open(&self, app: &KetchupApp) -> bool {
         app.tool_preview.get::<PlanarOffsetPreview>().is_some()
@@ -283,9 +284,7 @@ impl ToolGesture for PlanarOffsetTool {
     fn is_current(&self, app: &KetchupApp) -> bool {
         app.tool_preview
             .get::<PlanarOffsetPreview>()
-            .is_some_and(|preview| {
-                app.planar_offset_source_plan().as_ref() == Some(&preview.plan.source)
-            })
+            .is_some_and(|preview| app.planar_offset_source().as_ref() == Some(&preview.source))
     }
 
     fn cancel(&self, app: &mut KetchupApp) {
@@ -659,17 +658,17 @@ impl KetchupApp {
         // An unreadable value is refused before the gesture or the Push/Pull
         // it would correct is touched. Zero is refused too, except as a
         // correction, which returns the face where it was, as with Rotate.
-        let corrects_last = self.current_last_push_pull().is_some_and(|last| {
-            self.selection
-                .primary
-                .as_ref()
-                .is_none_or(|primary| *primary == last.selection)
-        });
+        let corrected = (self.current_last_push_pull())
+            .filter(|last| match &self.selection.primary {
+                Some(primary) => *primary == last.selection,
+                // Another part selected as a whole is the one to push or pull.
+                None => (self.selected_instance_paths().iter())
+                    .all(|path| *path == last.selection.instance_path),
+            })
+            .cloned();
         // A pocket used its outline up, so no face is there to return to.
-        let returns_face = corrects_last
-            && self.current_last_push_pull().is_some_and(|last| {
-                self.occurrence_in_active_context(&last.selection.instance_path)
-            });
+        let returns_face = (corrected.as_ref())
+            .is_some_and(|last| self.occurrence_in_active_context(&last.selection.instance_path));
         if parse_distance_mm(&self.value_box.input, self.window.decimal)
             .is_none_or(|distance| !returns_face && distance.abs() <= limits::MIN_LENGTH_MM)
         {
@@ -679,12 +678,7 @@ impl KetchupApp {
         // A value typed right after an exact-face Push/Pull corrects that
         // face, whether the selection was cleared or still holds the pushed
         // face (re-bound by Undo and Redo, so its recorded binding is used).
-        if let Some(last) = self.current_last_push_pull().cloned().filter(|last| {
-            self.selection
-                .primary
-                .as_ref()
-                .is_none_or(|primary| *primary == last.selection)
-        }) {
+        if let Some(last) = corrected {
             self.selection.primary = Some(last.selection);
             self.selection.topological = last.topological;
         }

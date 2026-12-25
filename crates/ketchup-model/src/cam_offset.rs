@@ -59,7 +59,7 @@ impl Segment {
         }
     }
 
-    fn with_ends(self, start: Point, end: Point) -> Self {
+    pub(crate) fn with_ends(self, start: Point, end: Point) -> Self {
         match self {
             Self::Line { .. } => Self::Line { start, end },
             Self::Arc { center, ccw, .. } => Self::Arc {
@@ -92,7 +92,7 @@ impl Segment {
     }
 
     /// Angle the arc turns through, in `(0, TAU]`; a closed arc turns a full circle.
-    fn sweep(&self) -> f64 {
+    pub(crate) fn sweep(&self) -> f64 {
         match self {
             Self::Line { .. } => 0.0,
             Self::Arc {
@@ -115,7 +115,7 @@ impl Segment {
         }
     }
 
-    fn tangent_at(&self, point: Point) -> Point {
+    pub(crate) fn tangent_at(&self, point: Point) -> Point {
         match self {
             Self::Line { start, end } => unit(sub(*end, *start)),
             Self::Arc { center, ccw, .. } => {
@@ -286,7 +286,7 @@ pub(crate) fn offset_right(
     let count = segments.len();
     let mut shifted = Vec::with_capacity(count);
     for segment in segments {
-        shifted.push(shift_right(*segment, distance_mm)?);
+        shifted.push(shift_right(*segment, distance_mm).ok_or_else(refused)?);
     }
     // Where each shifted segment starts and ends once its corners are joined,
     // and the arc, if any, that rolls round the corner after it.
@@ -340,12 +340,13 @@ pub(crate) fn offset_right(
     Ok(offset)
 }
 
-fn shift_right(segment: Segment, distance_mm: f64) -> Result<Segment, CamPlannerError> {
+/// `segment` moved to its right; `None` for an arc with no radius left there.
+pub(crate) fn shift_right(segment: Segment, distance_mm: f64) -> Option<Segment> {
     match segment {
         Segment::Line { start, end } => {
             let direction = unit(sub(end, start));
             let normal = [direction[1] * distance_mm, -direction[0] * distance_mm];
-            Ok(Segment::Line {
+            Some(Segment::Line {
                 start: [start[0] + normal[0], start[1] + normal[1]],
                 end: [end[0] + normal[0], end[1] + normal[1]],
             })
@@ -364,7 +365,7 @@ fn shift_right(segment: Segment, distance_mm: f64) -> Result<Segment, CamPlanner
                 radius - distance_mm
             };
             if shifted <= LOOP_TOLERANCE_MM {
-                return Err(refused());
+                return None;
             }
             let scale = |point: Point| {
                 [
@@ -372,7 +373,7 @@ fn shift_right(segment: Segment, distance_mm: f64) -> Result<Segment, CamPlanner
                     center[1] + (point[1] - center[1]) * shifted / radius,
                 ]
             };
-            Ok(Segment::Arc {
+            Some(Segment::Arc {
                 start: scale(start),
                 end: scale(end),
                 center,
@@ -383,7 +384,7 @@ fn shift_right(segment: Segment, distance_mm: f64) -> Result<Segment, CamPlanner
 }
 
 /// Whether trimming left the segment running the way it ran, with length.
-fn keeps_direction(original: &Segment, trimmed: &Segment) -> bool {
+pub(crate) fn keeps_direction(original: &Segment, trimmed: &Segment) -> bool {
     match (original, trimmed) {
         (
             Segment::Line { start, end },
@@ -404,7 +405,7 @@ fn keeps_direction(original: &Segment, trimmed: &Segment) -> bool {
 }
 
 /// Where the full line or circle of `left` meets that of `right`.
-fn curve_intersections(left: &Segment, right: &Segment) -> Vec<Point> {
+pub(crate) fn curve_intersections(left: &Segment, right: &Segment) -> Vec<Point> {
     match (left, right) {
         (
             Segment::Line { start, end },
