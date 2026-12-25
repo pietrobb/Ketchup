@@ -954,7 +954,17 @@ fn joints<'a>(
             }
         };
         let why = match apart {
-            Some(Some(gap)) => Some(format!("they are {} mm apart", round(gap))),
+            // The boxes' gap is only a least one of cut or shaped solids
+            // (review run 1757: 4 mm said of solids 104 mm apart).
+            Some(Some(gap)) => {
+                let measured = answer.is_some_and(|pair| pair.gap_mm().is_some());
+                let least = if measured || boxes_settle(a, b) {
+                    ""
+                } else {
+                    "at least "
+                };
+                Some(format!("they are {least}{} mm apart", round(gap)))
+            }
             Some(None) if boxes_settle(a, b) => continue,
             Some(None) if joint.max_gap_mm <= CONTACT_FIT_MM => {
                 Some("their solids do not touch".to_owned())

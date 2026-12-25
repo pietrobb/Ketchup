@@ -109,7 +109,7 @@ Full report fields:
   (`gap_mm`); `direction`
   is the world unit vector from the first part towards the second; `joint`
   names a declared joint; `approx` marks a pair measured on the box of a
-  profile body or an intersected part. Report pages retrieve every relation.
+  profile body or a cut part, whose `gap_mm` is then the least one. Report pages retrieve every relation.
 - `params`: every parameter with its value, default and range;
 - `bom.cut_list`: identical parts grouped by material and sorted dimensions;
 - `bom.hardware`: fasteners from joints, e.g. `dowel 8x30: 8`;
@@ -707,7 +707,7 @@ outside it.
 | `inner_corner_too_tight` | warning | the narrowest cutter that reaches the floor leaves a larger radius than an inner corner has; `workshop(corner_radius=…)` accepts it |
 | `wall_too_thin` | warning | machining leaves less than `workshop(min_wall=…)` beside it, under a pocket or cut, between two pockets or cuts, between one and a hole (measured where they come nearest, corner to corner too; where the hole runs into it they are one shape, and only its other sides count, from where a rounded corner there ends, not one that opens out from there at more than about 45°, or faster than the side the hole runs into), between two holes from one side or at an angle to each other, or between any of them and an edge as `chamfer()` or `fillet()` leaves it; the wall behind a blind hole is `hole_wall_too_thin`, the one between holes from opposite sides `opposing_holes_wall_too_thin` |
 | `accepted_limit_unused` | warning | an `accept_limit()` matches no finding: the part keeps the limit now, or the operations, kind or side are not those of the warning |
-| `joint_without_contact` | error | a joint connects parts whose finished solids are further apart than its `max_gap`, with the measured gap |
+| `joint_without_contact` | error | a joint connects parts whose finished solids are further apart than its `max_gap`, with the measured gap; `at least` marks the gap of their boxes, given while cut or shaped solids are not measured: they may be further apart |
 | `joint_unverified` | warning | the boxes of the joined parts are within its `max_gap`, but a cut, boolean or shape may leave their solids further apart and they were not measured; never a pass, and no reason to move the parts |
 | `param_out_of_range` | error | a parameter's default is outside its `min`/`max` (an override outside them stops the program at `param()`) |
 | `program_condition_failed` | error | `check(condition, message, parts=[...], hint=...)` found a library design problem; evaluation continues and the condition is returned |

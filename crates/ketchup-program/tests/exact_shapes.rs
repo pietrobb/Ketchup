@@ -117,21 +117,37 @@ fn a_joint_the_boxes_do_not_settle_is_unverified_until_it_is_measured() {
         found.retain(|kind| kind.starts_with("joint_"));
         found.into_iter().map(str::to_owned).collect::<Vec<_>>()
     };
-    for (post, z, max_gap, said) in [
-        (&trimmed, 802.0, 3.0, &["joint_unverified"][..]),
-        (&trimmed, 800.0, 0.0, &["joint_unverified"]),
-        (&trimmed, 804.0, 3.0, &["joint_without_contact"]),
-        (&drilled, 802.0, 3.0, &[]),
-        (&drilled, 800.0, 0.0, &[]),
-        (&post.to_owned(), 802.0, 3.0, &[]),
+    let far = &["joint_without_contact"][..];
+    for (post, z, max_gap, said, open) in [
+        (&trimmed, 802.0, 3.0, &["joint_unverified"][..], true),
+        (&trimmed, 800.0, 0.0, &["joint_unverified"], true),
+        (&trimmed, 804.0, 3.0, far, true),
+        (&drilled, 802.0, 3.0, &[], false),
+        (&drilled, 800.0, 0.0, &[], false),
+        (&drilled, 804.0, 3.0, far, false),
+        (&post.to_owned(), 802.0, 3.0, &[], false),
+        (&post.to_owned(), 804.0, 3.0, far, false),
     ] {
         let (evaluated, report) = joined(post, z, max_gap);
         let at = format!("{post} {z} {max_gap}: {:#?}", report.issues);
         assert_eq!(joint_kinds(&report), said, "{at}");
         // Only what the boxes leave open is asked of the exact solids.
         let asked = ketchup_program::exact::distance_pairs(&evaluated.model);
-        let open = said == ["joint_unverified"];
         assert_eq!(!asked.is_empty(), open, "{asked:?} {at}");
+        // The gap of the boxes is only the least one of a trimmed post.
+        if said == far {
+            let apart = if open {
+                "are at least 4 mm apart"
+            } else {
+                "are 4 mm apart"
+            };
+            assert!(
+                (report.issues.iter()).any(|issue| issue.message.contains(apart)),
+                "{at}"
+            );
+            let relation = &report.relations[0];
+            assert_eq!((relation.gap_mm, relation.approx), (Some(4.0), open));
+        }
     }
     let (evaluated, unmeasured) = joined(&trimmed, 802.0, 3.0);
     for (distance_mm, said) in [
@@ -148,6 +164,28 @@ fn a_joint_the_boxes_do_not_settle_is_unverified_until_it_is_measured() {
         let mut report = unmeasured.clone();
         report.apply_refined(ketchup_program::refine(&evaluated.model, &exact));
         assert_eq!(joint_kinds(&report), said, "{distance_mm:?}");
+    }
+    let (evaluated, unmeasured) = joined(&trimmed, 804.0, 3.0);
+    for (distance_mm, said, gap) in [
+        (None, "are at least 4 mm apart", (Some(4.0), true)),
+        (Some(104.0), "are 104 mm apart", (Some(104.0), false)),
+    ] {
+        let mut exact = ExactShapes::default();
+        let pair = ExactPair {
+            distance_mm,
+            ..ExactPair::default()
+        };
+        exact.insert("post", "beam", pair);
+        let mut report = unmeasured.clone();
+        report.apply_refined(ketchup_program::refine(&evaluated.model, &exact));
+        assert_eq!(joint_kinds(&report), far, "{distance_mm:?}");
+        assert!(
+            (report.issues.iter()).any(|issue| issue.message.contains(said)),
+            "{said}: {:#?}",
+            report.issues
+        );
+        let relation = &report.relations[0];
+        assert_eq!((relation.gap_mm, relation.approx), gap);
     }
 }
 

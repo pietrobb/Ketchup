@@ -235,19 +235,16 @@ pub fn measured_pairs(model: &ProgramModel) -> BTreeSet<(String, String)> {
         .collect()
 }
 
-/// The pairs a joint reaches across by their boxes alone: only the exact
-/// solids tell whether it does, and by how much it does not (review runs 1755,
-/// 1756).
+/// The jointed pairs whose boxes do not settle how far apart they are: only the
+/// exact solids tell whether the joint reaches across, and by how much it does
+/// not, also where the boxes alone are too far apart (review runs 1755-1757).
 fn jointed_pairs(model: &ProgramModel) -> impl Iterator<Item = (String, String)> {
     model.joints.iter().filter_map(|joint| {
         let [a, b] = &joint.parts;
         let (a, b) = model.part(a).zip(model.part(b))?;
         let measurable = |part: &Part| part.is_solid() && part.unread_import().is_none();
-        (measurable(a)
-            && measurable(b)
-            && validate::gap(a, b) <= joint.max_gap_mm + CONTACT_FIT_MM
-            && !validate::boxes_settle(a, b))
-        .then(|| key(&a.name, &b.name))
+        (measurable(a) && measurable(b) && !validate::boxes_settle(a, b))
+            .then(|| key(&a.name, &b.name))
     })
 }
 

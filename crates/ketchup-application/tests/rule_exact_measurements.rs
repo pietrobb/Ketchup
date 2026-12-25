@@ -594,7 +594,8 @@ fn a_reach_condition_ends_a_cut_part_where_its_solid_ends() {
 
 /// Review run 1755: a joint with `max_gap` between shaped parts passed when the
 /// exact check proved the solids apart without measuring how far; without
-/// `max_gap` it failed, but did not say by how much (run 1756).
+/// `max_gap` it failed, but did not say by how much (run 1756). Where the boxes
+/// alone were too far apart, their gap was given as that of the solids (1757).
 #[test]
 fn a_joint_across_a_gap_is_judged_on_the_finished_solids() {
     let _turn = crate::integration_support::file_turn();
@@ -610,6 +611,14 @@ fn a_joint_across_a_gap_is_judged_on_the_finished_solids() {
         ("drilled in fit", &drilled, 800.009, 0, None),
         ("trimmed", &trimmed, 802.0, 3, Some("102 mm apart")),
         ("boxes overlap", &trimmed, 790.0, 3, Some("90 mm apart")),
+        ("boxes beyond", &trimmed, 804.0, 3, Some("are 104 mm apart")),
+        (
+            "beyond, no gap",
+            &trimmed,
+            805.0,
+            0,
+            Some("are 105 mm apart"),
+        ),
         ("whole", &post(800.0), 802.0, 3, None),
         ("short", &post(700.0), 802.0, 3, Some("102 mm apart")),
         ("within", &trimmed, 702.0, 3, None),
@@ -636,6 +645,12 @@ fn a_joint_across_a_gap_is_judged_on_the_finished_solids() {
                 assert!(joint[0].message.contains(apart), "{at}");
                 let allowed = format!("allowed gap {max_gap} mm");
                 assert!(joint[0].message.contains(&allowed), "{at}");
+                let relation = (report.relations.iter())
+                    .find(|relation| relation.joint.is_some())
+                    .unwrap_or_else(|| panic!("{at}"));
+                assert!(!relation.approx, "{at}");
+                let gap = relation.gap_mm.unwrap_or_else(|| panic!("{at}"));
+                assert!(apart.ends_with(&format!("{gap} mm apart")), "{gap} {at}");
             }
             // A beam the joint does not reach is not held up by it either.
             let floats = (report.issues.iter()).any(|issue| issue.kind == "floating_part");
