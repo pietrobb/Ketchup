@@ -137,7 +137,7 @@ Left → right: `Tool: push` (in `--text`), `1 selected`, spacer, `snap on|off` 
 Click → select the object under the pointer: the outermost group of the open level, else the component, else the part with its face. Shift+click adds or removes the whole object. Double-click opens one level, Esc leaves it. Empty click clears. Digest names the definition **and how many occurrences share it** — this shared-definition awareness is the core teaching moment of the UI.
 
 ### Rectangle
-Click corner 1 → live preview with live `W,D` mirrored into the value box → click corner 2 commits. Drawing plane = the hovered top face's plane if the first click is on one, otherwise Z=0. Typing `3000;2000` + Enter at any time creates the exact rectangle from corner 1, keeping the direction signs of the current drag. A rectangle creates a **new definition with h = 0** plus one occurrence positioned at the profile's min corner.
+Click corner 1 → live preview with live `W,D` mirrored into the value box → click corner 2 commits. Drawing plane = the hovered top face's plane if the first click is on one, otherwise Z=0. Typing `3000;2000` + Enter at any time creates the exact rectangle from corner 1, keeping the direction signs of the current drag. Typed right after corner 2, a size draws the same rectangle again in place of the last step; circles, polygons, ellipses and arcs do the same. A rectangle creates a **new definition with h = 0** plus one occurrence positioned at the profile's min corner.
 
 ### Line
 Click points; clicking within `1.2 × gridStep` of the first point after ≥3 points closes the profile and creates a definition (polygon is normalised to CCW; occurrence position = bbox min). Typing a length + Enter extends along the current cursor direction exactly. Esc cancels.
@@ -162,7 +162,7 @@ Clones the selected occurrence's definition and repoints only that occurrence. D
 Whole-document JSON snapshot before every committed batch; stack capped at 60; redo cleared on new edits. **One committed user batch = one visible undo step** (contract §2). Ctrl+Z / Ctrl+Y.
 
 ### Value box (VCB)
-Typing any of `0-9 . , -` anywhere (outside another input) appends to the value box and focuses it — the user never has to click it. Enter parses `,`, `;`, `x`, `*` as separators and applies to, in priority order: an active rectangle, an active line segment, the last push/pull, the last move. Esc clears the pending gesture.
+Typing any of `0-9 . , -` anywhere (outside another input) appends to the value box and focuses it — the user never has to click it. Enter parses `,`, `;`, `x`, `*` as separators and applies to, in priority order: the shape or line just drawn, an active shape, an active line segment, the last push/pull, the last move. A line of a chain counts as just drawn only while the pointer is still at its clicked end; after that the value is the next line. The next point, Esc, another tool, a selection or any other edit ends the correction of a shape. Esc clears the pending gesture.
 
 ### Keyboard
 `Space` select · `L` line · `R` rect · `P` push/pull · `M` move · `T` measure · `O` orbit · `H` pan · `Ctrl+A` select all · `Esc` cancel/deselect · `Delete`/`Backspace` delete selection · `Ctrl+Z` / `Ctrl+Y`.
