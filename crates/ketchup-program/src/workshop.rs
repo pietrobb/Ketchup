@@ -470,6 +470,9 @@ struct Recess<'a> {
     bounds: [[f64; 3]; 2],
     /// The outline across the part's z, and the heights it spans.
     outline: Vec<[f64; 2]>,
+    /// The curve of the profile each side of the outline is a piece of; none
+    /// for a straight side.
+    curves: Vec<Option<usize>>,
     z: [f64; 2],
 }
 
@@ -519,6 +522,7 @@ fn recesses(part: &Part) -> Vec<Recess<'_>> {
                 ],
                 bounds: [corners[0], corners[7]],
                 outline: footprint(&corners),
+                curves: vec![None; 4],
                 z: [
                     corners[0][2].min(corners[7][2]),
                     corners[0][2].max(corners[7][2]),
@@ -629,6 +633,13 @@ fn cut_recess<'a>(part: &Part, index: usize, cut: &'a ProgramCut, z: [f64; 2]) -
             .into_iter()
             .map(|at| point(lift(at)))
             .map(|at| [at[0], at[1]])
+            .collect(),
+        curves: (segments.iter().enumerate())
+            .flat_map(|(index, segment)| {
+                let curved = segment.arc.is_some() || segment.bezier.is_some();
+                let pieces = profile_outline(std::slice::from_ref(segment)).len();
+                std::iter::repeat_n(curved.then_some(index), pieces)
+            })
             .collect(),
         z: [ends[0].min(ends[1]), ends[0].max(ends[1])],
     }

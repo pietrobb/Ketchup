@@ -45,6 +45,8 @@ type Sides = Vec<Vec<(Gap, bool)>>;
 struct Shape<'a> {
     name: &'a str,
     outline: Rings,
+    /// The curve of the recess's profile each side is a piece of, if any.
+    curves: Vec<Option<usize>>,
     z: [f64; 2],
     down: [f64; 3],
 }
@@ -149,7 +151,7 @@ fn closed(material: &impl Fn([f64; 3]) -> bool, gap: &Gap) -> bool {
 /// left where the two meet: not those to a side the hole runs into, nor to one
 /// the gap only opens out along from there. The rest of the outline can still
 /// come near the hole (review run 1735).
-fn past_contact(outline: &Rings, sides: Sides) -> Vec<(Gap, bool)> {
+fn past_contact(shape: &Shape<'_>, sides: Sides) -> Vec<(Gap, bool)> {
     let nearest: Vec<Option<Gap>> = (sides.iter())
         .map(|walls| {
             (walls.iter())
@@ -157,7 +159,7 @@ fn past_contact(outline: &Rings, sides: Sides) -> Vec<(Gap, bool)> {
                 .min_by(|a, b| a.0.total_cmp(&b.0))
         })
         .collect();
-    let runs: Vec<Point> = edges(outline)
+    let runs: Vec<Point> = edges(&shape.outline)
         .map(|(start, end)| {
             let step = sub2(end, start);
             step.map(|value| value / step[0].hypot(step[1]))
@@ -172,35 +174,46 @@ fn past_contact(outline: &Rings, sides: Sides) -> Vec<(Gap, bool)> {
             })
         })
         .collect();
-    let mut apart = vec![false; sides.len()];
+    let wall = |side: usize| nearest[side].map_or(0.0, |(wall, ..)| wall);
+    let carries_on = |a: usize, b: usize| dot2(runs[a], runs[b]) > CARRIES_ON;
+    let steeper = |a: usize, b: usize| leans[a] > leans[b] + ROUNDING;
+    let mut apart: Vec<bool> = (0..sides.len()).map(|side| wall(side) > PROBE_MM).collect();
+    let met: Vec<bool> = (nearest.iter())
+        .map(|gap| gap.is_some_and(|(wall, ..)| wall <= PROBE_MM))
+        .collect();
     let mut first = 0;
-    for ring in outline {
+    for ring in &shape.outline {
         let count = ring.len();
-        for index in 0..count {
-            let side = first + index;
-            let Some((wall, ..)) = nearest[side].filter(|gap| gap.0 > PROBE_MM) else {
+        // Out from each side the hole runs into, both ways round.
+        for (contact, turn) in (0..count).flat_map(|at| [(at, 1), (at, count - 1)]) {
+            if !met[first + contact] {
                 continue;
-            };
-            let next = [index + count - 1, index + 1]
-                .map(|next| first + next % count)
-                .map(|next| (dot2(runs[next], runs[side]) > CARRIES_ON).then_some(next));
-            let opens = |next: Option<usize>| {
-                next.and_then(|next| nearest[next])
-                    .is_some_and(|gap| gap.0 < wall)
-            };
-            let steeper = |a: usize, b: usize| leans[a] > leans[b] + ROUNDING;
-            // Past a rounded corner the gap opens ever slower, up to the side
-            // that runs on from it: the wall is there, as at a sharp corner
-            // (review run 1736). Out of a round opening it opens ever faster.
-            let turned = |back: Option<usize>| back.is_some_and(|back| steeper(back, side));
-            let levels = |on: Option<usize>| on.is_some_and(|on| steeper(side, on));
-            apart[side] =
-                ![(next[0], next[1]), (next[1], next[0])]
-                    .into_iter()
-                    .any(|(back, on)| {
-                        let wedge = leans[side] > if turned(back) { CARRIES_ON } else { LEAN };
-                        opens(back) && (wedge || levels(on))
-                    });
+            }
+            let place = |step: usize| first + (contact + step * turn) % count;
+            // The curve that rounds the corner there: the first one on the way.
+            let mut corner = shape.curves[place(0)];
+            for step in 1..count {
+                let [back, side, on] = [step - 1, step, step + 1].map(place);
+                if met[side] || !carries_on(back, side) || wall(side) <= wall(back) {
+                    break;
+                }
+                let curve = shape.curves[side];
+                corner = corner.or(curve);
+                // Along that curve the gap opens ever slower, up to its end. The
+                // wall is there, on the side that runs on from it, as at a sharp
+                // corner (review runs 1736 and 1737). Out of a round opening
+                // the gap opens ever faster.
+                let rounds =
+                    curve.is_some() && curve == corner && carries_on(side, on) && steeper(side, on);
+                let most = if steeper(back, side) {
+                    CARRIES_ON
+                } else {
+                    LEAN
+                };
+                if rounds || leans[side] > most {
+                    apart[side] = false;
+                }
+            }
         }
         first += count;
     }
@@ -379,7 +392,7 @@ impl Bore {
         if all.all(|((wall, ..), _)| *wall > PROBE_MM) {
             return sides.into_iter().flatten().chain(inside).collect();
         }
-        let mut walls = past_contact(&shape.outline, sides);
+        let mut walls = past_contact(shape, sides);
         walls.retain(|(gap, _)| closed(material, gap));
         walls
     }
@@ -550,11 +563,26 @@ impl Bore {
 /// The recesses of `part` as they stand inside it.
 fn shapes<'a>(recesses: &[Recess<'a>], body: &Rings, body_z: [f64; 2]) -> Vec<Shape<'a>> {
     (recesses.iter())
-        .map(|recess| Shape {
-            name: recess.name,
-            outline: boolean(&vec![recess.outline.clone()], body, false),
-            z: [recess.z[0].max(body_z[0]), recess.z[1].min(body_z[1])],
-            down: recess.down,
+        .map(|recess| {
+            let whole = vec![recess.outline.clone()];
+            let outline = boolean(&whole, body, false);
+            let curves = edges(&outline)
+                .map(|(start, end)| {
+                    let middle = std::array::from_fn(|i| (start[i] + end[i]) / 2.0);
+                    (edges(&whole).zip(&recess.curves))
+                        .find(|((a, b), _)| {
+                            point_segment_distance2(middle, *a, *b) <= CONTACT_FIT_MM
+                        })
+                        .and_then(|(_, curve)| *curve)
+                })
+                .collect();
+            Shape {
+                name: recess.name,
+                outline,
+                curves,
+                z: [recess.z[0].max(body_z[0]), recess.z[1].min(body_z[1])],
+                down: recess.down,
+            }
         })
         .filter(|shape| !shape.outline.is_empty() && shape.z[1] - shape.z[0] > PROBE_MM)
         .collect()

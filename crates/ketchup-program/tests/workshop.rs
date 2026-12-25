@@ -1131,7 +1131,8 @@ fn a_wall_past_a_slot_the_hole_crosses_is_told_once() {
 /// A hole that runs into one leg of a cut can still leave a thin wall to
 /// another leg of it, past its end or beside it: the contact ended the
 /// measuring of the whole cut (review run 1735). So it did to a leg that leans
-/// away behind a rounded corner (review run 1736).
+/// away behind a rounded corner (review run 1736), and that then bends to run
+/// flatter (review run 1737).
 #[test]
 fn a_wall_to_another_leg_of_a_cut_the_hole_meets_is_told() {
     let check = |hole: &str, profile: &str| {
@@ -1195,6 +1196,42 @@ fn a_wall_to_another_leg_of_a_cut_the_hole_meets_is_told() {
             down,
             "round_corners([(10,30),(21,30),(21,54.5),(60,60),(60,70),(10,70)],1.5)",
             "2.191 mm",
+        ),
+        // The leaning leg then bends to run along the hole, further off than
+        // the limit: sharp, rounded, on the other side, a short leg.
+        (
+            across,
+            "[(10,40),(20,40),(20,54.5),(28,57),(60,57),(60,70),(10,70)]",
+            "2 mm",
+        ),
+        (
+            across,
+            "round_corners([(10,40),(20,40),(20,54.5),(28,57),(60,57),(60,70),(10,70)],1.5)",
+            "2.329 mm",
+        ),
+        (
+            across,
+            "round_corners([(10,40),(20,40),(20,54.5),(28,57),(60,57),(60,70),(10,70)],5)",
+            "3.096 mm",
+        ),
+        (
+            across,
+            "round_corners([(10,60),(20,60),(20,45.5),(28,43),(60,43),(60,30),(10,30)],1.5)",
+            "2.329 mm",
+        ),
+        (
+            across,
+            "round_corners([(10,40),(20,40),(20,54.5),(23,55.4),(60,57),(60,70),(10,70)],1.5)",
+            "2.321 mm",
+        ),
+        // The leg behind the rounded corner is an arc itself.
+        (
+            across,
+            "[['a',(10,40),(20,40)],['b',(20,40),(20,53)],\
+              ['r',(20,53),(21.1,54.45),{'through':(20.35,53.95)}],\
+              ['c',(21.1,54.45),(40,57),{'through':(30.4,56.4)}],['d',(40,57),(60,57)],\
+              ['e',(60,57),(60,70)],['f',(60,70),(10,70)],['g',(10,70),(10,40)]]",
+            "1.95 mm",
         ),
         // Beside a hole along the cut, on the edge of its first leg.
         (
