@@ -2026,6 +2026,7 @@ digest-drawn-shape-pocket-committed = Pocket { $amount } mm in part { $part } co
 digest-drawn-shape-boss-committed = Boss { $amount } mm on part { $part } committed · 1 undo step
 digest-drawn-shape-part-live = New part { $part } { $amount } mm from the drawn shape · Enter commits
 digest-drawn-shape-part-committed = New part { $part } { $amount } mm committed · 1 undo step
+digest-drawn-shape-left-uncut = Not cut: { $parts }. Draw the shape on them again, or join the parts first
 model-drawn-shape-tool = Drawn shape tool
 digest-general-finish-invalid-amount = Shell thickness, fillet radius, or chamfer distance must be positive
 digest-pocket-invalid-depth = Pocket depth must be positive and smaller than the target height

@@ -2026,6 +2026,7 @@ digest-drawn-shape-pocket-committed = Tasche { $amount } mm in Teil { $part } ü
 digest-drawn-shape-boss-committed = Erhebung { $amount } mm auf Teil { $part } übernommen · 1 Rückgängig-Schritt
 digest-drawn-shape-part-live = Neues Teil { $part } mit { $amount } mm aus der gezeichneten Form · Enter übernimmt
 digest-drawn-shape-part-committed = Neues Teil { $part } mit { $amount } mm übernommen · 1 Rückgängig-Schritt
+digest-drawn-shape-left-uncut = Nicht geschnitten: { $parts }. Zeichnen Sie die Form auch dort oder verbinden Sie die Teile vorher
 model-drawn-shape-tool = Werkzeug aus gezeichneter Form
 digest-general-finish-invalid-amount = Wandstärke, Verrundungsradius oder Fasenabstand müssen positiv sein
 digest-pocket-invalid-depth = Die Taschentiefe muss positiv und kleiner als die Zielhöhe sein

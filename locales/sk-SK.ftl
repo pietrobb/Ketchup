@@ -2016,6 +2016,7 @@ digest-drawn-shape-pocket-committed = Vybranie { $amount } mm v diele { $part } 
 digest-drawn-shape-boss-committed = Výstupok { $amount } mm na diele { $part } potvrdený · 1 krok späť
 digest-drawn-shape-part-live = Nový diel { $part } { $amount } mm z nakresleného tvaru · Enter potvrdí
 digest-drawn-shape-part-committed = Nový diel { $part } { $amount } mm potvrdený · 1 krok späť
+digest-drawn-shape-left-uncut = Nevyrezané: { $parts }. Nakreslite tvar aj na ne alebo diely najprv spojte
 model-drawn-shape-tool = Nástroj z nakresleného tvaru
 digest-general-finish-invalid-amount = Hrúbka škrupiny, polomer zaoblenia alebo vzdialenosť zrazenia musí byť kladná
 digest-pocket-invalid-depth = Hĺbka drážky musí byť kladná a menšia než výška cieľového telesa

@@ -3,7 +3,7 @@
 //! R1223og-DR-3). Results are evaluated again from the document by the exact worker.
 use crate::harness;
 use crate::solids_by_hand::{
-    Bounds, assert_close, bounds_of, boxed_with, click, idle, placed_solids, point_at,
+    Bounds, PlacedSolid, assert_close, bounds_of, boxed_with, click, idle, placed_solids, point_at,
     program_document, program_owns_the_document, typed, v,
 };
 use crate::turned_group_ui::{mirror_x, turn};
@@ -469,29 +469,72 @@ fn a_shape_on_a_part_of_a_subgroup_of_the_opened_group_is_cut_into_it() {
     assert_pocket(&shell, area, outline, "subgroup");
 }
 
-/// A shape that reaches a little over a part beside the one it lies on is cut into the one
-/// it lies on, not into the one that comes first.
+/// A shape that reaches over a part beside the one it lies on is cut into the one it lies
+/// on, not into the one that comes first, and the other is named (R1223og-PP-19).
 #[test]
-fn of_two_flush_parts_the_one_with_most_of_the_shape_is_cut() {
-    const PARTS: &str = "box(\"a\", (100, 60, 20))\nbox(\"b\", (90, 60, 20), at=(100, 0, 0))\n";
-    let mut shell = program_document(PARTS, 2);
-    draw(&mut shell, Key::R, v(105.0, 25.0, 20.0));
-    let (_, outline, _) = drawn_outline(&shell);
-    assert!(outline[0][0] < 98.0 && outline[1][0] > 112.0, "{outline:?}");
-    shell.press_key(Key::P);
-    typed(&mut shell, "-5");
-    let solids = placed_solids(&shell.app().document_snapshot()).unwrap();
-    let volume = |name: &str| {
-        let solid = solids.iter().find(|solid| solid.name == name);
-        solid.unwrap().volume_mm3
-    };
-    assert_close(volume("a"), BOX_MM3, 1e-9, "a");
-    assert_close(
-        volume("b"),
-        90.0 * 60.0 * 20.0 - (outline[1][0] - 100.0) * 20.0 * 5.0,
-        1e-6,
-        "b",
-    );
+fn of_two_flush_parts_the_one_with_most_of_the_shape_is_cut_and_the_other_is_named() {
+    for by_program in [true, false] {
+        let mut shell = two_flush_boxes(by_program);
+        draw(&mut shell, Key::R, v(105.0, 25.0, 20.0));
+        let (_, outline, _) = drawn_outline(&shell);
+        assert!(outline[0][0] < 98.0 && outline[1][0] > 112.0, "{outline:?}");
+        shell.press_key(Key::P);
+        typed(&mut shell, "-5");
+        let [left, right] = left_and_right(&shell);
+        let what = format!("program {by_program}: {}", shell.app().action_digest());
+        assert_close(left.volume_mm3, BOX_MM3, 1e-9, &what);
+        let cut = (outline[1][0] - 100.0) * 20.0 * 5.0;
+        assert_close(right.volume_mm3, BOX_MM3 - cut, 1e-6, &what);
+        assert!(names_uncut(&shell, &left.name), "{what}");
+    }
+}
+
+/// A shape that only touches the part beside names none.
+#[test]
+fn a_shape_that_only_touches_the_part_beside_names_nobody() {
+    for by_program in [true, false] {
+        let mut shell = two_flush_boxes(by_program);
+        shell.press_key(Key::R);
+        click(&mut shell, v(100.0, 60.0, 20.0));
+        click(&mut shell, v(140.0, 30.0, 20.0));
+        shell.press_key(Key::P);
+        typed(&mut shell, "-5");
+        let [left, right] = left_and_right(&shell);
+        assert!(right.volume_mm3 < BOX_MM3 - 5000.0);
+        assert!(!names_uncut(&shell, &left.name), "program {by_program}");
+    }
+}
+
+/// Two default boxes side by side along x, of a program or made by hand.
+fn two_flush_boxes(by_program: bool) -> Shell {
+    if by_program {
+        const PARTS: &str =
+            "box(\"a\", (100, 60, 20))\nbox(\"b\", (100, 60, 20.0), at=(100, 0, 0))\n";
+        return program_document(PARTS, 2);
+    }
+    let mut shell = boxed_with(ScriptedFileDialogs::new());
+    click(&mut shell, v(50.0, 30.0, 20.0));
+    assert!(shell.app_mut().copy_selected(v(100.0, 0.0, 0.0)));
+    shell.settle();
+    shell.click_menu_command("menu-model", AppCommand::MakeUnique);
+    idle(&mut shell);
+    shell
+}
+
+/// The two solids of the document by where they begin.
+fn left_and_right(shell: &Shell) -> [PlacedSolid; 2] {
+    let mut solids = placed_solids(&shell.app().document_snapshot()).unwrap();
+    let low = |solid: &PlacedSolid| bounds_of(&solid.points).unwrap()[0][0];
+    solids.sort_by(|a, b| low(a).total_cmp(&low(b)));
+    solids.try_into().unwrap_or_else(|solids: Vec<_>| {
+        panic!("{} solids: {}", solids.len(), shell.app().action_digest())
+    })
+}
+
+fn names_uncut(shell: &Shell, part: &str) -> bool {
+    let parts = std::collections::BTreeMap::from([("parts", part.to_owned())]);
+    let uncut = (shell.catalog()).format("digest-drawn-shape-left-uncut", &parts);
+    shell.app().action_digest().ends_with(&uncut)
 }
 
 /// An L whose box covers the part in its notch is not cut for a shape on that part.

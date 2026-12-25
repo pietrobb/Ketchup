@@ -2049,6 +2049,7 @@ digest-drawn-shape-pocket-committed = Buzunarul de { $amount } mm în piesa { $p
 digest-drawn-shape-boss-committed = Proeminența de { $amount } mm pe piesa { $part } a fost confirmată · 1 pas de anulare
 digest-drawn-shape-part-live = Piesă nouă { $part } de { $amount } mm din forma desenată · Enter confirmă
 digest-drawn-shape-part-committed = Piesa nouă { $part } de { $amount } mm a fost confirmată · 1 pas de anulare
+digest-drawn-shape-left-uncut = Nu s-a tăiat în: { $parts }. Desenați forma și pe ele sau uniți mai întâi piesele
 model-drawn-shape-tool = Unealtă din forma desenată
 digest-general-finish-invalid-amount = Grosimea carcasei, raza racordării sau distanța teșirii trebuie să fie pozitive
 digest-pocket-invalid-depth = Adâncimea buzunarului trebuie să fie pozitivă și mai mică decât înălțimea țintei

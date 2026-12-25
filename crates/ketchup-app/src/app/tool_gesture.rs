@@ -710,8 +710,12 @@ impl KetchupApp {
         // does: waiting here froze the window for the whole evaluation.
         let started = self.start_preview_for(planning);
         let changed = self.push_pull_changed_shape();
+        // What a drawn shape is cut into, and what it is not, is said by its own edit.
+        let drawn = self.has_drawn_shape_preview();
         if started && self.confirm_push_pull_preview() {
-            if let Some(distance) = parse_distance_mm(&self.value_box.input, self.window.decimal) {
+            if let Some(distance) =
+                parse_distance_mm(&self.value_box.input, self.window.decimal).filter(|_| !drawn)
+            {
                 self.digest = self.exact_value_digest(distance);
             }
             if let Some(definition_id) = changed {

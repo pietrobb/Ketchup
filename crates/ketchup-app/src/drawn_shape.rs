@@ -52,6 +52,29 @@ pub(super) struct DrawnShapeEdit {
     pub part: String,
     pub kind: DrawnShapeKind,
     pub amount_mm: f64,
+    /// Other parts the shape lies on, which one cut leaves as they are.
+    pub left_uncut: Vec<String>,
+}
+
+impl DrawnShapeEdit {
+    /// What the status line says of the edit, the parts it leaves uncut included.
+    fn digest(&self, catalog: &LocaleCatalog, committed: bool) -> String {
+        let said = catalog.format(
+            self.kind.digest_key(committed),
+            &BTreeMap::from([
+                ("amount", format_height(self.amount_mm)),
+                ("part", self.part.clone()),
+            ]),
+        );
+        if self.left_uncut.is_empty() {
+            return said;
+        }
+        let uncut = catalog.format(
+            "digest-drawn-shape-left-uncut",
+            &BTreeMap::from([("parts", self.left_uncut.join(", "))]),
+        );
+        format!("{said} · {uncut}")
+    }
 }
 
 /// What a drawn-shape Push/Pull makes of the shape.
@@ -378,15 +401,16 @@ fn loop_polygon(segments: &[ProfileSegment]) -> Option<Vec<[f64; 2]>> {
     (polygon.len() >= 3).then_some(polygon)
 }
 
-/// The one of `faces` with most of the shape on it, the first of equal ones.
-fn most_covered<T>(faces: impl IntoIterator<Item = T>, area: impl Fn(&T) -> f64) -> Option<T> {
-    faces.into_iter().reduce(|most, next| {
-        if area(&next) > area(&most) {
+/// The one of `faces` with most of the shape on it, the first of equal ones, and the others.
+fn most_covered<T>(mut faces: Vec<T>, area: impl Fn(&T) -> f64) -> Option<(T, Vec<T>)> {
+    let most = (0..faces.len()).reduce(|most, next| {
+        if area(&faces[next]) > area(&faces[most]) {
             next
         } else {
             most
         }
-    })
+    })?;
+    Some((faces.remove(most), faces))
 }
 
 /// Whether `area_mm2` is more of `shape` than a strip `touch_mm` wide along it, which
@@ -545,6 +569,7 @@ fn free_shape_program_edit(
         part: name,
         kind: DrawnShapeKind::Part,
         amount_mm,
+        left_uncut: Vec::new(),
     })
 }
 
@@ -815,12 +840,9 @@ impl KetchupApp {
         // Pushing into a part mills it; otherwise the shape stands out of the
         // part it lies on. Of several parts it is the one with most of the shape.
         let pushes = candidates.iter().any(|candidate| candidate.along < 0.0);
-        let Some(chosen) = most_covered(
-            candidates
-                .into_iter()
-                .filter(|candidate| candidate.along < 0.0 || !pushes),
-            |candidate| candidate.area_mm2,
-        ) else {
+        candidates.retain(|candidate| candidate.along < 0.0 || !pushes);
+        let Some((chosen, others)) = most_covered(candidates, |candidate| candidate.area_mm2)
+        else {
             return outside.map(|part| Err(DrawnShapeRefusal::PartOutsideContext { part }));
         };
         let (part, face, along, mirrored) = (
@@ -863,6 +885,10 @@ impl KetchupApp {
             part,
             kind,
             amount_mm,
+            left_uncut: (others.into_iter())
+                .filter(|_| pushes)
+                .map(|other| other.part)
+                .collect(),
         }))
     }
 
@@ -948,7 +974,7 @@ impl KetchupApp {
         let (inside, outside): (Vec<_>, Vec<_>) = hosts
             .into_iter()
             .partition(|(host, ..)| reach.holds(&host.instance_path));
-        let Some((host, _, target)) = most_covered(inside, |(_, area, _)| *area) else {
+        let Some(((host, _, target), others)) = most_covered(inside, |(_, area, _)| *area) else {
             return match outside.first() {
                 _ if pending => Some(Err(DrawnShapeRefusal::ExactPending)),
                 Some((host, ..)) => Some(Err(DrawnShapeRefusal::PartOutsideContext {
@@ -1079,6 +1105,9 @@ impl KetchupApp {
             part: host.occurrence_name.clone(),
             kind: DrawnShapeKind::Pocket,
             amount_mm,
+            left_uncut: (others.into_iter())
+                .map(|(other, ..)| other.occurrence_name)
+                .collect(),
         }))
     }
 
@@ -1172,13 +1201,7 @@ impl KetchupApp {
         self.clear_push_pull_preview();
         self.push_pull.smart_planning = planning;
         self.status_key = "status-preview";
-        self.digest = self.catalog.format(
-            edit.kind.digest_key(false),
-            &BTreeMap::from([
-                ("amount", format_height(edit.amount_mm)),
-                ("part", edit.part.clone()),
-            ]),
-        );
+        self.digest = edit.digest(&self.catalog, false);
         self.tool_preview.open(DrawnShapePreview {
             canonical_digest: self.canonical_digest(),
             selection: selection.clone(),
@@ -1245,13 +1268,7 @@ impl KetchupApp {
             }
         }
         self.status_key = "status-ready";
-        self.digest = self.catalog.format(
-            edit.kind.digest_key(true),
-            &BTreeMap::from([
-                ("amount", format_height(edit.amount_mm)),
-                ("part", edit.part),
-            ]),
-        );
+        self.digest = edit.digest(&self.catalog, true);
         if let DrawnShapeChange::Definition { definition_id, .. } = edit.change {
             self.note_changed_copies_of([&definition_id]);
         }

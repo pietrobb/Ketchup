@@ -2026,6 +2026,7 @@ digest-drawn-shape-pocket-committed = Zseb { $amount } mm mélyen a(z) { $part }
 digest-drawn-shape-boss-committed = Kiemelkedés { $amount } mm-rel a(z) { $part } alkatrészen rögzítve · 1 visszavonási lépés
 digest-drawn-shape-part-live = Új alkatrész: { $part }, { $amount } mm a rajzolt alakzatból · Enterrel rögzíted
 digest-drawn-shape-part-committed = Új alkatrész: { $part }, { $amount } mm rögzítve · 1 visszavonási lépés
+digest-drawn-shape-left-uncut = Nem lett kivágva: { $parts }. Rajzold meg az alakzatot azokon is, vagy előbb egyesítsd az alkatrészeket
 model-drawn-shape-tool = Rajzolt alakzat eszköze
 digest-general-finish-invalid-amount = A héjvastagság, a lekerekítési sugár vagy a letörési távolság pozitív legyen
 digest-pocket-invalid-depth = A zseb mélysége pozitív és a célmagasságnál kisebb legyen
