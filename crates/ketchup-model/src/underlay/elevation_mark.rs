@@ -1,18 +1,23 @@
 //! Elevation marks of a drawing as live objects (Peťo Brieda 2026-12-08, bod 9): the
 //! triangle a section or elevation marks a level with, its tip on the level, a baseline over it
 //! and on it the level in metres from a datum, `±0,000`, `+3,150` or `-0,450`. The level is
-//! measured up the drawing from the datum point, so it follows the mark when it is moved.
+//! measured up the drawing from the datum point, so it follows the mark when that is moved
+//! alone; moved with other objects of the drawing, a section to another place on the sheet,
+//! it takes its datum along and keeps its level.
 //! It is written as an ordinate dimension measuring Y from the datum (DXF type 6).
 
 use super::dimension::{DimensionDrawing, DimensionMark, DimensionStyle, estimated_width};
 use super::dimension_value::ValueFormat;
 use super::drawn::AddedObject;
-use super::edits::{UnderlayObjectError, drawable_layer, top_level, with_edits, with_edits_on};
-use super::objects::{Affine, ObjectDetail, apply};
+use super::edits::{
+    UnderlayEdits, UnderlayObjectError, drawable_layer, top_level, with_edits, with_edits_on,
+};
+use super::objects::{Affine, ObjectDetail, UnderlayObject, apply};
 use super::read_dimension::ReadDimension;
 use super::text::{TextHorizontal, TextVertical, UnderlayText};
 use super::{UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
+use crate::tolerance::{ACCUMULATED_ROUNDING, ROUNDING};
 
 /// An elevation mark of the level through `point_mm`.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -168,6 +173,18 @@ impl ElevationMark {
         moved
     }
 
+    /// The same moved by `map` to another level of the drawing, which stays: it marks that
+    /// level then, from the datum where it was. None when `map` turns or scales, or moves
+    /// along the level only.
+    #[must_use]
+    pub fn moved_alone(&self, map: &Affine) -> Option<Self> {
+        let [[a, b, _], [c, d, up]] = *map;
+        let turned = [a - 1.0, b, c, d - 1.0];
+        let moves = turned.iter().all(|value| value.abs() <= ROUNDING);
+        (moves && up.abs() > ACCUMULATED_ROUNDING)
+            .then(|| self.with_grip_at(ElevationGrip::Point, apply(map, self.point_mm)))
+    }
+
     /// The same mapped by `map`, a similarity: its points mapped, its sizes scaled.
     #[must_use]
     pub fn transformed(&self, map: &Affine) -> Self {
@@ -288,8 +305,30 @@ pub fn plan_underlay_elevation_mark_edit(
         return Err(UnderlayObjectError::NotADimension(object));
     }
     let mut edits = underlay.edits.clone();
-    match found.added_by {
-        Some(added_by) => match edits.added.get_mut(super::index(added_by)) {
+    edits.place_mark(found, object, mark)?;
+    Ok(with_edits(underlay, edits))
+}
+
+impl UnderlayEdits {
+    /// Makes the elevation mark `object`, of id `id`, `mark`; one read from the drawing is
+    /// then drawn anew.
+    pub(super) fn place_mark(
+        &mut self,
+        object: &UnderlayObject,
+        id: u32,
+        mark: ElevationMark,
+    ) -> Result<(), UnderlayObjectError> {
+        let Some(added_by) = object.added_by else {
+            self.place_read(
+                id,
+                &AddedObject::Redimensioned {
+                    of: id,
+                    dimension: ReadDimension::Elevation(mark),
+                },
+            );
+            return Ok(());
+        };
+        match self.added.get_mut(super::index(added_by)) {
             Some(
                 AddedObject::Elevation { mark: own, .. }
                 | AddedObject::Redimensioned {
@@ -297,17 +336,10 @@ pub fn plan_underlay_elevation_mark_edit(
                     ..
                 },
             ) => *own = mark,
-            _ => return Err(UnderlayObjectError::NotADimension(object)),
-        },
-        None => edits.place_read(
-            object,
-            &AddedObject::Redimensioned {
-                of: object,
-                dimension: ReadDimension::Elevation(mark),
-            },
-        ),
+            _ => return Err(UnderlayObjectError::NotADimension(id)),
+        }
+        Ok(())
     }
-    Ok(with_edits(underlay, edits))
 }
 
 impl UnderlayLines {
@@ -315,11 +347,7 @@ impl UnderlayLines {
     /// drawn or edited in Kečup, or as the drawing records it ([`ElevationMark::from_detail`])
     /// in the style its block draws in; `None` for any other object.
     #[must_use]
-    pub fn elevation_mark(
-        &self,
-        edits: &super::edits::UnderlayEdits,
-        id: u32,
-    ) -> Option<ElevationMark> {
+    pub fn elevation_mark(&self, edits: &UnderlayEdits, id: u32) -> Option<ElevationMark> {
         let object = self.objects.objects.get(super::index(id))?;
         if object.removed {
             return None;

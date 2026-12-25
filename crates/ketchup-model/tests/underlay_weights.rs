@@ -11,7 +11,7 @@ use ketchup_model::import::{
 use ketchup_model::persistence;
 use ketchup_model::underlay::drawn::DrawnShape;
 use ketchup_model::underlay::edits::{
-    UnderlayObjectError, plan_underlay_drawing, plan_underlay_edit_discard,
+    ObjectTransform, UnderlayObjectError, plan_underlay_drawing, plan_underlay_edit_discard,
     plan_underlay_object_transform,
 };
 use ketchup_model::underlay::weights::{BY_LAYER, plan_underlay_lineweight};
@@ -147,8 +147,15 @@ fn lines_of_a_drawing_are_given_a_lineweight_one_undo_step() {
     let lines = drawn(&document);
     let copy_id = u32::try_from(lines.objects().objects.len()).unwrap();
     let map = [[1.0, 0.0, 0.0], [0.0, 1.0, 300.0]];
-    let batch =
-        plan_underlay_object_transform(&snapshot, id, &read, &lines, &[wall], &map, true).unwrap();
+    let batch = plan_underlay_object_transform(
+        &snapshot,
+        id,
+        &lines,
+        &[wall],
+        &map,
+        ObjectTransform::Copy { read: &read },
+    )
+    .unwrap();
     document.apply_batch(&batch).unwrap();
     assert_eq!(weighted(&document).get(&copy_id), Some(&50));
     assert_eq!(weights_of(&drawn(&document), copy_id), vec![50]);

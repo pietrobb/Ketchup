@@ -9,7 +9,7 @@ pub(crate) use crate::live_bridge::underlay_binding::FollowedChange;
 use crate::*;
 use ketchup_model::underlay::drawn::DrawnShape;
 use ketchup_model::underlay::edits::{
-    UnderlayObjectError, plan_underlay_drawing, plan_underlay_edit_discard,
+    ObjectTransform, UnderlayObjectError, plan_underlay_drawing, plan_underlay_edit_discard,
     plan_underlay_object_removal, plan_underlay_object_transform,
 };
 use ketchup_model::underlay::line_edit::{LineEdit, plan_underlay_line_edit};
@@ -399,8 +399,14 @@ impl KetchupApp {
         let read = self
             .cached_decoded_underlay_lines(found)
             .ok_or(UnderlayEditError::NoLines)?;
+        let known = self.offered_hatch_patterns();
         self.edit_underlay_drawing(underlay, find, |snapshot, lines| {
-            plan_underlay_object_transform(snapshot, underlay, &read, lines, ids, map, copy)
+            let transform = if copy {
+                ObjectTransform::Copy { read: &read }
+            } else {
+                ObjectTransform::Move { known: &known }
+            };
+            plan_underlay_object_transform(snapshot, underlay, lines, ids, map, transform)
         })
     }
 

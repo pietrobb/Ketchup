@@ -7,7 +7,8 @@ use ketchup_model::document::DocumentStore;
 use ketchup_model::graph::sha256_bytes;
 use ketchup_model::import::{DxfImportOptions, read_dxf_underlay, write_edited_dxf};
 use ketchup_model::underlay::edits::{
-    UnderlayObjectError, plan_underlay_edit_discard, plan_underlay_object_transform,
+    ObjectTransform, UnderlayObjectError, plan_underlay_edit_discard,
+    plan_underlay_object_transform,
 };
 use ketchup_model::underlay::retext::{
     TextEdit, TextFont, attribute_texts, plan_underlay_text_edit, text_edit_of,
@@ -144,11 +145,14 @@ fn an_attribute_of_an_insert_is_a_text_changed_moved_copied_and_written_back() {
         let batch = plan_underlay_object_transform(
             &document.current(),
             id,
-            &read,
             &drawn(document),
             &[insert],
             &map,
-            copy,
+            if copy {
+                ObjectTransform::Copy { read: &read }
+            } else {
+                ObjectTransform::Move { known: &[] }
+            },
         )
         .unwrap();
         document.apply_batch(&batch).unwrap();

@@ -4,6 +4,8 @@
 //! now. A hatch so kept is drawn anew from it; moved, turned or scaled after, its pattern
 //! goes with it.
 
+use std::collections::BTreeSet;
+
 use super::drawn::{AddedObject, DrawnShape, scale_of};
 use super::edits::{
     UnderlayEdits, UnderlayObjectError, drawable_layer, top_level, with_edits, with_edits_on,
@@ -272,46 +274,60 @@ pub fn plan_underlay_hatch_drawing(
     with_edits_on(snapshot, underlay, edits, layer)
 }
 
-/// Keeps in `edits` each hatch of `lines` with a ring through all the corners `before`, in
-/// any order, with those corners where `after` has them (Peťo 2026-12-11, bod 11: a hatch
-/// follows the polyline around it). Its other points on a side go along that side; those
-/// off the polyline, where another shape cuts into the area, stay (capability review run
-/// 1533: a footing crossing the side). A hatch whose pattern Kečup cannot draw anew
-/// ([`is_kept_as_read`]) stays as it is.
-pub(super) fn follow_boundary(
+/// The corners of a closed polyline before it was changed and after, one for each.
+pub(super) type MovedOutline = (Vec<[f64; 2]>, Vec<[f64; 2]>);
+
+fn same(p: [f64; 2], q: [f64; 2]) -> bool {
+    same_coordinate_mm(p[0], q[0]) && same_coordinate_mm(p[1], q[1])
+}
+
+/// Where the point `point` of the polyline `before` goes as that becomes `after`: a corner
+/// with the corner, one on a side along it, at the same fraction of the side; `None` off it.
+fn followed((before, after): &MovedOutline, point: [f64; 2]) -> Option<[f64; 2]> {
+    if let Some(corner) = before.iter().position(|at| same(*at, point)) {
+        return after.get(corner).copied();
+    }
+    (0..before.len()).find_map(|side| {
+        let next = (side + 1) % before.len();
+        let (from, to) = (before[side], before[next]);
+        let way = sub2(to, from);
+        let length2 = dot2(way, way);
+        if length2 == 0.0 {
+            return None;
+        }
+        let t = dot2(sub2(point, from), way) / length2;
+        let foot = [from[0] + t * way[0], from[1] + t * way[1]];
+        if !(0.0..=1.0).contains(&t) || !same(foot, point) {
+            return None;
+        }
+        let (from, to) = (after.get(side)?, after.get(next)?);
+        Some([
+            from[0] + t * (to[0] - from[0]),
+            from[1] + t * (to[1] - from[1]),
+        ])
+    })
+}
+
+/// Keeps in `edits` each hatch of `lines` with a ring through all the corners of one of
+/// `outlines` as it was, in any order, with those corners where they are after (Peťo
+/// 2026-12-11, bod 11: a hatch follows the polyline around it). Its other points on a side
+/// go along that side; those off the polylines, where another shape cuts into the area, stay
+/// (capability review run 1533: a footing crossing the side). A hatch whose pattern Kečup
+/// cannot draw anew ([`is_kept_as_read`]) stays as it is, and so do those of `but`. The
+/// outlines are changed together, so one that comes to lie where another was leaves the
+/// hatch of that one to it.
+pub(super) fn follow_boundaries(
     edits: &mut UnderlayEdits,
     lines: &UnderlayLines,
-    before: &[[f64; 2]],
-    after: &[[f64; 2]],
+    outlines: &[MovedOutline],
+    but: &BTreeSet<u32>,
     known: &[HatchPattern],
 ) {
-    let same =
-        |p: [f64; 2], q: [f64; 2]| same_coordinate_mm(p[0], q[0]) && same_coordinate_mm(p[1], q[1]);
-    let corner = |point: [f64; 2]| before.iter().position(|at| same(*at, point));
-    // A point on a side of `before` goes along it, at the same fraction of the side.
-    let along_side = |point: [f64; 2]| {
-        (0..before.len()).find_map(|side| {
-            let next = (side + 1) % before.len();
-            let (from, to) = (before[side], before[next]);
-            let way = sub2(to, from);
-            let length2 = dot2(way, way);
-            if length2 == 0.0 {
-                return None;
-            }
-            let t = dot2(sub2(point, from), way) / length2;
-            let foot = [from[0] + t * way[0], from[1] + t * way[1]];
-            if !(0.0..=1.0).contains(&t) || !same(foot, point) {
-                return None;
-            }
-            let (from, to) = (after[side], after[next]);
-            Some([
-                from[0] + t * (to[0] - from[0]),
-                from[1] + t * (to[1] - from[1]),
-            ])
-        })
-    };
+    if outlines.is_empty() {
+        return;
+    }
     for (object, id) in lines.objects().objects.iter().zip(0_u32..) {
-        if object.removed || object.parent.is_some() || !is_hatch(object) {
+        if object.removed || object.parent.is_some() || !is_hatch(object) || but.contains(&id) {
             continue;
         }
         let Some(mut hatch) = hatch_of(lines, edits, id, known) else {
@@ -320,23 +336,21 @@ pub(super) fn follow_boundary(
         if is_kept_as_read(object, &hatch) {
             continue;
         }
-        let mut followed = false;
+        let mut follows = false;
         for ring in &mut hatch.rings_mm {
-            if !before
-                .iter()
-                .all(|at| ring.iter().any(|point| same(*at, *point)))
-            {
-                continue;
-            }
+            let around = (outlines.iter())
+                .filter(|(before, _)| {
+                    (before.iter()).all(|at| ring.iter().any(|point| same(*at, *point)))
+                })
+                .collect::<Vec<_>>();
             for point in ring.iter_mut() {
-                *point = match corner(*point) {
-                    Some(corner) => after[corner],
-                    None => along_side(*point).unwrap_or(*point),
-                };
+                *point = (around.iter())
+                    .find_map(|outline| followed(outline, *point))
+                    .unwrap_or(*point);
             }
-            followed = true;
+            follows |= !around.is_empty();
         }
-        if followed && hatch.is_valid() {
+        if follows && hatch.is_valid() {
             edits.rehatched_objects.insert(id, hatch);
         }
     }

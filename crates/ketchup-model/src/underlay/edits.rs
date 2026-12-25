@@ -8,8 +8,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::drawn::{AddedObject, DrawnShape, is_similarity};
-use super::objects::{Affine, LayerMaps, ObjectDetail, ObjectKind, UnderlayObject};
+use super::hatch_pattern::HatchPattern;
+use super::line_edit::corners_of;
+use super::object_query::ObjectIndex;
+use super::objects::{Affine, LayerMaps, ObjectDetail, ObjectKind, UnderlayObject, apply};
 use super::read_dimension::ReadDimension;
+use super::rehatch::follow_boundaries;
 use super::{LayerLines, Underlay, UnderlayLayer, UnderlayLines, UnderlayPlanError, kept_at};
 use crate::document::{CanonicalCommand, CommandBatch, Snapshot};
 
@@ -915,18 +919,28 @@ pub fn plan_underlay_drawing(
     with_edits_on(snapshot, underlay, edits, layer)
 }
 
+/// What a map does to objects of a drawing.
+#[derive(Clone, Copy, Debug)]
+pub enum ObjectTransform<'l> {
+    /// It moves them. A hatch around which a closed polyline moves goes with it, one in a
+    /// pattern of `known` ([`super::rehatch::follow_boundaries`], R1223og-AN-11), and an
+    /// elevation mark moved without anything else of the drawing marks the level it lies on
+    /// then ([`super::elevation_mark::ElevationMark::moved_alone`], R1223og-AN-7).
+    Move { known: &'l [HatchPattern] },
+    /// It adds copies of them there, measured against the drawing as read (its blob decoded).
+    Copy { read: &'l UnderlayLines },
+}
+
 /// One batch, so one Undo step, that moves the top-level objects `ids` of the drawing of
-/// underlay `id`, whose lines as read (its blob decoded) are `read` and as drawn now
-/// `lines`, by `map` (a move, turn, mirror or uniform scale), or adds copies of them so
-/// moved when `copy`.
+/// underlay `id`, whose lines as drawn now are `lines`, by `map` (a move, turn, mirror or
+/// uniform scale), or adds copies of them so moved.
 pub fn plan_underlay_object_transform(
     snapshot: &Snapshot,
     id: super::UnderlayId,
-    read: &UnderlayLines,
     lines: &UnderlayLines,
     ids: &[u32],
     map: &Affine,
-    copy: bool,
+    transform: ObjectTransform<'_>,
 ) -> Result<CommandBatch, UnderlayObjectError> {
     let underlay = snapshot
         .underlay(id)
@@ -942,20 +956,36 @@ pub fn plan_underlay_object_transform(
         return Err(UnderlayObjectError::InvalidMap);
     }
     let unique = ids.iter().copied().collect::<BTreeSet<_>>();
-    if copy {
-        return super::paste::plan_copies(
-            underlay,
-            read,
-            lines,
-            (&underlay.edits, lines),
-            &unique,
-            map,
-        )
-        .map(|edits| with_edits(underlay, edits));
-    }
+    let known = match transform {
+        ObjectTransform::Copy { read } => {
+            return super::paste::plan_copies(
+                underlay,
+                read,
+                lines,
+                (&underlay.edits, lines),
+                &unique,
+                map,
+            )
+            .map(|edits| with_edits(underlay, edits));
+        }
+        ObjectTransform::Move { known } => known,
+    };
     let mut edits = underlay.edits.clone();
-    for object_id in unique {
+    let mark = |id: u32| lines.elevation_mark(&underlay.edits, id);
+    let levels = unique.iter().all(|id| mark(*id).is_some());
+    let index = ObjectIndex::new(lines);
+    let mut outlines = Vec::new();
+    for &object_id in &unique {
         let object = top_level(objects, object_id)?;
+        if let Some((before, true)) = corners_of(&edits, &index, object, object_id) {
+            let after = before.iter().map(|corner| apply(map, *corner)).collect();
+            outlines.push((before, after));
+        }
+        let raised = (mark(object_id).filter(|_| levels)).and_then(|mark| mark.moved_alone(map));
+        if let Some(raised) = raised {
+            edits.place_mark(object, object_id, raised)?;
+            continue;
+        }
         let mapped = current_object(&edits, object, object_id)?.transformed(map);
         if let Some(edit) = edits.retexted_objects.get_mut(&object_id) {
             *edit = edit.transformed(map);
@@ -972,6 +1002,8 @@ pub fn plan_underlay_object_transform(
             edits.place_read(object_id, &mapped);
         }
     }
+    // A hatch moved itself is where it goes already.
+    follow_boundaries(&mut edits, lines, &outlines, &unique, known);
     Ok(with_edits(underlay, edits))
 }
 

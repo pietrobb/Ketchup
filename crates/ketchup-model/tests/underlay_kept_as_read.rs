@@ -18,8 +18,8 @@ use ketchup_model::underlay::dimension::{
 use ketchup_model::underlay::drawn::{AddedObject, DrawnShape};
 use ketchup_model::underlay::drawn_style::drawn_style;
 use ketchup_model::underlay::edits::{
-    UnderlayEdits, UnderlayObjectError, plan_underlay_drawing, plan_underlay_object_removal,
-    plan_underlay_object_transform,
+    ObjectTransform, UnderlayEdits, UnderlayObjectError, plan_underlay_drawing,
+    plan_underlay_object_removal, plan_underlay_object_transform,
 };
 use ketchup_model::underlay::hatch_pattern::standard_patterns;
 use ketchup_model::underlay::linetypes::{GivenLinetype, Linetype, plan_underlay_linetype};
@@ -517,7 +517,14 @@ fn a_dimension_enlarged_in_kecup_stays_live() {
     let twice = [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];
     read.edit(|read, lines| {
         let current = read.document.current();
-        plan_underlay_object_transform(&current, read.id, &read.lines, lines, &[id], &twice, false)
+        plan_underlay_object_transform(
+            &current,
+            read.id,
+            lines,
+            &[id],
+            &twice,
+            ObjectTransform::Move { known: &[] },
+        )
     });
     assert_eq!(live(&read).unwrap().text(), "7,00");
 }
@@ -801,11 +808,10 @@ fn a_paste_gives_what_was_copied_whatever_became_of_it() {
         plan_underlay_object_transform(
             &current,
             read.id,
-            &read.lines,
             lines,
             &[wall],
             &by(0.0, 77.0),
-            false,
+            ObjectTransform::Move { known: &[] },
         )
     });
     read.edit(|read, lines| {
@@ -959,7 +965,14 @@ fn what_is_copied_beside_a_moved_dimension_keeps_its_own_color() {
     read.edit(|read, lines| {
         let current = read.document.current();
         let both = [measured, wall];
-        plan_underlay_object_transform(&current, read.id, &read.lines, lines, &both, &up, true)
+        plan_underlay_object_transform(
+            &current,
+            read.id,
+            lines,
+            &both,
+            &up,
+            ObjectTransform::Copy { read: &read.lines },
+        )
     });
     let drawn = read.drawn();
     assert_eq!(

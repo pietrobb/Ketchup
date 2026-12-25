@@ -8,11 +8,12 @@ use super::edits::{UnderlayEdits, UnderlayObjectError, current_read, top_level, 
 use super::hatch_pattern::HatchPattern;
 use super::object_query::ObjectIndex;
 use super::objects::{ObjectDetail, UnderlayObject};
-use super::rehatch::follow_boundary;
+use super::rehatch::follow_boundaries;
 use super::{Underlay, UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
 use crate::tolerance::ROUNDING;
 use ketchup_geometry::linalg::{cross2 as cross, dot2, sub2 as sub};
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 /// What becomes of a straight line of a drawing.
@@ -225,37 +226,27 @@ fn move_corners(
     known: &[HatchPattern],
 ) -> Result<CommandBatch, UnderlayObjectError> {
     let mut edits = underlay.edits.clone();
+    let not_one = || UnderlayObjectError::NotALine(object_id);
+    let (before, closed) = corners_of(&edits, index, object, object_id).ok_or_else(not_one)?;
+    let mut corners = before.clone();
+    move_points(&mut corners, closed, object_id, edit)?;
+    if closed {
+        let outline = (before, corners.clone());
+        follow_boundaries(&mut edits, lines, &[outline], &BTreeSet::new(), known);
+    }
     let added = object
         .added_by
         .and_then(|added_by| edits.added.get_mut(super::index(added_by)));
     if let Some(AddedObject::Drawn {
-        shape: DrawnShape::Polyline { points_mm, closed },
+        shape: DrawnShape::Polyline { points_mm, .. },
         ..
     }) = added
     {
-        let before = points_mm.clone();
-        move_points(points_mm, *closed, object_id, edit)?;
-        if *closed {
-            let after = points_mm.clone();
-            follow_boundary(&mut edits, lines, &before, &after, known);
-        }
+        *points_mm = corners;
         return Ok(with_edits(underlay, edits));
     }
-    // A polyline of the drawing: its corners are the points it draws, the first repeated
-    // at the end when it is closed.
-    let not_one = || UnderlayObjectError::NotALine(object_id);
-    if object.detail != ObjectDetail::Corners {
-        return Err(not_one());
-    }
-    let [run] = index.own_polylines(object_id)[..] else {
-        return Err(not_one());
-    };
-    let closed = run.len() >= 4 && run.first() == run.last();
-    let before = run[..run.len() - usize::from(closed)].to_vec();
-    let mut corners = before.clone();
-    move_points(&mut corners, closed, object_id, edit)?;
+    // One of the drawing repeats its first corner at its end when it is closed.
     if closed {
-        follow_boundary(&mut edits, lines, &before, &corners, known);
         corners.push(corners[0]);
     }
     let of = match object.added_by {
@@ -273,6 +264,33 @@ fn move_corners(
         None => edits.place_read(object_id, &now),
     }
     Ok(with_edits(underlay, edits))
+}
+
+/// The corners of the polyline `object`, of id `id`, as it is drawn now with `edits`, and
+/// whether it is closed: one drawn in Kečup, or one of the drawing whose points are its
+/// corners ([`ObjectDetail::Corners`]), read or copied. `None` for any other object.
+pub(super) fn corners_of(
+    edits: &UnderlayEdits,
+    index: &ObjectIndex<'_>,
+    object: &UnderlayObject,
+    id: u32,
+) -> Option<(Vec<[f64; 2]>, bool)> {
+    let added = (object.added_by).and_then(|added_by| edits.added.get(super::index(added_by)));
+    if let Some(AddedObject::Drawn { shape, .. }) = added {
+        return match shape {
+            DrawnShape::Polyline { points_mm, closed } => Some((points_mm.clone(), *closed)),
+            _ => None,
+        };
+    }
+    if object.detail != ObjectDetail::Corners {
+        return None;
+    }
+    // Its corners are the points it draws, the first repeated at the end when it is closed.
+    let [run] = index.own_polylines(id)[..] else {
+        return None;
+    };
+    let closed = run.len() >= 4 && run.first() == run.last();
+    Some((run[..run.len() - usize::from(closed)].to_vec(), closed))
 }
 
 /// Moves the corner or side `edit` names of the polyline through `points_mm`, `closed`
