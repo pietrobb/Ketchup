@@ -815,6 +815,7 @@ pub(crate) fn part_holes(
                 side: None,
                 measured_mm: thickness - hole.depth_mm,
                 limit_mm: Some(least),
+                assumes: None,
             };
             let Some(note) = exceptions.missed(&part.name, &miss) else {
                 continue;

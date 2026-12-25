@@ -732,6 +732,11 @@ fn a_finish_runs_on_round_smooth_corners() {
         thin(&cut("(-1,30),(15,30),(15,80),(5,80),(5,40),(-1,40)"));
         // At a slant the wall grows from nothing: no thickness to tell.
         open(&cut("(-1,30),(9,30),(22.4,80),(12.4,80)"), "ease");
+        // At a slant, and then beside it: the thin wall told, or accepted,
+        // does not hide that a thinner one was not measured.
+        let both = cut("(-1,30),(15,30),(15,80),(5,80),(5,60),(-1,40)");
+        assert_eq!(found(&both).0.len(), 1, "{both}");
+        open(&both, "ease");
         // Out over the edge, and then past the inner corner the finish ends at.
         let (messages, unsure) = found(&format!(
             "{shop}p=extrude('plate',profile=[[0,0],[200,0],[200,100],[100,100],[100,50],[0,50]],\
@@ -829,6 +834,13 @@ fn a_meant_deviation_is_accepted_down_to_its_value() {
             30.0 + width
         )
     };
+    // Open at both ends, so without inner corners.
+    let groove = |width: f64| {
+        format!(
+            "pocket(p,'z+',rect=(-1,30,201,{}),depth=5,id='seat')\n",
+            30.0 + width
+        )
+    };
     let pair = |x: f64| {
         format!(
             "{}hole(p,'z+',at=({x},50),diameter=5,depth=8,id='next')\n",
@@ -858,7 +870,7 @@ fn a_meant_deviation_is_accepted_down_to_its_value() {
             bore(50.0, 5.0, 13.0),
             bore(50.0, 5.0, 13.5),
         ),
-        ("cutter_too_wide", seat(6.0, 5.0), seat(5.0, 5.0)),
+        ("cutter_too_wide", groove(6.0), groove(5.0)),
         ("wall_too_thin", bore(4.5, 5.0, 8.0), bore(4.0, 5.0, 8.0)),
         ("wall_too_thin", pair(58.0), pair(57.0)),
         (
@@ -916,6 +928,124 @@ fn a_meant_deviation_is_accepted_down_to_its_value() {
         "wall_too_thin",
         &["2 mm of material is left beside"],
     );
+}
+
+/// Review run 1731: accepting that no cutter gets in or reaches the floor ended
+/// the checks of the pocket, and its sharp corners were passed unseen. They are
+/// judged by the cutter that is taken for granted, which is listed.
+#[test]
+fn an_accepted_cutter_leaves_the_corners_checked() {
+    let check = |cutters: &str, machining: &str| {
+        let source = format!(
+            "workshop(drills=[(5,40)],cutters=[{cutters}],corner_radius=1,min_wall=4)\n{PLATE}{machining}"
+        );
+        let report = run("workshop.star", &source, &BTreeMap::new()).unwrap().1;
+        assert_eq!(report.errors, 0, "{:?}", report.issues);
+        let found = (report.issues.into_iter())
+            .filter(|issue| issue.severity == Severity::Warning && issue.kind != "floating_part")
+            .collect::<Vec<_>>();
+        (found, report.bom.limits_accepted)
+    };
+    let accept = |kind: &str, value: f64| {
+        format!("accept_limit(p,'seat',kind='{kind}',value={value},reason='borrowed')\n")
+    };
+    let seat = |width: u32| {
+        format!(
+            "pocket(p,'z+',rect=(50,30,110,{}),depth=12,id='seat')\n",
+            30 + width
+        )
+    };
+    for (cutters, width, kind, value, tool, left) in [
+        (
+            "(8,10)",
+            40,
+            "tool_too_short",
+            12.0,
+            "a d8 cutter that reaches 12 mm",
+            4.0,
+        ),
+        // The one nearest to the floor, not the narrowest.
+        (
+            "(8,10),(4,6)",
+            40,
+            "tool_too_short",
+            12.0,
+            "a d8 cutter that reaches 12 mm",
+            4.0,
+        ),
+        (
+            "(8,20)",
+            6,
+            "cutter_too_wide",
+            6.0,
+            "a d6 cutter that reaches 12 mm",
+            3.0,
+        ),
+    ] {
+        let (first, corners) = (accept(kind, value), accept("inner_corner_too_tight", left));
+        // One warning until the first miss is accepted.
+        let (found, _) = check(cutters, &seat(width));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].kind, kind);
+
+        let (found, accepted) = check(cutters, &format!("{}{first}", seat(width)));
+        assert_eq!(found.len(), 1, "{found:?}");
+        says(
+            &found[0],
+            "inner_corner_too_tight",
+            &["4 inner corners", tool, &format!("leaves {left} mm")],
+        );
+        assert_eq!(accepted.len(), 1);
+        assert_eq!(accepted[0].assumes.as_deref(), Some(tool));
+
+        let (found, accepted) = check(cutters, &format!("{}{first}{corners}", seat(width)));
+        assert_eq!((found, accepted.len()), (vec![], 2));
+        // The corners' acceptance is not called unused while the first is open.
+        let (found, _) = check(cutters, &format!("{}{corners}", seat(width)));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].kind, kind);
+    }
+    let bore = "hole(p,'z+',at=(50,50),diameter=7,depth=8,id='seat')\n";
+    let (found, accepted) = check("(8,20)", &format!("{bore}{}", accept("drill_missing", 7.0)));
+    assert_eq!(found, []);
+    let drill = accepted[0].assumes.as_deref();
+    assert_eq!(drill, Some("a d7 drill that reaches 8 mm"));
+}
+
+/// The wall past a hole's end to a pocket aside of it was left to the check of
+/// the material straight behind the hole, which does not see it.
+#[test]
+fn a_thin_wall_aside_of_a_holes_end_is_told() {
+    let check = |left: f64, accept: &str| {
+        let source = format!(
+            "workshop(drills=[(5,40)],cutters=[(2,20)],corner_radius=1,min_wall=4)\n{PLATE}\
+             hole(p,'z+',at=(50,50),diameter=5,depth=15,id='bore')\n\
+             pocket(p,'z-',rect=({left},40,80,60),depth=2,id='seat')\n{accept}"
+        );
+        let report = run("workshop.star", &source, &BTreeMap::new()).unwrap().1;
+        (report.issues.into_iter())
+            .filter(|issue| issue.severity == Severity::Warning && issue.kind != "floating_part")
+            .collect::<Vec<_>>()
+    };
+    let accept = |value: f64| {
+        format!("accept_limit(p,'bore',kind='hole_wall_too_thin',value={value},reason='x')\n")
+    };
+    // 1 mm aside and 1 mm below the hole's end.
+    for (accept, count) in [(String::new(), 2), (accept(3.0), 1)] {
+        let found = check(53.5, &accept);
+        assert_eq!(found.len(), count, "{found:?}");
+        let aside = (found.iter()).find(|issue| issue.kind == "wall_too_thin");
+        says(
+            aside.unwrap(),
+            "wall_too_thin",
+            &["bore", "seat", "1.414 mm"],
+        );
+    }
+    // Straight behind the hole it is one wall, and one warning.
+    let found = check(40.0, "");
+    assert_eq!(found.len(), 1, "{found:?}");
+    says(&found[0], "hole_wall_too_thin", &["leaving 1 mm"]);
+    assert_eq!(check(40.0, &accept(1.0)), []);
 }
 
 /// An instance is its component's part once more, and cannot be edited apart.

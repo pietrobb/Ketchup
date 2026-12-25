@@ -91,6 +91,9 @@ struct Finding {
     rank: f64,
     where_mm: [[f64; 3]; 2],
     hint: String,
+    /// Measured with the tool that accepting the finding before it takes for
+    /// granted, so it is told only once that one is accepted.
+    follows: bool,
 }
 
 fn text(value: f64) -> String {
@@ -253,15 +256,20 @@ pub(crate) fn issues(
             }
         }
         // Before like findings are joined: accepting one hides no other.
-        found.retain_mut(
-            |finding| match exceptions.missed(&part.name, &finding.miss) {
-                Some(note) => {
-                    finding.detail += &note;
-                    true
-                }
-                None => false,
-            },
-        );
+        let mut open = false;
+        found.retain_mut(|finding| {
+            let note = exceptions.missed(&part.name, &finding.miss);
+            if !finding.follows {
+                open = note.is_some();
+            } else if open {
+                return false;
+            }
+            let Some(note) = note else {
+                return false;
+            };
+            finding.detail += &note;
+            true
+        });
         report(part, found, issues);
     }
 }
@@ -341,6 +349,15 @@ fn report(part: &Part, found: Vec<Finding>, issues: &mut Vec<Issue>) {
     }
 }
 
+/// The tool that is taken for one the workshop lacks, once that is accepted.
+fn assumed(tool: &str, diameter: f64, reach: f64) -> String {
+    format!(
+        "a d{} {tool} that reaches {} mm",
+        text(diameter),
+        text(reach)
+    )
+}
+
 fn drilled(
     part: &Part,
     shop: &Workshop,
@@ -368,12 +385,13 @@ fn drilled(
         .collect();
     let reach = fitting.iter().map(|tool| tool.reach_mm).fold(0.0, f64::max);
     let place = [entry, add(entry, scale(inward, depth))];
-    let miss = |kind, measured_mm, limit_mm| Miss {
+    let miss = |kind, measured_mm, limit_mm, assumes| Miss {
         kind,
         operations: vec![hole.id.clone()],
         side: None,
         measured_mm,
         limit_mm,
+        assumes,
     };
     if fitting.is_empty() {
         let mut near = shop.drills.clone();
@@ -383,7 +401,12 @@ fn drilled(
         });
         near.truncate(2);
         found.push(Finding {
-            miss: miss(DRILL_MISSING, hole.diameter_mm, None),
+            miss: miss(
+                DRILL_MISSING,
+                hole.diameter_mm,
+                None,
+                Some(assumed("drill", hole.diameter_mm, depth)),
+            ),
             detail: format!(
                 "d{} is not among the workshop's drills ({}), and no cutter is narrow enough to mill it",
                 text(hole.diameter_mm),
@@ -395,10 +418,11 @@ fn drilled(
                 "Use a diameter the workshop has (nearest {}), or add the drill to workshop(drills=…).",
                 sizes(&near)
             ),
+            follows: false,
         });
     } else if reach < depth - CONTACT_FIT_MM {
         found.push(Finding {
-            miss: miss(TOOL_TOO_SHORT, depth, Some(reach)),
+            miss: miss(TOOL_TOO_SHORT, depth, Some(reach), None),
             detail: format!(
                 "d{} is {} mm deep ({} x its diameter); the workshop's tools for it reach {} mm",
                 text(hole.diameter_mm),
@@ -414,6 +438,7 @@ fn drilled(
                 "Drill shallower, use a larger diameter, or declare a longer drill."
             }
             .to_owned(),
+            follows: false,
         });
     }
 }
@@ -643,7 +668,8 @@ impl Recess<'_> {
 }
 
 /// Whether a cutter gets into `recess`, reaches its floor and leaves its inner
-/// corners as they are modelled.
+/// corners as they are modelled. When none gets in or reaches, the corners are
+/// judged by the one that accepting this takes for granted (review run 1731).
 fn milled(
     shop: &Workshop,
     recess: &Recess<'_>,
@@ -673,14 +699,16 @@ fn milled(
     {
         return;
     }
-    let mut push = |kind, [measured_mm, limit_mm]: [f64; 2], detail, rank, hint: String| {
+    let mut push = |kind, [measured_mm, limit_mm]: [f64; 2], detail, rank, hint, assumes| {
         found.push(Finding {
+            follows: false,
             miss: Miss {
                 kind,
                 operations: vec![recess.name.to_owned()],
                 side: None,
                 measured_mm,
                 limit_mm: Some(limit_mm),
+                assumes,
             },
             detail,
             rank,
@@ -691,7 +719,14 @@ fn milled(
     let narrow: Vec<&ShopTool> = (shop.cutters.iter())
         .filter(|cutter| !binding || cutter.diameter_mm <= recess.width_mm + CONTACT_FIT_MM)
         .collect();
+    let mut taken = None;
+    let mut left = (narrow.iter())
+        .filter(|cutter| cutter.reach_mm >= depth - CONTACT_FIT_MM)
+        .map(|cutter| cutter.diameter_mm / 2.0)
+        .fold(f64::INFINITY, f64::min);
     if narrow.is_empty() {
+        left = recess.width_mm / 2.0;
+        taken = Some(assumed("cutter", recess.width_mm, depth));
         let narrowest = (shop.cutters.iter())
             .map(|cutter| cutter.diameter_mm)
             .fold(f64::INFINITY, f64::min);
@@ -706,15 +741,17 @@ fn milled(
             recess.width_mm,
             "Widen it to a cutter's diameter, or add the cutter (or saw groove width) to workshop(cutters=…)."
                 .to_owned(),
+            taken.clone(),
         );
-        return;
-    }
-    let left = (narrow.iter())
-        .filter(|cutter| cutter.reach_mm >= depth - CONTACT_FIT_MM)
-        .map(|cutter| cutter.diameter_mm / 2.0)
-        .fold(f64::INFINITY, f64::min);
-    if left.is_infinite() {
+    } else if left.is_infinite() {
         let reach = narrow.iter().map(|tool| tool.reach_mm).fold(0.0, f64::max);
+        // The one that comes nearest to the floor, a longer one of its kind.
+        let diameter = (narrow.iter())
+            .filter(|cutter| cutter.reach_mm >= reach - CONTACT_FIT_MM)
+            .map(|cutter| cutter.diameter_mm)
+            .fold(f64::INFINITY, f64::min);
+        left = diameter / 2.0;
+        taken = Some(assumed("cutter", diameter, depth));
         push(
             TOOL_TOO_SHORT,
             [depth, reach],
@@ -725,8 +762,8 @@ fn milled(
             ),
             reach - depth,
             "Make it shallower or wider, or declare a longer cutter.".to_owned(),
+            taken.clone(),
         );
-        return;
     }
     let tight: Vec<&Corner> = (recess.corners.iter())
         .filter(|corner| {
@@ -740,15 +777,18 @@ fn milled(
         .map(|c| c.radius_mm)
         .fold(f64::INFINITY, f64::min);
     if !tight.is_empty() {
+        let tool = taken.as_ref().map_or_else(
+            || format!("the narrowest cutter reaching {} mm", text(depth)),
+            |tool| format!("{tool}, as accepted,"),
+        );
         push(
             INNER_CORNER_TOO_TIGHT,
             [left, least.max(shop.corner_radius_mm)],
             format!(
-                "{} inner corner{} of radius {} mm; the narrowest cutter reaching {} mm leaves {} mm",
+                "{} inner corner{} of radius {} mm; {tool} leaves {} mm",
                 tight.len(),
                 if tight.len() == 1 { "" } else { "s" },
                 text(least),
-                text(depth),
                 text(left)
             ),
             least - left,
@@ -756,7 +796,11 @@ fn milled(
                 "Round the corners to {0} mm or more and the part that fits in them too, or accept them with workshop(corner_radius={0}).",
                 text(left)
             ),
+            None,
         );
+        if let Some(corners) = found.last_mut() {
+            corners.follows = taken.is_some();
+        }
     }
 }
 
@@ -786,6 +830,7 @@ fn thin(
             side,
             measured_mm: wall,
             limit_mm: Some(least),
+            assumes: None,
         },
         detail: format!(
             "{} mm of material is left {stands}; the workshop keeps at least {} mm",
@@ -796,6 +841,7 @@ fn thin(
         where_mm,
         hint: "Move the machining away from the edge or its neighbour, make it smaller, or use a thicker part."
             .to_owned(),
+        follows: false,
     }
 }
 

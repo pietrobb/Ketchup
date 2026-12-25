@@ -743,7 +743,9 @@ each leaves the summary `incomplete`. Machining that does not keep to what
 a hole under `min_wall`) makes `workshop_tools` and the summary `failed`; its
 `limits_missed` counts the issues by kind and names the parts. The issues stay
 warnings and block no edit. One stated as meant with `accept_limit()` is no
-issue; `limits_accepted` lists it with the measured value, the limit and the reason. Without `workshop()` it lists `workshop_tools` in `not_assessed`.
+issue; `limits_accepted` lists it with the measured value, the limit and the reason, and as `assumes` the tool taken
+for the one the workshop lacks; inner corners that one leaves too round are a
+miss of their own. Without `workshop()` it lists `workshop_tools` in `not_assessed`.
 Standalone `ketchup-program` has no OCCT and reports that limit.
 
 Checks report; they never stop the program from being evaluated or built.

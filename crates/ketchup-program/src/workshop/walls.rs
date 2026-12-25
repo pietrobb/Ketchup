@@ -415,10 +415,16 @@ fn to_finishes<'a>(
     for (name, machined) in (shapes.iter().map(|shape| (shape.name, shape.prism()))).chain(holes) {
         for finish in &taken {
             let walls = finish.walls(&machined, least);
-            if let Some((wall, from, to)) = first_standing(material, walls.thin) {
+            let thinnest = first_standing(material, walls.thin);
+            let told = thinnest.map_or(f64::INFINITY, |(wall, ..)| wall);
+            if let Some((wall, from, to)) = thinnest {
                 let names = [name, finish.name];
                 found.push(thin(None, &names, wall, least, [from, to]));
-            } else if first_standing(material, walls.unsure).is_some() {
+            }
+            // Under a wall that is told, or accepted, only a thinner one counts.
+            if first_standing(material, walls.unsure)
+                .is_some_and(|(wall, ..)| wall < told - CONTACT_FIT_MM)
+            {
                 unsure.insert(finish.name);
             }
         }
@@ -497,7 +503,7 @@ pub(super) fn find(
         if close.is_empty() {
             continue;
         }
-        // `validate` reports what it sees behind a blind hole.
+        // `validate` reports what it sees straight behind a blind hole.
         let limit = bore.depth + least + 1.0;
         let reported = !hole.through
             && part
@@ -508,8 +514,15 @@ pub(super) fn find(
                 .filter(|other| !std::ptr::eq(**other, *shape))
                 .copied()
                 .collect();
-            let gaps = (bore.walls(shape, &others).into_iter().flatten())
-                .filter(|((wall, ..), past)| *wall < least - CONTACT_FIT_MM && !(*past && reported))
+            let Some(walls) = bore.walls(shape, &others) else {
+                continue;
+            };
+            let behind = walls.iter().any(|((wall, from, to), past)| {
+                *past && dot(sub(*to, *from), bore.inward) > wall - PROBE_MM
+            });
+            let told = reported && behind;
+            let gaps = (walls.into_iter())
+                .filter(|((wall, ..), past)| *wall < least - CONTACT_FIT_MM && !(*past && told))
                 .map(|(gap, _)| gap)
                 .collect();
             if let Some((wall, from, to)) = first_standing(material, gaps) {

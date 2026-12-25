@@ -73,15 +73,21 @@ pub struct LimitAccepted {
     /// What the workshop keeps or reaches; a missing drill has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_mm: Option<f64>,
+    /// The tool taken for the one the workshop lacks: with it, not with a
+    /// declared one, the depth and the inner corners were checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assumes: Option<String>,
 }
 
 /// A limit missed at an operation, or between two.
+#[derive(Clone)]
 pub(crate) struct Miss {
     pub kind: &'static str,
     pub operations: Vec<String>,
     pub side: Option<WallSide>,
     pub measured_mm: f64,
     pub limit_mm: Option<f64>,
+    pub assumes: Option<String>,
 }
 
 impl Miss {
@@ -114,8 +120,8 @@ fn excess(kind: &str, measured: f64, accepted: f64) -> f64 {
 #[derive(Clone, Default)]
 struct Seen {
     matched: bool,
-    /// The worst accepted value and its limit.
-    worst: Option<(f64, Option<f64>)>,
+    /// The worst accepted.
+    worst: Option<Miss>,
     also_in: BTreeSet<String>,
 }
 
@@ -179,8 +185,10 @@ impl<'a> Exceptions<'a> {
         if over(miss.measured_mm) > CONTACT_FIT_MM {
             return Some(format!("; {} mm was accepted", text(one.value_mm)));
         }
-        if (seen.worst).is_none_or(|(worst, _)| over(miss.measured_mm) > over(worst)) {
-            seen.worst = Some((miss.measured_mm, miss.limit_mm));
+        if (seen.worst.as_ref())
+            .is_none_or(|worst| over(miss.measured_mm) > over(worst.measured_mm))
+        {
+            seen.worst = Some(miss.clone());
         }
         if one.part != part {
             seen.also_in.insert(part.to_owned());
@@ -193,12 +201,13 @@ impl<'a> Exceptions<'a> {
         let round = |value: f64| (value * 1000.0).round() / 1000.0;
         (self.accepted.iter().zip(self.seen))
             .filter_map(|(one, seen)| {
-                let (measured, limit) = seen.worst?;
+                let worst = seen.worst?;
                 Some(LimitAccepted {
                     accepted: one.clone(),
                     also_in: seen.also_in,
-                    measured_mm: round(measured),
-                    limit_mm: limit.map(round),
+                    measured_mm: round(worst.measured_mm),
+                    limit_mm: worst.limit_mm.map(round),
+                    assumes: worst.assumes,
                 })
             })
             .collect()

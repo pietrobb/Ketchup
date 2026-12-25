@@ -3811,7 +3811,10 @@ def sheet_stock(material, sheets, kerf = 4, trim = 10, grain = False):
 #       left, the depth, the width, the hole's diameter, or the radius left in the corners.
 #       side: "beside" or "under", for a wall_too_thin at one operation; beside means all
 #       round it. A worse value is a warning again. In a part of a component() it holds for
-#       every instance() too. Accepted misses are listed with the
+#       every instance() too. A missing drill or cutter that is accepted is taken for one of
+#       the hole's or recess's width that reaches its floor, a short cutter for a longer one of
+#       its diameter: "assumes" in the list names it, and inner corners it leaves too round are
+#       a miss of their own, told once the first is accepted. Accepted misses are listed with the
 #       measured value, the limit and the reason in workshop_tools.limits_accepted; one that
 #       matches nothing any more is an accepted_limit_unused warning. Use it only for what
 #       the user wants so, not to clear a warning.

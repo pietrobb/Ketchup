@@ -571,6 +571,39 @@ mod tests {
         assert_eq!(kept["state"], "passed", "{kept:#}");
     }
 
+    /// Review run 1731: once a cutter's reach was accepted, sharp corners that
+    /// were never checked gave a passed summary.
+    #[test]
+    fn an_accepted_reach_does_not_pass_the_corners() {
+        let exact = json!({"state":"verified", "distance_measurements_state":"complete"});
+        let summarized = |reach: u32, accept: &str| {
+            let source = format!(
+                "workshop(drills = [(5, 40)], cutters = [(8, {reach})], corner_radius = 1, min_wall = 4)\npanel = box('panel', (200, 100, 18), material = 'MDF', grounded = True)\npocket(panel, 'z+', rect = (50, 30, 110, 70), depth = 12, id = 'window')\n{accept}"
+            );
+            let (evaluated, report) =
+                ketchup_program::run("reach.star", &source, &BTreeMap::new()).unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.issues);
+            summary(&report, &evaluated.model, Some(&exact))
+        };
+        let reach = "accept_limit(panel, 'window', kind = 'tool_too_short', value = 12, reason = 'long cutter borrowed')\n";
+        let corners = "accept_limit(panel, 'window', kind = 'inner_corner_too_tight', value = 4, reason = 'insert is rounded')\n";
+        for failed in [summarized(12, ""), summarized(10, reach)] {
+            assert_eq!(failed["state"], "failed", "{failed:#}");
+            assert_eq!(
+                failed["workshop_tools"]["limits_missed"]["issues"],
+                json!({"inner_corner_too_tight": 1})
+            );
+        }
+        let passed = summarized(10, &format!("{reach}{corners}"));
+        assert_eq!(passed["state"], "passed", "{passed:#}");
+        let accepted = &passed["workshop_tools"]["limits_accepted"];
+        assert_eq!(accepted["count"], 2);
+        assert_eq!(
+            accepted["accepted"][0]["assumes"],
+            "a d8 cutter that reaches 12 mm"
+        );
+    }
+
     /// Review run 1728: 1 mm left between a face bore and an edge dowel gave no
     /// warning and a passed summary.
     #[test]

@@ -78,6 +78,7 @@ pub(crate) fn issues(
                 side: None,
                 measured_mm: clearance,
                 limit_mm: Some(least),
+                assumes: None,
             };
             let (note, offer) = if meeting {
                 (String::new(), String::new())
