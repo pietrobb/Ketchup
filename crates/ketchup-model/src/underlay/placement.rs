@@ -6,6 +6,7 @@ use std::fmt;
 
 use ketchup_geometry::linalg::{cross2, dot2};
 
+use super::drawn::AddedObject;
 use super::{Underlay, UnderlayId};
 use crate::document::{CanonicalCommand, CanonicalError, CommandBatch, Snapshot, Transform};
 use crate::tolerance::{MAX_COORDINATE_MM, PICK_MATCH_MM, UNDERLAY_MAX_SCALE};
@@ -102,6 +103,27 @@ impl Underlay {
             .inverse()
             .expect("a document keeps only invertible underlay placements");
         in_plane(inverse, document_mm)
+    }
+
+    /// The same placed at `placement`. A dimension drawn in Kečup shows the length of the
+    /// model, so one placed larger or smaller changes its number with it (R1223og-AN-6);
+    /// one read from the drawing keeps the drawing's.
+    fn placed_at(&self, placement: Transform) -> Self {
+        let mut placed = Self {
+            placement,
+            ..self.clone()
+        };
+        let ratio = placed.scale() / self.scale();
+        for added in &mut placed.edits.added {
+            let style = match added {
+                AddedObject::Dimension { dimension, .. } => &mut dimension.style,
+                AddedObject::Radial { dimension, .. } => &mut dimension.style,
+                AddedObject::Elevation { mark, .. } => &mut mark.style,
+                _ => continue,
+            };
+            style.value = style.value.scaled(ratio);
+        }
+        placed
     }
 
     /// The map of the plane from its lines to the document.
@@ -337,10 +359,9 @@ pub fn plan_underlay_fit(
         .underlay(id)
         .ok_or(UnderlayFitError::NotFound(id))?;
     let fit = fit_two_points(underlay.placement, from_mm, to_mm, scaled)?;
-    let batch = CommandBatch::new(vec![CanonicalCommand::upsert_underlay(Underlay {
-        placement: fit.placement,
-        ..underlay.clone()
-    })]);
+    let batch = CommandBatch::new(vec![CanonicalCommand::upsert_underlay(
+        underlay.placed_at(fit.placement),
+    )]);
     Ok((batch, fit))
 }
 
@@ -407,9 +428,6 @@ pub fn plan_underlay_edit(
         return Err(UnderlayFitError::OffPlane);
     }
     Ok(CommandBatch::new(vec![CanonicalCommand::upsert_underlay(
-        Underlay {
-            placement: in_range(placement)?,
-            ..underlay.clone()
-        },
+        underlay.placed_at(in_range(placement)?),
     )]))
 }

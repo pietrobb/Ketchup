@@ -13,7 +13,7 @@ use super::angular_dimension::AngularDimension;
 use super::dimension::{
     DimensionDrawing, DimensionMark, DimensionStyle, DimensionTextPlace, LinearDimension,
 };
-use super::dimension_value::Numbers;
+use super::dimension_value::{Numbers, ValueFormat};
 use super::elevation_mark::ElevationMark;
 use super::leader::Leader;
 use super::objects::{Affine, ObjectDetail, ObjectKind};
@@ -300,6 +300,25 @@ impl UnderlayLines {
             queue.extend(children.get(super::index(at)).into_iter().flatten());
         }
         (shown, text, fills)
+    }
+
+    /// The `style` of a new dimension of the drawing, of an angle or a length, with its
+    /// number written as most of the drawing's own write theirs (R1223og-AN-13): in the unit
+    /// they are in, times what `style` counts a millimetre of a line for.
+    #[must_use]
+    pub fn new_dimension_style(&self, angle: bool, style: DimensionStyle) -> DimensionStyle {
+        let placed = style.value.factor;
+        let value = ValueFormat {
+            factor: 1.0,
+            ..style.value
+        };
+        let mut written =
+            (self.dimension_numbers()).new_style(angle, DimensionStyle { value, ..style });
+        // Degrees are the same however large the drawing is placed.
+        if !angle {
+            written.value = written.value.scaled(placed);
+        }
+        written
     }
 
     /// How the dimensions of the drawing as read write their numbers.

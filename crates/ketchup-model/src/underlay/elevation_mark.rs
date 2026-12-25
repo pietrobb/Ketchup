@@ -5,6 +5,7 @@
 //! It is written as an ordinate dimension measuring Y from the datum (DXF type 6).
 
 use super::dimension::{DimensionDrawing, DimensionMark, DimensionStyle, estimated_width};
+use super::dimension_value::ValueFormat;
 use super::drawn::AddedObject;
 use super::edits::{UnderlayObjectError, drawable_layer, top_level, with_edits, with_edits_on};
 use super::objects::{Affine, ObjectDetail, apply};
@@ -80,7 +81,7 @@ impl ElevationMark {
         mark
     }
 
-    /// How far above the datum the level lies, in millimetres.
+    /// How far above the datum the level lies, in millimetres of the drawing's lines.
     #[must_use]
     pub fn rise_mm(&self) -> f64 {
         self.point_mm[1] - self.datum_mm[1]
@@ -89,7 +90,7 @@ impl ElevationMark {
     /// The level it marks in metres.
     #[must_use]
     pub fn level_m(&self) -> f64 {
-        self.datum_level_m + self.rise_mm() / 1000.0
+        self.datum_level_m + self.rise_mm() * self.style.value.factor / 1000.0
     }
 
     /// Whether its numbers are finite and its style sound.
@@ -108,11 +109,13 @@ impl ElevationMark {
     #[must_use]
     pub fn text(&self) -> String {
         let level = self.level_m();
-        let value = if level.abs() < 0.0005 {
-            "±0,000".to_owned()
-        } else {
-            format!("{level:+.3}").replace('.', ",")
+        let metres = ValueFormat::default().write(level.abs(), 3);
+        let sign = match metres.as_str() {
+            "0,000" => '±',
+            _ if level < 0.0 => '-',
+            _ => '+',
         };
+        let value = format!("{sign}{metres}");
         if self.text_override.is_empty() {
             value
         } else {

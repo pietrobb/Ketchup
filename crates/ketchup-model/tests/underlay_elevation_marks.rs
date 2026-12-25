@@ -7,7 +7,7 @@ use ketchup_model::document::DocumentStore;
 use ketchup_model::graph::sha256_bytes;
 use ketchup_model::import::{DxfImportOptions, read_dxf_underlay, write_edited_dxf};
 use ketchup_model::persistence;
-use ketchup_model::underlay::dimension::{DimensionMark, DimensionStyle};
+use ketchup_model::underlay::dimension::{DimensionMark, DimensionStyle, LinearDimension};
 use ketchup_model::underlay::drawn::AddedObject;
 use ketchup_model::underlay::elevation_mark::{
     ElevationGrip, ElevationMark, plan_underlay_elevation_mark, plan_underlay_elevation_mark_edit,
@@ -76,6 +76,46 @@ fn it_draws_a_triangle_on_the_level_a_baseline_over_it_and_the_text_on_the_basel
     assert_eq!(drawing.lines.len(), 1);
     assert_eq!(drawing.fills.len(), 1);
     assert!(close(drawing.fills[0][0], [500.0, 3150.0]));
+}
+
+/// A level halfway between two millimetres reads as the dimension of that height does, and
+/// the same below the datum (R1223og-AN-9); in a drawing placed larger it is that of the
+/// model (R1223og-AN-6).
+#[test]
+fn a_level_is_rounded_as_a_dimension_of_its_height_is() {
+    for rise in [
+        1.0_f64,
+        12.5,
+        13.5,
+        1234.5,
+        2450.5,
+        1000.1 + 0.4,
+        0.5,
+        0.4,
+        0.0,
+        99_999.5,
+    ] {
+        let style = DimensionStyle::for_scale(1.0);
+        let height =
+            LinearDimension::new([0.0, 0.0], [0.0, rise.max(1e-6)], [9.0, 0.0], 90.0, style);
+        let millimetres = height.text().parse::<u32>().unwrap();
+        let level = format!("{},{:03}", millimetres / 1000, millimetres % 1000);
+        let signed = |sign: &str| {
+            let sign = if millimetres == 0 { "±" } else { sign };
+            format!("{sign}{level}")
+        };
+        assert_eq!(mark_at(rise).text(), signed("+"), "{rise}");
+        assert_eq!(mark_at(-rise).text(), signed("-"), "-{rise}");
+    }
+    let mut placed = mark_at(63.0);
+    placed.style.value = placed.style.value.scaled(50.0);
+    assert_eq!(placed.text(), "+3,150");
+    assert_eq!(
+        placed
+            .with_grip_at(ElevationGrip::Point, [500.0, 66.0])
+            .text(),
+        "+3,300"
+    );
 }
 
 #[test]

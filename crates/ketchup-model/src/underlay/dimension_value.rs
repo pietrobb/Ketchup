@@ -60,13 +60,31 @@ impl ValueFormat {
         *self == Self::default()
     }
 
+    /// The same in a drawing placed `ratio` times larger: the length of the model is shown,
+    /// not that of the line (R1223og-AN-6). One placed as large stays exactly as it is, so a
+    /// drawing only turned keeps its plain form.
+    #[must_use]
+    pub fn scaled(self, ratio: f64) -> Self {
+        let same = |value: f64, as_one: f64| {
+            if (value - 1.0).abs() <= APPROXIMATION {
+                as_one
+            } else {
+                value
+            }
+        };
+        Self {
+            factor: same(self.factor * same(ratio, 1.0), 1.0),
+            ..self
+        }
+    }
+
     pub(super) fn is_valid(&self) -> bool {
         self.factor.is_finite() && self.factor > 0.0
     }
 
     /// `value` with `decimals`, in this form; one halfway between two is rounded up, as CAD
     /// programs round it.
-    fn write(&self, value: f64, decimals: u8) -> String {
+    pub(super) fn write(&self, value: f64, decimals: u8) -> String {
         let step = 10_f64.powi(i32::from(decimals));
         let rounded = (value * step + 0.5 + APPROXIMATION).floor() / step;
         let mut text = format!("{:.*}", usize::from(decimals), rounded);
@@ -177,6 +195,18 @@ impl Form {
         self.points += other.points;
     }
 
+    /// `style` writing numbers in this form, as most that have it do.
+    fn style_of_most(&self, style: DimensionStyle) -> DimensionStyle {
+        let seen = Seen {
+            factor: self.factor,
+            decimals: self.most,
+            exact: false,
+            ends_in_zero: false,
+            point: None,
+        };
+        self.style(&seen, style)
+    }
+
     /// `style` writing numbers in this form, as one that shows `seen` does.
     fn style(&self, seen: &Seen, style: DimensionStyle) -> DimensionStyle {
         let (factor, whole_mm) = FACTORS[self.factor];
@@ -229,6 +259,15 @@ impl Numbers {
     /// The form most of the lengths, or of the angles, have.
     fn main(&self, angle: bool) -> Option<&Form> {
         (self.of_kind(angle).iter()).max_by_key(|form| (form.count, std::cmp::Reverse(form.factor)))
+    }
+
+    /// `style` writing lengths, or angles, as most of the drawing's do in one of the units a
+    /// drawing is dimensioned in, a detail's scale never taken over; as it is when none does.
+    pub(super) fn new_style(&self, angle: bool, style: DimensionStyle) -> DimensionStyle {
+        (self.of_kind(angle).iter())
+            .filter(|form| form.factor < UNITS)
+            .max_by_key(|form| (form.count, std::cmp::Reverse(form.factor)))
+            .map_or(style, |form| form.style_of_most(style))
     }
 
     /// The forms the dimensions of `lines`, as read, show: of those that show their value,
@@ -334,14 +373,10 @@ impl Read<'_> {
             let own = digits
                 .and_then(|digits| Seen::of(self.value, &digits, self.factors()))
                 .filter(|seen| seen.factor == form.factor);
-            let seen = own.unwrap_or(Seen {
-                factor: form.factor,
-                decimals: form.most,
-                exact: false,
-                ends_in_zero: false,
-                point: None,
+            return Some(match own {
+                Some(seen) => form.style(&seen, style),
+                None => form.style_of_most(style),
             });
-            return Some(form.style(&seen, style));
         }
         let digits = digits?;
         let seen = Seen::of(self.value, &digits, self.factors())?;

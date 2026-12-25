@@ -130,7 +130,7 @@ impl KetchupApp {
             center[0] + x * radius / distance,
             center[1] + y * radius / distance,
         ];
-        let style = self.window.dimension.style(underlay.scale());
+        let style = self.new_dimension_style(underlay, false);
         let dimension = RadialDimension::new(kind, center, chord, text, style);
         dimension.is_valid().then_some((target, dimension))
     }

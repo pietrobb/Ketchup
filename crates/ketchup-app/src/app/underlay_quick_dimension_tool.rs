@@ -77,7 +77,7 @@ impl KetchupApp {
         }
         let snapshot = self.document.current();
         let found = snapshot.underlay(target.underlay)?;
-        let style = self.window.dimension.style(found.scale());
+        let style = self.new_dimension_style(found, false);
         let chain = quick_dimensions(points, found.to_local([point.x, point.y]), style);
         (!chain.is_empty()).then_some((target, chain))
     }
@@ -108,8 +108,9 @@ impl KetchupApp {
             }
             Ok(changes) => {
                 let count = chain.len().to_string();
-                self.gesture.underlay_dimension_chain =
-                    chain.last().map(|last| (underlay, last.clone()));
+                self.gesture.underlay_dimension_chain = chain
+                    .last()
+                    .and_then(|last| self.chain_from(underlay, last));
                 self.gesture.underlay_quick_points = None;
                 self.dispatch_command(AppCommand::Select);
                 self.digest = self.catalog.format(

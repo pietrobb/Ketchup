@@ -14,6 +14,7 @@ use super::{
 };
 use crate::app::copy_selection::Copied;
 use crate::app::flat_face::ShapePlane;
+use crate::app::underlay_dimension_tool::DimensionChain;
 use crate::app::underlay_grips::UnderlayGripDrag;
 use crate::slot::slot_variants;
 
@@ -75,10 +76,7 @@ pub(crate) struct Gesture {
     pub(crate) print_window_from: Option<Vec3>,
     /// The dimension last drawn into a drawing, which the Continued dimension tool goes on
     /// from; kept when a tool is left.
-    pub(crate) underlay_dimension_chain: Option<(
-        ketchup_model::underlay::UnderlayId,
-        ketchup_model::underlay::dimension::LinearDimension,
-    )>,
+    pub(crate) underlay_dimension_chain: Option<DimensionChain>,
 }
 
 /// A point on a picked face and the face's outward normal; the Mirror tool

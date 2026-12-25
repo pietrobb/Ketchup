@@ -17,6 +17,7 @@ use ketchup_model::underlay::UnderlayId;
 use ketchup_model::underlay::dimension::{
     DimensionDrawing, DimensionStyle, LinearDimension, plan_underlay_dimension,
 };
+use ketchup_model::underlay::drawn::AddedObject;
 
 impl ActiveTool {
     /// Whether it is the Text, Hatch or a Dimension tool, which write into a drawing, or
@@ -44,6 +45,16 @@ impl ActiveTool {
                 | Self::UnderlayLeader
         )
     }
+}
+
+/// The dimension the next one of a chain goes on from.
+#[derive(Clone)]
+pub(crate) struct DimensionChain {
+    pub(crate) underlay: UnderlayId,
+    pub(crate) last: LinearDimension,
+    /// The scale of the drawing at which `last` shows the lengths of the model: as placed
+    /// for one drawn in Kečup, 1 for one read, which shows the numbers of its drawing.
+    pub(crate) scale: f64,
 }
 
 impl KetchupApp {
@@ -209,7 +220,7 @@ impl KetchupApp {
 
     /// The dimension the Continued dimension tool goes on from: the one picked alone in the
     /// selected drawing, else the last one drawn.
-    pub(crate) fn underlay_dimension_to_continue(&self) -> Option<(UnderlayId, LinearDimension)> {
+    pub(crate) fn underlay_dimension_to_continue(&self) -> Option<DimensionChain> {
         let picked = self.picked_underlay_objects().and_then(|(id, picked)| {
             let [object] = picked[..] else {
                 return None;
@@ -217,9 +228,32 @@ impl KetchupApp {
             let snapshot = self.document.current();
             let underlay = snapshot.underlay(id)?;
             let lines = self.cached_underlay_lines(underlay)?;
-            Some((id, lines.linear_dimension(&underlay.edits, object)?))
+            let own = lines.objects().objects.get(usize::try_from(object).ok()?)?;
+            let added = own.added_by.and_then(|at| usize::try_from(at).ok());
+            let drawn = added.and_then(|at| underlay.edits.added.get(at));
+            Some(DimensionChain {
+                underlay: id,
+                last: lines.linear_dimension(&underlay.edits, object)?,
+                scale: match drawn {
+                    Some(AddedObject::Dimension { .. }) => underlay.scale(),
+                    _ => 1.0,
+                },
+            })
         });
         picked.or_else(|| self.gesture.underlay_dimension_chain.clone())
+    }
+
+    /// The chain that goes on from `last`, just drawn into the drawing of `underlay`.
+    pub(crate) fn chain_from(
+        &self,
+        underlay: UnderlayId,
+        last: &LinearDimension,
+    ) -> Option<DimensionChain> {
+        Some(DimensionChain {
+            underlay,
+            last: last.clone(),
+            scale: self.document.current().underlay(underlay)?.scale(),
+        })
     }
 
     /// One click of the Dimension tool at `point` of the document: the first two give the
@@ -283,7 +317,7 @@ impl KetchupApp {
             local(first),
             local(second),
             local(&point),
-            self.window.dimension.style(underlay.scale()),
+            self.new_dimension_style(underlay, false),
         )?;
         Some((target, dimension))
     }
@@ -298,15 +332,14 @@ impl KetchupApp {
         LinearDimension,
     )> {
         let target = self.underlay_draw_target()?;
-        let (underlay, last) = self.gesture.underlay_dimension_chain.as_ref()?;
-        if *underlay != target.underlay {
+        let chain = self.gesture.underlay_dimension_chain.as_ref()?;
+        if chain.underlay != target.underlay {
             return None;
         }
         let snapshot = self.document.current();
-        let local = snapshot
-            .underlay(target.underlay)?
-            .to_local([point.x, point.y]);
-        let next = last.continued(local);
+        let underlay = snapshot.underlay(target.underlay)?;
+        let mut next = (chain.last).continued(underlay.to_local([point.x, point.y]));
+        next.style.value = next.style.value.scaled(underlay.scale() / chain.scale);
         next.is_valid().then_some((target, next))
     }
 
@@ -331,7 +364,7 @@ impl KetchupApp {
                 true
             }
             Ok(changes) => {
-                self.gesture.underlay_dimension_chain = Some((underlay, dimension));
+                self.gesture.underlay_dimension_chain = self.chain_from(underlay, &dimension);
                 self.digest = self.catalog.format(
                     "digest-underlay-dimension-drawn",
                     &BTreeMap::from([("value", value), ("layer", layer)]),

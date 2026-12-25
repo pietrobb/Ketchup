@@ -112,7 +112,11 @@ impl LiveBridge {
             .map_err(Recorded)?;
         let id = underlay.id;
         let local = |point: &[f64; 2]| underlay.to_local(*point);
-        let style = app.window.dimension.style(underlay.scale());
+        let style = match request.kind {
+            // Its text is a level in metres, whatever unit the drawing is dimensioned in.
+            DimensionKind::Elevation => app.window.dimension.style(underlay.scale()),
+            kind => app.new_dimension_style(underlay, kind == DimensionKind::Angular),
+        };
         let at = local(&request.at_mm);
         let text = request.text.clone();
         let lines = app

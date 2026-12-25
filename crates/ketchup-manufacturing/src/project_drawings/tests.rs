@@ -416,6 +416,25 @@ fn a_table_of_storeys_gives_the_plans_and_levels_a_layered_floor_hides() {
     assert_eq!(levels(&laid)[..3], ["-0,250", "-0,050", "±0,000"]);
 }
 
+/// R1223og-AN-9: a floor halfway between two millimetres was a millimetre lower in the table
+/// than the dimension of the same height on the sheet.
+#[test]
+fn a_floor_halfway_between_millimetres_is_in_the_table_as_its_dimension_reads() {
+    let floors = ModelFloors {
+        floors_mm: vec![0.0, 2450.5],
+        storey_floors_mm: vec![0.0, 2450.5],
+        bottom_mm: 0.0,
+        top_mm: 5000.0,
+    };
+    let table = floors.table(1200.0);
+    let written = table.iter().map(|row| row.finished_floor_mm.to_string());
+    assert_eq!(
+        written.collect::<Vec<_>>(),
+        [super::whole_mm(0.0), super::whole_mm(2450.5)]
+    );
+    assert_eq!(table[1].structural_mm, 2451);
+}
+
 /// Review 2026-11-09 MF-300: the table of storeys was taken as given. Its
 /// structure over its floor was marked "+2,900", two equal rows drew the same
 /// plan twice, a storey over the roof a plan cutting nothing, a basement
