@@ -470,11 +470,14 @@ mod tests {
             )
         };
         let facing = "hole(p, 'z+', at = (50, 50), diameter = 5, depth = 7.5)\nhole(p, 'z-', at = (50, 50), diameter = 5, depth = 7.5)\n";
+        // As wide as the plate, in 6 mm grooves (review run 1743).
+        let bent = "cut(p, profile = [(40, 20), (120, 20), (120, 26), (46, 26), (46, 80), (40, 80)], depth = 5, name = 'bent')\n";
         for (least, machining, kind) in [
             (4.0, bore("50, 4.5", 5, 10.0), "wall_too_thin"),
             (4.0, bore("50, 50", 7, 10.0), "drill_missing"),
             (4.0, bore("50, 50", 5, 13.0), "tool_too_short"),
             (4.0, pocket(6, 5), "cutter_too_wide"),
+            (4.0, bent.to_owned(), "cutter_too_wide"),
             (4.0, pocket(40, 5), "inner_corner_too_tight"),
             (7.0, bore("50, 50", 5, 12.0), "hole_wall_too_thin"),
             (4.0, facing.to_owned(), "opposing_holes_wall_too_thin"),

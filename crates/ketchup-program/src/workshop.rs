@@ -4,7 +4,8 @@
 //! as wrong, and the machining section says the tools were not checked.
 //!
 //! A hole is made by a drill of its diameter or milled by a cutter no wider
-//! than it. A cutter leaves its radius in every inner corner. A part changed by
+//! than it. A cutter must pass the narrowest place of a recess (`width`) and
+//! leaves its radius in every inner corner. A part changed by
 //! a boolean, a shell or a pushed face is listed as unverified; the outline of
 //! a part and the radius of free curves are not checked. Without `min_wall` the
 //! walls are not measured against a limit, and the machined parts are listed
@@ -27,6 +28,7 @@ mod accepted;
 mod bores;
 mod finishes;
 mod walls;
+mod width;
 
 pub use accepted::{ACCEPTED_LIMIT_UNUSED, AcceptedLimit, LimitAccepted, WallSide};
 pub(crate) use accepted::{Exceptions, KINDS, Miss};
@@ -463,7 +465,8 @@ struct Recess<'a> {
     /// Unit direction from its top to its floor, and the depth in the part.
     down: [f64; 3],
     depth_mm: f64,
-    /// Its narrowest width, and the walls that must both stand for it to bind.
+    /// The short side of the rectangle around it, and the walls that must both
+    /// stand for it to bind. A cut can be narrower inside (`narrowest`).
     width_mm: f64,
     walls: Vec<Wall>,
     corners: Vec<Corner>,
@@ -473,6 +476,9 @@ struct Recess<'a> {
     /// The curve of the profile each side of the outline is a piece of; none
     /// for a straight side.
     curves: Vec<Option<usize>>,
+    /// The side of a cut's profile each side of the outline is a piece of;
+    /// empty for a pocket, whose outline need not show its width.
+    pieces: Vec<usize>,
     z: [f64; 2],
 }
 
@@ -523,6 +529,7 @@ fn recesses(part: &Part) -> Vec<Recess<'_>> {
                 bounds: [corners[0], corners[7]],
                 outline: footprint(&corners),
                 curves: vec![None; 4],
+                pieces: Vec::new(),
                 z: [
                     corners[0][2].min(corners[7][2]),
                     corners[0][2].max(corners[7][2]),
@@ -641,6 +648,12 @@ fn cut_recess<'a>(part: &Part, index: usize, cut: &'a ProgramCut, z: [f64; 2]) -
                 std::iter::repeat_n(curved.then_some(index), pieces)
             })
             .collect(),
+        pieces: (segments.iter().enumerate())
+            .flat_map(|(index, segment)| {
+                let pieces = profile_outline(std::slice::from_ref(segment)).len();
+                std::iter::repeat_n(index, pieces)
+            })
+            .collect(),
         z: [ends[0].min(ends[1]), ends[0].max(ends[1])],
     }
 }
@@ -676,6 +689,28 @@ impl Recess<'_> {
             .iter()
             .any(|(at, out)| material(add(self.deep(*at, 0.9), scale(*out, PROBE_MM))))
     }
+
+    /// The width that a cutter must pass and the place, when a cut is narrower
+    /// inside than the rectangle around it: between two sides that stand, or,
+    /// closed all round, by the largest disc in it.
+    fn narrowest(&self, material: &impl Fn([f64; 3]) -> bool) -> Option<(f64, [[f64; 3]; 2])> {
+        if self.pieces.is_empty() {
+            return None;
+        }
+        let [top, floor] = if self.down[2] < 0.0 {
+            [self.z[1], self.z[0]]
+        } else {
+            self.z
+        };
+        let deep = top + (floor - top) * 0.9;
+        let (passage, widest) = width::Outline::new(&self.outline, &self.pieces)
+            .narrowest(self.width_mm, |at| material([at[0], at[1], deep]));
+        if let Some((width, from, to)) = passage {
+            return Some((width, [[from[0], from[1], top], [to[0], to[1], floor]]));
+        }
+        (widest < self.width_mm - CONTACT_FIT_MM && self.enclosed(material))
+            .then_some((widest, self.bounds))
+    }
 }
 
 /// Whether a cutter gets into `recess`, reaches its floor and leaves its inner
@@ -695,7 +730,9 @@ fn milled(
                 && pair.iter().all(|wall| recess.stands(wall, material))
                 && wall_distance(pair) <= recess.width_mm + CONTACT_FIT_MM
         });
-    let binding = grooved || recess.enclosed(material);
+    let narrowest = recess.narrowest(material);
+    let binding = narrowest.is_some() || grooved || recess.enclosed(material);
+    let (width, place) = narrowest.unwrap_or((recess.width_mm, recess.bounds));
     let drilled = |radius: f64| {
         shop.drills.iter().any(|drill| {
             (drill.diameter_mm - 2.0 * radius).abs() <= CONTACT_FIT_MM
@@ -723,12 +760,16 @@ fn milled(
             },
             detail,
             rank,
-            where_mm: recess.bounds,
+            where_mm: if kind == CUTTER_TOO_WIDE {
+                place
+            } else {
+                recess.bounds
+            },
             hint,
         });
     };
     let narrow: Vec<&ShopTool> = (shop.cutters.iter())
-        .filter(|cutter| !binding || cutter.diameter_mm <= recess.width_mm + CONTACT_FIT_MM)
+        .filter(|cutter| !binding || cutter.diameter_mm <= width + CONTACT_FIT_MM)
         .collect();
     let mut taken = None;
     let mut left = (narrow.iter())
@@ -736,20 +777,25 @@ fn milled(
         .map(|cutter| cutter.diameter_mm / 2.0)
         .fold(f64::INFINITY, f64::min);
     if narrow.is_empty() {
-        left = recess.width_mm / 2.0;
-        taken = Some(assumed("cutter", recess.width_mm, depth));
-        let narrowest = (shop.cutters.iter())
+        left = width / 2.0;
+        taken = Some(assumed("cutter", width, depth));
+        let least = (shop.cutters.iter())
             .map(|cutter| cutter.diameter_mm)
             .fold(f64::INFINITY, f64::min);
         push(
             CUTTER_TOO_WIDE,
-            [recess.width_mm, narrowest],
+            [width, least],
             format!(
-                "{} mm wide, narrower than the workshop's cutters ({})",
-                text(recess.width_mm),
+                "{} mm wide{}, narrower than the workshop's cutters ({})",
+                text(width),
+                if narrowest.is_some() {
+                    " at its narrowest"
+                } else {
+                    ""
+                },
                 sizes(&shop.cutters)
             ),
-            recess.width_mm,
+            width,
             "Widen it to a cutter's diameter, or add the cutter (or saw groove width) to workshop(cutters=…)."
                 .to_owned(),
             taken.clone(),

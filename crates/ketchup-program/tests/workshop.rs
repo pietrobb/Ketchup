@@ -203,6 +203,95 @@ fn a_cut_is_judged_by_its_corners_arcs_and_width() {
     );
 }
 
+/// Review run 1743: a bent cut was as wide as the rectangle around it, so an L
+/// of 6 mm grooves passed as made by a d8 cutter.
+#[test]
+fn a_cut_is_as_wide_as_its_narrowest_passage() {
+    let shop = "workshop(cutters=[(8,20)],corner_radius=4,min_wall=4)\n";
+    let cut = |profile: &str, how: &str| {
+        format!("{shop}{PLATE}cut(p,profile={profile},{how},name='win')\n")
+    };
+    let ell = "[(40,20),(120,20),(120,26),(46,26),(46,80),(40,80)]";
+    let through = "through=True";
+    for (profile, width) in [
+        (ell, "6 mm"),
+        // Drawn the other way round, and with every corner rounded.
+        (
+            "[(40,80),(46,80),(46,26),(120,26),(120,20),(40,20)]",
+            "6 mm",
+        ),
+        (
+            "round_corners([(40,20),(120,20),(120,26),(46,26),(46,80),(40,80)],2)",
+            "6 mm",
+        ),
+        // A U with one narrow leg, and an L that runs out of the part.
+        (
+            "[(40,20),(120,20),(120,80),(115,80),(115,32),(52,32),(52,80),(40,80)]",
+            "5 mm",
+        ),
+        (
+            "[(-5,20),(120,20),(120,80),(114,80),(114,26),(-5,26)]",
+            "6 mm",
+        ),
+        // A window with a slot, and two joined by a neck or by two points.
+        (
+            "[(40,20),(100,20),(100,45),(140,45),(140,51),(100,51),(100,80),(40,80)]",
+            "6 mm",
+        ),
+        (
+            "[(40,20),(80,20),(80,45),(100,45),(100,20),(140,20),(140,80),(100,80),(100,51),(80,51),(80,80),(40,80)]",
+            "6 mm",
+        ),
+        (
+            "[(40,20),(90,47),(140,20),(140,80),(90,53),(40,80)]",
+            "6 mm",
+        ),
+        // A groove along an arc, and a triangle: its largest disc.
+        (
+            "[['a',(130,20),(70,20),{'center':(100,20),'clockwise':False}],['b',(70,20),(76,20)],\
+             ['c',(76,20),(124,20),{'center':(100,20),'clockwise':True}],['d',(124,20),(130,20)]]",
+            "6 mm",
+        ),
+        ("[(50,20),(62,20),(56,30.392305)]", "6.928 mm"),
+    ] {
+        let issue = only(&cut(profile, through));
+        let words = [&format!(": {width} wide at its narrowest"), "win", "d8"];
+        says(&issue, "cutter_too_wide", &words);
+    }
+    // The place is across the passage, in a blind cut and a mirrored part too.
+    let blind = cut(ell, "depth=6");
+    for (source, z) in [
+        (blind.clone(), [12., 18.]),
+        (format!("{blind}mirror(p,axis='z')\n"), [0., 6.]),
+    ] {
+        let (low, high) = only(&source).where_mm.unwrap();
+        assert_eq!([low[2], high[2]], z);
+        assert!(
+            (high[0] - low[0]).max(high[1] - low[1]) <= 6.0,
+            "{low:?} {high:?}"
+        );
+    }
+    let accepted = format!(
+        "{}accept_limit(p,'win',kind='cutter_too_wide',value=6,reason='sawn')\n",
+        cut(ell, through)
+    );
+    assert_eq!(report(&accepted).0, []);
+    // Wide enough for the cutter; a corner, a step, a shallow notch or a sharp
+    // tip is no passage, nor is a leg open along the part's edge.
+    for profile in [
+        "[(40,20),(120,20),(120,28),(48,28),(48,80),(40,80)]",
+        "round_corners([(40,20),(120,20),(120,28),(48,28),(48,80),(40,80)],4)",
+        "[(41,20),(99,20),(100,21),(100,80),(40,80),(40,21)]",
+        "[(40,20),(70,20),(70,21),(100,21),(100,80),(40,80)]",
+        "[(40,20),(100,20),(100,45),(101,45),(101,51),(100,51),(100,80),(40,80)]",
+        "[(40,30),(140,50),(40,70)]",
+        "[['a',(40,30),(140,30)],['b',(140,30),(40,30),{'through':(90,50)}]]",
+        "[(-5,-5),(150,-5),(150,6),(6,6),(6,80),(-5,80)]",
+    ] {
+        assert_eq!(report(&cut(profile, through)).0, [], "{profile}");
+    }
+}
+
 #[test]
 fn a_thin_wall_is_measured_beside_under_and_between() {
     let shop = "workshop(min_wall=4)\n";
@@ -1057,7 +1146,7 @@ fn a_recess_behind_a_hole_and_nearer_aside_is_told_twice() {
             "workshop(drills=[(5,40)],cutters=[(8,20)],corner_radius=4,min_wall=4)\n\
              p=box('plate',(200,100,18),grounded=True)\n\
              hole(p,'x-',at=(50,9),diameter=5,depth=30,id='bore')\n\
-             cut(p,profile=[({face},30),(60,30),(60,60),(31,60),(31,53.5),({face},53.5)],through=True,name='win')\n{accept}"
+             cut(p,profile=[({face},30),(60,30),(60,70),(31,70),(31,53.5),({face},53.5)],through=True,name='win')\n{accept}"
         );
         let report = run("workshop.star", &source, &BTreeMap::new()).unwrap().1;
         (report.issues.into_iter())
