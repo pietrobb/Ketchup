@@ -2190,7 +2190,7 @@ fn file_import_dxf_edit_context_navigation_invalidates_review() {
     let history = reachable_history_digests(&mut shell);
 
     shell.click_import(AppCommand::ImportDrawingDxf);
-    shell.press_key(Key::Escape);
+    shell.click_button_label(&shell.catalog().text("viewport-context-up"));
     assert_eq!(shell.app().edit_context_depth(), 0);
     shell.click_button_label(&shell.catalog().text("dialog-import-dxf-confirm"));
 
