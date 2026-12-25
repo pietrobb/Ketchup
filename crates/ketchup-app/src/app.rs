@@ -75,7 +75,7 @@ mod finish_commit;
 pub(crate) mod flat_face;
 pub(crate) mod followed_dimensions;
 #[cfg(test)]
-mod followed_dimensions_tests;
+pub(crate) mod followed_dimensions_tests;
 pub(crate) mod frame_bounds;
 mod grouping;
 #[cfg(test)]

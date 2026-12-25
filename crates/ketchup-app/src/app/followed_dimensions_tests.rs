@@ -28,11 +28,16 @@ fn window(source: &str) -> KetchupApp {
     app
 }
 
-/// Puts dimension `name` between two points of the only part, as the Dimension tool does.
+/// Puts dimension `name` between two points of the first part, as the Dimension tool does.
 fn measure(app: &mut KetchupApp, name: &str, points: [[f64; 3]; 2]) {
+    measure_part(app, 0, name, points);
+}
+
+/// [`measure`] on the part with this place in the document.
+pub(crate) fn measure_part(app: &mut KetchupApp, part: usize, name: &str, points: [[f64; 3]; 2]) {
     let snapshot = app.document.current();
     let bodies = app.interaction_exact_registry(&snapshot);
-    let part = snapshot.scene_query()[0].instance_path.clone();
+    let part = snapshot.scene_query()[part].instance_path.clone();
     let [from, to] = points.map(|point| anchor_at(&snapshot, &bodies, &part, point));
     assert!(from.is_some() && to.is_some());
     let mut annotations = snapshot.annotations().to_vec();

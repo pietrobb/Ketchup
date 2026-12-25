@@ -2480,6 +2480,93 @@ fn assert_the_dwg_carries_the_dxf(
     assert_eq!(texts(&back), texts(dxf));
 }
 
+/// A sheet, the project drawings and the Viewer have a dimension as long as its part is
+/// now. One whose part was deleted is a question mark on paper, is left out of the
+/// Viewer, which holds only numbers, and is named by each (R1223og-SN-2).
+#[test]
+fn every_drawing_and_the_viewer_have_the_dimensions_of_the_parts_as_they_are_now() {
+    use crate::app::followed_dimensions_tests::measure_part;
+    use crate::app::project_drawings::SetFileFormat;
+    let (mut app, mut bridge) = setup();
+    let apply = |app: &mut KetchupApp, bridge: &mut LiveBridge, width: u32, first: bool| {
+        let source = format!(
+            "box('slab', ({width}, 1000, 200))\nbox('post', (200, 200, 500), at=(0, 1500, 0))\n\
+             box('gone', (411, 100, 100), at=(500, 1500, 0))\n"
+        );
+        let program = Request::ApplyProgram {
+            source_folder: None,
+            expected: None,
+            source,
+            overrides: None,
+            file_name: Some("plan.star".into()),
+            replace_document: first,
+        };
+        bridge
+            .execute(app, program, false)
+            .unwrap_or_else(|code| panic!("{code}: {:?}", take_error_details()));
+        evaluate_exact(app);
+    };
+    apply(&mut app, &mut bridge, 1317, true);
+    measure_part(&mut app, 0, "width", [[0.0; 3], [1317.0, 0.0, 0.0]]);
+    let ends = [[500.0, 1500.0, 0.0], [911.0, 1500.0, 0.0]];
+    measure_part(&mut app, 2, "gone", ends);
+    apply(&mut app, &mut bridge, 1423, false);
+    let id = sheet_of_parts(&mut app, &mut bridge, 2);
+    let gone = app.document.current().scene_query()[2]
+        .instance_path
+        .root_occurrence();
+    app.document
+        .apply_batch(&CommandBatch::new(vec![
+            CanonicalCommand::DeleteOccurrence { id: gone },
+        ]))
+        .unwrap();
+    evaluate_exact(&mut app);
+    let written = |text: &str, value: &str| text.lines().any(|line| line.trim() == value);
+    let has_the_new_values = |text: &str| {
+        assert!(written(text, "1423") && written(text, "?"), "{text}");
+        assert!(!written(text, "1317") && !written(text, "411"), "{text}");
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("sheet.dxf");
+    let exported = bridge
+        .execute(
+            &mut app,
+            export_drawings(&path, json!({"sheet_id": id})),
+            false,
+        )
+        .unwrap_or_else(|code| panic!("{code}: {}", app.action_digest()));
+    assert_eq!(exported["annotations"]["lost"], json!(["gone"]));
+    has_the_new_values(&std::fs::read_to_string(&path).unwrap());
+
+    let running = std::sync::atomic::AtomicBool::new(false);
+    let job = app.project_drawings_job().unwrap();
+    let (set, files) = job.render(SetFileFormat::Dxf, &running).unwrap();
+    let lost = set.annotations().lost;
+    assert!(!lost.is_empty() && lost.iter().all(|name| name == "gone"));
+    let printed: Vec<_> = files
+        .iter()
+        .map(|file| String::from_utf8_lossy(file))
+        .collect();
+    has_the_new_values(&printed.concat());
+
+    let viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+    app.save_view("Front").unwrap();
+    let settings = app.stored_viewer_settings().unwrap();
+    let viewer = app
+        .current_model_viewer_export(&app.viewer_export_scenes(&settings), viewport)
+        .unwrap();
+    let values: Vec<_> = (viewer.package.manifest.dimensions.iter())
+        .map(|dimension| dimension.value_mm)
+        .collect();
+    assert_eq!(values, [1423.0]);
+    assert!(
+        viewer
+            .loss_report
+            .contains("viewer_omitted_dimension=gone: the part was deleted")
+    );
+}
+
 /// The top view of a sheet of several parts draws the plan's shown annotations where they lie: the
 /// texts at their points, each dimension with the value Kečup measured centred
 /// above its line, and the leader. A dimension straight up has no length in
