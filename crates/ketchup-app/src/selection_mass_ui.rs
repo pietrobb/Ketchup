@@ -81,6 +81,22 @@ impl KetchupApp {
         SelectionMass::Ready(assembly)
     }
 
+    /// Why a part has no mass, in the words of the window; the rarer reasons, which name the
+    /// sources of a program, are left as the report has them.
+    fn mass_missing_reason(&self, reason: &str) -> String {
+        use ketchup_application::mass_properties::missing;
+        let key = match reason {
+            missing::HIDDEN => "selection-mass-hidden",
+            missing::NO_SOLID | missing::NOT_MEASURED => "selection-mass-no-solid",
+            missing::IMPORTED => "selection-mass-imported",
+            missing::NOT_CLOSED => "selection-mass-not-closed",
+            missing::NO_MATERIAL => "selection-mass-no-material",
+            _ if reason.starts_with(missing::NO_DENSITY) => "selection-mass-no-density",
+            _ => return reason.to_owned(),
+        };
+        self.catalog.text(key)
+    }
+
     pub(crate) fn selection_mass_lines(&self, mass: &SelectionMass) -> Vec<String> {
         let format = |key: &str, arguments: &[(&'static str, String)]| {
             self.catalog
@@ -142,7 +158,7 @@ impl KetchupApp {
                     ),
                     (
                         "reason",
-                        first["reason"].as_str().unwrap_or_default().to_owned(),
+                        self.mass_missing_reason(first["reason"].as_str().unwrap_or_default()),
                     ),
                 ],
             ));

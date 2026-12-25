@@ -311,7 +311,7 @@ fn the_window_paints_while_its_cam_review_runs_and_cancel_stops_it() {
     assert!(dialog.review.is_none());
     let cancelled = std::sync::Arc::clone(&dialog.running.as_ref().unwrap().cancelled);
 
-    click(&mut harness, "dialog-cancel");
+    click(&mut harness, "action-cancel");
     assert!(harness.state().reviews.cam_export_dialog.is_none());
     assert!(
         cancelled.load(Ordering::Acquire),

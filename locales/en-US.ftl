@@ -729,6 +729,12 @@ selection-mass-unknown = Mass: cannot be determined
 selection-mass-centre = Centre of mass: X { $x }, Y { $y }, Z { $z } mm
 selection-mass-inertia = Principal moments of inertia: { $moments } kg·m²
 selection-mass-missing = Without mass: { $name } – { $reason }
+selection-mass-hidden = the part is hidden; show it to weigh it
+selection-mass-no-solid = its solid is not computed yet
+selection-mass-imported = an imported solid is not weighed
+selection-mass-not-closed = its body is not closed
+selection-mass-no-material = the part has no material
+selection-mass-no-density = the density of its material is not known
 selection-mass-more-missing = …and { $count ->
         [one] { $count } more part
        *[other] { $count } more parts
@@ -2523,7 +2529,7 @@ axis-name-per-axis = per axis
 value-label-thickness = THICKNESS (MM)
 value-label-radius-distance = RADIUS / DISTANCE (MM)
 value-label-distance = DISTANCE (MM)
-value-placeholder = type exact value
+value-placeholder = exact value
 value-length-preview = = { $value } mm
 value-move-axis-preview = = { $value } mm ({ $direction })
 value-comma-not-decimal = A comma is no decimal separator here: write 12.5, and separate values with ; x or : (80;60)

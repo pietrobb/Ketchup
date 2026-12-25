@@ -729,6 +729,12 @@ selection-mass-unknown = Tömeg: nem határozható meg
 selection-mass-centre = Tömegközéppont: X { $x }, Y { $y }, Z { $z } mm
 selection-mass-inertia = Fő tehetetlenségi nyomatékok: { $moments } kg·m²
 selection-mass-missing = Tömeg nélkül: { $name } – { $reason }
+selection-mass-hidden = az alkatrész rejtett; jelenítsd meg a méréséhez
+selection-mass-no-solid = a teste még nincs kiszámítva
+selection-mass-imported = az importált testnek nincs mért tömege
+selection-mass-not-closed = a teste nem zárt
+selection-mass-no-material = az alkatrésznek nincs anyaga
+selection-mass-no-density = az anyaga sűrűsége nem ismert
 selection-mass-more-missing = …és még { $count ->
         [one] { $count } alkatrész
        *[other] { $count } alkatrész
@@ -2523,7 +2529,7 @@ axis-name-per-axis = tengelyenként
 value-label-thickness = VASTAGSÁG (MM)
 value-label-radius-distance = SUGÁR / TÁVOLSÁG (MM)
 value-label-distance = TÁVOLSÁG (MM)
-value-placeholder = írj be pontos értéket
+value-placeholder = pontos érték
 value-length-preview = = { $value } mm
 value-move-axis-preview = = { $value } mm ({ $direction })
 value-comma-not-decimal = A vessző itt nem tizedesjel: írj 12.5-öt, és az értékeket ;-vel, x-szel vagy :-tal válaszd el (80;60)

@@ -31,16 +31,18 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 
 **Window**
 
-- Esc closes the open menu or dialog first and keeps the selection; letters typed into a dialog no longer start a tool. Name fields are ready to type in, and Enter confirms. The notice about AI programs set up for a deleted Kečup closes with Esc under the pointer too.
-- A selection window can start on a part, such as a floor. Drawn over a drawing and parts, it takes the parts; the status says how many drawing objects were left out. With **Draw into drawing** on it takes the drawing. It no longer takes parts the section hides.
+- Esc closes the open menu or dialog first and keeps the selection; letters typed into a dialog or an open menu no longer start a tool. Beside an open review, such as CAM or strength, the tool keys and Ctrl+Z work over the model and Esc there leaves the review open. Name fields are ready to type in, and Enter confirms. The notice about AI programs set up for a deleted Kečup closes with Esc under the pointer too.
+- A selection window can start on a part, such as a floor. Drawn over a drawing and parts, it takes the parts; the status says how many drawing objects were left out and what to switch so that it takes them. With **Draw into drawing** on it takes the drawing. It no longer takes parts the section hides.
 - The eye of an Outliner row shows or hides that part, and a hidden part can be selected there. If its layer is off, the status names the layer. A click on a part inside a closed component selects the component.
 - What is selected shows in a panel of fixed height below the list, so a double-click in the Outliner no longer lands on another row.
 - Every menu scrolls on a low screen, so its last item can be reached. What the view shows is switched under **View > Display**, also in the right-click menu, and the switches that are on are marked.
 - The command search (Ctrl+K) also finds commands by the words other programs use, such as extrude, erase, tape or ungroup, in every language. **View > Cut the model open** opens and closes the section.
 - A greyed-out command, tool or button says what to select or do first, such as which faces, edges or drawing it needs.
 - Orbit stops at the view from above and the view from below, so the model no longer turns upside down.
-- A scene, the view a file opens in and the Viewer show the whole frame that was saved, also in a window of another size; the model used to move off the screen. A file with such a scene needs this version of Kečup; scenes of older files show as before until you save them again.
-- When a rounding, a chamfer, walls or another solid cannot be built, the status line says in your language what to change and which largest radius or chamfer fits, instead of the English words of the geometry kernel.
+- A scene, the view a file opens in and the Viewer show the whole frame that was saved, also in a window of another size; the model used to move off the screen. A file with such a scene needs this version of Kečup; scenes of older files show as before until you save them again. Saving again without moving the view keeps it as it was.
+- When a rounding, a chamfer, walls or another solid cannot be built, the status line says in your language what to change and which largest radius or chamfer fits, instead of the English words of the geometry kernel. **Sweep** and **Loft** now check this too before they store anything.
+- The Outliner of a model with many parts no longer slows the window down.
+- Why a part has no mass is said in your language, and the Cancel button of the CAM, strength, heat, release and picture windows shows its name again.
 
 **DXF and DWG drawings**
 

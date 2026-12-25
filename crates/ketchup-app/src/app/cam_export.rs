@@ -577,7 +577,7 @@ impl KetchupApp {
                     {
                         confirm = true;
                     }
-                    if ui.button(self.catalog.text("dialog-cancel")).clicked() {
+                    if ui.button(self.catalog.text("action-cancel")).clicked() {
                         cancel = true;
                     }
                 });

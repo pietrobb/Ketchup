@@ -201,7 +201,7 @@ impl KetchupApp {
                 });
                 ui.horizontal(|ui| {
                     create = button(ui, "pdm-confirm-create");
-                    if ui.button(self.catalog.text("dialog-cancel")).clicked() {
+                    if ui.button(self.catalog.text("action-cancel")).clicked() {
                         cancel = true;
                     }
                 });

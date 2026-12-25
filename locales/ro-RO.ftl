@@ -732,6 +732,12 @@ selection-mass-unknown = Masă: nu poate fi determinată
 selection-mass-centre = Centrul de masă: X { $x }, Y { $y }, Z { $z } mm
 selection-mass-inertia = Momente principale de inerție: { $moments } kg·m²
 selection-mass-missing = Fără masă: { $name } – { $reason }
+selection-mass-hidden = piesa este ascunsă; afișați-o pentru a o cântări
+selection-mass-no-solid = solidul ei nu este încă calculat
+selection-mass-imported = un solid importat nu este cântărit
+selection-mass-not-closed = corpul ei nu este închis
+selection-mass-no-material = piesa nu are material
+selection-mass-no-density = densitatea materialului ei nu este cunoscută
 selection-mass-more-missing = …și încă { $count ->
         [one] { $count } piesă
         [few] { $count } piese
@@ -1790,7 +1796,7 @@ error-print-window = Tipărirea ferestrei în { $path } a eșuat: { $reason }
 file-filter-linetypes = Tipuri de linie AutoCAD (*.lin)
 context-close-context = Închide grupul / componenta
 tooltip-delete = Șterge selecția
-hint-select = Faceți clic pentru a selecta un obiect. Trageți de la stânga la dreapta pentru a selecta doar obiectele întregi din fereastra albastră; trageți de la dreapta la stânga și fereastra verde selectează și obiectele atinse. Shift adaugă la selecție. Trageți cu butonul din mijloc sau cel drept pentru orbitare, rotița pentru zoom.
+hint-select = Faceți clic pentru a selecta un obiect. Trageți de la stânga la dreapta pentru a selecta doar obiectele întregi din fereastra albastră; trageți de la dreapta la stânga și fereastra verde selectează și obiectele atinse. Shift adaugă la selecție. Trageți cu butonul drept pentru a muta vederea, cu cel din mijloc pentru orbitare, rotița pentru zoom.
 hint-select-flat = Faceți clic pentru a selecta un obiect. Trageți de la stânga la dreapta pentru a selecta doar obiectele întregi din fereastra albastră; trageți de la dreapta la stânga și fereastra verde selectează și obiectele atinse. Shift adaugă la selecție. Trageți cu butonul drept pentru a muta desenul, cu cel din mijloc pentru orbitare, rotița pentru zoom.
 hint-line = Faceți clic pe punctele de început și de sfârșit. Tastele săgeți blochează direcția: → X roșu, ← Y verde, ↑ Z albastru, ↓ o eliberează. Tastați lungimea exactă și apăsați Enter; închideți un lanț coplanar făcând clic pe primul său punct.
 hint-rectangle = Faceți clic pe primul colț, apoi pe cel opus. Sau tastați „3000;2000” + Enter pentru un dreptunghi exact.
@@ -2578,7 +2584,7 @@ axis-name-per-axis = pe axă
 value-label-thickness = GROSIME (MM)
 value-label-radius-distance = RAZĂ / DISTANȚĂ (MM)
 value-label-distance = DISTANȚĂ (MM)
-value-placeholder = tastați valoarea exactă
+value-placeholder = valoare exactă
 value-length-preview = = { $value } mm
 value-move-axis-preview = = { $value } mm ({ $direction })
 value-comma-not-decimal = Aici virgula nu este separator zecimal: scrieți 12.5 și separați valorile cu ; x sau : (80;60)

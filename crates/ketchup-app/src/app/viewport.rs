@@ -1374,7 +1374,7 @@ impl KetchupApp {
                 input_rect,
                 egui::TextEdit::singleline(&mut self.value_box.input)
                     .id(egui::Id::new("value-box-input"))
-                    .hint_text(self.catalog.text("value-placeholder"))
+                    .hint_text(egui::RichText::new(self.catalog.text("value-placeholder")).small())
                     .font(egui::FontId::monospace(15.0))
                     .text_color(palette.accent)
                     .horizontal_align(egui::Align::Max)

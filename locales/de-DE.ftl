@@ -729,6 +729,12 @@ selection-mass-unknown = Masse: kann nicht bestimmt werden
 selection-mass-centre = Schwerpunkt: X { $x }, Y { $y }, Z { $z } mm
 selection-mass-inertia = Hauptträgheitsmomente: { $moments } kg·m²
 selection-mass-missing = Ohne Masse: { $name } – { $reason }
+selection-mass-hidden = das Teil ist ausgeblendet; blenden Sie es ein, um es zu wiegen
+selection-mass-no-solid = sein Körper ist noch nicht berechnet
+selection-mass-imported = ein importierter Körper wird nicht gewogen
+selection-mass-not-closed = sein Körper ist nicht geschlossen
+selection-mass-no-material = das Teil hat kein Material
+selection-mass-no-density = die Dichte seines Materials ist nicht bekannt
 selection-mass-more-missing = …und { $count ->
         [one] { $count } weiteres Teil
        *[other] { $count } weitere Teile
@@ -1779,7 +1785,7 @@ error-print-window = Drucken des Fensters nach { $path } fehlgeschlagen: { $reas
 file-filter-linetypes = AutoCAD-Linientypen (*.lin)
 context-close-context = Gruppe / Komponente schließen
 tooltip-delete = Auswahl löschen
-hint-select = Klicken Sie, um ein Objekt auszuwählen. Ziehen Sie von links nach rechts, um nur ganze Objekte im blauen Fenster auszuwählen; ziehen Sie von rechts nach links, und das grüne Fenster wählt auch berührte Objekte aus. Umschalt fügt zur Auswahl hinzu. Mit mittlerer oder rechter Maustaste ziehen zum Orbiten, Mausrad zum Zoomen.
+hint-select = Klicken Sie, um ein Objekt auszuwählen. Ziehen Sie von links nach rechts, um nur ganze Objekte im blauen Fenster auszuwählen; ziehen Sie von rechts nach links, und das grüne Fenster wählt auch berührte Objekte aus. Umschalt fügt zur Auswahl hinzu. Mit rechter Maustaste ziehen verschiebt die Ansicht, mit mittlerer Maustaste ziehen zum Orbiten, Mausrad zum Zoomen.
 hint-select-flat = Klicken Sie, um ein Objekt auszuwählen. Ziehen Sie von links nach rechts, um nur ganze Objekte im blauen Fenster auszuwählen; ziehen Sie von rechts nach links, und das grüne Fenster wählt auch berührte Objekte aus. Umschalt fügt zur Auswahl hinzu. Mit rechter Maustaste ziehen verschiebt die Zeichnung, mit mittlerer Maustaste ziehen zum Orbiten, Mausrad zum Zoomen.
 hint-line = Klicken Sie auf Start- und Endpunkt. Pfeiltasten sperren die Richtung: → rot X, ← grün Y, ↑ blau Z, ↓ hebt sie auf. Geben Sie die genaue Länge ein und drücken Sie Enter; schließen Sie eine koplanare Kette mit einem Klick auf ihren ersten Punkt.
 hint-rectangle = Klicken Sie auf die erste Ecke, dann auf die gegenüberliegende. Oder geben Sie „3000;2000“ + Enter für ein exaktes Rechteck ein.
@@ -2523,7 +2529,7 @@ axis-name-per-axis = pro Achse
 value-label-thickness = STÄRKE (MM)
 value-label-radius-distance = RADIUS / ABSTAND (MM)
 value-label-distance = ABSTAND (MM)
-value-placeholder = genauen Wert eingeben
+value-placeholder = genauer Wert
 value-length-preview = = { $value } mm
 value-move-axis-preview = = { $value } mm ({ $direction })
 value-comma-not-decimal = Ein Komma ist hier kein Dezimaltrennzeichen: Schreiben Sie 12.5 und trennen Sie Werte mit ; x oder : (80;60)

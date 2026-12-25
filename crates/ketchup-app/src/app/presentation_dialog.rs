@@ -105,7 +105,7 @@ impl KetchupApp {
                 }
                 ui.horizontal(|ui| {
                     save = ui.button(self.catalog.text("presentation-save")).clicked();
-                    cancel = ui.button(self.catalog.text("dialog-cancel")).clicked();
+                    cancel = ui.button(self.catalog.text("action-cancel")).clicked();
                 });
             });
         if save {
