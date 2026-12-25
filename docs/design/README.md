@@ -162,7 +162,7 @@ Clones the selected occurrence's definition and repoints only that occurrence. D
 Whole-document JSON snapshot before every committed batch; stack capped at 60; redo cleared on new edits. **One committed user batch = one visible undo step** (contract §2). Ctrl+Z / Ctrl+Y.
 
 ### Value box (VCB)
-Typing any of `0-9 . , -` anywhere (outside another input) appends to the value box and focuses it — the user never has to click it. Enter parses `,`, `;`, `x`, `*` as separators and applies to, in priority order: an active rectangle, an active line segment, the last push/pull, the last move. Esc clears the pending gesture. While the exact shape of a confirmed edit is calculated the window goes on: Esc or Undo stops it, another value replaces it, another command runs after it.
+Typing any of `0-9 . , -` anywhere (outside another input) appends to the value box and focuses it — the user never has to click it. Enter parses `,`, `;`, `x`, `*` as separators and applies to, in priority order: an active rectangle, an active line segment, the last push/pull, the last move. Esc clears the pending gesture. While the exact shape of a confirmed edit is calculated the window goes on: Esc stops it, another value replaces it, another command runs after it and the status line says that it waits; Undo takes back the last thing that waits, and stops it once nothing does.
 
 ### Keyboard
 `Space` select · `L` line · `R` rect · `P` push/pull · `M` move · `T` measure · `O` orbit · `H` pan · `Ctrl+A` select all · `Esc` cancel/deselect · `Delete`/`Backspace` delete selection · `Ctrl+Z` / `Ctrl+Y`.
