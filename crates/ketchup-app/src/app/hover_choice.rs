@@ -107,6 +107,21 @@ impl KetchupApp {
             self.hover.kept_tie = false;
         }
     }
+
+    /// The face of a selected part under the pointer that no face lies in front of. Of parts
+    /// flush with each other the selected one is meant, unless another was cycled to.
+    pub(crate) fn selected_face_in_front(&self) -> Option<SelectionId> {
+        if self.hover.overlap_index != 0 && !self.hover.kept_tie {
+            return None;
+        }
+        let pick = self.hover.pick.as_ref()?;
+        let front = pick.primary.ray_distance_mm + DEFAULT_LINEAR_TOLERANCE_MM;
+        let mut hits = pick.overlapping.iter();
+        let selected = hits.find(|hit| {
+            hit.ray_distance_mm <= front && (self.selection).contains(&hit.reference.instance_path)
+        });
+        selected.map(|hit| hit.reference.clone())
+    }
 }
 
 /// The overlap choice after a background recompute republished the stack under an

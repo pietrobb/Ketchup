@@ -7,7 +7,7 @@ use ketchup_model::document::GroupId;
 
 impl LiveBridge {
     /// `program` as it is planned: refused when it names what it may not, and with the
-    /// groups the user selected as whole objects where it copies the selection.
+    /// groups the user selected as whole objects where it copies or deletes the selection.
     pub(super) fn scoped_program(
         app: &KetchupApp,
         program: AssistantCadEditProgram,
@@ -88,7 +88,7 @@ impl LiveBridge {
                 }
             }
         }
-        Ok(app.with_selected_groups_copied(program))
+        Ok(app.with_selected_groups_named(program))
     }
 
     /// Whether a group lies directly in the open context, or there in groups that

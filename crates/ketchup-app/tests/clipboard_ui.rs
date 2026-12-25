@@ -247,31 +247,23 @@ fn ctrl_v_in_an_opened_group_puts_the_copy_into_it() {
     assert_eq!(shell.app().edit_context_depth(), 1, "the group stays open");
 }
 
-/// A copy keeps the part as it was: a deleted one is pasted again. Once the shape is gone from
-/// the document too, pasting says so and what to do.
+/// A copy keeps the part as it was: a deleted one is pasted again, also once its shape is
+/// gone from the document.
 #[test]
-fn a_deleted_part_is_pasted_again_unless_its_shape_is_gone() {
+fn a_deleted_part_is_pasted_again_with_its_shape() {
     for purged in [false, true] {
         let mut shell = drilled();
         shell.click_at(at(&shell, 220.0, 150.0, 100.0));
         let snapshot = shell.app().document_snapshot();
-        let name = snapshot.occurrences().next().unwrap().name().to_owned();
+        let part = snapshot.occurrences().next().unwrap().id();
+        let size = shell.app().occurrence_box_geometry(part.0).unwrap().1;
         let text = shell.native_copy();
         shell.press_key(Key::Delete);
         assert_eq!(shell.app().occurrence_count(), 0);
         if purged {
             shell.click_menu_command("menu-model", AppCommand::PurgeUnused);
-            let before = shell.app().canonical_digest();
-            shell.native_paste_text(&text);
-            assert_eq!(shell.app().canonical_digest(), before);
-            assert_eq!(
-                shell.app().action_digest(),
-                shell
-                    .catalog()
-                    .format("copy-refused-shape-gone", &[("name", name)].into())
-            );
-            // Undo brings the shape back, as the sentence says.
-            shell.key(Key::Z, ctrl());
+            let left = shell.app().document_snapshot();
+            assert_eq!(left.definitions().count(), 0);
         }
         shell.native_paste_text(&text);
         assert_eq!(
@@ -280,5 +272,10 @@ fn a_deleted_part_is_pasted_again_unless_its_shape_is_gone() {
             "{}",
             shell.app().action_digest()
         );
+        shell.show_exact_parts(1);
+        let snapshot = shell.app().document_snapshot();
+        let part = snapshot.occurrences().next().unwrap().id();
+        let pasted = shell.app().occurrence_box_geometry(part.0).unwrap().1;
+        assert_eq!(pasted, size);
     }
 }

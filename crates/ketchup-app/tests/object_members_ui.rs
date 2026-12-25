@@ -3,7 +3,7 @@
 
 use crate::harness::{ctrl, ctrl_shift, shift};
 use crate::object_selection_ui::{
-    CABINET, HOLDER, INNER, LOGICAL, OUTER, Scene, door, paths, root, side,
+    BOARD, CABINET, HOLDER, INNER, LOGICAL, OUTER, Scene, door, part, paths, root, side,
 };
 use eframe::egui::{Key, Modifiers, accesskit::Role};
 use ketchup_app::AppCommand;
@@ -372,4 +372,68 @@ fn scale_of_a_component_with_copies_says_to_ungroup_it() {
         scene.app().action_digest(),
         scene.catalog().text("digest-scale-refused-component")
     );
+}
+
+/// Make Unique does not work inside a component, so Scale changes the shape in every copy and
+/// says how many there are.
+#[test]
+fn scale_in_an_open_component_changes_every_copy_and_says_so() {
+    let mut scene = Scene::new(true);
+    scene.open(&side(20));
+    scene.click(&side(20), Modifiers::NONE);
+    scene.click_menu_command("menu-tools", AppCommand::Scale);
+    scene.type_text("2");
+    scene.press_key(Key::Enter);
+    let said = scene.app().action_digest().to_owned();
+    assert!(said.contains("copies that changed: 9"), "{said}");
+    let doubled = scene.wait_until(|shell| {
+        shell.settle();
+        let size = |[low, high]: [[f64; 3]; 2]| [0, 1, 2].map(|i| (high[i] - low[i]).round());
+        let shown = shell.app().exact_render_bounds();
+        !shown.is_empty()
+            && shown
+                .into_iter()
+                .map(size)
+                .all(|size| size == [40.0, 80.0, 60.0])
+    });
+    assert!(doubled, "{:?}", scene.app().exact_render_bounds());
+    // A value typed after it scales the same shape again, in the same Undo step.
+    scene.type_text("1.5");
+    scene.press_key(Key::Enter);
+    let said = scene.app().action_digest().to_owned();
+    assert!(
+        said.contains("1.5") && said.contains("copies that changed: 9"),
+        "{said}"
+    );
+}
+
+/// Two boards with their tops in one plane, one lying over the other: a drag begun on the
+/// selected one moves it, whichever is found first.
+#[test]
+fn a_drag_moves_the_selected_part_and_not_one_flush_with_it() {
+    for (selected, other) in [(14, 40), (40, 14)] {
+        for exact in [false, true] {
+            let flush = part(40, BOARD, [210.0, 10.0], None);
+            let mut scene = Scene::with(exact, vec![flush]);
+            let alone = |id: u64| {
+                if id == 14 {
+                    [203.0, 5.0]
+                } else {
+                    [227.0, 45.0]
+                }
+            };
+            let [x, y] = alone(selected);
+            let at = scene.point(x, y);
+            scene.click_at(at);
+            assert_eq!(scene.selected(), paths([selected]));
+            let before = [selected, other].map(|id| scene.place(&root(id)));
+            scene.click_command(AppCommand::Move);
+            let (from, to) = (scene.point(215.0, 25.0), scene.point(215.0, 95.0));
+            scene.drag(from, to);
+            let after = [selected, other].map(|id| scene.place(&root(id)));
+            assert!(after[0][1] - before[0][1] > 40.0, "{selected}: {after:?}");
+            assert_eq!(after[1], before[1], "{selected}, exact {exact}");
+            assert_eq!(scene.selected(), paths([selected]));
+        }
+    }
 }

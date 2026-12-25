@@ -40,10 +40,10 @@ impl KetchupApp {
         )
     }
 
-    /// `program` with every selected group named as one where it copies the current
-    /// selection, so that the copy is a group with the hidden parts too, as the window
-    /// makes it.
-    pub(crate) fn with_selected_groups_copied(
+    /// `program` with every selected group named as one where it copies or deletes the
+    /// current selection, so that the copy is a group with the hidden parts too, and no
+    /// empty group is left, as the window does it.
+    pub(crate) fn with_selected_groups_named(
         &self,
         mut program: AssistantCadEditProgram,
     ) -> AssistantCadEditProgram {
@@ -51,12 +51,12 @@ impl KetchupApp {
         if objects.groups.is_empty() {
             return program;
         }
-        let copied = (program.operations.iter_mut())
-            .filter_map(AssistantCadEditOperation::copied_mut)
+        let named = (program.operations.iter_mut())
+            .filter_map(AssistantCadEditOperation::grouped_selector_mut)
             .filter(|selector| matches!(selector, AssistantCadEntitySelector::CurrentSelection {}));
         let parts = (objects.occurrences.iter()).map(|path| path.root_occurrence().0);
         let parts = parts.collect::<BTreeSet<_>>();
-        for selector in copied {
+        for selector in named {
             *selector = AssistantCadEntitySelector::Roots {
                 occurrence_ids: parts.iter().copied().collect(),
                 group_ids: objects.groups.iter().map(|id| id.0).collect(),

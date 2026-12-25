@@ -1816,7 +1816,7 @@ hint-solid-intersect = Faceți clic pe solidul țintă, apoi pe solidul care se 
 hint-solid-split = Faceți clic pe solidul țintă, apoi pe un divizor care îi traversează limita. Divizorul este întotdeauna păstrat; Enter confirmă partiția exactă într-un pas de anulare.
 hint-push-pull = Pentru o gaură străpunsă, desenați un profil închis pe cutie, activați Împinge/Trage, faceți clic în interiorul profilului, apoi pe fața opusă sau pe unul dintre punctele sau muchiile ei. Funcționează și tragerea; Tab parcurge suprapunerile. Distanța pozitivă împinge spre exterior, cea negativă trage spre interior. Confirmați o valoare tastată în milimetri cu Enter; Esc anulează.
 hint-move = Trageți un obiect sau faceți clic pe el și apoi pe destinație; tragerea peretelui interior al unei deschideri îi mută profilul fără a muta cutia gazdă. Ctrl comută oricând Mută/Copiază. După o copiere, tastați ×5 pentru a o repeta de cinci ori pe același vector sau /5 pentru a împărți distanța în cinci intervale egale. Tastele săgeți fixează deplasarea pe X, Y sau Z; Jos eliberează; țineți apăsat Shift pentru a păstra mutarea pe o singură axă, chiar și când se atașează la un punct. Tastați o distanță de-a lungul axei sau a direcției arătate, sau x;y;z pentru un vector exact; Ctrl+C și Ctrl+V copiază și lipesc de asemenea selecția.
-hint-rotate = Selectați un obiect, apoi faceți clic pe centrul de rotație, direcția de început și unghiul final. Centrul se atașează la geometrie și poate fi în afara obiectului. Tastele săgeți blochează axa: → X, ← Y, ↑ Z, ↓ eliberează. Unghiurile se atașează la 15°, un punct marcat dă unghiul exact; Shift este liber; Ctrl comută oricând Rotește/Copiază. Tastați un unghi și apăsați Enter sau Esc pentru a anula.
+hint-rotate = Selectați un obiect, apoi faceți clic pe centrul de rotație, direcția de început și unghiul final. Centrul se atașează la geometrie și poate fi în afara obiectului. Tastele săgeți blochează axa: → X, ← Y, ↑ Z, ↓ eliberează. Unghiurile se atașează la 15°, un punct marcat dă unghiul exact; Shift este liber; Ctrl comută oricând Rotește/Copiază. Tastați un unghi și apăsați Enter; după o copiere, ×5 o repetă de cinci ori, iar /5 împarte unghiul în cinci. Esc anulează.
 hint-scale = Trageți un mâner al selecției: un colț scalează uniform, o muchie pe două axe, o față pe una, fiecare față de mânerul opus; țineți Ctrl pentru a scala față de centru. Faceți clic pe un mâner, mișcați și faceți clic din nou sau trageți în altă parte, departe de centru. Tastați un factor, câte unul pe axă ca x;y;z, sau o lungime cu unitate pentru o axă, și apăsați Enter. Tastele săgeți constrâng scalarea: → X, ← Y, ↑ Z, ↓ uniform. O confirmare este un pas de anulare; Esc anulează fără a modifica documentul.
 hint-measure = Faceți clic pe primul punct, apoi pe al doilea. Tastele săgeți blochează direcția măsurată: → X roșu, ← Y verde, ↑ Z albastru, ↓ o eliberează. Distanța este doar o citire — nu modifică niciodată modelul. Esc o șterge.
 hint-fit-underlay = Faceți clic pe două puncte de pe liniile unui fundal, apoi pe cele două puncte ale modelului pe care trebuie să ajungă. Fundalul se rotește și se mută, și se scalează doar când această opțiune este activă în meniul Instrumente. Un pas de anulare; Esc anulează.
@@ -1926,9 +1926,9 @@ digest-ungrouped = { $count ->
        *[other] { $count } de elemente au fost descompuse fără a fi mutate
     } · 1 pas de anulare
 digest-made-component = Componenta „{ $name }” este gata · { $count ->
-        [one] { $count } instanță partajată
-        [few] { $count } instanțe partajate
-       *[other] { $count } de instanțe partajate
+        [one] { $count } piesă
+        [few] { $count } piese
+       *[other] { $count } de piese
     }
 digest-exploded-component = Componenta „{ $name }” este acum un grup, piesele ei au rămas la locul lor · piese: { $count } · 1 pas de anulare
 digest-exploded-objects = Descompuse: grupuri { $groups }, componente { $components } · totul a rămas la locul lui · 1 pas de anulare
@@ -2070,7 +2070,7 @@ digest-push-pull-not-possible = Împinge/Trage { $distance } nu este posibil: fa
 digest-move-live = Mută { $distance } mm · { $vector }
 digest-copy-live = Copiază { $distance } mm · { $vector } · definiție partajată
 digest-move-committed = Mutat { $distance } mm · doar transformarea instanței · 1 pas de anulare
-digest-copy-committed = Copiat { $distance } mm · aceeași definiție, instanță nouă · 1 pas de anulare
+digest-copy-committed = Copiat { $distance } mm · copia are forma comună cu originalul · 1 pas de anulare
 digest-copy-array-multiplied = Șir de copii — { $count ->
         [one] { $count } copie
         [few] { $count } copii
@@ -2081,6 +2081,22 @@ digest-copy-array-divided = Șir de copii — distanța împărțită în { $cou
         [few] { $count } intervale egale
        *[other] { $count } de intervale egale
     } · 1 pas de anulare
+digest-turn-array-multiplied = Copii rotite — { $count ->
+        [one] { $count } copie
+        [few] { $count } copii
+       *[other] { $count } de copii
+    }, fiecare cu { $angle }° mai departe · 1 pas de anulare
+digest-turn-array-divided = Copii rotite — { $angle }° împărțite în { $count ->
+        [one] { $count } unghi egal
+        [few] { $count } unghiuri egale
+       *[other] { $count } de unghiuri egale
+    } · 1 pas de anulare
+digest-turn-array-left-out = { $count ->
+        [one] { $count } copie omisă: ar sta în original sau în altă copie
+        [few] { $count } copii omise: ar sta în original sau în altă copie
+       *[other] { $count } de copii omise: ar sta în original sau în altă copie
+    }
+digest-turn-array-in-original = Toate copiile ar sta în original. Tastează alt unghi sau mai puține copii
 digest-copy-array-invalid = Numărul din șirul de copii trebuie să fie un întreg de la 1 la { $limit }
 digest-copy-array-limit-exceeded = Ar fi { $copies } piese noi, iar limita la o singură editare este { $limit }. Fă mai puține copii sau copiază mai puține piese
 copy-refused-hidden = Nu s-a copiat: „{ $name }” este ascunsă. Afișeaz-o mai întâi, apoi copiaz-o din nou
@@ -2092,7 +2108,7 @@ copy-refused-placement = O copie a piesei „{ $name }” ar ajunge în afara sp
 copy-refused-no-number = Documentul nu mai are niciun număr liber pentru o piesă nouă. Copiază piesele într-un document nou
 copy-refused-too-many-objects = Obiecte selectate: { $count }; o editare acceptă cel mult { $limit }. Selectează mai puține sau grupează-le mai întâi
 copy-joints-left = copiile nu au îmbinările dintre piesele copiate ({ $count }); setează-le din nou
-digest-copy-array-unavailable = Copiați mai întâi un obiect cu Mută, apoi introduceți ×N sau /N înainte de a schimba modelul sau selecția
+digest-copy-array-unavailable = Copiază mai întâi un obiect cu Mută sau Rotește (Ctrl), apoi tastează ×N sau /N înainte de a schimba modelul sau selecția
 digest-align-live = Previzualizare aliniere — { $axis } { $mode }
 digest-align-committed = Aliniat · 1 pas de anulare
 digest-arrange-nothing-to-move = Nimic de mutat: obiectele stau deja așa
@@ -2144,6 +2160,7 @@ digest-scale-length-needs-one-axis = O lungime tastată setează o singură dime
 digest-scale-invalid-factor = Tastați un factor de scalare mai mare decât 0 și diferit de 1
 digest-scale-refused-placement = Plasarea salvată a acestei piese o scalează deja; Scalarea funcționează doar pe piese a căror plasare doar le mută și le rotește
 digest-scale-refused-shared = Piesa își partajează definiția cu alte copii; folosiți mai întâi Fă unic, apoi scalați-o
+digest-scale-refused-shared-twice = Două dintre piesele alese sunt copii ale aceleiași forme, iar scalarea schimbă forma. Alege doar una dintre ele; celelalte se schimbă odată cu ea
 digest-scale-refused-component = O componentă nu poate fi scalată ca întreg; desfaceți-o cu Ctrl+Shift+G și scalați piesele ei
 digest-scale-refused-no-solid = Pot fi scalate doar piesele cu un solid exact
 digest-scale-refused-thread = Piesa are o gaură filetată sau un filet modelat, iar un filet scalat nu mai are dimensiunea standard (M6 nu ar mai fi M6); eliminați filetul sau faceți-l cosmetic mai întâi
@@ -2152,34 +2169,49 @@ digest-scale-refused-shear = Pe această axă piesa rotită ar fi forfecată; sc
 digest-drawing-copy = Obiectele desenului au fost copiate. Apasă Ctrl+V pentru a lipi.
 digest-drawing-copy-failed = Aceste obiecte de desen nu au putut fi copiate.
 digest-drawing-paste-place = Fă clic pentru a plasa copia. Apasă Esc pentru a anula.
+digest-drawing-pasted = { $count ->
+        [one] { $count } obiect lipit
+        [few] { $count } obiecte lipite
+       *[other] { $count } de obiecte lipite
+    } în desen · 1 pas de anulare
 digest-clipboard-unsupported = Această selecție nu poate fi transferată. Verifică tipurile de obiecte, dimensiunea și desenul de destinație.
 digest-clipboard-linetype = Desenul nu a fost modificat. Tipul de linie { $name } lipsește sau are o definiție incompatibilă.
 digest-clipboard-linetype-otherwise = Desenul nu a fost modificat. Tipul de linie { $name } are acum alt model decât liniile copiate. Dați alt tip de linie liniilor care îl folosesc, apoi lipiți din nou.
 digest-copied-to-clipboard = { $count ->
-        [one] { $count } instanță copiată
-        [few] { $count } instanțe copiate
-       *[other] { $count } de instanțe copiate
+        [one] { $count } piesă copiată
+        [few] { $count } piese copiate
+       *[other] { $count } de piese copiate
     } în clipboard
 digest-cut-to-clipboard = { $count ->
-        [one] { $count } instanță decupată
-        [few] { $count } instanțe decupate
-       *[other] { $count } de instanțe decupate
+        [one] { $count } piesă decupată
+        [few] { $count } piese decupate
+       *[other] { $count } de piese decupate
     } în clipboard · 1 pas de anulare
 cut-lost = Lipirea nu readuce: { $what }
 cut-lost-joints = îmbinări ({ $count })
 cut-lost-grounding = fixări ({ $count })
 cut-lost-categories = categorii ({ $count })
-digest-pasted-from-clipboard = { $count ->
-        [one] { $count } instanță partajată lipită
-        [few] { $count } instanțe partajate lipite
-       *[other] { $count } de instanțe partajate lipite
+digest-pasted-parts = { $count ->
+        [one] { $count } piesă lipită
+        [few] { $count } piese lipite
+       *[other] { $count } de piese lipite
+    } · 1 pas de anulare
+digest-pasted-copies = { $count ->
+        [one] { $count } copie a aceleiași forme lipită
+        [few] { $count } copii ale aceleiași forme lipite
+       *[other] { $count } de copii ale aceleiași forme lipite
     } · 1 pas de anulare
 digest-clipboard-holds-other-content = Clipboardul conține ceva copiat din altă parte; nu s-a lipit nimic. Copiați din nou piesele pentru a le lipi.
 digest-clipboard-other-document = Aceste piese se pot lipi numai în documentul din care au fost copiate; nu s-a lipit nimic. Pentru a le folosi aici, exportați acel model în STEP și importați fișierul.
-digest-duplicated-selection = { $count ->
-        [one] { $count } instanță partajată duplicată
-        [few] { $count } instanțe partajate duplicate
-       *[other] { $count } de instanțe partajate duplicate
+digest-duplicated-parts = { $count ->
+        [one] { $count } piesă duplicată
+        [few] { $count } piese duplicate
+       *[other] { $count } de piese duplicate
+    } · 1 pas de anulare
+digest-duplicated-copies = { $count ->
+        [one] { $count } copie a aceleiași forme duplicată
+        [few] { $count } copii ale aceleiași forme duplicate
+       *[other] { $count } de copii ale aceleiași forme duplicate
     } · 1 pas de anulare
 digest-exact-move-applied = Mutare exactă aplicată — { $value }
 digest-nothing-to-apply = Nimic căruia să i se aplice valoarea
@@ -2355,6 +2387,7 @@ program-detached-reason-other = a schimbat ceva ce programul nu descrie (grupuri
 program-detached-reason-emptied = a șters fiecare piesă creată de program, iar un program nu poate fi gol
 program-detached-undo = Anulează editarea și păstrează programul
 program-detached-keep = Păstrează editarea
+program-edit-refused = Nu s-a schimbat nimic, deoarece programul acestui model nu poate prelua modificarea. Schimbă chiar programul, manual sau prin AI-ul conectat. Programul spune: { $cause }
 digest-language-changed = Interfața este acum în limba română
 digest-language-not-remembered = Interfața este acum în limba română, dar alegerea nu a putut fi salvată pentru următoarea pornire: { $error }
 digest-btlx-options-not-remembered = Opțiunile BTLx sunt setate pentru această fereastră, dar nu au putut fi salvate pentru următoarea pornire: { $error }

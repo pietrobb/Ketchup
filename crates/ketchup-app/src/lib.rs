@@ -5,10 +5,10 @@
 
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 pub(crate) use gesture::{
-    CorrectionOperation, CorrectionSelection, CorrectionSession, LastPushPull, MoveCopyArrayMode,
-    MoveCopyCorrection, MoveCorrection, MoveDrag, MoveProfileTarget, PushPullDrag,
-    RotateCorrection, RotateDrag, RotationGuide, ScaleCorrection, ScaleDrag, SelectionWindowDrag,
-    ToolSession, ToolSessionPhase, TransformInputEvent, TransformInputInterpreter,
+    CorrectionOperation, CorrectionSelection, CorrectionSession, LastPushPull, MoveCopyCorrection,
+    MoveCorrection, MoveDrag, MoveProfileTarget, PushPullDrag, RotateCorrection, RotateDrag,
+    RotationGuide, ScaleCorrection, ScaleDrag, SelectionWindowDrag, ToolSession, ToolSessionPhase,
+    TransformInputEvent, TransformInputInterpreter,
 };
 use gesture::{Gesture, MirrorPlane, PushPullAnchor, ZoomWindowDrag};
 use ketchup_application::cam_workflow::{CamReviewRequest, CamReviewSummary, CamReviewWorkflow};

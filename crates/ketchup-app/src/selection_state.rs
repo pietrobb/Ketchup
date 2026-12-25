@@ -1,5 +1,6 @@
 //! What is selected: groups and loose parts, exact faces and edges, or an underlay.
 
+use crate::app::selection_history::SelectionHistory;
 use crate::*;
 use ketchup_model::underlay::UnderlayId;
 
@@ -22,6 +23,7 @@ pub(crate) struct SelectionState {
     /// What was selected as an object of the open context before the last change of the
     /// document, with the revision the change made ([`KetchupApp::selected_whole`]).
     pub(crate) whole: Option<(u64, BTreeSet<PickedObject>)>,
+    pub(crate) history: SelectionHistory,
     /// An underlay, selected alone, and the objects picked in its drawing.
     pub(crate) underlay: Option<UnderlaySelection>,
 }

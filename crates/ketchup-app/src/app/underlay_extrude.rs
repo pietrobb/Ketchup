@@ -267,7 +267,10 @@ impl KetchupApp {
                 digest
             }
             Err(AreaPullError::Height) => self.catalog.text("digest-underlay-extrude-height"),
-            Err(AreaPullError::Program(error)) => error.rejection().reason_text().to_owned(),
+            Err(AreaPullError::Program(error)) => {
+                let refusal = self.program_refusal(error.rejection());
+                refusal.reason_text().to_owned()
+            }
             Err(error) => self.catalog.format(
                 "digest-underlay-extrude-refused",
                 &BTreeMap::from([("reason", error.to_string())]),

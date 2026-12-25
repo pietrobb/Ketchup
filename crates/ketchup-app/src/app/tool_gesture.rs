@@ -6,6 +6,7 @@
 //! typed value go through. Whether a gesture still stands, what ends it and
 //! which tool a typed value is for are decided once, not once per tool.
 
+use super::copy_selection::{Copied, CopyArray};
 use super::underlay_grips::UnderlayGripDrag;
 use crate::length_input::DecimalSeparator;
 use crate::*;
@@ -535,6 +536,9 @@ impl KetchupApp {
     }
 
     fn apply_typed_rotate(&mut self) -> bool {
+        if let Some(applied) = self.apply_typed_copy_array() {
+            return applied;
+        }
         let Some(angle_degrees) =
             super::commands::parse_angle_degrees(&self.value_box.input, self.window.decimal)
                 .filter(|angle| angle.abs() <= 360.0)
@@ -633,7 +637,7 @@ impl KetchupApp {
                 self.digest = self.exact_value_digest(distance);
             }
             if let Some(definition_id) = changed {
-                self.note_changed_copies_of(definition_id);
+                self.note_changed_copies_of([&definition_id]);
             }
             return true;
         }
@@ -646,26 +650,39 @@ impl KetchupApp {
         false
     }
 
-    fn apply_typed_move(&mut self) -> bool {
+    /// A typed `x3` or `/3`, which makes the copies of the last copying Move or Rotate again;
+    /// nothing for any other value.
+    fn apply_typed_copy_array(&mut self) -> Option<bool> {
         let value = self.value_box.input.trim();
-        if is_move_copy_array(value) {
-            let limit = MAX_CAD_GENERATED_OCCURRENCES.to_string();
-            let Some((mode, count)) = parse_move_copy_array(value, self.window.decimal) else {
-                self.digest = self.catalog.format(
-                    "digest-copy-array-invalid",
-                    &BTreeMap::from([("limit", limit)]),
-                );
-                return false;
-            };
-            let Some((_, previous)) = self.current_move_copy_correction() else {
-                self.digest = self.catalog.text("digest-copy-array-unavailable");
-                return false;
-            };
-            return self.apply_move_copy(MoveCopyCorrection {
-                array_mode: mode,
-                array_count: count,
-                ..previous
-            });
+        if !is_copy_array(value) {
+            return None;
+        }
+        let Some(array) = parse_copy_array(value, self.window.decimal) else {
+            self.digest = self.catalog.format(
+                "digest-copy-array-invalid",
+                &BTreeMap::from([("limit", MAX_CAD_GENERATED_OCCURRENCES.to_string())]),
+            );
+            return Some(false);
+        };
+        if self.active_tool == ActiveTool::Rotate {
+            if let Some((_, mut turn)) = self.current_rotate_correction()
+                && let Some(copied) = turn.copied.take()
+            {
+                return Some(self.apply_rotate_copy(Copied { array, ..copied }, turn));
+            }
+        } else if let Some((_, MoveCopyCorrection { copied, delta_mm })) =
+            self.current_move_copy_correction()
+        {
+            let copied = Copied { array, ..copied };
+            return Some(self.apply_move_copy(MoveCopyCorrection { copied, delta_mm }));
+        }
+        self.digest = self.catalog.text("digest-copy-array-unavailable");
+        Some(false)
+    }
+
+    fn apply_typed_move(&mut self) -> bool {
+        if let Some(applied) = self.apply_typed_copy_array() {
+            return applied;
         }
         match self.typed_move() {
             Some(TypedMove::AlongAxis {
@@ -871,17 +888,14 @@ impl KetchupApp {
 
 const MULTIPLY_MARKS: [char; 4] = ['x', 'X', '*', '×'];
 
-/// Whether typed Move text is a copy array count: `x5`, `5x`, `/4` or `4/`.
-pub(crate) fn is_move_copy_array(input: &str) -> bool {
+/// Whether text typed in Move or Rotate is a copy array count: `x5`, `5x`, `/4` or `4/`.
+pub(crate) fn is_copy_array(input: &str) -> bool {
     let marks = ['x', 'X', '*', '×', '/'];
     let trimmed = input.trim();
     trimmed.starts_with(marks) || trimmed.ends_with(marks)
 }
 
-fn parse_move_copy_array(
-    input: &str,
-    decimal: DecimalSeparator,
-) -> Option<(MoveCopyArrayMode, usize)> {
+fn parse_copy_array(input: &str, decimal: DecimalSeparator) -> Option<CopyArray> {
     let trimmed = input.trim();
     // Before or after the count, as SketchUp takes both: `x5` and `5x`.
     let marked = |marks: &[char]| {
@@ -889,15 +903,14 @@ fn parse_move_copy_array(
             .strip_prefix(marks)
             .or_else(|| trimmed.strip_suffix(marks))
     };
-    let (mode, count) = if let Some(count) = marked(&MULTIPLY_MARKS) {
-        (MoveCopyArrayMode::Multiply, count)
-    } else {
-        (MoveCopyArrayMode::Divide, marked(&['/'])?)
+    let array: (fn(usize) -> CopyArray, _) = match marked(&MULTIPLY_MARKS) {
+        Some(count) => (CopyArray::Multiply, count),
+        None => (CopyArray::Divide, marked(&['/'])?),
     };
-    let count = crate::length_input::read_whole::<usize>(count, decimal).ok()?;
+    let count = crate::length_input::read_whole::<usize>(array.1, decimal).ok()?;
     // The limit is checked against the number of new parts, which the
     // caller knows.
-    (count >= 1).then_some((mode, count))
+    (count >= 1).then(|| array.0(count))
 }
 
 /// A typed Move value: a distance along the pinned axis, a vector, or a

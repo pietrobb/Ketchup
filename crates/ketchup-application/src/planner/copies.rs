@@ -26,7 +26,7 @@ pub(super) fn plan_copy_operation(
     made: &mut usize,
     operation_name: &'static str,
 ) -> AssistantPlanningResult<Option<OccurrenceId>> {
-    let roots = staged.resolve_copy_roots(current_selection, selector, operation_name)?;
+    let roots = staged.resolve_roots(current_selection, selector, operation_name)?;
     let refused = |rejection: Rejection| copy_rejection(&rejection, operation_name);
     let source = CopySource::new(staged.staged_snapshot(), roots).map_err(refused)?;
     let maps = copy_maps(operation, operation_name)?;
@@ -71,9 +71,9 @@ pub(super) fn plan_copy_operation(
 }
 
 impl StagedPlanningContext {
-    /// The parts and groups an operation that copies works on. They are named by
+    /// The parts and groups an operation that copies or deletes works on. They are named by
     /// their IDs in the model the program started from.
-    fn resolve_copy_roots(
+    pub(super) fn resolve_roots(
         &self,
         current_selection: &BTreeSet<OccurrenceId>,
         selector: &AssistantCadEntitySelector,

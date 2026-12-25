@@ -320,14 +320,12 @@ impl KetchupApp {
             }
             Lookup::Ready(Ok(evaluated)) => evaluated,
             Lookup::Ready(Err(error)) => {
-                return Some(Err(Rejection::new(
-                    "program.evaluation",
-                    RejectionPhase::Validation,
-                )
-                .target(occurrence.name().to_owned())
-                .reason(format!(
-                    "the program does not evaluate, so its edges cannot be named: {error}"
-                ))));
+                let refusal = Rejection::new("program.evaluation", RejectionPhase::Validation)
+                    .target(occurrence.name().to_owned())
+                    .reason(format!(
+                        "the program does not evaluate, so its edges cannot be named: {error}"
+                    ));
+                return Some(Err(self.program_refusal(refusal)));
             }
         };
         if !evaluated.part_sources.contains_key(occurrence.name()) {
@@ -347,15 +345,13 @@ impl KetchupApp {
                     )
                 });
             let Some((_, [first, second])) = names else {
-                return Some(Err(Rejection::new(
-                    "program.edge_unnamed",
-                    RejectionPhase::Validation,
-                )
-                .target(occurrence.name().to_owned())
-                .reason(format!(
-                    "the picked edge of {:?} has no program name; round it with {call}() in the program",
-                    occurrence.name()
-                ))));
+                let refusal = Rejection::new("program.edge_unnamed", RejectionPhase::Validation)
+                    .target(occurrence.name().to_owned())
+                    .reason(format!(
+                        "the picked edge of {:?} has no program name; round it with {call}() in the program",
+                        occurrence.name()
+                    ));
+                return Some(Err(self.program_refusal(refusal)));
             };
             edges.push([first, second]);
         }

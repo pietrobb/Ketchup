@@ -11,8 +11,8 @@ use ketchup_model::assembly_joint::{
     AssemblyJoint, AssemblyJointAxis, AssemblyJointId, AssemblyJointKind, AssemblyJointLimits,
 };
 use ketchup_model::document::{
-    CanonicalCommand, CommandBatch, DefinitionId, Dimension, DocumentStore, FeatureParameterTarget,
-    GroupId, OccurrenceId, ParameterValueType, Snapshot, TagId, Transform,
+    CanonicalCommand, CommandBatch, DefinitionId, Dimension, DocumentStore, FeatureKind,
+    FeatureParameterTarget, GroupId, OccurrenceId, ParameterValueType, Snapshot, TagId, Transform,
 };
 use ketchup_model::exact_product::ExactResultRegistry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -513,7 +513,7 @@ fn a_cut_group_is_pasted_whole_after_it_and_its_parent_are_gone() {
 }
 
 #[test]
-fn a_shape_gone_or_changed_since_the_copy_is_refused() {
+fn a_shape_changed_since_the_copy_is_refused_and_one_that_is_gone_is_made_again() {
     let map = [shift(0.0, 0.0, 90.0)];
     let mut document = cabinet();
     let picked = source(&document, of_part(BOARD));
@@ -540,22 +540,86 @@ fn a_shape_gone_or_changed_since_the_copy_is_refused() {
     let target =
         FeatureParameterTarget::new(feature, "extent.distance", ParameterValueType::Length)
             .unwrap();
+    let name = picked
+        .snapshot()
+        .definition(DefinitionId(1))
+        .unwrap()
+        .name();
     apply(
         &mut document,
-        vec![CanonicalCommand::SetFeatureParameter {
-            target,
-            dimension: Dimension::new("45", 45.0).unwrap(),
-        }],
+        vec![
+            CanonicalCommand::RenameDefinition {
+                id: DefinitionId(1),
+                name: name.to_owned(),
+            },
+            CanonicalCommand::SetFeatureParameter {
+                target,
+                dimension: Dimension::new("45", 45.0).unwrap(),
+            },
+        ],
     );
     let refusal = plan_copies(&document.current(), &picked, &map, None).err();
     let refusal = refusal.expect("the shape changed");
     assert!(refusal.reason_text().contains("changed"), "{refusal}");
     assert!(refusal.fix_hint_text().contains("Copy the part again"));
 
-    let refusal = plan_copies(&DocumentStore::new().current(), &picked, &map, None).err();
-    let refusal = refusal.expect("the shape is gone");
-    assert!(refusal.reason_text().contains("no longer in the model"));
-    assert!(refusal.fix_hint_text().contains("Copy the part again"));
+    // Two copies of a shape that is gone share the one made again.
+    let elsewhere = DocumentStore::new().current();
+    let twice = [map[0], shift(0.0, 0.0, 180.0)];
+    let plan = plan_copies(&elsewhere, &picked, &twice, None).unwrap();
+    let made = with(&elsewhere, &plan);
+    assert_eq!(made.occurrences().count(), 2);
+    assert_eq!(made.definitions().count(), 1);
+    assert_same_shape(&made, picked.snapshot(), DefinitionId(1), DefinitionId(1));
+
+    // Its IDs are another shape's by now.
+    let mut other = DocumentStore::new();
+    let mut commands = vec![CanonicalCommand::CreateDefinition {
+        id: DefinitionId(1),
+        name: "Other".into(),
+    }];
+    for id in picked
+        .snapshot()
+        .definition(DefinitionId(1))
+        .unwrap()
+        .feature_ids()
+    {
+        commands.push(CanonicalCommand::CreateFeature {
+            id: *id,
+            definition_id: DefinitionId(1),
+            name: "Other".into(),
+            kind: FeatureKind::polygon(&[[0.0, 0.0], [5.0, 0.0], [0.0, 5.0]]),
+        });
+    }
+    apply(&mut other, commands);
+    let plan = plan_copies(&other.current(), &picked, &map, None).unwrap();
+    let made = with(&other.current(), &plan);
+    let part = made.occurrence(made_parts(&plan)[0]).unwrap();
+    assert_ne!(part.definition_id(), DefinitionId(1));
+    assert_same_shape(
+        &made,
+        picked.snapshot(),
+        part.definition_id(),
+        DefinitionId(1),
+    );
+}
+
+/// `made` of `left` has the features of `of` in `right`, whatever their IDs.
+fn assert_same_shape(left: &Snapshot, right: &Snapshot, made: DefinitionId, of: DefinitionId) {
+    let (made_ids, ids) = (
+        left.definition(made).unwrap(),
+        right.definition(of).unwrap(),
+    );
+    let (made_ids, ids) = (made_ids.feature_ids(), ids.feature_ids());
+    assert_eq!(made_ids.len(), ids.len());
+    let mapping: BTreeMap<_, _> = ids.iter().copied().zip(made_ids.iter().copied()).collect();
+    for (was, now) in &mapping {
+        let kind = right.feature(*was).unwrap().kind();
+        assert_eq!(
+            left.feature(*now).unwrap().kind(),
+            &kind.for_copy(made, *now, &mapping).unwrap()
+        );
+    }
 }
 
 #[test]
@@ -746,6 +810,46 @@ fn whole_groups_are_refused_where_only_parts_are_taken() {
     assert_eq!(refusal.target, "group:99");
     assert!(plan(&document, vec![copy(roots(&[], &[]))]).is_err());
     assert!(plan(&document, vec![copy(roots(&[], &[10, 10]))]).is_err());
+}
+
+/// The groups go with everything in them, the hidden board too; the ones around stay.
+#[test]
+fn a_typed_delete_takes_whole_groups_and_parts_beside_them() {
+    let delete = |selector| AssistantCadEditOperation::Delete {
+        selector,
+        dependency_policy: AssistantCadDeletePolicy::RejectIfReferenced,
+    };
+    let left = |operations| {
+        let mut document = cabinet();
+        let batch = edit(&document, operations);
+        document.apply_batch(&batch).unwrap();
+        let left = document.current();
+        let parts: Vec<_> = left.occurrences().map(|part| part.id().0).collect();
+        let groups: Vec<_> = left.groups().map(|group| group.id()).collect();
+        (parts, groups)
+    };
+    assert_eq!(
+        left(vec![delete(roots(&[], &[CABINET.0]))]),
+        (vec![1], Vec::new())
+    );
+    assert_eq!(
+        left(vec![delete(roots(&[1, 4], &[DRAWER.0]))]),
+        (vec![2], vec![CABINET, MARKS])
+    );
+    // The board named beside its group is deleted once.
+    assert_eq!(
+        left(vec![delete(roots(&[3], &[DRAWER.0, CABINET.0]))]),
+        (vec![1], Vec::new())
+    );
+    let again = plan(
+        &cabinet(),
+        vec![
+            delete(roots(&[], &[CABINET.0])),
+            delete(roots(&[], &[DRAWER.0])),
+        ],
+    );
+    let refusal = again.expect_err("the drawer went with the cabinet");
+    assert_eq!(refusal.target, format!("group:{}", DRAWER.0), "{refusal:?}");
 }
 
 #[test]

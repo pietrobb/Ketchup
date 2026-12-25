@@ -1,5 +1,6 @@
 //! Moving, rotating, scaling, copying, pasting, Push/Pull, patterns and alignment of the selection.
 
+use crate::app::scale_shape::scaled_shapes;
 use crate::app::underlay_snapping::{underlay_of, underlay_reference};
 use crate::*;
 use ketchup_geometry::linalg::CubicBezier;
@@ -636,29 +637,19 @@ impl KetchupApp {
         if pinned.is_some_and(|axis| axis != previous.axis) {
             return false;
         }
-        let Ok(rotation) =
-            world_rotation_transform(previous.centre_mm, previous.axis, angle_degrees)
+        let mut turn = previous;
+        turn.angle_degrees = angle_degrees;
+        if let Some(copied) = turn.copied.take() {
+            return self.apply_rotate_copy(copied, turn);
+        }
+        let Ok(rotation) = world_rotation_transform(turn.centre_mm, turn.axis, angle_degrees)
         else {
             return false;
         };
-        let selection = match &previous.copied {
-            None if self.commit_correction(&selection, rotation) => selection,
-            None => return false,
-            Some(copied) => {
-                let made = self.copy_again(copied, Ok(vec![rotation]));
-                let Some(selection) = self.refused(made) else {
-                    return false;
-                };
-                selection
-            }
-        };
-        self.record_rotation(
-            selection,
-            RotateCorrection {
-                angle_degrees,
-                ..previous
-            },
-        );
+        if !self.commit_correction(&selection, rotation) {
+            return false;
+        }
+        self.record_rotation(selection, turn);
         true
     }
 
@@ -689,24 +680,17 @@ impl KetchupApp {
         };
         let base = parent.snapshot();
         let applies = |path: &InstancePath| selection.objects.holds(base, path);
-        let name = self.catalog.text("model-scale-feature");
-        let batch = match scale_feature_batch(base, &applies, previous.centre_mm, factors, &name) {
-            Ok(batch) => batch,
-            Err(key) => {
-                self.digest = self.catalog.text(key);
-                return false;
-            }
+        let batch = self.scale_batch(base, &applies, previous.centre_mm, factors);
+        let Some(batch) = self.refused(batch) else {
+            return false;
         };
+        let shapes = scaled_shapes(&batch);
         let scaled = self.commit_transform_correction(&parent, batch);
         if self.refused(scaled).is_none() {
             return false;
         }
         self.record_transform_correction(selection, CorrectionOperation::Scale(previous.clone()));
-        self.status_key = "status-object-scaled";
-        self.digest = self.catalog.format(
-            "digest-scale-committed",
-            &self.scale_digest_arguments(factors),
-        );
+        self.say_scaled(factors, &shapes);
         true
     }
 
@@ -1821,11 +1805,14 @@ impl KetchupApp {
         }
     }
 
-    /// The part of the marked point, or the one under the pointer when that point is of a
-    /// part outside the open group: the edge of a vase on the table that is moved.
+    /// The selected part when one is in front, else the part of the marked point, or the one
+    /// under the pointer when that point is of a part outside the open group: the edge of a
+    /// vase on the table that is moved.
     fn reached_at_pointer(&self, snap: Option<&SnapResult>) -> Option<SelectionId> {
+        let selected = self.selected_face_in_front();
         let marked = snap.map(|snap| snap.reference.clone());
-        (marked.into_iter().chain(self.hover.target.clone()))
+        (selected.into_iter().chain(marked))
+            .chain(self.hover.target.clone())
             .find(|selection| self.part_is_reached(&selection.instance_path))
     }
 
@@ -1851,8 +1838,8 @@ impl KetchupApp {
             self.select_from_viewport(Some(selection.clone()), false);
         }
         let picked = self.hover.pick.as_ref().and_then(|pick| {
-            let on_part = pick.primary.reference.instance_path == selection.instance_path;
-            on_part.then_some(pick.primary.position_mm)
+            let on_part = |hit: &&ExactHit| hit.reference.instance_path == selection.instance_path;
+            Some(pick.overlapping.iter().find(on_part)?.position_mm)
         });
         let plane_z = circular_profile
             .as_ref()
@@ -2166,11 +2153,8 @@ impl KetchupApp {
         let objects = self.selected_objects();
         let applies = |path: &InstancePath| objects.holds(&snapshot, path);
         let probe = drives.map(|driven| if driven { 2.0 } else { 1.0 });
-        let name = self.catalog.text("model-scale-feature");
-        if let Err(key) = scale_feature_batch(&snapshot, &applies, Vec3::ZERO, probe, &name) {
-            self.digest = self.catalog.text(key);
-            return None;
-        }
+        let probed = self.scale_batch(&snapshot, &applies, Vec3::ZERO, probe);
+        self.refused(probed)?;
         let [minimum, maximum] = self.rotation_bounds_for(&applies)?;
         Some(ScaleDrag {
             source_document_id: snapshot.document_id(),
@@ -2260,15 +2244,10 @@ impl KetchupApp {
         }
         let snapshot = self.document.current();
         let applies = |path: &InstancePath| drag.objects.holds(&snapshot, path);
-        let name = self.catalog.text("model-scale-feature");
-        let batch =
-            match scale_feature_batch(&snapshot, &applies, drag.centre_mm, drag.factors, &name) {
-                Ok(batch) => batch,
-                Err(key) => {
-                    self.digest = self.catalog.text(key);
-                    return false;
-                }
-            };
+        let batch = self.scale_batch(&snapshot, &applies, drag.centre_mm, drag.factors);
+        let Some(batch) = self.refused(batch) else {
+            return false;
+        };
         if !self.commit_batch(&batch) {
             return false;
         }
@@ -2284,11 +2263,7 @@ impl KetchupApp {
                 extent_mm: drag.extent_mm,
             }),
         );
-        self.status_key = "status-object-scaled";
-        self.digest = self.catalog.format(
-            "digest-scale-committed",
-            &self.scale_digest_arguments(drag.factors),
-        );
+        self.say_scaled(drag.factors, &scaled_shapes(&batch));
         true
     }
 
@@ -2693,128 +2668,6 @@ fn world_scale_transform(centre_mm: Vec3, factors: [f64; 3]) -> Result<Transform
         0.0,
         1.0,
     ])
-}
-
-/// The Scale features that grow every visible part `applies` picks about
-/// `centre_mm` by the world `factors`, one per axis. Each part stretches
-/// its own definition along that definition's axes, so its placement still
-/// only moves and turns it. Refuses, naming why by catalog key, a part whose
-/// definition other copies share, a component, a part without an exact solid,
-/// a tapped thread, a stretch the part's axes cannot carry (a shear), and a
-/// placement that already scales.
-pub(crate) fn scale_feature_batch(
-    snapshot: &Snapshot,
-    applies: &dyn Fn(&InstancePath) -> bool,
-    centre_mm: Vec3,
-    world: [f64; 3],
-    name: &str,
-) -> Result<CommandBatch, &'static str> {
-    use ketchup_model::exact_product::{exact_body_terminal_features, producer_exact_graph};
-    if !world
-        .iter()
-        .all(|factor| factor.is_finite() && *factor > 0.0)
-    {
-        return Err("digest-scale-invalid-factor");
-    }
-    let change = world
-        .iter()
-        .map(|factor| (factor - 1.0).abs())
-        .fold(0.0, f64::max);
-    let snap = |value: f64| {
-        world
-            .into_iter()
-            .chain([1.0])
-            .find(|exact| (value - exact).abs() <= ROUNDING * exact)
-            .unwrap_or(value)
-    };
-    let mut next_id = snapshot
-        .features()
-        .map(|feature| feature.id().0)
-        .max()
-        .unwrap_or(0);
-    let mut commands = Vec::new();
-    for part in snapshot.scene_query() {
-        if !applies(&part.instance_path) {
-            continue;
-        }
-        let definition = snapshot
-            .definition(part.definition_id)
-            .ok_or("digest-scale-start-missed")?;
-        if !definition.local_occurrence_ids().is_empty() {
-            return Err("digest-scale-refused-component");
-        }
-        if part.shared_occurrence_count > 1 {
-            return Err("digest-scale-refused-shared");
-        }
-        // A modelled bolt's thread is cut before the Scale, which would stretch it too.
-        let threaded = |id: FeatureId| {
-            snapshot
-                .feature(id)
-                .is_some_and(|feature| feature.definition_id() == part.definition_id)
-        };
-        if snapshot.hole_threads().any(|(id, _)| threaded(id))
-            || snapshot.shaft_threads().any(|(id, _)| threaded(id))
-        {
-            return Err("digest-scale-refused-thread");
-        }
-        if snapshot.features().any(|feature| {
-            feature.definition_id() == part.definition_id
-                && matches!(feature.kind(), FeatureKind::SheetMetal(_))
-        }) {
-            return Err("digest-scale-refused-sheet-metal");
-        }
-        if !part.transform.is_rigid() {
-            return Err("digest-scale-refused-placement");
-        }
-        // Definition coordinates y map to the world as R y + t: the world
-        // stretch S about p is R^T S R about R^T (p - t) in the definition,
-        // and only a diagonal R^T S R stretches along its own axes.
-        let m = part.transform.matrix();
-        let r = |row: usize, column: usize| m[row * 4 + column];
-        let mut factors = [1.0; 3];
-        for (i, local) in factors.iter_mut().enumerate() {
-            for j in 0..3 {
-                let value: f64 = (0..3).map(|k| r(k, i) * world[k] * r(k, j)).sum();
-                if i == j {
-                    *local = snap(value);
-                } else if change > 0.0 && value.abs() > APPROXIMATION * change {
-                    return Err("digest-scale-refused-shear");
-                }
-            }
-        }
-        let offset = [
-            centre_mm.x - r(0, 3),
-            centre_mm.y - r(1, 3),
-            centre_mm.z - r(2, 3),
-        ];
-        let origin_mm = std::array::from_fn(|i| (0..3).map(|k| r(k, i) * offset[k]).sum());
-        // A definition whose features end in no solid has nothing to stretch.
-        let bodies = exact_body_terminal_features(snapshot, part.definition_id).unwrap_or_default();
-        if bodies.is_empty()
-            || bodies
-                .values()
-                .any(|target| producer_exact_graph(snapshot, part.definition_id, *target).is_err())
-        {
-            return Err("digest-scale-refused-no-solid");
-        }
-        for target in bodies.into_values() {
-            next_id += 1;
-            commands.push(CanonicalCommand::CreateFeature {
-                id: FeatureId(next_id),
-                definition_id: part.definition_id,
-                name: name.to_owned(),
-                kind: FeatureKind::Scale {
-                    target,
-                    origin_mm,
-                    factors,
-                },
-            });
-        }
-    }
-    if commands.is_empty() {
-        return Err("digest-scale-start-missed");
-    }
-    Ok(CommandBatch::new(commands))
 }
 
 /// A factor Scale accepts: positive and at most the drag's upper bound.

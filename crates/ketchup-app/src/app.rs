@@ -144,12 +144,14 @@ pub(crate) mod room_table_file;
 mod save_activity;
 pub(crate) mod saved_views;
 mod scale_grips;
+mod scale_shape;
 #[cfg(test)]
 #[path = "app/scene_tabs_tests.rs"]
 mod scene_tabs_tests;
 mod screen_projector;
 mod section;
 mod selection;
+pub(crate) mod selection_history;
 mod shaper_export;
 mod sheet_annotations;
 #[cfg(test)]

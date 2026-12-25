@@ -1805,7 +1805,7 @@ hint-solid-intersect = Klicken Sie auf den Zielkörper, dann auf den überlappen
 hint-solid-split = Klicken Sie auf den Zielkörper, dann auf einen grenzüberschreitenden Trennkörper. Der Trennkörper bleibt immer erhalten; Enter übernimmt die exakte Teilung in einem Rückgängig-Schritt.
 hint-push-pull = Für eine Durchgangsbohrung zeichnen Sie ein geschlossenes Profil auf den Quader, aktivieren Drücken/Ziehen, klicken in das Profil, dann auf die gegenüberliegende Fläche oder einen ihrer Punkte oder Kanten. Ziehen funktioniert auch; Tab wechselt zwischen Überlappungen. Ein positiver Abstand drückt nach außen, ein negativer zieht nach innen. Bestätigen Sie einen eingegebenen Millimeterwert mit Enter; Esc bricht ab.
 hint-move = Ziehen Sie ein Objekt oder klicken Sie darauf und dann auf sein Ziel; das Ziehen der Innenwand einer Öffnung verschiebt ihr Profil, ohne den Trägerquader zu bewegen. Strg wechselt jederzeit zwischen Verschieben und Kopieren. Geben Sie nach einer Kopie ×5 ein, um sie fünfmal entlang desselben Vektors zu wiederholen, oder /5, um die Strecke in fünf gleiche Abschnitte zu teilen. Pfeiltasten binden die Bewegung an X, Y oder Z; Unten hebt dies auf; halten Sie Umschalt gedrückt, damit die Bewegung auf einer Achse bleibt, auch wenn sie an einem Punkt fängt. Geben Sie einen Abstand entlang der Achse oder der angezeigten Richtung ein, oder x;y;z für einen exakten Vektor; Strg+C und Strg+V kopieren und fügen die Auswahl ebenfalls ein.
-hint-rotate = Wählen Sie ein Objekt, dann klicken Sie auf den Drehmittelpunkt, die Startrichtung und den Endwinkel. Der Mittelpunkt rastet an Geometrie ein und darf außerhalb des Objekts liegen. Pfeiltasten sperren die Achse: → X, ← Y, ↑ Z, ↓ hebt auf. Winkel rasten auf 15° ein, ein markierter Punkt gibt den genauen Winkel; Umschalt ist frei; Strg wechselt jederzeit zwischen Drehen und Kopieren. Geben Sie einen Winkel ein und drücken Sie Enter, oder Esc zum Abbrechen.
+hint-rotate = Wählen Sie ein Objekt, dann klicken Sie auf den Drehmittelpunkt, die Startrichtung und den Endwinkel. Der Mittelpunkt rastet an Geometrie ein und darf außerhalb des Objekts liegen. Pfeiltasten sperren die Achse: → X, ← Y, ↑ Z, ↓ hebt auf. Winkel rasten auf 15° ein, ein markierter Punkt gibt den genauen Winkel; Umschalt ist frei; Strg wechselt jederzeit zwischen Drehen und Kopieren. Geben Sie einen Winkel ein und drücken Sie Enter; nach einer Kopie wiederholt ×5 sie fünfmal und /5 teilt den Winkel in fünf. Esc bricht ab.
 hint-scale = Ziehen Sie einen Griff der Auswahl: Eine Ecke skaliert gleichmäßig, eine Kante entlang zweier Achsen, eine Fläche entlang einer, jeweils um den gegenüberliegenden Griff; halten Sie Strg, um um die Mitte zu skalieren. Klicken Sie auf einen Griff, bewegen Sie und klicken Sie erneut, oder ziehen Sie anderswo von der Mitte weg. Geben Sie einen Faktor ein, einen pro Achse als x;y;z, oder eine Länge mit Einheit für eine Achse, und drücken Sie Enter. Pfeiltasten beschränken die Skalierung: → X, ← Y, ↑ Z, ↓ gleichmäßig. Ein Übernehmen ist ein Rückgängig-Schritt; Esc bricht ab, ohne das Dokument zu ändern.
 hint-measure = Klicken Sie auf den ersten Punkt, dann auf den zweiten. Pfeiltasten sperren die Messrichtung: → rot X, ← grün Y, ↑ blau Z, ↓ hebt sie auf. Der Abstand ist nur eine Anzeige — er ändert das Modell nie. Esc löscht ihn.
 hint-fit-underlay = Klicken Sie auf zwei Punkte auf den Linien einer Unterlage, dann auf die zwei Modellpunkte, auf denen sie landen sollen. Die Unterlage dreht und verschiebt sich und skaliert nur, wenn diese Option im Menü Werkzeuge aktiv ist. Ein Rückgängig-Schritt; Esc bricht ab.
@@ -1908,8 +1908,8 @@ digest-ungrouped = { $count ->
        *[other] { $count } Elemente
     } aufgelöst, ohne sie zu verschieben · 1 Rückgängig-Schritt
 digest-made-component = Komponente „{ $name }“ bereit · { $count ->
-        [one] { $count } gemeinsames Vorkommen
-       *[other] { $count } gemeinsame Vorkommen
+        [one] { $count } Teil
+       *[other] { $count } Teile
     }
 digest-exploded-component = Komponente „{ $name }“ ist jetzt eine Gruppe, ihre Teile stehen, wo sie standen · Teile: { $count } · 1 Rückgängig-Schritt
 digest-exploded-objects = Aufgelöst: Gruppen { $groups }, Komponenten { $components } · alles steht, wo es stand · 1 Rückgängig-Schritt
@@ -2046,7 +2046,7 @@ digest-push-pull-not-possible = Drücken/Ziehen { $distance } ist nicht möglich
 digest-move-live = Verschieben { $distance } mm · { $vector }
 digest-copy-live = Kopieren { $distance } mm · { $vector } · gemeinsame Definition
 digest-move-committed = Um { $distance } mm verschoben · nur Transformation des Vorkommens · 1 Rückgängig-Schritt
-digest-copy-committed = Um { $distance } mm kopiert · gleiche Definition, neues Vorkommen · 1 Rückgängig-Schritt
+digest-copy-committed = Um { $distance } mm kopiert · die Kopie teilt ihre Form mit dem Original · 1 Rückgängig-Schritt
 digest-copy-array-multiplied = Kopienreihe — { $count ->
         [one] { $count } Kopie
        *[other] { $count } Kopien
@@ -2055,6 +2055,19 @@ digest-copy-array-divided = Kopienreihe — Strecke geteilt in { $count ->
         [one] { $count } gleichen Abschnitt
        *[other] { $count } gleiche Abschnitte
     } · 1 Rückgängig-Schritt
+digest-turn-array-multiplied = Gedrehte Kopien — { $count ->
+        [one] { $count } Kopie
+       *[other] { $count } Kopien
+    }, jede um { $angle }° weiter · 1 Rückgängig-Schritt
+digest-turn-array-divided = Gedrehte Kopien — { $angle }° geteilt in { $count ->
+        [one] { $count } gleichen Winkel
+       *[other] { $count } gleiche Winkel
+    } · 1 Rückgängig-Schritt
+digest-turn-array-left-out = { $count ->
+        [one] { $count } Kopie ausgelassen: Sie läge im Original oder in einer anderen Kopie
+       *[other] { $count } Kopien ausgelassen: Sie lägen im Original oder in einer anderen Kopie
+    }
+digest-turn-array-in-original = Jede Kopie läge im Original. Gib einen anderen Winkel oder weniger Kopien ein
 digest-copy-array-invalid = Die Anzahl der Kopienreihe muss eine ganze Zahl von 1 bis { $limit } sein
 digest-copy-array-limit-exceeded = { $copies } neue Teile sind mehr als die { $limit }, die auf einmal möglich sind. Erstelle weniger Kopien oder kopiere weniger Teile
 copy-refused-hidden = Nicht kopiert: „{ $name }“ ist ausgeblendet. Blende es zuerst ein und kopiere dann erneut
@@ -2066,7 +2079,7 @@ copy-refused-placement = Eine Kopie von „{ $name }“ läge außerhalb des Rau
 copy-refused-no-number = Das Dokument hat keine freie Nummer für ein weiteres Teil. Kopiere die Teile in ein neues Dokument
 copy-refused-too-many-objects = { $count } Objekte sind ausgewählt, eine Bearbeitung nimmt höchstens { $limit }. Wähle weniger aus oder gruppiere sie zuerst
 copy-joints-left = die Kopien haben keine der Verbindungen zwischen den kopierten Teilen ({ $count }); lege sie neu an
-digest-copy-array-unavailable = Kopieren Sie zuerst ein Objekt mit Verschieben, dann geben Sie ×N oder /N ein, bevor Sie Modell oder Auswahl ändern
+digest-copy-array-unavailable = Kopiere zuerst ein Objekt mit Verschieben oder Drehen (Strg), dann gib ×N oder /N ein, bevor du Modell oder Auswahl änderst
 digest-align-live = Ausrichtungsvorschau — { $axis } { $mode }
 digest-align-committed = Ausgerichtet · 1 Rückgängig-Schritt
 digest-arrange-nothing-to-move = Nichts zu bewegen: Die Objekte stehen schon so
@@ -2116,6 +2129,7 @@ digest-scale-length-needs-one-axis = Eine eingegebene Länge legt eine Größe f
 digest-scale-invalid-factor = Geben Sie einen Skalierungsfaktor größer 0 und ungleich 1 ein
 digest-scale-refused-placement = Die gespeicherte Platzierung dieses Teils skaliert es bereits; Skalieren funktioniert nur bei Teilen, deren Platzierung sie nur verschiebt und dreht
 digest-scale-refused-shared = Das Teil teilt seine Definition mit anderen Kopien; machen Sie es zuerst eindeutig, dann skalieren Sie es
+digest-scale-refused-shared-twice = Zwei der gewählten Teile sind Kopien derselben Form, und Skalieren ändert die Form. Wähle nur eines davon; die anderen ändern sich mit
 digest-scale-refused-component = Eine Komponente kann nicht als Ganzes skaliert werden; lösen Sie sie mit Strg+Umschalt+G auf und skalieren Sie ihre Teile
 digest-scale-refused-no-solid = Nur Teile mit einem exakten Körper können skaliert werden
 digest-scale-refused-thread = Das Teil hat eine Gewindebohrung oder ein modelliertes Gewinde, und ein skaliertes Gewinde hat nicht mehr seine Normgröße (M6 wäre nicht M6); entfernen Sie das Gewinde oder machen Sie es zuerst kosmetisch
@@ -2124,30 +2138,42 @@ digest-scale-refused-shear = Entlang dieser Achse würde das gedrehte Teil gesch
 digest-drawing-copy = Zeichnungsobjekte kopiert. Drücke Strg+V zum Einfügen.
 digest-drawing-copy-failed = Diese Zeichnungsobjekte konnten nicht kopiert werden.
 digest-drawing-paste-place = Klicke, um die Kopie zu platzieren. Esc bricht ab.
+digest-drawing-pasted = { $count ->
+        [one] { $count } Objekt
+       *[other] { $count } Objekte
+    } in die Zeichnung eingefügt · 1 Rückgängig-Schritt
 digest-clipboard-unsupported = Diese Auswahl lässt sich nicht übertragen. Prüfe die Objekttypen, die Größe und die Zielzeichnung.
 digest-clipboard-linetype = Die Zeichnung wurde nicht geändert. Der Linientyp { $name } fehlt oder hat eine inkompatible Definition.
 digest-clipboard-linetype-otherwise = Die Zeichnung wurde nicht geändert. Der Linientyp { $name } hat in ihr jetzt ein anderes Muster als die kopierten Linien. Geben Sie den Linien, die ihn verwenden, einen anderen Linientyp und fügen Sie erneut ein.
 digest-copied-to-clipboard = { $count ->
-        [one] { $count } Vorkommen
-       *[other] { $count } Vorkommen
+        [one] { $count } Teil
+       *[other] { $count } Teile
     } in die Zwischenablage kopiert
 digest-cut-to-clipboard = { $count ->
-        [one] { $count } Vorkommen
-       *[other] { $count } Vorkommen
+        [one] { $count } Teil
+       *[other] { $count } Teile
     } in die Zwischenablage ausgeschnitten · 1 Rückgängig-Schritt
 cut-lost = Einfügen bringt nicht zurück: { $what }
 cut-lost-joints = Verbindungen ({ $count })
 cut-lost-grounding = Fixierungen ({ $count })
 cut-lost-categories = Kategorien ({ $count })
-digest-pasted-from-clipboard = { $count ->
-        [one] { $count } gemeinsames Vorkommen
-       *[other] { $count } gemeinsame Vorkommen
+digest-pasted-parts = { $count ->
+        [one] { $count } Teil
+       *[other] { $count } Teile
+    } eingefügt · 1 Rückgängig-Schritt
+digest-pasted-copies = { $count ->
+        [one] { $count } Kopie derselben Form
+       *[other] { $count } Kopien derselben Form
     } eingefügt · 1 Rückgängig-Schritt
 digest-clipboard-holds-other-content = Die Zwischenablage enthält etwas anderswo Kopiertes; nichts wurde eingefügt. Kopieren Sie die Teile erneut, um sie einzufügen.
 digest-clipboard-other-document = Diese Teile lassen sich nur in das Dokument einfügen, aus dem sie kopiert wurden; nichts wurde eingefügt. Um sie hier zu verwenden, exportieren Sie jenes Modell nach STEP und importieren Sie die Datei.
-digest-duplicated-selection = { $count ->
-        [one] { $count } gemeinsames Vorkommen
-       *[other] { $count } gemeinsame Vorkommen
+digest-duplicated-parts = { $count ->
+        [one] { $count } Teil
+       *[other] { $count } Teile
+    } dupliziert · 1 Rückgängig-Schritt
+digest-duplicated-copies = { $count ->
+        [one] { $count } Kopie derselben Form
+       *[other] { $count } Kopien derselben Form
     } dupliziert · 1 Rückgängig-Schritt
 digest-exact-move-applied = Exakte Verschiebung angewendet — { $value }
 digest-nothing-to-apply = Nichts, worauf der Wert angewendet werden kann
@@ -2313,6 +2339,7 @@ program-detached-reason-other = sie etwas geändert hat, das das Programm nicht 
 program-detached-reason-emptied = sie jedes vom Programm erstellte Teil gelöscht hat und ein Programm nicht leer sein kann
 program-detached-undo = Bearbeitung rückgängig machen und Programm behalten
 program-detached-keep = Bearbeitung behalten
+program-edit-refused = Nichts wurde geändert, denn das Programm dieses Modells kann diese Bearbeitung nicht aufnehmen. Ändere das Programm selbst, von Hand oder über die verbundene KI. Das Programm meldet: { $cause }
 digest-language-changed = Die Oberfläche ist jetzt auf Deutsch
 digest-language-not-remembered = Die Oberfläche ist jetzt auf Deutsch, aber die Wahl konnte nicht für den nächsten Start gespeichert werden: { $error }
 digest-btlx-options-not-remembered = Die BTLx-Optionen sind für dieses Fenster eingestellt, konnten aber nicht für den nächsten Start gespeichert werden: { $error }

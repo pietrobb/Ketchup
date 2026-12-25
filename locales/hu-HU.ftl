@@ -1805,7 +1805,7 @@ hint-solid-intersect = Kattints a céltestre, majd az átfedő testre. A szersz�
 hint-solid-split = Kattints a céltestre, majd egy határt átlépő osztóra. Az osztó mindig megmarad; az Enter a pontos felosztást egy visszavonási lépésben rögzíti.
 hint-push-pull = Átmenő furathoz rajzolj zárt profilt a dobozra, kapcsold be a Tolás/Húzást, kattints a profil belsejébe, majd a szemközti lapra vagy annak egy pontjára, élére. Húzással is működik; a Tab az átfedéseket váltja. A pozitív távolság kifelé tol, a negatív befelé húz. A beírt milliméter-értéket Enterrel erősítsd meg; az Esc megszakítja.
 hint-move = Húzz egy objektumot, vagy kattints rá, majd a célhelyére; egy nyílás belső falát húzva annak profilja mozog a befogadó doboz mozgatása nélkül. A Ctrl bármikor vált a Mozgatás/Másolás között. Másolás után írd be: ×5, hogy ötször megismételje ugyanazon vektor mentén, vagy /5, hogy a távolságot öt egyenlő szakaszra ossza. A nyílbillentyűk X, Y vagy Z irányhoz rögzítik a mozgást; a Le feloldja. A Shift lenyomva tartásával a mozgás egy tengelyen marad, akkor is, ha ponthoz illeszkedik. Írj be egy távolságot a tengely vagy a mutatott irány mentén, vagy x;y;z formában pontos vektort; a Ctrl+C és Ctrl+V is másolja és beilleszti a kijelölést.
-hint-rotate = Jelölj ki egy objektumot, majd kattints a forgatás középpontjára, a kezdő irányra és a végső szögre. A középpont geometriához illeszkedik, és az objektumon kívül is lehet. A nyílbillentyűk rögzítik a tengelyt: → X, ← Y, ↑ Z, ↓ feloldja. A szögek 15°-hoz illeszkednek, a megjelölt pont a pontos szöget adja; a Shift szabad; a Ctrl bármikor vált a Forgatás/Másolás között. Írj be egy szöget és nyomj Entert, vagy Esc a megszakításhoz.
+hint-rotate = Jelölj ki egy objektumot, majd kattints a forgatás középpontjára, a kezdő irányra és a végső szögre. A középpont geometriához illeszkedik, és az objektumon kívül is lehet. A nyílbillentyűk rögzítik a tengelyt: → X, ← Y, ↑ Z, ↓ feloldja. A szögek 15°-hoz illeszkednek, a megjelölt pont a pontos szöget adja; a Shift szabad; a Ctrl bármikor vált a Forgatás/Másolás között. Írj be egy szöget és nyomj Entert; másolás után a ×5 ötször ismétli meg, a /5 öt részre osztja a szöget. Az Esc megszakít.
 hint-scale = Húzz egy fogantyút a kijelölésen: a sarok egyenletesen, az él két tengely mentén, a lap egy tengely mentén méretez, mindig a szemközti fogantyú körül; a Ctrl lenyomva tartva a középpont körül méretez. Kattints egy fogantyúra, mozgasd, majd kattints újra, vagy húzz máshol, a középponttól távol. Írj be egy tényezőt, tengelyenként egyet x;y;z formában, vagy egy hosszt mértékegységgel egy tengelyhez, és nyomj Entert. A nyílbillentyűk korlátozzák a méretezést: → X, ← Y, ↑ Z, ↓ egyenletes. A rögzítés egy Visszavonás lépés; az Esc a dokumentum módosítása nélkül megszakítja.
 hint-measure = Kattints az első pontra, majd a másodikra. A nyílbillentyűk rögzítik a mért irányt: → piros X, ← zöld Y, ↑ kék Z, ↓ feloldja. A távolság csak leolvasás — sosem módosítja a modellt. Az Esc törli.
 hint-fit-underlay = Kattints két pontra egy alátétrajz vonalain, majd arra a két modellpontra, ahová kerülniük kell. Az alátétrajz elfordul és elmozdul, és csak akkor méreteződik, ha ez a beállítás be van kapcsolva az Eszközök menüben. Egy Visszavonás lépés; az Esc megszakítja.
@@ -1908,8 +1908,8 @@ digest-ungrouped = Szétbontottál { $count ->
        *[other] { $count } elemet
     } mozgatás nélkül · 1 visszavonási lépés
 digest-made-component = A(z) „{ $name }” komponens kész · { $count ->
-        [one] { $count } megosztott előfordulás
-       *[other] { $count } megosztott előfordulás
+        [one] { $count } alkatrész
+       *[other] { $count } alkatrész
     }
 digest-exploded-component = A(z) „{ $name }” komponens mostantól csoport, az alkatrészei a helyükön maradtak · alkatrészek: { $count } · 1 visszavonási lépés
 digest-exploded-objects = Szétbontva: { $groups } csoport, { $components } komponens · minden a helyén maradt · 1 visszavonási lépés
@@ -2046,7 +2046,7 @@ digest-push-pull-not-possible = A(z) { $distance } tolás/húzás nem lehetsége
 digest-move-live = Mozgatás: { $distance } mm · { $vector }
 digest-copy-live = Másolás: { $distance } mm · { $vector } · megosztott definíció
 digest-move-committed = Elmozgatva { $distance } mm-rel · csak az előfordulás transzformációja · 1 visszavonási lépés
-digest-copy-committed = Másolva { $distance } mm-rel · ugyanaz a definíció, új előfordulás · 1 visszavonási lépés
+digest-copy-committed = Másolva { $distance } mm-rel · a másolat alakja közös az eredetiével · 1 visszavonási lépés
 digest-copy-array-multiplied = Másolatsor — { $count ->
         [one] { $count } másolat
        *[other] { $count } másolat
@@ -2055,6 +2055,19 @@ digest-copy-array-divided = Másolatsor — a távolság { $count ->
         [one] { $count } egyenlő közre
        *[other] { $count } egyenlő közre
     } osztva · 1 visszavonási lépés
+digest-turn-array-multiplied = Elforgatott másolatok — { $count ->
+        [one] { $count } másolat
+       *[other] { $count } másolat
+    }, mindegyik { $angle }°-kal tovább · 1 visszavonási lépés
+digest-turn-array-divided = Elforgatott másolatok — { $angle }° { $count ->
+        [one] { $count } egyenlő szögre
+       *[other] { $count } egyenlő szögre
+    } osztva · 1 visszavonási lépés
+digest-turn-array-left-out = { $count ->
+        [one] { $count } másolat kimaradt: az eredetiben vagy egy másik másolatban lenne
+       *[other] { $count } másolat kimaradt: az eredetiben vagy egy másik másolatban lennének
+    }
+digest-turn-array-in-original = Minden másolat az eredetiben lenne. Írj be más szöget vagy kevesebb másolatot
 digest-copy-array-invalid = A másolatsor darabszáma 1 és { $limit } közötti egész szám legyen
 digest-copy-array-limit-exceeded = { $copies } új alkatrész több, mint az egyszerre megengedett { $limit }. Készíts kevesebb másolatot, vagy másolj kevesebb alkatrészt
 copy-refused-hidden = Nincs másolva: „{ $name }” rejtett. Előbb jelenítsd meg, aztán másold újra
@@ -2066,7 +2079,7 @@ copy-refused-placement = „{ $name }” másolata a modell által kezelhető t�
 copy-refused-no-number = A dokumentumban nincs több szabad szám új alkatrésznek. Másold az alkatrészeket új dokumentumba
 copy-refused-too-many-objects = { $count } objektum van kijelölve, egy szerkesztés legfeljebb { $limit } objektumot kezel. Jelölj ki kevesebbet, vagy előbb foglald őket csoportba
 copy-joints-left = a másolatok nem kapták meg a másolt alkatrészek közötti kapcsolatokat ({ $count }); állítsd be őket újra
-digest-copy-array-unavailable = Előbb másolj egy objektumot a Mozgatással, majd a modell vagy a kijelölés megváltoztatása előtt add meg a ×N vagy /N értéket
+digest-copy-array-unavailable = Előbb másolj egy objektumot a Mozgatással vagy a Forgatással (Ctrl), majd a modell vagy a kijelölés megváltoztatása előtt írd be: ×N vagy /N
 digest-align-live = Igazítás előnézete — { $axis } { $mode }
 digest-align-committed = Igazítva · 1 visszavonási lépés
 digest-arrange-nothing-to-move = Nincs mit mozgatni: az objektumok már így állnak
@@ -2116,6 +2129,7 @@ digest-scale-length-needs-one-axis = A megadott hossz egy méretet állít be: e
 digest-scale-invalid-factor = Adj meg 0-nál nagyobb és 1-től eltérő méretezési tényezőt
 digest-scale-refused-placement = Ennek az alkatrésznek a mentett elhelyezése már méretezi azt; a Méretezés csak olyan alkatrészeken működik, amelyek elhelyezése csak mozgatja és forgatja őket
 digest-scale-refused-shared = Az alkatrész megosztja a definícióját más másolatokkal; előbb tedd egyedivé, majd méretezd
+digest-scale-refused-shared-twice = A kiválasztott alkatrészek közül kettő ugyanannak az alaknak a másolata, és a méretezés az alakot változtatja meg. Csak az egyiket válaszd ki; a többi vele együtt változik
 digest-scale-refused-component = Egy komponenst nem lehet egészben méretezni; bontsd fel a Ctrl+Shift+G billentyűkkel, és az alkatrészeit méretezd
 digest-scale-refused-no-solid = Csak pontos testtel rendelkező alkatrészek méretezhetők
 digest-scale-refused-thread = Az alkatrészen menetes furat vagy modellezett menet van, és a méretezett menet már nem szabványos méretű (az M6 nem lenne M6); előbb távolítsd el a menetet, vagy tedd jelképessé
@@ -2124,31 +2138,43 @@ digest-scale-refused-shear = Ezen tengely mentén az elforgatott alkatrész nyí
 digest-drawing-copy = Rajzelemek másolva. Beillesztés: Ctrl+V.
 digest-drawing-copy-failed = A rajzelemek másolása sikertelen.
 digest-drawing-paste-place = Kattintással helyezd el a másolatot. Megszakítás: Esc.
+digest-drawing-pasted = { $count ->
+        [one] { $count } objektumot
+       *[other] { $count } objektumot
+    } illesztettél be a rajzba · 1 visszavonási lépés
 digest-clipboard-unsupported = A kijelölés nem vihető át. Ellenőrizd az elemek típusát, méretét és a célrajzot.
 digest-clipboard-linetype = A rajz nem változott. A(z) { $name } vonaltípus hiányzik, vagy a definíciója nem kompatibilis.
 digest-clipboard-linetype-otherwise = A rajz nem változott. A(z) { $name } vonaltípus mintája most eltér a másolt vonalakétól. Adjon más vonaltípust az ezt használó vonalaknak, majd illessze be újra.
 digest-copied-to-clipboard = { $count ->
-        [one] { $count } előfordulást
-       *[other] { $count } előfordulást
+        [one] { $count } alkatrészt
+       *[other] { $count } alkatrészt
     } másoltál a vágólapra
 digest-cut-to-clipboard = { $count ->
-        [one] { $count } előfordulást
-       *[other] { $count } előfordulást
+        [one] { $count } alkatrészt
+       *[other] { $count } alkatrészt
     } vágtál ki a vágólapra · 1 visszavonási lépés
 cut-lost = A beillesztés nem hozza vissza: { $what }
 cut-lost-joints = kapcsolatok ({ $count })
 cut-lost-grounding = rögzítések ({ $count })
 cut-lost-categories = kategóriák ({ $count })
-digest-pasted-from-clipboard = { $count ->
-        [one] { $count } megosztott előfordulást
-       *[other] { $count } megosztott előfordulást
+digest-pasted-parts = { $count ->
+        [one] { $count } alkatrészt
+       *[other] { $count } alkatrészt
     } illesztettél be · 1 visszavonási lépés
+digest-pasted-copies = Ugyanannak az alaknak { $count ->
+        [one] { $count } másolatát
+       *[other] { $count } másolatát
+    } illesztetted be · 1 visszavonási lépés
 digest-clipboard-holds-other-content = A vágólapon máshol másolt tartalom van; semmi nem lett beillesztve. Másold újra az alkatrészeket a beillesztéshez.
 digest-clipboard-other-document = Ezek az alkatrészek csak abba a dokumentumba illeszthetők be, amelyből másolták őket; semmi nem lett beillesztve. Ha itt van rájuk szükség, exportáld azt a modellt STEP-be, és importáld a fájlt.
-digest-duplicated-selection = { $count ->
-        [one] { $count } megosztott előfordulást
-       *[other] { $count } megosztott előfordulást
+digest-duplicated-parts = { $count ->
+        [one] { $count } alkatrészt
+       *[other] { $count } alkatrészt
     } duplikáltál · 1 visszavonási lépés
+digest-duplicated-copies = Ugyanannak az alaknak { $count ->
+        [one] { $count } másolatát
+       *[other] { $count } másolatát
+    } duplikáltad · 1 visszavonási lépés
 digest-exact-move-applied = Pontos mozgatás alkalmazva — { $value }
 digest-nothing-to-apply = Nincs mire alkalmazni az értéket
 digest-measure-live = Mérés: { $distance } mm · { $vector }
@@ -2313,6 +2339,7 @@ program-detached-reason-other = olyasmit változtatott meg, amelyet a program ne
 program-detached-reason-emptied = törölte az összes alkatrészt, amelyet a program készít, és egy program nem lehet üres
 program-detached-undo = Vond vissza a szerkesztést, és tartsd meg a programot
 program-detached-keep = Tartsd meg a szerkesztést
+program-edit-refused = Semmi sem változott, mert a modell programja ezt a módosítást nem tudja átvenni. Módosítsd magát a programot kézzel vagy a csatlakoztatott AI-val. A program üzenete: { $cause }
 digest-language-changed = A felület most magyarul van
 digest-language-not-remembered = A felület most magyarul van, de a választást nem tudtuk menteni a következő indításhoz: { $error }
 digest-btlx-options-not-remembered = A BTLx-beállítások érvényesek ebben az ablakban, de nem tudtuk menteni őket a következő indításhoz: { $error }

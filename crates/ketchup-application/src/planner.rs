@@ -59,6 +59,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod assembly_relations;
 mod cam_kinds;
 mod copies;
+mod deletion;
 mod program_rejections;
 mod surface_body_references;
 use program_rejections::{
@@ -1336,129 +1337,6 @@ fn delete_owned_physical_pin_joint(
     staged.refresh(operation, document_target)
 }
 
-/// Deletes the `targets`; `policy` says whether what refers to them goes too or refuses it.
-fn plan_delete_occurrences(
-    targets: Vec<OccurrenceId>,
-    policy: AssistantCadDeletePolicy,
-    staged: &mut StagedPlanningContext,
-    operation: &str,
-    document_target: &str,
-) -> AssistantPlanningResult<()> {
-    let target_set = targets.iter().copied().collect::<BTreeSet<_>>();
-    let referenced_collections = staged
-        .staged_snapshot()
-        .collections()
-        .filter(|collection| {
-            collection
-                .occurrence_ids()
-                .any(|id| target_set.contains(&id))
-        })
-        .map(|collection| {
-            (
-                collection.id(),
-                collection
-                    .occurrence_ids()
-                    .filter(|id| !target_set.contains(id))
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect::<Vec<_>>();
-    let incident_mates = staged
-        .staged_snapshot()
-        .assembly_mates()
-        .filter(|mate| {
-            target_set.contains(&mate.endpoint_a().occurrence_id())
-                || target_set.contains(&mate.endpoint_b().occurrence_id())
-        })
-        .map(|mate| mate.id())
-        .collect::<Vec<_>>();
-    // A part drilled for a pin joint takes the joint along, and with
-    // it the holes in the part it was joined to; a logical pin joint (pin
-    // positions only) and an assembly joint just go (review 2026-10-29 MD-62).
-    let (incident_pin_joints, incident_logical_pin_joints): (Vec<_>, Vec<_>) = staged
-        .staged_snapshot()
-        .pin_joints()
-        .filter(|joint| {
-            [&joint.first, &joint.second]
-                .into_iter()
-                .any(|face| target_set.contains(&face.instance_path.root_occurrence()))
-        })
-        .map(|joint| (joint.id, joint.physical_hole_pairs.is_some()))
-        .partition(|(_, physical)| *physical);
-    let incident_assembly_joints = staged
-        .staged_snapshot()
-        .assembly_joints()
-        .filter(|joint| {
-            target_set.contains(&joint.parent_occurrence_id())
-                || target_set.contains(&joint.child_occurrence_id())
-        })
-        .map(|joint| joint.id())
-        .collect::<Vec<_>>();
-    let incident_springs = assembly_relations::incident_springs(staged, &target_set);
-    if policy == AssistantCadDeletePolicy::RejectIfReferenced {
-        let holder = referenced_collections
-            .first()
-            .map(|(id, _)| format!("collection:{}", id.0))
-            .or_else(|| {
-                incident_mates
-                    .first()
-                    .map(|id| format!("assembly_mate:{}", id.0))
-            })
-            .or_else(|| {
-                incident_pin_joints
-                    .iter()
-                    .chain(&incident_logical_pin_joints)
-                    .map(|(id, _)| *id)
-                    .min()
-                    .map(|id| format!("pin_joint:{}", id.0))
-            })
-            .or_else(|| {
-                incident_assembly_joints
-                    .first()
-                    .map(|id| format!("assembly_joint:{}", id.0))
-            })
-            .or_else(|| {
-                incident_springs
-                    .first()
-                    .map(|id| format!("assembly_spring:{}", id.0))
-            });
-        if let Some(holder) = holder {
-            return Err(assistant_planning_rejection(
-                "planning.cad_delete_referenced",
-                operation,
-                &holder,
-                "The occurrence is held by this collection, assembly mate, pin joint, assembly joint or spring.",
-                "Use remove_references to delete the part with what holds it, in one undo step.",
-            ));
-        }
-    }
-    if policy == AssistantCadDeletePolicy::RemoveReferences {
-        for (joint_id, _) in incident_pin_joints {
-            delete_owned_physical_pin_joint(joint_id, staged, operation, document_target)?;
-        }
-        for (id, _) in incident_logical_pin_joints {
-            staged.push(CanonicalCommand::DeletePinJoint { id });
-        }
-        assembly_relations::delete_assembly_joints(&incident_assembly_joints, staged, operation)?;
-        for id in incident_springs {
-            staged.push(CanonicalCommand::DeleteAssemblySpring { id });
-        }
-        for (collection_id, members) in referenced_collections {
-            staged.push(CanonicalCommand::SetCollectionOccurrences {
-                id: collection_id,
-                occurrence_ids: members,
-            });
-        }
-        for mate_id in incident_mates {
-            staged.push(CanonicalCommand::DeleteAssemblyMate { id: mate_id });
-        }
-    }
-    for id in targets {
-        staged.push(CanonicalCommand::DeleteOccurrence { id });
-    }
-    Ok(())
-}
-
 /// The cuts made after the `owned` hole chain that cut into one of its pockets
 /// (the holes of joints made later on the same part), each with what it cuts
 /// into once the chain goes: what that pocket cut into. So joints come off in
@@ -2215,6 +2093,10 @@ pub fn plan_assistant_cad_edit_program_with_outputs(
                 operation_name,
             )?;
             next_occurrence = last.map_or(next_occurrence, |id| id.0.checked_add(1));
+            continue;
+        }
+        let staged = &mut staged_planning;
+        if deletion::plan_delete(operation, current_selection, staged, &document_target)? {
             continue;
         }
         let targets = operation_selector(operation).map_or_else(
@@ -3469,15 +3351,6 @@ pub fn plan_assistant_cad_edit_program_with_outputs(
                 })?;
                 staged_planning.push(CanonicalCommand::UpsertCamPlan(plan));
             }
-            AssistantCadEditOperation::Delete {
-                dependency_policy, ..
-            } => plan_delete_occurrences(
-                targets,
-                *dependency_policy,
-                &mut staged_planning,
-                operation_name,
-                &document_target,
-            )?,
             AssistantCadEditOperation::Transform {
                 translation_mm,
                 rotation,
@@ -3634,8 +3507,9 @@ pub fn plan_assistant_cad_edit_program_with_outputs(
             | AssistantCadEditOperation::Copy { .. }
             | AssistantCadEditOperation::LinearPattern { .. }
             | AssistantCadEditOperation::CircularPattern { .. }
-            | AssistantCadEditOperation::Mirror { .. } => {
-                unreachable!("edge finishes are normalized, copies and spaces planned before this")
+            | AssistantCadEditOperation::Mirror { .. }
+            | AssistantCadEditOperation::Delete { .. } => {
+                unreachable!("edge finishes are normalized, the others planned before this")
             }
         }
     }

@@ -157,15 +157,20 @@ impl KetchupApp {
         if let Some(EditContext::Definition { definition_id, .. }) =
             self.selection.edit_context.last()
         {
-            self.note_changed_copies_of(*definition_id);
+            self.note_changed_copies_of(&[*definition_id]);
         }
     }
 
-    /// Adds to the digest of an edit of the shape `definition_id` how many copies changed
-    /// with it, when there are more than one.
-    pub(crate) fn note_changed_copies_of(&mut self, definition_id: DefinitionId) {
-        let copies = copies_of(&self.document.current(), definition_id);
-        if copies > 1 {
+    /// Adds to the digest of an edit of `shapes` how many copies changed with them, when one
+    /// has more than one.
+    pub(crate) fn note_changed_copies_of<'a>(
+        &mut self,
+        shapes: impl IntoIterator<Item = &'a DefinitionId>,
+    ) {
+        let snapshot = self.document.current();
+        let copies = shapes.into_iter().map(|id| copies_of(&snapshot, *id));
+        let copies: usize = copies.filter(|count| *count > 1).sum();
+        if copies > 0 {
             let note = self.catalog.format(
                 "digest-local-copies-follow",
                 &BTreeMap::from([("copies", copies.to_string())]),

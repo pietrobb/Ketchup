@@ -266,13 +266,13 @@ impl Before {
     }
 }
 
-fn enter(shell: &mut Shell, value: &str) {
+pub(crate) fn enter(shell: &mut Shell, value: &str) {
     shell.type_text(value);
     shell.press_key(Key::Enter);
 }
 
 /// Ctrl pressed and let go while a gesture runs turns copying on.
-fn tap_ctrl(shell: &mut Shell) {
+pub(crate) fn tap_ctrl(shell: &mut Shell) {
     shell.set_modifiers(ctrl());
     shell.set_modifiers(Modifiers::NONE);
 }

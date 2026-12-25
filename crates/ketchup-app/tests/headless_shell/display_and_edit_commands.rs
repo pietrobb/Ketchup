@@ -2797,7 +2797,7 @@ fn cut_is_localized_atomic_pasteable_and_context_bound() {
         assert_eq!(
             shell.app().action_digest(),
             shell.catalog().format(
-                "digest-pasted-from-clipboard",
+                "digest-pasted-parts",
                 &BTreeMap::from([("count", "2".to_owned())])
             )
         );
@@ -2875,7 +2875,7 @@ fn duplicate_is_localized_atomic_clipboard_preserving_and_context_bound() {
         assert_eq!(
             shell.app().action_digest(),
             shell.catalog().format(
-                "digest-duplicated-selection",
+                "digest-duplicated-parts",
                 &BTreeMap::from([("count", "2".to_owned())])
             )
         );
@@ -2902,7 +2902,7 @@ fn duplicate_is_localized_atomic_clipboard_preserving_and_context_bound() {
         assert_eq!(
             shell.app().action_digest(),
             shell.catalog().format(
-                "digest-pasted-from-clipboard",
+                "digest-pasted-parts",
                 &BTreeMap::from([("count", "1".to_owned())])
             )
         );
@@ -3010,7 +3010,7 @@ fn copy_paste_is_localized_atomic_stale_safe_and_context_bound() {
         assert_eq!(
             shell.app().action_digest(),
             shell.catalog().format(
-                "digest-pasted-from-clipboard",
+                "digest-pasted-parts",
                 &BTreeMap::from([("count", "3".to_owned())])
             )
         );

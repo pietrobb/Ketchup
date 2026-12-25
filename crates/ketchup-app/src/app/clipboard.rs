@@ -1,5 +1,4 @@
 //! Platform clipboard: only selected geometry, no document, source paths or commands.
-use super::copy_selection::beside;
 use super::selection::delete_commands;
 use super::underlay_draw::UnderlayDrawTarget;
 use super::underlay_edit::{FindRegions, FollowedChange, UnderlayEditError};
@@ -332,19 +331,7 @@ impl KetchupApp {
             .cut_source()
             .and_then(|source| Ok((self.parts_transfer(&source)?, source)))
             .and_then(|(text, source)| {
-                let commands =
-                    delete_commands(source.snapshot(), source.members(), source.groups());
-                self.apply_batch_with_work_recovery(&CommandBatch::new(commands))
-                    .map_err(|error| {
-                        // What the document drops with a part was not in the way.
-                        let keeps = |holder: &PartHolder| {
-                            !matches!(holder, PartHolder::Grounding | PartHolder::ContactJoint(_))
-                        };
-                        match self.cut_held_by(&source, keeps) {
-                            Some(refusal) => refusal.caused_by(error),
-                            None => failed("cut.commit", error),
-                        }
-                    })?;
+                self.delete_cut(&source)?;
                 Ok((text, source))
             });
         let Some((text, source)) = self.refused(cut) else {
@@ -361,6 +348,29 @@ impl KetchupApp {
         self.clipboard.drawing = None;
         self.clipboard.local = Some(source);
         true
+    }
+
+    /// Deletes the parts and groups of `source` as Delete does: from the program that makes
+    /// them, else from the document.
+    fn delete_cut(&mut self, source: &CopySource) -> Result<(), Rejection> {
+        let commands = delete_commands(source.snapshot(), source.members(), source.groups());
+        let in_program = self
+            .delete_groups_in_program(source.roots().clone())
+            .or_else(|| self.publish_commands(&commands));
+        if let Some(deleted) = in_program {
+            return deleted;
+        }
+        let deleted = self.apply_batch_with_work_recovery(&CommandBatch::new(commands));
+        deleted.map(|_| ()).map_err(|error| {
+            // What the document drops with a part was not in the way.
+            let keeps = |holder: &PartHolder| {
+                !matches!(holder, PartHolder::Grounding | PartHolder::ContactJoint(_))
+            };
+            match self.cut_held_by(source, keeps) {
+                Some(refusal) => refusal.caused_by(error),
+                None => failed("cut.commit", error),
+            }
+        })
     }
 
     /// What was said about the cut parts and no paste brings back, or nothing.
@@ -396,7 +406,8 @@ impl KetchupApp {
         let Some(source) = self.clipboard.local.clone() else {
             return false;
         };
-        let pasted = beside().and_then(|map| self.paste_copied(&source, map));
+        let place = self.free_place_beside(&source);
+        let pasted = place.and_then(|map| self.paste_copied(&source, map));
         self.refused(pasted).is_some()
     }
 
@@ -407,7 +418,7 @@ impl KetchupApp {
         }
         let copy = self.commit_copy(source, map)?;
         self.select_copy(source, &copy, None);
-        self.say_copied("digest-pasted-from-clipboard", source);
+        self.say_copied("digest-pasted-parts", "digest-pasted-copies", source);
         Ok(())
     }
 
@@ -950,7 +961,7 @@ impl KetchupApp {
             }
             Ok(changes) => {
                 self.digest = self.catalog.format(
-                    "digest-pasted-from-clipboard",
+                    "digest-drawing-pasted",
                     &BTreeMap::from([("count", items.len().to_string())]),
                 ) + &self.followed_note(&changes)
             }
@@ -1051,10 +1062,9 @@ impl KetchupApp {
         let loose = made.parts.into_iter().map(InstancePath::root);
         let made = new_groups.chain(loose.map(PickedObject::Occurrence));
         self.select_objects(made, false);
-        self.digest = self.catalog.format(
-            "digest-pasted-from-clipboard",
-            &BTreeMap::from([("count", count)]),
-        );
+        self.digest = self
+            .catalog
+            .format("digest-pasted-parts", &BTreeMap::from([("count", count)]));
         Ok(())
     }
 }

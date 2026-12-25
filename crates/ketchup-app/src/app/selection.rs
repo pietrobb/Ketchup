@@ -1,6 +1,7 @@
 //! Selecting, deselecting and inverting, selection windows, topological selection and deleting the selection.
 
 use crate::*;
+use ketchup_application::copies::CopyRoots;
 use ketchup_model::document::{HeldPart, PartHolder};
 
 impl KetchupApp {
@@ -901,11 +902,18 @@ impl KetchupApp {
     /// them, as one undo step; a refusal is in the status line.
     fn delete_parts(&mut self, parts: &BTreeSet<OccurrenceId>) -> bool {
         let snapshot = self.document.current();
-        let selected = &self.selection.groups;
+        let roots = CopyRoots {
+            parts: parts.clone(),
+            groups: self.selection.groups.clone(),
+        };
+        let selected = roots.groups.clone();
         let groups = snapshot
             .groups()
             .map(Group::id)
-            .filter(|id| object_pick::lies_in(&snapshot, selected, Some(*id)));
+            .filter(|id| object_pick::lies_in(&snapshot, &selected, Some(*id)));
+        if let Some(deleted) = self.delete_groups_in_program(roots) {
+            return self.refused(deleted).is_some();
+        }
         if !self.held_by_joints(parts) {
             let commands = delete_commands(&snapshot, parts.iter().copied(), groups);
             return self.commit_part_batch(CommandBatch::new(commands));

@@ -7,13 +7,13 @@
 //! case of their own, and a part moved within a component stands so in its copies.
 //! Joints, mates, grounding, classification, production codes and drawings stay
 //! with the original.
+use crate::copied_shapes::CopiedShapes;
 use ketchup_model::document::{
-    CanonicalCommand, DefinitionId, FeatureId, Group, GroupId, InstancePath, LocalGroupKey,
-    LocalOccurrenceKey, Occurrence, OccurrenceId, Snapshot, TagId, Transform,
+    CanonicalCommand, DefinitionId, Group, GroupId, InstancePath, Occurrence, OccurrenceId,
+    Snapshot, TagId, Transform,
 };
 use ketchup_rejection::{Rejection, RejectionPhase};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 /// The objects a copy is made of, or made: whole groups and single parts.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -53,11 +53,11 @@ pub struct CopiesPlan {
     pub copies: Vec<CopyRoots>,
 }
 
-fn refused(code: &'static str, target: String) -> Rejection {
+pub(crate) fn refused(code: &'static str, target: String) -> Rejection {
     Rejection::new(code, RejectionPhase::Planning).target(target)
 }
 
-fn part_gone(id: OccurrenceId) -> Rejection {
+pub(crate) fn part_gone(id: OccurrenceId) -> Rejection {
     refused("copy.source_missing", format!("occurrence:{}", id.0))
         .reason(format!("Part {} is not in the model.", id.0))
         .fix_hint("Select parts that are in the model, then copy again.")
@@ -245,12 +245,12 @@ impl CopySource {
 
 /// Plans one copy of `source` in `into` for each of `maps`, a motion of the
 /// world. The two are the same model but for a paste, where `into` moved on
-/// since the source was copied. A copy joins the group its original lies in
+/// since the source was copied; a shape it lost since is made again. A copy joins the group its original lies in
 /// when that is `open_group` or lies in it (any group when none is open), else
 /// `open_group`.
 ///
 /// # Errors
-/// A copied shape that is gone from `into` or changed there, a placement that
+/// A copied shape that changed in `into` or cannot be made there again, a placement that
 /// cannot be represented, or no ID left.
 pub fn plan_copies(
     into: &Snapshot,
@@ -273,15 +273,16 @@ pub(crate) fn plan_copies_keeping_ids(
     if let Some(id) = open_group.filter(|id| into.group(*id).is_none()) {
         return Err(group_gone(id));
     }
-    check_shapes(into, source)?;
+    let shapes = CopiedShapes::of(kept, into, source)?;
     let mut copier = Copier {
         into,
         source,
+        shapes: shapes.definitions,
         open_group,
         part_names: FreeNames::beside(into.occurrences().map(Occurrence::name)),
         group_names: FreeNames::beside(into.groups().map(Group::name)),
         ids: NewIds::new(&[kept, into], source.parts.len() * maps.len())?,
-        commands: Vec::new(),
+        commands: shapes.commands,
     };
     let copies = maps
         .iter()
@@ -293,102 +294,6 @@ pub(crate) fn plan_copies_keeping_ids(
     })
 }
 
-/// Refuses a source whose shapes `into` no longer has as they were copied.
-fn check_shapes(into: &Snapshot, source: &CopySource) -> Result<(), Rejection> {
-    let mut checked = BTreeSet::new();
-    for id in &source.parts {
-        let part = source
-            .snapshot
-            .occurrence(*id)
-            .ok_or_else(|| part_gone(*id))?;
-        let target = format!("occurrence:{}", id.0);
-        if into.definition(part.definition_id()).is_none() {
-            return Err(refused("copy.shape_gone", target)
-                .reason(format!(
-                    "The copied shape of \"{}\" is no longer in the model.",
-                    part.name()
-                ))
-                .fix_hint("Copy the part again."));
-        }
-        if !same_shape(into, &source.snapshot, part.definition_id(), &mut checked) {
-            return Err(refused("copy.shape_changed", target)
-                .reason(format!(
-                    "The shape of \"{}\" changed since it was copied.",
-                    part.name()
-                ))
-                .fix_hint("Copy the part again to paste it as it is now."));
-        }
-    }
-    Ok(())
-}
-
-/// Whether definition `id` makes the same shape in both models: its features,
-/// bodies and threads, and those of every definition placed in it. Its name may
-/// differ.
-fn same_shape(
-    left: &Snapshot,
-    right: &Snapshot,
-    id: DefinitionId,
-    checked: &mut BTreeSet<DefinitionId>,
-) -> bool {
-    if !checked.insert(id) {
-        return true;
-    }
-    let (Some(a), Some(b)) = (left.definition(id), right.definition(id)) else {
-        return false;
-    };
-    let same_feature = |feature: &FeatureId| {
-        let same = match (
-            left.shared_feature(*feature),
-            right.shared_feature(*feature),
-        ) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
-            _ => false,
-        };
-        let hole = |snapshot: &Snapshot| {
-            let made = snapshot.hole_threads().find(|(id, _)| id == feature);
-            made.map(|(_, thread)| thread.clone())
-        };
-        same && a.feature_body_ownership(*feature) == b.feature_body_ownership(*feature)
-            && left.shaft_thread(*feature) == right.shaft_thread(*feature)
-            && hole(left) == hole(right)
-    };
-    let same_local = |local_id| {
-        let key = LocalOccurrenceKey {
-            definition_id: id,
-            local_id,
-        };
-        left.local_occurrence(key) == right.local_occurrence(key)
-    };
-    let same_group = |local_id| {
-        let key = LocalGroupKey {
-            definition_id: id,
-            local_id,
-        };
-        left.local_group(key) == right.local_group(key)
-    };
-    a.feature_ids() == b.feature_ids()
-        && a.active_body_id() == b.active_body_id()
-        && a.bodies().eq(b.bodies())
-        && a.bodies().all(|body| {
-            left.suppressed_feature_ids(id, body.id())
-                == right.suppressed_feature_ids(id, body.id())
-        })
-        && a.local_occurrence_ids() == b.local_occurrence_ids()
-        && a.local_group_ids() == b.local_group_ids()
-        && a.feature_ids().iter().all(same_feature)
-        && a.local_occurrence_ids().iter().copied().all(same_local)
-        && a.local_group_ids().iter().copied().all(same_group)
-        && a.local_occurrence_ids().iter().all(|local_id| {
-            let key = LocalOccurrenceKey {
-                definition_id: id,
-                local_id: *local_id,
-            };
-            left.local_occurrence(key)
-                .is_some_and(|part| same_shape(left, right, part.definition_id(), checked))
-        })
-}
-
 /// IDs of new parts and groups. Parts go on from the last part and step over the
 /// groups, groups go on above both: a group with the ID of its member cannot
 /// become a component.
@@ -398,7 +303,7 @@ pub struct NewIds {
     next_group: u64,
 }
 
-fn ids_exhausted() -> Rejection {
+pub(crate) fn ids_exhausted() -> Rejection {
     refused("copy.ids_exhausted", "document".to_owned())
         .reason("The model has no ID left for another part or group.")
         .fix_hint("Copy the parts into a new document.")
@@ -513,9 +418,18 @@ fn is_shape_with_number(name: &str, shape: &str) -> bool {
     })
 }
 
+/// Whether tag `id` of `source` is in `into`: a tag deleted since the copy is left off, for
+/// its ID may be another tag's by now.
+pub(crate) fn still_has_tag(into: &Snapshot, source: &Snapshot, id: TagId) -> bool {
+    let was = source.tag(id).map(|tag| tag.name());
+    was.is_some() && into.tag(id).map(|tag| tag.name()) == was
+}
+
 struct Copier<'a> {
     into: &'a Snapshot,
     source: &'a CopySource,
+    /// The definition that takes the place of each copied one that is made again.
+    shapes: BTreeMap<DefinitionId, DefinitionId>,
     open_group: Option<GroupId>,
     part_names: FreeNames,
     group_names: FreeNames,
@@ -606,14 +520,19 @@ impl Copier<'_> {
         parent: Option<GroupId>,
         transform: Transform,
     ) {
-        let shape = self.into.definition(part.definition_id());
-        let shape = shape.map(|definition| definition.name());
+        let again = self.shapes.get(&part.definition_id()).copied();
+        let of = if again.is_some() {
+            &self.source.snapshot
+        } else {
+            self.into
+        };
+        let shape = (of.definition(part.definition_id())).map(|definition| definition.name());
         let tags = (part.tags().iter().copied())
-            .filter(|tag| self.still_has_tag(*tag))
+            .filter(|tag| still_has_tag(self.into, &self.source.snapshot, *tag))
             .collect();
         self.commands.push(CanonicalCommand::CreateOccurrence {
             id,
-            definition_id: part.definition_id(),
+            definition_id: again.unwrap_or_else(|| part.definition_id()),
             name: self.part_names.take(part.name(), shape),
             transform,
             parent,
@@ -635,13 +554,6 @@ impl Copier<'_> {
                 transform,
             }
         }));
-    }
-
-    /// A tag deleted since the source was copied is left off; its ID may be
-    /// another tag's by now.
-    fn still_has_tag(&self, id: TagId) -> bool {
-        let was = self.source.snapshot.tag(id).map(|tag| tag.name());
-        was.is_some() && self.into.tag(id).map(|tag| tag.name()) == was
     }
 
     /// The group of `into` that takes the copy of a root lying in `parent`.

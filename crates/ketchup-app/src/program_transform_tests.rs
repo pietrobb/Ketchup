@@ -531,3 +531,45 @@ fn mirroring_a_group_the_program_cannot_copy_detaches_with_the_whole_copy() {
     assert!(app.document.current_rule_program().is_some());
     assert!(group_named(&app, "both 2").is_none());
 }
+
+fn delete_group(app: &KetchupApp, name: &str, more: &[&str]) -> AssistantCadEditProgram {
+    let parts = more.iter().map(|name| occurrence(app, name).unwrap().0);
+    AssistantCadEditProgram {
+        operations: vec![AssistantCadEditOperation::Delete {
+            selector: AssistantCadEntitySelector::Roots {
+                occurrence_ids: parts.collect(),
+                group_ids: vec![group_named(app, name).unwrap().id().0],
+            },
+            dependency_policy:
+                ketchup_assistant::sidecar::AssistantCadDeletePolicy::RemoveReferences,
+        }],
+    }
+}
+
+/// A client that names a group deletes it as Delete of the window does.
+#[test]
+fn a_typed_delete_of_a_group_is_written_into_the_program() {
+    let mut app = program_app(&format!("{GROUPED}box(\"f\", (10, 10, 10))\n"));
+    let program = delete_group(&app, "g", &[]);
+    let written = app.program_edit_source(&program).unwrap().unwrap();
+    assert_eq!(
+        written.source.source,
+        "e = box(\"e\", (10, 10, 10), at = (120, 0, 0))\n\
+         group(\"outer\", [e])\n\
+         box(\"f\", (10, 10, 10))\n"
+    );
+    let proposal = app.program_source_proposal(&written).unwrap();
+    let left = app.document.preview_verified_proposal(&proposal).unwrap();
+    assert_eq!(left.occurrences().count(), 2);
+    assert_eq!(left.groups().count(), 1);
+
+    let program = delete_group(&app, "outer", &["f"]);
+    assert!(
+        app.program_edit_source(&program).is_none(),
+        "nothing would be left of the program, so the document lets it go"
+    );
+    let batch = app.plan_assistant_cad_edit_program(&program).unwrap();
+    assert!(app.commit_batch(&batch));
+    assert!(app.document.current_rule_program().is_none());
+    assert_eq!(app.document.current().occurrences().count(), 0);
+}

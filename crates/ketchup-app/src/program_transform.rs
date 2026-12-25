@@ -3,8 +3,10 @@
 //! edit, so the program keeps owning the document and Undo takes the edit
 //! back in one step.
 use super::*;
+use crate::refusal::Refuse;
 use crate::transform_operation::TransformTarget;
 use ketchup_application::copies::CopyRoots;
+use ketchup_application::program_delete::delete_in_program;
 use ketchup_application::program_group_copy::{MirrorPlane, mirror_in_program};
 use ketchup_application::{PartChange, RewrittenProgram};
 use ketchup_assistant::sidecar::AssistantCadRotation;
@@ -21,6 +23,29 @@ pub(crate) struct WrittenProgram {
 }
 
 impl KetchupApp {
+    /// A refusal of the program, whose words are English and of its own lines, as the window
+    /// says it: what to do instead, and those words as the cause.
+    pub(crate) fn program_refusal(&self, cause: Rejection) -> Rejection {
+        let words = BTreeMap::from([("cause", cause.reason_text().to_owned())]);
+        self.catalog
+            .refusal_with("program-edit-refused", &words)
+            .caused_by(cause)
+    }
+
+    /// Deletes `roots` with everything in them in the program that makes them. `None` when no
+    /// whole group is among them, for the parts then go one by one, or the program cannot
+    /// lose them alone: the document lets the program go.
+    pub(crate) fn delete_groups_in_program(
+        &mut self,
+        roots: CopyRoots,
+    ) -> Option<Result<(), Rejection>> {
+        let program = self.document.current_rule_program()?.clone();
+        let current = self.program_evaluations.kept(&program);
+        let snapshot = self.document.current();
+        let rewritten = without_groups(&program, current.as_deref(), &snapshot, roots)?;
+        Some(self.publish_rewritten(rewritten, current, None))
+    }
+
     /// Commits a batch of the editor that deletes, recolours or renames
     /// parts: into the program when the parts are a program's, else as it
     /// is. A refusal is shown in the digest.
@@ -37,10 +62,18 @@ impl KetchupApp {
         &mut self,
         commands: &[CanonicalCommand],
     ) -> Option<bool> {
+        let result = self.publish_commands(commands)?;
+        Some(self.refused(result).is_some())
+    }
+
+    /// As [`Self::commit_program_part_batch`], with the refusal for the caller to show.
+    pub(crate) fn publish_commands(
+        &mut self,
+        commands: &[CanonicalCommand],
+    ) -> Option<Result<(), Rejection>> {
         let program = self.document.current_rule_program()?.clone();
         let changes = part_changes(&self.document.current(), commands)?;
-        let result = self.publish_part_changes(&program, &changes)?;
-        Some(self.refused(result).is_some())
+        self.publish_part_changes(&program, &changes)
     }
 
     /// Writes `changes` into `program` and publishes it. `None` when a change
@@ -51,7 +84,9 @@ impl KetchupApp {
         changes: &[(String, PartChange)],
     ) -> Option<Result<(), Rejection>> {
         let current = self.program_evaluations.kept(program);
-        let rewritten = rewrite_parts(program, current.as_deref(), changes).transpose()?;
+        let rewritten = rewrite_parts(program, current.as_deref(), changes)
+            .map_err(|refusal| self.program_refusal(refusal))
+            .transpose()?;
         let finished = changes
             .iter()
             .find(|(_, change)| matches!(change, PartChange::Finish { .. }))
@@ -76,13 +111,13 @@ impl KetchupApp {
             evaluated,
             current.as_deref(),
         )
-        .map_err(|error| error.rejection())?;
+        .map_err(|error| self.program_refusal(error.rejection()))?;
         if let Some(part) = finished {
             self.check_program_part(&plan, part)?;
         }
         self.publish_program_plan(source, false, Vec::new(), plan)
             .map(|_| ())
-            .map_err(|error| error.rejection())
+            .map_err(|error| self.program_refusal(error.rejection()))
     }
 
     /// `None` when no program owns the document or the edit moves something
@@ -130,7 +165,7 @@ impl KetchupApp {
                 RejectionPhase::Planning,
             )
             .reason("the edit to correct was not written into the program")),
-            Err(rejection) => Err(rejection),
+            Err(rejection) => Err(self.program_refusal(rejection)),
         };
         if result.is_err() && replace_last {
             self.mutate_history_with_work_recovery(DocumentStore::redo);
@@ -205,6 +240,21 @@ impl KetchupApp {
                                 &transformed(&parts, world_edit),
                             )
                         })
+                }
+                AssistantCadEditOperation::Delete {
+                    selector: selector @ AssistantCadEntitySelector::Roots { group_ids, .. },
+                    ..
+                } if !group_ids.is_empty() => {
+                    if let Err(rejection) = self.plan_one(operation) {
+                        return Some(Err(rejection));
+                    }
+                    let roots = named_roots(selector)?;
+                    Ok(without_groups(
+                        &source,
+                        current.as_deref(),
+                        &snapshot,
+                        roots,
+                    ))
                 }
                 AssistantCadEditOperation::Delete { .. }
                 | AssistantCadEditOperation::SetColor { .. }
@@ -302,6 +352,24 @@ fn named_roots(selector: &AssistantCadEntitySelector) -> Option<CopyRoots> {
         parts: parts.iter().copied().map(OccurrenceId).collect(),
         groups: groups.iter().copied().map(GroupId).collect(),
     })
+}
+
+/// `source` without `roots` and everything in them. `None` when no whole group is among them
+/// or the program cannot lose them alone, which the log explains.
+fn without_groups(
+    source: &RuleProgramSource,
+    current: Option<&Evaluated>,
+    snapshot: &Snapshot,
+    roots: CopyRoots,
+) -> Option<RewrittenProgram> {
+    if roots.groups.is_empty() {
+        return None;
+    }
+    delete_in_program(source, current, snapshot, roots)
+        .inspect_err(|refusal| {
+            ketchup_rejection::log!("The program does not lose the deleted groups: {refusal}");
+        })
+        .ok()
 }
 
 /// The part changes `commands` make, when each deletes, recolours or renames

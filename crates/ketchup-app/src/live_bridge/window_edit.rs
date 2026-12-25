@@ -219,7 +219,7 @@ impl KetchupApp {
                 });
                 self.digest = self.catalog.text(committed.digest_key) + &note;
                 if let Some(definition_id) = committed.definition_id {
-                    self.note_changed_copies_of(definition_id);
+                    self.note_changed_copies_of([&definition_id]);
                 }
                 std::mem::take(&mut self.digest)
             }

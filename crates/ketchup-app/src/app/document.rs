@@ -1477,6 +1477,7 @@ impl KetchupApp {
         let mut publication_error = None;
         let mut on_thread = false;
         let whole = self.selected_whole();
+        let left = self.document_revision();
         let result = self.document.try_canonical_transaction(
             |document| mutate(document).map_err(WorkRecoveryMutationError::Mutation),
             |document| {
@@ -1544,7 +1545,8 @@ impl KetchupApp {
             self.file.work_recovery_lock = None;
         }
         if result.is_ok() {
-            self.selection.whole = Some((self.document.current().revision_id(), whole));
+            self.selection.history.leave(left, whole.clone());
+            self.selection.whole = Some((self.document_revision(), whole));
         }
         match result {
             Ok(value) if checkpoint_pending => Ok((value, None)),
@@ -1745,6 +1747,7 @@ impl KetchupApp {
         if self.cancel_ephemeral_edit_for_history() {
             return false;
         }
+        let before = self.document.current();
         if !self.mutate_history_with_work_recovery(DocumentStore::undo) {
             return false;
         }
@@ -1756,6 +1759,7 @@ impl KetchupApp {
         self.parameter.provenance = None;
         self.parameter.last_recomputed_nodes.clear();
         self.reconcile_selection();
+        self.select_as_before(&before);
         self.status_key = "status-undo";
         // An Undo that gives the program back (the notice's "Undo the edit"
         // among them) warns again when an edit detaches it next.
@@ -1769,6 +1773,7 @@ impl KetchupApp {
         if self.cancel_ephemeral_edit_for_history() {
             return false;
         }
+        let before = self.document.current();
         if !self.mutate_history_with_work_recovery(DocumentStore::redo) {
             return false;
         }
@@ -1780,6 +1785,7 @@ impl KetchupApp {
         self.parameter.provenance = None;
         self.parameter.last_recomputed_nodes.clear();
         self.reconcile_selection();
+        self.select_as_before(&before);
         self.status_key = "status-redo";
         true
     }

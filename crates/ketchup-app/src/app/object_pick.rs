@@ -108,7 +108,7 @@ fn outermost_closed(
 
 /// The object of the innermost of `contexts` that holds the group `id`, which is itself
 /// when nothing closed lies around it.
-fn object_of_group(
+pub(crate) fn object_of_group(
     snapshot: &Snapshot,
     contexts: &[EditContext],
     id: GroupId,

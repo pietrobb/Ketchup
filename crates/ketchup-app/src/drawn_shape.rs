@@ -1092,13 +1092,13 @@ impl KetchupApp {
             DrawnShapeChange::Program { source, consumed } => {
                 let plan = match ketchup_application::plan_rule_program(&self.document, source) {
                     Ok(plan) => plan,
-                    Err(error) => return Ok(Err(error.rejection())),
+                    Err(error) => return Ok(Err(self.program_refusal(error.rejection()))),
                 };
                 self.check_program_part(&plan, &edit.part)?;
                 Ok(self
                     .publish_program_plan(source.clone(), false, consumed.clone(), plan)
                     .map(|_| ())
-                    .map_err(|error| error.rejection()))
+                    .map_err(|error| self.program_refusal(error.rejection())))
             }
             DrawnShapeChange::Definition {
                 definition_id,
@@ -1242,7 +1242,7 @@ impl KetchupApp {
             ]),
         );
         if let DrawnShapeChange::Definition { definition_id, .. } = edit.change {
-            self.note_changed_copies_of(definition_id);
+            self.note_changed_copies_of([&definition_id]);
         }
         Some(true)
     }

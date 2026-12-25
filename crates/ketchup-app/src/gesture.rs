@@ -397,8 +397,6 @@ pub(crate) struct MoveCorrection {
 pub(crate) struct MoveCopyCorrection {
     pub(crate) copied: Copied,
     pub(crate) delta_mm: Vec3,
-    pub(crate) array_mode: MoveCopyArrayMode,
-    pub(crate) array_count: usize,
 }
 
 #[derive(Clone)]
@@ -415,12 +413,6 @@ pub(crate) struct CorrectionSession {
     pub(crate) canonical_digest: String,
     pub(crate) selection: CorrectionSelection,
     pub(crate) operation: CorrectionOperation,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum MoveCopyArrayMode {
-    Multiply,
-    Divide,
 }
 
 #[derive(Clone)]

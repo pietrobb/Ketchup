@@ -635,6 +635,7 @@ impl KetchupApp {
         self.exact.mutation_readiness = MutationReadiness::Pending;
         let owned_before =
             (self.document.current_rule_program().is_some()).then(|| self.document.current());
+        let noticed = self.revision_before_noticed_edit();
         let result = self.mutate_document_with_work_recovery(checkpoint, mutate);
         match result {
             Ok(((value, publication), publication_error)) => {
@@ -644,6 +645,9 @@ impl KetchupApp {
                 {
                     self.program_detach_notice = Some(self.program_detach_notice(&before, program));
                     self.program_detach_warned = true;
+                }
+                if noticed.is_some() {
+                    self.keep_notice_of_corrected_edit(noticed);
                 }
                 // A program applied again owns the document again: the edit that detaches
                 // it next warns again (review 2026-10-31 P3).

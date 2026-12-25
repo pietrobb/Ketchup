@@ -130,17 +130,17 @@ impl MirrorPlane {
 }
 
 /// What is copied, by its names in the program.
-struct ProgramRoots {
+pub(crate) struct ProgramRoots {
     /// Single parts and whole groups, each with the group it lies in.
     roots: Vec<(String, Option<String>)>,
     /// The parts and groups copied, those inside the groups too.
-    members: BTreeSet<String>,
+    pub(crate) members: BTreeSet<String>,
 }
 
 impl ProgramRoots {
     /// `None` when the document has a part or group in `copied` that the
     /// program does not make, or not in that group.
-    fn of(model: &ProgramModel, copied: &CopySource) -> Option<Self> {
+    pub(crate) fn of(model: &ProgramModel, copied: &CopySource) -> Option<Self> {
         let snapshot = copied.snapshot();
         let mut parents = BTreeMap::new();
         for group in &model.groups {

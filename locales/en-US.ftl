@@ -1805,7 +1805,7 @@ hint-solid-intersect = Click the target solid, then the overlapping solid. Hold 
 hint-solid-split = Click the target solid, then a boundary-crossing splitter. The splitter is always preserved; Enter commits the exact partition in one undo step.
 hint-push-pull = To make a through hole, draw a closed profile on the box, activate Push/Pull, click inside the profile, then click the opposite face or one of its points or edges. Dragging also works; Tab cycles overlaps. Positive distance pushes outward and negative pulls inward. Confirm a typed millimetre value with Enter; Esc cancels.
 hint-move = Drag an object, or click it and then click its destination; dragging an opening's inner wall moves its profile without moving the host box. Ctrl toggles Move/Copy at any time. After a copy, type ×5 to repeat it five times along the same vector, or /5 to divide the span into five equal intervals. Arrow keys pin travel to X, Y or Z; Down releases; hold Shift to keep the move on one axis, also when it snaps to a point. Type a distance along the axis or the shown way, or x;y;z for an exact vector; Ctrl+C and Ctrl+V also copy and paste the selection.
-hint-rotate = Select an object, then click the rotation centre, starting direction and final angle. The centre snaps to geometry and may lie outside the object. Arrow keys lock the axis: → X, ← Y, ↑ Z, ↓ releases. Angles snap to 15°, a marked point gives its exact angle; Shift is free; Ctrl toggles Rotate/Copy at any time. Type an angle and press Enter, or Esc to cancel.
+hint-rotate = Select an object, then click the rotation centre, starting direction and final angle. The centre snaps to geometry and may lie outside the object. Arrow keys lock the axis: → X, ← Y, ↑ Z, ↓ releases. Angles snap to 15°, a marked point gives its exact angle; Shift is free; Ctrl toggles Rotate/Copy at any time. Type an angle and press Enter; after a copy, ×5 repeats it five times and /5 divides the angle into five. Esc cancels.
 hint-scale = Drag a grip on the selection: a corner scales evenly, an edge along two axes, a face along one, each about the opposite grip; hold Ctrl to scale about the centre. Click a grip, move and click again, or drag elsewhere away from the centre. Type a factor, one per axis as x;y;z, or a length with a unit for one axis, and press Enter. Arrow keys constrain scaling: → X, ← Y, ↑ Z, ↓ uniform. A commit is one Undo step; Esc cancels without changing the document.
 hint-measure = Click the first point, then the second one. Arrow keys lock the measured direction: → red X, ← green Y, ↑ blue Z, ↓ releases it. The distance is a reading only — it never changes the model. Esc clears it.
 hint-fit-underlay = Click two points on the lines of an underlay, then the two model points they should land on. The underlay turns and moves, and scales only when that option is on in the Tools menu. One Undo step; Esc cancels.
@@ -1908,8 +1908,8 @@ digest-ungrouped = Exploded { $count ->
        *[other] { $count } items
     } without moving them · 1 undo step
 digest-made-component = Component “{ $name }” ready · { $count ->
-        [one] { $count } shared occurrence
-       *[other] { $count } shared occurrences
+        [one] { $count } part
+       *[other] { $count } parts
     }
 digest-exploded-component = Component “{ $name }” is a group now, its parts stand where they stood · parts: { $count } · 1 undo step
 digest-exploded-objects = Exploded: groups { $groups }, components { $components } · everything stands where it stood · 1 undo step
@@ -2046,7 +2046,7 @@ digest-push-pull-not-possible = Push/Pull { $distance } is not possible: the fac
 digest-move-live = Move { $distance } mm · { $vector }
 digest-copy-live = Copy { $distance } mm · { $vector } · shared definition
 digest-move-committed = Moved { $distance } mm · occurrence transform only · 1 undo step
-digest-copy-committed = Copied { $distance } mm · same definition, new occurrence · 1 undo step
+digest-copy-committed = Copied { $distance } mm · the copy shares its shape with the original · 1 undo step
 digest-copy-array-multiplied = Copy array — { $count ->
         [one] { $count } copy
        *[other] { $count } copies
@@ -2055,6 +2055,19 @@ digest-copy-array-divided = Copy array — span divided into { $count ->
         [one] { $count } equal interval
        *[other] { $count } equal intervals
     } · 1 undo step
+digest-turn-array-multiplied = Turned copies — { $count ->
+        [one] { $count } copy
+       *[other] { $count } copies
+    }, each { $angle }° on from the last · 1 undo step
+digest-turn-array-divided = Turned copies — { $angle }° divided into { $count ->
+        [one] { $count } equal angle
+       *[other] { $count } equal angles
+    } · 1 undo step
+digest-turn-array-left-out = { $count ->
+        [one] { $count } copy left out: it would lie in the original or in another copy
+       *[other] { $count } copies left out: they would lie in the original or in another copy
+    }
+digest-turn-array-in-original = Every copy would lie in the original. Type another angle or fewer copies
 digest-copy-array-invalid = Copy array count must be a whole number from 1 to { $limit }
 digest-copy-array-limit-exceeded = { $copies } new parts are more than the limit of { $limit } at once. Make fewer copies, or copy fewer parts
 copy-refused-hidden = Not copied: “{ $name }” is hidden. Show it first, then copy again
@@ -2066,7 +2079,7 @@ copy-refused-placement = A copy of “{ $name }” would lie outside the space t
 copy-refused-no-number = The document has no number left for another part. Copy the parts into a new document
 copy-refused-too-many-objects = { $count } objects are selected and one edit takes at most { $limit }. Select fewer, or group them first
 copy-joints-left = the copies have none of the joints between the copied parts ({ $count }); set them again
-digest-copy-array-unavailable = Copy an object with Move first, then enter ×N or /N before changing the model or selection
+digest-copy-array-unavailable = Copy an object with Move or Rotate first (Ctrl), then type ×N or /N before changing the model or selection
 digest-align-live = Align preview — { $axis } { $mode }
 digest-align-committed = Aligned · 1 undo step
 digest-arrange-nothing-to-move = Nothing to move: the objects already stand so
@@ -2116,6 +2129,7 @@ digest-scale-length-needs-one-axis = A typed length sets one size: drag a face g
 digest-scale-invalid-factor = Type a scale factor greater than 0 and different from 1
 digest-scale-refused-placement = This part's saved placement already scales it; Scale works only on parts whose placement just moves and turns them
 digest-scale-refused-shared = The part shares its definition with other copies; Make Unique first, then scale it
+digest-scale-refused-shared-twice = Two of the chosen parts are copies of one shape, and scaling changes the shape. Choose only one of them; the others change with it
 digest-scale-refused-component = A component cannot be scaled as a whole; ungroup it with Ctrl+Shift+G and scale its parts
 digest-scale-refused-no-solid = Only parts with an exact solid can be scaled
 digest-scale-refused-thread = The part has a tapped hole or a modelled thread, and a scaled thread is no longer its standard size (M6 would not be M6); remove the thread or make it cosmetic first
@@ -2124,30 +2138,42 @@ digest-scale-refused-shear = Along this axis the turned part would be sheared; s
 digest-drawing-copy = Drawing objects copied. Press Ctrl+V to paste.
 digest-drawing-copy-failed = These drawing objects could not be copied.
 digest-drawing-paste-place = Click to place the copy. Press Esc to cancel.
+digest-drawing-pasted = Pasted { $count ->
+        [one] { $count } object into the drawing
+       *[other] { $count } objects into the drawing
+    } · 1 undo step
 digest-clipboard-unsupported = Cannot transfer this selection. Check the object types, size and destination drawing.
 digest-clipboard-linetype = The drawing was not changed. Linetype { $name } is missing or has an incompatible definition.
 digest-clipboard-linetype-otherwise = The drawing was not changed. It now draws linetype { $name } in another pattern than the copied lines. Give the lines drawn in it another linetype, then paste again.
 digest-copied-to-clipboard = Copied { $count ->
-        [one] { $count } occurrence
-       *[other] { $count } occurrences
+        [one] { $count } part
+       *[other] { $count } parts
     } to the clipboard
 digest-cut-to-clipboard = Cut { $count ->
-        [one] { $count } occurrence
-       *[other] { $count } occurrences
+        [one] { $count } part
+       *[other] { $count } parts
     } to the clipboard · 1 undo step
 cut-lost = Paste will not bring back: { $what }
 cut-lost-joints = joints ({ $count })
 cut-lost-grounding = grounding ({ $count })
 cut-lost-categories = categories ({ $count })
-digest-pasted-from-clipboard = Pasted { $count ->
-        [one] { $count } shared occurrence
-       *[other] { $count } shared occurrences
+digest-pasted-parts = Pasted { $count ->
+        [one] { $count } part
+       *[other] { $count } parts
+    } · 1 undo step
+digest-pasted-copies = Pasted { $count ->
+        [one] { $count } copy of one shape
+       *[other] { $count } copies of one shape
     } · 1 undo step
 digest-clipboard-holds-other-content = The clipboard holds something copied elsewhere; nothing was pasted. Copy the parts again to paste them.
 digest-clipboard-other-document = These parts can be pasted only into the document they were copied from; nothing was pasted. To use them here, export that model to STEP and import the file.
-digest-duplicated-selection = Duplicated { $count ->
-        [one] { $count } shared occurrence
-       *[other] { $count } shared occurrences
+digest-duplicated-parts = Duplicated { $count ->
+        [one] { $count } part
+       *[other] { $count } parts
+    } · 1 undo step
+digest-duplicated-copies = Duplicated { $count ->
+        [one] { $count } copy of one shape
+       *[other] { $count } copies of one shape
     } · 1 undo step
 digest-exact-move-applied = Exact move applied — { $value }
 digest-nothing-to-apply = Nothing to apply the value to
@@ -2313,6 +2339,7 @@ program-detached-reason-other = it changed something the program does not descri
 program-detached-reason-emptied = it deleted every part the program makes, and a program cannot be empty
 program-detached-undo = Undo the edit and keep the program
 program-detached-keep = Keep the edit
+program-edit-refused = Nothing changed, because the program that makes this model cannot take this edit. Change the program itself, by hand or through the connected AI. The program says: { $cause }
 digest-language-changed = The interface is now in English
 digest-language-not-remembered = The interface is now in English, but the choice could not be saved for the next start: { $error }
 digest-btlx-options-not-remembered = The BTLx options are set for this window, but could not be saved for the next start: { $error }

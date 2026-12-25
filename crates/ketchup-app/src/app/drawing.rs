@@ -1988,7 +1988,7 @@ impl KetchupApp {
                     ("height", format_height(committed_extent)),
                 ]),
             );
-            self.note_changed_copies_of(preview.plan.source.target.definition_id);
+            self.note_changed_copies_of([&preview.plan.source.target.definition_id]);
         }
         true
     }

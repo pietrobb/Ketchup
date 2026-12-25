@@ -271,7 +271,7 @@ impl KetchupApp {
         self.render.plan = None;
         self.status_key = "status-ready";
         self.digest = self.exact_value_digest(distance_mm);
-        self.note_changed_copies_of(definition_id);
+        self.note_changed_copies_of([&definition_id]);
         true
     }
 

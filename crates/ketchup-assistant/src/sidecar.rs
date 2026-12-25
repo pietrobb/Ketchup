@@ -2664,8 +2664,7 @@ impl AssistantCadEditProgram {
             | AssistantCadEditOperation::CreateConstructionAxis { .. }
             | AssistantCadEditOperation::CreateConstructionPlane { .. }
             | AssistantCadEditOperation::CreateHelix { .. } => 1,
-            AssistantCadEditOperation::Delete { selector, .. }
-            | AssistantCadEditOperation::SetColor { selector, .. }
+            AssistantCadEditOperation::SetColor { selector, .. }
             | AssistantCadEditOperation::SetGrounded { selector, .. }
             | AssistantCadEditOperation::SetProductionCode { selector, .. }
             | AssistantCadEditOperation::SetOccurrenceTag { selector, .. }
@@ -2674,7 +2673,8 @@ impl AssistantCadEditProgram {
                 selector.validate_single_parts()?;
                 selector.bounded_target_count()?
             }
-            AssistantCadEditOperation::Copy { selector, .. }
+            AssistantCadEditOperation::Delete { selector, .. }
+            | AssistantCadEditOperation::Copy { selector, .. }
             | AssistantCadEditOperation::LinearPattern { selector, .. }
             | AssistantCadEditOperation::CircularPattern { selector, .. }
             | AssistantCadEditOperation::Mirror { selector, .. } => {

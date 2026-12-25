@@ -245,7 +245,7 @@ impl KetchupApp {
             program,
             &[(occurrence.name().to_owned(), change)],
         )
-        .map_err(|error| failed("push_pull.program_rewrite", error))
+        .map_err(|error| self.program_refusal(failed("push_pull.program_rewrite", error)))
     }
 
     pub(super) fn derive_planar_preview(

@@ -847,7 +847,7 @@ impl KetchupApp {
     /// conversion, a copy array count never.
     fn move_preview(&self) -> Option<String> {
         let input = self.value_box.input.trim();
-        if super::tool_gesture::is_move_copy_array(input) {
+        if super::tool_gesture::is_copy_array(input) {
             return None;
         }
         let value = match self.typed_move()? {

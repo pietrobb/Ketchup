@@ -111,6 +111,7 @@ impl KetchupApp {
             let snapshot = self.document.current();
             let rewritten =
                 rename_group_in_program(program, current.as_deref(), &snapshot, id, name)
+                    .map_err(|refusal| self.program_refusal(refusal))
                     .transpose();
             if let Some(rewritten) = rewritten {
                 let result =

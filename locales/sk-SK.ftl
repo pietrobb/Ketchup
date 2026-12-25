@@ -1807,7 +1807,7 @@ hint-solid-intersect = Kliknite na cieľové a potom na prekrývajúce sa teleso
 hint-solid-split = Kliknite na cieľové teleso a potom na deliace teleso prechádzajúce jeho hranicou. Deliace teleso vždy zostane zachované; Enter potvrdí presné rozdelenie v jednom kroku späť.
 hint-push-pull = Pre priechodný otvor nakreslite uzavretý profil na ploche kvádra, zapnite Tlačiť/ťahať, kliknite do profilu a potom na protiľahlú plochu alebo jej bod/hranu. Môžete aj ťahať; Tab prepína prekryté plochy. Kladná vzdialenosť tlačí von, záporná dnu. Hodnotu v milimetroch potvrďte Enterom; Esc zruší operáciu.
 hint-move = Potiahnite objekt alebo naň kliknite a potom kliknite na cieľ; vnútornou stenou otvoru presuniete jeho profil bez pohybu kvádra. Ctrl kedykoľvek prepína Move/Copy. Po skopírovaní napíšte ×5 pre päť kópií v rovnakom vektore alebo /5 pre rozdelenie úseku na päť rovnakých intervalov. Šípky pripnú posun k osi — vpravo X, vľavo Y, hore Z, dole zámok zruší. So stlačeným Shiftom ide posun len po jednej osi, aj keď sa prichytí na bod. Napíšte vzdialenosť po osi alebo v ukázanom smere, alebo x;y;z pre presný vektor; Ctrl+C a Ctrl+V tiež kopírujú a prilepujú výber.
-hint-rotate = Vyberte objekt, potom kliknite na stred otáčania, východiskový smer a výsledný uhol. Stred sa prichytáva ku geometrii a môže byť mimo objektu. Šípky zamykajú os: → X, ← Y, ↑ Z, ↓ uvoľní. Uhol po 15°, označený bod dá presný uhol, Shift voľne; Ctrl kedykoľvek prepína Rotate/Copy. Uhol môžete napísať a potvrdiť Enterom; Esc zruší otáčanie.
+hint-rotate = Vyberte objekt, potom kliknite na stred otáčania, východiskový smer a výsledný uhol. Stred sa prichytáva ku geometrii a môže byť mimo objektu. Šípky zamykajú os: → X, ← Y, ↑ Z, ↓ uvoľní. Uhol po 15°, označený bod dá presný uhol, Shift voľne; Ctrl kedykoľvek prepína Rotate/Copy. Uhol môžete napísať a potvrdiť Enterom; po skopírovaní ×5 spraví päť kópií a /5 rozdelí uhol na päť. Esc zruší otáčanie.
 hint-scale = Ťahajte úchyt výberu: roh mení mierku rovnomerne, hrana v dvoch osiach, stena v jednej, vždy okolo protiľahlého úchytu; s Ctrl okolo stredu. Kliknite na úchyt, posuňte a kliknite znova, alebo ťahajte inde od stredu. Napíšte faktor, faktor pre každú os ako x;y;z alebo dĺžku s jednotkou pre jednu os a potvrďte Enterom. Šípky obmedzia mierku: → X, ← Y, ↑ Z, ↓ rovnomerne. Potvrdenie je jeden krok Späť; Esc zruší náhľad bez zmeny dokumentu.
 hint-measure = Kliknite na prvý a potom druhý bod. Šípky zamknú smer merania: → červená X, ← zelená Y, ↑ modrá Z, ↓ ho uvoľní. Vzdialenosť je iba údaj — model nikdy nemení. Esc ju vymaže.
 hint-fit-underlay = Kliknite na dva body na čiarach podkladu, potom na dva body modelu, na ktoré majú dosadnúť. Podklad sa otočí a posunie, mierku mení len so zapnutou voľbou v menu Nástroje. Jeden krok späť; Esc ruší.
@@ -1900,7 +1900,11 @@ digest-ungrouped = Skupina rozložená na { $count ->
         [few] { $count } položky
        *[other] { $count } položiek
     } bez posunu · 1 krok späť
-digest-made-component = Komponent „{ $name }“ je pripravený · zdieľaných výskytov: { $count }
+digest-made-component = Komponent „{ $name }“ je pripravený · { $count ->
+        [one] { $count } diel
+        [few] { $count } diely
+       *[other] { $count } dielov
+    }
 digest-exploded-component = Z komponentu „{ $name }“ je skupina, diely stoja tam, kde stáli · dielov: { $count } · 1 krok späť
 digest-exploded-objects = Rozložené skupiny: { $groups }, komponenty: { $components } · všetko stojí tam, kde stálo · 1 krok späť
 component-refused-open-component = V otvorenom komponente sa to nedá. Najprv ho opustite klávesom Esc
@@ -2029,7 +2033,7 @@ digest-push-pull-not-possible = Tlačiť/ťahať { $distance } nie je možné: p
 digest-move-live = Posun { $distance } mm · { $vector }
 digest-copy-live = Kópia { $distance } mm · { $vector } · zdieľaná definícia
 digest-move-committed = Posunuté o { $distance } mm · iba transformácia výskytu · 1 krok späť
-digest-copy-committed = Skopírované o { $distance } mm · rovnaká definícia, nový výskyt · 1 krok späť
+digest-copy-committed = Skopírované o { $distance } mm · kópia má spoločný tvar s originálom · 1 krok späť
 digest-copy-array-multiplied = Pole kópií — { $count ->
         [one] { $count } kópia
         [few] { $count } kópie
@@ -2040,6 +2044,18 @@ digest-copy-array-divided = Pole kópií — úsek rozdelený na { $count ->
         [few] { $count } rovnaké intervaly
        *[other] { $count } rovnakých intervalov
     } · 1 krok späť
+digest-turn-array-multiplied = Otočené kópie — { $count ->
+        [one] { $count } kópia
+        [few] { $count } kópie
+       *[other] { $count } kópií
+    }, každá o { $angle }° ďalej · 1 krok späť
+digest-turn-array-divided = Otočené kópie — { $angle }° rozdelených na { $count ->
+        [one] { $count } rovnaký uhol
+        [few] { $count } rovnaké uhly
+       *[other] { $count } rovnakých uhlov
+    } · 1 krok späť
+digest-turn-array-left-out = vynechané kópie: { $count }, ležali by v origináli alebo v inej kópii
+digest-turn-array-in-original = Každá kópia by ležala v origináli. Napíš iný uhol alebo menej kópií
 digest-copy-array-invalid = Počet kópií musí byť celé číslo od 1 do { $limit }
 digest-copy-array-limit-exceeded = Nových dielov by bolo { $copies }, naraz ich môže pribudnúť najviac { $limit }. Urob menej kópií alebo kopíruj menej dielov
 copy-refused-hidden = Neskopírované: „{ $name }“ je skrytý. Najprv ho zobraz a potom kopíruj znova
@@ -2051,7 +2067,7 @@ copy-refused-placement = Kópia dielu „{ $name }“ by ležala mimo priestoru,
 copy-refused-no-number = Dokument už nemá voľné číslo pre ďalší diel. Skopíruj diely do nového dokumentu
 copy-refused-too-many-objects = Vybraných objektov je { $count }, jedna úprava ich zvládne najviac { $limit }. Vyber ich menej alebo ich najprv spoj do skupiny
 copy-joints-left = kópie nemajú spoje, ktoré boli medzi kopírovanými dielmi (počet: { $count }); nastav ich znova
-digest-copy-array-unavailable = Najprv skopírujte objekt cez Move a potom zadajte ×N alebo /N bez zmeny modelu či výberu
+digest-copy-array-unavailable = Najprv skopíruj objekt cez Move alebo Rotate (Ctrl) a potom napíš ×N alebo /N skôr, než zmeníš model či výber
 digest-align-live = Náhľad zarovnania — { $axis } { $mode }
 digest-align-committed = Zarovnané · 1 krok späť
 digest-arrange-nothing-to-move = Nie je čo presunúť: objekty už takto stoja
@@ -2103,6 +2119,7 @@ digest-scale-length-needs-one-axis = Napísaná dĺžka určuje jeden rozmer: na
 digest-scale-invalid-factor = Napíšte faktor mierky väčší než 0 a odlišný od 1
 digest-scale-refused-placement = Uložené umiestnenie dielu už mení jeho mierku; mierku možno meniť len dielom, ktoré umiestnenie iba posúva a otáča
 digest-scale-refused-shared = Diel zdieľa definíciu s ďalšími kópiami; najprv ho osamostatnite (Make Unique), potom zmeňte mierku
+digest-scale-refused-shared-twice = Dva z vybraných dielov sú kópie jedného tvaru a zmena mierky mení tvar. Vyber len jeden z nich; ostatné sa zmenia s ním
 digest-scale-refused-component = Mierku komponentu ako celku nemožno meniť; rozložte ho cez Ctrl+Shift+G a zmeňte mierku jeho dielov
 digest-scale-refused-no-solid = Mierku možno meniť len dielom s presným telesom
 digest-scale-refused-thread = Diel má dieru so závitom alebo modelovaný závit a závit po zmene mierky už nemá svoj normovaný rozmer (M6 nie je M6); najprv závit odstráňte alebo ho prepnite na kozmetický
@@ -2111,19 +2128,22 @@ digest-scale-refused-shear = Pozdĺž tejto osi by sa otočený diel skosil; zme
 digest-drawing-copy = Objekty výkresu sú skopírované. Vložte ich pomocou Ctrl+V.
 digest-drawing-copy-failed = Tieto objekty výkresu sa nepodarilo skopírovať.
 digest-drawing-paste-place = Kliknutím umiestnite kópiu. Esc zruší vkladanie.
+digest-drawing-pasted = Objekty prilepené do výkresu: { $count } · 1 krok späť
 digest-clipboard-unsupported = Výber sa nedá preniesť. Skontrolujte typ a veľkosť objektov a cieľový výkres.
 digest-clipboard-linetype = Výkres sa nezmenil. Typ čiary { $name } chýba alebo má nekompatibilnú definíciu.
 digest-clipboard-linetype-otherwise = Výkres sa nezmenil. Typ čiary { $name } má teraz vo výkrese inú vzorku než skopírované čiary. Daj čiaram, ktoré ho používajú, iný typ čiary a prilep znova.
-digest-copied-to-clipboard = Do schránky skopírovaných výskytov: { $count }
-digest-cut-to-clipboard = Do schránky vystrihnutých výskytov: { $count } · 1 krok späť
+digest-copied-to-clipboard = Diely skopírované do schránky: { $count }
+digest-cut-to-clipboard = Diely vystrihnuté do schránky: { $count } · 1 krok späť
 cut-lost = Prilepenie nevráti: { $what }
 cut-lost-joints = spoje ({ $count })
 cut-lost-grounding = ukotvenie ({ $count })
 cut-lost-categories = kategórie ({ $count })
-digest-pasted-from-clipboard = Prilepených zdieľaných výskytov: { $count } · 1 krok späť
+digest-pasted-parts = Prilepené diely: { $count } · 1 krok späť
+digest-pasted-copies = Prilepené kópie jedného tvaru: { $count } · 1 krok späť
 digest-clipboard-holds-other-content = Schránka obsahuje niečo skopírované inde; nič sa neprilepilo. Na prilepenie dielov ich skopíruj znova.
 digest-clipboard-other-document = Tieto diely sa dajú prilepiť len do dokumentu, z ktorého boli skopírované; nič sa neprilepilo. Ak ich potrebujete tu, exportujte ten model do STEP a súbor importujte.
-digest-duplicated-selection = Duplikovaných zdieľaných výskytov: { $count } · 1 krok späť
+digest-duplicated-parts = Duplikované diely: { $count } · 1 krok späť
+digest-duplicated-copies = Duplikované kópie jedného tvaru: { $count } · 1 krok späť
 digest-exact-move-applied = Použitý presný posun — { $value }
 digest-nothing-to-apply = Hodnotu nie je na čo použiť
 digest-measure-live = Meranie { $distance } mm · { $vector }
@@ -2261,6 +2281,7 @@ program-detached-reason-other = zmenila niečo, čo program neopisuje (skupiny, 
 program-detached-reason-emptied = zmazala všetky diely, ktoré program vytvára, a program nemôže byť prázdny
 program-detached-undo = Vrátiť úpravu a nechať program
 program-detached-keep = Ponechať úpravu
+program-edit-refused = Nič sa nezmenilo, lebo program tohto modelu túto úpravu nezvládne. Zmeň priamo program, ručne alebo cez pripojené AI. Program hlási: { $cause }
 digest-language-changed = Rozhranie je teraz po slovensky
 digest-language-not-remembered = Rozhranie je teraz po slovensky, ale voľbu sa nepodarilo uložiť pre ďalšie spustenie: { $error }
 digest-btlx-options-not-remembered = Voľby BTLx platia pre toto okno, ale nepodarilo sa ich uložiť pre ďalšie spustenie: { $error }

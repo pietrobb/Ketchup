@@ -748,12 +748,14 @@ again or repair a separated joint; contact validation still reports that separat
 - Program apply/patch retains the parametrically owned source and reconciles surviving
   parts. Editing a part the program makes, in the window or by a typed edit, is written
   into the source: a move edits a literal `at=` or adds `move()`, a turn adds `rotate()`,
-  delete removes the creating call, a colour sets `color=` in it, rename changes the name
+  delete removes the creating call, for a whole group every line that makes only its parts
+  with its `group()` line and its name in other lists, a colour sets `color=` in it, rename changes the name
   and adds `continue_part()`, mirror adds `mirrored()` with the copy in the group of its original
   by `add_to_group()`, a mirrored group is a new `group()` of mirrored parts, Push/Pull, fillet and chamfer add
   their call, and a panel value one `param()` drives becomes that parameter's override.
   A part made in a loop or by the program's own function, a part another line uses, or a
-  value written in the source is refused with the line to change. Other edits (scaling,
+  value written in the source is refused with the line to change; a whole group the program
+  cannot lose alone is deleted in the document, which detaches the program. Other edits (scaling,
   copies the window makes other than mirrored ones, components, new geometry) detach the
   program, the window says why, and Undo restores ownership.
 - Preserve the user's requested simple joints: do not replace dowels with screws or

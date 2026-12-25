@@ -43,7 +43,7 @@ crates/ketchup-model/src/document/error.rs:weldment 4
 crates/ketchup-model/src/document/feature_validation.rs:weldment 4
 crates/ketchup-model/src/document/parameters.rs:weldment 2
 crates/ketchup-model/src/document/product_validation.rs:weldment 3
-crates/ketchup-model/src/document/solid_tool.rs:weldment 6
+crates/ketchup-model/src/document/solid_tool/feature_copy.rs:weldment 6
 crates/ketchup-model/src/exact_brep_graph.rs:weldment 5
 crates/ketchup-model/src/exact_brep_graph/bounds.rs:weldment 1
 crates/ketchup-model/src/exact_brep_graph/compiler.rs:weldment 9
