@@ -2296,7 +2296,7 @@ impl KetchupApp {
                     })
                     .is_some_and(|first| {
                         first.is_ascii_digit()
-                            || matches!(first, '.' | ',' | '-' | '+' | '(')
+                            || matches!(first, '.' | ',' | '-' | '+' | '(' | '[')
                             || (hole && matches!(first, 'M' | 'm'))
                             || (text && !first.is_whitespace())
                     })

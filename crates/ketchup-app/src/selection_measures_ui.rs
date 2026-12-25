@@ -145,7 +145,7 @@ impl KetchupApp {
     }
 
     /// The lines under the dock's size tiles: what the tiles do not show
-    /// (the world box around a turned part), the position and the volume,
+    /// (the world box around a turned part) and the volume,
     /// then the mass always in its three rows, so the volume and mass
     /// arriving with the exact solids move nothing below them.
     pub(crate) fn selection_detail_lines(&self, measures: &SelectionMeasures) -> Vec<String> {
@@ -176,7 +176,6 @@ impl KetchupApp {
             (key, line)
         };
         let size_text = |size| self.user_decimal(size_text(size));
-        let length = |value| self.user_decimal(length(value));
         let mut rows = Vec::new();
         if measures.parts > 1 {
             rows.push(format(
@@ -198,11 +197,6 @@ impl KetchupApp {
         rows.push(format(
             world_key,
             &[("size", size_text(measures.world_size_mm))],
-        ));
-        let [x, y, z] = measures.world_min_mm.map(length);
-        rows.push(format(
-            "selection-measures-position",
-            &[("x", x), ("y", y), ("z", z)],
         ));
         rows.push(match (measures.volume_mm3, measures.scaled_placement) {
             (_, Some(scaled)) => format(

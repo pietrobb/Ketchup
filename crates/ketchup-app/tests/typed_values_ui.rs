@@ -2,9 +2,10 @@
 
 use crate::group_shapes_ui::drawn_outline;
 use crate::harness;
+use crate::solids_by_hand::{click, point_at, program_owns_the_document};
 
 use eframe::egui::Key;
-use harness::Shell;
+use harness::{BoxPart, Shell, replace_scene_with_boxes};
 use ketchup_app::{AppCommand, KetchupApp};
 use ketchup_interaction::Vec3;
 use ketchup_model::document::{FeatureKind, ProfileSegment};
@@ -143,4 +144,120 @@ fn a_step_that_cannot_be_read_draws_nothing_and_says_what_can() {
     assert_eq!(shell.app().undo_step_count(), undo);
     let said = shell.catalog().text("digest-shape-too-small");
     assert_eq!(shell.app().action_digest(), said);
+}
+
+/// Two boards: a 100 x 60 x 20 one with its lowest corner at 10, 20, 30, and one 500 mm
+/// further along X.
+fn two_boards() -> Shell {
+    let mut app = KetchupApp::new();
+    let board = |name, x| BoxPart {
+        name,
+        size_mm: [100.0, 60.0, 20.0],
+        origin_mm: [x, 20.0, 30.0],
+    };
+    replace_scene_with_boxes(&mut app, &[board("a", 10.0), board("b", 510.0)]);
+    Shell::from_app(app)
+}
+
+/// The lowest corner of the part made as number `part`.
+fn corner(shell: &Shell, part: usize) -> Vec3 {
+    let snapshot = shell.app().document_snapshot();
+    let id = snapshot.occurrences().nth(part).unwrap().id().0;
+    let (corner, _) = shell.app().occurrence_box_geometry(id).unwrap();
+    corner
+}
+
+/// R1223og-MV-G5: a corner taken goes to the point typed, wherever the pointer is.
+#[test]
+fn a_taken_corner_goes_to_a_typed_point() {
+    let mut shell = two_boards();
+    let taken = Vec3::new(110.0, 20.0, 50.0);
+    click(&mut shell, Vec3::new(60.0, 50.0, 50.0));
+    shell.press_key(Key::M);
+    click(&mut shell, taken);
+    point_at(&mut shell, taken + Vec3::new(30.0, -10.0, 0.0));
+    let undo = shell.app().undo_step_count();
+    enter(&mut shell, "[1000;0;2800]");
+    let said = shell.app().action_digest();
+    assert_eq!(shell.app().undo_step_count(), undo + 1, "{said}");
+    assert_point(corner(&shell, 0), Vec3::new(900.0, 0.0, 2780.0));
+    assert_point(corner(&shell, 1), Vec3::new(510.0, 20.0, 30.0));
+}
+
+/// With nothing taken it is the lowest corner that goes there, each time measured from
+/// where the part is, not from where the last move began.
+#[test]
+fn the_lowest_corner_goes_to_a_typed_point_with_nothing_taken() {
+    let mut shell = two_boards();
+    let inside = Vec3::new(60.0, 50.0, 50.0);
+    shell.click_at(shell.app().viewport_position(inside).unwrap());
+    shell.click_command(AppCommand::Move);
+    let undo = shell.app().undo_step_count();
+    for (step, (value, end)) in [
+        ("[1000;0;2800]", Vec3::new(1000.0, 0.0, 2800.0)),
+        ("[-5;7;0]", Vec3::new(-5.0, 7.0, 0.0)),
+        ("[500;500]", Vec3::new(500.0, 500.0, 0.0)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        enter(&mut shell, value);
+        assert_point(corner(&shell, 0), end);
+        assert_eq!(shell.app().undo_step_count(), undo + step + 1, "{value}");
+    }
+    for (value, said) in [
+        ("[500;500]", "digest-move-already-there"),
+        ("[1;2", "digest-move-invalid"),
+    ] {
+        enter(&mut shell, value);
+        assert_eq!(shell.app().action_digest(), shell.catalog().text(said));
+        assert_eq!(shell.app().undo_step_count(), undo + 3, "{value}");
+    }
+}
+
+/// The card of the selection shows its lowest corner, and a coordinate typed over moves
+/// everything selected by as much, one Undo step.
+#[test]
+fn a_coordinate_typed_over_moves_the_whole_selection() {
+    let mut shell = two_boards();
+    shell.key(Key::A, harness::ctrl());
+    let undo = shell.app().undo_step_count();
+    let field = |shell: &Shell, axis: &str| {
+        let axis = std::collections::BTreeMap::from([("axis", axis.to_owned())]);
+        shell.catalog().format("selection-position-axis", &axis)
+    };
+    let label = field(&shell, "Z");
+    let retype = |shell: &mut Shell, value: &str| {
+        shell.focus_text_input(&label);
+        shell.key(Key::A, harness::ctrl());
+        shell.type_text(value);
+    };
+    retype(&mut shell, "1m+30");
+    shell.press_key(Key::Enter);
+    assert_point(corner(&shell, 0), Vec3::new(10.0, 20.0, 1030.0));
+    assert_point(corner(&shell, 1), Vec3::new(510.0, 20.0, 1030.0));
+    assert_eq!(shell.app().undo_step_count(), undo + 1);
+
+    // Esc puts the old number back and keeps the selection; text that is no number moves
+    // nothing and says why.
+    retype(&mut shell, "7");
+    shell.press_key(Key::Escape);
+    assert_eq!(shell.app().selected_occurrence_count(), 2);
+    retype(&mut shell, "7;8");
+    shell.press_key(Key::Enter);
+    assert!(shell.app().action_digest().contains("7;8"));
+    assert_eq!(shell.app().undo_step_count(), undo + 1);
+    assert_point(corner(&shell, 0), Vec3::new(10.0, 20.0, 1030.0));
+}
+
+/// A part of a program moved this way stays built by its program.
+#[test]
+fn a_typed_position_keeps_the_program() {
+    let mut shell = crate::solids_by_hand::program_document("box(\"a\", (100, 60, 20))\n", 1);
+    shell.key(Key::A, harness::ctrl());
+    shell.click_command(AppCommand::Move);
+    enter(&mut shell, "[1000;0;2800]");
+    crate::solids_by_hand::idle(&mut shell);
+    assert!(program_owns_the_document(&shell));
+    assert_point(corner(&shell, 0), Vec3::new(1000.0, 0.0, 2800.0));
 }

@@ -878,6 +878,7 @@ impl KetchupApp {
                 ));
             }
             TypedMove::Vector(delta_mm)
+            | TypedMove::To(delta_mm)
             | TypedMove::Distance {
                 delta_mm: Some(delta_mm),
                 ..

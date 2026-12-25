@@ -10,7 +10,7 @@ use super::copy_selection::{Copied, CopyArray};
 use super::underlay_grips::UnderlayGripDrag;
 use crate::app::outline_offset::PlanarOffsetPreview;
 use crate::gesture::DrawingCopyCorrection;
-use crate::length_input::DecimalSeparator;
+use crate::length_input::{DecimalSeparator, is_point, parse_point};
 use crate::*;
 
 /// A tool that can have a gesture in progress and takes typed values.
@@ -775,20 +775,48 @@ impl KetchupApp {
                 false
             }
             Some(TypedMove::Vector(delta_mm)) => self.apply_typed_move_vector(delta_mm, true),
+            Some(TypedMove::To(delta_mm)) => self.apply_typed_move_to(delta_mm),
             Some(TypedMove::Distance { distance_mm, .. }) => {
                 self.apply_typed_move_distance(distance_mm)
             }
             None => {
-                self.digest = self.catalog.text("digest-nothing-to-apply");
+                let read = parse_point(&self.value_box.input, self.window.decimal).is_some();
+                self.digest = self.catalog.text(if read {
+                    "digest-nothing-to-apply"
+                } else {
+                    "digest-move-invalid"
+                });
                 false
             }
         }
+    }
+
+    /// Moves by `delta_mm` to a typed point, measured from where the part is now: with no
+    /// gesture it is a move of its own, never a correction of the last one.
+    fn apply_typed_move_to(&mut self, delta_mm: Vec3) -> bool {
+        if length(delta_mm) < limits::MIN_LENGTH_MM {
+            self.digest = self.catalog.text("digest-move-already-there");
+            return false;
+        }
+        if self.move_session().is_none() {
+            self.end_transform_correction();
+        }
+        self.apply_typed_move_vector(delta_mm, true)
     }
 
     /// What the text in the Move field does, read once for both the move and
     /// the preview above the field.
     pub(crate) fn typed_move(&self) -> Option<TypedMove> {
         let input = &self.value_box.input;
+        if is_point(input) {
+            let ([x, y], z) = parse_point(input, self.window.decimal)?;
+            let from = match self.move_session() {
+                Some((drag, _)) => drag.pointer_start_world,
+                None => Vec3::from(self.selection_measures()?.world_min_mm),
+            };
+            let to = Vec3::new(x, y, z.unwrap_or(from.z));
+            return Some(TypedMove::To(to - from));
+        }
         let way = self.typed_move_way();
         // A pinned axis turns a plain number into travel along that axis,
         // which is how a part gets set down exactly 25 mm higher. It goes
@@ -1018,8 +1046,8 @@ fn parse_copy_array(input: &str, decimal: DecimalSeparator) -> Option<CopyArray>
     (count >= 1).then(|| array.0(count))
 }
 
-/// A typed Move value: a distance along the pinned axis, a vector, or a
-/// distance the way the gesture points.
+/// A typed Move value: a distance along the pinned axis, a vector, a point to
+/// go to, or a distance the way the gesture points.
 /// `delta_mm` is where a distance goes, once a way to go is known.
 pub(crate) enum TypedMove {
     AlongAxis {
@@ -1028,6 +1056,9 @@ pub(crate) enum TypedMove {
         distance_mm: f64,
     },
     Vector(Vec3),
+    /// How far the point typed is from the corner taken, or from the lowest
+    /// corner of the selection while nothing is taken.
+    To(Vec3),
     Distance {
         delta_mm: Option<Vec3>,
         distance_mm: f64,

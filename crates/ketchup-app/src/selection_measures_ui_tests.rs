@@ -67,14 +67,6 @@ fn selection_reports_size_position_and_exact_volume() {
                 &BTreeMap::from([("size", "20 × 30 × 40".to_owned())])
             ),
             catalog.format(
-                "selection-measures-position",
-                &BTreeMap::from([
-                    ("x", "100".to_owned()),
-                    ("y", "0".to_owned()),
-                    ("z", "5".to_owned())
-                ])
-            ),
-            catalog.format(
                 "selection-measures-volume",
                 &BTreeMap::from([
                     ("litres", "0.024".to_owned()),

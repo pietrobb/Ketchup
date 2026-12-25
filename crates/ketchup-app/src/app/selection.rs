@@ -1105,6 +1105,10 @@ impl KetchupApp {
             self.digest = self.catalog.text("digest-cancelled");
             return;
         }
+        // Esc in a coordinate of the selection puts it back; the selection stays.
+        if self.dock.position_draft.take().is_some() {
+            return;
+        }
         if self.clipboard.pending.take().is_some() {
             self.status_key = "status-ready";
             self.digest.clear();

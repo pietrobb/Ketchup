@@ -325,6 +325,8 @@ pub(crate) struct Dock {
     pub(crate) hatch_draft: Option<crate::app::underlay_hatch_card::HatchDraft>,
     /// The Dimension card of a linear dimension picked alone in a drawing.
     pub(crate) dimension_draft: Option<crate::app::underlay_dimension_card::DimensionDraft>,
+    /// The coordinate of the selection's lowest corner being typed over.
+    pub(crate) position_draft: Option<crate::app::selection_position_ui::PositionDraft>,
 }
 
 /// The command search field: typed text, highlighted result, focus request.

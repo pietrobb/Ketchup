@@ -306,6 +306,23 @@ pub fn parse_offset(input: &str, decimal: DecimalSeparator) -> Option<TypedOffse
     }
 }
 
+/// Whether the text is meant as a point of the model, `[x;y;z]`, not as a way to go.
+#[must_use]
+pub fn is_point(input: &str) -> bool {
+    input.trim_start().starts_with('[')
+}
+
+/// A point of the model, `[1000;0;2800]`, or with no height, `[1000;0]`.
+#[must_use]
+pub fn parse_point(input: &str, decimal: DecimalSeparator) -> Option<([f64; 2], Option<f64>)> {
+    let inside = input.trim().strip_prefix('[')?.strip_suffix(']')?;
+    match parse_length_list(inside, decimal, 2..=3)?.as_slice() {
+        [x, y] => Some(([*x, *y], None)),
+        [x, y, z] => Some(([*x, *y], Some(*z))),
+        _ => None,
+    }
+}
+
 /// The evaluated value of a typed expression, shown next to the field. A
 /// plain number needs no preview, so only expressions and unit conversions
 /// get one.
@@ -633,6 +650,16 @@ mod tests {
             "", "3x200", "2:5", "300;", ";4", "1;2;3;4", "<45", "100<", "1<2<3", "1;2<3", "1<2m",
         ] {
             assert_eq!(offset(refused), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_point_is_written_in_square_brackets() {
+        let point = |input| parse_point(input, Comma);
+        assert_eq!(point(" [1m;0;2800] "), Some(([1000.0, 0.0], Some(2800.0))));
+        assert_eq!(point("[2,5 ; -3]"), Some(([2.5, -3.0], None)));
+        for refused in ["1;2;3", "[1]", "[1;2;3;4]", "[1;2", "1;2]", "[]", "[1;;2]"] {
+            assert_eq!(point(refused), None, "{refused}");
         }
     }
 

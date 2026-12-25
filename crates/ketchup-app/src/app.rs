@@ -155,6 +155,7 @@ mod screen_projector;
 mod section;
 mod selection;
 pub(crate) mod selection_history;
+pub(crate) mod selection_position_ui;
 mod shaper_export;
 mod sheet_annotations;
 #[cfg(test)]
