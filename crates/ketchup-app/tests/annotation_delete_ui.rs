@@ -197,8 +197,9 @@ fn a_dimension_is_deleted_after_save_and_reopen() {
     shell.key(Key::S, ctrl());
     assert!(shell.wait_until(|shell| {
         shell.step();
-        path.exists()
+        !shell.app().is_dirty()
     }));
+    drop(shell);
     let mut shell = Shell::new();
     assert!(shell.app_mut().open_document_path(&path));
     shell.show_exact_parts(2);
