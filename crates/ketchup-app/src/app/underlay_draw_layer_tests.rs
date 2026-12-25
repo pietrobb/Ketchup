@@ -5,6 +5,7 @@ use super::underlay_snapping_tests::{imported_alone_with, imported_with};
 use super::underlay_transform_tests::{click, press, shell_of};
 use crate::*;
 use egui_kittest::Harness;
+use ketchup_model::underlay::drawn::{AddedObject, DrawnShape};
 
 const ON_LAYER_0: &str = "0\nLINE\n8\n0\n10\n0\n20\n0\n11\n0\n21\n150\n";
 
@@ -91,4 +92,42 @@ fn a_deleted_part_does_not_keep_the_tools_from_the_drawing() {
     app.selection.clear();
     app.dispatch_command(AppCommand::Line);
     assert!(app.underlay_draw_target().is_none(), "{}", app.digest);
+}
+
+/// The height was dropped without a word, and the next line came out too short.
+#[test]
+fn a_line_typed_off_the_drawing_is_refused_and_the_next_length_is_whole() {
+    let mut harness = shell_of(imported_alone_with(""));
+    harness.state_mut().selection.clear();
+    harness.state_mut().dispatch_command(AppCommand::Line);
+    click(&mut harness, Vec3::new(600.0, 0.0, 0.0));
+    let undo = harness.state().undo_step_count();
+    let enter = |harness: &mut Harness<'_, KetchupApp>, value: &str| {
+        harness.state_mut().value_box.input = value.to_owned();
+        harness.state_mut().apply_value_input()
+    };
+    assert!(!enter(&mut harness, "300;400;50"));
+    let app = harness.state();
+    assert_eq!(app.digest, app.catalog.text("digest-offset-invalid"));
+    assert_eq!(app.undo_step_count(), undo);
+    assert!(enter(&mut harness, "300;400;0"));
+    let last = |harness: &Harness<'_, KetchupApp>| {
+        let snapshot = harness.state().document.current();
+        let underlay = snapshot.underlays().next().unwrap();
+        let AddedObject::Drawn { shape, .. } = underlay.edits.added.last().unwrap() else {
+            panic!("a line");
+        };
+        let DrawnShape::Polyline { points_mm, .. } = shape else {
+            panic!("a line");
+        };
+        let [from, to] = points_mm[..] else {
+            panic!("two ends");
+        };
+        (to[0] - from[0]).hypot(to[1] - from[1])
+    };
+    assert!((last(&harness) - 500.0).abs() < 1e-6);
+    let start = harness.state().gesture.sketch.start.unwrap();
+    harness.state_mut().gesture.sketch.cursor = Some(start + Vec3::new(100.0, 0.0, 0.0));
+    assert!(enter(&mut harness, "1000"));
+    assert!((last(&harness) - 1000.0).abs() < 1e-6);
 }

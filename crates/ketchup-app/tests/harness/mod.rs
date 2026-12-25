@@ -552,6 +552,14 @@ impl Shell {
         self.run_idle();
     }
 
+    /// Click a text field with the pointer.
+    pub fn click_text_input(&mut self, label: &str) {
+        self.reveal_role_and_label(Role::TextInput, label);
+        let field = (self.harness).get_by_role_and_label(Role::TextInput, label);
+        let position = field.rect().center();
+        self.click_at(position);
+    }
+
     pub fn focus_text_input_once(&mut self, label: &str) {
         self.reveal_role_and_label(Role::TextInput, label);
         self.harness

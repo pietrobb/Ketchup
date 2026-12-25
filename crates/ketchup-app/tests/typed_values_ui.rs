@@ -253,6 +253,38 @@ fn a_coordinate_typed_over_moves_the_whole_selection() {
     assert_point(corner(&shell, 0), Vec3::new(10.0, 20.0, 1030.0));
 }
 
+/// Going back to an earlier field took the coordinate just typed away without a word.
+#[test]
+fn a_coordinate_typed_over_is_taken_whichever_field_is_next() {
+    for backwards in ["click", "tab"] {
+        let mut shell = two_boards();
+        shell.key(Key::A, harness::ctrl());
+        let field = |axis: &str| {
+            let axis = std::collections::BTreeMap::from([("axis", axis.to_owned())]);
+            ketchup_interaction::LocaleCatalog::english().format("selection-position-axis", &axis)
+        };
+        shell.focus_text_input(&field("Z"));
+        shell.key(Key::A, harness::ctrl());
+        shell.type_text("2800");
+        if backwards == "click" {
+            shell.click_text_input(&field("X"));
+        } else {
+            shell.key(Key::Tab, harness::shift());
+        }
+        assert_point(corner(&shell, 0), Vec3::new(10.0, 20.0, 2800.0));
+        // The field gone to is being typed over now.
+        shell.key(Key::A, harness::ctrl());
+        shell.type_text("300");
+        shell.press_key(Key::Enter);
+        let expected = if backwards == "click" {
+            Vec3::new(300.0, 20.0, 2800.0)
+        } else {
+            Vec3::new(10.0, 300.0, 2800.0)
+        };
+        assert_point(corner(&shell, 0), expected);
+    }
+}
+
 /// A part of a program moved this way stays built by its program.
 #[test]
 fn a_typed_position_keeps_the_program() {

@@ -1079,8 +1079,13 @@ impl KetchupApp {
             Some(TypedOffset::InPlane([x, y])) => {
                 self.drawing_world_delta(from, Vec3::new(x, y, 0.0))
             }
-            Some(TypedOffset::InSpace([x, y, z])) => from + Vec3::new(x, y, z),
-            Some(TypedOffset::Distance(_)) | None => {
+            // A drawing is flat.
+            Some(TypedOffset::InSpace([x, y, z]))
+                if z == 0.0 || self.gesture.underlay_draw.is_none() =>
+            {
+                from + Vec3::new(x, y, z)
+            }
+            Some(TypedOffset::InSpace(_) | TypedOffset::Distance(_)) | None => {
                 self.digest = self.catalog.text("digest-offset-invalid");
                 return None;
             }
