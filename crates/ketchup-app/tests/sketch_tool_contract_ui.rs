@@ -222,14 +222,15 @@ fn every_sketch_tool_keeps_the_tool_contract_when_dragged() {
 #[test]
 fn a_typed_size_of_zero_or_less_or_unreadable_is_refused_by_name_and_changes_nothing() {
     let length = "digest-sketch-invalid-length";
+    let next_point = "digest-offset-invalid";
     let rectangle = "digest-rectangle-invalid-size";
     for (tool, placed, input, key) in [
-        (AppCommand::Line, &[[10.0, -40.0]][..], "0", length),
-        (AppCommand::Line, &[[10.0, -40.0]], "5+", length),
+        (AppCommand::Line, &[[10.0, -40.0]][..], "0", next_point),
+        (AppCommand::Line, &[[10.0, -40.0]], "5+", next_point),
         (AppCommand::Circle, &[[35.0, -45.0]], "-5", length),
         (AppCommand::Polygon, &[[35.0, -45.0]], "0", length),
         (AppCommand::Ellipse, &[[35.0, -45.0]], "-5", length),
-        (AppCommand::Spline, &[[10.0, -40.0]], "0", length),
+        (AppCommand::Spline, &[[10.0, -40.0]], "0", next_point),
         (
             AppCommand::Arc,
             &[[10.0, -40.0], [60.0, -40.0]],

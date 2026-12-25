@@ -156,15 +156,19 @@ fn two_boards() -> Shell {
         origin_mm: [x, 20.0, 30.0],
     };
     replace_scene_with_boxes(&mut app, &[board("a", 10.0), board("b", 510.0)]);
-    Shell::from_app(app)
+    let mut shell = Shell::from_app(app);
+    // A part is picked by its exact solid.
+    crate::solids_by_hand::idle(&mut shell);
+    shell
 }
 
 /// The lowest corner of the part made as number `part`.
 fn corner(shell: &Shell, part: usize) -> Vec3 {
     let snapshot = shell.app().document_snapshot();
-    let id = snapshot.occurrences().nth(part).unwrap().id().0;
-    let (corner, _) = shell.app().occurrence_box_geometry(id).unwrap();
-    corner
+    let id = snapshot.occurrences().nth(part).unwrap().id();
+    let placed = snapshot.world_transform_for_occurrence(id).unwrap();
+    let [x, y, z] = placed.transform_point([0.0; 3]);
+    Vec3::new(x, y, z)
 }
 
 /// R1223og-MV-G5: a corner taken goes to the point typed, wherever the pointer is.
@@ -189,8 +193,7 @@ fn a_taken_corner_goes_to_a_typed_point() {
 #[test]
 fn the_lowest_corner_goes_to_a_typed_point_with_nothing_taken() {
     let mut shell = two_boards();
-    let inside = Vec3::new(60.0, 50.0, 50.0);
-    shell.click_at(shell.app().viewport_position(inside).unwrap());
+    click(&mut shell, Vec3::new(60.0, 50.0, 50.0));
     shell.click_command(AppCommand::Move);
     let undo = shell.app().undo_step_count();
     for (step, (value, end)) in [
