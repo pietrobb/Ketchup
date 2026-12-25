@@ -348,12 +348,22 @@ fn every_sketch_tool_snaps_its_first_point_to_a_box_corner_and_draws_in_the_top_
         ),
     ] {
         let mut shell = Shell::new();
+        // An exact body arriving between two hovers rebuilds the snaps, and a
+        // hover goes without them until they are built; this worker never starts.
+        shell
+            .app_mut()
+            .connect_exact_worker(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
+            .unwrap();
         shell.click_command(tool);
         // A few pixels off the corner, toward the face, still lands on it.
         let exact = shell.app().viewport_position(corner).unwrap();
         let inside = shell.app().viewport_position(top(20.0, 12.0)).unwrap();
         let near = exact + (inside - exact).normalized() * 3.0;
         shell.move_pointer(near);
+        shell.wait_until(|shell| {
+            shell.step();
+            shell.app().hovered_snap_kind() == Some(SnapKind::Endpoint)
+        });
         assert_eq!(
             shell.app().hovered_snap_kind(),
             Some(SnapKind::Endpoint),
