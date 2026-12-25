@@ -21,6 +21,8 @@ enum Variable {
     Real(f64),
     Whole(i16),
     Text(&'static [u8]),
+    /// The handle of no block: of an arrow, the filled one every CAD draws without a block.
+    NoBlock,
 }
 
 impl Drawing<'_> {
@@ -33,7 +35,7 @@ impl Drawing<'_> {
         angle: bool,
         frame: &Frame,
     ) {
-        use Variable::{Real, Text, Whole};
+        use Variable::{NoBlock, Real, Text, Whole};
         let length = |value: f64| Real(value / frame.mm_per_unit);
         let decimals = Whole(i16::from(style.decimals));
         let zeros = |trimmed: i16| Whole(if style.value.trims_zeros { trimmed } else { 0 });
@@ -71,6 +73,8 @@ impl Drawing<'_> {
             (144, Real(style.value.factor * frame.mm_per_unit)),
             (147, length(style.text_gap_mm)),
             (170, Whole(0)),
+            // DIMSAH: one arrow for both ends.
+            (173, Whole(0)),
         ];
         if self.subclassed {
             // DIMDEC.
@@ -81,12 +85,17 @@ impl Drawing<'_> {
             let separator = if style.value.point { b'.' } else { b',' };
             variables.push((277, Whole(2)));
             variables.push((278, Whole(i16::from(separator))));
+            // DIMBLK, DIMBLK1 and DIMBLK2: the arrow drawn here, not a block the drawing's
+            // style names, by its handle since DXF 2000 and by its name before.
+            variables.extend([342, 343, 344].map(|arrow| (arrow, NoBlock)));
             if angle {
                 // DIMAZIN, DIMADEC and DIMAUNIT, in degrees.
                 variables.push((79, zeros(2)));
                 variables.push((179, Whole(i16::from(style.decimals))));
                 variables.push((275, Whole(0)));
             }
+        } else {
+            variables.extend([5, 6, 7].map(|arrow| (arrow, Text(b""))));
         }
         self.style_override(out, &variables);
     }
@@ -94,14 +103,18 @@ impl Drawing<'_> {
     /// As [`Self::dimension_override`] of the arrow and text of `leader`.
     pub(super) fn leader_override(&self, out: &mut Vec<u8>, leader: &Leader, frame: &Frame) {
         let length = |value: f64| Variable::Real(value / frame.mm_per_unit);
-        self.style_override(
-            out,
-            &[
-                (40, Variable::Real(1.0)),
-                (41, length(leader.mark_size_mm)),
-                (140, length(leader.text_height_mm)),
-            ],
-        );
+        let mut variables = vec![
+            (40, Variable::Real(1.0)),
+            (41, length(leader.mark_size_mm)),
+            (140, length(leader.text_height_mm)),
+        ];
+        if self.lineweights {
+            // DIMLDRBLK.
+            variables.push((341, Variable::NoBlock));
+        } else {
+            variables.extend([5, 6].map(|arrow| (arrow, Variable::Text(b""))));
+        }
+        self.style_override(out, &variables);
     }
 
     fn style_override(&self, out: &mut Vec<u8>, variables: &[(i16, Variable)]) {
@@ -114,6 +127,7 @@ impl Drawing<'_> {
                 Variable::Real(value) => self.push_pair(out, 1040, number(*value).as_bytes()),
                 Variable::Whole(value) => self.push_pair(out, 1070, value.to_string().as_bytes()),
                 Variable::Text(value) => self.push_pair(out, 1000, value),
+                Variable::NoBlock => self.push_pair(out, 1005, b"0"),
             }
         }
         self.push_pair(out, 1002, b"}");

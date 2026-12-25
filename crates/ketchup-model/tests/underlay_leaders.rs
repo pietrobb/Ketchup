@@ -255,7 +255,7 @@ fn a_leader_is_kept_as_format_132_moved_by_its_grips_in_one_step_and_written_as_
     assert!(
         text.contains(
             "1001\nACAD\n1000\nDSTYLE\n1002\n{\n1070\n40\n1040\n1\n1070\n41\n1040\n100\n\
-             1070\n140\n1040\n50\n1002\n}\n"
+             1070\n140\n1040\n50\n1070\n341\n1005\n0\n1002\n}\n"
         ),
         "{text}"
     );

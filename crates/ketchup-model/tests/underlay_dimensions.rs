@@ -913,9 +913,15 @@ fn a_dimension_edited_by_a_grip_and_one_drawn_are_written_to_a_dxf_12_and_read_a
         assert_eq!(written["40"], "1");
         assert!(written["140"].parse::<f64>().unwrap() > 100.0);
         assert!(
-            ["271", "277", "278"]
+            ["271", "277", "278", "342"]
                 .iter()
                 .all(|newer| !written.contains_key(*newer))
+        );
+        // The filled arrow, by the name of no block.
+        assert!(
+            ["5", "6", "7"]
+                .iter()
+                .all(|arrow| written[*arrow].is_empty())
         );
     }
     assert_eq!(text.matches("2\nACAD\n70\n0\n").count(), 1);
@@ -966,6 +972,12 @@ fn a_dimension_edited_and_one_drawn_are_written_to_a_dxf_2000_with_their_blocks_
         assert_eq!(
             [&written["77"], &written["271"], &written["278"]],
             ["1", "0", "44"]
+        );
+        // The filled arrow drawn, whatever block of an arrow the dimension style of the
+        // drawing names: DIMSAH, DIMBLK, DIMBLK1 and DIMBLK2.
+        assert_eq!(
+            ["173", "342", "343", "344"].map(|variable| written.get(variable).map(String::as_str)),
+            [Some("0"); 4],
         );
     }
     assert_eq!(

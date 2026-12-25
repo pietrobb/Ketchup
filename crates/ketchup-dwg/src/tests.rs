@@ -123,6 +123,7 @@ fn a_dimension_written_as_dwg_keeps_the_style_it_is_drawn_in() {
         (140, "1040", "125"),
         (144, "1040", "50"),
         (278, "1070", "44"),
+        (342, "1005", "0"),
     ];
     let pairs = (style.iter())
         .map(|(variable, code, value)| format!("1070\n{variable}\n{code}\n{value}\n"))
