@@ -112,7 +112,7 @@ impl KetchupApp {
             egui::RichText::new(label).monospace().size(10.5),
         );
         if button.on_hover_text(tip).clicked() {
-            self.set_ortho(!self.window.ortho);
+            self.dispatch_command(AppCommand::Ortho);
         }
     }
 }

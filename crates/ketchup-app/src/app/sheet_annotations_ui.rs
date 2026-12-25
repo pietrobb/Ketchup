@@ -70,6 +70,7 @@ impl KetchupApp {
         let mut fields = ui
             .ctx()
             .data_mut(|data| data.get_temp_mut_or_default::<Fields>(key).clone());
+        let mut placed = None;
         ui.push_id(key, |ui| {
             ui.horizontal(|ui| {
                 ui.label(sheet.name());
@@ -96,13 +97,7 @@ impl KetchupApp {
                     )
                     .clicked()
                 {
-                    match self.annotate_drawing_sheet(sheet.id(), &[], true) {
-                        Ok(_) => {
-                            fields.geometry = None;
-                            fields.error = None;
-                        }
-                        Err(error) => fields.error = Some(error),
-                    }
+                    placed = Some((Vec::new(), true));
                 }
                 let current = self.document.current();
                 if fields
@@ -125,14 +120,7 @@ impl KetchupApp {
                         self.annotation_fields(ui, &drawing, &mut fields);
                         if ui.button(self.catalog.text("sheet-place")).clicked() {
                             if let Some(annotation) = fields.annotation(&drawing) {
-                                match self.annotate_drawing_sheet(sheet.id(), &[annotation], false)
-                                {
-                                    Ok(_) => {
-                                        fields.geometry = None;
-                                        fields.error = None;
-                                    }
-                                    Err(error) => fields.error = Some(error),
-                                }
+                                placed = Some((vec![annotation], false));
                             } else {
                                 fields.error = Some(
                                     ketchup_application::rejections::rejected("invalid_params")
@@ -152,6 +140,19 @@ impl KetchupApp {
             }
         });
         ui.ctx().data_mut(|data| data.insert_temp(key, fields));
+        if let Some((annotations, hole_callouts)) = placed {
+            let (context, id) = (ui.ctx().clone(), sheet.id());
+            self.in_turn(move |app| {
+                let done = app.annotate_drawing_sheet(id, &annotations, hole_callouts);
+                context.data_mut(|data| {
+                    let fields = data.get_temp_mut_or_default::<Fields>(key);
+                    fields.error = done.err();
+                    if fields.error.is_none() {
+                        fields.geometry = None;
+                    }
+                });
+            });
+        }
     }
 
     fn annotation_fields(

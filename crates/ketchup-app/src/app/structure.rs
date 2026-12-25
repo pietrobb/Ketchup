@@ -1169,7 +1169,7 @@ impl KetchupApp {
             self.modal.close::<PendingDefinitionRename>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if rename {
-            self.confirm_definition_rename();
+            self.in_turn(Self::confirm_definition_rename);
         }
     }
 
@@ -1221,7 +1221,7 @@ impl KetchupApp {
             self.modal.close::<PendingComponentReplacement>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if replace {
-            self.confirm_component_replacement();
+            self.in_turn(Self::confirm_component_replacement);
         }
     }
 }

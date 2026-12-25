@@ -7,10 +7,12 @@ use crate::harness;
 use crate::solids_by_hand::{
     assert_close, at, boxed_with, click, gated_worker, idle, point_at, solids, typed, v,
 };
-use eframe::egui::{Key, Pos2, ViewportCommand};
+use eframe::egui::accesskit::Role;
+use eframe::egui::{Key, Pos2, ViewportCommand, vec2};
 use harness::Shell;
 use ketchup_app::recent_files::MemoryRecentFiles;
 use ketchup_app::{AppCommand, KetchupApp, dialogs::ScriptedFileDialogs};
+use std::collections::BTreeMap;
 use std::f64::consts::PI;
 use std::path::PathBuf;
 
@@ -101,6 +103,30 @@ impl Held {
 
     fn text(&self, key: &str) -> String {
         self.shell.catalog().text(key)
+    }
+
+    fn text_of(&self, key: &str, name: &str) -> String {
+        let name = BTreeMap::from([("name", name.to_owned())]);
+        self.shell.catalog().format(key, &name)
+    }
+
+    /// Types each letter of `text` in a frame of its own while the edit is calculated.
+    fn type_meanwhile(&mut self, text: &str) {
+        for character in text.chars() {
+            self.shell.type_text_once(&character.to_string());
+        }
+        assert!(self.shell.app().confirmation_running());
+    }
+
+    fn tool(&self) -> &'static str {
+        self.shell.app().tool_hint_key()
+    }
+
+    /// The hint of the tool `command` chooses.
+    fn hint_of(command: AppCommand) -> &'static str {
+        let mut shell = Shell::new();
+        shell.click_command(command);
+        shell.app().tool_hint_key()
     }
 
     fn says(&self, key: &str) {
@@ -325,8 +351,11 @@ fn a_solid_tool_given_up_is_named() {
         "{}",
         held.shell.app().action_digest()
     );
+    held.shell.press_key_once(Key::Delete);
     held.shell.click_row("Box-1    100 × 60 × 20 mm");
     held.answer();
+    // Delete was not given for the part chosen after it.
+    assert_eq!(held.volumes().len(), 2);
     let name = held.shell.app().command_label(AppCommand::SolidUnion);
     let digest = held.shell.app().action_digest();
     assert!(digest.starts_with(&name), "{digest:?}");
@@ -351,4 +380,217 @@ fn closing_and_saving_wait_for_a_hole_being_checked() {
             assert!(held.volumes()[0] < BOX_MM3 - 1.0);
         }
     }
+}
+
+/// What a panel, a list or the scene tabs change at once gave the edit up.
+#[test]
+fn an_edit_made_in_a_panel_waits_for_the_edit() {
+    type Act = fn(&mut Held);
+    type Done = fn(&Held) -> bool;
+    let cases: [(&str, Act, Done); 3] = [
+        (
+            "the eye of a row",
+            |held| {
+                let eye = held.text_of("outliner-hide-part", "Box-1");
+                held.shell.click_button_label_once(&eye);
+            },
+            |held| {
+                let snapshot = held.shell.app().document_snapshot();
+                snapshot.occurrences().all(|part| !part.visible())
+            },
+        ),
+        (
+            "a new scene",
+            |held| {
+                let add = held.text("scenes-add");
+                held.shell.click_button_label_once(&add);
+            },
+            |held| held.shell.app().saved_views().len() == 1,
+        ),
+        (
+            "hiding the layers",
+            |held| {
+                let hide = held.text("tags-hide-all");
+                held.shell.click_button_label_once(&hide);
+            },
+            |held| {
+                let snapshot = held.shell.app().document_snapshot();
+                snapshot.tags().all(|tag| !tag.visible())
+            },
+        ),
+    ];
+    for (what, act, done) in cases {
+        let mut held = Held::new();
+        let create = held.text("tags-create");
+        held.shell.click_button_label(&create);
+        held.shell.type_text("Walls");
+        held.shell.press_key(Key::Enter);
+        held.shell.settle();
+        held.pick_fillet();
+        held.hold();
+        held.confirm("5");
+        act(&mut held);
+        assert!(held.shell.app().confirmation_running(), "{what}");
+        held.answer();
+        let digest = held.shell.app().action_digest().to_owned();
+        assert!(done(&held), "{what}: {digest}");
+        // `solids` counts hidden parts as well.
+        assert_volumes(&held.volumes(), &[BOX_MM3 - FILLET_5_MM3], what);
+    }
+}
+
+/// Its letters chose tools behind the dialog, and the digit became the name.
+#[test]
+fn a_name_typed_meanwhile_goes_to_the_dialog_asked_for_before_it() {
+    let mut held = Held::new();
+    held.pick_fillet();
+    held.hold();
+    held.confirm("5");
+    held.shell.press_key_once(Key::F2);
+    held.type_meanwhile("Noha 2");
+    held.shell.press_key_once(Key::Enter);
+    held.answer();
+    let snapshot = held.shell.app().document_snapshot();
+    let names = (snapshot.occurrences())
+        .map(|part| part.name().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["Noha 2"], "{}", held.shell.app().action_digest());
+    assert!(!held.shell.app().rename_occurrence_visible());
+    assert_eq!(held.tool(), Held::hint_of(AppCommand::Select));
+    assert_volumes(&held.volumes(), &[BOX_MM3 - FILLET_5_MM3], "the edit");
+}
+
+/// A tool chosen after the dialog waits until the dialog is closed.
+#[test]
+fn a_tool_chosen_meanwhile_does_not_start_behind_a_dialog() {
+    let mut held = Held::new();
+    held.pick_fillet();
+    held.hold();
+    held.confirm("5");
+    held.shell.press_key_once(Key::F2);
+    held.shell.click_command(AppCommand::Circle);
+    held.answer();
+    assert!(held.shell.app().rename_occurrence_visible());
+    assert_ne!(held.tool(), Held::hint_of(AppCommand::Circle));
+    held.shell.type_text("Leg");
+    held.shell.press_key(Key::Enter);
+    held.shell.settle();
+    assert!(!held.shell.app().rename_occurrence_visible());
+    assert_eq!(held.tool(), Held::hint_of(AppCommand::Circle));
+}
+
+#[test]
+fn the_command_search_opens_at_once_and_its_command_waits() {
+    let mut held = Held::new();
+    held.pick_fillet();
+    held.hold();
+    held.confirm("5");
+    held.shell.key_once(Key::K, harness::ctrl());
+    held.type_meanwhile("circle");
+    assert!(held.shell.has_visible_label("circle"), "the search has it");
+    held.shell.press_key_once(Key::Enter);
+    assert!(held.shell.app().confirmation_running());
+    held.answer();
+    assert_eq!(held.tool(), Held::hint_of(AppCommand::Circle));
+    assert_volumes(&held.volumes(), &[BOX_MM3 - FILLET_5_MM3], "the edit");
+}
+
+/// The cut opens at once, and a click before it still meets what was shown then.
+#[test]
+fn the_section_opens_at_once_and_a_click_before_it_keeps_its_face() {
+    let mut held = Held::new();
+    held.pick_fillet();
+    held.hold();
+    held.confirm("5");
+    held.shell.press_key_once(Key::P);
+    let top = at(&held.shell, v(50.0, 30.0, 20.0));
+    held.shell.click_at_once(top);
+    held.shell.open_menu("menu-view");
+    let section = held.shell.app().command_label(AppCommand::Section);
+    held.shell.click_button_label_once(&section);
+    assert!(held.shell.app().confirmation_running());
+    assert!(held.shell.app().section().is_some(), "the cut is open");
+    held.answer();
+    assert!(held.shell.app().section().is_some(), "it stays open");
+    typed(&mut held.shell, "10");
+    let pushed = BOX_MM3 - FILLET_5_MM3 + 10.0 * 100.0 * 55.0;
+    assert_volumes(&held.volumes(), &[pushed], "the top face");
+}
+
+/// The value was given to the menu or the review, which threw it away.
+#[test]
+fn a_value_typed_meanwhile_is_not_lost_to_an_open_menu_or_review() {
+    for over in ["menu", "review"] {
+        let mut held = Held::new();
+        if over == "review" {
+            held.shell.key(Key::A, harness::ctrl());
+            held.shell.click_submenu_command(
+                "menu-tools",
+                "menu-tools-analysis",
+                AppCommand::ReviewSteadyThermal,
+            );
+        }
+        held.pick_fillet();
+        held.hold();
+        held.confirm("5");
+        held.shell.press_key_once(Key::P);
+        let top = at(&held.shell, v(50.0, 30.0, 20.0));
+        held.shell.click_at_once(top);
+        held.type_meanwhile("10");
+        held.shell.press_key_once(Key::Enter);
+        if over == "review" {
+            let title = held.text("thermal-review-title");
+            let title = held.shell.label_rect(&title).center();
+            held.shell.move_pointer(title);
+        } else {
+            held.shell.open_menu("menu-file");
+        }
+        held.answer();
+        let pushed = BOX_MM3 - FILLET_5_MM3 + 10.0 * 100.0 * 55.0;
+        let what = format!("{over}: {}", held.shell.app().action_digest());
+        assert_volumes(&held.volumes(), &[pushed], &what);
+    }
+}
+
+/// The window under the pointer took the Esc the status line offers.
+#[test]
+fn esc_over_a_window_stops_the_calculation_first() {
+    let mut held = Held::new();
+    (held.shell).click_menu_command("menu-window", AppCommand::MaterialTakeoff);
+    held.shell.close_menu("menu-window");
+    let title = held.text("window-material-takeoff");
+    held.pick_fillet();
+    held.hold();
+    held.confirm("5");
+    let over = held.shell.label_rect(&title).center() + vec2(0.0, 1.0);
+    held.shell.move_pointer(over);
+    held.shell.press_key_once(Key::Escape);
+    assert!(!held.shell.app().confirmation_running());
+    held.says("digest-exact-calculation-cancelled");
+    assert!(held.shell.has_visible_label(&title), "the window stays");
+    held.shell.press_key_once(Key::Escape);
+    held.shell.step();
+    assert!(!held.shell.has_role_and_label(Role::Window, &title));
+    held.answer();
+    assert_volumes(&held.volumes(), &[BOX_MM3], "stopped");
+}
+
+/// New threw away what was asked for after it. A tool is for any document; the eye was that
+/// of a part of the old one.
+#[test]
+fn what_follows_a_new_document_is_done_in_it_or_said_to_be_left_out() {
+    let mut held = Held::new();
+    held.pick_fillet();
+    held.hold();
+    held.confirm("5");
+    held.shell.key_once(Key::S, harness::ctrl());
+    held.shell.key_once(Key::N, harness::ctrl());
+    held.shell.press_key_once(Key::C);
+    let eye = held.text_of("outliner-hide-part", "Box-1");
+    held.shell.click_button_label_once(&eye);
+    held.answer();
+    assert_volumes(&held.volumes(), &[], "the new document");
+    assert_eq!(held.tool(), Held::hint_of(AppCommand::Circle));
+    held.says("digest-waiting-dropped");
+    assert_volumes(&held.saved(), &[BOX_MM3 - FILLET_5_MM3], "the file");
 }

@@ -29,6 +29,20 @@ fn flag_name(flag: ViewFlag) -> &'static str {
         .trim_start_matches("view-")
 }
 
+/// What shows and hides the layers as `view` was saved.
+fn layer_switches(snapshot: &Snapshot, view: &SavedView) -> Vec<CanonicalCommand> {
+    snapshot
+        .tags()
+        .filter_map(|tag| {
+            let visible = !view.hidden_tags.contains(&tag.id());
+            (tag.visible() != visible).then_some(CanonicalCommand::SetTagVisibility {
+                id: tag.id(),
+                visible,
+            })
+        })
+        .collect()
+}
+
 impl KetchupApp {
     /// Saved views in creation order, as (id, name).
     pub fn saved_views(&self) -> Vec<(SavedViewId, String)> {
@@ -232,16 +246,7 @@ impl KetchupApp {
         let Some(view) = snapshot.saved_view(id).cloned() else {
             return false;
         };
-        let commands = snapshot
-            .tags()
-            .filter_map(|tag| {
-                let visible = !view.hidden_tags.contains(&tag.id());
-                (tag.visible() != visible).then_some(CanonicalCommand::SetTagVisibility {
-                    id: tag.id(),
-                    visible,
-                })
-            })
-            .collect::<Vec<_>>();
+        let commands = layer_switches(&snapshot, &view);
         drop(snapshot);
         if !commands.is_empty() && !self.commit_batch(&CommandBatch::new(commands)) {
             return false;
@@ -258,6 +263,26 @@ impl KetchupApp {
             &BTreeMap::from([("name", view.name)]),
         );
         true
+    }
+
+    /// Shows a view its tab or row was clicked for: at once when it only turns the camera, in
+    /// its turn when it also switches layers.
+    fn show_scene(&mut self, id: SavedViewId) {
+        let snapshot = self.document.current();
+        let only_looks = (snapshot.saved_view(id))
+            .is_some_and(|view| layer_switches(&snapshot, view).is_empty());
+        if only_looks && self.nothing_waits() {
+            self.activate_saved_view(id);
+        } else {
+            self.in_turn(move |app| app.activate_saved_view(id));
+        }
+    }
+
+    /// Empties the name field once `name` is used, unless another was typed since.
+    fn forget_typed_view_name(&mut self, name: &str) {
+        if self.saved_views_ui.name == name {
+            self.saved_views_ui.name.clear();
+        }
     }
 
     /// Point the camera as `camera` describes; display state is unchanged. In a window of
@@ -334,7 +359,7 @@ impl KetchupApp {
             && now - clicked_at >= double_click_delay
         {
             self.saved_views_ui.pending_activation = None;
-            self.activate_saved_view(id);
+            self.show_scene(id);
         }
         let layout = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
         ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), HEIGHT), layout, |ui| {
@@ -365,7 +390,7 @@ impl KetchupApp {
                         .button(self.catalog.format("saved-views-update", &arguments))
                         .clicked()
                     {
-                        self.update_saved_view(id);
+                        self.in_turn(move |app| app.update_saved_view(id));
                         ui.close();
                     }
                     if ui.button(self.catalog.text("scenes-rename")).clicked() {
@@ -376,15 +401,14 @@ impl KetchupApp {
                         .button(self.catalog.format("saved-views-delete", &arguments))
                         .clicked()
                     {
-                        self.delete_saved_view(id);
+                        self.in_turn(move |app| app.delete_saved_view(id));
                         ui.close();
                     }
                 });
             }
             let add = icon_button(ui, true, "+", &self.catalog.text("scenes-add"));
             if add.clicked() {
-                let name = self.next_scene_name();
-                self.save_view(&name);
+                self.in_turn(|app| app.save_view(&app.next_scene_name()));
             }
         });
     }
@@ -421,7 +445,7 @@ impl KetchupApp {
             let typed = typed.trim().to_owned();
             self.saved_views_ui.renaming = None;
             if self.can_rename_saved_view(id, &typed) {
-                self.rename_saved_view(id, &typed);
+                self.in_turn(move |app| app.rename_saved_view(id, &typed));
             } else if typed != name && self.saved_view_id(&typed).is_some() {
                 self.digest = self.catalog.format(
                     "digest-saved-view-name-taken",
@@ -453,9 +477,11 @@ impl KetchupApp {
                 .clicked()
             {
                 let name = self.saved_views_ui.name.clone();
-                if self.save_view(&name).is_some() {
-                    self.saved_views_ui.name.clear();
-                }
+                self.in_turn(move |app| {
+                    if app.save_view(&name).is_some() {
+                        app.forget_typed_view_name(&name);
+                    }
+                });
             }
         });
         for (id, name) in self.saved_views() {
@@ -468,7 +494,7 @@ impl KetchupApp {
                     &self.catalog.format("saved-views-activate", &arguments),
                 );
                 if activate.clicked() {
-                    self.activate_saved_view(id);
+                    self.show_scene(id);
                 }
                 let update = icon_button(
                     ui,
@@ -477,7 +503,7 @@ impl KetchupApp {
                     &self.catalog.format("saved-views-update", &arguments),
                 );
                 if update.clicked() {
-                    self.update_saved_view(id);
+                    self.in_turn(move |app| app.update_saved_view(id));
                 }
                 let typed = self.saved_views_ui.name.clone();
                 let rename_enabled = self.can_rename_saved_view(id, &typed);
@@ -487,8 +513,12 @@ impl KetchupApp {
                     "✏",
                     &self.catalog.format("saved-views-rename", &arguments),
                 );
-                if rename.clicked() && self.rename_saved_view(id, &typed) {
-                    self.saved_views_ui.name.clear();
+                if rename.clicked() {
+                    self.in_turn(move |app| {
+                        if app.rename_saved_view(id, &typed) {
+                            app.forget_typed_view_name(&typed);
+                        }
+                    });
                 }
                 let delete = icon_button(
                     ui,
@@ -497,7 +527,7 @@ impl KetchupApp {
                     &self.catalog.format("saved-views-delete", &arguments),
                 );
                 if delete.clicked() {
-                    self.delete_saved_view(id);
+                    self.in_turn(move |app| app.delete_saved_view(id));
                 }
                 self.viewer_scene_controls(ui, id, &name);
             });

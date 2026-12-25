@@ -97,12 +97,12 @@ impl KetchupApp {
         };
         // Leaving the tool or ending its gesture ends the edit as well.
         if self.tool_preview.is_none() {
-            self.drop_waiting_for_the_edit();
+            self.drop_waiting_for_the_choice();
             return false;
         }
         if edit.confirmed != self.awaited_value() {
             self.digest = self.dropped_edit(&edit.confirmed);
-            self.drop_waiting_for_the_edit();
+            self.drop_waiting_for_the_choice();
             return false;
         }
         if !edit.candidate.finish(None) {

@@ -520,11 +520,11 @@ impl KetchupApp {
             self.modal.close::<PendingStlImport>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if import {
-            let pending = self
-                .modal
-                .remove::<PendingStlImport>()
-                .expect("the STL review window has a pending import");
-            self.start_stl_import(pending);
+            self.in_turn(|app| {
+                if let Some(pending) = app.modal.remove::<PendingStlImport>() {
+                    app.start_stl_import(pending);
+                }
+            });
         }
     }
 
@@ -684,15 +684,24 @@ impl KetchupApp {
             self.modal.close::<PendingDxfImport>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if import {
-            let pending = self
-                .modal
-                .remove::<PendingDxfImport>()
-                .expect("the DXF review window has a pending import");
-            if let Err(error) = self.import_dxf_from(&pending) {
-                // The import has shown the refusal; logged with its cause (TST-140).
-                ketchup_rejection::log!("DXF import refused: {error}");
-            }
+            self.import_reviewed("DXF", Self::import_dxf_from);
         }
+    }
+
+    /// Closes the review of an import in its turn and does what it shows.
+    pub(crate) fn import_reviewed<P: crate::slot::Variant<Modal> + 'static>(
+        &mut self,
+        kind: &'static str,
+        import: fn(&mut Self, &P) -> Result<(), ImportError>,
+    ) {
+        self.in_turn(move |app| {
+            if let Some(pending) = app.modal.remove::<P>()
+                && let Err(error) = import(app, &pending)
+            {
+                // The import has shown the refusal; logged with its cause (TST-140).
+                ketchup_rejection::log!("{kind} import refused: {error}");
+            }
+        });
     }
 
     /// The parts and solids an exact import leaves out, each with its reason,
@@ -768,14 +777,7 @@ impl KetchupApp {
             self.modal.close::<PendingStepImport>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if import {
-            let pending = self
-                .modal
-                .remove::<PendingStepImport>()
-                .expect("the STEP review window has a pending import");
-            if let Err(error) = self.import_step_from(&pending) {
-                // The import has shown the refusal; logged with its cause (TST-140).
-                ketchup_rejection::log!("STEP import refused: {error}");
-            }
+            self.import_reviewed("STEP", Self::import_step_from);
         }
     }
 
@@ -846,14 +848,7 @@ impl KetchupApp {
             self.modal.close::<PendingIgesImport>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if import {
-            let pending = self
-                .modal
-                .remove::<PendingIgesImport>()
-                .expect("the IGES review window has a pending import");
-            if let Err(error) = self.import_iges_from(&pending) {
-                // The import has shown the refusal; logged with its cause (TST-140).
-                ketchup_rejection::log!("IGES import refused: {error}");
-            }
+            self.import_reviewed("IGES", Self::import_iges_from);
         }
     }
 
@@ -933,14 +928,7 @@ impl KetchupApp {
             self.modal.close::<PendingSketchupSceneImport>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if import {
-            let pending = self
-                .modal
-                .remove::<PendingSketchupSceneImport>()
-                .expect("the SketchUp scene review window has a pending import");
-            if let Err(error) = self.import_sketchup_scene_from(&pending) {
-                // The import has shown the refusal; logged with its cause (TST-140).
-                ketchup_rejection::log!("SketchUp scene import refused: {error}");
-            }
+            self.import_reviewed("SketchUp scene", Self::import_sketchup_scene_from);
         }
     }
 }

@@ -455,7 +455,7 @@ impl KetchupApp {
             )
             .clicked()
         {
-            self.use_selected_edge_axis();
+            self.in_turn(Self::use_selected_edge_axis);
         }
         ui.small(self.catalog.text(if selected_edge_available {
             "helix-selected-edge-ready"
@@ -512,7 +512,7 @@ impl KetchupApp {
             }
         });
         if let Some(kind) = construction {
-            self.create_construction_geometry(kind);
+            self.in_turn(move |app| app.create_construction_geometry(kind));
         }
         changed |= scalar_row(
             ui,
@@ -593,7 +593,7 @@ impl KetchupApp {
                 self.helix_tool.profile_entities(),
             )
         {
-            self.create_helix(parameters, profile);
+            self.in_turn(move |app| app.create_helix(parameters, profile));
         }
     }
 

@@ -1250,7 +1250,7 @@ impl KetchupApp {
             ));
         }
         if ui.button(self.catalog.text("parameters-apply")).clicked() {
-            self.apply_parameter_expression();
+            self.in_turn(Self::apply_parameter_expression);
         }
         ui.separator();
     }

@@ -65,13 +65,18 @@ impl KetchupApp {
         }
     }
 
-    /// Whether plain keys belong to what lies over the model: an open menu, a dialog with
-    /// fields wherever its focus is, or a review under the pointer. A letter typed there must
-    /// not start a tool behind it. A linetype is given to lines picked on the canvas while its
-    /// dialog stays open, so the canvas keeps its keys there.
-    pub(crate) fn dialog_takes_keys(&self, context: &egui::Context) -> bool {
+    /// Whether a dialog with fields is open. A linetype is given to lines picked on the
+    /// canvas while its dialog stays open, so that one does not count.
+    pub(crate) fn dialog_open(&self) -> bool {
         (self.modal.is_some() && !matches!(self.modal, Some(Modal::Linetype(_))))
             || self.live.plugin_menu.asks()
+    }
+
+    /// Whether plain keys belong to what lies over the model: an open menu, a dialog wherever
+    /// its focus is, or a review under the pointer. A letter typed there must not start a tool
+    /// behind it.
+    pub(crate) fn dialog_takes_keys(&self, context: &egui::Context) -> bool {
+        self.dialog_open()
             || menu_or_question_open(context)
             || window_under_pointer(context)
                 .is_some_and(|window| REVIEWS.iter().any(|review| window == egui::Id::new(review)))
@@ -97,9 +102,10 @@ impl KetchupApp {
             self.digest = self.catalog.text("digest-cancelled");
             return true;
         }
+        // Work windows beside the model wait: the status line says that Esc stops the edit.
         self.live.plugin_menu.close()
-            || left_a_window_field(context)
-            || self.close_window_under_pointer(context)
+            || (!self.confirmation_running()
+                && (left_a_window_field(context) || self.close_window_under_pointer(context)))
     }
 
     /// Cancels the dialog that waits for an answer; false when none does.

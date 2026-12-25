@@ -115,7 +115,7 @@ impl KetchupApp {
             let (underlay, object) = (draft.underlay, draft.object);
             let mut edit = draft.edit.clone();
             edit.text_override = edit.text_override.trim().to_owned();
-            self.redimension_underlay_object(underlay, object, edit);
+            self.in_turn(move |app| app.redimension_underlay_object(underlay, object, edit));
         }
     }
 

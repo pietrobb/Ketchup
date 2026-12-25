@@ -77,12 +77,12 @@ FROZEN_MODULES = {
     "crates/ketchup-model/src/import/dxf.rs": 4337,
     # Past FREEZE_AT_LINES when the check began to require it (review 2026-11-08 TST-253);
     # live_bridge.rs and exact_worker.rs are the ones that review found growing.
-    "crates/ketchup-app/src/app/drawing.rs": 2759,
+    "crates/ketchup-app/src/app/drawing.rs": 2755,
     "crates/ketchup-app/src/app/structure.rs": 1237,
     "crates/ketchup-app/src/app/transform.rs": 2668,
     "crates/ketchup-app/src/app/viewport.rs": 4040,
-    "crates/ketchup-app/src/assembly_ui.rs": 3166,
-    "crates/ketchup-app/src/feature_history_ui.rs": 3257,
+    "crates/ketchup-app/src/assembly_ui.rs": 3122,
+    "crates/ketchup-app/src/feature_history_ui.rs": 3128,
     "crates/ketchup-app/src/live_bridge.rs": 3113,
     "crates/ketchup-application/src/planner.rs": 3844,
     "crates/ketchup-application/src/validation.rs": 4044,
@@ -108,8 +108,8 @@ MAX_FUNCTION_LINES = 400
 # Production functions that were already longer, with their length. They may
 # shrink but not grow; an entry is removed once its function fits the limit.
 LONG_FUNCTIONS = {
-    "crates/ketchup-app/src/assembly_ui.rs::show_assembly_editor_content": 729,
-    "crates/ketchup-app/src/feature_history_ui.rs::show_feature_history_content": 628,
+    "crates/ketchup-app/src/assembly_ui.rs::show_assembly_editor_content": 684,
+    "crates/ketchup-app/src/feature_history_ui.rs::show_feature_history_content": 548,
     "crates/ketchup-application/src/append_feature.rs::plan_feature_kind": 616,
     "crates/ketchup-application/src/creation.rs::plan_creation": 411,
     "crates/ketchup-application/src/planner.rs::plan_assistant_cad_edit_program_with_outputs": 1506,

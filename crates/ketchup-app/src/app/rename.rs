@@ -166,7 +166,7 @@ impl KetchupApp {
             self.modal.close::<PendingOccurrenceRename>();
             self.digest = self.catalog.text("digest-cancelled");
         } else if rename {
-            self.confirm_occurrence_rename();
+            self.in_turn(Self::confirm_occurrence_rename);
         }
     }
 

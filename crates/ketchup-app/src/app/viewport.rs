@@ -1430,7 +1430,7 @@ impl KetchupApp {
         }
 
         let placing = self.clipboard.pending.is_some();
-        let held = placing || held;
+        let (placing, held) = (placing && !held, placing || held);
         if !held
             && response.hovered()
             && let Some(pointer) = primary_press

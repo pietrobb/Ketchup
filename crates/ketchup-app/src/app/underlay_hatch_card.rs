@@ -236,7 +236,7 @@ impl KetchupApp {
                         scale,
                         angle_deg: angle,
                     });
-                    self.rehatch_underlay_object(underlay, object, hatch);
+                    self.in_turn(move |app| app.rehatch_underlay_object(underlay, object, hatch));
                 }
                 _ => self.digest = self.catalog.text("digest-underlay-hatch-number"),
             }

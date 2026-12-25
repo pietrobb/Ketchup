@@ -20,7 +20,7 @@ impl KetchupApp {
             submenu(ui, self.catalog.text("context-lineweight"), |ui| {
                 for weight in std::iter::once(BY_LAYER).chain(OFFERED_HMM) {
                     if ui.button(self.lineweight_label(weight)).clicked() {
-                        self.weigh_picked_underlay_objects(weight);
+                        self.in_turn(move |app| app.weigh_picked_underlay_objects(weight));
                         ui.close();
                     }
                 }
@@ -34,7 +34,7 @@ impl KetchupApp {
                 .button(self.catalog.text("context-match-properties"))
                 .clicked()
             {
-                self.start_underlay_brush();
+                self.in_turn(Self::start_underlay_brush);
                 ui.close();
             }
         }
