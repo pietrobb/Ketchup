@@ -540,7 +540,7 @@ impl KetchupApp {
                 let scale = distance(to) / distance(at);
                 let map = (scale.is_finite() && scale > 0.0)
                     .then(|| similarity([0.0, 0.0], 0.0, scale, center, None));
-                self.commit_underlay_objects_map(drag.underlay, &[drag.object], map, false);
+                self.commit_underlay_objects_map(drag.underlay, &[drag.object], map, None);
             }
             UnderlayGrip::Corner { at, .. } | UnderlayGrip::Side { at, .. } => {
                 let to = found.to_local(point);

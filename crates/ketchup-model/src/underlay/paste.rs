@@ -5,9 +5,11 @@
 
 use std::collections::BTreeSet;
 
+use super::edited_size::DrawingSize;
 use super::edits::{
     UnderlayEdits, UnderlayObjectError, current_object, top_level, with_edits_on_layers,
 };
+use super::object_query::ObjectIndex;
 use super::objects::Affine;
 use super::{Underlay, UnderlayId, UnderlayLines, UnderlayPlanError};
 use crate::document::{CommandBatch, Snapshot};
@@ -53,7 +55,7 @@ pub fn plan_underlay_object_paste(
     }
     let from = &copied.underlay.edits;
     let source = (from, copied.lines.as_ref());
-    let mut edits = plan_copies(underlay, read, lines, source, &copied.objects, map)?;
+    let mut edits = plan_copies(underlay, read, lines, source, &copied.objects, &[*map])?;
     let mut layers = BTreeSet::new();
     for object in &copied.objects {
         let layer = (copied.lines.objects())
@@ -75,33 +77,54 @@ pub fn plan_underlay_object_paste(
 
 /// The edits of `underlay`, whose lines as read are `read` and as drawn now `lines`, with
 /// copies of the top-level objects `ids` of `source`, lines of the same drawing as read and
-/// the edits they are drawn with, mapped by `map`.
+/// the edits they are drawn with, mapped by each of `maps` in turn.
 pub(super) fn plan_copies(
     underlay: &Underlay,
     read: &UnderlayLines,
     lines: &UnderlayLines,
     (from, drawn): (&UnderlayEdits, &UnderlayLines),
     ids: &BTreeSet<u32>,
-    map: &Affine,
+    maps: &[Affine],
 ) -> Result<UnderlayEdits, UnderlayObjectError> {
-    if !super::drawn::is_similarity(map) {
-        return Err(UnderlayObjectError::InvalidMap);
-    }
     let mut edits = underlay.edits.clone();
-    let next = u32::try_from(lines.objects().objects.len()).unwrap_or(u32::MAX);
-    super::weights::carry_to_copies(from, drawn, ids, map, &mut edits, next);
-    for id in ids {
-        let object = top_level(&drawn.objects().objects, *id)?;
-        edits
-            .added
-            .push(current_object(from, object, *id)?.transformed(map));
-    }
-    // Measured as `Underlay::with_edits` measures them, against the lines as read: a copy of
-    // a copy names the object read, which a removal leaves empty in the lines drawn now but
-    // which it draws in full (review 2026-11-01 MD-100).
-    let size = read.edited_size(&edits);
-    if !size.fits() {
-        return Err(UnderlayObjectError::TooLarge(size));
+    let mut next = u32::try_from(lines.objects().objects.len()).unwrap_or(u32::MAX);
+    let index = ObjectIndex::new(drawn);
+    let copied = ids.iter().map(|id| index.below(*id).len()).sum::<usize>();
+    let copied = u32::try_from(copied).unwrap_or(u32::MAX);
+    let before = read.edited_size(&edits);
+    for (at, map) in maps.iter().enumerate() {
+        if !super::drawn::is_similarity(map) {
+            return Err(UnderlayObjectError::InvalidMap);
+        }
+        super::weights::carry_to_copies(from, drawn, ids, map, &mut edits, next);
+        next = next.saturating_add(copied);
+        for id in ids {
+            let object = top_level(&drawn.objects().objects, *id)?;
+            edits
+                .added
+                .push(current_object(from, object, *id)?.transformed(map));
+        }
+        if at > 0 {
+            continue;
+        }
+        // Each copy is as large as the first, so what does not fit is refused before it is
+        // made. Measured as `Underlay::with_edits` measures them, against the lines as read: a
+        // copy of a copy names the object read, which a removal leaves empty in the lines
+        // drawn now but which it draws in full (review 2026-11-01 MD-100).
+        let first = read.edited_size(&edits);
+        let all = |before: usize, first: usize| {
+            first
+                .saturating_sub(before)
+                .saturating_mul(maps.len())
+                .saturating_add(before)
+        };
+        let size = DrawingSize {
+            objects: all(before.objects, first.objects),
+            bytes: all(before.bytes, first.bytes),
+        };
+        if !size.fits() {
+            return Err(UnderlayObjectError::TooLarge(size));
+        }
     }
     Ok(edits)
 }

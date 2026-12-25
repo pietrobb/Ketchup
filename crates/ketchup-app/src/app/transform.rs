@@ -8,7 +8,7 @@ use ketchup_model::underlay::placement::axis_turn;
 
 impl KetchupApp {
     pub(crate) fn end_transform_correction(&mut self) {
-        self.transform_tool.correction = None;
+        self.transform_tool.end_correction();
     }
 
     pub(crate) fn record_transform_correction(

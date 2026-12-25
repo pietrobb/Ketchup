@@ -958,15 +958,8 @@ pub fn plan_underlay_object_transform(
     let unique = ids.iter().copied().collect::<BTreeSet<_>>();
     let known = match transform {
         ObjectTransform::Copy { read } => {
-            return super::paste::plan_copies(
-                underlay,
-                read,
-                lines,
-                (&underlay.edits, lines),
-                &unique,
-                map,
-            )
-            .map(|edits| with_edits(underlay, edits));
+            let maps = &[*map];
+            return plan_underlay_object_copies(snapshot, id, (read, lines), &unique, maps);
         }
         ObjectTransform::Move { known } => known,
     };
@@ -1005,6 +998,27 @@ pub fn plan_underlay_object_transform(
     // A hatch moved itself is where it goes already.
     follow_boundaries(&mut edits, lines, &outlines, &unique, known);
     Ok(with_edits(underlay, edits))
+}
+
+/// One batch, so one Undo step, that adds a copy of the top-level objects `ids` of the drawing
+/// of underlay `id` for each of `maps` (moves, turns, mirrors or uniform scales); its lines
+/// are `lines`: as read and as drawn now (R1223og-UL-G9).
+pub fn plan_underlay_object_copies(
+    snapshot: &Snapshot,
+    id: super::UnderlayId,
+    (read, lines): (&UnderlayLines, &UnderlayLines),
+    ids: &BTreeSet<u32>,
+    maps: &[Affine],
+) -> Result<CommandBatch, UnderlayObjectError> {
+    let underlay = snapshot
+        .underlay(id)
+        .ok_or(UnderlayObjectError::Plan(UnderlayPlanError::NotFound(id)))?;
+    if ids.is_empty() || maps.is_empty() {
+        return Err(UnderlayObjectError::Empty);
+    }
+    let source = (&underlay.edits, lines);
+    super::paste::plan_copies(underlay, read, lines, source, ids, maps)
+        .map(|edits| with_edits(underlay, edits))
 }
 
 /// What the top-level `object`, object `id` of a drawing drawn with `edits`, is now: the

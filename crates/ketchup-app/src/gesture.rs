@@ -17,6 +17,7 @@ use crate::app::flat_face::ShapePlane;
 use crate::app::underlay_dimension_tool::DimensionChain;
 use crate::app::underlay_grips::UnderlayGripDrag;
 use crate::slot::slot_variants;
+use ketchup_model::underlay::UnderlayId;
 
 #[derive(Default)]
 pub(crate) struct Gesture {
@@ -395,6 +396,20 @@ pub(crate) struct MoveCorrection {
 pub(crate) struct MoveCopyCorrection {
     pub(crate) copied: Copied,
     pub(crate) delta_mm: Vec3,
+}
+
+/// Objects of a drawing a Move copied, for a typed value that makes the copies again.
+#[derive(Clone)]
+pub(crate) struct DrawingCopyCorrection {
+    /// The document with the copies, which a typed value is for.
+    pub(crate) revision: u64,
+    pub(crate) canonical_digest: String,
+    pub(crate) underlay: UnderlayId,
+    /// The objects copied, which stay picked.
+    pub(crate) ids: Vec<u32>,
+    pub(crate) delta_mm: Vec3,
+    pub(crate) array_mode: MoveCopyArrayMode,
+    pub(crate) array_count: usize,
 }
 
 #[derive(Clone)]

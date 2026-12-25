@@ -123,6 +123,14 @@ pub(crate) struct TransformToolState {
     pub(crate) session: Option<ToolSession>,
     pub(crate) input: TransformInputInterpreter,
     pub(crate) correction: Option<CorrectionSession>,
+    pub(crate) drawing_copy: Option<crate::gesture::DrawingCopyCorrection>,
+}
+
+impl TransformToolState {
+    pub(crate) fn end_correction(&mut self) {
+        self.correction = None;
+        self.drawing_copy = None;
+    }
 }
 
 /// The typed value box under the viewport.

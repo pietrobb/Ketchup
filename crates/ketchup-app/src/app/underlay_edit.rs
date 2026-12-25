@@ -10,7 +10,7 @@ use crate::*;
 use ketchup_model::underlay::drawn::DrawnShape;
 use ketchup_model::underlay::edits::{
     ObjectTransform, UnderlayObjectError, plan_underlay_drawing, plan_underlay_edit_discard,
-    plan_underlay_object_removal, plan_underlay_object_transform,
+    plan_underlay_object_copies, plan_underlay_object_removal, plan_underlay_object_transform,
 };
 use ketchup_model::underlay::line_edit::{LineEdit, plan_underlay_line_edit};
 use ketchup_model::underlay::object_query::ObjectIndex;
@@ -407,6 +407,24 @@ impl KetchupApp {
                 ObjectTransform::Move { known: &known }
             };
             plan_underlay_object_transform(snapshot, underlay, lines, ids, map, transform)
+        })
+    }
+
+    /// Adds a copy of the objects `ids` of the drawing of `underlay` for each of `maps`, as one
+    /// Undo step.
+    pub(super) fn copy_underlay_objects(
+        &mut self,
+        underlay: UnderlayId,
+        ids: &BTreeSet<u32>,
+        maps: &[Affine],
+        find: FindRegions,
+    ) -> Result<Vec<FollowedChange>, UnderlayEditError> {
+        let snapshot = self.document.current();
+        let read = (snapshot.underlay(underlay))
+            .and_then(|found| self.cached_decoded_underlay_lines(found))
+            .ok_or(UnderlayEditError::NoLines)?;
+        self.edit_underlay_drawing(underlay, find, |snapshot, lines| {
+            plan_underlay_object_copies(snapshot, underlay, (&read, lines), ids, maps)
         })
     }
 

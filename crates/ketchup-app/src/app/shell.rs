@@ -247,6 +247,7 @@ impl KetchupApp {
                 session: None,
                 input: TransformInputInterpreter::default(),
                 correction: None,
+                drawing_copy: None,
             },
             value_box: app_state::ValueBox {
                 input: String::new(),
