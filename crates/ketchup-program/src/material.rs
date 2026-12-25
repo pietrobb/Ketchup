@@ -63,6 +63,28 @@ impl Part {
         Some(Self::along(&stock, entry, inward, radius, 0.0, limit))
     }
 
+    /// The material a blind hole `depth` deep is drilled in, up to `limit`, and
+    /// whether the hole runs into a recess of the part. One that drills material
+    /// and then runs into a pocket or cut-out of the same part ends there,
+    /// inside the part: only leaving its outer surface breaks through, so that
+    /// is what it is measured to (owner 2026-11-23, a fitting's pin hole into
+    /// the pocket of its support unit). `None` as for [`Part::material_along`].
+    pub(crate) fn behind_blind(
+        &self,
+        entry: [f64; 3],
+        inward: [f64; 3],
+        radius: f64,
+        depth: f64,
+        limit: f64,
+    ) -> Option<(f64, bool)> {
+        let material = self.material_along(entry, inward, radius, depth, limit)?;
+        if material > CONTACT_FIT_MM && depth >= material - CONTACT_FIT_MM {
+            let stock = self.stock_along(entry, inward, radius, limit)?;
+            return Some((stock, stock > material + CONTACT_FIT_MM));
+        }
+        Some((material, false))
+    }
+
     fn along(
         material: &impl Fn([f64; 3]) -> bool,
         entry: [f64; 3],

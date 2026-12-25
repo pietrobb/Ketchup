@@ -1082,6 +1082,52 @@ fn a_recess_behind_a_hole_and_nearer_aside_is_told_twice() {
     assert_eq!(check(33.0, &both), []);
 }
 
+/// A hole that crosses a slot and ends before a second recess, or before the
+/// part's own outer side: the wall there was taken as told by the check of the
+/// material behind the hole, which past the slot reads the outer side alone
+/// (review run 1733).
+#[test]
+fn a_wall_past_a_slot_the_hole_crosses_is_told_once() {
+    let slot = "cut(p,profile=[(10,40),(20,40),(20,60),(10,60)],through=True,name='slot')\n";
+    let win = "cut(p,profile=[(32,40),(60,40),(60,60),(32,60)],through=True,name='win')\n";
+    let across = "hole(p,'x-',at=(50,9),diameter=5,depth=30,id='bore')\n";
+    // From above, across a pocket in the plate's end, to one in its back.
+    let down = "hole(p,'z+',at=(10,50),diameter=5,depth=14,id='bore')\n\
+                pocket(p,'x-',rect=(40,6,60,14),depth=16,id='slot')\n\
+                pocket(p,'z-',rect=(4,40,30,60),depth=2,id='win')\n";
+    let check = |length: f64, machining: &str| {
+        let source = format!(
+            "workshop(drills=[(5,40)],cutters=[(8,20)],corner_radius=4,min_wall=4)\n\
+             p=box('plate',({length},100,18),grounded=True)\n{machining}"
+        );
+        let report = run("workshop.star", &source, &BTreeMap::new()).unwrap().1;
+        let missed = report.bom.limits_missed.clone();
+        let found = (report.issues.into_iter())
+            .filter(|issue| issue.severity == Severity::Warning && issue.kind != "floating_part")
+            .collect::<Vec<_>>();
+        (found, missed)
+    };
+    let behind = "hole_wall_too_thin";
+    let between = "wall_too_thin";
+    let left = ["bore", "leaving 2 mm"];
+    for (length, machining, kind, texts) in [
+        (200.0, format!("{across}{win}"), behind, left),
+        (32.0, format!("{across}{slot}"), behind, left),
+        (
+            200.0,
+            format!("{across}{slot}{win}"),
+            between,
+            ["win", "2 mm"],
+        ),
+        (200.0, down.to_owned(), between, ["win", "2 mm"]),
+    ] {
+        let (found, missed) = check(length, &machining);
+        assert_eq!(found.len(), 1, "{length} {machining}: {found:?}");
+        says(&found[0], kind, &texts);
+        assert_eq!(missed[kind], ["plate"]);
+    }
+}
+
 /// An instance is its component's part once more, and cannot be edited apart.
 #[test]
 fn an_accepted_limit_holds_in_every_instance_and_no_copy() {
