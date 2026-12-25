@@ -88,7 +88,7 @@ Tool matrix for the shapes and edits that the model, the program and the MCP too
 | Ellipse (E) | centre, first half-axis end, second half-axis | centre → first half-axis end, then the second follows the pointer | first half-axis + Enter, then the second + Enter | drops the ellipse in progress |
 | Spline (S) | a click per point; a click on the first point closes it | first point → second point | distance to the next point toward the pointer + Enter; Enter alone closes | closes the spline with ≥ 4 points, else drops it |
 | Mirror (I) | with parts selected, a click on a face mirrors them across its plane | — (one click) | plane offset from the face + Enter | leaves the tool |
-| Offset (F) | with a closed profile selected, the pointer's distance from its outline is the offset (inside shrinks), a click draws the new outline; the selected one stays | — (one click) | exact signed distance + Enter; a typed value wins over the pointer | leaves the tool |
+| Offset (F) | with a closed profile selected, the pointer's distance from its outline is the offset (inside shrinks), a click draws the new outline, or each of them where it falls apart or closes round a hole; the selected one stays | — (one click) | exact signed distance + Enter; a typed value wins over the pointer | leaves the tool |
 
 ### 4. Viewport (center cell, bg `--bg`, `position: relative`, overflow hidden)
 Full-bleed render surface plus four non-interactive overlays (all `pointer-events: none` except the value box):
@@ -162,7 +162,7 @@ Clones the selected occurrence's definition and repoints only that occurrence. D
 Whole-document JSON snapshot before every committed batch; stack capped at 60; redo cleared on new edits. **One committed user batch = one visible undo step** (contract §2). Ctrl+Z / Ctrl+Y.
 
 ### Value box (VCB)
-Typing any of `0-9 . , -` anywhere (outside another input) appends to the value box and focuses it — the user never has to click it. Enter parses `,`, `;`, `x`, `*` as separators and applies to, in priority order: an active rectangle, an active line segment, the last push/pull, the last move. Esc clears the pending gesture.
+Typing any of `0-9 . , -` anywhere (outside another input) appends to the value box and focuses it — the user never has to click it. Enter parses `,`, `;`, `x`, `*` as separators and applies to, in priority order: an active rectangle, an active line segment, the last push/pull, the last move. Esc clears the pending gesture. While the exact shape of a confirmed edit is calculated the window goes on: Esc or Undo stops it, another value replaces it, another command runs after it.
 
 ### Keyboard
 `Space` select · `L` line · `R` rect · `P` push/pull · `M` move · `T` measure · `O` orbit · `H` pan · `Ctrl+A` select all · `Esc` cancel/deselect · `Delete`/`Backspace` delete selection · `Ctrl+Z` / `Ctrl+Y`.

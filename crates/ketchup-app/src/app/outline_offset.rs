@@ -198,7 +198,7 @@ impl KetchupApp {
 
     pub(crate) fn paint_planar_offset_preview(&self, painter: &egui::Painter, rect: Rect) {
         let stroke = Stroke::new(2.0_f32, Color32::from_rgb(255, 199, 68));
-        for outline in self.planar_offset_preview_outlines().unwrap_or_default() {
+        for outline in self.planar_offset_preview_outlines().into_iter().flatten() {
             let points = (outline.into_iter())
                 .map(|point| self.project(point, rect))
                 .collect();

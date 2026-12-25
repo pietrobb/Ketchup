@@ -11,7 +11,6 @@ use eframe::egui::Key;
 use harness::Shell;
 use ketchup_app::AppCommand;
 use std::f64::consts::PI;
-use std::time::{Duration, Instant};
 
 const FILLET_5_MM3: f64 = (25.0 - PI * 25.0 / 4.0) * 100.0;
 
@@ -65,13 +64,11 @@ fn the_window_goes_on_while_a_confirmed_edit_is_calculated_and_esc_stops_it() {
         let undo = shell.app().undo_step_count();
         hang(&mut shell, directory.path());
         let value = if pocket { "-5" } else { "5" };
-        let started = Instant::now();
         confirm(&mut shell, value);
         for _ in 0..10 {
             shell.step();
         }
-        // The worker answers after 20 seconds at the earliest.
-        assert!(started.elapsed() < Duration::from_secs(15));
+        // The worker has not answered: a window that waited for it would have the edit made.
         let calculating = shell.catalog().text("status-exact-calculating");
         let what = format!("program {program} pocket {pocket}");
         assert!(shell.app().confirmation_running(), "{what}");

@@ -11,6 +11,8 @@ use ketchup_geometry::linalg::{CubicBezier, cross2 as cross, dot2 as dot, sub2 a
 const CHECKED: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 /// Two pieces of a cubic this short that run across each other meet once at most.
 const CROSSING_SPAN: f64 = 1.0 / 16.0;
+/// How many of them make the cubic.
+const CROSSING_SPANS: u8 = 16;
 /// Pieces whose directions differ by less than about this, in radians, run along each
 /// other: they may meet more than once and are looked at in shorter ones.
 const ACROSS: f64 = 0.1;
@@ -268,10 +270,9 @@ impl Side {
                 let grows =
                     |share: f64| dot(sub(curve.eval(share), point), curve.derivative(share)) > 0.0;
                 let far = |share: f64| distance(curve.eval(share), point) >= distance_mm;
-                let steps = (1.0 / CROSSING_SPAN) as u32;
                 far(0.0)
                     && far(1.0)
-                    && (0..steps).all(|step| {
+                    && (0..CROSSING_SPANS).all(|step| {
                         let mut from = f64::from(step) * CROSSING_SPAN;
                         let mut to = from + CROSSING_SPAN;
                         if grows(from) || !grows(to) {

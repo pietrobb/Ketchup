@@ -221,11 +221,13 @@ impl KetchupApp {
             }
     }
 
+    /// Whether the command is kept for later, or used up by what still runs.
+    fn command_waits(&mut self, id: AppCommand) -> bool {
+        self.confirmation_takes_command(id) || self.defer_file_activity(id)
+    }
+
     pub(crate) fn dispatch_command(&mut self, id: AppCommand) {
-        if !self.command_enabled(id)
-            || self.confirmation_takes_command(id)
-            || self.defer_file_activity(id)
-        {
+        if !self.command_enabled(id) || self.command_waits(id) {
             return;
         }
         let spec = CommandRegistry::spec(id);

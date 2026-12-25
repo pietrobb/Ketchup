@@ -93,8 +93,8 @@ impl ImportedExactPackage {
             return Err(ExactProductError::InvalidWorkerEvidence);
         }
         if let Some(counts) = spec.topology_counts {
-            let measured = |ordinals: BTreeSet<u32>, count| {
-                ordinals.is_empty() || ordinals.len() == count as usize
+            let measured = |ordinals: BTreeSet<u32>, count: u32| {
+                ordinals.is_empty() || u32::try_from(ordinals.len()) == Ok(count)
             };
             if !measured(
                 faces.iter().map(|face| face.face_ordinal).collect(),
@@ -153,14 +153,13 @@ impl ImportedExactPackage {
             backend: spec.backend.clone(),
             tolerance: spec.tolerance.clone(),
         };
-        let topological_references = spec
-            .topology_counts
-            .map(|counts| {
+        let topological_references = match spec.topology_counts {
+            Some(counts) => {
                 publish_imported_topological_references(&identity, &source_sha256, counts)
-            })
-            .transpose()
-            .map_err(|error| ExactProductError::InvalidWorkerEvidence.because(error))?
-            .unwrap_or_default();
+                    .map_err(|error| ExactProductError::InvalidWorkerEvidence.because(error))?
+            }
+            None => Default::default(),
+        };
         Ok(Self {
             identity,
             source_sha256,

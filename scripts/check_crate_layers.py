@@ -77,10 +77,10 @@ FROZEN_MODULES = {
     "crates/ketchup-model/src/import/dxf.rs": 4337,
     # Past FREEZE_AT_LINES when the check began to require it (review 2026-11-08 TST-253);
     # live_bridge.rs and exact_worker.rs are the ones that review found growing.
-    "crates/ketchup-app/src/app/drawing.rs": 2799,
+    "crates/ketchup-app/src/app/drawing.rs": 2774,
     "crates/ketchup-app/src/app/structure.rs": 1278,
-    "crates/ketchup-app/src/app/transform.rs": 2673,
-    "crates/ketchup-app/src/app/viewport.rs": 4218,
+    "crates/ketchup-app/src/app/transform.rs": 2668,
+    "crates/ketchup-app/src/app/viewport.rs": 4182,
     "crates/ketchup-app/src/assembly_ui.rs": 3166,
     "crates/ketchup-app/src/feature_history_ui.rs": 3257,
     "crates/ketchup-app/src/live_bridge.rs": 3113,
@@ -90,13 +90,13 @@ FROZEN_MODULES = {
     "crates/ketchup-geometry/src/sketch.rs": 3055,
     "crates/ketchup-headless/src/protocol.rs": 2857,
     "crates/ketchup-model/src/drawing.rs": 4442,
-    "crates/ketchup-model/src/exact_product.rs": 4210,
+    "crates/ketchup-model/src/exact_product.rs": 3991,
     "crates/ketchup-model/src/persistence.rs": 4245,
     "crates/ketchup-model/src/persistence/legacy.rs": 4675,
     "crates/ketchup-model/src/shared_change.rs": 3191,
     "crates/ketchup-program/src/eval.rs": 3192,
-    "crates/ketchup-scheduler/src/exact_worker.rs": 4180,
-    "crates/ketchup-scheduler/src/lib.rs": 3038,
+    "crates/ketchup-scheduler/src/exact_worker.rs": 4046,
+    "crates/ketchup-scheduler/src/lib.rs": 2982,
 }
 
 # A production module past this size must be listed in FROZEN_MODULES (review

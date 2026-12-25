@@ -250,7 +250,7 @@ pub fn parse_number(input: &str, decimal: DecimalSeparator) -> Option<f64> {
 }
 
 /// Degrees for a typed angle: a number with or without a degree sign, or a
-/// slope as roofs, ramps and drafts are given, `3:12` (rise to run) or `35%`.
+/// slope as ramps and drafts are given, `3:12` (rise to run) or `35%`.
 #[must_use]
 pub fn parse_angle_degrees(input: &str, decimal: DecimalSeparator) -> Option<f64> {
     let trimmed = input.trim();
@@ -262,10 +262,14 @@ pub fn parse_angle_degrees(input: &str, decimal: DecimalSeparator) -> Option<f64
         );
     }
     if trimmed.contains(':') {
-        let [rise, run] = read_values(trimmed, decimal).ok()?.try_into().ok()?;
         // `x` separates values too, and a slope is no size.
-        let slope = rise.power == run.power && run.mm > 0.0 && trimmed.matches(':').count() == 1;
-        return slope.then(|| rise.mm.atan2(run.mm).to_degrees());
+        let one = trimmed.matches(':').count() == 1;
+        return match read_values(trimmed, decimal).as_deref() {
+            Ok([rise, run]) if one && rise.power == run.power && run.mm > 0.0 => {
+                Some(rise.mm.atan2(run.mm).to_degrees())
+            }
+            _ => None,
+        };
     }
     let numeric = ["\u{b0}", "deg", "DEG"]
         .into_iter()

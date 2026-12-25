@@ -214,10 +214,14 @@ impl KetchupApp {
 
     pub(crate) fn wait_for_confirmation(&mut self) -> bool {
         let context = egui::Context::default();
+        let wait = self.exact.confirmation_wait;
         let mut made = false;
-        while self.confirmation_running() {
-            std::thread::sleep(Duration::from_millis(5));
+        while let Some(edit) = self.exact.confirming.as_mut() {
+            edit.candidate.finish(Some(wait));
+            // It is answered: the poll has nothing left to wait for.
+            self.exact.confirmation_wait = Duration::ZERO;
             made = self.poll_confirmation(&context);
+            self.exact.confirmation_wait = wait;
         }
         made
     }
