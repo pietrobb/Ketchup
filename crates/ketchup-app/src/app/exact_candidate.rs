@@ -227,6 +227,10 @@ impl ExactCandidate {
         ];
         for (registry, evaluated) in merged.iter_mut().zip([&self.render, &self.topology]) {
             for package in evaluated.values() {
+                // An edit that leaves the solid as it was carried its result along.
+                if registry.get_result(&package.result_key()).is_some() {
+                    continue;
+                }
                 registry
                     .insert_current(snapshot, Arc::clone(package))
                     .map_err(|error| failed("exact_candidate.result", error))?;
