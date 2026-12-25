@@ -26,11 +26,13 @@ fn default_root() -> Option<PathBuf> {
 
 /// `code: reason — cause …` of a recorded rejection.
 pub(super) fn rejection_text(rejection: &Value) -> String {
-    let mut text = format!(
-        "{}: {}",
-        rejection["code"].as_str().unwrap_or_default(),
-        rejection["reason"].as_str().unwrap_or_default()
-    );
+    let code = rejection["code"].as_str().unwrap_or_default();
+    format!("{code}: {}", rejection_reason(rejection))
+}
+
+/// The same without the code, which names nothing to one who edits by hand.
+pub(super) fn rejection_reason(rejection: &Value) -> String {
+    let mut text = (rejection["reason"].as_str().unwrap_or_default()).to_owned();
     let causes = rejection["causes"].as_array().into_iter().flatten();
     for cause in causes.filter_map(Value::as_str) {
         text.push_str(" — ");

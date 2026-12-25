@@ -4,7 +4,7 @@
 //! Confirming only queues it; the next frame starts it and later frames poll.
 //! Edits confirmed while an earlier one runs wait their turn, and Esc cancels
 //! the running one and drops those waiting.
-use super::plugin_menu::rejection_text;
+use super::plugin_menu::rejection_reason;
 use super::window_request::{Polled, WindowRequest};
 use super::*;
 use crate::app::hole::HoleSpec;
@@ -226,13 +226,20 @@ impl KetchupApp {
             Polled::Answered(_, Err(refusal)) if refusal["code"] == "request_cancelled" => {
                 self.catalog.text("digest-cancelled")
             }
-            Polled::Answered(_, Err(refusal)) => rejection_text(&refusal),
-            Polled::Disconnected(_) => rejection_text(&rejection_result(
+            Polled::Answered(_, Err(refusal)) => self.window_edit_refused(&refusal),
+            Polled::Disconnected(_) => self.window_edit_refused(&rejection_result(
                 "apply_and_verify_worker_disconnected",
                 None,
             )),
         };
         self.finish_window_edit_turn();
+    }
+
+    fn window_edit_refused(&self, refusal: &serde_json::Value) -> String {
+        self.catalog.format(
+            "digest-exact-refused",
+            &BTreeMap::from([("reason", rejection_reason(refusal))]),
+        )
     }
 
     /// Selects what an edit added to `before`, unless something else was selected since it was

@@ -17,8 +17,10 @@ pub(crate) struct PositionDraft {
 }
 
 impl PositionDraft {
+    /// Whether it holds another number than was there; emptied, it holds none.
     pub(crate) fn changed(&self) -> bool {
-        self.text.trim() != self.shown
+        let text = self.text.trim();
+        !text.is_empty() && text != self.shown
     }
 }
 

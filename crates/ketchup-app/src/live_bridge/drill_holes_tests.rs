@@ -581,7 +581,7 @@ fn the_hole_tool_drills_where_the_face_is_clicked_in_one_undo_step() {
     app.finish_window_edit();
     assert!(
         app.digest
-            .starts_with("planning_rejected: Hole 1: its wall would leave the part"),
+            .starts_with("Not applied: Hole 1: its wall would leave the part"),
         "{}",
         app.digest
     );
@@ -632,7 +632,7 @@ fn turning_the_camera_or_focusing_a_field_does_not_throw_away_a_window_edit() {
     app.finish_window_edit();
     assert!(
         app.digest
-            .starts_with("busy: An unfinished drawing gesture"),
+            .starts_with("Not applied: An unfinished drawing gesture"),
         "{}",
         app.digest
     );
@@ -709,7 +709,11 @@ fn quick_holes_are_all_drilled_and_esc_cancels_the_ones_not_published() {
     app.dispatch_command(AppCommand::Undo);
     assert_eq!(app.undo_step_count(), undo + 3);
     app.finish_window_edit();
-    assert!(app.digest.starts_with("stale_document"), "{}", app.digest);
+    assert!(
+        app.digest.starts_with("Not applied: The document changed"),
+        "{}",
+        app.digest
+    );
     assert_eq!(app.undo_step_count(), undo + 3);
 }
 

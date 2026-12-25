@@ -246,6 +246,13 @@ fn a_coordinate_typed_over_moves_the_whole_selection() {
     retype(&mut shell, "7");
     shell.press_key(Key::Escape);
     assert_eq!(shell.app().selected_occurrence_count(), 2);
+    // An emptied field is no coordinate either way: the number is back.
+    shell.focus_text_input(&label);
+    shell.key(Key::A, harness::ctrl());
+    shell.press_key(Key::Delete);
+    let before = shell.app().action_digest().to_owned();
+    shell.press_key(Key::Enter);
+    assert_eq!(shell.app().action_digest(), before);
     retype(&mut shell, "7;8");
     shell.press_key(Key::Enter);
     assert!(shell.app().action_digest().contains("7;8"));
@@ -283,6 +290,40 @@ fn a_coordinate_typed_over_is_taken_whichever_field_is_next() {
         };
         assert_point(corner(&shell, 0), expected);
     }
+}
+
+/// Enter with a value the tool cannot take says so at once, not after the click it asked for.
+#[test]
+fn a_value_no_tool_can_take_is_told_on_enter() {
+    let mut shell = crate::solids_by_hand::boxed();
+    let said = |shell: &mut Shell, value: &str| {
+        crate::solids_by_hand::typed(shell, value);
+        shell.app().action_digest().to_owned()
+    };
+    let text = |shell: &Shell, key: &str| shell.catalog().text(key);
+    shell.click_menu_command("menu-model", AppCommand::Hole);
+    for (value, says) in [
+        ("0", "digest-hole-invalid-size"),
+        ("M8", "digest-hole-invalid-size"),
+        ("8 10", "status-hole-face"),
+    ] {
+        assert_eq!(said(&mut shell, value), text(&shell, says), "{value}");
+    }
+    // One refused by the part says why, without the code programs get.
+    said(&mut shell, "200");
+    click(&mut shell, Vec3::new(30.0, 30.0, 20.0));
+    crate::solids_by_hand::idle(&mut shell);
+    let digest = shell.app().action_digest();
+    assert!(digest.starts_with("Not applied: Hole 1:"), "{digest}");
+    // An angle typed before the axis is clicked.
+    let mut shell = crate::solids_by_hand::empty();
+    shell.press_key(Key::R);
+    click(&mut shell, Vec3::new(20.0, 0.0, 0.0));
+    point_at(&mut shell, Vec3::new(50.0, 20.0, 0.0));
+    crate::solids_by_hand::typed(&mut shell, "30;20");
+    shell.click_menu_command("menu-model", AppCommand::Revolve);
+    let axis = text(&shell, "status-revolve-axis-start");
+    assert_eq!(said(&mut shell, "90"), axis);
 }
 
 /// A part of a program moved this way stays built by its program.

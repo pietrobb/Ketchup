@@ -8,9 +8,10 @@
 
 use super::copy_selection::{Copied, CopyArray};
 use super::underlay_grips::UnderlayGripDrag;
+use crate::app::hole::hole_spec;
 use crate::app::outline_offset::PlanarOffsetPreview;
 use crate::gesture::DrawingCopyCorrection;
-use crate::length_input::{DecimalSeparator, is_point, parse_point};
+use crate::length_input::{DecimalSeparator, is_point, parse_angle_degrees, parse_point};
 use crate::*;
 
 /// A tool that can have a gesture in progress and takes typed values.
@@ -271,6 +272,12 @@ impl ToolGesture for RevolveTool {
     }
 
     fn apply_typed(&self, app: &mut KetchupApp) -> bool {
+        let axis = app.solid_tools.revolve.as_ref();
+        if axis.is_some_and(|tool| tool.axis_start_mm.is_none() || tool.axis_end_mm.is_none()) {
+            // The axis is clicked first.
+            app.digest = app.catalog.text(app.status_key);
+            return false;
+        }
         app.refresh_revolve_preview() && app.confirm_revolve_preview()
     }
 }
@@ -1015,12 +1022,16 @@ impl KetchupApp {
         match self.active_tool {
             ActiveTool::Hole => {
                 // The size is typed first; the hole lands where the face is clicked.
-                self.digest = self.catalog.text("status-hole-face");
+                let read = hole_spec(&self.value_box.input, self.window.decimal);
+                let says = read.map_or("digest-hole-invalid-size", |_| "status-hole-face");
+                self.digest = self.catalog.text(says);
                 false
             }
             ActiveTool::Draft => {
                 // The angle is typed first; the draft is sent when the neutral face is clicked.
-                self.digest = self.catalog.text("status-draft-neutral");
+                let read = parse_angle_degrees(&self.value_box.input, self.window.decimal);
+                let says = read.map_or("digest-draft-invalid-angle", |_| "status-draft-neutral");
+                self.digest = self.catalog.text(says);
                 false
             }
             _ if self.places_dimension_line() => self.apply_typed_dimension_line(),
