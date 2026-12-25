@@ -1,7 +1,7 @@
-//! The Offset tool: a new outline at a distance from a drawn one, which stays
+//! The Offset tool: new outlines at a distance from a drawn one, which stays
 //! (review R1223og-PP-9, R1223og-PP-15).
 use super::profile_extrusion::placed_direction;
-use crate::app::new_outline::NewOutline;
+use crate::app::new_outline::NewOutlines;
 use crate::*;
 use ketchup_model::profile_offset::{ProfileOffsetRefusal, offset_profile};
 
@@ -18,12 +18,13 @@ pub(crate) struct OffsetSource {
     parent: Option<GroupId>,
 }
 
-/// The outline the tool draws when it is confirmed.
+/// The outlines the tool draws when it is confirmed, the largest first: several where the
+/// drawn one falls apart or a gap closes round a hole.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PlanarOffsetPreview {
     pub(crate) source: OffsetSource,
     distance_mm: f64,
-    segments: Vec<ProfileSegment>,
+    outlines: Vec<Vec<ProfileSegment>>,
 }
 
 /// Why Offset draws no outline.
@@ -41,8 +42,6 @@ impl OffsetRefusal {
             Self::Stretched => "digest-planar-offset-stretched",
             Self::Outline(ProfileOffsetRefusal::NotAnOutline) => "digest-shape-no-area",
             Self::Outline(ProfileOffsetRefusal::Collapses) => "digest-planar-offset-collapses",
-            Self::Outline(ProfileOffsetRefusal::Splits) => "digest-planar-offset-splits",
-            Self::Outline(ProfileOffsetRefusal::CurvedCorner) => "digest-planar-offset-curved",
             Self::Outline(ProfileOffsetRefusal::TooManySides) => {
                 let most = limits::PLANAR_PROFILE_SEGMENTS.to_string();
                 return catalog.format(
@@ -71,7 +70,7 @@ impl OffsetSource {
         even.then_some((frame, scale))
     }
 
-    fn offset(&self, distance_mm: f64) -> Result<Vec<ProfileSegment>, OffsetRefusal> {
+    fn offset(&self, distance_mm: f64) -> Result<Vec<Vec<ProfileSegment>>, OffsetRefusal> {
         if distance_mm.abs() <= APPROXIMATION {
             return Err(OffsetRefusal::ZeroDistance);
         }
@@ -151,8 +150,8 @@ impl KetchupApp {
             return false;
         };
         let distance_mm = self.planar_offset_request().unwrap_or(0.0);
-        let segments = match source.offset(distance_mm) {
-            Ok(segments) => segments,
+        let outlines = match source.offset(distance_mm) {
+            Ok(outlines) => outlines,
             Err(refusal) => {
                 self.digest = refusal.text(&self.catalog);
                 return false;
@@ -161,7 +160,7 @@ impl KetchupApp {
         self.tool_preview.open(PlanarOffsetPreview {
             source,
             distance_mm,
-            segments,
+            outlines,
         });
         self.status_key = "status-planar-offset-preview";
         self.digest = self.catalog.format(
@@ -187,23 +186,24 @@ impl KetchupApp {
         })
     }
 
-    /// The outline shown, in the model.
-    pub(crate) fn planar_offset_preview_outline(&self) -> Option<Vec<Vec3>> {
+    /// The outlines shown, in the model.
+    pub(crate) fn planar_offset_preview_outlines(&self) -> Option<Vec<Vec<Vec3>>> {
         let preview = self.tool_preview.get::<PlanarOffsetPreview>()?;
         let world = preview.source.world;
         let place = |[x, y]: [f64; 2]| Vec3::from(world.transform_point([x, y, 0.0]));
-        Some(traced(&preview.segments)?.into_iter().map(place).collect())
+        (preview.outlines.iter())
+            .map(|outline| Some(traced(outline)?.into_iter().map(place).collect()))
+            .collect()
     }
 
     pub(crate) fn paint_planar_offset_preview(&self, painter: &egui::Painter, rect: Rect) {
-        let Some(outline) = self.planar_offset_preview_outline() else {
-            return;
-        };
-        let points = (outline.into_iter())
-            .map(|point| self.project(point, rect))
-            .collect();
         let stroke = Stroke::new(2.0_f32, Color32::from_rgb(255, 199, 68));
-        painter.add(egui::Shape::line(points, stroke));
+        for outline in self.planar_offset_preview_outlines().unwrap_or_default() {
+            let points = (outline.into_iter())
+                .map(|point| self.project(point, rect))
+                .collect();
+            painter.add(egui::Shape::line(points, stroke));
+        }
     }
 
     pub(crate) fn confirm_planar_offset_preview(&mut self) -> bool {
@@ -213,15 +213,15 @@ impl KetchupApp {
             self.status_key = "error-preview-stale";
             return false;
         };
-        let outline = NewOutline {
-            segments: preview.segments,
+        let new = NewOutlines {
+            outlines: preview.outlines,
             closed: true,
             transform: preview.source.transform,
             parent: preview.source.parent,
             default_name_key: "model-default-offset",
             profile_name_key: "model-planar-offset-feature",
         };
-        if !self.add_outline(outline, Vec::new()) {
+        if !self.add_outlines(new, Vec::new()) {
             return false;
         }
         self.active_tool = ActiveTool::Select;

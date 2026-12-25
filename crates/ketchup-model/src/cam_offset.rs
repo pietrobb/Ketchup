@@ -39,6 +39,14 @@ fn unit(vector: Point) -> Point {
     [vector[0] / length, vector[1] / length]
 }
 
+/// `point` moved by `distance_mm` to the right of `direction`.
+pub(crate) fn right_of(point: Point, direction: Point, distance_mm: f64) -> Point {
+    [
+        point[0] + direction[1] * distance_mm,
+        point[1] - direction[0] * distance_mm,
+    ]
+}
+
 /// Counter-clockwise angle from `from` to `to` about `center`, in `[0, TAU)`.
 fn ccw_angle(center: Point, from: Point, to: Point) -> f64 {
     let start = (from[1] - center[1]).atan2(from[0] - center[0]);

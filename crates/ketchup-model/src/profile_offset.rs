@@ -1,197 +1,34 @@
-//! A drawn closed outline moved out or in by a distance, as a new outline: every point of
-//! it is that far from the nearest point of the drawn one (review R1223og-PP-9). Lines and
-//! arcs stay exact; the offset of a cubic is no cubic and is fitted with several.
-use crate::cam_offset::{
-    LOOP_TOLERANCE_MM, Point, Segment, curve_intersections, distance, intersections,
-    keeps_direction, self_intersects, shift_right, signed_area,
-};
-use crate::document::ProfileSegment;
-use crate::tolerance::{CURVE_OFFSET_APPROXIMATION_MM, NEGLIGIBLE, limits};
-use ketchup_geometry::linalg::{CubicBezier, cross2 as cross, dot2 as dot, sub2 as sub};
+//! A drawn closed outline moved out or in by a distance, as new outlines: every point of
+//! them is that far from the nearest point of the drawn one (review R1223og-PP-9). Lines
+//! and arcs stay exact; the offset of a cubic is no cubic and is fitted with several.
+mod side;
 
-/// Where along a cubic the lines it is checked for crossings by begin and end.
-const CHECKED: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
+use crate::cam_offset::{LOOP_TOLERANCE_MM, Point, Segment, distance, right_of, signed_area};
+use crate::document::ProfileSegment;
+use crate::tolerance::{NEGLIGIBLE, limits};
+use ketchup_geometry::linalg::{cross2 as cross, dot2 as dot};
+use side::{Moved, Place, Side};
 
 /// Why an outline has no offset at a distance.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProfileOffsetRefusal {
     /// Open, without an area, or stored as one spline.
     NotAnOutline,
-    /// Nothing is left, or a curve bends tighter than the distance.
+    /// No point is that far from the outline.
     Collapses,
-    /// The outline falls apart into several.
-    Splits,
-    /// A curve that is no arc meets the next side in a corner the offset cuts short.
-    CurvedCorner,
     /// More than [`limits::PLANAR_PROFILE_SEGMENTS`] sides, before or after.
     TooManySides,
 }
 
-/// One side of an outline.
-#[derive(Clone, Copy, Debug)]
-enum Side {
-    Exact(Segment),
-    Cubic(CubicBezier<2>),
-}
-
-impl Side {
-    fn of(segment: &ProfileSegment) -> Option<Self> {
-        Some(match segment {
-            ProfileSegment::Line { start_mm, end_mm } => Self::Exact(Segment::Line {
-                start: *start_mm,
-                end: *end_mm,
-            }),
-            ProfileSegment::CircularArc {
-                start_mm,
-                end_mm,
-                center_mm,
-                clockwise,
-            } => Self::Exact(Segment::Arc {
-                start: *start_mm,
-                end: *end_mm,
-                center: *center_mm,
-                ccw: !clockwise,
-            }),
-            ProfileSegment::CubicBezier {
-                start_mm,
-                control_1_mm,
-                control_2_mm,
-                end_mm,
-            } => Self::Cubic(CubicBezier::new([
-                *start_mm,
-                *control_1_mm,
-                *control_2_mm,
-                *end_mm,
-            ])),
-            ProfileSegment::Spline { .. } => return None,
-        })
-    }
-
-    fn profile_segment(&self) -> ProfileSegment {
-        match *self {
-            Self::Exact(Segment::Line { start, end }) => ProfileSegment::Line {
-                start_mm: start,
-                end_mm: end,
-            },
-            Self::Exact(Segment::Arc {
-                start,
-                end,
-                center,
-                ccw,
-            }) => ProfileSegment::CircularArc {
-                start_mm: start,
-                end_mm: end,
-                center_mm: center,
-                clockwise: !ccw,
-            },
-            Self::Cubic(curve) => {
-                let [start_mm, control_1_mm, control_2_mm, end_mm] = curve.points;
-                ProfileSegment::CubicBezier {
-                    start_mm,
-                    control_1_mm,
-                    control_2_mm,
-                    end_mm,
-                }
-            }
-        }
-    }
-
-    fn reversed(&self) -> Self {
-        match self {
-            Self::Exact(segment) => Self::Exact(segment.reversed()),
-            Self::Cubic(curve) => {
-                let [a, b, c, d] = curve.points;
-                Self::Cubic(CubicBezier::new([d, c, b, a]))
-            }
-        }
-    }
-
-    fn start(&self) -> Point {
-        match self {
-            Self::Exact(segment) => segment.start(),
-            Self::Cubic(curve) => curve.points[0],
-        }
-    }
-
-    fn end(&self) -> Point {
-        match self {
-            Self::Exact(segment) => segment.end(),
-            Self::Cubic(curve) => curve.points[3],
-        }
-    }
-
-    /// This side from `start` to `end`, each at most a rounding or a trim away.
-    fn between(self, start: Point, end: Point) -> Self {
-        match self {
-            Self::Exact(segment) => Self::Exact(segment.with_ends(start, end)),
-            Self::Cubic(curve) => {
-                let [a, b, c, d] = curve.points;
-                let moved = |control: Point, from: Point, to: Point| {
-                    [0, 1].map(|axis| control[axis] + to[axis] - from[axis])
-                };
-                Self::Cubic(CubicBezier::new([
-                    start,
-                    moved(b, a, start),
-                    moved(c, d, end),
-                    end,
-                ]))
-            }
-        }
-    }
-
-    /// The directions it leaves its start and reaches its end in; `None` for a cubic with a
-    /// control point on its end.
-    fn directions(&self) -> Option<[Point; 2]> {
-        match self {
-            Self::Exact(segment) => {
-                Some([segment.start(), segment.end()].map(|end| segment.tangent_at(end)))
-            }
-            Self::Cubic(curve) => {
-                let [Some(leaving), Some(arriving)] =
-                    [0.0, 1.0].map(|t| direction(curve.derivative(t)))
-                else {
-                    return None;
-                };
-                Some([leaving, arriving])
-            }
-        }
-    }
-
-    /// Lines and arcs that run as this side does, to look for crossings and the way round.
-    fn traced(&self) -> Vec<Segment> {
-        match self {
-            Self::Exact(segment) => vec![*segment],
-            Self::Cubic(curve) => (CHECKED.windows(2))
-                .map(|ends| Segment::Line {
-                    start: curve.eval(ends[0]),
-                    end: curve.eval(ends[1]),
-                })
-                .collect(),
-        }
-    }
-}
-
-fn direction(vector: Point) -> Option<Point> {
-    let length = vector[0].hypot(vector[1]);
-    (length > NEGLIGIBLE).then(|| vector.map(|value| value / length))
-}
-
-/// `point` moved by `distance_mm` to the right of `direction`.
-fn right_of(point: Point, direction: Point, distance_mm: f64) -> Point {
-    [
-        point[0] + direction[1] * distance_mm,
-        point[1] - direction[0] * distance_mm,
-    ]
-}
-
-/// The outline `distance_mm` outside the closed outline `segments`, or inside it for a
-/// negative distance. Corners the offset opens are rounded, corners it closes stay sharp,
-/// and a side with no point that far from all the others is left out. It runs round the
+/// The outlines `distance_mm` outside the closed outline `segments`, or inside it for a
+/// negative distance, the largest first: several where it falls apart, or where a gap it
+/// closes leaves a hole inside. Corners the offset opens are rounded, corners it closes stay
+/// sharp, and what has no point that far from all the rest is left out. They run round the
 /// same way as `segments`.
 pub fn offset_profile(
     segments: &[ProfileSegment],
     distance_mm: f64,
-) -> Result<Vec<ProfileSegment>, ProfileOffsetRefusal> {
+) -> Result<Vec<Vec<ProfileSegment>>, ProfileOffsetRefusal> {
     if segments.len() > limits::PLANAR_PROFILE_SEGMENTS {
         return Err(ProfileOffsetRefusal::TooManySides);
     }
@@ -202,311 +39,216 @@ pub fn offset_profile(
         let next = sides[(index + 1) % sides.len()].start();
         distance(sides[index].end(), next) <= LOOP_TOLERANCE_MM
     });
-    let traced = (sides.iter().flat_map(Side::traced)).collect::<Vec<_>>();
-    let area = signed_area(&traced);
+    let area = double_area(&sides);
     if !joined || area.abs() <= LOOP_TOLERANCE_MM {
         return Err(ProfileOffsetRefusal::NotAnOutline);
     }
     // To the right of the way round is outside when it runs counter-clockwise.
-    let turned = (area > 0.0) != (distance_mm > 0.0);
-    let run = |sides: &[Side]| -> Vec<Side> {
-        if turned {
-            sides.iter().rev().map(Side::reversed).collect()
-        } else {
-            sides.to_vec()
-        }
-    };
-    let sides = run(&sides);
-    let exact = (sides.iter())
-        .map(|side| match side {
-            Side::Exact(segment) => Some(*segment),
-            Side::Cubic(_) => None,
-        })
-        .collect::<Option<Vec<_>>>();
-    let offset = match exact {
-        Some(exact) => offset_exact(&exact, distance_mm.abs())?
-            .into_iter()
-            .map(Side::Exact)
-            .collect(),
-        None => offset_curved(&sides, distance_mm.abs())?,
-    };
-    if offset.len() > limits::PLANAR_PROFILE_SEGMENTS {
+    let mut run = sides;
+    if (area > 0.0) != (distance_mm > 0.0) {
+        run = turned(&run);
+    }
+    let mut outlines = offset_right(&run, distance_mm.abs())?;
+    if outlines.is_empty() {
+        return Err(ProfileOffsetRefusal::Collapses);
+    }
+    if (outlines.iter()).any(|outline| outline.len() > limits::PLANAR_PROFILE_SEGMENTS) {
         return Err(ProfileOffsetRefusal::TooManySides);
     }
-    Ok(run(&offset).iter().map(Side::profile_segment).collect())
+    let size = |outline: &Vec<Side>| double_area(outline).abs();
+    outlines.sort_by(|a, b| size(b).total_cmp(&size(a)));
+    Ok((outlines.into_iter())
+        .map(|outline| {
+            let same_way = (double_area(&outline) > 0.0) == (area > 0.0);
+            let outline = if same_way { outline } else { turned(&outline) };
+            outline.iter().map(Side::profile_segment).collect()
+        })
+        .collect())
+}
+
+/// Twice the area `sides` enclose, positive when they run counter-clockwise.
+fn double_area(sides: &[Side]) -> f64 {
+    signed_area(&sides.iter().flat_map(Side::traced).collect::<Vec<_>>())
+}
+
+/// `sides` the other way round.
+fn turned(sides: &[Side]) -> Vec<Side> {
+    sides.iter().rev().map(Side::reversed).collect()
 }
 
 /// The arc about the corner the offset opens between two sides, or `None` where it closes
 /// the corner or the sides go on smoothly.
-fn corner_arc(vertex: Point, arriving: Point, leaving: Point, distance_mm: f64) -> Option<Segment> {
+fn corner_arc(vertex: Point, arriving: Point, leaving: Point, distance_mm: f64) -> Option<Side> {
     let [start, end] = [arriving, leaving].map(|way| right_of(vertex, way, distance_mm));
     let turn = cross(arriving, leaving);
     // Straight back on itself is the tip of a sliver, which the offset goes round.
     let opens = turn > NEGLIGIBLE || (turn > -NEGLIGIBLE && dot(arriving, leaving) < 0.0);
-    (opens && distance(start, end) > LOOP_TOLERANCE_MM).then_some(Segment::Arc {
+    (opens && distance(start, end) > LOOP_TOLERANCE_MM).then_some(Side::Exact(Segment::Arc {
         start,
         end,
         center: vertex,
         ccw: true,
-    })
+    }))
 }
 
-/// The point halfway along a line or arc.
-fn halfway(segment: &Segment) -> Point {
-    match segment {
-        Segment::Line { start, end } => [0, 1].map(|axis| (start[axis] + end[axis]) / 2.0),
-        Segment::Arc {
-            start, center, ccw, ..
-        } => {
-            let half = segment.sweep() / 2.0;
-            let (sin, cos) = (if *ccw { half } else { -half }).sin_cos();
-            let [x, y] = [start[0] - center[0], start[1] - center[1]];
-            [center[0] + cos * x - sin * y, center[1] + sin * x + cos * y]
-        }
-    }
+/// A stretch of the side with the number `side` that belongs to the offset.
+#[derive(Clone, Copy)]
+struct Piece {
+    side: usize,
+    from: Place,
+    to: Place,
 }
 
-/// Offsets a loop of lines and arcs to the right of its way round. Every point at the
-/// distance lies on a side moved by it or on an arc about an opened corner; of these, cut
-/// where they meet, the pieces with nothing of the loop nearer are the result.
-fn offset_exact(
-    segments: &[Segment],
-    distance_mm: f64,
-) -> Result<Vec<Segment>, ProfileOffsetRefusal> {
-    let segments = (segments.iter().copied())
-        .filter(|segment| segment.length() > LOOP_TOLERANCE_MM)
+fn meets(a: Point, b: Point) -> bool {
+    distance(a, b) <= 2.0 * LOOP_TOLERANCE_MM
+}
+
+/// Offsets a loop to the right of its way round. Every point at the distance lies on a
+/// side moved by it or on an arc about an opened corner; of these, cut where they meet, the
+/// pieces with nothing of the loop nearer are the result.
+fn offset_right(sides: &[Side], distance_mm: f64) -> Result<Vec<Vec<Side>>, ProfileOffsetRefusal> {
+    let sides = (sides.iter().copied())
+        .filter(|side| side.length() > LOOP_TOLERANCE_MM)
         .collect::<Vec<_>>();
-    let mut moved = Vec::with_capacity(segments.len() * 2);
-    for (index, segment) in segments.iter().enumerate() {
-        // An arc no wider than the distance has no point that far from it on this side.
-        moved.extend(shift_right(*segment, distance_mm));
-        let next = &segments[(index + 1) % segments.len()];
-        let vertex = segment.end();
-        moved.extend(corner_arc(
-            vertex,
-            segment.tangent_at(vertex),
-            next.tangent_at(vertex),
-            distance_mm,
-        ));
+    let mut moved = Vec::with_capacity(sides.len() * 2);
+    for (index, side) in sides.iter().enumerate() {
+        moved.extend(
+            side.moved(distance_mm)
+                .ok_or(ProfileOffsetRefusal::TooManySides)?,
+        );
+        let [_, arriving] = side.directions();
+        let [leaving, _] = sides[(index + 1) % sides.len()].directions();
+        moved.extend(corner_arc(side.end(), arriving, leaving, distance_mm).map(Moved::from));
     }
-    let mut cuts = vec![Vec::new(); moved.len()];
+    let mut cuts: Vec<Vec<Place>> = vec![Vec::new(); moved.len()];
     for (first, left) in moved.iter().enumerate() {
         for (second, right) in moved.iter().enumerate().skip(first + 1) {
-            for point in intersections(left, right) {
-                cuts[first].push(point);
-                cuts[second].push(point);
+            for (along_left, along_right, point) in left.side.meetings(&right.side) {
+                cuts[first].push((along_left, point));
+                cuts[second].push((along_right, point));
             }
         }
     }
     let mut pieces = Vec::new();
-    for (index, (segment, cuts)) in moved.iter().zip(cuts).enumerate() {
-        let ends = [segment.start(), segment.end()];
-        let mut points = (cuts.into_iter())
-            .filter(|point| (ends.iter()).all(|end| distance(*end, *point) > LOOP_TOLERANCE_MM))
-            .collect::<Vec<_>>();
-        let along = |point: &Point| segment.with_ends(ends[0], *point).length();
-        points.sort_by(|a, b| along(a).total_cmp(&along(b)));
-        points.push(ends[1]);
-        let mut from = ends[0];
-        for to in points {
-            if distance(from, to) <= LOOP_TOLERANCE_MM {
+    for (index, (moved, mut cuts)) in moved.iter().zip(cuts).enumerate() {
+        let side = moved.side;
+        let ends = [side.start(), side.end()];
+        cuts.retain(|(_, point)| {
+            (ends.iter()).all(|end| distance(*end, *point) > LOOP_TOLERANCE_MM)
+        });
+        cuts.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+        cuts.push((1.0, ends[1]));
+        let mut from = (0.0, ends[0]);
+        for to in cuts {
+            if to.0 <= from.0 || (to.0 < 1.0 && distance(from.1, to.1) <= LOOP_TOLERANCE_MM) {
                 continue;
             }
-            let piece = segment.with_ends(from, to);
-            let middle = halfway(&piece);
-            if (segments.iter())
-                .all(|side| side.distance_to(middle) >= distance_mm - LOOP_TOLERANCE_MM)
-            {
-                pieces.push((index, piece));
+            let middle = moved.exact((from.0 + to.0) / 2.0, distance_mm);
+            if (sides.iter()).all(|other| other.clears(middle, distance_mm - LOOP_TOLERANCE_MM)) {
+                pieces.push(Piece {
+                    side: index,
+                    from,
+                    to,
+                });
             }
             from = to;
         }
     }
-    one_loop(pieces)
+    Ok(loops(&moved, connected(&moved, pieces)))
 }
 
-/// The one loop the pieces, each with the side it is of, make in the direction they run.
-fn one_loop(mut pieces: Vec<(usize, Segment)>) -> Result<Vec<Segment>, ProfileOffsetRefusal> {
-    let meets = |a: Point, b: Point| distance(a, b) <= 2.0 * LOOP_TOLERANCE_MM;
-    let mut loops: Vec<Vec<Segment>> = Vec::new();
+/// `pieces` without those that enclose nothing: two that run back on each other, where a gap
+/// just closes, and loose ends.
+fn connected(moved: &[Moved], mut pieces: Vec<Piece>) -> Vec<Piece> {
+    let middle = |piece: &Piece| moved[piece.side].side.at((piece.from.0 + piece.to.0) / 2.0);
+    let mut index = 0;
+    while index < pieces.len() {
+        let piece = pieces[index];
+        let slack = 2.0 * moved[piece.side].inaccuracy_mm();
+        let back = (index + 1..pieces.len()).find(|other| {
+            let other = pieces[*other];
+            meets(piece.from.1, other.to.1)
+                && meets(piece.to.1, other.from.1)
+                && distance(middle(&piece), middle(&other)) <= slack
+        });
+        match back {
+            Some(back) => {
+                pieces.remove(back);
+                pieces.remove(index);
+            }
+            None => index += 1,
+        }
+    }
+    loop {
+        let kept = (pieces.iter().copied())
+            .filter(|piece| {
+                (pieces.iter()).any(|next| meets(next.from.1, piece.to.1))
+                    && (pieces.iter()).any(|last| meets(last.to.1, piece.from.1))
+            })
+            .collect::<Vec<_>>();
+        if kept.len() == pieces.len() {
+            return kept;
+        }
+        pieces = kept;
+    }
+}
+
+/// The loops the pieces make in the direction they run.
+fn loops(moved: &[Moved], pieces: Vec<Piece>) -> Vec<Vec<Side>> {
+    let mut pieces = (pieces.into_iter())
+        .map(|piece| (piece, moved[piece.side].side.part(piece.from, piece.to)))
+        .collect::<Vec<_>>();
+    // Where a side is within a rounding of the distance, pieces too thin to matter are left
+    // beside the outline. The longest piece is none of them.
+    pieces.sort_by(|(_, a), (_, b)| b.length().total_cmp(&a.length()));
+    let mut loops = Vec::new();
     while !pieces.is_empty() {
-        let mut chain = vec![pieces.remove(0)];
-        let start = chain[0].1.start();
-        let mut end = chain[0].1.end();
-        while !meets(end, start) {
-            let Some(next) = (pieces.iter()).position(|(_, piece)| meets(piece.start(), end))
-            else {
+        let (first, side) = pieces.remove(0);
+        let mut chain = vec![first];
+        let [_, mut way] = side.directions();
+        let mut end = first.to.1;
+        while !meets(end, first.from.1) {
+            // What is free of the drawn outline lies to the right: the sharpest turn that
+            // way stays beside it.
+            let turn = |(_, side): &(Piece, Side)| {
+                let [leaving, _] = side.directions();
+                cross(way, leaving).atan2(dot(way, leaving))
+            };
+            let next = (pieces.iter().enumerate())
+                .filter(|(_, (piece, _))| meets(piece.from.1, end))
+                .min_by(|(_, a), (_, b)| turn(a).total_cmp(&turn(b)))
+                .map(|(index, _)| index);
+            let Some(next) = next else {
                 break;
             };
-            let (side, piece) = pieces.remove(next);
-            end = piece.end();
+            let (piece, side) = pieces.remove(next);
+            [_, way] = side.directions();
+            end = piece.to.1;
             // A side cut only where another touches it goes on as one.
             match chain.last_mut() {
-                Some((last_side, last)) if *last_side == side => {
-                    *last = last.with_ends(last.start(), end);
+                Some(last) if last.side == piece.side && last.to.0 == piece.from.0 => {
+                    last.to = piece.to;
                 }
-                _ => chain.push((side, piece)),
+                _ => chain.push(piece),
             }
         }
-        if !meets(end, start) {
+        if !meets(end, first.from.1) {
             continue;
         }
-        let mut chain = chain
-            .into_iter()
-            .map(|(_, piece)| piece)
-            .collect::<Vec<_>>();
         let count = chain.len();
-        for index in 0..count {
-            let before = chain[(index + count - 1) % count].end();
-            chain[index] = chain[index].with_ends(before, chain[index].end());
-        }
-        // Pieces lying on each other enclose nothing.
-        if signed_area(&chain).abs() > LOOP_TOLERANCE_MM {
-            loops.push(chain);
-        }
-    }
-    // A gap that closed leaves a hole inside, which runs the other way than the outline
-    // round it, the largest.
-    let largest = (loops.iter())
-        .map(|chain| signed_area(chain))
-        .max_by(|a, b| a.abs().total_cmp(&b.abs()))
-        .ok_or(ProfileOffsetRefusal::Collapses)?;
-    loops.retain(|chain| (signed_area(chain) > 0.0) == (largest > 0.0));
-    match loops.pop() {
-        Some(only) if loops.is_empty() => Ok(only),
-        _ => Err(ProfileOffsetRefusal::Splits),
-    }
-}
-
-/// The cubics through the offset of `curve` to the right of its way, each with the ends and
-/// the end directions of the exact offset.
-fn fitted_cubics(
-    curve: &CubicBezier<2>,
-    distance_mm: f64,
-) -> Result<Vec<Side>, ProfileOffsetRefusal> {
-    let second = |t: f64| {
-        [0, 1].map(|axis| {
-            let [_, _, square, cube] = curve.power_coefficients(axis);
-            2.0 * square + 6.0 * cube * t
-        })
-    };
-    // The point of the offset at `t`, how fast it moves and the way across; it stops where the curve bends
-    // as tightly as the distance.
-    let offset_at = |t: f64| {
-        let speed = curve.derivative(t);
-        let way = direction(speed).ok_or(ProfileOffsetRefusal::CurvedCorner)?;
-        let stretch = 1.0 + distance_mm * cross(speed, second(t)) / dot(speed, speed).powf(1.5);
-        if stretch <= LOOP_TOLERANCE_MM {
-            return Err(ProfileOffsetRefusal::Collapses);
-        }
-        Ok((
-            right_of(curve.eval(t), way, distance_mm),
-            speed.map(|value| value * stretch),
-            right_of([0.0; 2], way, 1.0),
-        ))
-    };
-    let mut fitted = Vec::new();
-    // Spans still to fit, the next one last; one that is not close is halved.
-    let mut spans = vec![[0.0, 1.0]];
-    while let Some([from, to]) = spans.pop() {
-        let (start, leaving, _) = offset_at(from)?;
-        let (end, arriving, _) = offset_at(to)?;
-        let third = (to - from) / 3.0;
-        let piece = CubicBezier::new([
-            start,
-            [0, 1].map(|axis| start[axis] + leaving[axis] * third),
-            [0, 1].map(|axis| end[axis] - arriving[axis] * third),
-            end,
-        ]);
-        let mut close = true;
-        for share in &CHECKED[1..4] {
-            let (exact, _, across) = offset_at(from + (to - from) * *share)?;
-            let off = dot(sub(piece.eval(*share), exact), across).abs();
-            close &= off <= CURVE_OFFSET_APPROXIMATION_MM;
-        }
-        if close {
-            fitted.push(Side::Cubic(piece));
-        } else if fitted.len() + spans.len() < limits::PLANAR_PROFILE_SEGMENTS {
-            let middle = (from + to) / 2.0;
-            spans.extend([[middle, to], [from, middle]]);
-        } else {
-            return Err(ProfileOffsetRefusal::TooManySides);
+        let sides = (0..count)
+            .map(|index| {
+                let Piece { side, from, to } = chain[index];
+                let before = chain[(index + count - 1) % count].to.1;
+                moved[side].side.part((from.0, before), to)
+            })
+            .collect::<Vec<_>>();
+        let around = sides.iter().map(Side::length).sum::<f64>();
+        if double_area(&sides).abs() > LOOP_TOLERANCE_MM * around.max(1.0) {
+            loops.push(sides);
         }
     }
-    Ok(fitted)
-}
-
-/// Offsets a loop that holds cubics to the right of its way round, side by side.
-fn offset_curved(sides: &[Side], distance_mm: f64) -> Result<Vec<Side>, ProfileOffsetRefusal> {
-    let count = sides.len();
-    let mut moved = Vec::with_capacity(count);
-    let mut directions = Vec::with_capacity(count);
-    for side in sides {
-        directions.push(
-            side.directions()
-                .ok_or(ProfileOffsetRefusal::CurvedCorner)?,
-        );
-        moved.push(match side {
-            Side::Exact(segment) => {
-                let shifted = shift_right(*segment, distance_mm);
-                vec![Side::Exact(shifted.ok_or(ProfileOffsetRefusal::Collapses)?)]
-            }
-            Side::Cubic(curve) => fitted_cubics(curve, distance_mm)?,
-        });
-    }
-    let whole = moved.clone();
-    let mut offset = Vec::new();
-    for index in 0..count {
-        let next = (index + 1) % count;
-        let vertex = sides[index].end();
-        let (Some(last), Some(first)) =
-            (moved[index].last().copied(), moved[next].first().copied())
-        else {
-            return Err(ProfileOffsetRefusal::Collapses);
-        };
-        let arc = corner_arc(
-            vertex,
-            directions[index][1],
-            directions[next][0],
-            distance_mm,
-        );
-        let meeting = match (arc, last, first) {
-            (Some(_), ..) => None,
-            _ if distance(last.end(), first.start()) <= LOOP_TOLERANCE_MM => Some(last.end()),
-            (None, Side::Exact(left), Side::Exact(right)) => {
-                let far = |point: &Point| distance(*point, vertex);
-                let nearest = (curve_intersections(&left, &right).into_iter())
-                    .min_by(|a, b| far(a).total_cmp(&far(b)));
-                Some(nearest.ok_or(ProfileOffsetRefusal::Collapses)?)
-            }
-            _ => return Err(ProfileOffsetRefusal::CurvedCorner),
-        };
-        if let Some(meeting) = meeting {
-            if let Some(last) = moved[index].last_mut() {
-                *last = last.between(last.start(), meeting);
-            }
-            if let Some(first) = moved[next].first_mut() {
-                *first = first.between(meeting, first.end());
-            }
-        }
-        offset.push(arc);
-    }
-    let mut joined = Vec::new();
-    for ((side, whole), arc) in moved.into_iter().zip(whole).zip(offset) {
-        if let ([Side::Exact(trimmed)], [Side::Exact(whole)]) = (&side[..], &whole[..])
-            && !keeps_direction(whole, trimmed)
-        {
-            return Err(ProfileOffsetRefusal::Collapses);
-        }
-        joined.extend(side);
-        joined.extend(arc.map(Side::Exact));
-    }
-    let traced = (joined.iter().flat_map(Side::traced)).collect::<Vec<_>>();
-    let before = (sides.iter().flat_map(Side::traced)).collect::<Vec<_>>();
-    if (signed_area(&traced) > 0.0) != (signed_area(&before) > 0.0) || self_intersects(&traced) {
-        return Err(ProfileOffsetRefusal::Collapses);
-    }
-    Ok(joined)
+    loops
 }
 
 #[cfg(test)]
@@ -536,6 +278,14 @@ mod tests {
         signed_area(&traced) / 2.0
     }
 
+    /// The one outline at the distance.
+    #[track_caller]
+    fn only(segments: &[ProfileSegment], distance_mm: f64) -> Vec<ProfileSegment> {
+        let mut outlines = offset_profile(segments, distance_mm).unwrap();
+        assert_eq!(outlines.len(), 1);
+        outlines.remove(0)
+    }
+
     #[track_caller]
     fn offsets_to(segments: &[ProfileSegment], distance_mm: f64, expected: f64) {
         for turned in [false, true] {
@@ -546,7 +296,7 @@ mod tests {
             } else {
                 segments.to_vec()
             };
-            let offset = offset_profile(&segments, distance_mm).unwrap();
+            let offset = only(&segments, distance_mm);
             let (found, before) = (area(&offset), area(&segments));
             assert_eq!(found > 0.0, before > 0.0, "it runs round the same way");
             assert!(
@@ -618,7 +368,7 @@ mod tests {
         offsets_to(&slot(40.0, 10.0), 5.0, 40.0 * 30.0 + PI * 225.0);
         offsets_to(&slot(40.0, 10.0), -4.0, 40.0 * 12.0 + PI * 36.0);
         // The rounded rectangle an offset by 5 draws, back by more than its rounding.
-        let rounded = offset_profile(&rectangle(40.0, 30.0), 5.0).unwrap();
+        let rounded = only(&rectangle(40.0, 30.0), 5.0);
         offsets_to(&rounded, -5.0, 1200.0);
         offsets_to(&rounded, -8.0, 34.0 * 24.0);
     }
@@ -628,18 +378,14 @@ mod tests {
         // The perimeter of a 20 x 10 ellipse is 96.884482.
         let ellipse = ellipse_segments([0.0, 0.0], 20.0, 10.0, 0.3);
         let own = area(&ellipse);
-        let grown = offset_profile(&ellipse, 5.0).unwrap();
+        let grown = only(&ellipse, 5.0);
         assert!(grown.len() <= 32, "{} cubics", grown.len());
         for distance in [5.0, -4.0] {
             let expected = own + 96.884 * distance + PI * distance * distance;
             // The drawn cubics are 0.03 % off the ellipse the perimeter is of.
-            let offset = area(&offset_profile(&ellipse, distance).unwrap());
+            let offset = area(&only(&ellipse, distance));
             assert!((offset - expected).abs() < 0.2, "{offset} {expected}");
         }
-        assert_eq!(
-            offset_profile(&ellipse, -6.0),
-            Err(ProfileOffsetRefusal::Collapses)
-        );
     }
 
     /// Half an ellipse on a rectangle: smooth where they join, sharp at the foot.
@@ -652,7 +398,7 @@ mod tests {
             line([0.0, 0.0], [40.0, 0.0]),
             line([40.0, 0.0], [40.0, 30.0]),
         ]);
-        let area_of = |distance_mm| area(&offset_profile(&arch, distance_mm).unwrap());
+        let area_of = |distance_mm| area(&only(&arch, distance_mm));
         // Simpson over the offset distance: the area grows by the length of the outline.
         let own = area(&arch);
         let grown = area_of(4.0) - own;
@@ -668,7 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn an_offset_that_leaves_nothing_or_falls_apart_is_refused() {
+    fn an_offset_that_leaves_nothing_is_refused() {
         let refused = |segments: &[ProfileSegment], distance_mm| {
             offset_profile(segments, distance_mm).expect_err("refused")
         };
@@ -682,6 +428,30 @@ mod tests {
             refused(&circle_segments([0.0, 0.0], 15.0), -15.0),
             ProfileOffsetRefusal::Collapses
         );
+        assert_eq!(
+            refused(&rectangle(40.0, 30.0)[..3], 5.0),
+            ProfileOffsetRefusal::NotAnOutline
+        );
+    }
+
+    /// The areas of the outlines at the distance.
+    fn areas(segments: &[ProfileSegment], distance_mm: f64) -> Vec<f64> {
+        let outlines = offset_profile(segments, distance_mm)
+            .unwrap_or_else(|refusal| panic!("{refusal:?} at {distance_mm}"));
+        outlines.iter().map(|outline| area(outline)).collect()
+    }
+
+    #[track_caller]
+    fn assert_areas(found: &[f64], expected: &[f64], precision: f64) {
+        let near = |(a, b): (&f64, &f64)| (a - b).abs() <= precision;
+        assert!(
+            found.len() == expected.len() && found.iter().zip(expected).all(near),
+            "{found:?} {expected:?}"
+        );
+    }
+
+    #[test]
+    fn an_outline_that_falls_apart_is_every_piece_of_it() {
         // Two rooms joined by a passage 4 wide.
         let rooms = polygon_segments(&[
             [0.0, 0.0],
@@ -697,16 +467,16 @@ mod tests {
             [20.0, 20.0],
             [0.0, 20.0],
         ]);
-        assert_eq!(refused(&rooms, -3.0), ProfileOffsetRefusal::Splits);
-        assert_eq!(
-            refused(&rectangle(40.0, 30.0)[..3], 5.0),
-            ProfileOffsetRefusal::NotAnOutline
-        );
+        // Each reaches a little into the passage, round its two corners.
+        let mouth = 12.0 - 2.0 * 5.0_f64.sqrt() - 9.0 * (2.0_f64 / 3.0).asin();
+        assert_areas(&areas(&rooms, -3.0), &[196.0 + mouth; 2], 1.0e-6);
+        // The passage has no width left: the rooms are apart already.
+        assert_areas(&areas(&rooms, -2.0), &[256.0 + 8.0 - 2.0 * PI; 2], 1.0e-6);
     }
 
-    /// A pocket whose mouth the offset closes: the outline round it all.
+    /// A pocket whose mouth the offset closes: the outline round it all and the pocket.
     #[test]
-    fn a_gap_that_closes_leaves_the_outline_round_it() {
+    fn a_gap_that_closes_leaves_the_outline_round_it_and_the_hole_inside() {
         let keyhole = polygon_segments(&[
             [0.0, 0.0],
             [60.0, 0.0],
@@ -721,9 +491,215 @@ mod tests {
             [28.0, 60.0],
             [0.0, 60.0],
         ]);
-        let grown = area(&offset_profile(&keyhole, 3.0).unwrap());
+        let found = areas(&keyhole, 3.0);
         // The mouth, 4 wide, dips where the two corners' circles meet.
         let whole = 3600.0 + 240.0 * 3.0 + PI * 9.0;
+        let [grown, hole] = found[..] else {
+            panic!("{found:?}")
+        };
         assert!(grown < whole && grown > whole - 4.0, "{grown} {whole}");
+        // The pocket is 30 x 25; its mouth bulges a little into the 24 x 19 left of it.
+        assert!(hole > 456.0 && hole < 457.0, "{hole}");
+        // The walls of the mouth lie on each other: a round dip is left at either end.
+        let dip = 8.0 - 2.0 * PI;
+        let expected = [3600.0 + 480.0 + PI * 4.0 - dip, 26.0 * 21.0 + dip];
+        assert_areas(&areas(&keyhole, 2.0), &expected, 1.0e-6);
+    }
+
+    /// How far the points of `outlines` are from the drawn outline: exactly the distance.
+    #[track_caller]
+    fn assert_at(segments: &[ProfileSegment], distance_mm: f64) -> Vec<f64> {
+        const STEPS: u32 = 2000;
+        let drawn = (segments.iter())
+            .flat_map(|segment| {
+                let side = Side::of(segment).unwrap();
+                (0..=STEPS).map(move |step| side.at(f64::from(step) / f64::from(STEPS)))
+            })
+            .collect::<Vec<_>>();
+        let areas = areas(segments, distance_mm);
+        for outline in offset_profile(segments, distance_mm).unwrap() {
+            for segment in &outline {
+                let side = Side::of(segment).unwrap();
+                for share in [0.0, 0.2, 0.5, 0.7] {
+                    let point = side.at(share);
+                    let nearest = (drawn.iter())
+                        .map(|on| distance(*on, point))
+                        .fold(f64::INFINITY, f64::min);
+                    assert!(
+                        (nearest - distance_mm.abs()).abs() < 3.0e-3,
+                        "{nearest} from {point:?} at {distance_mm}"
+                    );
+                }
+            }
+        }
+        areas
+    }
+
+    /// An ellipse shrunk by more than its tightest bend, 5, gets a corner at either end.
+    #[test]
+    fn a_curve_shrunk_by_more_than_its_tightest_bend_gets_a_corner() {
+        for turn in [0.0, 0.3] {
+            let ellipse = ellipse_segments([2.0, 1.0], 20.0, 10.0, turn);
+            let mut last = area(&ellipse);
+            for distance_mm in [-4.9, -5.0, -5.001, -5.1, -6.0, -8.0, -9.9] {
+                let [left] = assert_at(&ellipse, distance_mm)[..] else {
+                    panic!("one outline at {distance_mm}")
+                };
+                assert!(left > 0.0 && left < last, "{left} {last} at {distance_mm}");
+                last = left;
+            }
+            assert!(last < 3.0, "a sliver: {last}");
+            assert_eq!(
+                offset_profile(&ellipse, -10.1),
+                Err(ProfileOffsetRefusal::Collapses)
+            );
+        }
+    }
+
+    /// Half an ellipse closed by a line or an arc: the corners between the curve and the
+    /// next side are cut where the two offsets meet.
+    #[test]
+    fn a_curve_that_meets_a_side_in_a_corner_shrinks_to_a_corner() {
+        let half = ellipse_segments([0.0, 0.0], 20.0, 15.0, 0.0)[..2].to_vec();
+        let closing = [
+            ProfileSegment::Line {
+                start_mm: [-20.0, 0.0],
+                end_mm: [20.0, 0.0],
+            },
+            ProfileSegment::CircularArc {
+                start_mm: [-20.0, 0.0],
+                end_mm: [20.0, 0.0],
+                center_mm: [0.0, -30.0],
+                clockwise: true,
+            },
+        ];
+        for side in closing {
+            let outline = [half.clone(), vec![side]].concat();
+            let mut last = area(&outline);
+            for distance_mm in [-0.5, -2.0, -3.0] {
+                let [left] = assert_at(&outline, distance_mm)[..] else {
+                    panic!("one outline at {distance_mm}")
+                };
+                assert!(left > 0.0 && left < last, "{left} {last} at {distance_mm}");
+                last = left;
+            }
+            assert_at(&outline, 4.0);
+        }
+    }
+
+    /// A curve with a control point on its end stands still there.
+    #[test]
+    fn a_curve_that_starts_without_a_handle_is_offset() {
+        let cubic = |a, b, c, d| ProfileSegment::CubicBezier {
+            start_mm: a,
+            control_1_mm: b,
+            control_2_mm: c,
+            end_mm: d,
+        };
+        let outline = [
+            cubic([0.0, 0.0], [0.0, 0.0], [40.0, 0.0], [40.0, 0.0]),
+            cubic([40.0, 0.0], [40.0, 0.0], [40.0, 20.0], [20.0, 30.0]),
+            cubic([20.0, 30.0], [0.0, 40.0], [0.0, 0.0], [0.0, 0.0]),
+        ];
+        for distance_mm in [3.0, -3.0] {
+            assert_eq!(assert_at(&outline, distance_mm).len(), 1);
+        }
+    }
+
+    /// Two wide rooms of curves joined by a waist, the way a figure of eight is drawn.
+    #[test]
+    fn a_waist_of_curves_falls_apart_and_a_mouth_of_curves_closes() {
+        let cubic = |a, b, c, d| ProfileSegment::CubicBezier {
+            start_mm: a,
+            control_1_mm: b,
+            control_2_mm: c,
+            end_mm: d,
+        };
+        let waist = [
+            cubic([-30.0, 0.0], [-30.0, -30.0], [-10.0, -3.0], [0.0, -3.0]),
+            cubic([0.0, -3.0], [10.0, -3.0], [30.0, -30.0], [30.0, 0.0]),
+            cubic([30.0, 0.0], [30.0, 30.0], [10.0, 3.0], [0.0, 3.0]),
+            cubic([0.0, 3.0], [-10.0, 3.0], [-30.0, 30.0], [-30.0, 0.0]),
+        ];
+        let [left, right] = assert_at(&waist, -4.0)[..] else {
+            panic!("two rooms")
+        };
+        assert!(
+            (left - right).abs() < 1.0e-3 && left > 50.0,
+            "{left} {right}"
+        );
+        // A ring open on one side by a mouth 4 wide.
+        let ring = [
+            cubic([20.0, 2.0], [20.0, 28.0], [-20.0, 28.0], [-20.0, 0.0]),
+            cubic([-20.0, 0.0], [-20.0, -28.0], [20.0, -28.0], [20.0, -2.0]),
+            ProfileSegment::Line {
+                start_mm: [20.0, -2.0],
+                end_mm: [14.0, -2.0],
+            },
+            cubic([14.0, -2.0], [14.0, -20.0], [-14.0, -20.0], [-14.0, 0.0]),
+            cubic([-14.0, 0.0], [-14.0, 20.0], [14.0, 20.0], [14.0, 2.0]),
+            ProfileSegment::Line {
+                start_mm: [14.0, 2.0],
+                end_mm: [20.0, 2.0],
+            },
+        ];
+        assert_eq!(assert_at(&ring, 1.0).len(), 1);
+        let [outer, inner] = assert_at(&ring, 3.0)[..] else {
+            panic!("an outline and the hole in it")
+        };
+        assert!(
+            outer > 1500.0 && inner > 200.0 && inner < outer,
+            "{outer} {inner}"
+        );
+    }
+
+    /// Curves through corners, with every second side a line, shrunk step by step: no step
+    /// loses the outline or leaves more than the one before.
+    #[test]
+    fn an_outline_of_curves_and_lines_shrinks_steadily_to_nothing() {
+        let corners = [
+            [30.0, 14.0],
+            [6.0, 38.0],
+            [-41.0, 9.0],
+            [-22.0, -31.0],
+            [17.0, -24.0],
+        ];
+        let count = corners.len();
+        for lines in [false, true] {
+            let outline = (0..count)
+                .map(|index| {
+                    let [before, start, end, after] =
+                        [count - 1, 0, 1, 2].map(|step| corners[(index + step) % count]);
+                    let handle = |from: Point, along: [Point; 2], share: f64| {
+                        [0, 1].map(|axis| from[axis] + (along[1][axis] - along[0][axis]) * share)
+                    };
+                    if lines && index % 2 == 1 {
+                        return ProfileSegment::Line {
+                            start_mm: start,
+                            end_mm: end,
+                        };
+                    }
+                    ProfileSegment::CubicBezier {
+                        start_mm: start,
+                        control_1_mm: handle(start, [before, end], 1.0 / 6.0),
+                        control_2_mm: handle(end, [start, after], -1.0 / 6.0),
+                        end_mm: end,
+                    }
+                })
+                .collect::<Vec<_>>();
+            let mut last = area(&outline);
+            for step in 1..=60_u32 {
+                let distance_mm = -0.45 * f64::from(step);
+                let left = area(&only(&outline, distance_mm));
+                assert!(left < last, "{left} after {last} at {distance_mm}");
+                assert!(last - left < 0.45 * 240.0, "{left} {last} at {distance_mm}");
+                last = left;
+            }
+            assert!(last < 200.0, "{last}");
+            assert_eq!(
+                offset_profile(&outline, -40.0),
+                Err(ProfileOffsetRefusal::Collapses)
+            );
+        }
     }
 }
