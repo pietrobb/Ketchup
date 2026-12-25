@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::component_authoring_tests::parts;
+use crate::rename::PendingOccurrenceRename;
 use ketchup_model::document::CollectionId;
 
 #[test]
@@ -28,49 +29,17 @@ fn rename_plans_are_revision_context_command_bound_and_clipboard_preserving() {
     assert!(app.copy_selection_to_clipboard());
     let clipboard = app.clipboard.copied_parts();
 
-    let occurrence_source = app.occurrence_rename_source_plan().unwrap();
-    assert_eq!(occurrence_source.source_revision, app.document_revision());
-    assert_eq!(occurrence_source.occurrence_count, 1);
     app.begin_occurrence_rename();
     app.modal.get_mut::<PendingOccurrenceRename>().unwrap().name = "Exact occurrence".to_owned();
-    let occurrence_pending = app.modal.get::<PendingOccurrenceRename>().cloned().unwrap();
-    let occurrence_plan = app.occurrence_rename_plan(&occurrence_pending).unwrap();
-    assert_eq!(
-        occurrence_plan.command,
-        CanonicalCommand::RenameEntity {
-            id: OccurrenceId(1),
-            name: "Exact occurrence".to_owned(),
-        }
-    );
-
-    let mut tampered_occurrence_plan = occurrence_plan.clone();
-    tampered_occurrence_plan.command = CanonicalCommand::RenameEntity {
-        id: OccurrenceId(1),
-        name: "Tampered occurrence".to_owned(),
-    };
-    let revision = app.document_revision();
-    let digest = app.canonical_digest();
-    let undo_steps = app.undo_step_count();
-    let action_digest = app.action_digest().to_owned();
-    assert!(!app.apply_occurrence_rename_plan(tampered_occurrence_plan));
-    assert_eq!(app.document_revision(), revision);
-    assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-    assert_eq!(app.action_digest(), action_digest);
-    assert_eq!(app.clipboard.copied_parts(), clipboard);
-
     app.selection
         .edit_context
         .push(EditContext::Group(GroupId(999)));
-    assert!(!app.apply_occurrence_rename_plan(occurrence_plan.clone()));
-    assert_eq!(app.document_revision(), revision);
+    let digest = app.canonical_digest();
+    assert!(!app.confirm_occurrence_rename());
     assert_eq!(app.canonical_digest(), digest);
-    assert_eq!(app.undo_step_count(), undo_steps);
-    assert_eq!(app.action_digest(), action_digest);
-    assert_eq!(app.clipboard.copied_parts(), clipboard);
     app.selection.edit_context.clear();
 
-    assert!(app.apply_occurrence_rename_plan(occurrence_plan));
+    assert!(app.confirm_occurrence_rename());
     assert_eq!(
         app.occurrence_name(OccurrenceId(1)),
         Some("Exact occurrence".to_owned())

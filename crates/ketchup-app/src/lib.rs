@@ -1472,32 +1472,6 @@ struct PendingDefinitionRename {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct OccurrenceRenameSourcePlan {
-    source_revision: u64,
-    source_digest: String,
-    occurrence_paths: BTreeSet<InstancePath>,
-    occurrence_count: usize,
-    source_primary: Option<SelectionId>,
-    source_groups: BTreeSet<GroupId>,
-    edit_context: Vec<EditContext>,
-    occurrence_id: OccurrenceId,
-    original_name: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct OccurrenceRenamePlan {
-    source: OccurrenceRenameSourcePlan,
-    target_name: String,
-    command: CanonicalCommand,
-}
-
-#[derive(Clone, Debug)]
-struct PendingOccurrenceRename {
-    source: OccurrenceRenameSourcePlan,
-    name: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 struct ComponentReplacementSourcePlan {
     source_revision: u64,
     occurrence_paths: BTreeSet<InstancePath>,

@@ -8,10 +8,11 @@
 //! placement that scales it is listed with the reason and left out of the sum,
 //! and the assembly then says it is partial.
 
+use crate::rule_program_part_name;
 use crate::validation_rules::{ValidationRules, occurrence_materials};
 use ketchup_geometry::linalg::Affine3;
 use ketchup_geometry::mass::Mass;
-use ketchup_model::document::{InstancePath, ScaledPlacement, Snapshot};
+use ketchup_model::document::{Definition, InstancePath, ScaledPlacement, Snapshot};
 use ketchup_model::exact_product::{ExactBodyPackage, ExactResultRegistry};
 use ketchup_model::tolerance::ROUNDING;
 use ketchup_program::ProgramModel;
@@ -127,16 +128,21 @@ pub(crate) fn weigh_parts(
 ) -> Vec<Weighed> {
     let materials = occurrence_materials(snapshot).unwrap_or_default();
     let mut weighed = Vec::new();
-    for occurrence in snapshot.scene_query().into_iter().filter(|occurrence| {
-        scope.is_none_or(|scope| {
-            scope.iter().any(|path| {
-                *path == occurrence.instance_path
-                    || (path.steps().is_empty()
-                        && path.root_occurrence() == occurrence.instance_path.root_occurrence())
-            })
-        })
-    }) {
-        let material = materials.get(&occurrence.instance_path.root_occurrence());
+    let mut occurrences = snapshot.scene_query();
+    occurrences.retain(|occurrence| {
+        let path = &occurrence.instance_path;
+        scope.is_none_or(|scope| scope.iter().any(|of| of.is_prefix_of(path)))
+            && !(snapshot.definition(occurrence.definition_id))
+                .is_some_and(Definition::is_only_parts)
+    });
+    for occurrence in occurrences {
+        // The document classifies whole occurrences; what a part of a component is made of
+        // stands in the program that makes it.
+        let made = (!occurrence.instance_path.is_root())
+            .then(|| rule_program_part_name(snapshot, &occurrence.instance_path))
+            .flatten()
+            .and_then(|name| program?.part(&name)?.material.as_ref());
+        let material = made.or_else(|| materials.get(&occurrence.instance_path.root_occurrence()));
         let mut row = json!({"occurrence_id": occurrence.instance_path.root_occurrence().0,
             "name": occurrence.occurrence_name, "material": material});
         // A hidden part is not weighed, but it is named: leaving it out silently

@@ -1,6 +1,7 @@
 //! Opening and saving documents, commands, dialogs, tools and keys.
 
 use super::*;
+use crate::rename::PendingOccurrenceRename;
 
 /// Steps the shell until `done` holds, polling between frames, and fails once
 /// `within` has passed, naming `what` and the status line. Unit tests wait on

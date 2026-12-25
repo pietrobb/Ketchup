@@ -182,7 +182,7 @@ impl KetchupApp {
                 AppCommand::UngroundOccurrence => {
                     self.grounded_occurrence_source_plan(false).is_some()
                 }
-                AppCommand::RenameOccurrence => self.occurrence_rename_source_plan().is_some(),
+                AppCommand::RenameOccurrence => self.can_rename(),
                 AppCommand::RenameDefinition => self.definition_rename_source_plan().is_some(),
                 AppCommand::PurgeUnused => self.purge_unused_source_plan().is_some(),
                 AppCommand::Hide => self.selection_visibility_source_plan(false).is_some(),

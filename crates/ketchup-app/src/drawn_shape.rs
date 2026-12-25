@@ -263,8 +263,9 @@ fn without_scale(placement: Transform) -> Option<(Transform, f64)> {
             matrix[row * 4 + column] /= scale;
         }
     }
-    let rigid = Transform::from_matrix(matrix).ok()?;
-    rigid.is_rigid().then_some((rigid, scale))
+    (Transform::from_matrix(matrix).ok())
+        .filter(|placed| placed.is_rigid())
+        .map(|rigid| (rigid, scale))
 }
 
 /// The drawn loop `scale` times as large.

@@ -53,6 +53,10 @@ impl KetchupApp {
             .scene_query()
             .into_iter()
             .filter(|part| (every || part.visible) && counted(&part.instance_path))
+            .filter(|part| {
+                !(snapshot.definition(part.definition_id))
+                    .is_some_and(ketchup_model::document::Definition::is_only_parts)
+            })
             .filter_map(|part| {
                 let name =
                     ketchup_application::rule_program_part_name(snapshot, &part.instance_path)?;
@@ -134,11 +138,7 @@ impl KetchupApp {
             .and_then(|cached| cached.model.as_ref().ok())
             .ok_or(TakeoffError::NoProgram)?;
         let counted = self.takeoff_parts(&snapshot, model, |path| {
-            selected.iter().any(|selected| {
-                selected == path
-                    || (selected.steps().is_empty()
-                        && selected.root_occurrence() == path.root_occurrence())
-            })
+            selected.iter().any(|selected| selected.is_prefix_of(path))
         });
         Ok(material_takeoff(model, &counted))
     }

@@ -218,6 +218,15 @@ pub(super) fn apply(
                 }),
             );
         }
+        CanonicalCommand::RenameGroup { id, name } => {
+            ensure_name(name)?;
+            let existing = edit
+                .product
+                .groups
+                .get_mut(id)
+                .ok_or(CanonicalError::GroupNotFound(*id))?;
+            Arc::make_mut(existing).name = name.clone();
+        }
         CanonicalCommand::SetGroupLogical { id, logical } => {
             let existing = edit
                 .product

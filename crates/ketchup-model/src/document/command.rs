@@ -495,6 +495,10 @@ pub enum CanonicalCommand {
         id: GroupId,
         parent: Option<GroupId>,
     },
+    RenameGroup {
+        id: GroupId,
+        name: String,
+    },
     /// A logical group only gathers parts to be found, shown and hidden
     /// together; it is never checked for contact (Měchenice MECH-8).
     SetGroupLogical {

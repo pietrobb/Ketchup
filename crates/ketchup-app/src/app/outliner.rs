@@ -62,7 +62,10 @@ impl KetchupApp {
                                 ),
                             ]);
                             let key = if let Some(group_id) = occurrence.parent {
-                                arguments.insert("group", group_id.0.to_string());
+                                arguments.insert(
+                                    "group",
+                                    self.object_name(&PickedObject::Group(group_id)),
+                                );
                                 "outliner-object-grouped"
                             } else {
                                 "outliner-object"
@@ -101,7 +104,10 @@ impl KetchupApp {
                                             ),
                                         ]);
                                         let key = if let Some(group_id) = occurrence.parent {
-                                            arguments.insert("group", group_id.0.to_string());
+                                            arguments.insert(
+                                                "group",
+                                                self.object_name(&PickedObject::Group(group_id)),
+                                            );
                                             "outliner-instance-grouped"
                                         } else {
                                             "outliner-instance"

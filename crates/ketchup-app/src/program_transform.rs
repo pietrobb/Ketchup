@@ -63,7 +63,7 @@ impl KetchupApp {
     /// the caller passes as `current` when it holds it: the edit evaluates
     /// neither program again. A part `finished` by the edit is built by the
     /// exact worker first, so a radius that does not fit changes nothing.
-    fn publish_rewritten(
+    pub(crate) fn publish_rewritten(
         &mut self,
         rewritten: RewrittenProgram,
         current: Option<Arc<Evaluated>>,

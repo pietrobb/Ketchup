@@ -2240,6 +2240,13 @@ impl Definition {
     pub fn local_group_ids(&self) -> &[LocalGroupId] {
         &self.local_group_ids
     }
+
+    /// A component of parts with no shape of its own: what is counted, measured and
+    /// weighed are its parts.
+    #[must_use]
+    pub fn is_only_parts(&self) -> bool {
+        self.feature_ids.is_empty() && !self.local_occurrence_ids.is_empty()
+    }
 }
 
 pub(super) const DEFAULT_BODY_ID: BodyId = BodyId(1);

@@ -4,11 +4,12 @@
 
 use super::{
     PendingComponentReplacement, PendingDefinitionRename, PendingDxfImport, PendingIgesImport,
-    PendingOccurrenceRename, PendingSketchupSceneImport, PendingStepImport, PendingStlImport,
-    PendingTagAssignment, PendingTagClear, PendingTagCreation, PendingTagDeletion,
-    PendingTagRename, app::arrange::PendingArrange, app::dimension_style::PendingDimensionStyle,
+    PendingSketchupSceneImport, PendingStepImport, PendingStlImport, PendingTagAssignment,
+    PendingTagClear, PendingTagCreation, PendingTagDeletion, PendingTagRename,
+    app::arrange::PendingArrange, app::dimension_style::PendingDimensionStyle,
     app::patterns::PendingPattern, app::print_window::PendingPrintWindow,
-    app::underlay_linetypes::PendingLinetype, glb_import_ui::PendingGlbImport,
+    app::rename::PendingOccurrenceRename, app::underlay_linetypes::PendingLinetype,
+    glb_import_ui::PendingGlbImport,
 };
 use crate::slot::slot_variants;
 

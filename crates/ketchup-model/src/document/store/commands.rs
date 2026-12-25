@@ -145,6 +145,7 @@ impl BatchEdit {
             | CanonicalCommand::SetLocalGroupParent { .. }
             | CanonicalCommand::SetGroupTransform { .. }
             | CanonicalCommand::SetGroupParent { .. }
+            | CanonicalCommand::RenameGroup { .. }
             | CanonicalCommand::SetGroupLogical { .. }
             | CanonicalCommand::CloneDefinitionAndRepoint(..)
             | CanonicalCommand::ConvertGroupToComponent(..)

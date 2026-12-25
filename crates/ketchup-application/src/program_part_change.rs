@@ -50,7 +50,7 @@ pub enum PartChange {
 }
 
 /// `source` with `edits` (bytes and their new text) made.
-fn with_edits(
+pub(crate) fn with_edits(
     source: &RuleProgramSource,
     mut edits: Vec<(Range<usize>, String)>,
 ) -> RuleProgramSource {

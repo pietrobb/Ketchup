@@ -482,6 +482,7 @@ pub(super) fn authoritative_writes(
             | CanonicalCommand::DeleteGroup { id }
             | CanonicalCommand::SetGroupTransform { id, .. }
             | CanonicalCommand::SetGroupParent { id, .. }
+            | CanonicalCommand::RenameGroup { id, .. }
             | CanonicalCommand::SetGroupLogical { id, .. } => {
                 writes.insert(AuthoritativeDependency::Group(*id));
             }
@@ -563,6 +564,7 @@ fn add_structure_command_dependencies(
             dependencies.insert(AuthoritativeDependency::GroupChildren(*id));
         }
         CanonicalCommand::SetGroupTransform { id, .. }
+        | CanonicalCommand::RenameGroup { id, .. }
         | CanonicalCommand::SetGroupLogical { id, .. } => {
             dependencies.insert(AuthoritativeDependency::Group(*id));
         }
@@ -952,6 +954,19 @@ fn add_joint_motion_dependents(
             .assembly_motion_couplings()
             .map(|coupling| AuthoritativeDependency::AssemblyMotionCoupling(coupling.id())),
     );
+}
+
+/// The evaluator nodes `expression` reads and what they read; none when it does not parse.
+fn add_expression_dependencies(
+    snapshot: &Snapshot,
+    expression: &str,
+    dependencies: &mut BTreeSet<AuthoritativeDependency>,
+) {
+    if let Ok(expression) = ExpressionAst::parse(expression) {
+        for dependency in expression.dependencies() {
+            add_evaluator_dependency_closure(snapshot, dependency, dependencies);
+        }
+    }
 }
 
 pub(super) fn authoritative_dependencies(
@@ -1440,6 +1455,7 @@ pub(super) fn authoritative_dependencies(
             | CanonicalCommand::DeleteGroup { .. }
             | CanonicalCommand::SetGroupTransform { .. }
             | CanonicalCommand::SetGroupParent { .. }
+            | CanonicalCommand::RenameGroup { .. }
             | CanonicalCommand::SetGroupLogical { .. }
             | CanonicalCommand::UpsertSavedView(_)
             | CanonicalCommand::DeleteSavedView { .. }
@@ -1460,19 +1476,11 @@ pub(super) fn authoritative_dependencies(
             CanonicalCommand::CreateExpressionNode { id, expression, .. }
             | CanonicalCommand::CreateRuleNode { id, expression, .. } => {
                 dependencies.insert(AuthoritativeDependency::EvaluatorNode(*id));
-                if let Ok(expression) = ExpressionAst::parse(expression) {
-                    for dependency in expression.dependencies() {
-                        add_evaluator_dependency_closure(snapshot, dependency, &mut dependencies);
-                    }
-                }
+                add_expression_dependencies(snapshot, expression, &mut dependencies);
             }
             CanonicalCommand::SetNodeExpression { id, expression } => {
                 add_evaluator_dependency_closure(snapshot, *id, &mut dependencies);
-                if let Ok(expression) = ExpressionAst::parse(expression) {
-                    for dependency in expression.dependencies() {
-                        add_evaluator_dependency_closure(snapshot, dependency, &mut dependencies);
-                    }
-                }
+                add_expression_dependencies(snapshot, expression, &mut dependencies);
             }
             CanonicalCommand::SetRuleOutputs { id, .. } => {
                 add_evaluator_dependency_closure(snapshot, *id, &mut dependencies);

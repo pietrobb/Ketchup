@@ -1,4 +1,5 @@
 use super::*;
+use crate::rename::PendingOccurrenceRename;
 use ketchup_model::document::{FeatureParameterTarget, RuleProgramSource};
 
 const PARTS: &str = "box(\"a\", (20, 30, 40), at = (100, 0, 5))\n\
@@ -184,14 +185,9 @@ fn renaming_a_program_part_keeps_its_id() {
     let a = occurrence(&app, "a").unwrap();
     let b = occurrence(&app, "b").unwrap();
     select(&mut app, "a");
-    let source_plan = app.occurrence_rename_source_plan().unwrap();
-    let plan = app
-        .occurrence_rename_plan(&PendingOccurrenceRename {
-            source: source_plan,
-            name: "side".into(),
-        })
-        .unwrap();
-    assert!(app.apply_occurrence_rename_plan(plan));
+    app.begin_occurrence_rename();
+    app.modal.get_mut::<PendingOccurrenceRename>().unwrap().name = "side".into();
+    assert!(app.confirm_occurrence_rename());
     assert_eq!(
         source(&app),
         format!(

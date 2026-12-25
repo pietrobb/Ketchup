@@ -106,6 +106,18 @@ pub(crate) fn reconcile_members<'a>(
         if snapshot.groups().any(|item| item.name() == group.name) {
             return Err(RuleProgramApplyError::IncrementalUnsupported);
         }
+        // The same members under a new name: the group of the document keeps its identity.
+        let renamed = (old.iter())
+            .find(|was| was.members == group.members && !new.iter().any(|g| g.name == was.name))
+            .and_then(|was| groups.remove(&was.name));
+        if let Some(id) = renamed {
+            groups.insert(group.name.clone(), id);
+            commands.push(CanonicalCommand::RenameGroup {
+                id,
+                name: group.name.clone(),
+            });
+            continue;
+        }
         next_id = next_id
             .checked_add(1)
             .ok_or(RuleProgramApplyError::IncrementalUnsupported)?;
@@ -160,7 +172,7 @@ pub(crate) fn reconcile_members<'a>(
     let removed = old
         .iter()
         .filter(|group| !new.iter().any(|item| item.name == group.name))
-        .map(|group| groups[&group.name])
+        .filter_map(|group| groups.get(&group.name).copied())
         .collect::<BTreeSet<_>>();
     occurrences.retain(|id, _| !placed.contains(id));
     let own_groups = groups.values().copied().collect();

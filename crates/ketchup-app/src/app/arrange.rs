@@ -30,6 +30,8 @@ pub(crate) struct ArrangeSource {
 struct ArrangeMove {
     object: PickedObject,
     delta_mm: Vec3,
+    /// [`Self::delta_mm`] as a placement.
+    shift: Transform,
     /// The world box it moves to.
     bounds: [Vec3; 2],
 }
@@ -305,10 +307,10 @@ impl KetchupApp {
                 continue;
             }
             let delta_mm = axis_vector(axis, offset_mm);
-            let placed = Transform::from_translation(delta_mm.x, delta_mm.y, delta_mm.z)
-                .ok()
-                .and_then(|shift| moved(&snapshot, &set, shift));
-            let Some((placed, overrides)) = placed else {
+            let shift = Transform::from_translation(delta_mm.x, delta_mm.y, delta_mm.z).map_err(
+                |error| (self.catalog.refusal("digest-local-placed-by-copy")).caused_by(error),
+            )?;
+            let Some((placed, overrides)) = moved(&snapshot, &set, shift) else {
                 return Err(self.catalog.refusal("digest-local-placed-by-copy"));
             };
             commands.extend(placed);
@@ -316,6 +318,7 @@ impl KetchupApp {
             plan.moves.push(ArrangeMove {
                 object: object.clone(),
                 delta_mm,
+                shift,
                 bounds: [minimum + delta_mm, maximum + delta_mm],
             });
         }
@@ -398,8 +401,7 @@ impl KetchupApp {
     /// Where the arrangement shown draws each part it moves.
     pub(crate) fn arrange_preview_transform_overrides(&self) -> BTreeMap<InstancePath, Transform> {
         self.arrange_preview()
-            .map(|plan| plan.overrides.clone())
-            .unwrap_or_default()
+            .map_or_else(BTreeMap::new, |plan| plan.overrides.clone())
     }
 
     /// Moves `boxes` of parts drawn without an exact solid with the arrangement shown.
@@ -434,11 +436,7 @@ impl KetchupApp {
         let plan = self.arrange_preview()?.clone();
         self.tool_preview.close::<OccurrenceOperationPreview>();
         let moves: Vec<_> = (plan.moves.iter())
-            .filter_map(|step| {
-                let [x, y, z] = step.delta_mm.to_array();
-                let shift = Transform::from_translation(x, y, z).ok()?;
-                Some((self.arrange_set(&step.object), shift))
-            })
+            .map(|step| (self.arrange_set(&step.object), step.shift))
             .collect();
         let committed = match self.program_moves(&moves) {
             Some(result) => self.refused(result).is_some(),
@@ -680,7 +678,7 @@ fn distributed(boxes: &[[Vec3; 2]], axis: Axis, mode: DistributionMode) -> Optio
     let mut order: Vec<_> = (0..boxes.len()).collect();
     order.sort_by(|left, right| at(*left).total_cmp(&at(*right)));
     let (first, last) = (*order.first()?, *order.last()?);
-    let gaps = f64::from(u32::try_from(boxes.len().checked_sub(1)?).ok()?);
+    let gaps = order.iter().skip(1).fold(0.0, |gaps, _| gaps + 1.0);
     let occupied: f64 = order.iter().map(|index| extent(*index)).sum();
     let free = at(last) + extent(last) - at(first) - occupied;
     let least = match mode {
