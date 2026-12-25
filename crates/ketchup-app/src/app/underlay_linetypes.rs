@@ -8,6 +8,7 @@
 //! document from then on ([`super::style_library`]).
 
 use super::underlay_edit::{FindRegions, UnderlayEditError};
+use super::view_context_menu::submenu;
 use crate::length_input::DecimalSeparator;
 use crate::*;
 use ketchup_model::underlay::linetypes::{
@@ -30,7 +31,7 @@ pub(crate) struct PendingLinetype {
 impl KetchupApp {
     /// The Linetype submenu of the right-click menu for objects picked in a drawing.
     pub(super) fn context_menu_linetype_rows(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button(self.catalog.text("context-linetype"), |ui| {
+        submenu(ui, self.catalog.text("context-linetype"), |ui| {
             // The menu is only shown for objects picked in a drawing.
             let choices = match self.picked_underlay_objects() {
                 Some((underlay, _)) => self.offered_linetypes(underlay),

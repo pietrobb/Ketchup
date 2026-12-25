@@ -432,6 +432,7 @@ fn grid_and_axes_toggle_separately_reversibly_and_document_preserving() {
 
         // The grid goes away from the viewport's menu; the axes stay for orientation.
         shell.secondary_click_at(shell.top_face_centre(1));
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::Grid)));
         assert!(shell.offers(AppCommand::View(ViewFlag::Axes)));
         shell.click_command(AppCommand::View(ViewFlag::Grid));
@@ -596,6 +597,7 @@ fn right_drag_pans_in_parallel_and_perspective() {
     // A right click on a plan still opens the viewport's menu.
     shell.click_command(AppCommand::ViewTop);
     shell.secondary_click_at(from);
+    shell.open_submenu("menu-display");
     assert!(shell.offers(AppCommand::View(ViewFlag::Grid)));
     assert_eq!(shell.app().document_revision(), revision);
     assert_eq!(shell.app().canonical_digest(), digest);
@@ -625,6 +627,7 @@ fn xray_toggle_is_localized_pickable_reversible_and_document_preserving() {
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::Xray)));
         shell.click_command(AppCommand::View(ViewFlag::Xray));
         assert!(shell.app().view_visible(ViewFlag::Xray));
@@ -679,6 +682,7 @@ fn white_background_toggle_is_localized_pickable_reversible_and_document_preserv
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::WhiteBackground)));
         shell.click_command(AppCommand::View(ViewFlag::WhiteBackground));
         assert!(shell.app().view_visible(ViewFlag::WhiteBackground));
@@ -733,6 +737,7 @@ fn shadows_toggle_is_localized_pickable_reversible_and_document_preserving() {
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::Shadows)));
         shell.click_command(AppCommand::View(ViewFlag::Shadows));
         assert!(shell.app().view_visible(ViewFlag::Shadows));
@@ -785,6 +790,7 @@ fn fog_toggle_is_localized_pickable_reversible_and_document_preserving() {
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::Fog)));
         shell.click_command(AppCommand::View(ViewFlag::Fog));
         assert!(shell.app().view_visible(ViewFlag::Fog));
@@ -847,6 +853,7 @@ fn shaded_command_is_localized_pickable_reversible_and_document_preserving() {
         assert!(shell.app().view_visible(ViewFlag::HiddenLine));
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::ViewShaded));
         shell.click_command(AppCommand::ViewShaded);
         assert!(!shell.app().view_visible(ViewFlag::Wireframe));
@@ -905,6 +912,7 @@ fn wireframe_toggle_is_localized_pickable_reversible_and_document_preserving() {
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::Wireframe)));
         shell.click_command(AppCommand::View(ViewFlag::Wireframe));
         assert!(shell.app().view_visible(ViewFlag::Wireframe));
@@ -959,6 +967,7 @@ fn monochrome_toggle_is_localized_pickable_reversible_and_document_preserving() 
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::Monochrome)));
         shell.click_command(AppCommand::View(ViewFlag::Monochrome));
         assert!(shell.app().view_visible(ViewFlag::Monochrome));
@@ -1013,6 +1022,7 @@ fn hidden_line_toggle_is_localized_pickable_reversible_and_document_preserving()
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::HiddenLine)));
         shell.click_command(AppCommand::View(ViewFlag::HiddenLine));
         assert!(shell.app().view_visible(ViewFlag::HiddenLine));
@@ -1065,6 +1075,7 @@ fn edges_toggle_is_localized_pickable_reversible_and_document_preserving() {
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::Edges)));
         shell.click_command(AppCommand::View(ViewFlag::Edges));
         assert!(!shell.app().view_visible(ViewFlag::Edges));
@@ -1119,6 +1130,7 @@ fn profiles_toggle_is_localized_pickable_reversible_and_document_preserving() {
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::Profiles)));
         shell.click_command(AppCommand::View(ViewFlag::Profiles));
         assert!(shell.app().view_visible(ViewFlag::Profiles));
@@ -1171,6 +1183,7 @@ fn halos_toggle_is_localized_pickable_reversible_and_document_preserving() {
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::Halos)));
         shell.click_command(AppCommand::View(ViewFlag::Halos));
         assert!(shell.app().view_visible(ViewFlag::Halos));
@@ -1225,6 +1238,7 @@ fn depth_cue_toggle_is_localized_pickable_reversible_and_document_preserving() {
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::DepthCue)));
         shell.click_command(AppCommand::View(ViewFlag::DepthCue));
         assert!(shell.app().view_visible(ViewFlag::DepthCue));
@@ -1279,6 +1293,7 @@ fn fade_distant_edges_toggle_is_localized_pickable_reversible_and_document_prese
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::FadeDistantEdges)));
         shell.click_command(AppCommand::View(ViewFlag::FadeDistantEdges));
         assert!(shell.app().view_visible(ViewFlag::FadeDistantEdges));
@@ -1333,6 +1348,7 @@ fn high_contrast_edges_toggle_is_localized_pickable_reversible_and_document_pres
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::HighContrastEdges)));
         shell.click_command(AppCommand::View(ViewFlag::HighContrastEdges));
         assert!(shell.app().view_visible(ViewFlag::HighContrastEdges));
@@ -1387,6 +1403,7 @@ fn selection_halo_toggle_is_localized_pickable_reversible_and_document_preservin
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::SelectionHalo)));
         shell.click_command(AppCommand::View(ViewFlag::SelectionHalo));
         assert!(shell.app().view_visible(ViewFlag::SelectionHalo));
@@ -1439,6 +1456,7 @@ fn endpoints_toggle_is_localized_pickable_reversible_and_document_preserving() {
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::Endpoints)));
         shell.click_command(AppCommand::View(ViewFlag::Endpoints));
         assert!(shell.app().view_visible(ViewFlag::Endpoints));
@@ -1493,6 +1511,7 @@ fn midpoints_toggle_is_localized_pickable_reversible_and_document_preserving() {
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::Midpoints)));
         shell.click_command(AppCommand::View(ViewFlag::Midpoints));
         assert!(shell.app().view_visible(ViewFlag::Midpoints));
@@ -1547,6 +1566,7 @@ fn extensions_toggle_is_localized_pickable_reversible_and_document_preserving() 
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::Extensions)));
         shell.click_command(AppCommand::View(ViewFlag::Extensions));
         assert!(shell.app().view_visible(ViewFlag::Extensions));
@@ -1601,6 +1621,7 @@ fn jitter_toggle_is_localized_pickable_reversible_and_document_preserving() {
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::Jitter)));
         shell.click_command(AppCommand::View(ViewFlag::Jitter));
         assert!(shell.app().view_visible(ViewFlag::Jitter));
@@ -1655,6 +1676,7 @@ fn dashes_toggle_is_localized_pickable_reversible_and_document_preserving() {
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::Dashes)));
         shell.click_command(AppCommand::View(ViewFlag::Dashes));
         assert!(shell.app().view_visible(ViewFlag::Dashes));
@@ -1709,6 +1731,7 @@ fn color_by_axis_toggle_is_localized_pickable_reversible_and_document_preserving
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(pick_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::ColorByAxis)));
         shell.click_command(AppCommand::View(ViewFlag::ColorByAxis));
         assert!(shell.app().view_visible(ViewFlag::ColorByAxis));
@@ -1780,6 +1803,7 @@ fn hidden_objects_toggle_is_localized_non_interactive_reversible_and_document_pr
         let undo_steps = shell.app().undo_step_count();
 
         shell.secondary_click_at(hidden_point);
+        shell.open_submenu("menu-display");
         assert!(shell.offers(AppCommand::View(ViewFlag::HiddenObjects)));
         shell.click_command(AppCommand::View(ViewFlag::HiddenObjects));
         assert!(shell.app().view_visible(ViewFlag::HiddenObjects));

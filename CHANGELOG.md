@@ -35,6 +35,7 @@ What changed for users in each Ketchup release. The full notes, downloads, and c
 - A selection window can start on a part, such as a floor. Drawn over a drawing and parts, it takes the parts; the status says how many drawing objects were left out. With **Draw into drawing** on it takes the drawing. It no longer takes parts the section hides.
 - The eye of an Outliner row shows or hides that part, and a hidden part can be selected there. If its layer is off, the status names the layer.
 - What is selected shows in a panel of fixed height below the list, so a double-click in the Outliner no longer lands on another row.
+- Every menu scrolls on a low screen, so its last item can be reached. What the view shows is switched under **View > Display**, also in the right-click menu, and the switches that are on are marked.
 
 **DXF and DWG drawings**
 

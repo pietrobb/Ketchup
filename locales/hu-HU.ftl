@@ -759,6 +759,7 @@ view-projection-parallel = Párhuzamos
 menu-file = Fájl
 menu-edit = Szerkesztés
 menu-view = Nézet
+menu-display = Megjelenítés
 menu-draw = Rajzolás
 menu-tools = Eszközök
 menu-model = Modell

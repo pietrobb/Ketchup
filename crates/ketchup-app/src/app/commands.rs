@@ -757,8 +757,20 @@ impl KetchupApp {
             ]),
         );
         let enabled = self.command_enabled(id);
-        let response = ui.add_enabled(enabled, egui::Button::new(label));
-        name_widget(&response, enabled, &self.catalog.text(spec.label_key));
+        let button = egui::Button::new(label);
+        let name = self.catalog.text(spec.label_key);
+        let response = if let AppCommand::View(flag) = id {
+            // A display switch shows whether it is on.
+            let on = self.view.contains(flag);
+            let response = ui.add_enabled(enabled, button.selected(on));
+            let button = egui::WidgetType::Button;
+            response.widget_info(|| egui::WidgetInfo::selected(button, enabled, on, name.clone()));
+            response
+        } else {
+            let response = ui.add_enabled(enabled, button);
+            name_widget(&response, enabled, &name);
+            response
+        };
         if !enabled {
             response.on_disabled_hover_text(self.command_unavailable_reason(id));
         } else if response.clicked() {

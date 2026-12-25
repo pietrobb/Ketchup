@@ -759,6 +759,7 @@ view-projection-parallel = Rovnobežná
 menu-file = Súbor
 menu-edit = Upraviť
 menu-view = Zobraziť
+menu-display = Zobrazenie
 menu-draw = Kresliť
 menu-tools = Nástroje
 menu-model = Model

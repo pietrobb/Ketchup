@@ -763,6 +763,7 @@ view-projection-parallel = Paralelă
 menu-file = Fișier
 menu-edit = Editare
 menu-view = Vizualizare
+menu-display = Afișare
 menu-draw = Desenare
 menu-tools = Instrumente
 menu-model = Model

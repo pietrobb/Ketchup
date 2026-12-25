@@ -759,6 +759,7 @@ view-projection-parallel = Parallel
 menu-file = File
 menu-edit = Edit
 menu-view = View
+menu-display = Display
 menu-draw = Draw
 menu-tools = Tools
 menu-model = Model
