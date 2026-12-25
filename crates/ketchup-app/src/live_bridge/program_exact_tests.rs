@@ -812,7 +812,8 @@ fn moving_a_shared_member_removes_collisions_in_all_instances_in_one_undo_step()
         .call_within(apply(source, true), Duration::from_secs(60))
         .result
         .unwrap();
-    assert_eq!(before["exact_collisions"]["collisions"], 2, "{before}");
+    let (exact, _) = settled_exact_check(&mut wire, &before);
+    assert_eq!(exact["collisions"], 2, "{exact}");
     let original = wire
         .call(Request::Program { expected: None })
         .result
@@ -822,16 +823,13 @@ fn moving_a_shared_member_removes_collisions_in_all_instances_in_one_undo_step()
         .call_within(apply(&changed, false), Duration::from_secs(60))
         .result
         .unwrap();
-    assert_eq!(moved["exact_collisions"]["state"], "verified", "{moved}");
-    assert_eq!(moved["exact_collisions"]["cleared"], 2, "{moved}");
+    let (exact, issues) = settled_exact_check(&mut wire, &moved);
+    assert_eq!(exact["state"], "verified", "{exact}");
+    assert_eq!(exact["cleared"], 2, "{exact}");
     assert!(
-        !moved["report"]["issues"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|issue| issue["kind"] == "collision"
-                || issue["kind"] == ketchup_program::COLLISION_UNVERIFIED),
-        "{moved}"
+        !issues.iter().any(|issue| issue["kind"] == "collision"
+            || issue["kind"] == ketchup_program::COLLISION_UNVERIFIED),
+        "{issues:?}"
     );
     let after = wire
         .call(Request::Program { expected: None })
