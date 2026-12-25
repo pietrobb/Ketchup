@@ -1882,6 +1882,18 @@ digest-selected-all = Kijelöltél { $count ->
         [one] { $count } előfordulást
        *[other] { $count } előfordulást
     }
+digest-window-left-drawing = { $count ->
+        [one] 1 rajzobjektum kimaradt
+       *[other] { $count } rajzobjektum kimaradt
+    }; a kijelöléséhez kapcsold be a „Rajzolás a rajzba” eszközt
+digest-window-left-parts = { $count ->
+        [one] 1 alkatrész kimaradt
+       *[other] { $count } alkatrész kimaradt
+    }; a kijelöléséhez kapcsold ki a „Rajzolás a rajzba” eszközt
+digest-window-left-other-kind = { $count ->
+        [one] 1 objektum kimaradt
+       *[other] { $count } objektum kimaradt
+    }; a Shift alkatrészhez csak alkatrészt, rajzobjektumhoz csak rajzobjektumot ad hozzá
 digest-inverted-selection = Kijelölés megfordítva · { $count ->
         [one] { $count } előfordulás
        *[other] { $count } előfordulás

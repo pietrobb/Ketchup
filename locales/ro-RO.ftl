@@ -1896,6 +1896,21 @@ digest-selected-all = Selectate { $count ->
         [few] { $count } instanțe
        *[other] { $count } de instanțe
     }
+digest-window-left-drawing = { $count ->
+        [one] Un obiect al desenului a fost lăsat deoparte
+        [few] { $count } obiecte ale desenului au fost lăsate deoparte
+       *[other] { $count } de obiecte ale desenului au fost lăsate deoparte
+    }; pentru a selecta obiecte ale desenului, porniți „Desenează în desen”
+digest-window-left-parts = { $count ->
+        [one] O piesă a fost lăsată deoparte
+        [few] { $count } piese au fost lăsate deoparte
+       *[other] { $count } de piese au fost lăsate deoparte
+    }; pentru a selecta piese, opriți „Desenează în desen”
+digest-window-left-other-kind = { $count ->
+        [one] Un obiect a fost lăsat deoparte
+        [few] { $count } obiecte au fost lăsate deoparte
+       *[other] { $count } de obiecte au fost lăsate deoparte
+    }; Shift adaugă doar piese la piese și obiecte ale desenului la obiecte ale desenului
 digest-inverted-selection = Selecție inversată · { $count ->
         [one] { $count } instanță selectată
         [few] { $count } instanțe selectate

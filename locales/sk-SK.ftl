@@ -1883,6 +1883,9 @@ digest-selected-definition = { $count ->
        *[other] Vybraných všetkých { $count } výskytov
     } „{ $name }“
 digest-selected-all = Vybraných výskytov: { $count }
+digest-window-left-drawing = Vynechané objekty výkresu: { $count }; ak ich chcete vybrať, zapnite Kresliť do výkresu
+digest-window-left-parts = Vynechané diely: { $count }; ak ich chcete vybrať, vypnite Kresliť do výkresu
+digest-window-left-other-kind = Vynechané objekty: { $count }; Shift pridáva k dielom iba diely a k objektom výkresu iba objekty výkresu
 digest-inverted-selection = Obrátený výber · vybraných výskytov: { $count }
 digest-selected-group = Vybraná skupina „{ $name }“ · členov: { $count }
 digest-group-has-no-visible-part = Skupina „{ $name }“ nemá viditeľný diel, preto sa nedá vybrať; najprv niektorý jej diel zobraz

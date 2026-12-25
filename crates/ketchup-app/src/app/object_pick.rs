@@ -720,6 +720,71 @@ impl KetchupApp {
         }
     }
 
+    /// The Select tool pressed at `pointer` on `target`, or on an empty place: it picks at
+    /// once, and a selection window can be drawn on from there (review 2026-12-23 SE-G2).
+    pub(crate) fn press_with_select(
+        &mut self,
+        target: Option<SelectionId>,
+        pointer: Pos2,
+        viewport: Rect,
+        additive: bool,
+    ) {
+        let pressed = target.map(|target| {
+            let other = self.selection.clone();
+            self.select_pressed(target, pointer, viewport, additive);
+            crate::gesture::PressedSelection {
+                revision: self.document_revision(),
+                other,
+                window_drawn: false,
+            }
+        });
+        self.gesture.drag.open(SelectionWindowDrag {
+            start: pointer,
+            cursor: pointer,
+            additive,
+            pressed,
+        });
+    }
+
+    /// Selects `target` under `pointer`: a group or component whole, of a part the exact
+    /// face or edge there once it is known.
+    fn select_pressed(
+        &mut self,
+        target: SelectionId,
+        pointer: Pos2,
+        viewport: Rect,
+        additive: bool,
+    ) {
+        let face = self.topological_selection_at_screen(pointer, viewport, &target);
+        let part = (self.object_of(&target.instance_path))
+            .is_some_and(|object| object.is_part(&target.instance_path));
+        if !part {
+            self.select_clicked(Some(target), face, additive);
+            return;
+        }
+        let takes_face = !additive
+            || self.selection.occurrences.is_empty()
+            || !self.selection.topological.is_empty();
+        let Some(face) = face.filter(|_| takes_face) else {
+            self.select_part_from_viewport(target, additive);
+            return;
+        };
+        self.end_transform_correction();
+        let same_part = self
+            .selection
+            .topological
+            .first()
+            .is_some_and(|(first, _)| {
+                first.definition_id == target.definition_id
+                    && first.instance_path == target.instance_path
+            });
+        if (self.selection).select_topological(target.clone(), face, additive) {
+            self.say_selected(&PickedObject::Occurrence(target.instance_path));
+        } else if !same_part {
+            self.select_part_from_viewport(target, additive);
+        }
+    }
+
     /// Selects `object`, clicked on the part and face `target`.
     pub(crate) fn select_clicked_object(
         &mut self,

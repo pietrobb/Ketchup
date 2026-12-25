@@ -54,6 +54,7 @@ mod rectangle_spatial_ui;
 mod rename_ui;
 mod scale_grips_ui;
 mod scene_snapping_ui;
+mod selection_window_ui;
 mod sketch_tool_contract_ui;
 mod snap_points_ui;
 mod solids_by_hand;

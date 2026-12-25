@@ -1882,6 +1882,18 @@ digest-selected-all = Selected { $count ->
         [one] { $count } occurrence
        *[other] { $count } occurrences
     }
+digest-window-left-drawing = { $count ->
+        [one] { $count } drawing object was left out
+       *[other] { $count } drawing objects were left out
+    }; turn on Draw into drawing to select them
+digest-window-left-parts = { $count ->
+        [one] { $count } part was left out
+       *[other] { $count } parts were left out
+    }; turn off Draw into drawing to select them
+digest-window-left-other-kind = { $count ->
+        [one] { $count } object was left out
+       *[other] { $count } objects were left out
+    }; Shift adds parts to parts and drawing objects to drawing objects
 digest-inverted-selection = Inverted selection · { $count ->
         [one] { $count } occurrence
        *[other] { $count } occurrences

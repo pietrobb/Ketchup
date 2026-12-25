@@ -128,3 +128,85 @@ fn a_selection_window_picks_objects_of_a_drawing_inside_or_touched() {
     drag(&mut harness, high, low, false);
     assert_eq!(picked(&harness), 2, "the arc and the cross axis are left");
 }
+
+/// A window over a drawing and a part takes the part, unless one draws into the drawing,
+/// and says what it left out (R1223og-SE-7).
+#[test]
+fn a_window_takes_parts_before_the_drawing_they_stand_on() {
+    use super::underlay_snapping_tests::imported;
+    let mut harness = shell_of(imported());
+    let part = harness
+        .state()
+        .document
+        .current()
+        .occurrences()
+        .next()
+        .map(Occurrence::id);
+    let part = BTreeSet::from([InstancePath::root(part.unwrap())]);
+    let (low, high) = (Vec3::new(-20.0, -20.0, 0.0), Vec3::new(300.0, 160.0, 0.0));
+    let left_out = |harness: &Harness<'_, KetchupApp>, key: &str, count: usize| {
+        let app = harness.state();
+        let said = app
+            .catalog
+            .format(key, &BTreeMap::from([("count", count.to_string())]));
+        assert!(app.digest.ends_with(&said), "{} / {said}", app.digest);
+    };
+
+    drag(&mut harness, high, low, false);
+    assert_eq!(harness.state().selection.occurrences, part);
+    assert_eq!(harness.state().selected_underlay(), None);
+    let snapshot = harness.state().document.current();
+    assert_eq!(snapshot.underlays().count(), 1);
+    let rect = harness.state().camera.viewport_rect.unwrap();
+    let app = harness.state();
+    let on_screen = |world| app.viewport_position(world).unwrap();
+    let lines = app
+        .underlay_objects_in_window(on_screen(high), on_screen(low), rect)
+        .unwrap()
+        .1
+        .len();
+    left_out(&harness, "digest-window-left-drawing", lines);
+
+    // Shift goes on with the part, also where the window catches only lines.
+    let (above_low, above_high) = (Vec3::new(120.0, 90.0, 0.0), Vec3::new(300.0, 160.0, 0.0));
+    drag(&mut harness, above_high, above_low, true);
+    assert_eq!(harness.state().selection.occurrences, part);
+    assert!(picked(&harness) == 0);
+
+    // Lines alone are picked, and nothing was left out.
+    drag(&mut harness, above_high, above_low, false);
+    let alone = picked(&harness);
+    assert!(alone > 0, "{}", harness.state().digest);
+    assert!(harness.state().selection.occurrences.is_empty());
+    assert!(
+        !harness.state().digest.contains(" · "),
+        "{}",
+        harness.state().digest
+    );
+
+    // Shift goes on with lines too, over the part.
+    drag(&mut harness, high, low, true);
+    assert_eq!(picked(&harness), lines);
+    left_out(&harness, "digest-window-left-other-kind", 1);
+
+    // Delete takes the part and not the drawing.
+    drag(&mut harness, high, low, false);
+    harness.key_press(egui::Key::Delete);
+    harness.step();
+    let app = harness.state();
+    assert_eq!(app.document.current().occurrences().count(), 0);
+    assert_eq!(app.document.current().underlays().count(), 1);
+    harness.state_mut().undo();
+    harness.step();
+
+    harness.state_mut().dispatch_command(AppCommand::Deselect);
+    harness
+        .state_mut()
+        .dispatch_command(AppCommand::DrawIntoUnderlay);
+    assert!(harness.state().gesture.underlay_draw.is_some());
+    harness.state_mut().dispatch_command(AppCommand::Select);
+    harness.step();
+    drag(&mut harness, high, low, false);
+    assert_eq!(picked(&harness), lines, "{}", harness.state().digest);
+    left_out(&harness, "digest-window-left-parts", 1);
+}

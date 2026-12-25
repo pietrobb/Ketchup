@@ -838,6 +838,7 @@ fn selection_motion(path: &std::path::Path, v: [f64; 6], expected: Option<usize>
             start: window.min,
             cursor: window.max,
             additive: false,
+            pressed: None,
         },
         rect,
     );
@@ -961,6 +962,7 @@ fn directional_selection_window_contains_left_to_right_and_crosses_right_to_left
             start: first.left_top() - Vec2::splat(2.0),
             cursor: first.right_bottom() + Vec2::splat(2.0),
             additive: false,
+            pressed: None,
         },
         viewport,
     );
@@ -969,6 +971,7 @@ fn directional_selection_window_contains_left_to_right_and_crosses_right_to_left
             start: first.union(second).left_top() - Vec2::splat(2.0),
             cursor: first.union(second).right_bottom() + Vec2::splat(2.0),
             additive: true,
+            pressed: None,
         },
         viewport,
     );
@@ -984,6 +987,7 @@ fn directional_selection_window_contains_left_to_right_and_crosses_right_to_left
         start: viewport.left_top(),
         cursor: viewport.center(),
         additive: false,
+        pressed: None,
     });
     app.cancel_preview();
     assert!(app.gesture.drag.get::<SelectionWindowDrag>().is_none());

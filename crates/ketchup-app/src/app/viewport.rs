@@ -1560,49 +1560,7 @@ impl KetchupApp {
                 })
                 .map(|snap| snap.reference.clone())
                 .or_else(|| self.hover.target.clone());
-            if target.is_none() {
-                self.gesture.drag.open(SelectionWindowDrag {
-                    start: pointer,
-                    cursor: pointer,
-                    additive,
-                });
-            } else {
-                let topological = target.as_ref().and_then(|selection| {
-                    self.topological_selection_at_screen(pointer, response.rect, selection)
-                });
-                let part = target.as_ref().is_some_and(|target| {
-                    let object = self.object_of(&target.instance_path);
-                    object.is_some_and(|object| object.is_part(&target.instance_path))
-                });
-                match (target, topological) {
-                    // A group or component, whether its exact faces are ready or not.
-                    (target, face) if !part => self.select_clicked(target, face, additive),
-                    (Some(target), Some(topological))
-                        if !additive
-                            || self.selection.occurrences.is_empty()
-                            || !self.selection.topological.is_empty() =>
-                    {
-                        let same_topological_scope = self
-                            .selection
-                            .topological
-                            .first()
-                            .is_some_and(|(current, _)| {
-                                current.definition_id == target.definition_id
-                                    && current.instance_path == target.instance_path
-                            });
-                        if self
-                            .selection
-                            .select_topological(target.clone(), topological, additive)
-                        {
-                            self.say_selected(&PickedObject::Occurrence(target.instance_path));
-                        } else if !same_topological_scope {
-                            self.select_part_from_viewport(target, additive);
-                        }
-                    }
-                    (Some(target), Some(_)) => self.select_part_from_viewport(target, additive),
-                    (target, _) => self.select_from_viewport(target, additive),
-                }
-            }
+            self.press_with_select(target, pointer, response.rect, additive);
             self.press_underlay_grip(grip);
         } else if matches!(
             self.active_tool,
@@ -3019,11 +2977,9 @@ impl KetchupApp {
                 egui::StrokeKind::Inside,
             );
         }
-        if let Some(&drag) = self
-            .gesture
-            .drag
+        if let Some(drag) = (self.gesture.drag)
             .get::<SelectionWindowDrag>()
-            .filter(|drag| drag.start.distance(drag.cursor) >= 4.0)
+            .filter(|drag| drag.is_drawn())
         {
             let window = Rect::from_two_pos(drag.start, drag.cursor).intersect(response.rect);
             let crossing = drag.cursor.x < drag.start.x;

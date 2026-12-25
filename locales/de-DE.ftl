@@ -1882,6 +1882,18 @@ digest-selected-all = { $count ->
         [one] { $count } Vorkommen
        *[other] { $count } Vorkommen
     } ausgewählt
+digest-window-left-drawing = { $count ->
+        [one] 1 Zeichnungsobjekt wurde ausgelassen; um es auszuwählen
+       *[other] { $count } Zeichnungsobjekte wurden ausgelassen; um sie auszuwählen
+    }, schalten Sie „In die Zeichnung zeichnen“ ein
+digest-window-left-parts = { $count ->
+        [one] 1 Teil wurde ausgelassen; um es auszuwählen
+       *[other] { $count } Teile wurden ausgelassen; um sie auszuwählen
+    }, schalten Sie „In die Zeichnung zeichnen“ aus
+digest-window-left-other-kind = { $count ->
+        [one] 1 Objekt wurde ausgelassen
+       *[other] { $count } Objekte wurden ausgelassen
+    }; Umschalt fügt Teile nur zu Teilen und Zeichnungsobjekte nur zu Zeichnungsobjekten hinzu
 digest-inverted-selection = Auswahl umgekehrt · { $count ->
         [one] { $count } Vorkommen
        *[other] { $count } Vorkommen
