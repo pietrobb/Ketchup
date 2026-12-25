@@ -1025,6 +1025,7 @@ impl KetchupApp {
                 item.origin_mm += drag.delta_mm;
             }
         }
+        self.shift_arranged_boxes(&mut boxes);
         if self.has_occurrence_operation_preview()
             && let Some(operation) = self.tool_preview.get::<OccurrenceOperationPreview>()
         {
@@ -1035,10 +1036,6 @@ impl KetchupApp {
             let made = operation.boxes.iter();
             let made = made.filter(|(path, _)| !shown.contains(*path));
             boxes.extend(made.map(|(_, item)| item.clone()));
-        }
-        if self.has_occurrence_operation_preview()
-            && let Some(operation) = self.tool_preview.get::<OccurrenceOperationPreview>()
-        {
             boxes.retain(|item| {
                 !item.instance_path.is_root()
                     || !operation

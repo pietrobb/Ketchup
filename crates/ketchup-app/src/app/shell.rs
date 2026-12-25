@@ -1733,8 +1733,7 @@ impl KetchupApp {
         self.show_tag_clear_window(context);
         self.show_tag_rename_window(context);
         self.show_tag_assignment_window(context);
-        self.show_occurrence_align_window(context);
-        self.show_occurrence_distribution_window(context);
+        self.show_arrange_window(context);
         self.show_pattern_window(context);
         self.show_linetype_window(context);
         self.show_dimension_style_window(context);

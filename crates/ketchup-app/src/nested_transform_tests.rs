@@ -280,11 +280,10 @@ fn nested_world_alignment_preview_matches_committed_geometry() {
         let reference = world(&app, 3);
         let original = world(&app, 1);
         let origin = app.occurrence_box_geometry(1).unwrap().0;
-        assert!(app.preview_align_occurrences(
-            OccurrenceId(1),
-            OccurrenceId(3),
+        assert!(app.preview_arrange_occurrences(
+            &[OccurrenceId(1), OccurrenceId(3)],
             axis,
-            AlignMode::Center
+            Arrangement::Align(AlignMode::Center)
         ));
         let preview = app
             .occurrence_operation_preview_geometry(OccurrenceId(1))

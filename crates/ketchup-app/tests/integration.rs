@@ -3,6 +3,7 @@
 
 mod annotation_delete_ui;
 mod application_planner_parity;
+mod arrange_ui;
 mod assembly_springs_panel;
 mod assembly_ui;
 mod body_ui;

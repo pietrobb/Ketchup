@@ -6,25 +6,6 @@ use ketchup_geometry::linalg::CubicBezier;
 use ketchup_model::underlay::placement::axis_turn;
 
 impl KetchupApp {
-    pub(crate) fn selected_alignment_pair(&self) -> Option<(OccurrenceId, OccurrenceId)> {
-        let selected = self.selected_occurrence_ids();
-        if selected.len() != 2 {
-            return None;
-        }
-        let primary = self.selection.primary.as_ref()?;
-        if !primary.instance_path.is_root() {
-            return None;
-        }
-        let moving_id = primary.instance_path.root_occurrence();
-        selected.contains(&moving_id).then_some((
-            moving_id,
-            *selected
-                .iter()
-                .find(|candidate| **candidate != moving_id)
-                .expect("two selected occurrences include one reference"),
-        ))
-    }
-
     pub(crate) fn end_transform_correction(&mut self) {
         self.transform_tool.correction = None;
     }
@@ -2378,7 +2359,7 @@ impl KetchupApp {
             .unwrap_or_default()
     }
 
-    /// Every occurrence transform the live Move and Rotate previews replace.
+    /// Every occurrence transform the live previews replace.
     ///
     /// Only one of the two gestures can be running at a time, so this is a
     /// plain union rather than a composition.
@@ -2387,6 +2368,7 @@ impl KetchupApp {
         overrides.extend(self.move_preview_transform_overrides());
         overrides.extend(self.rotate_preview_transform_overrides());
         overrides.extend(self.scale_preview_transform_overrides());
+        overrides.extend(self.arrange_preview_transform_overrides());
         overrides
     }
 

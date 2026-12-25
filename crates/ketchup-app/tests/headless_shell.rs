@@ -14,8 +14,8 @@ use eframe::egui::{Key, Modifiers, Pos2, Rect, Vec2, accesskit::Role};
 use harness::{Shell, ctrl, shift};
 use ketchup_app::dialogs::ScriptedFileDialogs;
 use ketchup_app::{
-    AlignMode, AppCommand, DistributionMode, GeneralFinishKind, KetchupApp, RectangularPatternSpec,
-    ViewFlag,
+    AlignMode, AppCommand, Arrangement, DistributionMode, GeneralFinishKind, KetchupApp,
+    RectangularPatternSpec, ViewFlag,
 };
 use ketchup_assistant::sidecar::{
     AssistantCadEditOperation, AssistantCadEditProgram, AssistantCadEntitySelector,

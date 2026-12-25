@@ -100,22 +100,20 @@ fn exact_align_previews_then_commits_one_transform_batch_with_undo_redo() {
 
     for axis in [Axis::X, Axis::Y, Axis::Z] {
         for mode in [AlignMode::Minimum, AlignMode::Center, AlignMode::Maximum] {
-            assert!(shell.app_mut().preview_align_occurrences(
-                OccurrenceId(2),
-                OccurrenceId(1),
+            assert!(shell.app_mut().preview_arrange_occurrences(
+                &[OccurrenceId(2), OccurrenceId(1)],
                 axis,
-                mode,
+                Arrangement::Align(mode)
             ));
             assert_eq!(shell.app().document_revision(), before_revision);
             assert_eq!(shell.app().canonical_digest(), before_digest);
         }
     }
 
-    assert!(shell.app_mut().preview_align_occurrences(
-        OccurrenceId(2),
-        OccurrenceId(1),
+    assert!(shell.app_mut().preview_arrange_occurrences(
+        &[OccurrenceId(2), OccurrenceId(1)],
         Axis::X,
-        AlignMode::Maximum,
+        Arrangement::Align(AlignMode::Maximum)
     ));
     assert_eq!(shell.app().document_revision(), before_revision);
     assert_eq!(shell.app().canonical_digest(), before_digest);
@@ -145,11 +143,10 @@ fn exact_align_preview_fails_closed_after_the_document_changes() {
     let mut shell = Shell::new();
     shell.click_at(shell.viewport_rect().center());
     assert!(shell.app_mut().copy_selected(Vec3::new(150.0, 25.0, 0.0)));
-    assert!(shell.app_mut().preview_align_occurrences(
-        OccurrenceId(2),
-        OccurrenceId(1),
+    assert!(shell.app_mut().preview_arrange_occurrences(
+        &[OccurrenceId(2), OccurrenceId(1)],
         Axis::Y,
-        AlignMode::Center,
+        Arrangement::Align(AlignMode::Center)
     ));
     assert!(shell.app_mut().move_selected(Vec3::new(0.0, 10.0, 0.0)));
     let changed_digest = shell.app().canonical_digest();

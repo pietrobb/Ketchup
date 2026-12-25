@@ -174,15 +174,8 @@ impl KetchupApp {
                 AppCommand::ReplaceComponent => self.component_replacement_source_plan().is_some(),
                 AppCommand::SelectAllInstances => self.select_all_instances_source_plan().is_some(),
                 AppCommand::AssignTag => self.tag_assignment_source_plan().is_some(),
-                AppCommand::AlignOccurrences => {
-                    self.occurrence_alignment_source_plan().is_some()
-                        || (self.selection.groups.is_empty()
-                            && self.selected_instance_paths().len() == 2
-                            && self.selected_root_occurrence_ids().is_err())
-                }
-                AppCommand::DistributeOccurrences => {
-                    self.occurrence_distribution_source_plan().is_some()
-                }
+                AppCommand::AlignOccurrences => self.can_align(),
+                AppCommand::DistributeOccurrences => self.can_distribute(),
                 AppCommand::GroundOccurrence => {
                     self.grounded_occurrence_source_plan(true).is_some()
                 }
@@ -473,10 +466,10 @@ impl KetchupApp {
                 self.begin_tag_assignment();
             }
             AppCommand::AlignOccurrences => {
-                self.begin_occurrence_align();
+                self.begin_arrange(Arrangement::Align(AlignMode::Center));
             }
             AppCommand::DistributeOccurrences => {
-                self.begin_occurrence_distribution();
+                self.begin_arrange(Arrangement::Distribute(DistributionMode::Centers));
             }
             AppCommand::LinearPattern => {
                 self.begin_linear_pattern();
@@ -784,8 +777,6 @@ impl KetchupApp {
             | AppCommand::Ungroup
             | AppCommand::AssignTag
             | AppCommand::GroundOccurrence
-            | AppCommand::AlignOccurrences
-            | AppCommand::DistributeOccurrences
             | AppCommand::Mirror
             | AppCommand::LinearPattern
             | AppCommand::RectangularPattern
@@ -825,17 +816,14 @@ impl KetchupApp {
             AppCommand::Group => self.group_unavailable_key(),
             AppCommand::Cut => return reason(self.cut_source().err()),
             AppCommand::Ungroup => "command-unavailable-explode",
+            AppCommand::AlignOccurrences => "command-unavailable-align",
+            AppCommand::DistributeOccurrences => "command-unavailable-distribute",
             AppCommand::Copy
             | AppCommand::Duplicate
             | AppCommand::Mirror
             | AppCommand::LinearPattern
             | AppCommand::RectangularPattern
             | AppCommand::CircularPattern => return reason(self.selected_copy_source().err()),
-            AppCommand::AlignOccurrences | AppCommand::DistributeOccurrences
-                if !self.selection.groups.is_empty() =>
-            {
-                "command-unavailable-whole-group"
-            }
             _ => "command-unavailable-selection",
         };
         self.catalog.text(key)

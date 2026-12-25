@@ -63,7 +63,7 @@ pub(crate) fn part(
     }
 }
 
-fn group(id: GroupId, name: &str, parent: Option<GroupId>) -> CanonicalCommand {
+pub(crate) fn group(id: GroupId, name: &str, parent: Option<GroupId>) -> CanonicalCommand {
     CanonicalCommand::CreateGroup {
         id,
         name: name.to_owned(),

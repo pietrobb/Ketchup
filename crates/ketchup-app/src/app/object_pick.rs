@@ -283,7 +283,7 @@ impl KetchupApp {
     }
 
     /// The parts of the open component that lie in its group at `path`.
-    fn local_group_parts(&self, path: &InstancePath) -> BTreeSet<InstancePath> {
+    pub(crate) fn local_group_parts(&self, path: &InstancePath) -> BTreeSet<InstancePath> {
         self.pick_reach(&self.document.current())
             .iter()
             .filter(|part| path.is_prefix_of(part) && self.occurrence_in_active_context(part))

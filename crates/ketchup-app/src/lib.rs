@@ -120,6 +120,7 @@ mod active_tool;
 mod axis_frame;
 pub(crate) use axis_frame::{axis_direction, axis_plane_frame};
 mod app;
+use app::arrange::ArrangePlan;
 use app::*;
 mod app_state;
 mod assembly_ui;
@@ -177,6 +178,7 @@ pub use validator_ui::ValidatorPanelReport;
 use validator_ui::validator_finding_parts;
 mod view_settings;
 mod viewport_feedback;
+pub use app::arrange::Arrangement;
 pub use app::dock::DockTab;
 pub use face_workflow_ui::HeadlessFaceWorkflowFailure;
 pub use helix_ui::{AxisSpec, HelixHandedness, HelixToolParameters, helix_segments};
@@ -639,8 +641,8 @@ struct SolidToolPreviewPlan {
 
 #[derive(Clone, Debug, PartialEq)]
 enum OccurrenceCanonicalPreviewPlan {
-    Alignment(Box<OccurrenceAlignmentPlan>),
-    Distribution(Box<OccurrenceDistributionPlan>),
+    Alignment(Box<ArrangePlan>),
+    Distribution(Box<ArrangePlan>),
     Pattern(Box<app::patterns::PatternPlan>),
 }
 
@@ -1644,97 +1646,6 @@ struct TagAssignmentPlan {
 struct PendingTagAssignment {
     source: TagAssignmentSourcePlan,
     target_tags: BTreeSet<TagId>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct OccurrenceAlignmentSourcePlan {
-    source_revision: u64,
-    source_digest: String,
-    occurrence_paths: BTreeSet<InstancePath>,
-    occurrence_count: usize,
-    source_primary: Option<SelectionId>,
-    source_groups: BTreeSet<GroupId>,
-    edit_context: Vec<EditContext>,
-    moving_id: OccurrenceId,
-    moving_definition_id: DefinitionId,
-    moving_name: String,
-    moving_transform: Transform,
-    moving_parent: Option<GroupId>,
-    moving_tags: BTreeSet<TagId>,
-    moving_visible: bool,
-    moving_box: RenderBox,
-    reference_id: OccurrenceId,
-    reference_definition_id: DefinitionId,
-    reference_name: String,
-    reference_transform: Transform,
-    reference_parent: Option<GroupId>,
-    reference_tags: BTreeSet<TagId>,
-    reference_visible: bool,
-    reference_box: RenderBox,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct OccurrenceAlignmentPlan {
-    source: OccurrenceAlignmentSourcePlan,
-    axis: Axis,
-    mode: AlignMode,
-    moving_coordinate_mm: f64,
-    reference_coordinate_mm: f64,
-    offset_mm: f64,
-    command: CanonicalCommand,
-    preview_box: RenderBox,
-}
-
-#[derive(Clone, Debug)]
-struct PendingOccurrenceAlign {
-    source: OccurrenceAlignmentSourcePlan,
-    axis: Axis,
-    mode: AlignMode,
-    preview_plan: Option<OccurrenceAlignmentPlan>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct OccurrenceDistributionSourceItem {
-    definition_id: DefinitionId,
-    name: String,
-    transform: Transform,
-    parent: Option<GroupId>,
-    tags: BTreeSet<TagId>,
-    visible: bool,
-    render_box: RenderBox,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct OccurrenceDistributionSourcePlan {
-    source_revision: u64,
-    source_digest: String,
-    occurrence_paths: BTreeSet<InstancePath>,
-    occurrence_count: usize,
-    source_primary: Option<SelectionId>,
-    source_groups: BTreeSet<GroupId>,
-    edit_context: Vec<EditContext>,
-    occurrences: BTreeMap<OccurrenceId, OccurrenceDistributionSourceItem>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct OccurrenceDistributionPlan {
-    source: OccurrenceDistributionSourcePlan,
-    axis: Axis,
-    mode: DistributionMode,
-    ordered_occurrence_ids: Vec<OccurrenceId>,
-    source_coordinates_mm: Vec<f64>,
-    target_coordinates_mm: Vec<f64>,
-    spacing_mm: f64,
-    commands: Vec<CanonicalCommand>,
-    preview_boxes: BTreeMap<InstancePath, RenderBox>,
-}
-
-#[derive(Clone, Debug)]
-struct PendingOccurrenceDistribution {
-    source: OccurrenceDistributionSourcePlan,
-    axis: Axis,
-    mode: DistributionMode,
-    preview_plan: Option<OccurrenceDistributionPlan>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

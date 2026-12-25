@@ -4,12 +4,11 @@
 
 use super::{
     PendingComponentReplacement, PendingDefinitionRename, PendingDxfImport, PendingIgesImport,
-    PendingOccurrenceAlign, PendingOccurrenceDistribution, PendingOccurrenceRename,
-    PendingSketchupSceneImport, PendingStepImport, PendingStlImport, PendingTagAssignment,
-    PendingTagClear, PendingTagCreation, PendingTagDeletion, PendingTagRename,
-    app::dimension_style::PendingDimensionStyle, app::patterns::PendingPattern,
-    app::print_window::PendingPrintWindow, app::underlay_linetypes::PendingLinetype,
-    glb_import_ui::PendingGlbImport,
+    PendingOccurrenceRename, PendingSketchupSceneImport, PendingStepImport, PendingStlImport,
+    PendingTagAssignment, PendingTagClear, PendingTagCreation, PendingTagDeletion,
+    PendingTagRename, app::arrange::PendingArrange, app::dimension_style::PendingDimensionStyle,
+    app::patterns::PendingPattern, app::print_window::PendingPrintWindow,
+    app::underlay_linetypes::PendingLinetype, glb_import_ui::PendingGlbImport,
 };
 use crate::slot::slot_variants;
 
@@ -25,8 +24,7 @@ pub(crate) enum Modal {
     TagClear(Box<PendingTagClear>),
     TagRename(Box<PendingTagRename>),
     TagAssignment(Box<PendingTagAssignment>),
-    OccurrenceAlign(Box<PendingOccurrenceAlign>),
-    OccurrenceDistribution(Box<PendingOccurrenceDistribution>),
+    Arrange(Box<PendingArrange>),
     Pattern(Box<PendingPattern>),
     Linetype(Box<PendingLinetype>),
     DimensionStyle(Box<PendingDimensionStyle>),
@@ -54,8 +52,7 @@ slot_variants!(Modal {
     PendingTagClear => TagClear,
     PendingTagRename => TagRename,
     PendingTagAssignment => TagAssignment,
-    PendingOccurrenceAlign => OccurrenceAlign,
-    PendingOccurrenceDistribution => OccurrenceDistribution,
+    PendingArrange => Arrange,
     PendingPattern => Pattern,
     PendingLinetype => Linetype,
     PendingDimensionStyle => DimensionStyle,

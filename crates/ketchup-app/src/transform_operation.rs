@@ -145,6 +145,42 @@ pub(crate) fn local_part(snapshot: &Snapshot, path: &InstancePath) -> Option<Loc
     })
 }
 
+/// What a move or turn does: its commands and where each part it takes is drawn.
+type Moved = (Vec<CanonicalCommand>, BTreeMap<InstancePath, Transform>);
+
+/// The commands that take `objects` where `world_edit` does, and where their parts stand
+/// then. `None` when one of them cannot be placed so.
+pub(crate) fn moved(
+    snapshot: &Snapshot,
+    objects: &ObjectSet,
+    world_edit: Transform,
+) -> Option<Moved> {
+    let mut commands = objects
+        .occurrences
+        .iter()
+        .map(|path| placed(snapshot, path, world_edit))
+        .collect::<Option<Vec<_>>>()?;
+    for id in &objects.groups {
+        let group = snapshot.group(*id)?;
+        commands.push(CanonicalCommand::SetGroupTransform {
+            id: *id,
+            transform: world_edit_in_parent_space(
+                snapshot,
+                group.parent(),
+                group.transform(),
+                world_edit,
+            )?,
+        });
+    }
+    let parts = snapshot
+        .scene_query()
+        .into_iter()
+        .filter(|part| objects.holds(snapshot, &part.instance_path))
+        .map(|part| (part.instance_path, world_edit.compose(part.transform)))
+        .collect();
+    Some((commands, parts))
+}
+
 impl TransformPlan {
     pub(crate) fn prepare(snapshot: &Snapshot, request: TransformRequest) -> Option<Self> {
         if !request.matches_source(snapshot) {
@@ -152,35 +188,7 @@ impl TransformPlan {
         }
 
         let (commands, preview_overrides) = match &request.target {
-            TransformTarget::Objects(objects) => {
-                let mut commands = objects
-                    .occurrences
-                    .iter()
-                    .map(|path| placed(snapshot, path, request.world_edit))
-                    .collect::<Option<Vec<_>>>()?;
-                for id in &objects.groups {
-                    let group = snapshot.group(*id)?;
-                    commands.push(CanonicalCommand::SetGroupTransform {
-                        id: *id,
-                        transform: world_edit_in_parent_space(
-                            snapshot,
-                            group.parent(),
-                            group.transform(),
-                            request.world_edit,
-                        )?,
-                    });
-                }
-                let moved = snapshot
-                    .scene_query()
-                    .into_iter()
-                    .filter(|part| objects.holds(snapshot, &part.instance_path))
-                    .map(|part| {
-                        let transform = request.world_edit.compose(part.transform);
-                        (part.instance_path, transform)
-                    })
-                    .collect();
-                (commands, moved)
-            }
+            TransformTarget::Objects(objects) => moved(snapshot, objects, request.world_edit)?,
             TransformTarget::Underlay(id) => {
                 // A refused edit has no plan and no preview; the commit names why
                 // (`KetchupApp::underlay_edit_refused`).

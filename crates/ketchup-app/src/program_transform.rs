@@ -138,6 +138,22 @@ impl KetchupApp {
         Some(result)
     }
 
+    /// Writes the move of each object set into the program as one edit. `None` as
+    /// [`Self::program_transform`] says it.
+    pub(crate) fn program_moves(
+        &mut self,
+        moves: &[(ObjectSet, Transform)],
+    ) -> Option<Result<(), Rejection>> {
+        let program = self.document.current_rule_program()?.clone();
+        let snapshot = self.document.current();
+        let mut changes = Vec::new();
+        for (objects, world_edit) in moves {
+            let parts = program_part_names(&snapshot, &TransformTarget::Objects(objects.clone()));
+            changes.extend(transformed(&parts, *world_edit));
+        }
+        self.publish_part_changes(&program, &changes)
+    }
+
     /// The document's program with every typed operation of `program`
     /// written into it, as the window writes a move, turn, delete, colour or
     /// mirror. `None` when no program owns the document, `program` does
