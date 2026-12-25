@@ -1836,12 +1836,19 @@ fn clicking_the_viewport_selects_the_occurrence() {
 #[test]
 fn viewport_snap_hysteresis_acquires_retains_and_releases_an_endpoint() {
     let mut shell = Shell::new();
+    // An exact body arriving between two hovers rebuilds the snaps, and a
+    // hover goes without them until they are built.
+    hold_exact_bodies_back(&mut shell);
     let endpoint = shell
         .app()
         .viewport_position(Vec3::new(0.0, 0.0, 20.0))
         .unwrap();
 
     shell.move_pointer(endpoint + eframe::egui::Vec2::new(7.0, 0.0));
+    shell.wait_until(|shell| {
+        shell.step();
+        shell.app().hovered_snap_kind() == Some(SnapKind::Endpoint)
+    });
     assert_eq!(shell.app().hovered_snap_kind(), Some(SnapKind::Endpoint));
     shell.move_pointer(endpoint + eframe::egui::Vec2::new(10.0, 0.0));
     assert_eq!(
