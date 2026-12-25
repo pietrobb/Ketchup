@@ -444,6 +444,10 @@ impl Moved {
         right_of(curve.eval(share), way(curve, share), distance_mm)
     }
 
+    pub(super) const fn is_fitted(&self) -> bool {
+        self.source.is_some()
+    }
+
     /// How far the side may be off the offset itself.
     pub(super) const fn inaccuracy_mm(&self) -> f64 {
         match self.source {

@@ -5,7 +5,7 @@ mod side;
 
 use crate::cam_offset::{LOOP_TOLERANCE_MM, Point, Segment, distance, right_of, signed_area};
 use crate::document::ProfileSegment;
-use crate::tolerance::{NEGLIGIBLE, limits};
+use crate::tolerance::{CURVE_OFFSET_APPROXIMATION_MM, NEGLIGIBLE, limits};
 use ketchup_geometry::linalg::{cross2 as cross, dot2 as dot};
 use side::{Moved, Place, Side};
 
@@ -103,6 +103,9 @@ fn meets(a: Point, b: Point) -> bool {
     distance(a, b) <= 2.0 * LOOP_TOLERANCE_MM
 }
 
+/// How far a fitted side and the one it lies on may be off together, with some to spare.
+const FIT_MM: f64 = 3.0 * CURVE_OFFSET_APPROXIMATION_MM;
+
 /// Offsets a loop to the right of its way round. Every point at the distance lies on a
 /// side moved by it or on an arc about an opened corner; of these, cut where they meet, the
 /// pieces with nothing of the loop nearer are the result.
@@ -129,8 +132,44 @@ fn offset_right(sides: &[Side], distance_mm: f64) -> Result<Vec<Vec<Side>>, Prof
             }
         }
     }
+    // Beside a fitted side a gap narrower than the fit is off is no gap: its two sides would
+    // cross each other at random. One about as narrow as is left out may be so along a part
+    // of it alone, and is then taken as it is, or left out whole.
+    let fits: &[f64] = if moved.iter().any(Moved::is_fitted) {
+        &[FIT_MM, 0.0, 2.0 * FIT_MM]
+    } else {
+        &[0.0]
+    };
+    let mut best: Option<(Vec<Vec<Side>>, f64)> = None;
+    for fit_mm in fits {
+        let pieces = free_pieces(&sides, &moved, &cuts, distance_mm, *fit_mm);
+        // Where a gap is left out, the sides at its two ends are as far apart as it was wide.
+        let gap_mm = 2.0 * (LOOP_TOLERANCE_MM + fit_mm);
+        let (pieces, loose_mm) = connected(&moved, pieces, gap_mm);
+        let (loops, open_mm) = loops(&moved, pieces, gap_mm);
+        let lost_mm = loose_mm + open_mm;
+        if (best.as_ref()).is_none_or(|(_, least_mm)| lost_mm < *least_mm) {
+            best = Some((loops, lost_mm));
+        }
+        if lost_mm <= gap_mm {
+            break;
+        }
+    }
+    Ok(best.map(|(loops, _)| loops).unwrap_or_default())
+}
+
+/// The pieces of `moved`, cut at `cuts`, with nothing of `sides` nearer than `distance_mm`; of
+/// a fitted one those beside which there is `fit_mm` more to go.
+fn free_pieces(
+    sides: &[Side],
+    moved: &[Moved],
+    cuts: &[Vec<Place>],
+    distance_mm: f64,
+    fit_mm: f64,
+) -> Vec<Piece> {
     let mut pieces = Vec::new();
-    for (index, (moved, mut cuts)) in moved.iter().zip(cuts).enumerate() {
+    for (index, (moved, cuts)) in moved.iter().zip(cuts).enumerate() {
+        let mut cuts = cuts.clone();
         let side = moved.side;
         let ends = [side.start(), side.end()];
         cuts.retain(|(_, point)| {
@@ -143,8 +182,13 @@ fn offset_right(sides: &[Side], distance_mm: f64) -> Result<Vec<Vec<Side>>, Prof
             if to.0 <= from.0 || (to.0 < 1.0 && distance(from.1, to.1) <= LOOP_TOLERANCE_MM) {
                 continue;
             }
-            let middle = moved.exact((from.0 + to.0) / 2.0, distance_mm);
-            if (sides.iter()).all(|other| other.clears(middle, distance_mm - LOOP_TOLERANCE_MM)) {
+            let wider = (moved.is_fitted() && fit_mm > 0.0).then_some(distance_mm + fit_mm);
+            let reaches = [Some(distance_mm), wider];
+            let free = reaches.into_iter().flatten().all(|reach_mm| {
+                let middle = moved.exact((from.0 + to.0) / 2.0, reach_mm);
+                (sides.iter()).all(|other| other.clears(middle, reach_mm - LOOP_TOLERANCE_MM))
+            });
+            if free {
                 pieces.push(Piece {
                     side: index,
                     from,
@@ -154,12 +198,12 @@ fn offset_right(sides: &[Side], distance_mm: f64) -> Result<Vec<Vec<Side>>, Prof
             from = to;
         }
     }
-    Ok(loops(&moved, connected(&moved, pieces)))
+    pieces
 }
 
 /// `pieces` without those that enclose nothing: two that run back on each other, where a gap
-/// just closes, and loose ends.
-fn connected(moved: &[Moved], mut pieces: Vec<Piece>) -> Vec<Piece> {
+/// just closes, and loose ends, with how long those are.
+fn connected(moved: &[Moved], mut pieces: Vec<Piece>, gap_mm: f64) -> (Vec<Piece>, f64) {
     let middle = |piece: &Piece| moved[piece.side].side.at((piece.from.0 + piece.to.0) / 2.0);
     let mut index = 0;
     while index < pieces.len() {
@@ -179,32 +223,41 @@ fn connected(moved: &[Moved], mut pieces: Vec<Piece>) -> Vec<Piece> {
             None => index += 1,
         }
     }
+    let length = |pieces: &[Piece]| {
+        (pieces.iter())
+            .map(|piece| moved[piece.side].side.part(piece.from, piece.to).length())
+            .sum::<f64>()
+    };
+    let mut loose_mm = 0.0;
     loop {
         let kept = (pieces.iter().copied())
             .filter(|piece| {
-                (pieces.iter()).any(|next| meets(next.from.1, piece.to.1))
-                    && (pieces.iter()).any(|last| meets(last.to.1, piece.from.1))
+                (pieces.iter()).any(|next| distance(next.from.1, piece.to.1) <= gap_mm)
+                    && (pieces.iter()).any(|last| distance(last.to.1, piece.from.1) <= gap_mm)
             })
             .collect::<Vec<_>>();
         if kept.len() == pieces.len() {
-            return kept;
+            return (kept, loose_mm);
         }
+        loose_mm += length(&pieces) - length(&kept);
         pieces = kept;
     }
 }
 
-/// The loops the pieces make in the direction they run.
-fn loops(moved: &[Moved], pieces: Vec<Piece>) -> Vec<Vec<Side>> {
+/// The loops the pieces make in the direction they run, from the end of one to the start of
+/// the next no farther than `gap_mm`, and how long the sides that make none are.
+fn loops(moved: &[Moved], pieces: Vec<Piece>, gap_mm: f64) -> (Vec<Vec<Side>>, f64) {
     let mut pieces = (pieces.into_iter())
         .map(|piece| (piece, moved[piece.side].side.part(piece.from, piece.to)))
         .collect::<Vec<_>>();
     // Where a side is within a rounding of the distance, pieces too thin to matter are left
     // beside the outline. The longest piece is none of them.
     pieces.sort_by(|(_, a), (_, b)| b.length().total_cmp(&a.length()));
-    let mut loops = Vec::new();
+    let (mut loops, mut open_mm) = (Vec::new(), 0.0);
     while !pieces.is_empty() {
         let (first, side) = pieces.remove(0);
         let mut chain = vec![first];
+        let mut length_mm = side.length();
         let [_, mut way] = side.directions();
         let mut end = first.to.1;
         while !meets(end, first.from.1) {
@@ -218,12 +271,20 @@ fn loops(moved: &[Moved], pieces: Vec<Piece>) -> Vec<Vec<Side>> {
                 .filter(|(_, (piece, _))| meets(piece.from.1, end))
                 .min_by(|(_, a), (_, b)| turn(a).total_cmp(&turn(b)))
                 .map(|(index, _)| index);
-            let Some(next) = next else {
+            let away = |(piece, _): &(Piece, Side)| distance(piece.from.1, end);
+            let near = || {
+                (pieces.iter().enumerate())
+                    .filter(|(_, next)| away(next) <= gap_mm)
+                    .min_by(|(_, a), (_, b)| away(a).total_cmp(&away(b)))
+                    .map(|(index, _)| index)
+            };
+            let Some(next) = next.or_else(near) else {
                 break;
             };
             let (piece, side) = pieces.remove(next);
             [_, way] = side.directions();
             end = piece.to.1;
+            length_mm += side.length();
             // A side cut only where another touches it goes on as one.
             match chain.last_mut() {
                 Some(last) if last.side == piece.side && last.to.0 == piece.from.0 => {
@@ -232,7 +293,8 @@ fn loops(moved: &[Moved], pieces: Vec<Piece>) -> Vec<Vec<Side>> {
                 _ => chain.push(piece),
             }
         }
-        if !meets(end, first.from.1) {
+        if distance(end, first.from.1) > gap_mm {
+            open_mm += length_mm;
             continue;
         }
         let count = chain.len();
@@ -244,17 +306,19 @@ fn loops(moved: &[Moved], pieces: Vec<Piece>) -> Vec<Vec<Side>> {
             })
             .collect::<Vec<_>>();
         let around = sides.iter().map(Side::length).sum::<f64>();
-        if double_area(&sides).abs() > LOOP_TOLERANCE_MM * around.max(1.0) {
+        // No wider than the gaps left out, it is a part of one.
+        if double_area(&sides).abs() > gap_mm * around.max(1.0) {
             loops.push(sides);
         }
     }
-    loops
+    (loops, open_mm)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::document::{ellipse_segments, polygon_segments};
+    use ketchup_geometry::linalg::CubicBezier;
     use std::f64::consts::PI;
 
     /// The area a closed outline encloses, its cubics taken as many chords.
@@ -700,6 +764,78 @@ mod tests {
                 offset_profile(&outline, -40.0),
                 Err(ProfileOffsetRefusal::Collapses)
             );
+        }
+    }
+
+    /// A block with a curved channel `2 * half` wide from its edge to a round-cornered
+    /// pocket, its walls beside one curve and drawn with `parts` cubics each.
+    fn channelled(half: f64, parts: [u32; 2]) -> Vec<ProfileSegment> {
+        let middle = CubicBezier::new([[50.0, 0.0], [50.0, 12.0], [38.0, 8.0], [40.0, 30.0]]);
+        let wall = |side: f64, parts: u32| {
+            (0..parts)
+                .flat_map(|part| {
+                    let [from, to] = [part, part + 1].map(|at| f64::from(at) / f64::from(parts));
+                    Side::Cubic(middle)
+                        .part((from, middle.eval(from)), (to, middle.eval(to)))
+                        .moved(side)
+                        .unwrap()
+                })
+                .map(|moved| moved.side)
+                .collect::<Vec<_>>()
+        };
+        let line = |start_mm: Point, end_mm: Point| ProfileSegment::Line { start_mm, end_mm };
+        let up = wall(-half, parts[0]);
+        let down = turned(&wall(half, parts[1]));
+        let [a, b, c, d] = [
+            up[0].start(),
+            up[up.len() - 1].end(),
+            down[0].start(),
+            down[down.len() - 1].end(),
+        ];
+        let mut outline = vec![line([0.0, 0.0], a)];
+        outline.extend(up.iter().map(Side::profile_segment));
+        for corners in [
+            [b, [20.0, 30.0]],
+            [[20.0, 30.0], [20.0, 60.0]],
+            [[20.0, 60.0], [70.0, 60.0]],
+            [[70.0, 60.0], [70.0, 30.0]],
+            [[70.0, 30.0], c],
+        ] {
+            outline.push(line(corners[0], corners[1]));
+        }
+        outline.extend(down.iter().map(Side::profile_segment));
+        for corners in [
+            [d, [100.0, 0.0]],
+            [[100.0, 0.0], [100.0, 80.0]],
+            [[100.0, 80.0], [0.0, 80.0]],
+            [[0.0, 80.0], [0.0, 0.0]],
+        ] {
+            outline.push(line(corners[0], corners[1]));
+        }
+        outline
+    }
+
+    /// Offset by half its width, give or take less than its walls are fitted to, the channel
+    /// is open or closed: no wall is lost and no sliver of it is left as an outline.
+    #[test]
+    fn a_curved_channel_closes_at_exactly_its_own_width() {
+        for parts in [[1, 1], [2, 3]] {
+            for off in [
+                -0.05, -0.02, -7.0e-3, -5.0e-3, -4.0e-3, -3.0e-3, -2.0e-3, -1.0e-3, -5.0e-4,
+                -1.0e-4, -1.0e-5, 0.0, 1.0e-5, 1.0e-4, 5.0e-4, 1.0e-3, 0.01,
+            ] {
+                let found = areas(&channelled(2.0, parts), 2.0 + off);
+                // Open, the outline runs through the channel and round the pocket.
+                let net = match found[..] {
+                    [net] if off < 0.0 => net,
+                    [outer, pocket] => outer - pocket,
+                    _ => panic!("{found:?} at {off}"),
+                };
+                assert!(
+                    (net - (7532.25 + 590.0 * off)).abs() < 1.0,
+                    "{net} at {off}"
+                );
+            }
         }
     }
 }
