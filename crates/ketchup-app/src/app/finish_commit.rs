@@ -1,5 +1,5 @@
 //! Committing the solid tools that add one feature to a part: Fillet, Chamfer,
-//! Shell, Revolve and Offset. The exact worker builds the result first
+//! Shell, Revolve, Offset, Sweep and Loft. The exact worker builds the result first
 //! (review R1223og-PP-1).
 use crate::*;
 
@@ -76,3 +76,7 @@ impl KetchupApp {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "finish_commit_tests.rs"]
+mod tests;

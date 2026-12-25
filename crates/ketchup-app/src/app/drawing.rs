@@ -653,11 +653,10 @@ impl KetchupApp {
             self.status_key = "error-preview-stale";
             return false;
         }
-        let Some(preview) = self.tool_preview.remove::<SweepPreview>() else {
+        let Some(preview) = self.tool_preview.get::<SweepPreview>().cloned() else {
             return false;
         };
-        if !self.commit_batch(&preview.batch) {
-            self.status_key = "error-preview-stale";
+        if !self.commit_solid_batch(&preview.batch, preview.plan.source.definition_id) {
             return false;
         }
         self.clear_ephemeral_edit_state();
@@ -828,11 +827,10 @@ impl KetchupApp {
             self.status_key = "error-preview-stale";
             return false;
         }
-        let Some(preview) = self.tool_preview.remove::<LoftPreview>() else {
+        let Some(preview) = self.tool_preview.get::<LoftPreview>().cloned() else {
             return false;
         };
-        if !self.commit_batch(&preview.batch) {
-            self.status_key = "error-preview-stale";
+        if !self.commit_solid_batch(&preview.batch, preview.plan.source.definition_id) {
             return false;
         }
         self.clear_ephemeral_edit_state();

@@ -62,6 +62,8 @@ fn kernel_refusal_key(kind: &FeatureKind) -> Option<&'static str> {
         FeatureKind::Pad(_) => Some("error-exact-outline"),
         FeatureKind::Revolve { .. } => Some("error-exact-revolve"),
         FeatureKind::PlanarOffset { .. } => Some("error-exact-offset"),
+        FeatureKind::Sweep { .. } => Some("error-exact-sweep"),
+        FeatureKind::Loft { .. } => Some("error-exact-loft"),
         FeatureKind::EdgeFinish {
             kind: EdgeFinishKind::Fillet,
             ..
