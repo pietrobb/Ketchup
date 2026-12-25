@@ -8,17 +8,19 @@
 
 use ketchup_geometry::linalg::sub2 as sub;
 
-use super::UnderlayLines;
 use super::angular_dimension::AngularDimension;
 use super::dimension::{
     DimensionDrawing, DimensionMark, DimensionStyle, DimensionTextPlace, LinearDimension,
 };
 use super::dimension_value::{Numbers, ValueFormat};
+use super::drawn::AddedObject;
+use super::edits::UnderlayEdits;
 use super::elevation_mark::ElevationMark;
 use super::leader::Leader;
 use super::objects::{Affine, ObjectDetail, ObjectKind};
 use super::radial_dimension::{RadialDimension, RadialKind};
 use super::retext::TextFont;
+use super::{Underlay, UnderlayLines};
 
 /// A dimension of the drawing as read with one of its grips moved: drawn anew as this,
 /// written back into its own entity.
@@ -322,6 +324,42 @@ impl UnderlayLines {
     #[must_use]
     pub fn numbers_are_true_at(&self, scale: f64) -> bool {
         self.dimension_numbers().are_true_at(scale)
+    }
+
+    /// The scale of the drawing of `underlay` at which its linear dimension `object`,
+    /// `dimension` now, shows the length of the model: as placed for one drawn in Kečup, 1
+    /// for one read, which shows the number of its drawing, unless that is plotted to
+    /// scale. A read one that was edited and pasted counts as many times more than the one
+    /// it copies as the drawing grew between the copy and the paste. These are the lines
+    /// of the drawing now, `read` those it was read with.
+    #[must_use]
+    pub fn counts_the_model_at(
+        &self,
+        read: &Self,
+        underlay: &Underlay,
+        object: u32,
+        dimension: &LinearDimension,
+    ) -> f64 {
+        let (placed, edits) = (underlay.scale(), &underlay.edits);
+        let as_read = if self.numbers_are_true_at(placed) {
+            placed
+        } else {
+            1.0
+        };
+        let own = self.objects.objects.get(super::index(object));
+        let added = (own.and_then(|own| own.added_by))
+            .and_then(|added_by| edits.added.get(super::index(added_by)));
+        match added {
+            Some(AddedObject::Dimension { .. }) => placed,
+            Some(AddedObject::Redimensioned { of, .. }) => {
+                let original = (self.linear_dimension(edits, *of))
+                    .or_else(|| read.linear_dimension(&UnderlayEdits::default(), *of));
+                original.map_or(as_read, |original| {
+                    as_read * dimension.style.value.factor / original.style.value.factor
+                })
+            }
+            _ => as_read,
+        }
     }
 
     /// How the dimensions of the drawing as read write their numbers.

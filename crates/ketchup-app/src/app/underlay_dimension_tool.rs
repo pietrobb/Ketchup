@@ -20,7 +20,6 @@ use ketchup_model::underlay::UnderlayId;
 use ketchup_model::underlay::dimension::{
     DimensionDrawing, DimensionStyle, LinearDimension, plan_underlay_dimension,
 };
-use ketchup_model::underlay::drawn::AddedObject;
 
 impl ActiveTool {
     /// Whether it is the Text, Hatch or a Dimension tool, which write into a drawing, or
@@ -270,18 +269,13 @@ impl KetchupApp {
             let snapshot = self.document.current();
             let underlay = snapshot.underlay(id)?;
             let lines = self.cached_underlay_lines(underlay)?;
-            let index = |id: u32| usize::try_from(id).unwrap_or(usize::MAX);
-            let own = lines.objects().objects.get(index(object))?;
-            let drawn = (own.added_by).and_then(|at| underlay.edits.added.get(index(at)));
+            let read = self.cached_decoded_underlay_lines(underlay)?;
+            let last = lines.linear_dimension(&underlay.edits, object)?;
+            let scale = lines.counts_the_model_at(&read, underlay, object, &last);
             Some(DimensionChain {
                 underlay: id,
-                last: lines.linear_dimension(&underlay.edits, object)?,
-                scale: match drawn {
-                    Some(AddedObject::Dimension { .. }) => underlay.scale(),
-                    // Those of a drawing plotted to scale are true lengths at that scale.
-                    _ if lines.numbers_are_true_at(underlay.scale()) => underlay.scale(),
-                    _ => 1.0,
-                },
+                last,
+                scale,
             })
         });
         picked.or_else(|| self.last_dimension_link().cloned())
