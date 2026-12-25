@@ -141,6 +141,7 @@ pub(crate) mod project_drawings;
 #[cfg(test)]
 #[path = "app/project_drawings_tests.rs"]
 mod project_drawings_tests;
+pub(crate) mod push_pull_gesture;
 #[cfg(test)]
 #[path = "app/push_pull_house_tests.rs"]
 mod push_pull_house_tests;
@@ -161,6 +162,7 @@ mod screen_projector;
 mod section;
 mod selection;
 pub(crate) mod selection_history;
+pub(crate) mod selection_position_ui;
 mod shaper_export;
 mod sheet_annotations;
 #[cfg(test)]

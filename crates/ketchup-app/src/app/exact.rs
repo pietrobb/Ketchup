@@ -1,5 +1,7 @@
 //! Exact worker connection, exact products and topology results, and solid tools.
 
+use super::new_outline::ShapeRefusal;
+use crate::length_input::{TypedOffset, parse_offset};
 use crate::*;
 use ketchup_application::evaluation::ExactEvaluationResult;
 
@@ -1060,30 +1062,44 @@ impl KetchupApp {
         length_mm
     }
 
+    /// Where the typed value puts the next point from `from`: a distance the way the
+    /// pointer shows, an offset or a length at an angle in the plane drawn in, or an
+    /// offset in space. `None` with the refusal named.
+    fn typed_next_point(&mut self, from: Vec3) -> Option<Vec3> {
+        let next = match parse_offset(&self.value_box.input, self.window.decimal) {
+            Some(TypedOffset::Distance(distance_mm)) if distance_mm > limits::MIN_LENGTH_MM => {
+                let shown = (self.gesture.sketch.cursor)
+                    .map(|cursor| cursor - from)
+                    .filter(|way| length(*way) > limits::MIN_LENGTH_MM)
+                    .unwrap_or_else(|| {
+                        self.drawing_world_delta(from, Vec3::new(1.0, 0.0, 0.0)) - from
+                    });
+                from + shown * (distance_mm / length(shown))
+            }
+            Some(TypedOffset::InPlane([x, y])) => {
+                self.drawing_world_delta(from, Vec3::new(x, y, 0.0))
+            }
+            Some(TypedOffset::InSpace([x, y, z])) => from + Vec3::new(x, y, z),
+            Some(TypedOffset::Distance(_)) | None => {
+                self.digest = self.catalog.text("digest-offset-invalid");
+                return None;
+            }
+        };
+        if length(next - from) <= limits::MIN_LENGTH_MM {
+            self.refuse_shape(ShapeRefusal::TooSmall);
+            return None;
+        }
+        Some(next)
+    }
+
     pub(crate) fn complete_exact_line(&mut self) -> bool {
         let Some(start) = self.gesture.sketch.start else {
             return false;
         };
-        let Some(length_mm) = self.typed_sketch_length_mm() else {
+        let Some(end) = self.typed_next_point(start) else {
             return false;
         };
-        let direction = self
-            .gesture
-            .sketch
-            .cursor
-            .map(|cursor| cursor - start)
-            .unwrap_or(Vec3::new(1.0, 0.0, 0.0));
-        let direction_length = length(direction);
-        let unit = if direction_length > 0.01 {
-            Vec3::new(
-                direction.x / direction_length,
-                direction.y / direction_length,
-                direction.z / direction_length,
-            )
-        } else {
-            Vec3::new(1.0, 0.0, 0.0)
-        };
-        self.complete_line_sketch(start, start + unit * length_mm)
+        self.complete_line_sketch(start, end)
     }
 
     pub(crate) fn complete_exact_circle(&mut self) -> bool {
@@ -1145,26 +1161,17 @@ impl KetchupApp {
     /// The typed distance places the next spline point that far from the last
     /// one, toward the pointer.
     pub(crate) fn complete_exact_spline(&mut self) -> bool {
-        let (Some(origin), Some(&last)) = (
-            self.gesture.sketch.start,
-            self.gesture.sketch.chain_points.last(),
-        ) else {
+        let Some(&last) = self.gesture.sketch.chain_points.last() else {
             return false;
         };
-        let Some(distance_mm) = self.typed_sketch_length_mm() else {
+        let Some(next) = self.typed_next_point(last) else {
             return false;
         };
-        let direction = self
-            .gesture
-            .sketch
-            .cursor
-            .map(|cursor| {
-                self.drawing_local_delta(origin, cursor) - self.drawing_local_delta(origin, last)
-            })
-            .filter(|direction| length(*direction) > limits::MIN_LENGTH_MM)
-            .unwrap_or(Vec3::new(1.0, 0.0, 0.0));
-        let step = direction * (distance_mm / length(direction));
-        self.add_spline_point(self.drawing_world_delta(last, step))
+        // A spline is flat, and a point off its plane would be laid into it.
+        if self.drawing_local_delta(last, next).z.abs() > limits::MIN_LENGTH_MM {
+            return self.refuse_shape(ShapeRefusal::NotFlat);
+        }
+        self.add_spline_point(next)
     }
 
     pub(crate) fn complete_exact_arc(&mut self) -> bool {

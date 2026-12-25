@@ -306,7 +306,7 @@ impl PatternForm {
             } => PatternSpec::Circular {
                 axis: *axis,
                 centre_mm: Vec3::new(length(x)?, length(y)?, length(z)?),
-                angle_step_degrees: crate::length_input::parse_number(angle, decimal)?,
+                angle_step_degrees: crate::length_input::parse_angle_degrees(angle, decimal)?,
                 count: whole(count)?,
             },
         };

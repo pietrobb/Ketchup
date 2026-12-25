@@ -1570,46 +1570,7 @@ impl KetchupApp {
                 self.active_tool == ActiveTool::SolidTrim || ui.input(|input| input.modifiers.ctrl);
             self.select_solid_tool_occurrence(selection, keep_tool);
         } else if self.active_tool == ActiveTool::PushPull {
-            if let Some(anchor) = self
-                .gesture
-                .drag
-                .remove::<PushPullAnchor>()
-                .map(|anchor| anchor.0)
-            {
-                if self.update_push_pull_gesture(&anchor, pointer)
-                    && (self.has_preview()
-                        || self.has_occurrence_operation_preview()
-                        || self.has_drawn_shape_preview())
-                {
-                    self.confirm_push_pull_preview();
-                } else if self.push_pull_gesture_is_current(&anchor) {
-                    self.gesture.drag.open(PushPullAnchor(anchor));
-                }
-            } else {
-                if let Some(target) = self.push_pull_pointer_target() {
-                    self.select_push_pull_target(target, pointer, response.rect);
-                }
-                if self.push_pull_face_selected()
-                    && let Some(selection) = self.selection.primary.clone()
-                    && let Some((screen_normal, pixels_per_mm)) =
-                        self.push_pull_screen_projection(&selection, pointer, response.rect)
-                    && let Some(extent_start_mm) = self.selected_face_extent_mm()
-                {
-                    let snapshot = self.document.current();
-                    self.push_pull.distance_input = "0".to_owned();
-                    self.value_box.input = "0".to_owned();
-                    self.gesture.drag.open(PushPullDrag {
-                        source_document_id: snapshot.document_id(),
-                        source_revision: snapshot.revision_id(),
-                        source_digest: snapshot.canonical_digest(),
-                        selection,
-                        pointer_start: pointer,
-                        extent_start_mm,
-                        screen_normal,
-                        pixels_per_mm,
-                    });
-                }
-            }
+            self.press_push_pull(ui, pointer, response.rect);
         } else if self.active_tool == ActiveTool::Move {
             if let Some(mut anchor) = self.take_move_session(Some(ToolSessionPhase::Anchor)) {
                 if !self.move_preview_is_current(&anchor) {
@@ -1714,6 +1675,7 @@ impl KetchupApp {
     /// Drags of the Select, Move, Rotate and Push/Pull tools.
     fn viewport_tool_drags(&mut self, ui: &egui::Ui, response: &egui::Response) {
         self.double_click_on_drawing(response);
+        self.repeat_push_pull(response);
         if self.active_tool == ActiveTool::Select
             && response.double_clicked()
             && let Some(target) = self.hover.target.clone()

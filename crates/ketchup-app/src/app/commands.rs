@@ -686,10 +686,7 @@ impl KetchupApp {
     /// A typed value refused because the program or a part's exact solid is
     /// still being evaluated is applied by the frame that finds it ready.
     pub(crate) fn await_program_if_planning(&mut self) {
-        if matches!(
-            self.status_key,
-            "status-program-planning" | "status-exact-pending"
-        ) {
+        if self.push_pull_step_waits() {
             self.value_input_awaits_program = Some(self.awaited_value());
         }
     }
@@ -1259,19 +1256,6 @@ pub(crate) fn format_vector_mm(vector: Vec3) -> String {
         format_height(vector.y),
         format_height(vector.z)
     )
-}
-
-pub(super) fn parse_angle_degrees(
-    input: &str,
-    decimal: crate::length_input::DecimalSeparator,
-) -> Option<f64> {
-    let trimmed = input.trim();
-    let numeric = trimmed
-        .strip_suffix('\u{b0}')
-        .or_else(|| trimmed.strip_suffix("deg"))
-        .or_else(|| trimmed.strip_suffix("DEG"))
-        .unwrap_or(trimmed);
-    crate::length_input::parse_number(numeric, decimal)
 }
 
 pub(crate) fn format_signed_mm(distance: f64) -> String {

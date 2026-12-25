@@ -1104,16 +1104,11 @@ impl KetchupApp {
         {
             self.confirm_push_pull_preview();
         } else if !self.push_pull_gesture_is_current(&drag) {
-        } else if matches!(
-            self.status_key,
-            "status-program-planning" | "status-exact-pending"
-        ) && parse_distance_mm(&self.push_pull.distance_input, self.window.decimal)
-            .is_some_and(|distance| distance.abs() >= 0.01)
+        } else if self.push_pull_step_waits()
+            && parse_distance_mm(&self.push_pull.distance_input, self.window.decimal)
+                .is_some_and(|distance| distance.abs() >= 0.01)
         {
-            // The drag adds a step, as its preview did; it does not correct the last one.
-            self.push_pull.last = None;
-            self.value_box.input = self.push_pull.distance_input.clone();
-            self.await_program_if_planning();
+            self.await_push_pull_step();
         } else {
             self.gesture.drag.open(PushPullAnchor(drag));
             self.digest = self.catalog.text("digest-push-pull-anchor-set");

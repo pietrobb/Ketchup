@@ -169,8 +169,9 @@ impl KetchupApp {
             });
     }
 
-    /// The selected part: its name, layers, where the program builds it and its size, then
-    /// its position, volume and mass. Nothing when nothing measurable is selected.
+    /// The selected part: its name, layers, where the program builds it and its size, its
+    /// position to type over, then its volume and mass. Nothing when nothing measurable is
+    /// selected.
     fn show_selection_card(&mut self, ui: &mut egui::Ui) {
         let Some(measures) = self.selection_measures() else {
             return;
@@ -256,6 +257,7 @@ impl KetchupApp {
                 );
             }
         });
+        self.show_selection_position(ui, &measures);
         for line in self.selection_detail_lines(&measures) {
             ui.add(
                 egui::Label::new(egui::RichText::new(line).small().color(palette.dim)).truncate(),

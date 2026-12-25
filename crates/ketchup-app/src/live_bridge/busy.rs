@@ -1,5 +1,6 @@
 //! Observational busy diagnostics. Never finish or cancel human work here.
 use super::*;
+use crate::app::selection_position_ui::PositionDraft;
 use std::cell::Cell;
 
 #[derive(Clone, Copy, Default)]
@@ -102,6 +103,7 @@ pub(super) fn blockers(app: &KetchupApp, ui_busy: bool) -> Vec<Blocker> {
         // Property editors open with the selection; only a typed, unapplied value is human work.
         (app.solid_tools.pocket_editor_feature.is_some() && app.solid_tools.pocket_depth_input != app.solid_tools.pocket_depth_source, "editor", "pocket_editor", "The pocket depth editor has an unapplied typed value."),
         (app.parameter.editor_node.is_some() && app.parameter.expression_input != app.parameter.canonical_source, "editor", "parameter_editor", "The parameter expression editor has an unapplied typed expression."),
+        (app.dock.position_draft.as_ref().is_some_and(PositionDraft::changed), "editor", "selection_position", "The position of the selection has an unapplied typed value."),
         (app.gesture.drag.is_some(), "pointer", "viewport_drag", "A viewport drag is active."),
         (app.transform_gesture_active(), "tool", "transform", "A transform gesture or anchor is retained."),
         (app.camera.drag_active, "pointer", "camera_drag", "A camera drag is active."),
