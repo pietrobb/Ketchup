@@ -1,5 +1,5 @@
-//! The wall between two holes drilled at an angle to each other, as a face bore
-//! and an edge dowel are (review run 1728: 1 mm between them went unsaid).
+//! The wall between two holes drilled at an angle to each other, as one in a
+//! face and one in an edge are (review run 1728: 1 mm between them went unsaid).
 
 use super::walls::{Bore, Gap, first_standing};
 use super::{PROBE_MM, RIM_LINES};
@@ -7,10 +7,10 @@ use crate::frame::closest_points;
 use ketchup_geometry::linalg::{add, dot, length, scale, sub};
 use ketchup_model::tolerance::{CONTACT_FIT_MM, ROUNDING};
 
-/// Places along a hole its wall is read at, for each `min_wall` of its depth,
-/// and how near each other they come at most.
-// not a tolerance: a sampling count and distance.
+/// Places along a hole its wall is read at, for each `min_wall` of its depth.
 const SLICES: f64 = 8.0;
+/// How near each other those places come at most.
+// not a tolerance: a sampling distance.
 const LEAST_STEP_MM: f64 = 0.25;
 /// Most steps from one hole to the other and back to where they are nearest.
 // not a tolerance: an iteration limit.
